@@ -74,6 +74,24 @@ jobs:
             target/reports/ci-frame-times.csv
           if-no-files-found: error
 
+  # The crates that run in a web page (SDD 18.1, #16) must keep compiling for
+  # WebAssembly. Build only: nothing runs here.
+  wasm:
+    name: wasm32 build
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --target wasm32-unknown-unknown -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web
+      - run: cargo build --locked --release --target wasm32-unknown-unknown -p atlas-web
+      - run: cargo clippy --locked --target wasm32-unknown-unknown -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web -- -D warnings
+      - name: Size of the WebAssembly module (release, before wasm-bindgen)
+        run: ls -l target/wasm32-unknown-unknown/release/atlas_web.wasm
+
   deny:
     name: licence check
     runs-on: ubuntu-26.04

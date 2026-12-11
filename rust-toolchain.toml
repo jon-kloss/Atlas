@@ -1,4 +1,6 @@
 [toolchain]
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]
+# The web map build (atlas-web, #16) and later the snapshot viewer.
+targets = ["wasm32-unknown-unknown"]
 profile = "minimal"

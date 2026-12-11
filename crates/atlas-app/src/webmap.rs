@@ -1,0 +1,466 @@
+//! The in-webview map comparison (story #16, decision 0016).
+//!
+//! `atlas-app --webmap` opens `ui/webmap.html`, where the renderer compiled to
+//! WebAssembly draws the synthetic city into a canvas **inside** the webview
+//! and flies the frame benchmark's camera path. `atlas-app --bench
+//! webmap-frame --host-label <l>` does the same as a measured run and writes
+//! `<l>-webmap-frame.json` and `<l>-webmap-frame-times.csv`.
+//!
+//! This is a measurement of the alternative only. The default shell
+//! ([`crate::run`]) is untouched: it never loads this page and still draws
+//! the map natively under a transparent webview (SDD 18.8).
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use atlas_bench::suites::webmap::{
+    self, RESULT_VERSION, SUITE, WebmapHost, WebmapResult, build_report, frame_csv,
+};
+use atlas_bench::{Context, Verdict};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+/// Usage of the web map options, appended to the shell's usage.
+pub const USAGE: &str = "\
+usage: atlas-app --webmap [run options]
+       atlas-app --bench webmap-frame --host-label <label> [--out <dir>] [run options]
+
+  The M0 in-webview map comparison (#16): the renderer compiled to WebAssembly
+  draws the city in a canvas inside the webview. Build the WebAssembly module
+  first: pnpm --dir ui webmap:wasm
+
+  --webmap                fly the camera path in the web map, without measuring
+  --bench webmap-frame    warm-up pass, measured pass, then write
+                          <label>-webmap-frame.json and -times.csv and exit
+  --host-label <label>    1 to 32 characters of a-z, 0-9 and '-' (never the
+                          real hostname)
+  --out <dir>             report folder (default: docs/reports/m0 in the
+                          workspace, else the current folder)
+
+run options:
+  --buildings N           synthetic city size (default 1000000)
+  --seed S                decimal or 0x hex (default: the generator's seed)
+  --frames N              frames per pass (default 3600)
+  --size WxH              canvas size in device pixels (default 2560x1440)";
+
+/// Label of the web map window.
+const WINDOW: &str = "webmap";
+/// A bench run that has not reported after this long is abandoned.
+const WATCHDOG: Duration = Duration::from_secs(60 * 60);
+
+/// Parsed web map options.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebmapOptions {
+    /// Measure and write a report (`--bench webmap-frame`).
+    pub bench: bool,
+    pub host_label: Option<String>,
+    pub out: Option<PathBuf>,
+    pub buildings: u32,
+    /// As typed; checked by the page (decimal or `0x` hex).
+    pub seed: Option<String>,
+    pub frames: u32,
+    pub size: (u32, u32),
+}
+
+impl Default for WebmapOptions {
+    fn default() -> Self {
+        Self {
+            bench: false,
+            host_label: None,
+            out: None,
+            buildings: 1_000_000,
+            seed: None,
+            frames: atlas_scene::DEFAULT_FRAMES,
+            size: (2560, 1440),
+        }
+    }
+}
+
+impl WebmapOptions {
+    /// Whether these arguments ask for the web map rather than the shell.
+    pub fn wanted<S: AsRef<str>>(args: &[S]) -> bool {
+        args.iter().any(|a| {
+            let a = a.as_ref();
+            a == "--webmap" || a == "--bench" || a.starts_with("--bench=")
+        })
+    }
+
+    /// Parses the arguments after the program name.
+    pub fn parse<S: AsRef<str>>(args: &[S]) -> Result<Self, String> {
+        let mut o = Self::default();
+        let mut webmap = false;
+        let mut it = args.iter().map(AsRef::as_ref);
+        while let Some(arg) = it.next() {
+            let (name, inline) = match arg.split_once('=') {
+                Some((n, v)) if n.starts_with("--") => (n, Some(v)),
+                _ => (arg, None),
+            };
+            let mut value = |what: &str| {
+                inline
+                    .map(str::to_owned)
+                    .or_else(|| it.next().map(str::to_owned))
+                    .ok_or_else(|| format!("{name} needs a value: {what}"))
+            };
+            match name {
+                "--webmap" => webmap = true,
+                "--bench" => {
+                    let suite = value("webmap-frame")?;
+                    if suite != SUITE {
+                        return Err(format!(
+                            "unknown benchmark '{suite}': atlas-app runs only {SUITE} \
+                             (other suites: atlas-bench)"
+                        ));
+                    }
+                    o.bench = true;
+                }
+                "--host-label" => {
+                    let label = value("a label such as m1-mac")?;
+                    atlas_bench::validate_host_label(&label).map_err(|e| e.to_string())?;
+                    o.host_label = Some(label);
+                }
+                "--out" => o.out = Some(PathBuf::from(value("a folder")?)),
+                "--buildings" => o.buildings = positive(name, &value("a count")?)?,
+                "--frames" => o.frames = positive(name, &value("a count")?)?,
+                "--seed" => o.seed = Some(value("a decimal or 0x hex number")?),
+                "--size" => {
+                    o.size = atlas_bench::suites::frame::parse_size(&value("WIDTHxHEIGHT")?)?;
+                }
+                _ if arg.starts_with("-psn_") => {}
+                _ => return Err(format!("unknown argument: {arg}")),
+            }
+        }
+        if webmap && o.bench {
+            return Err("use either --webmap or --bench webmap-frame".into());
+        }
+        if !webmap && !o.bench {
+            return Err("web map options need --webmap or --bench webmap-frame".into());
+        }
+        if o.bench && o.host_label.is_none() {
+            return Err("--bench webmap-frame needs --host-label <label>".into());
+        }
+        if !o.bench && (o.host_label.is_some() || o.out.is_some()) {
+            return Err("--host-label and --out are for --bench webmap-frame".into());
+        }
+        Ok(o)
+    }
+
+    /// The settings the page reads, as a script run before the page loads.
+    #[must_use]
+    pub fn init_script(&self) -> String {
+        let config = serde_json::json!({
+            "bench": self.bench,
+            "buildings": self.buildings,
+            "seed": self.seed.clone().unwrap_or_default(),
+            "frames": self.frames,
+            "width": self.size.0,
+            "height": self.size.1,
+        });
+        format!("window.__ATLAS_WEBMAP__ = Object.freeze({config});")
+    }
+}
+
+fn positive(name: &str, v: &str) -> Result<u32, String> {
+    match v.parse::<u32>() {
+        Ok(n) if n > 0 => Ok(n),
+        _ => Err(format!("{name} needs a whole number above 0, got '{v}'")),
+    }
+}
+
+/// The policy with `'wasm-unsafe-eval'` added to `script-src` (WebAssembly
+/// compilation; no JavaScript `eval`). A missing `script-src` is created
+/// from `'self'`, which is what it falls back to under `default-src 'self'`.
+#[must_use]
+pub fn allow_wasm(csp: &str) -> String {
+    let mut found = false;
+    let mut parts: Vec<String> = csp
+        .split(';')
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(|d| {
+            if d.split_whitespace().next() == Some("script-src") {
+                found = true;
+                if d.split_whitespace().any(|s| s == "'wasm-unsafe-eval'") {
+                    d.to_owned()
+                } else {
+                    format!("{d} 'wasm-unsafe-eval'")
+                }
+            } else {
+                d.to_owned()
+            }
+        })
+        .collect();
+    if !found {
+        parts.push("script-src 'self' 'wasm-unsafe-eval'".to_owned());
+    }
+    parts.join("; ")
+}
+
+/// `docs/reports/m0` under the workspace root containing `start`, if any.
+fn default_out(start: &Path) -> PathBuf {
+    for dir in start.ancestors() {
+        let manifest = dir.join("Cargo.toml");
+        if manifest.is_file()
+            && dir.join("crates").is_dir()
+            && std::fs::read_to_string(&manifest).is_ok_and(|t| t.contains("[workspace]"))
+        {
+            return dir.join("docs/reports/m0");
+        }
+    }
+    PathBuf::from(".")
+}
+
+/// Shared with the report command.
+struct BenchState {
+    options: WebmapOptions,
+    out: PathBuf,
+    /// Set once a report was written, so a second message is ignored.
+    done: Mutex<bool>,
+}
+
+/// Receives the page's results, writes the report and the CSV, and exits.
+#[tauri::command]
+fn webmap_report(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, BenchState>,
+    result: serde_json::Value,
+) -> Result<(), String> {
+    if !state.options.bench {
+        return Ok(());
+    }
+    {
+        let mut done = state.done.lock().unwrap_or_else(|e| e.into_inner());
+        if *done {
+            return Ok(());
+        }
+        *done = true;
+    }
+    let code = match write_report(&app, &state, result) {
+        Ok(ok) => i32::from(!ok),
+        Err(e) => {
+            eprintln!("atlas-app: {e}");
+            1
+        }
+    };
+    app.exit(code);
+    Ok(())
+}
+
+/// Writes the files. `Ok(false)` when the run did not complete or flew a
+/// different path (the files are still written).
+fn write_report(
+    app: &tauri::AppHandle,
+    state: &BenchState,
+    raw: serde_json::Value,
+) -> Result<bool, String> {
+    let result: WebmapResult =
+        serde_json::from_value(raw).map_err(|e| format!("bad result from the page: {e}"))?;
+    if result.version != RESULT_VERSION {
+        return Err(format!(
+            "the page sent result version {}, expected {RESULT_VERSION}: rebuild ui/",
+            result.version
+        ));
+    }
+    let label = state.options.host_label.as_deref().unwrap_or_default();
+    let ctx = Context::new(label).map_err(|e| e.to_string())?;
+    let window = app.get_webview_window(WINDOW);
+    let host = WebmapHost {
+        webview_kind: webmap::webview_kind(std::env::consts::OS).to_owned(),
+        webview_version: tauri::webview_version().unwrap_or_else(|_| "unknown".into()),
+        requested_size: state.options.size,
+        window_inner: window
+            .as_ref()
+            .and_then(|w| w.inner_size().ok())
+            .map(|s| (s.width, s.height)),
+        scale_factor: window.as_ref().and_then(|w| w.scale_factor().ok()),
+        native_path_hash: result.facts.as_ref().map(|f| {
+            atlas_scene::path_hash(&atlas_scene::poses((f.extent_w, f.extent_h), f.frames))
+        }),
+    };
+    let report = build_report(&ctx, &host, &result);
+    let path = report.write(&state.out).map_err(|e| format!("{e:#}"))?;
+    let csv = state.out.join(format!("{label}-{SUITE}-times.csv"));
+    std::fs::write(&csv, frame_csv(&result))
+        .map_err(|e| format!("writing {}: {e}", csv.display()))?;
+    for m in &report.measurements {
+        let tag = match m.verdict {
+            Verdict::Pass => "PASS",
+            Verdict::Fail => "FAIL",
+            Verdict::NoBudget => "----",
+        };
+        println!("{tag} {} = {:.3} {}", m.id, m.value, m.unit);
+    }
+    println!("backend: {}", result.backend);
+    println!("wrote {}", path.display());
+    println!("wrote {}", csv.display());
+    let mut ok = true;
+    if let Some(e) = &result.error {
+        eprintln!("atlas-app: the web map failed: {e}");
+        ok = false;
+    }
+    if webmap::path_matches(&result, &host) == Some(false) {
+        eprintln!("atlas-app: PATH MISMATCH between the page and the native path");
+        ok = false;
+    }
+    Ok(ok)
+}
+
+/// Runs the web map. Returns the process exit code.
+pub fn run(options: WebmapOptions) -> i32 {
+    let mut context = tauri::generate_context!();
+    // WebAssembly needs 'wasm-unsafe-eval'; added for this mode only, so the
+    // default shell keeps the policy in tauri.conf.json unchanged.
+    let security = &mut context.config_mut().app.security;
+    for csp in [&mut security.csp, &mut security.dev_csp]
+        .into_iter()
+        .flatten()
+    {
+        *csp = tauri::utils::config::Csp::Policy(allow_wasm(&csp.to_string()));
+    }
+
+    let out = options.out.clone().unwrap_or_else(|| {
+        std::env::current_dir().map_or_else(|_| PathBuf::from("."), |d| default_out(&d))
+    });
+    let bench = options.bench;
+    let state = BenchState {
+        options: options.clone(),
+        out,
+        done: Mutex::new(false),
+    };
+    let app = tauri::Builder::default()
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![webmap_report])
+        .setup(move |app| {
+            let (w, h) = options.size;
+            let window =
+                WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("webmap.html".into()))
+                    .title("Atlas web map (M0 comparison)")
+                    .initialization_script(options.init_script())
+                    .resizable(true)
+                    .build()?;
+            // The canvas is w by h device pixels; size the window to match in
+            // physical pixels (decision 0002).
+            window.set_size(tauri::PhysicalSize::new(w, h))?;
+            Ok(())
+        })
+        .build(context);
+    let app = match app {
+        Ok(app) => app,
+        Err(e) => {
+            eprintln!("atlas-app: could not start Tauri: {e}");
+            return 1;
+        }
+    };
+    if bench {
+        let handle = app.handle().clone();
+        let spawned = std::thread::Builder::new()
+            .name("atlas-webmap-watchdog".into())
+            .spawn(move || {
+                std::thread::sleep(WATCHDOG);
+                eprintln!(
+                    "atlas-app: the web map sent no results within {} minutes; giving up",
+                    WATCHDOG.as_secs() / 60
+                );
+                handle.exit(1);
+            });
+        if let Err(e) = spawned {
+            eprintln!("atlas-app: no watchdog thread: {e}");
+        }
+    }
+    let code = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(0));
+    let seen = code.clone();
+    app.run(move |_, event| {
+        if let tauri::RunEvent::ExitRequested { code: Some(c), .. } = event {
+            seen.store(c, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    code.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<WebmapOptions, String> {
+        WebmapOptions::parse(args)
+    }
+
+    #[test]
+    fn wanted_only_for_web_map_flags() {
+        assert!(WebmapOptions::wanted(&["--webmap"]));
+        assert!(WebmapOptions::wanted(&["--bench", "webmap-frame"]));
+        assert!(WebmapOptions::wanted(&["--bench=webmap-frame"]));
+        assert!(!WebmapOptions::wanted::<&str>(&[]));
+        assert!(!WebmapOptions::wanted(&["--overlay-check", "--no-orbit"]));
+    }
+
+    #[test]
+    fn bench_needs_a_valid_label() {
+        let o = parse(&["--bench", "webmap-frame", "--host-label", "m1-mac"]).unwrap();
+        assert!(o.bench);
+        assert_eq!(o.host_label.as_deref(), Some("m1-mac"));
+        assert_eq!(o.size, (2560, 1440));
+        assert_eq!((o.buildings, o.frames), (1_000_000, 3_600));
+        assert!(parse(&["--bench", "webmap-frame"]).is_err());
+        assert!(parse(&["--bench", "webmap-frame", "--host-label", "Bad Label"]).is_err());
+        assert!(parse(&["--bench", "frame", "--host-label", "x"]).is_err());
+    }
+
+    #[test]
+    fn run_options() {
+        let o = parse(&[
+            "--webmap",
+            "--buildings=20000",
+            "--frames",
+            "60",
+            "--seed",
+            "0x2a",
+            "--size",
+            "640x360",
+        ])
+        .unwrap();
+        assert!(!o.bench);
+        assert_eq!((o.buildings, o.frames, o.size), (20_000, 60, (640, 360)));
+        assert_eq!(o.seed.as_deref(), Some("0x2a"));
+        for bad in [
+            &["--webmap", "--frames", "0"][..],
+            &["--webmap", "--size", "0x10"],
+            &["--webmap", "--buildings"],
+            &["--webmap", "--bench", "webmap-frame", "--host-label", "a"],
+            &["--webmap", "--host-label", "a"],
+            &["--webmap", "--layering", "child"],
+            &["--buildings", "5"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn init_script_carries_the_settings() {
+        let o = parse(&["--webmap", "--frames", "60"]).unwrap();
+        let s = o.init_script();
+        assert!(s.starts_with("window.__ATLAS_WEBMAP__ = Object.freeze({"));
+        assert!(
+            s.contains(r#""frames":60"#) && s.contains(r#""bench":false"#),
+            "{s}"
+        );
+        assert!(
+            s.contains(r#""width":2560"#) && s.contains(r#""height":1440"#),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn csp_gains_wasm_eval_only() {
+        assert_eq!(
+            allow_wasm("default-src 'self'; object-src 'none'"),
+            "default-src 'self'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'"
+        );
+        assert_eq!(
+            allow_wasm("default-src 'self'; script-src 'self'"),
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'"
+        );
+        let twice = allow_wasm(&allow_wasm("default-src 'self'"));
+        assert_eq!(twice.matches("wasm-unsafe-eval").count(), 1);
+        assert!(!allow_wasm("default-src 'self'").contains("'unsafe-eval'"));
+    }
+}

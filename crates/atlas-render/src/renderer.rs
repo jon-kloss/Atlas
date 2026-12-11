@@ -35,6 +35,11 @@ pub enum RenderTarget {
     /// A texture of the requested size, read back with
     /// [`Renderer::read_pixels`].
     Offscreen,
+    /// A canvas in a web page (WebAssembly only). The renderer draws through
+    /// WebGPU where the browser offers a working adapter and through WebGL2
+    /// otherwise; [`Renderer::adapter_info`] says which (`backend`).
+    #[cfg(target_arch = "wasm32")]
+    Canvas(web_sys::HtmlCanvasElement),
 }
 
 impl fmt::Debug for RenderTarget {
@@ -42,6 +47,27 @@ impl fmt::Debug for RenderTarget {
         match self {
             Self::Window(w) => f.debug_tuple("Window").field(w).finish(),
             Self::Offscreen => f.write_str("Offscreen"),
+            #[cfg(target_arch = "wasm32")]
+            Self::Canvas(_) => f.write_str("Canvas"),
+        }
+    }
+}
+
+/// What a window surface is created from, kept so a lost surface can be
+/// created again.
+#[derive(Clone)]
+enum SurfaceSource {
+    Window(Arc<dyn RenderWindow>),
+    #[cfg(target_arch = "wasm32")]
+    Canvas(web_sys::HtmlCanvasElement),
+}
+
+impl SurfaceSource {
+    fn target(&self) -> wgpu::SurfaceTarget<'static> {
+        match self {
+            Self::Window(w) => wgpu::SurfaceTarget::Window(Box::new(w.clone())),
+            #[cfg(target_arch = "wasm32")]
+            Self::Canvas(c) => wgpu::SurfaceTarget::Canvas(c.clone()),
         }
     }
 }
@@ -227,8 +253,8 @@ pub struct FrameStats {
     /// CPU time to write the uniforms, encode the pass and submit it, in
     /// milliseconds. Acquiring and presenting the surface texture are not
     /// included. Measured with
-    /// `std::time::Instant` on native targets. Always 0.0 on WebAssembly,
-    /// where the page times the call itself.
+    /// `std::time::Instant` on native targets and `performance.now()` on
+    /// WebAssembly, whose resolution the browser sets.
     pub cpu_encode_ms: f64,
     /// `Some` when nothing was drawn; the counts above are then zero.
     pub skipped: Option<FrameSkip>,
@@ -255,15 +281,25 @@ impl Stopwatch {
     }
 }
 
+/// `performance.now()` in the browser, in milliseconds; its resolution is
+/// set by the browser (coarse in WebKit unless the page is cross-origin
+/// isolated). 0.0 outside a window context.
 #[cfg(target_arch = "wasm32")]
-struct Stopwatch;
+fn now_ms() -> f64 {
+    web_sys::window()
+        .and_then(|w| w.performance())
+        .map_or(0.0, |p| p.now())
+}
+
+#[cfg(target_arch = "wasm32")]
+struct Stopwatch(f64);
 #[cfg(target_arch = "wasm32")]
 impl Stopwatch {
     fn start() -> Self {
-        Self
+        Self(now_ms())
     }
     fn ms(&self) -> f64 {
-        0.0
+        now_ms() - self.0
     }
 }
 
@@ -432,7 +468,7 @@ fn ground_linear() -> [f64; 3] {
 
 enum Target {
     Window {
-        window: Arc<dyn RenderWindow>,
+        source: SurfaceSource,
         surface: wgpu::Surface<'static>,
         config: wgpu::SurfaceConfiguration,
     },
@@ -459,7 +495,32 @@ struct GpuTimer {
     period_ns: f64,
     /// A timed pass was submitted since the last [`Renderer::finish_frame`].
     pending: bool,
+    /// Non-blocking read-back slots, used on WebAssembly where waiting for
+    /// the GPU is not possible (see [`Renderer::take_gpu_times`]). Empty on
+    /// native targets, which use `readback` and [`Renderer::finish_frame`].
+    ring: Vec<ReadSlot>,
 }
+
+/// State of one non-blocking timestamp read-back buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SlotState {
+    Free,
+    /// Copied into and waiting for `map_async`, for this frame number.
+    Pending(u64),
+    /// Mapped and readable.
+    Mapped(u64),
+    /// Mapping failed; the slot is retired.
+    Failed,
+}
+
+struct ReadSlot {
+    buffer: wgpu::Buffer,
+    state: Arc<std::sync::Mutex<SlotState>>,
+}
+
+/// Read-back slots for non-blocking GPU timing: frames whose timestamps are
+/// still in flight when every slot is busy are not timed.
+const GPU_TIME_SLOTS: usize = 8;
 
 /// Bytes of two resolved timestamps.
 const TIMESTAMP_BYTES: u64 = 2 * size_of::<u64>() as u64;
@@ -509,6 +570,8 @@ pub struct Renderer {
     next_generation: u32,
     lens_blend: f32,
     gpu_timer: Option<GpuTimer>,
+    /// Frames drawn so far (skipped frames are not counted).
+    frames_drawn: u64,
 }
 
 impl fmt::Debug for Renderer {
@@ -532,22 +595,35 @@ impl Renderer {
         size: PhysicalSize,
         options: RendererOptions,
     ) -> Result<Self, RenderError> {
+        let source = match &target {
+            RenderTarget::Window(window) => Some(SurfaceSource::Window(window.clone())),
+            RenderTarget::Offscreen => None,
+            #[cfg(target_arch = "wasm32")]
+            RenderTarget::Canvas(canvas) => Some(SurfaceSource::Canvas(canvas.clone())),
+        };
         let mut desc = match &target {
             RenderTarget::Window(window) => {
                 wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()))
             }
-            RenderTarget::Offscreen => wgpu::InstanceDescriptor::new_without_display_handle(),
+            _ => wgpu::InstanceDescriptor::new_without_display_handle(),
         };
         desc.backends = options.backends;
-        let instance = wgpu::Instance::new(desc.with_env());
+        let desc = desc.with_env();
+        // In a browser `navigator.gpu` can exist without a working adapter
+        // (Chrome on Linux, some webviews): drop WebGPU then, so the WebGL2
+        // backend is used instead.
+        #[cfg(target_arch = "wasm32")]
+        let instance = wgpu::util::new_instance_with_webgpu_detection(desc).await;
+        #[cfg(not(target_arch = "wasm32"))]
+        let instance = wgpu::Instance::new(desc);
 
-        let surface = match &target {
-            RenderTarget::Window(window) => Some(
+        let surface = match &source {
+            Some(source) => Some(
                 instance
-                    .create_surface(wgpu::SurfaceTarget::Window(Box::new(window.clone())))
+                    .create_surface(source.target())
                     .map_err(RenderError::CreateSurface)?,
             ),
-            RenderTarget::Offscreen => None,
+            None => None,
         };
 
         let adapter = instance
@@ -563,6 +639,18 @@ impl Renderer {
         let timing =
             options.gpu_timing && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
 
+        // WebGL2 cannot meet wgpu's default limits; ask only for what WebGL2
+        // guarantees, at the adapter's texture size. Native targets keep the
+        // defaults.
+        #[cfg(target_arch = "wasm32")]
+        let required_limits = if adapter_info.backend == wgpu::Backend::Gl {
+            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+        } else {
+            wgpu::Limits::default()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let required_limits = wgpu::Limits::default();
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("atlas-render"),
@@ -571,6 +659,7 @@ impl Renderer {
                 } else {
                     wgpu::Features::empty()
                 },
+                required_limits,
                 ..Default::default()
             })
             .await
@@ -588,8 +677,8 @@ impl Renderer {
         let mut encode_srgb = false;
         let mut surface_format = None;
         let mut alpha_mode = None;
-        let (target, color_format, present_mode) = match (target, surface) {
-            (RenderTarget::Window(window), Some(surface)) => {
+        let (target, color_format, present_mode) = match (source, surface) {
+            (Some(source), Some(surface)) => {
                 let caps = surface.get_capabilities(&adapter);
                 let view_formats_ok = adapter
                     .get_downlevel_capabilities()
@@ -623,7 +712,7 @@ impl Renderer {
                 }
                 (
                     Target::Window {
-                        window,
+                        source,
                         surface,
                         config,
                     },
@@ -830,6 +919,21 @@ impl Renderer {
             }),
             period_ns: f64::from(queue.get_timestamp_period()),
             pending: false,
+            ring: if cfg!(target_arch = "wasm32") {
+                (0..GPU_TIME_SLOTS)
+                    .map(|_| ReadSlot {
+                        buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("timestamp read-back slot"),
+                            size: TIMESTAMP_BYTES,
+                            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                            mapped_at_creation: false,
+                        }),
+                        state: Arc::new(std::sync::Mutex::new(SlotState::Free)),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
         });
 
         Ok(Self {
@@ -864,6 +968,7 @@ impl Renderer {
             next_generation: 0,
             lens_blend: 0.0,
             gpu_timer,
+            frames_drawn: 0,
         })
     }
 
@@ -897,7 +1002,9 @@ impl Renderer {
     ///
     /// For benchmarks: call it after [`Renderer::render`] to include GPU time
     /// in a measured frame. Not for interactive use, where it would stall the
-    /// pipeline.
+    /// pipeline. Native only: a browser cannot wait for the GPU; use
+    /// [`Renderer::take_gpu_times`] there.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn finish_frame(&mut self) -> Result<Option<f64>, RenderError> {
         let poll = |device: &wgpu::Device| {
             device
@@ -944,6 +1051,52 @@ impl Renderer {
                 Err(e)
             }
         }
+    }
+
+    /// Frames drawn so far by [`Renderer::render`]; skipped frames are not
+    /// counted. The frame just drawn has number `frames_drawn() - 1`, which
+    /// is the number [`Renderer::take_gpu_times`] reports for it.
+    #[must_use]
+    pub fn frames_drawn(&self) -> u64 {
+        self.frames_drawn
+    }
+
+    /// WebAssembly GPU timing: the map pass GPU times read back since the
+    /// last call, as `(frame number, milliseconds)`, without waiting. A frame
+    /// drawn while every read-back slot was busy is not timed. Always empty
+    /// on native targets (use [`Renderer::finish_frame`]) and when GPU timing
+    /// is off.
+    pub fn take_gpu_times(&mut self) -> Vec<(u64, f64)> {
+        let mut out = Vec::new();
+        let Some(timer) = self.gpu_timer.as_mut() else {
+            return out;
+        };
+        if timer.ring.is_empty() {
+            return out;
+        }
+        // Lets callbacks run on native; a no-op in the browser, where the
+        // event loop delivers them.
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        for slot in &timer.ring {
+            let state = *slot.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let SlotState::Mapped(frame) = state {
+                let ticks = slot.buffer.get_mapped_range(..).ok().map(|mapped| {
+                    let stamp = |i: usize| {
+                        let mut b = [0u8; 8];
+                        b.copy_from_slice(&mapped[i * 8..i * 8 + 8]);
+                        u64::from_le_bytes(b)
+                    };
+                    stamp(1).saturating_sub(stamp(0))
+                });
+                slot.buffer.unmap();
+                *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = SlotState::Free;
+                if let Some(ticks) = ticks {
+                    out.push((frame, gpu_ms(ticks, timer.period_ns)));
+                }
+            }
+        }
+        out.sort_by_key(|(frame, _)| *frame);
+        out
     }
 
     /// The present mode actually configured, or `None` offscreen.
@@ -1137,7 +1290,7 @@ impl Renderer {
         let mut reconfigure_after_present = false;
         let (surface_texture, view) = match &mut self.target {
             Target::Window {
-                window,
+                source,
                 surface,
                 config,
             } => {
@@ -1153,10 +1306,7 @@ impl Renderer {
                     }
                     SurfaceAction::Recreate => {
                         drop(current);
-                        match self
-                            .instance
-                            .create_surface(wgpu::SurfaceTarget::Window(Box::new(window.clone())))
-                        {
+                        match self.instance.create_surface(source.target()) {
                             Ok(new_surface) => {
                                 *surface = new_surface;
                                 surface.configure(&self.device, config);
@@ -1306,12 +1456,37 @@ impl Renderer {
                 }
             }
         }
+        let frame = self.frames_drawn;
+        self.frames_drawn += 1;
+        // The non-blocking slot this frame's timestamps go to, if any.
+        let mut ring_slot = None;
         if let Some(t) = self.gpu_timer.as_mut() {
             encoder.resolve_query_set(&t.query_set, 0..2, &t.resolve, 0);
-            encoder.copy_buffer_to_buffer(&t.resolve, 0, &t.readback, 0, TIMESTAMP_BYTES);
-            t.pending = true;
+            if t.ring.is_empty() {
+                encoder.copy_buffer_to_buffer(&t.resolve, 0, &t.readback, 0, TIMESTAMP_BYTES);
+                t.pending = true;
+            } else if let Some(i) = t
+                .ring
+                .iter()
+                .position(|s| *s.state.lock().unwrap_or_else(|e| e.into_inner()) == SlotState::Free)
+            {
+                encoder.copy_buffer_to_buffer(&t.resolve, 0, &t.ring[i].buffer, 0, TIMESTAMP_BYTES);
+                ring_slot = Some(i);
+            }
         }
         self.queue.submit([encoder.finish()]);
+        if let (Some(i), Some(t)) = (ring_slot, self.gpu_timer.as_ref()) {
+            let slot = &t.ring[i];
+            *slot.state.lock().unwrap_or_else(|e| e.into_inner()) = SlotState::Pending(frame);
+            let state = slot.state.clone();
+            slot.buffer
+                .map_async(wgpu::MapMode::Read, .., move |result| {
+                    *state.lock().unwrap_or_else(|e| e.into_inner()) = match result {
+                        Ok(()) => SlotState::Mapped(frame),
+                        Err(_) => SlotState::Failed,
+                    };
+                });
+        }
         stats.cpu_encode_ms = clock.ms();
 
         if let Some(texture) = surface_texture {
@@ -1346,7 +1521,8 @@ impl Renderer {
     }
 
     /// Reads the offscreen target back as tightly packed RGBA8 sRGB rows, top
-    /// row first. Waits for the GPU. For tests and captures.
+    /// row first. Waits for the GPU, so native only. For tests and captures.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read_pixels(&self) -> Result<Vec<u8>, RenderError> {
         let Target::Offscreen { texture, .. } = &self.target else {
             return Err(RenderError::NotOffscreen);
@@ -1529,7 +1705,7 @@ fn log_error(message: &str) {
     #[cfg(not(target_arch = "wasm32"))]
     eprintln!("atlas-render: {message}");
     #[cfg(target_arch = "wasm32")]
-    let _ = message;
+    web_sys::console::error_1(&format!("atlas-render: {message}").into());
 }
 
 #[cfg(test)]

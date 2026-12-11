@@ -5,6 +5,7 @@ use crate::Suite;
 pub mod frame;
 pub mod index;
 pub mod selftest;
+pub mod webmap;
 
 /// Every registered suite.
 pub fn all() -> Vec<&'static dyn Suite> {
