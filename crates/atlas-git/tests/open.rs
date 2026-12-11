@@ -59,10 +59,7 @@ fn shallow_clone() {
             "-q",
             "--depth",
             "1",
-            src.to_str()
-                .map(|s| format!("file://{s}"))
-                .unwrap()
-                .as_str(),
+            format!("file:///{}", plain(&src).trim_start_matches('/')).as_str(),
             dst.to_str().unwrap(),
         ],
     );
@@ -103,7 +100,7 @@ fn submodule_and_subfolder() {
     let root = repo_with_commits(&t.path().join("r"), 1);
     git(
         &root,
-        &["submodule", "add", "-q", sub.to_str().unwrap(), "libs/sub"],
+        &["submodule", "add", "-q", plain(&sub).as_str(), "libs/sub"],
     );
     git(&root, &["commit", "-q", "-m", "sm"]);
     let info = open(&root).unwrap().unwrap().info().unwrap();
@@ -187,6 +184,7 @@ fn corrupt_head_is_none_with_a_reason() {
     assert!(open(&root).is_ok());
 }
 
+#[cfg(unix)]
 #[test]
 fn hostile_config_runs_nothing() {
     need_git!();

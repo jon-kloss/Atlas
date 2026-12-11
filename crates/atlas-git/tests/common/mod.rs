@@ -71,6 +71,12 @@ pub fn repo_with_commits(dir: &Path, n: usize) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
+/// A path git accepts as a URL or argument: no `\\?\` prefix, `/` separators.
+pub fn plain(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\\', "/")
+}
+
 pub fn head_hex(dir: &Path) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
