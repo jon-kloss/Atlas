@@ -29,6 +29,14 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      # Mesa lavapipe: a software Vulkan adapter so the atlas-render offscreen
+      # test really renders on Linux. Pass or fail only, never for timing.
+      - name: Install software Vulkan (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers
+          echo "ATLAS_REQUIRE_ADAPTER=1" >> "$GITHUB_ENV"
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace

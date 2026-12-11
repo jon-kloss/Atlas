@@ -1,0 +1,1195 @@
+//! The wgpu renderer: device, surface or offscreen target, pipelines and the
+//! per-frame encode.
+
+use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{DVec3, Mat4};
+use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
+use wgpu::util::DeviceExt;
+
+use crate::camera::{MapCamera, camera_relative};
+use crate::instance::{BuildingInstance, PLOT_INSET};
+use crate::surface_state::{SurfaceAction, SurfaceStatus, surface_action};
+
+/// Anything the renderer can draw into: a Tauri window, a winit window, or
+/// any other type that hands out raw window and display handles.
+pub trait RenderWindow:
+    HasWindowHandle + HasDisplayHandle + fmt::Debug + Send + Sync + 'static
+{
+}
+
+impl<T> RenderWindow for T where
+    T: HasWindowHandle + HasDisplayHandle + fmt::Debug + Send + Sync + 'static
+{
+}
+
+/// Where frames go.
+#[derive(Clone)]
+pub enum RenderTarget {
+    /// A window. The renderer keeps the handle so it can create the surface
+    /// again if it is lost.
+    Window(Arc<dyn RenderWindow>),
+    /// A texture of the requested size, read back with
+    /// [`Renderer::read_pixels`].
+    Offscreen,
+}
+
+impl fmt::Debug for RenderTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Window(w) => f.debug_tuple("Window").field(w).finish(),
+            Self::Offscreen => f.write_str("Offscreen"),
+        }
+    }
+}
+
+/// A surface size in physical pixels. Never a logical size: HiDPI scaling
+/// must not change the measured surface (decision 0002).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhysicalSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl PhysicalSize {
+    #[must_use]
+    pub const fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+
+    fn is_empty(self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+}
+
+/// Requested display sync.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresentModePref {
+    /// Wait for the display: `Fifo`, which every surface supports.
+    #[default]
+    Vsync,
+    /// Do not wait: the first of `Immediate`, `Mailbox`, `Fifo` the surface
+    /// offers.
+    NoVsync,
+}
+
+impl PresentModePref {
+    fn choose(self, available: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+        use wgpu::PresentMode as P;
+        let order: &[P] = match self {
+            Self::Vsync => &[P::Fifo],
+            Self::NoVsync => &[P::Immediate, P::Mailbox, P::Fifo],
+        };
+        order
+            .iter()
+            .copied()
+            .find(|m| available.contains(m))
+            .unwrap_or(P::Fifo)
+    }
+}
+
+/// Renderer options.
+#[derive(Clone, Copy, Debug)]
+pub struct RendererOptions {
+    pub present_mode: PresentModePref,
+    pub power_preference: wgpu::PowerPreference,
+    /// Backends to try. The `WGPU_BACKEND` environment variable overrides it.
+    pub backends: wgpu::Backends,
+}
+
+impl Default for RendererOptions {
+    fn default() -> Self {
+        Self {
+            present_mode: PresentModePref::Vsync,
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            backends: wgpu::Backends::all(),
+        }
+    }
+}
+
+/// Why the renderer could not start or read back.
+#[derive(Debug)]
+pub enum RenderError {
+    CreateSurface(wgpu::CreateSurfaceError),
+    NoAdapter(wgpu::RequestAdapterError),
+    RequestDevice(wgpu::RequestDeviceError),
+    /// The surface reports no usable texture format for this adapter.
+    UnsupportedSurface,
+    /// [`Renderer::read_pixels`] was called on a window target.
+    NotOffscreen,
+    /// Mapping the read-back buffer failed.
+    ReadBack(String),
+}
+
+impl fmt::Display for RenderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CreateSurface(e) => write!(f, "could not create the window surface: {e}"),
+            Self::NoAdapter(e) => write!(f, "no graphics adapter: {e}"),
+            Self::RequestDevice(e) => write!(f, "could not open the graphics device: {e}"),
+            Self::UnsupportedSurface => f.write_str("the surface offers no texture format"),
+            Self::NotOffscreen => f.write_str("read_pixels needs an offscreen target"),
+            Self::ReadBack(e) => write!(f, "pixel read-back failed: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for RenderError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::CreateSurface(e) => Some(e),
+            Self::NoAdapter(e) => Some(e),
+            Self::RequestDevice(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+/// Handle to an instance buffer uploaded with [`Renderer::upload_instances`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BufferId(u32);
+
+/// One draw: a range of instances from one uploaded buffer, positioned
+/// relative to `origin` (world cells, `f64`).
+///
+/// Many batches may share one buffer; consecutive batches on the same buffer
+/// do not rebind it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuildingBatch {
+    pub buffer: BufferId,
+    pub origin: DVec3,
+    pub instances: Range<u32>,
+}
+
+/// Why a frame was not drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameSkip {
+    /// The surface has zero width or height (for example, minimised).
+    ZeroSize,
+    /// The window is hidden.
+    Occluded,
+    /// Acquiring the next texture timed out.
+    Timeout,
+    /// The surface was reconfigured; draw again.
+    Reconfigured,
+    /// The surface was lost and created again; draw again.
+    Recreated,
+    /// wgpu reported a validation error while acquiring the texture.
+    Validation,
+}
+
+/// What one call to [`Renderer::render`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameStats {
+    /// Building instances drawn (buildings plus merged blocks, decision 0004).
+    /// Ground is not counted.
+    pub instances: u32,
+    /// Every draw call issued, ground included.
+    pub draw_calls: u32,
+    /// CPU time from after the surface texture was acquired to after the
+    /// command buffer was submitted, in milliseconds. Measured with
+    /// `std::time::Instant` on native targets. Always 0.0 on WebAssembly,
+    /// where the page times the call itself.
+    pub cpu_encode_ms: f64,
+    /// `Some` when nothing was drawn; the counts above are then zero.
+    pub skipped: Option<FrameSkip>,
+}
+
+impl FrameStats {
+    fn skipped(reason: FrameSkip) -> Self {
+        Self {
+            skipped: Some(reason),
+            ..Self::default()
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Stopwatch(std::time::Instant);
+#[cfg(not(target_arch = "wasm32"))]
+impl Stopwatch {
+    fn start() -> Self {
+        Self(std::time::Instant::now())
+    }
+    fn ms(&self) -> f64 {
+        self.0.elapsed().as_secs_f64() * 1000.0
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+struct Stopwatch;
+#[cfg(target_arch = "wasm32")]
+impl Stopwatch {
+    fn start() -> Self {
+        Self
+    }
+    fn ms(&self) -> f64 {
+        0.0
+    }
+}
+
+/// Uniforms shared by every draw. Layout matches `Globals` in the shader.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Globals {
+    view_proj: [[f32; 4]; 4],
+    light_dir: [f32; 4],
+    params: [f32; 4],
+    ground: [f32; 4],
+}
+
+/// Per-draw uniform: batch origin minus camera eye.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct DrawUniform {
+    offset: [f32; 4],
+}
+
+/// Unit box without a bottom face: position, normal.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct MeshVertex {
+    position: [f32; 3],
+    normal: [f32; 3],
+}
+
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// Room for at least this many draws before the per-draw buffer grows.
+const INITIAL_DRAW_SLOTS: u64 = 256;
+
+fn box_mesh() -> (Vec<MeshVertex>, Vec<u16>) {
+    // Each face: normal and four corners, counter-clockwise seen from outside.
+    let faces: [([f32; 3], [[f32; 3]; 4]); 5] = [
+        // top
+        (
+            [0.0, 0.0, 1.0],
+            [
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ],
+        ),
+        // south (-y)
+        (
+            [0.0, -1.0, 0.0],
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+            ],
+        ),
+        // east (+x)
+        (
+            [1.0, 0.0, 0.0],
+            [
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [1.0, 1.0, 1.0],
+                [1.0, 0.0, 1.0],
+            ],
+        ),
+        // north (+y)
+        (
+            [0.0, 1.0, 0.0],
+            [
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0],
+            ],
+        ),
+        // west (-x)
+        (
+            [-1.0, 0.0, 0.0],
+            [
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ],
+        ),
+    ];
+    let mut vertices = Vec::with_capacity(20);
+    let mut indices = Vec::with_capacity(30);
+    for (normal, corners) in faces {
+        let base = vertices.len() as u16;
+        for position in corners {
+            vertices.push(MeshVertex { position, normal });
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    (vertices, indices)
+}
+
+fn srgb_to_linear(c: u8) -> f64 {
+    let c = f64::from(c) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn ground_linear() -> [f64; 3] {
+    let [r, g, b] = crate::NIGHT_GROUND_SRGB;
+    [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)]
+}
+
+enum Target {
+    Window {
+        window: Arc<dyn RenderWindow>,
+        surface: wgpu::Surface<'static>,
+        config: wgpu::SurfaceConfiguration,
+    },
+    Offscreen {
+        texture: wgpu::Texture,
+        view: wgpu::TextureView,
+    },
+}
+
+struct InstanceBuffer {
+    buffer: wgpu::Buffer,
+    len: u32,
+}
+
+/// The renderer. Create one per window (or one offscreen), upload instance
+/// buffers, then call [`Renderer::render`] whenever something changed.
+pub struct Renderer {
+    instance: wgpu::Instance,
+    adapter_info: wgpu::AdapterInfo,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    target: Target,
+    size: PhysicalSize,
+    present_mode: Option<wgpu::PresentMode>,
+    /// The format pipelines render into (the sRGB view of the surface).
+    color_format: wgpu::TextureFormat,
+    depth_view: wgpu::TextureView,
+    building_pipeline: wgpu::RenderPipeline,
+    ground_pipeline: wgpu::RenderPipeline,
+    globals_buffer: wgpu::Buffer,
+    globals_bind_group: wgpu::BindGroup,
+    draw_layout: wgpu::BindGroupLayout,
+    draw_buffer: wgpu::Buffer,
+    draw_bind_group: wgpu::BindGroup,
+    draw_stride: u64,
+    draw_slots: u64,
+    draw_scratch: Vec<u8>,
+    mesh_vertices: wgpu::Buffer,
+    mesh_indices: wgpu::Buffer,
+    mesh_index_count: u32,
+    buffers: Vec<Option<InstanceBuffer>>,
+    lens_blend: f32,
+}
+
+impl fmt::Debug for Renderer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Renderer")
+            .field("adapter", &self.adapter_info.name)
+            .field("backend", &self.adapter_info.backend)
+            .field("size", &self.size)
+            .field("present_mode", &self.present_mode)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Renderer {
+    /// Opens a device and prepares `target` at `size` (physical pixels).
+    ///
+    /// A zero size is allowed; nothing is drawn until [`Renderer::resize`]
+    /// gives a non-zero one.
+    pub async fn new(
+        target: RenderTarget,
+        size: PhysicalSize,
+        options: RendererOptions,
+    ) -> Result<Self, RenderError> {
+        let mut desc = match &target {
+            RenderTarget::Window(window) => {
+                wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()))
+            }
+            RenderTarget::Offscreen => wgpu::InstanceDescriptor::new_without_display_handle(),
+        };
+        desc.backends = options.backends;
+        let instance = wgpu::Instance::new(desc.with_env());
+
+        let surface = match &target {
+            RenderTarget::Window(window) => Some(
+                instance
+                    .create_surface(wgpu::SurfaceTarget::Window(Box::new(window.clone())))
+                    .map_err(RenderError::CreateSurface)?,
+            ),
+            RenderTarget::Offscreen => None,
+        };
+
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: options.power_preference,
+                force_fallback_adapter: false,
+                compatible_surface: surface.as_ref(),
+                ..Default::default()
+            })
+            .await
+            .map_err(RenderError::NoAdapter)?;
+        let adapter_info = adapter.get_info();
+
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("atlas-render"),
+                ..Default::default()
+            })
+            .await
+            .map_err(RenderError::RequestDevice)?;
+
+        let (target, color_format, present_mode) = match (target, surface) {
+            (RenderTarget::Window(window), Some(surface)) => {
+                let caps = surface.get_capabilities(&adapter);
+                let format = *caps
+                    .formats
+                    .first()
+                    .ok_or(RenderError::UnsupportedSurface)?;
+                let view_format = format.add_srgb_suffix();
+                let present_mode = options.present_mode.choose(&caps.present_modes);
+                let config = wgpu::SurfaceConfiguration {
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    format,
+                    color_space: wgpu::SurfaceColorSpace::Auto,
+                    view_formats: if view_format == format {
+                        Vec::new()
+                    } else {
+                        vec![view_format]
+                    },
+                    alpha_mode: wgpu::CompositeAlphaMode::Auto,
+                    width: size.width.max(1),
+                    height: size.height.max(1),
+                    desired_maximum_frame_latency: 2,
+                    present_mode,
+                };
+                if !size.is_empty() {
+                    surface.configure(&device, &config);
+                }
+                (
+                    Target::Window {
+                        window,
+                        surface,
+                        config,
+                    },
+                    view_format,
+                    Some(present_mode),
+                )
+            }
+            _ => {
+                let (texture, view) = create_offscreen(&device, size);
+                (Target::Offscreen { texture, view }, OFFSCREEN_FORMAT, None)
+            }
+        };
+
+        let depth_view = create_depth(&device, size);
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("atlas-render shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        });
+
+        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("globals layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(size_of::<Globals>() as u64),
+                },
+                count: None,
+            }],
+        });
+        let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("per-draw layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(size_of::<DrawUniform>() as u64),
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("atlas-render pipeline layout"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&draw_layout)],
+            immediate_size: 0,
+        });
+
+        let depth_stencil = wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        };
+        let color_targets = [Some(wgpu::ColorTargetState {
+            format: color_format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+
+        let mesh_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<MeshVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+        };
+        let instance_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<BuildingInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            // `flags` (offset 28) is not read by the shader yet.
+            attributes: &wgpu::vertex_attr_array![
+                2 => Float32x2,
+                3 => Float32,
+                4 => Float32,
+                5 => Float32,
+                6 => Uint32,
+                7 => Uint32
+            ],
+        };
+
+        let building_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("buildings"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_building"),
+                compilation_options: Default::default(),
+                buffers: &[Some(mesh_layout), Some(instance_layout)],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(depth_stencil.clone()),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_building"),
+                compilation_options: Default::default(),
+                targets: &color_targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let ground_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ground"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_ground"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(depth_stencil),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_ground"),
+                compilation_options: Default::default(),
+                targets: &color_targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals"),
+            size: size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals_buffer.as_entire_binding(),
+            }],
+        });
+
+        let align = u64::from(device.limits().min_uniform_buffer_offset_alignment);
+        let draw_stride = (size_of::<DrawUniform>() as u64).next_multiple_of(align.max(1));
+        let (draw_buffer, draw_bind_group) =
+            create_draw_buffer(&device, &draw_layout, draw_stride, INITIAL_DRAW_SLOTS);
+
+        let (mesh_v, mesh_i) = box_mesh();
+        let mesh_vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("box vertices"),
+            contents: bytemuck::cast_slice(&mesh_v),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let mesh_indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("box indices"),
+            contents: bytemuck::cast_slice(&mesh_i),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
+        Ok(Self {
+            instance,
+            adapter_info,
+            device,
+            queue,
+            target,
+            size,
+            present_mode,
+            color_format,
+            depth_view,
+            building_pipeline,
+            ground_pipeline,
+            globals_buffer,
+            globals_bind_group,
+            draw_layout,
+            draw_buffer,
+            draw_bind_group,
+            draw_stride,
+            draw_slots: INITIAL_DRAW_SLOTS,
+            draw_scratch: Vec::new(),
+            mesh_vertices,
+            mesh_indices,
+            mesh_index_count: mesh_i.len() as u32,
+            buffers: Vec::new(),
+            lens_blend: 0.0,
+        })
+    }
+
+    /// Blocking form of [`Renderer::new`] for native callers.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_blocking(
+        target: RenderTarget,
+        size: PhysicalSize,
+        options: RendererOptions,
+    ) -> Result<Self, RenderError> {
+        pollster::block_on(Self::new(target, size, options))
+    }
+
+    /// The adapter in use, for benchmark reports.
+    #[must_use]
+    pub fn adapter_info(&self) -> &wgpu::AdapterInfo {
+        &self.adapter_info
+    }
+
+    /// The present mode actually configured, or `None` offscreen.
+    #[must_use]
+    pub fn present_mode(&self) -> Option<wgpu::PresentMode> {
+        self.present_mode
+    }
+
+    /// Current target size in physical pixels.
+    #[must_use]
+    pub fn size(&self) -> PhysicalSize {
+        self.size
+    }
+
+    /// The colour format the pipelines render into.
+    #[must_use]
+    pub fn color_format(&self) -> wgpu::TextureFormat {
+        self.color_format
+    }
+
+    /// Lens blend factor: 0.0 draws set `a` of every instance, 1.0 set `b`.
+    pub fn set_lens_blend(&mut self, blend: f32) {
+        self.lens_blend = blend.clamp(0.0, 1.0);
+    }
+
+    #[must_use]
+    pub fn lens_blend(&self) -> f32 {
+        self.lens_blend
+    }
+
+    /// Resizes the target, in physical pixels. A zero size pauses drawing.
+    pub fn resize(&mut self, size: PhysicalSize) {
+        if size == self.size {
+            return;
+        }
+        self.size = size;
+        self.depth_view = create_depth(&self.device, size);
+        match &mut self.target {
+            Target::Window {
+                surface, config, ..
+            } => {
+                if !size.is_empty() {
+                    config.width = size.width;
+                    config.height = size.height;
+                    surface.configure(&self.device, config);
+                }
+            }
+            Target::Offscreen { texture, view } => {
+                (*texture, *view) = create_offscreen(&self.device, size);
+            }
+        }
+    }
+
+    /// Uploads instances into a new GPU buffer.
+    pub fn upload_instances(&mut self, instances: &[BuildingInstance]) -> BufferId {
+        let contents: &[u8] = if instances.is_empty() {
+            // wgpu rejects zero-sized vertex buffers; keep one empty record.
+            bytemuck::bytes_of(&ZERO_INSTANCE)
+        } else {
+            bytemuck::cast_slice(instances)
+        };
+        let buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("building instances"),
+                contents,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            });
+        let entry = InstanceBuffer {
+            buffer,
+            len: instances.len() as u32,
+        };
+        if let Some(slot) = self.buffers.iter().position(Option::is_none) {
+            self.buffers[slot] = Some(entry);
+            BufferId(slot as u32)
+        } else {
+            self.buffers.push(Some(entry));
+            BufferId((self.buffers.len() - 1) as u32)
+        }
+    }
+
+    /// Overwrites instances starting at index `first` of an uploaded buffer,
+    /// for example to write a new lens set. Returns `false` (and writes
+    /// nothing) if the buffer is unknown or the range does not fit.
+    pub fn write_instances(
+        &mut self,
+        id: BufferId,
+        first: u32,
+        instances: &[BuildingInstance],
+    ) -> bool {
+        let Some(Some(entry)) = self.buffers.get(id.0 as usize) else {
+            return false;
+        };
+        let end = u64::from(first) + instances.len() as u64;
+        if end > u64::from(entry.len) {
+            return false;
+        }
+        if !instances.is_empty() {
+            let offset = u64::from(first) * size_of::<BuildingInstance>() as u64;
+            self.queue
+                .write_buffer(&entry.buffer, offset, bytemuck::cast_slice(instances));
+        }
+        true
+    }
+
+    /// Frees an uploaded buffer. Its id may be reused by a later upload.
+    pub fn remove_instances(&mut self, id: BufferId) {
+        if let Some(slot) = self.buffers.get_mut(id.0 as usize) {
+            *slot = None;
+        }
+    }
+
+    /// Draws one frame: the ground, then each batch as one instanced draw.
+    ///
+    /// Batches with an unknown buffer, an empty range, or a range past the
+    /// end of their buffer are skipped and not counted.
+    pub fn render(&mut self, camera: &MapCamera, batches: &[BuildingBatch]) -> FrameStats {
+        if self.size.is_empty() {
+            return FrameStats::skipped(FrameSkip::ZeroSize);
+        }
+
+        let (surface_texture, view) = match &mut self.target {
+            Target::Window {
+                window,
+                surface,
+                config,
+            } => {
+                let current = surface.get_current_texture();
+                let status = SurfaceStatus::from_wgpu(&current);
+                match surface_action(status) {
+                    SurfaceAction::Render => {}
+                    SurfaceAction::Reconfigure => {
+                        drop(current);
+                        surface.configure(&self.device, config);
+                        return FrameStats::skipped(FrameSkip::Reconfigured);
+                    }
+                    SurfaceAction::Recreate => {
+                        drop(current);
+                        match self
+                            .instance
+                            .create_surface(wgpu::SurfaceTarget::Window(Box::new(window.clone())))
+                        {
+                            Ok(new_surface) => {
+                                *surface = new_surface;
+                                surface.configure(&self.device, config);
+                            }
+                            Err(e) => log_error(&format!("surface lost and not recreated: {e}")),
+                        }
+                        return FrameStats::skipped(FrameSkip::Recreated);
+                    }
+                    SurfaceAction::Skip => {
+                        return FrameStats::skipped(match status {
+                            SurfaceStatus::Occluded => FrameSkip::Occluded,
+                            SurfaceStatus::Timeout => FrameSkip::Timeout,
+                            _ => FrameSkip::Validation,
+                        });
+                    }
+                }
+                let texture = match current {
+                    wgpu::CurrentSurfaceTexture::Success(t) => t,
+                    _ => return FrameStats::skipped(FrameSkip::Validation),
+                };
+                let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
+                    format: Some(self.color_format),
+                    ..Default::default()
+                });
+                (Some(texture), view)
+            }
+            Target::Offscreen { view, .. } => (None, view.clone()),
+        };
+
+        let clock = Stopwatch::start();
+        let (view_proj, eye) = camera.view_proj_relative();
+        self.write_globals(view_proj, camera.distance);
+
+        // Per-draw offsets: slot 0 is the ground, then one per drawn batch.
+        let drawn: Vec<(&BuildingBatch, &InstanceBuffer)> = batches
+            .iter()
+            .filter_map(|b| {
+                let entry = self.buffers.get(b.buffer.0 as usize)?.as_ref()?;
+                (b.instances.start < b.instances.end && b.instances.end <= entry.len)
+                    .then_some((b, entry))
+            })
+            .collect();
+        let slots = drawn.len() as u64 + 1;
+        if slots > self.draw_slots {
+            let new_slots = slots.next_power_of_two();
+            (self.draw_buffer, self.draw_bind_group) =
+                create_draw_buffer(&self.device, &self.draw_layout, self.draw_stride, new_slots);
+            self.draw_slots = new_slots;
+        }
+        let stride = self.draw_stride as usize;
+        self.draw_scratch.clear();
+        self.draw_scratch.resize(slots as usize * stride, 0);
+        let ground_rel = camera_relative(camera.target.extend(0.0), eye);
+        write_slot(&mut self.draw_scratch, 0, stride, ground_rel.to_array());
+        for (i, (batch, _)) in drawn.iter().enumerate() {
+            let rel = camera_relative(batch.origin, eye);
+            write_slot(&mut self.draw_scratch, i + 1, stride, rel.to_array());
+        }
+        self.queue
+            .write_buffer(&self.draw_buffer, 0, &self.draw_scratch);
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
+        let [gr, gg, gb] = ground_linear();
+        let mut stats = FrameStats::default();
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("map"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: gr,
+                            g: gg,
+                            b: gb,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.globals_bind_group, &[]);
+
+            pass.set_pipeline(&self.ground_pipeline);
+            pass.set_bind_group(1, &self.draw_bind_group, &[0]);
+            pass.draw(0..4, 0..1);
+            stats.draw_calls += 1;
+
+            if !drawn.is_empty() {
+                pass.set_pipeline(&self.building_pipeline);
+                pass.set_vertex_buffer(0, self.mesh_vertices.slice(..));
+                pass.set_index_buffer(self.mesh_indices.slice(..), wgpu::IndexFormat::Uint16);
+                let mut bound: Option<BufferId> = None;
+                for (i, (batch, entry)) in drawn.iter().enumerate() {
+                    if bound != Some(batch.buffer) {
+                        pass.set_vertex_buffer(1, entry.buffer.slice(..));
+                        bound = Some(batch.buffer);
+                    }
+                    let offset = ((i + 1) * stride) as u32;
+                    pass.set_bind_group(1, &self.draw_bind_group, &[offset]);
+                    pass.draw_indexed(0..self.mesh_index_count, 0, batch.instances.clone());
+                    stats.draw_calls += 1;
+                    stats.instances += batch.instances.end - batch.instances.start;
+                }
+            }
+        }
+        self.queue.submit([encoder.finish()]);
+        stats.cpu_encode_ms = clock.ms();
+
+        if let Some(texture) = surface_texture {
+            self.queue.present(texture);
+        }
+        stats
+    }
+
+    fn write_globals(&self, view_proj: Mat4, distance: f64) {
+        let [gr, gg, gb] = ground_linear();
+        let light = glam::Vec3::new(0.35, 0.55, 0.76).normalize();
+        let globals = Globals {
+            view_proj: view_proj.to_cols_array_2d(),
+            light_dir: [light.x, light.y, light.z, 0.0],
+            params: [
+                self.lens_blend,
+                PLOT_INSET,
+                (distance * 1000.0).max(10_000.0) as f32,
+                0.0,
+            ],
+            ground: [gr as f32, gg as f32, gb as f32, 1.0],
+        };
+        self.queue
+            .write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
+    }
+
+    /// Reads the offscreen target back as tightly packed RGBA8 sRGB rows, top
+    /// row first. Waits for the GPU. For tests and captures.
+    pub fn read_pixels(&self) -> Result<Vec<u8>, RenderError> {
+        let Target::Offscreen { texture, .. } = &self.target else {
+            return Err(RenderError::NotOffscreen);
+        };
+        let PhysicalSize { width, height } = self.size;
+        if width == 0 || height == 0 {
+            return Ok(Vec::new());
+        }
+        let row = width * 4;
+        let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("read-back"),
+            size: u64::from(padded) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("read-back"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit([encoder.finish()]);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+            let _ = tx.send(result);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| RenderError::ReadBack(e.to_string()))?;
+        rx.recv()
+            .map_err(|e| RenderError::ReadBack(e.to_string()))?
+            .map_err(|e| RenderError::ReadBack(e.to_string()))?;
+
+        let mut out = Vec::with_capacity((row * height) as usize);
+        {
+            let mapped = buffer
+                .get_mapped_range(..)
+                .map_err(|e| RenderError::ReadBack(e.to_string()))?;
+            for y in 0..height as usize {
+                let start = y * padded as usize;
+                out.extend_from_slice(&mapped[start..start + row as usize]);
+            }
+        }
+        buffer.unmap();
+        Ok(out)
+    }
+}
+
+const ZERO_INSTANCE: BuildingInstance = BuildingInstance {
+    local_xy: [0.0; 2],
+    footprint: 0.0,
+    height_a: 0.0,
+    height_b: 0.0,
+    color_a: 0,
+    color_b: 0,
+    flags: 0,
+};
+
+fn write_slot(scratch: &mut [u8], slot: usize, stride: usize, offset: [f32; 3]) {
+    let uniform = DrawUniform {
+        offset: [offset[0], offset[1], offset[2], 0.0],
+    };
+    let start = slot * stride;
+    scratch[start..start + size_of::<DrawUniform>()].copy_from_slice(bytemuck::bytes_of(&uniform));
+}
+
+fn create_draw_buffer(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    stride: u64,
+    slots: u64,
+) -> (wgpu::Buffer, wgpu::BindGroup) {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("per-draw uniforms"),
+        size: stride * slots,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("per-draw uniforms"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &buffer,
+                offset: 0,
+                size: wgpu::BufferSize::new(size_of::<DrawUniform>() as u64),
+            }),
+        }],
+    });
+    (buffer, bind_group)
+}
+
+fn create_depth(device: &wgpu::Device, size: PhysicalSize) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("depth"),
+            size: wgpu::Extent3d {
+                width: size.width.max(1),
+                height: size.height.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn create_offscreen(
+    device: &wgpu::Device,
+    size: PhysicalSize,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("offscreen colour"),
+        size: wgpu::Extent3d {
+            width: size.width.max(1),
+            height: size.height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: OFFSCREEN_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+fn log_error(message: &str) {
+    // No logging dependency yet; stderr is enough for the M0 renderer.
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("atlas-render: {message}");
+    #[cfg(target_arch = "wasm32")]
+    let _ = message;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn box_mesh_has_five_faces_and_no_bottom() {
+        let (v, i) = box_mesh();
+        assert_eq!(v.len(), 20);
+        assert_eq!(i.len(), 30);
+        assert!(v.iter().all(|v| v.normal != [0.0, 0.0, -1.0]));
+    }
+
+    #[test]
+    fn box_mesh_winding_faces_outward() {
+        let (v, i) = box_mesh();
+        for tri in i.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| glam::Vec3::from(v[tri[k] as usize].position));
+            let n = (b - a).cross(c - a).normalize();
+            let expected = glam::Vec3::from(v[tri[0] as usize].normal);
+            assert!((n - expected).length() < 1e-6, "{n} vs {expected}");
+        }
+    }
+
+    #[test]
+    fn present_mode_choice() {
+        use wgpu::PresentMode as P;
+        assert_eq!(
+            PresentModePref::Vsync.choose(&[P::Immediate, P::Fifo]),
+            P::Fifo
+        );
+        assert_eq!(
+            PresentModePref::NoVsync.choose(&[P::Fifo, P::Mailbox]),
+            P::Mailbox
+        );
+        assert_eq!(
+            PresentModePref::NoVsync.choose(&[P::Fifo, P::Mailbox, P::Immediate]),
+            P::Immediate
+        );
+        assert_eq!(PresentModePref::NoVsync.choose(&[P::Fifo]), P::Fifo);
+    }
+
+    #[test]
+    fn uniform_layouts_match_shader() {
+        assert_eq!(size_of::<Globals>(), 112);
+        assert_eq!(size_of::<DrawUniform>(), 16);
+    }
+}
