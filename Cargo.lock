@@ -171,6 +171,10 @@ name = "atlas-core"
 version = "0.0.0"
 
 [[package]]
+name = "atlas-layout"
+version = "0.0.0"
+
+[[package]]
 name = "atlas-render"
 version = "0.0.0"
 dependencies = [

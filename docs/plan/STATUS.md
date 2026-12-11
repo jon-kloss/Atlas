@@ -18,7 +18,6 @@ Last updated: 2026-12-11
 
 | Story | Session | Model | Branch | Started |
 | --- | --- | --- | --- | --- |
-| #5 Synthetic city | `session_014AC4RCGomhBfthqHBNFgRM` | sonnet | `story/5-synthetic-city` (PR #19 open, not yet STORY COMPLETE) | 2026-12-11 |
 | #6 Renderer core | `session_014AC4RCRAZzF9fB9VZBpVmy` | opus | `story/6-renderer-core` (PR #23 open, not yet STORY COMPLETE) | 2026-12-11 |
 | #9 File walk | `session_014AC4RCmYfWGBDhQ5ffWGg9` | sonnet | `story/9-file-walk` | 2026-12-11 |
 
@@ -36,6 +35,7 @@ Bug lane (decision 0021): one fresh bug-fix session at a time, beside the three 
 - #3 Benchmark harness and report format: PR #18, squash-merged 2026-12-11 as 09d589b. CI green on three systems. Review: one important and seven nits, all fixed. Not verified by anyone: the contents of the macOS and Windows selftest reports (CI artifacts could not be downloaded from a session). Sent to the tester as batch 2.
 - #4 Test-repository fetcher: PR #21, squash-merged 2026-12-11 as 97f0c3f. All 12 pins verified against the remotes. linux fetch 22.9 s, 96,080 files, 26 case-colliding paths (cloud container). In test.
 - #20 (bug) Unbounded label in error: PR #22, squash-merged 2026-12-11 as e5b29d1.
+- #5 Synthetic city generator: PR #19, squash-merged 2026-12-11 as b7a816e. New crate `atlas-layout`. 1,000,000 buildings in 4.8 s (release, 4 vCPU cloud container); 1M hash 0x445afe0d04395bb4. Not yet functionally tested: goes in the next test batch with #9.
 
 ## Ready, not started
 
