@@ -11,7 +11,8 @@
 //! timing each, and then `--batches` batches (default 20) of `--batch-size`
 //! random changes (default 1,000), each file named once per batch, timing
 //! each batch. Every change goes through `LiveLayout::apply`, so rule 4
-//! makes room and nothing is refused.
+//! makes room and nothing is refused. Rows `relocate` and `city` time the
+//! single changes where rule 4 moved a container or the city grew.
 
 #[path = "../tests/common/tree.rs"]
 mod tree;
@@ -48,9 +49,20 @@ fn main() {
     let tree = tree::tree(districts, modules_per_district, per_module, seed);
     let layout = survey(&tree);
     let t_survey = t0.elapsed();
+    let rss0 = rss_kib();
     let t1 = Instant::now();
     let mut live = LiveLayout::from_layout(layout, &tree).expect("valid survey");
     let t_build = t1.elapsed();
+    // The layout moved into the live layout, so the difference is roughly
+    // the live layout's own state (maps, occupancy bitmaps, order keys).
+    match (rss0, rss_kib()) {
+        (Some(a), Some(b)) => println!(
+            "resident memory: {:.0} MiB before LiveLayout::from_layout, {:.0} MiB after",
+            a as f64 / 1024.0,
+            b as f64 / 1024.0
+        ),
+        _ => println!("resident memory: not available on this system"),
+    }
     println!(
         "plots {}, containers {}, survey {:.2} s, LiveLayout::from_layout {:.2} s",
         live.plot_count(),
@@ -74,13 +86,23 @@ fn main() {
     g.next = g.ids.iter().map(|i| i.0).max().unwrap_or(0) + 1;
     let names = ["add", "remove", "measure", "rename"];
     let mut times: [Vec<u128>; 4] = Default::default();
+    // Changes where rule 4 moved a container, and those where the city grew.
+    let mut relocating: Vec<u128> = Vec::new();
+    let mut city: Vec<u128> = Vec::new();
     let mut totals = Totals::default();
     for _ in 0..changes {
         let (kind, change) = g.change(&live, &mut BTreeSet::new());
         let t = Instant::now();
         let r = live.apply(std::slice::from_ref(&change));
-        times[kind].push(t.elapsed().as_nanos());
+        let ns = t.elapsed().as_nanos();
+        times[kind].push(ns);
         let r = r.unwrap_or_else(|e| panic!("refused: {e}"));
+        if !r.relocated.is_empty() {
+            relocating.push(ns);
+        }
+        if r.city_grew {
+            city.push(ns);
+        }
         g.applied(&[change], &r);
         totals.add(&r);
     }
@@ -94,6 +116,8 @@ fn main() {
         print_row(names[k], v);
     }
     print_row("all", &mut all);
+    print_row("relocate", &mut relocating);
+    print_row("city", &mut city);
 
     let mut batch_times = Vec::new();
     let mut totals = Totals::default();
@@ -234,4 +258,11 @@ fn print_row(name: &str, v: &mut [u128]) {
         us(p(99)),
         us(v[v.len() - 1])
     );
+}
+
+/// Resident memory of this process in KiB, from `/proc` (Linux only).
+fn rss_kib() -> Option<u64> {
+    let s = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = s.lines().find(|l| l.starts_with("VmRSS:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
 }

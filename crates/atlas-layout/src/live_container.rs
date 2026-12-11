@@ -1155,6 +1155,18 @@ mod tests {
             assert_eq!(l.apply(&rev), Err(want), "reversed {batch:?}");
             assert_eq!(l.layout(), before);
         }
+        // No hidden state changed either: the occupancy matches, and the
+        // same valid batch gives the same result as on an untouched copy.
+        assert!(l.occupancy_matches());
+        let mut fresh = city((20, 20), vec![(10, rect(0, 0, 12, 12), full_module())]);
+        let next = [
+            Change::Add(file(104, 300), NodeId(20)),
+            Change::Measure(NodeId(101), Measure::Lines(60)),
+        ];
+        assert_eq!(l.clone().apply(&next), fresh.apply(&next));
+        let mut a = l.clone();
+        a.apply(&next).unwrap();
+        assert_eq!(a.layout(), fresh.layout());
         // A rename and an edit of one file go together.
         l.apply(&[
             Change::Measure(NodeId(100), Measure::Lines(1)),
