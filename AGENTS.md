@@ -68,6 +68,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Format check | `cargo fmt --all -- --check` | yes |
 | Licence check | `cargo deny check` | yes |
 | Benchmarks | `cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>]` | yes (`selftest` only; real suites come with #8, #10, #12, #14) |
+| Test repositories | `cargo run --release -p atlas-testrepos -- fetch [name...] [--all] [--dir <path>]`; also `list`, `verify-pins`. Manifest: `testdata/repos.toml`. Default folder: `$ATLAS_TEST_REPOS`, else the OS cache folder; never inside the repo | yes |
 
 ## Conventions
 
