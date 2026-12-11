@@ -143,7 +143,9 @@ pub mod commands {
         // Each transport's passes start with its page load, so start-up and
         // the previous transport's reload are not counted (#50).
         if let Some(b) = &state.bench {
-            let _ = lock(b).frame_log.take();
+            let b = lock(b);
+            let _ = b.frame_log.take();
+            b.frame_log.reset_ready();
             let _ = state.queue.take_handler_log();
         }
         state.config()
@@ -170,7 +172,7 @@ pub mod commands {
     }
 
     /// Bench mode: whether the window is visible to the system (it drew
-    /// several frames in a row without being occluded), so a transport's
+    /// several frames in a row, none occluded, minimised or timed out), so a transport's
     /// measurement may start (#50). Always true outside bench mode.
     #[tauri::command]
     pub fn input_window_ready(state: State<'_, InputState>) -> bool {
@@ -193,6 +195,22 @@ pub mod commands {
         }
         eprintln!("atlas input bench: {reason}; no report was written");
         app.exit(1);
+        Ok(())
+    }
+
+    /// Bench mode: the window is visible and this transport's measurement
+    /// starts. Drops what was logged while the page waited (render passes,
+    /// events such as the click that raised the window, handler times), so
+    /// the transport's numbers cover the measurement only (#50).
+    #[tauri::command]
+    pub fn input_bench_begin(state: State<'_, InputState>) -> Result<(), String> {
+        let Some(bench) = &state.bench else {
+            return Err("not in bench mode".into());
+        };
+        state.queue.promote();
+        let _ = state.queue.take_log();
+        let _ = state.queue.take_handler_log();
+        let _ = lock(bench).frame_log.take();
         Ok(())
     }
 

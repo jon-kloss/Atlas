@@ -96,7 +96,6 @@ export async function runBench(
   hooks: BenchHooks,
 ): Promise<void> {
   const stats = new SendStats();
-  fwd.stats = stats;
   const step = timerStep();
   const clock: ClockSample[] = [];
   const label = `Input benchmark, transport ${transport} (${cfg.index + 1} of ${cfg.count})`;
@@ -118,6 +117,10 @@ export async function runBench(
     });
     return;
   }
+  // The measurement starts here: the shell drops what it logged during the
+  // wait (passes, events, handler times) and the page starts counting.
+  await invoke("input_bench_begin");
+  fwd.stats = stats;
   await clockBurst(clock);
   // Time the page spends hidden (#50): a hidden page's timers are throttled.
   let hiddenMs = 0;

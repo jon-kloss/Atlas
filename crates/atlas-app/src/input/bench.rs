@@ -81,14 +81,21 @@ impl FrameLog {
     }
 
     /// Records one render pass's outcome for [`FrameLog::window_ready`]: a
-    /// drawn frame counts, an occluded skip starts over, other skips leave
-    /// the count as it is.
-    pub fn note_frame(&self, drawn: bool, occluded: bool) {
-        if occluded {
+    /// drawn frame counts, a skip that means the window cannot be seen
+    /// (occluded, minimised, timed out) starts over, other skips (a resize)
+    /// leave the count as it is.
+    pub fn note_frame(&self, drawn: bool, unseen: bool) {
+        if unseen {
             self.drawn_in_a_row.store(0, Ordering::Relaxed);
         } else if drawn {
             self.drawn_in_a_row.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    /// Starts the readiness count again (each transport's page load), so a
+    /// transport never starts on frames drawn before it.
+    pub fn reset_ready(&self) {
+        self.drawn_in_a_row.store(0, Ordering::Relaxed);
     }
 
     /// The window is visible to the system: it drew [`READY_FRAMES`] frames
@@ -470,8 +477,15 @@ mod tests {
         assert!(!log.window_ready());
         log.note_frame(true, false);
         assert!(log.window_ready());
-        // Occluded: start over.
+        // Occluded, minimised or timed out: start over.
         log.note_frame(false, true);
+        assert!(!log.window_ready());
+        for _ in 0..READY_FRAMES {
+            log.note_frame(true, false);
+        }
+        assert!(log.window_ready());
+        // A new transport's page load: frames from before do not count.
+        log.reset_ready();
         assert!(!log.window_ready());
     }
 

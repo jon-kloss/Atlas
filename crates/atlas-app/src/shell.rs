@@ -359,6 +359,7 @@ pub fn run(mut options: Options) {
             commands::input_bench_part,
             commands::input_window_ready,
             commands::input_bench_abort,
+            commands::input_bench_begin,
         ])
         .setup(move |app| {
             let state = setup(
@@ -1462,7 +1463,10 @@ impl MainThreadState {
         }
         self.frame_log.note_frame(
             stats.skipped.is_none(),
-            stats.skipped == Some(FrameSkip::Occluded),
+            matches!(
+                stats.skipped,
+                Some(FrameSkip::Occluded | FrameSkip::ZeroSize | FrameSkip::Timeout)
+            ),
         );
         // Drawing again does not help until the window is resized.
         self.stalled = matches!(
