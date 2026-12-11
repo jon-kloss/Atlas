@@ -2,13 +2,23 @@
 
 One JSON file per suite per machine, produced by `atlas-bench` (decision 0015).
 
+## Before the first run
+
+Once per machine, from [Tauri 2's prerequisites page](https://v2.tauri.app/start/prerequisites/) (read from its source in `tauri-apps/tauri-docs`, branch `v2`, on 2026-12-11) and this repository:
+
+- git, and Rust through rustup. The toolchain in `rust-toolchain.toml` installs itself. On Windows pick the MSVC host triple (`x86_64-pc-windows-msvc`) in the rustup dialog, or run `rustup default stable-msvc` if Rust is already installed.
+- Node.js (the LTS release; CI uses 22) and pnpm 10.28.0 (`corepack enable`, or install pnpm directly), then `pnpm --dir ui install --frozen-lockfile` from the repository root. Only the shell and web map runs need these; `atlas-bench frame` and `index` do not.
+- macOS: the Xcode Command Line Tools (`xcode-select --install`); Tauri's page says they are enough when only desktop apps are built, full Xcode otherwise. The page lists macOS 10.15 as its minimum, not stricter than the SDD's.
+- Windows: the Microsoft C++ Build Tools with the "Desktop development with C++" workload, and the WebView2 runtime. WebView2 is already installed on Windows 10 from version 1803 and on later versions. Not confirmed by that page: whether a full Visual Studio install can stand in for the Build Tools.
+- Not confirmed: minimum Xcode version, minimum Rust version.
+
 ## Run
 
 ```
 cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>]
 ```
 
-- `<suite>` is a registered suite: `selftest` proves the harness works; `frame` and `index` are M0 gate suites (`input` comes later). `shell-frame` is not an `atlas-bench` suite: it runs inside the shell, see below.
+- `<suite>` is a registered suite: `selftest` proves the harness works; `frame` and `index` are M0 gate suites run by `atlas-bench`. `input` (a gate row), `shell-frame` and `webmap-frame` are not `atlas-bench` suites: they run inside the shell (`atlas-app --bench ...`), see below.
 - `--host-label` is required: 1 to 32 characters from `a-z`, `0-9` and `-`. Pick a label for the machine, such as `m1-mac` or `win-6700xt`. **Never the real hostname.**
 - `--out` defaults to this folder (`docs/reports/m0`) when run inside the workspace, otherwise the current folder.
 
@@ -39,7 +49,7 @@ Walks, hashes, parses with tree-sitter and runs one symbol query per parsed file
    It prints the folder (default: the OS cache folder, or `$ATLAS_TEST_REPOS`). On macOS and Windows some file names collide by case; the walk then sees a few files fewer than the 96,076 seen on Linux.
 2. **Cold run.** Empty the file cache first, then run once with `--cold`:
    - macOS: `sudo purge`
-   - Windows: reboot, then run before opening anything else.
+   - Windows: reboot, then run before opening anything else. Run the already built `target\release\atlas-bench.exe` (from `cargo build --release -p atlas-bench` before the reboot) instead of `cargo run`, so nothing rebuilds and warms the cache: `target\release\atlas-bench.exe index --host-label <label> --repo <path-to-linux> --cold`.
    - Linux: `sync; echo 3 | sudo tee /proc/sys/vm/drop_caches`
 
    `cargo run --release -p atlas-bench -- index --host-label <label> --repo <path-to-linux> --cold`
@@ -117,9 +127,9 @@ cargo run --release -p atlas-bench -- gate [--dir docs/reports/m0] [--out docs/r
 
 ### Steps for Jon after the runs
 
-1. Put the report JSON files and the filled-in `overlay-<os>.md` result files in `docs/reports/m0/` (the benchmarks write there by default). Do not commit the `*-times.csv` files if they are large; the gate command ignores them.
+1. Put the report JSON files and the filled-in `overlay-<os>.md` result files in `docs/reports/m0/` (the benchmarks write there by default). An overlay row counts only when its `Host label` line holds the exact label from `hosts.toml`, a report from that label on that system exists, and the `Verdict` line keeps its form with one word (`yes`, `partly` or `no`) in place of the choices (see `overlay-run.md`). Commit the JSON files; the `*-times.csv` files are optional (they can be large) and the gate command ignores them.
 2. Check `hosts.toml` lists each host label you used (the labels in it, `m1-mac` and `win-6700xt`, are examples: change them to the labels you really used): `role = "m1-reference"` for the M1 Mac, `role = "other"` for the Windows desktop. A label that is not listed fills no row. Add an `intel-reference` entry only if an integrated-Intel laptop is ever measured.
-3. Run the command above. It prints a one-line summary and rewrites the generated part of `GATE.md`.
+3. Run the command above. It prints a one-line summary and rewrites the generated part of `GATE.md`. A JSON file in the folder that cannot be read as a report (truncated, not a report) produces a WARNING at the top of the generated part and on stderr, and `--require-complete` fails; its rows read missing until it is restored or the benchmark is re-run. A `--hosts` path that does not exist, or an `--out` folder that does not exist, is an error.
 
 ### How rows are filled
 

@@ -17,7 +17,7 @@ Story #11. How to run and what to look for: `overlay-run.md`.
 
 ## What was run
 
-Dev build, and the release executable `target/release/atlas-app.exe`, each with `--layering child` and `--layering content`.
+Dev build, and the bundled executable (`pnpm --dir ui tauri build --bundles nsis`, then `target\release\atlas-app.exe`, see `overlay-run.md`), each with `--layering child` and `--layering content`.
 
 ## Start-up facts
 

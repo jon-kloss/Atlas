@@ -47,6 +47,8 @@ pnpm --dir ui tauri build --bundles app        # macOS
 pnpm --dir ui tauri build --bundles nsis       # Windows
 ```
 
+Build the WebAssembly module (`pnpm --dir ui webmap:wasm`, see [`webmap.md`](webmap.md)) **before** the bundle if the web map will also be run, and rebuild the bundle after any change to `ui/`: a bundle embeds `ui/dist` as it was at build time, and `target/release/atlas-app` is replaced by whichever of `cargo run --release` and `pnpm --dir ui tauri build` ran last (a `cargo run --release` build needs the dev server and is not the bundled build).
+
 Then, from the repository root, so the report lands in `docs/reports/m0`:
 
 ```
@@ -56,7 +58,7 @@ target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-labe
 target\release\atlas-app.exe --bench input --host-label win-6700xt
 ```
 
-Bench mode forces overlay layout (decision 0009), and `--layout docked` is refused with it. Add `--layering content` if only content mode composites on that machine. The run takes about 3 minutes and closes the window when it is done:
+Bench mode forces overlay layout (decision 0009), and `--layout docked` is refused with it. Run the layering mode that composites on that machine (known from the overlay run in [`overlay-run.md`](overlay-run.md); default `child`, add `--layering content` if only content mode composites). The report is always `<label>-input.json`, so a second run in the other mode overwrites the first. To keep both, use a second host label for the other mode (for example `m1-mac-content`) and add it to `hosts.toml`; the gate then shows it as an additional machine only if its role is `other`. The run takes about 3 minutes and closes the window when it is done:
 
 1. It builds the 1,000,000-building city (a few seconds). The window must be visible and in front the whole time.
 2. For each transport in turn (`invoke`, then `post-message`, then `websocket`) a panel at the bottom asks for **20 seconds of real input**: move the mouse, drag with each button, scroll, and press the arrows, W A S D, + -, Q E and R F. Keep the pointer over the map, not over a panel.

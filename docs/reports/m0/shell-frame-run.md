@@ -6,12 +6,15 @@ Not verified by the session that wrote it: the session had no GPU, display, macO
 
 Do this after the bare run of `frame` (#8) on the same machine, under the same conditions: plug in power, close other apps, turn off Low Power Mode on the Mac, use a Balanced or High performance plan on Windows. Do not touch the mouse or move, cover or minimise the window during the run.
 
-1. `git pull`, then `pnpm --dir ui install --frozen-lockfile` and `pnpm --dir ui build`.
-2. Run, then leave the machine alone (about 5 to 10 minutes: city generation, then four passes of 3,600 frames):
+1. `git pull`, then `pnpm --dir ui install --frozen-lockfile`.
+2. Start the web layer's dev server in a **second terminal** and leave it running for the whole run: `pnpm --dir ui dev`. (`cargo run --release -p atlas-app` is built without Tauri's `custom-protocol` feature, so it loads the page from this server, not from `ui/dist`. Without the server the run fails after 30 seconds.)
+3. In the first terminal, from the repository root, run, then leave the machine alone (about 5 to 10 minutes: city generation, then four passes of 3,600 frames):
    - macOS: `cargo run --release -p atlas-app -- --bench shell-frame --host-label m1-mac`
    - Windows: `cargo run --release -p atlas-app -- --bench shell-frame --host-label win-6700xt`
-3. If it is not known yet which layering works on the machine, run it again with `--layering content` and `--host-label m1-mac-content` (or `win-6700xt-content`) and say which one showed the panels.
-4. The files land in `docs/reports/m0/`: `<label>-shell-frame.json` and `<label>-shell-frame-times.csv`. Commit both to a branch named `reports/<label>-shell-frame` and push, or attach them to issue #15.
+
+   Alternative with no dev server: build the bundle with `pnpm --dir ui tauri build --bundles app` (macOS) or `--bundles nsis` (Windows) and run the bundled executable (paths in [`input-run.md`](input-run.md), section 2) with the same `--bench shell-frame ...` options.
+4. If it is not known yet which layering works on the machine, run it again with `--layering content` and `--host-label m1-mac-content` (or `win-6700xt-content`) and say which one showed the panels. Add the extra label to `hosts.toml` if it should appear in the gate report.
+5. The files land in `docs/reports/m0/`: `<label>-shell-frame.json` and `<label>-shell-frame-times.csv`. Commit both to a branch named `reports/<label>-shell-frame` and push, or attach them to issue #15.
 
 ## Checklist while it runs
 

@@ -37,7 +37,7 @@ target/release/bundle/macos/Atlas.app/Contents/MacOS/* --overlay-check
 target/release/bundle/macos/Atlas.app/Contents/MacOS/* --overlay-check --layering content
 ```
 
-The release executable without an installer is `target/release/atlas-app` (`atlas-app.exe` on Windows) and takes the same options.
+`target/release/atlas-app` (`atlas-app.exe` on Windows) is the executable of the **last** build that ran: after `pnpm --dir ui tauri build` it is the bundled one, which embeds `ui/dist` as it was at build time (rebuild the bundle after changing `ui/`). After `cargo run --release -p atlas-app` it is a build that loads the page from the dev server, so it needs `pnpm --dir ui dev` running in a second terminal; do not use it as the bundled build.
 
 ## Options
 
@@ -64,3 +64,13 @@ For each layering mode:
 8. **Failure modes to name if seen**: the city covers the panels; only the panels show over black, white or the desktop; the window is see-through to the desktop.
 
 Paste the start-up `atlas overlay-check:` line and one frame-count line into the report. Frame rates in these lines are paced by vsync and a wake-up timer; they are not benchmarks.
+
+## Filling in the result file
+
+`atlas-bench gate` counts an overlay row only when all three hold:
+
+- the `Host label` line in the machine table holds the exact label from `hosts.toml` (for example `m1-mac`), not a description;
+- a report from that label, on that operating system, exists in this folder (for example `m1-mac-frame.json` or `m1-mac-input.json`);
+- the `Verdict` line keeps its form, `Overlay works on <system>: <word>`, with exactly one word in place of the choices: `yes`, `partly` or `no`. Text after that word is kept as a note; the template text `yes / no / partly` reads as not filled in.
+
+Anything else reads as missing or not valid in `GATE.md`.

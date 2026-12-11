@@ -14,8 +14,8 @@ The three ways of drawing the same 1,000,000-building city, flying the same 3,60
 
 | Measure | Native bare (#8) | Native under overlay (#14) | In webview (#16) |
 | --- | --- | --- | --- |
-| Report, M1 Mac | `m1-mac-frame.json`: not measured | not measured (#14 not merged) | `m1-mac-webmap-frame.json`: not measured |
-| Report, Windows RX 6700 XT | `win-6700xt-frame.json`: not measured | not measured (#14 not merged) | `win-6700xt-webmap-frame.json`: not measured |
+| Report, M1 Mac | `m1-mac-frame.json`: not measured | `m1-mac-shell-frame.json`: not measured | `m1-mac-webmap-frame.json`: not measured |
+| Report, Windows RX 6700 XT | `win-6700xt-frame.json`: not measured | `win-6700xt-shell-frame.json`: not measured | `win-6700xt-webmap-frame.json`: not measured |
 | Graphics API | Metal / DX12 | Metal / DX12 | WebGPU or WebGL2 (`params.backend`) |
 | Vsync | off (present mode in report) | off where allowed | **always on**: the browser paces frames |
 | Frame time, p99 and max | `frame_ms.window` | (#14) | `frame_interval_ms`: cannot go below the display period, see below |

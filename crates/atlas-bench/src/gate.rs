@@ -211,7 +211,11 @@ pub fn load(dir: &Path, hosts_path: Option<&Path>) -> Result<Inputs> {
     let hosts_file = hosts_path.map_or_else(|| dir.join("hosts.toml"), Path::to_path_buf);
     match std::fs::read_to_string(&hosts_file) {
         Ok(text) => inputs.hosts = Hosts::parse(&text)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => inputs.hosts_missing = true,
+        // The default `hosts.toml` may be absent (a warning); a path the caller
+        // named must exist.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && hosts_path.is_none() => {
+            inputs.hosts_missing = true;
+        }
         Err(e) => return Err(e).with_context(|| format!("reading {}", hosts_file.display())),
     }
     Ok(inputs)
@@ -340,7 +344,12 @@ impl Gate {
     /// in the sense of "measured"; they only do not block `--require-complete`.
     pub fn is_complete(&self) -> bool {
         let c = self.counts();
-        c.fail + c.inconclusive + c.not_valid + c.missing == 0
+        c.fail + c.inconclusive + c.not_valid + c.missing == 0 && self.skipped.is_empty()
+    }
+
+    /// Warnings, in the order they are shown at the top of the generated part.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// One line with every count.
@@ -841,6 +850,14 @@ pub fn build(inputs: &Inputs) -> Gate {
         );
     }
 
+    // A JSON file that cannot be read as a report must not look like a run
+    // that never happened.
+    for f in &inputs.skipped {
+        warnings.push(format!(
+            "`{f}` could not be read as a report (unreadable, truncated or not a report). Its rows read missing; re-run the benchmark or restore the file."
+        ));
+    }
+
     // Reports that count: not a self-test, and from a host listed in hosts.toml.
     let mut ignored = Vec::new();
     let mut counted: Vec<&Loaded> = Vec::new();
@@ -1073,7 +1090,8 @@ pub fn build(inputs: &Inputs) -> Gate {
                     )
                 })
                 .for_each(&mut add),
-            "shell-frame" | "webmap-frame" => r
+            "webmap-frame" => r.measurements.iter().for_each(&mut add),
+            "shell-frame" => r
                 .measurements
                 .iter()
                 .filter(|m| m.id.starts_with("frame_ms"))
@@ -1192,9 +1210,9 @@ pub fn render(gate: &Gate) -> String {
         s,
         "Rows that read `missing` were not measured. They are not passing. {}\n",
         if gate.is_complete() {
-            "Nothing is failing, inconclusive, not valid or missing without being an accepted gap."
+            "Nothing is failing, inconclusive, not valid or missing without being an accepted gap, and every JSON file was read."
         } else {
-            "The gate is **not complete**: see the rows marked in bold."
+            "The gate is **not complete**: see the warnings and the rows marked in bold."
         }
     );
     if c.accepted_missing > 0 {
@@ -1427,8 +1445,10 @@ pub fn write(gate: &Gate, out: &Path) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => skeleton(&generated),
         Err(e) => return Err(e).with_context(|| format!("reading {}", out.display())),
     };
-    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty())
+        && !dir.is_dir()
+    {
+        bail!("the folder for --out does not exist: {}", dir.display());
     }
     // Write beside the target and rename, so an interrupted write cannot
     // truncate the hand-written sections.

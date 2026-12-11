@@ -152,10 +152,15 @@ fn run_gate() -> Result<ExitCode> {
     let inputs = atlas_bench::gate::load(&dir, cli.hosts.as_deref())?;
     let gate = atlas_bench::gate::build(&inputs);
     atlas_bench::gate::write(&gate, &out)?;
+    for w in gate.warnings() {
+        eprintln!("WARNING: {w}");
+    }
     println!("{}", gate.summary());
     println!("wrote {}", out.display());
     if cli.require_complete && !gate.is_complete() {
-        eprintln!("gate is not complete: failing, inconclusive, not valid or missing rows remain");
+        eprintln!(
+            "gate is not complete: failing, inconclusive, not valid or missing rows or unreadable report files remain"
+        );
         return Ok(ExitCode::FAILURE);
     }
     Ok(ExitCode::SUCCESS)
