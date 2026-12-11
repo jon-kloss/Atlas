@@ -38,7 +38,7 @@ pub mod suites;
 
 pub use report::{
     Budget, Comparison, GpuInfo, HostInfo, Measurement, Report, SCHEMA_VERSION, Verdict,
-    validate_host_label,
+    validate_host_label, verdict_with_error,
 };
 pub use stats::Stats;
 

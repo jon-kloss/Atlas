@@ -1,0 +1,142 @@
+// The forwarded input record: one DOM event, 40 bytes, little-endian.
+// Layout and meaning: crates/atlas-app/src/input/message.rs. Both sides are
+// tested against the same bytes in fixture.json.
+
+export const VERSION = 1;
+export const LEN = 40;
+
+export const Flag = {
+  shift: 1,
+  ctrl: 2,
+  alt: 4,
+  meta: 8,
+  repeat: 16,
+  synthetic: 32,
+} as const;
+
+export const BUTTON_NONE = 255;
+
+export const Kind = {
+  pointerdown: 1,
+  pointermove: 2,
+  pointerup: 3,
+  pointercancel: 4,
+  wheel: 5,
+  keydown: 6,
+  keyup: 7,
+} as const;
+export type KindName = keyof typeof Kind;
+
+export const TransportId = {
+  invoke: 0,
+  "post-message": 1,
+  websocket: 2,
+} as const;
+export type TransportName = keyof typeof TransportId;
+
+/** The keys the camera reacts to (SDD 17.2); everything else is 0. */
+export const Key = {
+  other: 0,
+  up: 1,
+  down: 2,
+  left: 3,
+  right: 4,
+  zoomIn: 5,
+  zoomOut: 6,
+  rotateLeft: 7,
+  rotateRight: 8,
+  tiltUp: 9,
+  tiltDown: 10,
+  home: 11,
+} as const;
+
+export interface InputRecord {
+  kind: KindName;
+  button: number;
+  buttons: number;
+  flags: number;
+  transport: number;
+  key: number;
+  seq: number;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  /** Page clock when the handler started, ms. */
+  tJs: number;
+}
+
+/**
+ * Maps a keyboard event to a camera key. Arrows, + and - and Home by the
+ * character, W A S D, Q E and R F by their position, so they work on any
+ * layout.
+ */
+export function keyOf(e: { key: string; code: string }): number {
+  switch (e.key) {
+    case "ArrowUp":
+      return Key.up;
+    case "ArrowDown":
+      return Key.down;
+    case "ArrowLeft":
+      return Key.left;
+    case "ArrowRight":
+      return Key.right;
+    case "+":
+    case "=":
+      return Key.zoomIn;
+    case "-":
+    case "_":
+      return Key.zoomOut;
+    case "Home":
+      return Key.home;
+  }
+  switch (e.code) {
+    case "KeyW":
+      return Key.up;
+    case "KeyS":
+      return Key.down;
+    case "KeyA":
+      return Key.left;
+    case "KeyD":
+      return Key.right;
+    case "NumpadAdd":
+      return Key.zoomIn;
+    case "NumpadSubtract":
+      return Key.zoomOut;
+    case "KeyQ":
+      return Key.rotateLeft;
+    case "KeyE":
+      return Key.rotateRight;
+    case "KeyR":
+      return Key.tiltUp;
+    case "KeyF":
+      return Key.tiltDown;
+  }
+  return Key.other;
+}
+
+export function encode(r: InputRecord, out: Uint8Array = new Uint8Array(LEN)): Uint8Array {
+  const v = new DataView(out.buffer, out.byteOffset, LEN);
+  v.setUint8(0, VERSION);
+  v.setUint8(1, Kind[r.kind]);
+  v.setUint8(2, r.button & 0xff);
+  v.setUint8(3, r.buttons & 0xff);
+  v.setUint8(4, r.flags & 0xff);
+  v.setUint8(5, r.transport & 0xff);
+  v.setUint16(6, r.key, true);
+  v.setUint32(8, r.seq >>> 0, true);
+  v.setFloat32(12, r.x, true);
+  v.setFloat32(16, r.y, true);
+  v.setFloat32(20, r.dx, true);
+  v.setFloat32(24, r.dy, true);
+  v.setUint32(28, 0, true);
+  v.setFloat64(32, r.tJs, true);
+  return out;
+}
+
+/** Report grouping of a record kind (decision 0006: pointer, wheel, key). */
+export function eventKind(kind: KindName): "pointer" | "wheel" | "key" {
+  if (kind === "wheel") return "wheel";
+  if (kind === "keydown" || kind === "keyup") return "key";
+  return "pointer";
+}

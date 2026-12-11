@@ -91,12 +91,51 @@ fn content_security_policy_is_strict() {
     let config = config();
     let security = &config["app"]["security"];
     let csp = security["csp"].as_str().expect("app.security.csp is set");
-    assert_strict_csp(csp, &[]);
-    // The dev policy may only add the local Vite dev server's socket.
+    // Tauri's own IPC origins (`invoke` fetches `ipc://localhost` on macOS
+    // and Linux, `http://ipc.localhost` on Windows), in connect-src only.
+    let ipc = ["ipc:", "http://ipc.localhost"];
+    assert_strict_csp(csp, &ipc);
+    // The dev policy may also add the local Vite dev server's socket.
     let dev = security["devCsp"]
         .as_str()
         .expect("app.security.devCsp is set");
-    assert_strict_csp(dev, &["ws://localhost:5173"]);
+    assert_strict_csp(
+        dev,
+        &["ipc:", "http://ipc.localhost", "ws://localhost:5173"],
+    );
+    assert!(
+        !csp.contains("ws:"),
+        "production CSP has no WebSocket source: {csp}"
+    );
+    for policy in [csp, dev] {
+        for (name, sources) in csp_directives(policy) {
+            if name != "connect-src" {
+                assert!(
+                    !sources.iter().any(|s| ipc.contains(&s.as_str())),
+                    "{name} allows IPC: {policy}"
+                );
+            } else {
+                for s in ipc {
+                    assert!(
+                        sources.iter().any(|x| x == s),
+                        "connect-src lacks {s}: {policy}"
+                    );
+                }
+            }
+        }
+        // The WebSocket input transport is added at run time only when it
+        // is selected (#12), never in the file.
+        assert!(!policy.contains("127.0.0.1"), "{policy}");
+        let ws: Vec<&str> = policy
+            .split_whitespace()
+            .filter(|t| t.starts_with("ws:") || t.starts_with("wss:"))
+            .collect();
+        assert!(
+            ws.iter()
+                .all(|t| t.trim_end_matches(';') == "ws://localhost:5173"),
+            "no WebSocket source in tauri.conf.json beyond the dev server: {policy}"
+        );
+    }
     assert_ne!(
         security["dangerousDisableAssetCspModification"], true,
         "Tauri must keep adding nonces and hashes"
@@ -121,7 +160,9 @@ fn no_remote_origins() {
     assert!(!tokens.is_empty(), "the dev URL at least is a URL");
     for t in tokens {
         let t = t.trim_end_matches(';');
-        let local = t.starts_with("http://localhost:") || t.starts_with("ws://localhost:");
+        let local = t.starts_with("http://localhost:")
+            || t.starts_with("ws://localhost:")
+            || t == "http://ipc.localhost";
         assert!(local, "remote origin in tauri.conf.json: {t}");
     }
     assert!(
@@ -134,6 +175,22 @@ fn no_remote_origins() {
         "no IPC access for any origin in M0"
     );
     assert!(config["plugins"].as_object().is_none_or(|p| p.is_empty()));
+}
+
+#[test]
+fn page_is_cross_origin_isolated() {
+    // #12: without isolation WebKit rounds performance.now() to 1 ms.
+    let config = config();
+    let headers = &config["app"]["security"]["headers"];
+    assert_eq!(headers["Cross-Origin-Opener-Policy"], "same-origin");
+    assert_eq!(headers["Cross-Origin-Embedder-Policy"], "require-corp");
+    let vite = std::fs::read_to_string(ui_dir().join("vite.config.ts")).expect("vite config");
+    for h in [
+        "\"Cross-Origin-Opener-Policy\": \"same-origin\"",
+        "\"Cross-Origin-Embedder-Policy\": \"require-corp\"",
+    ] {
+        assert!(vite.contains(h), "the dev server sends {h} too");
+    }
 }
 
 #[test]

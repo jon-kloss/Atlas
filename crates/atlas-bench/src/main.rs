@@ -117,8 +117,12 @@ fn run() -> Result<()> {
             Verdict::Pass => "PASS",
             Verdict::Fail => "FAIL",
             Verdict::NoBudget => "----",
+            Verdict::Inconclusive => "INCONCLUSIVE",
         };
-        println!("{tag} {} = {:.3} {}", m.id, m.value, m.unit);
+        match m.error {
+            Some(e) => println!("{tag} {} = {:.3} ± {e:.3} {}", m.id, m.value, m.unit),
+            None => println!("{tag} {} = {:.3} {}", m.id, m.value, m.unit),
+        }
     }
     println!("wrote {}", path.display());
     Ok(())

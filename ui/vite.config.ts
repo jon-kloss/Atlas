@@ -13,6 +13,12 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     host: "localhost",
+    // Cross-origin isolation, as tauri.conf.json sends for the bundled page:
+    // without it WebKit rounds performance.now() to 1 ms (#12).
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    },
   },
   build: {
     outDir: "dist",

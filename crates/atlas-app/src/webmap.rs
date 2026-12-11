@@ -312,6 +312,7 @@ fn write_report(
             Verdict::Pass => "PASS",
             Verdict::Fail => "FAIL",
             Verdict::NoBudget => "----",
+            Verdict::Inconclusive => "INCONCLUSIVE",
         };
         println!("{tag} {} = {:.3} {}", m.id, m.value, m.unit);
     }

@@ -18,7 +18,7 @@ cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>]
 
 ## Contents
 
-The schema lives in `crates/atlas-bench/src/report.rs` (`schema_version` 1): commit, suite, host label, start time (UTC), OS, CPU, cores and memory, optional GPU and surface facts, suite parameters, measurements (value, unit, optional budget, optional statistics, verdict) and notes. Percentiles use the nearest-rank method.
+The schema lives in `crates/atlas-bench/src/report.rs` (`schema_version` 2; version 1 files still read, with no error bounds): commit, suite, host label, start time (UTC), OS, CPU, cores and memory, optional GPU and surface facts, suite parameters, measurements (value, unit, optional budget, optional statistics, verdict, optional error bound) and notes. Percentiles use the nearest-rank method. Verdicts are `pass`, `fail`, `no_budget` and, since version 2, `inconclusive`: a value whose error bound straddles the limit (#12).
 
 ## Exit code
 
@@ -88,3 +88,7 @@ If the window cannot be 2560 by 1440 on this display, the report says so, gives 
 ## `webmap-frame` (decision 0016, informational)
 
 The same path flown by the renderer compiled to WebAssembly inside the webview, run by `atlas-app --bench webmap-frame --host-label <label>`, not by `atlas-bench`. Every measurement is `no_budget`. Files: `<label>-webmap-frame.json` and `<label>-webmap-frame-times.csv`. Steps, report contents and WebGPU availability per webview: [`webmap.md`](webmap.md). Side-by-side with the native runs: [`webmap-comparison.md`](webmap-comparison.md).
+
+## `input` suite (M0 gate: forwarded input within 4 ms)
+
+Runs inside the shell, not in `atlas-bench`, because it needs the webview: `atlas-app --bench input --host-label <label>` writes `<label>-input.json`. Steps, options, what the report holds and what to check by hand: [`input-run.md`](input-run.md).

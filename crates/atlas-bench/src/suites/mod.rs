@@ -4,6 +4,7 @@ use crate::Suite;
 
 pub mod frame;
 pub mod index;
+pub mod input;
 pub mod selftest;
 pub mod webmap;
 
@@ -12,6 +13,7 @@ pub fn all() -> Vec<&'static dyn Suite> {
     vec![
         &frame::Frame,
         &index::Index,
+        &input::Input,
         &selftest::SelfTest,
         // New suites: add one line here, e.g. `&input::Input,`.
     ]
