@@ -106,3 +106,26 @@ The same path flown by the renderer compiled to WebAssembly inside the webview, 
 ## `input` suite (M0 gate: forwarded input within 4 ms)
 
 Runs inside the shell, not in `atlas-bench`, because it needs the webview: `atlas-app --bench input --host-label <label>` writes `<label>-input.json`. Steps, options, what the report holds and what to check by hand: [`input-run.md`](input-run.md).
+
+## Gate report (#15)
+
+`GATE.md` puts every M0 gate number beside its budget, the machine it came from and whether it was measured or is still missing. The part between the markers is generated; the sections after it are written by hand and survive regeneration.
+
+```
+cargo run --release -p atlas-bench -- gate [--dir docs/reports/m0] [--out docs/reports/m0/GATE.md] [--hosts <hosts.toml>] [--require-complete]
+```
+
+### Steps for Jon after the runs
+
+1. Put the report JSON files and the filled-in `overlay-<os>.md` result files in `docs/reports/m0/` (the benchmarks write there by default). Do not commit the `*-times.csv` files if they are large; the gate command ignores them.
+2. Check `hosts.toml` lists each host label you used (the labels in it, `m1-mac` and `win-6700xt`, are examples: change them to the labels you really used): `role = "m1-reference"` for the M1 Mac, `role = "other"` for the Windows desktop. A label that is not listed fills no row. Add an `intel-reference` entry only if an integrated-Intel laptop is ever measured.
+3. Run the command above. It prints a one-line summary and rewrites the generated part of `GATE.md`.
+
+### How rows are filled
+
+- Frame and index rows are filled only by a host with the matching role. A host with role `other` appears under "Additional machines" and never fills a reference row (decisions 0001 and 0017).
+- Input rows are per operating system, from the `invoke` transport, synthetic events, worst of pointer, wheel and key; a table beside them shows all three transports. The overlay row's value column keeps the exact words written in the result file (for example "partly"). Overlay rows are read from the `Verdict` line of `overlay-<os>.md`: `yes` passes, `no` and `partly` fail, the unfilled template reads as missing. `docked-<os>.md` is shown, not required.
+- A report that did not meet the gate conditions (vsync on, wrong surface size, software adapter, index not cold or not the pinned commit, fewer than 10,000 input events) is **NOT VALID**. A value within its error bound of the limit is **INCONCLUSIVE**. Neither passes.
+- Integrated-Intel rows and Linux rows that are missing read `missing (accepted for M0, decision 0017)`. They are counted separately and are never shown as passing.
+- Two reports for the same row: the newest `started_utc` is used and the others are listed. Reports from different commits produce a warning.
+- `--require-complete` exits non-zero when any required row is failing, inconclusive, not valid or missing without being an accepted gap.

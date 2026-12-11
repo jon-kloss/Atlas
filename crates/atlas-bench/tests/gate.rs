@@ -1,0 +1,520 @@
+//! The gate report command on fixture report sets (#15).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use atlas_bench::gate::{self, Status};
+use atlas_bench::{Budget, Comparison, GpuInfo, HostInfo, Measurement, Report, Stats, Verdict};
+
+const HOSTS: &str = "\
+[[host]]
+label = 'm1-mac'
+role = 'm1-reference'
+[[host]]
+label = 'win-6700xt'
+role = 'other'
+[[host]]
+label = 'lin-box'
+role = 'other'
+";
+
+fn dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("atlas-gate-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("hosts.toml"), HOSTS).unwrap();
+    d
+}
+
+fn report(suite: &str, label: &str, os: &str, commit: &str, started: &str) -> Report {
+    Report {
+        schema_version: 2,
+        atlas_commit: commit.into(),
+        suite: suite.into(),
+        host_label: label.into(),
+        started_utc: started.into(),
+        host: HostInfo {
+            os_name: os.into(),
+            os_version: "1".into(),
+            kernel: "1".into(),
+            arch: "arm64".into(),
+            cpu_brand: "cpu".into(),
+            physical_cores: Some(8),
+            logical_cores: 8,
+            memory_bytes: 8 << 30,
+        },
+        gpu: Some(GpuInfo {
+            name: "gpu".into(),
+            vendor: 0,
+            device: 0,
+            device_type: "IntegratedGpu".into(),
+            backend: "Metal".into(),
+            driver: "d".into(),
+            driver_info: String::new(),
+            present_mode: "Immediate".into(),
+            surface_width: 2560,
+            surface_height: 1440,
+        }),
+        params: serde_json::json!({}),
+        measurements: vec![],
+        notes: vec![],
+    }
+}
+
+fn budget(limit: f64) -> Option<Budget> {
+    Some(Budget {
+        limit,
+        comparison: Comparison::Le,
+        source: "t".into(),
+    })
+}
+
+fn stats(p99: f64) -> Stats {
+    Stats {
+        count: 3600,
+        mean: p99,
+        p50: p99,
+        p95: p99,
+        p99,
+        max: p99,
+        min: p99,
+    }
+}
+
+fn frame(label: &str, os: &str, p99: f64, max: f64, commit: &str, started: &str) -> Report {
+    let mut r = report("frame", label, os, commit, started);
+    r.measurements = vec![
+        Measurement::new("frame_ms.window", "ms", p99, budget(16.6), Some(stats(p99))),
+        Measurement::new("frame_ms.window.max", "ms", max, budget(33.3), None),
+    ];
+    r
+}
+
+fn index(label: &str, os: &str, secs: f64, gated: bool, commit: &str, started: &str) -> Report {
+    let mut r = report("index", label, os, commit, started);
+    r.measurements = vec![Measurement::new(
+        "index_total_s",
+        "s",
+        secs,
+        if gated { budget(45.0) } else { None },
+        None,
+    )];
+    r
+}
+
+fn input(label: &str, os: &str, p99: f64, err: f64, commit: &str) -> Report {
+    let mut r = report("input", label, os, commit, "2026-12-12T10:00:00Z");
+    for kind in ["pointer", "wheel", "key"] {
+        r.measurements.push(Measurement::with_error(
+            &format!("latency.invoke.synthetic.{kind}"),
+            "ms",
+            p99,
+            err,
+            budget(4.0),
+            Some(stats(p99)),
+        ));
+        r.measurements.push(Measurement::new(
+            &format!("lost.invoke.synthetic.{kind}"),
+            "count",
+            0.0,
+            budget(0.0),
+            None,
+        ));
+    }
+    r
+}
+
+fn put(d: &Path, name: &str, r: &Report) {
+    std::fs::write(d.join(name), r.to_json().unwrap()).unwrap();
+}
+
+fn build(d: &Path) -> gate::Gate {
+    gate::build(&gate::load(d, None).unwrap())
+}
+
+fn row<'a>(g: &'a gate::Gate, what: &str, place: &str) -> &'a gate::Row {
+    g.required
+        .iter()
+        .find(|r| r.what.contains(what) && r.place.contains(place))
+        .unwrap_or_else(|| panic!("no row {what} / {place}"))
+}
+
+#[test]
+fn empty_folder_lists_every_required_row_as_missing() {
+    let d = dir("empty");
+    let g = build(&d);
+    assert_eq!(g.required.len(), 12);
+    assert!(
+        g.required
+            .iter()
+            .all(|r| matches!(r.status, Status::Missing | Status::AcceptedMissing))
+    );
+    let c = g.counts();
+    assert_eq!(c.pass, 0);
+    // Intel (frame x2, index) and Linux (input, overlay) are accepted gaps.
+    assert_eq!(c.accepted_missing, 5);
+    assert_eq!(c.missing, 7);
+    assert!(!g.is_complete());
+    let md = gate::render(&g);
+    assert!(md.contains("**MISSING**"));
+    assert!(md.contains("missing (accepted for M0, decision 0017)"));
+    assert!(md.contains("12 required rows: 0 pass"));
+}
+
+#[test]
+fn one_machine_fills_only_its_own_rows_and_other_never_fills_a_reference_row() {
+    let d = dir("roles");
+    put(
+        &d,
+        "win-6700xt-frame.json",
+        &frame(
+            "win-6700xt",
+            "Windows",
+            5.0,
+            9.0,
+            "aaa",
+            "2026-12-12T10:00:00Z",
+        ),
+    );
+    put(
+        &d,
+        "win-6700xt-index-cold.json",
+        &index(
+            "win-6700xt",
+            "Windows",
+            20.0,
+            true,
+            "aaa",
+            "2026-12-12T10:00:00Z",
+        ),
+    );
+    let g = build(&d);
+    for what in ["99th percentile, 1,000,000", "slowest frame"] {
+        assert_eq!(row(&g, what, "m1-reference").status, Status::Missing);
+        assert_eq!(
+            row(&g, what, "intel-reference").status,
+            Status::AcceptedMissing
+        );
+    }
+    assert_eq!(
+        row(&g, "Index the pinned", "m1-reference").status,
+        Status::Missing
+    );
+    assert_eq!(g.counts().pass, 0);
+    let md = gate::render(&g);
+    assert!(md.contains("## Additional machines"));
+    assert!(md.contains("`win-6700xt` (other)"));
+
+    put(
+        &d,
+        "m1-mac-frame.json",
+        &frame("m1-mac", "macOS", 12.0, 20.0, "aaa", "2026-12-12T10:00:00Z"),
+    );
+    let g = build(&d);
+    assert_eq!(
+        row(&g, "99th percentile, 1,000,000", "m1-reference").status,
+        Status::Pass
+    );
+    assert_eq!(
+        row(&g, "slowest frame", "m1-reference").status,
+        Status::Pass
+    );
+    assert_eq!(
+        row(&g, "Index the pinned", "m1-reference").status,
+        Status::Missing
+    );
+}
+
+#[test]
+fn fail_not_valid_and_inconclusive_are_shown_and_counted() {
+    let d = dir("bad");
+    // Frame p99 over budget: fail. Index without a gate budget: not valid.
+    let mut f = frame("m1-mac", "macOS", 20.0, 40.0, "aaa", "2026-12-12T10:00:00Z");
+    f.measurements[0].verdict = Verdict::Fail;
+    f.measurements[1].verdict = Verdict::Fail;
+    put(&d, "m1-mac-frame.json", &f);
+    put(
+        &d,
+        "m1-mac-index-warm.json",
+        &index(
+            "m1-mac",
+            "macOS",
+            10.0,
+            false,
+            "aaa",
+            "2026-12-12T10:00:00Z",
+        ),
+    );
+    // Input within its error of the limit: inconclusive (macOS). Windows: vsync is irrelevant, passes.
+    put(
+        &d,
+        "m1-mac-input.json",
+        &input("m1-mac", "macOS", 4.1, 0.5, "aaa"),
+    );
+    put(
+        &d,
+        "win-6700xt-input.json",
+        &input("win-6700xt", "Windows", 1.0, 0.2, "aaa"),
+    );
+    let g = build(&d);
+    assert_eq!(
+        row(&g, "99th percentile, 1,000,000", "m1-reference").status,
+        Status::Fail
+    );
+    assert_eq!(
+        row(&g, "Index the pinned", "m1-reference").status,
+        Status::NotValid
+    );
+    assert_eq!(
+        row(&g, "Forwarded input", "macOS").status,
+        Status::Inconclusive
+    );
+    assert_eq!(row(&g, "Forwarded input", "Windows").status, Status::Pass);
+    let md = gate::render(&g);
+    assert!(md.contains("## Input latency by transport"));
+    assert!(md.contains("invoke (gate row)"));
+    assert!(md.contains("post-message | not measured"));
+    let c = g.counts();
+    assert_eq!((c.fail, c.not_valid, c.inconclusive, c.pass), (2, 1, 1, 1));
+    assert!(!g.is_complete());
+}
+
+#[test]
+fn vsync_and_no_budget_frame_runs_are_not_valid() {
+    let d = dir("vsync");
+    let mut f = frame("m1-mac", "macOS", 5.0, 9.0, "aaa", "2026-12-12T10:00:00Z");
+    f.gpu.as_mut().unwrap().present_mode = "Fifo".into();
+    f.measurements[0].verdict = Verdict::Fail;
+    f.measurements[1].verdict = Verdict::Fail;
+    put(&d, "m1-mac-frame.json", &f);
+    let g = build(&d);
+    let r = row(&g, "99th percentile, 1,000,000", "m1-reference");
+    assert_eq!(r.status, Status::NotValid);
+    assert!(r.detail.contains("vsync"));
+
+    let mut f = frame("m1-mac", "macOS", 5.0, 9.0, "aaa", "2026-12-12T10:00:00Z");
+    f.measurements[0].budget = None;
+    f.measurements[0].verdict = Verdict::NoBudget;
+    f.notes
+        .push("No gate verdict for the window: software adapter.".into());
+    put(&d, "m1-mac-frame.json", &f);
+    let r = build(&d);
+    let r = row(&r, "99th percentile, 1,000,000", "m1-reference");
+    assert_eq!(r.status, Status::NotValid);
+    assert!(r.detail.contains("software adapter"));
+}
+
+#[test]
+fn a_changed_budget_in_a_report_is_not_accepted() {
+    let d = dir("budget");
+    let mut f = frame("m1-mac", "macOS", 18.0, 9.0, "aaa", "2026-12-12T10:00:00Z");
+    f.measurements[0].budget = budget(20.0);
+    f.measurements[0].verdict = Verdict::Pass;
+    put(&d, "m1-mac-frame.json", &f);
+    let g = build(&d);
+    assert_eq!(
+        row(&g, "99th percentile, 1,000,000", "m1-reference").status,
+        Status::NotValid
+    );
+}
+
+#[test]
+fn mixed_commits_warn_and_duplicates_use_the_newest() {
+    let d = dir("mixed");
+    put(
+        &d,
+        "m1-mac-frame.json",
+        &frame("m1-mac", "macOS", 12.0, 20.0, "aaa", "2026-12-12T10:00:00Z"),
+    );
+    // A second frame report for the same host, newer, from another commit and failing.
+    let mut newer = frame("m1-mac", "macOS", 30.0, 40.0, "bbb", "2026-12-13T10:00:00Z");
+    newer.measurements[0].verdict = Verdict::Fail;
+    put(&d, "m1-mac-frame-again.json", &newer);
+    let g = build(&d);
+    let r = row(&g, "99th percentile, 1,000,000", "m1-reference");
+    assert_eq!(r.status, Status::Fail);
+    assert_eq!(r.commit, "bbb");
+    assert_eq!(r.superseded.len(), 1);
+    let md = gate::render(&g);
+    assert!(md.contains("**WARNING:** Reports come from 2 different commits"));
+    assert!(md.contains("Older reports not used"));
+}
+
+#[test]
+fn overlay_rows_come_from_the_filled_result_files() {
+    let d = dir("overlay");
+    let tpl = |os: &str, host: &str, v: &str| {
+        format!(
+            "| Host label | {host} |\n| Commit | abc |\n\n## Verdict\n\nOverlay works on {os}: {v}\n"
+        )
+    };
+    std::fs::write(
+        d.join("overlay-macos.md"),
+        tpl("macOS", "m1-mac", "yes / no / partly. Jon decides."),
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("overlay-windows.md"),
+        tpl("Windows", "win-6700xt", "yes"),
+    )
+    .unwrap();
+    // The Linux file never fills the Linux row, even filled in.
+    std::fs::write(
+        d.join("overlay-linux.md"),
+        tpl("Linux", "cloud-linux", "yes"),
+    )
+    .unwrap();
+    let g = build(&d);
+    assert_eq!(row(&g, "Web layer", "macOS").status, Status::Missing);
+    assert_eq!(row(&g, "Web layer", "Windows").status, Status::Pass);
+    assert_eq!(row(&g, "Web layer", "Windows").value, "yes");
+    assert_eq!(
+        row(&g, "Web layer", "Linux").status,
+        Status::AcceptedMissing
+    );
+}
+
+#[test]
+fn unlisted_hosts_fill_nothing() {
+    let d = dir("unlisted");
+    put(
+        &d,
+        "ci-frame.json",
+        &frame("ci", "Ubuntu", 1.0, 1.0, "aaa", "2026-12-12T10:00:00Z"),
+    );
+    put(&d, "ci-input.json", &input("ci", "Ubuntu", 1.0, 0.1, "aaa"));
+    let g = build(&d);
+    assert_eq!(g.counts().pass, 0);
+    assert!(gate::render(&g).contains("not in hosts.toml"));
+}
+
+#[test]
+fn hand_written_sections_survive_regeneration_and_the_command_gates() {
+    let d = dir("cli");
+    let out = d.join("GATE.md");
+    let bin = || Command::new(env!("CARGO_BIN_EXE_atlas-bench"));
+    let run = |extra: &[&str]| {
+        bin()
+            .args(["gate", "--dir"])
+            .arg(&d)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&[]).status.success());
+    let first = std::fs::read_to_string(&out).unwrap();
+    for h in [
+        "What was not verified",
+        "Deviations from the SDD machines",
+        "Recommendation",
+        "Jon's decision",
+    ] {
+        assert!(first.contains(&format!("## {h}")), "{h}");
+    }
+    // Hand-write into a section, then regenerate with new data.
+    let edited = format!("{first}\nJon wrote this line by hand.\n");
+    std::fs::write(&out, &edited).unwrap();
+    put(
+        &d,
+        "m1-mac-frame.json",
+        &frame("m1-mac", "macOS", 12.0, 20.0, "aaa", "2026-12-12T10:00:00Z"),
+    );
+    assert!(run(&[]).status.success());
+    let second = std::fs::read_to_string(&out).unwrap();
+    assert!(second.contains("Jon wrote this line by hand."));
+    assert!(second.contains("| pass |"));
+    assert_ne!(first, second);
+    // Regenerating again changes nothing.
+    assert!(run(&[]).status.success());
+    assert_eq!(second, std::fs::read_to_string(&out).unwrap());
+    // Accepted gaps alone do not make --require-complete pass while rows are missing.
+    assert!(!run(&["--require-complete"]).status.success());
+    // A file with no markers is never overwritten.
+    std::fs::write(&out, "my notes\n").unwrap();
+    assert!(!run(&[]).status.success());
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "my notes\n");
+}
+
+#[test]
+fn require_complete_ignores_accepted_gaps_only() {
+    // Every non-accepted row measured and passing: --require-complete passes
+    // and the accepted rows are still shown as missing.
+    let d = dir("complete");
+    put(
+        &d,
+        "m1-mac-frame.json",
+        &frame("m1-mac", "macOS", 12.0, 20.0, "aaa", "2026-12-12T10:00:00Z"),
+    );
+    put(
+        &d,
+        "m1-mac-index-cold.json",
+        &index("m1-mac", "macOS", 30.0, true, "aaa", "2026-12-12T10:00:00Z"),
+    );
+    put(
+        &d,
+        "m1-mac-input.json",
+        &input("m1-mac", "macOS", 1.0, 0.1, "aaa"),
+    );
+    put(
+        &d,
+        "win-6700xt-input.json",
+        &input("win-6700xt", "Windows", 1.0, 0.1, "aaa"),
+    );
+    for (os, host) in [("macOS", "m1-mac"), ("Windows", "win-6700xt")] {
+        std::fs::write(
+            d.join(format!("overlay-{}.md", os.to_lowercase())),
+            format!("| Host label | {host} |\n\nOverlay works on {os}: yes\n"),
+        )
+        .unwrap();
+    }
+    let g = build(&d);
+    assert!(g.is_complete());
+    assert_eq!(g.counts().accepted_missing, 5);
+    assert_eq!(g.counts().pass, 7);
+    let out = Command::new(env!("CARGO_BIN_EXE_atlas-bench"))
+        .args(["gate", "--require-complete", "--dir"])
+        .arg(&d)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(gate::render(&g).contains("missing (accepted for M0, decision 0017)"));
+}
+
+#[test]
+fn newer_invalid_report_does_not_hide_an_older_valid_one() {
+    let d = dir("older");
+    put(
+        &d,
+        "m1-mac-frame.json",
+        &frame("m1-mac", "macOS", 12.0, 20.0, "aaa", "2026-12-12T10:00:00Z"),
+    );
+    let mut off = frame("m1-mac", "macOS", 5.0, 9.0, "aaa", "2026-12-13T10:00:00Z");
+    off.measurements.clear();
+    put(&d, "m1-mac-frame-offscreen.json", &off);
+    let g = build(&d);
+    let r = row(&g, "99th percentile, 1,000,000", "m1-reference");
+    assert_eq!(r.status, Status::Pass);
+    assert_eq!(r.superseded.len(), 1);
+}
+
+#[test]
+fn lost_events_and_unlisted_overlay_hosts_do_not_pass() {
+    let d = dir("lost");
+    let mut i = input("m1-mac", "macOS", 1.0, 0.1, "aaa");
+    for m in &mut i.measurements {
+        if m.id == "lost.invoke.synthetic.key" {
+            m.value = 3.0;
+            m.budget = None;
+            m.verdict = Verdict::NoBudget;
+        }
+    }
+    put(&d, "m1-mac-input.json", &i);
+    std::fs::write(
+        d.join("overlay-windows.md"),
+        "| Host label | scratch-vm |\n\nOverlay works on Windows: yes\n",
+    )
+    .unwrap();
+    let g = build(&d);
+    assert_eq!(row(&g, "Forwarded input", "macOS").status, Status::Fail);
+    assert_eq!(row(&g, "Web layer", "Windows").status, Status::NotValid);
+}
