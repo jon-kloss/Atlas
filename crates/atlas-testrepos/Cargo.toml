@@ -1,0 +1,28 @@
+[package]
+name = "atlas-testrepos"
+description = "Developer tool: fetch the SDD 23.2 test repositories at their pinned commits."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "atlas_testrepos"
+path = "src/lib.rs"
+
+[[bin]]
+name = "atlas-testrepos"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+toml = "1.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
