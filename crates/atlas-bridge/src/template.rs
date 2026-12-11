@@ -4,7 +4,7 @@ use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 
 use crate::{BridgeError, EditorRow, LaunchTemplate};
 
-/// Where to open.
+/// Where to open. `line` and `column` are 1-based; 0 is treated as 1.
 #[derive(Debug, Clone, Copy)]
 pub struct Target<'a> {
     pub path: &'a Path,
@@ -55,7 +55,11 @@ const SEGMENT: &AsciiSet = &CONTROLS
     .add(b']')
     .add(b'|')
     .add(b'^')
-    .add(b'\\');
+    .add(b'\\')
+    .add(b'&')
+    .add(b'=')
+    .add(b'+')
+    .add(b';');
 
 fn is_drive(s: &str) -> bool {
     let b = s.as_bytes();
@@ -68,11 +72,20 @@ fn is_drive(s: &str) -> bool {
 /// Absolute on any system, judged from the text so a Windows path is
 /// recognised on Linux too.
 fn is_absolute_text(s: &str) -> bool {
-    s.starts_with('/') || s.starts_with('\\') || is_drive(s)
+    s.starts_with('/') || s.starts_with("\\\\") || is_drive(s)
 }
 
 fn url_path(path: &str) -> String {
-    let norm = path.replace('\\', "/");
+    let windows = is_drive(path) || path.starts_with("\\\\");
+    let mut norm = if windows {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    };
+    if windows && !is_drive(&norm) {
+        // UNC: one leading slash.
+        norm = format!("/{}", norm.trim_start_matches('/'));
+    }
     let mut out = String::new();
     if is_drive(&norm) {
         out.push('/');
@@ -119,13 +132,16 @@ pub fn render(row: &EditorRow, target: &Target) -> Result<Launch, BridgeError> {
     if !is_absolute_text(&text) {
         return Err(BridgeError::NotAbsolute(text.into_owned()));
     }
-    let line = target.line.unwrap_or(1);
-    let column = target.column.unwrap_or(1);
+    let line = target.line.unwrap_or(1).max(1);
+    let column = target.column.unwrap_or(1).max(1);
     match &row.template {
         LaunchTemplate::Url(u) => {
             // The path starts with `/`; the template already has one before
             // `{path}`, so avoid a doubled slash.
-            let u = u.replace("/{path}", "{path}");
+            let u = match u.find("{path}") {
+                Some(i) if u[..i].ends_with('/') => format!("{}{}", &u[..i - 1], &u[i..]),
+                _ => u.clone(),
+            };
             Ok(Launch::Url(fill(&u, &url_path(&text), line, column)))
         }
         LaunchTemplate::Command(c) => {
@@ -219,6 +235,22 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn backslash_unc_and_zero() {
+        assert_eq!(
+            url("vscode", "/home/u/a\\b.rs", None, None),
+            "vscode://file/home/u/a%5Cb.rs:1:1"
+        );
+        assert_eq!(
+            url("vscode", r"\\srv\share\a.rs", Some(0), Some(0)),
+            "vscode://file/srv/share/a.rs:1:1"
+        );
+        assert_eq!(
+            url("vscode", "/a/x&y=z+;.rs", None, None),
+            "vscode://file/a/x%26y%3Dz%2B%3B.rs:1:1"
+        );
     }
 
     #[test]

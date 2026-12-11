@@ -97,10 +97,15 @@ mod tests {
         )
         .unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        let hostile = "/a/b c;$(touch pwned)'\".rs:1:1";
+        let pwned = dir.path().join("pwned");
+        let hostile = format!("/a/b c;$(touch {})'\".rs:1:1", pwned.display());
         let launch = Launch::Command {
-            program: script.to_string_lossy().into_owned(),
-            args: vec!["--x".into(), hostile.into()],
+            program: "/bin/sh".into(),
+            args: vec![
+                script.to_string_lossy().into_owned(),
+                "--x".into(),
+                hostile.clone(),
+            ],
         };
         SystemLauncher.launch(&launch).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
@@ -112,7 +117,7 @@ mod tests {
             fs::read_to_string(&out).unwrap(),
             format!("--x\n{hostile}\n")
         );
-        assert!(!dir.path().join("pwned").exists());
+        assert!(!pwned.exists());
     }
 
     #[test]
