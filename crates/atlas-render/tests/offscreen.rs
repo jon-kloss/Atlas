@@ -328,3 +328,27 @@ fn blocks_and_plates_draw_and_count_apart() {
     let off = camera.project(origin + DVec3::new(0.0, 15.0, 0.0)).unwrap();
     assert!(is_ground(pixel(&pixels, off)));
 }
+
+#[test]
+fn oversize_target_is_an_error_and_resize_does_not_panic() {
+    let Some(mut r) = renderer_or_skip() else {
+        return;
+    };
+    let max = r.max_texture_dimension();
+    let big = PhysicalSize::new(max + 1, max + 1);
+    match Renderer::new_blocking(RenderTarget::Offscreen, big, RendererOptions::default()) {
+        Err(RenderError::TargetTooLarge { max: m, .. }) => assert_eq!(m, max),
+        Err(e) => panic!("wrong error: {e}"),
+        Ok(_) => panic!("oversize creation succeeded"),
+    }
+    r.resize(big);
+    let cam = MapCamera::default();
+    assert_eq!(r.render(&cam, &[]).skipped, Some(FrameSkip::Oversize));
+    assert!(matches!(
+        r.read_pixels(),
+        Err(RenderError::TargetTooLarge { .. })
+    ));
+    r.resize(PhysicalSize::new(W, H));
+    assert_eq!(r.render(&cam, &[]).skipped, None);
+    assert_eq!(r.read_pixels().expect("read").len(), (W * H * 4) as usize);
+}
