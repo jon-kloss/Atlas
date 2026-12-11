@@ -112,6 +112,10 @@ pub struct Bench {
     pub layering: &'static str,
     pub frames: Arc<AtomicU64>,
     pub frame_log: Arc<FrameLog>,
+    /// `--input-present-mode` as given.
+    pub input_present_mode: &'static str,
+    /// Non-default options of this run (#50); empty for a gate run.
+    pub diagnostic: Vec<String>,
     started: Instant,
     parts: Vec<TransportRun>,
 }
@@ -136,6 +140,8 @@ impl Bench {
             layering,
             frames,
             frame_log: Arc::default(),
+            input_present_mode: "vsync",
+            diagnostic: Vec::new(),
             started: Instant::now(),
             parts: Vec::new(),
         }
@@ -145,6 +151,20 @@ impl Bench {
     #[must_use]
     pub fn with_frame_log(mut self, log: Arc<FrameLog>) -> Self {
         self.frame_log = log;
+        self
+    }
+
+    /// Records the run's options. Any non-default one makes it a diagnostic
+    /// run: marked in the report, written beside the gate run's file, and
+    /// ignored by the gate (#50).
+    #[must_use]
+    pub fn with_run_mode(
+        mut self,
+        input_present_mode: &'static str,
+        diagnostic: Vec<String>,
+    ) -> Self {
+        self.input_present_mode = input_present_mode;
+        self.diagnostic = diagnostic;
         self
     }
 
@@ -179,9 +199,12 @@ impl Bench {
             frames_drawn: self.frames.load(Ordering::Relaxed),
             run_secs: self.started.elapsed().as_secs_f64(),
             present_mode: self.frame_log.present_mode(),
+            input_present_mode: self.input_present_mode.to_owned(),
+            diagnostic: self.diagnostic.clone(),
         };
         let report = build_report(&self.ctx, &run);
-        let path = report.write(&self.out)?;
+        let variant = (!self.diagnostic.is_empty()).then(|| self.diagnostic.join("-"));
+        let path = report.write_variant(&self.out, variant.as_deref())?;
         for m in &report.measurements {
             let shown = ["latency.", "lost.", "rtt_half.", "error."];
             if !shown.iter().any(|p| m.id.starts_with(p)) {
@@ -197,6 +220,12 @@ impl Bench {
                 Some(e) => println!("{tag} {} = {:.3} ± {e:.3} {}", m.id, m.value, m.unit),
                 None => println!("{tag} {} = {:.3} {}", m.id, m.value, m.unit),
             }
+        }
+        if !self.diagnostic.is_empty() {
+            println!(
+                "DIAGNOSTIC RUN ({}): not a gate run; the gate ignores this report",
+                self.diagnostic.join(", ")
+            );
         }
         println!("wrote {}", path.display());
         Ok(())
@@ -345,6 +374,37 @@ mod tests {
                 .any(|m| m.id == "main_loop.invoke.busy")
         );
         assert!(b.frame_log.take().is_empty(), "the part took the passes");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A diagnostic run never overwrites the gate run's file and says what
+    /// it is (#50).
+    #[test]
+    fn diagnostic_run_is_written_beside_the_gate_run() {
+        let dir = std::env::temp_dir().join(format!("atlas-app-diag-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut b = Bench::new(
+            Context::new("test").unwrap(),
+            dir.clone(),
+            0,
+            10,
+            1_000,
+            "child",
+            Arc::new(AtomicU64::new(3)),
+        )
+        .with_run_mode("no-vsync", vec!["no-vsync".into()]);
+        let part: BenchPart = serde_json::from_value(json!({
+            "transport": "invoke", "timerStepMs": 1.0, "crossOriginIsolated": false,
+            "clock": [[0.0, 10.0, 1.0]], "rtt": [], "sent": [], "realSecs": 0.0
+        }))
+        .unwrap();
+        b.add_part(TransportId::Invoke, part, &[]);
+        b.finish().unwrap();
+        assert!(!dir.join("test-input.json").exists());
+        let text = std::fs::read_to_string(dir.join("test-input-no-vsync.json")).unwrap();
+        let r: atlas_bench::Report = serde_json::from_str(&text).unwrap();
+        assert!(atlas_bench::suites::input::is_diagnostic(&r));
+        assert_eq!(r.params["input_present_mode"], "no-vsync");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

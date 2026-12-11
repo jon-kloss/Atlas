@@ -70,9 +70,52 @@ pub struct Options {
     pub seed: Option<u64>,
     /// Frames per pass over the path (`--bench shell-frame`).
     pub frames: Option<u32>,
+    /// `--input-present-mode` (`--bench input` only, diagnostic, #50).
+    pub input_present_mode: InputPresentMode,
+}
+
+/// How the map presents during `--bench input` (#50). `Vsync` is the
+/// product's mode and the only one a gate run uses; `NoVsync` is a diagnostic
+/// that shows whether waiting for the display delays forwarded input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputPresentMode {
+    #[default]
+    Vsync,
+    NoVsync,
+}
+
+impl InputPresentMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Vsync => "vsync",
+            Self::NoVsync => "no-vsync",
+        }
+    }
+
+    fn parse(v: &str) -> Result<Self, String> {
+        match v {
+            "vsync" => Ok(Self::Vsync),
+            "no-vsync" => Ok(Self::NoVsync),
+            other => Err(format!(
+                "unknown input present mode '{other}': expected vsync or no-vsync"
+            )),
+        }
+    }
 }
 
 impl Options {
+    /// The non-default options of an input bench run, one slug each (#50).
+    /// A run with any is a diagnostic run, never a gate run.
+    #[must_use]
+    pub fn diagnostic_slugs(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.input_present_mode != InputPresentMode::Vsync {
+            out.push(self.input_present_mode.as_str().to_owned());
+        }
+        out
+    }
+
     /// True for `--bench input`.
     #[must_use]
     pub fn input_bench(&self) -> bool {
@@ -99,6 +142,7 @@ impl Default for Options {
             synthetic_per_kind: None,
             seed: None,
             frames: None,
+            input_present_mode: InputPresentMode::Vsync,
         }
     }
 }
@@ -110,6 +154,7 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                  [--transport invoke|post-message|websocket] [--buildings N]
        atlas-app --bench input --host-label <label> [--out <dir>]
                  [--real-secs N] [--synthetic N] [--buildings N] [--layering ...]
+                 [--input-present-mode vsync|no-vsync]
        atlas-app --bench shell-frame --host-label <label> [--buildings N]
                  [--seed S] [--frames N] [--out <dir>] [--layering child|content]
        atlas-app --bench webmap-frame --host-label <label> [--buildings N]
@@ -156,6 +201,11 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                           (default 20, 0 skips it)
   --synthetic N           synthetic events per kind per transport (default
                           10000; fewer gives no verdict)
+  --input-present-mode M  input bench only: vsync (default, the gate run) or
+                          no-vsync (diagnostic: present without waiting for
+                          the display; the report is marked as a diagnostic
+                          run, written as <label>-input-no-vsync.json, and
+                          the gate ignores it)
   -h, --help              show this help";
 
 impl Options {
@@ -219,6 +269,9 @@ impl Options {
                     let n = number(&value(&mut args, arg)?, arg)?;
                     options.buildings = Some(capped(arg, n, atlas_bench::MAX_BUILDINGS)?);
                 }
+                "--input-present-mode" => {
+                    options.input_present_mode = InputPresentMode::parse(&value(&mut args, arg)?)?;
+                }
                 "--real-secs" => options.real_secs = Some(number(&value(&mut args, arg)?, arg)?),
                 "--synthetic" => {
                     options.synthetic_per_kind = Some(number(&value(&mut args, arg)?, arg)?);
@@ -259,6 +312,9 @@ impl Options {
 /// Refuses flag combinations the chosen bench cannot honour.
 fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
     let Some(kind) = options.bench else {
+        if options.input_present_mode != InputPresentMode::Vsync {
+            return Err("--input-present-mode goes with --bench input".into());
+        }
         if options.host_label.is_some()
             || options.out.is_some()
             || options.real_secs.is_some()
@@ -312,6 +368,10 @@ fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
                 ("--no-orbit", options.no_orbit),
                 ("--real-secs", options.real_secs.is_some()),
                 ("--synthetic", options.synthetic_per_kind.is_some()),
+                (
+                    "--input-present-mode",
+                    options.input_present_mode != InputPresentMode::Vsync,
+                ),
             ] {
                 if set {
                     return Err(format!("{flag} does not apply with --bench shell-frame"));
@@ -366,6 +426,64 @@ mod tests {
         assert_eq!(o, Options::default());
         assert_eq!(o.layering, Layering::Child);
         assert!(!o.overlay_check);
+    }
+
+    #[test]
+    fn input_present_mode() {
+        assert_eq!(
+            parse(&["--bench", "input", "--host-label", "m"])
+                .unwrap()
+                .input_present_mode,
+            InputPresentMode::Vsync
+        );
+        let o = parse(&[
+            "--bench",
+            "input",
+            "--host-label",
+            "m",
+            "--input-present-mode",
+            "no-vsync",
+        ])
+        .unwrap();
+        assert_eq!(o.input_present_mode, InputPresentMode::NoVsync);
+        assert_eq!(o.input_present_mode.as_str(), "no-vsync");
+        assert_eq!(o.diagnostic_slugs(), vec!["no-vsync".to_owned()]);
+        assert!(Options::default().diagnostic_slugs().is_empty());
+        let vsync = [
+            "--bench",
+            "input",
+            "--host-label",
+            "m",
+            "--input-present-mode",
+            "vsync",
+        ];
+        assert_eq!(
+            parse(&vsync).unwrap().input_present_mode,
+            InputPresentMode::Vsync
+        );
+        let bad = [
+            "--bench",
+            "input",
+            "--host-label",
+            "m",
+            "--input-present-mode",
+            "fast",
+        ];
+        assert!(
+            parse(&bad)
+                .unwrap_err()
+                .contains("expected vsync or no-vsync")
+        );
+        assert!(parse(&["--input-present-mode", "no-vsync"]).is_err());
+        let shell = [
+            "--bench",
+            "shell-frame",
+            "--host-label",
+            "m",
+            "--input-present-mode",
+            "no-vsync",
+        ];
+        assert!(parse(&shell).is_err());
     }
 
     #[test]

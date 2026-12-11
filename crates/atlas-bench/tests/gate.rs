@@ -633,3 +633,38 @@ fn a_hosts_path_that_does_not_exist_and_an_out_folder_that_does_not_exist_are_er
     assert!(!out.status.success());
     assert!(!d.join("new").exists());
 }
+
+/// A diagnostic input run (#50: `--input-present-mode no-vsync`, newer and
+/// passing) must never replace the gate run in the input row.
+#[test]
+fn a_diagnostic_input_run_never_fills_the_input_row() {
+    let d = dir("diag");
+    put(
+        &d,
+        "m1-mac-input.json",
+        &input("m1-mac", "macOS", 8.3, 3.4, "aaa"),
+    );
+    let mut diag = input("m1-mac", "macOS", 0.2, 0.1, "aaa");
+    diag.started_utc = "2026-12-13T10:00:00Z".into();
+    diag.params = serde_json::json!({ "diagnostic": ["no-vsync"] });
+    put(&d, "m1-mac-input-no-vsync.json", &diag);
+    let g = build(&d);
+    let r = row(&g, "Forwarded input", "macOS");
+    assert_eq!(r.source, "m1-mac-input.json");
+    assert_eq!(r.status, Status::Fail);
+    let md = gate::render(&g);
+    assert!(
+        md.contains("m1-mac-input-no-vsync.json (diagnostic input run: no-vsync; not a gate run)"),
+        "{md}"
+    );
+    // An empty list is a gate run.
+    let mut plain = input("m1-mac", "macOS", 1.0, 0.1, "aaa");
+    plain.started_utc = "2026-12-14T10:00:00Z".into();
+    plain.params = serde_json::json!({ "diagnostic": [] });
+    put(&d, "m1-mac-input-again.json", &plain);
+    let g = build(&d);
+    assert_eq!(
+        row(&g, "Forwarded input", "macOS").source,
+        "m1-mac-input-again.json"
+    );
+}

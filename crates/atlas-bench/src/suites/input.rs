@@ -295,6 +295,24 @@ pub struct InputRun {
     pub run_secs: f64,
     /// The surface's present mode (`Fifo` is vsync), when a renderer ran.
     pub present_mode: Option<String>,
+    /// `--input-present-mode` as given (`vsync` for a gate run).
+    pub input_present_mode: String,
+    /// Non-default run options, one short slug each (`no-vsync`). Empty for
+    /// a gate run. A report with any is a diagnostic run: [`is_diagnostic`]
+    /// says so and the gate ignores it (#50).
+    pub diagnostic: Vec<String>,
+}
+
+/// Whether an input report is a diagnostic run (non-default options, #50),
+/// which must never fill a gate row.
+#[must_use]
+pub fn is_diagnostic(report: &Report) -> bool {
+    report.suite == "input"
+        && report
+            .params
+            .get("diagnostic")
+            .and_then(|d| d.as_array())
+            .is_some_and(|d| !d.is_empty())
 }
 
 fn budget() -> Budget {
@@ -445,6 +463,8 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
         "min_events_for_verdict": MIN_EVENTS,
         "offset_window_ms": WINDOW_MS,
         "present_mode": run.present_mode,
+        "input_present_mode": run.input_present_mode,
+        "diagnostic": run.diagnostic,
         "transports": per_transport,
     });
     r.notes.push(
@@ -471,6 +491,17 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
          is NOT an upper bound."
             .into(),
     );
+    if !run.diagnostic.is_empty() {
+        r.notes.insert(
+            0,
+            format!(
+                "DIAGNOSTIC RUN ({}): not run the way the product runs, so it is not a gate run. \
+                 The gate ignores it; its numbers compare against a default run of the same \
+                 build.",
+                run.diagnostic.join(", ")
+            ),
+        );
+    }
     if run.transports.iter().any(|t| !t.frames.is_empty()) {
         r.notes.push(DIAGNOSTIC_NOTE.into());
     }
@@ -844,6 +875,8 @@ mod tests {
             frames_drawn: 1_800,
             run_secs: 30.0,
             present_mode: Some("Fifo".into()),
+            input_present_mode: "vsync".into(),
+            diagnostic: Vec::new(),
         }
     }
 
@@ -952,6 +985,28 @@ mod tests {
         assert_eq!(r.params["transports"]["websocket"]["timer_step_ms"], 0.005);
         let back: Report = serde_json::from_str(&r.to_json().unwrap()).unwrap();
         assert_eq!(back, r);
+    }
+
+    #[test]
+    fn diagnostic_runs_are_marked() {
+        let ctx = Context::new("test").unwrap();
+        let plain = build_report(&ctx, &run_of(transport(1.0, 0.1, 0.005, 10)));
+        assert!(!is_diagnostic(&plain));
+        assert_eq!(plain.params["input_present_mode"], "vsync");
+        let mut run = run_of(transport(1.0, 0.1, 0.005, 10));
+        run.input_present_mode = "no-vsync".into();
+        run.diagnostic = vec!["no-vsync".into()];
+        let r = build_report(&ctx, &run);
+        assert!(is_diagnostic(&r));
+        assert!(
+            r.notes[0].starts_with("DIAGNOSTIC RUN (no-vsync)"),
+            "{}",
+            r.notes[0]
+        );
+        assert_eq!(r.params["diagnostic"][0], "no-vsync");
+        // Verdicts are computed exactly as in a gate run.
+        let m = get(&r, "latency.invoke.synthetic.key");
+        assert_eq!(m.value, get(&plain, "latency.invoke.synthetic.key").value);
     }
 
     #[test]

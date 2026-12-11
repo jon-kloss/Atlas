@@ -37,7 +37,7 @@ use tauri::webview::{Color, PageLoadEvent, PageLoadPayload, WebviewBuilder};
 use tauri::window::WindowBuilder;
 use tauri::{Manager, RunEvent, Webview, WebviewWindowBuilder, Window, WindowEvent, Wry};
 
-use crate::args::{Layering, Options};
+use crate::args::{InputPresentMode, Layering, Options};
 use crate::bench::{self, Action, BenchArgs, Driver, Prepared, SurfaceFacts};
 use crate::city::{CityGpu, build_city};
 use crate::input::bench::{BENCH_BUILDINGS, Bench, FrameLog, REAL_SECS, SYNTHETIC_PER_KIND};
@@ -304,6 +304,10 @@ pub fn run(mut options: Options) {
             frames.clone(),
         )
         .with_frame_log(frame_log.clone())
+        .with_run_mode(
+            options.input_present_mode.as_str(),
+            options.diagnostic_slugs(),
+        )
     });
     let input_state = InputState::new(queue.clone(), transports, bench);
     let page_watch = input_state.watch();
@@ -543,8 +547,11 @@ fn setup(
     let shell_frame = forwarded.shell_frame.take();
     let watch = forwarded.watch.clone();
     let config = main_window_config(handle)?;
-    // The shell-frame bench presents without vsync and asks for its size.
-    let pace = if shell_frame.is_some() {
+    // The shell-frame bench presents without vsync and asks for its size;
+    // `--input-present-mode no-vsync` is the input bench's diagnostic (#50).
+    let pace = if shell_frame.is_some()
+        || (options.input_bench() && options.input_present_mode == InputPresentMode::NoVsync)
+    {
         PresentModePref::NoVsync
     } else {
         PresentModePref::Vsync
