@@ -1,0 +1,115 @@
+//! Print the symbol outline of one file, or extraction totals for a folder.
+//!
+//! `cargo run --release -p atlas-parse --example symbols -- <file-or-folder> [--threads N]`
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Instant;
+
+use atlas_core::Lang;
+use atlas_parse::{FileParse, Queries, ThreadCtx, extract_file, parse_each};
+use atlas_walk::{WalkOptions, walk};
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let mut path: Option<PathBuf> = None;
+    let mut threads = 0usize;
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--threads" => match args.next().and_then(|t| t.parse().ok()) {
+                Some(n) => threads = n,
+                None => usage(),
+            },
+            _ => path = Some(PathBuf::from(a)),
+        }
+    }
+    let Some(path) = path else { usage() };
+    let queries = Queries::new().expect("queries compile");
+    if path.is_dir() {
+        folder(&path, threads, &queries);
+    } else {
+        file(&path, &queries);
+    }
+}
+
+fn usage() -> ! {
+    eprintln!("usage: symbols <file-or-folder> [--threads N]");
+    std::process::exit(2);
+}
+
+fn file(path: &Path, queries: &Queries) {
+    let lang = Lang::from_path(path);
+    let bytes = std::fs::read(path).expect("read the file");
+    let mut ctx = ThreadCtx::new(queries);
+    let fp = extract_file(&mut ctx, lang, &bytes);
+    println!(
+        "{} ({lang:?}): {} symbols, errors {}, timed out {}, test marker {}",
+        path.display(),
+        fp.symbols.len(),
+        fp.outcome.error_nodes,
+        fp.outcome.timed_out,
+        fp.has_test_marker
+    );
+    for s in &fp.symbols {
+        let depth = std::iter::successors(s.parent, |&p| fp.symbols[p as usize].parent).count();
+        let sig = String::from_utf8_lossy(&bytes[s.sig.0 as usize..s.sig.1 as usize]);
+        let sig = sig.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut flags = String::new();
+        if s.exported {
+            flags.push_str(" pub");
+        }
+        if s.test {
+            flags.push_str(" test");
+        }
+        if let Some(d) = s.doc {
+            flags.push_str(&format!(" doc {}-{}", d.lines.0, d.lines.1));
+        }
+        if s.ordinal > 0 {
+            flags.push_str(&format!(" #{}", s.ordinal));
+        }
+        println!(
+            "{:5}-{:<5} {}{:?} {}{flags}  | {sig}",
+            s.start_line,
+            s.end_line,
+            "  ".repeat(depth),
+            s.kind,
+            s.qualified
+        );
+    }
+}
+
+fn folder(root: &Path, threads: usize, queries: &Queries) {
+    let listing = walk(&WalkOptions::new(root)).files;
+    let results: Mutex<Vec<Option<FileParse>>> = Mutex::new(vec![None; listing.len()]);
+    let started = Instant::now();
+    let stats = parse_each(&listing, root, threads, queries, &|i, fp| {
+        results.lock().expect("no poisoning")[i] = Some(fp);
+    })
+    .expect("parse");
+    let secs = started.elapsed().as_secs_f64();
+    let results = results.into_inner().expect("no poisoning");
+    let extracted: Vec<_> = results
+        .iter()
+        .zip(&listing)
+        .filter(|(r, f)| r.is_some() && queries.extracts(f.lang))
+        .collect();
+    let symbols: usize = extracted
+        .iter()
+        .map(|(r, _)| r.as_ref().map_or(0, |r| r.symbols.len()))
+        .sum();
+    let markers = extracted
+        .iter()
+        .filter(|(r, _)| r.as_ref().is_some_and(|r| r.has_test_marker))
+        .count();
+    println!(
+        "{}: {} files listed, {} parsed, {} with symbol records, {symbols} symbols, \
+         {} timeouts, {} with errors, {markers} with a test marker, {} threads, {secs:.2} s",
+        root.display(),
+        listing.len(),
+        stats.files_parsed,
+        extracted.len(),
+        stats.timeouts,
+        stats.files_with_errors,
+        stats.threads
+    );
+}

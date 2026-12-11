@@ -304,11 +304,15 @@ dependencies = [
 [[package]]
 name = "atlas-layout"
 version = "0.0.0"
+dependencies = [
+ "atlas-core",
+]
 
 [[package]]
 name = "atlas-parse"
 version = "0.0.0"
 dependencies = [
+ "atlas-core",
  "atlas-walk",
  "rayon",
  "tempfile",
@@ -318,6 +322,7 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+ "twox-hash",
 ]
 
 [[package]]

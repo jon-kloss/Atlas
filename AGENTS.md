@@ -74,6 +74,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Gate report | `cargo run --release -p atlas-bench -- gate [--dir docs/reports/m0] [--out <file>] [--hosts <toml>] [--require-complete]`; maps host labels via `docs/reports/m0/hosts.toml`; rewrites only the generated part of `docs/reports/m0/GATE.md`; the `--out` folder and a given `--hosts` file must exist | yes |
 | Renderer viewer | `cargo run -p atlas-render --example viewer --release [-- --no-vsync --buildings N --seed S]` (needs a GPU and a display) | yes |
 | File walk | `cargo run --release -p atlas-walk --example walk -- <folder>` | yes |
+| Symbol outline | `cargo run --release -p atlas-parse --example symbols -- <file-or-folder> [--threads N]` (outline of one file, or extraction totals for a folder) | yes |
 | Test repositories | `cargo run --release -p atlas-testrepos -- fetch [name...] [--all] [--dir <path>] [--history <N\|full>]`; also `list`, `verify-pins`. Manifest: `testdata/repos.toml`; its `history` key sets the default depth (2500 for excalidraw, django, tokio, ripgrep; linux and chromium stay at depth 1). Default folder: `$ATLAS_TEST_REPOS`, else the OS cache folder; never inside the repo | yes |
 | Web layer (`ui/`) | `pnpm --dir ui install --frozen-lockfile`, then `pnpm --dir ui build` (type-check and build into `ui/dist`) | yes |
 | Web layer tests | `pnpm --dir ui test` | yes |
@@ -83,7 +84,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Shell frame capture | `cargo run --release -p atlas-app -- --bench shell-frame --host-label <label> [--buildings N --seed S --frames N --out <dir> --layering child\|content]` (needs a GPU and a display, and `pnpm --dir ui dev` running or a bundled build; steps in `docs/reports/m0/shell-frame-run.md`) | yes |
 | Web map module (wasm) | `cargo install wasm-bindgen-cli --version 0.2.130 --locked` once, then `pnpm --dir ui webmap:wasm` (builds `atlas-web` for wasm32 into `ui/public/webmap/`, not committed) | yes |
 | Web map in the webview | `pnpm --dir ui dev`, then `cargo run --release -p atlas-app -- --webmap` or `-- --bench webmap-frame --host-label <label> [--out <dir>] [--buildings N --seed S --frames N --size WxH]`; steps in `docs/reports/m0/webmap.md` | yes |
-| WebAssembly build check | `cargo build --target wasm32-unknown-unknown -p atlas-core -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web` | yes |
+| WebAssembly build check | `cargo build --target wasm32-unknown-unknown -p atlas-core -p atlas-graph -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web` | yes |
 
 ## Conventions
 

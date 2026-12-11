@@ -35,13 +35,7 @@ pub fn build_scene(buildings: u32, seed: u64) -> BuiltScene {
     });
     let generate = t.elapsed();
     let t = Instant::now();
-    let tree = TileTree::build(
-        city.extent,
-        &city.buildings,
-        &city.modules,
-        &city.districts,
-        LEAF_CELLS,
-    );
+    let tree = TileTree::build(&city, LEAF_CELLS);
     let tree_time = t.elapsed();
     let t = Instant::now();
     let scene = SceneData::build(&city, tree);

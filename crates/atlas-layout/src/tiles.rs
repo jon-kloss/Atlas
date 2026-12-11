@@ -15,7 +15,7 @@
 //! byte, on every system.
 
 use crate::grid::Rect;
-use crate::synthetic::{Building, Container};
+use crate::model::City;
 
 /// Marks "no node" in [`TileNode::parent`].
 pub const NO_NODE: u32 = u32::MAX;
@@ -155,13 +155,9 @@ impl TileTree {
     /// Panics if the tree would be deeper than 16 levels (a root over 65,536
     /// leaves a side).
     #[must_use]
-    pub fn build(
-        extent: (u32, u32),
-        buildings: &[Building],
-        modules: &[Container],
-        districts: &[Container],
-        leaf_cells: u32,
-    ) -> TileTree {
+    pub fn build(city: &City, leaf_cells: u32) -> TileTree {
+        let extent = city.extent;
+        let (buildings, modules, districts) = (&city.buildings, &city.modules, &city.districts);
         let leaf_cells = leaf_cells.max(1).next_power_of_two();
         // Cover the extent and every origin, so nothing falls outside the
         // root even if `extent` is too small.
@@ -171,7 +167,7 @@ impl TileTree {
             .chain(
                 modules
                     .iter()
-                    .chain(districts)
+                    .chain(districts.iter())
                     .map(|c| c.rect.col.max(c.rect.row)),
             )
             .max()
@@ -289,6 +285,7 @@ impl TileTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Building;
 
     #[test]
     fn morton_interleaves() {
@@ -298,6 +295,14 @@ mod tests {
         assert_eq!(morton(1, 1), 3);
         assert_eq!(morton(2, 0), 4);
         assert_eq!(morton(0xFFFF, 0xFFFF), u32::MAX);
+    }
+
+    fn city(extent: (u32, u32), buildings: Vec<Building>) -> City {
+        City {
+            extent,
+            buildings,
+            ..City::default()
+        }
     }
 
     fn building(col: u32, row: u32) -> Building {
@@ -312,7 +317,7 @@ mod tests {
 
     #[test]
     fn empty_city_has_only_a_root() {
-        let t = TileTree::build((0, 0), &[], &[], &[], 64);
+        let t = TileTree::build(&city((0, 0), vec![]), 64);
         assert_eq!(t.nodes.len(), 1);
         assert!(t.nodes[0].is_leaf());
         assert_eq!(t.root_cells, 64);
@@ -321,7 +326,7 @@ mod tests {
 
     #[test]
     fn leaf_cells_round_up_to_a_power_of_two() {
-        let t = TileTree::build((100, 30), &[building(99, 29)], &[], &[], 20);
+        let t = TileTree::build(&city((100, 30), vec![building(99, 29)]), 20);
         assert_eq!(t.leaf_cells, 32);
         assert_eq!(t.root_cells, 128);
         assert_eq!(t.leaf_depth, 2);
@@ -332,7 +337,7 @@ mod tests {
 
     #[test]
     fn root_covers_origins_past_the_extent() {
-        let t = TileTree::build((4, 4), &[building(0, 0), building(100, 3)], &[], &[], 8);
+        let t = TileTree::build(&city((4, 4), vec![building(0, 0), building(100, 3)]), 8);
         assert!(t.root_cells > 100);
         let leaves = t.levels[usize::from(t.leaf_depth)];
         let owned: u32 = t.nodes[leaves.range()]
@@ -345,14 +350,14 @@ mod tests {
     #[test]
     fn small_tree_by_hand() {
         // Root 4x4 cells, leaves 1x1: buildings at (0,0), (3,0), (0,3), (3,3), (1,1).
-        let bs = [
+        let bs = vec![
             building(3, 3),
             building(0, 0),
             building(3, 0),
             building(1, 1),
             building(0, 3),
         ];
-        let t = TileTree::build((4, 4), &bs, &[], &[], 1);
+        let t = TileTree::build(&city((4, 4), bs), 1);
         assert_eq!(t.leaf_depth, 2);
         // Morton order: (0,0), (1,1) in the NW quarter, then (3,0) NE, (0,3) SW, (3,3) SE.
         assert_eq!(t.building_order, vec![1, 3, 2, 4, 0]);
