@@ -1,0 +1,19 @@
+[package]
+name = "atlas-git"
+description = "Opens a repository in process with gitoxide and reports its state."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+atlas-core = { path = "../atlas-core" }
+gix = { version = "0.91.0", default-features = false, features = ["sha1", "revision", "blob-diff"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

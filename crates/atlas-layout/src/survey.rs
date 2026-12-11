@@ -90,23 +90,34 @@ enum Child<'a> {
 /// children get 0, which only matters if a caller mixes districts with files
 /// or other kinds in one container, which the tree of #87 never does), then
 /// first commit, then path bytes, then node id so the order is total.
-type Key<'a> = ((u8, u32), u8, i64, &'a [u8], NodeId);
+pub(crate) type Key<'a> = ((u8, u32), u8, i64, &'a [u8], NodeId);
+
+/// The step 1 key of a file. The rules for change (`crate::live`) use the
+/// same function, so a live container keeps the survey's order.
+pub(crate) fn file_key(first_commit: i64, path: &[u8], id: NodeId) -> Key<'_> {
+    ((1, 0), 0, first_commit, path, id)
+}
+
+/// The step 1 key of a container.
+pub(crate) fn container_key(c: &ContainerIn) -> Key<'_> {
+    (
+        c.pinned_order.map_or((1, 0), |p| (0, p)),
+        if c.kind == ContainerKind::District {
+            c.role as u8
+        } else {
+            0
+        },
+        c.first_commit,
+        &c.path,
+        c.id,
+    )
+}
 
 impl<'a> Child<'a> {
     fn key(self) -> Key<'a> {
         match self {
-            Child::Container(c) => (
-                c.pinned_order.map_or((1, 0), |p| (0, p)),
-                if c.kind == ContainerKind::District {
-                    c.role as u8
-                } else {
-                    0
-                },
-                c.first_commit,
-                &c.path,
-                c.id,
-            ),
-            Child::File(f) => ((1, 0), 0, f.first_commit, &f.path, f.id),
+            Child::Container(c) => container_key(c),
+            Child::File(f) => file_key(f.first_commit, &f.path, f.id),
         }
     }
 }

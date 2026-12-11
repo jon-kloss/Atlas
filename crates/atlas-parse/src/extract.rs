@@ -9,14 +9,15 @@ use std::time::Instant;
 use atlas_core::{Lang, SymbolKind};
 use tree_sitter::{Node, QueryCursorOptions, QueryMatch, StreamingIterator};
 
-use crate::lang::{LangSpec, Role, text};
+use crate::lang::{FileState, LangSpec, Role, text};
 use crate::{FileParse, ParseOutput, Span, Symbol, ThreadCtx, parse_file};
 
 /// Parse `bytes` as `lang` and return its symbols in source order.
 ///
 /// A language without extraction support (C in M1) is only counted, as by
 /// [`parse_file`]: `symbols` is empty and `outcome.symbols` holds the count.
-/// A file that timed out, was too deeply nested or could not be parsed
+/// A file that ran past the per-file limit ([`ThreadCtx::timeout`], which
+/// covers parsing, the query and building symbols), was too deeply nested or could not be parsed
 /// returns no symbols; a file with syntax errors returns the symbols that
 /// parsed and `outcome.error_nodes`.
 pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FileParse {
@@ -71,8 +72,16 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         };
     }
 
-    let mut has_test_marker = false;
-    let symbols = build(ex.spec, raws, bytes, &mut has_test_marker);
+    let mut file = FileState::default();
+    let Some(symbols) = build(ex.spec, raws, bytes, &mut file, deadline) else {
+        // Building ran past the deadline: report none, as above.
+        outcome.timed_out = true;
+        return FileParse {
+            outcome,
+            ..FileParse::default()
+        };
+    };
+    let has_test_marker = file.has_test_marker;
     outcome.symbols = u32::try_from(symbols.len()).unwrap_or(u32::MAX);
     FileParse {
         symbols,
@@ -144,8 +153,9 @@ fn build(
     spec: &LangSpec,
     mut raws: Vec<Raw<'_>>,
     src: &[u8],
-    has_test_marker: &mut bool,
-) -> Vec<Symbol> {
+    file: &mut FileState,
+    deadline: Instant,
+) -> Option<Vec<Symbol>> {
     // Outer before inner; for one node, scope before definition and the
     // preferred match first, so the duplicates that follow can be dropped.
     raws.sort_by_key(|r| {
@@ -169,7 +179,12 @@ fn build(
     let mut symbols: Vec<Symbol> = Vec::with_capacity(raws.len());
     let mut pending: Vec<Parent> = Vec::with_capacity(raws.len());
     let mut stack: Vec<Frame> = Vec::new();
-    for r in raws {
+    for (i, r) in raws.into_iter().enumerate() {
+        // The file's deadline covers building too; checked every
+        // `DEADLINE_STRIDE` matches so the clock stays off the hot path.
+        if i % DEADLINE_STRIDE == 0 && Instant::now() >= deadline {
+            return None;
+        }
         let start = r.node.start_byte();
         while stack.last().is_some_and(|f| f.end <= start) {
             stack.pop();
@@ -194,7 +209,7 @@ fn build(
         let name = text(r.name, src);
         let qualified = join(prefix, &name);
         let mut sym = new_symbol(r, src, name, qualified.clone(), kind);
-        (spec.decorate)(r.node, src, &mut sym, has_test_marker);
+        (spec.decorate)(r.node, src, &mut sym, file);
         let index = u32::try_from(symbols.len()).unwrap_or(u32::MAX);
         symbols.push(sym);
         pending.push(inherited);
@@ -230,8 +245,11 @@ fn build(
         s.ordinal = *n;
         *n = n.saturating_add(1);
     }
-    symbols
+    Some(symbols)
 }
+
+/// How many matches [`build`] handles between two looks at the clock.
+const DEADLINE_STRIDE: usize = 256;
 
 fn is_type_like(k: SymbolKind) -> bool {
     matches!(

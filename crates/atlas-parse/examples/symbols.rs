@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use atlas_core::Lang;
-use atlas_parse::{FileParse, Queries, ThreadCtx, extract_file, parse_each};
+use atlas_parse::{FileParse, Queries, ThreadCtx, extract_file, parse_each, resolve_threads};
 use atlas_walk::{WalkOptions, walk};
 
 fn main() {
@@ -24,12 +24,24 @@ fn main() {
         }
     }
     let Some(path) = path else { usage() };
+    if let Err(e) = resolve_threads(threads) {
+        fail(&e);
+    }
+    if !path.exists() {
+        fail(&format!("{} does not exist", path.display()));
+    }
     let queries = Queries::new().expect("queries compile");
     if path.is_dir() {
         folder(&path, threads, &queries);
     } else {
         file(&path, &queries);
     }
+}
+
+/// A clear error and exit code 2, as for bad usage, instead of a panic.
+fn fail(msg: &str) -> ! {
+    eprintln!("symbols: {msg}");
+    std::process::exit(2);
 }
 
 fn usage() -> ! {
@@ -39,7 +51,8 @@ fn usage() -> ! {
 
 fn file(path: &Path, queries: &Queries) {
     let lang = Lang::from_path(path);
-    let bytes = std::fs::read(path).expect("read the file");
+    let bytes = std::fs::read(path)
+        .unwrap_or_else(|e| fail(&format!("cannot read {}: {e}", path.display())));
     let mut ctx = ThreadCtx::new(queries);
     let fp = extract_file(&mut ctx, lang, &bytes);
     println!(
@@ -85,7 +98,7 @@ fn folder(root: &Path, threads: usize, queries: &Queries) {
     let stats = parse_each(&listing, root, threads, queries, &|i, fp| {
         results.lock().expect("no poisoning")[i] = Some(fp);
     })
-    .expect("parse");
+    .unwrap_or_else(|e| fail(&e));
     let secs = started.elapsed().as_secs_f64();
     let results = results.into_inner().expect("no poisoning");
     let extracted: Vec<_> = results

@@ -16,7 +16,7 @@
 use atlas_core::Lang;
 use tree_sitter::Node;
 
-use super::{LangSpec, ScopeName, text_one_line};
+use super::{FileState, LangSpec, ScopeName, text_one_line};
 use crate::{Span, Symbol};
 
 pub static SPEC: LangSpec = LangSpec {
@@ -53,15 +53,16 @@ fn scope_name(scope: Node<'_>, name: Node<'_>, src: &[u8]) -> ScopeName {
     }
 }
 
-fn decorate(def: Node<'_>, src: &[u8], sym: &mut Symbol, has_test_marker: &mut bool) {
+fn decorate(def: Node<'_>, src: &[u8], sym: &mut Symbol, file: &mut FileState) {
     sym.exported = has_plain_pub(def, src) || in_pub_trait(def, src);
     sym.doc = doc_span(def, src);
     let own = attrs(def, src);
     let under_cfg_test = enclosing_items(def).any(|a| attrs(a, src).cfg_test)
-        || std::iter::successors(def.parent(), |p| p.parent()).any(|p| inner_cfg_test(p, src));
+        || std::iter::successors(def.parent(), |p| p.parent())
+            .any(|p| inner_cfg_test_memo(p, src, file));
     sym.test = own.test || own.cfg_test || under_cfg_test;
     if own.test && !own.cfg_test && !under_cfg_test && is_function(def) {
-        *has_test_marker = true;
+        file.has_test_marker = true;
     }
 }
 
@@ -82,6 +83,19 @@ fn in_pub_trait(def: Node<'_>, src: &[u8]) -> bool {
         .filter(|p| p.kind() == "declaration_list")
         .and_then(|p| p.parent())
         .is_some_and(|t| t.kind() == "trait_item" && has_plain_pub(t, src))
+}
+
+/// [`inner_cfg_test`], answered once per container: it reads every child of
+/// the container, so asking it for each member of a file or module with many
+/// items was quadratic (issue #162).
+fn inner_cfg_test_memo(n: Node<'_>, src: &[u8], file: &mut FileState) -> bool {
+    if !matches!(n.kind(), "source_file" | "declaration_list") {
+        return false;
+    }
+    *file
+        .container_memo
+        .entry(n.id())
+        .or_insert_with(|| inner_cfg_test(n, src))
 }
 
 /// `#![cfg(test)]` at the top of the file or of a module body (`n` is the

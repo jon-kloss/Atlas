@@ -1,6 +1,6 @@
 [package]
 name = "atlas-layout"
-description = "Atlas layout: the SDD 4.3 grid, first-survey packing and the synthetic city generator."
+description = "Atlas layout: the SDD 4.3 grid, first-survey packing, rules for change for files and the synthetic city generator."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

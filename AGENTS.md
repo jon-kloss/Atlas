@@ -74,6 +74,8 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Gate report | `cargo run --release -p atlas-bench -- gate [--dir docs/reports/m0] [--out <file>] [--hosts <toml>] [--require-complete]`; maps host labels via `docs/reports/m0/hosts.toml`; rewrites only the generated part of `docs/reports/m0/GATE.md`; the `--out` folder and a given `--hosts` file must exist | yes |
 | Renderer viewer | `cargo run -p atlas-render --example viewer --release [-- --no-vsync --buildings N --seed S]` (needs a GPU and a display) | yes |
 | File walk | `cargo run --release -p atlas-walk --example walk -- <folder>` | yes |
+| Git info | `cargo run -p atlas-git --example info -- <folder>` (repository state as Atlas reads it; desktop only, not WebAssembly) | yes |
+| Live layout change timing | `cargo run --release -p atlas-layout --example live_change -- [--files N] [--changes N] [--seed S]` (defaults 1,000,000 files, 20,000 changes; prints per-kind median, p99 and max in µs) | yes |
 | Symbol outline | `cargo run --release -p atlas-parse --example symbols -- <file-or-folder> [--threads N]` (outline of one file, or extraction totals for a folder) | yes |
 | Test repositories | `cargo run --release -p atlas-testrepos -- fetch [name...] [--all] [--dir <path>] [--history <N\|full>]`; also `list`, `verify-pins`. Manifest: `testdata/repos.toml`; its `history` key sets the default depth (2500 for excalidraw, django, tokio, ripgrep; linux and chromium stay at depth 1). Default folder: `$ATLAS_TEST_REPOS`, else the OS cache folder; never inside the repo | yes |
 | Web layer (`ui/`) | `pnpm --dir ui install --frozen-lockfile`, then `pnpm --dir ui build` (type-check and build into `ui/dist`) | yes |

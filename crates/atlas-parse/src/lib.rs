@@ -85,7 +85,8 @@ pub struct ThreadCtx<'q> {
     parser: Parser,
     pub(crate) cursor: QueryCursor,
     current: Option<Lang>,
-    /// Wall-clock limit for parsing one file.
+    /// Wall-clock limit for one file: parsing, the query and, in
+    /// [`extract_file`], building its symbols.
     pub timeout: Duration,
     /// Deepest bracket nesting parsed; deeper files are reported `too_deep`.
     /// This cap is the only guard for callers that do not use [`parse_all`]
