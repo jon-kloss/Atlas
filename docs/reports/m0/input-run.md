@@ -102,6 +102,20 @@ How to read the pair, transport `invoke`:
 | vsync run: `main_loop.invoke.acquire` p50 close to one refresh (8.3 ms at 120 Hz), `acquire_wait_share` near 1, `frame_overlap.invoke.synthetic` close to the latency at p50 and p99; no-vsync run: latency p99 falls to about the pass's CPU time (around 1 ms) | The main thread waits for the display inside acquire and forwarded events wait for it. The swap-chain fix planned in #50 addresses exactly this |
 | vsync run: the wait is in `present` or `encode` instead of `acquire` | Same cause, a different phase; tell the orchestrator which |
 | `frame_overlap` small against the latency, `outside_frame` large, and the no-vsync run no better | The main thread is not the cause; the delay is in the webview or the IPC path. Report it; the fix above would not help |
+| many `frames_skipped.<t>.occluded`, or `page_hidden_ms.<t>` above zero | The window was not in front for part of the run; run again with it clicked to the front |
+
+### The swap-chain thread (`--surface-thread`, opt-in)
+
+`--surface-thread` moves getting the next surface texture and presenting it to a thread of their own. The main thread, which receives the forwarded input, then never waits for the display; it still selects, encodes and submits every frame, and all window and webview work stays on it. The default is off, because making it the default changes the thread table in SDD 18.6 (Jon's decision). A bench run with it is a diagnostic run (`m1-mac-input-surface-thread.json`, ignored by the gate). Run it right after a default run of the same build, the window clicked to the front before the synthetic phase starts:
+
+```
+target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0
+target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0 --surface-thread
+```
+
+The run prints `atlas-app: surface thread on` at start. In its report, `main_loop.<t>.acquire` is near zero (the wait moved off the main thread and shows in `surface_acquire.<t>`), `params.present_mode` is still `Fifo` and `params.diagnostic` is `["surface-thread"]`. If it worked, `frame_overlap.invoke.synthetic` falls to about the pass's CPU time (select + encode, around 0.5 ms on M1) and latency and `outside_frame` fall with it. If latency stays high while `frame_overlap` is small, the remaining delay is not the render loop: look at `generator_lag`/`generator_burst` (the page's own pacing), `page_hidden_ms` and `frames_skipped.<t>.occluded` (window not in front).
+
+Also check by hand, interactive shell with `--surface-thread`: resize the window by dragging an edge, minimise and restore, cover it with another window and uncover it, move it between displays, close it while the camera moves. The map must keep drawing, never freeze, and the app must close cleanly. On macOS the swap-chain thread reads the window's occlusion state through wgpu (an AppKit call off the main thread): watch the terminal for AppKit warnings.
 
 The error bound (`error.<t>`) stays about 3.4 ms while the page timer step is 1 ms (WebKit without cross-origin isolation), so on macOS a p99 below about 0.6 ms is needed for a pass; anything between that and 7.4 ms reads INCONCLUSIVE, whatever the fix does.
 

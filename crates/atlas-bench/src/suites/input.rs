@@ -233,7 +233,7 @@ pub struct Arrival {
 /// One pass of the shell's render loop on the main thread, Rust clock ms
 /// (#50). Informational: it says where the main thread was while forwarded
 /// events waited for it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FrameSpan {
     /// The loop pass started (before input was drained).
     pub start: f64,
@@ -254,6 +254,10 @@ pub struct FrameSpan {
     /// pass's texture, off the main thread, ms. Zero without it.
     #[serde(default)]
     pub surface_acquire_ms: f64,
+    /// Why the renderer drew nothing in this pass (`occluded`, `timeout`,
+    /// ...); `None` when it drew or was not called.
+    #[serde(default)]
+    pub skipped: Option<String>,
 }
 
 impl FrameSpan {
@@ -283,6 +287,15 @@ pub struct TransportRun {
     pub real_secs: f64,
     /// The render loop's passes while this transport ran, in time order.
     pub frames: Vec<FrameSpan>,
+    /// Main-thread time in the shell's own input handler per event, ms
+    /// (decode and enqueue; WebKit's and Tauri's share is not in it).
+    pub handler_ms: Vec<f64>,
+    /// The page's synthetic generator, per timer tick: how far behind its
+    /// schedule it was, ms, and how many events it dispatched at once.
+    pub generator_ticks: Vec<(f64, u32)>,
+    /// Time the page was hidden (`document.visibilityState`) during this
+    /// transport, ms; `None` when the page did not say.
+    pub page_hidden_ms: Option<f64>,
 }
 
 /// A whole `--bench input` run.
@@ -523,8 +536,15 @@ const DIAGNOSTIC_NOTE: &str = "Diagnostics (#50), no verdicts. main_loop.<transp
     acquire = getting the surface texture, where a vsync-paced loop waits for the display, \
     encode = uniforms, encoding and submit, present, busy = the whole pass, between = from the \
     end of one pass to the start of the next: idle, or running event handlers). \
-    frame_interval.<transport>: start to start of passes that called the renderer, ms; refresh_hz_estimate is \
-    1000 / its p50, the display rate only while acquire waits (acquire_wait_share near 1). \
+    Phases and acquire_wait_share cover every pass that called the renderer, drawn or skipped; \
+    frames_drawn.<transport> counts the drawn ones and frames_skipped.<transport>.<reason> the \
+    others (occluded = the system reported the window not visible). frame_interval.<transport>: \
+    start to start of drawn passes, ms; refresh_hz_estimate is 1000 / its p50, the display rate \
+    only while acquire waits (acquire_wait_share near 1). handler_ms.<transport>: main-thread \
+    time in the shell's own input handler per event (WebKit's and Tauri's share not included). \
+    generator_lag.<transport>: how far behind schedule the page's synthetic generator was at each \
+    timer tick, ms; generator_burst.<transport>: events it dispatched in that tick (it catches up \
+    in one burst). page_hidden_ms.<transport>: time the page was hidden. \
     frame_overlap.<transport>.<source>: per event, how much of its measured span (page stamp \
     converted to the Rust clock, to the enqueue) the main thread spent inside a render-loop pass, \
     ms; acquire_overlap is the part inside acquire; outside_frame is the rest of the span. If \
@@ -575,12 +595,41 @@ fn diagnose(r: &mut Report, t: &TransportRun, clock: &ClockModel) {
             ("present", |s| s.present_ms),
             ("busy", |s| s.end - s.start),
         ];
-        let drawn: Vec<&FrameSpan> = f.iter().filter(|s| s.acquire_start.is_some()).collect();
+        // Passes that called the renderer: their acquire may wait even when
+        // the frame was then skipped.
+        let called: Vec<&FrameSpan> = f.iter().filter(|s| s.acquire_start.is_some()).collect();
+        let drawn: Vec<&FrameSpan> = called
+            .iter()
+            .copied()
+            .filter(|s| s.skipped.is_none())
+            .collect();
+        let mut skips: BTreeMap<&str, u64> = BTreeMap::new();
+        for s in &called {
+            if let Some(why) = &s.skipped {
+                *skips.entry(why.as_str()).or_insert(0) += 1;
+            }
+        }
+        r.measurements.push(Measurement::new(
+            &format!("frames_drawn.{name}"),
+            "count",
+            drawn.len() as f64,
+            None,
+            None,
+        ));
+        for (why, n) in skips {
+            r.measurements.push(Measurement::new(
+                &format!("frames_skipped.{name}.{why}"),
+                "count",
+                n as f64,
+                None,
+                None,
+            ));
+        }
         for (phase, get) in phases {
             let v = if phase == "busy" {
                 f.iter().map(get).collect()
             } else {
-                drawn.iter().map(|s| get(s)).collect()
+                called.iter().map(|s| get(s)).collect()
             };
             stat(r, format!("main_loop.{name}.{phase}"), "ms", v);
         }
@@ -603,15 +652,15 @@ fn diagnose(r: &mut Report, t: &TransportRun, clock: &ClockModel) {
                 None,
             ));
         }
-        if !drawn.is_empty() {
-            let waited = drawn
+        if !called.is_empty() {
+            let waited = called
                 .iter()
                 .filter(|s| s.acquire_ms >= ACQUIRE_WAIT_MS)
                 .count();
             r.measurements.push(Measurement::new(
                 &format!("acquire_wait_share.{name}"),
                 "ratio",
-                waited as f64 / drawn.len() as f64,
+                waited as f64 / called.len() as f64,
                 None,
                 None,
             ));
@@ -663,6 +712,35 @@ fn diagnose(r: &mut Report, t: &TransportRun, clock: &ClockModel) {
             );
             stat(r, format!("outside_frame.{key}"), "ms", outside);
         }
+    }
+    if !t.handler_ms.is_empty() {
+        stat(r, format!("handler_ms.{name}"), "ms", t.handler_ms.clone());
+    }
+    if !t.generator_ticks.is_empty() {
+        stat(
+            r,
+            format!("generator_lag.{name}"),
+            "ms",
+            t.generator_ticks.iter().map(|&(lag, _)| lag).collect(),
+        );
+        stat(
+            r,
+            format!("generator_burst.{name}"),
+            "count",
+            t.generator_ticks
+                .iter()
+                .map(|&(_, n)| f64::from(n))
+                .collect(),
+        );
+    }
+    if let Some(hidden) = t.page_hidden_ms {
+        r.measurements.push(Measurement::new(
+            &format!("page_hidden_ms.{name}"),
+            "ms",
+            hidden,
+            None,
+            None,
+        ));
     }
     for source in Source::ALL {
         let waits: Vec<f64> = t
@@ -1053,9 +1131,23 @@ mod tests {
                 encode_ms: 0.3,
                 present_ms: 0.1,
                 surface_acquire_ms: 0.0,
+                skipped: None,
             });
             start += 8.0;
         }
+        // A skipped pass counts as called, not as drawn, and the refresh
+        // estimate ignores it.
+        let last = t.frames.last().unwrap().clone();
+        t.frames.push(FrameSpan {
+            start: last.end + 0.1,
+            end: last.end + 0.2,
+            acquire_start: Some(last.end + 0.1),
+            skipped: Some("occluded".into()),
+            ..FrameSpan::default()
+        });
+        t.handler_ms = vec![0.05, 0.07];
+        t.generator_ticks = vec![(0.5, 4), (12.0, 16)];
+        t.page_hidden_ms = Some(0.0);
         // One websocket-style arrival with a known process wait.
         t.arrivals[0].t_arrive = Some(t.arrivals[0].t_rust - 2.5);
         let r = build_report(&ctx, &run_of(t));
@@ -1069,7 +1161,13 @@ mod tests {
         assert_eq!(get(&r, "main_loop.invoke.busy").value, 8.0);
         assert_eq!(get(&r, "main_loop.invoke.between").value, 0.0);
         assert!((get(&r, "refresh_hz_estimate.invoke").value - 125.0).abs() < 1e-9);
-        assert_eq!(get(&r, "acquire_wait_share.invoke").value, 1.0);
+        assert!(get(&r, "acquire_wait_share.invoke").value < 1.0);
+        assert_eq!(get(&r, "frames_skipped.invoke.occluded").value, 1.0);
+        assert_eq!(get(&r, "frames_drawn.invoke").value, 125.0);
+        assert_eq!(get(&r, "handler_ms.invoke").value, 0.07);
+        assert_eq!(get(&r, "generator_lag.invoke").value, 12.0);
+        assert_eq!(get(&r, "generator_burst.invoke").value, 16.0);
+        assert_eq!(get(&r, "page_hidden_ms.invoke").value, 0.0);
         let w = get(&r, "process_wait.invoke.synthetic");
         assert_eq!(w.stats.as_ref().unwrap().count, 1);
         assert!((w.value - 2.5).abs() < 1e-9);

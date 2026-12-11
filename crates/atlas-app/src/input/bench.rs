@@ -106,6 +106,13 @@ pub struct BenchPart {
     pub rtt: Vec<Group<Vec<f64>>>,
     pub sent: Vec<Group<u64>>,
     pub real_secs: f64,
+    /// Synthetic generator ticks, `[lag_ms, events]` (#50). Absent from an
+    /// older page.
+    #[serde(default)]
+    pub generator: Vec<[f64; 2]>,
+    /// Time the page was hidden while this transport ran, ms.
+    #[serde(default)]
+    pub hidden_ms: Option<f64>,
 }
 
 /// Bench settings and the parts collected so far.
@@ -188,9 +195,16 @@ impl Bench {
 
     /// Records one transport: the page's numbers plus the events the queue
     /// logged that claim this transport.
-    pub fn add_part(&mut self, id: TransportId, part: BenchPart, log: &[Stamped]) {
+    pub fn add_part(
+        &mut self,
+        id: TransportId,
+        part: BenchPart,
+        log: &[Stamped],
+        handler_ms: Vec<f64>,
+    ) {
         let mut run = transport_run(id, part, log);
         run.frames = self.frame_log.take();
+        run.handler_ms = handler_ms;
         self.parts.push(run);
     }
 
@@ -279,6 +293,14 @@ pub fn transport_run(id: TransportId, part: BenchPart, log: &[Stamped]) -> Trans
         paths,
         real_secs: part.real_secs,
         frames: Vec::new(),
+        handler_ms: Vec::new(),
+        generator_ticks: part
+            .generator
+            .iter()
+            .filter(|[lag, n]| lag.is_finite() && n.is_finite() && *n >= 0.0)
+            .map(|&[lag, n]| (lag, n as u32))
+            .collect(),
+        page_hidden_ms: part.hidden_ms,
     }
 }
 
@@ -300,7 +322,9 @@ mod tests {
                 {"kind": "wheel", "source": "synthetic", "values": 2},
                 {"kind": "key", "source": "real", "values": 1}
             ],
-            "realSecs": 20.0
+            "realSecs": 20.0,
+            "generator": [[0.5, 4.0], [3.0, 7.0]],
+            "hiddenMs": 12.5
         }))
         .unwrap();
         let stamp = |kind, flags, transport, path| {
@@ -340,6 +364,8 @@ mod tests {
         assert_eq!(t.arrivals[2].source, Source::Real);
         assert_eq!(t.clock[0].t_rust, 101.5);
         assert!(t.cross_origin_isolated);
+        assert_eq!(t.generator_ticks, vec![(0.5, 4), (3.0, 7)]);
+        assert_eq!(t.page_hidden_ms, Some(12.5));
     }
 
     #[test]
@@ -367,7 +393,7 @@ mod tests {
             "clock": [[0.0, 10.0, 1.0]], "rtt": [], "sent": [], "realSecs": 0.0
         }))
         .unwrap();
-        b.add_part(TransportId::Invoke, part, &[]);
+        b.add_part(TransportId::Invoke, part, &[], vec![0.1]);
         b.finish().unwrap();
         let text = std::fs::read_to_string(dir.join("test-input.json")).unwrap();
         let r: atlas_bench::Report = serde_json::from_str(&text).unwrap();
@@ -419,7 +445,7 @@ mod tests {
             "clock": [[0.0, 10.0, 1.0]], "rtt": [], "sent": [], "realSecs": 0.0
         }))
         .unwrap();
-        b.add_part(TransportId::Invoke, part, &[]);
+        b.add_part(TransportId::Invoke, part, &[], vec![0.1]);
         b.finish().unwrap();
         assert!(!dir.join("test-input.json").exists());
         let text = std::fs::read_to_string(dir.join("test-input-no-vsync.json")).unwrap();

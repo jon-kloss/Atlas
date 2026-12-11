@@ -118,12 +118,16 @@ pub mod commands {
         state: State<'_, InputState>,
         app: AppHandle<Wry>,
     ) -> Result<(), String> {
+        let started = state.queue.clock().now_ms();
         let (bytes, path) = record_bytes(request.body())?;
         let msg = InputMessage::decode(&bytes).map_err(|e| e.to_string())?;
         let pushed = state.queue.push(msg, path);
         if pushed == Pushed::Staged {
             wake_main(&app, &state.queue);
         }
+        state
+            .queue
+            .note_handler(state.queue.clock().now_ms() - started);
         Ok(())
     }
 
@@ -140,6 +144,7 @@ pub mod commands {
         // the previous transport's reload are not counted (#50).
         if let Some(b) = &state.bench {
             let _ = lock(b).frame_log.take();
+            let _ = state.queue.take_handler_log();
         }
         state.config()
     }
@@ -187,8 +192,9 @@ pub mod commands {
         }
         state.queue.promote();
         let log = state.queue.take_log();
+        let handler_ms = state.queue.take_handler_log();
         let mut b = lock(bench);
-        b.add_part(id, part, &log);
+        b.add_part(id, part, &log, handler_ms);
         if index + 1 < state.transports.len() {
             state.current.store(index + 1, Ordering::Relaxed);
             return Ok(json!({ "done": false }));

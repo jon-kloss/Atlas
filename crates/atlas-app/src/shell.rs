@@ -53,7 +53,7 @@ use crate::layout::{
 };
 use crate::native_input::{MapController, MapInput, frame_in_rect};
 use crate::orbit::orbit_camera;
-use crate::overlay_check::{FrameCounter, OverlayFacts};
+use crate::overlay_check::{FrameCounter, OverlayFacts, skip_name};
 use crate::pagewatch::PageWatch;
 use crate::scene::demo_scene;
 use crate::selftest::{self, CAPTURE_DELAYS_MS, CaptureError, CapturePolicy, MAP_COLOUR, classify};
@@ -1432,6 +1432,7 @@ impl MainThreadState {
             span.encode_ms = stats.cpu_encode_ms;
             span.present_ms = stats.present_ms;
             span.surface_acquire_ms = surface_acquire_ms;
+            span.skipped = stats.skipped.map(|k| skip_name(k).to_owned());
         }
         if stats.skipped.is_none() {
             self.frames.fetch_add(1, Ordering::Relaxed);
