@@ -7,12 +7,13 @@
 //! ```
 //!
 //! `--buildings` defaults to 1,000,000 and `--seed` to the generator's
-//! default seed.
+//! default seed. A bad value prints the usage and exits with status 2.
 //!
 //! Controls (SDD 17.2): drag to move, wheel to zoom about the cursor,
 //! right-drag to rotate, Shift + right-drag to tilt, W A S D or arrows to
 //! move, Q and E to rotate, R and F to tilt, + and - to zoom, Home or middle
-//! click to fit everything, L to blend between the two lens sets (district
+//! click to fit everything (zoom stays between street level and twice the
+//! fit distance), L to blend between the two lens sets (district
 //! colours and a height ramp), Esc to quit.
 //!
 //! The title bar shows the last frame's building instances (buildings plus
@@ -30,7 +31,7 @@ use atlas_render::{
 };
 use atlas_scene::{Caps, LodParams, SceneData, Selection, select};
 use glam::DVec2;
-use scene_glue::{SceneGpu, build_scene, view_of};
+use scene_glue::{SceneGpu, USAGE, ViewerArgs, ZoomLimits, build_scene, parse_args, view_of};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -59,6 +60,7 @@ struct State {
     previous: Option<Selection>,
     batches: Vec<BuildingBatch>,
     bounds: (DVec2, DVec2),
+    limits: ZoomLimits,
     cursor: DVec2,
     left_down: bool,
     right_down: bool,
@@ -73,6 +75,7 @@ impl State {
     fn fit(&mut self) {
         let (min, max) = self.bounds;
         self.camera.fit(min, max);
+        self.limits.apply(&mut self.camera);
     }
 
     fn redraw(&self) {
@@ -116,6 +119,7 @@ impl State {
             },
             _ => return false,
         }
+        self.limits.apply(&mut self.camera);
         true
     }
 
@@ -235,6 +239,8 @@ impl ApplicationHandler for App {
         let mut camera = MapCamera::default();
         camera.set_viewport(size.width, size.height);
 
+        let bounds = (DVec2::new(0.0, -h), DVec2::new(w, 0.0));
+        let limits = ZoomLimits::for_city(&camera, bounds.0, bounds.1);
         let mut state = State {
             window,
             renderer,
@@ -243,7 +249,8 @@ impl ApplicationHandler for App {
             gpu,
             previous: None,
             batches: Vec::new(),
-            bounds: (DVec2::new(0.0, -h), DVec2::new(w, 0.0)),
+            bounds,
+            limits,
             cursor: DVec2::ZERO,
             left_down: false,
             right_down: false,
@@ -272,6 +279,8 @@ impl ApplicationHandler for App {
                     .renderer
                     .resize(PhysicalSize::new(size.width, size.height));
                 state.camera.set_viewport(size.width, size.height);
+                state.limits = ZoomLimits::for_city(&state.camera, state.bounds.0, state.bounds.1);
+                state.limits.apply(&mut state.camera);
                 true
             }
             WindowEvent::Occluded(false) => true,
@@ -321,6 +330,7 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
                 };
                 state.camera.zoom_about(state.cursor, 0.85f64.powf(lines));
+                state.limits.apply(&mut state.camera);
                 true
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -334,23 +344,16 @@ impl ApplicationHandler for App {
     }
 }
 
-/// Number after `flag` on the command line (decimal, or hex with `0x`),
-/// or `default`.
-fn arg(flag: &str, default: u64) -> u64 {
-    let args: Vec<String> = std::env::args().collect();
-    let Some(i) = args.iter().position(|a| a == flag) else {
-        return default;
-    };
-    let v = args.get(i + 1).map(|v| v.replace('_', ""));
-    let parsed = v.and_then(|v| match v.strip_prefix("0x") {
-        Some(hex) => u64::from_str_radix(hex, 16).ok(),
-        None => v.parse().ok(),
-    });
-    parsed.unwrap_or_else(|| panic!("{flag} needs a number"))
-}
-
 fn main() {
-    let no_vsync = std::env::args().any(|a| a == "--no-vsync");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let ViewerArgs {
+        buildings,
+        seed,
+        no_vsync,
+    } = parse_args(&args).unwrap_or_else(|e| {
+        eprintln!("error: {e}\n{USAGE}");
+        std::process::exit(2);
+    });
     let options = RendererOptions {
         present_mode: if no_vsync {
             PresentModePref::NoVsync
@@ -364,8 +367,8 @@ fn main() {
     // so an idle map costs nothing (SDD 18.5).
     let mut app = App {
         options,
-        buildings: u32::try_from(arg("--buildings", 1_000_000)).expect("--buildings too large"),
-        seed: arg("--seed", atlas_layout::SyntheticParams::default().seed),
+        buildings,
+        seed,
         state: None,
     };
     event_loop.run_app(&mut app).expect("run viewer");

@@ -12,7 +12,7 @@ use atlas_render::{
     pack_rgba,
 };
 use atlas_scene::{BatchKind, BlockRecord, SceneData, Selection, View};
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 
 /// Leaf tile side used by the viewer and the tests, in cells.
 pub const LEAF_CELLS: u32 = 64;
@@ -64,9 +64,11 @@ pub struct SceneGpu {
 }
 
 /// Lens set b: a height ramp from deep blue (low) to orange (tall), so the
-/// lens blend has something to show.
-fn heat(height: f32) -> u32 {
-    let t = (height / 40.0).clamp(0.0, 1.0);
+/// lens blend has something to show. Heights have a heavy tail (most
+/// buildings are a few cells tall), so the ramp is logarithmic: a linear one
+/// leaves nearly every building the same deep blue.
+pub fn heat(height: f32) -> u32 {
+    let t = ((1.0 + height.max(0.0)).ln() / 401f32.ln()).clamp(0.0, 1.0);
     let mix = |a: f32, b: f32| (a + (b - a) * t) as u8;
     pack_rgba(mix(30.0, 255.0), mix(60.0, 140.0), mix(160.0, 20.0), 255)
 }
@@ -143,4 +145,84 @@ pub fn view_of(camera: &MapCamera) -> View {
         camera.viewport.y,
         camera.fov_y,
     )
+}
+
+/// Nearest the viewer lets the eye get to its target, in cells: street level,
+/// with buildings in view rather than the inside of a block or plate.
+pub const MIN_VIEW_DISTANCE: f64 = 12.0;
+/// Farthest the eye may get, as a multiple of the distance that fits the
+/// whole city, so the city never shrinks to a speck.
+pub const MAX_FIT_MULTIPLE: f64 = 2.0;
+
+/// Zoom limits for one city: street level to a little beyond a full fit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoomLimits {
+    pub min: f64,
+    pub max: f64,
+}
+
+impl ZoomLimits {
+    /// Limits for the ground rectangle `min..max`, seen through `camera`'s
+    /// field of view and viewport.
+    pub fn for_city(camera: &MapCamera, min: DVec2, max: DVec2) -> ZoomLimits {
+        let mut fitted = *camera;
+        fitted.fit(min, max);
+        ZoomLimits {
+            min: MIN_VIEW_DISTANCE,
+            max: (fitted.distance * MAX_FIT_MULTIPLE).max(MIN_VIEW_DISTANCE),
+        }
+    }
+
+    pub fn apply(&self, camera: &mut MapCamera) {
+        camera.distance = camera.distance.clamp(self.min, self.max);
+    }
+}
+
+/// Command line of the viewer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewerArgs {
+    pub buildings: u32,
+    pub seed: u64,
+    pub no_vsync: bool,
+}
+
+pub const USAGE: &str = "usage: viewer [--buildings N] [--seed S] [--no-vsync]\n  \
+     N: whole number, 1 to 4294967295 (default 1000000)\n  \
+     S: whole number, decimal or 0x hex (default: the generator's seed)";
+
+fn number(flag: &str, value: Option<&String>) -> Result<u64, String> {
+    let v = value
+        .ok_or_else(|| format!("{flag} needs a number"))?
+        .replace('_', "");
+    match v.strip_prefix("0x") {
+        Some(hex) => u64::from_str_radix(hex, 16),
+        None => v.parse(),
+    }
+    .map_err(|_| format!("{flag} needs a whole number, got {v:?}"))
+}
+
+/// Parses the arguments after the program name. Unknown or malformed
+/// arguments are errors, never panics.
+pub fn parse_args(args: &[String]) -> Result<ViewerArgs, String> {
+    let mut out = ViewerArgs {
+        buildings: 1_000_000,
+        seed: SyntheticParams::default().seed,
+        no_vsync: false,
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--buildings" => {
+                let n = number(a, it.next())?;
+                out.buildings = u32::try_from(n)
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or_else(|| format!("--buildings must be 1 to {}, got {n}", u32::MAX))?;
+            }
+            "--seed" => out.seed = number(a, it.next())?,
+            "--no-vsync" => out.no_vsync = true,
+            other => return Err(format!("unknown argument {other:?}")),
+        }
+    }
+    Ok(out)
 }
