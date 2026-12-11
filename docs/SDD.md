@@ -1164,7 +1164,8 @@ In memory, nodes are stored as parallel arrays and edges as compressed sparse ro
 
 | Thread or process | Owns |
 | --- | --- |
-| Main thread | Window, forwarded input, camera, rendering |
+| Main thread | Window, forwarded input, camera, rendering (selection, encoding, submit) |
+| Swap-chain thread | Swap-chain acquire and present only, so the wait for the display never blocks forwarded input (decision 0025) |
 | Webview process | The interface. Managed by the system webview, separate from the Rust process |
 | Index pool | Parsing and resolution, sized to the core count minus one |
 | I/O thread | File watcher, git, SQLite writes |

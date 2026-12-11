@@ -2,7 +2,7 @@
 
 Everything that needs Jon, in one place, so it can be handled in one sitting. The orchestrator keeps this file current and adds to it instead of interrupting, unless something blocks all work.
 
-**Mac runs done (2026-12-11): frame, index and overlay pass; input latency fails (8.3 ms against 4 ms) and is being diagnosed (bug #50). Windows runs are deferred by you (decision 0024): do them whenever you like, they no longer hold anything up. Still owed from you: a re-run of the input benchmark on the Mac once the fix lands.** Details and the partial recommendation: `docs/reports/m0/GATE.md`.
+**Mac runs done (2026-12-11): frame, index and overlay pass; input latency failed and is fixed by a swap-chain thread (2.46 ms measured with it; decision 0025); one clean Mac gate run is owed once it is the default. Windows runs are deferred by you (decision 0024): do them whenever you like, they no longer hold anything up. Still owed from you: a re-run of the input benchmark on the Mac once the fix lands.** Details and the partial recommendation: `docs/reports/m0/GATE.md`.
 
 **M0 is built and waiting on you (2026-12-11).** Every M0 story is merged. The M0 gate cannot be judged until the runs under "Things only you can do" are done on the M1 Mac and the Windows PC: about 1.5 hours per machine in total. The gate runs that matter most, in order: overlay, frame rate, index, input latency. The current state of the gate is in `docs/reports/m0/GATE.md` (every row missing). No M1 work starts before your decision.
 
@@ -16,9 +16,6 @@ Ordered by when the answer is needed.
 
 | # | Question | If you don't answer, I assume | Needed by | Raised |
 | --- | --- | --- | --- | --- |
-| 14 | **Input gate (bug #50).** Make the swap-chain thread the default? It moves swap-chain acquire and present off the main thread, which changes the thread table in SDD 18.6 ("main thread: window, forwarded input, camera, rendering") | Opt-in only (`--surface-thread`) until the Mac numbers show it works | After the Mac run of PR #52 | 2026-12-11, bug #50 |
-| 15 | **Input gate method.** The synthetic part of the input benchmark sends about 1,000 events a second (about 8 times a real mouse) and sends overdue events in bursts. Decision 0006 fixes 10,000 events per kind, not a rate. (a) Stop the bursts (drop and count late events)? (b) Send near the display rate (120 a second; the run then takes about 13 minutes)? | Unchanged; both exist as diagnostic options only | After the Mac run of PR #52 | 2026-12-11, bug #50 |
-| 16 | **Input gate clock.** On macOS the page timer steps in 1 ms and cannot be made finer for a page loaded the way Tauri loads it (from WebKit source, not tested). The error bound is then about 3.4 ms, so a pass needs p99 at or below about 0.6 ms and a working shell reads "inconclusive". Options: treat the floored start stamp as one-sided (error about 1 ms smaller; changes the error model), or serve the page from a local `http://localhost` server (error about 0.1 to 0.5 ms; a new local listener under SDD 18.8 and 20), or accept "inconclusive below 4 ms" as good enough for M0 | Unchanged error model; verdict stays as computed | After the Mac run of PR #52 | 2026-12-11, bug #50 |
 | 4 | What labels should your two machines have in benchmark report file names? Real hostnames are never used (decision 0015) | `m1-mac` and `win-6700xt` | First benchmark run (#8, #10) | 2026-12-11 |
 | 7 | SDD 18.5 says far tiles draw "one merged block per module". A whole-city view of 1,000,000 files has over 30,000 modules, above the 4,000-instance cap. May far views also use one merged block per district? | Yes. It extends the merged-tile idea the SDD already names as its fallback (SDD 24) | M0 gate (story #7 builds it) | 2026-12-11 |
 | 8 | Linux is accepted as missing for M0 (decision 0017). Should a research story on how the native map and the web layer can share a window on Linux run between M0 and M1? | Yes, one research story before M1 | M0 gate | 2026-12-11 |
@@ -54,4 +51,7 @@ Sessions have no GPU and no display, so these need your machines. Before the fir
 | --- | --- | --- |
 | 1 | The integrated-Intel reference laptop is not available | Accepted as missing for M0 (decision 0017) |
 | 2 | No Linux desktop is available | Accepted as missing for M0 (decision 0017) |
+| 14 | Swap-chain thread as the default (SDD 18.6 change) | Yes (decision 0025) |
+| 15 | Change the input benchmark's event rate or bursts | No change (decision 0025) |
+| 16 | macOS 1 ms page timer and the input verdict | Under 4 ms measured with an inconclusive verdict is accepted for M0; tighter clock owed before 1.0 (decision 0025) |
 | 3 | Which M1 Mac is it | A MacBook Pro with an M1 Pro and 16 GiB (from its reports, 2026-12-11). Faster than the SDD's M1 Air with 8 GB; stated in `GATE.md`. Open for Jon: is the Pro acceptable as the M1 reference for the M0 gate, or is an M1 Air run owed before 1.0 like the Intel laptop? Assumed: acceptable for M0, Air owed before 1.0 |
