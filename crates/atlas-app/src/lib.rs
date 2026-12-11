@@ -12,6 +12,7 @@
 //! with `--webmap` or `--bench webmap-frame` and changes nothing in [`run`].
 
 mod args;
+mod bench;
 mod city;
 pub mod input;
 mod input_plugin;
@@ -25,7 +26,8 @@ mod shell;
 mod webmap;
 mod webui;
 
-pub use args::{Layering, Options, USAGE};
+pub use args::{BenchKind, Layering, Options, USAGE};
+pub use bench::BenchArgs;
 pub use layout::{
     DockedRects, LAYOUT_ENV, LayoutChoice, LayoutMode, LayoutReason, LayoutSetting, PlatformFacts,
     PxRect, SelfTestOutcome, decide, docked_rects,

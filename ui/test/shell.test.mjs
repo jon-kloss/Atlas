@@ -62,3 +62,16 @@ test("opaque page flag adds its class", () => {
   const c = parseShellConfig({ layout: "overlay", selfTest: true, opaquePage: true });
   assert.ok(rootClasses(c).includes("opaque-page"));
 });
+
+test("bench busy flag animates the overlay page only", () => {
+  const busy = parseShellConfig({ layout: "overlay", benchBusy: true });
+  assert.equal(busy.benchBusy, true);
+  assert.ok(rootClasses(busy).includes("bench-busy"));
+  assert.equal(parseShellConfig({ layout: "overlay" }).benchBusy, false);
+  assert.equal(parseShellConfig({ layout: "overlay", benchBusy: "yes" }).benchBusy, false);
+  assert.equal(parseShellConfig({ layout: "docked", benchBusy: true }).benchBusy, false);
+  assert.equal(
+    parseShellConfig({ layout: "overlay", selfTest: true, benchBusy: true }).benchBusy,
+    false,
+  );
+});

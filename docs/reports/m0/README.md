@@ -8,7 +8,7 @@ One JSON file per suite per machine, produced by `atlas-bench` (decision 0015).
 cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>]
 ```
 
-- `<suite>` is a registered suite: `selftest` proves the harness works; `frame` and `index` are M0 gate suites (`input` and `shell-frame` come later).
+- `<suite>` is a registered suite: `selftest` proves the harness works; `frame` and `index` are M0 gate suites (`input` comes later). `shell-frame` is not an `atlas-bench` suite: it runs inside the shell, see below.
 - `--host-label` is required: 1 to 32 characters from `a-z`, `0-9` and `-`. Pick a label for the machine, such as `m1-mac` or `win-6700xt`. **Never the real hostname.**
 - `--out` defaults to this folder (`docs/reports/m0`) when run inside the workspace, otherwise the current folder.
 
@@ -84,6 +84,20 @@ Do this on the M1 Mac (label `m1-mac`) and the Windows desktop (label `win-6700x
 6. Send them: commit both files to a branch named `reports/<label>-frame` and push, or attach them to issue #15.
 
 If the window cannot be 2560 by 1440 on this display, the report says so, gives the surface size actually measured and no gate verdict. In that case use a display of at least 2560 by 1440 physical pixels, or lower the display's scaling so the window fits; `--size WxH` measures another size for comparison only and never gives a gate verdict. On a 2560 by 1600 MacBook Air panel at the default scaling a 2560 by 1440 physical window is 1280 by 720 points and fits. A display that can only give `Fifo` makes the windowed run not valid; the offscreen numbers are still in the report.
+
+## `shell-frame` (not gated: the frame path inside the shell, story #14)
+
+Flies the same scripted path as `frame` inside the Tauri shell with the transparent web layer on top, to show what the overlay costs beside the bare-renderer numbers (decision 0003: the gate number is the bare renderer; **no budget and no pass/fail verdict** is attached to any shell frame time). Two runs, each a warm-up pass then a measured pass: the web layer idle (the sample panels of #11 showing), then one panel animating continuously with a CSS animation (`frame_ms.shell.busy_ui`), which tests the SDD 18.8 claim that interface work cannot slow the map.
+
+```
+cargo run --release -p atlas-app -- --bench shell-frame --host-label <label> [--buildings 1000000] [--seed S] [--frames 3600] [--out <dir>] [--layering child|content]
+```
+
+The shell always measures the overlay layout with vsync off, so the compositing self-test never runs. The window is asked for 2560 by 1440 physical pixels (decision 0002); the surface size really obtained is in the report, and a different size is noted. The shell requests the next frame as soon as one is presented, so frames are not paced by a timer. `--layering` is the same switch as for the interactive shell (#13); run both if it is not yet known which one works on a machine.
+
+Files: `<label>-shell-frame.json` (report schema as for `frame`) and `<label>-shell-frame-times.csv` (frame, shell_ms, busy_ui_ms, select_ms, instances, draw_calls). The report has `frame_ms.shell` and `frame_ms.shell.busy_ui` (99th percentile as the value, the same statistics as `frame_ms.window`), `instances.max`, `draw_calls.max`, the present mode, the surface size, the web view kind and version, and `params.path_hash`, which must equal the `frame` report's. The exit code is 0 when the files were written, even if a pass was not measured (the notes say why).
+
+Steps for Jon: `docs/reports/m0/shell-frame-run.md`.
 
 ## `webmap-frame` (decision 0016, informational)
 

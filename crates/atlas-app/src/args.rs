@@ -28,6 +28,15 @@ impl Layering {
     }
 }
 
+/// What `--bench` measures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BenchKind {
+    /// Input forwarding and latency (#12).
+    Input,
+    /// The scripted camera path inside the shell (#14).
+    ShellFrame,
+}
+
 /// Parsed command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
@@ -48,8 +57,8 @@ pub struct Options {
     pub self_test_capture: bool,
     /// How the page forwards input (#12).
     pub transport: TransportId,
-    /// `--bench input`: measure input forwarding and write a report.
-    pub bench: bool,
+    /// `--bench input` or `--bench shell-frame`: measure and write a report.
+    pub bench: Option<BenchKind>,
     pub host_label: Option<String>,
     pub out: Option<PathBuf>,
     /// Draw the tiled synthetic city with this many buildings instead of
@@ -57,6 +66,18 @@ pub struct Options {
     pub buildings: Option<u32>,
     pub real_secs: Option<u32>,
     pub synthetic_per_kind: Option<u32>,
+    /// City seed (`--bench shell-frame`).
+    pub seed: Option<u64>,
+    /// Frames per pass over the path (`--bench shell-frame`).
+    pub frames: Option<u32>,
+}
+
+impl Options {
+    /// True for `--bench input`.
+    #[must_use]
+    pub fn input_bench(&self) -> bool {
+        self.bench == Some(BenchKind::Input)
+    }
 }
 
 impl Default for Options {
@@ -70,12 +91,14 @@ impl Default for Options {
             debug_opaque_page: false,
             self_test_capture: false,
             transport: TransportId::Invoke,
-            bench: false,
+            bench: None,
             host_label: None,
             out: None,
             buildings: None,
             real_secs: None,
             synthetic_per_kind: None,
+            seed: None,
+            frames: None,
         }
     }
 }
@@ -87,6 +110,8 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                  [--transport invoke|post-message|websocket] [--buildings N]
        atlas-app --bench input --host-label <label> [--out <dir>]
                  [--real-secs N] [--synthetic N] [--buildings N] [--layering ...]
+       atlas-app --bench shell-frame --host-label <label> [--buildings N]
+                 [--seed S] [--frames N] [--out <dir>] [--layering child|content]
 
   --overlay-check         print window, webview and surface facts at start-up
                           and frame counts every 5 seconds (to stderr)
@@ -111,6 +136,14 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                           (default: a 20,000-building demo; 1,000,000 in bench)
   --bench input           measure input forwarding on every transport in turn
                           and write <label>-input.json
+  --bench shell-frame     fly the scripted camera path of `atlas-bench frame`
+                          inside the shell, twice (idle web layer, then one
+                          panel animating), write <label>-shell-frame.json and
+                          exit. Always the overlay layout with vsync off; no
+                          layout, transport or self-test flag applies
+  --seed S                city seed, decimal or 0x hex (shell-frame; default:
+                          the generator's)
+  --frames N              frames per pass over the path (shell-frame; 3600)
   --host-label L          report label, 1 to 32 of a-z 0-9 '-', never the
                           real hostname (bench only)
   --out DIR               report folder (default docs/reports/m0 when run in
@@ -152,12 +185,15 @@ impl Options {
                 }
                 "--bench" => {
                     let v = value(&mut args, arg)?;
-                    if v != "input" {
-                        return Err(format!(
-                            "unknown bench '{v}': the shell measures input only"
-                        ));
-                    }
-                    options.bench = true;
+                    options.bench = Some(match v.as_str() {
+                        "input" => BenchKind::Input,
+                        "shell-frame" => BenchKind::ShellFrame,
+                        _ => {
+                            return Err(format!(
+                                "unknown bench '{v}': the shell measures input and shell-frame"
+                            ));
+                        }
+                    });
                 }
                 "--host-label" => {
                     let v = value(&mut args, arg)?;
@@ -165,6 +201,10 @@ impl Options {
                     options.host_label = Some(v);
                 }
                 "--out" => options.out = Some(PathBuf::from(value(&mut args, arg)?)),
+                "--seed" => {
+                    options.seed = Some(atlas_bench::parse_seed(&value(&mut args, arg)?)?);
+                }
+                "--frames" => options.frames = Some(number(&value(&mut args, arg)?, arg)?),
                 "--buildings" => options.buildings = Some(number(&value(&mut args, arg)?, arg)?),
                 "--real-secs" => options.real_secs = Some(number(&value(&mut args, arg)?, arg)?),
                 "--synthetic" => {
@@ -198,30 +238,81 @@ impl Options {
                 _ => return Err(format!("unknown argument: {arg}")),
             }
         }
-        if options.bench && transport_given {
-            return Err("--bench input measures every transport in turn; drop --transport".into());
-        }
-        if options.bench && options.layout == Some(LayoutSetting::Docked) {
+        check_bench(&options, transport_given)?;
+        Ok(options)
+    }
+}
+
+/// Refuses flag combinations the chosen bench cannot honour.
+fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
+    let Some(kind) = options.bench else {
+        if options.host_label.is_some()
+            || options.out.is_some()
+            || options.real_secs.is_some()
+            || options.synthetic_per_kind.is_some()
+            || options.seed.is_some()
+            || options.frames.is_some()
+        {
             return Err(
-                "--bench input measures overlay layout (decision 0009); drop --layout docked"
+                "--host-label, --out, --real-secs, --synthetic, --seed and --frames go with \
+                 --bench"
                     .into(),
             );
         }
-        if options.bench && options.host_label.is_none() {
-            return Err("--bench input needs --host-label <label>".into());
-        }
-        if !options.bench
-            && (options.host_label.is_some()
-                || options.out.is_some()
-                || options.real_secs.is_some()
-                || options.synthetic_per_kind.is_some())
-        {
-            return Err(
-                "--host-label, --out, --real-secs and --synthetic go with --bench input".into(),
-            );
-        }
-        Ok(options)
+        return Ok(());
+    };
+    let name = match kind {
+        BenchKind::Input => "input",
+        BenchKind::ShellFrame => "shell-frame",
+    };
+    if options.host_label.is_none() {
+        return Err(format!("--bench {name} needs --host-label <label>"));
     }
+    if options.layout == Some(LayoutSetting::Docked) {
+        return Err(format!(
+            "--bench {name} measures overlay layout (decision 0009); drop --layout docked"
+        ));
+    }
+    match kind {
+        BenchKind::Input => {
+            if transport_given {
+                return Err(
+                    "--bench input measures every transport in turn; drop --transport".into(),
+                );
+            }
+            if options.seed.is_some() || options.frames.is_some() {
+                return Err("--seed and --frames go with --bench shell-frame".into());
+            }
+        }
+        BenchKind::ShellFrame => {
+            if options.layout == Some(LayoutSetting::Auto) {
+                return Err(
+                    "--bench shell-frame measures the overlay layout: drop --layout, \
+                            or use --layout overlay"
+                        .into(),
+                );
+            }
+            for (flag, set) in [
+                ("--transport", transport_given),
+                ("--debug-opaque-page", options.debug_opaque_page),
+                ("--self-test-capture", options.self_test_capture),
+                ("--no-orbit", options.no_orbit),
+                ("--real-secs", options.real_secs.is_some()),
+                ("--synthetic", options.synthetic_per_kind.is_some()),
+            ] {
+                if set {
+                    return Err(format!("{flag} does not apply with --bench shell-frame"));
+                }
+            }
+            if options.buildings == Some(0) {
+                return Err("--buildings must be at least 1".into());
+            }
+            if options.frames == Some(0) {
+                return Err("--frames must be at least 1".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn number(v: &str, name: &str) -> Result<u32, String> {
@@ -314,7 +405,7 @@ mod tests {
             "2000",
         ])
         .unwrap();
-        assert!(o.bench);
+        assert_eq!(o.bench, Some(BenchKind::Input));
         assert_eq!(o.host_label.as_deref(), Some("m1-mac"));
         assert_eq!(o.out, Some(PathBuf::from("x")));
         assert_eq!(
@@ -359,6 +450,121 @@ mod tests {
         assert!(parse(&["--buildings", "-1"]).is_err());
         assert!(parse(&["--buildings"]).is_err());
         assert_eq!(parse(&["--buildings", "5"]).unwrap().buildings, Some(5));
+    }
+
+    #[test]
+    fn bench_shell_frame_is_checked() {
+        let ok = ["--bench", "shell-frame", "--host-label", "a"];
+        let o = parse(&ok).unwrap();
+        assert_eq!(o.bench, Some(BenchKind::ShellFrame));
+        let o = parse(&[
+            "--bench",
+            "shell-frame",
+            "--host-label",
+            "a",
+            "--seed",
+            "0x2a",
+            "--frames",
+            "120",
+            "--buildings",
+            "2000",
+            "--layout",
+            "overlay",
+        ])
+        .unwrap();
+        assert_eq!(
+            (o.seed, o.frames, o.buildings),
+            (Some(42), Some(120), Some(2000))
+        );
+        let bad: &[&[&str]] = &[
+            &["--bench", "shell-frame"],
+            &["--bench", "shell-frame", "--host-label", "My Mac"],
+            &[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "a",
+                "--frames",
+                "0",
+            ],
+            &[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "a",
+                "--frames",
+                "-1",
+            ],
+            &[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "a",
+                "--buildings",
+                "0",
+            ],
+            &[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "a",
+                "--seed",
+                "zz",
+            ],
+            &[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "a",
+                "--layout",
+                "docked",
+            ],
+            &[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "a",
+                "--layout",
+                "auto",
+            ],
+            &[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "a",
+                "--debug-opaque-page",
+            ],
+            &[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "a",
+                "--self-test-capture",
+            ],
+            &["--bench", "shell-frame", "--host-label", "a", "--no-orbit"],
+            &[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "a",
+                "--transport",
+                "invoke",
+            ],
+            &[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "a",
+                "--real-secs",
+                "1",
+            ],
+            &["--bench", "input", "--host-label", "a", "--frames", "5"],
+            &["--seed", "1"],
+            &["--frames", "5"],
+        ];
+        for args in bad {
+            assert!(parse(args).is_err(), "{args:?} should be refused");
+        }
     }
 
     #[test]

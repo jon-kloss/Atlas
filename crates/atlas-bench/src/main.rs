@@ -4,7 +4,7 @@
 //! measurement failed its budget (CI must not gate on timing, decision 0011).
 //! Read the `PASS`/`FAIL` lines or the `verdict` fields before committing a report.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Result, bail};
@@ -45,7 +45,7 @@ struct Cli {
     buildings: Option<u32>,
     /// Synthetic city seed, decimal or 0x hex (`frame`). Default: the
     /// generator's default seed.
-    #[arg(long, value_parser = parse_seed)]
+    #[arg(long, value_parser = atlas_bench::parse_seed)]
     seed: Option<u64>,
     /// Surface size in physical pixels, WIDTHxHEIGHT (`frame`). Default 2560x1440.
     #[arg(long, value_parser = parse_size)]
@@ -56,30 +56,6 @@ struct Cli {
     /// Frames per pass over the camera path (`frame`). Default 3600.
     #[arg(long)]
     frames: Option<u32>,
-}
-
-/// Decimal, or hexadecimal with a `0x` prefix.
-fn parse_seed(s: &str) -> Result<u64, String> {
-    let t = s.replace('_', "");
-    match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-        Some(hex) => u64::from_str_radix(hex, 16),
-        None => t.parse(),
-    }
-    .map_err(|_| format!("invalid seed {s:?}: use a decimal or 0x hex number"))
-}
-
-/// `docs/reports/m0` under the workspace root containing `start`, if there is one.
-fn default_out(start: &Path) -> PathBuf {
-    for dir in start.ancestors() {
-        let manifest = dir.join("Cargo.toml");
-        if manifest.is_file()
-            && dir.join("crates").is_dir()
-            && std::fs::read_to_string(&manifest).is_ok_and(|t| t.contains("[workspace]"))
-        {
-            return dir.join("docs/reports/m0");
-        }
-    }
-    PathBuf::from(".")
 }
 
 fn run() -> Result<()> {
@@ -107,7 +83,7 @@ fn run() -> Result<()> {
     };
     let out = match cli.out {
         Some(p) => p,
-        None => default_out(&std::env::current_dir()?),
+        None => atlas_bench::default_out(&std::env::current_dir()?),
     };
     ctx.options.out_dir = Some(out.clone());
     let report = suite.run(&ctx)?;

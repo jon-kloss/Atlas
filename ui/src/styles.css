@@ -78,6 +78,25 @@ body {
   background: var(--panel);
 }
 
+/* --bench shell-frame (#14): one panel animates for as long as the page is
+   told so. Width and shadow are not compositor-only properties, so the web
+   process lays out and repaints on every frame, which is the load the
+   measurement wants. */
+html.bench-busy .panel-translucent {
+  animation: bench-busy 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes bench-busy {
+  from {
+    width: 280px;
+    box-shadow: 0 0 0 0 rgba(255, 184, 77, 0.6);
+  }
+  to {
+    width: 420px;
+    box-shadow: 0 0 24px 8px rgba(255, 184, 77, 0.6);
+  }
+}
+
 .panel-opaque {
   right: 16px;
   background: var(--panel-opaque);
