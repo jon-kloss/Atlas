@@ -7,7 +7,7 @@ import { clockBurst, timerStep, type ClockSample } from "./clock.ts";
 import { SendStats, type Forwarder } from "./forwarder.ts";
 import type { TransportName } from "./message.ts";
 import type { BenchConfig } from "./transport.ts";
-import { tickLag, type Tick } from "./ticks.ts";
+import { pace, tickLag, type Tick } from "./ticks.ts";
 
 export interface BenchHooks {
   surface: HTMLElement;
@@ -51,16 +51,28 @@ export function syntheticEvent(i: number, width: number, height: number): Event 
   }
 }
 
-async function synthetic(cfg: BenchConfig, hooks: BenchHooks, ticks: Tick[]): Promise<void> {
+/** Generator pacing facts sent with the results (#50). */
+interface Pacing {
+  ticks: Tick[];
+  dropped: number;
+}
+
+async function synthetic(cfg: BenchConfig, hooks: BenchHooks, pacing: Pacing): Promise<void> {
   const total = 3 * cfg.syntheticPerKind;
+  const catchUp = !cfg.noCatchUp;
   const start = performance.now();
   let i = 0;
+  let slot = 0;
   let shown = 0;
   while (i < total && !hooks.cancelled()) {
     const elapsed = performance.now() - start;
-    const due = Math.min(total, Math.floor((elapsed * cfg.rateHz) / 1000) + 1);
-    // Informational (#50): a late tick catches up in one burst.
-    ticks.push([tickLag(elapsed, i, cfg.rateHz), Math.max(0, due - i)]);
+    // Informational (#50): how late this tick is and how much it sends.
+    const lag = tickLag(elapsed, slot, cfg.rateHz);
+    const p = pace(elapsed, slot, i, total, cfg.rateHz, catchUp);
+    slot = p.slot;
+    pacing.dropped += p.dropped;
+    pacing.ticks.push([lag, p.dispatch]);
+    const due = i + p.dispatch;
     while (i < due) {
       const e = syntheticEvent(i, window.innerWidth, window.innerHeight);
       // Keys go where real keys go: to the document, seen by the window.
@@ -100,7 +112,7 @@ export async function runBench(
     }
   };
   document.addEventListener("visibilitychange", onVisibility);
-  const ticks: Tick[] = [];
+  const pacing: Pacing = { ticks: [], dropped: 0 };
   let busy = false;
   const timer = setInterval(() => {
     if (busy) return;
@@ -119,7 +131,7 @@ export async function runBench(
       await sleep(1000);
     }
     hooks.status(`${label}: synthetic burst starting, hands off`);
-    await synthetic(cfg, hooks, ticks);
+    await synthetic(cfg, hooks, pacing);
     const deadline = performance.now() + 10_000;
     while (fwd.pending > 0 && performance.now() < deadline) await sleep(10);
   } finally {
@@ -144,7 +156,8 @@ export async function runBench(
     rtt: group(stats.rtt),
     sent: group(stats.sent),
     realSecs: cfg.realSecs,
-    generator: ticks,
+    generator: pacing.ticks,
+    droppedSlots: pacing.dropped,
     hiddenMs,
   };
   const reply = await invoke<{ done: boolean }>("input_bench_part", { part });

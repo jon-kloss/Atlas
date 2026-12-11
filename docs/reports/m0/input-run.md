@@ -67,7 +67,7 @@ Bench mode forces overlay layout (decision 0009), and `--layout docked` is refus
 
 The terminal prints one line per measurement, then `wrote .../<label>-input.json`. Paste the printed lines into the pull request or report.
 
-Options: `--real-secs N` (0 skips the real-input part), `--synthetic N` per kind (fewer than 10,000 gives no verdict), `--buildings N`, `--out DIR`, `--input-present-mode vsync|no-vsync` (default `vsync`; `no-vsync` is a diagnostic run, see "Finding the cause" below).
+Options: `--real-secs N` (0 skips the real-input part), `--synthetic N` per kind (fewer than 10,000 gives no verdict), `--buildings N`, `--out DIR`. Diagnostic options (#50; any of them makes the run a diagnostic run, written as `<label>-input-<options>.json` with the options as `thread`, `no-vsync`, `r<N>` and `nocatchup`, and ignored by the gate; see "Finding the cause" below): `--input-present-mode no-vsync` (default `vsync`), `--surface-thread`, `--synthetic-rate N` (events per second, default 1000), `--no-catch-up` (a late generator tick sends one event and drops the overdue ones, counted in `generator_dropped`, instead of sending them all at once).
 
 ## What the report holds
 
@@ -106,14 +106,38 @@ How to read the pair, transport `invoke`:
 
 ### The swap-chain thread (`--surface-thread`, opt-in)
 
-`--surface-thread` moves getting the next surface texture and presenting it to a thread of their own. The main thread, which receives the forwarded input, then never waits for the display; it still selects, encodes and submits every frame, and all window and webview work stays on it. The default is off, because making it the default changes the thread table in SDD 18.6 (Jon's decision). A bench run with it is a diagnostic run (`m1-mac-input-surface-thread.json`, ignored by the gate). Run it right after a default run of the same build, the window clicked to the front before the synthetic phase starts:
+`--surface-thread` moves getting the next surface texture and presenting it to a thread of their own. The main thread, which receives the forwarded input, then never waits for the display; it still selects, encodes and submits every frame, and all window and webview work stays on it. The default is off, because making it the default changes the thread table in SDD 18.6 (Jon's decision). A bench run with it is a diagnostic run (`m1-mac-input-thread.json`, ignored by the gate). Run it right after a default run of the same build, the window clicked to the front before the synthetic phase starts:
 
 ```
 target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0
 target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0 --surface-thread
 ```
 
-The run prints `atlas-app: surface thread on` at start. In its report, `main_loop.<t>.acquire` is near zero (the wait moved off the main thread and shows in `surface_acquire.<t>`), `params.present_mode` is still `Fifo` and `params.diagnostic` is `["surface-thread"]`. If it worked, `frame_overlap.invoke.synthetic` falls to about the pass's CPU time (select + encode, around 0.5 ms on M1) and latency and `outside_frame` fall with it. If latency stays high while `frame_overlap` is small, the remaining delay is not the render loop: look at `generator_lag`/`generator_burst` (the page's own pacing), `page_hidden_ms` and `frames_skipped.<t>.occluded` (window not in front).
+The run prints `atlas-app: surface thread on` at start. In its report, `main_loop.<t>.acquire` is near zero (the wait moved off the main thread and shows in `surface_acquire.<t>`), `params.present_mode` is still `Fifo` and `params.diagnostic` is `["thread"]`. If it worked, `frame_overlap.invoke.synthetic` falls to about the pass's CPU time (select + encode, around 0.5 ms on M1) and latency and `outside_frame` fall with it. If latency stays high while `frame_overlap` is small, the remaining delay is not the render loop: look at `generator_lag`/`generator_burst` (the page's own pacing), `page_hidden_ms` and `frames_skipped.<t>.occluded` (window not in front).
+
+### Next Mac visit: one sequence, at most four runs
+
+Same bundled build, from the repository root, one after the other. The bench now brings its window to the front when each transport's page loads; still click the Atlas window once at the start and leave it in front, hands off. Each run prints its file name at the end.
+
+```
+B=$(echo target/release/bundle/macos/Atlas.app/Contents/MacOS/*)
+$B --bench input --host-label m1-mac --real-secs 0                                   # 1. gate run (m1-mac-input.json)
+$B --bench input --host-label m1-mac --real-secs 0 --surface-thread                  # 2. m1-mac-input-thread.json
+$B --bench input --host-label m1-mac --real-secs 0 --surface-thread --synthetic-rate 120 --no-catch-up
+                                                                                     # 3. m1-mac-input-thread-r120-nocatchup.json (about 13 minutes)
+$B --bench input --host-label m1-mac --real-secs 0 --synthetic-rate 120 --no-catch-up
+                                                                                     # 4. only if 3 is much better than 2: m1-mac-input-r120-nocatchup.json
+```
+
+Runs 2 to 4 are diagnostic runs; the gate ignores them. First check every report's notes for `WARNING <transport>` (window not in front): such a transport must be run again.
+
+| Outcome, transport `invoke` | Means |
+| --- | --- |
+| 2 much better than 1 (latency p99 and `outside_frame` p99 fall, `main_loop.invoke.acquire` near 0, `surface_acquire` carries the wait) | The display wait on the main thread was the trigger; the thread removes it. Making it the default is Jon's call (SDD 18.6) |
+| 2 no better than 1, `frame_overlap` already small in 1 | The render loop is not what delays input; look at `handler_ms`, `generator_*` and the IPC path |
+| 3 much better than 2 | The 1,000-per-second synthetic load (and its catch-up bursts, `generator_burst`) adds a queue the product's real input would not; the gate method question goes to Jon |
+| 4 close to 3 | The generator alone explains the difference, without the thread; 4 against 1 shows how much |
+| 3 close to 2 | The generator is not the problem at this load |
 
 Also check by hand, interactive shell with `--surface-thread`: resize the window by dragging an edge, minimise and restore, cover it with another window and uncover it, move it between displays, close it while the camera moves. The map must keep drawing, never freeze, and the app must close cleanly. On macOS the swap-chain thread reads the window's occlusion state through wgpu (an AppKit call off the main thread): watch the terminal for AppKit warnings.
 

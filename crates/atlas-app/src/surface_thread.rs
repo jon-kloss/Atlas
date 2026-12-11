@@ -85,6 +85,12 @@ impl Pipeline {
         self.stage == Stage::Idle
     }
 
+    /// A resize waiting for the texture to come back, if any.
+    #[must_use]
+    pub fn pending_resize(&self) -> Option<(u32, u32)> {
+        self.resize
+    }
+
     /// The window changed size. `Some` when it can be applied now; otherwise
     /// it is kept (the newest wins) until the pipeline is idle.
     pub fn request_resize(&mut self, size: (u32, u32)) -> Option<(u32, u32)> {
@@ -199,6 +205,10 @@ pub enum Done<L: Link> {
     },
 }
 
+/// The swap-chain thread ended while the window was open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gone;
+
 /// The running thread, owned by the main thread.
 pub struct SurfaceThread<L: Link> {
     jobs: Option<mpsc::Sender<Job<L>>>,
@@ -265,9 +275,14 @@ impl<L: Link> SurfaceThread<L> {
         self.jobs.as_ref().is_some_and(|j| j.send(job).is_ok())
     }
 
-    /// The next finished job, without waiting.
-    pub fn try_done(&self) -> Option<Done<L>> {
-        self.done.try_recv().ok()
+    /// The next finished job, without waiting. `Err` when the thread has
+    /// gone (it panicked): no result will ever come.
+    pub fn try_done(&self) -> Result<Option<Done<L>>, Gone> {
+        match self.done.try_recv() {
+            Ok(d) => Ok(Some(d)),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => Err(Gone),
+        }
     }
 
     /// Stops the thread: no new job, then waits at most `limit` for the job
@@ -307,8 +322,10 @@ mod tests {
         // Resized while the thread waits for a texture: kept, newest wins.
         assert_eq!(p.request_resize((20, 20)), None);
         assert_eq!(p.request_resize((30, 30)), None);
+        assert_eq!(p.pending_resize(), Some((30, 30)));
         assert_eq!(p.acquired(), OnAcquired::DiscardAndResize((30, 30)));
         assert!(p.idle());
+        assert_eq!(p.pending_resize(), None);
         assert!(p.may_acquire(0.0, true));
     }
 
@@ -389,7 +406,7 @@ mod tests {
     fn wait_done<L: Link>(t: &SurfaceThread<L>) -> Done<L> {
         let start = Instant::now();
         loop {
-            if let Some(d) = t.try_done() {
+            if let Some(d) = t.try_done().unwrap() {
                 return d;
             }
             assert!(start.elapsed() < Duration::from_secs(5), "no result");
@@ -410,7 +427,7 @@ mod tests {
         let sent = Instant::now();
         assert!(t.send(Job::Acquire(link.clone())));
         assert!(sent.elapsed() < Duration::from_millis(5));
-        assert!(t.try_done().is_none(), "nothing yet: no waiting");
+        assert!(t.try_done().unwrap().is_none(), "nothing yet: no waiting");
         let Done::Acquired { acquired, wait_ms } = wait_done(&t) else {
             panic!("expected a texture");
         };
@@ -464,6 +481,38 @@ mod tests {
         let start = Instant::now();
         assert!(!t.shutdown(Duration::from_millis(50)));
         assert!(start.elapsed() < Duration::from_millis(1_000));
+    }
+
+    /// A thread that panics is seen as gone, so the main thread can fall
+    /// back instead of waiting for a texture forever.
+    #[test]
+    fn a_dead_thread_is_reported_gone() {
+        struct Panics;
+        impl Link for Panics {
+            type Acquired = ();
+            type Frame = ();
+            fn acquire(&self) {
+                panic!("acquire failed (test)");
+            }
+            fn present(&self, (): ()) -> bool {
+                false
+            }
+        }
+        let t = SurfaceThread::<Panics>::spawn(|| {}).unwrap();
+        assert!(t.send(Job::Acquire(Panics)));
+        let start = Instant::now();
+        loop {
+            match t.try_done() {
+                Err(Gone) => break,
+                Ok(Some(_)) => panic!("no result expected"),
+                Ok(None) => {}
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "never reported gone"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     #[test]

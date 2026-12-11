@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use atlas_bench::suites::input::FrameSpan;
 use atlas_render::{
     AcquiredSurface, BuildingBatch, FrameSkip, FrameStats, MapCamera, PhysicalSize,
-    PresentModePref, RenderTarget, Renderer, RendererOptions, SurfaceLink, SurfaceStatus,
+    PresentModePref, RenderTarget, Renderer, RendererOptions, SurfaceLink,
 };
 use tauri::utils::config::{Csp, WindowConfig};
 use tauri::webview::{Color, PageLoadEvent, PageLoadPayload, WebviewBuilder};
@@ -315,6 +315,12 @@ pub fn run(mut options: Options) {
         .with_run_mode(
             options.input_present_mode.as_str(),
             options.diagnostic_slugs(),
+        )
+        .with_pacing(
+            options
+                .synthetic_rate
+                .unwrap_or(crate::input::bench::SYNTHETIC_RATE_HZ),
+            options.no_catch_up,
         )
     });
     let input_state = InputState::new(queue.clone(), transports, bench);
@@ -985,6 +991,15 @@ impl MainThreadState {
             }
             self.overlay_sent_for = Some(loaded);
             self.update_wake();
+            // The input bench needs the window in front for each transport's
+            // run (#50): a window behind another is occluded, its frames are
+            // skipped and its page is throttled. On macOS this activates the
+            // app (tao: makeKeyAndOrderFront + activateIgnoringOtherApps).
+            if self.options.input_bench()
+                && let Err(e) = self.window.set_focus()
+            {
+                eprintln!("atlas-app: could not bring the window to the front: {e}");
+            }
         }
     }
 
@@ -1013,8 +1028,13 @@ impl MainThreadState {
         }
     }
 
+    /// The map's size in physical pixels: the renderer's, or the size it is
+    /// about to take when a resize waits for the swap-chain thread (#50), so
+    /// layout and input use the window's real size meanwhile.
     fn surface_size(&self) -> (u32, u32) {
-        if let Some(r) = &self.renderer {
+        if let Some(size) = self.pipeline.pending_resize() {
+            size
+        } else if let Some(r) = &self.renderer {
             let s = r.size();
             (s.width, s.height)
         } else {
@@ -1476,7 +1496,15 @@ impl MainThreadState {
     fn draw_threaded(&mut self) {
         let now = self.now_ms();
         let mut ready = None;
-        while let Some(done) = self.surface.as_ref().and_then(SurfaceThread::try_done) {
+        loop {
+            let done = match self.surface.as_ref().map(SurfaceThread::try_done) {
+                Some(Ok(Some(done))) => done,
+                Some(Ok(None)) | None => break,
+                Some(Err(_)) => {
+                    self.lose_surface_thread();
+                    return;
+                }
+            };
             match done {
                 Done::Presented { reconfigure, .. } => {
                     if reconfigure && let Some(r) = self.renderer.as_mut() {
@@ -1498,7 +1526,12 @@ impl MainThreadState {
         if let Some((acquired, wait_ms)) = ready {
             self.draw_acquired(acquired, wait_ms, now);
         }
-        if !self.stalled && self.pipeline.may_acquire(now, self.frame_wanted()) {
+        // A minimised window has no size: nothing to acquire for.
+        let drawable = self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.size().width > 0 && r.size().height > 0);
+        if !self.stalled && drawable && self.pipeline.may_acquire(now, self.frame_wanted()) {
             let link = self.renderer.as_ref().and_then(Renderer::surface_link);
             let sent = match (link, self.surface.as_ref()) {
                 (Some(link), Some(t)) => t.send(Job::Acquire(link)),
@@ -1513,7 +1546,6 @@ impl MainThreadState {
     }
 
     fn draw_acquired(&mut self, acquired: AcquiredSurface, wait_ms: f64, now: f64) {
-        let status = acquired.status();
         if self.stalled {
             drop(acquired);
             if let Some(size) = self.pipeline.skipped(now, false) {
@@ -1531,6 +1563,8 @@ impl MainThreadState {
         match frame {
             Some(frame) => {
                 let clock = Instant::now();
+                // This frame shows the change; ask for more only if still wanted.
+                self.dirty = false;
                 let next = !frame.needs_reconfigure() && self.frame_wanted();
                 let link = self.renderer.as_ref().and_then(Renderer::surface_link);
                 let sent = match (link, self.surface.as_ref()) {
@@ -1549,9 +1583,12 @@ impl MainThreadState {
                 }
             }
             None => {
-                let back_off = matches!(
-                    status,
-                    SurfaceStatus::Timeout | SurfaceStatus::Occluded | SurfaceStatus::Validation
+                // Back off unless the surface was just fixed (reconfigured or
+                // recreated): a hidden, minimised or timed-out surface must
+                // not make the threads spin.
+                let back_off = !matches!(
+                    stats.skipped,
+                    Some(FrameSkip::Reconfigured | FrameSkip::Recreated)
                 );
                 if let Some(size) = self.pipeline.skipped(now, back_off) {
                     self.apply_surface_resize(size);
@@ -1567,7 +1604,12 @@ impl MainThreadState {
         if self.surface.take().is_some() {
             eprintln!("atlas-app: the surface thread stopped; drawing on the main thread");
         }
+        // A resize that waited is applied now; the next frame redraws.
+        if let Some(size) = self.pipeline.pending_resize() {
+            self.apply_surface_resize(size);
+        }
         self.pipeline = Pipeline::default();
+        self.dirty = true;
     }
 
     /// Applies a window size to the renderer (the pipeline is idle).
@@ -1588,6 +1630,12 @@ impl MainThreadState {
                 "atlas-app: the surface thread did not finish within {} ms at shutdown",
                 SURFACE_SHUTDOWN_LIMIT.as_millis()
             );
+            // It is still inside an acquire on this surface: do not tear the
+            // device and surface down under it. The process is exiting, so
+            // leaking the renderer costs nothing.
+            if let Some(r) = self.renderer.take() {
+                std::mem::forget(r);
+            }
         }
     }
 
@@ -1611,8 +1659,10 @@ impl MainThreadState {
         };
         // A move between displays sends ScaleFactorChanged and then Resized
         // with the same size: act on the first only.
+        // Against the pending size too, or a resize back to the renderer's
+        // current size while another waits would be lost (#50).
         let changed = match &self.renderer {
-            Some(r) => self.stalled || r.size() != PhysicalSize::new(size.width, size.height),
+            Some(_) => self.stalled || self.surface_size() != (size.width, size.height),
             None => true,
         };
         if !changed {

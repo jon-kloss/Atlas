@@ -113,6 +113,9 @@ pub struct BenchPart {
     /// Time the page was hidden while this transport ran, ms.
     #[serde(default)]
     pub hidden_ms: Option<f64>,
+    /// Slots the generator dropped instead of catching up (`--no-catch-up`).
+    #[serde(default)]
+    pub dropped_slots: u64,
 }
 
 /// Bench settings and the parts collected so far.
@@ -129,6 +132,10 @@ pub struct Bench {
     pub input_present_mode: &'static str,
     /// Non-default options of this run (#50); empty for a gate run.
     pub diagnostic: Vec<String>,
+    /// Synthetic events per second.
+    pub rate_hz: u32,
+    /// Diagnostic pacing without catch-up bursts (#50).
+    pub no_catch_up: bool,
     started: Instant,
     parts: Vec<TransportRun>,
 }
@@ -155,6 +162,8 @@ impl Bench {
             frame_log: Arc::default(),
             input_present_mode: "vsync",
             diagnostic: Vec::new(),
+            rate_hz: SYNTHETIC_RATE_HZ,
+            no_catch_up: false,
             started: Instant::now(),
             parts: Vec::new(),
         }
@@ -181,6 +190,14 @@ impl Bench {
         self
     }
 
+    /// Sets the synthetic generator's rate and pacing (#50).
+    #[must_use]
+    pub fn with_pacing(mut self, rate_hz: u32, no_catch_up: bool) -> Self {
+        self.rate_hz = rate_hz.max(1);
+        self.no_catch_up = no_catch_up;
+        self
+    }
+
     /// The `bench` part of the `input_config` reply.
     #[must_use]
     pub fn page_config(&self, index: usize, count: usize) -> Value {
@@ -189,7 +206,8 @@ impl Bench {
             "count": count,
             "realSecs": self.real_secs,
             "syntheticPerKind": self.synthetic_per_kind,
-            "rateHz": SYNTHETIC_RATE_HZ,
+            "rateHz": self.rate_hz,
+            "noCatchUp": self.no_catch_up,
         })
     }
 
@@ -215,7 +233,7 @@ impl Bench {
             buildings: self.buildings,
             layering: self.layering.to_owned(),
             synthetic_per_kind: self.synthetic_per_kind,
-            synthetic_rate_hz: SYNTHETIC_RATE_HZ,
+            synthetic_rate_hz: self.rate_hz,
             frames_drawn: self.frames.load(Ordering::Relaxed),
             run_secs: self.started.elapsed().as_secs_f64(),
             present_mode: self.frame_log.present_mode(),
@@ -301,6 +319,7 @@ pub fn transport_run(id: TransportId, part: BenchPart, log: &[Stamped]) -> Trans
             .map(|&[lag, n]| (lag, n as u32))
             .collect(),
         page_hidden_ms: part.hidden_ms,
+        generator_dropped: part.dropped_slots,
     }
 }
 

@@ -76,6 +76,12 @@ pub struct Options {
     /// surface on their own thread, so the main thread never waits for the
     /// display.
     pub surface_thread: bool,
+    /// `--synthetic-rate N`: synthetic events per second (`--bench input`,
+    /// diagnostic when not the default, #50).
+    pub synthetic_rate: Option<u32>,
+    /// `--no-catch-up`: the generator never sends overdue events in one
+    /// burst (`--bench input`, diagnostic, #50).
+    pub no_catch_up: bool,
 }
 
 /// How the map presents during `--bench input` (#50). `Vsync` is the
@@ -115,10 +121,19 @@ impl Options {
     pub fn diagnostic_slugs(&self) -> Vec<String> {
         let mut out = Vec::new();
         if self.surface_thread {
-            out.push("surface-thread".to_owned());
+            out.push("thread".to_owned());
         }
         if self.input_present_mode != InputPresentMode::Vsync {
             out.push(self.input_present_mode.as_str().to_owned());
+        }
+        if let Some(rate) = self
+            .synthetic_rate
+            .filter(|r| *r != crate::input::bench::SYNTHETIC_RATE_HZ)
+        {
+            out.push(format!("r{rate}"));
+        }
+        if self.no_catch_up {
+            out.push("nocatchup".to_owned());
         }
         out
     }
@@ -151,6 +166,8 @@ impl Default for Options {
             frames: None,
             input_present_mode: InputPresentMode::Vsync,
             surface_thread: false,
+            synthetic_rate: None,
+            no_catch_up: false,
         }
     }
 }
@@ -164,6 +181,7 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
        atlas-app --bench input --host-label <label> [--out <dir>]
                  [--real-secs N] [--synthetic N] [--buildings N] [--layering ...]
                  [--input-present-mode vsync|no-vsync] [--surface-thread]
+                 [--synthetic-rate N] [--no-catch-up]
        atlas-app --bench shell-frame --host-label <label> [--buildings N]
                  [--seed S] [--frames N] [--out <dir>] [--layering child|content]
        atlas-app --bench webmap-frame --host-label <label> [--buildings N]
@@ -192,7 +210,7 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                           thread so the main thread, which receives the
                           forwarded input, never waits for the display
                           (opt-in, #50; with --bench input the report is a
-                          diagnostic run, <label>-input-surface-thread.json,
+                          diagnostic run, <label>-input-thread.json,
                           which the gate ignores)
   --buildings N           draw the tiled synthetic city with N buildings, at
                           most 100,000,000 (default: a 20,000-building demo;
@@ -216,6 +234,12 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                           (default 20, 0 skips it)
   --synthetic N           synthetic events per kind per transport (default
                           10000; fewer gives no verdict)
+  --synthetic-rate N      input bench only: synthetic events per second,
+                          1 to 10000 (default 1000; any other value is a
+                          diagnostic run the gate ignores)
+  --no-catch-up           input bench only: a late generator tick sends one
+                          event and drops the overdue ones (counted) instead
+                          of sending them all at once (diagnostic run)
   --input-present-mode M  input bench only: vsync (default, the gate run) or
                           no-vsync (diagnostic: present without waiting for
                           the display; the report is marked as a diagnostic
@@ -294,6 +318,11 @@ impl Options {
 
                 "--overlay-check" => options.overlay_check = true,
                 "--surface-thread" => options.surface_thread = true,
+                "--no-catch-up" => options.no_catch_up = true,
+                "--synthetic-rate" => {
+                    let n = number(&value(&mut args, arg)?, arg)?;
+                    options.synthetic_rate = Some(capped(arg, n, 10_000)?);
+                }
                 "--no-orbit" => options.no_orbit = true,
                 "-h" | "--help" => options.help = true,
                 "--debug-opaque-page" => options.debug_opaque_page = true,
@@ -328,8 +357,14 @@ impl Options {
 /// Refuses flag combinations the chosen bench cannot honour.
 fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
     let Some(kind) = options.bench else {
-        if options.input_present_mode != InputPresentMode::Vsync {
-            return Err("--input-present-mode goes with --bench input".into());
+        if options.input_present_mode != InputPresentMode::Vsync
+            || options.synthetic_rate.is_some()
+            || options.no_catch_up
+        {
+            return Err(
+                "--input-present-mode, --synthetic-rate and --no-catch-up go with --bench input"
+                    .into(),
+            );
         }
         if options.host_label.is_some()
             || options.out.is_some()
@@ -389,6 +424,8 @@ fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
                     options.input_present_mode != InputPresentMode::Vsync,
                 ),
                 ("--surface-thread", options.surface_thread),
+                ("--synthetic-rate", options.synthetic_rate.is_some()),
+                ("--no-catch-up", options.no_catch_up),
             ] {
                 if set {
                     return Err(format!("{flag} does not apply with --bench shell-frame"));
@@ -504,11 +541,69 @@ mod tests {
     }
 
     #[test]
+    fn synthetic_pacing_options() {
+        let base = ["--bench", "input", "--host-label", "m"];
+        let with = |extra: &[&str]| {
+            let mut v = base.to_vec();
+            v.extend_from_slice(extra);
+            parse(&v)
+        };
+        let o = with(&["--synthetic-rate", "120", "--no-catch-up"]).unwrap();
+        assert_eq!(o.synthetic_rate, Some(120));
+        assert!(o.no_catch_up);
+        assert_eq!(o.diagnostic_slugs(), ["r120", "nocatchup"]);
+        // The default rate given explicitly is still a gate run.
+        let o = with(&["--synthetic-rate", "1000"]).unwrap();
+        assert!(o.diagnostic_slugs().is_empty());
+        assert!(with(&["--synthetic-rate", "0"]).is_err());
+        assert!(with(&["--synthetic-rate", "10001"]).is_err());
+        assert!(parse(&["--no-catch-up"]).is_err());
+        assert!(parse(&["--synthetic-rate", "120"]).is_err());
+        assert!(
+            parse(&[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "m",
+                "--no-catch-up"
+            ])
+            .is_err()
+        );
+    }
+
+    /// Every combination of diagnostic options gives a file name the report
+    /// writer accepts (a run must not fail only when it writes, #50).
+    #[test]
+    fn the_longest_diagnostic_file_name_is_valid() {
+        let o = parse(&[
+            "--bench",
+            "input",
+            "--host-label",
+            "m",
+            "--surface-thread",
+            "--input-present-mode",
+            "no-vsync",
+            "--synthetic-rate",
+            "10000",
+            "--no-catch-up",
+        ])
+        .unwrap();
+        let variant = o.diagnostic_slugs().join("-");
+        assert_eq!(variant, "thread-no-vsync-r10000-nocatchup");
+        let mut r = atlas_bench::Context::new("m").unwrap().new_report("input");
+        r.host_label = "m".into();
+        let dir = std::env::temp_dir().join(format!("atlas-args-variant-{}", std::process::id()));
+        let path = r.write_variant(&dir, Some(&variant)).unwrap();
+        assert!(path.ends_with("m-input-thread-no-vsync-r10000-nocatchup.json"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn surface_thread_flag() {
         assert!(!Options::default().surface_thread);
         let o = parse(&["--surface-thread"]).unwrap();
         assert!(o.surface_thread);
-        assert!(o.diagnostic_slugs().contains(&"surface-thread".to_owned()));
+        assert!(o.diagnostic_slugs().contains(&"thread".to_owned()));
         let both = parse(&[
             "--bench",
             "input",
@@ -519,7 +614,7 @@ mod tests {
             "no-vsync",
         ])
         .unwrap();
-        assert_eq!(both.diagnostic_slugs(), ["surface-thread", "no-vsync"]);
+        assert_eq!(both.diagnostic_slugs(), ["thread", "no-vsync"]);
         assert!(
             parse(&[
                 "--bench",
