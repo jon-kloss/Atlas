@@ -18,7 +18,7 @@ Last updated: 2026-12-11
 
 | Story | Session | Model | Branch | Started |
 | --- | --- | --- | --- | --- |
-| #7 Tiles, LOD, culling, caps | `session_014AC4RBDwMA5ZMZZP5XwCyC` | opus | `story/7-tiles-lod-caps` | 2026-12-11 |
+| #8 Frame-time capture (gate) | title `Atlas #8: frame-time capture (gate)` | opus | `story/8-frame-capture` | 2026-12-11 |
 | #11 Tauri shell | `session_014AC4R9sT3AKfU4VWDUEgwY` | opus | `story/11-tauri-shell` | 2026-12-11 |
 
 Functional testing (decision 0020: a fresh session per batch, archived after its report). Running: batch 5 on #9, #10 and bug #25 (title `Atlas test: #9 file walk, #10 index benchmark, bug #25`). Batch 1 (#2): PASS. Batch 2 (#3): PASS on Linux, bug #20 found and since fixed. Batch 3 (#4): PASS on Linux; three minor findings, none filed as bugs: (1) a wrong pin fails in `git fetch` before the expected/actual message, so that message is unreachable (spec nit); (2) refetch silently reverts local edits in a test checkout (by design, these are caches; a warning would be nicer); (3) cosmetic tag text with a hand-edited manifest. Batch 4 (#5, #6): PASS on Linux with lavapipe (1M hash matches; independent overlap/containment check passed; viewer driven under Xvfb). Bug #25 filed (oversize target panic, medium; non-finite camera input, low). Not filed: `generate(buildings = u32::MAX)` aborts on an 85 GB allocation (absurd input). Nobody has looked at the rendered image content, only hashes. Tester also saw `cargo deny check` exit 1 locally on an unused-allowance warning (ISC) with cargo-deny 0.22.3 while CI passes: fold into the infra follow-up with `--locked` and pinning cargo-deny.
@@ -40,6 +40,7 @@ Bug lane (decision 0021): one fresh bug-fix session at a time, beside the three 
 - #9 File walk and hashing: PR #24, squash-merged 2026-12-11 as 4978b6f. New crate `atlas-walk`. linux v7.3: 96,076 files, 1.64 GB, walk+hash 328 to 384 ms warm (4-core Xeon cloud container). 4 fewer files than `git ls-files` (1 tracked-but-ignored, 3 under a pruned `vendor/`): which is right is an M1 question. In test.
 - #10 Parse and index benchmark (gate): PR #27, squash-merged 2026-12-11. New crate `atlas-parse`, `index` suite in atlas-bench. Cloud container (Xeon 2.3 GHz, 4 logical cores, cache state unknown): 47.2 to 47.7 s total on pinned linux with 3 threads (parse 44.5 s), 132 s with 1 thread; 65,411 files parsed, 948,050 symbols, about 50% of parsed files have error nodes (macro-heavy C). **Over the 45 s budget on the cloud box; gate number must come from Jon's machines.** In test.
 - #25 (bug) Oversize target panic, non-finite camera input: PR #26, squash-merged 2026-12-11.
+- #7 Tiles, LOD, culling, caps: PR #28, squash-merged 2026-12-11 as c3cefa8. New crate `atlas-scene`, tile tree in `atlas-layout`, block pipeline in `atlas-render`. 1M city, 10,500 poses: max 4,000 instances, 115 draws; real FrameStats over 246 frames match. select 0.03 to 0.05 ms mean, 0.6 ms worst (cloud container). 26% of modules are split across leaf tiles (QUESTIONS 10). Known limit: if district blocks alone exceed the cap only ground is drawn (not reachable with 206 districts; M1). Viewer never seen on a display. Not yet functionally tested: next batch.
 
 ## Ready, not started
 
