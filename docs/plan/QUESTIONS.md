@@ -27,7 +27,7 @@ Sessions have no GPU and no display, so these need your machines. I will add exa
 | When | What | Status |
 | --- | --- | --- |
 | Any time (optional, 1 minute per machine) | Run `cargo run --release -p atlas-bench -- selftest --host-label <label>` on each machine and check the JSON it writes under `docs/reports/m0/` names your OS, CPU and memory correctly. Nobody has seen a macOS or Windows report yet | Ready now |
-| After #6 merges | Run the renderer viewer on the M1 Mac and the Windows PC and say whether you see the demo city and the controls work | Waiting for #6 |
+| Any time (5 minutes per machine) | Run `cargo run -p atlas-render --example viewer --release` (and once more with `-- --no-vsync`) on the M1 Mac and the Windows PC. Check: the demo city shows; pan, zoom, rotate and tilt work, L fades the lens; resize, minimise and restore, and dragging between monitors with different scaling all behave; the title reads 10000 instances, 17 draw calls; colours are not washed out or too dark; idle CPU is near 0% | Ready now |
 | After #8 merges | Run the frame-rate benchmark on both machines | Waiting for #8 |
 | After #10 merges | Fetch the pinned `linux` checkout and run the index benchmark, cold and warm, on both machines | Waiting for #10 |
 | After #11 merges | Run the Tauri shell on both machines (on the Mac, a bundled build too) and say whether the panels draw over the moving scene | Waiting for #11 |
