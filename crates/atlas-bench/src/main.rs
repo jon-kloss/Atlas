@@ -104,7 +104,57 @@ fn run() -> Result<()> {
     Ok(())
 }
 
+/// `atlas-bench gate [--dir D] [--out F] [--hosts F] [--require-complete]`
+#[derive(Parser)]
+#[command(
+    name = "atlas-bench gate",
+    about = "Write the M0 gate report from the report files"
+)]
+struct GateCli {
+    /// Folder with the report files. Default: docs/reports/m0 in the workspace.
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// Output file. Default: GATE.md inside --dir.
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Host label to role mapping. Default: hosts.toml inside --dir.
+    #[arg(long)]
+    hosts: Option<PathBuf>,
+    /// Exit non-zero when any required row is failing, inconclusive, not valid
+    /// or missing without being an accepted gap (decision 0017).
+    #[arg(long)]
+    require_complete: bool,
+}
+
+fn run_gate() -> Result<ExitCode> {
+    let cli = GateCli::parse_from(std::env::args().skip(1));
+    let dir = match cli.dir {
+        Some(d) => d,
+        None => atlas_bench::default_out(&std::env::current_dir()?),
+    };
+    let out = cli.out.unwrap_or_else(|| dir.join("GATE.md"));
+    let inputs = atlas_bench::gate::load(&dir, cli.hosts.as_deref())?;
+    let gate = atlas_bench::gate::build(&inputs);
+    atlas_bench::gate::write(&gate, &out)?;
+    println!("{}", gate.summary());
+    println!("wrote {}", out.display());
+    if cli.require_complete && !gate.is_complete() {
+        eprintln!("gate is not complete: failing, inconclusive, not valid or missing rows remain");
+        return Ok(ExitCode::FAILURE);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("gate") {
+        return match run_gate() {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

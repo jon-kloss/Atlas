@@ -32,6 +32,7 @@
 //!
 //! Reports never contain a hostname, user name or path under the home folder.
 
+pub mod gate;
 pub mod report;
 pub mod stats;
 pub mod suites;

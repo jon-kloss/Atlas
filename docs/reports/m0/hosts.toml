@@ -1,0 +1,21 @@
+# Which role each benchmark host label plays in the M0 gate report
+# (`atlas-bench gate`). Labels are the `--host-label` values, never real
+# hostnames (decision 0015). A label that is not listed here fills no row.
+#
+# role = "m1-reference"     the M1 reference machine of SDD 19
+# role = "intel-reference"  the integrated-Intel reference machine of SDD 19
+# role = "other"            any other machine: shown as an additional machine,
+#                           never fills a reference row (decisions 0001, 0017)
+#
+# Input and overlay rows are per operating system and are filled by any listed
+# host running that system.
+
+[[host]]
+label = "m1-mac"
+role = "m1-reference"
+description = "Jon's M1 Mac. Memory and model are confirmed by its first report; any difference from the SDD 19 M1 MacBook Air with 8 GB is stated in GATE.md."
+
+[[host]]
+label = "win-6700xt"
+role = "other"
+description = "Jon's Windows desktop with a Radeon RX 6700 XT. Much faster than the integrated-Intel reference laptop; does not stand in for it."
