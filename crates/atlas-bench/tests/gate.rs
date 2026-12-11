@@ -263,6 +263,10 @@ fn fail_not_valid_and_inconclusive_are_shown_and_counted() {
         Status::Inconclusive
     );
     assert_eq!(row(&g, "Forwarded input", "Windows").status, Status::Pass);
+    let md = gate::render(&g);
+    assert!(md.contains("## Input latency by transport"));
+    assert!(md.contains("invoke (gate row)"));
+    assert!(md.contains("post-message | not measured"));
     let c = g.counts();
     assert_eq!((c.fail, c.not_valid, c.inconclusive, c.pass), (2, 1, 1, 1));
     assert!(!g.is_complete());
@@ -356,6 +360,7 @@ fn overlay_rows_come_from_the_filled_result_files() {
     let g = build(&d);
     assert_eq!(row(&g, "Web layer", "macOS").status, Status::Missing);
     assert_eq!(row(&g, "Web layer", "Windows").status, Status::Pass);
+    assert_eq!(row(&g, "Web layer", "Windows").value, "yes");
     assert_eq!(
         row(&g, "Web layer", "Linux").status,
         Status::AcceptedMissing

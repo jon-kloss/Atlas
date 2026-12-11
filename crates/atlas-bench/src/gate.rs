@@ -287,6 +287,7 @@ pub struct Gate {
     additional: Vec<Row>,
     informational: Vec<InfoRow>,
     docked: Vec<(String, String)>,
+    transports: Vec<InfoRow>,
     warnings: Vec<String>,
     machine_notes: Vec<String>,
     used: Vec<String>,
@@ -1034,6 +1035,41 @@ pub fn build(inputs: &Inputs) -> Gate {
         }
     }
 
+    // Input latency, the three transports side by side (synthetic events).
+    let mut transports = Vec::new();
+    for l in counted.iter().filter(|l| l.report.suite == "input") {
+        for t in ["invoke", "post-message", "websocket"] {
+            let parts: Vec<String> = KINDS
+                .iter()
+                .filter_map(|kind| {
+                    let id = format!("latency.{t}.synthetic.{kind}");
+                    let m = l.report.measurements.iter().find(|m| m.id == id)?;
+                    let verdict = match m.verdict {
+                        Verdict::Pass => "pass",
+                        Verdict::Fail => "FAIL",
+                        Verdict::Inconclusive => "INCONCLUSIVE",
+                        Verdict::NoBudget => "no verdict",
+                    };
+                    Some(format!("{kind} {} ({verdict})", fmt_ms(m.value, &m.unit)))
+                })
+                .collect();
+            transports.push(InfoRow {
+                machine: format!("`{}`", l.report.host_label),
+                what: if t == "invoke" {
+                    "invoke (gate row)".into()
+                } else {
+                    t.to_owned()
+                },
+                value: if parts.is_empty() {
+                    "not measured".into()
+                } else {
+                    parts.join("; ")
+                },
+                source: l.file.clone(),
+            });
+        }
+    }
+
     // Docked layout (informational).
     let mut docked = Vec::new();
     for os in Os::ALL {
@@ -1072,6 +1108,7 @@ pub fn build(inputs: &Inputs) -> Gate {
         additional,
         informational,
         docked,
+        transports,
         warnings,
         machine_notes,
         used,
@@ -1107,6 +1144,10 @@ pub fn render(gate: &Gate) -> String {
             "Accepted gaps (decision 0017) are the integrated-Intel reference rows and all Linux rows. They are still missing and are owed before 1.0.\n"
         );
     }
+    let _ = writeln!(
+        s,
+        "Host labels and roles come from `hosts.toml` in this folder. The labels there (`m1-mac`, `win-6700xt`) are examples that Jon may change; rename the label in `hosts.toml` to match the files, never the files to match the roles.\n"
+    );
     for w in &gate.warnings {
         let _ = writeln!(s, "> **WARNING:** {w}\n");
     }
@@ -1199,6 +1240,30 @@ pub fn render(gate: &Gate) -> String {
                 cell(&r.machine),
                 cell(&r.commit),
                 cell(&r.source)
+            );
+        }
+    }
+
+    let _ = writeln!(s, "\n## Input latency by transport\n");
+    if gate.transports.is_empty() {
+        let _ = writeln!(s, "No input report.");
+    } else {
+        let _ = writeln!(
+            s,
+            "Synthetic events, 99th percentile, budget 4 ms. Only `invoke` is the gate row; the other transports are shown so a failing `invoke` next to a passing one is visible.\n"
+        );
+        let _ = writeln!(
+            s,
+            "| Machine | Transport | p99 per kind (verdict) | Report |\n| --- | --- | --- | --- |"
+        );
+        for r in &gate.transports {
+            let _ = writeln!(
+                s,
+                "| {} | {} | {} | `{}` |",
+                r.machine,
+                r.what,
+                cell(&r.value),
+                r.source
             );
         }
     }

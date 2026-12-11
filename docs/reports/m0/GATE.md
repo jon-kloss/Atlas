@@ -11,6 +11,8 @@ Rows that read `missing` were not measured. They are not passing. The gate is **
 
 Accepted gaps (decision 0017) are the integrated-Intel reference rows and all Linux rows. They are still missing and are owed before 1.0.
 
+Host labels and roles come from `hosts.toml` in this folder. The labels there (`m1-mac`, `win-6700xt`) are examples that Jon may change; rename the label in `hosts.toml` to match the files, never the files to match the roles.
+
 ## Required rows
 
 
@@ -44,6 +46,10 @@ Accepted gaps (decision 0017) are the integrated-Intel reference rows and all Li
 ## Additional machines
 
 No report from a machine with role `other`.
+
+## Input latency by transport
+
+No input report.
 
 ## Informational (no verdict)
 
