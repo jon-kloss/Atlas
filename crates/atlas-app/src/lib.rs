@@ -10,13 +10,27 @@
 mod args;
 mod city;
 pub mod input;
+mod input_plugin;
+mod layout;
+mod native_input;
 mod orbit;
 mod overlay_check;
 mod scene;
+mod selftest;
 mod shell;
+mod webui;
 
 pub use args::{Layering, Options, USAGE};
+pub use layout::{
+    DockedRects, LAYOUT_ENV, LayoutChoice, LayoutMode, LayoutReason, LayoutSetting, PlatformFacts,
+    PxRect, SelfTestOutcome, decide, docked_rects,
+};
+pub use native_input::{MapController, MapInput};
 pub use orbit::{ORBIT_PERIOD_SECS, ORBIT_TILT_DEG, orbit_camera};
 pub use overlay_check::{FrameCounter, OverlayFacts};
 pub use scene::{Scene, demo_scene};
+pub use selftest::{
+    Capture, CaptureError, MAP_COLOUR, PATCH_COLOUR, PATCH_CSS_PX, PixelLayout, Reading, classify,
+    to_rgba,
+};
 pub use shell::run;

@@ -1,16 +1,29 @@
-//! The Tauri glue: window, webview, renderer and the main-thread render loop.
+//! The Tauri glue: window, webviews, renderer, the start-up layout decision
+//! and the main-thread render loop.
 //!
-//! Threads (SDD 18.6): the window, the renderer, forwarded input, the camera
-//! and every frame live on the main thread. The state is built in `setup`
-//! (main thread), handed to the run-loop callback through a channel and
-//! never touched anywhere else. A small timer thread only wakes the event
-//! loop; it never renders. The opt-in WebSocket input transport reads on its
-//! own threads and hands events to the main thread (see `input::queue`).
+//! Threads (SDD 18.6): the window, the renderer and every frame live on the
+//! main thread. The state is built in `setup` (main thread), handed to the
+//! run-loop callback through a channel and never touched anywhere else. A
+//! small timer thread only wakes the event loop; it never renders.
+//!
+//! Start-up (#13): the layout is forced (`--layout`, `ATLAS_LAYOUT`) or
+//! decided by the compositing self-test, which runs after the first frame
+//! and never before it. While it runs the map is one solid colour and the
+//! page shows one test patch; a capture of the window says whether the page
+//! composites over the map. Docked layout replaces the full-window webview
+//! with two opaque child webviews beside the map, and the map then takes
+//! native pointer and key input (decision 0009).
+//!
+//! Input in overlay layout (#12): the page's full-window input surface
+//! forwards pointer, wheel and key events to `input::InputQueue`, stamped on
+//! the main thread and drained at the start of each frame into the camera.
+//! The opt-in WebSocket transport reads on its own threads and hands events
+//! to the main thread.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,9 +32,9 @@ use atlas_render::{
     RendererOptions,
 };
 use tauri::utils::config::{Csp, WindowConfig};
-use tauri::webview::WebviewBuilder;
+use tauri::webview::{Color, PageLoadEvent, PageLoadPayload, WebviewBuilder};
 use tauri::window::WindowBuilder;
-use tauri::{RunEvent, WebviewWindowBuilder, Window, WindowEvent, Wry};
+use tauri::{RunEvent, Webview, WebviewWindowBuilder, Window, WindowEvent, Wry};
 
 use crate::args::{Layering, Options};
 use crate::city::{CityGpu, build_city};
@@ -31,9 +44,17 @@ use crate::input::message::TransportId;
 use crate::input::queue::{Clock, InputQueue, Stamped};
 use crate::input::transport::{IpcTransport, Transport, WebSocketTransport};
 use crate::input::{InputState, add_connect_src, commands, wake_main};
+use crate::input_plugin::InputPluginBuilder;
+use crate::layout::{
+    DockedRects, LAYOUT_ENV, LayoutChoice, LayoutMode, LayoutSetting, PlatformFacts,
+    ResolvedSetting, SelfTestOutcome, decide_auto, docked_rects, forced_choice, resolve_setting,
+};
+use crate::native_input::{MapController, MapInput, frame_in_rect};
 use crate::orbit::orbit_camera;
 use crate::overlay_check::{FrameCounter, OverlayFacts};
 use crate::scene::demo_scene;
+use crate::selftest::{self, CAPTURE_DELAYS_MS, CaptureError, CapturePolicy, MAP_COLOUR, classify};
+use crate::webui::{PageConfig, Region};
 
 /// Label of the one window in `tauri.conf.json`.
 const MAIN_WINDOW: &str = "main";
@@ -42,11 +63,11 @@ const MAIN_WINDOW: &str = "main";
 /// display rate of a common monitor.
 const WAKE_INTERVAL: Duration = Duration::from_millis(8);
 /// Frames keep coming this long after the last forwarded input, so a move
-/// is drawn and presented even when the camera is otherwise still.
+/// is drawn and presented even when the camera is otherwise still. Waking
+/// once per input event was not enough: on Linux (tao on GTK) a drag
+/// produced almost no frames. The measured span ends at the enqueue, so
+/// this timer is not part of it.
 const INPUT_FRAMES_FOR_MS: f64 = 500.0;
-/// How often `--overlay-check` prints frame counts.
-const REPORT_INTERVAL: Duration = Duration::from_secs(5);
-
 /// Seed of the tiled city, as in the renderer's viewer.
 const CITY_SEED: u64 = 1;
 /// Order in which `--bench input` measures the transports.
@@ -55,9 +76,42 @@ const BENCH_ORDER: [TransportId; 3] = [
     TransportId::PostMessage,
     TransportId::WebSocket,
 ];
+/// How often `--overlay-check` prints frame counts.
+const REPORT_INTERVAL: Duration = Duration::from_secs(5);
+/// The self-test gives up when it has no readable capture this long after
+/// it started (page never loaded, window occluded or minimised so no frame
+/// is presented, captures keep failing).
+const SELF_TEST_DEADLINE: Duration = Duration::from_secs(5);
+/// Solid frames presented before the first capture, so the map really
+/// shows the test colour on screen.
+const SOLID_FRAMES_BEFORE_CAPTURE: u32 = 2;
+/// Background of the docked webviews before their page paints: the Night
+/// panel colour, so no white flash shows beside the map.
+const DOCKED_BACKGROUND: Color = Color(0x0F, 0x17, 0x2B, 0xFF);
+
+/// Set from a webview's page-load handler (any thread), read by the render
+/// loop.
+type LoadedAt = Arc<Mutex<Option<Instant>>>;
+
+/// Records a finished page load (every load, so a reload is seen too) and
+/// wakes the render loop so it can send the page its configuration.
+fn page_loaded(flag: &LoadedAt, webview: &Webview<Wry>, payload: &PageLoadPayload<'_>) {
+    if payload.event() == PageLoadEvent::Finished {
+        *flag
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+        let _ = webview.run_on_main_thread(|| {});
+    }
+}
+
+fn loaded_at(flag: &LoadedAt) -> Option<Instant> {
+    *flag
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// What is drawn: the small demo city with fixed batches, or the tiled
-/// city with level-of-detail selection every frame.
+/// city with level-of-detail selection every frame (`--buildings`, bench).
 enum Map {
     Demo(Vec<BuildingBatch>),
     City(Box<CityGpu>, Vec<BuildingBatch>),
@@ -65,21 +119,60 @@ enum Map {
 
 /// Everything the render loop needs. Built and used on the main thread only.
 struct MainThreadState {
-    renderer: Renderer,
+    window: Window<Wry>,
+    config: WindowConfig,
+    options: Options,
+    /// `None` when the renderer did not start; the webviews still work.
+    renderer: Option<Renderer>,
     map: Map,
     bounds: (glam::DVec2, glam::DVec2),
     camera: MapCamera,
-    /// Turns until the first forwarded input moves the camera.
-    orbit: bool,
-    input: Arc<InputQueue>,
-    control: CameraControl,
-    drained: Vec<Stamped>,
-    frames: Arc<AtomicU64>,
     started: Instant,
     /// Set when the last frame skipped for a reason that drawing again will
     /// not fix until the window changes (lost surface, oversize target).
     stalled: bool,
     report: Option<Report>,
+    facts: PlatformFacts,
+    phase: Phase,
+    layout: LayoutMode,
+    /// The full-window webview (overlay layout and the self-test).
+    overlay: Option<Webview<Wry>>,
+    overlay_loaded: LoadedAt,
+    /// The decided configuration for the full-window page, sent after each
+    /// page load (a reload runs the start-up initialization script again).
+    overlay_script: Option<String>,
+    /// The page load the script was last sent to.
+    overlay_sent_for: Option<Instant>,
+    rail: Option<Webview<Wry>>,
+    inspector: Option<Webview<Wry>>,
+    docked: DockedRects,
+    input: mpsc::Receiver<MapInput>,
+    controller: MapController,
+    /// The user moved the camera: the orbit stops for good.
+    user_camera: bool,
+    /// Tells the timer thread whether frames are needed without events.
+    wake: Arc<AtomicBool>,
+    first_frame: Option<Instant>,
+    /// Forwarded input from the page (overlay layout, #12).
+    forwarded: Arc<InputQueue>,
+    forward_control: CameraControl,
+    drained: Vec<Stamped>,
+    /// Frames drawn, for the bench report.
+    frames: Arc<AtomicU64>,
+}
+
+/// The self-test while it runs.
+struct SelfTestRun {
+    started: Instant,
+    attempt: usize,
+    solid_frames: u32,
+    capture_ms: f64,
+    policy: CapturePolicy,
+}
+
+enum Phase {
+    SelfTest(SelfTestRun),
+    Decided,
 }
 
 struct Report {
@@ -88,7 +181,16 @@ struct Report {
 }
 
 /// Starts the shell. Returns when the window is closed.
-pub fn run(options: Options) {
+pub fn run(mut options: Options) {
+    let started = Instant::now();
+    // The input bench measures overlay layout only (decision 0009).
+    if options.bench && options.layout.is_none() {
+        options.layout = Some(LayoutSetting::Overlay);
+    }
+    let resolved = resolve_setting(options.layout, std::env::var(LAYOUT_ENV).ok().as_deref());
+    if let Some(warning) = &resolved.warning {
+        eprintln!("atlas-app: {warning}");
+    }
     // Built here, on the main thread, so the queue knows which thread that is.
     let queue = Arc::new(InputQueue::new(Clock::new()));
     let frames = Arc::new(AtomicU64::new(0));
@@ -129,9 +231,6 @@ pub fn run(options: Options) {
         }
     }
 
-    // A moving camera or a benchmark needs frames all the time. Otherwise
-    // frames are needed only while input arrives (see `spawn_waker`).
-    let always = !options.no_orbit || options.bench;
     let bench = options.bench.then(|| {
         let label = options.host_label.clone().unwrap_or_default();
         let ctx = atlas_bench::Context::new(&label).unwrap_or_else(|e| {
@@ -154,9 +253,15 @@ pub fn run(options: Options) {
     }
 
     let (state_tx, state_rx) = mpsc::channel::<MainThreadState>();
+    let (input_tx, input_rx) = mpsc::channel::<MapInput>();
+    let wake = Arc::new(AtomicBool::new(true));
+    let setup_wake = wake.clone();
     let setup_options = options.clone();
-    let setup_queue = queue.clone();
-    let app = tauri::Builder::default()
+    let forwarded = Forwarded {
+        queue: queue.clone(),
+        frames,
+    };
+    let mut app = tauri::Builder::default()
         .manage(input_state)
         .invoke_handler(tauri::generate_handler![
             commands::input_event,
@@ -166,11 +271,18 @@ pub fn run(options: Options) {
             commands::input_bench_part,
         ])
         .setup(move |app| {
-            if let Some(state) = setup(app.handle(), &setup_options, setup_queue, frames)? {
-                // The receiver lives in the run-loop callback below, which is
-                // alive for the whole run, so this send cannot fail.
-                let _ = state_tx.send(state);
-            }
+            let state = setup(
+                app.handle(),
+                &setup_options,
+                &resolved,
+                started,
+                input_rx,
+                setup_wake,
+                forwarded,
+            )?;
+            // The receiver lives in the run-loop callback below, which is
+            // alive for the whole run, so this send cannot fail.
+            let _ = state_tx.send(state);
             Ok(())
         })
         .build(context)
@@ -178,6 +290,8 @@ pub fn run(options: Options) {
             eprintln!("atlas-app: could not start Tauri: {e}");
             std::process::exit(1);
         });
+    // Native pointer, wheel and key events for the docked map.
+    app.wry_plugin(InputPluginBuilder::new(input_tx));
 
     if let Some((ws, listener)) = ws_listener {
         let handle = app.handle().clone();
@@ -188,7 +302,7 @@ pub fn run(options: Options) {
     }
 
     let running = Arc::new(AtomicBool::new(true));
-    spawn_waker(app.handle().clone(), running.clone(), queue.clone(), always);
+    spawn_waker(app.handle().clone(), running.clone(), wake, queue);
 
     let mut state: Option<MainThreadState> = None;
     app.run(move |_handle, event| {
@@ -222,24 +336,23 @@ pub fn run(options: Options) {
     });
 }
 
-/// Wakes the event loop at a steady rate so `MainEventsCleared` keeps coming
-/// while the camera moves: `always`, or for [`INPUT_FRAMES_FOR_MS`] after the
-/// last forwarded input. Waking once per input event was not enough: on
-/// Linux (tao on GTK) a drag produced almost no frames. Runs nothing on its
-/// own thread but the wake-up; the measured span ends at the enqueue, so
-/// this timer is not part of it.
+/// Wakes the event loop at a steady rate while `wake` is set, or for
+/// [`INPUT_FRAMES_FOR_MS`] after the last forwarded input, so
+/// `MainEventsCleared` keeps coming while the camera moves or the self-test
+/// waits. Runs nothing on its own thread but the wake-up.
 fn spawn_waker(
     handle: tauri::AppHandle<Wry>,
     running: Arc<AtomicBool>,
+    wake: Arc<AtomicBool>,
     input: Arc<InputQueue>,
-    always: bool,
 ) {
     let spawned = thread::Builder::new()
         .name("atlas-wake".into())
         .spawn(move || {
             while running.load(Ordering::Relaxed) {
                 thread::sleep(WAKE_INTERVAL);
-                let busy = always || input.since_last_push_ms() < INPUT_FRAMES_FOR_MS;
+                let busy = wake.load(Ordering::Relaxed)
+                    || input.since_last_push_ms() < INPUT_FRAMES_FOR_MS;
                 if busy && handle.run_on_main_thread(|| {}).is_err() {
                     break;
                 }
@@ -248,6 +361,12 @@ fn spawn_waker(
     if let Err(e) = spawned {
         eprintln!("atlas-app: no wake-up thread, the scene will only move on events: {e}");
     }
+}
+
+/// The forwarded-input queue and frame counter, handed to `setup`.
+struct Forwarded {
+    queue: Arc<InputQueue>,
+    frames: Arc<AtomicU64>,
 }
 
 /// `docs/reports/m0` under the repository containing the current folder,
@@ -278,114 +397,225 @@ fn main_window_config(handle: &tauri::AppHandle<Wry>) -> tauri::Result<WindowCon
         .ok_or(tauri::Error::WindowNotFound)
 }
 
-/// Creates the window and webview in the order `layering` asks for, then the
-/// renderer. A renderer failure is reported and the window stays up with the
-/// webview only, so the panels can still be checked.
+/// What setup decided before any webview exists.
+enum Plan {
+    /// Decided already (forced, or nothing to measure).
+    Decided(LayoutChoice),
+    /// Run the self-test with the overlay page.
+    SelfTest(CapturePolicy),
+}
+
+/// Creates the window, renderer and webviews in the order `layering` asks
+/// for. A renderer failure is reported and the window stays up with the
+/// webviews only, so the panels can still be checked.
 fn setup(
     handle: &tauri::AppHandle<Wry>,
     options: &Options,
-    input: Arc<InputQueue>,
-    frames: Arc<AtomicU64>,
-) -> Result<Option<MainThreadState>, Box<dyn std::error::Error>> {
+    resolved: &ResolvedSetting,
+    started: Instant,
+    input: mpsc::Receiver<MapInput>,
+    wake: Arc<AtomicBool>,
+    forwarded: Forwarded,
+) -> Result<MainThreadState, Box<dyn std::error::Error>> {
     let config = main_window_config(handle)?;
+    let policy = CapturePolicy {
+        allow_prompt: options.self_test_capture,
+    };
+    let mut facts = PlatformFacts {
+        os: std::env::consts::OS,
+        window_transparent: config.transparent,
+        // Updated once the renderer has started; assumed for the plan so the
+        // content layering mode can create its page first.
+        renderer_ok: true,
+        page_forced_opaque: options.debug_opaque_page,
+    };
+    let plan = |facts: &PlatformFacts| match forced_choice(resolved) {
+        Some(choice) => Plan::Decided(choice),
+        None if !facts.renderer_ok => Plan::Decided(decide_auto(
+            &SelfTestOutcome::Unavailable("nothing to measure without a map".to_owned()),
+            facts,
+        )),
+        None => match selftest::precheck(policy) {
+            Ok(()) => Plan::SelfTest(policy),
+            Err(why) => Plan::Decided(decide_auto(&SelfTestOutcome::Unavailable(why), facts)),
+        },
+    };
+    let overlay_loaded: LoadedAt = Arc::new(Mutex::new(None));
+    let page_for = |plan: &Plan| match plan {
+        Plan::SelfTest(_) => PageConfig::self_test(options.debug_opaque_page),
+        Plan::Decided(choice) => {
+            PageConfig::decided(choice, Region::Full, options.debug_opaque_page)
+        }
+    };
 
-    // The webview takes keyboard focus so keys reach the input surface; a
-    // webview without focus sends no key events.
-    let (window, renderer) = match options.layering {
+    let (window, renderer, overlay, plan) = match options.layering {
         Layering::Child => {
             let window = WindowBuilder::from_config(handle, &config)?.build()?;
             // The map's surface first, so its layer or swap chain exists
-            // before the webview is added above it.
+            // before any webview is added above it.
             let renderer = start_renderer(&window);
-            let size = window.inner_size()?;
-            let webview = window.add_child(
-                WebviewBuilder::from_config(&config).auto_resize(),
-                tauri::PhysicalPosition::new(0, 0),
-                size,
-            )?;
-            if let Err(e) = webview.set_focus() {
-                eprintln!("atlas-app: could not focus the webview: {e}");
-            }
-            (window, renderer)
+            facts.renderer_ok = renderer.is_ok();
+            let plan = plan(&facts);
+            let overlay = match &plan {
+                Plan::Decided(c) if c.mode == LayoutMode::Docked => None,
+                _ => {
+                    let size = window.inner_size()?;
+                    let loaded = overlay_loaded.clone();
+                    let builder = WebviewBuilder::from_config(&config)
+                        .auto_resize()
+                        .initialization_script(page_for(&plan).init_script())
+                        .on_page_load(move |webview, payload| {
+                            page_loaded(&loaded, &webview, &payload);
+                        });
+                    let webview =
+                        window.add_child(builder, tauri::PhysicalPosition::new(0, 0), size)?;
+                    // Keys reach the input surface only while the webview
+                    // has focus.
+                    if let Err(e) = webview.set_focus() {
+                        eprintln!("atlas-app: could not focus the webview: {e}");
+                    }
+                    Some(webview)
+                }
+            };
+            (window, renderer, overlay, plan)
         }
         Layering::Content => {
-            let webview_window = WebviewWindowBuilder::from_config(handle, &config)?.build()?;
+            // The page exists before the renderer here, so it is planned
+            // assuming the renderer starts; a failure is sent to the page
+            // once it has loaded.
+            let initial = plan(&facts);
+            let loaded = overlay_loaded.clone();
+            let webview_window = WebviewWindowBuilder::from_config(handle, &config)?
+                .initialization_script(page_for(&initial).init_script())
+                .on_page_load(move |webview_window, payload| {
+                    page_loaded(&loaded, webview_window.as_ref(), &payload);
+                })
+                .build()?;
             if let Err(e) = webview_window.set_focus() {
                 eprintln!("atlas-app: could not focus the webview: {e}");
             }
             let window = webview_window.as_ref().window();
+            let overlay: Webview<Wry> = webview_window.as_ref().clone();
             let renderer = start_renderer(&window);
-            (window, renderer)
+            facts.renderer_ok = renderer.is_ok();
+            let plan = if facts.renderer_ok {
+                initial
+            } else {
+                plan(&facts)
+            };
+            (window, renderer, Some(overlay), plan)
         }
     };
 
     if options.overlay_check {
         eprintln!(
             "{}",
-            facts(
+            overlay_facts(
                 &window,
                 &config,
-                options.layering,
+                options,
                 renderer.as_ref().map_err(|e| &**e)
             )
             .line()
         );
     }
 
-    let mut renderer = match renderer {
-        Ok(r) => r,
+    let renderer = match renderer {
+        Ok(r) => Some(r),
         Err(e) => {
             eprintln!("atlas-app: the renderer did not start, showing the webview only: {e}");
-            return Ok(None);
+            None
         }
     };
 
+    let size = window.inner_size()?;
+    let mut renderer = renderer;
     let buildings = options
         .buildings
         .or(options.bench.then_some(BENCH_BUILDINGS));
-    let (map, bounds) = if let Some(n) = buildings {
-        let started = Instant::now();
-        let city = CityGpu::upload(&mut renderer, build_city(n, CITY_SEED));
-        eprintln!(
-            "atlas-app: tiled city of {n} buildings ready in {:.1} s",
-            started.elapsed().as_secs_f64()
-        );
-        let bounds = city.bounds();
-        (Map::City(Box::new(city), Vec::new()), bounds)
-    } else {
-        let scene = demo_scene();
-        let buffer = renderer.upload_instances(&scene.instances);
-        let batches = scene
-            .batches
-            .iter()
-            .map(|(origin, range)| BuildingBatch {
-                buffer,
-                origin: *origin,
-                instances: range.clone(),
-            })
-            .collect();
-        (Map::Demo(batches), (scene.min, scene.max))
+    let (map, bounds) = match (renderer.as_mut(), buildings) {
+        (Some(r), Some(n)) => {
+            let clock = Instant::now();
+            let city = CityGpu::upload(r, build_city(n, CITY_SEED));
+            eprintln!(
+                "atlas-app: tiled city of {n} buildings ready in {:.1} s",
+                clock.elapsed().as_secs_f64()
+            );
+            let bounds = city.bounds();
+            (Map::City(Box::new(city), Vec::new()), bounds)
+        }
+        (r, _) => {
+            let scene = demo_scene();
+            let batches = r.map_or_else(Vec::new, |r| {
+                let buffer = r.upload_instances(&scene.instances);
+                scene
+                    .batches
+                    .iter()
+                    .map(|(origin, range)| BuildingBatch {
+                        buffer,
+                        origin: *origin,
+                        instances: range.clone(),
+                    })
+                    .collect()
+            });
+            (Map::Demo(batches), (scene.min, scene.max))
+        }
     };
-    let size = renderer.size();
     let camera = orbit_camera(0.0, bounds.0, bounds.1, size.width, size.height);
+    let scale = window.scale_factor().unwrap_or(1.0);
 
-    Ok(Some(MainThreadState {
+    let mut state = MainThreadState {
+        window,
+        config,
+        options: options.clone(),
         renderer,
         map,
         bounds,
         camera,
-        orbit: !options.no_orbit,
-        input,
-        control: CameraControl::new(bounds.0, bounds.1),
-        drained: Vec::new(),
-        frames,
-        started: Instant::now(),
+        started,
         stalled: false,
         report: options.overlay_check.then(|| Report {
             since: Instant::now(),
             counter: FrameCounter::default(),
         }),
-    }))
+        facts,
+        phase: Phase::Decided,
+        layout: LayoutMode::Overlay,
+        overlay,
+        overlay_loaded,
+        overlay_script: None,
+        overlay_sent_for: None,
+        rail: None,
+        inspector: None,
+        docked: docked_rects(size.width, size.height, scale),
+        input,
+        controller: MapController::default(),
+        user_camera: false,
+        wake,
+        first_frame: None,
+        forward_control: CameraControl::new(bounds.0, bounds.1),
+        forwarded: forwarded.queue,
+        drained: Vec::new(),
+        frames: forwarded.frames,
+    };
+    match plan {
+        Plan::SelfTest(policy) => {
+            eprintln!(
+                "atlas self-test: started (method: {})",
+                selftest::capture_method()
+            );
+            state.phase = Phase::SelfTest(SelfTestRun {
+                started: Instant::now(),
+                attempt: 0,
+                solid_frames: 0,
+                capture_ms: 0.0,
+                policy,
+            });
+        }
+        Plan::Decided(choice) => state.apply_choice(&choice),
+    }
+    state.update_wake();
+    Ok(state)
 }
 
 fn start_renderer(window: &Window<Wry>) -> Result<Renderer, Box<dyn std::error::Error>> {
@@ -402,10 +632,10 @@ fn start_renderer(window: &Window<Wry>) -> Result<Renderer, Box<dyn std::error::
     Ok(renderer)
 }
 
-fn facts(
+fn overlay_facts(
     window: &Window<Wry>,
     config: &WindowConfig,
-    layering: Layering,
+    options: &Options,
     renderer: Result<&Renderer, &dyn std::error::Error>,
 ) -> OverlayFacts {
     let size = window
@@ -422,7 +652,7 @@ fn facts(
     let none = || "none".to_owned();
     let mut facts = OverlayFacts {
         os: std::env::consts::OS,
-        layering: layering.as_str(),
+        layering: options.layering.as_str(),
         window_transparent_config: config.transparent,
         decorated: window.is_decorated().ok(),
         webview_background_config: background,
@@ -455,13 +685,145 @@ fn facts(
     facts
 }
 
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
 impl MainThreadState {
-    fn frame(&mut self) {
-        if self.stalled {
-            // Input that arrives while nothing can be drawn is dropped, not
-            // replayed in one burst after the next resize.
-            self.input.drain(&mut self.drained);
+    /// Applies a decided layout: logs it, tells the page, and in docked
+    /// layout swaps the full-window webview for the two docked ones.
+    fn apply_choice(&mut self, choice: &LayoutChoice) {
+        eprintln!("{}", choice.line());
+        self.phase = Phase::Decided;
+        self.layout = choice.mode;
+        let opaque = self.options.debug_opaque_page;
+        match choice.mode {
+            LayoutMode::Overlay => {
+                if self.overlay.is_some() {
+                    let script = PageConfig::decided(choice, Region::Full, opaque).update_script();
+                    self.overlay_script = Some(script);
+                    self.overlay_sent_for = None;
+                    self.flush_overlay_update();
+                }
+            }
+            LayoutMode::Docked => {
+                if let Some(overlay) = &self.overlay
+                    && let Err(e) = overlay.hide()
+                {
+                    eprintln!("atlas-app: could not hide the full-window webview: {e}");
+                }
+                self.overlay_script = None;
+                self.refresh_docked_rects();
+                for region in [Region::Rail, Region::Inspector] {
+                    let page = PageConfig::decided(choice, region, opaque);
+                    match self.add_docked(region, &page) {
+                        Ok(webview) => match region {
+                            Region::Rail => self.rail = Some(webview),
+                            _ => self.inspector = Some(webview),
+                        },
+                        Err(e) => eprintln!(
+                            "atlas-app: could not add the docked {} webview: {e}",
+                            region.as_str()
+                        ),
+                    }
+                }
+                self.reframe();
+            }
+        }
+        self.update_wake();
+    }
+
+    /// Sends the decided configuration to the full-window page after each
+    /// load. A script run before the page loads would be lost with the blank
+    /// document, and a reload would otherwise bring back the start-up page.
+    fn flush_overlay_update(&mut self) {
+        let Some(loaded) = loaded_at(&self.overlay_loaded) else {
+            return;
+        };
+        if self.overlay_sent_for == Some(loaded) {
+            return;
+        }
+        if let (Some(webview), Some(script)) = (&self.overlay, &self.overlay_script) {
+            if let Err(e) = webview.eval(script.clone()) {
+                eprintln!("atlas-app: could not update the page: {e}");
+            }
+            self.overlay_sent_for = Some(loaded);
+            self.update_wake();
+        }
+    }
+
+    fn add_docked(&self, region: Region, page: &PageConfig) -> tauri::Result<Webview<Wry>> {
+        let rect = self.region_rect(region);
+        let builder = WebviewBuilder::new(region.label(), self.config.url.clone())
+            .initialization_script(page.init_script())
+            .background_color(DOCKED_BACKGROUND);
+        self.window.add_child(
+            builder,
+            tauri::PhysicalPosition::new(rect.x, rect.y),
+            tauri::PhysicalSize::new(rect.width.max(1), rect.height.max(1)),
+        )
+    }
+
+    fn region_rect(&self, region: Region) -> crate::layout::PxRect {
+        match region {
+            Region::Rail => self.docked.rail,
+            Region::Inspector => self.docked.inspector,
+            Region::Full => crate::layout::PxRect {
+                x: 0,
+                y: 0,
+                width: self.docked.map.width + self.docked.rail.width + self.docked.inspector.width,
+                height: self.docked.map.height,
+            },
+        }
+    }
+
+    fn surface_size(&self) -> (u32, u32) {
+        if let Some(r) = &self.renderer {
+            let s = r.size();
+            (s.width, s.height)
         } else {
+            self.window
+                .inner_size()
+                .map(|s| (s.width, s.height))
+                .unwrap_or((0, 0))
+        }
+    }
+
+    fn refresh_docked_rects(&mut self) {
+        let (w, h) = self.surface_size();
+        let scale = self.window.scale_factor().unwrap_or(1.0);
+        self.docked = docked_rects(w, h, scale);
+    }
+
+    /// Frames the city for the current layout (the orbit's start, or the
+    /// user's "fit everything").
+    fn reframe(&mut self) {
+        let (w, h) = self.surface_size();
+        let (min, max) = self.bounds;
+        if self.layout == LayoutMode::Docked {
+            frame_in_rect(&mut self.camera, min, max, (w, h), self.docked.map);
+        } else {
+            self.camera.set_viewport(w, h);
+            self.camera.fit(min, max);
+        }
+    }
+
+    fn update_wake(&self) {
+        let orbit = (!self.options.no_orbit && !self.user_camera) || self.options.bench;
+        let unsent = self.overlay_script.is_some()
+            && (self.overlay_sent_for.is_none()
+                || self.overlay_sent_for != loaded_at(&self.overlay_loaded));
+        let waiting = matches!(self.phase, Phase::SelfTest(_)) || unsent;
+        self.wake.store(orbit || waiting, Ordering::Relaxed);
+    }
+
+    fn frame(&mut self) {
+        self.flush_overlay_update();
+        self.handle_input();
+        self.handle_forwarded();
+        if let Phase::SelfTest(_) = self.phase {
+            self.self_test_frame();
+        } else if !self.stalled {
             self.draw();
         }
         // Report even while stalled, so a run that froze still says why.
@@ -475,25 +837,169 @@ impl MainThreadState {
         }
     }
 
-    /// Applies every forwarded event that reached the queue since the last
-    /// frame, in arrival order. The first one stops the orbit.
-    fn apply_input(&mut self) {
-        self.input.drain(&mut self.drained);
+    fn note_first_frame(&mut self) {
+        if self.first_frame.is_none() {
+            let now = Instant::now();
+            self.first_frame = Some(now);
+            if self.options.overlay_check {
+                eprintln!(
+                    "atlas overlay-check: first frame presented {:.0} ms after start",
+                    ms(now - self.started)
+                );
+            }
+        }
+    }
+
+    /// One frame of the self-test: the map in the test colour, then a
+    /// capture once the page has painted.
+    fn self_test_frame(&mut self) {
+        let Some(renderer) = self.renderer.as_mut() else {
+            self.finish_self_test(SelfTestOutcome::Unavailable(
+                "the renderer did not start".to_owned(),
+            ));
+            return;
+        };
+        let stats = renderer.render_solid(MAP_COLOUR);
+        if let Some(report) = self.report.as_mut() {
+            report.counter.record(&stats);
+        }
+        let Phase::SelfTest(run) = &mut self.phase else {
+            return;
+        };
+        if stats.skipped.is_none() {
+            run.solid_frames += 1;
+            self.note_first_frame();
+        }
+        if let Some(outcome) = self.step_self_test() {
+            self.finish_self_test(outcome);
+        }
+    }
+
+    /// Takes a capture when one is due. `Some` when the test is over.
+    fn step_self_test(&mut self) -> Option<SelfTestOutcome> {
+        let content = self.surface_size();
+        let Phase::SelfTest(run) = &mut self.phase else {
+            return None;
+        };
+        let loaded = loaded_at(&self.overlay_loaded);
+        if run.started.elapsed() > SELF_TEST_DEADLINE {
+            return Some(SelfTestOutcome::Inconclusive(format!(
+                "no readable capture within {} s (page loaded: {}, test frames presented: {}, \
+                 captures: {})",
+                SELF_TEST_DEADLINE.as_secs(),
+                if loaded.is_some() { "yes" } else { "no" },
+                run.solid_frames,
+                run.attempt
+            )));
+        }
+        let loaded = loaded?;
+        let due = loaded + Duration::from_millis(CAPTURE_DELAYS_MS[run.attempt]);
+        if Instant::now() < due || run.solid_frames < SOLID_FRAMES_BEFORE_CAPTURE {
+            return None;
+        }
+        let clock = Instant::now();
+        let captured = selftest::capture_window(&self.window, run.policy);
+        run.capture_ms += ms(clock.elapsed());
+        run.attempt += 1;
+        let last = run.attempt == CAPTURE_DELAYS_MS.len();
+        match captured {
+            Ok(capture) => {
+                let reading = classify(&capture, content);
+                if self.options.overlay_check {
+                    eprintln!(
+                        "atlas self-test: capture {} of {}x{}: {reading:?}",
+                        run.attempt, capture.width, capture.height
+                    );
+                }
+                (!reading.worth_retrying() || last).then(|| reading.outcome())
+            }
+            Err(CaptureError::Unavailable(why)) => Some(SelfTestOutcome::Unavailable(why)),
+            Err(CaptureError::Failed(why)) => {
+                if self.options.overlay_check {
+                    eprintln!("atlas self-test: capture {} failed: {why}", run.attempt);
+                }
+                last.then(|| SelfTestOutcome::Inconclusive(format!("capture failed: {why}")))
+            }
+        }
+    }
+
+    fn finish_self_test(&mut self, outcome: SelfTestOutcome) {
+        let (attempts, capture_ms) = match &self.phase {
+            Phase::SelfTest(run) => (run.attempt, run.capture_ms),
+            Phase::Decided => (0, 0.0),
+        };
+        let now = Instant::now();
+        let after_load = loaded_at(&self.overlay_loaded)
+            .map_or_else(|| "never".to_owned(), |t| format!("{:.0} ms", ms(now - t)));
+        let first_frame = self.first_frame.map_or_else(
+            || "none".to_owned(),
+            |t| format!("{:.0} ms", ms(t - self.started)),
+        );
+        eprintln!(
+            "atlas self-test: {outcome:?}; method={}; captures={attempts}; capture_ms_total={capture_ms:.1}; \
+             first_frame_after_start={first_frame}; done_after_page_load={after_load}; \
+             done_after_start={:.0} ms",
+            selftest::capture_method(),
+            ms(now - self.started),
+        );
+        let choice = decide_auto(&outcome, &self.facts);
+        self.apply_choice(&choice);
+    }
+
+    /// Applies native input to the camera. Only docked layout has a map
+    /// that no webview covers; in overlay layout the webview gets all input
+    /// (#12 forwards it).
+    fn handle_input(&mut self) {
+        while let Ok(input) = self.input.try_recv() {
+            if self.layout != LayoutMode::Docked || !matches!(self.phase, Phase::Decided) {
+                continue;
+            }
+            let map = self.docked.map;
+            let applied = self.controller.apply(input, &mut self.camera, map);
+            if applied.focus {
+                selftest::focus_window(&self.window);
+            }
+            if applied.fit {
+                self.reframe();
+            }
+            if (applied.moved || applied.fit) && !self.user_camera {
+                self.user_camera = true;
+                self.update_wake();
+            }
+        }
+    }
+
+    /// Applies the events the page forwarded since the last frame, in
+    /// arrival order (overlay layout, #12). Anything that arrives while the
+    /// map cannot use it (self-test, docked layout, stalled frame, no
+    /// renderer) is dropped rather than replayed later in one burst. Only
+    /// input that moves the camera stops the orbit: passing the pointer over
+    /// the map on the way to a panel does not.
+    fn handle_forwarded(&mut self) {
+        self.forwarded.drain(&mut self.drained);
+        let usable = self.layout == LayoutMode::Overlay
+            && matches!(self.phase, Phase::Decided)
+            && !self.stalled
+            && self.renderer.is_some();
+        if !usable || self.drained.is_empty() {
+            return;
+        }
         let mut moved = false;
         for s in &self.drained {
-            moved |= self.control.apply(&mut self.camera, &s.msg);
+            moved |= self.forward_control.apply(&mut self.camera, &s.msg);
         }
-        // Only input that moves the camera ends the orbit: passing the
-        // pointer over the map on the way to a panel does not.
-        if moved {
-            self.orbit = false;
+        if moved && !self.user_camera {
+            self.user_camera = true;
+            self.update_wake();
         }
     }
 
     fn draw(&mut self) {
-        self.apply_input();
-        if self.orbit {
-            let size = self.renderer.size();
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        if !self.options.no_orbit && !self.user_camera {
+            let size = renderer.size();
             let (min, max) = self.bounds;
             self.camera = orbit_camera(
                 self.started.elapsed().as_secs_f64(),
@@ -502,12 +1008,21 @@ impl MainThreadState {
                 size.width,
                 size.height,
             );
+            if self.layout == LayoutMode::Docked {
+                frame_in_rect(
+                    &mut self.camera,
+                    min,
+                    max,
+                    (size.width, size.height),
+                    self.docked.map,
+                );
+            }
         }
         let stats = match &mut self.map {
-            Map::Demo(batches) => self.renderer.render(&self.camera, batches),
+            Map::Demo(batches) => renderer.render(&self.camera, batches),
             Map::City(city, batches) => {
                 city.batches(&self.camera, batches);
-                self.renderer.render(&self.camera, batches)
+                renderer.render(&self.camera, batches)
             }
         };
         if stats.skipped.is_none() {
@@ -521,6 +1036,9 @@ impl MainThreadState {
         if let Some(report) = self.report.as_mut() {
             report.counter.record(&stats);
         }
+        if stats.skipped.is_none() {
+            self.note_first_frame();
+        }
     }
 
     fn window_event(&mut self, event: &WindowEvent) {
@@ -529,21 +1047,52 @@ impl MainThreadState {
             WindowEvent::ScaleFactorChanged { new_inner_size, .. } => Some(*new_inner_size),
             _ => None,
         };
+        let Some(size) = new_size else {
+            return;
+        };
         // A move between displays sends ScaleFactorChanged and then Resized
         // with the same size: act on the first only.
-        if let Some(size) = new_size.filter(|s| {
-            self.stalled || self.renderer.size() != PhysicalSize::new(s.width, s.height)
-        }) {
-            self.renderer
-                .resize(PhysicalSize::new(size.width, size.height));
-            self.camera.set_viewport(size.width, size.height);
-            self.stalled = false;
-            if let Some(report) = self.report.as_mut() {
-                report.counter.resizes += 1;
-            }
-            // Draw at once so the map keeps up with the webview while the
-            // user drags the window edge.
-            self.frame();
+        let changed = match &self.renderer {
+            Some(r) => self.stalled || r.size() != PhysicalSize::new(size.width, size.height),
+            None => true,
+        };
+        if !changed {
+            return;
         }
+        if let Some(r) = self.renderer.as_mut() {
+            r.resize(PhysicalSize::new(size.width, size.height));
+        }
+        self.camera.set_viewport(size.width, size.height);
+        self.stalled = false;
+        if self.layout == LayoutMode::Docked {
+            self.refresh_docked_rects();
+            if !self.user_camera {
+                self.reframe();
+            }
+            for (region, webview) in [
+                (Region::Rail, &self.rail),
+                (Region::Inspector, &self.inspector),
+            ] {
+                let rect = self.region_rect(region);
+                if let Some(w) = webview
+                    && let Err(e) = w.set_bounds(tauri::Rect {
+                        position: tauri::PhysicalPosition::new(rect.x, rect.y).into(),
+                        size: tauri::PhysicalSize::new(rect.width.max(1), rect.height.max(1))
+                            .into(),
+                    })
+                {
+                    eprintln!(
+                        "atlas-app: could not place the {} webview: {e}",
+                        region.as_str()
+                    );
+                }
+            }
+        }
+        if let Some(report) = self.report.as_mut() {
+            report.counter.resizes += 1;
+        }
+        // Draw at once so the map keeps up with the webviews while the user
+        // drags the window edge.
+        self.frame();
     }
 }

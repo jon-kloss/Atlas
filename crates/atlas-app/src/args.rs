@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::input::message::TransportId;
+use crate::layout::LayoutSetting;
 
 /// How the native map and the webview are stacked in the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,6 +38,14 @@ pub struct Options {
     /// Do not move the camera until the first input.
     pub no_orbit: bool,
     pub help: bool,
+    /// `--layout`: force a layout, or `auto` (the default when neither this
+    /// nor `ATLAS_LAYOUT` is set) to decide from the self-test.
+    pub layout: Option<LayoutSetting>,
+    /// Make the page opaque so the self-test fails on purpose (for testers).
+    pub debug_opaque_page: bool,
+    /// Let the self-test attempt a capture even where it may prompt for
+    /// permission (macOS screen recording). Diagnostic only.
+    pub self_test_capture: bool,
     /// How the page forwards input (#12).
     pub transport: TransportId,
     /// `--bench input`: measure input forwarding and write a report.
@@ -57,6 +66,9 @@ impl Default for Options {
             layering: Layering::default(),
             no_orbit: false,
             help: false,
+            layout: None,
+            debug_opaque_page: false,
+            self_test_capture: false,
             transport: TransportId::Invoke,
             bench: false,
             host_label: None,
@@ -70,6 +82,8 @@ impl Default for Options {
 
 pub const USAGE: &str = "\
 usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
+                 [--layout auto|overlay|docked] [--debug-opaque-page]
+                 [--self-test-capture]
                  [--transport invoke|post-message|websocket] [--buildings N]
        atlas-app --bench input --host-label <label> [--out <dir>]
                  [--real-secs N] [--synthetic N] [--buildings N] [--layering ...]
@@ -79,7 +93,17 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
   --layering child        bare window, map surface first, webview added as a
                           child above it (default)
   --layering content      webview as window content, map surface attached after
-  --no-orbit              keep the camera still until the first input
+  --no-orbit              keep the camera still
+  --layout auto           decide overlay or docked layout from the compositing
+                          self-test (default; ATLAS_LAYOUT sets it too, the
+                          flag wins)
+  --layout overlay        force panels over the map
+  --layout docked         force the map into its own rectangle between opaque
+                          panels
+  --debug-opaque-page     make the page opaque so the self-test fails (testing)
+  --self-test-capture     on macOS, capture the window for the self-test even
+                          without screen-recording permission (may prompt;
+                          diagnostic only)
   --transport T           how the web layer forwards input: invoke (default,
                           Tauri IPC over fetch), post-message (Tauri IPC over
                           postMessage) or websocket (local socket, opt-in)
@@ -146,9 +170,21 @@ impl Options {
                 "--synthetic" => {
                     options.synthetic_per_kind = Some(number(&value(&mut args, arg)?, arg)?);
                 }
+
                 "--overlay-check" => options.overlay_check = true,
                 "--no-orbit" => options.no_orbit = true,
                 "-h" | "--help" => options.help = true,
+                "--debug-opaque-page" => options.debug_opaque_page = true,
+                "--self-test-capture" => options.self_test_capture = true,
+                "--layout" => {
+                    let value = args.next().ok_or_else(|| {
+                        "--layout needs a value: auto, overlay or docked".to_owned()
+                    })?;
+                    options.layout = Some(LayoutSetting::parse(value.as_ref())?);
+                }
+                _ if arg.starts_with("--layout=") => {
+                    options.layout = Some(LayoutSetting::parse(&arg["--layout=".len()..])?);
+                }
                 "--layering" => {
                     let value = args
                         .next()
@@ -164,6 +200,12 @@ impl Options {
         }
         if options.bench && transport_given {
             return Err("--bench input measures every transport in turn; drop --transport".into());
+        }
+        if options.bench && options.layout == Some(LayoutSetting::Docked) {
+            return Err(
+                "--bench input measures overlay layout (decision 0009); drop --layout docked"
+                    .into(),
+            );
         }
         if options.bench && options.host_label.is_none() {
             return Err("--bench input needs --host-label <label>".into());
@@ -233,6 +275,19 @@ mod tests {
     }
 
     #[test]
+    fn layout_and_self_test_flags() {
+        let o = parse(&["--layout", "docked", "--debug-opaque-page"]).unwrap();
+        assert_eq!(o.layout, Some(LayoutSetting::Docked));
+        assert!(o.debug_opaque_page && !o.self_test_capture);
+        let o = parse(&["--layout=auto", "--self-test-capture"]).unwrap();
+        assert_eq!(o.layout, Some(LayoutSetting::Auto));
+        assert!(o.self_test_capture);
+        assert_eq!(parse(&[]).unwrap().layout, None);
+        assert!(parse(&["--layout"]).is_err());
+        assert!(parse(&["--layout", "floating"]).is_err());
+    }
+
+    #[test]
     fn transport_and_bench() {
         assert_eq!(parse(&[]).unwrap().transport, TransportId::Invoke);
         assert_eq!(
@@ -271,6 +326,17 @@ mod tests {
     #[test]
     fn bench_input_is_checked() {
         assert!(parse(&["--bench", "input"]).is_err(), "needs a label");
+        assert!(
+            parse(&[
+                "--bench",
+                "input",
+                "--host-label",
+                "a",
+                "--layout",
+                "docked"
+            ])
+            .is_err()
+        );
         assert!(
             parse(&[
                 "--bench",

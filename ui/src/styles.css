@@ -87,6 +87,89 @@ body {
   color: var(--quiet-text);
 }
 
+/* Compositing self-test (#13). The patch colour and size are also in
+   crates/atlas-app/src/selftest/mod.rs (PATCH_COLOUR, PATCH_CSS_PX);
+   crates/atlas-app/tests/config.rs checks that they agree. */
+.selftest-patch {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 64px;
+  height: 64px;
+  transform: translate(-50%, -50%);
+  background: #ff00ff;
+}
+
+/* --debug-opaque-page: an opaque page, so the self-test fails on purpose. */
+html.opaque-page,
+html.opaque-page body {
+  background: #ffffff;
+}
+
+/* Docked layout: each webview is one opaque region beside the map. */
+html.layout-docked,
+html.layout-docked body {
+  background: var(--panel-opaque);
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 6px;
+}
+
+.rail-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 0;
+  font-size: 11px;
+  color: var(--quiet-text);
+}
+
+.rail-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: rgba(233, 239, 251, 0.08);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.inspector {
+  padding: 16px;
+}
+
+.inspector h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.notice {
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+
+.notice p {
+  margin: 6px 0;
+}
+
+.notice button {
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--quiet-text);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
 .bench-status {
   left: 50%;
   top: auto;

@@ -23,14 +23,53 @@ atlas-scene = { path = "../atlas-scene" }
 getrandom = "0.3.4"
 glam = "0.34.3"
 serde = { version = "1.0.230", features = ["derive"] }
+raw-window-handle = "0.6.2"
 serde_json = "1.0.157"
 # `unstable` enables the multiwebview API (`Window::add_child`) used by the
 # default "child" layering mode; see src/shell.rs.
 tauri = { version = "2.13.0", features = ["unstable"] }
 # The opt-in WebSocket input transport (#12): a blocking server on one thread.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+# Raw tao window events (pointer, wheel, keys) for the map in docked layout,
+# which Tauri's own WindowEvent does not carry; see src/shell.rs.
+tauri-runtime-wry = "2.13.0"
 
-[dev-dependencies]
+# Self-test window capture, one module per system (src/selftest/).
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+    "CFData",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGDataProvider",
+    "CGImage",
+    "CGWindow",
+] }
+# Only for the NSArray iteration `NSApplication::windows()` needs.
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSEnumerator",
+] }
 
 [lints]
 workspace = true

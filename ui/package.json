@@ -9,8 +9,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test \"src/**/*.test.ts\"",
-    "tauri": "cd .. && tauri"
+    "tauri": "cd .. && tauri",
+    "test": "node --experimental-strip-types --test \"test/*.test.mjs\" \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

@@ -397,3 +397,32 @@ fn finish_frame_waits_and_reports_gpu_time_when_supported() {
     plain.render(&camera, &[]);
     assert_eq!(plain.finish_frame().expect("wait"), None);
 }
+
+#[test]
+fn render_solid_fills_the_target_with_one_colour() {
+    let _gpu = common::gpu_lock();
+    let Some(mut r) = renderer_or_skip() else {
+        return;
+    };
+    for colour in [[0x20, 0xC0, 0x60], [0xFF, 0x00, 0xFF], [0x07, 0x0B, 0x18]] {
+        let stats = r.render_solid(colour);
+        assert_eq!(stats.skipped, None);
+        assert_eq!((stats.instances, stats.draw_calls), (0, 0));
+        let pixels = r.read_pixels().expect("read back");
+        for p in [
+            DVec2::new(0.0, 0.0),
+            DVec2::new(f64::from(W) - 1.0, f64::from(H) - 1.0),
+            DVec2::new(f64::from(W) * 0.5, f64::from(H) * 0.5),
+        ] {
+            let c = pixel(&pixels, p);
+            assert!(
+                c.iter().zip(colour).all(|(&a, b)| a.abs_diff(b) <= 1),
+                "{c:?} at {p}, expected {colour:?}"
+            );
+        }
+    }
+    // The normal scene still draws afterwards.
+    let stats = r.render(&MapCamera::default(), &[]);
+    assert_eq!(stats.skipped, None);
+    assert_eq!(stats.draw_calls, 1);
+}
