@@ -22,6 +22,8 @@ Last updated: 2026-12-11
 
 **Decision 0025 (Jon, 2026-12-11):** surface thread becomes the default (SDD 18.6 edited), benchmark rate unchanged, input row accepted for M0 when measured p99 is under 4 ms even if inconclusive. No AppKit warnings seen. #50 session told to flip the default; then one clean Mac gate run, then the M0 go/no-go.
 
+**Bug #50 closed by PR #55 (2026-12-11):** swap-chain thread is the default (`--no-surface-thread` opts out, diagnostic); PR #53 made the bench wait for a visible window. Not verified on the Mac yet: one clean gate run and the hand checklist are with Jon. Then GATE.md recommendation and the M0 go/no-go. Bug session to be archived after the Mac run confirms.
+
 **Research #54 started (2026-12-11 17:26 UTC, Jon's request):** session `session_014AC4RDWCiEohpPSWdfDMjp` (opus, `story/54-llm-context-research`): state of the art for codebase context for LLMs, judged against SDD 12 and 16, design and implementation plan in `docs/research/llm-context.md` by PR. Research only. **No stories until Jon has read the findings and the plan.**
 
 **STOPPED AT THE M0 GATE (2026-12-11).** All M0 stories (#2 to #16) are merged; no open bugs. `docs/reports/m0/GATE.md` shows every required row missing: the gate needs Jon's runs (list in `QUESTIONS.md`). Do not start M1 stories. When Jon's reports are committed: run `atlas-bench gate`, rewrite the Recommendation section of GATE.md, ask Jon for the go or no-go. Still allowed meanwhile: bug lane, test batches, infra follow-ups. Both hourly scheduled tasks (orchestrator sweep, merge-keeper sweep) are paused since 13:30 UTC because nothing is in flight: re-enable them when work resumes.
