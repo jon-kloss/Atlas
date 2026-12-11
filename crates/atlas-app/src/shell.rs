@@ -43,7 +43,7 @@ struct MainThreadState {
     orbit: bool,
     started: Instant,
     /// Set when the last frame skipped for a reason that drawing again will
-    /// not fix until the window changes (lost surface).
+    /// not fix until the window changes (lost surface, oversize target).
     stalled: bool,
     report: Option<Report>,
 }
@@ -296,7 +296,11 @@ impl MainThreadState {
             );
         }
         let stats = self.renderer.render(&self.camera, &self.batches);
-        self.stalled = stats.skipped == Some(FrameSkip::SurfaceLost);
+        // Drawing again does not help until the window is resized.
+        self.stalled = matches!(
+            stats.skipped,
+            Some(FrameSkip::SurfaceLost | FrameSkip::Oversize)
+        );
         if let Some(report) = self.report.as_mut() {
             report.counter.record(&stats);
             let secs = report.since.elapsed();

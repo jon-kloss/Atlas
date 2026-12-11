@@ -94,6 +94,7 @@ pub struct FrameCounter {
     pub recreated: u32,
     pub surface_lost: u32,
     pub validation: u32,
+    pub oversize: u32,
     pub resizes: u32,
     pub encode_ms_total: f64,
     pub last_instances: u32,
@@ -116,6 +117,7 @@ impl FrameCounter {
             Some(FrameSkip::Recreated) => self.recreated += 1,
             Some(FrameSkip::SurfaceLost) => self.surface_lost += 1,
             Some(FrameSkip::Validation) => self.validation += 1,
+            Some(FrameSkip::Oversize) => self.oversize += 1,
         }
     }
 
@@ -136,7 +138,7 @@ impl FrameCounter {
         format!(
             "atlas overlay-check: frames drawn={} ({fps:.1}/s over {secs:.1} s) \
              skipped zero_size={} occluded={} timeout={} reconfigured={} recreated={} \
-             surface_lost={} validation={} resizes={} instances={} draw_calls={} \
+             surface_lost={} validation={} oversize={} resizes={} instances={} draw_calls={} \
              cpu_encode_ms_avg={encode:.3}",
             self.drawn,
             self.zero_size,
@@ -146,6 +148,7 @@ impl FrameCounter {
             self.recreated,
             self.surface_lost,
             self.validation,
+            self.oversize,
             self.resizes,
             self.last_instances,
             self.last_draw_calls,
