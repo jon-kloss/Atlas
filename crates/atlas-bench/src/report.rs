@@ -101,6 +101,7 @@ impl Budget {
 
 /// Outcome of a measurement against its budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Pass,
     Fail,
@@ -173,17 +174,22 @@ impl HostInfo {
 impl Report {
     /// A report with host facts and start time filled in and no measurements.
     pub fn new(suite: &str, host_label: &str, atlas_commit: &str) -> Self {
+        let (started_utc, clock_ok) = now_utc_rfc3339();
+        let mut notes = Vec::new();
+        if !clock_ok {
+            notes.push("System clock is before 1970; started_utc is not real.".to_string());
+        }
         Self {
             schema_version: SCHEMA_VERSION,
             atlas_commit: atlas_commit.to_string(),
             suite: suite.to_string(),
             host_label: host_label.to_string(),
-            started_utc: now_utc_rfc3339(),
+            started_utc,
             host: HostInfo::collect(),
             gpu: None,
             params: serde_json::Value::Object(Default::default()),
             measurements: Vec::new(),
-            notes: Vec::new(),
+            notes,
         }
     }
 
@@ -194,7 +200,19 @@ impl Report {
 
     /// Pretty-printed JSON with a stable key order (struct field order; the
     /// `params` object is sorted by key because `serde_json` maps are ordered).
+    ///
+    /// Fails if any measurement value or statistic is not finite, because JSON
+    /// cannot represent it and the file would not read back.
     pub fn to_json(&self) -> Result<String> {
+        for m in &self.measurements {
+            let mut vals = vec![m.value];
+            if let Some(st) = &m.stats {
+                vals.extend([st.mean, st.p50, st.p95, st.p99, st.max, st.min]);
+            }
+            if vals.iter().any(|v| !v.is_finite()) {
+                bail!("measurement {:?} has a non-finite value", m.id);
+            }
+        }
         let mut s = serde_json::to_string_pretty(self)?;
         s.push('\n');
         Ok(s)
@@ -204,6 +222,7 @@ impl Report {
     /// Returns the path written.
     pub fn write(&self, dir: &Path) -> Result<PathBuf> {
         validate_host_label(&self.host_label)?;
+        validate_name("suite name", &self.suite)?;
         std::fs::create_dir_all(dir)
             .with_context(|| format!("creating output folder {}", dir.display()))?;
         let path = dir.join(self.file_name());
@@ -211,6 +230,18 @@ impl Report {
             .with_context(|| format!("writing {}", path.display()))?;
         Ok(path)
     }
+}
+
+/// Suite names go into file names, so they follow the same character rule.
+fn validate_name(what: &str, name: &str) -> Result<()> {
+    let ok = (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !ok {
+        bail!("invalid {what} {name:?}: use 1 to 32 characters from a-z, 0-9 and '-'");
+    }
+    Ok(())
 }
 
 /// Checks a host label against `[a-z0-9-]{1,32}` (decision 0015).
@@ -229,11 +260,12 @@ pub fn validate_host_label(label: &str) -> Result<()> {
 }
 
 /// Current UTC time as RFC 3339 with second precision, without a date crate.
-fn now_utc_rfc3339() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    format_utc(secs)
+/// A clock before 1970 yields the epoch and `Report::new` adds a note.
+fn now_utc_rfc3339() -> (String, bool) {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => (format_utc(d.as_secs()), true),
+        Err(_) => (format_utc(0), false),
+    }
 }
 
 /// Formats Unix seconds as `YYYY-MM-DDTHH:MM:SSZ` (civil-from-days algorithm).
@@ -304,6 +336,29 @@ mod tests {
         ] {
             assert!(validate_host_label(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn verdict_serialises_snake_case() {
+        let json = serde_json::to_string(&[Verdict::Pass, Verdict::Fail, Verdict::NoBudget]);
+        assert_eq!(json.unwrap(), r#"["pass","fail","no_budget"]"#);
+    }
+
+    #[test]
+    fn non_finite_value_is_rejected_on_write() {
+        let mut r = Report::new("unit", "lbl", "abc");
+        r.measurements
+            .push(Measurement::new("x", "ms", f64::NAN, None, None));
+        assert!(r.to_json().is_err());
+    }
+
+    #[test]
+    fn bad_suite_name_is_rejected_on_write() {
+        let r = Report::new("../evil", "lbl", "abc");
+        assert!(
+            r.write(&std::env::temp_dir().join("atlas-bench-never"))
+                .is_err()
+        );
     }
 
     #[test]

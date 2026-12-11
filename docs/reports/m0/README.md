@@ -20,6 +20,10 @@ cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>]
 
 The schema lives in `crates/atlas-bench/src/report.rs` (`schema_version` 1): commit, suite, host label, start time (UTC), OS, CPU, cores and memory, optional GPU and surface facts, suite parameters, measurements (value, unit, optional budget, optional statistics, verdict) and notes. Percentiles use the nearest-rank method.
 
+## Exit code
+
+`0` whenever the suite ran and the file was written, even if a measurement is `fail` (CI never gates on timing in M0, decision 0011). Check the printed `PASS`/`FAIL` lines or the `verdict` fields before committing a report. The commit hash comes from the build; a dirty working tree is not flagged.
+
 ## Rule
 
 Reports contain **no hostname, user name or path under a home folder**. Read a report before committing it. Timings from CI (`ci-selftest.json`, uploaded as a workflow artifact) are smoke tests and are never gate numbers (decision 0011).

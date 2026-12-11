@@ -38,46 +38,45 @@ fn selftest_writes_report_that_round_trips() {
 #[test]
 fn report_contains_no_user_name_hostname_or_home_path() {
     let out = temp_dir("privacy");
+    // Known fake identity injected into the child, so the scan is deterministic.
+    let fakes = [
+        "zz-fake-user-qx",
+        "/home/zz-fake-home-qx",
+        "zz-fake-host-qx",
+    ];
     assert!(
         bin()
             .args(["selftest", "--host-label", "test", "--out"])
             .arg(&out)
+            .env("USER", fakes[0])
+            .env("USERNAME", fakes[0])
+            .env("LOGNAME", fakes[0])
+            .env("HOME", fakes[1])
+            .env("USERPROFILE", fakes[1])
+            .env("HOSTNAME", fakes[2])
+            .env("COMPUTERNAME", fakes[2])
             .status()
             .unwrap()
             .success()
     );
     let text = std::fs::read_to_string(out.join("test-selftest.json")).unwrap();
     let lower = text.to_lowercase();
-    let mut forbidden: Vec<String> = Vec::new();
-    for var in ["USER", "USERNAME", "LOGNAME"] {
-        if let Ok(v) = std::env::var(var) {
-            forbidden.push(v);
-        }
+    for f in fakes {
+        assert!(!lower.contains(f), "report contains {f:?}");
     }
+    // Real values: only long, path-like or hostname strings, never a short bare
+    // user name that could match words such as "Ubuntu" or "macOS".
+    let mut real: Vec<String> = Vec::new();
     for var in ["HOME", "USERPROFILE"] {
-        if let Ok(v) = std::env::var(var) {
-            forbidden.push(v);
+        real.extend(std::env::var(var).ok());
+    }
+    real.extend(std::fs::read_to_string("/etc/hostname").ok());
+    for r in real {
+        let r = r.trim().to_lowercase();
+        if r.len() >= 6 {
+            assert!(!lower.contains(&r), "report contains {r:?}");
         }
     }
-    for var in ["HOSTNAME", "COMPUTERNAME"] {
-        if let Ok(v) = std::env::var(var) {
-            forbidden.push(v);
-        }
-    }
-    if let Ok(h) = std::fs::read_to_string("/etc/hostname") {
-        forbidden.push(h);
-    }
-    let mut checked = 0;
-    for f in forbidden {
-        let f = f.trim().to_lowercase();
-        // A path like "/" or a one-character name would match everything.
-        if f.len() < 3 {
-            continue;
-        }
-        checked += 1;
-        assert!(!lower.contains(&f), "report contains {f:?}");
-    }
-    assert!(checked > 0, "no user, home or host value to scan for");
     let _ = std::fs::remove_dir_all(&out);
 }
 

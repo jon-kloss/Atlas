@@ -1,4 +1,8 @@
 //! `atlas-bench <suite> --host-label <label> [--out <dir>]`
+//!
+//! Exit code: 0 whenever the suite ran and the report was written, even if a
+//! measurement failed its budget (CI must not gate on timing, decision 0011).
+//! Read the `PASS`/`FAIL` lines or the `verdict` fields before committing a report.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
