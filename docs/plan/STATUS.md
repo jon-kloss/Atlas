@@ -20,6 +20,8 @@ Last updated: 2026-12-11
 
 **Bug #50, Mac run of PR #52 (build 2c42056, reports on `main`), invoke synthetic p99:** default 12.8 ms FAIL (but 40% of passes occluded, page hidden 3.9 s: window not in front at the start; needs a clean re-run); `--surface-thread` 2.46 ms, p50 0.61, error 2.59 -> INCONCLUSIVE, clean run, main-thread acquire 0, frame_overlap p99 0.41 ms, round trip p99 1.5 ms, no backlog; `--surface-thread --synthetic-rate 120 --no-catch-up` 4.7 ms (worse than 1000/s; occlusion warning at 2%). Reading: the surface thread removes the trigger; the lower event rate does not help. Decisions 14 to 16 put to Jon.
 
+**Decision 0025 (Jon, 2026-12-11):** surface thread becomes the default (SDD 18.6 edited), benchmark rate unchanged, input row accepted for M0 when measured p99 is under 4 ms even if inconclusive. No AppKit warnings seen. #50 session told to flip the default; then one clean Mac gate run, then the M0 go/no-go.
+
 **STOPPED AT THE M0 GATE (2026-12-11).** All M0 stories (#2 to #16) are merged; no open bugs. `docs/reports/m0/GATE.md` shows every required row missing: the gate needs Jon's runs (list in `QUESTIONS.md`). Do not start M1 stories. When Jon's reports are committed: run `atlas-bench gate`, rewrite the Recommendation section of GATE.md, ask Jon for the go or no-go. Still allowed meanwhile: bug lane, test batches, infra follow-ups. Both hourly scheduled tasks (orchestrator sweep, merge-keeper sweep) are paused since 13:30 UTC because nothing is in flight: re-enable them when work resumes.
 
 ## Done
