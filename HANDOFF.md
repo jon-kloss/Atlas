@@ -236,3 +236,20 @@ Otherwise keep going. Queue smaller questions in `docs/plan/QUESTIONS.md` with y
 ## Start
 
 Begin with Phase 1 now: confirm `docs/SDD.md` exists, read it in full, and send Jon your questions.
+
+## 15. Addenda from Jon
+
+Jon's later instructions on how the work should run. Each one adds to or overrides the sections above, and each has a decision record in `docs/decisions/`. A fresh orchestrator reads these as part of the handoff. New addenda are appended here when Jon gives them.
+
+| Date | Instruction | Changes | Record |
+| --- | --- | --- | --- |
+| 2026-12-11 | **Sessions never wait for Jon.** No session except the orchestrator asks Jon anything or waits for a human. Sessions bring every question to the orchestrator. The orchestrator answers with its best effort and goes to Jon only when it has no basis for an answer. When it answers something Jon would otherwise have settled, it records a working assumption and queues it for him. Milestone gates, failed gate budgets and destructive actions still stop for Jon | Sections 2, 7, 8, 9, 14 | 0019, `AGENTS.md` rule 9 |
+| 2026-12-11 | **One file for everything that needs Jon.** Open questions, working assumptions and things only Jon can do (runs on his machines) are kept in `docs/plan/QUESTIONS.md` so he can handle them in one sitting. The orchestrator adds to that file instead of asking one by one | Sections 3, 14 | `docs/plan/QUESTIONS.md`, `docs/plan/STATUS.md` |
+| 2026-12-11 | **A merge-keeper session.** One standing session watches open story pull requests, merges `main` into them, fixes conflicts in shared configuration files, checks CI and tells the orchestrator when a pull request is ready. It merges `main` in and never rebases or force-pushes; source-code conflicts go to the orchestrator; it never merges. The orchestrator still reviews against the acceptance criteria and merges | Section 7 | 0018 |
+| 2026-12-11 | **Keep the SDD's overlay design, and measure the alternative.** M0 gains story #16: the renderer compiled to WebAssembly and drawn inside the webview, benchmarked beside the native path. The Tauri shell story (#11) starts as early as its dependencies allow | Sections 5, 12 | 0016 |
+| 2026-12-11 | **M0 gate without Linux and the integrated-Intel laptop.** Those rows are accepted as missing for M0 and are still shown as missing, never as passing. The gate is judged on the M1 Mac, and on macOS and Windows for the overlay | Section 12 | 0017, 0001 |
+| 2026-12-11 | **Orchestrator permissions confirmed.** Planning files go straight to `main`; story pull requests are squash-merged by the orchestrator once CI is green and review checks pass | Sections 7, 13 | 0010 |
+| 2026-12-11 | **Session names and clean contexts.** Every session's title names the ticket it is working on (`Atlas #N: short title`, `Atlas test: #N short title`), set when the work is assigned. Every story and every test batch gets a fresh session, which is archived when its work is merged or reported; no session is handed a second ticket. The functional tester is therefore one fresh session per batch, not one long-lived session. The merge keeper keeps one standing session, replaced at each milestone | Sections 7, 9 | 0020 |
+| 2026-12-11 | **A bug lane.** One bug-fix session at a time runs beside the three story sessions and only works on issues labelled `type:bug`. It is a fresh session per bug (`Atlas bug #N: short title`), started by the orchestrator when it files a bug and by an hourly sweep for unassigned ready bugs. It reproduces, fixes minimally, adds a regression test, opens a pull request and reports to the orchestrator, which reviews and merges | Section 7 | 0021 |
+
+The briefs in sections 8 and 9 are given to sessions with these additions: the session is told that nobody is watching it, that it must message the orchestrator instead of waiting for a person, and that the merge keeper may push a merge of `main` to its branch.

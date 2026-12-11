@@ -1,0 +1,76 @@
+//! Benchmark harness and the one report format for every M0 measurement.
+//!
+//! Every suite produces a [`Report`]. [`Report::write`] stores it as
+//! `<host_label>-<suite>.json`, so numbers from different machines can be
+//! compared and the gate report assembled without hand copying (decision 0015).
+//!
+//! # Adding a suite
+//!
+//! One new file and one registration line:
+//!
+//! 1. Create `src/suites/my_suite.rs` implementing [`Suite`]:
+//!
+//! ```
+//! use atlas_bench::{Context, Report, Suite};
+//!
+//! pub struct MySuite;
+//!
+//! impl Suite for MySuite {
+//!     fn name(&self) -> &'static str {
+//!         "my-suite"
+//!     }
+//!     fn run(&self, ctx: &Context) -> anyhow::Result<Report> {
+//!         let mut report = ctx.new_report(self.name());
+//!         // report.measurements.push(...);
+//!         Ok(report)
+//!     }
+//! }
+//! ```
+//!
+//! 2. Add `pub mod my_suite;` to `src/suites/mod.rs` and one line,
+//!    `&my_suite::MySuite,`, to the list returned by `suites::all()`.
+//!
+//! Reports never contain a hostname, user name or path under the home folder.
+
+pub mod report;
+pub mod stats;
+pub mod suites;
+
+pub use report::{
+    Budget, Comparison, GpuInfo, HostInfo, Measurement, Report, SCHEMA_VERSION, Verdict,
+    validate_host_label,
+};
+pub use stats::Stats;
+
+/// Inputs every suite receives.
+#[derive(Debug, Clone)]
+pub struct Context {
+    /// Validated host label (decision 0015).
+    pub host_label: String,
+    /// Commit the harness was built from, or `"unknown"`.
+    pub atlas_commit: String,
+}
+
+impl Context {
+    /// Builds a context, validating the label.
+    pub fn new(host_label: &str) -> anyhow::Result<Self> {
+        validate_host_label(host_label)?;
+        Ok(Self {
+            host_label: host_label.to_string(),
+            atlas_commit: env!("ATLAS_COMMIT").to_string(),
+        })
+    }
+
+    /// A report pre-filled with commit, label, start time and host facts.
+    pub fn new_report(&self, suite: &str) -> Report {
+        Report::new(suite, &self.host_label, &self.atlas_commit)
+    }
+}
+
+/// A benchmark suite. Later stories add one implementation each.
+pub trait Suite {
+    /// Name used on the command line and in the report file name.
+    fn name(&self) -> &'static str;
+    /// Runs the suite and returns its report.
+    fn run(&self, ctx: &Context) -> anyhow::Result<Report>;
+}

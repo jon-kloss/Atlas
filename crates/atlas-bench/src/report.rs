@@ -1,0 +1,418 @@
+//! The report format shared by every suite.
+//!
+//! If a later suite needs a field this schema lacks, bump [`SCHEMA_VERSION`]
+//! and say so in that story. Do not add free-form fields.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::stats::Stats;
+
+/// Version of the report schema.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// One benchmark report: one suite on one host.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    pub schema_version: u32,
+    pub atlas_commit: String,
+    pub suite: String,
+    pub host_label: String,
+    /// Start time, UTC, RFC 3339 (`2026-12-11T09:30:00Z`).
+    pub started_utc: String,
+    pub host: HostInfo,
+    pub gpu: Option<GpuInfo>,
+    /// Suite parameters (scale, seed, and so on).
+    pub params: serde_json::Value,
+    pub measurements: Vec<Measurement>,
+    pub notes: Vec<String>,
+}
+
+/// Facts about the machine. Never contains a hostname or user name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostInfo {
+    pub os_name: String,
+    pub os_version: String,
+    pub kernel: String,
+    pub arch: String,
+    pub cpu_brand: String,
+    pub physical_cores: Option<usize>,
+    pub logical_cores: usize,
+    pub memory_bytes: u64,
+}
+
+/// GPU and surface facts, as plain values so this crate does not need wgpu.
+/// Suites that use a GPU fill it in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GpuInfo {
+    pub name: String,
+    pub vendor: u32,
+    pub device: u32,
+    pub device_type: String,
+    pub backend: String,
+    pub driver: String,
+    pub driver_info: String,
+    pub present_mode: String,
+    pub surface_width: u32,
+    pub surface_height: u32,
+}
+
+/// One measured value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Measurement {
+    pub id: String,
+    pub unit: String,
+    pub value: f64,
+    pub budget: Option<Budget>,
+    pub stats: Option<Stats>,
+    pub verdict: Verdict,
+}
+
+/// How a value is compared with its limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Comparison {
+    /// Passes when `value <= limit`.
+    Le,
+    /// Passes when `value >= limit`.
+    Ge,
+}
+
+/// A budget for a measurement.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Budget {
+    pub limit: f64,
+    pub comparison: Comparison,
+    /// The SDD section or decision the budget comes from.
+    pub source: String,
+}
+
+impl Budget {
+    /// Whether `value` meets this budget. NaN never does.
+    pub fn is_met(&self, value: f64) -> bool {
+        match self.comparison {
+            Comparison::Le => value <= self.limit,
+            Comparison::Ge => value >= self.limit,
+        }
+    }
+}
+
+/// Outcome of a measurement against its budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Pass,
+    Fail,
+    NoBudget,
+}
+
+impl Measurement {
+    /// Builds a measurement; the verdict is derived from `budget`.
+    pub fn new(
+        id: &str,
+        unit: &str,
+        value: f64,
+        budget: Option<Budget>,
+        stats: Option<Stats>,
+    ) -> Self {
+        let verdict = match &budget {
+            None => Verdict::NoBudget,
+            Some(b) if b.is_met(value) => Verdict::Pass,
+            Some(_) => Verdict::Fail,
+        };
+        Self {
+            id: id.to_string(),
+            unit: unit.to_string(),
+            value,
+            budget,
+            stats,
+            verdict,
+        }
+    }
+}
+
+impl HostInfo {
+    /// Collects host facts. Hostname and user name are never read.
+    pub fn collect() -> Self {
+        use sysinfo::{CpuRefreshKind, MemoryRefreshKind, System};
+        let unknown = || "unknown".to_string();
+        let mut cpu_brand = unknown();
+        let mut logical_cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let mut memory_bytes = 0;
+        if let Ok(mut sys) = System::new() {
+            // CPU details are only populated after an explicit refresh.
+            sys.refresh_cpu_specifics(CpuRefreshKind::nothing());
+            sys.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+            if let Some(cpu) = sys.cpus().first() {
+                let brand = cpu.brand().trim();
+                if !brand.is_empty() {
+                    cpu_brand = brand.to_string();
+                }
+            }
+            if !sys.cpus().is_empty() {
+                logical_cores = sys.cpus().len();
+            }
+            memory_bytes = sys.total_memory();
+        }
+        Self {
+            os_name: System::name().unwrap_or_else(|_| unknown()),
+            os_version: System::long_os_version()
+                .or_else(|_| System::os_version())
+                .unwrap_or_else(|_| unknown()),
+            kernel: System::kernel_version().unwrap_or_else(|_| unknown()),
+            arch: System::cpu_arch(),
+            cpu_brand,
+            physical_cores: System::physical_core_count().ok(),
+            logical_cores,
+            memory_bytes,
+        }
+    }
+}
+
+impl Report {
+    /// A report with host facts and start time filled in and no measurements.
+    pub fn new(suite: &str, host_label: &str, atlas_commit: &str) -> Self {
+        let (started_utc, clock_ok) = now_utc_rfc3339();
+        let mut notes = Vec::new();
+        if !clock_ok {
+            notes.push("System clock is before 1970; started_utc is not real.".to_string());
+        }
+        Self {
+            schema_version: SCHEMA_VERSION,
+            atlas_commit: atlas_commit.to_string(),
+            suite: suite.to_string(),
+            host_label: host_label.to_string(),
+            started_utc,
+            host: HostInfo::collect(),
+            gpu: None,
+            params: serde_json::Value::Object(Default::default()),
+            measurements: Vec::new(),
+            notes,
+        }
+    }
+
+    /// File name this report is stored under.
+    pub fn file_name(&self) -> String {
+        format!("{}-{}.json", self.host_label, self.suite)
+    }
+
+    /// Pretty-printed JSON with a stable key order (struct field order; the
+    /// `params` object is sorted by key because `serde_json` maps are ordered).
+    ///
+    /// Fails if any measurement value or statistic is not finite, because JSON
+    /// cannot represent it and the file would not read back.
+    pub fn to_json(&self) -> Result<String> {
+        for m in &self.measurements {
+            let mut vals = vec![m.value];
+            if let Some(st) = &m.stats {
+                vals.extend([st.mean, st.p50, st.p95, st.p99, st.max, st.min]);
+            }
+            if vals.iter().any(|v| !v.is_finite()) {
+                bail!("measurement {:?} has a non-finite value", m.id);
+            }
+        }
+        let mut s = serde_json::to_string_pretty(self)?;
+        s.push('\n');
+        Ok(s)
+    }
+
+    /// Writes `<host_label>-<suite>.json` into `dir`, creating it if needed.
+    /// Returns the path written.
+    pub fn write(&self, dir: &Path) -> Result<PathBuf> {
+        validate_host_label(&self.host_label)?;
+        validate_name("suite name", &self.suite)?;
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("creating output folder {}", dir.display()))?;
+        let path = dir.join(self.file_name());
+        std::fs::write(&path, self.to_json()?)
+            .with_context(|| format!("writing {}", path.display()))?;
+        Ok(path)
+    }
+}
+
+/// Suite names go into file names, so they follow the same character rule.
+fn validate_name(what: &str, name: &str) -> Result<()> {
+    let ok = (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !ok {
+        bail!("invalid {what} {name:?}: use 1 to 32 characters from a-z, 0-9 and '-'");
+    }
+    Ok(())
+}
+
+/// Checks a host label against `[a-z0-9-]{1,32}` (decision 0015).
+pub fn validate_host_label(label: &str) -> Result<()> {
+    let ok = (1..=32).contains(&label.len())
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !ok {
+        bail!(
+            "invalid host label {label:?}: use 1 to 32 characters from a-z, 0-9 and '-' \
+             (a label you choose, never the real hostname)"
+        );
+    }
+    Ok(())
+}
+
+/// Current UTC time as RFC 3339 with second precision, without a date crate.
+/// A clock before 1970 yields the epoch and `Report::new` adds a note.
+fn now_utc_rfc3339() -> (String, bool) {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => (format_utc(d.as_secs()), true),
+        Err(_) => (format_utc(0), false),
+    }
+}
+
+/// Formats Unix seconds as `YYYY-MM-DDTHH:MM:SSZ` (civil-from-days algorithm).
+fn format_utc(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn budget(limit: f64, comparison: Comparison) -> Budget {
+        Budget {
+            limit,
+            comparison,
+            source: "SDD 19".into(),
+        }
+    }
+
+    #[test]
+    fn verdicts() {
+        let v = |val, b| Measurement::new("m", "ms", val, b, None).verdict;
+        assert_eq!(v(4.0, Some(budget(4.0, Comparison::Le))), Verdict::Pass);
+        assert_eq!(v(4.1, Some(budget(4.0, Comparison::Le))), Verdict::Fail);
+        assert_eq!(v(60.0, Some(budget(60.0, Comparison::Ge))), Verdict::Pass);
+        assert_eq!(v(59.9, Some(budget(60.0, Comparison::Ge))), Verdict::Fail);
+        assert_eq!(v(1.0, None), Verdict::NoBudget);
+        assert_eq!(
+            v(f64::NAN, Some(budget(4.0, Comparison::Le))),
+            Verdict::Fail
+        );
+    }
+
+    #[test]
+    fn comparison_serialises_lowercase() {
+        let json = serde_json::to_string(&budget(1.0, Comparison::Le)).unwrap();
+        assert!(json.contains(r#""comparison":"le""#), "{json}");
+    }
+
+    #[test]
+    fn host_labels() {
+        for ok in ["a", "m1-mac", "win-6700xt", "ci", &"a".repeat(32)] {
+            assert!(validate_host_label(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "Bad Label!",
+            "UPPER",
+            "under_score",
+            "dot.dot",
+            &"a".repeat(33),
+        ] {
+            assert!(validate_host_label(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn verdict_serialises_snake_case() {
+        let json = serde_json::to_string(&[Verdict::Pass, Verdict::Fail, Verdict::NoBudget]);
+        assert_eq!(json.unwrap(), r#"["pass","fail","no_budget"]"#);
+    }
+
+    #[test]
+    fn non_finite_value_is_rejected_on_write() {
+        let mut r = Report::new("unit", "lbl", "abc");
+        r.measurements
+            .push(Measurement::new("x", "ms", f64::NAN, None, None));
+        assert!(r.to_json().is_err());
+    }
+
+    #[test]
+    fn bad_suite_name_is_rejected_on_write() {
+        let r = Report::new("../evil", "lbl", "abc");
+        assert!(
+            r.write(&std::env::temp_dir().join("atlas-bench-never"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn utc_formatting() {
+        assert_eq!(format_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_utc(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(format_utc(1_797_000_000), "2026-12-11T14:40:00Z");
+    }
+
+    #[test]
+    fn round_trip() {
+        let mut r = Report::new("unit", "test", "abc");
+        r.gpu = Some(GpuInfo {
+            name: "g".into(),
+            vendor: 1,
+            device: 2,
+            device_type: "Discrete".into(),
+            backend: "Vulkan".into(),
+            driver: "d".into(),
+            driver_info: "i".into(),
+            present_mode: "Immediate".into(),
+            surface_width: 2560,
+            surface_height: 1440,
+        });
+        r.params = serde_json::json!({"scale": 10});
+        let mut samples = [1.0, 2.0, 3.0];
+        r.measurements.push(Measurement::new(
+            "x",
+            "ms",
+            2.0,
+            Some(budget(5.0, Comparison::Le)),
+            Stats::from_samples(&mut samples),
+        ));
+        r.notes.push("note".into());
+        let back: Report = serde_json::from_str(&r.to_json().unwrap()).unwrap();
+        assert_eq!(back, r);
+    }
+
+    #[test]
+    fn file_name_and_write() {
+        let dir = std::env::temp_dir().join(format!("atlas-bench-test-{}", std::process::id()));
+        let r = Report::new("unit", "lbl", "abc");
+        let path = r.write(&dir).unwrap();
+        assert_eq!(path.file_name().unwrap(), "lbl-unit.json");
+        assert!(path.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn host_facts_populated() {
+        let h = HostInfo::collect();
+        assert!(h.logical_cores >= 1);
+        assert!(h.memory_bytes > 0);
+        assert!(!h.os_name.is_empty());
+        assert!(!h.arch.is_empty());
+    }
+}

@@ -1,14 +1,42 @@
-# Queued questions for Jon
+# For Jon: open questions and things to do
 
-Smaller questions with the orchestrator's working assumption. Raised at the next checkpoint. Answered ones move to `docs/decisions/`.
+Everything that needs Jon, in one place, so it can be handled in one sitting. The orchestrator keeps this file current and adds to it instead of interrupting, unless something blocks all work.
 
-| # | Question | Working assumption | Raised |
-| --- | --- | --- | --- |
-| 3 | Exact model and memory of the M1 Mac. SDD 19 says MacBook Air, 8 GB | Whatever the first benchmark report shows; a difference from the SDD machine is stated in the gate report | 2026-12-11 |
-| 4 | Host labels for the two machines' report files (decision 0015) | `m1-mac` and `win-6700xt` | 2026-12-11 |
-| 5 | SDD 22 says Mac App Store is excluded because transparency needs a Tauri setting. Since Tauri 2.12.1 that setting is a no-op, though wry still uses a private WebKit key. No change proposed; noted in case you want the SDD wording updated | Leave the SDD as it is | 2026-12-11 |
-| 6 | SDD 4.3 first survey: what bounds the city in the quarter-turned packing rule, and does a container's border count towards area in step 2? Needed for M1, not M0 | For the synthetic city only (#5): north-south extent is the step 2 width, the city grows east, and bordered rectangles are counted | 2026-12-11 |
-| 7 | SDD 18.5 says far tiles draw "one merged block per module". A whole-city view of 1,000,000 files has over 30,000 modules, above the 4,000-instance cap, so #7 also plans one merged block per district | Allow district-level blocks as an extension of the merged-tile idea (SDD 24's fallback is "lean on merged tiles") | 2026-12-11 |
-| 8 | Decision 0017 accepts Linux as missing for M0. Should a Linux layering research story run between M0 and M1? | Yes, one `type:research` story before M1 | 2026-12-11 |
+Nothing here is blocking today: each question has a working assumption that the build uses until Jon answers. Answers become decision records in `docs/decisions/` and the row moves to "Answered".
 
-Answered: items 1 and 2 (Intel laptop, Linux) became decision 0017.
+Last updated: 2026-12-11
+
+## Questions to settle
+
+Ordered by when the answer is needed.
+
+| # | Question | If you don't answer, I assume | Needed by | Raised |
+| --- | --- | --- | --- | --- |
+| 4 | What labels should your two machines have in benchmark report file names? Real hostnames are never used (decision 0015) | `m1-mac` and `win-6700xt` | First benchmark run (#8, #10) | 2026-12-11 |
+| 3 | Which M1 Mac is it, and how much memory? SDD 19 names a MacBook Air with 8 GB | Whatever the first benchmark report shows. Any difference from the SDD machine is stated in the gate report | M0 gate | 2026-12-11 |
+| 7 | SDD 18.5 says far tiles draw "one merged block per module". A whole-city view of 1,000,000 files has over 30,000 modules, above the 4,000-instance cap. May far views also use one merged block per district? | Yes. It extends the merged-tile idea the SDD already names as its fallback (SDD 24) | M0 gate (story #7 builds it) | 2026-12-11 |
+| 8 | Linux is accepted as missing for M0 (decision 0017). Should a research story on how the native map and the web layer can share a window on Linux run between M0 and M1? | Yes, one research story before M1 | M0 gate | 2026-12-11 |
+| 9 | SDD 4.3 step 2 contradicts itself: the formula (width is the square root of 1.12 times the children's area) leaves about 10.7% free, but the text says "at least 12%". Keep the 1.12 factor and correct the sentence, or keep 12% and change the factor to about 1.27? | The formula as written (10.7%). Used for the synthetic city in #5 | Before M1 layout work | 2026-12-11, found by the #5 session |
+| 6 | SDD 4.3 first survey leaves two things unstated: what bounds the city in the quarter-turned packing rule, and whether a container's one-cell border counts towards its area in step 2 | For the synthetic city only: the city's north-south extent is the step 2 width and it grows east; bordered rectangles are counted | Before M1 layout work | 2026-12-11 |
+| 5 | SDD 22 says the Mac App Store is excluded because transparency needs a Tauri setting. Since Tauri 2.12.1 that setting no longer exists, though the webview library still uses a private WebKit key. Do you want the SDD wording updated? | Leave the SDD as it is | No deadline | 2026-12-11 |
+
+## Things only you can do
+
+Sessions have no GPU and no display, so these need your machines. I will add exact commands here as each story merges.
+
+| When | What | Status |
+| --- | --- | --- |
+| Any time (optional, 1 minute per machine) | Run `cargo run --release -p atlas-bench -- selftest --host-label <label>` on each machine and check the JSON it writes under `docs/reports/m0/` names your OS, CPU and memory correctly. Nobody has seen a macOS or Windows report yet | Ready now |
+| After #6 merges | Run the renderer viewer on the M1 Mac and the Windows PC and say whether you see the demo city and the controls work | Waiting for #6 |
+| After #8 merges | Run the frame-rate benchmark on both machines | Waiting for #8 |
+| After #10 merges | Fetch the pinned `linux` checkout and run the index benchmark, cold and warm, on both machines | Waiting for #10 |
+| After #11 merges | Run the Tauri shell on both machines (on the Mac, a bundled build too) and say whether the panels draw over the moving scene | Waiting for #11 |
+| After #12, #14, #16 merge | Run the input-latency, shell frame and in-webview benchmarks on both machines | Waiting |
+| Between M0 and M1 | Run any competitor tool that needs an account (decision 0012) | Later |
+
+## Answered
+
+| # | Question | Answer |
+| --- | --- | --- |
+| 1 | The integrated-Intel reference laptop is not available | Accepted as missing for M0 (decision 0017) |
+| 2 | No Linux desktop is available | Accepted as missing for M0 (decision 0017) |

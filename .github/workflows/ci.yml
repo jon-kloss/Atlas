@@ -40,6 +40,13 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      # Smoke test only (decision 0011): proves the harness runs; never gates on timing.
+      - run: cargo run --locked --release -p atlas-bench -- selftest --host-label ci --out target/reports
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bench-selftest-${{ matrix.os }}
+          path: target/reports/ci-selftest.json
+          if-no-files-found: error
 
   deny:
     name: licence check
