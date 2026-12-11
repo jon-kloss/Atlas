@@ -286,6 +286,7 @@ pub fn run(mut options: Options) {
         )
     });
     let input_state = InputState::new(queue.clone(), transports, bench);
+    let page_watch = input_state.watch();
     if options.input_bench() {
         queue.start_log();
     }
@@ -350,6 +351,17 @@ pub fn run(mut options: Options) {
     let running = Arc::new(AtomicBool::new(true));
     spawn_waker(app.handle().clone(), running.clone(), wake, queue);
     spawn_bench_waker(app.handle().clone(), bench_rx, bench_pending);
+    if options.input_bench() {
+        // No report: nothing was measured, and an empty one would read as a result.
+        let handle = app.handle().clone();
+        let message = crate::pagewatch::no_contact_message("input bench");
+        if let Err(e) = page_watch.spawn(crate::pagewatch::PAGE_CONTACT_DEADLINE, move || {
+            eprintln!("atlas-app: {message}");
+            handle.exit(1);
+        }) {
+            eprintln!("atlas-app: no page watch thread: {e}");
+        }
+    }
 
     let mut state: Option<MainThreadState> = None;
     app.run(move |_handle, event| {

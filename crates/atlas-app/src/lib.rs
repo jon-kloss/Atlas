@@ -20,6 +20,7 @@ mod layout;
 mod native_input;
 mod orbit;
 mod overlay_check;
+mod pagewatch;
 mod scene;
 mod selftest;
 mod shell;

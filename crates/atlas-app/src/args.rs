@@ -112,6 +112,8 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                  [--real-secs N] [--synthetic N] [--buildings N] [--layering ...]
        atlas-app --bench shell-frame --host-label <label> [--buildings N]
                  [--seed S] [--frames N] [--out <dir>] [--layering child|content]
+       atlas-app --bench webmap-frame --host-label <label> [--buildings N]
+                 [--seed S] [--frames N] [--size WxH] [--out <dir>]
 
   --overlay-check         print window, webview and surface facts at start-up
                           and frame counts every 5 seconds (to stderr)
@@ -190,7 +192,7 @@ impl Options {
                         "shell-frame" => BenchKind::ShellFrame,
                         _ => {
                             return Err(format!(
-                                "unknown bench '{v}': the shell measures input and shell-frame"
+                                "unknown bench '{v}': known benches are input, shell-frame and webmap-frame"
                             ));
                         }
                     });
@@ -412,6 +414,15 @@ mod tests {
             (o.real_secs, o.synthetic_per_kind, o.buildings),
             (Some(0), Some(500), Some(2000))
         );
+    }
+
+    #[test]
+    fn unknown_bench_names_every_known_bench() {
+        let e = parse(&["--bench", "nosuch", "--host-label", "a"]).unwrap_err();
+        for name in ["'nosuch'", "input", "shell-frame", "webmap-frame"] {
+            assert!(e.contains(name), "{e}");
+        }
+        assert!(USAGE.contains("--bench webmap-frame"));
     }
 
     #[test]
