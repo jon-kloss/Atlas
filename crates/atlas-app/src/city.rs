@@ -88,7 +88,7 @@ impl CityGpu {
                         (b.flags & 0xFF) as u8,
                     ),
                     strip: 0,
-                    id: b.file,
+                    id: b.file + 1,
                 })
                 .collect();
             renderer.upload_instances(&instances)

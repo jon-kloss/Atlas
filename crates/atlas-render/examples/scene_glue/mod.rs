@@ -118,7 +118,7 @@ fn blocks(records: &[BlockRecord], plates: bool) -> Vec<BlockInstance> {
 
 impl SceneGpu {
     /// Uploads every array once. Lens set b colours by height. The pick id
-    /// is the file index; floor strips come with #107.
+    /// is the file index plus one (0 is "nothing"); floor strips come with #107.
     pub fn upload(renderer: &mut Renderer, scene: &SceneData) -> SceneGpu {
         let buildings = scene.buildings.each_ref().map(|records| {
             let instances: Vec<BuildingInstance> = records
@@ -132,7 +132,7 @@ impl SceneGpu {
                     color_b: heat(b.height),
                     flags: building_flags(b),
                     strip: 0,
-                    id: b.file,
+                    id: b.file + 1,
                 })
                 .collect();
             renderer.upload_instances(&instances)

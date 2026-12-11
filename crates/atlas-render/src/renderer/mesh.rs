@@ -24,7 +24,7 @@ const DRUM_SIDES: u32 = 16;
 /// slab is a plank, a tile fills its square (#104 assumption).
 pub(super) const SLAB_DEPTH: f32 = 0.6;
 
-/// One mesh vertex, 36 bytes. Layout matches `MeshIn` in the shader.
+/// One mesh vertex, 36 bytes. Layout matches locations 0 to 3 of `BuildingIn` in the shader.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(super) struct MeshVertex {
@@ -304,7 +304,13 @@ mod tests {
         let m = Meshes::build();
         let tris = triangles(&m, MeshKind::Box);
         assert_eq!(tris.len(), 10);
-        assert!(m.vertices.iter().all(|v| v.normal[2] >= 0.0));
+        for kind in MeshKind::ALL {
+            for t in triangles(&m, kind) {
+                // Nothing faces down, and no triangle lies on the ground.
+                assert!(t.iter().all(|v| v.normal[2] >= 0.0), "{kind:?}");
+                assert!(t.iter().any(|v| v.position[2] > 0.0), "{kind:?}");
+            }
+        }
     }
 
     #[test]

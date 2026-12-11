@@ -82,7 +82,7 @@ pub fn scene_from_city(city: &SyntheticCity) -> Scene {
                     // The demo city is all towers.
                     flags: BuildingInstance::flags_for(Shape::Tower, 0),
                     strip: 0,
-                    id: instances.len() as u32,
+                    id: instances.len() as u32 + 1,
                 });
             }
         }

@@ -50,7 +50,7 @@ fn output(linear: vec3<f32>) -> vec4<f32> {
 const FACE_TOP: u32 = 1u;
 const FACE_EAVE: u32 = 2u;
 
-// Instance `flags` (`instance::flags`): bits 0 to 2 shape, bit 3 hatched
+// Instance `flags` (`building_flags` in `instance.rs`): bits 0 to 2 shape, bit 3 hatched
 // roof, bits 8 to 15 badges (not read here).
 const FLAG_HATCHED_ROOF: u32 = 8u;
 
@@ -95,9 +95,16 @@ fn vs_building(v: BuildingIn) -> BuildingOut {
     let inset = v.footprint * globals.params.y;
     let side = v.footprint - 2.0 * inset;
     let height = mix(v.height_a, v.height_b, blend);
+    let rise = min(HALL_ROOF_RISE * side, 0.5 * height);
     var z = v.position.z * height;
     if ((v.face & FACE_EAVE) != 0u) {
-        z -= min(HALL_ROOF_RISE * side, 0.5 * height);
+        z -= rise;
+    }
+    // A hall's roof slope: the mesh normal assumes the full rise; recompute
+    // it for the rise used, which is less on a hall lower than half its side.
+    var normal = v.normal;
+    if ((v.face & FACE_TOP) != 0u && v.normal.y != 0.0) {
+        normal = normalize(vec3<f32>(0.0, sign(v.normal.y) * rise, 0.5 * side));
     }
     let local = vec3<f32>(v.local_xy + vec2<f32>(inset) + v.position.xy * side, z);
     let rel = local + draw.offset.xyz;
@@ -108,7 +115,7 @@ fn vs_building(v: BuildingIn) -> BuildingOut {
     var out: BuildingOut;
     out.clip = globals.view_proj * vec4<f32>(rel, 1.0);
     out.rel_pos = rel;
-    out.normal = v.normal;
+    out.normal = normal;
     out.color = mix(ca, cb, blend);
     out.uv = v.uv;
     var mode = v.face & FACE_TOP;
