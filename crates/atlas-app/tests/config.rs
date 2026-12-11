@@ -285,3 +285,17 @@ fn webmap_page_stays_separate() {
         "the default shell never opens the web map page"
     );
 }
+
+/// WebAssembly compilation is allowed only at run time in the web map mode
+/// (#16, `atlas_app::allow_wasm`); the shell's own policy never allows it.
+#[test]
+fn config_never_allows_wasm_eval() {
+    let text = std::fs::read_to_string(crate_dir().join("tauri.conf.json")).unwrap();
+    assert!(
+        !text.contains("wasm-unsafe-eval"),
+        "tauri.conf.json allows wasm-unsafe-eval"
+    );
+    let config = config();
+    let csp = config["app"]["security"]["csp"].as_str().unwrap();
+    assert!(atlas_app::allow_wasm(csp).contains("'wasm-unsafe-eval'"));
+}

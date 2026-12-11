@@ -254,6 +254,7 @@ fn write_report(
 ) -> Result<bool, String> {
     let result: WebmapResult =
         serde_json::from_value(raw).map_err(|e| format!("bad result from the page: {e}"))?;
+    check_shape(&result, &state.options)?;
     if result.version != RESULT_VERSION {
         return Err(format!(
             "the page sent result version {}, expected {RESULT_VERSION}: rebuild ui/",
@@ -302,6 +303,46 @@ fn write_report(
         ok = false;
     }
     Ok(ok)
+}
+
+/// Rejects results that cannot come from this run before anything is
+/// written: one sample per requested frame at most, and run facts that
+/// match the request.
+fn check_shape(result: &WebmapResult, options: &WebmapOptions) -> Result<(), String> {
+    if result.samples.len() > options.frames as usize {
+        return Err(format!(
+            "the page sent {} samples for a run of {} frames",
+            result.samples.len(),
+            options.frames
+        ));
+    }
+    if let Some(f) = &result.facts
+        && (f.frames != options.frames || f.buildings != options.buildings)
+    {
+        return Err(format!(
+            "the page ran {} buildings and {} frames; {} and {} were requested",
+            f.buildings, f.frames, options.buildings, options.frames
+        ));
+    }
+    let text = |s: &str| s.len() <= 4096;
+    let ok = text(&result.backend)
+        && result.error.as_deref().is_none_or(text)
+        && text(&result.webview.user_agent)
+        && result.adapter.as_ref().is_none_or(|a| {
+            [
+                &a.name,
+                &a.device_type,
+                &a.backend,
+                &a.driver,
+                &a.driver_info,
+            ]
+            .iter()
+            .all(|s| text(s))
+        });
+    if !ok {
+        return Err("the page sent an overlong text field".into());
+    }
+    Ok(())
 }
 
 /// Runs the web map. Returns the process exit code.
@@ -447,6 +488,38 @@ mod tests {
             s.contains(r#""width":2560"#) && s.contains(r#""height":1440"#),
             "{s}"
         );
+    }
+
+    #[test]
+    fn result_shape_is_checked() {
+        let o = parse(&[
+            "--bench",
+            "webmap-frame",
+            "--host-label",
+            "a",
+            "--frames",
+            "2",
+        ])
+        .unwrap();
+        let mut r = WebmapResult {
+            version: RESULT_VERSION,
+            samples: vec![Default::default(); 2],
+            ..WebmapResult::default()
+        };
+        assert!(check_shape(&r, &o).is_ok());
+        r.samples.push(Default::default());
+        assert!(check_shape(&r, &o).is_err());
+        r.samples.pop();
+        r.facts = Some(webmap::WebFacts {
+            frames: 2,
+            buildings: 5,
+            ..Default::default()
+        });
+        assert!(check_shape(&r, &o).is_err());
+        r.facts.as_mut().unwrap().buildings = 1_000_000;
+        assert!(check_shape(&r, &o).is_ok());
+        r.backend = "x".repeat(5000);
+        assert!(check_shape(&r, &o).is_err());
     }
 
     #[test]

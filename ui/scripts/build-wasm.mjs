@@ -3,13 +3,21 @@
 //   2. wasm-bindgen --target web (wasm-bindgen-cli, same version as the
 //      wasm-bindgen crate in Cargo.lock: 0.2.130)
 // Usage: pnpm --dir ui webmap:wasm [--debug]
+// Fails with the install command when the CLI version differs.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const WASM_BINDGEN_VERSION = "0.2.130";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+// The CLI must be exactly the version of the wasm-bindgen crate in Cargo.lock.
+const lock = readFileSync(join(root, "Cargo.lock"), "utf8");
+const locked = /\[\[package\]\]\nname = "wasm-bindgen"\nversion = "([^"]+)"/.exec(lock);
+if (!locked) {
+  console.error("wasm-bindgen is not in Cargo.lock");
+  process.exit(1);
+}
+const WASM_BINDGEN_VERSION = locked[1];
 const debug = process.argv.includes("--debug");
 const profile = debug ? "debug" : "release";
 
@@ -24,7 +32,8 @@ function run(cmd, args) {
 }
 
 const version = spawnSync("wasm-bindgen", ["--version"], { encoding: "utf8" });
-if (version.error || !version.stdout.includes(WASM_BINDGEN_VERSION)) {
+const found = version.error ? null : version.stdout.trim().split(/\s+/)[1];
+if (found !== WASM_BINDGEN_VERSION) {
   console.error(
     `wasm-bindgen ${WASM_BINDGEN_VERSION} is needed (found: ${
       version.error ? "none" : version.stdout.trim()
