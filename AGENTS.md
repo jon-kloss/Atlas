@@ -75,7 +75,8 @@ Whoever adds or changes a command updates this table in the same pull request.
 | File walk | `cargo run --release -p atlas-walk --example walk -- <folder>` | yes |
 | Test repositories | `cargo run --release -p atlas-testrepos -- fetch [name...] [--all] [--dir <path>]`; also `list`, `verify-pins`. Manifest: `testdata/repos.toml`. Default folder: `$ATLAS_TEST_REPOS`, else the OS cache folder; never inside the repo | yes |
 | Web layer (`ui/`) | `pnpm --dir ui install --frozen-lockfile`, then `pnpm --dir ui build` (type-check and build into `ui/dist`) | yes |
-| Run the shell (dev) | `pnpm --dir ui dev` in one terminal, `cargo run -p atlas-app -- [--overlay-check] [--layering child\|content]` in another. Linux needs the Tauri packages listed in `.github/workflows/ci.yml` | yes |
+| Web layer tests | `pnpm --dir ui test` | yes |
+| Run the shell (dev) | `pnpm --dir ui dev` in one terminal, `cargo run -p atlas-app -- [--overlay-check] [--layering child\|content] [--layout auto\|overlay\|docked] [--debug-opaque-page] [--self-test-capture]` in another (`ATLAS_LAYOUT` sets the layout too). Docked-layout run steps: `docs/reports/m0/docked-run.md`. Linux needs the Tauri packages listed in `.github/workflows/ci.yml` | yes |
 | Bundle the shell | `pnpm --dir ui tauri build [--bundles app\|nsis\|deb]` (runs the Tauri CLI from the repository root). Run steps and checks: `docs/reports/m0/overlay-run.md` | yes |
 
 ## Conventions
