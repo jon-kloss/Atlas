@@ -122,6 +122,12 @@ pub enum RenderError {
     NotOffscreen,
     /// Mapping the read-back buffer failed.
     ReadBack(String),
+    /// The requested target is larger than the adapter allows.
+    TargetTooLarge {
+        requested: PhysicalSize,
+        /// The adapter's `max_texture_dimension_2d`.
+        max: u32,
+    },
 }
 
 impl fmt::Display for RenderError {
@@ -133,6 +139,11 @@ impl fmt::Display for RenderError {
             Self::UnsupportedSurface => f.write_str("the surface offers no texture format"),
             Self::NotOffscreen => f.write_str("read_pixels needs an offscreen target"),
             Self::ReadBack(e) => write!(f, "pixel read-back failed: {e}"),
+            Self::TargetTooLarge { requested, max } => write!(
+                f,
+                "target {}x{} exceeds the adapter limit of {max} pixels per side",
+                requested.width, requested.height
+            ),
         }
     }
 }
@@ -185,6 +196,10 @@ pub enum FrameSkip {
     SurfaceLost,
     /// wgpu reported a validation error while acquiring the texture.
     Validation,
+    /// The last size given to [`Renderer::resize`] exceeds the adapter's
+    /// texture limit. The old target is kept; drawing resumes on the next
+    /// valid resize.
+    Oversize,
 }
 
 /// What one call to [`Renderer::render`] did.
@@ -417,6 +432,8 @@ pub struct Renderer {
     queue: wgpu::Queue,
     target: Target,
     size: PhysicalSize,
+    /// The adapter's `max_texture_dimension_2d`.
+    max_dimension: u32,
     present_mode: Option<wgpu::PresentMode>,
     /// The format pipelines render into (the sRGB view of the surface).
     color_format: wgpu::TextureFormat,
@@ -498,6 +515,14 @@ impl Renderer {
             })
             .await
             .map_err(RenderError::RequestDevice)?;
+
+        let max_dimension = device.limits().max_texture_dimension_2d;
+        if size.width > max_dimension || size.height > max_dimension {
+            return Err(RenderError::TargetTooLarge {
+                requested: size,
+                max: max_dimension,
+            });
+        }
 
         // True when the target has no sRGB view and the shader must encode.
         let mut encode_srgb = false;
@@ -710,6 +735,7 @@ impl Renderer {
             queue,
             target,
             size,
+            max_dimension,
             present_mode,
             color_format,
             depth_view,
@@ -761,6 +787,12 @@ impl Renderer {
         self.size
     }
 
+    /// The adapter's largest texture side, in pixels.
+    #[must_use]
+    pub fn max_texture_dimension(&self) -> u32 {
+        self.max_dimension
+    }
+
     /// The colour format the pipelines render into.
     #[must_use]
     pub fn color_format(&self) -> wgpu::TextureFormat {
@@ -779,6 +811,10 @@ impl Renderer {
 
     /// Resizes the target, in physical pixels. A zero size pauses drawing.
     ///
+    /// A size above the adapter's texture limit does not panic: the current
+    /// target is kept and [`Renderer::render`] returns
+    /// [`FrameSkip::Oversize`] until a valid size is given.
+    ///
     /// Call this on every window resize before the next [`Renderer::render`]:
     /// the renderer cannot ask the window for its size, so a reconfigure uses
     /// the last size given here.
@@ -787,6 +823,9 @@ impl Renderer {
             return;
         }
         self.size = size;
+        if size.width > self.max_dimension || size.height > self.max_dimension {
+            return;
+        }
         self.depth_view = create_depth(&self.device, size);
         match &mut self.target {
             Target::Window {
@@ -882,6 +921,9 @@ impl Renderer {
     pub fn render(&mut self, camera: &MapCamera, batches: &[BuildingBatch]) -> FrameStats {
         if self.size.is_empty() {
             return FrameStats::skipped(FrameSkip::ZeroSize);
+        }
+        if self.size.width > self.max_dimension || self.size.height > self.max_dimension {
+            return FrameStats::skipped(FrameSkip::Oversize);
         }
 
         let mut reconfigure_after_present = false;
@@ -1078,6 +1120,13 @@ impl Renderer {
             return Err(RenderError::NotOffscreen);
         };
         let PhysicalSize { width, height } = self.size;
+        if width > self.max_dimension || height > self.max_dimension {
+            // The texture still has its last valid size (see `resize`).
+            return Err(RenderError::TargetTooLarge {
+                requested: self.size,
+                max: self.max_dimension,
+            });
+        }
         if width == 0 || height == 0 {
             return Ok(Vec::new());
         }
