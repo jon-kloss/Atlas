@@ -86,10 +86,12 @@ fn order_is_stable_across_runs_and_threads() {
             assert_eq!(r.files, base.files, "threads={t}");
         }
     }
-    let n = names(&base);
-    let mut sorted = n.clone();
-    sorted.sort();
-    assert_eq!(n, sorted);
+    // Sorted by path bytes (separator included, so on Windows `\\` not `/`).
+    assert!(
+        base.files
+            .windows(2)
+            .all(|w| atlas_walk::cmp_path_bytes(&w[0].rel_path, &w[1].rel_path).is_lt())
+    );
 }
 
 #[test]
@@ -175,7 +177,11 @@ fn non_utf8_name_does_not_panic() {
     use std::os::unix::ffi::OsStrExt;
     let d = tempfile::tempdir().unwrap();
     let name = OsStr::from_bytes(b"bad\xff\xfe.rs");
-    fs::write(d.path().join(name), b"x").unwrap();
+    if fs::write(d.path().join(name), b"x").is_err() {
+        // Some file systems (APFS on macOS) refuse non-UTF-8 names.
+        eprintln!("skipped: file system rejects non-UTF-8 names");
+        return;
+    }
     put(d.path(), "ok.rs", b"y");
     let r = walk(&WalkOptions::new(d.path()));
     assert_eq!(r.files.len(), 2);
