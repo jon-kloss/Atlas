@@ -239,7 +239,10 @@ fn validate_name(what: &str, name: &str) -> Result<()> {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     if !ok {
-        bail!("invalid {what} {name:?}: use 1 to 32 characters from a-z, 0-9 and '-'");
+        bail!(
+            "invalid {what} {}: use 1 to 32 characters from a-z, 0-9 and '-'",
+            echo(name)
+        );
     }
     Ok(())
 }
@@ -252,11 +255,29 @@ pub fn validate_host_label(label: &str) -> Result<()> {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     if !ok {
         bail!(
-            "invalid host label {label:?}: use 1 to 32 characters from a-z, 0-9 and '-' \
-             (a label you choose, never the real hostname)"
+            "invalid host label {}: use 1 to 32 characters from a-z, 0-9 and '-' \
+             (a label you choose, never the real hostname)",
+            echo(label)
         );
     }
     Ok(())
+}
+
+/// Longest part of a rejected value that an error message repeats.
+const ECHO_MAX_CHARS: usize = 40;
+
+/// Quotes a rejected value for an error message, cut to `ECHO_MAX_CHARS`
+/// characters so that a huge input cannot flood the output. Control characters
+/// are escaped by `Debug`, so the output can be longer than the cut in bytes.
+fn echo(value: &str) -> String {
+    match value.char_indices().nth(ECHO_MAX_CHARS) {
+        None => format!("{value:?}"),
+        Some((cut, _)) => format!(
+            "{:?}... ({} characters in total)",
+            &value[..cut],
+            value.chars().count()
+        ),
+    }
 }
 
 /// Current UTC time as RFC 3339 with second precision, without a date crate.
@@ -336,6 +357,59 @@ mod tests {
         ] {
             assert!(validate_host_label(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn huge_host_label_error_is_short() {
+        let label = "a".repeat(100_000);
+        let msg = format!("{:#}", validate_host_label(&label).unwrap_err());
+        assert!(msg.len() < 200, "{} bytes: {msg}", msg.len());
+        assert!(msg.contains("(100000 characters in total)"), "{msg}");
+    }
+
+    #[test]
+    fn huge_suite_name_error_is_short() {
+        let r = Report::new(&"a".repeat(100_000), "lbl", "abc");
+        let msg = format!("{:#}", r.write(&std::env::temp_dir()).unwrap_err());
+        assert!(msg.len() < 200, "{} bytes: {msg}", msg.len());
+        assert!(msg.contains("(100000 characters in total)"), "{msg}");
+    }
+
+    #[test]
+    fn echo_boundary_is_exactly_forty_characters() {
+        let exact = "a".repeat(40);
+        let msg = format!("{:#}", validate_host_label(&exact).unwrap_err());
+        assert!(msg.contains(&format!("\"{exact}\":")), "{msg}");
+        assert!(!msg.contains("..."), "{msg}");
+
+        let over = "a".repeat(41);
+        let msg = format!("{:#}", validate_host_label(&over).unwrap_err());
+        assert!(msg.contains(&format!("\"{}\"...", "a".repeat(40))), "{msg}");
+        assert!(msg.contains("(41 characters in total)"), "{msg}");
+    }
+
+    #[test]
+    fn control_characters_stay_bounded() {
+        let label = "\u{1}".repeat(100_000);
+        let msg = format!("{:#}", validate_host_label(&label).unwrap_err());
+        assert!(msg.len() < 1024, "{} bytes", msg.len());
+        assert!(msg.contains("(100000 characters in total)"), "{msg}");
+    }
+
+    #[test]
+    fn short_invalid_label_is_echoed_in_full() {
+        let msg = format!("{:#}", validate_host_label("Bad Label!").unwrap_err());
+        assert!(msg.contains(r#"invalid host label "Bad Label!":"#), "{msg}");
+        assert!(!msg.contains("..."), "{msg}");
+    }
+
+    #[test]
+    fn long_multibyte_label_is_cut_on_a_character_boundary() {
+        let label = "é".repeat(100);
+        let msg = format!("{:#}", validate_host_label(&label).unwrap_err());
+        let shown = "é".repeat(40);
+        assert!(msg.contains(&format!("\"{shown}\"...")), "{msg}");
+        assert!(msg.contains("(100 characters in total)"), "{msg}");
     }
 
     #[test]
