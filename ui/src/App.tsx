@@ -1,12 +1,14 @@
 // The web layer of the M0 shell. What it shows depends on what the native
 // shell says (src/shell.ts):
 // - self-test: one opaque patch on a transparent page (#13);
-// - overlay: two sample panels and a line of text over the native map (#11);
+// - overlay: two sample panels and a line of text over the native map (#11),
+//   above a full-window input surface that forwards input to the map (#12);
 // - docked: this webview is one opaque region beside the map, the tool rail
 //   or the inspector (#13, SDD 17.1 and 18.8).
 // The map itself is never drawn here.
 
 import { useEffect, useState } from "react";
+import { InputSurface } from "./input/InputSurface";
 import {
   type ShellConfig,
   SHELL_EVENT,
@@ -117,6 +119,8 @@ export function App() {
   }
   return (
     <main className="overlay">
+      {/* Input outside the panels goes to the map (#12). */}
+      <InputSurface />
       <Overlay />
     </main>
   );

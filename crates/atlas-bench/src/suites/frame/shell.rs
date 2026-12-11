@@ -343,6 +343,8 @@ mod tests {
     fn report_has_both_runs_without_a_verdict() {
         let r = build_report(&ctx(), &run());
         assert_eq!(r.suite, "shell-frame");
+        assert_eq!(r.schema_version, crate::SCHEMA_VERSION);
+        assert!(r.measurements.iter().all(|m| m.error.is_none()));
         assert_eq!(r.file_name(), "test-label-shell-frame.json");
         for id in ["frame_ms.shell", "frame_ms.shell.busy_ui"] {
             let m = find(&r, id);

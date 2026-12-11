@@ -11,9 +11,10 @@
     "typecheck": "tsc --noEmit",
     "tauri": "cd .. && tauri",
     "webmap:wasm": "node scripts/build-wasm.mjs",
-    "test": "node --test \"test/*.test.mjs\""
+    "test": "node --experimental-strip-types --test \"test/*.test.mjs\" \"src/**/*.test.ts\""
   },
   "dependencies": {
+    "@tauri-apps/api": "2.13.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

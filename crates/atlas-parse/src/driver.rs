@@ -100,6 +100,10 @@ impl Partial {
     }
 }
 
+/// Stack per worker. tree-sitter recurses natively on nested input; the
+/// nesting cap ([`crate::MAX_NESTING`]) is the guard, this is extra margin.
+const WORKER_STACK: usize = 8 << 20;
+
 /// Files per work unit (and per `ThreadCtx`).
 const CHUNK: usize = 64;
 
@@ -150,6 +154,7 @@ pub fn parse_all(
     let threads = resolve_threads(threads)?;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
+        .stack_size(WORKER_STACK)
         .build()
         .map_err(|e| format!("thread pool: {e}"))?;
 

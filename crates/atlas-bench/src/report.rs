@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::stats::Stats;
 
 /// Version of the report schema.
-pub const SCHEMA_VERSION: u32 = 1;
+///
+/// 2 (#12): `Verdict::Inconclusive` and `Measurement::error`.
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// One benchmark report: one suite on one host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,6 +70,10 @@ pub struct Measurement {
     pub budget: Option<Budget>,
     pub stats: Option<Stats>,
     pub verdict: Verdict,
+    /// Measurement error bound in the value's unit, when the method has one
+    /// (input latency across two clocks, #12). Absent for exact values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<f64>,
 }
 
 /// How a value is compared with its limit.
@@ -106,6 +112,9 @@ pub enum Verdict {
     Pass,
     Fail,
     NoBudget,
+    /// The value is within its error bound of the limit, so neither pass nor
+    /// fail can be claimed.
+    Inconclusive,
 }
 
 impl Measurement {
@@ -129,7 +138,51 @@ impl Measurement {
             budget,
             stats,
             verdict,
+            error: None,
         }
+    }
+
+    /// Builds a measurement whose value is only known to within `error`
+    /// (same unit). With a budget, the verdict passes only when the value
+    /// meets the limit even after adding the error in the unfavourable
+    /// direction, fails only when it misses the limit even after taking the
+    /// error off, and is [`Verdict::Inconclusive`] in between. A negative or
+    /// NaN error is treated as unknown, which is never conclusive.
+    pub fn with_error(
+        id: &str,
+        unit: &str,
+        value: f64,
+        error: f64,
+        budget: Option<Budget>,
+        stats: Option<Stats>,
+    ) -> Self {
+        let mut m = Self::new(id, unit, value, budget, stats);
+        m.error = Some(error);
+        if let Some(b) = &m.budget {
+            m.verdict = verdict_with_error(b, value, error);
+        }
+        m
+    }
+}
+
+/// Verdict of `value ± error` against `budget`; see [`Measurement::with_error`].
+pub fn verdict_with_error(budget: &Budget, value: f64, error: f64) -> Verdict {
+    if value.is_nan() {
+        return Verdict::Fail;
+    }
+    if error.is_nan() || error < 0.0 {
+        return Verdict::Inconclusive;
+    }
+    let (worst, best) = match budget.comparison {
+        Comparison::Le => (value + error, value - error),
+        Comparison::Ge => (value - error, value + error),
+    };
+    if budget.is_met(worst) {
+        Verdict::Pass
+    } else if !budget.is_met(best) {
+        Verdict::Fail
+    } else {
+        Verdict::Inconclusive
     }
 }
 
@@ -209,6 +262,7 @@ impl Report {
             if let Some(st) = &m.stats {
                 vals.extend([st.mean, st.p50, st.p95, st.p99, st.max, st.min]);
             }
+            vals.extend(m.error);
             if vals.iter().any(|v| !v.is_finite()) {
                 bail!("measurement {:?} has a non-finite value", m.id);
             }
@@ -433,8 +487,76 @@ mod tests {
 
     #[test]
     fn verdict_serialises_snake_case() {
-        let json = serde_json::to_string(&[Verdict::Pass, Verdict::Fail, Verdict::NoBudget]);
-        assert_eq!(json.unwrap(), r#"["pass","fail","no_budget"]"#);
+        let json = serde_json::to_string(&[
+            Verdict::Pass,
+            Verdict::Fail,
+            Verdict::NoBudget,
+            Verdict::Inconclusive,
+        ]);
+        assert_eq!(
+            json.unwrap(),
+            r#"["pass","fail","no_budget","inconclusive"]"#
+        );
+    }
+
+    #[test]
+    fn verdicts_with_error() {
+        let le = budget(4.0, Comparison::Le);
+        let v = |val: f64, err: f64| {
+            Measurement::with_error("m", "ms", val, err, Some(le.clone()), None).verdict
+        };
+        assert_eq!(v(2.9, 1.0), Verdict::Pass);
+        assert_eq!(v(3.0, 1.0), Verdict::Pass);
+        assert_eq!(v(3.1, 1.0), Verdict::Inconclusive);
+        assert_eq!(v(4.0, 1.0), Verdict::Inconclusive);
+        assert_eq!(v(5.0, 1.0), Verdict::Inconclusive);
+        assert_eq!(v(5.1, 1.0), Verdict::Fail);
+        assert_eq!(v(4.0, 0.0), Verdict::Pass);
+        assert_eq!(v(1.0, f64::NAN), Verdict::Inconclusive);
+        assert_eq!(v(1.0, -1.0), Verdict::Inconclusive);
+        assert_eq!(v(f64::NAN, 0.1), Verdict::Fail);
+        let ge = budget(60.0, Comparison::Ge);
+        assert_eq!(verdict_with_error(&ge, 61.0, 1.0), Verdict::Pass);
+        assert_eq!(verdict_with_error(&ge, 60.5, 1.0), Verdict::Inconclusive);
+        assert_eq!(verdict_with_error(&ge, 58.9, 1.0), Verdict::Fail);
+        let none = Measurement::with_error("m", "ms", 9.0, 1.0, None, None);
+        assert_eq!(none.verdict, Verdict::NoBudget);
+        assert_eq!(none.error, Some(1.0));
+    }
+
+    #[test]
+    fn version_1_reports_still_read() {
+        let v1 = r#"{
+          "schema_version": 1, "atlas_commit": "abc", "suite": "selftest",
+          "host_label": "m1-mac", "started_utc": "2026-12-11T09:30:00Z",
+          "host": {"os_name": "macOS", "os_version": "26", "kernel": "25",
+                   "arch": "arm64", "cpu_brand": "Apple M1", "physical_cores": 8,
+                   "logical_cores": 8, "memory_bytes": 8589934592},
+          "gpu": null, "params": {},
+          "measurements": [{"id": "x", "unit": "ms", "value": 1.0,
+            "budget": {"limit": 4.0, "comparison": "le", "source": "SDD 19"},
+            "stats": null, "verdict": "pass"}],
+          "notes": []
+        }"#;
+        let r: Report = serde_json::from_str(v1).unwrap();
+        assert_eq!(r.schema_version, 1);
+        assert_eq!(r.measurements[0].error, None);
+        assert_eq!(r.measurements[0].verdict, Verdict::Pass);
+    }
+
+    #[test]
+    fn error_is_omitted_when_absent_and_kept_when_present() {
+        let plain = serde_json::to_string(&Measurement::new("m", "ms", 1.0, None, None)).unwrap();
+        assert!(!plain.contains("error"), "{plain}");
+        let back: Measurement = serde_json::from_str(&plain).unwrap();
+        assert_eq!(back.error, None);
+        let mut r = Report::new("unit", "lbl", "abc");
+        r.measurements
+            .push(Measurement::with_error("m", "ms", 1.0, 0.25, None, None));
+        let back: Report = serde_json::from_str(&r.to_json().unwrap()).unwrap();
+        assert_eq!(back, r);
+        r.measurements[0].error = Some(f64::INFINITY);
+        assert!(r.to_json().is_err());
     }
 
     #[test]

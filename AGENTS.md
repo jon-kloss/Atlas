@@ -68,7 +68,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` | yes |
 | Format check | `cargo fmt --all -- --check` | yes |
 | Licence check | `cargo deny check` | yes |
-| Benchmarks | `cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>] [--repo <path> --threads N --cold --run-id <id>] [--buildings N --seed S --size WxH --mode window\|offscreen\|both --frames N]` | yes (`selftest`, `index`, `frame`; more suites come with #12, #14) |
+| Benchmarks | `cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>] [--repo <path> --threads N --cold --run-id <id>] [--buildings N --seed S --size WxH --mode window\|offscreen\|both --frames N]` | yes (`selftest`, `index`, `frame`; the input, shell-frame and web map benchmarks run inside `atlas-app --bench`) |
 | Frame benchmark | `cargo run --release -p atlas-bench -- frame --host-label <label>` (gate defaults: 1,000,000 buildings, 2560x1440, both modes, 3,600 frames; needs a GPU and a display for window mode); steps in `docs/reports/m0/README.md` | yes |
 | Index benchmark | `cargo run --release -p atlas-bench -- index --host-label <label> --repo <path-to-linux> [--cold]`; steps in `docs/reports/m0/README.md` | yes |
 | Renderer viewer | `cargo run -p atlas-render --example viewer --release [-- --no-vsync --buildings N --seed S]` (needs a GPU and a display) | yes |
@@ -76,8 +76,9 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Test repositories | `cargo run --release -p atlas-testrepos -- fetch [name...] [--all] [--dir <path>]`; also `list`, `verify-pins`. Manifest: `testdata/repos.toml`. Default folder: `$ATLAS_TEST_REPOS`, else the OS cache folder; never inside the repo | yes |
 | Web layer (`ui/`) | `pnpm --dir ui install --frozen-lockfile`, then `pnpm --dir ui build` (type-check and build into `ui/dist`) | yes |
 | Web layer tests | `pnpm --dir ui test` | yes |
-| Run the shell (dev) | `pnpm --dir ui dev` in one terminal, `cargo run -p atlas-app -- [--overlay-check] [--layering child\|content] [--layout auto\|overlay\|docked] [--debug-opaque-page] [--self-test-capture]` in another (`ATLAS_LAYOUT` sets the layout too). Docked-layout run steps: `docs/reports/m0/docked-run.md`. Linux needs the Tauri packages listed in `.github/workflows/ci.yml` | yes |
+| Run the shell (dev) | `pnpm --dir ui dev` in one terminal, `cargo run -p atlas-app -- [--overlay-check] [--layering child\|content] [--transport invoke\|post-message\|websocket] [--buildings N] [--layout auto\|overlay\|docked] [--debug-opaque-page] [--self-test-capture]` in another (`ATLAS_LAYOUT` sets the layout too). Docked-layout run steps: `docs/reports/m0/docked-run.md`. Linux needs the Tauri packages listed in `.github/workflows/ci.yml` | yes |
 | Bundle the shell | `pnpm --dir ui tauri build [--bundles app\|nsis\|deb]` (runs the Tauri CLI from the repository root). Run steps and checks: `docs/reports/m0/overlay-run.md` | yes |
+| Input benchmark | `atlas-app --bench input --host-label <label> [--out <dir>] [--real-secs N] [--synthetic N] [--buildings N] [--layering child\|content]` (bundled build; steps in `docs/reports/m0/input-run.md`) | yes |
 | Web map module (wasm) | `cargo install wasm-bindgen-cli --version 0.2.130 --locked` once, then `pnpm --dir ui webmap:wasm` (builds `atlas-web` for wasm32 into `ui/public/webmap/`, not committed) | yes |
 | Web map in the webview | `pnpm --dir ui dev`, then `cargo run --release -p atlas-app -- --webmap` or `-- --bench webmap-frame --host-label <label> [--out <dir>] [--buildings N --seed S --frames N --size WxH]`; steps in `docs/reports/m0/webmap.md` | yes |
 | WebAssembly build check | `cargo build --target wasm32-unknown-unknown -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web` | yes |

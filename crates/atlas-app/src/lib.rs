@@ -3,8 +3,9 @@
 //! The map is never drawn inside the webview.
 //!
 //! Everything that can be decided without a window (argument parsing, the
-//! orbit, the scene, the overlay-check report) lives in plain modules with
-//! unit tests. [`run`] holds the Tauri glue, which needs a display.
+//! orbit, the scene, the overlay-check report, input forwarding and its
+//! measurement) lives in plain modules with unit tests. [`run`] holds the
+//! Tauri glue, which needs a display.
 //!
 //! [`run_webmap`] is a separate M0 measurement mode (#16, decision 0016): the
 //! renderer compiled to WebAssembly drawing inside the webview. It runs only
@@ -12,6 +13,8 @@
 
 mod args;
 mod bench;
+mod city;
+pub mod input;
 mod input_plugin;
 mod layout;
 mod native_input;
@@ -23,8 +26,8 @@ mod shell;
 mod webmap;
 mod webui;
 
-pub use args::{Layering, Options, USAGE};
-pub use bench::{BenchArgs, SHELL_FRAME};
+pub use args::{BenchKind, Layering, Options, USAGE};
+pub use bench::BenchArgs;
 pub use layout::{
     DockedRects, LAYOUT_ENV, LayoutChoice, LayoutMode, LayoutReason, LayoutSetting, PlatformFacts,
     PxRect, SelfTestOutcome, decide, docked_rects,

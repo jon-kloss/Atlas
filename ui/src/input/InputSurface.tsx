@@ -1,0 +1,128 @@
+// The full-window input surface (SDD 18.8). It lies under the panels: a
+// panel takes its own pointer events, and everything that lands on the
+// surface, plus keys aimed at no editable element, goes to the renderer.
+
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { runBench } from "./bench.ts";
+import { now, timerStep } from "./clock.ts";
+import { Forwarder } from "./forwarder.ts";
+import { inShell, openTransport, type InputConfig } from "./transport.ts";
+
+function editable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+}
+
+/** Wires the surface and the window to `fwd`; returns the undo. */
+function attach(el: HTMLElement, fwd: Forwarder): () => void {
+  // Every handler reads the clock first: that is the start of the measured
+  // span (decision 0006).
+  const down = (e: PointerEvent) => {
+    const t = now();
+    fwd.pointer(t, "pointerdown", e);
+    if (e.button === 1) e.preventDefault(); // no auto-scroll on middle click
+    if (e.isTrusted) {
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        // The pointer is already gone.
+      }
+    }
+  };
+  const move = (e: PointerEvent) => fwd.pointer(now(), "pointermove", e);
+  const up = (e: PointerEvent) => fwd.pointer(now(), "pointerup", e);
+  const cancel = (e: PointerEvent) => fwd.pointer(now(), "pointercancel", e);
+  const wheel = (e: WheelEvent) => {
+    const t = now();
+    e.preventDefault();
+    fwd.wheel(t, e);
+  };
+  const key = (e: KeyboardEvent) => {
+    const t = now();
+    if (editable(e.target)) return;
+    fwd.key(t, e.type === "keydown" ? "keydown" : "keyup", e);
+  };
+  const menu = (e: Event) => e.preventDefault(); // right-drag rotates
+  el.addEventListener("pointerdown", down);
+  el.addEventListener("pointermove", move);
+  el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", cancel);
+  // Capture lost without a pointerup (focus moved away): end the drag.
+  el.addEventListener("lostpointercapture", cancel);
+  // Not passive: the page must not scroll or zoom.
+  el.addEventListener("wheel", wheel, { passive: false });
+  el.addEventListener("contextmenu", menu);
+  window.addEventListener("keydown", key);
+  window.addEventListener("keyup", key);
+  return () => {
+    el.removeEventListener("pointerdown", down);
+    el.removeEventListener("pointermove", move);
+    el.removeEventListener("pointerup", up);
+    el.removeEventListener("pointercancel", cancel);
+    el.removeEventListener("lostpointercapture", cancel);
+    el.removeEventListener("wheel", wheel);
+    el.removeEventListener("contextmenu", menu);
+    window.removeEventListener("keydown", key);
+    window.removeEventListener("keyup", key);
+  };
+}
+
+export function InputSurface() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !inShell()) return;
+    let cancelled = false;
+    let undo = () => {};
+    (async () => {
+      const config = await invoke<InputConfig>("input_config");
+      const transport = await openTransport(config);
+      if (cancelled) {
+        transport.close();
+        return;
+      }
+      const fwd = new Forwarder(transport);
+      const detach = attach(el, fwd);
+      undo = () => {
+        detach();
+        fwd.close();
+      };
+      el.focus();
+      await invoke("input_page_info", {
+        info: {
+          crossOriginIsolated: self.crossOriginIsolated,
+          timerStepMs: timerStep(),
+          transport: config.transport,
+        },
+      });
+      if (config.bench) {
+        await runBench(config.bench, config.transport, fwd, {
+          surface: el,
+          status: setStatus,
+          cancelled: () => cancelled,
+        });
+      }
+    })().catch((e: unknown) => {
+      console.error("atlas: input forwarding did not start", e);
+      setStatus(`Input forwarding did not start: ${String(e)}`);
+    });
+    return () => {
+      cancelled = true;
+      undo();
+    };
+  }, []);
+
+  return (
+    <>
+      <div ref={ref} className="input-surface" tabIndex={-1} aria-hidden="true" />
+      {status && (
+        <section className="panel bench-status" aria-live="polite">
+          {status}
+        </section>
+      )}
+    </>
+  );
+}

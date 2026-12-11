@@ -24,19 +24,15 @@ use atlas_bench::suites::frame::gate::{GATE_BUILDINGS, GATE_SIZE, Outcome};
 use atlas_bench::suites::frame::scene_glue::{SceneGpu, build_scene};
 use atlas_bench::suites::frame::shell::{self, PassOutcome, ShellRun, Webview};
 use atlas_bench::suites::frame::{Pass, Step, adapter_of, cameras, path_hash_of};
-use atlas_bench::{Context, default_out, parse_seed, validate_host_label};
+use atlas_bench::{Context, default_out};
 use atlas_layout::SyntheticParams;
 use atlas_render::{FrameSkip, Renderer};
 use atlas_scene::{DEFAULT_FRAMES, SceneData};
 
-use crate::args::Options;
-use crate::layout::LayoutSetting;
+use crate::args::{BenchKind, Options};
 
 /// The window size the bench asks for, in physical pixels (decision 0002).
 pub const REQUESTED_SIZE: (u32, u32) = GATE_SIZE;
-
-/// The only bench the shell has.
-pub const SHELL_FRAME: &str = "shell-frame";
 
 /// What `--bench shell-frame` was asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,123 +45,22 @@ pub struct BenchArgs {
     pub out: Option<PathBuf>,
 }
 
-/// Bench flags as they are met on the command line, checked in [`finish`].
-///
-/// [`finish`]: BenchFlags::finish
-#[derive(Debug, Default)]
-pub struct BenchFlags {
-    bench: Option<String>,
-    host_label: Option<String>,
-    buildings: Option<u32>,
-    seed: Option<u64>,
-    frames: Option<u32>,
-    out: Option<PathBuf>,
-}
-
-fn value<S: AsRef<str>>(
-    flag: &str,
-    inline: Option<&str>,
-    rest: &mut impl Iterator<Item = S>,
-) -> Result<String, String> {
-    match inline {
-        Some(v) => Ok(v.to_owned()),
-        None => rest
-            .next()
-            .map(|v| v.as_ref().to_owned())
-            .ok_or_else(|| format!("{flag} needs a value")),
-    }
-}
-
-impl BenchFlags {
-    /// Consumes `arg` (and its value) when it is a bench flag. `Ok(false)`
-    /// means it is not one.
-    pub fn take<S: AsRef<str>>(
-        &mut self,
-        arg: &str,
-        rest: &mut impl Iterator<Item = S>,
-    ) -> Result<bool, String> {
-        let (flag, inline) = match arg.split_once('=') {
-            Some((f, v)) if f.starts_with("--") => (f, Some(v)),
-            _ => (arg, None),
-        };
-        match flag {
-            "--bench" => self.bench = Some(value(flag, inline, rest)?),
-            "--host-label" => self.host_label = Some(value(flag, inline, rest)?),
-            "--buildings" => {
-                let v = value(flag, inline, rest)?;
-                self.buildings = Some(v.parse().map_err(|_| {
-                    format!("invalid --buildings {v:?}: use a whole number of at least 1")
-                })?);
-            }
-            "--seed" => self.seed = Some(parse_seed(&value(flag, inline, rest)?)?),
-            "--frames" => {
-                let v = value(flag, inline, rest)?;
-                self.frames = Some(v.parse().map_err(|_| {
-                    format!("invalid --frames {v:?}: use a whole number of at least 1")
-                })?);
-            }
-            "--out" => self.out = Some(PathBuf::from(value(flag, inline, rest)?)),
-            _ => return Ok(false),
+impl BenchArgs {
+    /// The settings of `--bench shell-frame`, with defaults applied.
+    /// `None` for any other command line. [`Options::parse`] has already
+    /// refused every bad combination.
+    #[must_use]
+    pub fn from_options(options: &Options) -> Option<Self> {
+        if options.bench != Some(BenchKind::ShellFrame) {
+            return None;
         }
-        Ok(true)
-    }
-
-    /// Validates the flags against the other options. `None` when `--bench`
-    /// was not given and no bench flag was either.
-    pub fn finish(self, options: &Options) -> Result<Option<BenchArgs>, String> {
-        let Some(name) = self.bench else {
-            let stray = [
-                ("--host-label", self.host_label.is_some()),
-                ("--buildings", self.buildings.is_some()),
-                ("--seed", self.seed.is_some()),
-                ("--frames", self.frames.is_some()),
-                ("--out", self.out.is_some()),
-            ];
-            return match stray.iter().find(|(_, set)| *set) {
-                Some((flag, _)) => Err(format!("{flag} only applies with --bench shell-frame")),
-                None => Ok(None),
-            };
-        };
-        if name != SHELL_FRAME {
-            return Err(format!(
-                "unknown bench '{name}': the only bench is {SHELL_FRAME}"
-            ));
-        }
-        let host_label = self
-            .host_label
-            .ok_or_else(|| "--bench shell-frame needs --host-label <label>".to_owned())?;
-        validate_host_label(&host_label).map_err(|e| e.to_string())?;
-        if matches!(options.layout, Some(l) if l != LayoutSetting::Overlay) {
-            return Err(
-                "--bench shell-frame measures the overlay layout: drop --layout, or use \
-                 --layout overlay"
-                    .to_owned(),
-            );
-        }
-        for (flag, set) in [
-            ("--debug-opaque-page", options.debug_opaque_page),
-            ("--self-test-capture", options.self_test_capture),
-            ("--no-orbit", options.no_orbit),
-        ] {
-            if set {
-                return Err(format!("{flag} does not apply with --bench shell-frame"));
-            }
-        }
-        let buildings = self.buildings.unwrap_or(GATE_BUILDINGS);
-        let frames = self.frames.unwrap_or(DEFAULT_FRAMES);
-        if buildings == 0 {
-            return Err("--buildings must be at least 1".to_owned());
-        }
-        if frames == 0 {
-            return Err("--frames must be at least 1".to_owned());
-        }
-        Ok(Some(BenchArgs {
-            host_label,
-            buildings,
-            seed: self.seed.unwrap_or(SyntheticParams::default().seed),
-            frames,
-            out: self.out,
-        }))
+        Some(Self {
+            host_label: options.host_label.clone()?,
+            buildings: options.buildings.unwrap_or(GATE_BUILDINGS),
+            seed: options.seed.unwrap_or(SyntheticParams::default().seed),
+            frames: options.frames.unwrap_or(DEFAULT_FRAMES),
+            out: options.out.clone(),
+        })
     }
 }
 
@@ -563,12 +458,9 @@ impl Driver {
 mod tests {
     use super::*;
 
-    fn parse(args: &[&str]) -> Result<Options, String> {
-        Options::parse(args.iter().copied())
-    }
-
     fn bench(args: &[&str]) -> BenchArgs {
-        parse(args).unwrap().bench.expect("a bench")
+        let o = Options::parse(args.iter().copied()).unwrap();
+        BenchArgs::from_options(&o).expect("a shell-frame bench")
     }
 
     #[test]
@@ -582,130 +474,34 @@ mod tests {
     }
 
     #[test]
-    fn every_flag_and_both_spellings() {
+    fn every_flag_reaches_the_bench() {
         let b = bench(&[
-            "--bench=shell-frame",
-            "--host-label=win-6700xt",
+            "--bench",
+            "shell-frame",
+            "--host-label",
+            "win-6700xt",
             "--buildings",
             "2000",
             "--seed",
             "0x2a",
-            "--frames=120",
+            "--frames",
+            "120",
             "--out",
             "reports",
+            "--layering",
+            "content",
         ]);
         assert_eq!(b.host_label, "win-6700xt");
         assert_eq!((b.buildings, b.seed, b.frames), (2000, 42, 120));
         assert_eq!(b.out, Some(PathBuf::from("reports")));
-        // Bench flags and shell flags mix.
-        let o = parse(&[
-            "--bench",
-            "shell-frame",
-            "--host-label",
-            "a",
-            "--layering",
-            "content",
-            "--layout",
-            "overlay",
-            "--overlay-check",
-        ])
-        .unwrap();
-        assert!(o.bench.is_some() && o.overlay_check);
     }
 
     #[test]
-    fn no_bench_means_no_bench_args() {
-        assert_eq!(parse(&["--overlay-check"]).unwrap().bench, None);
-    }
-
-    #[test]
-    fn bad_input_is_an_error() {
-        let bad: &[&[&str]] = &[
-            &["--bench"],
-            &["--bench", "frame", "--host-label", "a"],
-            &["--bench", "shell-frame"],
-            &["--bench", "shell-frame", "--host-label", "My Mac"],
-            &["--bench", "shell-frame", "--host-label", "Host"],
-            &["--bench", "shell-frame", "--host-label", ""],
-            &["--bench", "shell-frame", "--host-label"],
-            &[
-                "--bench",
-                "shell-frame",
-                "--host-label",
-                "a",
-                "--buildings",
-                "x",
-            ],
-            &[
-                "--bench",
-                "shell-frame",
-                "--host-label",
-                "a",
-                "--buildings",
-                "0",
-            ],
-            &[
-                "--bench",
-                "shell-frame",
-                "--host-label",
-                "a",
-                "--frames",
-                "0",
-            ],
-            &[
-                "--bench",
-                "shell-frame",
-                "--host-label",
-                "a",
-                "--frames",
-                "-1",
-            ],
-            &[
-                "--bench",
-                "shell-frame",
-                "--host-label",
-                "a",
-                "--seed",
-                "zz",
-            ],
-            &["--host-label", "a"],
-            &["--buildings", "5"],
-            &["--out", "x"],
-            &[
-                "--bench",
-                "shell-frame",
-                "--host-label",
-                "a",
-                "--layout",
-                "docked",
-            ],
-            &[
-                "--bench",
-                "shell-frame",
-                "--host-label",
-                "a",
-                "--layout",
-                "auto",
-            ],
-            &[
-                "--bench",
-                "shell-frame",
-                "--host-label",
-                "a",
-                "--debug-opaque-page",
-            ],
-            &[
-                "--bench",
-                "shell-frame",
-                "--host-label",
-                "a",
-                "--self-test-capture",
-            ],
-            &["--bench", "shell-frame", "--host-label", "a", "--no-orbit"],
-        ];
-        for args in bad {
-            assert!(parse(args).is_err(), "{args:?} should be refused");
-        }
+    fn other_command_lines_have_no_shell_frame_bench() {
+        let none = Options::parse(["--overlay-check"]).unwrap();
+        assert_eq!(BenchArgs::from_options(&none), None);
+        let input = Options::parse(["--bench", "input", "--host-label", "a"]).unwrap();
+        assert_eq!(BenchArgs::from_options(&input), None);
     }
 
     #[test]
