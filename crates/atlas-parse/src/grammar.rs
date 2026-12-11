@@ -3,7 +3,7 @@
 use atlas_walk::Lang;
 use tree_sitter::{Language, Query};
 
-/// The compiled-in grammar for a language, or `None` for C++ and Other (M0).
+/// The compiled-in grammar for a language, or `None` where there is none yet.
 pub fn language(lang: Lang) -> Option<Language> {
     Some(match lang {
         Lang::C => tree_sitter_c::LANGUAGE.into(),
@@ -12,7 +12,7 @@ pub fn language(lang: Lang) -> Option<Language> {
         Lang::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
         Lang::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         Lang::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
-        Lang::Cpp | Lang::Other => return None,
+        Lang::Cpp | Lang::Go | Lang::CSharp | Lang::Java | Lang::Other => return None,
     })
 }
 
@@ -24,7 +24,7 @@ fn query_source(lang: Lang) -> Option<&'static str> {
         Lang::JavaScript => include_str!("../queries/javascript/symbols.scm"),
         // TSX is a superset of TypeScript: same query, compiled against its own grammar.
         Lang::TypeScript | Lang::Tsx => include_str!("../queries/typescript/symbols.scm"),
-        Lang::Cpp | Lang::Other => return None,
+        Lang::Cpp | Lang::Go | Lang::CSharp | Lang::Java | Lang::Other => return None,
     })
 }
 
