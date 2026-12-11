@@ -32,6 +32,8 @@ Gates are quoted from SDD 23.1. Decision records are in `docs/decisions/`.
 | --- | --- |
 | Competitor review: run Mindwalk, Floorplan, Codemaps and CodeCharta on the test repositories and write up the results (research; Jon runs anything needing an account) | 24, 25.3, decision 0012 |
 
+| Linux layering research: how the native map and the web layer share a window on X11 and Wayland, with a prototype where a machine allows (working assumption, `QUESTIONS.md` item 8) | 18.8, 22, decision 0017 |
+
 ## M1 Map (6 weeks)
 
 **Gate:** Two runs give a byte-identical layout. Replaying 500 commits moves fewer than 2% of plots in any stretch of 100 commits. Five developers each find three named things in an unfamiliar repo.

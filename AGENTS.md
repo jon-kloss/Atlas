@@ -106,7 +106,7 @@ None exist yet. Story #2 (workspace scaffold) creates them; whoever adds or chan
 ## Things that will trip you up
 
 - **Sessions run in a Linux cloud container with no GPU and no display.** You cannot measure a frame rate or see a window. Renderer and shell work must be built so that logic is testable headless, and anything visual or timed is left for Jon's machines and reported as *not verified here*.
-- **Jon's machines are an M1 Mac and a Windows desktop with a Radeon RX 6700 XT.** There is no Linux desktop and no integrated-Intel reference laptop (decision 0001). Do not claim either is covered.
+- **Jon's machines are an M1 Mac and a Windows desktop with a Radeon RX 6700 XT.** There is no Linux desktop and no integrated-Intel reference laptop (decision 0001). Jon accepts those rows as missing for M0 (decision 0017). Do not claim either is covered.
 - **In these sessions only `gh api` (REST) works.** `gh pr`, `gh issue` and GraphQL are refused.
 - **The 2560 by 1440 budget is in physical pixels** (decision 0002). HiDPI scaling must not change the measured surface size.
 - **The instance cap includes merged blocks** (decision 0004): at most 4,000 buildings plus merged blocks, 200 draw calls.

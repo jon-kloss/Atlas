@@ -20,7 +20,7 @@ Last updated: 2026-12-11
 
 ## Waiting on Jon
 
-- `QUESTIONS.md` items 1 and 2 (Intel reference laptop; Linux) shape the M0 gate and are still open; working assumptions apply. Items 3 to 7 have working assumptions.
+- Nothing blocking. `QUESTIONS.md` items 3 to 8 have working assumptions and are raised at the M0 gate.
 
 ## Blocked
 
@@ -41,5 +41,6 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 ## Last decisions
 
 - 2026-12-11: decisions 0001 to 0015 (see `docs/decisions/`).
+- 2026-12-11: decision 0017: Linux and the integrated-Intel laptop are accepted as missing for M0; gate judged on the M1 Mac, and on macOS and Windows for the overlay.
 - 2026-12-11: decision 0016: keep the SDD overlay design, add story #16 (in-webview WebAssembly comparison), start #11 early.
 - 2026-12-11: orchestrator may push planning files to `main` and squash-merge story pull requests (0010).
