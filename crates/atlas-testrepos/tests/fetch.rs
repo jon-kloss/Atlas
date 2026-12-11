@@ -1,7 +1,9 @@
 //! Fetch and state detection against a tiny local repository.
 
 use atlas_testrepos::manifest::Repo;
-use atlas_testrepos::repo::{Outcome, State, counts, fetch, state};
+use atlas_testrepos::repo::{
+    Depth, Outcome, State, counts, fetch, fetch_at, present, state, state_at,
+};
 use std::path::Path;
 use std::process::Command;
 
@@ -62,6 +64,7 @@ fn repo(url: &str, commit: &str) -> Repo {
         covers: "test".into(),
         m0: false,
         large: None,
+        history: None,
     }
 }
 
@@ -131,4 +134,119 @@ fn refuses_a_non_empty_folder_that_is_not_a_checkout() {
     assert_eq!(state(&repo(&url, &first), &dest).unwrap(), State::NotARepo);
     assert!(fetch(&repo(&url, &first), &dest).is_err());
     assert!(dest.join("precious.txt").exists());
+}
+
+/// A source repository with `n` commits on one branch; returns (url, tip commit).
+fn long_source(root: &Path, n: usize) -> (String, String) {
+    let src = root.join("long");
+    std::fs::create_dir_all(&src).unwrap();
+    git(&src, &["init", "--quiet"]);
+    for i in 0..n {
+        std::fs::write(src.join("f.txt"), format!("{i}")).unwrap();
+        git(&src, &["add", "."]);
+        git(&src, &["commit", "--quiet", "-m", &format!("c{i}")]);
+    }
+    (file_url(&src), git(&src, &["rev-parse", "HEAD"]))
+}
+
+#[test]
+fn depth_is_honoured_and_deepened_in_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (url, tip) = long_source(tmp.path(), 12);
+    let dest = tmp.path().join("out").join("long");
+    let r = repo(&url, &tip);
+
+    assert_eq!(
+        fetch_at(&r, &dest, Depth::Commits(3)).unwrap(),
+        Outcome::Fetched
+    );
+    assert_eq!(git(&dest, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(present(&dest).unwrap().commits, 3);
+    assert!(present(&dest).unwrap().shallow);
+    assert_eq!(state_at(&r, &dest, Depth::Commits(3)).unwrap(), State::Ok);
+    // Shallower requests are satisfied by a deeper checkout.
+    assert_eq!(state_at(&r, &dest, Depth::Commits(1)).unwrap(), State::Ok);
+    assert_eq!(state(&r, &dest).unwrap(), State::Ok);
+    assert_eq!(
+        state_at(&r, &dest, Depth::Commits(8)).unwrap(),
+        State::TooShallow { have: 3 }
+    );
+    assert_eq!(
+        state_at(&r, &dest, Depth::Full).unwrap(),
+        State::TooShallow { have: 3 }
+    );
+
+    // Same depth again: up to date, no network (remote pointed at nothing).
+    let mut offline = r.clone();
+    offline.url = file_url(&tmp.path().join("gone"));
+    assert_eq!(
+        fetch_at(&offline, &dest, Depth::Commits(3)).unwrap(),
+        Outcome::UpToDate
+    );
+
+    // Deepen in place: the same .git, a marker file survives (no re-clone).
+    std::fs::write(dest.join(".git").join("marker"), "x").unwrap();
+    assert_eq!(
+        fetch_at(&r, &dest, Depth::Commits(8)).unwrap(),
+        Outcome::Fetched
+    );
+    assert!(dest.join(".git").join("marker").exists());
+    assert_eq!(present(&dest).unwrap().commits, 8);
+    assert_eq!(state_at(&r, &dest, Depth::Commits(8)).unwrap(), State::Ok);
+
+    // Full history.
+    assert_eq!(fetch_at(&r, &dest, Depth::Full).unwrap(), Outcome::Fetched);
+    let p = present(&dest).unwrap();
+    assert_eq!((p.commits, p.shallow), (12, false));
+    assert_eq!(state_at(&r, &dest, Depth::Full).unwrap(), State::Ok);
+    assert_eq!(
+        fetch_at(&offline, &dest, Depth::Full).unwrap(),
+        Outcome::UpToDate
+    );
+}
+
+#[test]
+fn full_on_a_fresh_folder_and_depth_beyond_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (url, tip) = long_source(tmp.path(), 5);
+    let r = repo(&url, &tip);
+
+    let full = tmp.path().join("full");
+    fetch_at(&r, &full, Depth::Full).unwrap();
+    let p = present(&full).unwrap();
+    assert_eq!((p.commits, p.shallow), (5, false));
+
+    // Asking for more commits than exist leaves everything and counts as satisfied.
+    let deep = tmp.path().join("deep");
+    fetch_at(&r, &deep, Depth::Commits(2500)).unwrap();
+    assert_eq!(present(&deep).unwrap().commits, 5);
+    assert_eq!(
+        state_at(&r, &deep, Depth::Commits(2500)).unwrap(),
+        State::Ok
+    );
+}
+
+#[test]
+fn depth_parses_from_text() {
+    assert_eq!("full".parse::<Depth>().unwrap(), Depth::Full);
+    assert_eq!("600".parse::<Depth>().unwrap(), Depth::Commits(600));
+    assert!("0".parse::<Depth>().is_err());
+    assert!("-1".parse::<Depth>().is_err());
+    assert!("lots".parse::<Depth>().is_err());
+}
+
+#[test]
+fn depth_request_does_not_truncate_a_full_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (url, tip) = long_source(tmp.path(), 6);
+    let dest = tmp.path().join("full");
+    let r = repo(&url, &tip);
+    fetch_at(&r, &dest, Depth::Full).unwrap();
+    std::fs::write(dest.join("f.txt"), "edited").unwrap();
+    assert_eq!(
+        fetch_at(&r, &dest, Depth::Commits(2)).unwrap(),
+        Outcome::Fetched
+    );
+    let p = present(&dest).unwrap();
+    assert_eq!((p.commits, p.shallow), (6, false));
 }
