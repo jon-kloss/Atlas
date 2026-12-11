@@ -2,7 +2,7 @@
 
 Everything that needs Jon, in one place, so it can be handled in one sitting. The orchestrator keeps this file current and adds to it instead of interrupting, unless something blocks all work.
 
-**M0 is built and waiting on you (2026-12-11).** Every M0 story is merged. The M0 gate cannot be judged until the runs under "Things only you can do" are done on the M1 Mac and the Windows PC: about 1.5 hours per machine in total. The gate runs that matter most, in order: overlay, frame rate, index, input latency. The current state of the gate is in `docs/reports/m0/GATE.md` (every row missing). No M1 work starts before your decision. One caution until bug #46 is fixed: for the `atlas-app --bench ...` runs, make sure the panels are visible in the window (dev server running, or a bundled build); a shell-frame run without the page still writes a normal-looking report.
+**M0 is built and waiting on you (2026-12-11).** Every M0 story is merged. The M0 gate cannot be judged until the runs under "Things only you can do" are done on the M1 Mac and the Windows PC: about 1.5 hours per machine in total. The gate runs that matter most, in order: overlay, frame rate, index, input latency. The current state of the gate is in `docs/reports/m0/GATE.md` (every row missing). No M1 work starts before your decision.
 
 The questions below are not blocking: each has a working assumption that the build uses until Jon answers. Answers become decision records in `docs/decisions/` and the row moves to "Answered".
 
