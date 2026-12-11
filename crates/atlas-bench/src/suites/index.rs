@@ -178,7 +178,8 @@ impl Suite for Index {
         let repo_name = repo
             .file_name()
             .map_or_else(|| "repo".to_string(), |n| n.to_string_lossy().into_owned());
-        let threads = resolve_threads(ctx.options.threads).map_err(anyhow::Error::msg)?;
+        let threads =
+            resolve_threads(ctx.options.threads).map_err(|e| anyhow::anyhow!("--threads: {e}"))?;
         let repo_head = git_head(&repo);
         let pinned = repo_head.as_deref() == Some(pinned_commit()?.as_str());
         let queries = Queries::new().map_err(anyhow::Error::msg)?;

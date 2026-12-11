@@ -27,7 +27,7 @@ pub struct ParseOutput {
     /// Size of the input.
     pub bytes: u64,
     /// The parse or the symbol query hit the per-file time limit and was
-    /// abandoned (no symbols; `parse_file_symbols` may hold a partial list).
+    /// abandoned (no symbols).
     pub timed_out: bool,
     /// False when the language has no grammar in M0; nothing was parsed.
     pub parsed: bool,
@@ -152,5 +152,8 @@ pub fn parse_file_symbols(
     let out = ctx.run(lang, bytes, |n| {
         names.push(String::from_utf8_lossy(n).into_owned());
     });
+    if out.timed_out {
+        names.clear();
+    }
     (out, names)
 }

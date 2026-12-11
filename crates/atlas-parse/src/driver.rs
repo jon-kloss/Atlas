@@ -58,10 +58,10 @@ pub const MAX_THREADS: usize = 256;
 /// silently.
 pub fn resolve_threads(requested: usize) -> Result<usize, String> {
     match requested {
-        0 => Ok(default_threads()),
+        0 => Ok(default_threads().min(MAX_THREADS)),
         n if n > MAX_THREADS => Err(format!(
-            "--threads {n} is above the maximum of {MAX_THREADS}; use 0 for the default ({})",
-            default_threads()
+            "thread count {n} is above the maximum of {MAX_THREADS}; 0 means the default ({})",
+            default_threads().min(MAX_THREADS)
         )),
         n => Ok(n),
     }
