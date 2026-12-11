@@ -24,11 +24,14 @@ pub(crate) fn strip_credentials(url: &str) -> String {
 
 /// `[user@]host:path` (scp-like) split into host (no user) and path.
 fn scp_parts(url: &str) -> Option<(&str, &str)> {
-    let (left, path) = url.split_once(':')?;
-    if left.contains(['/', '\\']) || left.len() < 2 {
+    // Userinfo (which may itself contain ':') ends at the last '@' before
+    // the first '/'; the host then runs to the next ':'.
+    let head_end = url.find('/').unwrap_or(url.len());
+    let user_end = url[..head_end].rfind('@').map_or(0, |i| i + 1);
+    let (host, path) = url[user_end..].split_once(':')?;
+    if host.contains(['/', '\\']) || (user_end == 0 && host.len() < 2) {
         return None; // a local path, or a Windows drive letter
     }
-    let host = left.rsplit_once('@').map_or(left, |(_, h)| h);
     (!host.is_empty()).then_some((host, path))
 }
 
@@ -45,7 +48,8 @@ fn host_and_path(url: &str) -> Option<String> {
         };
         let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
         let host = match host.strip_prefix('[') {
-            Some(_) => host, // IPv6 literal: keep as is
+            // IPv6 literal: keep the brackets, drop the port
+            Some(inner) => &host[..inner.find(']').map_or(host.len(), |i| i + 2)],
             None => host.split(':').next().unwrap_or(host),
         };
         (host.to_string(), tail.to_string())
@@ -111,6 +115,9 @@ mod tests {
             ("https://ghp_SECRET@example.com/a/b.git", "example.com/a/b"),
             ("git://example.com/a/b.git", "example.com/a/b"),
             ("https://gitlab.com/g/s/p.git", "gitlab.com/g/s/p"),
+            ("ghp_SECRET@github.com:a/b.git", "github.com/a/b"),
+            ("u:SECRET@host.com:a/b", "host.com/a/b"),
+            ("ssh://git@[::1]:2222/a/b", "[::1]/a/b"),
         ];
         for (url, want) in table {
             let stripped = strip_credentials(url);

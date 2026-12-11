@@ -62,14 +62,21 @@ impl GitRepo {
             .map(|u| strip_credentials(&u))
             .filter(|u| !u.is_empty());
         let mut submodules = Vec::new();
-        if let Ok(Some(subs)) = repo.submodules() {
-            for sub in subs {
-                if let Ok(path) = sub.path()
-                    && let Ok(p) = self.prefixed(path.as_slice())
-                {
-                    submodules.push(p);
+        match repo.submodules() {
+            Ok(Some(subs)) => {
+                for sub in subs {
+                    match sub.path() {
+                        Ok(path) => {
+                            if let Ok(p) = self.prefixed(path.as_slice()) {
+                                submodules.push(p);
+                            }
+                        }
+                        Err(e) => tracing::warn!(error = %e, "unreadable submodule path"),
+                    }
                 }
             }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "unreadable submodule configuration"),
         }
         submodules.sort();
         submodules.dedup();

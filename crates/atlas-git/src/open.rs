@@ -71,7 +71,10 @@ pub fn open_detailed(root: &Path) -> Result<Opened> {
         .map_err(|e| AtlasError::io_at(root, &e))?;
     let found = gix::ThreadSafeRepository::discover_opts(
         &root,
-        gix::discover::upwards::Options::default(),
+        gix::discover::upwards::Options {
+            cross_fs: true,
+            ..Default::default()
+        },
         |_, _| gix::open::Options::isolated(),
     );
     let inner = match found {
