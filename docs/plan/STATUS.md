@@ -22,7 +22,7 @@ Last updated: 2026-12-11
 | #5 Synthetic city | `session_014AC4RCGomhBfthqHBNFgRM` | sonnet | `story/5-synthetic-city` | 2026-12-11 |
 | #6 Renderer core | `session_014AC4RCRAZzF9fB9VZBpVmy` | opus | `story/6-renderer-core` | 2026-12-11 |
 
-Functional test session: `session_014AC4RDGf7tX23q11ahWChY` (sonnet). Batch 1 sent: #2 at commit 0043753.
+Functional test session: `session_014AC4RDGf7tX23q11ahWChY` (sonnet). Batch 1 (#2 at 0043753): PASS, no bugs. Two observations to fold into a later infra change: AGENTS.md commands omit `--locked` that CI uses; the cargo-deny action does not pin the cargo-deny version.
 
 Merge keeper: `session_014AC4RADZFphwGCq72b5tkw` (sonnet), decision 0018. Message it after every STORY COMPLETE and every merge; it also sweeps hourly through a scheduled task. It reports READY TO MERGE; the orchestrator still reviews and merges.
 
@@ -59,6 +59,7 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 
 - 2026-12-11: decisions 0001 to 0015 (see `docs/decisions/`).
 - 2026-12-11: decision 0018: merge-keeper session added at Jon's request.
+- 2026-12-11: SIGN-OFF #5 approved: SDD 4.3 formula as written (10.7% free), not the "12%" sentence; queued as QUESTIONS item 9.
 - 2026-12-11: SIGN-OFF #6 approved (five API-shape changes, recorded on the issue).
 - 2026-12-11: decision 0017: Linux and the integrated-Intel laptop are accepted as missing for M0; gate judged on the M1 Mac, and on macOS and Windows for the overlay.
 - 2026-12-11: decision 0016: keep the SDD overlay design, add story #16 (in-webview WebAssembly comparison), start #11 early.
