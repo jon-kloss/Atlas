@@ -14,7 +14,7 @@ cargo run -p atlas-app -- --overlay-check
 cargo run -p atlas-app -- --overlay-check --layering content
 ```
 
-The camera orbits until the first input, then input controls it. Each start prints `atlas input: transport=invoke cross_origin_isolated=... timer_step_ms=...`.
+The camera orbits until the first input that moves it, then input controls it. Forwarding from the web layer applies in overlay layout. In docked layout (#13) the map takes native input and the budget does not apply (decision 0009); add `--layout overlay` to force overlay if the self-test chose docked. Each start prints `atlas input: transport=invoke cross_origin_isolated=... timer_step_ms=...`.
 
 | Input | Expected |
 | --- | --- |
@@ -56,7 +56,7 @@ target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-labe
 target\release\atlas-app.exe --bench input --host-label win-6700xt
 ```
 
-Add `--layering content` if only content mode composites on that machine. The run takes about 3 minutes and closes the window when it is done:
+Bench mode forces overlay layout (decision 0009), and `--layout docked` is refused with it. Add `--layering content` if only content mode composites on that machine. The run takes about 3 minutes and closes the window when it is done:
 
 1. It builds the 1,000,000-building city (a few seconds). The window must be visible and in front the whole time.
 2. For each transport in turn (`invoke`, then `post-message`, then `websocket`) a panel at the bottom asks for **20 seconds of real input**: move the mouse, drag with each button, scroll, and press the arrows, W A S D, + -, Q E and R F. Keep the pointer over the map, not over a panel.
