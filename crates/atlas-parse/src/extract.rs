@@ -16,7 +16,8 @@ use crate::{FileParse, ParseOutput, Span, Symbol, ThreadCtx, parse_file};
 ///
 /// A language without extraction support (C in M1) is only counted, as by
 /// [`parse_file`]: `symbols` is empty and `outcome.symbols` holds the count.
-/// A file that timed out, was too deeply nested or could not be parsed
+/// A file that ran past the per-file limit ([`ThreadCtx::timeout`], which
+/// covers parsing, the query and building symbols), was too deeply nested or could not be parsed
 /// returns no symbols; a file with syntax errors returns the symbols that
 /// parsed and `outcome.error_nodes`.
 pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FileParse {

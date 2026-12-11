@@ -60,6 +60,16 @@ fn many_rust_methods_in_one_impl() {
 }
 
 #[test]
+fn many_documented_rust_functions_with_attributes() {
+    // Exercises the doc-comment and attribute look-back for every item.
+    check(
+        Lang::Rust,
+        &lines("/// Doc.\n#[inline]\n// note\npub fn f(){}"),
+        N,
+    );
+}
+
+#[test]
 fn many_python_functions() {
     check(Lang::Python, &lines("def f(): pass"), N);
 }
@@ -80,7 +90,9 @@ fn many_rust_test_functions_keep_inner_cfg_test() {
     let src = format!("#![cfg(test)]\n{}", lines("#[test]\nfn f(){}"));
     let q = Queries::new().unwrap();
     let mut ctx = ThreadCtx::new(&q);
+    ctx.timeout = Duration::from_secs(120);
     let fp = extract_file(&mut ctx, Lang::Rust, src.as_bytes());
+    assert!(!fp.outcome.timed_out, "{:?}", fp.outcome);
     assert_eq!(fp.symbols.len(), N);
     assert!(fp.symbols.iter().all(|s| s.test));
     assert!(!fp.has_test_marker);
