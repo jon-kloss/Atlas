@@ -267,7 +267,8 @@ pub fn validate_host_label(label: &str) -> Result<()> {
 const ECHO_MAX_CHARS: usize = 40;
 
 /// Quotes a rejected value for an error message, cut to `ECHO_MAX_CHARS`
-/// characters so that a huge input cannot flood the output.
+/// characters so that a huge input cannot flood the output. Control characters
+/// are escaped by `Debug`, so the output can be longer than the cut in bytes.
 fn echo(value: &str) -> String {
     match value.char_indices().nth(ECHO_MAX_CHARS) {
         None => format!("{value:?}"),
@@ -372,6 +373,19 @@ mod tests {
         let msg = format!("{:#}", r.write(&std::env::temp_dir()).unwrap_err());
         assert!(msg.len() < 200, "{} bytes: {msg}", msg.len());
         assert!(msg.contains("(100000 characters in total)"), "{msg}");
+    }
+
+    #[test]
+    fn echo_boundary_is_exactly_forty_characters() {
+        let exact = "a".repeat(40);
+        let msg = format!("{:#}", validate_host_label(&exact).unwrap_err());
+        assert!(msg.contains(&format!("\"{exact}\":")), "{msg}");
+        assert!(!msg.contains("..."), "{msg}");
+
+        let over = "a".repeat(41);
+        let msg = format!("{:#}", validate_host_label(&over).unwrap_err());
+        assert!(msg.contains(&format!("\"{}\"...", "a".repeat(40))), "{msg}");
+        assert!(msg.contains("(41 characters in total)"), "{msg}");
     }
 
     #[test]
