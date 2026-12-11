@@ -562,6 +562,13 @@ fn mismatched_tree_and_layout_are_refused() {
     l.plots[b].bucket = a.bucket;
     let e = LiveLayout::from_layout(l, &t).unwrap_err();
     assert!(matches!(e, BuildError::Overlap(_)), "{e:?}");
+    // A root larger than the extent.
+    let mut l = layout.clone();
+    l.extent.0 -= 1;
+    assert_eq!(
+        LiveLayout::from_layout(l, &t).unwrap_err(),
+        BuildError::OutOfBounds(t.id)
+    );
     // A plot outside its module.
     let mut l = layout;
     l.plots[0].col = 0;

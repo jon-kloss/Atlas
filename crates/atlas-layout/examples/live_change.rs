@@ -14,7 +14,7 @@ mod tree;
 use std::time::Instant;
 
 use atlas_core::NodeId;
-use atlas_layout::{Change, FileIn, LiveLayout, Measure, survey};
+use atlas_layout::{Change, ChangeError, FileIn, LiveLayout, Measure, survey};
 use tree::{Rng, lines};
 
 fn arg(args: &[String], name: &str, default: u64) -> u64 {
@@ -64,7 +64,7 @@ fn main() {
     let mut refused = 0usize;
     for _ in 0..changes {
         let roll = rng.below(100);
-        let (kind, change, idx) = if roll < 30 {
+        let (kind, change, idx) = if roll < 30 || ids.is_empty() {
             let (parent, path) = &modules[rng.below(modules.len() as u64) as usize];
             let id = NodeId(next);
             next += 1;
@@ -119,7 +119,8 @@ fn main() {
                     ids.swap_remove(i);
                 }
             }
-            Err(_) => refused += 1,
+            Err(ChangeError::NoRoom { .. }) => refused += 1,
+            Err(e) => panic!("unexpected error: {e}"),
         }
     }
 

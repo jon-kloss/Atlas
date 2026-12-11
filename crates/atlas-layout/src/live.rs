@@ -229,6 +229,20 @@ impl LiveLayout {
         if let Some(i) = seen.iter().position(|&s| !s) {
             return Err(BuildError::NotInTree(containers[i].node));
         }
+        if let Some(id) = plots.keys().find(|id| index(**id).is_some()) {
+            return Err(BuildError::Duplicate(*id));
+        }
+        if let Some(root) = containers.iter().find(|c| c.parent.is_none()) {
+            let whole = Rect {
+                col: 0,
+                row: 0,
+                w: extent.0,
+                h: extent.1,
+            };
+            if !whole.contains(root.rect) {
+                return Err(BuildError::OutOfBounds(root.node));
+            }
+        }
         if let Some(id) = plots.keys().find(|id| !meta.contains_key(id)) {
             return Err(BuildError::NotInTree(*id));
         }
@@ -357,7 +371,7 @@ impl LiveLayout {
         let ci = self
             .index(parent)
             .ok_or(ChangeError::UnknownContainer(parent))?;
-        if self.plots.contains_key(&f.id) {
+        if self.plots.contains_key(&f.id) || self.index(f.id).is_some() {
             return Err(ChangeError::DuplicateFile(f.id));
         }
         let bucket = Bucket::next(None, f.measure);
@@ -847,6 +861,17 @@ mod tests {
         assert_eq!(e, Err(ChangeError::NoRoom { container: MODULE }));
         assert_eq!(l.layout(), before);
         assert!(l.occupancy_matches());
+    }
+
+    #[test]
+    fn a_file_cannot_take_a_container_id() {
+        let mut l = module(3, 3, &[]);
+        let before = l.layout();
+        assert_eq!(
+            l.apply_file(Change::Add(file(2, 0, 1), MODULE)),
+            Err(ChangeError::DuplicateFile(MODULE))
+        );
+        assert_eq!(l.layout(), before);
     }
 
     #[test]
