@@ -1,0 +1,209 @@
+//! The ground grid of SDD 4.3: cells, plots, size buckets.
+
+/// One ground cell is one unit of length. Columns grow east, rows grow south.
+pub type Cell = u32;
+
+/// Number of size buckets (SDD 4.3).
+pub const BUCKET_COUNT: usize = 8;
+
+/// Upper bounds of buckets 0 to 6 in non-blank, non-comment lines. Bucket 7 is
+/// everything above the last bound.
+pub const LINE_BOUNDS: [u32; 7] = [25, 50, 100, 200, 400, 800, 1_600];
+
+/// Upper bounds of buckets 0 to 6 in bytes, for assets (4 KB .. 16 MB).
+pub const ASSET_BOUNDS: [u64; 7] = [
+    4 << 10,
+    16 << 10,
+    64 << 10,
+    256 << 10,
+    1 << 20,
+    4 << 20,
+    16 << 20,
+];
+
+/// A size bucket, 0 to 7. Its plot is a square of `bucket + 1` cells a side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Bucket(pub u8);
+
+impl Bucket {
+    /// Side of the plot in cells: 1 for bucket 0 up to 8 for bucket 7.
+    pub fn side(self) -> u32 {
+        u32::from(self.0) + 1
+    }
+
+    /// Bucket of a text file by line count. This is the raw bucket; the 15%
+    /// hysteresis of SDD 4.3 belongs to the rules for change (M1).
+    pub fn from_lines(lines: u32) -> Bucket {
+        let i = LINE_BOUNDS.iter().position(|&b| lines <= b);
+        Bucket(i.unwrap_or(7) as u8)
+    }
+
+    /// Bucket of an asset by size in bytes.
+    pub fn from_asset_bytes(bytes: u64) -> Bucket {
+        let i = ASSET_BOUNDS.iter().position(|&b| bytes <= b);
+        Bucket(i.unwrap_or(7) as u8)
+    }
+}
+
+/// A square plot of whole cells. `side` is 1 to 8.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plot {
+    pub col: Cell,
+    pub row: Cell,
+    pub side: u8,
+}
+
+impl Plot {
+    pub fn rect(self) -> Rect {
+        Rect {
+            col: self.col,
+            row: self.row,
+            w: u32::from(self.side),
+            h: u32::from(self.side),
+        }
+    }
+}
+
+/// A rectangle of whole cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Rect {
+    pub col: Cell,
+    pub row: Cell,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Rect {
+    pub fn area(self) -> u64 {
+        u64::from(self.w) * u64::from(self.h)
+    }
+
+    /// The rectangle one cell inside every edge: where the contents live.
+    /// Empty (zero size) if the rectangle is smaller than 3 cells either way.
+    pub fn inner(self) -> Rect {
+        Rect {
+            col: self.col + 1,
+            row: self.row + 1,
+            w: self.w.saturating_sub(2),
+            h: self.h.saturating_sub(2),
+        }
+    }
+
+    pub fn contains(self, other: Rect) -> bool {
+        other.col >= self.col
+            && other.row >= self.row
+            && u64::from(other.col) + u64::from(other.w) <= u64::from(self.col) + u64::from(self.w)
+            && u64::from(other.row) + u64::from(other.h) <= u64::from(self.row) + u64::from(self.h)
+    }
+
+    pub fn overlaps(self, other: Rect) -> bool {
+        u64::from(self.col) < u64::from(other.col) + u64::from(other.w)
+            && u64::from(other.col) < u64::from(self.col) + u64::from(self.w)
+            && u64::from(self.row) < u64::from(other.row) + u64::from(other.h)
+            && u64::from(other.row) < u64::from(self.row) + u64::from(self.h)
+    }
+}
+
+/// Smallest `r` with `r * r >= n`. Integer only, so identical on every system.
+pub fn ceil_sqrt(n: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    // Newton from above on integers.
+    let mut x = n;
+    let mut y = x.div_ceil(2).max(1);
+    while y < x {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    // x is floor(sqrt(n)).
+    if x * x == n { x } else { x + 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bucket_table_matches_sdd() {
+        let cases = [
+            (0, 0),
+            (25, 0),
+            (26, 1),
+            (50, 1),
+            (51, 2),
+            (100, 2),
+            (101, 3),
+            (200, 3),
+            (201, 4),
+            (400, 4),
+            (401, 5),
+            (800, 5),
+            (801, 6),
+            (1_600, 6),
+            (1_601, 7),
+            (u32::MAX, 7),
+        ];
+        for (lines, bucket) in cases {
+            assert_eq!(Bucket::from_lines(lines), Bucket(bucket), "{lines} lines");
+        }
+        for b in 0..8u8 {
+            assert_eq!(Bucket(b).side(), u32::from(b) + 1);
+        }
+    }
+
+    #[test]
+    fn asset_buckets_match_sdd() {
+        assert_eq!(Bucket::from_asset_bytes(4 << 10), Bucket(0));
+        assert_eq!(Bucket::from_asset_bytes((4 << 10) + 1), Bucket(1));
+        assert_eq!(Bucket::from_asset_bytes(16 << 10), Bucket(1));
+        assert_eq!(Bucket::from_asset_bytes(1 << 20), Bucket(4));
+        assert_eq!(Bucket::from_asset_bytes(16 << 20), Bucket(6));
+        assert_eq!(Bucket::from_asset_bytes((16 << 20) + 1), Bucket(7));
+    }
+
+    #[test]
+    fn ceil_sqrt_is_exact() {
+        for n in 0..10_000u64 {
+            let r = ceil_sqrt(n);
+            assert!(r * r >= n);
+            if r > 0 {
+                assert!((r - 1) * (r - 1) < n, "n={n} r={r}");
+            }
+        }
+        assert_eq!(ceil_sqrt(u64::from(u32::MAX) * 1000), 2_072_431);
+    }
+
+    #[test]
+    fn rect_relations() {
+        let r = Rect {
+            col: 2,
+            row: 2,
+            w: 5,
+            h: 4,
+        };
+        assert_eq!(
+            r.inner(),
+            Rect {
+                col: 3,
+                row: 3,
+                w: 3,
+                h: 2
+            }
+        );
+        assert!(r.contains(r.inner()));
+        assert!(!r.inner().contains(r));
+        assert!(r.overlaps(Rect {
+            col: 6,
+            row: 5,
+            w: 3,
+            h: 3
+        }));
+        assert!(!r.overlaps(Rect {
+            col: 7,
+            row: 2,
+            w: 3,
+            h: 3
+        }));
+    }
+}

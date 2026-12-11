@@ -18,11 +18,13 @@ Last updated: 2026-12-11
 
 | Story | Session | Model | Branch | Started |
 | --- | --- | --- | --- | --- |
-| #4 Test-repository fetcher | `session_014AC4RA2UFsxnb7Y2KZP7kX` | sonnet | `story/4-test-repo-fetcher` | 2026-12-11 |
-| #5 Synthetic city | `session_014AC4RCGomhBfthqHBNFgRM` | sonnet | `story/5-synthetic-city` | 2026-12-11 |
-| #6 Renderer core | `session_014AC4RCRAZzF9fB9VZBpVmy` | opus | `story/6-renderer-core` | 2026-12-11 |
+| #7 Tiles, LOD, culling, caps | `session_014AC4RBDwMA5ZMZZP5XwCyC` | opus | `story/7-tiles-lod-caps` | 2026-12-11 |
+| #11 Tauri shell | `session_014AC4R9sT3AKfU4VWDUEgwY` | opus | `story/11-tauri-shell` | 2026-12-11 |
+| #9 File walk | `session_014AC4RCmYfWGBDhQ5ffWGg9` | sonnet | `story/9-file-walk` | 2026-12-11 |
 
-Functional testing (decision 0020: a fresh session per batch, titled `Atlas test: #N ...`, archived after its report). No test session is running. Batch 1 (#2 at 0043753): PASS, no bugs. Batch 2 (#3 at 09d589b): PASS on Linux; one minor bug filed as #20 (unbounded label echoed in an error); Windows CI on 09d589b was still running when checked, confirm it at the next check. Tester session archived.
+Functional testing (decision 0020: a fresh session per batch, archived after its report). Running: `session_014AC4RBo5QmKkXjsfPVP2xs` on #5 and #6. Batch 1 (#2): PASS. Batch 2 (#3): PASS on Linux, bug #20 found and since fixed. Batch 3 (#4): PASS on Linux; three minor findings, none filed as bugs: (1) a wrong pin fails in `git fetch` before the expected/actual message, so that message is unreachable (spec nit); (2) refetch silently reverts local edits in a test checkout (by design, these are caches; a warning would be nicer); (3) cosmetic tag text with a hand-edited manifest. Tester also saw `cargo deny check` exit 1 locally on an unused-allowance warning (ISC) with cargo-deny 0.22.3 while CI passes: fold into the infra follow-up with `--locked` and pinning cargo-deny.
+
+Bug lane (decision 0021): empty. Hourly task "Atlas bug lane sweep" wakes the orchestrator. Known unfiled nit: the unknown-suite error in atlas-bench `main.rs` still echoes the full suite name.
 
 Merge keeper: `session_014AC4RADZFphwGCq72b5tkw` (sonnet), decision 0018. Message it after every STORY COMPLETE and every merge; it also sweeps hourly through a scheduled task. It reports READY TO MERGE; the orchestrator still reviews and merges.
 
@@ -32,6 +34,10 @@ Bug lane (decision 0021): one fresh bug-fix session at a time, beside the three 
 
 - #2 Workspace scaffold, licence, CI: PR #17, squash-merged 2026-12-11 as 0043753. CI green on three systems plus licence check. Review: five nits, four fixed, one declined with reason (toolchain version in two places).
 - #3 Benchmark harness and report format: PR #18, squash-merged 2026-12-11 as 09d589b. CI green on three systems. Review: one important and seven nits, all fixed. Not verified by anyone: the contents of the macOS and Windows selftest reports (CI artifacts could not be downloaded from a session). Sent to the tester as batch 2.
+- #4 Test-repository fetcher: PR #21, squash-merged 2026-12-11 as 97f0c3f. All 12 pins verified against the remotes. linux fetch 22.9 s, 96,080 files, 26 case-colliding paths (cloud container). In test.
+- #20 (bug) Unbounded label in error: PR #22, squash-merged 2026-12-11 as e5b29d1.
+- #5 Synthetic city generator: PR #19, squash-merged 2026-12-11 as b7a816e. New crate `atlas-layout`. 1,000,000 buildings in 4.8 s (release, 4 vCPU cloud container); 1M hash 0x445afe0d04395bb4. In test.
+- #6 Renderer core: PR #23, squash-merged 2026-12-11 as b59ad63. New crate `atlas-render`; offscreen test really renders in CI on all three systems (software adapters). No timing measured. Not verified: real GPUs, HiDPI, wasm32 build. In test.
 
 ## Ready, not started
 
@@ -56,6 +62,7 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 
 ## How sessions are run here
 
+- **Never use Haiku for a session.** The Haiku bug session's `send_message` calls were held for Jon's approval; Sonnet and Opus sessions were not. Run `model:haiku` work on Sonnet. When a session goes idle without a message, read its events (`list_events`, kinds control_request and assistant) for a held message or its final report.
 - Session titles always name the ticket (`Atlas #N: short title`); set the title when assigning. Archive a story session as soon as its pull request is merged, and a test session as soon as it has reported. Never give a session a second ticket (decision 0020). Archived so far: the #2 and #3 story sessions.
 - Sub-sessions are cloud sessions created by the orchestrator, one story each, on the model in the story's `model:` label, each with its own fresh clone (this meets the handoff's "isolated worktree" contract). They report back with messages in the formats in `AGENTS.md`.
 - Watch for sessions that claim to have read everything within seconds of starting (the #2 session did; it redid the reading when challenged). The brief now says to read first.
@@ -64,6 +71,7 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 ## Last decisions
 
 - 2026-12-11: decisions 0001 to 0015 (see `docs/decisions/`).
+- 2026-12-11: no session may prompt Jon for permission; Haiku banned for sessions (addition to decision 0019).
 - 2026-12-11: decision 0022: sessions keep output short; merge keeper and bug sessions report only READY, problems, or a short completion. Put this in every brief.
 - 2026-12-11: decision 0021: bug lane (fresh session per bug, hourly sweep) at Jon's request.
 - 2026-12-11: decision 0020: session titles match their ticket; fresh session per story and per test batch; archive when done.
