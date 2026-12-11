@@ -9,6 +9,7 @@ publish.workspace = true
 
 # No desktop-only dependencies (SDD 18.1): this crate compiles to WebAssembly.
 [dependencies]
+atlas-core = { path = "../atlas-core" }
 atlas-layout = { path = "../atlas-layout" }
 
 [lints]

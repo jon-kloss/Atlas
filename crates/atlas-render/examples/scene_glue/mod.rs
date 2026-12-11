@@ -11,13 +11,17 @@ use atlas_render::{
     BlockInstance, BlockRole, BufferId, BuildingBatch, BuildingInstance, MapCamera, Renderer,
     pack_rgba,
 };
-use atlas_scene::{BatchKind, BlockRecord, SceneData, Selection, View};
+use atlas_scene::{
+    BatchKind, BlockRecord, SHAPE_COUNT, SceneData, SceneInput, Selection, View, synthetic_input,
+    synthetic_unit_count,
+};
 use glam::{DVec2, DVec3};
 
 /// Leaf tile side used by the viewer and the tests, in cells.
 pub const LEAF_CELLS: u32 = 64;
 
-/// A generated city with its scene data and how long each step took.
+/// A generated city with the synthetic kind mix, its scene data and how
+/// long each step took (`data` includes drawing the kinds).
 pub struct BuiltScene {
     pub scene: SceneData,
     pub extent: (u32, u32),
@@ -38,7 +42,7 @@ pub fn build_scene(buildings: u32, seed: u64) -> BuiltScene {
     let tree = TileTree::build(&city, LEAF_CELLS);
     let tree_time = t.elapsed();
     let t = Instant::now();
-    let scene = SceneData::build(&city, tree);
+    let scene = scene_of(&city, seed, tree);
     BuiltScene {
         scene,
         extent: city.extent,
@@ -48,9 +52,30 @@ pub fn build_scene(buildings: u32, seed: u64) -> BuiltScene {
     }
 }
 
-/// The scene's arrays on the GPU.
+/// Scene data of a synthetic city with the synthetic kind mix drawn from
+/// `seed`.
+pub fn scene_of(city: &atlas_layout::City, seed: u64, tree: TileTree) -> SceneData {
+    let files = synthetic_input(city, seed);
+    SceneData::build(
+        &SceneInput::new(city, &files, synthetic_unit_count(city)),
+        tree,
+    )
+}
+
+/// Bytes of every instance array of a scene (32 per record). Leaves out the
+/// one placeholder record the renderer uploads for each empty array.
+pub fn instance_bytes(scene: &SceneData) -> u64 {
+    (scene.building_count()
+        + scene.module_blocks.len()
+        + scene.district_blocks.len()
+        + scene.district_plates.len()
+        + scene.module_plates.len()) as u64
+        * 32
+}
+
+/// The scene's arrays on the GPU: one building buffer per shape.
 pub struct SceneGpu {
-    buildings: BufferId,
+    buildings: [BufferId; SHAPE_COUNT],
     module_blocks: BufferId,
     district_blocks: BufferId,
     district_plates: BufferId,
@@ -82,23 +107,26 @@ fn blocks(records: &[BlockRecord], plates: bool) -> Vec<BlockInstance> {
 }
 
 impl SceneGpu {
-    /// Uploads every array once. Lens set b colours by height.
+    /// Uploads every array once. Lens set b colours by height. Shapes look
+    /// alike until the renderer draws them (#104).
     pub fn upload(renderer: &mut Renderer, scene: &SceneData) -> SceneGpu {
-        let buildings: Vec<BuildingInstance> = scene
-            .buildings
-            .iter()
-            .map(|b| BuildingInstance {
-                local_xy: b.local_xy,
-                footprint: b.footprint,
-                height_a: b.height,
-                height_b: b.height,
-                color_a: b.color,
-                color_b: heat(b.height),
-                flags: 0,
-            })
-            .collect();
+        let buildings = scene.buildings.each_ref().map(|records| {
+            let instances: Vec<BuildingInstance> = records
+                .iter()
+                .map(|b| BuildingInstance {
+                    local_xy: b.local_xy,
+                    footprint: b.footprint,
+                    height_a: b.height,
+                    height_b: b.height,
+                    color_a: b.color,
+                    color_b: heat(b.height),
+                    flags: 0,
+                })
+                .collect();
+            renderer.upload_instances(&instances)
+        });
         SceneGpu {
-            buildings: renderer.upload_instances(&buildings),
+            buildings,
             module_blocks: renderer
                 .upload_blocks(&blocks(&scene.module_blocks, false), BlockRole::Merged),
             district_blocks: renderer
@@ -116,7 +144,7 @@ impl SceneGpu {
         out.clear();
         for b in sel.plates.iter().chain(&sel.batches) {
             let buffer = match b.kind {
-                BatchKind::Buildings => self.buildings,
+                BatchKind::Buildings(shape) => self.buildings[shape.index()],
                 BatchKind::ModuleBlocks => self.module_blocks,
                 BatchKind::DistrictBlocks => self.district_blocks,
                 BatchKind::DistrictPlates => self.district_plates,

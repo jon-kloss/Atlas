@@ -68,7 +68,7 @@ impl WebMap {
         let generate_ms = now_ms() - t;
         let t = now_ms();
         let tree = TileTree::build(&city, LEAF_CELLS);
-        let scene = SceneData::build(&city, tree);
+        let scene = scene_glue::scene_of(&city, seed, tree);
         let scene_build_ms = now_ms() - t;
         let extent = city.extent;
         drop(city);
@@ -90,12 +90,7 @@ impl WebMap {
         let t = now_ms();
         let gpu = SceneGpu::upload(&mut renderer, &scene);
         let upload_ms = now_ms() - t;
-        let instance_bytes = ((scene.buildings.len()
-            + scene.module_blocks.len()
-            + scene.district_blocks.len()
-            + scene.district_plates.len()
-            + scene.module_plates.len())
-            * 32) as f64;
+        let instance_bytes = scene_glue::instance_bytes(&scene) as f64;
         Ok(WebMap {
             scene,
             gpu,

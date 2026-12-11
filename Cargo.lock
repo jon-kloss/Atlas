@@ -343,6 +343,7 @@ dependencies = [
 name = "atlas-scene"
 version = "0.0.0"
 dependencies = [
+ "atlas-core",
  "atlas-layout",
  "glam",
 ]

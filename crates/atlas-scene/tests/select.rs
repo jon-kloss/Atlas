@@ -6,7 +6,7 @@ mod common;
 use std::time::Instant;
 
 use atlas_scene::{
-    BatchKind, Caps, LodParams, Rep, SceneData, Selection, View, Visibility, select,
+    BatchKind, Caps, LodParams, Rep, SceneData, Selection, Shape, View, Visibility, select,
 };
 use common::{Cam, centre, million, poses};
 use glam::DVec2;
@@ -21,7 +21,7 @@ fn check(scene: &SceneData, view: &View, caps: Caps, s: &Selection, what: &str) 
     let mut drawn = 0;
     for b in &s.batches {
         let len = match b.kind {
-            BatchKind::Buildings => scene.buildings.len(),
+            BatchKind::Buildings(shape) => scene.buildings[shape.index()].len(),
             BatchKind::ModuleBlocks => scene.module_blocks.len(),
             BatchKind::DistrictBlocks => scene.district_blocks.len(),
             _ => panic!("{what}: plate kind among batches"),
@@ -30,6 +30,35 @@ fn check(scene: &SceneData, view: &View, caps: Caps, s: &Selection, what: &str) 
         drawn += b.range.len();
     }
     assert_eq!(drawn, st.instances, "{what}");
+    let by_shape: u32 = st.draws_by_shape.iter().sum();
+    let building_batches = s
+        .batches
+        .iter()
+        .filter(|b| matches!(b.kind, BatchKind::Buildings(_)))
+        .count();
+    assert_eq!(by_shape as usize, building_batches, "{what}");
+
+    // Building batches draw exactly the buildings of the tiles at building
+    // level, each once.
+    let mut want: Vec<(usize, u32)> = Vec::new();
+    for &(n, r) in &s.cut {
+        if r == Rep::Buildings {
+            for shape in Shape::ALL {
+                for i in scene.shape_span(n, shape).start..scene.shape_span(n, shape).end {
+                    want.push((shape.index(), i));
+                }
+            }
+        }
+    }
+    let mut got: Vec<(usize, u32)> = Vec::new();
+    for b in &s.batches {
+        if let BatchKind::Buildings(shape) = b.kind {
+            got.extend((b.range.start..b.range.end).map(|i| (shape.index(), i)));
+        }
+    }
+    want.sort_unstable();
+    got.sort_unstable();
+    assert_eq!(got, want, "{what}");
     assert_eq!(
         st.draw_calls as usize,
         1 + s.plates.len() + s.batches.len(),
