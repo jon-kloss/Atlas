@@ -12,7 +12,8 @@
 //! Controls (SDD 17.2): drag to move, wheel to zoom about the cursor,
 //! right-drag to rotate, Shift + right-drag to tilt, W A S D or arrows to
 //! move, Q and E to rotate, R and F to tilt, + and - to zoom, Home or middle
-//! click to fit everything, Esc to quit.
+//! click to fit everything, L to blend between the two lens sets (district
+//! colours and a height ramp), Esc to quit.
 //!
 //! The title bar shows the last frame's building instances (buildings plus
 //! merged blocks), draw calls, plates and selection time. Nothing is redrawn
@@ -21,7 +22,7 @@
 mod scene_glue;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use atlas_render::{
     BuildingBatch, FrameSkip, FrameStats, MapCamera, PhysicalSize, PresentModePref, RenderTarget,
@@ -37,6 +38,18 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
+/// Lens transitions last 400 ms (SDD 4.4).
+const LENS_TWEEN: Duration = Duration::from_millis(400);
+/// The title is refreshed at most this often unless the counts change, so
+/// setting it never weighs on frame times.
+const TITLE_EVERY: Duration = Duration::from_millis(250);
+
+struct LensTween {
+    start: Instant,
+    from: f32,
+    to: f32,
+}
+
 struct State {
     window: Arc<Window>,
     renderer: Renderer,
@@ -51,6 +64,9 @@ struct State {
     right_down: bool,
     modifiers: ModifiersState,
     last_stats: Option<FrameStats>,
+    last_title: Instant,
+    lens_to: f32,
+    lens_tween: Option<LensTween>,
 }
 
 impl State {
@@ -88,6 +104,14 @@ impl State {
                 "f" | "F" => self.camera.set_tilt(self.camera.tilt - tilt),
                 "+" | "=" => self.camera.zoom_about(self.camera.viewport * 0.5, 0.8),
                 "-" | "_" => self.camera.zoom_about(self.camera.viewport * 0.5, 1.25),
+                "l" | "L" => {
+                    self.lens_to = 1.0 - self.lens_to;
+                    self.lens_tween = Some(LensTween {
+                        start: Instant::now(),
+                        from: self.renderer.lens_blend(),
+                        to: self.lens_to,
+                    });
+                }
                 _ => return false,
             },
             _ => return false,
@@ -96,6 +120,13 @@ impl State {
     }
 
     fn render(&mut self) {
+        if let Some(t) = &self.lens_tween {
+            let k = (t.start.elapsed().as_secs_f32() / LENS_TWEEN.as_secs_f32()).min(1.0);
+            self.renderer.set_lens_blend(t.from + (t.to - t.from) * k);
+            if k >= 1.0 {
+                self.lens_tween = None;
+            }
+        }
         let t = Instant::now();
         let selection = select(
             &self.scene,
@@ -110,18 +141,24 @@ impl State {
         let stats = self.renderer.render(&self.camera, &self.batches);
         match stats.skipped {
             None => {
-                self.window.set_title(&format!(
-                    "Atlas viewer: {} instances, {} draw calls, {} plates, select {:.2} ms{}",
-                    stats.instances,
-                    stats.draw_calls,
-                    stats.plate_instances,
-                    select_ms,
-                    if selection.stats.capped {
-                        ", capped"
-                    } else {
-                        ""
-                    }
-                ));
+                let changed = self.last_stats.is_none_or(|s| {
+                    (s.instances, s.draw_calls) != (stats.instances, stats.draw_calls)
+                });
+                if changed || self.last_title.elapsed() >= TITLE_EVERY {
+                    self.last_title = Instant::now();
+                    self.window.set_title(&format!(
+                        "Atlas viewer: {} instances, {} draw calls, {} plates, select {:.2} ms{}",
+                        stats.instances,
+                        stats.draw_calls,
+                        stats.plate_instances,
+                        select_ms,
+                        if selection.stats.capped {
+                            ", capped"
+                        } else {
+                            ""
+                        }
+                    ));
+                }
                 self.last_stats = Some(stats);
                 self.previous = Some(selection);
             }
@@ -131,6 +168,11 @@ impl State {
             // spinning.
             Some(FrameSkip::Reconfigured | FrameSkip::Recreated) => self.redraw(),
             Some(_) => {}
+        }
+        // Keep a lens tween running only while frames are really drawn, so a
+        // hidden window does not redraw in a loop.
+        if self.lens_tween.is_some() && stats.skipped.is_none() {
+            self.redraw();
         }
     }
 }
@@ -207,6 +249,9 @@ impl ApplicationHandler for App {
             right_down: false,
             modifiers: ModifiersState::empty(),
             last_stats: None,
+            last_title: Instant::now(),
+            lens_to: 0.0,
+            lens_tween: None,
         };
         state.fit();
         state.redraw();
@@ -279,7 +324,7 @@ impl ApplicationHandler for App {
                 true
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                state.on_key(&event.logical_key, event_loop)
+                state.on_key(&event.logical_key, event_loop) || state.lens_tween.is_some()
             }
             _ => false,
         };

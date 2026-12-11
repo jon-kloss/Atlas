@@ -103,6 +103,9 @@ pub struct SceneData {
     /// Merged module blocks of every tile, tile by tile in node order,
     /// relative to the tile's anchor.
     pub module_blocks: Vec<BlockRecord>,
+    /// For each merged module block, the index in `module_plates` of its
+    /// module's plate.
+    pub module_block_plates: Vec<u32>,
     /// Merged district blocks, laid out like `module_blocks`.
     pub district_blocks: Vec<BlockRecord>,
     /// One plate per district in [`TileTree::district_order`], relative to
@@ -281,11 +284,18 @@ impl SceneData {
         let mut d_stamp = vec![u32::MAX; city.districts.len()];
         let mut d_slot = vec![0u32; city.districts.len()];
         let mut m_acc: Vec<Merge> = Vec::new();
+        let mut m_ids: Vec<u32> = Vec::new();
+        let mut module_block_plates = Vec::new();
+        let mut plate_of = vec![0u32; city.modules.len()];
+        for (pos, &m) in tree.module_order.iter().enumerate() {
+            plate_of[m as usize] = pos as u32;
+        }
         let mut d_acc: Vec<Merge> = Vec::new();
         let mut leaf_parts = vec![0u32; city.modules.len()];
         for (i, node) in tree.nodes.iter().enumerate() {
             let [ax, ay] = anchor_xy[i];
             m_acc.clear();
+            m_ids.clear();
             d_acc.clear();
             for pos in node.buildings.range() {
                 let b = &city.buildings[tree.building_order[pos] as usize];
@@ -301,6 +311,7 @@ impl SceneData {
                     m_stamp[m] = i as u32;
                     m_slot[m] = m_acc.len() as u32;
                     m_acc.push(Merge::new());
+                    m_ids.push(plate_of[m]);
                     if node.is_leaf() {
                         leaf_parts[m] += 1;
                     }
@@ -316,6 +327,7 @@ impl SceneData {
             }
             let m_start = module_blocks.len() as u32;
             module_blocks.extend(m_acc.iter().map(Merge::finish));
+            module_block_plates.extend_from_slice(&m_ids);
             let d_start = district_blocks.len() as u32;
             district_blocks.extend(d_acc.iter().map(Merge::finish));
             nodes.push(SceneNode {
@@ -362,6 +374,7 @@ impl SceneData {
             anchor_depth,
             buildings,
             module_blocks,
+            module_block_plates,
             district_blocks,
             district_plates,
             module_plates,
@@ -402,6 +415,7 @@ impl SceneData {
         self.tree.heap_bytes()
             + self.nodes.capacity() * size_of::<SceneNode>()
             + self.buildings.capacity() * size_of::<BuildingRecord>()
+            + self.module_block_plates.capacity() * size_of::<u32>()
             + (self.module_blocks.capacity()
                 + self.district_blocks.capacity()
                 + self.district_plates.capacity()

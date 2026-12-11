@@ -163,7 +163,20 @@ impl TileTree {
         leaf_cells: u32,
     ) -> TileTree {
         let leaf_cells = leaf_cells.max(1).next_power_of_two();
-        let longest = extent.0.max(extent.1).max(1);
+        // Cover the extent and every origin, so nothing falls outside the
+        // root even if `extent` is too small.
+        let origins = buildings
+            .iter()
+            .map(|b| b.col.max(b.row))
+            .chain(
+                modules
+                    .iter()
+                    .chain(districts)
+                    .map(|c| c.rect.col.max(c.rect.row)),
+            )
+            .max()
+            .map_or(0, |m| m.saturating_add(1));
+        let longest = extent.0.max(extent.1).max(origins).max(1);
         let root_cells = longest.next_power_of_two().max(leaf_cells);
         let leaf_depth = (root_cells / leaf_cells).trailing_zeros();
         assert!(leaf_depth <= 16, "tile tree deeper than 16 levels");
@@ -315,6 +328,18 @@ mod tests {
         let leaf = t.nodes.iter().find(|n| n.is_leaf()).unwrap();
         assert_eq!(leaf.depth, 2);
         assert_eq!((leaf.rect.col, leaf.rect.row), (96, 0));
+    }
+
+    #[test]
+    fn root_covers_origins_past_the_extent() {
+        let t = TileTree::build((4, 4), &[building(0, 0), building(100, 3)], &[], &[], 8);
+        assert!(t.root_cells > 100);
+        let leaves = t.levels[usize::from(t.leaf_depth)];
+        let owned: u32 = t.nodes[leaves.range()]
+            .iter()
+            .map(|n| n.buildings.len())
+            .sum();
+        assert_eq!(owned, 2);
     }
 
     #[test]

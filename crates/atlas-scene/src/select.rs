@@ -15,7 +15,9 @@ pub struct Caps {
     /// Buildings plus merged blocks (decision 0004). Plates and ground do
     /// not count.
     pub instances: u32,
-    /// Every draw call, ground and plates included.
+    /// Every draw call, ground and plates included. Below
+    /// `RESERVED_DRAWS + 1` nothing but the ground is drawn, and the ground's
+    /// one draw is still counted.
     pub draw_calls: u32,
 }
 
@@ -122,7 +124,8 @@ const NONE: u8 = u8::MAX;
 pub struct Selection {
     /// Building and merged-block draws.
     pub batches: Vec<SceneBatch>,
-    /// Plate draws (0 to 2). The ground is one more draw, always.
+    /// Plate draws: all district plates, then runs of module plates. The
+    /// ground is one more draw, always.
     pub plates: Vec<SceneBatch>,
     /// The tiles drawn and their level, in node order.
     pub cut: Vec<(u32, Rep)>,
@@ -223,6 +226,11 @@ impl Ctx<'_> {
 /// deterministic: the same inputs give the same selection.
 ///
 /// `previous` is the last frame's selection, for hysteresis.
+///
+/// Limit (M0): the coarsest form is one merged block per district part, so
+/// if the visible city's district blocks alone exceed `caps.instances`,
+/// nothing but the ground is drawn and `stats.capped` is set. The 1,000,000
+/// building city has 206 districts.
 #[must_use]
 pub fn select(
     scene: &SceneData,
@@ -338,12 +346,13 @@ pub fn select(
         }
     }
 
-    finish(scene, rep_of, instances, tiles, stats)
+    finish(scene, caps, rep_of, instances, tiles, stats)
 }
 
 /// Turns the cut into merged batches, plates and the level map.
 fn finish(
     scene: &SceneData,
+    caps: Caps,
     rep_of: Vec<u8>,
     instances: u32,
     tiles: u32,
@@ -385,9 +394,12 @@ fn finish(
         }
     }
 
-    // Plates: every district plate in one draw; module plates of the tiles
-    // at building level as one span of the Morton-ordered array (module
-    // blocks already cover their own ground).
+    // Plates: every district plate in one draw. Module plates for the
+    // modules that have buildings in a tile drawn at building level (module
+    // blocks already cover their own ground), as runs of the Morton-ordered
+    // plate array. The runs use the draws left over after the batches, at
+    // least the one reserved; when there are too many, the smallest gaps
+    // between runs are filled in.
     let mut plates = Vec::new();
     if !cut.is_empty() && !scene.district_plates.is_empty() {
         plates.push(SceneBatch {
@@ -396,19 +408,44 @@ fn finish(
             range: Span::new(0, scene.district_plates.len() as u32),
         });
     }
-    let mut span: Option<Span> = None;
+    let mut wanted: Vec<u32> = Vec::new();
     for &(n, r) in &cut {
         if r == Rep::Buildings {
-            let m = tree.nodes[n as usize].modules;
-            if !m.is_empty() {
-                span = Some(match span {
-                    None => m,
-                    Some(s) => Span::new(s.start.min(m.start), s.end.max(m.end)),
-                });
-            }
+            let blocks = scene.nodes[n as usize].module_blocks;
+            wanted.extend_from_slice(&scene.module_block_plates[blocks.range()]);
         }
     }
-    if let Some(range) = span {
+    wanted.sort_unstable();
+    wanted.dedup();
+    let mut runs: Vec<Span> = Vec::new();
+    for &p in &wanted {
+        match runs.last_mut() {
+            Some(r) if r.end == p => r.end = p + 1,
+            _ => runs.push(Span::new(p, p + 1)),
+        }
+    }
+    let used = 1 + plates.len() as u32 + batches.len() as u32;
+    let room = caps.draw_calls.saturating_sub(used).max(1) as usize;
+    if runs.len() > room {
+        // Keep the `room - 1` widest gaps open; fill in the rest.
+        let mut gaps: Vec<(u32, usize)> = runs
+            .windows(2)
+            .enumerate()
+            .map(|(i, w)| (w[1].start - w[0].end, i))
+            .collect();
+        gaps.sort_unstable_by_key(|&(g, i)| (std::cmp::Reverse(g), i));
+        let mut open: Vec<usize> = gaps[..room - 1].iter().map(|&(_, i)| i).collect();
+        open.sort_unstable();
+        let mut merged = Vec::with_capacity(room);
+        let mut start = 0;
+        for &i in &open {
+            merged.push(Span::new(runs[start].start, runs[i].end));
+            start = i + 1;
+        }
+        merged.push(Span::new(runs[start].start, runs[runs.len() - 1].end));
+        runs = merged;
+    }
+    for range in runs {
         plates.push(SceneBatch {
             kind: BatchKind::ModulePlates,
             origin: [0.0; 3],

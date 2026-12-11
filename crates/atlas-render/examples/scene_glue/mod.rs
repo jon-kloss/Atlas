@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use atlas_layout::{SyntheticParams, TileTree, generate};
 use atlas_render::{
     BlockInstance, BlockRole, BufferId, BuildingBatch, BuildingInstance, MapCamera, Renderer,
+    pack_rgba,
 };
 use atlas_scene::{BatchKind, BlockRecord, SceneData, Selection, View};
 use glam::DVec3;
@@ -62,7 +63,15 @@ pub struct SceneGpu {
     module_plates: BufferId,
 }
 
-fn blocks(records: &[BlockRecord]) -> Vec<BlockInstance> {
+/// Lens set b: a height ramp from deep blue (low) to orange (tall), so the
+/// lens blend has something to show.
+fn heat(height: f32) -> u32 {
+    let t = (height / 40.0).clamp(0.0, 1.0);
+    let mix = |a: f32, b: f32| (a + (b - a) * t) as u8;
+    pack_rgba(mix(30.0, 255.0), mix(60.0, 140.0), mix(160.0, 20.0), 255)
+}
+
+fn blocks(records: &[BlockRecord], plates: bool) -> Vec<BlockInstance> {
     records
         .iter()
         .map(|b| BlockInstance {
@@ -71,13 +80,13 @@ fn blocks(records: &[BlockRecord]) -> Vec<BlockInstance> {
             height_a: b.height,
             height_b: b.height,
             color_a: b.color,
-            color_b: b.color,
+            color_b: if plates { b.color } else { heat(b.height) },
         })
         .collect()
 }
 
 impl SceneGpu {
-    /// Uploads every array once. Lens set b repeats set a.
+    /// Uploads every array once. Lens set b colours by height.
     pub fn upload(renderer: &mut Renderer, scene: &SceneData) -> SceneGpu {
         let buildings: Vec<BuildingInstance> = scene
             .buildings
@@ -88,18 +97,20 @@ impl SceneGpu {
                 height_a: b.height,
                 height_b: b.height,
                 color_a: b.color,
-                color_b: b.color,
+                color_b: heat(b.height),
                 flags: 0,
             })
             .collect();
         SceneGpu {
             buildings: renderer.upload_instances(&buildings),
-            module_blocks: renderer.upload_blocks(&blocks(&scene.module_blocks), BlockRole::Merged),
+            module_blocks: renderer
+                .upload_blocks(&blocks(&scene.module_blocks, false), BlockRole::Merged),
             district_blocks: renderer
-                .upload_blocks(&blocks(&scene.district_blocks), BlockRole::Merged),
+                .upload_blocks(&blocks(&scene.district_blocks, false), BlockRole::Merged),
             district_plates: renderer
-                .upload_blocks(&blocks(&scene.district_plates), BlockRole::Plate),
-            module_plates: renderer.upload_blocks(&blocks(&scene.module_plates), BlockRole::Plate),
+                .upload_blocks(&blocks(&scene.district_plates, true), BlockRole::Plate),
+            module_plates: renderer
+                .upload_blocks(&blocks(&scene.module_plates, true), BlockRole::Plate),
         }
     }
 

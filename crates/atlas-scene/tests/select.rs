@@ -36,6 +36,21 @@ fn check(scene: &SceneData, view: &View, caps: Caps, s: &Selection, what: &str) 
         "{what}"
     );
 
+    // Every module with buildings drawn as buildings has its plate drawn.
+    for &(n, r) in &s.cut {
+        if r == Rep::Buildings {
+            let blocks = scene.nodes[n as usize].module_blocks;
+            for &p in &scene.module_block_plates[blocks.range()] {
+                assert!(
+                    s.plates.iter().any(|b| b.kind == BatchKind::ModulePlates
+                        && b.range.start <= p
+                        && p < b.range.end),
+                    "{what}: module plate {p} missing"
+                );
+            }
+        }
+    }
+
     // No tile in the cut lies under another tile in the cut.
     let tree = &scene.tree;
     let mut in_cut = vec![false; tree.nodes.len()];
