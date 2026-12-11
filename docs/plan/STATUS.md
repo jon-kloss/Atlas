@@ -132,3 +132,5 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 - 2026-12-11: decision 0017: Linux and the integrated-Intel laptop are accepted as missing for M0; gate judged on the M1 Mac, and on macOS and Windows for the overlay.
 - 2026-12-11: decision 0016: keep the SDD overlay design, add story #16 (in-webview WebAssembly comparison), start #11 early.
 - 2026-12-11: orchestrator may push planning files to `main` and squash-merge story pull requests (0010).
+
+- 2026-12-11: #75 merged (PR #150, `ff500aa`), all five CI jobs green. Nothing newly unblocked (#77, #78 also need #76, which needs #60). #60 sign-off given: NodeId as 16-digit hex string in human-readable serde formats, u64 in binary; RepoPath as a string when valid UTF-8, else bytes.

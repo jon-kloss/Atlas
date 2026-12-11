@@ -25,3 +25,11 @@ Measured on 2026-12-11 in a cloud session (not on a reference machine):
 - `chromium` 159.0.8154.58: 515,298 files. Working-tree size not measured.
 
 Not checked: whether each tag is the one GitHub marks "latest release".
+
+## History depth (story #75)
+
+`history = 2500` in `testdata/repos.toml` for excalidraw, django, tokio and ripgrep; every other repository stays at depth 1. `--history <N|full>` overrides it. Git counts depth along all parents, so merge-heavy repositories get more than N commits.
+
+Measured by the story session on a 4 vCPU Intel Xeon 2.30 GHz Linux container, release build, depth 2500: tokio 1.4 s, 19 MB `.git`, 4,809 commits; django 2.5 s, 31 MB, 2,500; excalidraw 4.1 s, 61 MB, 2,500; ripgrep 0.8 s, 6.5 MB, 2,379 (its whole history). Not re-measured by the orchestrator.
+
+Assumption (not yet confirmed by Jon): the 500-commit stability replay (#96) runs on tokio, django and excalidraw.
