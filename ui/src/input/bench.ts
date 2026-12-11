@@ -114,6 +114,8 @@ export async function runBench(
         ? `${label}: waiting for the Atlas window to be in front and visible`
         : `${label}: the window was hidden or covered; measuring again (attempt ${attempt} of ${MAX_ATTEMPTS}). Keep the Atlas window in front, hands off`,
     );
+    // The first attempt follows a page load, which already raised the window.
+    if (attempt > 1) await invoke("input_bench_focus").catch(() => {});
     const visible = await waitUntil(
       async () =>
         document.visibilityState === "visible" && (await invoke<boolean>("input_window_ready")),
@@ -124,6 +126,7 @@ export async function runBench(
     const result = await measure(cfg, label, fwd, hooks);
     if (result === null) return "cancelled";
     if (result === "disturbed") return "retry";
+    if (result === "stuck") return "stuck";
     return result;
   });
   if (outcome.kind === "cancelled" || hooks.cancelled()) return;
@@ -131,6 +134,10 @@ export async function runBench(
     await abort(
       `the window and page were not visible within ${timeoutMs / 1000} s (bring the Atlas window to the front)`,
     );
+    return;
+  }
+  if (outcome.kind === "stuck") {
+    await abort("events of a discarded attempt were still unanswered after 10 s");
     return;
   }
   if (outcome.kind === "exhausted") {
@@ -156,7 +163,6 @@ export async function runBench(
     realSecs: cfg.realSecs,
     generator: m.pacing.ticks,
     droppedSlots: m.pacing.dropped,
-    hiddenMs: 0,
     restarts: outcome.restarts,
   };
   const reply = await invoke<{ done: boolean }>("input_bench_part", { part });
@@ -177,15 +183,17 @@ interface Measured {
 /**
  * One measurement attempt. The shell drops what it logged before `begin`;
  * the page counts from there. Returns `"disturbed"` when the page went
- * hidden or the shell drew a frame the system could not show (covered,
- * minimised) at any time during it, `null` when cancelled.
+ * hidden, or the shell drew a frame the system could not show (covered,
+ * minimised) at any time during it (checked once at the end, so the check
+ * adds no load on the main thread while events are measured); `"stuck"`
+ * when a discarded attempt's events did not drain; `null` when cancelled.
  */
 async function measure(
   cfg: BenchConfig,
   label: string,
   fwd: Forwarder,
   hooks: BenchHooks,
-): Promise<Measured | "disturbed" | null> {
+): Promise<Measured | "disturbed" | "stuck" | null> {
   await invoke("input_bench_begin");
   const stats = new SendStats();
   fwd.stats = stats;
@@ -200,10 +208,10 @@ async function measure(
     try {
       if (!(await invoke<boolean>("input_measurement_clean"))) disturbed = true;
     } catch {
-      // An older shell without the command: rely on the page's own state.
+      // No answer: the attempt cannot be shown to be clean.
+      disturbed = true;
     }
   };
-  const watch = setInterval(() => void checkShell(), 250);
   const stop = () => hooks.cancelled() || disturbed;
   const attemptHooks: BenchHooks = { ...hooks, cancelled: stop };
   let busy = false;
@@ -233,15 +241,15 @@ async function measure(
     await checkShell();
   } finally {
     clearInterval(timer);
-    clearInterval(watch);
     document.removeEventListener("visibilitychange", onVisibility);
   }
   while (busy) await sleep(10);
   if (hooks.cancelled()) return null;
   if (disturbed) {
-    // Nothing of this attempt is kept; events still in flight are drained
-    // above so none lands in the next attempt's log.
+    // Nothing of this attempt is kept. Its events must all be answered
+    // before the next attempt begins, or late ones would land in its log.
     fwd.stats = null;
+    if (fwd.pending > 0) return "stuck";
     return "disturbed";
   }
   await clockBurst(clock);

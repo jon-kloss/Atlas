@@ -216,8 +216,24 @@ pub mod commands {
         Ok(())
     }
 
+    /// Bench mode: brings the main window to the front before a transport is
+    /// measured again after a disturbed attempt (#50). On macOS tao does this
+    /// with `makeKeyAndOrderFront` and `activateIgnoringOtherApps`.
+    #[tauri::command]
+    pub fn input_bench_focus(
+        state: State<'_, InputState>,
+        app: AppHandle<Wry>,
+    ) -> Result<(), String> {
+        if state.bench.is_none() {
+            return Err("not in bench mode".into());
+        }
+        use tauri::Manager;
+        let window = app.get_window("main").ok_or("no main window")?;
+        window.set_focus().map_err(|e| e.to_string())
+    }
+
     /// Bench mode: whether the window stayed visible to the system since the
-    /// measurement began (no pass occluded, minimised or timed out). The page
+    /// measurement began (no pass occluded or minimised). The page
     /// discards and repeats a measurement that was not (#50). Always true
     /// outside bench mode.
     #[tauri::command]

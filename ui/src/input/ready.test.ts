@@ -58,3 +58,13 @@ test("not visible or cancelled ends the series at once", async () => {
   assert.deepEqual(r, { kind: "cancelled", restarts: 1 });
   assert.equal(calls, 2);
 });
+
+test("a stuck attempt ends the series at once", async () => {
+  let calls = 0;
+  const r = await runAttempts(3, async () => {
+    calls++;
+    return "stuck";
+  });
+  assert.deepEqual(r, { kind: "stuck", restarts: 0 });
+  assert.equal(calls, 1);
+});

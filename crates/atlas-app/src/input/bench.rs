@@ -85,14 +85,18 @@ impl FrameLog {
             .unwrap_or_default()
     }
 
-    /// Records one render pass's outcome for [`FrameLog::window_ready`]: a
-    /// drawn frame counts, a skip that means the window cannot be seen
-    /// (occluded, minimised, timed out) starts over, other skips (a resize)
-    /// leave the count as it is.
-    pub fn note_frame(&self, drawn: bool, unseen: bool) {
-        if unseen {
-            self.drawn_in_a_row.store(0, Ordering::Relaxed);
+    /// Records one render pass's outcome. For [`FrameLog::window_ready`] a
+    /// drawn frame counts and a skip that means the window may not be seen
+    /// (`hidden`: occluded or minimised; `timed_out`) starts over; other
+    /// skips (a resize) leave the count as it is. Only `hidden` disturbs a
+    /// running measurement ([`FrameLog::measurement_clean`]): a time-out can
+    /// come from a busy machine with the window in front.
+    pub fn note_frame(&self, drawn: bool, hidden: bool, timed_out: bool) {
+        if hidden {
             self.unseen_since_begin.fetch_add(1, Ordering::Relaxed);
+        }
+        if hidden || timed_out {
+            self.drawn_in_a_row.store(0, Ordering::Relaxed);
         } else if drawn {
             self.drawn_in_a_row.fetch_add(1, Ordering::Relaxed);
         }
@@ -507,19 +511,24 @@ mod tests {
         let log = FrameLog::default();
         assert!(!log.window_ready(), "nothing drawn yet");
         for _ in 0..READY_FRAMES - 1 {
-            log.note_frame(true, false);
+            log.note_frame(true, false, false);
         }
         assert!(!log.window_ready());
         // A skip for another reason (a resize) neither counts nor resets.
-        log.note_frame(false, false);
+        log.note_frame(false, false, false);
         assert!(!log.window_ready());
-        log.note_frame(true, false);
+        log.note_frame(true, false, false);
         assert!(log.window_ready());
         // Occluded, minimised or timed out: start over.
-        log.note_frame(false, true);
+        log.note_frame(false, true, false);
         assert!(!log.window_ready());
         for _ in 0..READY_FRAMES {
-            log.note_frame(true, false);
+            log.note_frame(true, false, false);
+        }
+        log.note_frame(false, false, true);
+        assert!(!log.window_ready(), "a time-out starts the count over too");
+        for _ in 0..READY_FRAMES {
+            log.note_frame(true, false, false);
         }
         assert!(log.window_ready());
         // A new transport's page load: frames from before do not count.
@@ -532,10 +541,15 @@ mod tests {
         let log = FrameLog::default();
         log.begin_measurement();
         assert!(log.measurement_clean());
-        log.note_frame(true, false);
-        log.note_frame(false, false);
+        log.note_frame(true, false, false);
+        log.note_frame(false, false, false);
         assert!(log.measurement_clean(), "drawn and resize skips are fine");
-        log.note_frame(false, true);
+        log.note_frame(false, false, true);
+        assert!(
+            log.measurement_clean(),
+            "a time-out alone does not disturb it"
+        );
+        log.note_frame(false, true, false);
         assert!(!log.measurement_clean(), "covered or minimised: disturbed");
         log.begin_measurement();
         assert!(log.measurement_clean(), "a new attempt starts clean");
