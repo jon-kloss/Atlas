@@ -1,0 +1,21 @@
+[package]
+name = "atlas-bridge"
+description = "Editor rows as data and launch templates: start an editor at a file, line and column."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+open = "5.4.5"
+percent-encoding = "2.3.2"
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2"
+toml = "1.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
