@@ -599,6 +599,15 @@ mod tests {
     }
 
     #[test]
+    fn no_page_result_is_a_valid_error_result() {
+        let v = no_page_result("did not start");
+        let r: WebmapResult = serde_json::from_value(v).unwrap();
+        assert_eq!(r.version, RESULT_VERSION);
+        assert_eq!(r.error.as_deref(), Some("did not start"));
+        assert!(check_shape(&r, &WebmapOptions::default()).is_ok());
+    }
+
+    #[test]
     fn result_shape_is_checked() {
         let o = parse(&[
             "--bench",
