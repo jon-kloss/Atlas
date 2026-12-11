@@ -328,10 +328,10 @@ fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Refuses a count above `max`, with the bound in the message (#46).
+/// Refuses a count outside `1..=max`, with the bounds in the message (#46).
 fn capped(name: &str, n: u32, max: u32) -> Result<u32, String> {
-    if n > max {
-        Err(format!("{name} must be at most {max}, got {n}"))
+    if !(1..=max).contains(&n) {
+        Err(format!("{name} must be 1 to {max}, got {n}"))
     } else {
         Ok(n)
     }
@@ -635,10 +635,12 @@ mod tests {
                 let mut a = ok.to_vec();
                 a.extend([flag, bad]);
                 let e = parse(&a).unwrap_err();
-                assert!(e.contains("at most") && e.contains(flag), "{e}");
+                assert!(e.contains(" to ") && e.contains(flag), "{e}");
             }
         }
         assert!(parse(&["--buildings", "4294967295"]).is_err());
+        assert!(parse(&["--buildings", "0"]).is_err());
+        assert!(parse(&["--frames", "0"]).is_err());
         assert!(USAGE.contains("100,000,000") && USAGE.contains("10,000,000"));
     }
 
