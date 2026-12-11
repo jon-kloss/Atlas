@@ -7,6 +7,7 @@
 //! unit tests. [`run`] holds the Tauri glue, which needs a display.
 
 mod args;
+mod bench;
 mod input_plugin;
 mod layout;
 mod native_input;
@@ -18,6 +19,7 @@ mod shell;
 mod webui;
 
 pub use args::{Layering, Options, USAGE};
+pub use bench::{BenchArgs, SHELL_FRAME};
 pub use layout::{
     DockedRects, LAYOUT_ENV, LayoutChoice, LayoutMode, LayoutReason, LayoutSetting, PlatformFacts,
     PxRect, SelfTestOutcome, decide, docked_rects,

@@ -27,13 +27,14 @@ use atlas_render::{
 use tauri::utils::config::WindowConfig;
 use tauri::webview::{Color, PageLoadEvent, PageLoadPayload, WebviewBuilder};
 use tauri::window::WindowBuilder;
-use tauri::{RunEvent, Webview, WebviewWindowBuilder, Window, WindowEvent, Wry};
+use tauri::{Manager, RunEvent, Webview, WebviewWindowBuilder, Window, WindowEvent, Wry};
 
 use crate::args::{Layering, Options};
+use crate::bench::{self, Action, Driver, Prepared, SurfaceFacts};
 use crate::input_plugin::InputPluginBuilder;
 use crate::layout::{
-    DockedRects, LAYOUT_ENV, LayoutChoice, LayoutMode, PlatformFacts, ResolvedSetting,
-    SelfTestOutcome, decide_auto, docked_rects, forced_choice, resolve_setting,
+    DockedRects, LAYOUT_ENV, LayoutChoice, LayoutMode, LayoutSetting, PlatformFacts,
+    ResolvedSetting, SelfTestOutcome, decide_auto, docked_rects, forced_choice, resolve_setting,
 };
 use crate::native_input::{MapController, MapInput, frame_in_rect};
 use crate::orbit::orbit_camera;
@@ -118,6 +119,31 @@ struct MainThreadState {
     /// Tells the timer thread whether frames are needed without events.
     wake: Arc<AtomicBool>,
     first_frame: Option<Instant>,
+    /// `--bench shell-frame`: the capture driving the frames, once the
+    /// renderer exists.
+    bench: Option<BenchState>,
+}
+
+/// The shell-frame capture while it runs.
+struct BenchState {
+    driver: Driver,
+    waker: BenchWaker,
+}
+
+/// Asks the event loop for the next frame as soon as one is done, so the
+/// capture renders continuously instead of at the timer's pace. At most one
+/// request is outstanding.
+struct BenchWaker {
+    tx: mpsc::Sender<()>,
+    pending: Arc<AtomicBool>,
+}
+
+impl BenchWaker {
+    fn request(&self) {
+        if !self.pending.swap(true, Ordering::Relaxed) {
+            let _ = self.tx.send(());
+        }
+    }
 }
 
 /// The self-test while it runs.
@@ -142,14 +168,35 @@ struct Report {
 /// Starts the shell. Returns when the window is closed.
 pub fn run(options: Options) {
     let started = Instant::now();
-    let resolved = resolve_setting(options.layout, std::env::var(LAYOUT_ENV).ok().as_deref());
+    // The bench measures the overlay layout whatever the environment says,
+    // and builds its city before any window exists.
+    let (resolved, prepared) = match options.bench.clone() {
+        Some(args) => match bench::prepare(args) {
+            Ok(p) => (resolve_setting(Some(LayoutSetting::Overlay), None), Some(p)),
+            Err(e) => {
+                eprintln!("atlas-app: {e}");
+                std::process::exit(1);
+            }
+        },
+        None => (
+            resolve_setting(options.layout, std::env::var(LAYOUT_ENV).ok().as_deref()),
+            None,
+        ),
+    };
     if let Some(warning) = &resolved.warning {
         eprintln!("atlas-app: {warning}");
     }
     let (state_tx, state_rx) = mpsc::channel::<MainThreadState>();
     let (input_tx, input_rx) = mpsc::channel::<MapInput>();
-    let wake = Arc::new(AtomicBool::new(true));
+    // The timer wake-up is for the interactive shell; the bench has its own.
+    let wake = Arc::new(AtomicBool::new(prepared.is_none()));
     let setup_wake = wake.clone();
+    let (bench_tx, bench_rx) = mpsc::channel::<()>();
+    let bench_pending = Arc::new(AtomicBool::new(false));
+    let waker = BenchWaker {
+        tx: bench_tx,
+        pending: bench_pending.clone(),
+    };
     let mut app = tauri::Builder::default()
         .setup(move |app| {
             let state = setup(
@@ -159,6 +206,7 @@ pub fn run(options: Options) {
                 started,
                 input_rx,
                 setup_wake,
+                prepared.map(|p| (p, waker)),
             )?;
             // The receiver lives in the run-loop callback below, which is
             // alive for the whole run, so this send cannot fail.
@@ -175,6 +223,7 @@ pub fn run(options: Options) {
 
     let running = Arc::new(AtomicBool::new(true));
     spawn_waker(app.handle().clone(), running.clone(), wake);
+    spawn_bench_waker(app.handle().clone(), bench_rx, bench_pending);
 
     let mut state: Option<MainThreadState> = None;
     app.run(move |_handle, event| {
@@ -227,6 +276,29 @@ fn spawn_waker(handle: tauri::AppHandle<Wry>, running: Arc<AtomicBool>, wake: Ar
     }
 }
 
+/// Posts a wake-up to the event loop for each request from the capture, so
+/// the next frame follows the last as fast as the loop allows. Ends when the
+/// capture (the only sender) is dropped. Runs nothing but the wake-up.
+fn spawn_bench_waker(
+    handle: tauri::AppHandle<Wry>,
+    requests: mpsc::Receiver<()>,
+    pending: Arc<AtomicBool>,
+) {
+    let spawned = thread::Builder::new()
+        .name("atlas-bench-wake".into())
+        .spawn(move || {
+            while requests.recv().is_ok() {
+                pending.store(false, Ordering::Relaxed);
+                if handle.run_on_main_thread(|| {}).is_err() {
+                    break;
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        eprintln!("atlas-app: no bench wake-up thread: {e}");
+    }
+}
+
 fn main_window_config(handle: &tauri::AppHandle<Wry>) -> tauri::Result<WindowConfig> {
     handle
         .config()
@@ -257,8 +329,15 @@ fn setup(
     started: Instant,
     input: mpsc::Receiver<MapInput>,
     wake: Arc<AtomicBool>,
+    bench: Option<(Prepared, BenchWaker)>,
 ) -> Result<MainThreadState, Box<dyn std::error::Error>> {
     let config = main_window_config(handle)?;
+    // The bench presents without vsync and fits the window to its size.
+    let pace = if bench.is_some() {
+        PresentModePref::NoVsync
+    } else {
+        PresentModePref::Vsync
+    };
     let policy = CapturePolicy {
         allow_prompt: options.self_test_capture,
     };
@@ -292,9 +371,12 @@ fn setup(
     let (window, renderer, overlay, plan) = match options.layering {
         Layering::Child => {
             let window = WindowBuilder::from_config(handle, &config)?.build()?;
+            if bench.is_some() {
+                ask_bench_size(&window);
+            }
             // The map's surface first, so its layer or swap chain exists
             // before any webview is added above it.
-            let renderer = start_renderer(&window);
+            let renderer = start_renderer(&window, pace);
             facts.renderer_ok = renderer.is_ok();
             let plan = plan(&facts);
             let overlay = match &plan {
@@ -327,7 +409,10 @@ fn setup(
                 .build()?;
             let window = webview_window.as_ref().window();
             let overlay: Webview<Wry> = webview_window.as_ref().clone();
-            let renderer = start_renderer(&window);
+            if bench.is_some() {
+                ask_bench_size(&window);
+            }
+            let renderer = start_renderer(&window, pace);
             facts.renderer_ok = renderer.is_ok();
             let plan = if facts.renderer_ok {
                 initial
@@ -344,7 +429,7 @@ fn setup(
             overlay_facts(
                 &window,
                 &config,
-                options,
+                &options,
                 renderer.as_ref().map_err(|e| &**e)
             )
             .line()
@@ -363,7 +448,9 @@ fn setup(
     let mut batches = Vec::new();
     let size = window.inner_size()?;
     let mut renderer = renderer;
-    if let Some(r) = renderer.as_mut() {
+    if bench.is_none()
+        && let Some(r) = renderer.as_mut()
+    {
         let buffer = r.upload_instances(&scene.instances);
         batches = scene
             .batches
@@ -377,6 +464,27 @@ fn setup(
     }
     let camera = orbit_camera(0.0, scene.min, scene.max, size.width, size.height);
     let scale = window.scale_factor().unwrap_or(1.0);
+    let overlay_check = options.overlay_check;
+    let bench = match (bench, renderer.as_mut()) {
+        (Some((prepared, waker)), Some(r)) => {
+            let facts = SurfaceFacts {
+                scale_factor: window.scale_factor().ok(),
+                layering: options.layering.as_str(),
+                notes: Vec::new(),
+            };
+            let webview = bench::webview_facts(tauri::webview_version().ok());
+            Some(BenchState {
+                driver: Driver::new(prepared, r, facts, webview),
+                waker,
+            })
+        }
+        (Some((prepared, _)), None) => {
+            // No renderer, nothing to measure: say so in the report.
+            write_unmeasured_report(&prepared, &options, "the renderer did not start");
+            std::process::exit(1);
+        }
+        (None, _) => None,
+    };
 
     let mut state = MainThreadState {
         window,
@@ -388,7 +496,7 @@ fn setup(
         camera,
         started,
         stalled: false,
-        report: options.overlay_check.then(|| Report {
+        report: overlay_check.then(|| Report {
             since: Instant::now(),
             counter: FrameCounter::default(),
         }),
@@ -407,6 +515,7 @@ fn setup(
         user_camera: false,
         wake,
         first_frame: None,
+        bench,
     };
     match plan {
         Plan::SelfTest(policy) => {
@@ -425,17 +534,39 @@ fn setup(
         Plan::Decided(choice) => state.apply_choice(&choice),
     }
     state.update_wake();
+    if let Some(b) = &state.bench {
+        b.waker.request();
+    }
     Ok(state)
 }
 
-fn start_renderer(window: &Window<Wry>) -> Result<Renderer, Box<dyn std::error::Error>> {
+/// Asks for an inner size of the bench size in physical pixels (decision
+/// 0002). Some systems resize later, so the size really obtained is read from
+/// the renderer's surface as the capture runs; see [`Driver::wants_borderless`].
+fn ask_bench_size(window: &Window<Wry>) {
+    let (w, h) = bench::REQUESTED_SIZE;
+    if let Err(e) = window.set_size(tauri::PhysicalSize::new(w, h)) {
+        eprintln!("atlas-app: could not size the window: {e}");
+    }
+}
+
+/// Writes a report that says the capture did not run, then the caller exits.
+fn write_unmeasured_report(prepared: &Prepared, options: &Options, why: &str) {
+    let run = bench::unmeasured(prepared, options.layering.as_str(), why);
+    bench::write_report(prepared.context(), &run, prepared.out());
+}
+
+fn start_renderer(
+    window: &Window<Wry>,
+    present_mode: PresentModePref,
+) -> Result<Renderer, Box<dyn std::error::Error>> {
     // Physical pixels, never logical (decision 0002).
     let size = window.inner_size()?;
     let renderer = Renderer::new_blocking(
         RenderTarget::Window(Arc::new(window.clone())),
         PhysicalSize::new(size.width, size.height),
         RendererOptions {
-            present_mode: PresentModePref::Vsync,
+            present_mode,
             ..RendererOptions::default()
         },
     )?;
@@ -445,7 +576,7 @@ fn start_renderer(window: &Window<Wry>) -> Result<Renderer, Box<dyn std::error::
 fn overlay_facts(
     window: &Window<Wry>,
     config: &WindowConfig,
-    options: Options,
+    options: &Options,
     renderer: Result<&Renderer, &dyn std::error::Error>,
 ) -> OverlayFacts {
     let size = window
@@ -630,6 +761,10 @@ impl MainThreadState {
     fn frame(&mut self) {
         self.flush_overlay_update();
         self.handle_input();
+        if self.bench.is_some() {
+            self.bench_frame();
+            return;
+        }
         if let Phase::SelfTest(_) = self.phase {
             self.self_test_frame();
         } else if !self.stalled {
@@ -643,6 +778,64 @@ impl MainThreadState {
                 report.since = Instant::now();
                 report.counter = FrameCounter::default();
             }
+        }
+    }
+
+    /// One frame of the shell-frame capture, then a request for the next.
+    fn bench_frame(&mut self) {
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        let Some(bench) = self.bench.as_mut() else {
+            return;
+        };
+        if bench.driver.wants_borderless() {
+            // The decorated window did not get the size: try one without
+            // decorations (a Resized event then restarts the warm-up).
+            match self.window.set_decorations(false) {
+                Ok(()) => {
+                    ask_bench_size(&self.window);
+                    bench.driver.note_borderless();
+                }
+                Err(e) => eprintln!("atlas-app: could not remove the window decorations: {e}"),
+            }
+        }
+        let action = bench.driver.frame(renderer, || {});
+        self.apply_bench(action);
+    }
+
+    fn apply_bench(&mut self, action: Action) {
+        match action {
+            Action::Continue => {}
+            Action::StartBusyPage => self.start_bench_busy_page(),
+            Action::Finished(run) => {
+                let Some(bench) = self.bench.take() else {
+                    return;
+                };
+                let code = bench::write_report(bench.driver.context(), &run, bench.driver.out());
+                self.window.app_handle().exit(code);
+                return;
+            }
+        }
+        if let Some(b) = &self.bench {
+            b.waker.request();
+        }
+    }
+
+    /// Tells the full-window page to animate one panel.
+    fn start_bench_busy_page(&mut self) {
+        let Some(overlay) = &self.overlay else {
+            return;
+        };
+        let choice = LayoutChoice {
+            mode: LayoutMode::Overlay,
+            reason: crate::layout::LayoutReason::Forced("--bench shell-frame".into()),
+        };
+        let script = PageConfig::decided(&choice, Region::Full, false)
+            .with_bench_busy(true)
+            .update_script();
+        if let Err(e) = overlay.eval(script) {
+            eprintln!("atlas-app: could not update the page for the bench: {e}");
         }
     }
 
@@ -817,6 +1010,15 @@ impl MainThreadState {
     }
 
     fn window_event(&mut self, event: &WindowEvent) {
+        if matches!(event, WindowEvent::CloseRequested { .. })
+            && let Some(bench) = self.bench.as_mut()
+        {
+            let action = bench
+                .driver
+                .abort("the window was closed during the run".to_owned());
+            self.apply_bench(action);
+            return;
+        }
         let new_size = match event {
             WindowEvent::Resized(size) => Some(*size),
             WindowEvent::ScaleFactorChanged { new_inner_size, .. } => Some(*new_inner_size),
@@ -839,6 +1041,12 @@ impl MainThreadState {
         }
         self.camera.set_viewport(size.width, size.height);
         self.stalled = false;
+        if let (Some(bench), Some(renderer)) = (self.bench.as_mut(), self.renderer.as_ref())
+            && let Some(action) = bench.driver.resized(renderer)
+        {
+            self.apply_bench(action);
+            return;
+        }
         if self.layout == LayoutMode::Docked {
             self.refresh_docked_rects();
             if !self.user_camera {

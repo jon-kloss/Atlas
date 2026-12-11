@@ -29,9 +29,12 @@
 //! error.
 
 pub mod gate;
+pub mod shell;
 
+/// The viewer's glue between scene and renderer, shared so the shell's
+/// capture (#14) runs the same selection and upload code.
 #[path = "../../../../atlas-render/examples/scene_glue/mod.rs"]
-mod scene_glue;
+pub mod scene_glue;
 
 use std::time::Instant;
 
@@ -106,7 +109,8 @@ impl Settings {
     }
 }
 
-fn adapter_of(info: &AdapterInfo) -> Adapter {
+/// Adapter facts from the renderer's adapter info.
+pub fn adapter_of(info: &AdapterInfo) -> Adapter {
     Adapter {
         name: info.name.clone(),
         vendor: info.vendor,
@@ -137,6 +141,12 @@ fn start_failure(mode: &str, e: &RenderError) -> Result<ModeRun> {
     }
 }
 
+/// Hash of the scripted path for a city of `extent` and `frames` frames: the
+/// value `params.path_hash` carries in every report that flew the path.
+pub fn path_hash_of(extent: (u32, u32), frames: u32) -> u64 {
+    path_hash(&poses(extent, frames))
+}
+
 /// The path as map cameras for a surface of `size`.
 pub fn cameras(extent: (u32, u32), size: (u32, u32), frames: u32) -> Vec<MapCamera> {
     poses(extent, frames)
@@ -156,7 +166,7 @@ pub fn cameras(extent: (u32, u32), size: (u32, u32), frames: u32) -> Vec<MapCame
 }
 
 /// What one step of a pass did.
-enum Step {
+pub enum Step {
     /// A frame was drawn (or, after the last frame, its time recorded).
     Drawn,
     /// The renderer skipped the frame.
@@ -167,7 +177,7 @@ enum Step {
 }
 
 /// Walks the path twice (warm-up, then measured) one frame per [`Pass::step`].
-struct Pass<'a> {
+pub struct Pass<'a> {
     scene: &'a SceneData,
     gpu: SceneGpu,
     cameras: Vec<MapCamera>,
@@ -182,7 +192,7 @@ struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
-    fn new(scene: &'a SceneData, gpu: SceneGpu, cameras: Vec<MapCamera>, wait: bool) -> Self {
+    pub fn new(scene: &'a SceneData, gpu: SceneGpu, cameras: Vec<MapCamera>, wait: bool) -> Self {
         let n = cameras.len();
         Self {
             scene,
@@ -206,7 +216,7 @@ impl<'a> Pass<'a> {
 
     /// Starts again from the warm-up with new cameras (the surface size
     /// changed before measuring began).
-    fn restart(&mut self, cameras: Vec<MapCamera>) {
+    pub fn restart(&mut self, cameras: Vec<MapCamera>) {
         self.cameras = cameras;
         self.measuring = false;
         self.index = 0;
@@ -215,7 +225,18 @@ impl<'a> Pass<'a> {
         self.samples = Samples::default();
     }
 
-    fn step(&mut self, renderer: &mut Renderer, before_present: impl FnOnce()) -> Step {
+    /// True once the warm-up pass is over and frames are being recorded.
+    pub fn measuring(&self) -> bool {
+        self.measuring
+    }
+
+    /// Takes the recorded samples, leaving the pass empty.
+    pub fn take_samples(&mut self) -> Samples {
+        std::mem::take(&mut self.samples)
+    }
+
+    /// Draws the next frame of the path and records it once measuring.
+    pub fn step(&mut self, renderer: &mut Renderer, before_present: impl FnOnce()) -> Step {
         let start = Instant::now();
         if self.measuring
             && let Some(last) = self.last_start
@@ -355,7 +376,7 @@ impl Suite for Frame {
             mode: s.mode,
             frames: s.frames,
             extent: built.extent,
-            path_hash: path_hash(&poses(built.extent, s.frames)),
+            path_hash: path_hash_of(built.extent, s.frames),
             synthetic: params.describe(),
             city_generate_s: built.generate.as_secs_f64(),
             scene_build_s: (built.tree + built.data).as_secs_f64(),

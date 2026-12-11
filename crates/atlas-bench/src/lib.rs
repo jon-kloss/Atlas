@@ -42,6 +42,30 @@ pub use report::{
 };
 pub use stats::Stats;
 
+/// Decimal, or hexadecimal with a `0x` prefix.
+pub fn parse_seed(s: &str) -> Result<u64, String> {
+    let t = s.replace('_', "");
+    match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16),
+        None => t.parse(),
+    }
+    .map_err(|_| format!("invalid seed {s:?}: use a decimal or 0x hex number"))
+}
+
+/// `docs/reports/m0` under the workspace root containing `start`, if there is one.
+pub fn default_out(start: &std::path::Path) -> std::path::PathBuf {
+    for dir in start.ancestors() {
+        let manifest = dir.join("Cargo.toml");
+        if manifest.is_file()
+            && dir.join("crates").is_dir()
+            && std::fs::read_to_string(&manifest).is_ok_and(|t| t.contains("[workspace]"))
+        {
+            return dir.join("docs/reports/m0");
+        }
+    }
+    std::path::PathBuf::from(".")
+}
+
 /// Per-run options a suite may read. Suites ignore what they do not use.
 #[derive(Debug, Clone, Default)]
 pub struct Options {

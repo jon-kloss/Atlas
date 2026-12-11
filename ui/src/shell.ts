@@ -28,6 +28,9 @@ export interface ShellConfig {
   selfTest: boolean;
   // Make the page opaque (`--debug-opaque-page`) so the self-test fails.
   opaquePage: boolean;
+  // `atlas-app --bench shell-frame`: animate one panel continuously, to test
+  // that interface work cannot slow the map (SDD 18.8, #14).
+  benchBusy: boolean;
   reason: ReasonKind;
   detail: string;
   // Show the one-time "transparent layer not available" notice (SDD 17.3).
@@ -43,6 +46,7 @@ export const DEFAULT_CONFIG: ShellConfig = {
   region: "full",
   selfTest: false,
   opaquePage: false,
+  benchBusy: false,
   reason: "pending",
   detail: "",
   notice: false,
@@ -88,6 +92,7 @@ export function parseShellConfig(raw: unknown): ShellConfig {
     region,
     selfTest,
     opaquePage: flag(r.opaquePage, false),
+    benchBusy: !selfTest && layout === "overlay" && flag(r.benchBusy, false),
     reason: pick<ReasonKind>(r.reason, REASONS, DEFAULT_CONFIG.reason),
     detail: typeof r.detail === "string" ? r.detail : "",
     notice: !selfTest && layout === "docked" && flag(r.notice, false),
@@ -99,6 +104,7 @@ export function rootClasses(config: ShellConfig): string[] {
   const classes = [`layout-${config.layout}`, `region-${config.region}`];
   if (config.selfTest) classes.push("selftest");
   if (config.opaquePage) classes.push("opaque-page");
+  if (config.benchBusy) classes.push("bench-busy");
   return classes;
 }
 

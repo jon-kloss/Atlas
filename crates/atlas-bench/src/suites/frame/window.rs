@@ -201,7 +201,7 @@ impl ApplicationHandler for App<'_> {
                 if (s.width, s.height) != self.size
                     && s.width > 0
                     && s.height > 0
-                    && self.running.as_ref().is_some_and(|r| !r.pass.measuring) =>
+                    && self.running.as_ref().is_some_and(|r| !r.pass.measuring()) =>
             {
                 let requested = self.requested;
                 let Some(r) = self.running.as_mut() else {
@@ -243,11 +243,11 @@ impl ApplicationHandler for App<'_> {
                 };
                 let window = r.window.clone();
                 let step = r.pass.step(&mut r.renderer, || window.pre_present_notify());
-                let measuring = r.pass.measuring;
+                let measuring = r.pass.measuring();
                 match step {
                     Step::Drawn => window.request_redraw(),
                     Step::Done => {
-                        let samples = std::mem::take(&mut r.pass.samples);
+                        let samples = r.pass.take_samples();
                         self.finish(event_loop, Outcome::Measured(samples));
                     }
                     Step::Failed(e) => self.abort(event_loop, e),

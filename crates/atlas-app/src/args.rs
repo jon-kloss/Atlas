@@ -1,5 +1,6 @@
 //! Command-line options of the shell.
 
+use crate::bench::{BenchArgs, BenchFlags};
 use crate::layout::LayoutSetting;
 
 /// How the native map and the webview are stacked in the window.
@@ -26,7 +27,7 @@ impl Layering {
 }
 
 /// Parsed command line.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Options {
     /// Print the overlay-check facts at start-up and frame counts every few
     /// seconds, so a run on a real machine reports what it configured.
@@ -43,12 +44,17 @@ pub struct Options {
     /// Let the self-test attempt a capture even where it may prompt for
     /// permission (macOS screen recording). Diagnostic only.
     pub self_test_capture: bool,
+    /// `--bench shell-frame`: fly the scripted camera path inside the shell
+    /// and write a report instead of running interactively (#14).
+    pub bench: Option<BenchArgs>,
 }
 
 pub const USAGE: &str = "\
 usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                  [--layout auto|overlay|docked] [--debug-opaque-page]
                  [--self-test-capture]
+       atlas-app --bench shell-frame --host-label <label> [--buildings N]
+                 [--seed S] [--frames N] [--out <dir>] [--layering child|content]
 
   --overlay-check         print window, webview and surface facts at start-up
                           and frame counts every 5 seconds (to stderr)
@@ -66,6 +72,17 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
   --self-test-capture     on macOS, capture the window for the self-test even
                           without screen-recording permission (may prompt;
                           diagnostic only)
+  --bench shell-frame     fly the scripted camera path of `atlas-bench frame`
+                          inside the shell, twice (idle web layer, then one
+                          panel animating), write <label>-shell-frame.json and
+                          exit. Always measures the overlay layout with vsync
+                          off; no layout or self-test flag applies
+  --host-label <label>    machine label for the report (1 to 32 of a-z 0-9 -);
+                          never the real host name. Needed with --bench
+  --buildings N           buildings in the synthetic city (default 1000000)
+  --seed S                city seed, decimal or 0x hex (default: the generator's)
+  --frames N              frames per pass over the path (default 3600)
+  --out <dir>             report folder (default docs/reports/m0)
   -h, --help              show this help";
 
 impl Options {
@@ -78,6 +95,7 @@ impl Options {
         S: AsRef<str>,
     {
         let mut options = Self::default();
+        let mut bench = BenchFlags::default();
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let arg = arg.as_ref();
@@ -105,9 +123,13 @@ impl Options {
                 _ if arg.starts_with("--layering=") => {
                     options.layering = parse_layering(&arg["--layering=".len()..])?;
                 }
+                _ if bench.take(arg, &mut args)? => {}
                 _ if arg.starts_with("-psn_") => {}
                 _ => return Err(format!("unknown argument: {arg}")),
             }
+        }
+        if !options.help {
+            options.bench = bench.finish(&options)?;
         }
         Ok(options)
     }

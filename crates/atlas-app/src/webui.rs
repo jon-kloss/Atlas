@@ -53,6 +53,8 @@ pub struct PageConfig {
     pub region: Region,
     pub self_test: bool,
     pub opaque_page: bool,
+    /// `--bench shell-frame`: one panel animates continuously (#14).
+    pub bench_busy: bool,
     /// `None` while the layout is still being decided.
     pub choice: Option<LayoutChoice>,
 }
@@ -66,6 +68,7 @@ impl PageConfig {
             region: Region::Full,
             self_test: true,
             opaque_page,
+            bench_busy: false,
             choice: None,
         }
     }
@@ -78,8 +81,16 @@ impl PageConfig {
             region,
             self_test: false,
             opaque_page,
+            bench_busy: false,
             choice: Some(choice.clone()),
         }
+    }
+
+    /// The same page with the bench's animated panel on or off.
+    #[must_use]
+    pub const fn with_bench_busy(mut self, busy: bool) -> Self {
+        self.bench_busy = busy;
+        self
     }
 
     /// The configuration as a JSON object literal.
@@ -94,6 +105,7 @@ impl PageConfig {
             "region": self.region.as_str(),
             "selfTest": self.self_test,
             "opaquePage": self.opaque_page,
+            "benchBusy": self.bench_busy,
             "reason": reason,
             "detail": detail,
             "notice": notice,
@@ -168,6 +180,23 @@ mod tests {
         let v = parse(&PageConfig::decided(&choice, Region::Inspector, false).init_script());
         assert_eq!(v["reason"], "forced");
         assert_eq!(v["notice"], false);
+    }
+
+    #[test]
+    fn bench_busy_is_off_unless_asked() {
+        let choice = LayoutChoice {
+            mode: LayoutMode::Overlay,
+            reason: LayoutReason::Forced("--bench shell-frame".into()),
+        };
+        let page = PageConfig::decided(&choice, Region::Full, false);
+        assert_eq!(parse(&page.init_script())["benchBusy"], false);
+        assert_eq!(
+            parse(&PageConfig::self_test(false).init_script())["benchBusy"],
+            false
+        );
+        let busy = page.with_bench_busy(true).update_script();
+        assert_eq!(parse(&busy)["benchBusy"], true);
+        assert_eq!(parse(&busy)["layout"], "overlay");
     }
 
     #[test]
