@@ -874,6 +874,22 @@ pub fn build(inputs: &Inputs) -> Gate {
         if l.report.suite == "selftest" {
             continue;
         }
+        // A diagnostic input run (non-default options, #50) never fills a row.
+        if crate::suites::input::is_diagnostic(&l.report) {
+            ignored.push(format!(
+                "{} (diagnostic input run: {}; not a gate run)",
+                l.file,
+                l.report.params["diagnostic"]
+                    .as_array()
+                    .map(|d| d
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "))
+                    .unwrap_or_default()
+            ));
+            continue;
+        }
         if inputs.hosts.role(&l.report.host_label).is_some() {
             counted.push(l);
         } else {

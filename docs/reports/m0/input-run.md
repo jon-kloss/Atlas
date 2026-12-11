@@ -67,7 +67,7 @@ Bench mode forces overlay layout (decision 0009), and `--layout docked` is refus
 
 The terminal prints one line per measurement, then `wrote .../<label>-input.json`. Paste the printed lines into the pull request or report.
 
-Options: `--real-secs N` (0 skips the real-input part), `--synthetic N` per kind (fewer than 10,000 gives no verdict), `--buildings N`, `--out DIR`.
+Options: `--real-secs N` (0 skips the real-input part), `--synthetic N` per kind (fewer than 10,000 gives no verdict), `--buildings N`, `--out DIR`, `--input-present-mode vsync|no-vsync` (default `vsync`; `no-vsync` is a diagnostic run, see "Finding the cause" below).
 
 ## What the report holds
 
@@ -80,6 +80,30 @@ Options: `--real-secs N` (0 skips the real-input part), `--synthetic N` per kind
 - `main_thread_share.<transport>` and `params.transports.<t>.end_point`: whether the transport handler itself ran on the main thread (end point = enqueue on arrival) or the main thread picked the event up from another thread (WebSocket).
 - `params.transports.<t>.paths`: how the records actually arrived, counted in Rust: `fetch`, `post-message` or `websocket`. For `invoke` it must be all `fetch`, for `post-message` all `post-message`.
 - `params.frames_drawn` and `run_secs`: the scene was rendering throughout.
+
+- **Diagnostics (#50), no verdicts.** `main_loop.<t>.<phase>`: main-thread time per pass of the render loop (`select`, `acquire` = getting the surface texture, where a vsync-paced loop waits for the display, `encode` = encode and submit, `present`, `busy` = the whole pass, `between` = from one pass's end to the next's start). `frame_interval.<t>` and `refresh_hz_estimate.<t>` (1000 / p50 interval; the display rate only while `acquire_wait_share.<t>` is near 1). `frame_overlap.<t>.<source>`: per event, how much of its measured span the main thread spent inside a pass; `acquire_overlap` the part inside acquire; `outside_frame` the rest. `process_wait.websocket.<source>`: reader thread to main-thread enqueue. `params.present_mode` is the surface's present mode (`Fifo` = vsync) and `params.input_present_mode` the option given. For the IPC transports the moment an event reaches the process cannot be observed (the first Rust code to see it already runs on the main thread), so only the overlap with passes is given.
+
+## Finding the cause of a failed input row (#50)
+
+Two runs of the same bundled build, one after the other, window in front, hands off during the synthetic bursts (`--real-secs 0` skips the real-input part):
+
+```
+# macOS, from the repository root
+target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0
+target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0 --input-present-mode no-vsync
+```
+
+The first is a normal gate run (`m1-mac-input.json`). The second presents without waiting for the display (`Immediate`). It is a **diagnostic run**: the report says so in its first note and in `params.diagnostic`, it is written as `m1-mac-input-no-vsync.json` so it never replaces the gate run, and `atlas-bench gate` lists it under "Reports ignored" and never uses it for a row. Do not commit a diagnostic report as a gate result.
+
+How to read the pair, transport `invoke`:
+
+| What the runs show | Means |
+| --- | --- |
+| vsync run: `main_loop.invoke.acquire` p50 close to one refresh (8.3 ms at 120 Hz), `acquire_wait_share` near 1, `frame_overlap.invoke.synthetic` close to the latency at p50 and p99; no-vsync run: latency p99 falls to about the pass's CPU time (around 1 ms) | The main thread waits for the display inside acquire and forwarded events wait for it. The swap-chain fix planned in #50 addresses exactly this |
+| vsync run: the wait is in `present` or `encode` instead of `acquire` | Same cause, a different phase; tell the orchestrator which |
+| `frame_overlap` small against the latency, `outside_frame` large, and the no-vsync run no better | The main thread is not the cause; the delay is in the webview or the IPC path. Report it; the fix above would not help |
+
+The error bound (`error.<t>`) stays about 3.4 ms while the page timer step is 1 ms (WebKit without cross-origin isolation), so on macOS a p99 below about 0.6 ms is needed for a pass; anything between that and 7.4 ms reads INCONCLUSIVE, whatever the fix does.
 
 ## Transports
 

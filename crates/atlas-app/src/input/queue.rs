@@ -80,6 +80,10 @@ pub struct Stamped {
     pub t_rust: f64,
     /// The transport handler ran on the main thread (enqueue on arrival).
     pub on_main_thread: bool,
+    /// [`Clock`] time the transport's own thread received it, ms, for a
+    /// message staged off the main thread; `None` when the handler that
+    /// received it was already on the main thread (#50).
+    pub t_arrive: Option<f64>,
 }
 
 /// What [`InputQueue::push`] did.
@@ -101,7 +105,7 @@ pub struct InputQueue {
     main: ThreadId,
     clock: Clock,
     ready: Mutex<VecDeque<Stamped>>,
-    staged: Mutex<Vec<(InputMessage, Path)>>,
+    staged: Mutex<Vec<(InputMessage, Path, f64)>>,
     /// Every stamped event, kept for `--bench input` only.
     log: Mutex<Option<Vec<Stamped>>>,
     /// [`Clock`] time of the last push, ms, as `f64` bits.
@@ -141,13 +145,13 @@ impl InputQueue {
 
     /// Accepts one message from a transport, from any thread.
     pub fn push(&self, msg: InputMessage, path: Path) -> Pushed {
-        self.last_push
-            .store(self.clock.now_ms().to_bits(), Ordering::Relaxed);
+        let now = self.clock.now_ms();
+        self.last_push.store(now.to_bits(), Ordering::Relaxed);
         if self.on_main_thread() {
-            self.stamp(std::iter::once((msg, path)), true);
+            self.stamp(std::iter::once((msg, path, None)));
             Pushed::Ready
         } else {
-            lock(&self.staged).push((msg, path));
+            lock(&self.staged).push((msg, path, now));
             Pushed::Staged
         }
     }
@@ -160,20 +164,24 @@ impl InputQueue {
         }
         let staged = std::mem::take(&mut *lock(&self.staged));
         if !staged.is_empty() {
-            self.stamp(staged, false);
+            self.stamp(staged.into_iter().map(|(m, p, t)| (m, p, Some(t))));
         }
     }
 
-    fn stamp(&self, msgs: impl IntoIterator<Item = (InputMessage, Path)>, on_main_thread: bool) {
+    /// Stamps messages into the ready queue. `t_arrive` is `Some` for a
+    /// message another thread received; `None` means this handler is on the
+    /// main thread.
+    fn stamp(&self, msgs: impl IntoIterator<Item = (InputMessage, Path, Option<f64>)>) {
         let t_rust = self.clock.now_ms();
         let mut ready = lock(&self.ready);
         let mut log = lock(&self.log);
-        for (msg, path) in msgs {
+        for (msg, path, t_arrive) in msgs {
             let s = Stamped {
                 msg,
                 path,
                 t_rust,
-                on_main_thread,
+                on_main_thread: t_arrive.is_none(),
+                t_arrive,
             };
             if ready.len() >= MAX_READY {
                 ready.pop_front();
@@ -234,6 +242,7 @@ mod tests {
         q.drain(&mut out);
         assert_eq!(out.len(), 1);
         assert!(out[0].on_main_thread);
+        assert_eq!(out[0].t_arrive, None);
         assert_eq!(out[0].path, Path::Fetch);
         assert!(out[0].t_rust >= 0.0);
         assert_eq!(q.take_log().len(), 1);
@@ -262,6 +271,8 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert!(!out[0].on_main_thread);
         assert_eq!(out[0].msg.seq, 7);
+        let arrived = out[0].t_arrive.expect("staged events keep their arrival");
+        assert!(arrived <= out[0].t_rust);
     }
 
     #[test]

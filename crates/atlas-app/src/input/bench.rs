@@ -5,13 +5,13 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::Result;
 use atlas_bench::suites::input::{
-    Arrival, ClockSample, EventKind, InputRun, Source, TransportRun, build_report,
+    Arrival, ClockSample, EventKind, FrameSpan, InputRun, Source, TransportRun, build_report,
 };
 use atlas_bench::{Context, Verdict};
 use serde::Deserialize;
@@ -29,6 +29,60 @@ pub const REAL_SECS: u32 = 20;
 /// Default city in bench mode (#12: measure while the 1,000,000-building
 /// city renders).
 pub const BENCH_BUILDINGS: u32 = 1_000_000;
+
+/// Most passes a [`FrameLog`] keeps between takes; later ones are dropped,
+/// so a run that spins without vsync stays bounded (about 64 MB).
+pub const MAX_FRAME_SPANS: usize = 1_000_000;
+
+/// The render loop's passes and the present mode, kept while `--bench
+/// input` runs (#50). The shell records; the bench takes them per transport.
+#[derive(Default)]
+pub struct FrameLog {
+    spans: Mutex<Option<Vec<FrameSpan>>>,
+    present_mode: Mutex<Option<String>>,
+}
+
+impl FrameLog {
+    /// Starts keeping passes.
+    pub fn start(&self) {
+        *lock(&self.spans) = Some(Vec::new());
+    }
+
+    /// Whether passes are being kept.
+    #[must_use]
+    pub fn active(&self) -> bool {
+        lock(&self.spans).is_some()
+    }
+
+    pub fn record(&self, span: FrameSpan) {
+        if let Some(v) = lock(&self.spans).as_mut()
+            && v.len() < MAX_FRAME_SPANS
+        {
+            v.push(span);
+        }
+    }
+
+    /// The passes since the last take; keeping continues.
+    pub fn take(&self) -> Vec<FrameSpan> {
+        lock(&self.spans)
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    pub fn set_present_mode(&self, mode: Option<String>) {
+        *lock(&self.present_mode) = mode;
+    }
+
+    #[must_use]
+    pub fn present_mode(&self) -> Option<String> {
+        lock(&self.present_mode).clone()
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// One group of page-side numbers.
 #[derive(Clone, Debug, Deserialize)]
@@ -63,6 +117,11 @@ pub struct Bench {
     pub buildings: u32,
     pub layering: &'static str,
     pub frames: Arc<AtomicU64>,
+    pub frame_log: Arc<FrameLog>,
+    /// `--input-present-mode` as given.
+    pub input_present_mode: &'static str,
+    /// Non-default options of this run (#50); empty for a gate run.
+    pub diagnostic: Vec<String>,
     started: Instant,
     parts: Vec<TransportRun>,
 }
@@ -86,9 +145,33 @@ impl Bench {
             buildings,
             layering,
             frames,
+            frame_log: Arc::default(),
+            input_present_mode: "vsync",
+            diagnostic: Vec::new(),
             started: Instant::now(),
             parts: Vec::new(),
         }
+    }
+
+    /// Takes the render loop's passes from `log` (#50).
+    #[must_use]
+    pub fn with_frame_log(mut self, log: Arc<FrameLog>) -> Self {
+        self.frame_log = log;
+        self
+    }
+
+    /// Records the run's options. Any non-default one makes it a diagnostic
+    /// run: marked in the report, written beside the gate run's file, and
+    /// ignored by the gate (#50).
+    #[must_use]
+    pub fn with_run_mode(
+        mut self,
+        input_present_mode: &'static str,
+        diagnostic: Vec<String>,
+    ) -> Self {
+        self.input_present_mode = input_present_mode;
+        self.diagnostic = diagnostic;
+        self
     }
 
     /// The `bench` part of the `input_config` reply.
@@ -106,7 +189,9 @@ impl Bench {
     /// Records one transport: the page's numbers plus the events the queue
     /// logged that claim this transport.
     pub fn add_part(&mut self, id: TransportId, part: BenchPart, log: &[Stamped]) {
-        self.parts.push(transport_run(id, part, log));
+        let mut run = transport_run(id, part, log);
+        run.frames = self.frame_log.take();
+        self.parts.push(run);
     }
 
     /// Writes the report and prints one line per measurement.
@@ -119,9 +204,13 @@ impl Bench {
             synthetic_rate_hz: SYNTHETIC_RATE_HZ,
             frames_drawn: self.frames.load(Ordering::Relaxed),
             run_secs: self.started.elapsed().as_secs_f64(),
+            present_mode: self.frame_log.present_mode(),
+            input_present_mode: self.input_present_mode.to_owned(),
+            diagnostic: self.diagnostic.clone(),
         };
         let report = build_report(&self.ctx, &run);
-        let path = report.write(&self.out)?;
+        let variant = (!self.diagnostic.is_empty()).then(|| self.diagnostic.join("-"));
+        let path = report.write_variant(&self.out, variant.as_deref())?;
         for m in &report.measurements {
             let shown = ["latency.", "lost.", "rtt_half.", "error."];
             if !shown.iter().any(|p| m.id.starts_with(p)) {
@@ -137,6 +226,12 @@ impl Bench {
                 Some(e) => println!("{tag} {} = {:.3} ± {e:.3} {}", m.id, m.value, m.unit),
                 None => println!("{tag} {} = {:.3} {}", m.id, m.value, m.unit),
             }
+        }
+        if !self.diagnostic.is_empty() {
+            println!(
+                "DIAGNOSTIC RUN ({}): not a gate run; the gate ignores this report",
+                self.diagnostic.join(", ")
+            );
         }
         println!("wrote {}", path.display());
         Ok(())
@@ -157,6 +252,7 @@ pub fn transport_run(id: TransportId, part: BenchPart, log: &[Stamped]) -> Trans
                 t_js: s.msg.t_js,
                 t_rust: s.t_rust,
                 on_main_thread: s.on_main_thread,
+                t_arrive: s.t_arrive,
             }
         })
         .collect();
@@ -182,6 +278,7 @@ pub fn transport_run(id: TransportId, part: BenchPart, log: &[Stamped]) -> Trans
         sent,
         paths,
         real_secs: part.real_secs,
+        frames: Vec::new(),
     }
 }
 
@@ -216,6 +313,7 @@ mod tests {
                 path,
                 t_rust: 106.0,
                 on_main_thread: true,
+                t_arrive: None,
             }
         };
         let log = [
@@ -257,6 +355,13 @@ mod tests {
             "child",
             Arc::new(AtomicU64::new(3)),
         );
+        b.frame_log.start();
+        b.frame_log.set_present_mode(Some("Fifo".into()));
+        b.frame_log.record(FrameSpan {
+            start: 1.0,
+            end: 2.0,
+            ..FrameSpan::default()
+        });
         let part: BenchPart = serde_json::from_value(json!({
             "transport": "invoke", "timerStepMs": 1.0, "crossOriginIsolated": false,
             "clock": [[0.0, 10.0, 1.0]], "rtt": [], "sent": [], "realSecs": 0.0
@@ -268,6 +373,59 @@ mod tests {
         let r: atlas_bench::Report = serde_json::from_str(&text).unwrap();
         assert_eq!(r.suite, "input");
         assert_eq!(r.params["frames_drawn"], 3);
+        assert_eq!(r.params["present_mode"], "Fifo");
+        assert!(
+            r.measurements
+                .iter()
+                .any(|m| m.id == "main_loop.invoke.busy")
+        );
+        assert!(b.frame_log.take().is_empty(), "the part took the passes");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn frame_log_is_bounded_and_off_until_started() {
+        let log = FrameLog::default();
+        log.record(FrameSpan::default());
+        assert!(!log.active());
+        assert!(log.take().is_empty());
+        log.start();
+        for _ in 0..MAX_FRAME_SPANS + 5 {
+            log.record(FrameSpan::default());
+        }
+        assert_eq!(log.take().len(), MAX_FRAME_SPANS);
+        log.record(FrameSpan::default());
+        assert_eq!(log.take().len(), 1, "taking makes room again");
+    }
+
+    /// A diagnostic run never overwrites the gate run's file and says what
+    /// it is (#50).
+    #[test]
+    fn diagnostic_run_is_written_beside_the_gate_run() {
+        let dir = std::env::temp_dir().join(format!("atlas-app-diag-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut b = Bench::new(
+            Context::new("test").unwrap(),
+            dir.clone(),
+            0,
+            10,
+            1_000,
+            "child",
+            Arc::new(AtomicU64::new(3)),
+        )
+        .with_run_mode("no-vsync", vec!["no-vsync".into()]);
+        let part: BenchPart = serde_json::from_value(json!({
+            "transport": "invoke", "timerStepMs": 1.0, "crossOriginIsolated": false,
+            "clock": [[0.0, 10.0, 1.0]], "rtt": [], "sent": [], "realSecs": 0.0
+        }))
+        .unwrap();
+        b.add_part(TransportId::Invoke, part, &[]);
+        b.finish().unwrap();
+        assert!(!dir.join("test-input.json").exists());
+        let text = std::fs::read_to_string(dir.join("test-input-no-vsync.json")).unwrap();
+        let r: atlas_bench::Report = serde_json::from_str(&text).unwrap();
+        assert!(atlas_bench::suites::input::is_diagnostic(&r));
+        assert_eq!(r.params["input_present_mode"], "no-vsync");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

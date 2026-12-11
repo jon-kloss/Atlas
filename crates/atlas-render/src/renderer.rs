@@ -256,6 +256,13 @@ pub struct FrameStats {
     /// `std::time::Instant` on native targets and `performance.now()` on
     /// WebAssembly, whose resolution the browser sets.
     pub cpu_encode_ms: f64,
+    /// Time spent getting the surface texture, in milliseconds. With vsync
+    /// this is where a thread that draws faster than the display waits
+    /// (#50). Zero for an offscreen target.
+    pub acquire_ms: f64,
+    /// Time spent presenting the surface texture (and reconfiguring the
+    /// surface when acquiring asked for it), in milliseconds.
+    pub present_ms: f64,
     /// `Some` when nothing was drawn; the counts above are then zero.
     pub skipped: Option<FrameSkip>,
 }
@@ -1287,10 +1294,17 @@ impl Renderer {
     /// Batches with an unknown buffer, an empty range, or a range past the
     /// end of their buffer are skipped and not counted.
     pub fn render(&mut self, camera: &MapCamera, batches: &[BuildingBatch]) -> FrameStats {
+        let acquire_clock = Stopwatch::start();
         let acquired = match self.acquire() {
             Ok(a) => a,
-            Err(skip) => return FrameStats::skipped(skip),
+            Err(skip) => {
+                // A timed-out or occluded acquire can be the long wait (#50).
+                let mut stats = FrameStats::skipped(skip);
+                stats.acquire_ms = acquire_clock.ms();
+                return stats;
+            }
         };
+        let acquire_ms = acquire_clock.ms();
         let view = acquired.view.clone();
 
         let clock = Stopwatch::start();
@@ -1441,8 +1455,11 @@ impl Renderer {
                 });
         }
         stats.cpu_encode_ms = clock.ms();
+        stats.acquire_ms = acquire_ms;
 
+        let present_clock = Stopwatch::start();
         self.finish(acquired);
+        stats.present_ms = present_clock.ms();
         stats
     }
 
@@ -1534,10 +1551,17 @@ impl Renderer {
     /// ground, no buildings. The desktop shell's compositing self-test uses
     /// it to show a colour it can recognise in a capture of the window.
     pub fn render_solid(&mut self, srgb: [u8; 3]) -> FrameStats {
+        let acquire_clock = Stopwatch::start();
         let acquired = match self.acquire() {
             Ok(a) => a,
-            Err(skip) => return FrameStats::skipped(skip),
+            Err(skip) => {
+                // A timed-out or occluded acquire can be the long wait (#50).
+                let mut stats = FrameStats::skipped(skip);
+                stats.acquire_ms = acquire_clock.ms();
+                return stats;
+            }
         };
+        let acquire_ms = acquire_clock.ms();
         let clock = Stopwatch::start();
         let [r, g, b] = if self.encode_srgb {
             srgb.map(|c| f64::from(c) / 255.0)
@@ -1566,11 +1590,14 @@ impl Renderer {
             multiview_mask: None,
         }));
         self.queue.submit([encoder.finish()]);
-        let stats = FrameStats {
+        let mut stats = FrameStats {
             cpu_encode_ms: clock.ms(),
+            acquire_ms,
             ..FrameStats::default()
         };
+        let present_clock = Stopwatch::start();
         self.finish(acquired);
+        stats.present_ms = present_clock.ms();
         stats
     }
 
