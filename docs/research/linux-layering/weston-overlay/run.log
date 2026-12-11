@@ -1,0 +1,25 @@
+
+(linux_layering:28699): Gdk-CRITICAL **: 22:17:11.829: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+linux_layering: display_server=wayland route=gtk-overlay-copy layout=overlay
+libEGL warning: failed to get driver name for fd -1
+
+libEGL warning: MESA-LOADER: failed to retrieve device information
+
+libEGL warning: failed to get driver name for fd -1
+
+MESA: error: ZINK: failed to choose pdev
+libEGL warning: egl: failed to create dri2 screen
+
+(linux_layering:28699): Gdk-CRITICAL **: 22:17:11.977: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+linux_layering: adapter="llvmpipe (LLVM 20.1.2, 256 bits)" backend=Vulkan device_type=Cpu
+
+(linux_layering:28699): Gdk-CRITICAL **: 22:17:12.102: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+linux_layering: frames=34 size=1280x800 avg render_ms=0.25 readback_ms=49.99 copy_ms=2.89 (software renderer, not a measurement)
+linux_layering: frames=29 size=1280x800 avg render_ms=0.22 readback_ms=48.11 copy_ms=3.10 (software renderer, not a measurement)
+linux_layering: self-capture written to docs/research/linux-layering/weston-overlay/self-capture.png
+linux_layering: self-capture 1280x800 map=Some([7, 11, 24]) middle=Some([75, 59, 33]) patch=Some([255, 0, 255]) (patch expected [255, 0, 255])
+linux_layering: frames=28 size=1280x800 avg render_ms=0.24 readback_ms=49.23 copy_ms=3.09 (software renderer, not a measurement)
+linux_layering: frames=29 size=1280x800 avg render_ms=0.23 readback_ms=47.36 copy_ms=2.82 (software renderer, not a measurement)
+linux_layering: resized to 1000x700 (logical)
+linux_layering: frames=29 size=1000x700 avg render_ms=0.23 readback_ms=47.73 copy_ms=3.18 (software renderer, not a measurement)
+linux_layering: frames=32 size=1000x700 avg render_ms=0.22 readback_ms=46.44 copy_ms=1.71 (software renderer, not a measurement)

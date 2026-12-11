@@ -1,0 +1,29 @@
+
+(linux_layering:29130): Gdk-CRITICAL **: 22:18:10.987: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+linux_layering: display_server=wayland route=gtk-overlay-copy layout=docked
+libEGL warning: failed to get driver name for fd -1
+
+libEGL warning: MESA-LOADER: failed to retrieve device information
+
+libEGL warning: failed to get driver name for fd -1
+
+MESA: error: ZINK: failed to choose pdev
+libEGL warning: egl: failed to create dri2 screen
+
+(linux_layering:29130): Gdk-CRITICAL **: 22:18:11.162: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+
+(linux_layering:29130): Gdk-CRITICAL **: 22:18:11.167: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+linux_layering: adapter="llvmpipe (LLVM 20.1.2, 256 bits)" backend=Vulkan device_type=Cpu
+linux_layering: docked panels placed for 1280x800
+
+(linux_layering:29130): Gdk-CRITICAL **: 22:18:11.332: gdk_seat_get_keyboard: assertion 'GDK_IS_SEAT (seat)' failed
+linux_layering: frames=29 size=1280x800 avg render_ms=0.26 readback_ms=54.24 copy_ms=3.14 (software renderer, not a measurement)
+linux_layering: frames=28 size=1280x800 avg render_ms=0.24 readback_ms=52.00 copy_ms=2.80 (software renderer, not a measurement)
+linux_layering: self-capture written to docs/research/linux-layering/weston-docked/self-capture.png
+linux_layering: self-capture 1280x800 map=Some([7, 11, 24]) middle=Some([214, 148, 0]) patch=Some([255, 0, 255]) (patch expected [255, 0, 255])
+linux_layering: frames=28 size=1280x800 avg render_ms=0.23 readback_ms=50.45 copy_ms=2.69 (software renderer, not a measurement)
+linux_layering: frames=27 size=1280x800 avg render_ms=0.25 readback_ms=51.66 copy_ms=2.98 (software renderer, not a measurement)
+linux_layering: frames=26 size=1280x800 avg render_ms=0.26 readback_ms=54.24 copy_ms=3.31 (software renderer, not a measurement)
+linux_layering: resized to 1000x700 (logical)
+linux_layering: docked panels placed for 1000x700
+linux_layering: frames=29 size=1000x700 avg render_ms=0.26 readback_ms=50.69 copy_ms=1.88 (software renderer, not a measurement)
