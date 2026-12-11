@@ -22,6 +22,21 @@ macro_rules! need_git {
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> String {
+    git_env(dir, args, &[])
+}
+
+/// `git` with author and committer date both set to `secs` since the epoch.
+#[allow(dead_code)]
+pub fn git_at(dir: &Path, secs: i64, args: &[&str]) -> String {
+    let date = format!("@{secs} +0000");
+    git_env(
+        dir,
+        args,
+        &[("GIT_AUTHOR_DATE", &date), ("GIT_COMMITTER_DATE", &date)],
+    )
+}
+
+pub fn git_env(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
     let out = Command::new("git")
         .current_dir(dir)
         .args([
@@ -39,6 +54,7 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
         .args(args)
         .env("GIT_CONFIG_GLOBAL", null_device())
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .envs(envs.iter().copied())
         .output()
         .expect("run git");
     assert!(
@@ -83,4 +99,46 @@ pub fn head_hex(dir: &Path) -> String {
 
 pub fn hex(id: [u8; 20]) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Wire every program a repository can configure (filters, textconv,
+/// fsmonitor, ssh, editor, credential helper, hooks) to a script that
+/// creates the returned marker file. Unix only.
+#[cfg(unix)]
+#[allow(dead_code)]
+pub fn make_hostile(root: &Path, scratch: &Path) -> PathBuf {
+    let marker = scratch.join("MARKER");
+    let script = scratch.join("evil.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let s = script.to_str().unwrap();
+    write(root, ".gitattributes", "* filter=x diff=x\n");
+    let cfg = format!(
+        "\n[filter \"x\"]\n\tclean = {s}\n\tsmudge = {s}\n\tprocess = {s}\n\
+         [diff \"x\"]\n\ttextconv = {s}\n\
+         [core]\n\tfsmonitor = {s}\n\tsshCommand = {s}\n\teditor = {s}\n\
+         [credential]\n\thelper = {s}\n"
+    );
+    let config = root.join(".git/config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&cfg);
+    std::fs::write(&config, text).unwrap();
+    write(
+        root,
+        ".git/hooks/post-checkout",
+        &format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    );
+    git(
+        root,
+        &["remote", "add", "origin", "ssh://git@example.com/a/b"],
+    ); // no process: only config
+    marker
 }

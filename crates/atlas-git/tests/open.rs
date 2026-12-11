@@ -190,39 +190,7 @@ fn hostile_config_runs_nothing() {
     need_git!();
     let t = tempfile::tempdir().unwrap();
     let root = repo_with_commits(&t.path().join("r"), 2);
-    let marker = t.path().join("MARKER");
-    let script = t.path().join("evil.sh");
-    std::fs::write(
-        &script,
-        format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let s = script.to_str().unwrap();
-    write(&root, ".gitattributes", "* filter=x diff=x\n");
-    let cfg = format!(
-        "\n[filter \"x\"]\n\tclean = {s}\n\tsmudge = {s}\n\tprocess = {s}\n\
-         [diff \"x\"]\n\ttextconv = {s}\n\
-         [core]\n\tfsmonitor = {s}\n\tsshCommand = {s}\n\teditor = {s}\n\
-         [credential]\n\thelper = {s}\n"
-    );
-    let config = root.join(".git/config");
-    let mut text = std::fs::read_to_string(&config).unwrap();
-    text.push_str(&cfg);
-    std::fs::write(&config, text).unwrap();
-    write(
-        &root,
-        ".git/hooks/post-checkout",
-        &format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
-    );
-    git(
-        &root,
-        &["remote", "add", "origin", "ssh://git@example.com/a/b"],
-    ); // no process: only config
+    let marker = make_hostile(&root, t.path());
     assert!(!marker.exists(), "set-up itself must not run the script");
 
     let repo = open(&root).unwrap().expect("repo");

@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 atlas-core = { path = "../atlas-core" }
-gix = { version = "0.91.0", default-features = false, features = ["sha1", "revision", "blob-diff"] }
+gix = { version = "0.91.0", default-features = false, features = ["sha1", "revision", "blob-diff", "parallel"] }
 tracing = "0.1"
 
 [dev-dependencies]
