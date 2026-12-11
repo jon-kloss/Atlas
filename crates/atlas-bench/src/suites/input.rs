@@ -223,6 +223,39 @@ pub struct Arrival {
     /// stamp is the enqueue on arrival. Otherwise it is the main thread
     /// picking the event up from the transport's thread.
     pub on_main_thread: bool,
+    /// Rust clock when the event reached the process, ms, where the shell can
+    /// see it: the WebSocket reader thread. `None` for the IPC paths, whose
+    /// handler is the first Rust code to see the event (#50).
+    #[serde(default)]
+    pub t_arrive: Option<f64>,
+}
+
+/// One pass of the shell's render loop on the main thread, Rust clock ms
+/// (#50). Informational: it says where the main thread was while forwarded
+/// events waited for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FrameSpan {
+    /// The loop pass started (before input was drained).
+    pub start: f64,
+    /// The pass ended.
+    pub end: f64,
+    /// Level-of-detail selection, ms.
+    pub select_ms: f64,
+    /// Getting the surface texture started, Rust clock ms; `None` when the
+    /// pass drew nothing.
+    pub acquire_start: Option<f64>,
+    /// Getting the surface texture, ms.
+    pub acquire_ms: f64,
+    /// Uniforms, encoding and submit, ms.
+    pub encode_ms: f64,
+    /// Presenting, ms.
+    pub present_ms: f64,
+}
+
+impl FrameSpan {
+    fn acquire(&self) -> Option<(f64, f64)> {
+        self.acquire_start.map(|a| (a, a + self.acquire_ms))
+    }
 }
 
 /// One transport's share of a run.
@@ -244,6 +277,8 @@ pub struct TransportRun {
     pub paths: BTreeMap<String, u64>,
     /// Real-input period the user was asked for, seconds.
     pub real_secs: f64,
+    /// The render loop's passes while this transport ran, in time order.
+    pub frames: Vec<FrameSpan>,
 }
 
 /// A whole `--bench input` run.
@@ -258,6 +293,8 @@ pub struct InputRun {
     /// busy.
     pub frames_drawn: u64,
     pub run_secs: f64,
+    /// The surface's present mode (`Fifo` is vsync), when a renderer ran.
+    pub present_mode: Option<String>,
 }
 
 fn budget() -> Budget {
@@ -395,6 +432,7 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
             }
         }
 
+        diagnose(&mut r, t, &clock);
         r.notes.push(transport_note(t, &clock, error, main_share));
     }
     r.params = serde_json::json!({
@@ -406,6 +444,7 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
         "run_secs": run.run_secs,
         "min_events_for_verdict": MIN_EVENTS,
         "offset_window_ms": WINDOW_MS,
+        "present_mode": run.present_mode,
         "transports": per_transport,
     });
     r.notes.push(
@@ -432,12 +471,170 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
          is NOT an upper bound."
             .into(),
     );
+    if run.transports.iter().any(|t| !t.frames.is_empty()) {
+        r.notes.push(DIAGNOSTIC_NOTE.into());
+    }
     r.notes.push(
         "error = max half round trip of the clock-offset estimates + 2 x observed page timer \
          step + unexplained drift between offset windows."
             .into(),
     );
     r
+}
+
+/// What the #50 diagnostics mean. None of them has a budget.
+const DIAGNOSTIC_NOTE: &str = "Diagnostics (#50), no verdicts. main_loop.<transport>.<phase>: \
+    main-thread time per pass of the render loop, ms (select = level-of-detail selection, \
+    acquire = getting the surface texture, where a vsync-paced loop waits for the display, \
+    encode = uniforms, encoding and submit, present, busy = the whole pass, between = from the \
+    end of one pass to the start of the next: idle, or running event handlers). \
+    frame_interval.<transport>: start to start of passes that drew, ms; refresh_hz_estimate is \
+    1000 / its p50, the display rate only while acquire waits (acquire_wait_share near 1). \
+    frame_overlap.<transport>.<source>: per event, how much of its measured span (page stamp \
+    converted to the Rust clock, to the enqueue) the main thread spent inside a render-loop pass, \
+    ms; acquire_overlap is the part inside acquire; outside_frame is the rest of the span. If \
+    the main thread being busy explains the latency, frame_overlap is most of it. \
+    process_wait.<transport>.<source>: from the transport's own thread receiving the event to the \
+    main thread enqueueing it, ms (websocket only; the IPC paths' first Rust code is already on \
+    the main thread). Overlaps carry the same clock error as the latency.";
+
+/// Acquire time above which a pass counts as having waited for the display.
+const ACQUIRE_WAIT_MS: f64 = 0.5;
+
+/// Total length of `[a, b]` covered by `spans` (sorted by start, not
+/// overlapping each other).
+fn overlap(spans: &[(f64, f64)], a: f64, b: f64) -> f64 {
+    if b <= a {
+        return 0.0;
+    }
+    let first = spans.partition_point(|&(_, end)| end <= a);
+    spans[first..]
+        .iter()
+        .take_while(|&&(start, _)| start < b)
+        .map(|&(start, end)| (end.min(b) - start.max(a)).max(0.0))
+        .sum()
+}
+
+/// The #50 diagnostics for one transport: where the main thread spent each
+/// pass and how much of each event's span it spent there.
+fn diagnose(r: &mut Report, t: &TransportRun, clock: &ClockModel) {
+    let name = &t.transport;
+    let stat = |r: &mut Report, id: String, unit: &str, mut v: Vec<f64>| {
+        v.retain(|x| x.is_finite());
+        if let Some(stats) = Stats::from_samples(&mut v) {
+            r.measurements
+                .push(Measurement::new(&id, unit, stats.p99, None, Some(stats)));
+        }
+    };
+    if !t.frames.is_empty() {
+        let f = &t.frames;
+        type Phase = fn(&FrameSpan) -> f64;
+        let phases: [(&str, Phase); 5] = [
+            ("select", |s| s.select_ms),
+            ("acquire", |s| s.acquire_ms),
+            ("encode", |s| s.encode_ms),
+            ("present", |s| s.present_ms),
+            ("busy", |s| s.end - s.start),
+        ];
+        let drawn: Vec<&FrameSpan> = f.iter().filter(|s| s.acquire_start.is_some()).collect();
+        for (phase, get) in phases {
+            let v = if phase == "busy" {
+                f.iter().map(get).collect()
+            } else {
+                drawn.iter().map(|s| get(s)).collect()
+            };
+            stat(r, format!("main_loop.{name}.{phase}"), "ms", v);
+        }
+        // Main thread outside the loop: idle, or running event handlers.
+        stat(
+            r,
+            format!("main_loop.{name}.between"),
+            "ms",
+            f.windows(2).map(|w| w[1].start - w[0].end).collect(),
+        );
+        let intervals: Vec<f64> = drawn.windows(2).map(|w| w[1].start - w[0].start).collect();
+        let p50 = Stats::from_samples(&mut intervals.clone()).map(|s| s.p50);
+        stat(r, format!("frame_interval.{name}"), "ms", intervals);
+        if let Some(p50) = p50.filter(|p| *p > 0.0) {
+            r.measurements.push(Measurement::new(
+                &format!("refresh_hz_estimate.{name}"),
+                "Hz",
+                1000.0 / p50,
+                None,
+                None,
+            ));
+        }
+        if !drawn.is_empty() {
+            let waited = drawn
+                .iter()
+                .filter(|s| s.acquire_ms >= ACQUIRE_WAIT_MS)
+                .count();
+            r.measurements.push(Measurement::new(
+                &format!("acquire_wait_share.{name}"),
+                "ratio",
+                waited as f64 / drawn.len() as f64,
+                None,
+                None,
+            ));
+        }
+        r.measurements.push(Measurement::new(
+            &format!("main_loop_passes.{name}"),
+            "count",
+            f.len() as f64,
+            None,
+            None,
+        ));
+        let busy: Vec<(f64, f64)> = f.iter().map(|s| (s.start, s.end)).collect();
+        let acquire: Vec<(f64, f64)> = f.iter().filter_map(FrameSpan::acquire).collect();
+        for source in Source::ALL {
+            let spans: Vec<(f64, f64)> = t
+                .arrivals
+                .iter()
+                .filter(|a| a.source == source)
+                .filter_map(|a| {
+                    let lat = clock.latency_ms(a.t_js, a.t_rust)?;
+                    lat.is_finite().then_some((a.t_rust - lat, a.t_rust))
+                })
+                .collect();
+            if spans.is_empty() {
+                continue;
+            }
+            let key = format!("{name}.{}", source.as_str());
+            let in_frame: Vec<f64> = spans.iter().map(|&(a, b)| overlap(&busy, a, b)).collect();
+            let outside: Vec<f64> = spans
+                .iter()
+                .zip(&in_frame)
+                .map(|(&(a, b), o)| (b - a) - o)
+                .collect();
+            stat(r, format!("frame_overlap.{key}"), "ms", in_frame);
+            stat(
+                r,
+                format!("acquire_overlap.{key}"),
+                "ms",
+                spans
+                    .iter()
+                    .map(|&(a, b)| overlap(&acquire, a, b))
+                    .collect(),
+            );
+            stat(r, format!("outside_frame.{key}"), "ms", outside);
+        }
+    }
+    for source in Source::ALL {
+        let waits: Vec<f64> = t
+            .arrivals
+            .iter()
+            .filter(|a| a.source == source)
+            .filter_map(|a| a.t_arrive.map(|x| a.t_rust - x))
+            .collect();
+        if !waits.is_empty() {
+            stat(
+                r,
+                format!("process_wait.{name}.{}", source.as_str()),
+                "ms",
+                waits,
+            );
+        }
+    }
 }
 
 fn end_point(main_share: f64) -> &'static str {
@@ -599,6 +796,7 @@ mod tests {
                     t_js: t,
                     t_rust: t + delay,
                     on_main_thread: true,
+                    t_arrive: None,
                 }
             })
             .collect()
@@ -645,6 +843,7 @@ mod tests {
             synthetic_rate_hz: 1_000,
             frames_drawn: 1_800,
             run_secs: 30.0,
+            present_mode: Some("Fifo".into()),
         }
     }
 
@@ -753,6 +952,71 @@ mod tests {
         assert_eq!(r.params["transports"]["websocket"]["timer_step_ms"], 0.005);
         let back: Report = serde_json::from_str(&r.to_json().unwrap()).unwrap();
         assert_eq!(back, r);
+    }
+
+    #[test]
+    fn overlap_sums_the_covered_part() {
+        let spans = [(0.0, 2.0), (5.0, 8.0), (10.0, 11.0)];
+        assert_eq!(overlap(&spans, 1.0, 6.0), 2.0);
+        assert_eq!(overlap(&spans, 2.0, 5.0), 0.0);
+        assert_eq!(overlap(&spans, -1.0, 20.0), 6.0);
+        assert_eq!(overlap(&spans, 7.0, 7.5), 0.5);
+        assert_eq!(overlap(&spans, 6.0, 1.0), 0.0);
+        assert_eq!(overlap(&[], 0.0, 1.0), 0.0);
+    }
+
+    /// Events that wait for a main thread blocked in acquire: the overlap
+    /// with the passes, and with acquire, is most of the span.
+    #[test]
+    fn diagnostics_attribute_the_wait_to_the_blocked_pass() {
+        let ctx = Context::new("test").unwrap();
+        // Delay 3 ms; clock offset zero, half rtt 0.1.
+        let mut t = transport(3.0, 0.1, 0.005, 100);
+        // Passes every 8 ms: 0.5 ms of work, then 7 ms in acquire, 0.5 ms more.
+        let mut start = 0.0;
+        while start < 1_000.0 {
+            t.frames.push(FrameSpan {
+                start,
+                end: start + 8.0,
+                select_ms: 0.2,
+                acquire_start: Some(start + 0.5),
+                acquire_ms: 7.0,
+                encode_ms: 0.3,
+                present_ms: 0.1,
+            });
+            start += 8.0;
+        }
+        // One websocket-style arrival with a known process wait.
+        t.arrivals[0].t_arrive = Some(t.arrivals[0].t_rust - 2.5);
+        let r = build_report(&ctx, &run_of(t));
+        let o = get(&r, "frame_overlap.invoke.synthetic");
+        // The passes cover the whole timeline: the whole 3 ms span.
+        assert!((o.stats.as_ref().unwrap().p50 - 3.0).abs() < 1e-9);
+        let a = get(&r, "acquire_overlap.invoke.synthetic");
+        assert!(a.stats.as_ref().unwrap().p50 > 2.0);
+        assert!(get(&r, "outside_frame.invoke.synthetic").value.abs() < 1e-9);
+        assert_eq!(get(&r, "main_loop.invoke.acquire").value, 7.0);
+        assert_eq!(get(&r, "main_loop.invoke.busy").value, 8.0);
+        assert_eq!(get(&r, "main_loop.invoke.between").value, 0.0);
+        assert!((get(&r, "refresh_hz_estimate.invoke").value - 125.0).abs() < 1e-9);
+        assert_eq!(get(&r, "acquire_wait_share.invoke").value, 1.0);
+        let w = get(&r, "process_wait.invoke.synthetic");
+        assert_eq!(w.stats.as_ref().unwrap().count, 1);
+        assert!((w.value - 2.5).abs() < 1e-9);
+        assert_eq!(
+            get(&r, "frame_overlap.invoke.synthetic").verdict,
+            Verdict::NoBudget
+        );
+        assert_eq!(r.params["present_mode"], "Fifo");
+        assert!(r.notes.iter().any(|n| n.starts_with("Diagnostics (#50)")));
+        // Without passes there are no pass diagnostics.
+        let plain = build_report(&ctx, &run_of(transport(3.0, 0.1, 0.005, 10)));
+        assert!(
+            !plain
+                .measurements
+                .iter()
+                .any(|m| m.id.starts_with("frame_overlap."))
+        );
     }
 
     #[test]

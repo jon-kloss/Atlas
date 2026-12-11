@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use atlas_bench::suites::input::FrameSpan;
 use atlas_render::{
     BuildingBatch, FrameSkip, MapCamera, PhysicalSize, PresentModePref, RenderTarget, Renderer,
     RendererOptions,
@@ -39,7 +40,7 @@ use tauri::{Manager, RunEvent, Webview, WebviewWindowBuilder, Window, WindowEven
 use crate::args::{Layering, Options};
 use crate::bench::{self, Action, BenchArgs, Driver, Prepared, SurfaceFacts};
 use crate::city::{CityGpu, build_city};
-use crate::input::bench::{BENCH_BUILDINGS, Bench, REAL_SECS, SYNTHETIC_PER_KIND};
+use crate::input::bench::{BENCH_BUILDINGS, Bench, FrameLog, REAL_SECS, SYNTHETIC_PER_KIND};
 use crate::input::control::map_inputs;
 use crate::input::message::TransportId;
 use crate::input::queue::{Clock, InputQueue, Stamped};
@@ -166,6 +167,11 @@ struct MainThreadState {
     drained: Vec<Stamped>,
     /// Frames drawn, for the bench report.
     frames: Arc<AtomicU64>,
+    /// Where each render-loop pass spent the main thread (`--bench input`,
+    /// #50).
+    frame_log: Arc<FrameLog>,
+    /// The pass being timed, when `frame_log` is active.
+    span: Option<FrameSpan>,
     /// `--bench shell-frame` (#14): the capture driving the frames.
     shell_frame: Option<ShellFrame>,
 }
@@ -244,6 +250,7 @@ pub fn run(mut options: Options) {
     // Built here, on the main thread, so the queue knows which thread that is.
     let queue = Arc::new(InputQueue::new(Clock::new()));
     let frames = Arc::new(AtomicU64::new(0));
+    let frame_log = Arc::new(FrameLog::default());
 
     let wanted: Vec<TransportId> = if options.input_bench() {
         BENCH_ORDER.to_vec()
@@ -296,11 +303,13 @@ pub fn run(mut options: Options) {
             options.layering.as_str(),
             frames.clone(),
         )
+        .with_frame_log(frame_log.clone())
     });
     let input_state = InputState::new(queue.clone(), transports, bench);
     let page_watch = input_state.watch();
     if options.input_bench() {
         queue.start_log();
+        frame_log.start();
     }
 
     let (state_tx, state_rx) = mpsc::channel::<MainThreadState>();
@@ -318,6 +327,7 @@ pub fn run(mut options: Options) {
     let forwarded = Forwarded {
         queue: queue.clone(),
         frames,
+        frame_log,
         shell_frame: prepared.map(|p| (p, bench_waker)),
         watch: page_watch.clone(),
     };
@@ -477,6 +487,7 @@ fn spawn_bench_waker(
 struct Forwarded {
     queue: Arc<InputQueue>,
     frames: Arc<AtomicU64>,
+    frame_log: Arc<FrameLog>,
     shell_frame: Option<(Prepared, BenchWaker)>,
     watch: Arc<PageWatch>,
 }
@@ -756,8 +767,17 @@ fn setup(
         forwarded: forwarded.queue,
         drained: Vec::new(),
         frames: forwarded.frames,
+        frame_log: forwarded.frame_log,
+        span: None,
         shell_frame,
     };
+    state.frame_log.set_present_mode(
+        state
+            .renderer
+            .as_ref()
+            .and_then(|r| r.present_mode())
+            .map(|m| format!("{m:?}")),
+    );
     match plan {
         Plan::SelfTest(policy) => {
             eprintln!(
@@ -1004,7 +1024,26 @@ impl MainThreadState {
         );
     }
 
+    /// [`InputQueue`]'s clock, the one events are stamped with, ms.
+    fn now_ms(&self) -> f64 {
+        self.forwarded.clock().now_ms()
+    }
+
     fn frame(&mut self) {
+        if self.frame_log.active() {
+            self.span = Some(FrameSpan {
+                start: self.now_ms(),
+                ..FrameSpan::default()
+            });
+        }
+        self.frame_inner();
+        if let Some(mut span) = self.span.take() {
+            span.end = self.now_ms();
+            self.frame_log.record(span);
+        }
+    }
+
+    fn frame_inner(&mut self) {
         self.flush_overlay_update();
         self.handle_input();
         self.handle_forwarded();
@@ -1318,13 +1357,34 @@ impl MainThreadState {
                 );
             }
         }
+        let clock = self.forwarded.clock();
+        let timing = self.span.is_some();
+        let mut select_ms = 0.0;
+        let mut render_start = 0.0;
         let stats = match &mut self.map {
-            Map::Demo(batches) => renderer.render(&self.camera, batches),
+            Map::Demo(batches) => {
+                render_start = clock.now_ms();
+                renderer.render(&self.camera, batches)
+            }
             Map::City(city, batches) => {
+                let select_start = if timing { clock.now_ms() } else { 0.0 };
                 city.batches(&self.camera, batches);
+                if timing {
+                    render_start = clock.now_ms();
+                    select_ms = render_start - select_start;
+                }
                 renderer.render(&self.camera, batches)
             }
         };
+        if let Some(span) = self.span.as_mut() {
+            span.select_ms = select_ms;
+            if stats.skipped.is_none() {
+                span.acquire_start = Some(render_start);
+                span.acquire_ms = stats.acquire_ms;
+                span.encode_ms = stats.cpu_encode_ms;
+                span.present_ms = stats.present_ms;
+            }
+        }
         if stats.skipped.is_none() {
             self.frames.fetch_add(1, Ordering::Relaxed);
         }
