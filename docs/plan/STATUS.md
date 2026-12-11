@@ -16,7 +16,21 @@ Last updated: 2026-12-11
 
 ## In progress
 
-- #2 Workspace scaffold, licence, CI: implementation session started 2026-12-11 (model sonnet), branch `story/2-workspace-scaffold`. Session id is in the issue comment on #2.
+| Story | Session | Model | Branch | Started |
+| --- | --- | --- | --- | --- |
+| #3 Benchmark harness | `session_014AC4REBExkmTgu8PERPZH4` | sonnet | `story/3-bench-harness` | 2026-12-11 |
+| #5 Synthetic city | `session_014AC4RCGomhBfthqHBNFgRM` | sonnet | `story/5-synthetic-city` | 2026-12-11 |
+| #6 Renderer core | `session_014AC4RCRAZzF9fB9VZBpVmy` | opus | `story/6-renderer-core` | 2026-12-11 |
+
+Functional test session: `session_014AC4RDGf7tX23q11ahWChY` (sonnet). Batch 1 sent: #2 at commit 0043753.
+
+## Merged
+
+- #2 Workspace scaffold, licence, CI: PR #17, squash-merged 2026-12-11 as 0043753. CI green on three systems plus licence check. Review: five nits, four fixed, one declined with reason (toolchain version in two places).
+
+## Ready, not started
+
+- #4 Test-repository fetcher and #9 File walk: start as slots free up (three implementation sessions at most).
 
 ## Waiting on Jon
 
@@ -28,14 +42,15 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 
 ## Next actions
 
-1. Review and merge #2 when its session reports STORY COMPLETE.
-2. When #2 merges, mark #3, #4, #5, #6, #9 ready and start #3, #5, #6. Start #11 as soon as #6 merges (decision 0016).
-3. Start the functional test session after the first merge.
-4. Ask Jon to run each benchmark as its story merges: #8 and #10 first.
+1. Review and merge #3, #5, #6 as each reports STORY COMPLETE; send each merge to the functional tester.
+2. Start #11 (Tauri shell) as soon as #6 merges (decision 0016). Start #4 and #9 as slots free up.
+3. #7 becomes ready when #5 and #6 are merged; #10 when #3, #4 and #9 are merged.
+4. Ask Jon to run benchmarks as #8 and #10 merge; ask him to try the #6 viewer once merged.
 
 ## How sessions are run here
 
 - Sub-sessions are cloud sessions created by the orchestrator, one story each, on the model in the story's `model:` label, each with its own fresh clone (this meets the handoff's "isolated worktree" contract). They report back with messages in the formats in `AGENTS.md`.
+- Watch for sessions that claim to have read everything within seconds of starting (the #2 session did; it redid the reading when challenged). The brief now says to read first.
 - Sessions have no GPU and no display. Every gate number comes from Jon's machines through report files in `docs/reports/m0/`.
 
 ## Last decisions
