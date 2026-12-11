@@ -108,7 +108,10 @@ fn run() -> Result<()> {
                 let start = Instant::now();
                 match repo::fetch_at(r, &dir.join(&r.name), depth) {
                     Ok(Outcome::UpToDate) => {
-                        println!("{}: up to date at {} (history {depth})", r.name, r.commit)
+                        let have = repo::present(&dir.join(&r.name))
+                            .map(|p| p.label())
+                            .unwrap_or_default();
+                        println!("{}: up to date at {} ({have})", r.name, r.commit)
                     }
                     Ok(Outcome::Fetched) => println!(
                         "{}: fetched {} ({}) with history {depth} in {:.1} s",
@@ -186,7 +189,7 @@ fn run() -> Result<()> {
 }
 
 fn list_row(r: &atlas_testrepos::manifest::Repo, path: &Path) -> Result<(String, String)> {
-    let st = repo::state(r, path)?;
+    let st = repo::state_at(r, path, r.resolve_depth(None, false).0)?;
     let mut extra = String::new();
     if matches!(
         st,

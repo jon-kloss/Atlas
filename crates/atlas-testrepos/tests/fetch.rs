@@ -234,3 +234,19 @@ fn depth_parses_from_text() {
     assert!("-1".parse::<Depth>().is_err());
     assert!("lots".parse::<Depth>().is_err());
 }
+
+#[test]
+fn depth_request_does_not_truncate_a_full_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (url, tip) = long_source(tmp.path(), 6);
+    let dest = tmp.path().join("full");
+    let r = repo(&url, &tip);
+    fetch_at(&r, &dest, Depth::Full).unwrap();
+    std::fs::write(dest.join("f.txt"), "edited").unwrap();
+    assert_eq!(
+        fetch_at(&r, &dest, Depth::Commits(2)).unwrap(),
+        Outcome::Fetched
+    );
+    let p = present(&dest).unwrap();
+    assert_eq!((p.commits, p.shallow), (6, false));
+}

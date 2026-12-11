@@ -275,7 +275,14 @@ pub fn fetch_at(repo: &Repo, dir: &Path, depth: Depth) -> Result<Outcome> {
     )?;
     let mut args: Vec<String> = vec!["fetch".into(), "--quiet".into()];
     match depth {
-        Depth::Commits(n) => args.extend(["--depth".into(), n.to_string()]),
+        Depth::Commits(n) => {
+            // `--depth` would also cut a complete checkout down, so leave those alone.
+            let complete = git(dir, &["rev-parse", "--verify", "HEAD"]).is_ok()
+                && text(git(dir, &["rev-parse", "--is-shallow-repository"])?) == "false";
+            if !complete {
+                args.extend(["--depth".into(), n.to_string()]);
+            }
+        }
         // `--unshallow` is an error on a complete repository, so only pass it when shallow.
         Depth::Full => {
             let shallow = dir.join(".git").exists()

@@ -78,6 +78,9 @@ impl Manifest {
             if !seen.insert(name.as_str()) {
                 bail!("manifest: duplicate repository name {name:?}");
             }
+            if repo.history == Some(0) {
+                bail!("manifest: {name}: history must be 1 or more");
+            }
             if repo.commit.len() != 40
                 || !repo
                     .commit
