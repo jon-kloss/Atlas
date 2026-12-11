@@ -40,7 +40,17 @@ pub const MAX_FRAME_SPANS: usize = 1_000_000;
 pub struct FrameLog {
     spans: Mutex<Option<Vec<FrameSpan>>>,
     present_mode: Mutex<Option<String>>,
+    /// Frames drawn since the window was last reported occluded (#50).
+    drawn_in_a_row: AtomicU64,
 }
+
+/// Frames the window must draw in a row, with none occluded, before a
+/// transport's measurement may start (#50): about 0.1 s at 120 Hz.
+pub const READY_FRAMES: u64 = 12;
+
+/// Longest wait for the window and page to be visible before a transport's
+/// measurement; then the bench stops without a report (#50).
+pub const READY_TIMEOUT_MS: u64 = 20_000;
 
 impl FrameLog {
     /// Starts keeping passes.
@@ -68,6 +78,24 @@ impl FrameLog {
             .as_mut()
             .map(std::mem::take)
             .unwrap_or_default()
+    }
+
+    /// Records one render pass's outcome for [`FrameLog::window_ready`]: a
+    /// drawn frame counts, an occluded skip starts over, other skips leave
+    /// the count as it is.
+    pub fn note_frame(&self, drawn: bool, occluded: bool) {
+        if occluded {
+            self.drawn_in_a_row.store(0, Ordering::Relaxed);
+        } else if drawn {
+            self.drawn_in_a_row.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The window is visible to the system: it drew [`READY_FRAMES`] frames
+    /// in a row without being reported occluded.
+    #[must_use]
+    pub fn window_ready(&self) -> bool {
+        self.drawn_in_a_row.load(Ordering::Relaxed) >= READY_FRAMES
     }
 
     pub fn set_present_mode(&self, mode: Option<String>) {
@@ -208,6 +236,7 @@ impl Bench {
             "syntheticPerKind": self.synthetic_per_kind,
             "rateHz": self.rate_hz,
             "noCatchUp": self.no_catch_up,
+            "readyTimeoutMs": READY_TIMEOUT_MS,
         })
     }
 
@@ -426,6 +455,24 @@ mod tests {
         );
         assert!(b.frame_log.take().is_empty(), "the part took the passes");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_window_is_ready_after_frames_drawn_in_a_row() {
+        let log = FrameLog::default();
+        assert!(!log.window_ready(), "nothing drawn yet");
+        for _ in 0..READY_FRAMES - 1 {
+            log.note_frame(true, false);
+        }
+        assert!(!log.window_ready());
+        // A skip for another reason (a resize) neither counts nor resets.
+        log.note_frame(false, false);
+        assert!(!log.window_ready());
+        log.note_frame(true, false);
+        assert!(log.window_ready());
+        // Occluded: start over.
+        log.note_frame(false, true);
+        assert!(!log.window_ready());
     }
 
     #[test]

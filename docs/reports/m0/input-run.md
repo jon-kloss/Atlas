@@ -155,7 +155,7 @@ The run prints `atlas-app: surface thread on` at start. In its report, `main_loo
 
 ### Next Mac visit: one sequence, at most four runs
 
-Same bundled build, from the repository root, one after the other. The bench now brings its window to the front when each transport's page loads; still click the Atlas window once at the start and leave it in front, hands off. Each run prints its file name at the end.
+Same bundled build, from the repository root, one after the other. The bench brings its window to the front when each transport's page loads and does not start measuring a transport until the window has drawn several frames in a row without being covered and the page reports itself visible. If that does not happen within 20 seconds it stops with exit code 1 and writes no report (the terminal says `the window and page were not visible`): bring the Atlas window to the front and run again. Click the Atlas window once at the start and leave it in front, hands off. Each run prints its file name at the end.
 
 Run 1, the gate run (writes `m1-mac-input.json`):
 

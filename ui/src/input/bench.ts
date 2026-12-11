@@ -8,6 +8,7 @@ import { SendStats, type Forwarder } from "./forwarder.ts";
 import type { TransportName } from "./message.ts";
 import type { BenchConfig } from "./transport.ts";
 import { pace, tickLag, type Tick } from "./ticks.ts";
+import { waitUntil } from "./ready.ts";
 
 export interface BenchHooks {
   surface: HTMLElement;
@@ -99,6 +100,24 @@ export async function runBench(
   const step = timerStep();
   const clock: ClockSample[] = [];
   const label = `Input benchmark, transport ${transport} (${cfg.index + 1} of ${cfg.count})`;
+  // Measure only while the window is visible (#50): a hidden or covered
+  // window skips frames and throttles this page, so its numbers would not
+  // show the shell in use.
+  hooks.status(`${label}: waiting for the Atlas window to be in front and visible`);
+  const timeoutMs = cfg.readyTimeoutMs ?? 20_000;
+  const visible = await waitUntil(
+    async () =>
+      document.visibilityState === "visible" && (await invoke<boolean>("input_window_ready")),
+    timeoutMs,
+    100,
+  );
+  if (!visible) {
+    hooks.status(`${label}: the window was not visible; the benchmark stops without a report.`);
+    await invoke("input_bench_abort", {
+      reason: `transport ${transport}: the window and page were not visible within ${timeoutMs / 1000} s (bring the Atlas window to the front)`,
+    });
+    return;
+  }
   await clockBurst(clock);
   // Time the page spends hidden (#50): a hidden page's timers are throttled.
   let hiddenMs = 0;

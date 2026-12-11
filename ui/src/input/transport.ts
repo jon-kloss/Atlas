@@ -29,6 +29,8 @@ export interface BenchConfig {
   rateHz: number;
   /** Diagnostic pacing (#50): no catch-up bursts; overdue slots are dropped. */
   noCatchUp?: boolean;
+  /** Longest wait for the window and page to be visible before measuring (#50). */
+  readyTimeoutMs?: number;
 }
 
 /** Whether the page runs inside the Tauri shell. */
