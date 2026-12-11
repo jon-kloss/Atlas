@@ -141,7 +141,7 @@ A thread of its own gets the next surface texture and presents it; the main thre
 
 `--no-surface-thread` keeps acquire and present on the main thread, for diagnosis only: a bench run with it is a diagnostic run (`<label>-input-nosurf.json`), which the gate ignores. `--surface-thread`, the default, is still accepted and changes nothing.
 
-Where the thread is used: the interactive shell in overlay and docked layout, and `--bench input`. Not used: the start-up self-test (it draws a few solid frames and captures the window before the layout is decided; the thread starts after it), `--bench shell-frame` (it drives its own frames without vsync and times them on the main thread), the web map (`--webmap`, `--bench webmap-frame`: no native surface), the renderer viewer and `atlas-bench frame` (they draw with the renderer's own acquire and present, unchanged).
+Where the thread is used: the interactive shell in overlay and docked layout, and `--bench input`. Not used: the start-up self-test (it draws a few solid frames with the renderer's own acquire and present and captures the window before the layout is decided; the thread is started with the shell but stays idle until the self-test is over), `--bench shell-frame` (it drives its own frames without vsync and times them on the main thread), the web map (`--webmap`, `--bench webmap-frame`: no native surface), the renderer viewer and `atlas-bench frame` (they draw with the renderer's own acquire and present, unchanged).
 
 ### Next Mac visit: one clean gate run and the hand checklist
 
@@ -157,13 +157,13 @@ pnpm --dir ui install --frozen-lockfile
 pnpm --dir ui tauri build --bundles app
 ```
 
-The gate run (writes `m1-mac-input.json`, about 3 minutes):
+The gate run (writes `m1-mac-input.json`, about 2 minutes, hands off; `--real-secs 0` skips the real-input part as in the earlier runs):
 
 ```
-target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac
+target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0
 ```
 
-It prints one line per measurement and `wrote .../m1-mac-input.json`. Check the report's notes: no `WARNING` and no `DIAGNOSTIC RUN` note, and `params.surface_thread` is `on`. With the thread, the Mac measured `invoke` p99 2.46 ms against an error bound of about 2.6 ms: the verdict reads INCONCLUSIVE, which decision 0025 accepts for M0 when p99 is under 4 ms.
+It prints one line per measurement and `wrote .../m1-mac-input.json`. Check the report's notes: no `WARNING` (window not in front, or `WARNING surface thread`: the thread did not run throughout) and no `DIAGNOSTIC RUN` note, and `params.surface_thread` is `on`. With the thread, the Mac measured `invoke` p99 2.46 ms against an error bound of about 2.6 ms: the verdict reads INCONCLUSIVE, which decision 0025 accepts for M0 when p99 is under 4 ms.
 
 Then by hand, in the interactive shell (the thread is on by default):
 

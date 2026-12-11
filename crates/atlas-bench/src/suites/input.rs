@@ -515,6 +515,9 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
          is NOT an upper bound."
             .into(),
     );
+    if let Some(warning) = surface_thread_warning(run) {
+        r.notes.insert(0, warning);
+    }
     if !run.diagnostic.is_empty() {
         r.notes.insert(
             0,
@@ -564,6 +567,23 @@ const DIAGNOSTIC_NOTE: &str = "Diagnostics (#50), no verdicts. main_loop.<transp
     reader; the IPC paths' first Rust code is already on the main thread). Overlaps carry the \
     same clock error as the latency; an event whose estimated latency is negative (clock \
     error) counts as a zero-length span.";
+
+/// A loud note when the swap-chain thread (the default, decision 0025) did
+/// not run for the whole run although it was not turned off on purpose: the
+/// numbers then show the main thread waiting for the display. Informational:
+/// verdicts and the gate's choice of report are unchanged.
+#[must_use]
+pub fn surface_thread_warning(run: &InputRun) -> Option<String> {
+    let state = run.surface_thread.as_deref()?;
+    let on_purpose = state == "on" || state.starts_with("off: --no-surface-thread");
+    (!on_purpose).then(|| {
+        format!(
+            "WARNING surface thread: {state}. Decision 0025 makes the swap-chain thread the \
+             default; this run did not use it throughout, so it does not show the shell as \
+             shipped. Run again."
+        )
+    })
+}
 
 /// Share of skipped passes above which a transport's run is flagged (#50).
 pub const SKIPPED_SHARE_WARN: f64 = 0.02;
@@ -1155,6 +1175,30 @@ mod tests {
         // Verdicts are computed exactly as in a gate run.
         let m = get(&r, "latency.invoke.synthetic.key");
         assert_eq!(m.value, get(&plain, "latency.invoke.synthetic.key").value);
+    }
+
+    #[test]
+    fn a_run_without_the_surface_thread_is_flagged_unless_asked_for() {
+        let ctx = Context::new("test").unwrap();
+        let mut run = run_of(transport(1.0, 0.1, 0.005, 10));
+        for (state, flagged) in [
+            ("on", false),
+            ("off: --no-surface-thread", false),
+            ("off: could not start (no threads)", true),
+            ("lost: stopped during the run, then main thread", true),
+            ("off: no renderer", true),
+        ] {
+            run.surface_thread = Some(state.into());
+            let r = build_report(&ctx, &run);
+            let warned = r.notes[0].starts_with("WARNING surface thread");
+            assert_eq!(warned, flagged, "{state}");
+            assert_eq!(r.params["surface_thread"], state);
+        }
+        run.surface_thread = None;
+        assert!(
+            surface_thread_warning(&run).is_none(),
+            "older reports say nothing"
+        );
     }
 
     #[test]

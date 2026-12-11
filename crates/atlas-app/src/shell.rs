@@ -805,9 +805,11 @@ fn setup(
         dirty: true,
         shell_frame,
     };
-    // The swap-chain thread is the default (decision 0025). The self-test
-    // draws on the main thread before it (it presents a few solid frames and
-    // captures the window); the shell-frame bench drives its own frames
+    // The swap-chain thread is the default (decision 0025). It starts here but
+    // stays idle while the self-test runs: the self-test draws its solid
+    // frames with the renderer's own acquire and present on the main thread
+    // and never sends the thread a job, so a resize then finds the pipeline
+    // idle and applies at once. The shell-frame bench drives its own frames
     // without vsync and keeps them on the main thread to measure them.
     let surface_state = if !options.uses_surface_thread() {
         "off: --no-surface-thread".to_owned()
