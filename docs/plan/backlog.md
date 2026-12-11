@@ -23,6 +23,7 @@ Gates are quoted from SDD 23.1. Decision records are in `docs/decisions/`.
 | Overlay proof | Input forwarding from the web layer, with latency measured | #12 | 18.8, 19, decision 0006 |
 | Overlay proof | Compositing self-test and docked-layout fallback probe | #13 | 18.8, 17.3, decision 0009 |
 | Overlay proof | Frame-time capture inside the shell with the web layer on | #14 | decision 0003 |
+| Overlay proof | Renderer in the webview: WebAssembly build and the same frame benchmark (comparison only) | #16 | 18.1, 15.2, decision 0016 |
 | Gate | M0 gate report: every number against its budget | #15 | 23.1, 19, decision 0001 |
 
 ## Between M0 and M1

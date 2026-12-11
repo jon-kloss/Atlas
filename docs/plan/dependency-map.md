@@ -12,14 +12,15 @@ The single record of what blocks what. Mirrored in each issue under "Dependencie
 | #5 | Synthetic city generator | #2 | #7 | sonnet | M |
 | #6 | Renderer core | #2 | #7, #11 | opus | M |
 | #7 | Tiles, level of detail, culling, caps | #5, #6 | #8 | opus | L |
-| #8 | Frame-time capture (gate) | #3, #7 | #14, #15 | opus | M |
+| #8 | Frame-time capture (gate) | #3, #7 | #14, #15, #16 | opus | M |
 | #9 | File walk and hashing | #2 | #10 | sonnet | S |
 | #10 | Parallel parse and index benchmark (gate) | #3, #4, #9 | #15 | sonnet | M |
-| #11 | Tauri shell with transparent webview | #6 | #12, #13, #14 | opus | L |
+| #11 | Tauri shell with transparent webview | #6 | #12, #13, #14, #16 | opus | L |
 | #12 | Input forwarding and latency (gate) | #3, #11 | #15 | opus | M |
 | #13 | Compositing self-test and docked layout | #11 | #15 | opus | M |
 | #14 | Frame capture inside the shell (gate) | #8, #11 | #15 | sonnet | S |
-| #15 | M0 gate report (gate) | #8, #10, #12, #13, #14 | none | sonnet | S |
+| #15 | M0 gate report (gate) | #8, #10, #12, #13, #14, #16 | none | sonnet | S |
+| #16 | Renderer in the webview: WebAssembly comparison (gate, informational) | #8, #11 | #15 | opus | L |
 
 ```mermaid
 flowchart LR
@@ -46,15 +47,18 @@ flowchart LR
   S12 --> S15
   S13 --> S15
   S14 --> S15
+  S8 --> S16["#16 In-webview comparison"]
+  S11 --> S16
+  S16 --> S15
 ```
 
 Planned waves, at most three sessions at once and never two stories in one area together unless both are `parallel-safe`:
 
 1. #2
 2. #3, #5, #6 (then #4 and #9 as slots free up)
-3. #7, #10, #11
+3. #11 first, as soon as #6 merges (decision 0016: get the overlay answer early), then #7, #10
 4. #8, #12, then #13 (same area as #12, so after it)
-5. #14
+5. #14, #16
 6. #15, then the gate report and stop for Jon
 
 Longest chain: #2, #6, #7, #8, #14, #15.

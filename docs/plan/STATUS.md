@@ -6,31 +6,30 @@ Last updated: 2026-12-11
 
 ## Phase
 
-**Phase 3 (plan) complete. Waiting at the planning checkpoint for Jon's go-ahead.** No implementation session has been started. Do not start one until Jon says go.
+**Phase 4 (run the build), milestone M0.** Jon gave the go-ahead on 2026-12-11.
 
 ## Done
 
 - Phase 1: SDD read in full; 15 questions sent; Jon answered (machines: M1 Mac and a Windows desktop with a Radeon RX 6700 XT; yes to every other assumption). Recorded as decisions 0001 to 0015.
 - Phase 2: `AGENTS.md` and `CLAUDE.md` on `main`.
-- Phase 3: labels and seven GitHub milestones created; M0 stories #2 to #15 written in full; `backlog.md`, `dependency-map.md`, `test-repos.md`, `research-m0.md`, `QUESTIONS.md` written.
+- Phase 3: labels and seven GitHub milestones created; M0 stories #2 to #16 written in full; `backlog.md`, `dependency-map.md`, `test-repos.md`, `research-m0.md`, `QUESTIONS.md` written.
 
 ## In progress
 
-Nothing.
+- #2 Workspace scaffold, licence, CI: implementation session started 2026-12-11 (model sonnet), branch `story/2-workspace-scaffold`. Session id is in the issue comment on #2.
 
 ## Waiting on Jon
 
-- Go-ahead to start M0 implementation (handoff section 5 checkpoint).
-- `QUESTIONS.md` items 1 and 2 (Intel reference laptop; Linux) shape the M0 gate. Items 3 to 7 have working assumptions.
+- `QUESTIONS.md` items 1 and 2 (Intel reference laptop; Linux) shape the M0 gate and are still open; working assumptions apply. Items 3 to 7 have working assumptions.
 
 ## Blocked
 
-Nothing. #2 is `status:ready`; every other story is `status:blocked` on its dependencies.
+Nothing unexpected. Every story except #2 is `status:blocked` on its dependencies.
 
-## Next actions after go-ahead
+## Next actions
 
-1. Start one implementation session for #2 (model: sonnet) with the handoff section 8 brief. Mark it `status:in-progress`.
-2. When #2 merges, mark #3, #4, #5, #6, #9 ready and start #3, #5, #6.
+1. Review and merge #2 when its session reports STORY COMPLETE.
+2. When #2 merges, mark #3, #4, #5, #6, #9 ready and start #3, #5, #6. Start #11 as soon as #6 merges (decision 0016).
 3. Start the functional test session after the first merge.
 4. Ask Jon to run each benchmark as its story merges: #8 and #10 first.
 
@@ -42,4 +41,5 @@ Nothing. #2 is `status:ready`; every other story is `status:blocked` on its depe
 ## Last decisions
 
 - 2026-12-11: decisions 0001 to 0015 (see `docs/decisions/`).
+- 2026-12-11: decision 0016: keep the SDD overlay design, add story #16 (in-webview WebAssembly comparison), start #11 early.
 - 2026-12-11: orchestrator may push planning files to `main` and squash-merge story pull requests (0010).
