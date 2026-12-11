@@ -31,12 +31,28 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # Mesa lavapipe: a software Vulkan adapter so the atlas-render offscreen
       # test really renders on Linux. Pass or fail only, never for timing.
-      - name: Install software Vulkan (Linux)
+      # The other packages are what Tauri (atlas-app) needs to build on Linux.
+      - name: Install system packages (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers
+          sudo apt-get install -y mesa-vulkan-drivers \
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
+            libssl-dev libayatana-appindicator3-dev librsvg2-dev
           echo "ATLAS_REQUIRE_ADAPTER=1" >> "$GITHUB_ENV"
+      # ui/: the web layer of the Tauri shell. Version from ui/package.json.
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: ui
+      - run: pnpm build
+        working-directory: ui
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
