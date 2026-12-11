@@ -2,7 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use atlas_parse::{Queries, ThreadCtx, language, parse_all, parse_file, parse_file_symbols};
+use atlas_parse::{
+    MAX_NESTING, Queries, ThreadCtx, language, parse_all, parse_file, parse_file_symbols,
+};
 use atlas_walk::{FileEntry, Lang, WalkOptions, walk};
 
 fn names(lang: Lang, src: &str) -> Vec<String> {
@@ -246,6 +248,8 @@ fn deep_nesting_honours_the_per_file_limit() {
     let q = Queries::new().unwrap();
     let mut ctx = ThreadCtx::new(&q);
     ctx.timeout = Duration::from_millis(300);
+    // This test is about the time limit, so lift the nesting cap (#38).
+    ctx.max_nesting = usize::MAX;
     let cases: [(Lang, String); 3] = [
         (Lang::JavaScript, "(".repeat(200_000)),
         (Lang::C, "int f(){".repeat(25_000)),
@@ -285,4 +289,88 @@ fn thread_count_above_the_cap_is_rejected() {
     // parse_all rejects before building any pool.
     let q = Queries::new().unwrap();
     assert!(parse_all(&[], std::path::Path::new("."), 99_999_999, &q).is_err());
+}
+
+/// Issue #38: `{a:` repeated 70,000 times overflowed the stack inside
+/// tree-sitter's `stack_node_release` and aborted the process.
+fn hostile_inputs() -> Vec<(Lang, &'static str, String)> {
+    let n = MAX_NESTING * 20;
+    vec![
+        (Lang::JavaScript, "a.js", "{a:".repeat(n * 4)),
+        (Lang::TypeScript, "a.ts", "{a:".repeat(n * 4)),
+        (Lang::JavaScript, "b.js", "(".repeat(n)),
+        (Lang::JavaScript, "c.js", "[".repeat(n)),
+        (Lang::JavaScript, "d.js", "function f(){".repeat(n)),
+        (Lang::C, "a.c", "int f(){".repeat(n)),
+        (Lang::C, "b.c", "(".repeat(n)),
+        (Lang::Rust, "a.rs", "fn f(){".repeat(n)),
+        (Lang::Rust, "b.rs", "[".repeat(n)),
+        (Lang::Python, "a.py", "x=(".repeat(n)),
+        (Lang::Python, "b.py", "[{".repeat(n)),
+    ]
+}
+
+#[test]
+fn nesting_past_the_cap_is_reported_not_fatal() {
+    let q = Queries::new().unwrap();
+    // A 2 MiB stack, like a rayon worker used to have.
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let mut ctx = ThreadCtx::new(&q);
+            for (lang, name, src) in hostile_inputs() {
+                let out = parse_file(&mut ctx, lang, src.as_bytes());
+                assert!(
+                    out.too_deep && !out.parsed && !out.timed_out,
+                    "{name}: {out:?}"
+                );
+                assert_eq!(out.symbols, 0, "{name}");
+            }
+            // Just under the cap still parses, and the context stays usable.
+            let ok = format!("{}{}", "(".repeat(MAX_NESTING), ")".repeat(MAX_NESTING));
+            let out = parse_file(&mut ctx, Lang::JavaScript, ok.as_bytes());
+            assert!(out.parsed && !out.too_deep, "{out:?}");
+            // The worst shape found, at the cap, on the small stack.
+            let at_cap = "{a:".repeat(MAX_NESTING);
+            let out = parse_file(&mut ctx, Lang::JavaScript, at_cap.as_bytes());
+            assert!(out.parsed && !out.too_deep, "{out:?}");
+            let out = parse_file(&mut ctx, Lang::C, b"int f(void){return 0;}");
+            assert!(out.parsed && out.symbols == 1);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn max_nesting_counts_depth() {
+    use atlas_parse::max_nesting;
+    assert_eq!(max_nesting(b""), 0);
+    assert_eq!(max_nesting(b"a(b[c{d}]e)f"), 3);
+    assert_eq!(max_nesting(b"()()()"), 1);
+    assert_eq!(max_nesting(b"))))(("), 2);
+}
+
+#[test]
+fn parse_all_survives_hostile_files_and_parses_the_rest() {
+    let mut files: Vec<(String, Vec<u8>)> = hostile_inputs()
+        .into_iter()
+        .map(|(_, name, src)| (format!("bad_{name}"), src.into_bytes()))
+        .collect();
+    files.push(("ok.js".into(), b"function good() {}\n".to_vec()));
+    files.push(("ok.c".into(), b"int good(void) { return 0; }\n".to_vec()));
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let dir = tree(&refs);
+    let listing = listing(&dir);
+    let q = Queries::new().unwrap();
+    for threads in [1, 2] {
+        let s = parse_all(&listing, dir.path(), threads, &q).unwrap();
+        assert_eq!(s.files_parsed, 2, "{s:?}");
+        assert_eq!(s.symbols, 2, "{s:?}");
+        assert_eq!(s.parse_failures, hostile_inputs().len() as u64, "{s:?}");
+        assert_eq!(s.timeouts, 0);
+    }
 }
