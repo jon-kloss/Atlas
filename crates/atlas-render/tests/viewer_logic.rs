@@ -73,8 +73,8 @@ fn fit_and_limits_on_the_million_building_city() {
 
         // Zoom all the way out: the city stays a sensible size.
         for _ in 0..200 {
-            cam.zoom_about(cam.viewport * 0.5, 1.25);
-            limits.apply(&mut cam);
+            let c = cam.viewport * 0.5;
+            limits.zoom_about(&mut cam, c, 1.25);
         }
         assert_eq!(cam.distance, limits.max);
         let a = cam.project(min.extend(0.0)).unwrap();
@@ -83,11 +83,33 @@ fn fit_and_limits_on_the_million_building_city() {
 
         // Zoom all the way in: stays at street level.
         for _ in 0..200 {
-            cam.zoom_about(cam.viewport * 0.5, 0.8);
-            limits.apply(&mut cam);
+            let c = cam.viewport * 0.5;
+            limits.zoom_about(&mut cam, c, 0.8);
         }
         assert_eq!(cam.distance, MIN_VIEW_DISTANCE);
     }
+}
+
+/// Zooming off-centre at a limit leaves the camera exactly where it is.
+#[test]
+fn zoom_at_a_limit_does_not_pan() {
+    let mut cam = MapCamera::default();
+    let limits = ZoomLimits::for_city(&cam, DVec2::ZERO, DVec2::new(2000.0, 2000.0));
+    cam.fit(DVec2::ZERO, DVec2::new(2000.0, 2000.0));
+    let cursor = DVec2::new(200.0, 150.0);
+    for _ in 0..100 {
+        limits.zoom_about(&mut cam, cursor, 1.25);
+    }
+    let at_max = cam;
+    limits.zoom_about(&mut cam, cursor, 1.25);
+    assert_eq!(cam, at_max);
+    for _ in 0..200 {
+        limits.zoom_about(&mut cam, cursor, 0.8);
+    }
+    let at_min = cam;
+    limits.zoom_about(&mut cam, cursor, 0.8);
+    assert_eq!(cam, at_min);
+    assert_eq!(cam.distance, limits.min);
 }
 
 #[test]

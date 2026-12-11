@@ -84,6 +84,7 @@ impl State {
 
     fn on_key(&mut self, key: &Key, event_loop: &ActiveEventLoop) -> bool {
         let step = self.camera.distance * 0.05;
+        let centre = self.camera.viewport * 0.5;
         let angle = 5f64.to_radians();
         let tilt = 3f64.to_radians();
         match key {
@@ -105,8 +106,8 @@ impl State {
                 "e" | "E" => self.camera.rotate(angle),
                 "r" | "R" => self.camera.set_tilt(self.camera.tilt + tilt),
                 "f" | "F" => self.camera.set_tilt(self.camera.tilt - tilt),
-                "+" | "=" => self.camera.zoom_about(self.camera.viewport * 0.5, 0.8),
-                "-" | "_" => self.camera.zoom_about(self.camera.viewport * 0.5, 1.25),
+                "+" | "=" => self.limits.zoom_about(&mut self.camera, centre, 0.8),
+                "-" | "_" => self.limits.zoom_about(&mut self.camera, centre, 1.25),
                 "l" | "L" => {
                     self.lens_to = 1.0 - self.lens_to;
                     self.lens_tween = Some(LensTween {
@@ -329,8 +330,9 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => f64::from(y),
                     MouseScrollDelta::PixelDelta(p) => p.y / 40.0,
                 };
-                state.camera.zoom_about(state.cursor, 0.85f64.powf(lines));
-                state.limits.apply(&mut state.camera);
+                state
+                    .limits
+                    .zoom_about(&mut state.camera, state.cursor, 0.85f64.powf(lines));
                 true
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {

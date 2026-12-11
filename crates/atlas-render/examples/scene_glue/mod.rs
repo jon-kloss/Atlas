@@ -168,13 +168,25 @@ impl ZoomLimits {
         let mut fitted = *camera;
         fitted.fit(min, max);
         ZoomLimits {
-            min: MIN_VIEW_DISTANCE,
-            max: (fitted.distance * MAX_FIT_MULTIPLE).max(MIN_VIEW_DISTANCE),
+            // A tiny city fits closer than street level: never force the eye
+            // out beyond the fit.
+            min: MIN_VIEW_DISTANCE.min(fitted.distance),
+            max: fitted.distance * MAX_FIT_MULTIPLE,
         }
     }
 
     pub fn apply(&self, camera: &mut MapCamera) {
         camera.distance = camera.distance.clamp(self.min, self.max);
+    }
+
+    /// `MapCamera::zoom_about` with the scale limited first, so the point
+    /// under the cursor stays fixed and the map never drifts at a limit.
+    pub fn zoom_about(&self, camera: &mut MapCamera, screen: DVec2, scale: f64) {
+        if !scale.is_finite() || camera.distance <= 0.0 {
+            return;
+        }
+        let target = (camera.distance * scale).clamp(self.min, self.max);
+        camera.zoom_about(screen, target / camera.distance);
     }
 }
 
