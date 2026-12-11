@@ -518,3 +518,118 @@ fn lost_events_and_unlisted_overlay_hosts_do_not_pass() {
     assert_eq!(row(&g, "Forwarded input", "macOS").status, Status::Fail);
     assert_eq!(row(&g, "Web layer", "Windows").status, Status::NotValid);
 }
+
+/// A complete, passing set (the one of `require_complete_ignores_accepted_gaps_only`).
+fn complete_set(tag: &str) -> PathBuf {
+    let d = dir(tag);
+    put(
+        &d,
+        "m1-mac-frame.json",
+        &frame("m1-mac", "macOS", 12.0, 20.0, "aaa", "2026-12-12T10:00:00Z"),
+    );
+    put(
+        &d,
+        "m1-mac-index-cold.json",
+        &index("m1-mac", "macOS", 30.0, true, "aaa", "2026-12-12T10:00:00Z"),
+    );
+    put(
+        &d,
+        "m1-mac-input.json",
+        &input("m1-mac", "macOS", 1.0, 0.1, "aaa"),
+    );
+    put(
+        &d,
+        "win-6700xt-input.json",
+        &input("win-6700xt", "Windows", 1.0, 0.1, "aaa"),
+    );
+    for (os, host) in [("macOS", "m1-mac"), ("Windows", "win-6700xt")] {
+        std::fs::write(
+            d.join(format!("overlay-{}.md", os.to_lowercase())),
+            format!("| Host label | {host} |\n\nOverlay works on {os}: yes\n"),
+        )
+        .unwrap();
+    }
+    d
+}
+
+fn gate_cmd(d: &Path, extra: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_atlas-bench"))
+        .args(["gate", "--dir"])
+        .arg(d)
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_broken_report_file_warns_and_fails_require_complete() {
+    let d = complete_set("broken");
+    assert!(gate_cmd(&d, &["--require-complete"]).status.success());
+    // Truncate the frame report.
+    let text = std::fs::read_to_string(d.join("m1-mac-frame.json")).unwrap();
+    std::fs::write(d.join("m1-mac-frame.json"), &text[..text.len().min(300)]).unwrap();
+    let g = build(&d);
+    assert!(!g.is_complete());
+    let top = gate::render(&g);
+    let warn = top
+        .lines()
+        .find(|l| l.starts_with("> **WARNING:**") && l.contains("m1-mac-frame.json"))
+        .expect("a warning names the file");
+    assert!(top.find(warn).unwrap() < top.find("## Required rows").unwrap());
+    let out = gate_cmd(&d, &["--require-complete"]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("WARNING") && err.contains("m1-mac-frame.json"),
+        "{err}"
+    );
+    // Without the flag the run still succeeds, but stderr carries the warning.
+    let out = gate_cmd(&d, &[]);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("m1-mac-frame.json"));
+}
+
+#[test]
+fn webmap_measurements_reach_the_informational_table() {
+    let d = dir("webmap");
+    let mut r = report(
+        "webmap-frame",
+        "m1-mac",
+        "macOS",
+        "aaa",
+        "2026-12-12T10:00:00Z",
+    );
+    r.measurements = vec![
+        Measurement::new("frame_interval_ms", "ms", 16.7, None, Some(stats(17.0))),
+        Measurement::new("cpu_frame_ms", "ms", 2.0, None, Some(stats(3.0))),
+        Measurement::new("frames_over_16_7ms", "count", 4.0, None, None),
+    ];
+    put(&d, "m1-mac-webmap-frame.json", &r);
+    let text = gate::render(&build(&d));
+    for id in ["frame_interval_ms", "cpu_frame_ms", "frames_over_16_7ms"] {
+        assert!(
+            text.lines()
+                .any(|l| l.contains(&format!("webmap-frame: {id}"))
+                    && l.contains("m1-mac-webmap-frame.json")),
+            "{id} missing from the informational table"
+        );
+    }
+}
+
+#[test]
+fn a_hosts_path_that_does_not_exist_and_an_out_folder_that_does_not_exist_are_errors() {
+    let d = complete_set("paths");
+    let missing_hosts = d.join("nope.toml");
+    let out = gate_cmd(&d, &["--hosts", missing_hosts.to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("nope.toml"));
+    assert!(!d.join("GATE.md").exists());
+    // The default hosts.toml may be absent: still a warning, not an error.
+    std::fs::remove_file(d.join("hosts.toml")).unwrap();
+    assert!(gate_cmd(&d, &[]).status.success());
+    // --out in a folder that does not exist: error, nothing created.
+    let target = d.join("new").join("deep").join("G.md");
+    let out = gate_cmd(&d, &["--out", target.to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(!d.join("new").exists());
+}

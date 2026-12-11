@@ -19,6 +19,7 @@ On the M1 Mac (label `m1-mac`) and the Windows desktop (label `win-6700xt`), aft
    `pnpm --dir ui install --frozen-lockfile`, then `pnpm --dir ui webmap:wasm`
    It prints the size of `atlas_web_bg.wasm`.
 3. Start the dev server in one terminal: `pnpm --dir ui dev`
+   (Order: build the WebAssembly module in step 2 before any bundle, and rebuild a bundle after changing `ui/`. `target/release/atlas-app` is replaced by whichever of `cargo run --release` and `pnpm --dir ui tauri build` ran last; a bundle embeds `ui/dist` as it was at build time. This step needs the `cargo run --release` build, which loads the page from the dev server.)
 4. In a second terminal, run the benchmark and leave the machine alone until the window closes by itself:
    - macOS: `cargo run --release -p atlas-app -- --bench webmap-frame --host-label m1-mac`
    - Windows: `cargo run --release -p atlas-app -- --bench webmap-frame --host-label win-6700xt`

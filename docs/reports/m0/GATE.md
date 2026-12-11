@@ -7,7 +7,7 @@ Every gate number beside its budget (SDD 19 and 23.1), the machine it came from 
 
 12 required rows: 0 pass, 0 fail, 0 inconclusive, 0 not valid, 7 missing, 5 missing and accepted for M0 (decision 0017).
 
-Rows that read `missing` were not measured. They are not passing. The gate is **not complete**: see the rows marked in bold.
+Rows that read `missing` were not measured. They are not passing. The gate is **not complete**: see the warnings and the rows marked in bold.
 
 Accepted gaps (decision 0017) are the integrated-Intel reference rows and all Linux rows. They are still missing and are owed before 1.0.
 
