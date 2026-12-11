@@ -24,6 +24,7 @@ mod pagewatch;
 mod scene;
 mod selftest;
 mod shell;
+mod surface_thread;
 mod webmap;
 mod webui;
 

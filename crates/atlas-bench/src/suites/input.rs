@@ -248,8 +248,12 @@ pub struct FrameSpan {
     pub acquire_ms: f64,
     /// Uniforms, encoding and submit, ms.
     pub encode_ms: f64,
-    /// Presenting, ms.
+    /// Presenting, ms (with `--surface-thread`: handing the frame over).
     pub present_ms: f64,
+    /// `--surface-thread` (#50): time the swap-chain thread waited for this
+    /// pass's texture, off the main thread, ms. Zero without it.
+    #[serde(default)]
+    pub surface_acquire_ms: f64,
 }
 
 impl FrameSpan {
@@ -525,6 +529,8 @@ const DIAGNOSTIC_NOTE: &str = "Diagnostics (#50), no verdicts. main_loop.<transp
     converted to the Rust clock, to the enqueue) the main thread spent inside a render-loop pass, \
     ms; acquire_overlap is the part inside acquire; outside_frame is the rest of the span. If \
     the main thread being busy explains the latency, frame_overlap is most of it. \
+    surface_acquire.<transport>: with --surface-thread, the swap-chain thread's wait for each \
+    texture, off the main thread, ms (acquire is then near zero on the main thread). \
     process_wait.<transport>.<source>: from the transport's own thread receiving the event to the \
     main thread enqueueing it, ms, for events received off the main thread (the websocket \
     reader; the IPC paths' first Rust code is already on the main thread). Overlaps carry the \
@@ -617,6 +623,10 @@ fn diagnose(r: &mut Report, t: &TransportRun, clock: &ClockModel) {
             None,
             None,
         ));
+        let off_main: Vec<f64> = drawn.iter().map(|s| s.surface_acquire_ms).collect();
+        if off_main.iter().any(|v| *v > 0.0) {
+            stat(r, format!("surface_acquire.{name}"), "ms", off_main);
+        }
         let busy: Vec<(f64, f64)> = f.iter().map(|s| (s.start, s.end)).collect();
         let acquire: Vec<(f64, f64)> = f.iter().filter_map(FrameSpan::acquire).collect();
         for source in Source::ALL {
@@ -1042,6 +1052,7 @@ mod tests {
                 acquire_ms: 7.0,
                 encode_ms: 0.3,
                 present_ms: 0.1,
+                surface_acquire_ms: 0.0,
             });
             start += 8.0;
         }

@@ -22,8 +22,9 @@ pub use camera::MapCamera;
 pub use camera::camera_relative;
 pub use instance::{BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, pack_rgba};
 pub use renderer::{
-    BufferId, BuildingBatch, FrameSkip, FrameStats, PhysicalSize, PresentModePref, RenderError,
-    RenderTarget, RenderWindow, Renderer, RendererOptions,
+    AcquiredSurface, BufferId, BuildingBatch, FrameSkip, FrameStats, PhysicalSize, PresentFrame,
+    PresentModePref, RenderError, RenderTarget, RenderWindow, Renderer, RendererOptions,
+    SurfaceLink,
 };
 pub use surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 

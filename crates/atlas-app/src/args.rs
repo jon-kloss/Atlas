@@ -72,6 +72,10 @@ pub struct Options {
     pub frames: Option<u32>,
     /// `--input-present-mode` (`--bench input` only, diagnostic, #50).
     pub input_present_mode: InputPresentMode,
+    /// `--surface-thread` (#50, opt-in): acquire and present the map's
+    /// surface on their own thread, so the main thread never waits for the
+    /// display.
+    pub surface_thread: bool,
 }
 
 /// How the map presents during `--bench input` (#50). `Vsync` is the
@@ -110,6 +114,9 @@ impl Options {
     #[must_use]
     pub fn diagnostic_slugs(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if self.surface_thread {
+            out.push("surface-thread".to_owned());
+        }
         if self.input_present_mode != InputPresentMode::Vsync {
             out.push(self.input_present_mode.as_str().to_owned());
         }
@@ -143,6 +150,7 @@ impl Default for Options {
             seed: None,
             frames: None,
             input_present_mode: InputPresentMode::Vsync,
+            surface_thread: false,
         }
     }
 }
@@ -152,9 +160,10 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                  [--layout auto|overlay|docked] [--debug-opaque-page]
                  [--self-test-capture]
                  [--transport invoke|post-message|websocket] [--buildings N]
+                 [--surface-thread]
        atlas-app --bench input --host-label <label> [--out <dir>]
                  [--real-secs N] [--synthetic N] [--buildings N] [--layering ...]
-                 [--input-present-mode vsync|no-vsync]
+                 [--input-present-mode vsync|no-vsync] [--surface-thread]
        atlas-app --bench shell-frame --host-label <label> [--buildings N]
                  [--seed S] [--frames N] [--out <dir>] [--layering child|content]
        atlas-app --bench webmap-frame --host-label <label> [--buildings N]
@@ -179,6 +188,12 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
   --transport T           how the web layer forwards input: invoke (default,
                           Tauri IPC over fetch), post-message (Tauri IPC over
                           postMessage) or websocket (local socket, opt-in)
+  --surface-thread        get and present the map's frames on their own
+                          thread so the main thread, which receives the
+                          forwarded input, never waits for the display
+                          (opt-in, #50; with --bench input the report is a
+                          diagnostic run, <label>-input-surface-thread.json,
+                          which the gate ignores)
   --buildings N           draw the tiled synthetic city with N buildings, at
                           most 100,000,000 (default: a 20,000-building demo;
                           1,000,000 in bench)
@@ -278,6 +293,7 @@ impl Options {
                 }
 
                 "--overlay-check" => options.overlay_check = true,
+                "--surface-thread" => options.surface_thread = true,
                 "--no-orbit" => options.no_orbit = true,
                 "-h" | "--help" => options.help = true,
                 "--debug-opaque-page" => options.debug_opaque_page = true,
@@ -372,6 +388,7 @@ fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
                     "--input-present-mode",
                     options.input_present_mode != InputPresentMode::Vsync,
                 ),
+                ("--surface-thread", options.surface_thread),
             ] {
                 if set {
                     return Err(format!("{flag} does not apply with --bench shell-frame"));
@@ -484,6 +501,35 @@ mod tests {
             "no-vsync",
         ];
         assert!(parse(&shell).is_err());
+    }
+
+    #[test]
+    fn surface_thread_flag() {
+        assert!(!Options::default().surface_thread);
+        let o = parse(&["--surface-thread"]).unwrap();
+        assert!(o.surface_thread);
+        assert!(o.diagnostic_slugs().contains(&"surface-thread".to_owned()));
+        let both = parse(&[
+            "--bench",
+            "input",
+            "--host-label",
+            "m",
+            "--surface-thread",
+            "--input-present-mode",
+            "no-vsync",
+        ])
+        .unwrap();
+        assert_eq!(both.diagnostic_slugs(), ["surface-thread", "no-vsync"]);
+        assert!(
+            parse(&[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "m",
+                "--surface-thread"
+            ])
+            .is_err()
+        );
     }
 
     #[test]

@@ -473,6 +473,57 @@ fn ground_linear() -> [f64; 3] {
     [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)]
 }
 
+/// Acquires and presents a window surface from a thread other than the
+/// renderer's (#50). From [`Renderer::surface_link`].
+#[derive(Clone)]
+pub struct SurfaceLink {
+    surface: Arc<wgpu::Surface<'static>>,
+    queue: wgpu::Queue,
+}
+
+impl SurfaceLink {
+    /// Waits for the next surface texture, however long the display makes
+    /// it wait. Hand the result to [`Renderer::render_acquired`].
+    #[must_use]
+    pub fn acquire(&self) -> AcquiredSurface {
+        AcquiredSurface(self.surface.get_current_texture())
+    }
+
+    /// Presents a frame [`Renderer::render_acquired`] drew. Returns whether
+    /// the owner must call [`Renderer::reconfigure`] now.
+    #[must_use]
+    pub fn present(&self, frame: PresentFrame) -> bool {
+        self.queue.present(frame.texture);
+        frame.reconfigure_after
+    }
+}
+
+/// The result of [`SurfaceLink::acquire`]: a texture, or why there is none.
+pub struct AcquiredSurface(wgpu::CurrentSurfaceTexture);
+
+impl AcquiredSurface {
+    /// The outcome, without the texture.
+    #[must_use]
+    pub fn status(&self) -> SurfaceStatus {
+        SurfaceStatus::from_wgpu(&self.0)
+    }
+}
+
+/// A drawn frame waiting to be presented by [`SurfaceLink::present`].
+pub struct PresentFrame {
+    texture: wgpu::SurfaceTexture,
+    reconfigure_after: bool,
+}
+
+impl PresentFrame {
+    /// The surface must be reconfigured once this frame is presented, so no
+    /// other texture may be acquired before that.
+    #[must_use]
+    pub fn needs_reconfigure(&self) -> bool {
+        self.reconfigure_after
+    }
+}
+
 /// A texture to draw one frame into, from [`Renderer::acquire`].
 struct Acquired {
     surface_texture: Option<wgpu::SurfaceTexture>,
@@ -483,7 +534,9 @@ struct Acquired {
 enum Target {
     Window {
         source: SurfaceSource,
-        surface: wgpu::Surface<'static>,
+        /// Shared with [`SurfaceLink`]s, which acquire and present from
+        /// another thread (#50).
+        surface: Arc<wgpu::Surface<'static>>,
         config: wgpu::SurfaceConfiguration,
     },
     Offscreen {
@@ -727,7 +780,7 @@ impl Renderer {
                 (
                     Target::Window {
                         source,
-                        surface,
+                        surface: Arc::new(surface),
                         config,
                     },
                     view_format,
@@ -1305,8 +1358,23 @@ impl Renderer {
             }
         };
         let acquire_ms = acquire_clock.ms();
-        let view = acquired.view.clone();
+        let mut stats = self.draw_into(&acquired.view, camera, batches);
+        stats.acquire_ms = acquire_ms;
 
+        let present_clock = Stopwatch::start();
+        self.finish(acquired);
+        stats.present_ms = present_clock.ms();
+        stats
+    }
+
+    /// Encodes and submits one frame into `view`. Neither acquires nor
+    /// presents.
+    fn draw_into(
+        &mut self,
+        view: &wgpu::TextureView,
+        camera: &MapCamera,
+        batches: &[BuildingBatch],
+    ) -> FrameStats {
         let clock = Stopwatch::start();
         let (view_proj, eye) = camera.view_proj_relative();
         self.write_globals(view_proj, camera.distance);
@@ -1354,7 +1422,7 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("map"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -1455,11 +1523,6 @@ impl Renderer {
                 });
         }
         stats.cpu_encode_ms = clock.ms();
-        stats.acquire_ms = acquire_ms;
-
-        let present_clock = Stopwatch::start();
-        self.finish(acquired);
-        stats.present_ms = present_clock.ms();
         stats
     }
 
@@ -1467,69 +1530,152 @@ impl Renderer {
     /// the surface must be reconfigured after presenting it), or the
     /// offscreen target. `Err` names why this frame is skipped.
     fn acquire(&mut self) -> Result<Acquired, FrameSkip> {
+        self.check_size()?;
+        let surface = match &self.target {
+            Target::Window { surface, .. } => surface.clone(),
+            Target::Offscreen { view, .. } => {
+                return Ok(Acquired {
+                    surface_texture: None,
+                    view: view.clone(),
+                    reconfigure_after_present: false,
+                });
+            }
+        };
+        let current = surface.get_current_texture();
+        self.accept(current)
+    }
+
+    /// A target size that cannot be drawn is a skipped frame.
+    fn check_size(&self) -> Result<(), FrameSkip> {
         if self.size.is_empty() {
             return Err(FrameSkip::ZeroSize);
         }
         if self.size.width > self.max_dimension || self.size.height > self.max_dimension {
             return Err(FrameSkip::Oversize);
         }
+        Ok(())
+    }
+
+    /// Applies the surface policy to an acquired surface texture: a texture
+    /// to draw into (and whether to reconfigure after presenting it), or why
+    /// the frame is skipped, after reconfiguring or recreating the surface
+    /// when that is the policy. Main thread only (#50: a [`SurfaceLink`] only
+    /// acquires and presents).
+    fn accept(&mut self, current: wgpu::CurrentSurfaceTexture) -> Result<Acquired, FrameSkip> {
+        let Target::Window {
+            source,
+            surface,
+            config,
+        } = &mut self.target
+        else {
+            return Err(FrameSkip::Validation);
+        };
         let mut reconfigure_after_present = false;
-        let (surface_texture, view) = match &mut self.target {
-            Target::Window {
-                source,
-                surface,
-                config,
-            } => {
-                let current = surface.get_current_texture();
-                let status = SurfaceStatus::from_wgpu(&current);
-                match surface_action(status) {
-                    SurfaceAction::Render => {}
-                    SurfaceAction::RenderThenReconfigure => reconfigure_after_present = true,
-                    SurfaceAction::Reconfigure => {
-                        drop(current);
+        let status = SurfaceStatus::from_wgpu(&current);
+        match surface_action(status) {
+            SurfaceAction::Render => {}
+            SurfaceAction::RenderThenReconfigure => reconfigure_after_present = true,
+            SurfaceAction::Reconfigure => {
+                drop(current);
+                surface.configure(&self.device, config);
+                return Err(FrameSkip::Reconfigured);
+            }
+            SurfaceAction::Recreate => {
+                drop(current);
+                match self.instance.create_surface(source.target()) {
+                    Ok(new_surface) => {
+                        *surface = Arc::new(new_surface);
                         surface.configure(&self.device, config);
-                        return Err(FrameSkip::Reconfigured);
+                        return Err(FrameSkip::Recreated);
                     }
-                    SurfaceAction::Recreate => {
-                        drop(current);
-                        match self.instance.create_surface(source.target()) {
-                            Ok(new_surface) => {
-                                *surface = new_surface;
-                                surface.configure(&self.device, config);
-                                return Err(FrameSkip::Recreated);
-                            }
-                            Err(e) => {
-                                log_error(&format!("surface lost and not recreated: {e}"));
-                                return Err(FrameSkip::SurfaceLost);
-                            }
-                        }
-                    }
-                    SurfaceAction::Skip => {
-                        return Err(match status {
-                            SurfaceStatus::Occluded => FrameSkip::Occluded,
-                            SurfaceStatus::Timeout => FrameSkip::Timeout,
-                            _ => FrameSkip::Validation,
-                        });
+                    Err(e) => {
+                        log_error(&format!("surface lost and not recreated: {e}"));
+                        return Err(FrameSkip::SurfaceLost);
                     }
                 }
-                let texture = match current {
-                    wgpu::CurrentSurfaceTexture::Success(t)
-                    | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-                    _ => return Err(FrameSkip::Validation),
-                };
-                let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
-                    format: Some(self.color_format),
-                    ..Default::default()
-                });
-                (Some(texture), view)
             }
-            Target::Offscreen { view, .. } => (None, view.clone()),
+            SurfaceAction::Skip => {
+                return Err(match status {
+                    SurfaceStatus::Occluded => FrameSkip::Occluded,
+                    SurfaceStatus::Timeout => FrameSkip::Timeout,
+                    _ => FrameSkip::Validation,
+                });
+            }
+        }
+        let texture = match current {
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            _ => return Err(FrameSkip::Validation),
         };
+        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(self.color_format),
+            ..Default::default()
+        });
         Ok(Acquired {
-            surface_texture,
+            surface_texture: Some(texture),
             view,
             reconfigure_after_present,
         })
+    }
+
+    /// A handle that acquires and presents this renderer's window surface
+    /// from another thread (#50), so the thread that owns the renderer never
+    /// waits for the display. `None` for an offscreen renderer. Get a fresh
+    /// one for each acquire: recreating a lost surface replaces it.
+    ///
+    /// The owner must not call [`Renderer::resize`] or
+    /// [`Renderer::reconfigure`] while a texture acquired through a link is
+    /// outstanding (acquired and not yet presented or dropped).
+    #[must_use]
+    pub fn surface_link(&self) -> Option<SurfaceLink> {
+        match &self.target {
+            Target::Window { surface, .. } => Some(SurfaceLink {
+                surface: surface.clone(),
+                queue: self.queue.clone(),
+            }),
+            Target::Offscreen { .. } => None,
+        }
+    }
+
+    /// Draws one frame like [`Renderer::render`] into a texture a
+    /// [`SurfaceLink`] acquired, and hands it back for that link to present.
+    /// Reconfiguring or recreating the surface, when the acquire result asks
+    /// for it, happens here on the owning thread. `None` when nothing is to
+    /// be presented (the frame was skipped; see [`FrameStats::skipped`]).
+    pub fn render_acquired(
+        &mut self,
+        acquired: AcquiredSurface,
+        camera: &MapCamera,
+        batches: &[BuildingBatch],
+    ) -> (FrameStats, Option<PresentFrame>) {
+        if let Err(skip) = self.check_size() {
+            return (FrameStats::skipped(skip), None);
+        }
+        let acquired = match self.accept(acquired.0) {
+            Ok(a) => a,
+            Err(skip) => return (FrameStats::skipped(skip), None),
+        };
+        let stats = self.draw_into(&acquired.view, camera, batches);
+        let frame = acquired.surface_texture.map(|texture| PresentFrame {
+            texture,
+            reconfigure_after: acquired.reconfigure_after_present,
+        });
+        (stats, frame)
+    }
+
+    /// Configures the window surface again for the current size (after a
+    /// [`PresentFrame::reconfigure_after`] frame was presented). No texture
+    /// acquired through a [`SurfaceLink`] may be outstanding.
+    pub fn reconfigure(&mut self) {
+        if self.size.is_empty() {
+            return;
+        }
+        if let Target::Window {
+            surface, config, ..
+        } = &self.target
+        {
+            surface.configure(&self.device, config);
+        }
     }
 
     /// Presents an acquired surface texture and reconfigures the surface if
