@@ -9,8 +9,8 @@ use crate::survey::SurveyRules;
 /// Free space factor of SDD 4.3 step 2, as a ratio: a container holds
 /// `total_area * 112 / 100` cells. Note that this leaves at least 1 - 1/1.12,
 /// about 10.7%, of the container free, not the 12% the prose says.
-const SLACK_NUM: u64 = 112;
-const SLACK_DEN: u64 = 100;
+pub(crate) const SLACK_NUM: u64 = 112;
+pub(crate) const SLACK_DEN: u64 = 100;
 
 /// Result of packing: a position per child (same order as the input) and the
 /// size of the contents. A container's own rectangle is one cell larger on
@@ -34,9 +34,11 @@ const DEFAULT_RULES: SurveyRules = SurveyRules {
 };
 
 /// `total_child_area * slack_num / slack_den`, rounded up. A zero
-/// denominator counts as one.
+/// denominator counts as one; the product saturates instead of wrapping.
 fn slack_area(total_child_area: u64, rules: &SurveyRules) -> u64 {
-    (total_child_area * rules.slack_num).div_ceil(rules.slack_den.max(1))
+    total_child_area
+        .saturating_mul(rules.slack_num)
+        .div_ceil(rules.slack_den.max(1))
 }
 
 /// [`container_width`] with the free-space factor taken from `rules`.

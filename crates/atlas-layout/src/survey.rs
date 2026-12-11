@@ -17,6 +17,10 @@
 //!   a one-cell border.
 //! - Pinned children come first, in pin order, then the unpinned ones.
 //!
+//! A file or container with no commit time (no git) must carry
+//! `first_commit = i64::MAX`, so it sorts after every dated sibling and falls
+//! through to path order (SDD 21). Sibling node ids must be unique.
+//!
 //! The recursion does not care about levels: a container packs its
 //! sub-containers and its own files together, in step 1 order. The root is
 //! always packed with the city rule, whatever its `kind`.
@@ -39,8 +43,8 @@ pub struct SurveyRules {
 impl Default for SurveyRules {
     fn default() -> Self {
         SurveyRules {
-            slack_num: 112,
-            slack_den: 100,
+            slack_num: crate::pack::SLACK_NUM,
+            slack_den: crate::pack::SLACK_DEN,
         }
     }
 }
@@ -82,7 +86,9 @@ enum Child<'a> {
     File(&'a FileIn),
 }
 
-/// Step 1 key: pinned first in pin order, then role (districts only), then
+/// Step 1 key: pinned first in pin order, then role (districts only; other
+/// children get 0, which only matters if a caller mixes districts with files
+/// or other kinds in one container, which the tree of #87 never does), then
 /// first commit, then path bytes, then node id so the order is total.
 type Key<'a> = ((u8, u32), u8, i64, &'a [u8], NodeId);
 
