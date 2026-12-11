@@ -22,7 +22,7 @@ Last updated: 2026-12-11
 | #5 Synthetic city | `session_014AC4RCGomhBfthqHBNFgRM` | sonnet | `story/5-synthetic-city` | 2026-12-11 |
 | #6 Renderer core | `session_014AC4RCRAZzF9fB9VZBpVmy` | opus | `story/6-renderer-core` | 2026-12-11 |
 
-Functional testing (decision 0020: a fresh session per batch, titled `Atlas test: #N ...`, archived after its report). Current: `session_014AC4RDGf7tX23q11ahWChY` (sonnet) is running batch 2 (#3); it also ran batch 1, before the rule. Archive it after its report and start a new one for the next batch. Batch 1 (#2 at 0043753): PASS, no bugs. Two observations to fold into a later infra change: AGENTS.md commands omit `--locked` that CI uses; the cargo-deny action does not pin the cargo-deny version.
+Functional testing (decision 0020: a fresh session per batch, titled `Atlas test: #N ...`, archived after its report). No test session is running. Batch 1 (#2 at 0043753): PASS, no bugs. Batch 2 (#3 at 09d589b): PASS on Linux; one minor bug filed as #20 (unbounded label echoed in an error); Windows CI on 09d589b was still running when checked, confirm it at the next check. Tester session archived.
 
 Merge keeper: `session_014AC4RADZFphwGCq72b5tkw` (sonnet), decision 0018. Message it after every STORY COMPLETE and every merge; it also sweeps hourly through a scheduled task. It reports READY TO MERGE; the orchestrator still reviews and merges.
 
@@ -33,6 +33,7 @@ Merge keeper: `session_014AC4RADZFphwGCq72b5tkw` (sonnet), decision 0018. Messag
 
 ## Ready, not started
 
+- #20 (bug, haiku, size S, low priority): unbounded host label echoed in atlas-bench error. Schedule when a slot is free.
 - #9 File walk: start when a slot frees (three implementation sessions at most). #11 takes priority as soon as #6 merges.
 
 ## Waiting on Jon
