@@ -55,6 +55,10 @@ impl Store {
 }
 
 impl WriteTx<'_> {
+    pub(crate) fn execute_ddl(&mut self, ddl: &str) -> Result<()> {
+        self.tx.execute_batch(ddl).map_err(db_err)
+    }
+
     /// Insert or replace nodes by id.
     pub fn upsert_nodes(&mut self, rows: &[NodeRow]) -> Result<()> {
         let mut st = self
@@ -86,7 +90,8 @@ impl WriteTx<'_> {
     }
 
     /// Delete nodes and, for each, the symbols it owns, with the metrics and
-    /// plots of all of them.
+    /// plots of all of them. Rows of other tables (edges, notes, aliases and so on)
+    /// are not touched: their writers own that cleanup.
     pub fn delete_nodes(&mut self, ids: &[NodeId]) -> Result<()> {
         for id in ids {
             self.delete_symbols_of(*id)?;

@@ -12,7 +12,7 @@ pub mod meta_key {
     pub const ROOT: &str = "root";
 }
 
-/// The tables of SDD 18.4 except `text_index`, plus two additive indexes.
+/// The tables of SDD 18.4 except `text_index`, plus three additive indexes.
 /// `text_index` is a contentless FTS5 table created by its own story
 /// (decision 0029).
 pub const DDL: &str = "
@@ -47,4 +47,5 @@ CREATE TABLE note    (id INTEGER PRIMARY KEY, node INTEGER, start_line INTEGER, 
 CREATE TABLE visit   (node INTEGER PRIMARY KEY, first_seen INTEGER);
 CREATE INDEX node_parent ON node(parent);
 CREATE INDEX node_path ON node(path);
+CREATE INDEX node_file ON node(file);
 ";

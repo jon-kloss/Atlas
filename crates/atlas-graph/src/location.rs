@@ -34,7 +34,15 @@ pub fn cache_root_from_env() -> Result<PathBuf> {
 /// `cache_root/<first 16 hex digits of blake3(root bytes)>`. `root` must
 /// already be canonical; see [`repo_dir_for`].
 pub fn repo_dir(cache_root: &Path, root: &Path) -> PathBuf {
-    let hash = blake3::hash(root.as_os_str().as_encoded_bytes());
+    // Unix: the raw bytes. Elsewhere: UTF-8 (lossy), a defined encoding.
+    #[cfg(unix)]
+    let key = {
+        use std::os::unix::ffi::OsStrExt;
+        root.as_os_str().as_bytes().to_vec()
+    };
+    #[cfg(not(unix))]
+    let key = root.to_string_lossy().into_owned().into_bytes();
+    let hash = blake3::hash(&key);
     cache_root.join(&hash.to_hex().as_str()[..16])
 }
 

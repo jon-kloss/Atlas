@@ -4,7 +4,9 @@
 //!
 //! Node ids go to SQLite as `i64` bit casts ([`atlas_core::NodeId::as_i64`]),
 //! so an id above `i64::MAX` is negative in SQL: never order or range-query
-//! by id and expect numeric meaning.
+//! by id and expect numeric meaning. Every "ordered by id" read uses the
+//! signed SQL order, which differs from `NodeId`'s unsigned order for ids
+//! of 2^63 and above.
 //!
 //! The text index of decision 0029 (a contentless FTS5 table keyed by node
 //! id) is not created here; it has its own story. Every row that describes

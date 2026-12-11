@@ -30,7 +30,15 @@ impl Store {
         )
         .map_err(db_err)?;
         let mut store = Store { conn };
-        store.init()?;
+        if let Err(e) = store.init() {
+            drop(store);
+            for suffix in ["", "-wal", "-shm"] {
+                let mut name = path.as_os_str().to_owned();
+                name.push(suffix);
+                let _ = std::fs::remove_file(name);
+            }
+            return Err(e);
+        }
         Ok(store)
     }
 
@@ -67,8 +75,8 @@ impl Store {
     fn init(&mut self) -> Result<()> {
         // journal_mode returns a row, so run it as a query-tolerant batch.
         self.conn.execute_batch(PRAGMAS).map_err(db_err)?;
-        self.conn.execute_batch(DDL).map_err(db_err)?;
         self.write(|tx| {
+            tx.execute_ddl(DDL)?;
             tx.set_meta(meta_key::SCHEMA_VERSION, &SCHEMA_VERSION.to_string())?;
             tx.set_meta(meta_key::ATLAS_VERSION, atlas_core::VERSION)
         })
@@ -106,6 +114,7 @@ fn create_private_file(path: &Path) -> Result<()> {
 }
 
 impl Store {
+    #[doc(hidden)]
     /// The underlying connection, for tests and tools that read tables the
     /// typed API does not cover yet.
     pub fn raw_connection(&self) -> &Connection {
