@@ -191,8 +191,14 @@ impl From<&Layout> for City {
     /// parent are contiguous. A container whose parent is not exactly one
     /// level up gets parent [`NONE`]. Heights are 1.0: they come from the
     /// scene, not the layout. A plot whose module is unknown gets module
-    /// [`NONE`].
+    /// [`NONE`]; callers that index `modules` with it must check for that.
+    /// `containers` and `plots` must be sorted (use [`Layout::new`]).
     fn from(l: &Layout) -> City {
+        debug_assert!(
+            l.containers.windows(2).all(|w| w[0].node <= w[1].node)
+                && l.plots.windows(2).all(|w| w[0].node <= w[1].node),
+            "Layout must be sorted by node id; build it with Layout::new"
+        );
         let level = |kind: ContainerKind| -> Vec<&ContainerRec> {
             l.containers.iter().filter(|c| c.kind == kind).collect()
         };
