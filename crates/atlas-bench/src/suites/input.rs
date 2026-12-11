@@ -242,7 +242,7 @@ pub struct FrameSpan {
     /// Level-of-detail selection, ms.
     pub select_ms: f64,
     /// Getting the surface texture started, Rust clock ms; `None` when the
-    /// pass drew nothing.
+    /// pass did not call the renderer.
     pub acquire_start: Option<f64>,
     /// Getting the surface texture, ms.
     pub acquire_ms: f64,
@@ -519,15 +519,17 @@ const DIAGNOSTIC_NOTE: &str = "Diagnostics (#50), no verdicts. main_loop.<transp
     acquire = getting the surface texture, where a vsync-paced loop waits for the display, \
     encode = uniforms, encoding and submit, present, busy = the whole pass, between = from the \
     end of one pass to the start of the next: idle, or running event handlers). \
-    frame_interval.<transport>: start to start of passes that drew, ms; refresh_hz_estimate is \
+    frame_interval.<transport>: start to start of passes that called the renderer, ms; refresh_hz_estimate is \
     1000 / its p50, the display rate only while acquire waits (acquire_wait_share near 1). \
     frame_overlap.<transport>.<source>: per event, how much of its measured span (page stamp \
     converted to the Rust clock, to the enqueue) the main thread spent inside a render-loop pass, \
     ms; acquire_overlap is the part inside acquire; outside_frame is the rest of the span. If \
     the main thread being busy explains the latency, frame_overlap is most of it. \
     process_wait.<transport>.<source>: from the transport's own thread receiving the event to the \
-    main thread enqueueing it, ms (websocket only; the IPC paths' first Rust code is already on \
-    the main thread). Overlaps carry the same clock error as the latency.";
+    main thread enqueueing it, ms, for events received off the main thread (the websocket \
+    reader; the IPC paths' first Rust code is already on the main thread). Overlaps carry the \
+    same clock error as the latency; an event whose estimated latency is negative (clock \
+    error) counts as a zero-length span.";
 
 /// Acquire time above which a pass counts as having waited for the display.
 const ACQUIRE_WAIT_MS: f64 = 0.5;
@@ -624,7 +626,9 @@ fn diagnose(r: &mut Report, t: &TransportRun, clock: &ClockModel) {
                 .filter(|a| a.source == source)
                 .filter_map(|a| {
                     let lat = clock.latency_ms(a.t_js, a.t_rust)?;
-                    lat.is_finite().then_some((a.t_rust - lat, a.t_rust))
+                    // A negative estimate is clock error: a zero-length span.
+                    lat.is_finite()
+                        .then_some((a.t_rust - lat.max(0.0), a.t_rust))
                 })
                 .collect();
             if spans.is_empty() {
@@ -1064,6 +1068,24 @@ mod tests {
         );
         assert_eq!(r.params["present_mode"], "Fifo");
         assert!(r.notes.iter().any(|n| n.starts_with("Diagnostics (#50)")));
+        // Clock error can make an estimate negative: a zero-length span, never
+        // a negative remainder.
+        let mut t = transport(-0.5, 0.1, 0.005, 10);
+        t.frames.push(FrameSpan {
+            start: 0.0,
+            end: 1_000.0,
+            ..FrameSpan::default()
+        });
+        let neg = build_report(&ctx, &run_of(t));
+        assert_eq!(
+            get(&neg, "outside_frame.invoke.synthetic")
+                .stats
+                .as_ref()
+                .unwrap()
+                .min,
+            0.0
+        );
+        assert_eq!(get(&neg, "frame_overlap.invoke.synthetic").value, 0.0);
         // Without passes there are no pass diagnostics.
         let plain = build_report(&ctx, &run_of(transport(3.0, 0.1, 0.005, 10)));
         assert!(

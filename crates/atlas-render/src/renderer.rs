@@ -1297,7 +1297,12 @@ impl Renderer {
         let acquire_clock = Stopwatch::start();
         let acquired = match self.acquire() {
             Ok(a) => a,
-            Err(skip) => return FrameStats::skipped(skip),
+            Err(skip) => {
+                // A timed-out or occluded acquire can be the long wait (#50).
+                let mut stats = FrameStats::skipped(skip);
+                stats.acquire_ms = acquire_clock.ms();
+                return stats;
+            }
         };
         let acquire_ms = acquire_clock.ms();
         let view = acquired.view.clone();
@@ -1549,7 +1554,12 @@ impl Renderer {
         let acquire_clock = Stopwatch::start();
         let acquired = match self.acquire() {
             Ok(a) => a,
-            Err(skip) => return FrameStats::skipped(skip),
+            Err(skip) => {
+                // A timed-out or occluded acquire can be the long wait (#50).
+                let mut stats = FrameStats::skipped(skip);
+                stats.acquire_ms = acquire_clock.ms();
+                return stats;
+            }
         };
         let acquire_ms = acquire_clock.ms();
         let clock = Stopwatch::start();

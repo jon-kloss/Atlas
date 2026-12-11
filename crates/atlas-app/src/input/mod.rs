@@ -136,6 +136,11 @@ pub mod commands {
     #[tauri::command]
     pub fn input_config(state: State<'_, InputState>) -> Value {
         state.watch.contact();
+        // Each transport's passes start with its page load, so start-up and
+        // the previous transport's reload are not counted (#50).
+        if let Some(b) = &state.bench {
+            let _ = lock(b).frame_log.take();
+        }
         state.config()
     }
 

@@ -1385,12 +1385,11 @@ impl MainThreadState {
         };
         if let Some(span) = self.span.as_mut() {
             span.select_ms = select_ms;
-            if stats.skipped.is_none() {
-                span.acquire_start = Some(render_start);
-                span.acquire_ms = stats.acquire_ms;
-                span.encode_ms = stats.cpu_encode_ms;
-                span.present_ms = stats.present_ms;
-            }
+            // Skipped passes too: their acquire may be the wait (#50).
+            span.acquire_start = Some(render_start);
+            span.acquire_ms = stats.acquire_ms;
+            span.encode_ms = stats.cpu_encode_ms;
+            span.present_ms = stats.present_ms;
         }
         if stats.skipped.is_none() {
             self.frames.fetch_add(1, Ordering::Relaxed);

@@ -30,6 +30,10 @@ pub const REAL_SECS: u32 = 20;
 /// city renders).
 pub const BENCH_BUILDINGS: u32 = 1_000_000;
 
+/// Most passes a [`FrameLog`] keeps between takes; later ones are dropped,
+/// so a run that spins without vsync stays bounded (about 64 MB).
+pub const MAX_FRAME_SPANS: usize = 1_000_000;
+
 /// The render loop's passes and the present mode, kept while `--bench
 /// input` runs (#50). The shell records; the bench takes them per transport.
 #[derive(Default)]
@@ -51,7 +55,9 @@ impl FrameLog {
     }
 
     pub fn record(&self, span: FrameSpan) {
-        if let Some(v) = lock(&self.spans).as_mut() {
+        if let Some(v) = lock(&self.spans).as_mut()
+            && v.len() < MAX_FRAME_SPANS
+        {
             v.push(span);
         }
     }
@@ -375,6 +381,21 @@ mod tests {
         );
         assert!(b.frame_log.take().is_empty(), "the part took the passes");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn frame_log_is_bounded_and_off_until_started() {
+        let log = FrameLog::default();
+        log.record(FrameSpan::default());
+        assert!(!log.active());
+        assert!(log.take().is_empty());
+        log.start();
+        for _ in 0..MAX_FRAME_SPANS + 5 {
+            log.record(FrameSpan::default());
+        }
+        assert_eq!(log.take().len(), MAX_FRAME_SPANS);
+        log.record(FrameSpan::default());
+        assert_eq!(log.take().len(), 1, "taking makes room again");
     }
 
     /// A diagnostic run never overwrites the gate run's file and says what
