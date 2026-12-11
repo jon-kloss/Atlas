@@ -140,7 +140,8 @@ fn path_bytes(p: &Path) -> std::borrow::Cow<'_, [u8]> {
 
 #[cfg(not(unix))]
 fn path_bytes(p: &Path) -> std::borrow::Cow<'_, [u8]> {
-    std::borrow::Cow::Owned(p.to_string_lossy().into_owned().into_bytes())
+    // Normalise separators so order matches Unix; lossy for invalid UTF-16.
+    std::borrow::Cow::Owned(p.to_string_lossy().replace('\\', "/").into_bytes())
 }
 
 /// Compare paths by their bytes (SDD 20: paths are compared by bytes).
@@ -308,28 +309,34 @@ fn visit(
     }
 
     let lang = Lang::from_path(&rel);
-    let mut size = match entry.metadata() {
-        Ok(m) => m.len(),
+    let mut size = 0;
+    let mut failed = false;
+    match entry.metadata() {
+        Ok(m) => size = m.len(),
         Err(err) => {
+            failed = true;
             local.errors.push(WalkError {
                 path: Some(rel.clone()),
                 message: err.to_string(),
             });
-            0
         }
-    };
+    }
     let mut digest = None;
-    if hash {
+    if hash && !failed {
         let t = Instant::now();
-        match std::fs::read(path) {
-            Ok(bytes) => {
-                size = bytes.len() as u64;
-                digest = Some(*blake3::hash(&bytes).as_bytes());
+        // Stream so a huge file never sits in memory whole.
+        match hash_file(path) {
+            Ok((d, n)) => {
+                size = n;
+                digest = Some(d);
             }
-            Err(err) => local.errors.push(WalkError {
-                path: Some(rel.clone()),
-                message: err.to_string(),
-            }),
+            Err(err) => {
+                failed = true;
+                local.errors.push(WalkError {
+                    path: Some(rel.clone()),
+                    message: err.to_string(),
+                });
+            }
         }
         local.hash_ns += t.elapsed().as_nanos();
     }
@@ -343,7 +350,13 @@ fn visit(
         size,
         lang,
         hash: digest,
-        parse: !large,
+        parse: !large && !failed,
         is_symlink: false,
     });
+}
+
+fn hash_file(path: &Path) -> std::io::Result<([u8; 32], u64)> {
+    let mut h = blake3::Hasher::new();
+    let n = h.update_reader(std::fs::File::open(path)?)?.count();
+    Ok((*h.finalize().as_bytes(), n))
 }

@@ -241,3 +241,23 @@ fn symlinks_are_listed_not_followed() {
             .all(|f| f.size == 0 && !f.parse)
     );
 }
+
+#[test]
+fn stats_are_exact_and_thread_independent() {
+    let d = tempfile::tempdir().unwrap();
+    fixture(d.path());
+    for threads in [1, 8] {
+        let s = walk(&WalkOptions {
+            threads,
+            ..WalkOptions::new(d.path())
+        })
+        .stats;
+        assert_eq!(s.files, EXPECTED.len() as u64);
+        // .git, node_modules, sub/vendor, sub/third_party
+        assert_eq!(s.skipped_ignored, 4, "threads={threads}");
+        // src, sub (entered, its children pruned)
+        assert_eq!(s.dirs, 2, "threads={threads}");
+        assert_eq!(s.bytes, 13 + 1 + 12 + 0 + 10 + 4 + 8, "threads={threads}");
+        assert_eq!((s.errors, s.skipped_large, s.symlinks), (0, 0, 0));
+    }
+}
