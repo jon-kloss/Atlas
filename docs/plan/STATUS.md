@@ -36,6 +36,8 @@ Merge keeper: `session_014AC4RADZFphwGCq72b5tkw` (sonnet), decision 0018. Messag
 
 ## Waiting on Jon
 
+Jon asked (2026-12-11) that everything needing him be collected in `docs/plan/QUESTIONS.md` and handled in one sitting. Add to that file instead of asking piecemeal; interrupt him only for something that blocks all work or a handoff section 14 stop.
+
 - Nothing blocking. `QUESTIONS.md` items 3 to 8 have working assumptions and are raised at the M0 gate.
 
 ## Blocked
