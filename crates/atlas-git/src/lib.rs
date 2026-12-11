@@ -6,10 +6,14 @@
 //! configuration), and checkout, status and fetch are never called, so
 //! filter drivers, `textconv`, `core.fsmonitor`, hooks and `ssh` never run.
 
+mod first_commit;
 mod info;
 mod open;
 mod repo_id;
 
+pub use first_commit::{
+    CANCELLED, FirstCommits, NO_COMMIT_TIME, first_commit_times, first_commit_times_threads,
+};
 pub use info::RepoInfo;
 pub use open::{GitRepo, Opened, open, open_detailed};
 pub use repo_id::repo_id;
