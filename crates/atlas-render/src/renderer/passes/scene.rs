@@ -1,0 +1,491 @@
+//! The map scene pass: the ground, then plates, merged blocks and buildings
+//! as instanced draws. Owns its pipelines, uniforms and the building mesh.
+
+use bytemuck::{Pod, Zeroable};
+use glam::{DVec3, Mat4};
+use wgpu::util::DeviceExt;
+
+use crate::camera::{MapCamera, camera_relative};
+use crate::instance::{BlockInstance, BlockRole, BuildingInstance, PLOT_INSET};
+use crate::renderer::buffers::{BufferId, BufferKind, InstanceBuffer};
+use crate::renderer::frame::{BuildingBatch, FrameStats, ground_linear};
+use crate::renderer::target::DEPTH_FORMAT;
+
+/// Uniforms shared by every draw. Layout matches `Globals` in the shader.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Globals {
+    view_proj: [[f32; 4]; 4],
+    light_dir: [f32; 4],
+    params: [f32; 4],
+    ground: [f32; 4],
+}
+
+/// Per-draw uniform: batch origin minus camera eye.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct DrawUniform {
+    offset: [f32; 4],
+}
+
+/// Unit box without a bottom face: position, normal.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct MeshVertex {
+    position: [f32; 3],
+    normal: [f32; 3],
+}
+
+/// Room for at least this many draws before the per-draw buffer grows.
+const INITIAL_DRAW_SLOTS: u64 = 256;
+
+/// A batch that will be drawn, with the buffer it names.
+pub(in crate::renderer) type Drawn<'a> = (&'a BuildingBatch, &'a InstanceBuffer);
+
+pub(in crate::renderer) struct ScenePass {
+    building_pipeline: wgpu::RenderPipeline,
+    block_pipeline: wgpu::RenderPipeline,
+    ground_pipeline: wgpu::RenderPipeline,
+    globals_buffer: wgpu::Buffer,
+    globals_bind_group: wgpu::BindGroup,
+    draw_layout: wgpu::BindGroupLayout,
+    draw_buffer: wgpu::Buffer,
+    draw_bind_group: wgpu::BindGroup,
+    draw_stride: u64,
+    draw_slots: u64,
+    draw_scratch: Vec<u8>,
+    mesh_vertices: wgpu::Buffer,
+    mesh_indices: wgpu::Buffer,
+    mesh_index_count: u32,
+}
+
+impl ScenePass {
+    /// Builds the pipelines for `color_format`, the uniforms and the mesh.
+    pub(in crate::renderer) fn new(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+    ) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("atlas-render shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/scene.wgsl").into()),
+        });
+
+        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("globals layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(size_of::<Globals>() as u64),
+                },
+                count: None,
+            }],
+        });
+        let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("per-draw layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(size_of::<DrawUniform>() as u64),
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("atlas-render pipeline layout"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&draw_layout)],
+            immediate_size: 0,
+        });
+
+        let depth_stencil = wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        };
+        let color_targets = [Some(wgpu::ColorTargetState {
+            format: color_format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+
+        let mesh_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<MeshVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+        };
+        let instance_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<BuildingInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            // `flags` (offset 28) is not read by the shader yet.
+            attributes: &wgpu::vertex_attr_array![
+                2 => Float32x2,
+                3 => Float32,
+                4 => Float32,
+                5 => Float32,
+                6 => Uint32,
+                7 => Uint32
+            ],
+        };
+
+        let block_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<BlockInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![
+                2 => Float32x2,
+                3 => Float32x2,
+                4 => Float32,
+                5 => Float32,
+                6 => Uint32,
+                7 => Uint32
+            ],
+        };
+
+        let boxes = |label: &str, entry: &str, instances: wgpu::VertexBufferLayout| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(mesh_layout.clone()), Some(instances)],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(depth_stencil.clone()),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_building"),
+                    compilation_options: Default::default(),
+                    targets: &color_targets,
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let building_pipeline = boxes("buildings", "vs_building", instance_layout);
+        let block_pipeline = boxes("blocks", "vs_block", block_layout);
+
+        let ground_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ground"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_ground"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(depth_stencil),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_ground"),
+                compilation_options: Default::default(),
+                targets: &color_targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals"),
+            size: size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals_buffer.as_entire_binding(),
+            }],
+        });
+
+        let align = u64::from(device.limits().min_uniform_buffer_offset_alignment);
+        let draw_stride = (size_of::<DrawUniform>() as u64).next_multiple_of(align.max(1));
+        let (draw_buffer, draw_bind_group) =
+            create_draw_buffer(device, &draw_layout, draw_stride, INITIAL_DRAW_SLOTS);
+
+        let (mesh_v, mesh_i) = box_mesh();
+        let mesh_vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("box vertices"),
+            contents: bytemuck::cast_slice(&mesh_v),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let mesh_indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("box indices"),
+            contents: bytemuck::cast_slice(&mesh_i),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
+        Self {
+            building_pipeline,
+            block_pipeline,
+            ground_pipeline,
+            globals_buffer,
+            globals_bind_group,
+            draw_layout,
+            draw_buffer,
+            draw_bind_group,
+            draw_stride,
+            draw_slots: INITIAL_DRAW_SLOTS,
+            draw_scratch: Vec::new(),
+            mesh_vertices,
+            mesh_indices,
+            mesh_index_count: mesh_i.len() as u32,
+        }
+    }
+
+    /// Writes the shared uniforms for one frame.
+    pub(in crate::renderer) fn write_globals(
+        &self,
+        queue: &wgpu::Queue,
+        view_proj: Mat4,
+        distance: f64,
+        lens_blend: f32,
+        encode_srgb: bool,
+    ) {
+        let [gr, gg, gb] = ground_linear();
+        let light = glam::Vec3::new(0.35, 0.55, 0.76).normalize();
+        let globals = Globals {
+            view_proj: view_proj.to_cols_array_2d(),
+            light_dir: [light.x, light.y, light.z, 0.0],
+            params: [
+                lens_blend,
+                PLOT_INSET,
+                (distance * 1000.0).max(10_000.0) as f32,
+                if encode_srgb { 1.0 } else { 0.0 },
+            ],
+            ground: [gr as f32, gg as f32, gb as f32, 1.0],
+        };
+        queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
+    }
+
+    /// Writes the per-draw offsets: slot 0 is the ground, then one per drawn
+    /// batch. Grows the per-draw buffer when needed.
+    pub(in crate::renderer) fn write_draws(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        camera: &MapCamera,
+        eye: DVec3,
+        drawn: &[Drawn<'_>],
+    ) {
+        let slots = drawn.len() as u64 + 1;
+        if slots > self.draw_slots {
+            let new_slots = slots.next_power_of_two();
+            (self.draw_buffer, self.draw_bind_group) =
+                create_draw_buffer(device, &self.draw_layout, self.draw_stride, new_slots);
+            self.draw_slots = new_slots;
+        }
+        let stride = self.draw_stride as usize;
+        self.draw_scratch.clear();
+        self.draw_scratch.resize(slots as usize * stride, 0);
+        let ground_rel = camera_relative(camera.target.extend(0.0), eye);
+        write_slot(&mut self.draw_scratch, 0, stride, ground_rel.to_array());
+        for (i, (batch, _)) in drawn.iter().enumerate() {
+            let rel = camera_relative(batch.origin, eye);
+            write_slot(&mut self.draw_scratch, i + 1, stride, rel.to_array());
+        }
+        queue.write_buffer(&self.draw_buffer, 0, &self.draw_scratch);
+    }
+
+    /// Records the ground and every drawn batch into `pass`, counting draws
+    /// and instances into `stats`. [`ScenePass::write_draws`] must have been
+    /// called with the same `drawn`.
+    pub(in crate::renderer) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        drawn: &[Drawn<'_>],
+        stats: &mut FrameStats,
+    ) {
+        let stride = self.draw_stride as usize;
+        pass.set_bind_group(0, &self.globals_bind_group, &[]);
+
+        pass.set_pipeline(&self.ground_pipeline);
+        pass.set_bind_group(1, &self.draw_bind_group, &[0]);
+        pass.draw(0..4, 0..1);
+        stats.draw_calls += 1;
+
+        if drawn.is_empty() {
+            return;
+        }
+        pass.set_vertex_buffer(0, self.mesh_vertices.slice(..));
+        pass.set_index_buffer(self.mesh_indices.slice(..), wgpu::IndexFormat::Uint16);
+        let mut bound: Option<BufferId> = None;
+        let mut blocks_bound: Option<bool> = None;
+        for (i, (batch, entry)) in drawn.iter().enumerate() {
+            let is_block = entry.kind != BufferKind::Buildings;
+            if blocks_bound != Some(is_block) {
+                pass.set_pipeline(if is_block {
+                    &self.block_pipeline
+                } else {
+                    &self.building_pipeline
+                });
+                blocks_bound = Some(is_block);
+            }
+            if bound != Some(batch.buffer) {
+                pass.set_vertex_buffer(1, entry.buffer.slice(..));
+                bound = Some(batch.buffer);
+            }
+            let offset = ((i + 1) * stride) as u32;
+            pass.set_bind_group(1, &self.draw_bind_group, &[offset]);
+            pass.draw_indexed(0..self.mesh_index_count, 0, batch.instances.clone());
+            stats.draw_calls += 1;
+            let count = batch.instances.end - batch.instances.start;
+            match entry.kind {
+                BufferKind::Blocks(BlockRole::Plate) => stats.plate_instances += count,
+                _ => stats.instances += count,
+            }
+        }
+    }
+}
+
+fn box_mesh() -> (Vec<MeshVertex>, Vec<u16>) {
+    // Each face: normal and four corners, counter-clockwise seen from outside.
+    let faces: [([f32; 3], [[f32; 3]; 4]); 5] = [
+        // top
+        (
+            [0.0, 0.0, 1.0],
+            [
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ],
+        ),
+        // south (-y)
+        (
+            [0.0, -1.0, 0.0],
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+            ],
+        ),
+        // east (+x)
+        (
+            [1.0, 0.0, 0.0],
+            [
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [1.0, 1.0, 1.0],
+                [1.0, 0.0, 1.0],
+            ],
+        ),
+        // north (+y)
+        (
+            [0.0, 1.0, 0.0],
+            [
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0],
+            ],
+        ),
+        // west (-x)
+        (
+            [-1.0, 0.0, 0.0],
+            [
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ],
+        ),
+    ];
+    let mut vertices = Vec::with_capacity(20);
+    let mut indices = Vec::with_capacity(30);
+    for (normal, corners) in faces {
+        let base = vertices.len() as u16;
+        for position in corners {
+            vertices.push(MeshVertex { position, normal });
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    (vertices, indices)
+}
+
+fn write_slot(scratch: &mut [u8], slot: usize, stride: usize, offset: [f32; 3]) {
+    let uniform = DrawUniform {
+        offset: [offset[0], offset[1], offset[2], 0.0],
+    };
+    let start = slot * stride;
+    scratch[start..start + size_of::<DrawUniform>()].copy_from_slice(bytemuck::bytes_of(&uniform));
+}
+
+fn create_draw_buffer(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    stride: u64,
+    slots: u64,
+) -> (wgpu::Buffer, wgpu::BindGroup) {
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("per-draw uniforms"),
+        size: stride * slots,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("per-draw uniforms"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &buffer,
+                offset: 0,
+                size: wgpu::BufferSize::new(size_of::<DrawUniform>() as u64),
+            }),
+        }],
+    });
+    (buffer, bind_group)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn box_mesh_has_five_faces_and_no_bottom() {
+        let (v, i) = box_mesh();
+        assert_eq!(v.len(), 20);
+        assert_eq!(i.len(), 30);
+        assert!(v.iter().all(|v| v.normal != [0.0, 0.0, -1.0]));
+    }
+
+    #[test]
+    fn box_mesh_winding_faces_outward() {
+        let (v, i) = box_mesh();
+        for tri in i.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| glam::Vec3::from(v[tri[k] as usize].position));
+            let n = (b - a).cross(c - a).normalize();
+            let expected = glam::Vec3::from(v[tri[0] as usize].normal);
+            assert!((n - expected).length() < 1e-6, "{n} vs {expected}");
+        }
+    }
+
+    #[test]
+    fn uniform_layouts_match_shader() {
+        assert_eq!(size_of::<Globals>(), 112);
+        assert_eq!(size_of::<DrawUniform>(), 16);
+    }
+}

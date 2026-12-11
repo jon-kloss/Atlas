@@ -1,0 +1,339 @@
+//! One frame: the batches to draw, the per-frame encode and submit, and the
+//! [`FrameStats`] it reports.
+
+use std::ops::Range;
+
+use glam::DVec3;
+
+use super::Renderer;
+use super::buffers::{BufferId, lookup};
+use super::passes::scene::Drawn;
+use super::target::{AcquiredSurface, PresentFrame};
+use crate::camera::MapCamera;
+
+/// One draw: a range of instances from one uploaded buffer, positioned
+/// relative to `origin` (world cells, `f64`). The buffer decides what is
+/// drawn: buildings from [`Renderer::upload_instances`], blocks or plates
+/// from [`Renderer::upload_blocks`].
+///
+/// Many batches may share one buffer; consecutive batches on the same buffer
+/// do not rebind it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuildingBatch {
+    pub buffer: BufferId,
+    pub origin: DVec3,
+    pub instances: Range<u32>,
+}
+
+/// Why a frame was not drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameSkip {
+    /// The surface has zero width or height (for example, minimised).
+    ZeroSize,
+    /// The window is hidden.
+    Occluded,
+    /// Acquiring the next texture timed out.
+    Timeout,
+    /// The surface was reconfigured; draw again.
+    Reconfigured,
+    /// The surface was lost and created again; draw again.
+    Recreated,
+    /// The surface was lost and could not be created again (logged). Drawing
+    /// again will not help until the window changes; do not redraw in a loop.
+    SurfaceLost,
+    /// wgpu reported a validation error while acquiring the texture.
+    Validation,
+    /// The last size given to [`Renderer::resize`] exceeds the adapter's
+    /// texture limit. The old target is kept; drawing resumes on the next
+    /// valid resize.
+    Oversize,
+}
+
+/// What one call to [`Renderer::render`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameStats {
+    /// Building instances drawn (buildings plus merged blocks, decision 0004).
+    /// Ground and plates are not counted.
+    pub instances: u32,
+    /// Plate instances drawn ([`BlockRole::Plate`](crate::BlockRole::Plate)).
+    /// Not building instances; their draws count in `draw_calls`.
+    pub plate_instances: u32,
+    /// Every draw call issued, ground included.
+    pub draw_calls: u32,
+    /// CPU time to write the uniforms, encode the pass and submit it, in
+    /// milliseconds. Acquiring and presenting the surface texture are not
+    /// included. Measured with
+    /// `std::time::Instant` on native targets and `performance.now()` on
+    /// WebAssembly, whose resolution the browser sets.
+    pub cpu_encode_ms: f64,
+    /// Time spent getting the surface texture, in milliseconds. With vsync
+    /// this is where a thread that draws faster than the display waits
+    /// (#50). Zero for an offscreen target.
+    pub acquire_ms: f64,
+    /// Time spent presenting the surface texture (and reconfiguring the
+    /// surface when acquiring asked for it), in milliseconds.
+    pub present_ms: f64,
+    /// `Some` when nothing was drawn; the counts above are then zero.
+    pub skipped: Option<FrameSkip>,
+}
+
+impl FrameStats {
+    pub(super) fn skipped(reason: FrameSkip) -> Self {
+        Self {
+            skipped: Some(reason),
+            ..Self::default()
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Stopwatch(std::time::Instant);
+#[cfg(not(target_arch = "wasm32"))]
+impl Stopwatch {
+    fn start() -> Self {
+        Self(std::time::Instant::now())
+    }
+    fn ms(&self) -> f64 {
+        self.0.elapsed().as_secs_f64() * 1000.0
+    }
+}
+
+/// `performance.now()` in the browser, in milliseconds; its resolution is
+/// set by the browser (coarse in WebKit unless the page is cross-origin
+/// isolated). 0.0 outside a window context.
+#[cfg(target_arch = "wasm32")]
+fn now_ms() -> f64 {
+    web_sys::window()
+        .and_then(|w| w.performance())
+        .map_or(0.0, |p| p.now())
+}
+
+#[cfg(target_arch = "wasm32")]
+struct Stopwatch(f64);
+#[cfg(target_arch = "wasm32")]
+impl Stopwatch {
+    fn start() -> Self {
+        Self(now_ms())
+    }
+    fn ms(&self) -> f64 {
+        now_ms() - self.0
+    }
+}
+
+pub(super) fn srgb_to_linear(c: u8) -> f64 {
+    let c = f64::from(c) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+pub(super) fn ground_linear() -> [f64; 3] {
+    let [r, g, b] = crate::NIGHT_GROUND_SRGB;
+    [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)]
+}
+
+impl Renderer {
+    /// Frames drawn so far by [`Renderer::render`]; skipped frames are not
+    /// counted. The frame just drawn has number `frames_drawn() - 1`, which
+    /// is the number [`Renderer::take_gpu_times`] reports for it.
+    #[must_use]
+    pub fn frames_drawn(&self) -> u64 {
+        self.frames_drawn
+    }
+
+    /// Draws one frame: the ground, then each batch as one instanced draw,
+    /// in order. Put plate batches first so blocks and buildings draw over
+    /// them.
+    ///
+    /// Batches with an unknown buffer, an empty range, or a range past the
+    /// end of their buffer are skipped and not counted.
+    pub fn render(&mut self, camera: &MapCamera, batches: &[BuildingBatch]) -> FrameStats {
+        let acquire_clock = Stopwatch::start();
+        let acquired = match self.acquire() {
+            Ok(a) => a,
+            Err(skip) => {
+                // A timed-out or occluded acquire can be the long wait (#50).
+                let mut stats = FrameStats::skipped(skip);
+                stats.acquire_ms = acquire_clock.ms();
+                return stats;
+            }
+        };
+        let acquire_ms = acquire_clock.ms();
+        let mut stats = self.draw_into(&acquired.view, camera, batches);
+        stats.acquire_ms = acquire_ms;
+
+        let present_clock = Stopwatch::start();
+        self.finish(acquired);
+        stats.present_ms = present_clock.ms();
+        stats
+    }
+
+    /// Encodes and submits one frame into `view`. Neither acquires nor
+    /// presents.
+    fn draw_into(
+        &mut self,
+        view: &wgpu::TextureView,
+        camera: &MapCamera,
+        batches: &[BuildingBatch],
+    ) -> FrameStats {
+        let clock = Stopwatch::start();
+        let (view_proj, eye) = camera.view_proj_relative();
+        self.scene.write_globals(
+            &self.queue,
+            view_proj,
+            camera.distance,
+            self.lens_blend,
+            self.encode_srgb,
+        );
+
+        let drawn: Vec<Drawn<'_>> = batches
+            .iter()
+            .filter_map(|b| {
+                let entry = lookup(&self.buffers, b.buffer)?;
+                (b.instances.start < b.instances.end && b.instances.end <= entry.len)
+                    .then_some((b, entry))
+            })
+            .collect();
+        self.scene
+            .write_draws(&self.device, &self.queue, camera, eye, &drawn);
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
+        let [gr, gg, gb] = if self.encode_srgb {
+            crate::NIGHT_GROUND_SRGB.map(|c| f64::from(c) / 255.0)
+        } else {
+            ground_linear()
+        };
+        let mut stats = FrameStats::default();
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("map"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: gr,
+                            g: gg,
+                            b: gb,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: self.gpu_timer.as_ref().map(|t| t.pass_writes()),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            self.scene.draw(&mut pass, &drawn, &mut stats);
+        }
+        let frame = self.frames_drawn;
+        self.frames_drawn += 1;
+        // The non-blocking slot this frame's timestamps go to, if any.
+        let ring_slot = self
+            .gpu_timer
+            .as_mut()
+            .and_then(|t| t.encode_copy(&mut encoder));
+        self.queue.submit([encoder.finish()]);
+        if let (Some(i), Some(t)) = (ring_slot, self.gpu_timer.as_ref()) {
+            t.map_slot(i, frame);
+        }
+        stats.cpu_encode_ms = clock.ms();
+        stats
+    }
+
+    /// Draws one frame like [`Renderer::render`] into a texture a
+    /// [`SurfaceLink`](super::SurfaceLink) acquired, and hands it back for
+    /// that link to present. Reconfiguring or recreating the surface, when
+    /// the acquire result asks for it, happens here on the owning thread.
+    /// `None` when nothing is to be presented (the frame was skipped; see
+    /// [`FrameStats::skipped`]).
+    pub fn render_acquired(
+        &mut self,
+        acquired: AcquiredSurface,
+        camera: &MapCamera,
+        batches: &[BuildingBatch],
+    ) -> (FrameStats, Option<PresentFrame>) {
+        if let Err(skip) = self.check_size() {
+            return (FrameStats::skipped(skip), None);
+        }
+        let acquired = match self.accept(acquired.0) {
+            Ok(a) => a,
+            Err(skip) => return (FrameStats::skipped(skip), None),
+        };
+        let stats = self.draw_into(&acquired.view, camera, batches);
+        let frame = acquired.surface_texture.map(|texture| PresentFrame {
+            texture,
+            reconfigure_after: acquired.reconfigure_after_present,
+        });
+        (stats, frame)
+    }
+
+    /// Fills the whole target with one sRGB colour and presents it: no
+    /// ground, no buildings. The desktop shell's compositing self-test uses
+    /// it to show a colour it can recognise in a capture of the window.
+    pub fn render_solid(&mut self, srgb: [u8; 3]) -> FrameStats {
+        let acquire_clock = Stopwatch::start();
+        let acquired = match self.acquire() {
+            Ok(a) => a,
+            Err(skip) => {
+                // A timed-out or occluded acquire can be the long wait (#50).
+                let mut stats = FrameStats::skipped(skip);
+                stats.acquire_ms = acquire_clock.ms();
+                return stats;
+            }
+        };
+        let acquire_ms = acquire_clock.ms();
+        let clock = Stopwatch::start();
+        let [r, g, b] = if self.encode_srgb {
+            srgb.map(|c| f64::from(c) / 255.0)
+        } else {
+            srgb.map(srgb_to_linear)
+        };
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("solid"),
+            });
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("solid"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &acquired.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        }));
+        self.queue.submit([encoder.finish()]);
+        let mut stats = FrameStats {
+            cpu_encode_ms: clock.ms(),
+            acquire_ms,
+            ..FrameStats::default()
+        };
+        let present_clock = Stopwatch::start();
+        self.finish(acquired);
+        stats.present_ms = present_clock.ms();
+        stats
+    }
+}
