@@ -5,7 +5,7 @@
 use atlas_core::Lang;
 use tree_sitter::Node;
 
-use super::{LangSpec, plain_scope_name};
+use super::{FileState, LangSpec, plain_scope_name};
 use crate::Symbol;
 
 pub static SPEC: LangSpec = LangSpec {
@@ -17,7 +17,7 @@ pub static SPEC: LangSpec = LangSpec {
     decorate,
 };
 
-fn decorate(def: Node<'_>, _src: &[u8], sym: &mut Symbol, _marker: &mut bool) {
+fn decorate(def: Node<'_>, _src: &[u8], sym: &mut Symbol, _file: &mut FileState) {
     let in_function = std::iter::successors(def.parent(), |p| p.parent())
         .any(|p| p.kind() == "function_definition");
     let dunder = sym.name.len() > 4 && sym.name.starts_with("__") && sym.name.ends_with("__");

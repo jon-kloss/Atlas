@@ -4,7 +4,7 @@
 use atlas_core::Lang;
 use tree_sitter::Node;
 
-use super::{LangSpec, plain_scope_name};
+use super::{FileState, LangSpec, plain_scope_name};
 use crate::Symbol;
 
 pub static SPEC: LangSpec = LangSpec {
@@ -18,7 +18,7 @@ pub static SPEC: LangSpec = LangSpec {
 
 /// Shared with TypeScript. A `const f = () => ...` declarator is exported
 /// when its declaration is.
-pub(super) fn decorate(def: Node<'_>, _src: &[u8], sym: &mut Symbol, _marker: &mut bool) {
+pub(super) fn decorate(def: Node<'_>, _src: &[u8], sym: &mut Symbol, _file: &mut FileState) {
     let mut up = def.parent();
     if def.kind() == "variable_declarator" {
         up = up.and_then(|p| p.parent());
