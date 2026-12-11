@@ -134,3 +134,4 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 - 2026-12-11: orchestrator may push planning files to `main` and squash-merge story pull requests (0010).
 
 - 2026-12-11: #75 merged (PR #150, `ff500aa`), all five CI jobs green. Nothing newly unblocked (#77, #78 also need #76, which needs #60). #60 sign-off given: NodeId as 16-digit hex string in human-readable serde formats, u64 in binary; RepoPath as a string when valid UTF-8, else bytes.
+- 2026-12-11: #145 merged (PR #151), all five CI jobs green; new crate `atlas-bridge`. Left for M3 launcher verification: `Command::new` does not search the login-shell PATH on macOS, PATHEXT shims or CREATE_NO_WINDOW on Windows; one waiter thread per launch. #120 (Linux layering research) started in the free lane.
