@@ -11,8 +11,11 @@
 //! the map natively under a transparent webview (SDD 18.8).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
+
+use crate::pagewatch::{PAGE_CONTACT_DEADLINE, PageWatch, no_contact_message};
 
 use atlas_bench::suites::webmap::{
     self, RESULT_VERSION, SUITE, WebmapHost, WebmapResult, build_report, frame_csv,
@@ -239,6 +242,14 @@ struct BenchState {
     done: Mutex<bool>,
     /// Exit code chosen by the report command; -1 until results arrived.
     code: std::sync::Arc<std::sync::atomic::AtomicI32>,
+    /// Marked by the page's first command; see [`crate::pagewatch`].
+    watch: std::sync::Arc<PageWatch>,
+}
+
+/// The page's first command: it loaded and its script runs.
+#[tauri::command]
+fn webmap_started(state: tauri::State<'_, BenchState>) {
+    state.watch.contact();
 }
 
 /// Receives the page's results, writes the report and the CSV, and exits.
@@ -248,17 +259,23 @@ fn webmap_report(
     state: tauri::State<'_, BenchState>,
     result: serde_json::Value,
 ) -> Result<(), String> {
+    finish(&app, &state, result);
+    Ok(())
+}
+
+/// Writes the report once and exits with its code. A second call is ignored.
+fn finish(app: &tauri::AppHandle, state: &BenchState, result: serde_json::Value) {
     if !state.options.bench {
-        return Ok(());
+        return;
     }
     {
         let mut done = state.done.lock().unwrap_or_else(|e| e.into_inner());
         if *done {
-            return Ok(());
+            return;
         }
         *done = true;
     }
-    let code = match write_report(&app, &state, result) {
+    let code = match write_report(app, state, result) {
         Ok(ok) => i32::from(!ok),
         Err(e) => {
             eprintln!("atlas-app: {e}");
@@ -267,7 +284,11 @@ fn webmap_report(
     };
     state.code.store(code, std::sync::atomic::Ordering::Relaxed);
     app.exit(code);
-    Ok(())
+}
+
+/// The result sent in place of the page's when it never started.
+fn no_page_result(message: &str) -> serde_json::Value {
+    serde_json::json!({ "version": RESULT_VERSION, "error": message })
 }
 
 /// Writes the files. `Ok(false)` when the run did not complete or flew a
@@ -426,15 +447,17 @@ pub fn run(options: WebmapOptions) -> i32 {
     });
     let bench = options.bench;
     let code = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(-1));
+    let watch = Arc::new(PageWatch::default());
     let state = BenchState {
         options: options.clone(),
         out,
         done: Mutex::new(false),
         code: code.clone(),
+        watch: watch.clone(),
     };
     let app = tauri::Builder::default()
         .manage(state)
-        .invoke_handler(tauri::generate_handler![webmap_report])
+        .invoke_handler(tauri::generate_handler![webmap_report, webmap_started])
         .setup(move |app| {
             let (w, h) = options.size;
             let window =
@@ -458,6 +481,15 @@ pub fn run(options: WebmapOptions) -> i32 {
     };
     if bench {
         let handle = app.handle().clone();
+        let expiry = app.handle().clone();
+        let message = no_contact_message("web map");
+        if let Err(e) = watch.spawn(PAGE_CONTACT_DEADLINE, move || {
+            eprintln!("atlas-app: {message}");
+            let state = expiry.state::<BenchState>();
+            finish(&expiry, &state, no_page_result(&message));
+        }) {
+            eprintln!("atlas-app: no page watch thread: {e}");
+        }
         let spawned = std::thread::Builder::new()
             .name("atlas-webmap-watchdog".into())
             .spawn(move || {

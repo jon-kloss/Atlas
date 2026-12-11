@@ -88,6 +88,8 @@ function backendName(backend: unknown): string {
 }
 
 async function run(): Promise<void> {
+  // Tells the shell the page loaded, so it stops its page-load deadline (#43).
+  await window.__TAURI_INTERNALS__?.invoke("webmap_started", {});
   const cfg = config();
   const canvas = document.getElementById("map");
   if (!canvas) throw new Error("missing #map element");

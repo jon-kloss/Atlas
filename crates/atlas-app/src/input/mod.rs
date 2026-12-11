@@ -36,6 +36,7 @@ pub struct InputState {
     transports: Vec<Arc<dyn Transport>>,
     current: AtomicUsize,
     bench: Option<Mutex<Bench>>,
+    watch: Arc<crate::pagewatch::PageWatch>,
 }
 
 impl InputState {
@@ -51,7 +52,14 @@ impl InputState {
             transports,
             current: AtomicUsize::new(0),
             bench: bench.map(Mutex::new),
+            watch: Arc::default(),
         }
+    }
+
+    /// Marked when the page first asks for its configuration.
+    #[must_use]
+    pub fn watch(&self) -> Arc<crate::pagewatch::PageWatch> {
+        self.watch.clone()
     }
 
     fn current(&self) -> &Arc<dyn Transport> {
@@ -127,6 +135,7 @@ pub mod commands {
 
     #[tauri::command]
     pub fn input_config(state: State<'_, InputState>) -> Value {
+        state.watch.contact();
         state.config()
     }
 
