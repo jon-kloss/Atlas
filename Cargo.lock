@@ -303,6 +303,9 @@ dependencies = [
 [[package]]
 name = "atlas-layout"
 version = "0.0.0"
+dependencies = [
+ "atlas-core",
+]
 
 [[package]]
 name = "atlas-parse"

@@ -1,13 +1,19 @@
 //! Atlas layout: the ground grid, size buckets and first-survey packing from
 //! SDD 4.3, the ground tile quadtree (SDD 18.5), plus a seeded synthetic city generator for the renderer gate.
 //!
-//! No dependencies, so this crate compiles to WebAssembly unchanged.
+//! The only dependency is the workspace crate `atlas-core`, so this crate
+//! compiles to WebAssembly unchanged.
 
 pub mod grid;
+pub mod model;
 pub mod pack;
 pub mod synthetic;
 pub mod tiles;
 
 pub use grid::{Bucket, Cell, Plot, Rect};
-pub use synthetic::{Building, Container, SyntheticCity, SyntheticParams, generate};
+pub use model::{Building, Container};
+pub use model::{
+    City, ContainerIn, ContainerKind, ContainerRec, FileIn, Layout, Measure, NONE, PlotRec, Role,
+};
+pub use synthetic::{SyntheticCity, SyntheticParams, generate};
 pub use tiles::{NO_NODE, Span, TileNode, TileTree};

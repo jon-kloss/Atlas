@@ -29,13 +29,7 @@ pub fn build_city(buildings: u32, seed: u64) -> CityData {
         seed,
         ..SyntheticParams::default()
     });
-    let tree = TileTree::build(
-        city.extent,
-        &city.buildings,
-        &city.modules,
-        &city.districts,
-        LEAF_CELLS,
-    );
+    let tree = TileTree::build(&city, LEAF_CELLS);
     let extent = city.extent;
     CityData {
         scene: SceneData::build(&city, tree),
