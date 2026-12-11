@@ -79,6 +79,7 @@ fn main() {
         .collect();
     let mut g = Gen {
         ids: live.layout().plots.iter().map(|p| p.node).collect(),
+        last_pick: None,
         next: 0,
         modules,
         rng: Rng(seed ^ 0x00C0_FFEE),
@@ -147,6 +148,8 @@ fn main() {
 /// Random changes over the live files and modules.
 struct Gen {
     ids: Vec<NodeId>,
+    /// Index in `ids` of the file the last change named.
+    last_pick: Option<usize>,
     next: u64,
     modules: Vec<(NodeId, String)>,
     rng: Rng,
@@ -170,10 +173,12 @@ impl Gen {
                 };
                 return (0, Change::Add(f, *parent));
             }
-            let id = self.ids[self.rng.below(self.ids.len() as u64) as usize];
+            let i = self.rng.below(self.ids.len() as u64) as usize;
+            let id = self.ids[i];
             if !used.insert(id) {
                 continue;
             }
+            self.last_pick = Some(i);
             return match roll {
                 30..=54 => (1, Change::Remove(id)),
                 55..=84 => (2, Change::Measure(id, Measure::Lines(lines(&mut self.rng)))),
@@ -204,7 +209,17 @@ impl Gen {
                 _ => None,
             })
             .collect();
-        if !removed.is_empty() {
+        // One removal (the usual case) by position, so a single change does
+        // not scan a million ids; a batch rebuilds the list once.
+        if removed.len() == 1 {
+            let gone = removed.first().expect("one id");
+            match self.last_pick {
+                Some(i) if self.ids.get(i) == Some(gone) => {
+                    self.ids.swap_remove(i);
+                }
+                _ => self.ids.retain(|id| id != gone),
+            }
+        } else if !removed.is_empty() {
             self.ids.retain(|id| !removed.contains(id));
         }
         self.ids.extend(batch.iter().filter_map(|c| match c {
