@@ -363,6 +363,7 @@ fn oversize_target_is_an_error_and_resize_does_not_panic() {
 
 #[test]
 fn finish_frame_waits_and_reports_gpu_time_when_supported() {
+    let _gpu = common::gpu_lock();
     let Ok(mut renderer) = Renderer::new_blocking(
         RenderTarget::Offscreen,
         PhysicalSize::new(W, H),
