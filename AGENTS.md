@@ -57,15 +57,15 @@ docs/reports/m0/      benchmark reports from real machines
 
 ## Commands
 
-None exist yet. Story #2 (workspace scaffold) creates them; whoever adds or changes a command updates this table in the same pull request.
+Whoever adds or changes a command updates this table in the same pull request.
 
 | Task | Command | Exists |
 | --- | --- | --- |
-| Build | `cargo build --workspace` | not yet |
-| Test | `cargo test --workspace` | not yet |
-| Lint | `cargo clippy --workspace --all-targets -- -D warnings` | not yet |
-| Format check | `cargo fmt --all -- --check` | not yet |
-| Licence check | `cargo deny check` | not yet |
+| Build | `cargo build --workspace` | yes |
+| Test | `cargo test --workspace` | yes |
+| Lint | `cargo clippy --workspace --all-targets -- -D warnings` | yes |
+| Format check | `cargo fmt --all -- --check` | yes |
+| Licence check | `cargo deny check` | yes |
 | Benchmarks | `cargo run --release -p atlas-bench -- <suite>` | not yet |
 
 ## Conventions
