@@ -5,6 +5,10 @@
 //! Everything that can be decided without a window (argument parsing, the
 //! orbit, the scene, the overlay-check report) lives in plain modules with
 //! unit tests. [`run`] holds the Tauri glue, which needs a display.
+//!
+//! [`run_webmap`] is a separate M0 measurement mode (#16, decision 0016): the
+//! renderer compiled to WebAssembly drawing inside the webview. It runs only
+//! with `--webmap` or `--bench webmap-frame` and changes nothing in [`run`].
 
 mod args;
 mod bench;
@@ -16,6 +20,7 @@ mod overlay_check;
 mod scene;
 mod selftest;
 mod shell;
+mod webmap;
 mod webui;
 
 pub use args::{Layering, Options, USAGE};
@@ -33,3 +38,11 @@ pub use selftest::{
     to_rgba,
 };
 pub use shell::run;
+pub use webmap::{USAGE as WEBMAP_USAGE, WebmapOptions, allow_wasm, run as run_webmap};
+
+/// The app context. `generate_context!` may expand only once per crate: on
+/// macOS it defines the embedded Info.plist symbol, so the shell and the web
+/// map mode share this one.
+pub(crate) fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}

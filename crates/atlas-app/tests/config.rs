@@ -158,12 +158,32 @@ fn ui_dir() -> PathBuf {
     crate_dir().join("../../ui")
 }
 
+/// The M0 in-webview map comparison page (#16, decision 0016): loaded only
+/// by `atlas-app --webmap` or `--bench webmap-frame`, never by the default
+/// shell. `webmap_page_stays_separate` checks the default page cannot reach it.
+fn is_webmap(path: &Path) -> bool {
+    let ui = ui_dir().canonicalize().expect("ui dir");
+    let Ok(rel) = path
+        .canonicalize()
+        .expect("ui path")
+        .strip_prefix(&ui)
+        .map(Path::to_path_buf)
+    else {
+        return false;
+    };
+    rel == Path::new("webmap.html") || rel.starts_with(Path::new("src").join("webmap"))
+}
+
 fn source_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("read ui dir") {
         let path = entry.expect("dir entry").path();
         let name = path.file_name().unwrap().to_string_lossy();
         if path.is_dir() {
-            if name != "node_modules" && name != "dist" {
+            // Build output: dist/, and public/webmap/ (wasm-bindgen output
+            // of `pnpm webmap:wasm`, not committed, #16).
+            let generated = name == "webmap"
+                && path.parent().and_then(Path::file_name) == Some("public".as_ref());
+            if name != "node_modules" && name != "dist" && !generated {
                 source_files(&path, out);
             }
         } else if [".ts", ".tsx", ".js", ".jsx", ".html", ".css", ".json"]
@@ -180,6 +200,8 @@ fn source_files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn the_map_is_not_rendered_inside_the_webview() {
     let mut files = Vec::new();
     source_files(&ui_dir(), &mut files);
+    // The default page only; the web map comparison page is separate (#16).
+    files.retain(|f| !is_webmap(f));
     assert!(
         files.iter().any(|f| f.ends_with("App.tsx")),
         "ui sources found: {files:?}"
@@ -232,6 +254,50 @@ fn ui_page_is_transparent_and_uses_no_remote_resources() {
             }
         }
     }
+}
+
+/// The default page never loads the web map comparison (#16): no file of the
+/// default page names it, and the shell's own window loads the default page.
+#[test]
+fn webmap_page_stays_separate() {
+    let mut files = Vec::new();
+    source_files(&ui_dir(), &mut files);
+    let default_page: Vec<_> = files.iter().filter(|f| !is_webmap(f)).collect();
+    assert!(
+        default_page.iter().any(|f| f.ends_with("index.html")),
+        "{default_page:?}"
+    );
+    for file in default_page {
+        if file.ends_with("vite.config.ts") || file.ends_with("package.json") {
+            // The build lists both pages; that loads neither.
+            continue;
+        }
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(
+            !text.contains("webmap") && !text.contains("atlas_web"),
+            "{} refers to the web map page",
+            file.display()
+        );
+    }
+    let shell = std::fs::read_to_string(crate_dir().join("src/shell.rs")).unwrap();
+    assert!(
+        !shell.contains("webmap"),
+        "the default shell never opens the web map page"
+    );
+}
+
+/// WebAssembly compilation is allowed only at run time in the web map mode
+/// (#16, `atlas_app::allow_wasm`); the shell's own policy never allows it.
+#[test]
+fn config_never_allows_wasm_eval() {
+    let text = std::fs::read_to_string(crate_dir().join("tauri.conf.json")).unwrap();
+    assert!(
+        !text.contains("wasm-unsafe-eval"),
+        "tauri.conf.json allows wasm-unsafe-eval"
+    );
+    let config = config();
+    let csp = config["app"]["security"]["csp"].as_str().unwrap();
+    assert!(atlas_app::allow_wasm(csp).contains("'wasm-unsafe-eval'"));
 }
 
 /// The self-test's patch is drawn by `ui/` and looked for by the shell: the

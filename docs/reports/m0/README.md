@@ -98,3 +98,7 @@ The shell always measures the overlay layout with vsync off, so the compositing 
 Files: `<label>-shell-frame.json` (report schema as for `frame`) and `<label>-shell-frame-times.csv` (frame, shell_ms, busy_ui_ms, select_ms, instances, draw_calls). The report has `frame_ms.shell` and `frame_ms.shell.busy_ui` (99th percentile as the value, the same statistics as `frame_ms.window`), `instances.max`, `draw_calls.max`, the present mode, the surface size, the web view kind and version, and `params.path_hash`, which must equal the `frame` report's. The exit code is 0 when the files were written, even if a pass was not measured (the notes say why).
 
 Steps for Jon: `docs/reports/m0/shell-frame-run.md`.
+
+## `webmap-frame` (decision 0016, informational)
+
+The same path flown by the renderer compiled to WebAssembly inside the webview, run by `atlas-app --bench webmap-frame --host-label <label>`, not by `atlas-bench`. Every measurement is `no_budget`. Files: `<label>-webmap-frame.json` and `<label>-webmap-frame-times.csv`. Steps, report contents and WebGPU availability per webview: [`webmap.md`](webmap.md). Side-by-side with the native runs: [`webmap-comparison.md`](webmap-comparison.md).

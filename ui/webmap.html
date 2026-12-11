@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Atlas web map (M0 comparison)</title>
+  </head>
+  <body class="webmap">
+    <!--
+      Story #16, decision 0016: the map drawn inside the webview, measured as
+      an alternative only. The default shell never loads this page (SDD 18.8).
+    -->
+    <canvas id="map"></canvas>
+    <main class="overlay">
+      <p class="over-scene" id="status">Starting the web map</p>
+      <section class="panel panel-translucent" aria-label="Translucent panel">
+        <h2>Translucent panel</h2>
+        <p>Night panel colour #0F172B at 90% opacity.</p>
+        <p class="quiet">The moving city should show faintly through this panel.</p>
+      </section>
+      <section class="panel panel-opaque" aria-label="Opaque panel">
+        <h2>Opaque panel</h2>
+        <p>Night panel colour #0F172B, fully opaque.</p>
+        <p class="quiet">Nothing of the city should show through this panel.</p>
+      </section>
+    </main>
+    <script type="module" src="/src/webmap/main.ts"></script>
+  </body>
+</html>

@@ -18,7 +18,6 @@ Last updated: 2026-12-11
 
 | Story | Session | Model | Branch | Started |
 | --- | --- | --- | --- | --- |
-| #16 Renderer in the webview (WebAssembly comparison) | `session_014AC4RDGpYKKXwytFgZV1xZ` | opus | `story/16-webmap-wasm` | 2026-12-11 |
 | #12 Input forwarding and latency (gate) | title `Atlas #12` | opus | `story/12-input-forwarding` | 2026-12-11 |
 | #14 Frame capture inside the shell | title `Atlas #14` | sonnet | `story/14-shell-frame-capture` | 2026-12-11 |
 
@@ -50,6 +49,7 @@ Bug lane (decision 0021): one fresh bug-fix session at a time, beside the three 
 ## Ready, not started
 
 - #13 merged as `82d1981` (PR #35), 2026-12-11. Nothing in it verified on macOS or Windows; Jon's run is in QUESTIONS. #14 started in the freed lane.
+- #16 merged (PR #37), 2026-12-11: `atlas-web`, wasm32 CI job, `--webmap`, `--bench webmap-frame`. Software GPU only here; Jon's run is in QUESTIONS. Story lane free; nothing left to start until #12 and #14 land (#15 blocked on them).
 
 
 - #9 File walk: start when a slot frees (three implementation sessions at most). #11 takes priority as soon as #6 merges.
