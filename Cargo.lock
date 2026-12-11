@@ -206,11 +206,21 @@ dependencies = [
 name = "atlas-render"
 version = "0.0.0"
 dependencies = [
+ "atlas-layout",
+ "atlas-scene",
  "bytemuck",
  "glam",
  "pollster",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "atlas-scene"
+version = "0.0.0"
+dependencies = [
+ "atlas-layout",
+ "glam",
 ]
 
 [[package]]

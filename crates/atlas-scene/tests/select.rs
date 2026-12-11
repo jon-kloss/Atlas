@@ -1,0 +1,354 @@
+//! Selection over the 1,000,000-building city: caps, coverage, street-level
+//! detail, determinism, hysteresis and speed.
+
+mod common;
+
+use std::time::Instant;
+
+use atlas_scene::{
+    BatchKind, Caps, LodParams, Rep, SceneData, Selection, View, Visibility, select,
+};
+use common::{Cam, centre, million, poses};
+use glam::DVec2;
+
+/// Checks one selection against the caps and the coverage rule.
+fn check(scene: &SceneData, view: &View, caps: Caps, s: &Selection, what: &str) {
+    let st = &s.stats;
+    assert!(st.instances <= caps.instances, "{what}: {st:?}");
+    assert!(st.draw_calls <= caps.draw_calls, "{what}: {st:?}");
+
+    // The batches really hold what the stats say, and stay in bounds.
+    let mut drawn = 0;
+    for b in &s.batches {
+        let len = match b.kind {
+            BatchKind::Buildings => scene.buildings.len(),
+            BatchKind::ModuleBlocks => scene.module_blocks.len(),
+            BatchKind::DistrictBlocks => scene.district_blocks.len(),
+            _ => panic!("{what}: plate kind among batches"),
+        };
+        assert!(!b.range.is_empty() && b.range.end as usize <= len, "{what}");
+        drawn += b.range.len();
+    }
+    assert_eq!(drawn, st.instances, "{what}");
+    assert_eq!(
+        st.draw_calls as usize,
+        1 + s.plates.len() + s.batches.len(),
+        "{what}"
+    );
+
+    // Every module with buildings drawn as buildings has its plate drawn.
+    for &(n, r) in &s.cut {
+        if r == Rep::Buildings {
+            let blocks = scene.nodes[n as usize].module_blocks;
+            for &p in &scene.module_block_plates[blocks.range()] {
+                assert!(
+                    s.plates.iter().any(|b| b.kind == BatchKind::ModulePlates
+                        && b.range.start <= p
+                        && p < b.range.end),
+                    "{what}: module plate {p} missing"
+                );
+            }
+        }
+    }
+
+    // No tile in the cut lies under another tile in the cut.
+    let tree = &scene.tree;
+    let mut in_cut = vec![false; tree.nodes.len()];
+    for &(n, _) in &s.cut {
+        in_cut[n as usize] = true;
+    }
+    for &(n, _) in &s.cut {
+        let mut p = tree.nodes[n as usize].parent;
+        while p != atlas_layout::NO_NODE {
+            assert!(!in_cut[p as usize], "{what}: tile {n} drawn twice");
+            p = tree.nodes[p as usize].parent;
+        }
+    }
+
+    // Every visible leaf is under a tile in the cut (no holes).
+    let mut stack = vec![0u32];
+    while let Some(n) = stack.pop() {
+        if in_cut[n as usize] {
+            continue;
+        }
+        let node = &tree.nodes[n as usize];
+        if view.classify(&scene.nodes[n as usize].bounds) == Visibility::Outside {
+            continue;
+        }
+        if node.is_leaf() {
+            panic!("{what}: visible leaf {n} not drawn");
+        }
+        stack.extend(node.children().start..node.children().end);
+    }
+}
+
+#[test]
+fn caps_and_coverage_hold_over_ten_thousand_poses() {
+    let city = million();
+    let scene = &city.scene;
+    let caps = Caps::default();
+    let lod = LodParams::default();
+    let mut capped = 0;
+    let mut max_inst = 0;
+    let mut max_draws = 0;
+    let mut prev: Option<Selection> = None;
+    let all = poses(city.extent, 10_500, 0x5EED_0007);
+    for (i, (what, cam)) in all.iter().enumerate() {
+        let view = cam.view();
+        // Half the poses with the previous frame fed back, half without.
+        let s = select(
+            scene,
+            &view,
+            caps,
+            &lod,
+            prev.as_ref().filter(|_| i % 2 == 0),
+        );
+        check(
+            scene,
+            &view,
+            caps,
+            &s,
+            &format!("pose {i} ({what}) {cam:?}"),
+        );
+        capped += usize::from(s.stats.capped);
+        max_inst = max_inst.max(s.stats.instances);
+        max_draws = max_draws.max(s.stats.draw_calls);
+        prev = Some(s);
+    }
+    println!(
+        "{} poses: max {max_inst} instances, max {max_draws} draw calls, capped in {capped}",
+        all.len()
+    );
+}
+
+#[test]
+fn tight_caps_hold_too() {
+    let city = million();
+    let scene = &city.scene;
+    let lod = LodParams::default();
+    for caps in [
+        Caps {
+            instances: 1_000,
+            draw_calls: 20,
+        },
+        Caps {
+            instances: 300,
+            draw_calls: 5,
+        },
+        Caps {
+            instances: 0,
+            draw_calls: 0,
+        },
+    ] {
+        for (i, (what, cam)) in poses(city.extent, 700, 99).iter().enumerate() {
+            let view = cam.view();
+            let s = select(scene, &view, caps, &lod, None);
+            let st = &s.stats;
+            assert!(
+                st.instances <= caps.instances,
+                "{caps:?} pose {i} {what}: {st:?}"
+            );
+            // With too few draws for even the reserve, nothing is drawn
+            // but the ground, which the renderer always draws.
+            if caps.draw_calls > atlas_scene::RESERVED_DRAWS {
+                assert!(st.draw_calls <= caps.draw_calls, "{caps:?} {i}: {st:?}");
+                if !s.cut.is_empty() {
+                    check(scene, &view, caps, &s, what);
+                }
+            } else {
+                assert!(s.cut.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn street_level_draws_buildings_near_the_camera() {
+    let city = million();
+    let scene = &city.scene;
+    let tree = &scene.tree;
+    // The densest leaf: the one with the most buildings.
+    let leaves = tree.levels[usize::from(tree.leaf_depth)];
+    let dense = (leaves.start..leaves.end)
+        .max_by_key(|&i| (tree.nodes[i as usize].buildings.len(), std::cmp::Reverse(i)))
+        .unwrap();
+    let r = tree.nodes[dense as usize].rect;
+    let target = DVec2::new(
+        f64::from(r.col) + f64::from(r.w) * 0.5,
+        -(f64::from(r.row) + f64::from(r.h) * 0.5),
+    );
+    let cam = Cam::new(target, 40.0, 0.3, 50f64.to_radians());
+    let view = cam.view();
+    let s = select(scene, &view, Caps::default(), &LodParams::default(), None);
+    check(scene, &view, Caps::default(), &s, "street");
+    let rep_of = |n: u32| {
+        let mut i = n;
+        loop {
+            if let Some(&(_, rep)) = s.cut.iter().find(|c| c.0 == i) {
+                return Some(rep);
+            }
+            i = tree.nodes[i as usize].parent;
+            if i == atlas_layout::NO_NODE {
+                return None;
+            }
+        }
+    };
+    assert_eq!(rep_of(dense), Some(Rep::Buildings), "{:?}", s.stats);
+    assert!(s.stats.buildings > 0);
+    println!("street level over leaf {dense}: {:?}", s.stats);
+}
+
+#[test]
+fn whole_city_fits_with_merged_blocks() {
+    let city = million();
+    let cam = Cam::new(centre(city.extent), 9_000.0, 0.0, 0.0);
+    let view = cam.view();
+    let s = select(
+        &city.scene,
+        &view,
+        Caps::default(),
+        &LodParams::default(),
+        None,
+    );
+    check(&city.scene, &view, Caps::default(), &s, "whole city");
+    assert!(s.stats.district_blocks > 0 && s.stats.buildings == 0);
+    println!("whole city: {:?}", s.stats);
+}
+
+#[test]
+fn far_outside_draws_nothing() {
+    let city = million();
+    let cam = Cam::new(DVec2::new(-500_000.0, 500_000.0), 50.0, 0.0, 0.5);
+    let s = select(
+        &city.scene,
+        &cam.view(),
+        Caps::default(),
+        &LodParams::default(),
+        None,
+    );
+    assert!(s.cut.is_empty() && s.batches.is_empty() && s.plates.is_empty());
+    assert_eq!(s.stats.draw_calls, 1);
+}
+
+#[test]
+fn selection_is_deterministic() {
+    let city = million();
+    let lod = LodParams::default();
+    for (_, cam) in poses(city.extent, 300, 4242) {
+        let view = cam.view();
+        let a = select(&city.scene, &view, Caps::default(), &lod, None);
+        let b = select(&city.scene, &view, Caps::default(), &lod, None);
+        assert_eq!(a, b);
+        let c = select(&city.scene, &view, Caps::default(), &lod, Some(&a));
+        let d = select(&city.scene, &view, Caps::default(), &lod, Some(&a));
+        assert_eq!(c, d);
+    }
+}
+
+/// Level covering each leaf, or `None` where the leaf is not drawn.
+fn leaf_levels(scene: &SceneData, s: &Selection) -> Vec<Option<Rep>> {
+    let tree = &scene.tree;
+    let mut rep = vec![None; tree.nodes.len()];
+    for &(n, r) in &s.cut {
+        rep[n as usize] = Some(r);
+    }
+    // Parents come before children in node order.
+    for i in 1..tree.nodes.len() {
+        if rep[i].is_none() {
+            rep[i] = rep[tree.nodes[i].parent as usize];
+        }
+    }
+    let leaves = tree.levels[usize::from(tree.leaf_depth)];
+    rep[leaves.range()].to_vec()
+}
+
+/// Leaves drawn in both selections whose level differs.
+fn level_changes(scene: &SceneData, a: &Selection, b: &Selection) -> usize {
+    leaf_levels(scene, a)
+        .iter()
+        .zip(leaf_levels(scene, b))
+        .filter(|(x, y)| x.is_some() && y.is_some() && **x != *y)
+        .count()
+}
+
+/// Zooming in and out by 4% around a level boundary changes levels without
+/// the previous frame, and holds them still with it.
+#[test]
+fn hysteresis_stops_flicker_at_level_boundaries() {
+    let city = million();
+    let scene = &city.scene;
+    let lod = LodParams::default();
+    let caps = Caps::default();
+    let base = Cam::new(centre(city.extent), 0.0, 0.4, 30f64.to_radians());
+    let at = |d: f64| {
+        Cam {
+            distance: d,
+            ..base
+        }
+        .view()
+    };
+    let mut boundaries = 0;
+    let mut d = 30.0;
+    while d < 20_000.0 {
+        let a = select(scene, &at(d), caps, &lod, None);
+        let b = select(scene, &at(d * 1.04), caps, &lod, None);
+        if level_changes(scene, &a, &b) > 0 && !a.stats.capped && !b.stats.capped {
+            boundaries += 1;
+            // Start zoomed in, then go back and forth: no level may change.
+            let mut s = a.clone();
+            for k in 0..6 {
+                let dist = if k % 2 == 0 { d * 1.04 } else { d };
+                let next = select(scene, &at(dist), caps, &lod, Some(&s));
+                assert_eq!(
+                    level_changes(scene, &a, &next),
+                    0,
+                    "flicker at step {k}, distance {dist}"
+                );
+                s = next;
+            }
+            // Zooming out well past the band does change levels.
+            let far = select(scene, &at(d * 1.3), caps, &lod, Some(&s));
+            assert!(level_changes(scene, &a, &far) > 0, "stuck at {d}");
+        }
+        d *= 1.05;
+    }
+    assert!(boundaries >= 2, "only {boundaries} level boundaries found");
+    println!("hysteresis held at {boundaries} level boundaries");
+}
+
+/// Micro-benchmark, printed in the test output. The timing assertion lives
+/// in the release run (see the pull request); here it only must finish.
+#[test]
+fn select_timing() {
+    let city = million();
+    println!(
+        "1,000,000 buildings: tile tree {:.1} ms, scene data {:.1} ms, {:.1} MB, {} split modules of {}",
+        city.tree_time.as_secs_f64() * 1e3,
+        city.scene_time.as_secs_f64() * 1e3,
+        city.scene.heap_bytes() as f64 / 1e6,
+        city.scene.split_modules,
+        city.scene.module_plates.len(),
+    );
+    let lod = LodParams::default();
+    let views: Vec<View> = poses(city.extent, 2_000, 77)
+        .iter()
+        .map(|(_, c)| c.view())
+        .collect();
+    let mut times = Vec::with_capacity(views.len());
+    let mut prev = None;
+    for v in &views {
+        let t = Instant::now();
+        let s = select(&city.scene, v, Caps::default(), &lod, prev.as_ref());
+        times.push(t.elapsed().as_secs_f64() * 1e3);
+        prev = Some(s);
+    }
+    times.sort_by(f64::total_cmp);
+    let mean = times.iter().sum::<f64>() / times.len() as f64;
+    println!(
+        "select over {} poses: mean {mean:.3} ms, median {:.3} ms, p99 {:.3} ms, max {:.3} ms",
+        times.len(),
+        times[times.len() / 2],
+        times[times.len() * 99 / 100],
+        times[times.len() - 1],
+    );
+}
