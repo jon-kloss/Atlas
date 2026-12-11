@@ -131,7 +131,7 @@ impl WebMap {
     /// `{ instances, plate_instances, draw_calls, select_ms, encode_ms,
     /// frame_ms, frame_number, skipped }`: `frame_ms` is the whole call in
     /// WebAssembly (selection, batching, encoding and submitting);
-    /// `frame_number` matches the numbers of `take_gpu_times`; `skipped` is
+    /// `frame_number` matches the numbers of `take_gpu_times` (-1 if skipped); `skipped` is
     /// the reason when nothing was drawn, else `null`.
     pub fn frame(&mut self, index: u32) -> Object {
         let start = now_ms();
@@ -154,11 +154,14 @@ impl WebMap {
         set(&out, "draw_calls", stats.draw_calls);
         set(&out, "select_ms", select_ms);
         set(&out, "encode_ms", stats.cpu_encode_ms);
-        set(
-            &out,
-            "frame_number",
-            self.renderer.frames_drawn().saturating_sub(1) as f64,
-        );
+        // The number `take_gpu_times` reports for this frame; -1 when the
+        // frame was skipped (nothing drawn, no GPU time of its own).
+        let frame_number = if stats.skipped.is_some() {
+            -1.0
+        } else {
+            self.renderer.frames_drawn().saturating_sub(1) as f64
+        };
+        set(&out, "frame_number", frame_number);
         set(
             &out,
             "skipped",

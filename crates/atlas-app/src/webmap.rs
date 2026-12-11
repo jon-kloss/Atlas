@@ -79,9 +79,11 @@ impl Default for WebmapOptions {
 impl WebmapOptions {
     /// Whether these arguments ask for the web map rather than the shell.
     pub fn wanted<S: AsRef<str>>(args: &[S]) -> bool {
-        args.iter().any(|a| {
-            let a = a.as_ref();
-            a == "--webmap" || a == "--bench" || a.starts_with("--bench=")
+        let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+        args.iter().enumerate().any(|(i, &a)| {
+            a == "--webmap"
+                || a == format!("--bench={SUITE}")
+                || (a == "--bench" && args.get(i + 1) == Some(&SUITE))
         })
     }
 
@@ -102,7 +104,8 @@ impl WebmapOptions {
                     .ok_or_else(|| format!("{name} needs a value: {what}"))
             };
             match name {
-                "--webmap" => webmap = true,
+                "--webmap" if inline.is_none() => webmap = true,
+                "-h" | "--help" => return Err("help".into()),
                 "--bench" => {
                     let suite = value("webmap-frame")?;
                     if suite != SUITE {
@@ -121,7 +124,11 @@ impl WebmapOptions {
                 "--out" => o.out = Some(PathBuf::from(value("a folder")?)),
                 "--buildings" => o.buildings = positive(name, &value("a count")?)?,
                 "--frames" => o.frames = positive(name, &value("a count")?)?,
-                "--seed" => o.seed = Some(value("a decimal or 0x hex number")?),
+                "--seed" => {
+                    let seed = value("a decimal or 0x hex number")?;
+                    parse_seed(&seed)?;
+                    o.seed = Some(seed);
+                }
                 "--size" => {
                     o.size = atlas_bench::suites::frame::parse_size(&value("WIDTHxHEIGHT")?)?;
                 }
@@ -215,6 +222,8 @@ struct BenchState {
     out: PathBuf,
     /// Set once a report was written, so a second message is ignored.
     done: Mutex<bool>,
+    /// Exit code chosen by the report command; -1 until results arrived.
+    code: std::sync::Arc<std::sync::atomic::AtomicI32>,
 }
 
 /// Receives the page's results, writes the report and the CSV, and exits.
@@ -241,6 +250,7 @@ fn webmap_report(
             1
         }
     };
+    state.code.store(code, std::sync::atomic::Ordering::Relaxed);
     app.exit(code);
     Ok(())
 }
@@ -324,10 +334,33 @@ fn check_shape(result: &WebmapResult, options: &WebmapOptions) -> Result<(), Str
             f.buildings, f.frames, options.buildings, options.frames
         ));
     }
+    if let Some(f) = &result.facts {
+        let want_seed = match options.seed.as_deref() {
+            None => atlas_layout::SyntheticParams::default().seed,
+            Some(s) => parse_seed(s)?,
+        };
+        if parse_hex(&f.seed) != Some(want_seed) {
+            return Err(format!(
+                "the page used seed {}; {want_seed:#018x} was requested",
+                f.seed
+            ));
+        }
+        if (f.surface_w, f.surface_h) != options.size {
+            return Err(format!(
+                "the page's canvas is {}x{}; {}x{} was requested",
+                f.surface_w, f.surface_h, options.size.0, options.size.1
+            ));
+        }
+    }
     let text = |s: &str| s.len() <= 4096;
     let ok = text(&result.backend)
         && result.error.as_deref().is_none_or(text)
         && text(&result.webview.user_agent)
+        && result.facts.as_ref().is_none_or(|f| {
+            [&f.seed, &f.path_hash, &f.surface_format, &f.present_mode]
+                .iter()
+                .all(|s| text(s))
+        })
         && result.adapter.as_ref().is_none_or(|a| {
             [
                 &a.name,
@@ -343,6 +376,20 @@ fn check_shape(result: &WebmapResult, options: &WebmapOptions) -> Result<(), Str
         return Err("the page sent an overlong text field".into());
     }
     Ok(())
+}
+
+/// Decimal, or hexadecimal with a `0x` prefix (as `--seed` takes it).
+fn parse_seed(s: &str) -> Result<u64, String> {
+    let t = s.trim().replace('_', "");
+    match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16),
+        None => t.parse(),
+    }
+    .map_err(|_| format!("invalid seed {s:?}: use a decimal or 0x hex number"))
+}
+
+fn parse_hex(s: &str) -> Option<u64> {
+    u64::from_str_radix(s.strip_prefix("0x")?, 16).ok()
 }
 
 /// Runs the web map. Returns the process exit code.
@@ -362,10 +409,12 @@ pub fn run(options: WebmapOptions) -> i32 {
         std::env::current_dir().map_or_else(|_| PathBuf::from("."), |d| default_out(&d))
     });
     let bench = options.bench;
+    let code = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(-1));
     let state = BenchState {
         options: options.clone(),
         out,
         done: Mutex::new(false),
+        code: code.clone(),
     };
     let app = tauri::Builder::default()
         .manage(state)
@@ -407,14 +456,16 @@ pub fn run(options: WebmapOptions) -> i32 {
             eprintln!("atlas-app: no watchdog thread: {e}");
         }
     }
-    let code = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(0));
-    let seen = code.clone();
-    app.run(move |_, event| {
-        if let tauri::RunEvent::ExitRequested { code: Some(c), .. } = event {
-            seen.store(c, std::sync::atomic::Ordering::Relaxed);
+    app.run(|_, _| {});
+    match code.load(std::sync::atomic::Ordering::Relaxed) {
+        // View mode: closing the window is the normal end.
+        -1 if !bench => 0,
+        -1 => {
+            eprintln!("atlas-app: the window closed before the web map sent results; no report");
+            1
         }
-    });
-    code.load(std::sync::atomic::Ordering::Relaxed)
+        c => c,
+    }
 }
 
 #[cfg(test)]
@@ -432,6 +483,11 @@ mod tests {
         assert!(WebmapOptions::wanted(&["--bench=webmap-frame"]));
         assert!(!WebmapOptions::wanted::<&str>(&[]));
         assert!(!WebmapOptions::wanted(&["--overlay-check", "--no-orbit"]));
+        // Other shell benchmarks (#14) are not claimed.
+        assert!(!WebmapOptions::wanted(&["--bench", "shell-frame"]));
+        assert!(!WebmapOptions::wanted(&["--bench=shell-frame"]));
+        assert!(parse(&["--webmap=x"]).is_err());
+        assert_eq!(parse(&["--webmap", "--help"]), Err("help".into()));
     }
 
     #[test]
@@ -513,11 +569,21 @@ mod tests {
         r.facts = Some(webmap::WebFacts {
             frames: 2,
             buildings: 5,
+            seed: format!("{:#018x}", atlas_layout::SyntheticParams::default().seed),
+            surface_w: 2560,
+            surface_h: 1440,
             ..Default::default()
         });
         assert!(check_shape(&r, &o).is_err());
         r.facts.as_mut().unwrap().buildings = 1_000_000;
         assert!(check_shape(&r, &o).is_ok());
+        r.facts.as_mut().unwrap().seed = "0x0000000000000001".into();
+        assert!(check_shape(&r, &o).is_err(), "seed");
+        r.facts.as_mut().unwrap().seed =
+            format!("{:#018x}", atlas_layout::SyntheticParams::default().seed);
+        r.facts.as_mut().unwrap().surface_w = 640;
+        assert!(check_shape(&r, &o).is_err(), "size");
+        r.facts.as_mut().unwrap().surface_w = 2560;
         r.backend = "x".repeat(5000);
         assert!(check_shape(&r, &o).is_err());
     }

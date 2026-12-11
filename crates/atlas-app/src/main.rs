@@ -8,6 +8,10 @@ fn main() {
     if atlas_app::WebmapOptions::wanted(&args) {
         match atlas_app::WebmapOptions::parse(&args) {
             Ok(options) => std::process::exit(atlas_app::run_webmap(options)),
+            Err(message) if message == "help" => {
+                println!("{}", atlas_app::WEBMAP_USAGE);
+                return;
+            }
             Err(message) => {
                 eprintln!("atlas-app: {message}\n\n{}", atlas_app::WEBMAP_USAGE);
                 std::process::exit(2);

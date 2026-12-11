@@ -182,7 +182,12 @@ async function run(): Promise<void> {
     const s = map.frame(i);
     const cpu = performance.now() - t0;
     addGpuTimes(gpu, map.take_gpu_times());
-    if (s.skipped !== null) skipped++;
+    if (s.skipped !== null) {
+      // As the native frame suite does: a frame not drawn during the
+      // measured pass makes the pass invalid, rather than a fast sample.
+      skipped++;
+      throw new Error(`measured frame ${i} was not drawn (${s.skipped}); run abandoned`);
+    }
     const ts = await nextFrame();
     samples.push({
       interval_ms: ts - last,
@@ -204,7 +209,7 @@ async function run(): Promise<void> {
     addGpuTimes(gpu, map.take_gpu_times());
   }
   samples.forEach((s, i) => {
-    s.gpu_ms = gpu.get(frameNumbers[i]) ?? null;
+    s.gpu_ms = frameNumbers[i] >= 0 ? (gpu.get(frameNumbers[i]) ?? null) : null;
   });
 
   const result = {
