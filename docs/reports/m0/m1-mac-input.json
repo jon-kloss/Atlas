@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "atlas_commit": "2384492fc702c86c8620e538922a71a52f926387",
+  "atlas_commit": "5f10bb45ba8816ba74312e6ff93b82d9679248f3",
   "suite": "input",
   "host_label": "m1-mac",
-  "started_utc": "2026-12-11T18:01:20Z",
+  "started_utc": "2026-12-11T18:26:44Z",
   "host": {
     "os_name": "Darwin",
     "os_version": "macOS 26.2 Tahoe",
@@ -18,24 +18,24 @@
   "params": {
     "buildings": 1000000,
     "diagnostic": [],
-    "frames_drawn": 9400,
+    "frames_drawn": 10878,
     "input_present_mode": "vsync",
     "layering": "child",
     "min_events_for_verdict": 10000,
     "offset_window_ms": 5000.0,
     "present_mode": "Fifo",
-    "run_secs": 95.709786875,
+    "run_secs": 94.411459792,
     "surface_thread": "on",
     "synthetic_per_kind": 10000,
     "synthetic_rate_hz": 1000,
     "transports": {
       "invoke": {
-        "clock_samples": 224,
+        "clock_samples": 256,
         "cross_origin_isolated": false,
         "end_point": "enqueue on arrival (handler ran on the main thread)",
-        "offset_windows": 8,
+        "offset_windows": 7,
         "paths": {
-          "fetch": 30331
+          "fetch": 30001
         },
         "real_secs": 0.0,
         "timer_step_ms": 0.9999999999999858
@@ -46,7 +46,7 @@
         "end_point": "enqueue on arrival (handler ran on the main thread)",
         "offset_windows": 7,
         "paths": {
-          "post-message": 30310
+          "post-message": 30000
         },
         "real_secs": 0.0,
         "timer_step_ms": 0.9999999999999858
@@ -76,7 +76,7 @@
     {
       "id": "error.invoke",
       "unit": "ms",
-      "value": 2.7319335937499716,
+      "value": 3.0185546874999716,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -84,7 +84,7 @@
     {
       "id": "offset_half_rtt.invoke",
       "unit": "ms",
-      "value": 0.5,
+      "value": 0.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -92,7 +92,7 @@
     {
       "id": "clock_drift.invoke",
       "unit": "ms",
-      "value": 0.23193359375,
+      "value": 1.0185546875,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -108,24 +108,24 @@
     {
       "id": "latency.invoke.real.pointer",
       "unit": "ms",
-      "value": 1.8503066250013944,
+      "value": 0.9057607343752352,
       "budget": null,
       "stats": {
-        "count": 158,
-        "mean": 0.48261644442271673,
-        "p50": 0.4584120937506668,
-        "p95": 1.0696816250019765,
-        "p99": 1.8503066250013944,
-        "max": 2.0570370937493863,
-        "min": -0.26921485937782563
+        "count": 1,
+        "mean": 0.9057607343752352,
+        "p50": 0.9057607343752352,
+        "p95": 0.9057607343752352,
+        "p99": 0.9057607343752352,
+        "max": 0.9057607343752352,
+        "min": 0.9057607343752352
       },
       "verdict": "no_budget",
-      "error": 2.7319335937499716
+      "error": 3.0185546874999716
     },
     {
       "id": "events.invoke.real.pointer",
       "unit": "count",
-      "value": 158.0,
+      "value": 1.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -145,70 +145,16 @@
     {
       "id": "rtt_half.invoke.real.pointer",
       "unit": "ms",
-      "value": 2.0,
+      "value": 0.5,
       "budget": null,
       "stats": {
-        "count": 158,
-        "mean": 0.4208860759493671,
+        "count": 1,
+        "mean": 0.5,
         "p50": 0.5,
-        "p95": 1.0,
-        "p99": 2.0,
-        "max": 2.0,
-        "min": 0.0
-      },
-      "verdict": "no_budget",
-      "error": 0.9999999999999858
-    },
-    {
-      "id": "latency.invoke.real.wheel",
-      "unit": "ms",
-      "value": 1.2695370937508414,
-      "budget": null,
-      "stats": {
-        "count": 173,
-        "mean": 0.582731550397543,
-        "p50": 0.5863290937486454,
-        "p95": 1.1496620937505213,
-        "p99": 1.2695370937508414,
-        "max": 1.44287109375,
-        "min": -0.10192090625059791
-      },
-      "verdict": "no_budget",
-      "error": 2.7319335937499716
-    },
-    {
-      "id": "events.invoke.real.wheel",
-      "unit": "count",
-      "value": 173.0,
-      "budget": null,
-      "stats": null,
-      "verdict": "no_budget"
-    },
-    {
-      "id": "lost.invoke.real.wheel",
-      "unit": "count",
-      "value": 0.0,
-      "budget": {
-        "limit": 0.0,
-        "comparison": "le",
-        "source": "#12: no forwarded event is lost"
-      },
-      "stats": null,
-      "verdict": "pass"
-    },
-    {
-      "id": "rtt_half.invoke.real.wheel",
-      "unit": "ms",
-      "value": 1.5,
-      "budget": null,
-      "stats": {
-        "count": 173,
-        "mean": 0.43641618497109824,
-        "p50": 0.5,
-        "p95": 1.0,
-        "p99": 1.5,
-        "max": 1.5,
-        "min": 0.0
+        "p95": 0.5,
+        "p99": 0.5,
+        "max": 0.5,
+        "min": 0.5
       },
       "verdict": "no_budget",
       "error": 0.9999999999999858
@@ -216,7 +162,7 @@
     {
       "id": "latency.invoke.synthetic.pointer",
       "unit": "ms",
-      "value": 9.608751937499619,
+      "value": 2.522839843750262,
       "budget": {
         "limit": 4.0,
         "comparison": "le",
@@ -224,15 +170,15 @@
       },
       "stats": {
         "count": 10000,
-        "mean": 1.0576252121640317,
-        "p50": 0.6057040937484999,
-        "p95": 3.954704093746841,
-        "p99": 9.608751937499619,
-        "max": 85.98056053125038,
-        "min": -0.432373062500119
+        "mean": 0.5669763321250154,
+        "p50": 0.5207802656259446,
+        "p95": 1.2641249843763944,
+        "p99": 2.522839843750262,
+        "max": 21.010041984372947,
+        "min": -1.1580898437496217
       },
-      "verdict": "fail",
-      "error": 2.7319335937499716
+      "verdict": "inconclusive",
+      "error": 3.0185546874999716
     },
     {
       "id": "events.invoke.synthetic.pointer",
@@ -257,16 +203,16 @@
     {
       "id": "rtt_half.invoke.synthetic.pointer",
       "unit": "ms",
-      "value": 593.0,
+      "value": 1.5,
       "budget": null,
       "stats": {
         "count": 10000,
-        "mean": 78.1539,
+        "mean": 0.48265,
         "p50": 0.5,
-        "p95": 435.0,
-        "p99": 593.0,
-        "max": 638.0,
-        "min": 0.0
+        "p95": 1.0,
+        "p99": 1.5,
+        "max": 11.0,
+        "min": -0.5
       },
       "verdict": "no_budget",
       "error": 0.9999999999999858
@@ -274,7 +220,7 @@
     {
       "id": "latency.invoke.synthetic.wheel",
       "unit": "ms",
-      "value": 9.46704393750042,
+      "value": 2.4947607343747222,
       "budget": {
         "limit": 4.0,
         "comparison": "le",
@@ -282,15 +228,15 @@
       },
       "stats": {
         "count": 10000,
-        "mean": 1.0471125234328176,
-        "p50": 0.6062021406251006,
-        "p95": 3.8425605312513653,
-        "p99": 9.46704393750042,
-        "max": 41.14893553124966,
-        "min": -0.41500489062491397
+        "mean": 0.5694281098796833,
+        "p50": 0.5307431562505371,
+        "p95": 1.2689589843757858,
+        "p99": 2.4947607343747222,
+        "max": 21.17083398437535,
+        "min": -1.0428398437506985
       },
-      "verdict": "fail",
-      "error": 2.7319335937499716
+      "verdict": "inconclusive",
+      "error": 3.0185546874999716
     },
     {
       "id": "events.invoke.synthetic.wheel",
@@ -315,16 +261,16 @@
     {
       "id": "rtt_half.invoke.synthetic.wheel",
       "unit": "ms",
-      "value": 593.0,
+      "value": 1.5,
       "budget": null,
       "stats": {
         "count": 10000,
-        "mean": 78.10975,
+        "mean": 0.4823,
         "p50": 0.5,
-        "p95": 434.5,
-        "p99": 593.0,
-        "max": 638.0,
-        "min": 0.0
+        "p95": 1.0,
+        "p99": 1.5,
+        "max": 11.0,
+        "min": -0.5
       },
       "verdict": "no_budget",
       "error": 0.9999999999999858
@@ -332,7 +278,7 @@
     {
       "id": "latency.invoke.synthetic.key",
       "unit": "ms",
-      "value": 9.569793937500435,
+      "value": 2.3817441249993863,
       "budget": {
         "limit": 4.0,
         "comparison": "le",
@@ -340,15 +286,15 @@
       },
       "stats": {
         "count": 10000,
-        "mean": 1.0561716481796781,
-        "p50": 0.6163486250006827,
-        "p95": 3.9396025312507845,
-        "p99": 9.569793937500435,
-        "max": 28.534401359374897,
-        "min": -0.45550489062497945
+        "mean": 0.5690537218359564,
+        "p50": 0.5281191249996482,
+        "p95": 1.271680656249373,
+        "p99": 2.3817441249993863,
+        "max": 20.271708984375437,
+        "min": -1.1320898437479627
       },
-      "verdict": "fail",
-      "error": 2.7319335937499716
+      "verdict": "inconclusive",
+      "error": 3.0185546874999716
     },
     {
       "id": "events.invoke.synthetic.key",
@@ -373,16 +319,16 @@
     {
       "id": "rtt_half.invoke.synthetic.key",
       "unit": "ms",
-      "value": 593.0,
+      "value": 1.5,
       "budget": null,
       "stats": {
         "count": 10000,
-        "mean": 78.0974,
+        "mean": 0.48155,
         "p50": 0.5,
-        "p95": 434.5,
-        "p99": 593.0,
-        "max": 638.5,
-        "min": 0.0
+        "p95": 1.0,
+        "p99": 1.5,
+        "max": 10.5,
+        "min": -0.5
       },
       "verdict": "no_budget",
       "error": 0.9999999999999858
@@ -390,15 +336,7 @@
     {
       "id": "frames_drawn.invoke",
       "unit": "count",
-      "value": 2129.0,
-      "budget": null,
-      "stats": null,
-      "verdict": "no_budget"
-    },
-    {
-      "id": "frames_skipped.invoke.occluded",
-      "unit": "count",
-      "value": 1364.0,
+      "value": 3598.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -406,16 +344,16 @@
     {
       "id": "main_loop.invoke.select",
       "unit": "ms",
-      "value": 0.1946250000009968,
+      "value": 0.1251250000004802,
       "budget": null,
       "stats": {
-        "count": 3493,
-        "mean": 0.0743633000286272,
-        "p50": 0.06383299999652081,
-        "p95": 0.16345800000090094,
-        "p99": 0.1946250000009968,
-        "max": 2.74054199999955,
-        "min": 0.023499999995692633
+        "count": 3598,
+        "mean": 0.07193757254032122,
+        "p50": 0.0751670000008744,
+        "p95": 0.09312499999941792,
+        "p99": 0.1251250000004802,
+        "max": 1.163749999999709,
+        "min": 0.028458000004320638
       },
       "verdict": "no_budget"
     },
@@ -425,7 +363,7 @@
       "value": 0.0,
       "budget": null,
       "stats": {
-        "count": 3493,
+        "count": 3598,
         "mean": 0.0,
         "p50": 0.0,
         "p95": 0.0,
@@ -438,87 +376,87 @@
     {
       "id": "main_loop.invoke.encode",
       "unit": "ms",
-      "value": 0.545083,
+      "value": 0.749958,
       "budget": null,
       "stats": {
-        "count": 3493,
-        "mean": 0.2043799530489548,
-        "p50": 0.2375,
-        "p95": 0.45,
-        "p99": 0.545083,
-        "max": 4.7248339999999995,
-        "min": 0.0
+        "count": 3598,
+        "mean": 0.3374612959977764,
+        "p50": 0.339166,
+        "p95": 0.49795799999999996,
+        "p99": 0.749958,
+        "max": 3.045958,
+        "min": 0.085
       },
       "verdict": "no_budget"
     },
     {
       "id": "main_loop.invoke.present",
       "unit": "ms",
-      "value": 0.011416,
+      "value": 0.012209,
       "budget": null,
       "stats": {
-        "count": 3493,
-        "mean": 0.003604607500715697,
-        "p50": 0.003958,
-        "p95": 0.009166,
-        "p99": 0.011416,
-        "max": 0.015125,
-        "min": 0.0
+        "count": 3598,
+        "mean": 0.0059321170094497255,
+        "p50": 0.005708,
+        "p95": 0.010042,
+        "p99": 0.012209,
+        "max": 0.090792,
+        "min": 0.00075
       },
       "verdict": "no_budget"
     },
     {
       "id": "main_loop.invoke.busy",
       "unit": "ms",
-      "value": 0.540541000000303,
+      "value": 0.6144999999996799,
       "budget": null,
       "stats": {
-        "count": 18682,
-        "mean": 0.05592167358956808,
-        "p50": 0.0016659999982948648,
-        "p95": 0.4330000000009022,
-        "p99": 0.540541000000303,
-        "max": 4.794167000000016,
-        "min": 0.0001249999986612238
+        "count": 15100,
+        "mean": 0.10268255231784967,
+        "p50": 0.0024999999986903276,
+        "p95": 0.5005000000019209,
+        "p99": 0.6144999999996799,
+        "max": 3.4495829999996204,
+        "min": 0.00008300000263261609
       },
       "verdict": "no_budget"
     },
     {
       "id": "main_loop.invoke.between",
       "unit": "ms",
-      "value": 9.953457999999955,
+      "value": 5.883334000001923,
       "budget": null,
       "stats": {
-        "count": 18681,
-        "mean": 1.612578116481971,
-        "p50": 0.5062079999988782,
-        "p95": 6.410250000000815,
-        "p99": 9.953457999999955,
-        "max": 62.94091599999956,
-        "min": 0.0032089999986055773
+        "count": 15099,
+        "mean": 1.8861779037022612,
+        "p50": 1.5007500000010623,
+        "p95": 5.226332999998704,
+        "p99": 5.883334000001923,
+        "max": 23.110500000002503,
+        "min": 0.0035829999978886917
       },
       "verdict": "no_budget"
     },
     {
       "id": "frame_interval.invoke",
       "unit": "ms",
-      "value": 12.552292000000307,
+      "value": 11.946374999995896,
       "budget": null,
       "stats": {
-        "count": 2128,
-        "mean": 13.989880462875936,
-        "p50": 8.346166999996058,
-        "p95": 9.787124999998923,
-        "p99": 12.552292000000307,
-        "max": 11931.016,
-        "min": 0.4087920000019949
+        "count": 3597,
+        "mean": 8.34850319710871,
+        "p50": 8.334374999999454,
+        "p95": 9.938624999998865,
+        "p99": 11.946374999995896,
+        "max": 23.39274999999907,
+        "min": 0.4026670000002923
       },
       "verdict": "no_budget"
     },
     {
       "id": "refresh_hz_estimate.invoke",
       "unit": "Hz",
-      "value": 119.81547936920893,
+      "value": 119.98500187477352,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -534,7 +472,7 @@
     {
       "id": "main_loop_passes.invoke",
       "unit": "count",
-      "value": 18682.0,
+      "value": 15100.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -542,31 +480,31 @@
     {
       "id": "surface_acquire.invoke",
       "unit": "ms",
-      "value": 9.381458,
+      "value": 10.597583,
       "budget": null,
       "stats": {
-        "count": 3493,
-        "mean": 4.635795749212716,
-        "p50": 7.0719579999999995,
-        "p95": 8.44525,
-        "p99": 9.381458,
-        "max": 24.658541999999997,
-        "min": 0.000584
+        "count": 3598,
+        "mean": 7.590909554474712,
+        "p50": 7.7330000000000005,
+        "p95": 8.558708,
+        "p99": 10.597583,
+        "max": 22.539125,
+        "min": 0.039792
       },
       "verdict": "no_budget"
     },
     {
       "id": "frame_overlap.invoke.real",
       "unit": "ms",
-      "value": 0.5270419999978913,
+      "value": -0.0,
       "budget": null,
       "stats": {
-        "count": 331,
-        "mean": 0.05899597332899003,
-        "p50": 0.0004579999986162875,
-        "p95": 0.4182089999994787,
-        "p99": 0.5270419999978913,
-        "max": 0.5507090000028256,
+        "count": 1,
+        "mean": -0.0,
+        "p50": -0.0,
+        "p95": -0.0,
+        "p99": -0.0,
+        "max": -0.0,
         "min": -0.0
       },
       "verdict": "no_budget"
@@ -574,15 +512,15 @@
     {
       "id": "acquire_overlap.invoke.real",
       "unit": "ms",
-      "value": 0.0,
+      "value": -0.0,
       "budget": null,
       "stats": {
-        "count": 331,
-        "mean": 0.0,
+        "count": 1,
+        "mean": -0.0,
         "p50": -0.0,
-        "p95": 0.0,
-        "p99": 0.0,
-        "max": 0.0,
+        "p95": -0.0,
+        "p99": -0.0,
+        "max": -0.0,
         "min": -0.0
       },
       "verdict": "no_budget"
@@ -590,31 +528,31 @@
     {
       "id": "outside_frame.invoke.real",
       "unit": "ms",
-      "value": 1.5882460937500582,
+      "value": 0.9057607343752352,
       "budget": null,
       "stats": {
-        "count": 331,
-        "mean": 0.48205847096874904,
-        "p50": 0.420871093749156,
-        "p95": 1.060038093746698,
-        "p99": 1.5882460937500582,
-        "max": 2.0570370937493863,
-        "min": 0.0
+        "count": 1,
+        "mean": 0.9057607343752352,
+        "p50": 0.9057607343752352,
+        "p95": 0.9057607343752352,
+        "p99": 0.9057607343752352,
+        "max": 0.9057607343752352,
+        "min": 0.9057607343752352
       },
       "verdict": "no_budget"
     },
     {
       "id": "frame_overlap.invoke.synthetic",
       "unit": "ms",
-      "value": 0.28712499999892316,
+      "value": 0.38676365624905884,
       "budget": null,
       "stats": {
         "count": 30000,
-        "mean": 0.009562579187477256,
+        "mean": 0.010118850884891421,
         "p50": -0.0,
-        "p95": 0.03920800000014424,
-        "p99": 0.28712499999892316,
-        "max": 3.954140624999127,
+        "p95": 0.004000000000814907,
+        "p99": 0.38676365624905884,
+        "max": 2.4516250000015134,
         "min": -0.0
       },
       "verdict": "no_budget"
@@ -638,15 +576,15 @@
     {
       "id": "outside_frame.invoke.synthetic",
       "unit": "ms",
-      "value": 9.52037693749935,
+      "value": 2.3799941249999392,
       "budget": null,
       "stats": {
         "count": 30000,
-        "mean": 1.0539152887718868,
-        "p50": 0.6006933593744179,
-        "p95": 3.8853115312522277,
-        "p99": 9.52037693749935,
-        "max": 84.8818535312439,
+        "mean": 0.5786814842328276,
+        "p50": 0.5193681562523125,
+        "p95": 1.2364999843775877,
+        "p99": 2.3799941249999392,
+        "max": 20.888583984378783,
         "min": 0.0
       },
       "verdict": "no_budget"
@@ -654,31 +592,31 @@
     {
       "id": "handler_ms.invoke",
       "unit": "ms",
-      "value": 0.0028340000008029165,
+      "value": 0.0029160000012780074,
       "budget": null,
       "stats": {
-        "count": 30331,
-        "mean": 0.0004998163265353624,
-        "p50": 0.0002920000006270129,
-        "p95": 0.001167000002169516,
-        "p99": 0.0028340000008029165,
-        "max": 0.7127499999987776,
-        "min": 0.00008299999171867967
+        "count": 30001,
+        "mean": 0.0005655070497556821,
+        "p50": 0.000375000003259629,
+        "p95": 0.001374999999825377,
+        "p99": 0.0029160000012780074,
+        "max": 0.13033400000131223,
+        "min": 0.00008299999899463728
       },
       "verdict": "no_budget"
     },
     {
       "id": "generator_lag.invoke",
       "unit": "ms",
-      "value": 6.000000000003638,
+      "value": 6.0,
       "budget": null,
       "stats": {
-        "count": 3331,
-        "mean": 8.039927949565051,
-        "p50": 4.0,
+        "count": 5473,
+        "mean": 4.484560570071501,
+        "p50": 4.000000000001819,
         "p95": 5.000000000003638,
-        "p99": 6.000000000003638,
-        "max": 1931.0,
+        "p99": 6.0,
+        "max": 13.0,
         "min": 0.0
       },
       "verdict": "no_budget"
@@ -689,12 +627,12 @@
       "value": 7.0,
       "budget": null,
       "stats": {
-        "count": 3331,
-        "mean": 9.006304413089163,
+        "count": 5473,
+        "mean": 5.481454412570802,
         "p50": 5.0,
         "p95": 6.0,
         "p99": 7.0,
-        "max": 1932.0,
+        "max": 14.0,
         "min": 1.0
       },
       "verdict": "no_budget"
@@ -708,9 +646,9 @@
       "verdict": "no_budget"
     },
     {
-      "id": "page_hidden_ms.invoke",
-      "unit": "ms",
-      "value": 13327.0,
+      "id": "restarts.invoke",
+      "unit": "count",
+      "value": 0.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -726,7 +664,7 @@
     {
       "id": "error.post-message",
       "unit": "ms",
-      "value": 2.4072265624999716,
+      "value": 2.3786621093749716,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -742,7 +680,7 @@
     {
       "id": "clock_drift.post-message",
       "unit": "ms",
-      "value": 0.4072265625,
+      "value": 0.378662109375,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -756,171 +694,9 @@
       "verdict": "no_budget"
     },
     {
-      "id": "latency.post-message.real.pointer",
-      "unit": "ms",
-      "value": 2.4236835781266564,
-      "budget": null,
-      "stats": {
-        "count": 128,
-        "mean": 0.5122724224852391,
-        "p50": 0.49176757812529104,
-        "p95": 0.9453925781272119,
-        "p99": 2.4236835781266564,
-        "max": 2.428475578126381,
-        "min": -0.16256642187363468
-      },
-      "verdict": "no_budget",
-      "error": 2.4072265624999716
-    },
-    {
-      "id": "events.post-message.real.pointer",
-      "unit": "count",
-      "value": 128.0,
-      "budget": null,
-      "stats": null,
-      "verdict": "no_budget"
-    },
-    {
-      "id": "lost.post-message.real.pointer",
-      "unit": "count",
-      "value": 0.0,
-      "budget": {
-        "limit": 0.0,
-        "comparison": "le",
-        "source": "#12: no forwarded event is lost"
-      },
-      "stats": null,
-      "verdict": "pass"
-    },
-    {
-      "id": "rtt_half.post-message.real.pointer",
-      "unit": "ms",
-      "value": 1.0,
-      "budget": null,
-      "stats": {
-        "count": 128,
-        "mean": 0.25390625,
-        "p50": 0.0,
-        "p95": 0.5,
-        "p99": 1.0,
-        "max": 3.0,
-        "min": 0.0
-      },
-      "verdict": "no_budget",
-      "error": 0.9999999999999858
-    },
-    {
-      "id": "latency.post-message.real.wheel",
-      "unit": "ms",
-      "value": 1.7485976562529686,
-      "budget": null,
-      "stats": {
-        "count": 170,
-        "mean": 0.5314613551474073,
-        "p50": 0.4615976562490687,
-        "p95": 1.3453056562502752,
-        "p99": 1.7485976562529686,
-        "max": 2.6470556562489946,
-        "min": -0.2732558593779686
-      },
-      "verdict": "no_budget",
-      "error": 2.4072265624999716
-    },
-    {
-      "id": "events.post-message.real.wheel",
-      "unit": "count",
-      "value": 170.0,
-      "budget": null,
-      "stats": null,
-      "verdict": "no_budget"
-    },
-    {
-      "id": "lost.post-message.real.wheel",
-      "unit": "count",
-      "value": 0.0,
-      "budget": {
-        "limit": 0.0,
-        "comparison": "le",
-        "source": "#12: no forwarded event is lost"
-      },
-      "stats": null,
-      "verdict": "pass"
-    },
-    {
-      "id": "rtt_half.post-message.real.wheel",
-      "unit": "ms",
-      "value": 2.0,
-      "budget": null,
-      "stats": {
-        "count": 170,
-        "mean": 0.28823529411764703,
-        "p50": 0.0,
-        "p95": 0.5,
-        "p99": 2.0,
-        "max": 3.5,
-        "min": 0.0
-      },
-      "verdict": "no_budget",
-      "error": 0.9999999999999858
-    },
-    {
-      "id": "latency.post-message.real.key",
-      "unit": "ms",
-      "value": 3.764660140623164,
-      "budget": null,
-      "stats": {
-        "count": 12,
-        "mean": 0.8638392656260597,
-        "p50": 0.6697021406216663,
-        "p95": 3.764660140623164,
-        "p99": 3.764660140623164,
-        "max": 3.764660140623164,
-        "min": -0.05610742187855067
-      },
-      "verdict": "no_budget",
-      "error": 2.4072265624999716
-    },
-    {
-      "id": "events.post-message.real.key",
-      "unit": "count",
-      "value": 12.0,
-      "budget": null,
-      "stats": null,
-      "verdict": "no_budget"
-    },
-    {
-      "id": "lost.post-message.real.key",
-      "unit": "count",
-      "value": 0.0,
-      "budget": {
-        "limit": 0.0,
-        "comparison": "le",
-        "source": "#12: no forwarded event is lost"
-      },
-      "stats": null,
-      "verdict": "pass"
-    },
-    {
-      "id": "rtt_half.post-message.real.key",
-      "unit": "ms",
-      "value": 2.0,
-      "budget": null,
-      "stats": {
-        "count": 12,
-        "mean": 0.4583333333333333,
-        "p50": 0.5,
-        "p95": 2.0,
-        "p99": 2.0,
-        "max": 2.0,
-        "min": 0.0
-      },
-      "verdict": "no_budget",
-      "error": 0.9999999999999858
-    },
-    {
       "id": "latency.post-message.synthetic.pointer",
       "unit": "ms",
-      "value": 4.599246093748661,
+      "value": 3.0427138593804557,
       "budget": {
         "limit": 4.0,
         "comparison": "le",
@@ -928,15 +704,15 @@
       },
       "stats": {
         "count": 10000,
-        "mean": 0.8058783918984948,
-        "p50": 0.513183578121243,
-        "p95": 2.603597656248894,
-        "p99": 4.599246093748661,
-        "max": 54.81891014062421,
-        "min": -0.6860244218769367
+        "mean": 0.688012677028135,
+        "p50": 0.557277328123746,
+        "p95": 1.9931279218726559,
+        "p99": 3.0427138593804557,
+        "max": 14.421908187498047,
+        "min": -0.5460361406221637
       },
       "verdict": "inconclusive",
-      "error": 2.4072265624999716
+      "error": 2.3786621093749716
     },
     {
       "id": "events.post-message.synthetic.pointer",
@@ -961,15 +737,15 @@
     {
       "id": "rtt_half.post-message.synthetic.pointer",
       "unit": "ms",
-      "value": 3.0,
+      "value": 2.0,
       "budget": null,
       "stats": {
         "count": 10000,
-        "mean": 0.6062,
+        "mean": 0.54025,
         "p50": 0.5,
-        "p95": 2.0,
-        "p99": 3.0,
-        "max": 28.5,
+        "p95": 1.5,
+        "p99": 2.0,
+        "max": 8.5,
         "min": 0.0
       },
       "verdict": "no_budget",
@@ -978,7 +754,7 @@
     {
       "id": "latency.post-message.synthetic.wheel",
       "unit": "ms",
-      "value": 4.588305656245211,
+      "value": 2.9546279218775453,
       "budget": {
         "limit": 4.0,
         "comparison": "le",
@@ -986,15 +762,15 @@
       },
       "stats": {
         "count": 10000,
-        "mean": 0.809071445593777,
-        "p50": 0.5170370937485131,
-        "p95": 2.604683578130789,
-        "p99": 4.588305656245211,
-        "max": 54.8639941406218,
-        "min": -0.7181074218751746
+        "mean": 0.6824275811171457,
+        "p50": 0.5586699218692956,
+        "p95": 1.9860751875021379,
+        "p99": 2.9546279218775453,
+        "max": 14.258200187505281,
+        "min": -0.5247031406252063
       },
       "verdict": "inconclusive",
-      "error": 2.4072265624999716
+      "error": 2.3786621093749716
     },
     {
       "id": "events.post-message.synthetic.wheel",
@@ -1019,15 +795,15 @@
     {
       "id": "rtt_half.post-message.synthetic.wheel",
       "unit": "ms",
-      "value": 3.5,
+      "value": 2.0,
       "budget": null,
       "stats": {
         "count": 10000,
-        "mean": 0.6061500122070312,
+        "mean": 0.53385,
         "p50": 0.5,
-        "p95": 2.0,
-        "p99": 3.5,
-        "max": 28.5,
+        "p95": 1.5,
+        "p99": 2.0,
+        "max": 8.5,
         "min": 0.0
       },
       "verdict": "no_budget",
@@ -1036,7 +812,7 @@
     {
       "id": "latency.post-message.synthetic.key",
       "unit": "ms",
-      "value": 4.631308578129392,
+      "value": 2.9850400312498095,
       "budget": {
         "limit": 4.0,
         "comparison": "le",
@@ -1044,15 +820,15 @@
       },
       "stats": {
         "count": 10000,
-        "mean": 0.8072672287859728,
-        "p50": 0.5119726562479627,
-        "p95": 2.5695976562492433,
-        "p99": 4.631308578129392,
-        "max": 54.774369140621275,
-        "min": -0.6790244218791486
+        "mean": 0.6948730572828085,
+        "p50": 0.5676630781308631,
+        "p95": 2.0063193281239364,
+        "p99": 2.9850400312498095,
+        "max": 14.34149218750099,
+        "min": -0.5707441406266298
       },
       "verdict": "inconclusive",
-      "error": 2.4072265624999716
+      "error": 2.3786621093749716
     },
     {
       "id": "events.post-message.synthetic.key",
@@ -1077,15 +853,15 @@
     {
       "id": "rtt_half.post-message.synthetic.key",
       "unit": "ms",
-      "value": 3.5,
+      "value": 2.0,
       "budget": null,
       "stats": {
         "count": 10000,
-        "mean": 0.6058000122070313,
+        "mean": 0.5419,
         "p50": 0.5,
-        "p95": 2.0,
-        "p99": 3.5,
-        "max": 28.5,
+        "p95": 1.5,
+        "p99": 2.0,
+        "max": 8.5,
         "min": 0.0
       },
       "verdict": "no_budget",
@@ -1094,7 +870,7 @@
     {
       "id": "frames_drawn.post-message",
       "unit": "count",
-      "value": 3588.0,
+      "value": 3597.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -1102,16 +878,16 @@
     {
       "id": "main_loop.post-message.select",
       "unit": "ms",
-      "value": 0.27945800000452437,
+      "value": 0.2770410000011907,
       "budget": null,
       "stats": {
-        "count": 3588,
-        "mean": 0.0947255055741488,
-        "p50": 0.08845899999869289,
-        "p95": 0.16058300000440795,
-        "p99": 0.27945800000452437,
-        "max": 2.1300000000046566,
-        "min": 0.024292000001878478
+        "count": 3597,
+        "mean": 0.10692704309146299,
+        "p50": 0.09212499999557622,
+        "p95": 0.16837500000110595,
+        "p99": 0.2770410000011907,
+        "max": 0.9359999999942374,
+        "min": 0.02904100000159815
       },
       "verdict": "no_budget"
     },
@@ -1121,7 +897,7 @@
       "value": 0.0,
       "budget": null,
       "stats": {
-        "count": 3588,
+        "count": 3597,
         "mean": 0.0,
         "p50": 0.0,
         "p95": 0.0,
@@ -1134,47 +910,47 @@
     {
       "id": "main_loop.post-message.encode",
       "unit": "ms",
-      "value": 1.230958,
+      "value": 1.247292,
       "budget": null,
       "stats": {
-        "count": 3588,
-        "mean": 0.473488251950947,
-        "p50": 0.404166,
-        "p95": 0.9833750000000001,
-        "p99": 1.230958,
-        "max": 4.045875,
-        "min": 0.092
+        "count": 3597,
+        "mean": 0.5390047164303584,
+        "p50": 0.438458,
+        "p95": 1.04975,
+        "p99": 1.247292,
+        "max": 2.0884169999999997,
+        "min": 0.092334
       },
       "verdict": "no_budget"
     },
     {
       "id": "main_loop.post-message.present",
       "unit": "ms",
-      "value": 0.013791999999999999,
+      "value": 0.014083,
       "budget": null,
       "stats": {
-        "count": 3588,
-        "mean": 0.00619629347826088,
-        "p50": 0.005917,
-        "p95": 0.010584000000000001,
-        "p99": 0.013791999999999999,
-        "max": 0.193709,
-        "min": 0.000292
+        "count": 3597,
+        "mean": 0.006447011120378085,
+        "p50": 0.006333,
+        "p95": 0.010958,
+        "p99": 0.014083,
+        "max": 0.061583,
+        "min": 0.000125
       },
       "verdict": "no_budget"
     },
     {
       "id": "main_loop.post-message.busy",
       "unit": "ms",
-      "value": 1.0640419999908772,
+      "value": 1.1615420000089216,
       "budget": null,
       "stats": {
-        "count": 32569,
-        "mean": 0.06643124925544389,
-        "p50": 0.0011669999948935583,
-        "p95": 0.5289160000029369,
-        "p99": 1.0640419999908772,
-        "max": 4.154583000003186,
+        "count": 32536,
+        "mean": 0.07539466698421758,
+        "p50": 0.0010420000035082921,
+        "p95": 0.5728749999980209,
+        "p99": 1.1615420000089216,
+        "max": 2.2773330000054557,
         "min": 0.00008299999171867967
       },
       "verdict": "no_budget"
@@ -1182,39 +958,39 @@
     {
       "id": "main_loop.post-message.between",
       "unit": "ms",
-      "value": 5.729375000002619,
+      "value": 5.357250000008207,
       "budget": null,
       "stats": {
-        "count": 32568,
-        "mean": 0.8550792654752963,
-        "p50": 0.1564169999983278,
-        "p95": 3.9340420000007725,
-        "p99": 5.729375000002619,
-        "max": 97.19958300000872,
-        "min": 0.002875000012863893
+        "count": 32535,
+        "mean": 0.8470623530659748,
+        "p50": 0.15899999999965075,
+        "p95": 3.9037089999983436,
+        "p99": 5.357250000008207,
+        "max": 18.0408749999915,
+        "min": 0.004042000000481494
       },
       "verdict": "no_budget"
     },
     {
       "id": "frame_interval.post-message",
       "unit": "ms",
-      "value": 12.916457999999693,
+      "value": 11.686958000005689,
       "budget": null,
       "stats": {
-        "count": 3587,
-        "mean": 8.365879274602731,
-        "p50": 8.350417000001471,
-        "p95": 11.334832999993523,
-        "p99": 12.916457999999693,
-        "max": 100.38491700001032,
-        "min": 0.3179999999993015
+        "count": 3596,
+        "mean": 8.34495826390434,
+        "p50": 8.344583000005514,
+        "p95": 10.638208999997005,
+        "p99": 11.686958000005689,
+        "max": 21.79433299999073,
+        "min": 0.6569170000002487
       },
       "verdict": "no_budget"
     },
     {
       "id": "refresh_hz_estimate.post-message",
       "unit": "Hz",
-      "value": 119.75449848789873,
+      "value": 119.83822319214025,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -1230,7 +1006,7 @@
     {
       "id": "main_loop_passes.post-message",
       "unit": "count",
-      "value": 32569.0,
+      "value": 32536.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -1238,79 +1014,31 @@
     {
       "id": "surface_acquire.post-message",
       "unit": "ms",
-      "value": 12.00175,
+      "value": 10.763791999999999,
       "budget": null,
       "stats": {
-        "count": 3588,
-        "mean": 7.173012406911944,
-        "p50": 7.444333,
-        "p95": 10.252917,
-        "p99": 12.00175,
-        "max": 30.995749999999997,
-        "min": 0.018167
-      },
-      "verdict": "no_budget"
-    },
-    {
-      "id": "frame_overlap.post-message.real",
-      "unit": "ms",
-      "value": 0.6946670000033919,
-      "budget": null,
-      "stats": {
-        "count": 310,
-        "mean": 0.07378902343740676,
-        "p50": 0.0007499999919673428,
-        "p95": 0.4121249999952852,
-        "p99": 0.6946670000033919,
-        "max": 1.1323750000010477,
-        "min": -0.0
-      },
-      "verdict": "no_budget"
-    },
-    {
-      "id": "acquire_overlap.post-message.real",
-      "unit": "ms",
-      "value": 0.0,
-      "budget": null,
-      "stats": {
-        "count": 310,
-        "mean": 0.0,
-        "p50": -0.0,
-        "p95": 0.0,
-        "p99": 0.0,
-        "max": 0.0,
-        "min": -0.0
-      },
-      "verdict": "no_budget"
-    },
-    {
-      "id": "outside_frame.post-message.real",
-      "unit": "ms",
-      "value": 2.118597656255588,
-      "budget": null,
-      "stats": {
-        "count": 310,
-        "mean": 0.4709801069055468,
-        "p50": 0.42467965624382487,
-        "p95": 1.0050136562567786,
-        "p99": 2.118597656255588,
-        "max": 3.764660140623164,
-        "min": 0.0
+        "count": 3597,
+        "mean": 7.177793507367218,
+        "p50": 7.367375,
+        "p95": 9.497042,
+        "p99": 10.763791999999999,
+        "max": 21.184375,
+        "min": 0.042624999999999996
       },
       "verdict": "no_budget"
     },
     {
       "id": "frame_overlap.post-message.synthetic",
       "unit": "ms",
-      "value": 1.03845800000272,
+      "value": 1.0366581875059637,
       "budget": null,
       "stats": {
         "count": 30000,
-        "mean": 0.049953748548447766,
+        "mean": 0.03995510558278863,
         "p50": -0.0,
-        "p95": 0.4203886562536354,
-        "p99": 1.03845800000272,
-        "max": 1.587041999999201,
+        "p95": 0.2929443281245767,
+        "p99": 1.0366581875059637,
+        "max": 1.5768330000064452,
         "min": -0.0
       },
       "verdict": "no_budget"
@@ -1334,15 +1062,15 @@
     {
       "id": "outside_frame.post-message.synthetic",
       "unit": "ms",
-      "value": 4.3147988281198195,
+      "value": 2.7697128593790694,
       "budget": null,
       "stats": {
         "count": 30000,
-        "mean": 0.7804376375297233,
-        "p50": 0.49330565625132294,
-        "p95": 2.3290068281276035,
-        "p99": 4.3147988281198195,
-        "max": 54.8639941406218,
+        "mean": 0.6625603783000069,
+        "p50": 0.541748031260795,
+        "p95": 1.7977363281243015,
+        "p99": 2.7697128593790694,
+        "max": 14.167700187499577,
         "min": 0.0
       },
       "verdict": "no_budget"
@@ -1350,15 +1078,15 @@
     {
       "id": "handler_ms.post-message",
       "unit": "ms",
-      "value": 0.008208999999624211,
+      "value": 0.007958000009239186,
       "budget": null,
       "stats": {
-        "count": 30310,
-        "mean": 0.0015652487957744572,
-        "p50": 0.0011249999952269718,
-        "p95": 0.003749999996216502,
-        "p99": 0.008208999999624211,
-        "max": 0.2654590000020107,
+        "count": 30000,
+        "mean": 0.001624584099977316,
+        "p50": 0.0011250000025029294,
+        "p95": 0.003874999994877726,
+        "p99": 0.007958000009239186,
+        "max": 0.5252089999994496,
         "min": 0.00029099999665049836
       },
       "verdict": "no_budget"
@@ -1369,12 +1097,12 @@
       "value": 5.000000000003638,
       "budget": null,
       "stats": {
-        "count": 6112,
-        "mean": 3.911321989529018,
+        "count": 6044,
+        "mean": 3.9670747849108587,
         "p50": 4.0,
         "p95": 5.0,
         "p99": 5.000000000003638,
-        "max": 11.0,
+        "max": 9.0,
         "min": 0.0
       },
       "verdict": "no_budget"
@@ -1385,12 +1113,12 @@
       "value": 6.0,
       "budget": null,
       "stats": {
-        "count": 6112,
-        "mean": 4.908376963350785,
+        "count": 6044,
+        "mean": 4.963600264725348,
         "p50": 5.0,
         "p95": 6.0,
         "p99": 6.0,
-        "max": 12.0,
+        "max": 10.0,
         "min": 1.0
       },
       "verdict": "no_budget"
@@ -1404,8 +1132,8 @@
       "verdict": "no_budget"
     },
     {
-      "id": "page_hidden_ms.post-message",
-      "unit": "ms",
+      "id": "restarts.post-message",
+      "unit": "count",
       "value": 0.0,
       "budget": null,
       "stats": null,
@@ -1422,7 +1150,7 @@
     {
       "id": "error.websocket",
       "unit": "ms",
-      "value": 2.3676757812499716,
+      "value": 2.1584472656249716,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -1438,7 +1166,7 @@
     {
       "id": "clock_drift.websocket",
       "unit": "ms",
-      "value": 0.36767578125,
+      "value": 0.158447265625,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -1454,7 +1182,7 @@
     {
       "id": "latency.websocket.synthetic.pointer",
       "unit": "ms",
-      "value": 6.0157539062493015,
+      "value": 4.4292597500025295,
       "budget": {
         "limit": 4.0,
         "comparison": "le",
@@ -1462,15 +1190,15 @@
       },
       "stats": {
         "count": 10000,
-        "mean": 0.8394314730389975,
-        "p50": 0.45531542188837193,
-        "p95": 3.3379784999997355,
-        "p99": 6.0157539062493015,
-        "max": 25.3662119062501,
-        "min": -0.5979375000024447
+        "mean": 0.7034819354250023,
+        "p50": 0.38391600000613835,
+        "p95": 2.796635734383017,
+        "p99": 4.4292597500025295,
+        "max": 23.330546859375318,
+        "min": -0.5515840000007302
       },
       "verdict": "inconclusive",
-      "error": 2.3676757812499716
+      "error": 2.1584472656249716
     },
     {
       "id": "events.websocket.synthetic.pointer",
@@ -1495,15 +1223,15 @@
     {
       "id": "rtt_half.websocket.synthetic.pointer",
       "unit": "ms",
-      "value": 4.0,
+      "value": 3.0,
       "budget": null,
       "stats": {
         "count": 10000,
-        "mean": 0.80525,
+        "mean": 0.7677,
         "p50": 0.5,
         "p95": 2.0,
-        "p99": 4.0,
-        "max": 13.5,
+        "p99": 3.0,
+        "max": 12.0,
         "min": 0.0
       },
       "verdict": "no_budget",
@@ -1512,7 +1240,7 @@
     {
       "id": "latency.websocket.synthetic.wheel",
       "unit": "ms",
-      "value": 5.98772948437545,
+      "value": 4.410259750002297,
       "budget": {
         "limit": 4.0,
         "comparison": "le",
@@ -1520,15 +1248,15 @@
       },
       "stats": {
         "count": 10000,
-        "mean": 0.8471734289671891,
-        "p50": 0.46714842187066097,
-        "p95": 3.3299374843772966,
-        "p99": 5.98772948437545,
-        "max": 25.3662119062501,
-        "min": -0.548821296877577
+        "mean": 0.6957451367905655,
+        "p50": 0.3925058593740687,
+        "p95": 2.7520634687534766,
+        "p99": 4.410259750002297,
+        "max": 23.330546859375318,
+        "min": -0.5453339999949094
       },
       "verdict": "inconclusive",
-      "error": 2.3676757812499716
+      "error": 2.1584472656249716
     },
     {
       "id": "events.websocket.synthetic.wheel",
@@ -1553,15 +1281,15 @@
     {
       "id": "rtt_half.websocket.synthetic.wheel",
       "unit": "ms",
-      "value": 4.0,
+      "value": 3.0,
       "budget": null,
       "stats": {
         "count": 10000,
-        "mean": 0.8103,
+        "mean": 0.76385,
         "p50": 0.5,
         "p95": 2.0,
-        "p99": 4.0,
-        "max": 13.5,
+        "p99": 3.0,
+        "max": 12.0,
         "min": 0.0
       },
       "verdict": "no_budget",
@@ -1570,7 +1298,7 @@
     {
       "id": "latency.websocket.synthetic.key",
       "unit": "ms",
-      "value": 5.907133781249286,
+      "value": 4.454546859371476,
       "budget": {
         "limit": 4.0,
         "comparison": "le",
@@ -1578,15 +1306,15 @@
       },
       "stats": {
         "count": 10000,
-        "mean": 0.8544325799952436,
-        "p50": 0.4573007812432479,
-        "p95": 3.3598124999989523,
-        "p99": 5.907133781249286,
-        "max": 25.3662119062501,
-        "min": -0.5979375000024447
+        "mean": 0.7081882038640972,
+        "p50": 0.3925058593740687,
+        "p95": 2.764708000002429,
+        "p99": 4.454546859371476,
+        "max": 23.330546859375318,
+        "min": -0.5542695312469732
       },
       "verdict": "inconclusive",
-      "error": 2.3676757812499716
+      "error": 2.1584472656249716
     },
     {
       "id": "events.websocket.synthetic.key",
@@ -1611,15 +1339,15 @@
     {
       "id": "rtt_half.websocket.synthetic.key",
       "unit": "ms",
-      "value": 3.5,
+      "value": 3.0,
       "budget": null,
       "stats": {
         "count": 10000,
-        "mean": 0.81365,
+        "mean": 0.77205,
         "p50": 0.5,
-        "p95": 2.5,
-        "p99": 3.5,
-        "max": 13.5,
+        "p95": 2.0,
+        "p99": 3.0,
+        "max": 12.0,
         "min": 0.0
       },
       "verdict": "no_budget",
@@ -1628,7 +1356,7 @@
     {
       "id": "frames_drawn.websocket",
       "unit": "count",
-      "value": 3595.0,
+      "value": 3600.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -1636,16 +1364,16 @@
     {
       "id": "main_loop.websocket.select",
       "unit": "ms",
-      "value": 0.30170900000666734,
+      "value": 0.2403329999797279,
       "budget": null,
       "stats": {
-        "count": 3595,
-        "mean": 0.10410791905421986,
-        "p50": 0.09200000000419095,
-        "p95": 0.1713749999908032,
-        "p99": 0.30170900000666734,
-        "max": 0.8190420000028098,
-        "min": 0.03008399999816902
+        "count": 3600,
+        "mean": 0.10659076777781593,
+        "p50": 0.09166700000059791,
+        "p95": 0.16854199999943376,
+        "p99": 0.2403329999797279,
+        "max": 0.7015830000163987,
+        "min": 0.028957999995327555
       },
       "verdict": "no_budget"
     },
@@ -1655,7 +1383,7 @@
       "value": 0.0,
       "budget": null,
       "stats": {
-        "count": 3595,
+        "count": 3600,
         "mean": 0.0,
         "p50": 0.0,
         "p95": 0.0,
@@ -1668,87 +1396,87 @@
     {
       "id": "main_loop.websocket.encode",
       "unit": "ms",
-      "value": 1.2058749999999998,
+      "value": 1.225042,
       "budget": null,
       "stats": {
-        "count": 3595,
-        "mean": 0.5056960909596661,
-        "p50": 0.412375,
-        "p95": 1.0228329999999999,
-        "p99": 1.2058749999999998,
-        "max": 2.591333,
-        "min": 0.084917
+        "count": 3600,
+        "mean": 0.5480353077777795,
+        "p50": 0.435417,
+        "p95": 1.065625,
+        "p99": 1.225042,
+        "max": 2.814375,
+        "min": 0.082
       },
       "verdict": "no_budget"
     },
     {
       "id": "main_loop.websocket.present",
       "unit": "ms",
-      "value": 0.014459,
+      "value": 0.016583,
       "budget": null,
       "stats": {
-        "count": 3595,
-        "mean": 0.006290472044506273,
-        "p50": 0.006125,
-        "p95": 0.011167,
-        "p99": 0.014459,
-        "max": 0.147625,
-        "min": 0.000125
+        "count": 3600,
+        "mean": 0.006694936666666687,
+        "p50": 0.006417,
+        "p95": 0.011583999999999999,
+        "p99": 0.016583,
+        "max": 0.15270799999999998,
+        "min": 0.000042
       },
       "verdict": "no_budget"
     },
     {
       "id": "main_loop.websocket.busy",
       "unit": "ms",
-      "value": 1.1093330000003334,
+      "value": 1.1614580000023125,
       "budget": null,
       "stats": {
-        "count": 37487,
-        "mean": 0.061858568597075524,
-        "p50": 0.001416999992216006,
-        "p95": 0.5108329999929992,
-        "p99": 1.1093330000003334,
-        "max": 2.7206250000017462,
-        "min": 0.00008299999171867967
+        "count": 37493,
+        "mean": 0.06642220475823152,
+        "p50": 0.0014579999988200143,
+        "p95": 0.5365840000013122,
+        "p99": 1.1614580000023125,
+        "max": 2.9321660000132397,
+        "min": 0.00008299997716676444
       },
       "verdict": "no_budget"
     },
     {
       "id": "main_loop.websocket.between",
       "unit": "ms",
-      "value": 5.246709000013652,
+      "value": 5.071457999991253,
       "budget": null,
       "stats": {
-        "count": 37486,
-        "mean": 0.7393141474417493,
-        "p50": 0.09670799999730662,
-        "p95": 3.864791999993031,
-        "p99": 5.246709000013652,
-        "max": 27.04620799999975,
-        "min": 0.0023330000112764537
+        "count": 37492,
+        "mean": 0.7346955768963943,
+        "p50": 0.09995899998466484,
+        "p95": 3.8312910000240663,
+        "p99": 5.071457999991253,
+        "max": 23.003167000002577,
+        "min": 0.0020829999848501757
       },
       "verdict": "no_budget"
     },
     {
       "id": "frame_interval.websocket",
       "unit": "ms",
-      "value": 12.643749999988358,
+      "value": 11.547208000003593,
       "budget": null,
       "stats": {
-        "count": 3594,
-        "mean": 8.354144929048418,
-        "p50": 8.322792000006302,
-        "p95": 10.809500000003027,
-        "p99": 12.643749999988358,
-        "max": 28.97095800000534,
-        "min": 0.4965419999934966
+        "count": 3599,
+        "mean": 8.344810966101695,
+        "p50": 8.322291000004043,
+        "p95": 9.709666000009747,
+        "p99": 11.547208000003593,
+        "max": 27.277917000013986,
+        "min": 0.4245830000145361
       },
       "verdict": "no_budget"
     },
     {
       "id": "refresh_hz_estimate.websocket",
       "unit": "Hz",
-      "value": 120.15198745796395,
+      "value": 120.15922057994779,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -1764,7 +1492,7 @@
     {
       "id": "main_loop_passes.websocket",
       "unit": "count",
-      "value": 37487.0,
+      "value": 37493.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -1772,31 +1500,31 @@
     {
       "id": "surface_acquire.websocket",
       "unit": "ms",
-      "value": 11.867875,
+      "value": 10.714082999999999,
       "budget": null,
       "stats": {
-        "count": 3595,
-        "mean": 7.31840655159946,
-        "p50": 7.498292,
-        "p95": 9.925208,
-        "p99": 11.867875,
-        "max": 27.217291,
-        "min": 0.026875
+        "count": 3600,
+        "mean": 7.256805825555556,
+        "p50": 7.450832999999999,
+        "p95": 8.896542,
+        "p99": 10.714082999999999,
+        "max": 26.496292,
+        "min": 0.015000000000000001
       },
       "verdict": "no_budget"
     },
     {
       "id": "frame_overlap.websocket.synthetic",
       "unit": "ms",
-      "value": 1.3020000000105938,
+      "value": 1.2807079999911366,
       "budget": null,
       "stats": {
         "count": 30000,
-        "mean": 0.13750804636766406,
-        "p50": 0.002207999990787357,
-        "p95": 1.0205829999904381,
-        "p99": 1.3020000000105938,
-        "max": 2.121832999997423,
+        "mean": 0.13062309362386199,
+        "p50": 0.001999999993131496,
+        "p95": 1.0388329999987036,
+        "p99": 1.2807079999911366,
+        "max": 2.933500000013737,
         "min": -0.0
       },
       "verdict": "no_budget"
@@ -1820,15 +1548,15 @@
     {
       "id": "outside_frame.websocket.synthetic",
       "unit": "ms",
-      "value": 5.207841781229945,
+      "value": 3.6817597500194097,
       "budget": null,
       "stats": {
         "count": 30000,
-        "mean": 0.7371907653849213,
-        "p50": 0.42379490623716265,
-        "p95": 2.511814484387287,
-        "p99": 5.207841781229945,
-        "max": 25.01658590628358,
+        "mean": 0.6073276164824051,
+        "p50": 0.3561308593634749,
+        "p95": 2.0384482343652053,
+        "p99": 3.6817597500194097,
+        "max": 21.383879859364242,
         "min": 0.0
       },
       "verdict": "no_budget"
@@ -1839,12 +1567,12 @@
       "value": 5.0,
       "budget": null,
       "stats": {
-        "count": 6552,
-        "mean": 3.5824175824178286,
+        "count": 6544,
+        "mean": 3.5968826405870384,
         "p50": 4.0,
-        "p95": 4.000000000001819,
+        "p95": 4.000000000003638,
         "p99": 5.0,
-        "max": 10.0,
+        "max": 11.0,
         "min": 0.0
       },
       "verdict": "no_budget"
@@ -1855,12 +1583,12 @@
       "value": 6.0,
       "budget": null,
       "stats": {
-        "count": 6552,
-        "mean": 4.5787545787545785,
+        "count": 6544,
+        "mean": 4.5843520782396086,
         "p50": 5.0,
         "p95": 5.0,
         "p99": 6.0,
-        "max": 11.0,
+        "max": 12.0,
         "min": 1.0
       },
       "verdict": "no_budget"
@@ -1874,8 +1602,8 @@
       "verdict": "no_budget"
     },
     {
-      "id": "page_hidden_ms.websocket",
-      "unit": "ms",
+      "id": "restarts.websocket",
+      "unit": "count",
       "value": 0.0,
       "budget": null,
       "stats": null,
@@ -1884,29 +1612,28 @@
     {
       "id": "process_wait.websocket.synthetic",
       "unit": "ms",
-      "value": 0.6275000000023283,
+      "value": 0.7495419999904698,
       "budget": null,
       "stats": {
         "count": 30000,
-        "mean": 0.05294071586662079,
-        "p50": 0.028166999996756203,
-        "p95": 0.18437500001164153,
-        "p99": 0.6275000000023283,
-        "max": 1.7774170000047889,
-        "min": 0.00016599999798927456
+        "mean": 0.05727035440001394,
+        "p50": 0.027625000002444722,
+        "p95": 0.22091599999112077,
+        "p99": 0.7495419999904698,
+        "max": 15.60333399999945,
+        "min": 0.0001250000059371814
       },
       "verdict": "no_budget"
     }
   ],
   "notes": [
-    "WARNING invoke: 39% of render passes were skipped (see frames_skipped) and the page was hidden for 13327 ms. The window was probably not in front for part of this transport, so its numbers do not show the shell as used; run again with the window in front.",
-    "invoke: end point: enqueue on arrival (handler ran on the main thread); page timer step 1.000 ms, cross-origin isolated: false; 224 clock samples in 8 windows; error bound 2.732 ms.",
-    "post-message: end point: enqueue on arrival (handler ran on the main thread); page timer step 1.000 ms, cross-origin isolated: false; 248 clock samples in 7 windows; error bound 2.407 ms.",
-    "websocket: end point: main thread picked the event up from the transport's thread; page timer step 1.000 ms, cross-origin isolated: false; 256 clock samples in 7 windows; error bound 2.368 ms.",
+    "invoke: end point: enqueue on arrival (handler ran on the main thread); page timer step 1.000 ms, cross-origin isolated: false; 256 clock samples in 7 windows; error bound 3.019 ms.",
+    "post-message: end point: enqueue on arrival (handler ran on the main thread); page timer step 1.000 ms, cross-origin isolated: false; 248 clock samples in 7 windows; error bound 2.379 ms.",
+    "websocket: end point: main thread picked the event up from the transport's thread; page timer step 1.000 ms, cross-origin isolated: false; 256 clock samples in 7 windows; error bound 2.158 ms.",
     "latency.<transport>.<source>.<kind>: value is p99 in ms from the JavaScript handler start to the event reaching the renderer's input queue on the main thread (decision 0006). A verdict needs at least 10,000 events of the kind. It passes only if p99 plus the error bound is at most 4 ms, fails only if p99 minus the error is above 4 ms, and is inconclusive otherwise.",
     "websocket: a local socket on 127.0.0.1 is a security surface the SDD does not plan for (SDD 20). Its numbers are evidence for comparison, not a recommendation; making it the default needs Jon's sign-off.",
     "rtt_half.*: half the page-measured round trip (handler start to reply), on one clock, given without a verdict. For invoke and post-message the reply leaves after the main thread enqueued the event, so it is an upper-bound estimate. For websocket the reader thread replies before the main thread picks the event up, so it leaves out that hop and is NOT an upper bound.",
-    "Diagnostics (#50), no verdicts. main_loop.<transport>.<phase>: main-thread time per pass of the render loop, ms (select = level-of-detail selection, acquire = getting the surface texture, where a vsync-paced loop waits for the display, encode = uniforms, encoding and submit, present, busy = the whole pass, between = from the end of one pass to the start of the next: idle, or running event handlers). Phases and acquire_wait_share cover every pass that called the renderer, drawn or skipped; frames_drawn.<transport> counts the drawn ones and frames_skipped.<transport>.<reason> the others (occluded = the system reported the window not visible). frame_interval.<transport>: start to start of drawn passes, ms; refresh_hz_estimate is 1000 / its p50, the display rate only while acquire waits (acquire_wait_share near 1). handler_ms.<transport>: main-thread time in the shell's own input handler per event (WebKit's and Tauri's share not included). generator_lag.<transport>: how far behind schedule the page's synthetic generator was at each timer tick, ms; generator_burst.<transport>: events it dispatched in that tick (it catches up in one burst unless run with --no-catch-up, which drops the overdue slots and counts them in generator_dropped). page_hidden_ms.<transport>: time the page was hidden. frame_overlap.<transport>.<source>: per event, how much of its measured span (page stamp converted to the Rust clock, to the enqueue) the main thread spent inside a render-loop pass, ms; acquire_overlap is the part inside acquire; outside_frame is the rest of the span. If the main thread being busy explains the latency, frame_overlap is most of it. surface_acquire.<transport>: with the swap-chain thread (the default; params.surface_thread), the swap-chain thread's wait for each texture, off the main thread, ms (acquire is then near zero on the main thread). process_wait.<transport>.<source>: from the transport's own thread receiving the event to the main thread enqueueing it, ms, for events received off the main thread (the websocket reader; the IPC paths' first Rust code is already on the main thread). Overlaps carry the same clock error as the latency; an event whose estimated latency is negative (clock error) counts as a zero-length span.",
+    "Diagnostics (#50), no verdicts. main_loop.<transport>.<phase>: main-thread time per pass of the render loop, ms (select = level-of-detail selection, acquire = getting the surface texture, where a vsync-paced loop waits for the display, encode = uniforms, encoding and submit, present, busy = the whole pass, between = from the end of one pass to the start of the next: idle, or running event handlers). Phases and acquire_wait_share cover every pass that called the renderer, drawn or skipped; frames_drawn.<transport> counts the drawn ones and frames_skipped.<transport>.<reason> the others (occluded = the system reported the window not visible). frame_interval.<transport>: start to start of drawn passes, ms; refresh_hz_estimate is 1000 / its p50, the display rate only while acquire waits (acquire_wait_share near 1). handler_ms.<transport>: main-thread time in the shell's own input handler per event (WebKit's and Tauri's share not included). generator_lag.<transport>: how far behind schedule the page's synthetic generator was at each timer tick, ms; generator_burst.<transport>: events it dispatched in that tick (it catches up in one burst unless run with --no-catch-up, which drops the overdue slots and counts them in generator_dropped). page_hidden_ms.<transport>: time the page was hidden. restarts.<transport>: measurement attempts discarded because the window was hidden or covered (the numbers are from the attempt after). frame_overlap.<transport>.<source>: per event, how much of its measured span (page stamp converted to the Rust clock, to the enqueue) the main thread spent inside a render-loop pass, ms; acquire_overlap is the part inside acquire; outside_frame is the rest of the span. If the main thread being busy explains the latency, frame_overlap is most of it. surface_acquire.<transport>: with the swap-chain thread (the default; params.surface_thread), the swap-chain thread's wait for each texture, off the main thread, ms (acquire is then near zero on the main thread). process_wait.<transport>.<source>: from the transport's own thread receiving the event to the main thread enqueueing it, ms, for events received off the main thread (the websocket reader; the IPC paths' first Rust code is already on the main thread). Overlaps carry the same clock error as the latency; an event whose estimated latency is negative (clock error) counts as a zero-length span.",
     "error = max half round trip of the clock-offset estimates + 2 x observed page timer step + unexplained drift between offset windows."
   ]
 }
