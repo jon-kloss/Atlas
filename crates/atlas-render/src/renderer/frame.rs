@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use atlas_scene::Shape;
 use glam::DVec3;
 
 use super::Renderer;
@@ -18,11 +19,16 @@ use crate::camera::MapCamera;
 ///
 /// Many batches may share one buffer; consecutive batches on the same buffer
 /// do not rebind it.
+///
+/// `shape` picks the mesh a building batch is drawn with (one instanced draw
+/// per shape, SDD 18.5); ghosts also take their own pipeline. Block and
+/// plate batches ignore it and draw boxes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuildingBatch {
     pub buffer: BufferId,
     pub origin: DVec3,
     pub instances: Range<u32>,
+    pub shape: Shape,
 }
 
 /// Why a frame was not drawn.

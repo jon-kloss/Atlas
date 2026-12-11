@@ -1,12 +1,27 @@
-//! The per-building instance record.
+//! The per-instance records the renderer reads as vertex buffers.
 
+use atlas_scene::Shape;
 use bytemuck::{Pod, Zeroable};
 
 /// Buildings are drawn inset from each edge of their plot by this fraction of
 /// the plot side, which leaves the streets (SDD 4.3).
 pub const PLOT_INSET: f32 = 0.12;
 
-/// One building, 32 bytes, read by the vertex shader as a per-instance vertex
+/// Bits of [`BuildingInstance::flags`].
+pub mod building_flags {
+    /// Bits 0 to 2: the [`Shape`](atlas_scene::Shape) as its index.
+    pub const SHAPE_MASK: u32 = 0x7;
+    /// Bit 3: draw the roof hatched (test towers, SDD 4.1).
+    pub const HATCHED_ROOF: u32 = 1 << 3;
+    /// Bits 8 to 15: badges and the updating pulse
+    /// ([`atlas_scene::BuildingFlags`] in its low eight bits). Reserved: the
+    /// shader does not read them yet (badges are drawn by the label pass,
+    /// #111).
+    pub const BADGE_SHIFT: u32 = 8;
+    pub const BADGE_MASK: u32 = 0xFF << BADGE_SHIFT;
+}
+
+/// One building, 40 bytes, read by the vertex shader as a per-instance vertex
 /// buffer.
 ///
 /// Positions are in city cells relative to the origin of the
@@ -21,8 +36,14 @@ pub const PLOT_INSET: f32 = 0.12;
 /// switch writes the new set once and animates without touching the CPU
 /// (SDD 18.5).
 ///
-/// Colours are packed sRGB with [`pack_rgba`]. `flags` is reserved for later
-/// stories and ignored by the shader today.
+/// Colours are packed sRGB with [`pack_rgba`]. `flags` holds the shape, the
+/// hatched roof bit and the badge bits ([`building_flags`], built with
+/// [`BuildingInstance::flags_for`]). The mesh is chosen per batch
+/// ([`BuildingBatch::shape`](crate::BuildingBatch::shape)), not from these
+/// bits. `strip` is the offset of the building's floor strip (#107) and `id`
+/// its pick id (#109); neither is read by the shader yet. The pick id is an
+/// explicit field because WebGL2 emulates a non-zero first instance, so
+/// `instance_index` is not reliable there.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct BuildingInstance {
@@ -33,15 +54,38 @@ pub struct BuildingInstance {
     pub color_a: u32,
     pub color_b: u32,
     pub flags: u32,
+    pub strip: u32,
+    pub id: u32,
+}
+
+impl BuildingInstance {
+    /// The `flags` word for a building of `shape` with `badges` (the low
+    /// eight bits of [`atlas_scene::BuildingFlags`]). Test towers get the
+    /// hatched roof bit.
+    #[must_use]
+    pub const fn flags_for(shape: Shape, badges: u8) -> u32 {
+        let mut f = shape as u32 & building_flags::SHAPE_MASK;
+        if matches!(shape, Shape::TestTower) {
+            f |= building_flags::HATCHED_ROOF;
+        }
+        f | (badges as u32) << building_flags::BADGE_SHIFT
+    }
+
+    /// The shape stored in `flags`, if the bits name one.
+    #[must_use]
+    pub const fn shape(&self) -> Option<Shape> {
+        Shape::from_u8((self.flags & building_flags::SHAPE_MASK) as u8)
+    }
 }
 
 /// A rectangular block: a merged block of buildings (SDD 18.5) or a district
-/// or module plate. 32 bytes, read as a per-instance vertex buffer.
+/// or module plate. 36 bytes, read as a per-instance vertex buffer.
 ///
 /// `local_xy` is the south-west corner relative to the batch origin and
 /// `size` the east-west and north-south extent, in cells. Unlike a building
 /// it is drawn exactly as given, with no inset. Two sets of height and colour
-/// blend like [`BuildingInstance`].
+/// blend like [`BuildingInstance`]. `id` is the pick id (#109), not read by
+/// the shader yet.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct BlockInstance {
@@ -51,6 +95,7 @@ pub struct BlockInstance {
     pub height_b: f32,
     pub color_a: u32,
     pub color_b: u32,
+    pub id: u32,
 }
 
 /// What an uploaded block buffer holds, which decides how it is counted.
@@ -74,33 +119,66 @@ pub const fn pack_rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::mem::offset_of;
 
     #[test]
-    fn instance_is_32_bytes() {
-        assert_eq!(std::mem::size_of::<BuildingInstance>(), 32);
-        assert_eq!(std::mem::align_of::<BuildingInstance>(), 4);
+    fn instance_is_40_bytes() {
+        assert_eq!(size_of::<BuildingInstance>(), 40);
+        assert_eq!(align_of::<BuildingInstance>(), 4);
     }
 
     #[test]
     fn field_offsets_match_shader_layout() {
-        assert_eq!(std::mem::offset_of!(BuildingInstance, local_xy), 0);
-        assert_eq!(std::mem::offset_of!(BuildingInstance, footprint), 8);
-        assert_eq!(std::mem::offset_of!(BuildingInstance, height_a), 12);
-        assert_eq!(std::mem::offset_of!(BuildingInstance, height_b), 16);
-        assert_eq!(std::mem::offset_of!(BuildingInstance, color_a), 20);
-        assert_eq!(std::mem::offset_of!(BuildingInstance, color_b), 24);
-        assert_eq!(std::mem::offset_of!(BuildingInstance, flags), 28);
+        assert_eq!(offset_of!(BuildingInstance, local_xy), 0);
+        assert_eq!(offset_of!(BuildingInstance, footprint), 8);
+        assert_eq!(offset_of!(BuildingInstance, height_a), 12);
+        assert_eq!(offset_of!(BuildingInstance, height_b), 16);
+        assert_eq!(offset_of!(BuildingInstance, color_a), 20);
+        assert_eq!(offset_of!(BuildingInstance, color_b), 24);
+        assert_eq!(offset_of!(BuildingInstance, flags), 28);
+        assert_eq!(offset_of!(BuildingInstance, strip), 32);
+        assert_eq!(offset_of!(BuildingInstance, id), 36);
     }
 
     #[test]
     fn block_layout_matches_shader() {
-        assert_eq!(std::mem::size_of::<BlockInstance>(), 32);
-        assert_eq!(std::mem::offset_of!(BlockInstance, local_xy), 0);
-        assert_eq!(std::mem::offset_of!(BlockInstance, size), 8);
-        assert_eq!(std::mem::offset_of!(BlockInstance, height_a), 16);
-        assert_eq!(std::mem::offset_of!(BlockInstance, height_b), 20);
-        assert_eq!(std::mem::offset_of!(BlockInstance, color_a), 24);
-        assert_eq!(std::mem::offset_of!(BlockInstance, color_b), 28);
+        assert_eq!(size_of::<BlockInstance>(), 36);
+        assert_eq!(align_of::<BlockInstance>(), 4);
+        assert_eq!(offset_of!(BlockInstance, local_xy), 0);
+        assert_eq!(offset_of!(BlockInstance, size), 8);
+        assert_eq!(offset_of!(BlockInstance, height_a), 16);
+        assert_eq!(offset_of!(BlockInstance, height_b), 20);
+        assert_eq!(offset_of!(BlockInstance, color_a), 24);
+        assert_eq!(offset_of!(BlockInstance, color_b), 28);
+        assert_eq!(offset_of!(BlockInstance, id), 32);
+    }
+
+    #[test]
+    fn flags_carry_shape_hatch_and_badges() {
+        for shape in Shape::ALL {
+            let f = BuildingInstance::flags_for(shape, 0xA5);
+            let b = BuildingInstance {
+                flags: f,
+                ..BuildingInstance::default()
+            };
+            assert_eq!(b.shape(), Some(shape));
+            assert_eq!(
+                f & building_flags::HATCHED_ROOF != 0,
+                shape == Shape::TestTower,
+                "{shape:?}"
+            );
+            assert_eq!(
+                (f & building_flags::BADGE_MASK) >> building_flags::BADGE_SHIFT,
+                0xA5
+            );
+            // Nothing above bit 15 is used yet.
+            assert_eq!(f >> 16, 0);
+        }
+        let bad = BuildingInstance {
+            flags: 7,
+            ..BuildingInstance::default()
+        };
+        assert_eq!(bad.shape(), None);
     }
 
     #[test]

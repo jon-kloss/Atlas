@@ -7,7 +7,7 @@
 
 use atlas_render::{
     BlockInstance, BlockRole, BuildingBatch, BuildingInstance, FrameSkip, MapCamera,
-    NIGHT_GROUND_SRGB, PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions,
+    NIGHT_GROUND_SRGB, PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions, Shape,
     pack_rgba,
 };
 mod common;
@@ -97,6 +97,8 @@ fn scene(renderer: &mut Renderer) -> Scene {
             color_a: red,
             color_b: green,
             flags: 0,
+            strip: 0,
+            id: 0,
         },
         BuildingInstance {
             local_xy: [0.0, 0.0],
@@ -106,6 +108,8 @@ fn scene(renderer: &mut Renderer) -> Scene {
             color_a: blue,
             color_b: blue,
             flags: 0,
+            strip: 0,
+            id: 0,
         },
     ];
     let buffer = renderer.upload_instances(&instances);
@@ -116,11 +120,13 @@ fn scene(renderer: &mut Renderer) -> Scene {
             buffer,
             origin: red_origin,
             instances: 0..1,
+            shape: Shape::Tower,
         },
         BuildingBatch {
             buffer,
             origin: blue_origin,
             instances: 1..2,
+            shape: Shape::Tower,
         },
     ];
     let mut camera = MapCamera {
@@ -212,11 +218,13 @@ fn stats_count_only_valid_batches() {
         buffer,
         origin: DVec3::ZERO,
         instances: 1..1,
+        shape: Shape::Tower,
     });
     batches.push(BuildingBatch {
         buffer,
         origin: DVec3::ZERO,
         instances: 0..3,
+        shape: Shape::Tower,
     });
     let gone = renderer.upload_instances(&[BuildingInstance::default()]);
     renderer.remove_instances(gone);
@@ -227,6 +235,7 @@ fn stats_count_only_valid_batches() {
         buffer: gone,
         origin: DVec3::ZERO,
         instances: 0..1,
+        shape: Shape::Tower,
     });
     let stats = renderer.render(&s.camera, &batches);
     assert_eq!((stats.instances, stats.draw_calls), (2, 3));
@@ -238,6 +247,7 @@ fn stats_count_only_valid_batches() {
             buffer,
             origin: DVec3::new(FAR + f64::from(i) * 5.0, FAR, 0.0),
             instances: 0..2,
+            shape: Shape::Tower,
         })
         .collect();
     let stats = renderer.render(&s.camera, &many);
@@ -281,6 +291,7 @@ fn blocks_and_plates_draw_and_count_apart() {
             height_b: 0.05,
             color_a: blue,
             color_b: blue,
+            id: 0,
         }],
         BlockRole::Plate,
     );
@@ -292,6 +303,7 @@ fn blocks_and_plates_draw_and_count_apart() {
             height_b: 2.0,
             color_a: green,
             color_b: green,
+            id: 0,
         }],
         BlockRole::Merged,
     );
@@ -302,11 +314,13 @@ fn blocks_and_plates_draw_and_count_apart() {
             buffer: plate,
             origin,
             instances: 0..1,
+            shape: Shape::Tower,
         },
         BuildingBatch {
             buffer: block,
             origin,
             instances: 0..1,
+            shape: Shape::Tower,
         },
     ];
     let mut camera = MapCamera {

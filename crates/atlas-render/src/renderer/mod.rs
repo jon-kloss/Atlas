@@ -7,11 +7,13 @@
 //! - `frame`: [`BuildingBatch`], the per-frame encode, [`FrameStats`].
 //! - `buffers`: instance buffers and [`BufferId`].
 //! - `timing`: GPU timestamp queries.
-//! - `passes::scene`: the map pass, its pipelines, uniforms and mesh.
+//! - `mesh`: the shape meshes in one vertex and index buffer.
+//! - `passes::scene`: the map pass, its pipelines and uniforms.
 
 mod buffers;
 mod device;
 mod frame;
+mod mesh;
 mod passes;
 mod target;
 mod timing;

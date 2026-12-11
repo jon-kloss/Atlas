@@ -9,8 +9,8 @@ use atlas_render::{
     BlockInstance, BlockRole, BufferId, BuildingBatch, BuildingInstance, MapCamera, Renderer,
 };
 use atlas_scene::{
-    BatchKind, BlockRecord, Caps, LodParams, SHAPE_COUNT, SceneData, SceneInput, Selection, View,
-    select, synthetic_input, synthetic_unit_count,
+    BatchKind, BlockRecord, Caps, LodParams, SHAPE_COUNT, SceneData, SceneInput, Selection, Shape,
+    View, select, synthetic_input, synthetic_unit_count,
 };
 use glam::{DVec2, DVec3};
 
@@ -66,6 +66,7 @@ fn blocks(records: &[BlockRecord]) -> Vec<BlockInstance> {
             height_b: b.height,
             color_a: b.color,
             color_b: b.color,
+            id: 0,
         })
         .collect()
 }
@@ -82,7 +83,12 @@ impl CityGpu {
                     height_b: b.height,
                     color_a: b.color,
                     color_b: b.color,
-                    flags: 0,
+                    flags: BuildingInstance::flags_for(
+                        Shape::from_u8(b.shape).unwrap_or(Shape::Tower),
+                        (b.flags & 0xFF) as u8,
+                    ),
+                    strip: 0,
+                    id: b.file,
                 })
                 .collect();
             renderer.upload_instances(&instances)
@@ -132,6 +138,10 @@ impl CityGpu {
                 buffer,
                 origin: DVec3::from_array(b.origin),
                 instances: b.range.start..b.range.end,
+                shape: match b.kind {
+                    BatchKind::Buildings(shape) => shape,
+                    _ => Shape::Tower,
+                },
             });
         }
         self.previous = Some(sel);

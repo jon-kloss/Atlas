@@ -1,5 +1,6 @@
 //! The map scene pass: the ground, then plates, merged blocks and buildings
-//! as instanced draws. Owns its pipelines, uniforms and the building mesh.
+//! as instanced draws, one per batch with that batch's shape mesh. Owns its
+//! pipelines, uniforms and the shape meshes.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4};
@@ -9,7 +10,9 @@ use crate::camera::{MapCamera, camera_relative};
 use crate::instance::{BlockInstance, BlockRole, BuildingInstance, PLOT_INSET};
 use crate::renderer::buffers::{BufferId, BufferKind, InstanceBuffer};
 use crate::renderer::frame::{BuildingBatch, FrameStats, ground_linear};
+use crate::renderer::mesh::{MeshKind, MeshVertex, Meshes};
 use crate::renderer::target::DEPTH_FORMAT;
+use atlas_scene::{SHAPE_COUNT, Shape};
 
 /// Uniforms shared by every draw. Layout matches `Globals` in the shader.
 #[repr(C)]
@@ -28,14 +31,6 @@ struct DrawUniform {
     offset: [f32; 4],
 }
 
-/// Unit box without a bottom face: position, normal.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct MeshVertex {
-    position: [f32; 3],
-    normal: [f32; 3],
-}
-
 /// Room for at least this many draws before the per-draw buffer grows.
 const INITIAL_DRAW_SLOTS: u64 = 256;
 
@@ -44,6 +39,9 @@ pub(in crate::renderer) type Drawn<'a> = (&'a BuildingBatch, &'a InstanceBuffer)
 
 pub(in crate::renderer) struct ScenePass {
     building_pipeline: wgpu::RenderPipeline,
+    /// Ghosts: edges only, with `discard`, so kept apart from the solid
+    /// buildings, which keep early depth testing.
+    ghost_pipeline: wgpu::RenderPipeline,
     block_pipeline: wgpu::RenderPipeline,
     ground_pipeline: wgpu::RenderPipeline,
     globals_buffer: wgpu::Buffer,
@@ -56,7 +54,18 @@ pub(in crate::renderer) struct ScenePass {
     draw_scratch: Vec<u8>,
     mesh_vertices: wgpu::Buffer,
     mesh_indices: wgpu::Buffer,
-    mesh_index_count: u32,
+    /// Index range of each shape's mesh, by [`Shape::index`].
+    shape_ranges: [std::ops::Range<u32>; SHAPE_COUNT],
+    /// Index range of the box, which blocks and plates use.
+    box_range: std::ops::Range<u32>,
+}
+
+/// Which pipeline a draw needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pipe {
+    Building,
+    Ghost,
+    Block,
 }
 
 impl ScenePass {
@@ -118,36 +127,47 @@ impl ScenePass {
         let mesh_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<MeshVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+            attributes: &wgpu::vertex_attr_array![
+                0 => Float32x3,
+                1 => Float32x3,
+                2 => Float32x2,
+                3 => Uint32
+            ],
         };
         let instance_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<BuildingInstance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            // `flags` (offset 28) is not read by the shader yet.
+            // `strip` (offset 32) and `id` (offset 36) are not read yet.
             attributes: &wgpu::vertex_attr_array![
-                2 => Float32x2,
-                3 => Float32,
-                4 => Float32,
+                4 => Float32x2,
                 5 => Float32,
-                6 => Uint32,
-                7 => Uint32
+                6 => Float32,
+                7 => Float32,
+                8 => Uint32,
+                9 => Uint32,
+                10 => Uint32
             ],
         };
 
         let block_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<BlockInstance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
+            // `id` (offset 32) is not read yet.
             attributes: &wgpu::vertex_attr_array![
-                2 => Float32x2,
-                3 => Float32x2,
-                4 => Float32,
-                5 => Float32,
-                6 => Uint32,
-                7 => Uint32
+                4 => Float32x2,
+                5 => Float32x2,
+                6 => Float32,
+                7 => Float32,
+                8 => Uint32,
+                9 => Uint32
             ],
         };
 
-        let boxes = |label: &str, entry: &str, instances: wgpu::VertexBufferLayout| {
+        let meshes = |label: &str,
+                      entry: &str,
+                      fragment: &str,
+                      cull_mode: Option<wgpu::Face>,
+                      instances: wgpu::VertexBufferLayout| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pipeline_layout),
@@ -160,14 +180,14 @@ impl ScenePass {
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: Some(wgpu::Face::Back),
+                    cull_mode,
                     ..Default::default()
                 },
                 depth_stencil: Some(depth_stencil.clone()),
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs_building"),
+                    entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &color_targets,
                 }),
@@ -175,8 +195,17 @@ impl ScenePass {
                 cache: None,
             })
         };
-        let building_pipeline = boxes("buildings", "vs_building", instance_layout);
-        let block_pipeline = boxes("blocks", "vs_block", block_layout);
+        let back = Some(wgpu::Face::Back);
+        let building_pipeline = meshes(
+            "buildings",
+            "vs_building",
+            "fs_building",
+            back,
+            instance_layout.clone(),
+        );
+        // A wireframe shows its far edges too: no culling.
+        let ghost_pipeline = meshes("ghosts", "vs_building", "fs_ghost", None, instance_layout);
+        let block_pipeline = meshes("blocks", "vs_block", "fs_building", back, block_layout);
 
         let ground_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ground"),
@@ -224,20 +253,21 @@ impl ScenePass {
         let (draw_buffer, draw_bind_group) =
             create_draw_buffer(device, &draw_layout, draw_stride, INITIAL_DRAW_SLOTS);
 
-        let (mesh_v, mesh_i) = box_mesh();
+        let mesh = Meshes::build();
         let mesh_vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("box vertices"),
-            contents: bytemuck::cast_slice(&mesh_v),
+            label: Some("shape vertices"),
+            contents: bytemuck::cast_slice(&mesh.vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
         let mesh_indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("box indices"),
-            contents: bytemuck::cast_slice(&mesh_i),
+            label: Some("shape indices"),
+            contents: bytemuck::cast_slice(&mesh.indices),
             usage: wgpu::BufferUsages::INDEX,
         });
 
         Self {
             building_pipeline,
+            ghost_pipeline,
             block_pipeline,
             ground_pipeline,
             globals_buffer,
@@ -250,7 +280,8 @@ impl ScenePass {
             draw_scratch: Vec::new(),
             mesh_vertices,
             mesh_indices,
-            mesh_index_count: mesh_i.len() as u32,
+            shape_ranges: mesh.shape_ranges(),
+            box_range: mesh.range(MeshKind::Box),
         }
     }
 
@@ -331,16 +362,26 @@ impl ScenePass {
         pass.set_vertex_buffer(0, self.mesh_vertices.slice(..));
         pass.set_index_buffer(self.mesh_indices.slice(..), wgpu::IndexFormat::Uint16);
         let mut bound: Option<BufferId> = None;
-        let mut blocks_bound: Option<bool> = None;
+        let mut pipe_bound: Option<Pipe> = None;
         for (i, (batch, entry)) in drawn.iter().enumerate() {
-            let is_block = entry.kind != BufferKind::Buildings;
-            if blocks_bound != Some(is_block) {
-                pass.set_pipeline(if is_block {
-                    &self.block_pipeline
-                } else {
-                    &self.building_pipeline
+            let (pipe, range) = match entry.kind {
+                BufferKind::Blocks(_) => (Pipe::Block, self.box_range.clone()),
+                BufferKind::Buildings => (
+                    if batch.shape == Shape::Ghost {
+                        Pipe::Ghost
+                    } else {
+                        Pipe::Building
+                    },
+                    self.shape_ranges[batch.shape.index()].clone(),
+                ),
+            };
+            if pipe_bound != Some(pipe) {
+                pass.set_pipeline(match pipe {
+                    Pipe::Building => &self.building_pipeline,
+                    Pipe::Ghost => &self.ghost_pipeline,
+                    Pipe::Block => &self.block_pipeline,
                 });
-                blocks_bound = Some(is_block);
+                pipe_bound = Some(pipe);
             }
             if bound != Some(batch.buffer) {
                 pass.set_vertex_buffer(1, entry.buffer.slice(..));
@@ -348,7 +389,7 @@ impl ScenePass {
             }
             let offset = ((i + 1) * stride) as u32;
             pass.set_bind_group(1, &self.draw_bind_group, &[offset]);
-            pass.draw_indexed(0..self.mesh_index_count, 0, batch.instances.clone());
+            pass.draw_indexed(range, 0, batch.instances.clone());
             stats.draw_calls += 1;
             let count = batch.instances.end - batch.instances.start;
             match entry.kind {
@@ -357,72 +398,6 @@ impl ScenePass {
             }
         }
     }
-}
-
-fn box_mesh() -> (Vec<MeshVertex>, Vec<u16>) {
-    // Each face: normal and four corners, counter-clockwise seen from outside.
-    let faces: [([f32; 3], [[f32; 3]; 4]); 5] = [
-        // top
-        (
-            [0.0, 0.0, 1.0],
-            [
-                [0.0, 0.0, 1.0],
-                [1.0, 0.0, 1.0],
-                [1.0, 1.0, 1.0],
-                [0.0, 1.0, 1.0],
-            ],
-        ),
-        // south (-y)
-        (
-            [0.0, -1.0, 0.0],
-            [
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [1.0, 0.0, 1.0],
-                [0.0, 0.0, 1.0],
-            ],
-        ),
-        // east (+x)
-        (
-            [1.0, 0.0, 0.0],
-            [
-                [1.0, 0.0, 0.0],
-                [1.0, 1.0, 0.0],
-                [1.0, 1.0, 1.0],
-                [1.0, 0.0, 1.0],
-            ],
-        ),
-        // north (+y)
-        (
-            [0.0, 1.0, 0.0],
-            [
-                [1.0, 1.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [0.0, 1.0, 1.0],
-                [1.0, 1.0, 1.0],
-            ],
-        ),
-        // west (-x)
-        (
-            [-1.0, 0.0, 0.0],
-            [
-                [0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                [0.0, 1.0, 1.0],
-            ],
-        ),
-    ];
-    let mut vertices = Vec::with_capacity(20);
-    let mut indices = Vec::with_capacity(30);
-    for (normal, corners) in faces {
-        let base = vertices.len() as u16;
-        for position in corners {
-            vertices.push(MeshVertex { position, normal });
-        }
-        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-    (vertices, indices)
 }
 
 fn write_slot(scratch: &mut [u8], slot: usize, stride: usize, offset: [f32; 3]) {
@@ -463,25 +438,6 @@ fn create_draw_buffer(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn box_mesh_has_five_faces_and_no_bottom() {
-        let (v, i) = box_mesh();
-        assert_eq!(v.len(), 20);
-        assert_eq!(i.len(), 30);
-        assert!(v.iter().all(|v| v.normal != [0.0, 0.0, -1.0]));
-    }
-
-    #[test]
-    fn box_mesh_winding_faces_outward() {
-        let (v, i) = box_mesh();
-        for tri in i.chunks(3) {
-            let [a, b, c] = [0, 1, 2].map(|k| glam::Vec3::from(v[tri[k] as usize].position));
-            let n = (b - a).cross(c - a).normalize();
-            let expected = glam::Vec3::from(v[tri[0] as usize].normal);
-            assert!((n - expected).length() < 1e-6, "{n} vs {expected}");
-        }
-    }
 
     #[test]
     fn uniform_layouts_match_shader() {

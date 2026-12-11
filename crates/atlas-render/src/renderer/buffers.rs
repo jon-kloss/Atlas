@@ -35,6 +35,8 @@ const ZERO_INSTANCE: BuildingInstance = BuildingInstance {
     color_a: 0,
     color_b: 0,
     flags: 0,
+    strip: 0,
+    id: 0,
 };
 
 impl Renderer {

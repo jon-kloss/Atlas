@@ -49,7 +49,9 @@ mod linux {
     use std::time::{Duration, Instant};
 
     use atlas_app::{demo_scene, orbit_camera};
-    use atlas_render::{BuildingBatch, PhysicalSize, RenderTarget, Renderer, RendererOptions};
+    use atlas_render::{
+        BuildingBatch, PhysicalSize, RenderTarget, Renderer, RendererOptions, Shape,
+    };
     use glam::DVec2;
     use gtk::cairo;
     use gtk::glib;
@@ -199,6 +201,7 @@ html, body { margin: 0; height: 100%; background: rgb(250, 250, 250); color: #11
                     buffer,
                     origin: *origin,
                     instances: range.clone(),
+                    shape: Shape::Tower,
                 })
                 .collect();
             Self {

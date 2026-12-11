@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use atlas_layout::{Bucket, SyntheticCity, SyntheticParams, generate};
-use atlas_render::{BuildingInstance, pack_rgba};
+use atlas_render::{BuildingInstance, Shape, pack_rgba};
 use glam::{DVec2, DVec3};
 
 /// Buildings in the shell's demo city: enough to look like a city, small
@@ -79,7 +79,10 @@ pub fn scene_from_city(city: &SyntheticCity) -> Scene {
                     height_b: building.height,
                     color_a: colour,
                     color_b: colour,
-                    flags: 0,
+                    // The demo city is all towers.
+                    flags: BuildingInstance::flags_for(Shape::Tower, 0),
+                    strip: 0,
+                    id: instances.len() as u32,
                 });
             }
         }
