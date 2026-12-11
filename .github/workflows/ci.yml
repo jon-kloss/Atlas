@@ -53,6 +53,9 @@ jobs:
         working-directory: ui
       - run: pnpm build
         working-directory: ui
+      # Unit tests of the web layer (Node's built-in runner, no extra dependency).
+      - run: pnpm test
+        working-directory: ui
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
