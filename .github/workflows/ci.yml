@@ -40,6 +40,8 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      # Shows which adapter the offscreen render test used, or that it skipped.
+      - run: cargo test --locked -p atlas-render --test offscreen -- --nocapture
       # Smoke test only (decision 0011): proves the harness runs; never gates on timing.
       - run: cargo run --locked --release -p atlas-bench -- selftest --host-label ci --out target/reports
       - uses: actions/upload-artifact@v7
