@@ -198,8 +198,12 @@ pub struct ViewerArgs {
     pub no_vsync: bool,
 }
 
+/// The most buildings any bench or viewer flag accepts. A larger city would
+/// exhaust memory before the first frame (#46).
+pub const MAX_BUILDINGS: u32 = 100_000_000;
+
 pub const USAGE: &str = "usage: viewer [--buildings N] [--seed S] [--no-vsync]\n  \
-     N: whole number, 1 to 4294967295 (default 1000000)\n  \
+     N: whole number, 1 to 100000000 (default 1000000)\n  \
      S: whole number, decimal or 0x hex (default: the generator's seed)";
 
 fn number(flag: &str, value: Option<&String>) -> Result<u64, String> {
@@ -228,8 +232,8 @@ pub fn parse_args(args: &[String]) -> Result<ViewerArgs, String> {
                 let n = number(a, it.next())?;
                 out.buildings = u32::try_from(n)
                     .ok()
-                    .filter(|&n| n > 0)
-                    .ok_or_else(|| format!("--buildings must be 1 to {}, got {n}", u32::MAX))?;
+                    .filter(|&n| (1..=MAX_BUILDINGS).contains(&n))
+                    .ok_or_else(|| format!("--buildings must be 1 to {MAX_BUILDINGS}, got {n}"))?;
             }
             "--seed" => out.seed = number(a, it.next())?,
             "--no-vsync" => out.no_vsync = true,
@@ -237,4 +241,29 @@ pub fn parse_args(args: &[String]) -> Result<ViewerArgs, String> {
         }
     }
     Ok(out)
+}
+
+// Compiled into `atlas-bench` too (see `suites::frame`), which runs these.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<ViewerArgs, String> {
+        parse_args(&args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn building_count_has_a_documented_cap() {
+        assert_eq!(parse(&["--buildings", "1"]).unwrap().buildings, 1);
+        let top = MAX_BUILDINGS.to_string();
+        assert_eq!(
+            parse(&["--buildings", &top]).unwrap().buildings,
+            MAX_BUILDINGS
+        );
+        for bad in ["0", "100000001", "4294967295", "4294967296"] {
+            let e = parse(&["--buildings", bad]).unwrap_err();
+            assert!(e.contains("1 to 100000000"), "{bad}: {e}");
+        }
+        assert!(USAGE.contains("100000000"));
+    }
 }

@@ -179,3 +179,41 @@ fn frame_offscreen_writes_report_and_csv() {
     }
     let _ = std::fs::remove_dir_all(&out);
 }
+
+#[test]
+fn huge_counts_are_refused_with_exit_2() {
+    for args in [
+        ["--buildings", "4294967295"],
+        ["--buildings", "100000001"],
+        ["--buildings", "0"],
+        ["--frames", "4294967295"],
+        ["--frames", "10000001"],
+    ] {
+        let o = bin()
+            .args(["frame", "--host-label", "test"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(2), "{args:?}");
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert!(e.contains(" to "), "{args:?}: {e}");
+    }
+}
+
+#[test]
+fn unwritable_out_fails_before_the_run() {
+    let base = temp_dir("badout");
+    std::fs::create_dir_all(&base).unwrap();
+    let file = base.join("file");
+    std::fs::write(&file, "x").unwrap();
+    let o = bin()
+        .args(["selftest", "--host-label", "test", "--out"])
+        .arg(file.join("sub"))
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    let e = String::from_utf8_lossy(&o.stderr);
+    assert!(e.contains("output folder"), "{e}");
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("wrote"));
+    let _ = std::fs::remove_dir_all(&base);
+}

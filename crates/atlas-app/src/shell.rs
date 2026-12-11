@@ -53,6 +53,7 @@ use crate::layout::{
 use crate::native_input::{MapController, MapInput, frame_in_rect};
 use crate::orbit::orbit_camera;
 use crate::overlay_check::{FrameCounter, OverlayFacts};
+use crate::pagewatch::PageWatch;
 use crate::scene::demo_scene;
 use crate::selftest::{self, CAPTURE_DELAYS_MS, CaptureError, CapturePolicy, MAP_COLOUR, classify};
 use crate::webui::{PageConfig, Region};
@@ -94,7 +95,7 @@ const DOCKED_BACKGROUND: Color = Color(0x0F, 0x17, 0x2B, 0xFF);
 /// first frame.
 const PAGE_SETTLE: Duration = Duration::from_millis(1000);
 /// The shell-frame bench gives up when the page has not loaded by then.
-const PAGE_DEADLINE: Duration = Duration::from_secs(30);
+const PAGE_DEADLINE: Duration = crate::pagewatch::PAGE_CONTACT_DEADLINE;
 
 /// Set from a webview's page-load handler (any thread), read by the render
 /// loop.
@@ -174,6 +175,9 @@ struct ShellFrame {
     driver: Driver,
     waker: BenchWaker,
     started: Instant,
+    /// Marked by the page's first command: a load that finished is not
+    /// enough, since a failed load shows an error page and finishes too (#46).
+    watch: Arc<PageWatch>,
 }
 
 /// Asks the event loop for the next frame as soon as one is done, so the
@@ -214,6 +218,14 @@ struct Report {
 /// Starts the shell. Returns when the window is closed.
 pub fn run(mut options: Options) {
     let started = Instant::now();
+    // A bad report folder must cost nothing: check it before any work (#46).
+    if options.bench.is_some() {
+        let out = options.out.clone().unwrap_or_else(default_out);
+        if let Err(e) = atlas_bench::ensure_writable_dir(&out) {
+            eprintln!("atlas-app: {e:#}");
+            std::process::exit(1);
+        }
+    }
     // The input bench measures overlay layout only (decision 0009).
     if options.bench.is_some() && options.layout.is_none() {
         options.layout = Some(LayoutSetting::Overlay);
@@ -307,6 +319,7 @@ pub fn run(mut options: Options) {
         queue: queue.clone(),
         frames,
         shell_frame: prepared.map(|p| (p, bench_waker)),
+        watch: page_watch.clone(),
     };
     let mut app = tauri::Builder::default()
         .manage(input_state)
@@ -363,8 +376,9 @@ pub fn run(mut options: Options) {
         }
     }
 
+    let input_bench = options.input_bench();
     let mut state: Option<MainThreadState> = None;
-    app.run(move |_handle, event| {
+    app.run(move |handle, event| {
         if state.is_none()
             && let Ok(s) = state_rx.try_recv()
         {
@@ -388,6 +402,18 @@ pub fn run(mut options: Options) {
                 ) {
                     state = None;
                 }
+            }
+            // The window was closed (no exit code): the input bench writes its
+            // report only after the last transport, so this run measured
+            // nothing. Say so and fail (#46).
+            RunEvent::ExitRequested {
+                code: None, api, ..
+            } if input_bench => {
+                eprintln!(
+                    "atlas-app: the window was closed during the input bench; no report was written"
+                );
+                api.prevent_exit();
+                handle.exit(1);
             }
             RunEvent::Exit => running.store(false, Ordering::Relaxed),
             _ => {}
@@ -452,6 +478,7 @@ struct Forwarded {
     queue: Arc<InputQueue>,
     frames: Arc<AtomicU64>,
     shell_frame: Option<(Prepared, BenchWaker)>,
+    watch: Arc<PageWatch>,
 }
 
 /// `docs/reports/m0` under the repository containing the current folder,
@@ -503,6 +530,7 @@ fn setup(
     mut forwarded: Forwarded,
 ) -> Result<MainThreadState, Box<dyn std::error::Error>> {
     let shell_frame = forwarded.shell_frame.take();
+    let watch = forwarded.watch.clone();
     let config = main_window_config(handle)?;
     // The shell-frame bench presents without vsync and asks for its size.
     let pace = if shell_frame.is_some() {
@@ -680,6 +708,7 @@ fn setup(
                 driver: Driver::new(prepared, r, facts, webview),
                 waker,
                 started: Instant::now(),
+                watch,
             })
         }
         (Some((prepared, _)), None) => {
@@ -1009,14 +1038,21 @@ impl MainThreadState {
         };
         // The idle pass starts once the page has loaded and had a moment to
         // paint, so a load never falls inside a measured pass.
-        let page_ready =
-            loaded_at(&self.overlay_loaded).is_some_and(|t| t.elapsed() >= PAGE_SETTLE);
+        // The page must also have run its script (first command to the shell),
+        // or a dev build without `pnpm --dir ui dev` would measure an error page.
+        let page_ready = bench.watch.contacted()
+            && loaded_at(&self.overlay_loaded).is_some_and(|t| t.elapsed() >= PAGE_SETTLE);
         if !page_ready {
             if bench.started.elapsed() > PAGE_DEADLINE {
-                let action = bench.driver.abort(format!(
-                    "the web layer did not finish loading within {} s",
-                    PAGE_DEADLINE.as_secs()
-                ));
+                let why = if bench.watch.contacted() {
+                    format!(
+                        "the web layer did not finish loading within {} s",
+                        PAGE_DEADLINE.as_secs()
+                    )
+                } else {
+                    crate::pagewatch::no_contact_message("shell-frame")
+                };
+                let action = bench.driver.abort(why);
                 self.apply_bench(action);
             } else {
                 bench.waker.request();

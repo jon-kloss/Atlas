@@ -39,8 +39,30 @@ pub mod suites;
 
 pub use report::{
     Budget, Comparison, GpuInfo, HostInfo, Measurement, Report, SCHEMA_VERSION, Verdict,
-    validate_host_label, verdict_with_error,
+    ensure_writable_dir, validate_host_label, verdict_with_error,
 };
+pub use suites::frame::scene_glue::MAX_BUILDINGS;
+
+/// The most frames per pass any bench flag accepts (#46).
+pub const MAX_FRAMES: u32 = 10_000_000;
+
+/// Checks a `--buildings` value against `1..=MAX_BUILDINGS`.
+pub fn check_buildings(n: u32) -> Result<u32, String> {
+    if (1..=MAX_BUILDINGS).contains(&n) {
+        Ok(n)
+    } else {
+        Err(format!("--buildings must be 1 to {MAX_BUILDINGS}, got {n}"))
+    }
+}
+
+/// Checks a `--frames` value against `1..=MAX_FRAMES`.
+pub fn check_frames(n: u32) -> Result<u32, String> {
+    if (1..=MAX_FRAMES).contains(&n) {
+        Ok(n)
+    } else {
+        Err(format!("--frames must be 1 to {MAX_FRAMES}, got {n}"))
+    }
+}
 pub use stats::Stats;
 
 /// Decimal, or hexadecimal with a `0x` prefix.
@@ -129,5 +151,23 @@ pub trait Suite {
     /// Extra part of the report file name, `<label>-<suite>-<variant>.json`.
     fn file_variant(&self, _ctx: &Context) -> Option<String> {
         None
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::*;
+
+    #[test]
+    fn counts_are_capped() {
+        assert_eq!(check_buildings(1), Ok(1));
+        assert_eq!(check_buildings(MAX_BUILDINGS), Ok(MAX_BUILDINGS));
+        for bad in [0, MAX_BUILDINGS + 1, u32::MAX] {
+            assert!(check_buildings(bad).unwrap_err().contains("1 to 100000000"));
+        }
+        assert_eq!(check_frames(MAX_FRAMES), Ok(MAX_FRAMES));
+        for bad in [0, MAX_FRAMES + 1, u32::MAX] {
+            assert!(check_frames(bad).unwrap_err().contains("1 to 10000000"));
+        }
     }
 }
