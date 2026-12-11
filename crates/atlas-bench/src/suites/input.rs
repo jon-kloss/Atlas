@@ -418,8 +418,11 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
         );
     }
     r.notes.push(
-        "rtt_half.*: half the page-measured round trip (handler start to reply). An upper-bound \
-         estimate of the one-way delay on one clock, given without a verdict."
+        "rtt_half.*: half the page-measured round trip (handler start to reply), on one clock, \
+         given without a verdict. For invoke and post-message the reply leaves after the main \
+         thread enqueued the event, so it is an upper-bound estimate. For websocket the reader \
+         thread replies before the main thread picks the event up, so it leaves out that hop and \
+         is NOT an upper bound."
             .into(),
     );
     r.notes.push(
