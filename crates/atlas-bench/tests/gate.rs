@@ -113,6 +113,13 @@ fn input(label: &str, os: &str, p99: f64, err: f64, commit: &str) -> Report {
             budget(4.0),
             Some(stats(p99)),
         ));
+        r.measurements.push(Measurement::new(
+            &format!("lost.invoke.synthetic.{kind}"),
+            "count",
+            0.0,
+            budget(0.0),
+            None,
+        ));
     }
     r
 }
@@ -471,4 +478,43 @@ fn require_complete_ignores_accepted_gaps_only() {
         .unwrap();
     assert!(out.status.success());
     assert!(gate::render(&g).contains("missing (accepted for M0, decision 0017)"));
+}
+
+#[test]
+fn newer_invalid_report_does_not_hide_an_older_valid_one() {
+    let d = dir("older");
+    put(
+        &d,
+        "m1-mac-frame.json",
+        &frame("m1-mac", "macOS", 12.0, 20.0, "aaa", "2026-12-12T10:00:00Z"),
+    );
+    let mut off = frame("m1-mac", "macOS", 5.0, 9.0, "aaa", "2026-12-13T10:00:00Z");
+    off.measurements.clear();
+    put(&d, "m1-mac-frame-offscreen.json", &off);
+    let g = build(&d);
+    let r = row(&g, "99th percentile, 1,000,000", "m1-reference");
+    assert_eq!(r.status, Status::Pass);
+    assert_eq!(r.superseded.len(), 1);
+}
+
+#[test]
+fn lost_events_and_unlisted_overlay_hosts_do_not_pass() {
+    let d = dir("lost");
+    let mut i = input("m1-mac", "macOS", 1.0, 0.1, "aaa");
+    for m in &mut i.measurements {
+        if m.id == "lost.invoke.synthetic.key" {
+            m.value = 3.0;
+            m.budget = None;
+            m.verdict = Verdict::NoBudget;
+        }
+    }
+    put(&d, "m1-mac-input.json", &i);
+    std::fs::write(
+        d.join("overlay-windows.md"),
+        "| Host label | scratch-vm |\n\nOverlay works on Windows: yes\n",
+    )
+    .unwrap();
+    let g = build(&d);
+    assert_eq!(row(&g, "Forwarded input", "macOS").status, Status::Fail);
+    assert_eq!(row(&g, "Web layer", "Windows").status, Status::NotValid);
 }

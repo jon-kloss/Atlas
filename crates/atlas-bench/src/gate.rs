@@ -189,12 +189,16 @@ pub fn load(dir: &Path, hosts_path: Option<&Path>) -> Result<Inputs> {
         let Some(file) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
             continue;
         };
+        if !path.is_file() {
+            continue;
+        }
         if file.ends_with(".json") {
-            let text = std::fs::read_to_string(&path)
-                .with_context(|| format!("reading {}", path.display()))?;
-            match serde_json::from_str::<Report>(&text) {
-                Ok(report) => inputs.reports.push(Loaded { file, report }),
-                Err(_) => inputs.skipped.push(file),
+            match std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Report>(&t).ok())
+            {
+                Some(report) => inputs.reports.push(Loaded { file, report }),
+                None => inputs.skipped.push(file),
             }
         } else if file.ends_with(".md")
             && (file.starts_with("overlay-") || file.starts_with("docked-"))
@@ -587,8 +591,22 @@ fn judge_input(report: &Report) -> Outcome {
         }
         values.push(format!("{kind} {}", o.value));
     }
+    for kind in KINDS {
+        let id = format!("lost.invoke.synthetic.{kind}");
+        match report.measurements.iter().find(|m| m.id == id) {
+            None => {
+                status = worst(status, Status::NotValid);
+                details.push(format!("no `{id}`: lost events not checked"));
+            }
+            Some(m) if m.value != 0.0 => {
+                status = worst(status, Status::Fail);
+                details.push(format!("{id} = {}: events were lost", m.value));
+            }
+            Some(_) => {}
+        }
+    }
     for m in &report.measurements {
-        if m.id.starts_with("lost.invoke.") && m.verdict == Verdict::Fail {
+        if m.id.starts_with("lost.invoke.real.") && m.value != 0.0 {
             status = worst(status, Status::Fail);
             details.push(format!("{} = {}: events were lost", m.id, m.value));
         }
@@ -701,7 +719,21 @@ fn judge_role_row(
         }
         cands = gated;
     }
-    let (used, others) = newest(cands);
+    let (first, mut rest) = newest(cands);
+    // A newer report that is not valid must not hide an older one that gave a
+    // verdict: prefer the newest report with a verdict.
+    let mut used = first;
+    if let Some(f) = first
+        && judge(&f.report, id, exp, vsync).status == Status::NotValid
+        && let Some(i) = rest
+            .iter()
+            .position(|l| judge(&l.report, id, exp, vsync).status != Status::NotValid)
+    {
+        let better = rest.remove(i);
+        rest.insert(0, f);
+        used = Some(better);
+    }
+    let others = rest;
     match used {
         Some(l) => (
             judge(&l.report, id, exp, vsync),
@@ -875,7 +907,27 @@ pub fn build(inputs: &Inputs) -> Gate {
                         String::new(),
                     )
                 } else {
-                    judge_overlay_file(os, inputs.notes_files.get(&file))
+                    let mut r = judge_overlay_file(os, inputs.notes_files.get(&file));
+                    if r.0.status == Status::Pass {
+                        let listed = inputs.hosts.role(&r.1).is_some();
+                        let other_os = inputs
+                            .reports
+                            .iter()
+                            .find(|l| l.report.host_label == r.1)
+                            .is_some_and(|l| Os::of(&l.report) != os);
+                        if !listed {
+                            r.0 = Outcome::new(
+                                Status::NotValid,
+                                format!("Host label `{}` is not in hosts.toml", r.1),
+                            );
+                        } else if other_os {
+                            r.0 = Outcome::new(
+                                Status::NotValid,
+                                format!("host `{}` does not run {}", r.1, os.name()),
+                            );
+                        }
+                    }
+                    r
                 };
                 let mut row = row_from(spec.group, spec.want, place_text, None, &[], o);
                 if !host.is_empty() {
@@ -930,10 +982,17 @@ pub fn build(inputs: &Inputs) -> Gate {
     }
 
     // Mixed commits.
-    let commits: BTreeSet<&str> = counted
+    let mut commits: BTreeSet<&str> = counted
         .iter()
         .map(|l| l.report.atlas_commit.as_str())
         .collect();
+    commits.extend(
+        required
+            .iter()
+            .filter(|r| r.group == "Overlay and input" && r.source.ends_with(".md"))
+            .map(|r| r.commit.as_str())
+            .filter(|c| !c.is_empty()),
+    );
     if commits.len() > 1 {
         warnings.push(format!(
             "Reports come from {} different commits ({}). Numbers from different commits are not directly comparable; re-run on one commit before judging the gate.",
@@ -1208,7 +1267,7 @@ pub fn render(gate: &Gate) -> String {
                 "- {} ({}): used `{}`; also found {}",
                 r.what,
                 r.place,
-                r.source,
+                cell(&r.source),
                 r.superseded.join(", ")
             );
         }
@@ -1263,7 +1322,7 @@ pub fn render(gate: &Gate) -> String {
                 r.machine,
                 r.what,
                 cell(&r.value),
-                r.source
+                cell(&r.source)
             );
         }
     }
@@ -1283,7 +1342,7 @@ pub fn render(gate: &Gate) -> String {
                 r.machine,
                 cell(&r.what),
                 cell(&r.value),
-                r.source
+                cell(&r.source)
             );
         }
     }
@@ -1368,10 +1427,14 @@ pub fn write(gate: &Gate, out: &Path) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => skeleton(&generated),
         Err(e) => return Err(e).with_context(|| format!("reading {}", out.display())),
     };
-    if let Some(dir) = out.parent() {
-        std::fs::create_dir_all(dir).ok();
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    std::fs::write(out, text).with_context(|| format!("writing {}", out.display()))
+    // Write beside the target and rename, so an interrupted write cannot
+    // truncate the hand-written sections.
+    let tmp = out.with_extension("md.tmp");
+    std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+    std::fs::rename(&tmp, out).with_context(|| format!("replacing {}", out.display()))
 }
 
 #[cfg(test)]
