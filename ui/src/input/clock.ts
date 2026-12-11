@@ -26,7 +26,8 @@ export function timerStep(budgetMs = 30): number {
     }
     if (t - start > budgetMs) break;
   }
-  return Number.isFinite(step) ? step : 0;
+  // No tick seen: unknown. Sent as null, so the shell gives no verdict.
+  return Number.isFinite(step) ? step : NaN;
 }
 
 /** `[t0, tRust, t3]`: page before, shell, page after. */

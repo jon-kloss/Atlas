@@ -107,6 +107,7 @@ impl Options {
         S: AsRef<str>,
     {
         let mut options = Self::default();
+        let mut transport_given = false;
         let mut args = args.into_iter();
         let value = |args: &mut I::IntoIter, name: &str| -> Result<String, String> {
             args.next()
@@ -117,6 +118,7 @@ impl Options {
             let arg = arg.as_ref();
             match arg {
                 "--transport" => {
+                    transport_given = true;
                     let v = value(&mut args, arg)?;
                     options.transport = TransportId::parse(&v).ok_or_else(|| {
                         format!(
@@ -159,6 +161,9 @@ impl Options {
                 _ if arg.starts_with("-psn_") => {}
                 _ => return Err(format!("unknown argument: {arg}")),
             }
+        }
+        if options.bench && transport_given {
+            return Err("--bench input measures every transport in turn; drop --transport".into());
         }
         if options.bench && options.host_label.is_none() {
             return Err("--bench input needs --host-label <label>".into());
@@ -266,6 +271,17 @@ mod tests {
     #[test]
     fn bench_input_is_checked() {
         assert!(parse(&["--bench", "input"]).is_err(), "needs a label");
+        assert!(
+            parse(&[
+                "--bench",
+                "input",
+                "--host-label",
+                "a",
+                "--transport",
+                "websocket"
+            ])
+            .is_err()
+        );
         assert!(parse(&["--bench", "frame", "--host-label", "a"]).is_err());
         assert!(parse(&["--bench", "input", "--host-label", "Bad Label"]).is_err());
         assert!(

@@ -135,7 +135,7 @@ pub mod commands {
     #[serde(rename_all = "camelCase")]
     pub struct PageInfo {
         cross_origin_isolated: bool,
-        timer_step_ms: f64,
+        timer_step_ms: Option<f64>,
         transport: String,
     }
 
@@ -143,7 +143,10 @@ pub mod commands {
     pub fn input_page_info(info: PageInfo) {
         eprintln!(
             "atlas input: transport={} cross_origin_isolated={} timer_step_ms={}",
-            info.transport, info.cross_origin_isolated, info.timer_step_ms
+            info.transport,
+            info.cross_origin_isolated,
+            info.timer_step_ms
+                .map_or_else(|| "unknown".to_owned(), |s| s.to_string())
         );
     }
 

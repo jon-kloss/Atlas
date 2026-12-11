@@ -296,8 +296,10 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
         );
         let name = &t.transport;
         let m = |id: String, unit: &str, v: f64| Measurement::new(&id, unit, v, None, None);
-        r.measurements
-            .push(m(format!("timer_step.{name}"), "ms", t.timer_step_ms));
+        if t.timer_step_ms.is_finite() {
+            r.measurements
+                .push(m(format!("timer_step.{name}"), "ms", t.timer_step_ms));
+        }
         if let Some(e) = error {
             r.measurements.push(m(format!("error.{name}"), "ms", e));
             r.measurements.push(m(
@@ -376,14 +378,19 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
                     // Both stamps are on the page clock: the error is two
                     // timer steps, halved with the round trip. No verdict:
                     // half a round trip is an estimate, not the measured span.
-                    r.measurements.push(Measurement::with_error(
-                        &format!("rtt_half.{key}"),
-                        "ms",
-                        stats.p99,
-                        t.timer_step_ms.max(0.0),
-                        None,
-                        Some(stats),
-                    ));
+                    let id = format!("rtt_half.{key}");
+                    r.measurements.push(if t.timer_step_ms >= 0.0 {
+                        Measurement::with_error(
+                            &id,
+                            "ms",
+                            stats.p99,
+                            t.timer_step_ms,
+                            None,
+                            Some(stats),
+                        )
+                    } else {
+                        Measurement::new(&id, "ms", stats.p99, None, Some(stats))
+                    });
                 }
             }
         }
@@ -707,6 +714,22 @@ mod tests {
         assert!(!r.measurements.iter().any(|m| m.id.starts_with("latency.")));
         assert!(!r.measurements.iter().any(|m| m.id.starts_with("error.")));
         assert!(r.notes.iter().any(|n| n.contains("no clock samples")));
+        assert!(r.to_json().is_ok());
+    }
+
+    #[test]
+    fn unknown_timer_step_gives_no_verdict_and_valid_json() {
+        let ctx = Context::new("test").unwrap();
+        let r = build_report(&ctx, &run_of(transport(1.0, 0.1, f64::NAN, MIN_EVENTS)));
+        let m = get(&r, "latency.invoke.synthetic.pointer");
+        assert_eq!(m.verdict, Verdict::NoBudget);
+        assert!(m.error.is_none());
+        assert!(
+            !r.measurements
+                .iter()
+                .any(|m| m.id.starts_with("timer_step."))
+        );
+        assert!(get(&r, "rtt_half.invoke.synthetic.key").error.is_none());
         assert!(r.to_json().is_ok());
     }
 

@@ -43,7 +43,8 @@ pub struct Group<T> {
 #[serde(rename_all = "camelCase")]
 pub struct BenchPart {
     pub transport: String,
-    pub timer_step_ms: f64,
+    /// `null` when the page saw no tick: unknown, so no verdict.
+    pub timer_step_ms: Option<f64>,
     pub cross_origin_isolated: bool,
     /// `[t0, t_rust, t3]` per clock round trip, ms.
     pub clock: Vec<[f64; 3]>,
@@ -171,7 +172,7 @@ pub fn transport_run(id: TransportId, part: BenchPart, log: &[Stamped]) -> Trans
             .iter()
             .map(|&[t0, t_rust, t3]| ClockSample { t0, t_rust, t3 })
             .collect(),
-        timer_step_ms: part.timer_step_ms,
+        timer_step_ms: part.timer_step_ms.unwrap_or(f64::NAN),
         cross_origin_isolated: part.cross_origin_isolated,
         rtt_ms: part
             .rtt

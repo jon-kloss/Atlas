@@ -80,16 +80,19 @@ function isIpcUrl(url: string): boolean {
 class WebSocketTransport implements InputTransport {
   readonly name = "websocket" as const;
   readonly id = TransportId.websocket;
-  private pending = new Map<number, () => void>();
+  private pending = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
   private constructor(private ws: WebSocket) {
     ws.binaryType = "arraybuffer";
+    // A dropped socket fails every send in flight instead of leaving it hanging.
+    ws.onclose = () => this.failAll("atlas: input WebSocket closed");
+    ws.onerror = () => this.failAll("atlas: input WebSocket error");
     ws.onmessage = (e) => {
       if (!(e.data instanceof ArrayBuffer) || e.data.byteLength !== 4) return;
       const seq = new DataView(e.data).getUint32(0, true);
-      const done = this.pending.get(seq);
-      if (done) {
+      const p = this.pending.get(seq);
+      if (p) {
         this.pending.delete(seq);
-        done();
+        p.resolve();
       }
     };
   }
@@ -106,13 +109,17 @@ class WebSocketTransport implements InputTransport {
         reject(new Error("atlas: input WebSocket closed"));
         return;
       }
-      this.pending.set(seq, resolve);
+      this.pending.set(seq, { resolve, reject });
       this.ws.send(record);
     });
   }
+  private failAll(why: string): void {
+    for (const p of this.pending.values()) p.reject(new Error(why));
+    this.pending.clear();
+  }
   close(): void {
     this.ws.close();
-    this.pending.clear();
+    this.failAll("atlas: input WebSocket closed by the page");
   }
 }
 

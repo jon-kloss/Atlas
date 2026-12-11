@@ -92,6 +92,11 @@ pub enum Pushed {
     Staged,
 }
 
+/// Most events the ready queue holds. Without a renderer nothing drains it;
+/// beyond this the oldest are dropped, so memory stays bounded. Far above
+/// any frame's worth (a 10,000-event burst fits many times over).
+pub const MAX_READY: usize = 100_000;
+
 pub struct InputQueue {
     main: ThreadId,
     clock: Clock,
@@ -170,6 +175,9 @@ impl InputQueue {
                 t_rust,
                 on_main_thread,
             };
+            if ready.len() >= MAX_READY {
+                ready.pop_front();
+            }
             ready.push_back(s);
             if let Some(log) = log.as_mut() {
                 log.push(s);
@@ -254,6 +262,18 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert!(!out[0].on_main_thread);
         assert_eq!(out[0].msg.seq, 7);
+    }
+
+    #[test]
+    fn undrained_queue_stays_bounded() {
+        let q = InputQueue::new(Clock::new());
+        for seq in 0..(MAX_READY as u32 + 10) {
+            let _ = q.push(sample(Kind::PointerMove, seq), Path::Fetch);
+        }
+        let mut out = Vec::new();
+        q.drain(&mut out);
+        assert_eq!(out.len(), MAX_READY);
+        assert_eq!(out[0].msg.seq, 10, "the oldest were dropped");
     }
 
     #[test]

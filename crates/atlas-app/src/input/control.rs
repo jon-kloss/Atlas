@@ -45,6 +45,16 @@ enum Drag {
     Tilt,
 }
 
+impl Drag {
+    /// The `MouseEvent.buttons` bit of the button that started it.
+    const fn button_bit(self) -> u8 {
+        match self {
+            Self::Pan => 1,
+            Self::Rotate | Self::Tilt => 2,
+        }
+    }
+}
+
 /// Pointer state between events, and the bounds Home fits to.
 #[derive(Clone, Debug)]
 pub struct CameraControl {
@@ -92,6 +102,12 @@ impl CameraControl {
                 let Some(drag) = self.drag else {
                     return false;
                 };
+                // The release was missed (focus lost mid-drag, capture
+                // lost): end the drag instead of panning on hover.
+                if msg.buttons & drag.button_bit() == 0 {
+                    self.drag = None;
+                    return false;
+                }
                 if !at.is_finite() {
                     return false;
                 }
@@ -164,6 +180,14 @@ mod tests {
     fn pointer(kind: Kind, button: u8, x: f32, y: f32) -> InputMessage {
         let mut m = sample(kind, 0);
         m.button = button;
+        // Moves carry the held button, as the page sends them.
+        m.buttons = match (kind, button) {
+            (Kind::PointerUp | Kind::PointerCancel, _) => 0,
+            (Kind::PointerMove, _) => 3,
+            (_, BUTTON_SECONDARY) => 2,
+            (_, BUTTON_MIDDLE) => 4,
+            _ => 1,
+        };
         m.x = x;
         m.y = y;
         m
@@ -200,6 +224,23 @@ mod tests {
         let before = c;
         assert!(!ctl.apply(&mut c, &pointer(Kind::PointerMove, BUTTON_NONE, 10.0, 10.0)));
         assert_eq!(c, before, "moves without a button do nothing");
+    }
+
+    #[test]
+    fn a_missed_release_ends_the_drag() {
+        let mut c = camera();
+        let mut ctl = CameraControl::new(MIN, MAX);
+        ctl.apply(
+            &mut c,
+            &pointer(Kind::PointerDown, BUTTON_PRIMARY, 600.0, 500.0),
+        );
+        let before = c;
+        let mut hover = pointer(Kind::PointerMove, BUTTON_NONE, 700.0, 500.0);
+        hover.buttons = 0;
+        assert!(!ctl.apply(&mut c, &hover));
+        assert_eq!(c, before);
+        hover.buttons = 1;
+        assert!(!ctl.apply(&mut c, &hover), "drag stays ended");
     }
 
     #[test]

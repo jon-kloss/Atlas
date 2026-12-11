@@ -48,6 +48,8 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
   el.addEventListener("pointermove", move);
   el.addEventListener("pointerup", up);
   el.addEventListener("pointercancel", cancel);
+  // Capture lost without a pointerup (focus moved away): end the drag.
+  el.addEventListener("lostpointercapture", cancel);
   // Not passive: the page must not scroll or zoom.
   el.addEventListener("wheel", wheel, { passive: false });
   el.addEventListener("contextmenu", menu);
@@ -58,6 +60,7 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);
     el.removeEventListener("pointercancel", cancel);
+    el.removeEventListener("lostpointercapture", cancel);
     el.removeEventListener("wheel", wheel);
     el.removeEventListener("contextmenu", menu);
     window.removeEventListener("keydown", key);

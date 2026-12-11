@@ -223,7 +223,7 @@ pub fn run(options: Options) {
 }
 
 /// Wakes the event loop at a steady rate so `MainEventsCleared` keeps coming
-/// while the camera moves: `always`, or for [`INPUT_FRAMES_FOR`] after the
+/// while the camera moves: `always`, or for [`INPUT_FRAMES_FOR_MS`] after the
 /// last forwarded input. Waking once per input event was not enough: on
 /// Linux (tao on GTK) a drag produced almost no frames. Runs nothing on its
 /// own thread but the wake-up; the measured span ends at the enqueue, so
@@ -457,7 +457,11 @@ fn facts(
 
 impl MainThreadState {
     fn frame(&mut self) {
-        if !self.stalled {
+        if self.stalled {
+            // Input that arrives while nothing can be drawn is dropped, not
+            // replayed in one burst after the next resize.
+            self.input.drain(&mut self.drained);
+        } else {
             self.draw();
         }
         // Report even while stalled, so a run that froze still says why.
@@ -475,10 +479,13 @@ impl MainThreadState {
     /// frame, in arrival order. The first one stops the orbit.
     fn apply_input(&mut self) {
         self.input.drain(&mut self.drained);
+        let mut moved = false;
         for s in &self.drained {
-            self.control.apply(&mut self.camera, &s.msg);
+            moved |= self.control.apply(&mut self.camera, &s.msg);
         }
-        if !self.drained.is_empty() {
+        // Only input that moves the camera ends the orbit: passing the
+        // pointer over the map on the way to a panel does not.
+        if moved {
             self.orbit = false;
         }
     }
