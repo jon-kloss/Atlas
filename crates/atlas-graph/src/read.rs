@@ -1,0 +1,209 @@
+//! Typed reads.
+
+use atlas_core::{
+    AtlasError, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, Result, Subkind,
+};
+use rusqlite::types::ValueRef;
+use rusqlite::{Row, params, params_from_iter};
+
+use crate::db_err;
+use crate::store::Store;
+use crate::write::{NodeRow, path_value};
+
+/// A file the store knows: id, path and content hash.
+pub type KnownFile = (NodeId, RepoPath, Option<[u8; 32]>);
+
+/// Row counts, for reports and tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub nodes: u64,
+    pub files: u64,
+    pub symbols: u64,
+    pub metrics: u64,
+    pub aliases: u64,
+}
+
+const NODE_COLS: &str = "id, parent, kind, subkind, name, path, file, start_line, end_line, \
+                         lang, flags, content_hash";
+
+fn bad(what: &str, v: impl std::fmt::Display) -> AtlasError {
+    AtlasError::Store(format!("unknown {what} {v} in database"))
+}
+
+fn path_of(v: ValueRef<'_>) -> Result<RepoPath> {
+    let bytes = match v {
+        ValueRef::Text(b) | ValueRef::Blob(b) => b,
+        _ => return Err(AtlasError::Store("node path is not text or blob".into())),
+    };
+    RepoPath::from_bytes(bytes)
+}
+
+fn node_from(row: &Row<'_>) -> rusqlite::Result<Result<NodeRow>> {
+    let kind: u8 = row.get(2)?;
+    let lang: u8 = row.get(9)?;
+    let hash: Option<Vec<u8>> = row.get(11)?;
+    let path = path_of(row.get_ref(5)?);
+    let id = NodeId::from_i64(row.get(0)?);
+    let parent: Option<i64> = row.get(1)?;
+    let file: Option<i64> = row.get(6)?;
+    let name: Option<String> = row.get(4)?;
+    let sub: u16 = row.get(3)?;
+    let (start, end, flags): (u32, u32, u32) = (row.get(7)?, row.get(8)?, row.get(10)?);
+    Ok((|| {
+        Ok(NodeRow {
+            id,
+            parent: parent.map(NodeId::from_i64),
+            kind: NodeKind::from_value(kind).ok_or_else(|| bad("node kind", kind))?,
+            subkind: Subkind(sub),
+            name: name.unwrap_or_default(),
+            path: path?,
+            file: file.map(NodeId::from_i64),
+            start_line: start,
+            end_line: end,
+            lang: Lang::from_value(lang).ok_or_else(|| bad("language", lang))?,
+            flags: NodeFlags(flags),
+            content_hash: match hash {
+                None => None,
+                Some(h) => Some(
+                    <[u8; 32]>::try_from(h.as_slice())
+                        .map_err(|_| AtlasError::Store("content hash is not 32 bytes".into()))?,
+                ),
+            },
+        })
+    })())
+}
+
+impl Store {
+    fn nodes_where(&self, clause: &str, args: impl rusqlite::Params) -> Result<Vec<NodeRow>> {
+        let mut st = self
+            .conn
+            .prepare_cached(&format!("SELECT {NODE_COLS} FROM node {clause}"))
+            .map_err(db_err)?;
+        let rows = st.query_map(args, node_from).map_err(db_err)?;
+        rows.map(|r| r.map_err(db_err)?).collect()
+    }
+
+    /// A `meta` value.
+    pub fn meta(&self, key: &str) -> Result<Option<String>> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT value FROM meta WHERE key = ?1")
+            .map_err(db_err)?;
+        let mut rows = st.query([key]).map_err(db_err)?;
+        match rows.next().map_err(db_err)? {
+            Some(r) => r.get(0).map_err(db_err),
+            None => Ok(None),
+        }
+    }
+
+    pub fn node(&self, id: NodeId) -> Result<Option<NodeRow>> {
+        Ok(self
+            .nodes_where("WHERE id = ?1", [id.as_i64()])?
+            .into_iter()
+            .next())
+    }
+
+    /// The node of `kind` at `path`, the lowest id first if several.
+    pub fn node_by_path(&self, path: &RepoPath, kind: NodeKind) -> Result<Option<NodeRow>> {
+        Ok(self
+            .nodes_where(
+                "WHERE path = ?1 AND kind = ?2 ORDER BY id LIMIT 1",
+                params![path_value(path), kind.value()],
+            )?
+            .into_iter()
+            .next())
+    }
+
+    /// Call `f` for every node of one of `kinds` (all kinds if empty), in
+    /// SQL id order (signed; see the crate docs).
+    pub fn for_each_node(&self, kinds: &[NodeKind], mut f: impl FnMut(NodeRow)) -> Result<()> {
+        let clause = if kinds.is_empty() {
+            String::new()
+        } else {
+            let marks = vec!["?"; kinds.len()].join(",");
+            format!("WHERE kind IN ({marks})")
+        };
+        let mut st = self
+            .conn
+            .prepare(&format!(
+                "SELECT {NODE_COLS} FROM node {clause} ORDER BY id"
+            ))
+            .map_err(db_err)?;
+        let mut rows = st
+            .query(params_from_iter(kinds.iter().map(|k| k.value())))
+            .map_err(db_err)?;
+        while let Some(r) = rows.next().map_err(db_err)? {
+            f(node_from(r).map_err(db_err)??);
+        }
+        Ok(())
+    }
+
+    /// Direct children, by id.
+    pub fn children(&self, id: NodeId) -> Result<Vec<NodeRow>> {
+        self.nodes_where("WHERE parent = ?1 ORDER BY id", [id.as_i64()])
+    }
+
+    /// Symbols owned by `file`, by id.
+    pub fn symbols_of(&self, file: NodeId) -> Result<Vec<NodeRow>> {
+        self.nodes_where("WHERE file = ?1 AND id != ?1 ORDER BY id", [file.as_i64()])
+    }
+
+    /// Every value of one metric.
+    pub fn metrics(&self, key: MetricKey) -> Result<Vec<(NodeId, f64)>> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT node, value FROM metric WHERE key = ?1 ORDER BY node")
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([key.value()], |r| {
+                Ok((NodeId::from_i64(r.get(0)?), r.get::<_, f64>(1)?))
+            })
+            .map_err(db_err)?;
+        rows.map(|r| r.map_err(db_err)).collect()
+    }
+
+    /// The files the store knows: id, path and content hash (the input of
+    /// change detection).
+    pub fn known_files(&self) -> Result<Vec<KnownFile>> {
+        let mut out = Vec::new();
+        self.for_each_node(&[NodeKind::File], |n| {
+            out.push((n.id, n.path, n.content_hash));
+        })?;
+        Ok(out)
+    }
+
+    /// The node an old path now belongs to.
+    pub fn alias(&self, old_path: &RepoPath) -> Result<Option<NodeId>> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT node FROM alias WHERE old_path = ?1")
+            .map_err(db_err)?;
+        let mut rows = st.query([path_value(old_path)]).map_err(db_err)?;
+        match rows.next().map_err(db_err)? {
+            Some(r) => Ok(Some(NodeId::from_i64(r.get(0).map_err(db_err)?))),
+            None => Ok(None),
+        }
+    }
+
+    pub fn counts(&self) -> Result<Counts> {
+        let n = |sql: &str, args: &[&dyn rusqlite::ToSql]| -> Result<u64> {
+            self.conn
+                .query_row(sql, args, |r| r.get::<_, i64>(0))
+                .map(|v| v as u64)
+                .map_err(db_err)
+        };
+        Ok(Counts {
+            nodes: n("SELECT COUNT(*) FROM node", &[])?,
+            files: n(
+                "SELECT COUNT(*) FROM node WHERE kind = ?1",
+                &[&NodeKind::File.value()],
+            )?,
+            symbols: n(
+                "SELECT COUNT(*) FROM node WHERE kind = ?1",
+                &[&NodeKind::Symbol.value()],
+            )?,
+            metrics: n("SELECT COUNT(*) FROM metric", &[])?,
+            aliases: n("SELECT COUNT(*) FROM alias", &[])?,
+        })
+    }
+}

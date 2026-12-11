@@ -1,0 +1,114 @@
+//! Creating and opening the database.
+
+use std::path::Path;
+
+use atlas_core::{AtlasError, Result};
+use rusqlite::{Connection, OpenFlags};
+
+use crate::db_err;
+use crate::schema::{DDL, SCHEMA_VERSION, meta_key};
+
+/// An open store.
+pub struct Store {
+    pub(crate) conn: Connection,
+}
+
+const PRAGMAS: &str =
+    "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;";
+
+impl Store {
+    /// Create a new database at `path` (the file must not exist), with its
+    /// folder `0700` and the file `0600` on Unix.
+    pub fn create(path: &Path) -> Result<Store> {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            make_private_dir(dir)?;
+        }
+        create_private_file(path)?;
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(db_err)?;
+        let mut store = Store { conn };
+        store.init()?;
+        Ok(store)
+    }
+
+    /// Open an existing database for reading and writing. Schema version
+    /// checks belong to #63.
+    pub fn open(path: &Path) -> Result<Store> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(db_err)?;
+        conn.execute_batch(PRAGMAS).map_err(db_err)?;
+        Ok(Store { conn })
+    }
+
+    /// Open an existing database read-only.
+    pub fn open_read_only(path: &Path) -> Result<Store> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(db_err)?;
+        Ok(Store { conn })
+    }
+
+    /// A fresh in-memory store with the schema.
+    pub fn in_memory() -> Result<Store> {
+        let conn = Connection::open_in_memory().map_err(db_err)?;
+        let mut store = Store { conn };
+        store.init()?;
+        Ok(store)
+    }
+
+    fn init(&mut self) -> Result<()> {
+        // journal_mode returns a row, so run it as a query-tolerant batch.
+        self.conn.execute_batch(PRAGMAS).map_err(db_err)?;
+        self.conn.execute_batch(DDL).map_err(db_err)?;
+        self.write(|tx| {
+            tx.set_meta(meta_key::SCHEMA_VERSION, &SCHEMA_VERSION.to_string())?;
+            tx.set_meta(meta_key::ATLAS_VERSION, atlas_core::VERSION)
+        })
+    }
+}
+
+fn make_private_dir(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| AtlasError::io_at(dir, &e))
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows: the default ACL of the cache folder is accepted (story #62).
+        std::fs::create_dir_all(dir).map_err(|e| AtlasError::io_at(dir, &e))
+    }
+}
+
+fn create_private_file(path: &Path) -> Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+        .map(drop)
+        .map_err(|e| AtlasError::io_at(path, &e))
+}
+
+impl Store {
+    /// The underlying connection, for tests and tools that read tables the
+    /// typed API does not cover yet.
+    pub fn raw_connection(&self) -> &Connection {
+        &self.conn
+    }
+}
