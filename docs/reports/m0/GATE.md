@@ -144,3 +144,4 @@ Orchestrator, 2026-12-11, after Jon's runs on the Mac (label `m1-mac`, an M1 Pro
 
 ## Jon's decision
 
+**Go.** Jon, 2026-12-11: "yes, M0 is a go" (decision 0027). M1 planning starts; the five items in the recommendation are carried forward.
