@@ -204,6 +204,17 @@ impl<'a> Pass<'a> {
         }
     }
 
+    /// Starts again from the warm-up with new cameras (the surface size
+    /// changed before measuring began).
+    fn restart(&mut self, cameras: Vec<MapCamera>) {
+        self.cameras = cameras;
+        self.measuring = false;
+        self.index = 0;
+        self.last_start = None;
+        self.previous = None;
+        self.samples = Samples::default();
+    }
+
     fn step(&mut self, renderer: &mut Renderer, before_present: impl FnOnce()) -> Step {
         let start = Instant::now();
         if self.measuring

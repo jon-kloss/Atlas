@@ -895,11 +895,11 @@ impl Renderer {
             .map_async(wgpu::MapMode::Read, .., move |result| {
                 let _ = tx.send(result);
             });
-        poll(&self.device)?;
-        rx.recv()
-            .map_err(|e| RenderError::ReadBack(e.to_string()))?
-            .map_err(|e| RenderError::ReadBack(e.to_string()))?;
-        let ticks = {
+        let read = (|| {
+            poll(&self.device)?;
+            rx.recv()
+                .map_err(|e| RenderError::ReadBack(e.to_string()))?
+                .map_err(|e| RenderError::ReadBack(e.to_string()))?;
             let mapped = timer
                 .readback
                 .get_mapped_range(..)
@@ -909,10 +909,20 @@ impl Renderer {
                 b.copy_from_slice(&mapped[i * 8..i * 8 + 8]);
                 u64::from_le_bytes(b)
             };
-            stamp(1).saturating_sub(stamp(0))
-        };
-        timer.readback.unmap();
-        Ok(Some(gpu_ms(ticks, timer.period_ns)))
+            Ok(stamp(1).saturating_sub(stamp(0)))
+        })();
+        match read {
+            Ok(ticks) => {
+                timer.readback.unmap();
+                Ok(Some(gpu_ms(ticks, timer.period_ns)))
+            }
+            Err(e) => {
+                // The read-back buffer may still be mapped or pending a map;
+                // stop timing so no later frame copies into it.
+                self.gpu_timer = None;
+                Err(e)
+            }
+        }
     }
 
     /// The present mode actually configured, or `None` offscreen.

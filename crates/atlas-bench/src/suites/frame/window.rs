@@ -18,6 +18,7 @@ use super::scene_glue::SceneGpu;
 use super::{Pass, Step, adapter_of, start_failure};
 
 struct Running<'a> {
+    id: WindowId,
     window: Arc<Window>,
     renderer: Renderer,
     pass: Pass<'a>,
@@ -27,11 +28,15 @@ struct App<'a> {
     scene: &'a SceneData,
     extent: (u32, u32),
     frames: u32,
+    /// The size asked for on the command line.
+    requested: (u32, u32),
     /// Requested size, then the size the window really has.
     size: (u32, u32),
     running: Option<Running<'a>>,
     result: Option<Result<ModeRun>>,
     run: Option<ModeRun>,
+    /// An error that must fail the suite (no adapter while one is required).
+    fatal: Option<anyhow::Error>,
 }
 
 impl App<'_> {
@@ -103,11 +108,21 @@ impl App<'_> {
             options,
         ) {
             Ok(r) => r,
-            Err(e) => {
-                let run = start_failure("window", &e).map_err(|e| e.to_string())?;
-                self.run = Some(run);
-                return Err(format!("the renderer did not start: {e}"));
-            }
+            Err(e) => match start_failure("window", &e) {
+                Ok(run) => {
+                    let why = match &run.outcome {
+                        Outcome::Aborted(why) => why.clone(),
+                        Outcome::Measured(_) => format!("the renderer did not start: {e}"),
+                    };
+                    self.run = Some(run);
+                    return Err(why);
+                }
+                Err(fatal) => {
+                    let why = fatal.to_string();
+                    self.fatal = Some(fatal);
+                    return Err(why);
+                }
+            },
         };
         // The configured surface, in physical pixels (decision 0002), is
         // what is measured.
@@ -139,6 +154,7 @@ impl App<'_> {
         });
         window.request_redraw();
         self.running = Some(Running {
+            id: window.id(),
             window,
             renderer,
             pass: Pass::new(
@@ -163,8 +179,10 @@ impl ApplicationHandler for App<'_> {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        if self.running.is_none() {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // Events still queued for a window dropped in `start` (the decorated
+        // try before the borderless one) are not about this run.
+        if self.running.as_ref().is_none_or(|r| r.id != id) {
             return;
         }
         match event {
@@ -177,6 +195,41 @@ impl ApplicationHandler for App<'_> {
                  from a hidden window"
                     .into(),
             ),
+            // Before measuring starts the window manager may still settle
+            // the size: adopt it, say so, and warm up again at that size.
+            WindowEvent::Resized(s)
+                if (s.width, s.height) != self.size
+                    && s.width > 0
+                    && s.height > 0
+                    && self.running.as_ref().is_some_and(|r| !r.pass.measuring) =>
+            {
+                let requested = self.requested;
+                let Some(r) = self.running.as_mut() else {
+                    return;
+                };
+                r.renderer.resize(PhysicalSize::new(s.width, s.height));
+                let surface = r.renderer.size();
+                let size = (surface.width, surface.height);
+                self.size = size;
+                r.pass
+                    .restart(super::cameras(self.extent, size, self.frames));
+                if let Some(run) = self.run.as_mut() {
+                    run.surface = Some(size);
+                    if size != requested {
+                        run.notes.push(format!(
+                            "The window manager set the window to {}x{} physical pixels instead \
+                             of the requested {}x{}; it was measured at that size, which has no \
+                             gate verdict.",
+                            size.0, size.1, requested.0, requested.1
+                        ));
+                    }
+                }
+                eprintln!(
+                    "window: resized to {}x{} before measuring; warming up again",
+                    size.0, size.1
+                );
+                r.window.request_redraw();
+            }
             WindowEvent::Resized(s) if (s.width, s.height) != self.size => {
                 let why = format!(
                     "the window was resized to {}x{} physical pixels during the run",
@@ -223,8 +276,9 @@ impl ApplicationHandler for App<'_> {
     }
 }
 
-/// Runs the windowed capture. Returns an aborted run, never an error, when
-/// no window can be opened (no display), unless an adapter is required.
+/// Runs the windowed capture. Returns an aborted run when no window can be
+/// opened (no display) or the run was abandoned. Fails only when no adapter
+/// is found while `ATLAS_REQUIRE_ADAPTER=1`.
 pub fn run_window(
     scene: &SceneData,
     extent: (u32, u32),
@@ -251,15 +305,20 @@ pub fn run_window(
         scene,
         extent,
         frames,
+        requested: size,
         size,
         running: None,
         result: None,
         run: None,
+        fatal: None,
     };
     if let Err(e) = event_loop.run_app(&mut app) {
         return Ok(ModeRun::aborted(format!(
             "the window event loop failed: {e}"
         )));
+    }
+    if let Some(fatal) = app.fatal {
+        return Err(fatal);
     }
     app.result.unwrap_or_else(|| {
         Ok(ModeRun::aborted(

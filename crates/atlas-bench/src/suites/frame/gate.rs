@@ -165,6 +165,17 @@ pub fn gate_blockers(run: &FrameRun, window: &ModeRun) -> Vec<String> {
             run.buildings
         ));
     }
+    let default_seed = atlas_layout::SyntheticParams::default().seed;
+    if run.seed != default_seed {
+        why.push(format!(
+            "seed {:#018x}; the gate city uses the default seed {default_seed:#018x}",
+            run.seed
+        ));
+    }
+    match window.present_mode.as_deref() {
+        None | Some("unknown") => why.push("present mode unknown".into()),
+        Some(_) => {}
+    }
     if run.frames != atlas_scene::DEFAULT_FRAMES {
         why.push(format!(
             "{} frames; the gate needs the full path of {}",
@@ -509,7 +520,7 @@ mod tests {
     fn run(window: Option<ModeRun>, offscreen: Option<ModeRun>) -> FrameRun {
         FrameRun {
             buildings: GATE_BUILDINGS,
-            seed: 1,
+            seed: atlas_layout::SyntheticParams::default().seed,
             size: GATE_SIZE,
             mode: FrameMode::Both,
             frames: atlas_scene::DEFAULT_FRAMES,
@@ -597,6 +608,8 @@ mod tests {
         let ctx = Context::new("test").unwrap();
         let cases: Vec<Change> = vec![
             Box::new(|r| r.buildings = 999_999),
+            Box::new(|r| r.seed = 5),
+            Box::new(|r| r.window.as_mut().unwrap().present_mode = Some("unknown".into())),
             Box::new(|r| r.frames = 3_599),
             Box::new(|r| r.window.as_mut().unwrap().surface = Some((2560, 1600))),
             Box::new(|r| r.window.as_mut().unwrap().surface = Some((1280, 720))),
@@ -730,7 +743,7 @@ mod tests {
         assert_eq!((gpu.surface_width, gpu.surface_height), (2560, 1440));
         assert_eq!(r.params["software_adapter"], false);
         assert_eq!(r.params["frames"], 3600);
-        assert_eq!(r.params["seed"], "0x0000000000000001");
+        assert_eq!(r.params["seed"], "0xa71a500000000001");
         let back: Report = serde_json::from_str(&r.to_json().unwrap()).unwrap();
         assert_eq!(back, r);
     }
