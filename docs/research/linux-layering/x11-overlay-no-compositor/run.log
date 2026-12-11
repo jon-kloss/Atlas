@@ -1,0 +1,16 @@
+linux_layering: display_server=x11 route=gtk-overlay-copy layout=overlay
+libEGL warning: DRI3 error: Could not get DRI3 device
+libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
+linux_layering: adapter="llvmpipe (LLVM 20.1.2, 256 bits)" backend=Vulkan device_type=Cpu
+linux_layering: frames=22 size=1280x800 avg render_ms=0.24 readback_ms=51.11 copy_ms=2.60 (software renderer, not a measurement)
+linux_layering: frames=32 size=1280x800 avg render_ms=0.27 readback_ms=48.37 copy_ms=2.44 (software renderer, not a measurement)
+linux_layering: self-capture written to docs/research/linux-layering/x11-overlay-no-compositor/self-capture.png
+linux_layering: self-capture 1280x800 scale=1 map=Some([7, 11, 24]) middle=Some([108, 83, 33]) patch=Some([255, 0, 255]) (patch expected [255, 0, 255])
+linux_layering: frames=30 size=1280x800 avg render_ms=0.25 readback_ms=50.30 copy_ms=2.55 (software renderer, not a measurement)
+linux_layering: page received pointerdown 640 100
+linux_layering: frames=30 size=1280x800 avg render_ms=0.24 readback_ms=51.23 copy_ms=2.49 (software renderer, not a measurement)
+linux_layering: page received opaque panel pointerdown
+linux_layering: resized to 1000x700 (logical)
+linux_layering: frames=31 size=1000x700 avg render_ms=0.23 readback_ms=49.85 copy_ms=2.40 (software renderer, not a measurement)
+linux_layering: frames=35 size=1000x700 avg render_ms=0.27 readback_ms=49.91 copy_ms=1.73 (software renderer, not a measurement)
+linux_layering: frames=33 size=1000x700 avg render_ms=0.25 readback_ms=52.03 copy_ms=1.75 (software renderer, not a measurement)

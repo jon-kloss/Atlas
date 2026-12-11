@@ -1,0 +1,22 @@
+linux_layering: display_server=wayland route=gtk-overlay-copy layout=overlay
+libEGL warning: failed to get driver name for fd -1
+
+libEGL warning: MESA-LOADER: failed to retrieve device information
+
+libEGL warning: failed to get driver name for fd -1
+
+MESA: error: ZINK: failed to choose pdev
+libEGL warning: egl: failed to create dri2 screen
+linux_layering: adapter="llvmpipe (LLVM 20.1.2, 256 bits)" backend=Vulkan device_type=Cpu
+linux_layering: frames=21 size=1280x800 avg render_ms=0.22 readback_ms=49.89 copy_ms=2.70 (software renderer, not a measurement)
+linux_layering: frames=32 size=1280x800 avg render_ms=0.24 readback_ms=51.40 copy_ms=2.63 (software renderer, not a measurement)
+linux_layering: self-capture written to docs/research/linux-layering/sway-overlay/self-capture.png
+linux_layering: self-capture 1280x800 scale=1 map=Some([7, 11, 24]) middle=Some([102, 79, 33]) patch=Some([255, 0, 255]) (patch expected [255, 0, 255])
+linux_layering: frames=31 size=1280x800 avg render_ms=0.24 readback_ms=50.35 copy_ms=2.54 (software renderer, not a measurement)
+linux_layering: frames=32 size=1280x800 avg render_ms=0.24 readback_ms=51.93 copy_ms=2.57 (software renderer, not a measurement)
+linux_layering: page received pointerdown 640 100
+linux_layering: page received opaque panel pointerdown
+linux_layering: resized to 1000x700 (logical)
+linux_layering: frames=35 size=1000x700 avg render_ms=0.25 readback_ms=45.39 copy_ms=2.46 (software renderer, not a measurement)
+linux_layering: frames=42 size=1000x700 avg render_ms=0.23 readback_ms=38.60 copy_ms=1.70 (software renderer, not a measurement)
+linux_layering: frames=41 size=1000x700 avg render_ms=0.25 readback_ms=40.30 copy_ms=1.75 (software renderer, not a measurement)

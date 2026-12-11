@@ -231,6 +231,7 @@ dependencies = [
  "atlas-scene",
  "getrandom 0.3.4",
  "glam",
+ "gtk",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",

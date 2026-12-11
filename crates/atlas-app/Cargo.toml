@@ -75,3 +75,8 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 
 [lints]
 workspace = true
+
+# The Linux layering prototype (examples/linux_layering.rs, #120) builds its
+# own GTK widget tree. Same version tao and wry use, so no new crate.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gtk = "0.19.0"
