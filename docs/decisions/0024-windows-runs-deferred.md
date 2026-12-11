@@ -16,7 +16,7 @@ Jon, 2026-12-11: "i think for right now we can just run with this mac testing an
 - The gate report keeps listing every Windows row as **missing**. They are never shown as passing.
 - This does not change the SDD's budgets or platform list. The Windows rows remain owed before 1.0.
 
-## Orchestrator's reading (working assumption, not confirmed by Jon)
+## Orchestrator's reading (confirmed by Jon, 2026-12-11: "yes that's the right reading")
 
 - The M0 go or no-go no longer waits for Windows. It still waits for the input latency row on the Mac (SDD 23.1, bug #50), and it is still Jon's call.
 - Known risk carried forward: the overlay (a transparent web layer over the native map) is unproven on Windows, and so is everything in the shell there. If it fails on Windows later, work built on it in the meantime may need rework. The docked layout (#13) is the fallback.
