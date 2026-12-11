@@ -43,6 +43,9 @@ impl OverlayFacts {
     pub fn line(&self) -> String {
         let mut out = String::from("atlas overlay-check:");
         let mut put = |key: &str, value: &str| {
+            // Keep the report on one line and its quoting unambiguous.
+            let value = value.replace(['\n', '\r'], " ").replace('"', "'");
+            let value = value.as_str();
             if value.contains(' ') || value.is_empty() {
                 let _ = write!(out, " {key}=\"{value}\"");
             } else {
@@ -205,10 +208,14 @@ mod tests {
     #[test]
     fn renderer_failure_is_reported() {
         let mut f = facts();
-        f.renderer_error = Some("no graphics adapter".into());
+        f.renderer_error = Some("no graphics \"adapter\"\nsecond line".into());
         f.decorated = None;
         let line = f.line();
-        assert!(line.contains("renderer=\"no graphics adapter\""), "{line}");
+        assert!(
+            line.contains("renderer=\"no graphics 'adapter' second line\""),
+            "{line}"
+        );
+        assert!(!line.contains('\n'), "{line}");
         assert!(line.contains("window.decorated=unknown"), "{line}");
     }
 

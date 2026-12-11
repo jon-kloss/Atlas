@@ -72,7 +72,11 @@ pub fn run(options: Options) {
         });
 
     let running = Arc::new(AtomicBool::new(true));
-    spawn_waker(app.handle().clone(), running.clone());
+    // Only a moving camera needs frames without events. A still scene is
+    // drawn on window events (resize, expose) only.
+    if !options.no_orbit {
+        spawn_waker(app.handle().clone(), running.clone());
+    }
 
     let mut state: Option<MainThreadState> = None;
     app.run(move |_handle, event| {
@@ -91,7 +95,12 @@ pub fn run(options: Options) {
                 if let Some(s) = state.as_mut() {
                     s.window_event(&event);
                 }
-                if matches!(event, WindowEvent::Destroyed) {
+                // Drop the renderer, and with it the surface, while the
+                // native window still exists.
+                if matches!(
+                    event,
+                    WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed
+                ) {
                     state = None;
                 }
             }
@@ -281,9 +290,21 @@ fn facts(
 
 impl MainThreadState {
     fn frame(&mut self) {
-        if self.stalled {
-            return;
+        if !self.stalled {
+            self.draw();
         }
+        // Report even while stalled, so a run that froze still says why.
+        if let Some(report) = self.report.as_mut() {
+            let secs = report.since.elapsed();
+            if secs >= REPORT_INTERVAL {
+                eprintln!("{}", report.counter.line(secs.as_secs_f64()));
+                report.since = Instant::now();
+                report.counter = FrameCounter::default();
+            }
+        }
+    }
+
+    fn draw(&mut self) {
         if self.orbit {
             let size = self.renderer.size();
             let (min, max) = self.bounds;
@@ -303,12 +324,6 @@ impl MainThreadState {
         );
         if let Some(report) = self.report.as_mut() {
             report.counter.record(&stats);
-            let secs = report.since.elapsed();
-            if secs >= REPORT_INTERVAL {
-                eprintln!("{}", report.counter.line(secs.as_secs_f64()));
-                report.since = Instant::now();
-                report.counter = FrameCounter::default();
-            }
         }
     }
 
@@ -318,7 +333,11 @@ impl MainThreadState {
             WindowEvent::ScaleFactorChanged { new_inner_size, .. } => Some(*new_inner_size),
             _ => None,
         };
-        if let Some(size) = new_size {
+        // A move between displays sends ScaleFactorChanged and then Resized
+        // with the same size: act on the first only.
+        if let Some(size) = new_size.filter(|s| {
+            self.stalled || self.renderer.size() != PhysicalSize::new(s.width, s.height)
+        }) {
             self.renderer
                 .resize(PhysicalSize::new(size.width, size.height));
             self.camera.set_viewport(size.width, size.height);
