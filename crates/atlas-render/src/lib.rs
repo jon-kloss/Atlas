@@ -2,11 +2,13 @@
 //!
 //! - A [`MapCamera`] that keeps world positions in 64-bit floats and hands the
 //!   GPU a camera-relative 32-bit view-projection matrix (SDD 18.5).
-//! - [`BuildingInstance`], a 32-byte per-instance record carrying two sets of
-//!   colour and height so a lens switch blends on the GPU.
+//! - [`BuildingInstance`], a 40-byte per-instance record carrying two sets of
+//!   colour and height so a lens switch blends on the GPU, plus the shape and
+//!   badge flags, the floor strip and the pick id.
 //! - [`Renderer`], which opens a wgpu device on any window that provides raw
 //!   window and display handles (or renders offscreen) and draws batches of
-//!   instanced box buildings and rectangular blocks (merged blocks and
+//!   instanced buildings in the seven shapes of SDD 4.1 (one draw per batch,
+//!   with that batch's shape mesh) and rectangular blocks (merged blocks and
 //!   plates, [`BlockInstance`]) over the ground plane.
 //!
 //! The library never names a windowing crate: the desktop shell passes a Tauri
@@ -18,9 +20,13 @@ mod instance;
 mod renderer;
 mod surface_state;
 
+/// The building shapes, from `atlas-scene`: [`BuildingBatch::shape`] names one.
+pub use atlas_scene::Shape;
 pub use camera::MapCamera;
 pub use camera::camera_relative;
-pub use instance::{BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, pack_rgba};
+pub use instance::{
+    BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
+};
 pub use renderer::{
     AcquiredSurface, BufferId, BuildingBatch, FrameSkip, FrameStats, PhysicalSize, PresentFrame,
     PresentModePref, RenderError, RenderTarget, RenderWindow, Renderer, RendererOptions,

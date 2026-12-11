@@ -1,0 +1,294 @@
+//! The wgpu renderer: device, surface or offscreen target, pipelines and the
+//! per-frame encode.
+//!
+//! - `device`: adapter, device and limits ([`Renderer::new`]).
+//! - `target`: window surface or offscreen texture, depth, resize, acquire
+//!   and present, [`SurfaceLink`].
+//! - `frame`: [`BuildingBatch`], the per-frame encode, [`FrameStats`].
+//! - `buffers`: instance buffers and [`BufferId`].
+//! - `timing`: GPU timestamp queries.
+//! - `mesh`: the shape meshes in one vertex and index buffer.
+//! - `passes::scene`: the map pass, its pipelines and uniforms.
+
+mod buffers;
+mod device;
+mod frame;
+mod mesh;
+mod passes;
+mod target;
+mod timing;
+
+use std::fmt;
+
+use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
+
+pub use buffers::BufferId;
+pub use frame::{BuildingBatch, FrameSkip, FrameStats};
+pub use target::{AcquiredSurface, PresentFrame, RenderTarget, SurfaceLink};
+
+use buffers::InstanceBuffer;
+use passes::scene::ScenePass;
+use target::Target;
+use timing::GpuTimer;
+
+/// Anything the renderer can draw into: a Tauri window, a winit window, or
+/// any other type that hands out raw window and display handles.
+pub trait RenderWindow:
+    HasWindowHandle + HasDisplayHandle + fmt::Debug + Send + Sync + 'static
+{
+}
+
+impl<T> RenderWindow for T where
+    T: HasWindowHandle + HasDisplayHandle + fmt::Debug + Send + Sync + 'static
+{
+}
+
+/// A surface size in physical pixels. Never a logical size: HiDPI scaling
+/// must not change the measured surface (decision 0002).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhysicalSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl PhysicalSize {
+    #[must_use]
+    pub const fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+
+    pub(super) fn is_empty(self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+}
+
+/// Requested display sync.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresentModePref {
+    /// Wait for the display: `Fifo`, which every surface supports.
+    #[default]
+    Vsync,
+    /// Do not wait: the first of `Immediate`, `Mailbox`, `Fifo` the surface
+    /// offers.
+    NoVsync,
+}
+
+impl PresentModePref {
+    fn choose(self, available: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+        use wgpu::PresentMode as P;
+        let order: &[P] = match self {
+            Self::Vsync => &[P::Fifo],
+            Self::NoVsync => &[P::Immediate, P::Mailbox, P::Fifo],
+        };
+        order
+            .iter()
+            .copied()
+            .find(|m| available.contains(m))
+            .unwrap_or(P::Fifo)
+    }
+}
+
+/// Renderer options.
+#[derive(Clone, Copy, Debug)]
+pub struct RendererOptions {
+    pub present_mode: PresentModePref,
+    pub power_preference: wgpu::PowerPreference,
+    /// Backends to try. The `WGPU_BACKEND` environment variable overrides it.
+    pub backends: wgpu::Backends,
+    /// Time the map pass on the GPU with timestamp queries, when the adapter
+    /// offers `Features::TIMESTAMP_QUERY` (see
+    /// [`Renderer::gpu_timing_supported`]). Read with
+    /// [`Renderer::finish_frame`]. Off by default.
+    pub gpu_timing: bool,
+}
+
+impl Default for RendererOptions {
+    fn default() -> Self {
+        Self {
+            present_mode: PresentModePref::Vsync,
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            backends: wgpu::Backends::all(),
+            gpu_timing: false,
+        }
+    }
+}
+
+/// Why the renderer could not start or read back.
+#[derive(Debug)]
+pub enum RenderError {
+    CreateSurface(wgpu::CreateSurfaceError),
+    NoAdapter(wgpu::RequestAdapterError),
+    RequestDevice(wgpu::RequestDeviceError),
+    /// The surface reports no usable texture format for this adapter.
+    UnsupportedSurface,
+    /// [`Renderer::read_pixels`] was called on a window target.
+    NotOffscreen,
+    /// Mapping the read-back buffer failed.
+    ReadBack(String),
+    /// Waiting for the GPU failed.
+    Poll(String),
+    /// The requested target is larger than the adapter allows.
+    TargetTooLarge {
+        requested: PhysicalSize,
+        /// The adapter's `max_texture_dimension_2d`.
+        max: u32,
+    },
+}
+
+impl fmt::Display for RenderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CreateSurface(e) => write!(f, "could not create the window surface: {e}"),
+            Self::NoAdapter(e) => write!(f, "no graphics adapter: {e}"),
+            Self::RequestDevice(e) => write!(f, "could not open the graphics device: {e}"),
+            Self::UnsupportedSurface => f.write_str("the surface offers no texture format"),
+            Self::NotOffscreen => f.write_str("read_pixels needs an offscreen target"),
+            Self::ReadBack(e) => write!(f, "pixel read-back failed: {e}"),
+            Self::Poll(e) => write!(f, "waiting for the GPU failed: {e}"),
+            Self::TargetTooLarge { requested, max } => write!(
+                f,
+                "target {}x{} exceeds the adapter limit of {max} pixels per side",
+                requested.width, requested.height
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RenderError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::CreateSurface(e) => Some(e),
+            Self::NoAdapter(e) => Some(e),
+            Self::RequestDevice(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+/// The renderer. Create one per window (or one offscreen), upload instance
+/// buffers, then call [`Renderer::render`] whenever something changed.
+pub struct Renderer {
+    instance: wgpu::Instance,
+    adapter_info: wgpu::AdapterInfo,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    target: Target,
+    size: PhysicalSize,
+    /// The adapter's `max_texture_dimension_2d`.
+    max_dimension: u32,
+    present_mode: Option<wgpu::PresentMode>,
+    /// The surface texture format and alpha mode configured, `None` offscreen.
+    surface_format: Option<wgpu::TextureFormat>,
+    alpha_mode: Option<wgpu::CompositeAlphaMode>,
+    /// The format pipelines render into (the sRGB view of the surface).
+    color_format: wgpu::TextureFormat,
+    depth_view: wgpu::TextureView,
+    /// The map pass: pipelines, uniforms, mesh.
+    scene: ScenePass,
+    encode_srgb: bool,
+    buffers: Vec<Option<InstanceBuffer>>,
+    /// Bumped on every upload so a stale [`BufferId`] never names a reused slot.
+    next_generation: u32,
+    lens_blend: f32,
+    gpu_timer: Option<GpuTimer>,
+    /// Frames drawn so far (skipped frames are not counted).
+    frames_drawn: u64,
+}
+
+impl fmt::Debug for Renderer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Renderer")
+            .field("adapter", &self.adapter_info.name)
+            .field("backend", &self.adapter_info.backend)
+            .field("size", &self.size)
+            .field("present_mode", &self.present_mode)
+            .finish_non_exhaustive()
+    }
+}
+impl Renderer {
+    /// The adapter in use, for benchmark reports.
+    #[must_use]
+    pub fn adapter_info(&self) -> &wgpu::AdapterInfo {
+        &self.adapter_info
+    }
+
+    /// The present mode actually configured, or `None` offscreen.
+    #[must_use]
+    pub fn present_mode(&self) -> Option<wgpu::PresentMode> {
+        self.present_mode
+    }
+
+    /// The surface texture format configured, or `None` offscreen. The
+    /// pipelines may render into an sRGB view of it, see
+    /// [`Renderer::color_format`].
+    #[must_use]
+    pub fn surface_format(&self) -> Option<wgpu::TextureFormat> {
+        self.surface_format
+    }
+
+    /// The surface alpha mode configured, or `None` offscreen. `Opaque`
+    /// whenever the surface offers it; `Auto` means wgpu chose.
+    #[must_use]
+    pub fn alpha_mode(&self) -> Option<wgpu::CompositeAlphaMode> {
+        self.alpha_mode
+    }
+
+    /// Current target size in physical pixels.
+    #[must_use]
+    pub fn size(&self) -> PhysicalSize {
+        self.size
+    }
+
+    /// The adapter's largest texture side, in pixels.
+    #[must_use]
+    pub fn max_texture_dimension(&self) -> u32 {
+        self.max_dimension
+    }
+
+    /// The colour format the pipelines render into.
+    #[must_use]
+    pub fn color_format(&self) -> wgpu::TextureFormat {
+        self.color_format
+    }
+
+    /// Lens blend factor: 0.0 draws set `a` of every instance, 1.0 set `b`.
+    pub fn set_lens_blend(&mut self, blend: f32) {
+        self.lens_blend = blend.clamp(0.0, 1.0);
+    }
+
+    #[must_use]
+    pub fn lens_blend(&self) -> f32 {
+        self.lens_blend
+    }
+}
+
+pub(super) fn log_error(message: &str) {
+    // No logging dependency yet; stderr is enough for the M0 renderer.
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("atlas-render: {message}");
+    #[cfg(target_arch = "wasm32")]
+    web_sys::console::error_1(&format!("atlas-render: {message}").into());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn present_mode_choice() {
+        use wgpu::PresentMode as P;
+        assert_eq!(
+            PresentModePref::Vsync.choose(&[P::Immediate, P::Fifo]),
+            P::Fifo
+        );
+        assert_eq!(
+            PresentModePref::NoVsync.choose(&[P::Fifo, P::Mailbox]),
+            P::Mailbox
+        );
+        assert_eq!(
+            PresentModePref::NoVsync.choose(&[P::Fifo, P::Mailbox, P::Immediate]),
+            P::Immediate
+        );
+        assert_eq!(PresentModePref::NoVsync.choose(&[P::Fifo]), P::Fifo);
+    }
+}

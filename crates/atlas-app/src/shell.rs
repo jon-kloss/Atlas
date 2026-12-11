@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use atlas_bench::suites::input::FrameSpan;
 use atlas_render::{
     AcquiredSurface, BuildingBatch, FrameSkip, FrameStats, MapCamera, PhysicalSize,
-    PresentModePref, RenderTarget, Renderer, RendererOptions, SurfaceLink,
+    PresentModePref, RenderTarget, Renderer, RendererOptions, Shape, SurfaceLink,
 };
 use tauri::utils::config::{Csp, WindowConfig};
 use tauri::webview::{Color, PageLoadEvent, PageLoadPayload, WebviewBuilder};
@@ -732,6 +732,7 @@ fn setup(
                         buffer,
                         origin: *origin,
                         instances: range.clone(),
+                        shape: Shape::Tower,
                     })
                     .collect()
             });

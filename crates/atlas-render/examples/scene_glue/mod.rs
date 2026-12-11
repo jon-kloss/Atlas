@@ -12,8 +12,8 @@ use atlas_render::{
     pack_rgba,
 };
 use atlas_scene::{
-    BatchKind, BlockRecord, SHAPE_COUNT, SceneData, SceneInput, Selection, View, synthetic_input,
-    synthetic_unit_count,
+    BatchKind, BlockRecord, BuildingRecord, SHAPE_COUNT, SceneData, SceneInput, Selection, Shape,
+    View, synthetic_input, synthetic_unit_count,
 };
 use glam::{DVec2, DVec3};
 
@@ -62,15 +62,16 @@ pub fn scene_of(city: &atlas_layout::City, seed: u64, tree: TileTree) -> SceneDa
     )
 }
 
-/// Bytes of every instance array of a scene (32 per record). Leaves out the
-/// one placeholder record the renderer uploads for each empty array.
+/// Bytes of every instance array of a scene on the GPU: 40 per building
+/// record, 36 per block or plate. Leaves out the one placeholder record the
+/// renderer uploads for each empty array.
 pub fn instance_bytes(scene: &SceneData) -> u64 {
-    (scene.building_count()
-        + scene.module_blocks.len()
+    let blocks = scene.module_blocks.len()
         + scene.district_blocks.len()
         + scene.district_plates.len()
-        + scene.module_plates.len()) as u64
-        * 32
+        + scene.module_plates.len();
+    (scene.building_count() * size_of::<BuildingInstance>() + blocks * size_of::<BlockInstance>())
+        as u64
 }
 
 /// The scene's arrays on the GPU: one building buffer per shape.
@@ -92,6 +93,13 @@ pub fn heat(height: f32) -> u32 {
     pack_rgba(mix(30.0, 255.0), mix(60.0, 140.0), mix(160.0, 20.0), 255)
 }
 
+/// The renderer's flags word of a scene record: its shape (also given by the
+/// array it is in) and its badge bits.
+pub fn building_flags(b: &BuildingRecord) -> u32 {
+    let shape = Shape::from_u8(b.shape).unwrap_or(Shape::Tower);
+    BuildingInstance::flags_for(shape, (b.flags & 0xFF) as u8)
+}
+
 fn blocks(records: &[BlockRecord], plates: bool) -> Vec<BlockInstance> {
     records
         .iter()
@@ -102,13 +110,15 @@ fn blocks(records: &[BlockRecord], plates: bool) -> Vec<BlockInstance> {
             height_b: b.height,
             color_a: b.color,
             color_b: if plates { b.color } else { heat(b.height) },
+            // Pick ids for blocks and plates come with picking (#109).
+            id: 0,
         })
         .collect()
 }
 
 impl SceneGpu {
-    /// Uploads every array once. Lens set b colours by height. Shapes look
-    /// alike until the renderer draws them (#104).
+    /// Uploads every array once. Lens set b colours by height. The pick id
+    /// is the file index plus one (0 is "nothing"); floor strips come with #107.
     pub fn upload(renderer: &mut Renderer, scene: &SceneData) -> SceneGpu {
         let buildings = scene.buildings.each_ref().map(|records| {
             let instances: Vec<BuildingInstance> = records
@@ -120,7 +130,9 @@ impl SceneGpu {
                     height_b: b.height,
                     color_a: b.color,
                     color_b: heat(b.height),
-                    flags: 0,
+                    flags: building_flags(b),
+                    strip: 0,
+                    id: b.file + 1,
                 })
                 .collect();
             renderer.upload_instances(&instances)
@@ -154,6 +166,10 @@ impl SceneGpu {
                 buffer,
                 origin: DVec3::from_array(b.origin),
                 instances: b.range.start..b.range.end,
+                shape: match b.kind {
+                    BatchKind::Buildings(shape) => shape,
+                    _ => Shape::Tower,
+                },
             });
         }
     }
