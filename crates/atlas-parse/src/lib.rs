@@ -31,6 +31,43 @@ pub struct ParseOutput {
     pub timed_out: bool,
     /// False when the language has no grammar in M0; nothing was parsed.
     pub parsed: bool,
+    /// Bracket nesting deeper than [`MAX_NESTING`]: the file was not parsed
+    /// (`parsed` is false, no symbols). See [`max_nesting`].
+    pub too_deep: bool,
+}
+
+/// Deepest bracket nesting a file may have and still be parsed.
+///
+/// tree-sitter's C code releases its parse stack recursively (`stack_node_release`
+/// in `stack.c`), one native frame per level of an ambiguous nesting such as
+/// `{a:{a:{a:...`. A few tens of thousands of levels overflow a 2 MiB thread
+/// stack and abort the whole process (issue #38); no tree-sitter option bounds
+/// it. Real code nests a few dozen levels, so files beyond this cap are
+/// reported as failed instead. 2,000 is about 10x below the measured crash
+/// point on a 2 MiB stack.
+pub const MAX_NESTING: usize = 2_000;
+
+/// Largest bracket nesting depth in `bytes`, counting `(`, `[` and `{` as
+/// opens and `)`, `]` and `}` as closes (floored at zero). Strings and
+/// comments are not understood, so this can over-count: a valid file with
+/// [`MAX_NESTING`] or more unmatched brackets inside strings or comments is
+/// skipped too. Only bracket nesting is guarded: the other deep shapes tried
+/// (nested JSX tags, `a<` chains, `else if` chains, long operator and ternary
+/// chains, 3,000 Python indent levels) did not crash at 60,000 repeats on a
+/// 2 MiB stack. One pass, no recursion, no allocation.
+pub fn max_nesting(bytes: &[u8]) -> usize {
+    let (mut depth, mut max) = (0usize, 0usize);
+    for &b in bytes {
+        match b {
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
 }
 
 /// Per-thread parser state: one [`Parser`] and one [`QueryCursor`], reused for
@@ -42,6 +79,10 @@ pub struct ThreadCtx<'q> {
     current: Option<Lang>,
     /// Wall-clock limit for parsing one file.
     pub timeout: Duration,
+    /// Deepest bracket nesting parsed; deeper files are reported `too_deep`.
+    /// This cap is the only guard for callers that do not use [`parse_all`]
+    /// (which also gives its workers an 8 MiB stack); `usize::MAX` removes it.
+    pub max_nesting: usize,
 }
 
 /// Default per-file parse limit.
@@ -55,6 +96,7 @@ impl<'q> ThreadCtx<'q> {
             cursor: QueryCursor::new(),
             current: None,
             timeout: DEFAULT_TIMEOUT,
+            max_nesting: MAX_NESTING,
         }
     }
 
@@ -72,6 +114,10 @@ impl<'q> ThreadCtx<'q> {
                 return out;
             }
             self.current = Some(lang);
+        }
+        if max_nesting(bytes) > self.max_nesting {
+            out.too_deep = true;
+            return out;
         }
         out.parsed = true;
 
