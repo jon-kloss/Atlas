@@ -44,6 +44,8 @@ jobs:
       - run: cargo test --locked -p atlas-render --test offscreen -- --nocapture
       # Smoke test only (decision 0011): proves the harness runs; never gates on timing.
       - run: cargo run --locked --release -p atlas-bench -- selftest --host-label ci --out target/reports
+      # Smoke test only: parses this repository, which is not the pinned linux commit, so no budget applies.
+      - run: cargo run --locked --release -p atlas-bench -- index --host-label ci --repo . --out target/reports
       - uses: actions/upload-artifact@v7
         with:
           name: bench-selftest-${{ matrix.os }}
