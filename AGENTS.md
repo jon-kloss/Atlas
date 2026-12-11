@@ -97,6 +97,8 @@ Whoever adds or changes a command updates this table in the same pull request.
 
 **Merge-keeper session** (decision 0018): keeps open story pull requests up to date with `main` by merging `main` in (never rebasing or force-pushing), resolves conflicts in shared configuration files, checks CI, and tells the orchestrator when a pull request is READY TO MERGE. It never merges and does not touch story logic. If it pushes a merge commit to your branch while you are still working, pull before you push.
 
+**Bug-fix session** (decision 0021): one at a time, a fresh session per bug, only for issues labelled `type:bug`. Reproduce first, make the smallest fix, add a regression test, then follow steps 6 to 8 of the implementation workflow.
+
 **Message formats** (short, structured):
 
 - **SIGN-OFF REQUEST** `#N`: proposed change, reason, impact on scope, tests and other stories.

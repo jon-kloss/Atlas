@@ -26,6 +26,8 @@ Functional testing (decision 0020: a fresh session per batch, titled `Atlas test
 
 Merge keeper: `session_014AC4RADZFphwGCq72b5tkw` (sonnet), decision 0018. Message it after every STORY COMPLETE and every merge; it also sweeps hourly through a scheduled task. It reports READY TO MERGE; the orchestrator still reviews and merges.
 
+Bug lane (decision 0021): one fresh bug-fix session at a time, beside the three story sessions. Current: #20 in `session_014AC4RCvxTDqwdatCKozvGs` (haiku), branch `story/20-bound-label-error`. An hourly scheduled task ("Atlas bug lane sweep") wakes the orchestrator to start the next unassigned ready bug.
+
 ## Merged
 
 - #2 Workspace scaffold, licence, CI: PR #17, squash-merged 2026-12-11 as 0043753. CI green on three systems plus licence check. Review: five nits, four fixed, one declined with reason (toolchain version in two places).
@@ -33,7 +35,6 @@ Merge keeper: `session_014AC4RADZFphwGCq72b5tkw` (sonnet), decision 0018. Messag
 
 ## Ready, not started
 
-- #20 (bug, haiku, size S, low priority): unbounded host label echoed in atlas-bench error. Schedule when a slot is free.
 - #9 File walk: start when a slot frees (three implementation sessions at most). #11 takes priority as soon as #6 merges.
 
 ## Waiting on Jon
@@ -63,6 +64,7 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 ## Last decisions
 
 - 2026-12-11: decisions 0001 to 0015 (see `docs/decisions/`).
+- 2026-12-11: decision 0021: bug lane (fresh session per bug, hourly sweep) at Jon's request.
 - 2026-12-11: decision 0020: session titles match their ticket; fresh session per story and per test batch; archive when done.
 - 2026-12-11: decision 0019: sessions never wait for Jon; the orchestrator answers with best effort, logs assumptions in QUESTIONS.md, and goes to Jon only with no basis for an answer.
 - 2026-12-11: decision 0018: merge-keeper session added at Jon's request.
