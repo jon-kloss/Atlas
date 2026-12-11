@@ -248,9 +248,9 @@ pub struct FrameSpan {
     pub acquire_ms: f64,
     /// Uniforms, encoding and submit, ms.
     pub encode_ms: f64,
-    /// Presenting, ms (with `--surface-thread`: handing the frame over).
+    /// Presenting, ms (with the swap-chain thread: handing the frame over).
     pub present_ms: f64,
-    /// `--surface-thread` (#50): time the swap-chain thread waited for this
+    /// With the swap-chain thread (#50): time the swap-chain thread waited for this
     /// pass's texture, off the main thread, ms. Zero without it.
     #[serde(default)]
     pub surface_acquire_ms: f64,
@@ -315,6 +315,9 @@ pub struct InputRun {
     pub run_secs: f64,
     /// The surface's present mode (`Fifo` is vsync), when a renderer ran.
     pub present_mode: Option<String>,
+    /// Whether the swap-chain thread acquired and presented (`on`), or why
+    /// not (`off: ...`, `lost: ...`); decision 0025.
+    pub surface_thread: Option<String>,
     /// `--input-present-mode` as given (`vsync` for a gate run).
     pub input_present_mode: String,
     /// Non-default run options, one short slug each (`no-vsync`). Empty for
@@ -483,6 +486,7 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
         "min_events_for_verdict": MIN_EVENTS,
         "offset_window_ms": WINDOW_MS,
         "present_mode": run.present_mode,
+        "surface_thread": run.surface_thread,
         "input_present_mode": run.input_present_mode,
         "diagnostic": run.diagnostic,
         "transports": per_transport,
@@ -553,7 +557,7 @@ const DIAGNOSTIC_NOTE: &str = "Diagnostics (#50), no verdicts. main_loop.<transp
     converted to the Rust clock, to the enqueue) the main thread spent inside a render-loop pass, \
     ms; acquire_overlap is the part inside acquire; outside_frame is the rest of the span. If \
     the main thread being busy explains the latency, frame_overlap is most of it. \
-    surface_acquire.<transport>: with --surface-thread, the swap-chain thread's wait for each \
+    surface_acquire.<transport>: with the swap-chain thread (the default; params.surface_thread), the swap-chain thread's wait for each \
     texture, off the main thread, ms (acquire is then near zero on the main thread). \
     process_wait.<transport>.<source>: from the transport's own thread receiving the event to the \
     main thread enqueueing it, ms, for events received off the main thread (the websocket \
@@ -1018,6 +1022,7 @@ mod tests {
             frames_drawn: 1_800,
             run_secs: 30.0,
             present_mode: Some("Fifo".into()),
+            surface_thread: Some("on".into()),
             input_present_mode: "vsync".into(),
             diagnostic: Vec::new(),
         }
@@ -1255,6 +1260,7 @@ mod tests {
             Verdict::NoBudget
         );
         assert_eq!(r.params["present_mode"], "Fifo");
+        assert_eq!(r.params["surface_thread"], "on");
         assert!(r.notes.iter().any(|n| n.starts_with("Diagnostics (#50)")));
         // Clock error can make an estimate negative: a zero-length span, never
         // a negative remainder.

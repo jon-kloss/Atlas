@@ -1,4 +1,4 @@
-//! The swap-chain thread (#50, `--surface-thread`, opt-in).
+//! The swap-chain thread (#50; the default since decision 0025, `--no-surface-thread` turns it off).
 //!
 //! With vsync, getting the next surface texture waits for the display
 //! (CAMetalLayer `nextDrawable` on Metal, the frame-latency waitable on

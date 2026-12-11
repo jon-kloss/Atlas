@@ -72,10 +72,12 @@ pub struct Options {
     pub frames: Option<u32>,
     /// `--input-present-mode` (`--bench input` only, diagnostic, #50).
     pub input_present_mode: InputPresentMode,
-    /// `--surface-thread` (#50, opt-in): acquire and present the map's
-    /// surface on their own thread, so the main thread never waits for the
-    /// display.
-    pub surface_thread: bool,
+    /// The swap-chain thread (#50, decision 0025): acquire and present the
+    /// map's surface on their own thread, so the main thread never waits for
+    /// the display. `None` is the default (on); `--no-surface-thread` gives
+    /// `Some(false)` (diagnostic), `--surface-thread` `Some(true)` (the
+    /// default, still accepted).
+    pub surface_thread: Option<bool>,
     /// `--synthetic-rate N`: synthetic events per second (`--bench input`,
     /// diagnostic when not the default, #50).
     pub synthetic_rate: Option<u32>,
@@ -115,13 +117,20 @@ impl InputPresentMode {
 }
 
 impl Options {
+    /// Whether the map acquires and presents on the swap-chain thread: the
+    /// default (decision 0025) unless `--no-surface-thread`.
+    #[must_use]
+    pub fn uses_surface_thread(&self) -> bool {
+        self.surface_thread.unwrap_or(true)
+    }
+
     /// The non-default options of an input bench run, one slug each (#50).
     /// A run with any is a diagnostic run, never a gate run.
     #[must_use]
     pub fn diagnostic_slugs(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if self.surface_thread {
-            out.push("thread".to_owned());
+        if !self.uses_surface_thread() {
+            out.push("nosurf".to_owned());
         }
         if self.input_present_mode != InputPresentMode::Vsync {
             out.push(self.input_present_mode.as_str().to_owned());
@@ -165,7 +174,7 @@ impl Default for Options {
             seed: None,
             frames: None,
             input_present_mode: InputPresentMode::Vsync,
-            surface_thread: false,
+            surface_thread: None,
             synthetic_rate: None,
             no_catch_up: false,
         }
@@ -177,10 +186,10 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                  [--layout auto|overlay|docked] [--debug-opaque-page]
                  [--self-test-capture]
                  [--transport invoke|post-message|websocket] [--buildings N]
-                 [--surface-thread]
+                 [--no-surface-thread]
        atlas-app --bench input --host-label <label> [--out <dir>]
                  [--real-secs N] [--synthetic N] [--buildings N] [--layering ...]
-                 [--input-present-mode vsync|no-vsync] [--surface-thread]
+                 [--input-present-mode vsync|no-vsync] [--no-surface-thread]
                  [--synthetic-rate N] [--no-catch-up]
        atlas-app --bench shell-frame --host-label <label> [--buildings N]
                  [--seed S] [--frames N] [--out <dir>] [--layering child|content]
@@ -206,12 +215,15 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
   --transport T           how the web layer forwards input: invoke (default,
                           Tauri IPC over fetch), post-message (Tauri IPC over
                           postMessage) or websocket (local socket, opt-in)
-  --surface-thread        get and present the map's frames on their own
-                          thread so the main thread, which receives the
-                          forwarded input, never waits for the display
-                          (opt-in, #50; with --bench input the report is a
-                          diagnostic run, <label>-input-thread.json,
-                          which the gate ignores)
+  --no-surface-thread     get and present the map's frames on the main
+                          thread instead of their own thread (diagnostic: by
+                          default a swap-chain thread does it so the main
+                          thread, which receives the forwarded input, never
+                          waits for the display, #50; with --bench input the
+                          report is a diagnostic run,
+                          <label>-input-nosurf.json, which the gate
+                          ignores). --surface-thread, the default, is still
+                          accepted
   --buildings N           draw the tiled synthetic city with N buildings, at
                           most 100,000,000 (default: a 20,000-building demo;
                           1,000,000 in bench)
@@ -317,7 +329,15 @@ impl Options {
                 }
 
                 "--overlay-check" => options.overlay_check = true,
-                "--surface-thread" => options.surface_thread = true,
+                "--surface-thread" | "--no-surface-thread" => {
+                    let on = arg == "--surface-thread";
+                    if options.surface_thread.is_some_and(|was| was != on) {
+                        return Err(
+                            "--surface-thread and --no-surface-thread contradict each other".into(),
+                        );
+                    }
+                    options.surface_thread = Some(on);
+                }
                 "--no-catch-up" => options.no_catch_up = true,
                 "--synthetic-rate" => {
                     let n = number(&value(&mut args, arg)?, arg)?;
@@ -423,7 +443,10 @@ fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
                     "--input-present-mode",
                     options.input_present_mode != InputPresentMode::Vsync,
                 ),
-                ("--surface-thread", options.surface_thread),
+                (
+                    "--surface-thread or --no-surface-thread",
+                    options.surface_thread.is_some(),
+                ),
                 ("--synthetic-rate", options.synthetic_rate.is_some()),
                 ("--no-catch-up", options.no_catch_up),
             ] {
@@ -580,7 +603,7 @@ mod tests {
             "input",
             "--host-label",
             "m",
-            "--surface-thread",
+            "--no-surface-thread",
             "--input-present-mode",
             "no-vsync",
             "--synthetic-rate",
@@ -589,42 +612,54 @@ mod tests {
         ])
         .unwrap();
         let variant = o.diagnostic_slugs().join("-");
-        assert_eq!(variant, "thread-no-vsync-r10000-nocatchup");
+        assert_eq!(variant, "nosurf-no-vsync-r10000-nocatchup");
         let mut r = atlas_bench::Context::new("m").unwrap().new_report("input");
         r.host_label = "m".into();
         let dir = std::env::temp_dir().join(format!("atlas-args-variant-{}", std::process::id()));
         let path = r.write_variant(&dir, Some(&variant)).unwrap();
-        assert!(path.ends_with("m-input-thread-no-vsync-r10000-nocatchup.json"));
+        assert!(path.ends_with("m-input-nosurf-no-vsync-r10000-nocatchup.json"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn surface_thread_flag() {
-        assert!(!Options::default().surface_thread);
-        let o = parse(&["--surface-thread"]).unwrap();
-        assert!(o.surface_thread);
-        assert!(o.diagnostic_slugs().contains(&"thread".to_owned()));
-        let both = parse(&[
-            "--bench",
-            "input",
-            "--host-label",
-            "m",
-            "--surface-thread",
-            "--input-present-mode",
-            "no-vsync",
-        ])
-        .unwrap();
-        assert_eq!(both.diagnostic_slugs(), ["thread", "no-vsync"]);
+    fn surface_thread_is_the_default_and_can_be_turned_off() {
+        let d = Options::default();
+        assert!(d.uses_surface_thread());
+        assert!(d.diagnostic_slugs().is_empty());
+        let bench = ["--bench", "input", "--host-label", "m"];
+        let with = |extra: &[&str]| {
+            let mut v = bench.to_vec();
+            v.extend_from_slice(extra);
+            parse(&v)
+        };
+        // The default run is the gate run.
+        let o = with(&[]).unwrap();
+        assert!(o.uses_surface_thread());
+        assert!(o.diagnostic_slugs().is_empty());
+        // --surface-thread is still accepted and changes nothing.
+        let o = with(&["--surface-thread"]).unwrap();
+        assert!(o.uses_surface_thread());
+        assert!(o.diagnostic_slugs().is_empty());
+        // Turned off: a diagnostic run.
+        let o = with(&["--no-surface-thread", "--input-present-mode", "no-vsync"]).unwrap();
+        assert!(!o.uses_surface_thread());
+        assert_eq!(o.diagnostic_slugs(), ["nosurf", "no-vsync"]);
         assert!(
-            parse(&[
-                "--bench",
-                "shell-frame",
-                "--host-label",
-                "m",
-                "--surface-thread"
-            ])
-            .is_err()
+            !parse(&["--no-surface-thread"])
+                .unwrap()
+                .uses_surface_thread()
         );
+        assert!(
+            parse(&["--surface-thread", "--no-surface-thread"])
+                .unwrap_err()
+                .contains("contradict")
+        );
+        // The shell-frame bench never uses it, so neither flag applies.
+        for flag in ["--surface-thread", "--no-surface-thread"] {
+            assert!(parse(&["--bench", "shell-frame", "--host-label", "m", flag]).is_err());
+        }
+        // Not a bench-only flag.
+        assert!(parse(&["--surface-thread", "--overlay-check"]).is_ok());
     }
 
     #[test]
