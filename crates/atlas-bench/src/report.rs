@@ -389,6 +389,14 @@ mod tests {
     }
 
     #[test]
+    fn control_characters_stay_bounded() {
+        let label = "\u{1}".repeat(100_000);
+        let msg = format!("{:#}", validate_host_label(&label).unwrap_err());
+        assert!(msg.len() < 1024, "{} bytes", msg.len());
+        assert!(msg.contains("(100000 characters in total)"), "{msg}");
+    }
+
+    #[test]
     fn short_invalid_label_is_echoed_in_full() {
         let msg = format!("{:#}", validate_host_label("Bad Label!").unwrap_err());
         assert!(msg.contains(r#"invalid host label "Bad Label!":"#), "{msg}");
