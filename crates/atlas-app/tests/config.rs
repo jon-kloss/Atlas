@@ -1,0 +1,235 @@
+//! Checks on `tauri.conf.json` and `ui/` that keep the web layer safe and the
+//! map out of the webview (SDD 18.8, story #11).
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+fn crate_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn config() -> Value {
+    let text =
+        std::fs::read_to_string(crate_dir().join("tauri.conf.json")).expect("read tauri.conf.json");
+    serde_json::from_str(&text).expect("tauri.conf.json is JSON")
+}
+
+fn main_window(config: &Value) -> &Value {
+    let windows = config["app"]["windows"].as_array().expect("app.windows");
+    assert_eq!(windows.len(), 1, "exactly one window (SDD 18.8)");
+    let w = &windows[0];
+    assert_eq!(w["label"], "main");
+    w
+}
+
+#[test]
+fn one_transparent_decorated_window_created_by_the_shell() {
+    let config = config();
+    let w = main_window(&config);
+    assert_eq!(
+        w["transparent"], true,
+        "the webview layer must be transparent"
+    );
+    assert_ne!(w["decorations"], false, "window decorations stay on");
+    // The shell creates the window itself so it controls the order of the
+    // map surface and the webview.
+    assert_eq!(w["create"], false);
+    assert!(
+        w.get("url").is_none(),
+        "the window loads the bundled app, never a set URL"
+    );
+}
+
+fn csp_directives(csp: &str) -> Vec<(String, Vec<String>)> {
+    csp.split(';')
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(|d| {
+            let mut parts = d.split_whitespace();
+            let name = parts.next().unwrap().to_owned();
+            (name, parts.map(str::to_owned).collect())
+        })
+        .collect()
+}
+
+fn assert_strict_csp(csp: &str, allowed_extra: &[&str]) {
+    let directives = csp_directives(csp);
+    let get = |name: &str| {
+        directives
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(get("default-src"), Some(vec!["'self'".to_owned()]), "{csp}");
+    assert_eq!(get("object-src"), Some(vec!["'none'".to_owned()]), "{csp}");
+    for (name, sources) in &directives {
+        for source in sources {
+            let ok = matches!(source.as_str(), "'self'" | "'none'")
+                || allowed_extra.contains(&source.as_str());
+            assert!(ok, "{name} allows {source}: {csp}");
+        }
+    }
+    for forbidden in [
+        "'unsafe-inline'",
+        "'unsafe-eval'",
+        "*",
+        "http:",
+        "https:",
+        "data:",
+    ] {
+        assert!(
+            !csp.split_whitespace()
+                .any(|t| t.trim_end_matches(';') == forbidden),
+            "CSP contains {forbidden}: {csp}"
+        );
+    }
+}
+
+#[test]
+fn content_security_policy_is_strict() {
+    let config = config();
+    let security = &config["app"]["security"];
+    let csp = security["csp"].as_str().expect("app.security.csp is set");
+    assert_strict_csp(csp, &[]);
+    // The dev policy may only add the local Vite dev server's socket.
+    let dev = security["devCsp"]
+        .as_str()
+        .expect("app.security.devCsp is set");
+    assert_strict_csp(dev, &["ws://localhost:5173"]);
+    assert_ne!(
+        security["dangerousDisableAssetCspModification"], true,
+        "Tauri must keep adding nonces and hashes"
+    );
+}
+
+/// Every whitespace-separated token in a config string that holds `://`.
+fn collect_urls<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+    match v {
+        Value::String(s) => out.extend(s.split_whitespace().filter(|t| t.contains("://"))),
+        Value::Array(a) => a.iter().for_each(|x| collect_urls(x, out)),
+        Value::Object(o) => o.values().for_each(|x| collect_urls(x, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn no_remote_origins() {
+    let config = config();
+    let mut tokens = Vec::new();
+    collect_urls(&config, &mut tokens);
+    assert!(!tokens.is_empty(), "the dev URL at least is a URL");
+    for t in tokens {
+        let t = t.trim_end_matches(';');
+        let local = t.starts_with("http://localhost:") || t.starts_with("ws://localhost:");
+        assert!(local, "remote origin in tauri.conf.json: {t}");
+    }
+    assert!(
+        config["app"]["security"]
+            .get("dangerousRemoteDomainIpcAccess")
+            .is_none()
+            && config["app"]["security"]["capabilities"]
+                .as_array()
+                .is_none_or(|c| c.is_empty()),
+        "no IPC access for any origin in M0"
+    );
+    assert!(config["plugins"].as_object().is_none_or(|p| p.is_empty()));
+}
+
+#[test]
+fn production_build_loads_bundled_files() {
+    let config = config();
+    let dist = config["build"]["frontendDist"]
+        .as_str()
+        .expect("build.frontendDist is a local path");
+    assert!(
+        !dist.contains("://"),
+        "frontendDist must be a folder: {dist}"
+    );
+    let resolved = crate_dir().join(dist);
+    assert!(
+        resolved.ends_with(Path::new("ui").join("dist")),
+        "frontendDist points at ui/dist: {}",
+        resolved.display()
+    );
+}
+
+fn ui_dir() -> PathBuf {
+    crate_dir().join("../../ui")
+}
+
+fn source_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("read ui dir") {
+        let path = entry.expect("dir entry").path();
+        let name = path.file_name().unwrap().to_string_lossy();
+        if path.is_dir() {
+            if name != "node_modules" && name != "dist" {
+                source_files(&path, out);
+            }
+        } else if [".ts", ".tsx", ".js", ".jsx", ".html", ".css", ".json"]
+            .iter()
+            .any(|ext| name.ends_with(ext))
+            && name != "pnpm-lock.yaml"
+        {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn the_map_is_not_rendered_inside_the_webview() {
+    let mut files = Vec::new();
+    source_files(&ui_dir(), &mut files);
+    assert!(
+        files.iter().any(|f| f.ends_with("App.tsx")),
+        "ui sources found: {files:?}"
+    );
+    let forbidden = [
+        "<canvas",
+        "HTMLCanvasElement",
+        "OffscreenCanvas",
+        "getContext(",
+        "webgl",
+        "WebGL",
+        "navigator.gpu",
+        "GPUCanvasContext",
+        "\"three\"",
+        "\"babylonjs\"",
+    ];
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("read ui source");
+        for word in forbidden {
+            assert!(
+                !text.contains(word),
+                "{} contains {word}: the map never renders inside the webview",
+                file.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn ui_page_is_transparent_and_uses_no_remote_resources() {
+    let css = std::fs::read_to_string(ui_dir().join("src/styles.css")).expect("styles.css");
+    assert!(
+        css.contains("background: transparent"),
+        "html, body, #root transparent"
+    );
+    for dir in ["src", "."] {
+        let mut files = Vec::new();
+        source_files(&ui_dir().join(dir), &mut files);
+        for file in files {
+            if file.ends_with("package.json") || file.ends_with("tsconfig.json") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).unwrap();
+            for remote in ["http://", "https://", "//fonts.", "@import url("] {
+                assert!(
+                    !text.contains(remote),
+                    "{} references {remote}",
+                    file.display()
+                );
+            }
+        }
+    }
+}
