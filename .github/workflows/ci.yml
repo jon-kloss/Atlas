@@ -42,6 +42,13 @@ jobs:
       - run: cargo test --locked --workspace
       # Shows which adapter the offscreen render test used, or that it skipped.
       - run: cargo test --locked -p atlas-render --test offscreen -- --nocapture
+      # TEMPORARY (issue #33): repeated runs on software Vulkan; removed before merge.
+      - name: Repeat GPU tests 25 times (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          for i in $(seq 1 25); do
+            cargo test --locked -p atlas-render --test offscreen --test scene_caps || exit 1
+          done
       # Smoke test only (decision 0011): proves the harness runs; never gates on timing.
       - run: cargo run --locked --release -p atlas-bench -- selftest --host-label ci --out target/reports
       # Smoke test only: parses this repository, which is not the pinned linux commit, so no budget applies.
