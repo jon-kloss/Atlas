@@ -21,7 +21,7 @@ Last updated: 2026-12-11
 | #6 Renderer core | `session_014AC4RCRAZzF9fB9VZBpVmy` | opus | `story/6-renderer-core` (PR #23 open, not yet STORY COMPLETE) | 2026-12-11 |
 | #9 File walk | `session_014AC4RCmYfWGBDhQ5ffWGg9` | sonnet | `story/9-file-walk` | 2026-12-11 |
 
-Functional testing (decision 0020: a fresh session per batch, archived after its report). Running: `session_014AC4RAtGAyFSmgUAqELaiq` on #4 at 97f0c3f. Batch 1 (#2): PASS. Batch 2 (#3): PASS on Linux, bug #20 found and since fixed.
+Functional testing (decision 0020: a fresh session per batch, archived after its report). No test session running. Batch 1 (#2): PASS. Batch 2 (#3): PASS on Linux, bug #20 found and since fixed. Batch 3 (#4): PASS on Linux; three minor findings, none filed as bugs: (1) a wrong pin fails in `git fetch` before the expected/actual message, so that message is unreachable (spec nit); (2) refetch silently reverts local edits in a test checkout (by design, these are caches; a warning would be nicer); (3) cosmetic tag text with a hand-edited manifest. Tester also saw `cargo deny check` exit 1 locally on an unused-allowance warning (ISC) with cargo-deny 0.22.3 while CI passes: fold into the infra follow-up with `--locked` and pinning cargo-deny.
 
 Bug lane (decision 0021): empty. Hourly task "Atlas bug lane sweep" wakes the orchestrator. Known unfiled nit: the unknown-suite error in atlas-bench `main.rs` still echoes the full suite name.
 
