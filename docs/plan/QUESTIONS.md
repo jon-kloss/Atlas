@@ -2,7 +2,7 @@
 
 Everything that needs Jon, in one place, so it can be handled in one sitting. The orchestrator keeps this file current and adds to it instead of interrupting, unless something blocks all work.
 
-**Mac runs done (2026-12-11): frame, index and overlay pass; input latency fails (8.3 ms against 4 ms) and is being diagnosed (bug #50). Still owed from you: every run on the Windows PC, and a re-run of the input benchmark on the Mac once the fix lands.** Details and the partial recommendation: `docs/reports/m0/GATE.md`.
+**Mac runs done (2026-12-11): frame, index and overlay pass; input latency fails (8.3 ms against 4 ms) and is being diagnosed (bug #50). Windows runs are deferred by you (decision 0024): do them whenever you like, they no longer hold anything up. Still owed from you: a re-run of the input benchmark on the Mac once the fix lands.** Details and the partial recommendation: `docs/reports/m0/GATE.md`.
 
 **M0 is built and waiting on you (2026-12-11).** Every M0 story is merged. The M0 gate cannot be judged until the runs under "Things only you can do" are done on the M1 Mac and the Windows PC: about 1.5 hours per machine in total. The gate runs that matter most, in order: overlay, frame rate, index, input latency. The current state of the gate is in `docs/reports/m0/GATE.md` (every row missing). No M1 work starts before your decision.
 

@@ -121,17 +121,18 @@ Written by the orchestrator on 2026-12-11, before any run on Jon's machines.
 - SDD 19 names an M1 MacBook Air with 8 GB and an integrated-Intel laptop. Jon's machines are a MacBook Pro with an **M1 Pro and 16 GiB** (from its reports; it fills the M1 reference rows, and is faster than the M1 Air in CPU cores and GPU, so a pass here does not prove a pass on the Air) and a Windows desktop with a Radeon RX 6700 XT (decision 0001).
 - The Windows desktop is far faster than the integrated-Intel reference. It fills the Windows rows for input and overlay and is listed under "Additional machines" for frame time and indexing; it never fills an integrated-Intel row.
 - The integrated-Intel rows and every Linux row are missing and accepted as missing for M0 (decision 0017). They are owed before 1.0.
+- **Windows runs are deferred by Jon (decision 0024, 2026-12-11).** The Windows rows stay listed as missing; the gate is read on the Mac alone for now. The overlay and the whole shell are unproven on Windows; that risk is carried forward and the rows are owed before 1.0.
 
 ## Recommendation
 
-Orchestrator, 2026-12-11, after Jon's runs on the Mac (label `m1-mac`, an M1 Pro MacBook Pro with 16 GiB; see the deviation above). Windows is not run yet, so this is a partial reading, not the gate call.
+Orchestrator, 2026-12-11, after Jon's runs on the Mac (label `m1-mac`, an M1 Pro MacBook Pro with 16 GiB; see the deviation above). Windows is deferred (decision 0024), so the gate is read on the Mac alone; the call waits for the input row.
 
 - **Renderer: pass with a wide margin.** p99 6.55 ms against 16.6 ms, slowest frame 12.19 ms against 33.3 ms, vsync off, 2560 by 1440, caps held (4,000 instances, 115 draw calls). The machine is faster than the SDD's M1 Air; the margin (about 2.5 times) makes a pass on the Air likely but it is not measured.
 - **Indexer: pass.** 27.9 s cold against 45 s. Cold and warm are nearly equal, so the time is parsing, not disk.
 - **Overlay: works on macOS** in both layering modes in the dev build. This was the central risk of M0 and it held. Panels in the bundled app were not separately checked.
 - **Input latency: FAIL on macOS, on every transport.** `invoke` p99 8.3 ms (error bound 3.4 ms), `post-message` 21.7 ms, `websocket` 10.9 ms, against 4 ms. No events lost. For `invoke` the median is 3.2 ms and the 95th percentile 7.2 ms: delays spread almost evenly from 0 to about 8.3 ms, which is one frame at the display's 120 Hz. Working theory, not proven: forwarded events wait for the main thread while it renders and presents a frame, so the worst case is one frame. If so the fault is in how the shell schedules rendering and input, not in the overlay design. The page's timer on WKWebView steps in 1 ms (not cross-origin isolated), which widens the error bound. Bug #50 is finding the cause.
 
-SDD 23.1 applies: a failed budget is fixed, or the design changed, before more is built. No M1 story starts until the input row passes or Jon decides otherwise. Still owed: every Windows row.
+SDD 23.1 applies: a failed budget is fixed, or the design changed, before more is built. No M1 story starts until the input row passes or Jon decides otherwise. Windows rows: deferred by Jon (decision 0024), no longer blocking.
 
 ## Jon's decision
 
