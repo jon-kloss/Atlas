@@ -94,6 +94,8 @@ Whoever adds or changes a command updates this table in the same pull request.
 
 **Functional test session:** builds the latest `main` from scratch, runs the suite, exercises each merged story as a user would, tries bad input, and sends one TEST REPORT. It does not fix code.
 
+**Merge-keeper session** (decision 0018): keeps open story pull requests up to date with `main` by merging `main` in (never rebasing or force-pushing), resolves conflicts in shared configuration files, checks CI, and tells the orchestrator when a pull request is READY TO MERGE. It never merges and does not touch story logic. If it pushes a merge commit to your branch while you are still working, pull before you push.
+
 **Message formats** (short, structured):
 
 - **SIGN-OFF REQUEST** `#N`: proposed change, reason, impact on scope, tests and other stories.
@@ -102,6 +104,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 - **BLOCKED** `#N`: what you tried, what failed, what you need.
 - **TEST REPORT**: commit tested, machine, per-story result, bugs.
 - **BUG REPORT**: title, commit, steps, expected, actual, logs, suspected story.
+- **MERGE KEEPER**: per open pull request: head commit, up to date or not, conflicts and how resolved, CI per job, READY TO MERGE or NOT READY with the reason.
 
 ## Things that will trip you up
 
