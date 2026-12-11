@@ -1,0 +1,258 @@
+//! Renders a known small scene offscreen and checks chosen pixels.
+//!
+//! Runs wherever a graphics adapter exists (a software one such as Mesa
+//! lavapipe is enough). Without one it prints "skipped: no adapter" and
+//! passes, unless `ATLAS_REQUIRE_ADAPTER=1` is set, in which case it fails so
+//! CI can prove the test really ran.
+
+use atlas_render::{
+    BuildingBatch, BuildingInstance, FrameSkip, MapCamera, NIGHT_GROUND_SRGB, PhysicalSize,
+    RenderError, RenderTarget, Renderer, RendererOptions, pack_rgba,
+};
+use glam::{DVec2, DVec3};
+
+const W: u32 = 96;
+const H: u32 = 64;
+/// The scene sits a million cells from the world origin to exercise the
+/// camera-relative path on a real GPU.
+const FAR: f64 = 1_000_000.0;
+
+fn renderer_or_skip() -> Option<Renderer> {
+    match Renderer::new_blocking(
+        RenderTarget::Offscreen,
+        PhysicalSize::new(W, H),
+        RendererOptions::default(),
+    ) {
+        Ok(r) => {
+            let info = r.adapter_info();
+            println!(
+                "adapter: {} ({:?}, {:?})",
+                info.name, info.backend, info.device_type
+            );
+            Some(r)
+        }
+        // No adapter, or an adapter that cannot open a device (some hosted
+        // runners expose a paravirtual one): skip, unless CI requires it.
+        Err(e @ (RenderError::NoAdapter(_) | RenderError::RequestDevice(_))) => {
+            if std::env::var("ATLAS_REQUIRE_ADAPTER").as_deref() == Ok("1") {
+                panic!("ATLAS_REQUIRE_ADAPTER=1 but no usable adapter: {e}");
+            }
+            println!("skipped: no adapter ({e})");
+            None
+        }
+        Err(e) => panic!("renderer failed to start: {e}"),
+    }
+}
+
+fn pixel(pixels: &[u8], p: DVec2) -> [u8; 3] {
+    let x = p.x.floor() as usize;
+    let y = p.y.floor() as usize;
+    assert!(x < W as usize && y < H as usize, "pixel {p} off target");
+    let i = (y * W as usize + x) * 4;
+    [pixels[i], pixels[i + 1], pixels[i + 2]]
+}
+
+fn is_ground(c: [u8; 3]) -> bool {
+    c.iter()
+        .zip(NIGHT_GROUND_SRGB)
+        .all(|(&a, b)| a.abs_diff(b) <= 2)
+}
+
+/// Red dominates: building lit in its red instance colour.
+fn is_red(c: [u8; 3]) -> bool {
+    c[0] > 120 && c[1] < 60 && c[2] < 60
+}
+
+fn is_green(c: [u8; 3]) -> bool {
+    c[1] > 120 && c[0] < 60 && c[2] < 60
+}
+
+fn is_blue(c: [u8; 3]) -> bool {
+    c[2] > 120 && c[0] < 60 && c[1] < 60
+}
+
+struct Scene {
+    camera: MapCamera,
+    batches: Vec<BuildingBatch>,
+    red_top: DVec3,
+    blue_top: DVec3,
+    ground: DVec3,
+}
+
+fn scene(renderer: &mut Renderer) -> Scene {
+    let red = pack_rgba(230, 20, 20, 255);
+    let green = pack_rgba(20, 230, 20, 255);
+    let blue = pack_rgba(20, 20, 230, 255);
+    // Two buildings in one buffer, drawn as two batches with different
+    // origins, so the shared buffer and per-draw offsets are both exercised.
+    let instances = [
+        BuildingInstance {
+            local_xy: [0.0, 0.0],
+            footprint: 4.0,
+            height_a: 3.0,
+            height_b: 3.0,
+            color_a: red,
+            color_b: green,
+            flags: 0,
+        },
+        BuildingInstance {
+            local_xy: [0.0, 0.0],
+            footprint: 4.0,
+            height_a: 2.0,
+            height_b: 2.0,
+            color_a: blue,
+            color_b: blue,
+            flags: 0,
+        },
+    ];
+    let buffer = renderer.upload_instances(&instances);
+    let red_origin = DVec3::new(FAR - 8.0, FAR, 0.0);
+    let blue_origin = DVec3::new(FAR + 4.0, FAR, 0.0);
+    let batches = vec![
+        BuildingBatch {
+            buffer,
+            origin: red_origin,
+            instances: 0..1,
+        },
+        BuildingBatch {
+            buffer,
+            origin: blue_origin,
+            instances: 1..2,
+        },
+    ];
+    let mut camera = MapCamera {
+        target: DVec2::new(FAR, FAR + 2.0),
+        distance: 40.0,
+        heading: 0.0,
+        tilt: 0.0,
+        ..MapCamera::default()
+    };
+    camera.set_viewport(W, H);
+    Scene {
+        camera,
+        batches,
+        red_top: red_origin + DVec3::new(2.0, 2.0, 3.0),
+        blue_top: blue_origin + DVec3::new(2.0, 2.0, 2.0),
+        ground: DVec3::new(FAR, FAR + 12.0, 0.0),
+    }
+}
+
+#[test]
+fn offscreen_scene_has_buildings_and_ground_where_expected() {
+    let Some(mut renderer) = renderer_or_skip() else {
+        return;
+    };
+    let s = scene(&mut renderer);
+
+    let stats = renderer.render(&s.camera, &s.batches);
+    assert_eq!(stats.skipped, None);
+    assert_eq!(stats.instances, 2, "true instance count");
+    assert_eq!(stats.draw_calls, 3, "ground plus two batches");
+    assert!(stats.cpu_encode_ms >= 0.0);
+
+    let pixels = renderer.read_pixels().expect("read back");
+    assert_eq!(pixels.len(), (W * H * 4) as usize);
+
+    let red_px = s.camera.project(s.red_top).unwrap();
+    let blue_px = s.camera.project(s.blue_top).unwrap();
+    let ground_px = s.camera.project(s.ground).unwrap();
+    let (r, b, g) = (
+        pixel(&pixels, red_px),
+        pixel(&pixels, blue_px),
+        pixel(&pixels, ground_px),
+    );
+    println!(
+        "red building {red_px}: {r:?}, blue building {blue_px}: {b:?}, ground {ground_px}: {g:?}"
+    );
+    assert!(is_red(r), "expected red building at {red_px}, got {r:?}");
+    assert!(is_blue(b), "expected blue building at {blue_px}, got {b:?}");
+    assert!(
+        is_ground(g),
+        "expected ground #070B18 at {ground_px}, got {g:?}"
+    );
+
+    // Street between plot edge and building (the 12% inset) shows ground.
+    let street = s
+        .camera
+        .project(s.red_top - DVec3::new(1.95, 1.95, 3.0))
+        .unwrap();
+    let st = pixel(&pixels, street);
+    assert!(is_ground(st), "expected street at {street}, got {st:?}");
+}
+
+#[test]
+fn lens_blend_switches_colour_set_on_gpu() {
+    let Some(mut renderer) = renderer_or_skip() else {
+        return;
+    };
+    let s = scene(&mut renderer);
+    renderer.set_lens_blend(1.0);
+    renderer.render(&s.camera, &s.batches);
+    let pixels = renderer.read_pixels().expect("read back");
+    let c = pixel(&pixels, s.camera.project(s.red_top).unwrap());
+    assert!(is_green(c), "set b should be green, got {c:?}");
+}
+
+#[test]
+fn stats_count_only_valid_batches() {
+    let Some(mut renderer) = renderer_or_skip() else {
+        return;
+    };
+    let s = scene(&mut renderer);
+    let mut batches = s.batches.clone();
+    let buffer = batches[0].buffer;
+    // Empty range, past-the-end range, and a removed buffer are all skipped.
+    batches.push(BuildingBatch {
+        buffer,
+        origin: DVec3::ZERO,
+        instances: 1..1,
+    });
+    batches.push(BuildingBatch {
+        buffer,
+        origin: DVec3::ZERO,
+        instances: 0..3,
+    });
+    let gone = renderer.upload_instances(&[BuildingInstance::default()]);
+    renderer.remove_instances(gone);
+    // A new upload reuses the freed slot; the stale id must still be invalid.
+    let _reuse = renderer.upload_instances(&[BuildingInstance::default(); 4]);
+    assert!(!renderer.write_instances(gone, 0, &[BuildingInstance::default()]));
+    batches.push(BuildingBatch {
+        buffer: gone,
+        origin: DVec3::ZERO,
+        instances: 0..1,
+    });
+    let stats = renderer.render(&s.camera, &batches);
+    assert_eq!((stats.instances, stats.draw_calls), (2, 3));
+
+    // More batches than the initial per-draw slots: the buffer grows and
+    // every draw is counted.
+    let many: Vec<BuildingBatch> = (0..300)
+        .map(|i| BuildingBatch {
+            buffer,
+            origin: DVec3::new(FAR + f64::from(i) * 5.0, FAR, 0.0),
+            instances: 0..2,
+        })
+        .collect();
+    let stats = renderer.render(&s.camera, &many);
+    assert_eq!((stats.instances, stats.draw_calls), (600, 301));
+}
+
+#[test]
+fn zero_size_skips_and_resize_recovers() {
+    let Some(mut renderer) = renderer_or_skip() else {
+        return;
+    };
+    let s = scene(&mut renderer);
+    renderer.resize(PhysicalSize::new(0, 0));
+    let stats = renderer.render(&s.camera, &s.batches);
+    assert_eq!(stats.skipped, Some(FrameSkip::ZeroSize));
+    assert_eq!((stats.instances, stats.draw_calls), (0, 0));
+
+    renderer.resize(PhysicalSize::new(W, H));
+    let stats = renderer.render(&s.camera, &s.batches);
+    assert_eq!(stats.skipped, None);
+    let pixels = renderer.read_pixels().expect("read back");
+    let c = pixel(&pixels, s.camera.project(s.red_top).unwrap());
+    assert!(is_red(c), "after resize, got {c:?}");
+}

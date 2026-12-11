@@ -1,0 +1,106 @@
+// Atlas renderer core: instanced box buildings over a flat ground plane.
+//
+// Every position reaching this shader is relative to the camera eye, in f32.
+// The CPU subtracts the eye from each batch origin in f64 and passes the
+// result as `draw.offset`, so precision does not depend on how far the city
+// stretches from the world origin.
+
+struct Globals {
+    view_proj: mat4x4<f32>,
+    // xyz: unit vector towards the light, world space.
+    light_dir: vec4<f32>,
+    // x: lens blend (0 = set a, 1 = set b), y: plot inset fraction,
+    // z: half side of the ground quad in cells, w: 1 when the target has no
+    // sRGB view and the shader must encode sRGB itself.
+    params: vec4<f32>,
+    // Linear ground colour.
+    ground: vec4<f32>,
+};
+
+struct Draw {
+    // Batch origin minus camera eye, cells.
+    offset: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> globals: Globals;
+@group(1) @binding(0) var<uniform> draw: Draw;
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+fn output(linear: vec3<f32>) -> vec4<f32> {
+    if (globals.params.w > 0.5) {
+        return vec4<f32>(linear_to_srgb(linear), 1.0);
+    }
+    return vec4<f32>(linear, 1.0);
+}
+
+struct BuildingIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) local_xy: vec2<f32>,
+    @location(3) footprint: f32,
+    @location(4) height_a: f32,
+    @location(5) height_b: f32,
+    @location(6) color_a: u32,
+    @location(7) color_b: u32,
+};
+
+struct BuildingOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) rel_pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) color: vec3<f32>,
+};
+
+@vertex
+fn vs_building(v: BuildingIn) -> BuildingOut {
+    let blend = globals.params.x;
+    let inset = v.footprint * globals.params.y;
+    let side = v.footprint - 2.0 * inset;
+    let height = mix(v.height_a, v.height_b, blend);
+    let local = vec3<f32>(v.local_xy + vec2<f32>(inset) + v.position.xy * side, v.position.z * height);
+    let rel = local + draw.offset.xyz;
+
+    let ca = srgb_to_linear(unpack4x8unorm(v.color_a).rgb);
+    let cb = srgb_to_linear(unpack4x8unorm(v.color_b).rgb);
+
+    var out: BuildingOut;
+    out.clip = globals.view_proj * vec4<f32>(rel, 1.0);
+    out.rel_pos = rel;
+    out.normal = v.normal;
+    out.color = mix(ca, cb, blend);
+    return out;
+}
+
+@fragment
+fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
+    let n = normalize(in.normal);
+    let to_eye = normalize(-in.rel_pos);
+    let lambert = max(dot(n, globals.light_dir.xyz), 0.0);
+    let rim = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
+    let lit = in.color * (0.3 + 0.7 * lambert) + in.color * rim * 0.5;
+    return output(lit);
+}
+
+@vertex
+fn vs_ground(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    // Triangle strip over the corners (-1,-1), (1,-1), (-1,1), (1,1).
+    let corner = vec2<f32>(f32(index & 1u) * 2.0 - 1.0, f32(index >> 1u) * 2.0 - 1.0);
+    let rel = vec3<f32>(corner * globals.params.z, 0.0) + draw.offset.xyz;
+    return globals.view_proj * vec4<f32>(rel, 1.0);
+}
+
+@fragment
+fn fs_ground() -> @location(0) vec4<f32> {
+    return output(globals.ground.rgb);
+}
