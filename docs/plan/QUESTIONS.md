@@ -2,6 +2,8 @@
 
 Everything that needs Jon, in one place, so it can be handled in one sitting. The orchestrator keeps this file current and adds to it instead of interrupting, unless something blocks all work.
 
+**Mac runs done (2026-12-11): frame, index and overlay pass; input latency fails (8.3 ms against 4 ms) and is being diagnosed (bug #50). Still owed from you: every run on the Windows PC, and a re-run of the input benchmark on the Mac once the fix lands.** Details and the partial recommendation: `docs/reports/m0/GATE.md`.
+
 **M0 is built and waiting on you (2026-12-11).** Every M0 story is merged. The M0 gate cannot be judged until the runs under "Things only you can do" are done on the M1 Mac and the Windows PC: about 1.5 hours per machine in total. The gate runs that matter most, in order: overlay, frame rate, index, input latency. The current state of the gate is in `docs/reports/m0/GATE.md` (every row missing). No M1 work starts before your decision.
 
 The questions below are not blocking: each has a working assumption that the build uses until Jon answers. Answers become decision records in `docs/decisions/` and the row moves to "Answered".
@@ -15,7 +17,6 @@ Ordered by when the answer is needed.
 | # | Question | If you don't answer, I assume | Needed by | Raised |
 | --- | --- | --- | --- | --- |
 | 4 | What labels should your two machines have in benchmark report file names? Real hostnames are never used (decision 0015) | `m1-mac` and `win-6700xt` | First benchmark run (#8, #10) | 2026-12-11 |
-| 3 | Which M1 Mac is it, and how much memory? SDD 19 names a MacBook Air with 8 GB | Whatever the first benchmark report shows. Any difference from the SDD machine is stated in the gate report | M0 gate | 2026-12-11 |
 | 7 | SDD 18.5 says far tiles draw "one merged block per module". A whole-city view of 1,000,000 files has over 30,000 modules, above the 4,000-instance cap. May far views also use one merged block per district? | Yes. It extends the merged-tile idea the SDD already names as its fallback (SDD 24) | M0 gate (story #7 builds it) | 2026-12-11 |
 | 8 | Linux is accepted as missing for M0 (decision 0017). Should a research story on how the native map and the web layer can share a window on Linux run between M0 and M1? | Yes, one research story before M1 | M0 gate | 2026-12-11 |
 | 9 | SDD 4.3 step 2 contradicts itself: the formula (width is the square root of 1.12 times the children's area) leaves about 10.7% free, but the text says "at least 12%". Keep the 1.12 factor and correct the sentence, or keep 12% and change the factor to about 1.27? | The formula as written (10.7%). Used for the synthetic city in #5 | Before M1 layout work | 2026-12-11, found by the #5 session |
@@ -50,3 +51,4 @@ Sessions have no GPU and no display, so these need your machines. Before the fir
 | --- | --- | --- |
 | 1 | The integrated-Intel reference laptop is not available | Accepted as missing for M0 (decision 0017) |
 | 2 | No Linux desktop is available | Accepted as missing for M0 (decision 0017) |
+| 3 | Which M1 Mac is it | A MacBook Pro with an M1 Pro and 16 GiB (from its reports, 2026-12-11). Faster than the SDD's M1 Air with 8 GB; stated in `GATE.md`. Open for Jon: is the Pro acceptable as the M1 reference for the M0 gate, or is an M1 Air run owed before 1.0 like the Intel laptop? Assumed: acceptable for M0, Air owed before 1.0 |
