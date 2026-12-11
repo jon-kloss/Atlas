@@ -24,6 +24,8 @@ Last updated: 2026-12-11
 
 **Bug #50 closed by PR #55 (2026-12-11):** swap-chain thread is the default (`--no-surface-thread` opts out, diagnostic); PR #53 made the bench wait for a visible window. Not verified on the Mac yet: one clean gate run and the hand checklist are with Jon. Then GATE.md recommendation and the M0 go/no-go. Bug session to be archived after the Mac run confirms.
 
+**M0 GATE READY FOR JON (2026-12-11):** clean Mac input run on 5f10bb4: invoke p99 2.52 ms, INCONCLUSIVE (error 3.0), accepted per decision 0025. Gate: 4 pass, 0 fail, 1 inconclusive, 2 missing (Windows, deferred), 5 accepted-missing. Recommendation in GATE.md: go for M1 on macOS with five items carried forward. Asked Jon for go/no-go. Decision 0026 (hidden-window run = not valid in gate) to be built by the #50 session. PR #57 merged (bench restarts a hidden transport).
+
 **Mac gate run on 2384492 (thread default), 2026-12-11:** NOT CLEAN. invoke synthetic p99 9.6 ms FAIL with WARNING: 39% of passes occluded and page hidden 13.3 s during the invoke transport (after the visible-wait passed); round trip p95 435 ms. Thread worked (main-thread acquire 0, frame_overlap p99 0.29 ms). Real hand input in the same run: pointer p99 1.85 ms, wheel 1.27 ms (n about 160 each). post-message 4.6 ms and websocket 6.0 ms inconclusive, not hidden. Asked Jon what covered the window; re-run owed.
 
 **Research #54 started (2026-12-11 17:26 UTC, Jon's request):** session `session_014AC4RDWCiEohpPSWdfDMjp` (opus, `story/54-llm-context-research`): state of the art for codebase context for LLMs, judged against SDD 12 and 16, design and implementation plan in `docs/research/llm-context.md` by PR. Research only. **No stories until Jon has read the findings and the plan.**
