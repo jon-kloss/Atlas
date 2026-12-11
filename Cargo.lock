@@ -245,14 +245,19 @@ name = "atlas-bench"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "atlas-layout",
  "atlas-parse",
+ "atlas-render",
+ "atlas-scene",
  "atlas-testrepos",
  "atlas-walk",
  "clap",
+ "glam",
  "serde",
  "serde_json",
  "sysinfo",
  "tempfile",
+ "winit",
 ]
 
 [[package]]
