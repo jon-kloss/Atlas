@@ -56,7 +56,13 @@ pub enum MapInput {
     WheelPixels(f64),
     /// A key press, or an operating-system repeat of one.
     Key(MapKey),
-    Shift(bool),
+    /// Modifier keys changed. `shortcut` is Ctrl, Alt or the Command/Windows
+    /// key: while one is held, keys belong to system and app shortcuts and
+    /// never move the map.
+    Modifiers {
+        shift: bool,
+        shortcut: bool,
+    },
     /// Keyboard focus left the window: forget held buttons and modifiers.
     FocusLost,
 }
@@ -93,6 +99,7 @@ pub struct MapController {
     pointer: Option<DVec2>,
     drag: Option<Drag>,
     shift: bool,
+    shortcut: bool,
 }
 
 /// What applying one input did.
@@ -158,6 +165,7 @@ impl MapController {
             }
             MapInput::WheelLines(lines) => out.moved = self.zoom(camera, map, lines),
             MapInput::WheelPixels(px) => out.moved = self.zoom(camera, map, px / PIXELS_PER_LINE),
+            MapInput::Key(_) if self.shortcut => {}
             MapInput::Key(key) => {
                 let (cx, cy) = map.centre();
                 let centre = DVec2::new(cx, cy);
@@ -177,10 +185,14 @@ impl MapController {
                 }
                 out.moved = key != MapKey::Fit;
             }
-            MapInput::Shift(down) => self.shift = down,
+            MapInput::Modifiers { shift, shortcut } => {
+                self.shift = shift;
+                self.shortcut = shortcut;
+            }
             MapInput::FocusLost => {
                 self.drag = None;
                 self.shift = false;
+                self.shortcut = false;
             }
         }
         out
@@ -342,7 +354,10 @@ mod tests {
             &mut ctl,
             &mut cam,
             &[
-                MapInput::Shift(true),
+                MapInput::Modifiers {
+                    shift: true,
+                    shortcut: false,
+                },
                 MapInput::Button {
                     button: Button::Right,
                     pressed: true,
@@ -352,7 +367,10 @@ mod tests {
                     button: Button::Right,
                     pressed: false,
                 },
-                MapInput::Shift(false),
+                MapInput::Modifiers {
+                    shift: false,
+                    shortcut: false,
+                },
             ],
         );
         assert!((cam.tilt - (t0 - 50.0 * TILT_PER_PIXEL)).abs() < 1e-9);
@@ -396,6 +414,39 @@ mod tests {
         assert!(cam.distance < start.distance);
         let a = feed(&mut ctl, &mut cam, &[MapInput::Key(MapKey::Fit)]);
         assert!(a.fit && !a.moved);
+    }
+
+    #[test]
+    fn keys_with_shortcut_modifiers_leave_the_map_alone() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let before = cam;
+        let a = feed(
+            &mut ctl,
+            &mut cam,
+            &[
+                MapInput::Modifiers {
+                    shift: false,
+                    shortcut: true,
+                },
+                MapInput::Key(MapKey::Up),
+                MapInput::Key(MapKey::TiltUp),
+                MapInput::Key(MapKey::Fit),
+            ],
+        );
+        assert_eq!(cam, before);
+        assert!(!a.fit && !a.moved);
+        feed(
+            &mut ctl,
+            &mut cam,
+            &[
+                MapInput::Modifiers {
+                    shift: false,
+                    shortcut: false,
+                },
+                MapInput::Key(MapKey::Up),
+            ],
+        );
+        assert_ne!(cam, before);
     }
 
     #[test]

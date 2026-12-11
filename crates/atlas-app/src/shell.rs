@@ -25,7 +25,7 @@ use atlas_render::{
     RendererOptions,
 };
 use tauri::utils::config::WindowConfig;
-use tauri::webview::{Color, PageLoadEvent, WebviewBuilder};
+use tauri::webview::{Color, PageLoadEvent, PageLoadPayload, WebviewBuilder};
 use tauri::window::WindowBuilder;
 use tauri::{RunEvent, Webview, WebviewWindowBuilder, Window, WindowEvent, Wry};
 
@@ -50,8 +50,10 @@ const MAIN_WINDOW: &str = "main";
 const WAKE_INTERVAL: Duration = Duration::from_millis(8);
 /// How often `--overlay-check` prints frame counts.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
-/// The self-test gives up when the page has not finished loading by then.
-const PAGE_LOAD_TIMEOUT: Duration = Duration::from_secs(5);
+/// The self-test gives up when it has no readable capture this long after
+/// it started (page never loaded, window occluded or minimised so no frame
+/// is presented, captures keep failing).
+const SELF_TEST_DEADLINE: Duration = Duration::from_secs(5);
 /// Solid frames presented before the first capture, so the map really
 /// shows the test colour on screen.
 const SOLID_FRAMES_BEFORE_CAPTURE: u32 = 2;
@@ -62,6 +64,17 @@ const DOCKED_BACKGROUND: Color = Color(0x0F, 0x17, 0x2B, 0xFF);
 /// Set from a webview's page-load handler (any thread), read by the render
 /// loop.
 type LoadedAt = Arc<Mutex<Option<Instant>>>;
+
+/// Records a finished page load (every load, so a reload is seen too) and
+/// wakes the render loop so it can send the page its configuration.
+fn page_loaded(flag: &LoadedAt, webview: &Webview<Wry>, payload: &PageLoadPayload<'_>) {
+    if payload.event() == PageLoadEvent::Finished {
+        *flag
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+        let _ = webview.run_on_main_thread(|| {});
+    }
+}
 
 fn loaded_at(flag: &LoadedAt) -> Option<Instant> {
     *flag
@@ -90,8 +103,11 @@ struct MainThreadState {
     /// The full-window webview (overlay layout and the self-test).
     overlay: Option<Webview<Wry>>,
     overlay_loaded: LoadedAt,
-    /// A script for the full-window webview that must wait for its page.
-    overlay_pending: Option<String>,
+    /// The decided configuration for the full-window page, sent after each
+    /// page load (a reload runs the start-up initialization script again).
+    overlay_script: Option<String>,
+    /// The page load the script was last sent to.
+    overlay_sent_for: Option<Instant>,
     rail: Option<Webview<Wry>>,
     inspector: Option<Webview<Wry>>,
     docked: DockedRects,
@@ -106,6 +122,7 @@ struct MainThreadState {
 
 /// The self-test while it runs.
 struct SelfTestRun {
+    started: Instant,
     attempt: usize,
     solid_frames: u32,
     capture_ms: f64,
@@ -288,13 +305,8 @@ fn setup(
                     let builder = WebviewBuilder::from_config(&config)
                         .auto_resize()
                         .initialization_script(page_for(&plan).init_script())
-                        .on_page_load(move |_, payload| {
-                            if payload.event() == PageLoadEvent::Finished {
-                                *loaded
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                    Some(Instant::now());
-                            }
+                        .on_page_load(move |webview, payload| {
+                            page_loaded(&loaded, &webview, &payload);
                         });
                     Some(window.add_child(builder, tauri::PhysicalPosition::new(0, 0), size)?)
                 }
@@ -309,13 +321,8 @@ fn setup(
             let loaded = overlay_loaded.clone();
             let webview_window = WebviewWindowBuilder::from_config(handle, &config)?
                 .initialization_script(page_for(&initial).init_script())
-                .on_page_load(move |_, payload| {
-                    if payload.event() == PageLoadEvent::Finished {
-                        *loaded
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                            Some(Instant::now());
-                    }
+                .on_page_load(move |webview_window, payload| {
+                    page_loaded(&loaded, webview_window.as_ref(), &payload);
                 })
                 .build()?;
             let window = webview_window.as_ref().window();
@@ -390,7 +397,8 @@ fn setup(
         layout: LayoutMode::Overlay,
         overlay,
         overlay_loaded,
-        overlay_pending: None,
+        overlay_script: None,
+        overlay_sent_for: None,
         rail: None,
         inspector: None,
         docked: docked_rects(size.width, size.height, scale),
@@ -407,6 +415,7 @@ fn setup(
                 selftest::capture_method()
             );
             state.phase = Phase::SelfTest(SelfTestRun {
+                started: Instant::now(),
                 attempt: 0,
                 solid_frames: 0,
                 capture_ms: 0.0,
@@ -502,7 +511,8 @@ impl MainThreadState {
             LayoutMode::Overlay => {
                 if self.overlay.is_some() {
                     let script = PageConfig::decided(choice, Region::Full, opaque).update_script();
-                    self.overlay_pending = Some(script);
+                    self.overlay_script = Some(script);
+                    self.overlay_sent_for = None;
                     self.flush_overlay_update();
                 }
             }
@@ -512,7 +522,7 @@ impl MainThreadState {
                 {
                     eprintln!("atlas-app: could not hide the full-window webview: {e}");
                 }
-                self.overlay_pending = None;
+                self.overlay_script = None;
                 self.refresh_docked_rects();
                 for region in [Region::Rail, Region::Inspector] {
                     let page = PageConfig::decided(choice, region, opaque);
@@ -533,19 +543,23 @@ impl MainThreadState {
         self.update_wake();
     }
 
-    /// Sends a waiting update to the full-window page once it has loaded.
-    /// A script run before the page loads would be lost with the blank
-    /// document.
+    /// Sends the decided configuration to the full-window page after each
+    /// load. A script run before the page loads would be lost with the blank
+    /// document, and a reload would otherwise bring back the start-up page.
     fn flush_overlay_update(&mut self) {
-        if self.overlay_pending.is_none() || loaded_at(&self.overlay_loaded).is_none() {
+        let Some(loaded) = loaded_at(&self.overlay_loaded) else {
+            return;
+        };
+        if self.overlay_sent_for == Some(loaded) {
             return;
         }
-        if let (Some(webview), Some(script)) = (&self.overlay, self.overlay_pending.take())
-            && let Err(e) = webview.eval(script)
-        {
-            eprintln!("atlas-app: could not update the page: {e}");
+        if let (Some(webview), Some(script)) = (&self.overlay, &self.overlay_script) {
+            if let Err(e) = webview.eval(script.clone()) {
+                eprintln!("atlas-app: could not update the page: {e}");
+            }
+            self.overlay_sent_for = Some(loaded);
+            self.update_wake();
         }
-        self.update_wake();
     }
 
     fn add_docked(&self, region: Region, page: &PageConfig) -> tauri::Result<Webview<Wry>> {
@@ -606,7 +620,10 @@ impl MainThreadState {
 
     fn update_wake(&self) {
         let orbit = !self.options.no_orbit && !self.user_camera;
-        let waiting = matches!(self.phase, Phase::SelfTest(_)) || self.overlay_pending.is_some();
+        let unsent = self.overlay_script.is_some()
+            && (self.overlay_sent_for.is_none()
+                || self.overlay_sent_for != loaded_at(&self.overlay_loaded));
+        let waiting = matches!(self.phase, Phase::SelfTest(_)) || unsent;
         self.wake.store(orbit || waiting, Ordering::Relaxed);
     }
 
@@ -673,14 +690,18 @@ impl MainThreadState {
         let Phase::SelfTest(run) = &mut self.phase else {
             return None;
         };
-        let Some(loaded) = loaded_at(&self.overlay_loaded) else {
-            return (self.started.elapsed() > PAGE_LOAD_TIMEOUT).then(|| {
-                SelfTestOutcome::Inconclusive(format!(
-                    "the page did not finish loading within {} s",
-                    PAGE_LOAD_TIMEOUT.as_secs()
-                ))
-            });
-        };
+        let loaded = loaded_at(&self.overlay_loaded);
+        if run.started.elapsed() > SELF_TEST_DEADLINE {
+            return Some(SelfTestOutcome::Inconclusive(format!(
+                "no readable capture within {} s (page loaded: {}, test frames presented: {}, \
+                 captures: {})",
+                SELF_TEST_DEADLINE.as_secs(),
+                if loaded.is_some() { "yes" } else { "no" },
+                run.solid_frames,
+                run.attempt
+            )));
+        }
+        let loaded = loaded?;
         let due = loaded + Duration::from_millis(CAPTURE_DELAYS_MS[run.attempt]);
         if Instant::now() < due || run.solid_frames < SOLID_FRAMES_BEFORE_CAPTURE {
             return None;

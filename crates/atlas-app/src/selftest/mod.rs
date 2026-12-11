@@ -17,9 +17,9 @@
 use crate::layout::SelfTestOutcome;
 
 #[cfg(target_os = "macos")]
-mod capture_macos;
+mod platform_macos;
 #[cfg(target_os = "windows")]
-mod capture_windows;
+mod platform_windows;
 
 /// The map's colour during the test, sRGB. A mid green: far from white,
 /// black, the patch colour and the Night ground.
@@ -38,7 +38,8 @@ pub const SAMPLE_SIDE: u32 = 5;
 /// A sample within this RGB distance of a reference colour is called that
 /// colour. Wide enough for display colour management (an sRGB colour
 /// captured on a Display P3 screen moves by up to about 60), narrow enough
-/// that the references stay apart (the closest pair is ~250 apart).
+/// that the references stay apart (the closest pair, map and black, is
+/// ~217 apart, so no sample can be within this distance of both).
 pub const MATCH_DISTANCE: f64 = 90.0;
 
 /// A captured image: tightly packed RGBA8 rows, top row first.
@@ -268,8 +269,14 @@ fn distance(a: [u8; 3], b: [u8; 3]) -> f64 {
 pub enum Reading {
     /// Patch on top, map beside it: the overlay composites.
     Composites,
-    /// The patch is on top but the map does not show beside it.
+    /// The patch is on top but the map does not show beside it (white or
+    /// another colour: an opaque page).
     WebviewOpaque { beside: Seen },
+    /// The patch is on top and the map area reads black. Either the page is
+    /// opaque black, or the capture did not include the GPU layer (not every
+    /// capture API sees a flip-model swap chain or a Metal layer), so this
+    /// proves nothing either way.
+    MapCapturedBlack,
     /// The map shows where the patch should be: the web layer is under the
     /// map, or not drawn at all.
     WebviewUnderneath { beside: Seen },
@@ -282,10 +289,18 @@ pub enum Reading {
 
 impl Reading {
     /// Whether a later capture might read differently (the window may not
-    /// have painted yet).
+    /// have painted yet). Map colour everywhere is what a capture shows
+    /// before the webview's first frame, so it is retried too and only the
+    /// last capture makes it a failure.
     #[must_use]
     pub const fn worth_retrying(&self) -> bool {
-        matches!(self, Self::Blank { .. } | Self::Unclear(_))
+        matches!(
+            self,
+            Self::Blank { .. }
+                | Self::Unclear(_)
+                | Self::MapCapturedBlack
+                | Self::WebviewUnderneath { beside: Seen::Map }
+        )
     }
 
     /// The final outcome when this is the last reading.
@@ -297,6 +312,11 @@ impl Reading {
                 "the webview is opaque: {} beside the patch instead of the map",
                 beside.describe()
             )),
+            Self::MapCapturedBlack => SelfTestOutcome::Inconclusive(
+                "the map area captured black: an opaque black page or a capture without \
+                 the GPU layer"
+                    .to_owned(),
+            ),
             Self::WebviewUnderneath { beside } => SelfTestOutcome::Failed(format!(
                 "the web layer is not on top: the map shows where the patch should be \
                  ({} beside it)",
@@ -329,6 +349,7 @@ pub fn classify(capture: &Capture, content: (u32, u32)) -> Reading {
     let (patch, beside) = (Seen::of(patch), Seen::of(beside));
     match (patch, beside) {
         (Seen::Patch, Seen::Map) => Reading::Composites,
+        (Seen::Patch, Seen::Black) => Reading::MapCapturedBlack,
         (Seen::Patch, beside) => Reading::WebviewOpaque { beside },
         (Seen::Map, beside) => Reading::WebviewUnderneath { beside },
         (seen, other) if seen == other => Reading::Blank { seen },
@@ -370,7 +391,7 @@ pub fn capture_window(
     window: &tauri::Window<tauri::Wry>,
     _policy: CapturePolicy,
 ) -> Result<Capture, CaptureError> {
-    capture_windows::capture(window)
+    platform_windows::capture(window)
 }
 
 /// Captures the window's on-screen pixels through the operating system.
@@ -379,7 +400,7 @@ pub fn capture_window(
     window: &tauri::Window<tauri::Wry>,
     policy: CapturePolicy,
 ) -> Result<Capture, CaptureError> {
-    capture_macos::capture(window, policy)
+    platform_macos::capture(window, policy)
 }
 
 /// Captures the window's on-screen pixels through the operating system.
@@ -403,7 +424,7 @@ pub fn precheck(policy: CapturePolicy) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        capture_macos::precheck(policy)
+        platform_macos::precheck(policy)
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
@@ -420,7 +441,7 @@ pub fn precheck(policy: CapturePolicy) -> Result<(), String> {
 /// parent window's client area leaves focus in a child webview).
 pub fn focus_window(window: &tauri::Window<tauri::Wry>) {
     #[cfg(target_os = "windows")]
-    capture_windows::focus_window(window);
+    platform_windows::focus_window(window);
     // macOS moves the first responder to the clicked view itself; Linux is
     // out of scope (#11).
     #[cfg(not(target_os = "windows"))]
@@ -484,22 +505,7 @@ mod tests {
         );
         assert!(!r.worth_retrying());
 
-        // Black (transparent page over nothing, no compositor), the dark
-        // panel colour and a mid grey page count as opaque too.
-        let c = synthetic([0, 0, 0], Some(PATCH_COLOUR));
-        assert_eq!(
-            classify(&c, (W, H)),
-            Reading::WebviewOpaque {
-                beside: Seen::Black
-            }
-        );
-        let c = synthetic([0x0F, 0x17, 0x2B], Some(PATCH_COLOUR));
-        assert_eq!(
-            classify(&c, (W, H)),
-            Reading::WebviewOpaque {
-                beside: Seen::Black
-            }
-        );
+        // A mid grey page counts as opaque too.
         let c = synthetic([0x80, 0x80, 0x80], Some(PATCH_COLOUR));
         assert!(matches!(
             classify(&c, (W, H)),
@@ -519,6 +525,22 @@ mod tests {
             panic!("{r:?}")
         };
         assert!(detail.contains("not on top"), "{detail}");
+        // Map everywhere is also what a capture shows before the webview's
+        // first frame: retried, and a failure only on the last capture.
+        assert!(r.worth_retrying());
+    }
+
+    #[test]
+    fn black_map_area_is_inconclusive() {
+        // Black beside the patch: an opaque black page, or a capture that
+        // misses the GPU layer. The dark panel colour reads as black too.
+        for map in [[0, 0, 0], [0x0F, 0x17, 0x2B]] {
+            let c = synthetic(map, Some(PATCH_COLOUR));
+            let r = classify(&c, (W, H));
+            assert_eq!(r, Reading::MapCapturedBlack);
+            assert!(r.worth_retrying());
+            assert!(matches!(r.outcome(), SelfTestOutcome::Inconclusive(_)));
+        }
     }
 
     #[test]

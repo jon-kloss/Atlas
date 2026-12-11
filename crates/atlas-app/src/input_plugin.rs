@@ -94,7 +94,10 @@ fn map_input(event: &WindowEvent<'_>) -> Option<MapInput> {
             MouseScrollDelta::PixelDelta(p) => Some(MapInput::WheelPixels(p.y)),
             _ => None,
         },
-        WindowEvent::ModifiersChanged(m) => Some(MapInput::Shift(m.shift_key())),
+        WindowEvent::ModifiersChanged(m) => Some(MapInput::Modifiers {
+            shift: m.shift_key(),
+            shortcut: m.control_key() || m.alt_key() || m.super_key(),
+        }),
         WindowEvent::Focused(false) => Some(MapInput::FocusLost),
         WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
             map_key(event.physical_key).map(MapInput::Key)

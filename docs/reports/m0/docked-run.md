@@ -18,10 +18,12 @@ Set-up and build steps are the same as for the overlay check: see `overlay-run.m
    | Under the square | Beside it | Result |
    | --- | --- | --- |
    | magenta | green | **passed**: overlay layout |
-   | magenta | white, black or anything else | **failed** (webview opaque): docked layout |
-   | green | anything | **failed** (web layer not on top): docked layout |
+   | magenta | white or another colour | **failed** (webview opaque): docked layout |
+   | magenta | black | try again; after the last try **inconclusive** (an opaque black page, or a capture that does not include the GPU layer) |
+   | green | green | try again (the webview may not have painted yet); after the last try **failed** (web layer not on top): docked layout |
+   | green | anything else | **failed** (web layer not on top): docked layout |
    | the same colour twice, neither green nor magenta | | blank, try again; after the last try **inconclusive** |
-   Inconclusive or unavailable means **assumed**: overlay on macOS and Windows when the window and page are configured transparent, docked otherwise.
+   The test gives up as **inconclusive** 5 s after it started without a readable capture (page not loaded, window minimised or hidden so no frame is presented). Inconclusive or unavailable means **assumed**: overlay on macOS and Windows when the window and page are configured transparent, docked otherwise.
 5. **Log.** Every start prints one line, for example
    `atlas layout: docked (reason=self-test-failed: the webview is opaque: white beside the patch instead of the map)`.
    When the test ran, one more line before it gives the method, the number of captures, the time spent capturing, and when the test finished after page load and after start.

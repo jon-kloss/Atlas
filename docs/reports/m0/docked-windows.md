@@ -24,7 +24,6 @@ Expected: **measured** with `PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT)`,
 | Method used (from the `atlas self-test:` line, or "none") | | |
 | Result at a normal start (passed, failed: why, assumed: why) | | |
 | Result with `--debug-opaque-page` | | |
-
 | Captures taken, capture time in total (ms) | | |
 | First frame after start (ms) | | |
 | Test done after page load / after start (ms) | | |
