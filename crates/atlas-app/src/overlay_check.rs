@@ -104,6 +104,21 @@ pub struct FrameCounter {
     pub last_draw_calls: u32,
 }
 
+/// The report name of a skipped frame's reason, as in the frame counts.
+#[must_use]
+pub fn skip_name(skip: FrameSkip) -> &'static str {
+    match skip {
+        FrameSkip::ZeroSize => "zero_size",
+        FrameSkip::Occluded => "occluded",
+        FrameSkip::Timeout => "timeout",
+        FrameSkip::Reconfigured => "reconfigured",
+        FrameSkip::Recreated => "recreated",
+        FrameSkip::SurfaceLost => "surface_lost",
+        FrameSkip::Validation => "validation",
+        FrameSkip::Oversize => "oversize",
+    }
+}
+
 impl FrameCounter {
     pub fn record(&mut self, stats: &FrameStats) {
         match stats.skipped {

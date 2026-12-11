@@ -29,8 +29,8 @@ use std::time::{Duration, Instant};
 
 use atlas_bench::suites::input::FrameSpan;
 use atlas_render::{
-    BuildingBatch, FrameSkip, MapCamera, PhysicalSize, PresentModePref, RenderTarget, Renderer,
-    RendererOptions,
+    AcquiredSurface, BuildingBatch, FrameSkip, FrameStats, MapCamera, PhysicalSize,
+    PresentModePref, RenderTarget, Renderer, RendererOptions, SurfaceLink,
 };
 use tauri::utils::config::{Csp, WindowConfig};
 use tauri::webview::{Color, PageLoadEvent, PageLoadPayload, WebviewBuilder};
@@ -53,10 +53,11 @@ use crate::layout::{
 };
 use crate::native_input::{MapController, MapInput, frame_in_rect};
 use crate::orbit::orbit_camera;
-use crate::overlay_check::{FrameCounter, OverlayFacts};
+use crate::overlay_check::{FrameCounter, OverlayFacts, skip_name};
 use crate::pagewatch::PageWatch;
 use crate::scene::demo_scene;
 use crate::selftest::{self, CAPTURE_DELAYS_MS, CaptureError, CapturePolicy, MAP_COLOUR, classify};
+use crate::surface_thread::{Done, Job, OnAcquired, Pipeline, SurfaceThread};
 use crate::webui::{PageConfig, Region};
 
 /// Label of the one window in `tauri.conf.json`.
@@ -88,6 +89,8 @@ const SELF_TEST_DEADLINE: Duration = Duration::from_secs(5);
 /// Solid frames presented before the first capture, so the map really
 /// shows the test colour on screen.
 const SOLID_FRAMES_BEFORE_CAPTURE: u32 = 2;
+/// Longest wait for the surface thread at shutdown (#50).
+const SURFACE_SHUTDOWN_LIMIT: Duration = Duration::from_millis(500);
 /// Background of the docked webviews before their page paints: the Night
 /// panel colour, so no white flash shows beside the map.
 const DOCKED_BACKGROUND: Color = Color(0x0F, 0x17, 0x2B, 0xFF);
@@ -172,6 +175,11 @@ struct MainThreadState {
     frame_log: Arc<FrameLog>,
     /// The pass being timed, when `frame_log` is active.
     span: Option<FrameSpan>,
+    /// `--surface-thread` (#50): acquire and present on their own thread.
+    surface: Option<SurfaceThread<SurfaceLink>>,
+    pipeline: Pipeline,
+    /// Something changed that needs a frame (threaded loop only).
+    dirty: bool,
     /// `--bench shell-frame` (#14): the capture driving the frames.
     shell_frame: Option<ShellFrame>,
 }
@@ -308,6 +316,12 @@ pub fn run(mut options: Options) {
             options.input_present_mode.as_str(),
             options.diagnostic_slugs(),
         )
+        .with_pacing(
+            options
+                .synthetic_rate
+                .unwrap_or(crate::input::bench::SYNTHETIC_RATE_HZ),
+            options.no_catch_up,
+        )
     });
     let input_state = InputState::new(queue.clone(), transports, bench);
     let page_watch = input_state.watch();
@@ -414,6 +428,9 @@ pub fn run(mut options: Options) {
                     event,
                     WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed
                 ) {
+                    if let Some(s) = state.as_mut() {
+                        s.stop_surface_thread();
+                    }
                     state = None;
                 }
             }
@@ -776,8 +793,23 @@ fn setup(
         frames: forwarded.frames,
         frame_log: forwarded.frame_log,
         span: None,
+        surface: None,
+        pipeline: Pipeline::default(),
+        dirty: true,
         shell_frame,
     };
+    if options.surface_thread && state.renderer.is_some() && state.shell_frame.is_none() {
+        let wake = handle.clone();
+        match SurfaceThread::spawn(move || {
+            let _ = wake.run_on_main_thread(|| {});
+        }) {
+            Ok(t) => {
+                eprintln!("atlas-app: surface thread on (acquire and present off the main thread)");
+                state.surface = Some(t);
+            }
+            Err(e) => eprintln!("atlas-app: no surface thread, drawing on the main thread: {e}"),
+        }
+    }
     state.frame_log.set_present_mode(
         state
             .renderer
@@ -902,6 +934,7 @@ impl MainThreadState {
     /// Applies a decided layout: logs it, tells the page, and in docked
     /// layout swaps the full-window webview for the two docked ones.
     fn apply_choice(&mut self, choice: &LayoutChoice) {
+        self.dirty = true;
         eprintln!("{}", choice.line());
         self.phase = Phase::Decided;
         self.layout = choice.mode;
@@ -958,6 +991,15 @@ impl MainThreadState {
             }
             self.overlay_sent_for = Some(loaded);
             self.update_wake();
+            // The input bench needs the window in front for each transport's
+            // run (#50): a window behind another is occluded, its frames are
+            // skipped and its page is throttled. On macOS this activates the
+            // app (tao: makeKeyAndOrderFront + activateIgnoringOtherApps).
+            if self.options.input_bench()
+                && let Err(e) = self.window.set_focus()
+            {
+                eprintln!("atlas-app: could not bring the window to the front: {e}");
+            }
         }
     }
 
@@ -986,8 +1028,13 @@ impl MainThreadState {
         }
     }
 
+    /// The map's size in physical pixels: the renderer's, or the size it is
+    /// about to take when a resize waits for the swap-chain thread (#50), so
+    /// layout and input use the window's real size meanwhile.
     fn surface_size(&self) -> (u32, u32) {
-        if let Some(r) = &self.renderer {
+        if let Some(size) = self.pipeline.pending_resize() {
+            size
+        } else if let Some(r) = &self.renderer {
             let s = r.size();
             (s.width, s.height)
         } else {
@@ -1060,6 +1107,9 @@ impl MainThreadState {
         }
         if let Phase::SelfTest(_) = self.phase {
             self.self_test_frame();
+        } else if self.surface.is_some() {
+            // Also while stalled: finished jobs must still be taken (#50).
+            self.draw_threaded();
         } else if !self.stalled {
             self.draw();
         }
@@ -1284,6 +1334,7 @@ impl MainThreadState {
             }
             let map = self.docked.map;
             let applied = self.controller.apply(input, &mut self.camera, map);
+            self.dirty = true;
             if applied.focus {
                 selftest::focus_window(&self.window);
             }
@@ -1340,8 +1391,9 @@ impl MainThreadState {
         }
     }
 
-    fn draw(&mut self) {
-        let Some(renderer) = self.renderer.as_mut() else {
+    /// Moves the orbiting camera to this moment, until the user takes over.
+    fn update_orbit(&mut self) {
+        let Some(renderer) = self.renderer.as_ref() else {
             return;
         };
         if !self.options.no_orbit && !self.user_camera {
@@ -1364,35 +1416,47 @@ impl MainThreadState {
                 );
             }
         }
+    }
+
+    /// Selects the batches to draw, then runs `render` with the renderer,
+    /// the camera and the batches. Times selection for the frame log.
+    fn select_and_render<T>(
+        &mut self,
+        render: impl FnOnce(&mut Renderer, &MapCamera, &[BuildingBatch]) -> T,
+    ) -> Option<T> {
+        let renderer = self.renderer.as_mut()?;
         let clock = self.forwarded.clock();
         let timing = self.span.is_some();
-        let mut select_ms = 0.0;
-        let mut render_start = 0.0;
-        let stats = match &mut self.map {
-            Map::Demo(batches) => {
-                render_start = clock.now_ms();
-                renderer.render(&self.camera, batches)
-            }
+        let batches = match &mut self.map {
+            Map::Demo(batches) => batches,
             Map::City(city, batches) => {
                 let select_start = if timing { clock.now_ms() } else { 0.0 };
                 city.batches(&self.camera, batches);
-                if timing {
-                    render_start = clock.now_ms();
-                    select_ms = render_start - select_start;
+                if let Some(span) = self.span.as_mut() {
+                    span.select_ms = clock.now_ms() - select_start;
                 }
-                renderer.render(&self.camera, batches)
+                batches
             }
         };
         if let Some(span) = self.span.as_mut() {
-            span.select_ms = select_ms;
             // Skipped passes too: their acquire may be the wait (#50).
-            span.acquire_start = Some(render_start);
+            span.acquire_start = Some(clock.now_ms());
+        }
+        Some(render(renderer, &self.camera, batches))
+    }
+
+    /// Bookkeeping after the renderer ran: frame log, counters, stall.
+    fn after_render(&mut self, stats: &FrameStats, surface_acquire_ms: f64) {
+        if let Some(span) = self.span.as_mut() {
             span.acquire_ms = stats.acquire_ms;
             span.encode_ms = stats.cpu_encode_ms;
             span.present_ms = stats.present_ms;
+            span.surface_acquire_ms = surface_acquire_ms;
+            span.skipped = stats.skipped.map(|k| skip_name(k).to_owned());
         }
         if stats.skipped.is_none() {
             self.frames.fetch_add(1, Ordering::Relaxed);
+            self.dirty = false;
         }
         // Drawing again does not help until the window is resized.
         self.stalled = matches!(
@@ -1400,10 +1464,178 @@ impl MainThreadState {
             Some(FrameSkip::SurfaceLost | FrameSkip::Oversize)
         );
         if let Some(report) = self.report.as_mut() {
-            report.counter.record(&stats);
+            report.counter.record(stats);
         }
         if stats.skipped.is_none() {
             self.note_first_frame();
+        }
+    }
+
+    /// One frame on the main thread: acquire, draw, present.
+    fn draw(&mut self) {
+        self.update_orbit();
+        if let Some(stats) = self.select_and_render(|r, camera, batches| r.render(camera, batches))
+        {
+            self.after_render(&stats, 0.0);
+        }
+    }
+
+    /// Whether the threaded loop should ask for another texture: the scene
+    /// moves (orbit, bench, self-test), input arrived lately, or something
+    /// changed (resize, layout). Without this the thread's own wake-ups would
+    /// keep it drawing forever.
+    fn frame_wanted(&self) -> bool {
+        self.dirty
+            || self.wake.load(Ordering::Relaxed)
+            || self.forwarded.since_last_push_ms() < INPUT_FRAMES_FOR_MS
+    }
+
+    /// One pass of the threaded loop (`--surface-thread`, #50): take what the
+    /// swap-chain thread finished, draw into a texture it acquired and send
+    /// it back to present, then ask for the next one. Never waits.
+    fn draw_threaded(&mut self) {
+        let now = self.now_ms();
+        let mut ready = None;
+        loop {
+            let done = match self.surface.as_ref().map(SurfaceThread::try_done) {
+                Some(Ok(Some(done))) => done,
+                Some(Ok(None)) | None => break,
+                Some(Err(_)) => {
+                    self.lose_surface_thread();
+                    return;
+                }
+            };
+            match done {
+                Done::Presented { reconfigure, .. } => {
+                    if reconfigure && let Some(r) = self.renderer.as_mut() {
+                        r.reconfigure();
+                    }
+                    if let Some(size) = self.pipeline.presented() {
+                        self.apply_surface_resize(size);
+                    }
+                }
+                Done::Acquired { acquired, wait_ms } => match self.pipeline.acquired() {
+                    OnAcquired::Draw => ready = Some((acquired, wait_ms)),
+                    OnAcquired::DiscardAndResize(size) => {
+                        drop(acquired);
+                        self.apply_surface_resize(size);
+                    }
+                },
+            }
+        }
+        if let Some((acquired, wait_ms)) = ready {
+            self.draw_acquired(acquired, wait_ms, now);
+        }
+        // A minimised window has no size: nothing to acquire for.
+        let drawable = self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.size().width > 0 && r.size().height > 0);
+        if !self.stalled && drawable && self.pipeline.may_acquire(now, self.frame_wanted()) {
+            let link = self.renderer.as_ref().and_then(Renderer::surface_link);
+            let sent = match (link, self.surface.as_ref()) {
+                (Some(link), Some(t)) => t.send(Job::Acquire(link)),
+                _ => false,
+            };
+            if sent {
+                self.pipeline.sent_acquire();
+            } else {
+                self.lose_surface_thread();
+            }
+        }
+    }
+
+    fn draw_acquired(&mut self, acquired: AcquiredSurface, wait_ms: f64, now: f64) {
+        if self.stalled {
+            drop(acquired);
+            if let Some(size) = self.pipeline.skipped(now, false) {
+                self.apply_surface_resize(size);
+            }
+            return;
+        }
+        self.update_orbit();
+        let Some((mut stats, frame)) = self
+            .select_and_render(|r, camera, batches| r.render_acquired(acquired, camera, batches))
+        else {
+            let _ = self.pipeline.skipped(now, false);
+            return;
+        };
+        match frame {
+            Some(frame) => {
+                let clock = Instant::now();
+                // This frame shows the change; ask for more only if still wanted.
+                self.dirty = false;
+                let next = !frame.needs_reconfigure() && self.frame_wanted();
+                let link = self.renderer.as_ref().and_then(Renderer::surface_link);
+                let sent = match (link, self.surface.as_ref()) {
+                    (Some(link), Some(t)) => t.send(Job::Present {
+                        link,
+                        frame,
+                        acquire_next: next,
+                    }),
+                    _ => false,
+                };
+                stats.present_ms = ms(clock.elapsed());
+                if sent {
+                    self.pipeline.sent_present(next);
+                } else {
+                    self.lose_surface_thread();
+                }
+            }
+            None => {
+                // Back off unless the surface was just fixed (reconfigured or
+                // recreated): a hidden, minimised or timed-out surface must
+                // not make the threads spin.
+                let back_off = !matches!(
+                    stats.skipped,
+                    Some(FrameSkip::Reconfigured | FrameSkip::Recreated)
+                );
+                if let Some(size) = self.pipeline.skipped(now, back_off) {
+                    self.apply_surface_resize(size);
+                }
+            }
+        }
+        self.after_render(&stats, wait_ms);
+    }
+
+    /// The swap-chain thread is gone (it cannot normally end while the
+    /// window is open): carry on drawing on the main thread.
+    fn lose_surface_thread(&mut self) {
+        if self.surface.take().is_some() {
+            eprintln!("atlas-app: the surface thread stopped; drawing on the main thread");
+        }
+        // A resize that waited is applied now; the next frame redraws.
+        if let Some(size) = self.pipeline.pending_resize() {
+            self.apply_surface_resize(size);
+        }
+        self.pipeline = Pipeline::default();
+        self.dirty = true;
+    }
+
+    /// Applies a window size to the renderer (the pipeline is idle).
+    fn apply_surface_resize(&mut self, (width, height): (u32, u32)) {
+        if let Some(r) = self.renderer.as_mut() {
+            r.resize(PhysicalSize::new(width, height));
+        }
+    }
+
+    /// Stops the swap-chain thread before the renderer and window go:
+    /// the one bounded wait on it, so no acquire is left blocked on a
+    /// surface whose window is being destroyed.
+    fn stop_surface_thread(&mut self) {
+        if let Some(mut t) = self.surface.take()
+            && !t.shutdown(SURFACE_SHUTDOWN_LIMIT)
+        {
+            eprintln!(
+                "atlas-app: the surface thread did not finish within {} ms at shutdown",
+                SURFACE_SHUTDOWN_LIMIT.as_millis()
+            );
+            // It is still inside an acquire on this surface: do not tear the
+            // device and surface down under it. The process is exiting, so
+            // leaking the renderer costs nothing.
+            if let Some(r) = self.renderer.take() {
+                std::mem::forget(r);
+            }
         }
     }
 
@@ -1427,16 +1659,24 @@ impl MainThreadState {
         };
         // A move between displays sends ScaleFactorChanged and then Resized
         // with the same size: act on the first only.
+        // Against the pending size too, or a resize back to the renderer's
+        // current size while another waits would be lost (#50).
         let changed = match &self.renderer {
-            Some(r) => self.stalled || r.size() != PhysicalSize::new(size.width, size.height),
+            Some(_) => self.stalled || self.surface_size() != (size.width, size.height),
             None => true,
         };
         if !changed {
             return;
         }
-        if let Some(r) = self.renderer.as_mut() {
+        if self.surface.is_some() {
+            // With the swap-chain thread, only when no texture is out (#50).
+            if let Some(now) = self.pipeline.request_resize((size.width, size.height)) {
+                self.apply_surface_resize(now);
+            }
+        } else if let Some(r) = self.renderer.as_mut() {
             r.resize(PhysicalSize::new(size.width, size.height));
         }
+        self.dirty = true;
         self.camera.set_viewport(size.width, size.height);
         self.stalled = false;
         if let (Some(bench), Some(renderer)) = (self.shell_frame.as_mut(), self.renderer.as_ref())

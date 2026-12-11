@@ -108,6 +108,8 @@ pub struct InputQueue {
     staged: Mutex<Vec<(InputMessage, Path, f64)>>,
     /// Every stamped event, kept for `--bench input` only.
     log: Mutex<Option<Vec<Stamped>>>,
+    /// Main-thread time of each input handler, ms (`--bench input`, #50).
+    handler_log: Mutex<Option<Vec<f64>>>,
     /// [`Clock`] time of the last push, ms, as `f64` bits.
     last_push: AtomicU64,
 }
@@ -122,6 +124,7 @@ impl InputQueue {
             ready: Mutex::new(VecDeque::new()),
             staged: Mutex::new(Vec::new()),
             log: Mutex::new(None),
+            handler_log: Mutex::new(None),
             last_push: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
         }
     }
@@ -206,6 +209,24 @@ impl InputQueue {
     /// Starts keeping every stamped event (bench mode).
     pub fn start_log(&self) {
         *lock(&self.log) = Some(Vec::new());
+        *lock(&self.handler_log) = Some(Vec::new());
+    }
+
+    /// Records how long one input handler took, ms, while logging (#50).
+    pub fn note_handler(&self, ms: f64) {
+        if let Some(v) = lock(&self.handler_log).as_mut()
+            && v.len() < MAX_READY
+        {
+            v.push(ms);
+        }
+    }
+
+    /// The handler times since the last take; logging continues.
+    pub fn take_handler_log(&self) -> Vec<f64> {
+        lock(&self.handler_log)
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// The events logged since [`Self::start_log`] or the last take; logging
@@ -247,6 +268,9 @@ mod tests {
         assert!(out[0].t_rust >= 0.0);
         assert_eq!(q.take_log().len(), 1);
         assert!(q.take_log().is_empty());
+        q.note_handler(0.25);
+        assert_eq!(q.take_handler_log(), vec![0.25]);
+        assert!(q.take_handler_log().is_empty());
     }
 
     #[test]

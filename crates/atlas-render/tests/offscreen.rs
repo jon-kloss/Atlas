@@ -426,3 +426,19 @@ fn render_solid_fills_the_target_with_one_colour() {
     assert_eq!(stats.skipped, None);
     assert_eq!(stats.draw_calls, 1);
 }
+
+/// An offscreen renderer has no window surface, so nothing can acquire or
+/// present it from another thread (#50), and it can still reconfigure and
+/// render as before.
+#[test]
+fn offscreen_has_no_surface_link() {
+    let Some(mut r) = renderer_or_skip() else {
+        return;
+    };
+    assert!(r.surface_link().is_none());
+    r.reconfigure();
+    let camera = atlas_render::MapCamera::default();
+    let stats = r.render(&camera, &[]);
+    assert!(stats.skipped.is_none());
+    assert!(stats.acquire_ms >= 0.0 && stats.present_ms >= 0.0);
+}

@@ -27,6 +27,8 @@ export interface BenchConfig {
   realSecs: number;
   syntheticPerKind: number;
   rateHz: number;
+  /** Diagnostic pacing (#50): no catch-up bursts; overdue slots are dropped. */
+  noCatchUp?: boolean;
 }
 
 /** Whether the page runs inside the Tauri shell. */

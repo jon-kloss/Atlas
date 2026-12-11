@@ -7,6 +7,7 @@ import { clockBurst, timerStep, type ClockSample } from "./clock.ts";
 import { SendStats, type Forwarder } from "./forwarder.ts";
 import type { TransportName } from "./message.ts";
 import type { BenchConfig } from "./transport.ts";
+import { pace, tickLag, type Tick } from "./ticks.ts";
 
 export interface BenchHooks {
   surface: HTMLElement;
@@ -50,13 +51,28 @@ export function syntheticEvent(i: number, width: number, height: number): Event 
   }
 }
 
-async function synthetic(cfg: BenchConfig, hooks: BenchHooks): Promise<void> {
+/** Generator pacing facts sent with the results (#50). */
+interface Pacing {
+  ticks: Tick[];
+  dropped: number;
+}
+
+async function synthetic(cfg: BenchConfig, hooks: BenchHooks, pacing: Pacing): Promise<void> {
   const total = 3 * cfg.syntheticPerKind;
+  const catchUp = !cfg.noCatchUp;
   const start = performance.now();
   let i = 0;
+  let slot = 0;
   let shown = 0;
   while (i < total && !hooks.cancelled()) {
-    const due = Math.min(total, Math.floor(((performance.now() - start) * cfg.rateHz) / 1000) + 1);
+    const elapsed = performance.now() - start;
+    // Informational (#50): how late this tick is and how much it sends.
+    const lag = tickLag(elapsed, slot, cfg.rateHz);
+    const p = pace(elapsed, slot, i, total, cfg.rateHz, catchUp);
+    slot = p.slot;
+    pacing.dropped += p.dropped;
+    pacing.ticks.push([lag, p.dispatch]);
+    const due = i + p.dispatch;
     while (i < due) {
       const e = syntheticEvent(i, window.innerWidth, window.innerHeight);
       // Keys go where real keys go: to the document, seen by the window.
@@ -84,6 +100,19 @@ export async function runBench(
   const clock: ClockSample[] = [];
   const label = `Input benchmark, transport ${transport} (${cfg.index + 1} of ${cfg.count})`;
   await clockBurst(clock);
+  // Time the page spends hidden (#50): a hidden page's timers are throttled.
+  let hiddenMs = 0;
+  let hiddenSince = document.visibilityState === "hidden" ? performance.now() : NaN;
+  const onVisibility = () => {
+    if (document.visibilityState === "hidden") {
+      hiddenSince = performance.now();
+    } else if (!Number.isNaN(hiddenSince)) {
+      hiddenMs += performance.now() - hiddenSince;
+      hiddenSince = NaN;
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  const pacing: Pacing = { ticks: [], dropped: 0 };
   let busy = false;
   const timer = setInterval(() => {
     if (busy) return;
@@ -102,11 +131,13 @@ export async function runBench(
       await sleep(1000);
     }
     hooks.status(`${label}: synthetic burst starting, hands off`);
-    await synthetic(cfg, hooks);
+    await synthetic(cfg, hooks, pacing);
     const deadline = performance.now() + 10_000;
     while (fwd.pending > 0 && performance.now() < deadline) await sleep(10);
   } finally {
     clearInterval(timer);
+    document.removeEventListener("visibilitychange", onVisibility);
+    if (!Number.isNaN(hiddenSince)) hiddenMs += performance.now() - hiddenSince;
   }
   if (hooks.cancelled()) return;
   while (busy) await sleep(10);
@@ -125,6 +156,9 @@ export async function runBench(
     rtt: group(stats.rtt),
     sent: group(stats.sent),
     realSecs: cfg.realSecs,
+    generator: pacing.ticks,
+    droppedSlots: pacing.dropped,
+    hiddenMs,
   };
   const reply = await invoke<{ done: boolean }>("input_bench_part", { part });
   if (reply.done) {
