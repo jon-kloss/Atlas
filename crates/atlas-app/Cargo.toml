@@ -16,6 +16,8 @@ tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
 anyhow = "1.0.105"
+# atlas-bench: the report types for `--bench input` (#12) and
+# `--bench webmap-frame` (#16).
 atlas-bench = { path = "../atlas-bench" }
 atlas-layout = { path = "../atlas-layout" }
 atlas-render = { path = "../atlas-render" }

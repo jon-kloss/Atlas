@@ -85,6 +85,10 @@ Do this on the M1 Mac (label `m1-mac`) and the Windows desktop (label `win-6700x
 
 If the window cannot be 2560 by 1440 on this display, the report says so, gives the surface size actually measured and no gate verdict. In that case use a display of at least 2560 by 1440 physical pixels, or lower the display's scaling so the window fits; `--size WxH` measures another size for comparison only and never gives a gate verdict. On a 2560 by 1600 MacBook Air panel at the default scaling a 2560 by 1440 physical window is 1280 by 720 points and fits. A display that can only give `Fifo` makes the windowed run not valid; the offscreen numbers are still in the report.
 
+## `webmap-frame` (decision 0016, informational)
+
+The same path flown by the renderer compiled to WebAssembly inside the webview, run by `atlas-app --bench webmap-frame --host-label <label>`, not by `atlas-bench`. Every measurement is `no_budget`. Files: `<label>-webmap-frame.json` and `<label>-webmap-frame-times.csv`. Steps, report contents and WebGPU availability per webview: [`webmap.md`](webmap.md). Side-by-side with the native runs: [`webmap-comparison.md`](webmap-comparison.md).
+
 ## `input` suite (M0 gate: forwarded input within 4 ms)
 
 Runs inside the shell, not in `atlas-bench`, because it needs the webview: `atlas-app --bench input --host-label <label>` writes `<label>-input.json`. Steps, options, what the report holds and what to check by hand: [`input-run.md`](input-run.md).

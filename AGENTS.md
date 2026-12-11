@@ -78,6 +78,9 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Web layer tests | `pnpm --dir ui test` | yes |
 | Run the shell (dev) | `pnpm --dir ui dev` in one terminal, `cargo run -p atlas-app -- [--overlay-check] [--layering child\|content] [--layout auto\|overlay\|docked] [--debug-opaque-page] [--self-test-capture]` in another (`ATLAS_LAYOUT` sets the layout too). Docked-layout run steps: `docs/reports/m0/docked-run.md`. Linux needs the Tauri packages listed in `.github/workflows/ci.yml` | yes |
 | Bundle the shell | `pnpm --dir ui tauri build [--bundles app\|nsis\|deb]` (runs the Tauri CLI from the repository root). Run steps and checks: `docs/reports/m0/overlay-run.md` | yes |
+| Web map module (wasm) | `cargo install wasm-bindgen-cli --version 0.2.130 --locked` once, then `pnpm --dir ui webmap:wasm` (builds `atlas-web` for wasm32 into `ui/public/webmap/`, not committed) | yes |
+| Web map in the webview | `pnpm --dir ui dev`, then `cargo run --release -p atlas-app -- --webmap` or `-- --bench webmap-frame --host-label <label> [--out <dir>] [--buildings N --seed S --frames N --size WxH]`; steps in `docs/reports/m0/webmap.md` | yes |
+| WebAssembly build check | `cargo build --target wasm32-unknown-unknown -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web` | yes |
 
 ## Conventions
 

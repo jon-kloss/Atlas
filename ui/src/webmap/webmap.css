@@ -1,0 +1,16 @@
+/* Web map page (#16): the canvas fills the window under the panels. */
+body.webmap {
+  background: var(--ground);
+}
+
+#map {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: block;
+}
+
+body.webmap .overlay {
+  position: fixed;
+  inset: 0;
+}

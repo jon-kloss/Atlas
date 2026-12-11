@@ -6,6 +6,7 @@ pub mod frame;
 pub mod index;
 pub mod input;
 pub mod selftest;
+pub mod webmap;
 
 /// Every registered suite.
 pub fn all() -> Vec<&'static dyn Suite> {

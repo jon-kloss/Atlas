@@ -219,7 +219,7 @@ pub fn run(mut options: Options) {
         }
     }
 
-    let mut context = tauri::generate_context!();
+    let mut context = crate::context();
     // Only a transport in use may widen the page's connect-src.
     for src in transports.iter().filter_map(|t| t.connect_src()) {
         let security = &mut context.config_mut().app.security;
