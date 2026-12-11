@@ -1,0 +1,82 @@
+# Editor rows (SDD 13.2). Commands are argument lists, never one string, so no
+# shell and no word splitting. Placeholders: {path} {line} {column}.
+# Only VS Code is confirmed; the rest are verified in M3.
+
+[[editor]]
+id = "vscode"
+name = "VS Code"
+status = "confirmed"
+url = "vscode://file/{path}:{line}:{column}"
+detect = { url_scheme = "vscode" }
+
+[[editor]]
+id = "cursor"
+name = "Cursor"
+status = "unverified"
+url = "cursor://file/{path}:{line}:{column}"
+detect = { url_scheme = "cursor" }
+
+[[editor]]
+id = "windsurf"
+name = "Windsurf"
+status = "unverified"
+url = "windsurf://file/{path}:{line}:{column}"
+detect = { url_scheme = "windsurf" }
+
+[[editor]]
+id = "zed"
+name = "Zed"
+status = "unverified"
+command = ["zed", "{path}:{line}:{column}"]
+detect = { on_path = "zed" }
+
+# SDD 13.2 writes <ide>; one row with `idea` until M3 splits it per product.
+[[editor]]
+id = "jetbrains"
+name = "JetBrains IDEs"
+status = "unverified"
+command = ["idea", "--line", "{line}", "--column", "{column}", "{path}"]
+detect = { on_path = "idea" }
+
+[[editor]]
+id = "sublime"
+name = "Sublime Text"
+status = "unverified"
+command = ["subl", "{path}:{line}:{column}"]
+detect = { on_path = "subl" }
+
+[[editor]]
+id = "xcode"
+name = "Xcode"
+status = "unverified"
+command = ["xed", "--line", "{line}", "{path}"]
+detect = { mac_app = "Xcode" }
+
+[[editor]]
+id = "emacs"
+name = "Emacs"
+status = "unverified"
+command = ["emacsclient", "-n", "+{line}:{column}", "{path}"]
+detect = { on_path = "emacsclient" }
+
+[[editor]]
+id = "neovim"
+name = "Neovim, in a terminal"
+status = "unverified"
+terminal = ["nvim", "+{line}", "{path}"]
+detect = { on_path = "nvim" }
+
+[[editor]]
+id = "helix"
+name = "Helix, in a terminal"
+status = "unverified"
+terminal = ["hx", "{path}:{line}:{column}"]
+detect = { on_path = "hx" }
+
+# File only; line jumps need the extension (SDD 13.2).
+[[editor]]
+id = "visualstudio"
+name = "Visual Studio"
+status = "unverified"
+command = ["devenv", "/Edit", "{path}"]
+detect = { on_path = "devenv" }
