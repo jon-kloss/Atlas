@@ -5,9 +5,9 @@
 //! `shell.rs`). They are turned into [`MapInput`] and applied to the camera
 //! here, following the controls in SDD 17.2.
 //!
-//! Follow-up: story #12 builds the shared input queue for overlay layout.
-//! Once it is merged these events should feed that queue instead of the
-//! camera directly, so both layouts share one controller.
+//! Overlay layout (#12) uses the same [`MapController`]: input forwarded by
+//! the page is turned into [`MapInput`] (`input::control::map_inputs`), so
+//! both layouts share one controller.
 
 use atlas_render::MapCamera;
 use glam::DVec2;

@@ -39,7 +39,7 @@ use tauri::{RunEvent, Webview, WebviewWindowBuilder, Window, WindowEvent, Wry};
 use crate::args::{Layering, Options};
 use crate::city::{CityGpu, build_city};
 use crate::input::bench::{BENCH_BUILDINGS, Bench, REAL_SECS, SYNTHETIC_PER_KIND};
-use crate::input::control::CameraControl;
+use crate::input::control::map_inputs;
 use crate::input::message::TransportId;
 use crate::input::queue::{Clock, InputQueue, Stamped};
 use crate::input::transport::{IpcTransport, Transport, WebSocketTransport};
@@ -155,7 +155,6 @@ struct MainThreadState {
     first_frame: Option<Instant>,
     /// Forwarded input from the page (overlay layout, #12).
     forwarded: Arc<InputQueue>,
-    forward_control: CameraControl,
     drained: Vec<Stamped>,
     /// Frames drawn, for the bench report.
     frames: Arc<AtomicU64>,
@@ -593,7 +592,6 @@ fn setup(
         user_camera: false,
         wake,
         first_frame: None,
-        forward_control: CameraControl::new(bounds.0, bounds.1),
         forwarded: forwarded.queue,
         drained: Vec::new(),
         frames: forwarded.frames,
@@ -970,7 +968,8 @@ impl MainThreadState {
     }
 
     /// Applies the events the page forwarded since the last frame, in
-    /// arrival order (overlay layout, #12). Anything that arrives while the
+    /// arrival order (overlay layout, #12), through the same controller the
+    /// docked map's native input uses. Anything that arrives while the
     /// map cannot use it (self-test, docked layout, stalled frame, no
     /// renderer) is dropped rather than replayed later in one burst. Only
     /// input that moves the camera stops the orbit: passing the pointer over
@@ -984,11 +983,28 @@ impl MainThreadState {
         if !usable || self.drained.is_empty() {
             return;
         }
+        // The same controller as the docked map's native input, with the
+        // whole window as the map.
+        let (w, h) = self.surface_size();
+        let full = crate::layout::PxRect {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+        };
         let mut moved = false;
+        let mut fit = false;
         for s in &self.drained {
-            moved |= self.forward_control.apply(&mut self.camera, &s.msg);
+            for input in map_inputs(&s.msg) {
+                let applied = self.controller.apply(input, &mut self.camera, full);
+                moved |= applied.moved;
+                fit |= applied.fit;
+            }
         }
-        if moved && !self.user_camera {
+        if fit {
+            self.reframe();
+        }
+        if (moved || fit) && !self.user_camera {
             self.user_camera = true;
             self.update_wake();
         }
