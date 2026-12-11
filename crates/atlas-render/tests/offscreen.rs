@@ -352,3 +352,39 @@ fn oversize_target_is_an_error_and_resize_does_not_panic() {
     assert_eq!(r.render(&cam, &[]).skipped, None);
     assert_eq!(r.read_pixels().expect("read").len(), (W * H * 4) as usize);
 }
+
+#[test]
+fn finish_frame_waits_and_reports_gpu_time_when_supported() {
+    let Ok(mut renderer) = Renderer::new_blocking(
+        RenderTarget::Offscreen,
+        PhysicalSize::new(W, H),
+        RendererOptions {
+            gpu_timing: true,
+            ..RendererOptions::default()
+        },
+    ) else {
+        // renderer_or_skip covers the no-adapter case and the CI requirement.
+        assert!(renderer_or_skip().is_none());
+        return;
+    };
+    // Nothing drawn yet: nothing to time.
+    assert_eq!(renderer.finish_frame().expect("wait"), None);
+    let mut camera = MapCamera::default();
+    camera.set_viewport(W, H);
+    let stats = renderer.render(&camera, &[]);
+    assert!(stats.skipped.is_none());
+    let gpu = renderer.finish_frame().expect("wait");
+    if renderer.gpu_timing_supported() {
+        let ms = gpu.expect("timed pass");
+        assert!(ms.is_finite() && ms >= 0.0, "{ms}");
+    } else {
+        assert_eq!(gpu, None);
+    }
+    // The read-back is consumed: a second call has nothing new.
+    assert_eq!(renderer.finish_frame().expect("wait"), None);
+    // Without timing asked for, nothing is timed.
+    let mut plain = renderer_or_skip().unwrap();
+    assert!(!plain.gpu_timing_supported());
+    plain.render(&camera, &[]);
+    assert_eq!(plain.finish_frame().expect("wait"), None);
+}
