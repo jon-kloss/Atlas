@@ -257,7 +257,7 @@ fn stats_are_exact_and_thread_independent() {
         assert_eq!(s.skipped_ignored, 4, "threads={threads}");
         // src, sub (entered, its children pruned)
         assert_eq!(s.dirs, 2, "threads={threads}");
-        assert_eq!(s.bytes, 13 + 1 + 12 + 0 + 10 + 4 + 8, "threads={threads}");
+        assert_eq!(s.bytes, 13 + 1 + 12 + 10 + 4 + 8, "threads={threads}");
         assert_eq!((s.errors, s.skipped_large, s.symlinks), (0, 0, 0));
     }
 }
