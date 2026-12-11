@@ -238,3 +238,51 @@ fn parse_all_counts_unreadable_files_without_failing() {
     let s = parse_all(&files, dir.path(), 1, &q).unwrap();
     assert_eq!((s.files_parsed, s.read_errors), (0, 1));
 }
+
+/// Issue #30: on deeply nested input the symbol query, not the parse, took
+/// the time (about 25 s for 200 KB) and `timed_out` stayed false.
+#[test]
+fn deep_nesting_honours_the_per_file_limit() {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    ctx.timeout = Duration::from_millis(300);
+    let cases: [(Lang, String); 3] = [
+        (Lang::JavaScript, "(".repeat(200_000)),
+        (Lang::C, "int f(){".repeat(25_000)),
+        (Lang::Rust, "fn f(){".repeat(30_000)),
+    ];
+    for (lang, src) in &cases {
+        let started = std::time::Instant::now();
+        let out = parse_file(&mut ctx, *lang, src.as_bytes());
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_secs(5),
+            "{lang:?} took {took:?}, the limit was 300 ms"
+        );
+        // Either abandoned at the limit or finished: never silently slow.
+        if out.timed_out {
+            assert_eq!(out.symbols, 0, "{lang:?}");
+        }
+    }
+    // The pathological JS case must actually be caught by the limit.
+    let out = parse_file(&mut ctx, Lang::JavaScript, "(".repeat(200_000).as_bytes());
+    assert!(out.timed_out && out.parsed);
+    // The context is reusable afterwards.
+    ctx.timeout = Duration::from_secs(5);
+    let out = parse_file(&mut ctx, Lang::C, b"int f(void){return 0;}");
+    assert!(out.parsed && !out.timed_out && out.symbols == 1);
+}
+
+#[test]
+fn thread_count_above_the_cap_is_rejected() {
+    use atlas_parse::{MAX_THREADS, default_threads, resolve_threads};
+    assert_eq!(resolve_threads(0), Ok(default_threads()));
+    assert_eq!(resolve_threads(1), Ok(1));
+    assert_eq!(resolve_threads(MAX_THREADS), Ok(MAX_THREADS));
+    let err = resolve_threads(MAX_THREADS + 1).unwrap_err();
+    assert!(err.contains("maximum"), "{err}");
+    assert!(resolve_threads(99_999_999).is_err());
+    // parse_all rejects before building any pool.
+    let q = Queries::new().unwrap();
+    assert!(parse_all(&[], std::path::Path::new("."), 99_999_999, &q).is_err());
+}

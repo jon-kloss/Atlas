@@ -11,7 +11,7 @@ use std::process::Command;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, bail};
-use atlas_parse::{ParseStats, Queries, default_threads, parse_all};
+use atlas_parse::{ParseStats, Queries, default_threads, parse_all, resolve_threads};
 use atlas_walk::{WalkOptions, WalkStats, walk};
 
 use crate::{Budget, Comparison, Context, Measurement, Report, Suite};
@@ -128,6 +128,15 @@ pub fn build_report(ctx: &Context, run: &IndexRun) -> Report {
         m("read_errors", "count", p.read_errors as f64, None),
         m("walk_errors", "count", w.errors as f64, None),
     ];
+    r.notes.push(format!(
+        "Worker threads: {}{}.",
+        run.threads,
+        if run.default_threads {
+            " (the default: logical cores minus one, at least one)"
+        } else {
+            " (set with --threads)"
+        }
+    ));
     r.notes.push(if gate {
         "Pinned linux commit, declared cold, default threads: the 45 s budget is applied.".into()
     } else {
@@ -169,11 +178,7 @@ impl Suite for Index {
         let repo_name = repo
             .file_name()
             .map_or_else(|| "repo".to_string(), |n| n.to_string_lossy().into_owned());
-        let threads = if ctx.options.threads == 0 {
-            default_threads()
-        } else {
-            ctx.options.threads
-        };
+        let threads = resolve_threads(ctx.options.threads).map_err(anyhow::Error::msg)?;
         let repo_head = git_head(&repo);
         let pinned = repo_head.as_deref() == Some(pinned_commit()?.as_str());
         let queries = Queries::new().map_err(anyhow::Error::msg)?;
