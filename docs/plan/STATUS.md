@@ -18,7 +18,7 @@ Last updated: 2026-12-11
 
 | Story | Session | Model | Branch | Started |
 | --- | --- | --- | --- | --- |
-| #3 Benchmark harness | `session_014AC4REBExkmTgu8PERPZH4` | sonnet | `story/3-bench-harness` | 2026-12-11 |
+| #4 Test-repository fetcher | `session_014AC4RA2UFsxnb7Y2KZP7kX` | sonnet | `story/4-test-repo-fetcher` | 2026-12-11 |
 | #5 Synthetic city | `session_014AC4RCGomhBfthqHBNFgRM` | sonnet | `story/5-synthetic-city` | 2026-12-11 |
 | #6 Renderer core | `session_014AC4RCRAZzF9fB9VZBpVmy` | opus | `story/6-renderer-core` | 2026-12-11 |
 
@@ -29,10 +29,11 @@ Merge keeper: `session_014AC4RADZFphwGCq72b5tkw` (sonnet), decision 0018. Messag
 ## Merged
 
 - #2 Workspace scaffold, licence, CI: PR #17, squash-merged 2026-12-11 as 0043753. CI green on three systems plus licence check. Review: five nits, four fixed, one declined with reason (toolchain version in two places).
+- #3 Benchmark harness and report format: PR #18, squash-merged 2026-12-11 as 09d589b. CI green on three systems. Review: one important and seven nits, all fixed. Not verified by anyone: the contents of the macOS and Windows selftest reports (CI artifacts could not be downloaded from a session). Sent to the tester as batch 2.
 
 ## Ready, not started
 
-- #4 Test-repository fetcher and #9 File walk: start as slots free up (three implementation sessions at most).
+- #9 File walk: start when a slot frees (three implementation sessions at most). #11 takes priority as soon as #6 merges.
 
 ## Waiting on Jon
 
