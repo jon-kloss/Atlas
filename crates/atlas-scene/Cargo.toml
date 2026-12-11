@@ -1,0 +1,18 @@
+[package]
+name = "atlas-scene"
+description = "Atlas scene: instance data at several levels of detail over the ground tiles, and per-frame selection under fixed caps."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# No desktop-only dependencies (SDD 18.1): this crate compiles to WebAssembly.
+[dependencies]
+atlas-layout = { path = "../atlas-layout" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+glam = "0.34.3"

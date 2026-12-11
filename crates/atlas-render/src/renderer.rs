@@ -11,7 +11,7 @@ use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 use wgpu::util::DeviceExt;
 
 use crate::camera::{MapCamera, camera_relative};
-use crate::instance::{BuildingInstance, PLOT_INSET};
+use crate::instance::{BlockInstance, BlockRole, BuildingInstance, PLOT_INSET};
 use crate::surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 
 /// Anything the renderer can draw into: a Tauri window, a winit window, or
@@ -167,7 +167,9 @@ pub struct BufferId {
 }
 
 /// One draw: a range of instances from one uploaded buffer, positioned
-/// relative to `origin` (world cells, `f64`).
+/// relative to `origin` (world cells, `f64`). The buffer decides what is
+/// drawn: buildings from [`Renderer::upload_instances`], blocks or plates
+/// from [`Renderer::upload_blocks`].
 ///
 /// Many batches may share one buffer; consecutive batches on the same buffer
 /// do not rebind it.
@@ -206,8 +208,11 @@ pub enum FrameSkip {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
     /// Building instances drawn (buildings plus merged blocks, decision 0004).
-    /// Ground is not counted.
+    /// Ground and plates are not counted.
     pub instances: u32,
+    /// Plate instances drawn ([`BlockRole::Plate`]). Not building instances;
+    /// their draws count in `draw_calls`.
+    pub plate_instances: u32,
     /// Every draw call issued, ground included.
     pub draw_calls: u32,
     /// CPU time to write the uniforms, encode the pass and submit it, in
@@ -428,10 +433,18 @@ enum Target {
     },
 }
 
+/// What an uploaded buffer holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BufferKind {
+    Buildings,
+    Blocks(BlockRole),
+}
+
 struct InstanceBuffer {
     buffer: wgpu::Buffer,
     len: u32,
     generation: u32,
+    kind: BufferKind,
 }
 
 /// The renderer. Create one per window (or one offscreen), upload instance
@@ -453,6 +466,7 @@ pub struct Renderer {
     color_format: wgpu::TextureFormat,
     depth_view: wgpu::TextureView,
     building_pipeline: wgpu::RenderPipeline,
+    block_pipeline: wgpu::RenderPipeline,
     ground_pipeline: wgpu::RenderPipeline,
     globals_buffer: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
@@ -662,32 +676,49 @@ impl Renderer {
             ],
         };
 
-        let building_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("buildings"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_building"),
-                compilation_options: Default::default(),
-                buffers: &[Some(mesh_layout), Some(instance_layout)],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(depth_stencil.clone()),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_building"),
-                compilation_options: Default::default(),
-                targets: &color_targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let block_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<BlockInstance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![
+                2 => Float32x2,
+                3 => Float32x2,
+                4 => Float32,
+                5 => Float32,
+                6 => Uint32,
+                7 => Uint32
+            ],
+        };
+
+        let boxes = |label: &str, entry: &str, instances: wgpu::VertexBufferLayout| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(mesh_layout.clone()), Some(instances)],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(depth_stencil.clone()),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_building"),
+                    compilation_options: Default::default(),
+                    targets: &color_targets,
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let building_pipeline = boxes("buildings", "vs_building", instance_layout);
+        let block_pipeline = boxes("blocks", "vs_block", block_layout);
 
         let ground_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ground"),
@@ -761,6 +792,7 @@ impl Renderer {
             color_format,
             depth_view,
             building_pipeline,
+            block_pipeline,
             ground_pipeline,
             globals_buffer,
             globals_bind_group,
@@ -879,7 +911,7 @@ impl Renderer {
         }
     }
 
-    /// Uploads instances into a new GPU buffer.
+    /// Uploads building instances into a new GPU buffer.
     pub fn upload_instances(&mut self, instances: &[BuildingInstance]) -> BufferId {
         let contents: &[u8] = if instances.is_empty() {
             // wgpu rejects zero-sized vertex buffers; keep one empty record.
@@ -887,6 +919,21 @@ impl Renderer {
         } else {
             bytemuck::cast_slice(instances)
         };
+        self.upload(contents, instances.len(), BufferKind::Buildings)
+    }
+
+    /// Uploads blocks (merged blocks or plates, by `role`) into a new GPU
+    /// buffer. Batches naming it draw rectangles with no inset.
+    pub fn upload_blocks(&mut self, blocks: &[BlockInstance], role: BlockRole) -> BufferId {
+        let contents: &[u8] = if blocks.is_empty() {
+            bytemuck::bytes_of(&ZERO_INSTANCE)
+        } else {
+            bytemuck::cast_slice(blocks)
+        };
+        self.upload(contents, blocks.len(), BufferKind::Blocks(role))
+    }
+
+    fn upload(&mut self, contents: &[u8], len: usize, kind: BufferKind) -> BufferId {
         let buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -898,8 +945,9 @@ impl Renderer {
         self.next_generation = self.next_generation.wrapping_add(1);
         let entry = InstanceBuffer {
             buffer,
-            len: instances.len() as u32,
+            len: len as u32,
             generation,
+            kind,
         };
         let slot = if let Some(slot) = self.buffers.iter().position(Option::is_none) {
             self.buffers[slot] = Some(entry);
@@ -914,9 +962,10 @@ impl Renderer {
         }
     }
 
-    /// Overwrites instances starting at index `first` of an uploaded buffer,
-    /// for example to write a new lens set. Returns `false` (and writes
-    /// nothing) if the buffer is unknown or the range does not fit.
+    /// Overwrites instances starting at index `first` of an uploaded building
+    /// buffer, for example to write a new lens set. Returns `false` (and
+    /// writes nothing) if the buffer is unknown, holds blocks, or the range
+    /// does not fit.
     pub fn write_instances(
         &mut self,
         id: BufferId,
@@ -926,6 +975,9 @@ impl Renderer {
         let Some(entry) = self.buffer(id) else {
             return false;
         };
+        if entry.kind != BufferKind::Buildings {
+            return false;
+        }
         let end = u64::from(first) + instances.len() as u64;
         if end > u64::from(entry.len) {
             return false;
@@ -950,7 +1002,9 @@ impl Renderer {
         }
     }
 
-    /// Draws one frame: the ground, then each batch as one instanced draw.
+    /// Draws one frame: the ground, then each batch as one instanced draw,
+    /// in order. Put plate batches first so blocks and buildings draw over
+    /// them.
     ///
     /// Batches with an unknown buffer, an empty range, or a range past the
     /// end of their buffer are skipped and not counted.
@@ -1098,11 +1152,20 @@ impl Renderer {
             stats.draw_calls += 1;
 
             if !drawn.is_empty() {
-                pass.set_pipeline(&self.building_pipeline);
                 pass.set_vertex_buffer(0, self.mesh_vertices.slice(..));
                 pass.set_index_buffer(self.mesh_indices.slice(..), wgpu::IndexFormat::Uint16);
                 let mut bound: Option<BufferId> = None;
+                let mut blocks_bound: Option<bool> = None;
                 for (i, (batch, entry)) in drawn.iter().enumerate() {
+                    let is_block = entry.kind != BufferKind::Buildings;
+                    if blocks_bound != Some(is_block) {
+                        pass.set_pipeline(if is_block {
+                            &self.block_pipeline
+                        } else {
+                            &self.building_pipeline
+                        });
+                        blocks_bound = Some(is_block);
+                    }
                     if bound != Some(batch.buffer) {
                         pass.set_vertex_buffer(1, entry.buffer.slice(..));
                         bound = Some(batch.buffer);
@@ -1111,7 +1174,11 @@ impl Renderer {
                     pass.set_bind_group(1, &self.draw_bind_group, &[offset]);
                     pass.draw_indexed(0..self.mesh_index_count, 0, batch.instances.clone());
                     stats.draw_calls += 1;
-                    stats.instances += batch.instances.end - batch.instances.start;
+                    let count = batch.instances.end - batch.instances.start;
+                    match entry.kind {
+                        BufferKind::Blocks(BlockRole::Plate) => stats.plate_instances += count,
+                        _ => stats.instances += count,
+                    }
                 }
             }
         }

@@ -6,8 +6,9 @@
 //! CI can prove the test really ran.
 
 use atlas_render::{
-    BuildingBatch, BuildingInstance, FrameSkip, MapCamera, NIGHT_GROUND_SRGB, PhysicalSize,
-    RenderError, RenderTarget, Renderer, RendererOptions, pack_rgba,
+    BlockInstance, BlockRole, BuildingBatch, BuildingInstance, FrameSkip, MapCamera,
+    NIGHT_GROUND_SRGB, PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions,
+    pack_rgba,
 };
 use glam::{DVec2, DVec3};
 
@@ -255,6 +256,77 @@ fn zero_size_skips_and_resize_recovers() {
     let pixels = renderer.read_pixels().expect("read back");
     let c = pixel(&pixels, s.camera.project(s.red_top).unwrap());
     assert!(is_red(c), "after resize, got {c:?}");
+}
+
+#[test]
+fn blocks_and_plates_draw_and_count_apart() {
+    let Some(mut renderer) = renderer_or_skip() else {
+        return;
+    };
+    let green = pack_rgba(20, 230, 20, 255);
+    let blue = pack_rgba(20, 20, 230, 255);
+    let origin = DVec3::new(FAR, FAR, 0.0);
+    let plate = renderer.upload_blocks(
+        &[BlockInstance {
+            local_xy: [-14.0, -8.0],
+            size: [28.0, 20.0],
+            height_a: 0.05,
+            height_b: 0.05,
+            color_a: blue,
+            color_b: blue,
+        }],
+        BlockRole::Plate,
+    );
+    let block = renderer.upload_blocks(
+        &[BlockInstance {
+            local_xy: [-6.0, 0.0],
+            size: [12.0, 4.0],
+            height_a: 2.0,
+            height_b: 2.0,
+            color_a: green,
+            color_b: green,
+        }],
+        BlockRole::Merged,
+    );
+    // Blocks cannot take building writes.
+    assert!(!renderer.write_instances(block, 0, &[BuildingInstance::default()]));
+    let batches = [
+        BuildingBatch {
+            buffer: plate,
+            origin,
+            instances: 0..1,
+        },
+        BuildingBatch {
+            buffer: block,
+            origin,
+            instances: 0..1,
+        },
+    ];
+    let mut camera = MapCamera {
+        target: DVec2::new(FAR, FAR + 2.0),
+        distance: 40.0,
+        tilt: 0.0,
+        ..MapCamera::default()
+    };
+    camera.set_viewport(W, H);
+    let stats = renderer.render(&camera, &batches);
+    assert_eq!(stats.instances, 1, "merged block counts, plate does not");
+    assert_eq!(stats.plate_instances, 1);
+    assert_eq!(stats.draw_calls, 3, "ground, plate, block");
+    let pixels = renderer.read_pixels().expect("read back");
+    // Near the block's corner, inside it: no inset for blocks.
+    let corner = camera.project(origin + DVec3::new(-5.7, 0.3, 2.0)).unwrap();
+    let c = pixel(&pixels, corner);
+    assert!(is_green(c), "block corner at {corner}: {c:?}");
+    // On the plate, away from the block.
+    let on_plate = camera
+        .project(origin + DVec3::new(0.0, -5.0, 0.05))
+        .unwrap();
+    let p = pixel(&pixels, on_plate);
+    assert!(is_blue(p), "plate at {on_plate}: {p:?}");
+    // Off the plate: ground.
+    let off = camera.project(origin + DVec3::new(0.0, 15.0, 0.0)).unwrap();
+    assert!(is_ground(pixel(&pixels, off)));
 }
 
 #[test]

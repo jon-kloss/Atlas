@@ -16,3 +16,12 @@ unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = "warn"
+
+# The synthetic city, tile tree and level-of-detail selection run over
+# 1,000,000 buildings in tests; optimise them even in debug builds so
+# `cargo test --workspace` stays quick.
+[profile.dev.package.atlas-layout]
+opt-level = 3
+
+[profile.dev.package.atlas-scene]
+opt-level = 3

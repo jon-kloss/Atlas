@@ -42,6 +42,19 @@ pub use report::{
 };
 pub use stats::Stats;
 
+/// Per-run options a suite may read. Suites ignore what they do not use.
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// Repository folder to measure (`index`).
+    pub repo: Option<std::path::PathBuf>,
+    /// Worker threads; 0 means the suite's default (`index`).
+    pub threads: usize,
+    /// The caller declares the file cache was cold for this run (`index`).
+    pub cold: bool,
+    /// Name added to the report file, `<label>-<suite>-<run-id>.json` (`index`).
+    pub run_id: Option<String>,
+}
+
 /// Inputs every suite receives.
 #[derive(Debug, Clone)]
 pub struct Context {
@@ -49,6 +62,7 @@ pub struct Context {
     pub host_label: String,
     /// Commit the harness was built from, or `"unknown"`.
     pub atlas_commit: String,
+    pub options: Options,
 }
 
 impl Context {
@@ -58,6 +72,7 @@ impl Context {
         Ok(Self {
             host_label: host_label.to_string(),
             atlas_commit: env!("ATLAS_COMMIT").to_string(),
+            options: Options::default(),
         })
     }
 
@@ -73,4 +88,8 @@ pub trait Suite {
     fn name(&self) -> &'static str;
     /// Runs the suite and returns its report.
     fn run(&self, ctx: &Context) -> anyhow::Result<Report>;
+    /// Extra part of the report file name, `<label>-<suite>-<variant>.json`.
+    fn file_variant(&self, _ctx: &Context) -> Option<String> {
+        None
+    }
 }
