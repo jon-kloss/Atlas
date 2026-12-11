@@ -1,0 +1,185 @@
+{
+  "schema_version": 2,
+  "atlas_commit": "3f0fed1aa152b9f48b3c223a61c8824da2379c70",
+  "suite": "frame",
+  "host_label": "m1-mac",
+  "started_utc": "2026-12-11T15:03:45Z",
+  "host": {
+    "os_name": "Darwin",
+    "os_version": "macOS 26.2 Tahoe",
+    "kernel": "25.2.0",
+    "arch": "arm64",
+    "cpu_brand": "Apple M1 Pro",
+    "physical_cores": 8,
+    "logical_cores": 8,
+    "memory_bytes": 17179869184
+  },
+  "gpu": {
+    "name": "Apple M1 Pro",
+    "vendor": 0,
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "backend": "Metal",
+    "driver": "",
+    "driver_info": "",
+    "present_mode": "Immediate",
+    "surface_width": 2560,
+    "surface_height": 1440
+  },
+  "params": {
+    "buildings": 1000000,
+    "city_extent": "6086x5994",
+    "frames": 3600,
+    "mode": "both",
+    "offscreen_adapter": null,
+    "path_hash": "0x04a4c16bffdf2f4b",
+    "seed": "0xa71a500000000001",
+    "size": "2560x1440",
+    "software_adapter": false,
+    "synthetic": {
+      "bucket_weights": "[17.4, 13.2, 15.8, 16.4, 15.0, 11.2, 6.7, 4.3]",
+      "buildings": "1000000",
+      "files_per_module": "median 6, sigma 1.19, max 1521",
+      "modules_per_district": "median 47, sigma 2.4, max 2428",
+      "reach_tail": "1.5",
+      "seed": "0xa71a500000000001"
+    },
+    "timestamp_query": true,
+    "warmup": "one full pass of the path before the measured pass",
+    "window_borderless": false
+  },
+  "measurements": [
+    {
+      "id": "frame_ms.window",
+      "unit": "ms",
+      "value": 6.554209,
+      "budget": {
+        "limit": 16.6,
+        "comparison": "le",
+        "source": "decision 0002"
+      },
+      "stats": {
+        "count": 3600,
+        "mean": 2.155082592499994,
+        "p50": 1.7792089999999998,
+        "p95": 5.5165,
+        "p99": 6.554209,
+        "max": 12.186375,
+        "min": 0.106
+      },
+      "verdict": "pass"
+    },
+    {
+      "id": "frame_ms.window.max",
+      "unit": "ms",
+      "value": 12.186375,
+      "budget": {
+        "limit": 33.3,
+        "comparison": "le",
+        "source": "decision 0002"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "frame_ms.offscreen",
+      "unit": "ms",
+      "value": 0.711916,
+      "budget": null,
+      "stats": {
+        "count": 3600,
+        "mean": 0.5533004050000006,
+        "p50": 0.558834,
+        "p95": 0.643416,
+        "p99": 0.711916,
+        "max": 0.933458,
+        "min": 0.39787500000000003
+      },
+      "verdict": "no_budget"
+    },
+    {
+      "id": "gpu_pass_ms",
+      "unit": "ms",
+      "value": 0.222333,
+      "budget": null,
+      "stats": {
+        "count": 3600,
+        "mean": 0.1729544341666664,
+        "p50": 0.182542,
+        "p95": 0.208167,
+        "p99": 0.222333,
+        "max": 0.431084,
+        "min": 0.106208
+      },
+      "verdict": "no_budget"
+    },
+    {
+      "id": "instances.max",
+      "unit": "count",
+      "value": 4000.0,
+      "budget": {
+        "limit": 4000.0,
+        "comparison": "le",
+        "source": "SDD 19, decision 0004"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "draw_calls.max",
+      "unit": "count",
+      "value": 115.0,
+      "budget": {
+        "limit": 200.0,
+        "comparison": "le",
+        "source": "SDD 19"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "select_ms",
+      "unit": "ms",
+      "value": 0.33970799999999995,
+      "budget": null,
+      "stats": {
+        "count": 7200,
+        "mean": 0.09910723791666669,
+        "p50": 0.06804099999999999,
+        "p95": 0.225375,
+        "p99": 0.33970799999999995,
+        "max": 0.909875,
+        "min": 0.026167
+      },
+      "verdict": "no_budget"
+    },
+    {
+      "id": "city_generate_s",
+      "unit": "s",
+      "value": 2.866073792,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "scene_build_s",
+      "unit": "s",
+      "value": 0.131846916,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "instance_bytes",
+      "unit": "bytes",
+      "value": 57984832.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    }
+  ],
+  "notes": [
+    "Gate conditions met: decision 0002 budgets applied to the window (present mode Immediate).",
+    "Frame time: wall clock from the start of selection for one frame to the start for the next. Window mode presents without waiting for the GPU; offscreen mode waits for the GPU every frame, so it includes GPU time and cannot be paced by a compositor. City generation and scene building are not in frame times. Percentiles are nearest-rank."
+  ]
+}

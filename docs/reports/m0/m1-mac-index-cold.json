@@ -1,0 +1,189 @@
+{
+  "schema_version": 2,
+  "atlas_commit": "3f0fed1aa152b9f48b3c223a61c8824da2379c70",
+  "suite": "index",
+  "host_label": "m1-mac",
+  "started_utc": "2026-12-11T15:07:29Z",
+  "host": {
+    "os_name": "Darwin",
+    "os_version": "macOS 26.2 Tahoe",
+    "kernel": "25.2.0",
+    "arch": "arm64",
+    "cpu_brand": "Apple M1 Pro",
+    "physical_cores": 8,
+    "logical_cores": 8,
+    "memory_bytes": 17179869184
+  },
+  "gpu": null,
+  "params": {
+    "bytes": 1641278990,
+    "cold": true,
+    "default_threads": true,
+    "files": 96063,
+    "per_lang": {
+      "C": {
+        "bytes": 1070822861,
+        "files_parsed": 64473,
+        "files_with_errors": 32581,
+        "symbols": 932867
+      },
+      "Python": {
+        "bytes": 4571846,
+        "files_parsed": 430,
+        "files_with_errors": 1,
+        "symbols": 7305
+      },
+      "Rust": {
+        "bytes": 6639855,
+        "files_parsed": 496,
+        "files_with_errors": 6,
+        "symbols": 10143
+      }
+    },
+    "pinned_linux": true,
+    "repo": "linux",
+    "repo_head": "c03c1a14507dfaf8b856c2608f9ac216021fc222",
+    "run_id": "cold",
+    "threads": 7
+  },
+  "measurements": [
+    {
+      "id": "index_total_s",
+      "unit": "s",
+      "value": 27.905995334,
+      "budget": {
+        "limit": 45.0,
+        "comparison": "le",
+        "source": "SDD 19 and decision 0005: pinned linux, cold"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "walk_hash_s",
+      "unit": "s",
+      "value": 2.517752208,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "parse_s",
+      "unit": "s",
+      "value": 25.387980625,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "budget_share",
+      "unit": "ratio",
+      "value": 0.6201332296444444,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "files",
+      "unit": "count",
+      "value": 96063.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "files_parsed",
+      "unit": "count",
+      "value": 65399.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "files_skipped",
+      "unit": "count",
+      "value": 30664.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "bytes",
+      "unit": "bytes",
+      "value": 1641278990.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "bytes_parsed",
+      "unit": "bytes",
+      "value": 1082034562.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "symbols",
+      "unit": "count",
+      "value": 950315.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "mb_per_s",
+      "unit": "MB/s",
+      "value": 42.619953827068116,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "files_with_errors",
+      "unit": "count",
+      "value": 32588.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "parse_timeouts",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "parse_failures",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "read_errors",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "walk_errors",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    }
+  ],
+  "notes": [
+    "Worker threads: 7 (the default: logical cores minus one, at least one).",
+    "Pinned linux commit, declared cold, default threads: the 45 s budget is applied.",
+    "Declared cold by the caller (--cold). The harness cannot verify the cache state.",
+    "Total is wall-clock for walk, hash, parse and query. `files` counts walk entries (symlinks and unreadable files included); parsed files are `files_parsed`."
+  ]
+}
