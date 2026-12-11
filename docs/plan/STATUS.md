@@ -16,6 +16,8 @@ Last updated: 2026-12-11
 
 **Bug #50 revised diagnosis (16:15 UTC):** acquire blocking is the trigger; the synthetic generator's 1000 invokes/s (about 8x real input, with catch-up bursts) saturates the main thread and amplifies it into a queue; about 70% of passes in the vsync invoke run were skipped, probably window occluded (unconfirmed). Even with Immediate, Metal's `nextDrawable` still blocks on a free drawable. Judder is by design (synthetic keys pan left/right). Signed off: PR B (surface thread, opt-in) plus diagnostic-only `--synthetic-rate`, no-catch-up pacing, window activation and occlusion recording. For Jon after the next Mac run: (a) pace generator without bursts, (b) synthetic rate near display rate, (c) SDD 18.6 change, (d) timer error model or localhost page.
 
+**Bug #50 PR B merged (PR #52, 2026-12-11):** opt-in `--surface-thread` (default off), diagnostic `--synthetic-rate N` and `--no-catch-up`, window brought to front, skip reasons and generator lag in the report. Nothing verified on the Mac yet; Jon has the four-run sequence (run sheet `input-run.md`, "Next Mac visit"). Issue #50 stays open until the Mac numbers and Jon's decisions.
+
 **STOPPED AT THE M0 GATE (2026-12-11).** All M0 stories (#2 to #16) are merged; no open bugs. `docs/reports/m0/GATE.md` shows every required row missing: the gate needs Jon's runs (list in `QUESTIONS.md`). Do not start M1 stories. When Jon's reports are committed: run `atlas-bench gate`, rewrite the Recommendation section of GATE.md, ask Jon for the go or no-go. Still allowed meanwhile: bug lane, test batches, infra follow-ups. Both hourly scheduled tasks (orchestrator sweep, merge-keeper sweep) are paused since 13:30 UTC because nothing is in flight: re-enable them when work resumes.
 
 ## Done
