@@ -14,6 +14,7 @@
 //! to sort by) and districts have no roles to order by.
 
 use crate::grid::{BUCKET_COUNT, Bucket, Rect};
+use crate::model::{Building, City, Container};
 use crate::pack::{pack_city, pack_container};
 
 /// Spread of a count that is log-normal in shape: `median * exp(sigma * z)`,
@@ -103,38 +104,8 @@ impl SyntheticParams {
     }
 }
 
-/// A district or a module. `rect` includes the one-cell border (SDD 4.3 step
-/// 4); the contents live in `rect.inner()`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Container {
-    pub rect: Rect,
-    /// Index of the parent district for a module; `u32::MAX` for a district.
-    pub parent: u32,
-    /// Index of the first child: a module for a district, a building for a module.
-    pub first_child: u32,
-    pub child_count: u32,
-}
-
-/// One file. `col` and `row` are the plot's top-left cell in absolute city
-/// cells; the plot is `Bucket(bucket).side()` cells square.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Building {
-    pub col: u32,
-    pub row: u32,
-    pub bucket: u8,
-    pub module: u32,
-    /// Height in cell units, 1 to 40 (SDD 4.1).
-    pub height: f32,
-}
-
-#[derive(Clone, Debug)]
-pub struct SyntheticCity {
-    /// East-west and north-south size of the city in cells.
-    pub extent: (u32, u32),
-    pub districts: Vec<Container>,
-    pub modules: Vec<Container>,
-    pub buildings: Vec<Building>,
-}
+/// The synthetic city is a [`City`]: regions and node ids stay empty.
+pub type SyntheticCity = City;
 
 /// SplitMix64. Fixed algorithm, so the stream is the same everywhere.
 struct Rng(u64);
@@ -337,11 +308,12 @@ pub fn generate(params: &SyntheticParams) -> SyntheticCity {
 
     assign_heights(&mut buildings, params);
 
-    SyntheticCity {
+    City {
         extent: (city.width, city.height),
         districts,
         modules,
         buildings,
+        ..City::default()
     }
 }
 

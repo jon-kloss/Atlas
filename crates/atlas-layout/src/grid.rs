@@ -1,5 +1,7 @@
 //! The ground grid of SDD 4.3: cells, plots, size buckets.
 
+use crate::model::Measure;
+
 /// One ground cell is one unit of length. Columns grow east, rows grow south.
 pub type Cell = u32;
 
@@ -36,6 +38,39 @@ impl Bucket {
     pub fn from_lines(lines: u32) -> Bucket {
         let i = LINE_BOUNDS.iter().position(|&b| lines <= b);
         Bucket(i.unwrap_or(7) as u8)
+    }
+
+    /// Bucket of a file with the 15% hysteresis of SDD 4.3, given the bucket
+    /// it was in before (`None` for a file never seen: the raw bucket).
+    ///
+    /// Grows to the highest bucket `k` whose lower boundary (the upper bound
+    /// of bucket `k - 1`) the value passes by more than 15%; shrinks to the
+    /// lowest bucket `k` whose upper bound the value is more than 15% below;
+    /// otherwise stays. Integer maths, widened to `u64`.
+    pub fn next(prev: Option<Bucket>, measure: Measure) -> Bucket {
+        let (value, raw) = match measure {
+            Measure::Lines(n) => (u64::from(n), Bucket::from_lines(n)),
+            Measure::AssetBytes(n) => (n, Bucket::from_asset_bytes(n)),
+        };
+        let Some(prev) = prev else { return raw };
+        let bound = |k: usize| -> u64 {
+            match measure {
+                Measure::Lines(_) => u64::from(LINE_BOUNDS[k]),
+                Measure::AssetBytes(_) => ASSET_BOUNDS[k],
+            }
+        };
+        let b = usize::from(prev.0).min(BUCKET_COUNT - 1);
+        let value = u128::from(value) * 100;
+        if let Some(k) = (b + 1..BUCKET_COUNT)
+            .rev()
+            .find(|&k| value > u128::from(bound(k - 1)) * 115)
+        {
+            return Bucket(k as u8);
+        }
+        if let Some(k) = (0..b).find(|&k| value < u128::from(bound(k)) * 85) {
+            return Bucket(k as u8);
+        }
+        Bucket(b as u8)
     }
 
     /// Bucket of an asset by size in bytes.
@@ -160,6 +195,78 @@ mod tests {
         assert_eq!(Bucket::from_asset_bytes(1 << 20), Bucket(4));
         assert_eq!(Bucket::from_asset_bytes(16 << 20), Bucket(6));
         assert_eq!(Bucket::from_asset_bytes((16 << 20) + 1), Bucket(7));
+    }
+
+    fn lines(prev: u8, v: u32) -> u8 {
+        Bucket::next(Some(Bucket(prev)), Measure::Lines(v)).0
+    }
+    fn bytes(prev: u8, v: u64) -> u8 {
+        Bucket::next(Some(Bucket(prev)), Measure::AssetBytes(v)).0
+    }
+
+    #[test]
+    fn hysteresis_boundaries_lines() {
+        // 25 x 1.15 = 28.75, 25 x 0.85 = 21.25.
+        assert_eq!(lines(0, 28), 0);
+        assert_eq!(lines(0, 29), 1);
+        assert_eq!(lines(1, 22), 1);
+        assert_eq!(lines(1, 21), 0);
+        for k in 1..7usize {
+            let bd = u64::from(LINE_BOUNDS[k - 1]);
+            // Lowest value that is more than 15% past the lower boundary.
+            let up = (bd * 115 / 100 + 1) as u32;
+            assert_eq!(lines(k as u8 - 1, up - 1) as usize, k - 1, "stay below {k}");
+            assert_eq!(lines(k as u8 - 1, up) as usize, k, "grow to {k}");
+            // Highest value more than 15% below the bound of bucket k - 1.
+            let down = ((bd * 85).div_ceil(100) - 1) as u32;
+            assert_eq!(lines(k as u8, down + 1) as usize, k, "stay in {k}");
+            assert_eq!(lines(k as u8, down) as usize, k - 1, "shrink to {}", k - 1);
+        }
+    }
+
+    #[test]
+    fn hysteresis_boundaries_bytes() {
+        for k in 1..7usize {
+            let bd = ASSET_BOUNDS[k - 1];
+            let up = bd * 115 / 100 + 1;
+            assert_eq!(bytes(k as u8 - 1, up - 1) as usize, k - 1);
+            assert_eq!(bytes(k as u8 - 1, up) as usize, k);
+            let down = (bd * 85).div_ceil(100) - 1;
+            assert_eq!(bytes(k as u8, down + 1) as usize, k);
+            assert_eq!(bytes(k as u8, down) as usize, k - 1);
+        }
+    }
+
+    #[test]
+    fn hysteresis_multi_bucket_jumps_and_edges() {
+        // 1000 lines passes 800 x 1.15 = 920 but not 1,600 x 1.15.
+        assert_eq!(lines(0, 1000), 6);
+        assert_eq!(lines(7, 10), 0);
+        assert_eq!(lines(0, u32::MAX), 7);
+        assert_eq!(bytes(0, u64::MAX), 7);
+        assert_eq!(lines(7, 1_700), 7);
+        assert_eq!(Bucket::next(None, Measure::Lines(26)), Bucket(1));
+        assert_eq!(Bucket::next(None, Measure::AssetBytes(5 << 10)), Bucket(1));
+    }
+
+    #[test]
+    fn hysteresis_is_idempotent_for_random_values() {
+        let mut s = 0x1234_5678_9ABC_DEF0u64;
+        let mut rnd = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        for _ in 0..20_000 {
+            let prev = (rnd() % 8) as u8;
+            let v = (rnd() % 3_000) as u32;
+            let n = lines(prev, v);
+            assert_eq!(lines(n, v), n, "lines prev {prev} v {v}");
+            let v = rnd() >> (rnd() % 50);
+            let n = bytes(prev, v);
+            assert_eq!(bytes(n, v), n, "bytes prev {prev} v {v}");
+        }
     }
 
     #[test]

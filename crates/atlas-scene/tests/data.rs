@@ -14,13 +14,7 @@ fn scene(n: u32, seed: u64, leaf: u32) -> (atlas_layout::SyntheticCity, SceneDat
         seed,
         ..SyntheticParams::default()
     });
-    let tree = TileTree::build(
-        city.extent,
-        &city.buildings,
-        &city.modules,
-        &city.districts,
-        leaf,
-    );
+    let tree = TileTree::build(&city, leaf);
     let s = SceneData::build(&city, tree);
     (city, s)
 }

@@ -11,7 +11,7 @@ fn city(buildings: u32, seed: u64) -> atlas_layout::SyntheticCity {
 }
 
 fn tree(c: &atlas_layout::SyntheticCity, leaf: u32) -> TileTree {
-    TileTree::build(c.extent, &c.buildings, &c.modules, &c.districts, leaf)
+    TileTree::build(c, leaf)
 }
 
 fn holds(r: Rect, col: u32, row: u32) -> bool {

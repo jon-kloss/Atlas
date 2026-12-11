@@ -67,13 +67,7 @@ impl WebMap {
         });
         let generate_ms = now_ms() - t;
         let t = now_ms();
-        let tree = TileTree::build(
-            city.extent,
-            &city.buildings,
-            &city.modules,
-            &city.districts,
-            LEAF_CELLS,
-        );
+        let tree = TileTree::build(&city, LEAF_CELLS);
         let scene = SceneData::build(&city, tree);
         let scene_build_ms = now_ms() - t;
         let extent = city.extent;
