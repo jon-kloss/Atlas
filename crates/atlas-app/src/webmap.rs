@@ -28,6 +28,8 @@ usage: atlas-app --webmap [run options]
   The M0 in-webview map comparison (#16): the renderer compiled to WebAssembly
   draws the city in a canvas inside the webview. Build the WebAssembly module
   first: pnpm --dir ui webmap:wasm
+  Shell options (--layout, ATLAS_LAYOUT, --layering, --overlay-check) do not
+  apply: there is no native surface and no compositing self-test.
 
   --webmap                fly the camera path in the web map, without measuring
   --bench webmap-frame    warm-up pass, measured pass, then write
@@ -131,6 +133,19 @@ impl WebmapOptions {
                 }
                 "--size" => {
                     o.size = atlas_bench::suites::frame::parse_size(&value("WIDTHxHEIGHT")?)?;
+                }
+                // Shell options: the web map has no native surface, no
+                // overlay and no compositing self-test (#13), so they do
+                // not apply here.
+                "--layout"
+                | "--layering"
+                | "--overlay-check"
+                | "--no-orbit"
+                | "--debug-opaque-page" => {
+                    return Err(format!(
+                        "{name} is an option of the native shell; the web map draws \
+                         inside the webview and has no layout or self-test"
+                    ));
                 }
                 _ if arg.starts_with("-psn_") => {}
                 _ => return Err(format!("unknown argument: {arg}")),
@@ -487,6 +502,10 @@ mod tests {
         assert!(!WebmapOptions::wanted(&["--bench", "shell-frame"]));
         assert!(!WebmapOptions::wanted(&["--bench=shell-frame"]));
         assert!(parse(&["--webmap=x"]).is_err());
+        for shell_only in ["--layout", "--overlay-check", "--layering", "--no-orbit"] {
+            let e = parse(&["--webmap", shell_only, "docked"]).unwrap_err();
+            assert!(e.contains("native shell"), "{e}");
+        }
         assert_eq!(parse(&["--webmap", "--help"]), Err("help".into()));
     }
 

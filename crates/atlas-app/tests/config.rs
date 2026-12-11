@@ -299,3 +299,27 @@ fn config_never_allows_wasm_eval() {
     let csp = config["app"]["security"]["csp"].as_str().unwrap();
     assert!(atlas_app::allow_wasm(csp).contains("'wasm-unsafe-eval'"));
 }
+
+/// The self-test's patch is drawn by `ui/` and looked for by the shell: the
+/// colour and size in `styles.css` must be the ones the shell expects.
+#[test]
+fn self_test_patch_matches_the_shell() {
+    let css = std::fs::read_to_string(ui_dir().join("src/styles.css")).expect("read styles.css");
+    let start = css.find(".selftest-patch").expect(".selftest-patch rule");
+    let rule = &css[start..start + css[start..].find('}').expect("rule end")];
+    let [r, g, b] = atlas_app::PATCH_COLOUR;
+    let colour = format!("background: #{r:02x}{g:02x}{b:02x};");
+    assert!(rule.contains(&colour), "{colour} missing from {rule}");
+    let side = format!("{}px", atlas_app::PATCH_CSS_PX);
+    assert!(rule.contains(&format!("width: {side};")), "{rule}");
+    assert!(rule.contains(&format!("height: {side};")), "{rule}");
+    // Centred, so the shell's probe at the middle of the window hits it.
+    for needle in [
+        "position: fixed;",
+        "left: 50%;",
+        "top: 50%;",
+        "translate(-50%, -50%)",
+    ] {
+        assert!(rule.contains(needle), "{needle} missing from {rule}");
+    }
+}

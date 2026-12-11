@@ -10,7 +10,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "tauri": "cd .. && tauri",
-    "webmap:wasm": "node scripts/build-wasm.mjs"
+    "webmap:wasm": "node scripts/build-wasm.mjs",
+    "test": "node --test \"test/*.test.mjs\""
   },
   "dependencies": {
     "react": "19.3.1",
