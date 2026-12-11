@@ -28,7 +28,7 @@ Ordered by when the answer is needed.
 
 ## Things only you can do
 
-Sessions have no GPU and no display, so these need your machines. Before the first run on each machine: pull `main`, install Rust (the pinned toolchain installs itself), Node with `pnpm`, and run `pnpm --dir ui install --frozen-lockfile`. macOS also needs the Xcode command line tools; Windows needs the Visual Studio C++ Build Tools and the WebView2 runtime (normally already there). Any `cargo run -p atlas-app` command needs `pnpm --dir ui dev` running in a second terminal; a bundled build (`pnpm --dir ui tauri build`) does not. The run sheets are being corrected for this (bug #48); none of the macOS or Windows steps has been tried by anyone yet, so expect small snags and note them.
+Sessions have no GPU and no display, so these need your machines. Before the first run on each machine: pull `main`, install Rust (the pinned toolchain installs itself), Node with `pnpm`, and run `pnpm --dir ui install --frozen-lockfile`. macOS also needs the Xcode command line tools; Windows needs the Visual Studio C++ Build Tools and the WebView2 runtime (normally already there). Any `cargo run -p atlas-app` command needs `pnpm --dir ui dev` running in a second terminal; a bundled build (`pnpm --dir ui tauri build`) does not. None of the macOS or Windows steps has been tried by anyone yet, so expect small snags and note them.
 
 | When | What | Status |
 | --- | --- | --- |
