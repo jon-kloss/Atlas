@@ -20,7 +20,7 @@ Last updated: 2026-12-11
 | --- | --- | --- | --- | --- |
 | #7 Tiles, LOD, culling, caps | `session_014AC4RBDwMA5ZMZZP5XwCyC` | opus | `story/7-tiles-lod-caps` | 2026-12-11 |
 | #11 Tauri shell | `session_014AC4R9sT3AKfU4VWDUEgwY` | opus | `story/11-tauri-shell` | 2026-12-11 |
-| #9 File walk | `session_014AC4RCmYfWGBDhQ5ffWGg9` | sonnet | `story/9-file-walk` | 2026-12-11 |
+| #10 Parse and index benchmark | see session list, title `Atlas #10` | sonnet | `story/10-parse-index-bench` | 2026-12-11 |
 
 Functional testing (decision 0020: a fresh session per batch, archived after its report). No test session running. Batch 1 (#2): PASS. Batch 2 (#3): PASS on Linux, bug #20 found and since fixed. Batch 3 (#4): PASS on Linux; three minor findings, none filed as bugs: (1) a wrong pin fails in `git fetch` before the expected/actual message, so that message is unreachable (spec nit); (2) refetch silently reverts local edits in a test checkout (by design, these are caches; a warning would be nicer); (3) cosmetic tag text with a hand-edited manifest. Batch 4 (#5, #6): PASS on Linux with lavapipe (1M hash matches; independent overlap/containment check passed; viewer driven under Xvfb). Bug #25 filed (oversize target panic, medium; non-finite camera input, low). Not filed: `generate(buildings = u32::MAX)` aborts on an 85 GB allocation (absurd input). Nobody has looked at the rendered image content, only hashes. Tester also saw `cargo deny check` exit 1 locally on an unused-allowance warning (ISC) with cargo-deny 0.22.3 while CI passes: fold into the infra follow-up with `--locked` and pinning cargo-deny.
 
@@ -38,6 +38,7 @@ Bug lane (decision 0021): one fresh bug-fix session at a time, beside the three 
 - #20 (bug) Unbounded label in error: PR #22, squash-merged 2026-12-11 as e5b29d1.
 - #5 Synthetic city generator: PR #19, squash-merged 2026-12-11 as b7a816e. New crate `atlas-layout`. 1,000,000 buildings in 4.8 s (release, 4 vCPU cloud container); 1M hash 0x445afe0d04395bb4. Tested.
 - #6 Renderer core: PR #23, squash-merged 2026-12-11 as b59ad63. New crate `atlas-render`; offscreen test really renders in CI on all three systems (software adapters). No timing measured. Not verified: real GPUs, HiDPI, wasm32 build. Tested; bug #25.
+- #9 File walk and hashing: PR #24, squash-merged 2026-12-11 as 4978b6f. New crate `atlas-walk`. linux v7.3: 96,076 files, 1.64 GB, walk+hash 328 to 384 ms warm (4-core Xeon cloud container). 4 fewer files than `git ls-files` (1 tracked-but-ignored, 3 under a pruned `vendor/`): which is right is an M1 question. Not yet functionally tested: next batch with #10.
 
 ## Ready, not started
 
