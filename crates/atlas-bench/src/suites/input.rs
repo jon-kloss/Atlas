@@ -588,6 +588,20 @@ pub fn surface_thread_warning(run: &InputRun) -> Option<String> {
     })
 }
 
+/// How [`window_warning`]'s note for `transport` starts.
+#[must_use]
+pub fn window_warning_prefix(transport: &str) -> String {
+    format!("WARNING {transport}: ")
+}
+
+/// Whether `report` carries the hidden or occluded window warning for
+/// `transport` (decision 0026: the gate reads such a run as not valid).
+#[must_use]
+pub fn has_window_warning(report: &Report, transport: &str) -> bool {
+    let prefix = window_warning_prefix(transport);
+    report.notes.iter().any(|n| n.starts_with(&prefix))
+}
+
 /// Share of skipped passes above which a transport's run is flagged (#50).
 pub const SKIPPED_SHARE_WARN: f64 = 0.02;
 
@@ -614,11 +628,11 @@ pub fn window_warning(t: &TransportRun) -> Option<String> {
     let hidden = t.page_hidden_ms.unwrap_or(0.0);
     (share > SKIPPED_SHARE_WARN || hidden > 0.0).then(|| {
         format!(
-            "WARNING {}: {:.0}% of render passes were skipped (see frames_skipped) and the page \
+            "{}{:.0}% of render passes were skipped (see frames_skipped) and the page \
              was hidden for {hidden:.0} ms. The window was probably not in front for part of \
              this transport, so its numbers do not show the shell as used; run again with the \
              window in front.",
-            t.transport,
+            window_warning_prefix(&t.transport),
             share * 100.0
         )
     })
@@ -1251,6 +1265,8 @@ mod tests {
         assert!(window_warning(&t).unwrap().contains("hidden for 250 ms"));
         let r = build_report(&Context::new("test").unwrap(), &run_of(t));
         assert!(r.notes.iter().any(|n| n.starts_with("WARNING invoke")));
+        assert!(has_window_warning(&r, "invoke"));
+        assert!(!has_window_warning(&r, "websocket"));
         // Verdicts are untouched.
         assert_eq!(
             get(&r, "latency.invoke.synthetic.key").verdict,

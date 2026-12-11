@@ -629,6 +629,18 @@ fn judge_input(report: &Report) -> Outcome {
             details.push(format!("{} = {}: events were lost", m.id, m.value));
         }
     }
+    // Decision 0026: a run whose gate transport was measured with the window
+    // hidden or covered shows WebKit's throttling, not the shell: not valid,
+    // neither pass nor fail, whatever its numbers say.
+    if crate::suites::input::has_window_warning(report, "invoke") {
+        status = Status::NotValid;
+        details.insert(
+            0,
+            "the window was hidden or covered during the invoke measurement (report WARNING; \
+             decision 0026)"
+                .to_owned(),
+        );
+    }
     if let Some(layering) = report.params.get("layering").and_then(|v| v.as_str()) {
         details.push(format!("layering {layering}"));
     }

@@ -668,3 +668,52 @@ fn a_diagnostic_input_run_never_fills_the_input_row() {
         "m1-mac-input-again.json"
     );
 }
+
+/// Decision 0026: an input report whose gate transport (invoke) carries the
+/// hidden or occluded window warning is not valid for the gate row, whether
+/// its numbers pass or fail; a warning on another transport changes nothing.
+#[test]
+fn a_hidden_window_input_run_is_not_valid() {
+    use atlas_bench::suites::input::window_warning_prefix;
+    let warn = |t: &str| {
+        format!(
+            "{}39% of render passes were skipped (see frames_skipped) and the page was hidden \
+             for 13327 ms.",
+            window_warning_prefix(t)
+        )
+    };
+    let row_status = |tag: &str, r: &Report| {
+        let d = dir(tag);
+        put(&d, "m1-mac-input.json", r);
+        let g = build(&d);
+        let row = row(&g, "Forwarded input", "macOS").clone();
+        (row.status, row.detail)
+    };
+
+    // Clean numbers, no warning: the row passes.
+    let clean = input("m1-mac", "macOS", 1.0, 0.1, "aaa");
+    assert_eq!(row_status("hidden-clean", &clean).0, Status::Pass);
+
+    // The same numbers with the invoke warning: not valid, and it says why.
+    let mut hidden = clean.clone();
+    hidden.notes.push(warn("invoke"));
+    let (status, detail) = row_status("hidden-pass", &hidden);
+    assert_eq!(status, Status::NotValid);
+    assert!(detail.contains("decision 0026"), "{detail}");
+
+    // Failing numbers with the warning (the 2384492 run): not valid either.
+    let mut failing = input("m1-mac", "macOS", 9.6, 2.7, "aaa");
+    for m in &mut failing.measurements {
+        if m.id.starts_with("latency.") {
+            m.verdict = Verdict::Fail;
+        }
+    }
+    assert_eq!(row_status("hidden-fail-plain", &failing).0, Status::Fail);
+    failing.notes.push(warn("invoke"));
+    assert_eq!(row_status("hidden-fail", &failing).0, Status::NotValid);
+
+    // A warning on another transport does not touch the invoke row.
+    let mut other = clean.clone();
+    other.notes.push(warn("websocket"));
+    assert_eq!(row_status("hidden-other", &other).0, Status::Pass);
+}
