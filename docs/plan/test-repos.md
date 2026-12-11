@@ -32,4 +32,4 @@ Not checked: whether each tag is the one GitHub marks "latest release".
 
 Measured by the story session on a 4 vCPU Intel Xeon 2.30 GHz Linux container, release build, depth 2500: tokio 1.4 s, 19 MB `.git`, 4,809 commits; django 2.5 s, 31 MB, 2,500; excalidraw 4.1 s, 61 MB, 2,500; ripgrep 0.8 s, 6.5 MB, 2,379 (its whole history). Not re-measured by the orchestrator.
 
-Assumption (not yet confirmed by Jon): the 500-commit stability replay (#96) runs on tokio, django and excalidraw.
+The 500-commit stability replay (#96) runs on tokio, django and excalidraw (decision 0028, question 25).
