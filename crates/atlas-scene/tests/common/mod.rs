@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use atlas_layout::{SyntheticParams, TileTree, generate};
-use atlas_scene::{SceneData, View};
+use atlas_scene::{SceneData, SceneInput, View, synthetic_input, synthetic_unit_count};
 use glam::dcamera::rh::{proj::directx as proj64, view as view64};
 use glam::{DVec2, DVec3};
 
@@ -28,8 +28,12 @@ pub fn build(buildings: u32, seed: u64) -> Built {
     let t = Instant::now();
     let tree = TileTree::build(&city, LEAF_CELLS);
     let tree_time = t.elapsed();
+    let files = synthetic_input(&city, seed);
     let t = Instant::now();
-    let scene = SceneData::build(&city, tree);
+    let scene = SceneData::build(
+        &SceneInput::new(&city, &files, synthetic_unit_count(&city)),
+        tree,
+    );
     Built {
         scene,
         extent: city.extent,

@@ -352,12 +352,7 @@ impl Suite for Frame {
         eprintln!("generating {} buildings", s.buildings);
         let built = build_scene(s.buildings, s.seed);
         let scene = &built.scene;
-        let instance_bytes = (scene.buildings.len()
-            + scene.module_blocks.len()
-            + scene.district_blocks.len()
-            + scene.district_plates.len()
-            + scene.module_plates.len()) as u64
-            * 32;
+        let instance_bytes = scene_glue::instance_bytes(scene);
         let window = if s.mode.window() {
             Some(window::run_window(scene, built.extent, s.frames, s.size)?)
         } else {

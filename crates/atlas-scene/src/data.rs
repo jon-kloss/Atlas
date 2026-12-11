@@ -1,7 +1,9 @@
-//! Prebuilt instance data for every tile at three levels of detail.
+//! Prebuilt instance data for every tile at three levels of detail, with
+//! buildings in one array per shape.
 
-use atlas_layout::{Building, Container, Span, SyntheticCity, TileTree};
+use atlas_layout::{Container, Span, TileTree};
 
+use crate::input::{SHAPE_COUNT, SceneInput, Shape};
 use crate::view::Aabb;
 
 /// Buildings are drawn inset from each plot edge by this fraction of the plot
@@ -16,6 +18,15 @@ pub const ANCHOR_CELLS: u32 = 1024;
 /// Height of a district plate and a module plate above the ground, cells.
 pub const DISTRICT_PLATE_Z: f32 = 0.02;
 pub const MODULE_PLATE_Z: f32 = 0.05;
+
+/// Height of tiles and slabs, which ignore lens height (SDD 4.1).
+pub const FLAT_HEIGHT: f32 = 0.5;
+
+/// Height of a collapsed ghost: a flat outline on its plot.
+pub const GHOST_HEIGHT: f32 = 0.1;
+
+/// Colour of a merged block that holds only ghosts.
+pub const GHOST_BLOCK_RGB: [u8; 3] = [0x5A, 0x60, 0x6B];
 
 /// Okabe-Ito district colours (SDD 4.4), as in the renderer viewer.
 pub const DISTRICT_COLOURS: [[u8; 3]; 8] = [
@@ -63,6 +74,13 @@ pub struct BuildingRecord {
     pub height: f32,
     /// Packed sRGB, red in the lowest byte.
     pub color: u32,
+    /// Index of the file in [`atlas_layout::City::buildings`] (and in
+    /// [`SceneInput::files`]): the pick id later.
+    pub file: u32,
+    /// [`crate::BuildingFlags`] bits.
+    pub flags: u16,
+    /// [`Shape`] as `u8`; also given by the array the record is in.
+    pub shape: u8,
 }
 
 /// A rectangular block: a merged block or a plate. `local_xy` is the
@@ -87,6 +105,10 @@ pub struct SceneNode {
     pub district_blocks: Span,
     /// Range of [`SceneData::module_blocks`].
     pub module_blocks: Span,
+    /// Range of each shape's array in [`SceneData::buildings`]. Empty
+    /// ranges sit where the shape's next building would, so ranges of
+    /// neighbouring tiles always touch.
+    pub building_spans: [Span; SHAPE_COUNT],
 }
 
 /// Instance data for the whole city.
@@ -97,9 +119,10 @@ pub struct SceneData {
     /// Depth of the anchor tiles. Building ranges are only drawn from tiles
     /// at this depth or deeper, so one draw never spans two anchors.
     pub anchor_depth: u8,
-    /// Every building in tile order ([`TileTree::building_order`]), relative
-    /// to the anchor of its leaf.
-    pub buildings: Vec<BuildingRecord>,
+    /// One array per [`Shape`] (indexed by [`Shape::index`]), each in tile
+    /// order ([`TileTree::building_order`]), relative to the anchor of the
+    /// building's leaf. Every file is in exactly one array.
+    pub buildings: [Vec<BuildingRecord>; SHAPE_COUNT],
     /// Merged module blocks of every tile, tile by tile in node order,
     /// relative to the tile's anchor.
     pub module_blocks: Vec<BlockRecord>,
@@ -130,14 +153,24 @@ fn world_xy(col: u32, row: u32) -> [f64; 2] {
     [f64::from(col), -f64::from(row)]
 }
 
-/// Colour of a building: its district's colour, darker when low.
-fn building_colour(district: u32, height: f32) -> [u8; 3] {
-    let base = DISTRICT_COLOURS[district as usize % DISTRICT_COLOURS.len()];
+/// Colour of a building: its unit's colour, darker when low.
+fn building_colour(unit: u32, height: f32) -> [u8; 3] {
+    let base = DISTRICT_COLOURS[unit as usize % DISTRICT_COLOURS.len()];
     let k = 0.45 + 0.55 * (height / 40.0).clamp(0.0, 1.0);
     base.map(|c| (f32::from(c) * k) as u8)
 }
 
-/// Accumulates one merged block.
+/// Height a building of `shape` is drawn at, from its lens height.
+fn shape_height(shape: Shape, lens: f32) -> f32 {
+    match shape {
+        Shape::Tile | Shape::Slab => FLAT_HEIGHT,
+        Shape::Ghost => GHOST_HEIGHT,
+        _ => lens,
+    }
+}
+
+/// Accumulates one merged block. Ghosts widen the block to their plot but
+/// are left out of its height and colour (SDD 21: left out of metrics).
 #[derive(Clone, Copy)]
 struct Merge {
     min: [f32; 2],
@@ -159,11 +192,14 @@ impl Merge {
     }
 
     /// Adds a building whose inset footprint is `min..max` (world, relative
-    /// to the anchor).
-    fn add(&mut self, min: [f32; 2], max: [f32; 2], height: f32, rgb: [u8; 3]) {
+    /// to the anchor). `weighed` false only widens the block.
+    fn add(&mut self, min: [f32; 2], max: [f32; 2], height: f32, rgb: [u8; 3], weighed: bool) {
         for i in 0..2 {
             self.min[i] = self.min[i].min(min[i]);
             self.max[i] = self.max[i].max(max[i]);
+        }
+        if !weighed {
+            return;
         }
         let a = (max[0] - min[0]) * (max[1] - min[1]);
         self.area += a;
@@ -173,9 +209,19 @@ impl Merge {
         }
     }
 
-    /// Area-weighted mean height and colour over the bounding box.
+    /// Area-weighted mean height and colour over the bounding box. A block
+    /// of ghosts only is a flat grey outline.
     fn finish(&self) -> BlockRecord {
-        let a = self.area.max(f32::MIN_POSITIVE);
+        if self.area <= 0.0 {
+            let c = GHOST_BLOCK_RGB;
+            return BlockRecord {
+                local_xy: self.min,
+                size: [self.max[0] - self.min[0], self.max[1] - self.min[1]],
+                height: GHOST_HEIGHT,
+                color: pack_rgba(c[0], c[1], c[2], 255),
+            };
+        }
+        let a = self.area;
         let c = self
             .rgb_area
             .map(|v| (v / a).round().clamp(0.0, 255.0) as u8);
@@ -202,10 +248,12 @@ fn plate(rect: atlas_layout::Rect, inset: f32, z: f32, rgb: [u8; 3]) -> BlockRec
 }
 
 impl SceneData {
-    /// Builds the instance data of `city` over `tree` (which must have been
+    /// Builds the instance data of `input` over `tree` (which must have been
     /// built from the same city).
     #[must_use]
-    pub fn build(city: &SyntheticCity, tree: TileTree) -> SceneData {
+    pub fn build(input: &SceneInput<'_>, tree: TileTree) -> SceneData {
+        let city = input.city;
+        let files = input.files;
         let anchor_depth = {
             let ratio = (tree.root_cells / ANCHOR_CELLS).max(1);
             (ratio.trailing_zeros() as u8).min(tree.leaf_depth)
@@ -230,10 +278,33 @@ impl SceneData {
             })
             .collect();
 
-        // Buildings in tile order, relative to their leaf's anchor; leaf
-        // bounds on the way.
-        let district_of = |b: &Building| city.modules[b.module as usize].parent;
-        let mut buildings = vec![BuildingRecord::default(); city.buildings.len()];
+        // Tile-order positions of each shape's buildings, ascending: a
+        // building's index in its shape array is its rank here, and a tile's
+        // range in a shape array counts the positions before its bounds.
+        let mut positions: [Vec<u32>; SHAPE_COUNT] = Default::default();
+        for (pos, &b) in tree.building_order.iter().enumerate() {
+            positions[files[b as usize].shape.index()].push(pos as u32);
+        }
+        let mut rank = vec![0u32; tree.building_order.len()];
+        for list in &positions {
+            for (k, &pos) in list.iter().enumerate() {
+                rank[pos as usize] = k as u32;
+            }
+        }
+        let spans_of = |r: Span| -> [Span; SHAPE_COUNT] {
+            std::array::from_fn(|s| {
+                let list = &positions[s];
+                Span::new(
+                    list.partition_point(|&p| p < r.start) as u32,
+                    list.partition_point(|&p| p < r.end) as u32,
+                )
+            })
+        };
+
+        // Buildings in tile order within each shape, relative to their leaf's
+        // anchor; leaf bounds on the way.
+        let mut buildings: [Vec<BuildingRecord>; SHAPE_COUNT] =
+            std::array::from_fn(|s| vec![BuildingRecord::default(); positions[s].len()]);
         let mut bounds = vec![Aabb::EMPTY; n_nodes];
         let leaves = tree.levels[usize::from(tree.leaf_depth)];
         for leaf in leaves.start..leaves.end {
@@ -241,23 +312,26 @@ impl SceneData {
             let [ax, ay] = anchor_xy[leaf as usize];
             let mut bb = Aabb::EMPTY;
             for pos in node.buildings.range() {
-                let b = &city.buildings[tree.building_order[pos] as usize];
+                let i = tree.building_order[pos];
+                let b = &city.buildings[i as usize];
+                let f = &files[i as usize];
                 let side = b.bucket as u32 + 1;
                 let [x, y] = world_xy(b.col, b.row + side);
-                let rgb = building_colour(district_of(b), b.height);
-                buildings[pos] = BuildingRecord {
+                let height = shape_height(f.shape, b.height);
+                let rgb = building_colour(f.unit, height);
+                let s = f.shape.index();
+                buildings[s][rank[pos] as usize] = BuildingRecord {
                     local_xy: [(x - ax) as f32, (y - ay) as f32],
                     footprint: side as f32,
-                    height: b.height,
+                    height,
                     color: pack_rgba(rgb[0], rgb[1], rgb[2], 255),
+                    file: i,
+                    flags: f.flags.0,
+                    shape: f.shape as u8,
                 };
                 bb = bb.union(&Aabb {
                     min: [x, y, 0.0],
-                    max: [
-                        x + f64::from(side),
-                        y + f64::from(side),
-                        f64::from(b.height),
-                    ],
+                    max: [x + f64::from(side), y + f64::from(side), f64::from(height)],
                 });
             }
             bounds[leaf as usize] = bb;
@@ -298,14 +372,18 @@ impl SceneData {
             m_ids.clear();
             d_acc.clear();
             for pos in node.buildings.range() {
-                let b = &city.buildings[tree.building_order[pos] as usize];
+                let file = tree.building_order[pos] as usize;
+                let b = &city.buildings[file];
+                let f = &files[file];
                 let side = b.bucket as u32 + 1;
                 let inset = PLOT_INSET * side as f32;
                 let [x, y] = world_xy(b.col, b.row + side);
                 let (x, y) = ((x - ax) as f32, (y - ay) as f32);
                 let min = [x + inset, y + inset];
                 let max = [x + side as f32 - inset, y + side as f32 - inset];
-                let rgb = building_colour(district_of(b), b.height);
+                let height = shape_height(f.shape, b.height);
+                let rgb = building_colour(f.unit, height);
+                let weighed = f.shape != Shape::Ghost;
                 let m = b.module as usize;
                 if m_stamp[m] != i as u32 {
                     m_stamp[m] = i as u32;
@@ -316,14 +394,14 @@ impl SceneData {
                         leaf_parts[m] += 1;
                     }
                 }
-                m_acc[m_slot[m] as usize].add(min, max, b.height, rgb);
-                let d = district_of(b) as usize;
+                m_acc[m_slot[m] as usize].add(min, max, height, rgb, weighed);
+                let d = city.modules[m].parent as usize;
                 if d_stamp[d] != i as u32 {
                     d_stamp[d] = i as u32;
                     d_slot[d] = d_acc.len() as u32;
                     d_acc.push(Merge::new());
                 }
-                d_acc[d_slot[d] as usize].add(min, max, b.height, rgb);
+                d_acc[d_slot[d] as usize].add(min, max, height, rgb, weighed);
             }
             let m_start = module_blocks.len() as u32;
             module_blocks.extend(m_acc.iter().map(Merge::finish));
@@ -335,6 +413,7 @@ impl SceneData {
                 anchor: anchors[i],
                 district_blocks: Span::new(d_start, district_blocks.len() as u32),
                 module_blocks: Span::new(m_start, module_blocks.len() as u32),
+                building_spans: spans_of(node.buildings),
             });
         }
         let split_modules = leaf_parts.iter().filter(|&&p| p > 1).count() as u32;
@@ -391,7 +470,17 @@ impl SceneData {
         [x, y, 0.0]
     }
 
-    /// Instance range a tile draws at `rep`.
+    /// Range of `shape`'s array in [`SceneData::buildings`] that a tile
+    /// draws at building level.
+    #[must_use]
+    pub fn shape_span(&self, node: u32, shape: Shape) -> Span {
+        self.nodes[node as usize].building_spans[shape.index()]
+    }
+
+    /// Instance range a tile draws at `rep`. For [`Rep::Buildings`] it is
+    /// the tile's range in tile order over all shapes: its length is the
+    /// tile's building count; [`SceneData::shape_span`] gives the ranges of
+    /// the shape arrays.
     #[must_use]
     pub fn span(&self, node: u32, rep: Rep) -> Span {
         let n = &self.nodes[node as usize];
@@ -409,12 +498,22 @@ impl SceneData {
         rep != Rep::Buildings || self.tree.nodes[node as usize].depth >= self.anchor_depth
     }
 
+    /// Buildings over all shape arrays: one per file.
+    #[must_use]
+    pub fn building_count(&self) -> usize {
+        self.buildings.iter().map(Vec::len).sum()
+    }
+
     /// Approximate heap size in bytes, tree included.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
         self.tree.heap_bytes()
             + self.nodes.capacity() * size_of::<SceneNode>()
-            + self.buildings.capacity() * size_of::<BuildingRecord>()
+            + self
+                .buildings
+                .iter()
+                .map(|b| b.capacity() * size_of::<BuildingRecord>())
+                .sum::<usize>()
             + self.module_block_plates.capacity() * size_of::<u32>()
             + (self.module_blocks.capacity()
                 + self.district_blocks.capacity()

@@ -2,11 +2,12 @@
 //! hard caps on instances and draw calls (SDD 18.5, 19; decision 0004).
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 
 use atlas_layout::Span;
 
 use crate::data::{Rep, SceneData};
+use crate::input::{SHAPE_COUNT, Shape};
 use crate::view::{View, Visibility};
 
 /// Hard per-frame limits.
@@ -64,8 +65,8 @@ impl Default for LodParams {
 /// What a batch draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BatchKind {
-    /// A range of [`SceneData::buildings`].
-    Buildings,
+    /// A range of one shape's array in [`SceneData::buildings`].
+    Buildings(Shape),
     /// A range of [`SceneData::module_blocks`].
     ModuleBlocks,
     /// A range of [`SceneData::district_blocks`].
@@ -74,16 +75,6 @@ pub enum BatchKind {
     DistrictPlates,
     /// A range of [`SceneData::module_plates`].
     ModulePlates,
-}
-
-impl BatchKind {
-    fn of(rep: Rep) -> BatchKind {
-        match rep {
-            Rep::Buildings => BatchKind::Buildings,
-            Rep::Modules => BatchKind::ModuleBlocks,
-            Rep::Districts => BatchKind::DistrictBlocks,
-        }
-    }
 }
 
 /// One draw: a contiguous range of one array, positioned at `origin`.
@@ -108,6 +99,8 @@ pub struct SelectionStats {
     pub plate_instances: u32,
     /// Every draw this selection asks for: ground, plates, batches.
     pub draw_calls: u32,
+    /// Building draws of each shape, by [`Shape::index`].
+    pub draws_by_shape: [u32; SHAPE_COUNT],
     /// Tiles drawn (before merging into batches).
     pub tiles: u32,
     /// Tiles examined.
@@ -152,6 +145,85 @@ impl Selection {
 
 /// Orders tiles by priority, then by index for determinism.
 type Queue = BinaryHeap<(u64, Reverse<u32>)>;
+
+/// The building draws of the tiles drawn at building level, counted
+/// exactly: per shape, a tile's non-empty range joins the range that ends
+/// where it starts if both share an anchor, as [`finish`] merges them.
+/// Draws are ranges minus joins.
+#[derive(Default)]
+struct Runs {
+    /// Per shape: start of each range drawn, to its anchor.
+    by_start: [BTreeMap<u32, u32>; SHAPE_COUNT],
+    /// Per shape: end of each range drawn, to its anchor.
+    by_end: [BTreeMap<u32, u32>; SHAPE_COUNT],
+    ranges: u32,
+    joins: u32,
+}
+
+impl Runs {
+    fn draws(&self) -> u32 {
+        self.ranges - self.joins
+    }
+
+    /// Adds every non-empty shape range of tile `node`.
+    fn add(&mut self, scene: &SceneData, node: u32) {
+        let anchor = scene.nodes[node as usize].anchor;
+        for (s, r) in scene.nodes[node as usize].building_spans.iter().enumerate() {
+            if r.is_empty() {
+                continue;
+            }
+            self.ranges += 1;
+            self.joins += u32::from(self.by_end[s].get(&r.start) == Some(&anchor));
+            self.joins += u32::from(self.by_start[s].get(&r.end) == Some(&anchor));
+            self.by_start[s].insert(r.start, anchor);
+            self.by_end[s].insert(r.end, anchor);
+        }
+    }
+
+    /// Removes what [`Runs::add`] added for tile `node`.
+    fn remove(&mut self, scene: &SceneData, node: u32) {
+        let anchor = scene.nodes[node as usize].anchor;
+        for (s, r) in scene.nodes[node as usize].building_spans.iter().enumerate() {
+            if r.is_empty() {
+                continue;
+            }
+            self.by_start[s].remove(&r.start);
+            self.by_end[s].remove(&r.end);
+            self.ranges -= 1;
+            self.joins -= u32::from(self.by_end[s].get(&r.start) == Some(&anchor));
+            self.joins -= u32::from(self.by_start[s].get(&r.end) == Some(&anchor));
+        }
+    }
+}
+
+/// Draws of the cut so far: one per tile drawn as merged blocks, and the
+/// exact merged building draws.
+struct Draws {
+    block_tiles: u32,
+    runs: Runs,
+}
+
+impl Draws {
+    fn total(&self) -> u32 {
+        self.block_tiles + self.runs.draws()
+    }
+
+    fn add(&mut self, scene: &SceneData, node: u32, rep: Rep) {
+        if rep == Rep::Buildings {
+            self.runs.add(scene, node);
+        } else {
+            self.block_tiles += 1;
+        }
+    }
+
+    fn remove(&mut self, scene: &SceneData, node: u32, rep: Rep) {
+        if rep == Rep::Buildings {
+            self.runs.remove(scene, node);
+        } else {
+            self.block_tiles -= 1;
+        }
+    }
+}
 
 struct Ctx<'a> {
     scene: &'a SceneData,
@@ -222,8 +294,11 @@ impl Ctx<'_> {
 /// everywhere moves one level finer, one that wants it only in part splits
 /// into its visible children, and a partly visible tile at module level or
 /// finer splits to drop what is out of view. A step is taken only if both
-/// caps still hold afterwards; otherwise the coarser form stays. Pure and
-/// deterministic: the same inputs give the same selection.
+/// caps still hold afterwards; otherwise the coarser form stays. A tile at
+/// building level costs one draw per shape it holds, except where its range
+/// of a shape joins a neighbour's into one draw; merged block tiles cost one
+/// draw each. Pure and deterministic: the same inputs give the same
+/// selection.
 ///
 /// `previous` is the last frame's selection, for hysteresis.
 ///
@@ -255,6 +330,10 @@ pub fn select(
     let count = |node: u32, rep: Rep| scene.span(node, rep).len();
     let mut instances: u32 = 0;
     let mut tiles: u32 = 0;
+    let mut draws = Draws {
+        block_tiles: 0,
+        runs: Runs::default(),
+    };
     let mut queue: Queue = BinaryHeap::new();
 
     let root_vis = view.classify(&scene.nodes[0].bounds);
@@ -265,6 +344,7 @@ pub fn select(
             rep_of[0] = Rep::Districts as u8;
             instances = c;
             tiles = 1;
+            draws.add(scene, 0, Rep::Districts);
             queue.push((ctx.priority(0, Rep::Districts), Reverse(0)));
         } else {
             stats.capped = true;
@@ -310,14 +390,20 @@ pub fn select(
         let mut split = matches!(step, Some(Step::Split));
         if let Some(Step::Finer(f)) = step {
             let after = instances - count(node, rep) + count(node, f);
-            if after <= caps.instances {
+            draws.remove(scene, node, rep);
+            draws.add(scene, node, f);
+            if after <= caps.instances && draws.total() <= draw_budget {
                 instances = after;
                 rep_of[node as usize] = f as u8;
                 queue.push((ctx.priority(node, f), Reverse(node)));
-            } else if tn.is_leaf() {
-                stats.capped = true;
             } else {
-                split = true;
+                draws.remove(scene, node, f);
+                draws.add(scene, node, rep);
+                if tn.is_leaf() {
+                    stats.capped = true;
+                } else {
+                    split = true;
+                }
             }
         }
         if split {
@@ -332,7 +418,11 @@ pub fn select(
             }
             let after = instances - count(node, rep) + added;
             let after_tiles = tiles - 1 + kids.len() as u32;
-            if after <= caps.instances && after_tiles <= draw_budget {
+            draws.remove(scene, node, rep);
+            for &c in &kids {
+                draws.add(scene, c, rep);
+            }
+            if after <= caps.instances && draws.total() <= draw_budget {
                 instances = after;
                 tiles = after_tiles;
                 rep_of[node as usize] = NONE;
@@ -341,12 +431,24 @@ pub fn select(
                     queue.push((ctx.priority(c, rep), Reverse(c)));
                 }
             } else {
+                for &c in &kids {
+                    draws.remove(scene, c, rep);
+                }
+                draws.add(scene, node, rep);
                 stats.capped = true;
             }
         }
     }
 
-    finish(scene, caps, rep_of, instances, tiles, stats)
+    let planned = draws.runs.draws();
+    let sel = finish(scene, caps, rep_of, instances, tiles, stats);
+    debug_assert_eq!(
+        sel.stats.draws_by_shape.iter().sum::<u32>(),
+        planned,
+        "building draws counted exactly"
+    );
+    debug_assert!(sel.batches.len() as u32 <= draws.total());
+    sel
 }
 
 /// Turns the cut into merged batches, plates and the level map.
@@ -366,14 +468,23 @@ fn finish(
         }
     }
 
-    // Batches: per level, sort ranges by start, merge touching ranges that
-    // share an anchor.
+    // Batches: per shape array and per block level, sort ranges by start,
+    // merge touching ranges that share an anchor.
     let mut batches = Vec::new();
-    for rep in [Rep::Buildings, Rep::Modules, Rep::Districts] {
+    let kinds = Shape::ALL
+        .map(BatchKind::Buildings)
+        .into_iter()
+        .chain([BatchKind::ModuleBlocks, BatchKind::DistrictBlocks]);
+    for kind in kinds {
+        let (rep, range): (Rep, &dyn Fn(u32) -> Span) = match kind {
+            BatchKind::Buildings(shape) => (Rep::Buildings, &move |n| scene.shape_span(n, shape)),
+            BatchKind::ModuleBlocks => (Rep::Modules, &|n| scene.span(n, Rep::Modules)),
+            _ => (Rep::Districts, &|n| scene.span(n, Rep::Districts)),
+        };
         let mut runs: Vec<(Span, u32)> = cut
             .iter()
             .filter(|c| c.1 == rep)
-            .map(|&(n, _)| (scene.span(n, rep), scene.nodes[n as usize].anchor))
+            .map(|&(n, _)| (range(n), scene.nodes[n as usize].anchor))
             .filter(|(s, _)| !s.is_empty())
             .collect();
         runs.sort_unstable_by_key(|(s, _)| s.start);
@@ -383,14 +494,14 @@ fn finish(
                 Some((cs, ca)) if *ca == anchor && cs.end == s.start => cs.end = s.end,
                 _ => {
                     if let Some((cs, ca)) = current.take() {
-                        batches.push(batch(scene, rep, cs, ca));
+                        batches.push(batch(scene, kind, cs, ca));
                     }
                     current = Some((s, anchor));
                 }
             }
         }
         if let Some((cs, ca)) = current {
-            batches.push(batch(scene, rep, cs, ca));
+            batches.push(batch(scene, kind, cs, ca));
         }
     }
 
@@ -506,6 +617,11 @@ fn finish(
         stats.buildings + stats.module_blocks + stats.district_blocks,
         instances
     );
+    for b in &batches {
+        if let BatchKind::Buildings(shape) = b.kind {
+            stats.draws_by_shape[shape.index()] += 1;
+        }
+    }
     stats.instances = instances;
     stats.tiles = tiles;
     stats.plate_instances = plates.iter().map(|p| p.range.len()).sum();
@@ -521,9 +637,9 @@ fn finish(
     }
 }
 
-fn batch(scene: &SceneData, rep: Rep, range: Span, anchor: u32) -> SceneBatch {
+fn batch(scene: &SceneData, kind: BatchKind, range: Span, anchor: u32) -> SceneBatch {
     SceneBatch {
-        kind: BatchKind::of(rep),
+        kind,
         origin: scene.anchor_origin(anchor),
         range,
     }
