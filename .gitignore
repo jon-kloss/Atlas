@@ -1,0 +1,6 @@
+target/
+node_modules/
+dist/
+.DS_Store
+*.atlas-report.json
+!docs/reports/**/*.atlas-report.json
