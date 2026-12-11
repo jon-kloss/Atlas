@@ -16,9 +16,27 @@ Last updated: 2026-12-11
 
 ## In progress
 
-- #2 Workspace scaffold, licence, CI: implementation session started 2026-12-11 (model sonnet), branch `story/2-workspace-scaffold`. Session id is in the issue comment on #2.
+| Story | Session | Model | Branch | Started |
+| --- | --- | --- | --- | --- |
+| #3 Benchmark harness | `session_014AC4REBExkmTgu8PERPZH4` | sonnet | `story/3-bench-harness` | 2026-12-11 |
+| #5 Synthetic city | `session_014AC4RCGomhBfthqHBNFgRM` | sonnet | `story/5-synthetic-city` | 2026-12-11 |
+| #6 Renderer core | `session_014AC4RCRAZzF9fB9VZBpVmy` | opus | `story/6-renderer-core` | 2026-12-11 |
+
+Functional test session: `session_014AC4RDGf7tX23q11ahWChY` (sonnet). Batch 1 (#2 at 0043753): PASS, no bugs. Two observations to fold into a later infra change: AGENTS.md commands omit `--locked` that CI uses; the cargo-deny action does not pin the cargo-deny version.
+
+Merge keeper: `session_014AC4RADZFphwGCq72b5tkw` (sonnet), decision 0018. Message it after every STORY COMPLETE and every merge; it also sweeps hourly through a scheduled task. It reports READY TO MERGE; the orchestrator still reviews and merges.
+
+## Merged
+
+- #2 Workspace scaffold, licence, CI: PR #17, squash-merged 2026-12-11 as 0043753. CI green on three systems plus licence check. Review: five nits, four fixed, one declined with reason (toolchain version in two places).
+
+## Ready, not started
+
+- #4 Test-repository fetcher and #9 File walk: start as slots free up (three implementation sessions at most).
 
 ## Waiting on Jon
+
+Jon asked (2026-12-11) that everything needing him be collected in `docs/plan/QUESTIONS.md` and handled in one sitting. Add to that file instead of asking piecemeal; interrupt him only for something that blocks all work or a handoff section 14 stop.
 
 - Nothing blocking. `QUESTIONS.md` items 3 to 8 have working assumptions and are raised at the M0 gate.
 
@@ -28,19 +46,24 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 
 ## Next actions
 
-1. Review and merge #2 when its session reports STORY COMPLETE.
-2. When #2 merges, mark #3, #4, #5, #6, #9 ready and start #3, #5, #6. Start #11 as soon as #6 merges (decision 0016).
-3. Start the functional test session after the first merge.
-4. Ask Jon to run each benchmark as its story merges: #8 and #10 first.
+1. Review and merge #3, #5, #6 as each reports STORY COMPLETE; send each merge to the functional tester.
+2. Start #11 (Tauri shell) as soon as #6 merges (decision 0016). Start #4 and #9 as slots free up.
+3. #7 becomes ready when #5 and #6 are merged; #10 when #3, #4 and #9 are merged.
+4. Ask Jon to run benchmarks as #8 and #10 merge; ask him to try the #6 viewer once merged.
 
 ## How sessions are run here
 
 - Sub-sessions are cloud sessions created by the orchestrator, one story each, on the model in the story's `model:` label, each with its own fresh clone (this meets the handoff's "isolated worktree" contract). They report back with messages in the formats in `AGENTS.md`.
+- Watch for sessions that claim to have read everything within seconds of starting (the #2 session did; it redid the reading when challenged). The brief now says to read first.
 - Sessions have no GPU and no display. Every gate number comes from Jon's machines through report files in `docs/reports/m0/`.
 
 ## Last decisions
 
 - 2026-12-11: decisions 0001 to 0015 (see `docs/decisions/`).
+- 2026-12-11: decision 0019: sessions never wait for Jon; the orchestrator answers with best effort, logs assumptions in QUESTIONS.md, and goes to Jon only with no basis for an answer.
+- 2026-12-11: decision 0018: merge-keeper session added at Jon's request.
+- 2026-12-11: SIGN-OFF #5 approved: SDD 4.3 formula as written (10.7% free), not the "12%" sentence; queued as QUESTIONS item 9.
+- 2026-12-11: SIGN-OFF #6 approved (five API-shape changes, recorded on the issue).
 - 2026-12-11: decision 0017: Linux and the integrated-Intel laptop are accepted as missing for M0; gate judged on the M1 Mac, and on macOS and Windows for the overlay.
 - 2026-12-11: decision 0016: keep the SDD overlay design, add story #16 (in-webview WebAssembly comparison), start #11 early.
 - 2026-12-11: orchestrator may push planning files to `main` and squash-merge story pull requests (0010).
