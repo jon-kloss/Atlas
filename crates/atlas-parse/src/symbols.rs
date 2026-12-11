@@ -1,4 +1,7 @@
 //! Symbol records: what one parsed file yields (SDD 18.2 stage 3, 18.4).
+//!
+//! Every byte range is an offset into the file's bytes exactly as read: no
+//! decoding, line-ending or encoding normalisation is applied first.
 
 use atlas_core::SymbolKind;
 
