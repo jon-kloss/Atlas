@@ -34,12 +34,24 @@ pub fn resolve_dir(flag: Option<&Path>, env: impl Fn(&str) -> Option<String>) ->
 
 /// Make a path absolute and resolve symlinks in its existing part, without needing it to exist.
 pub fn absolutize(path: &Path) -> Result<PathBuf> {
-    let abs = if path.is_absolute() {
+    let joined = if path.is_absolute() {
         path.to_path_buf()
     } else {
         std::env::current_dir()?.join(path)
     };
-    // Split into the longest existing prefix (canonicalised) and the rest (normalised).
+    // Drop `.` and resolve `..` lexically first, so every later step sees plain names.
+    let mut abs = PathBuf::new();
+    for c in joined.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                abs.pop();
+            }
+            other => abs.push(other),
+        }
+    }
+    // Canonicalise the longest existing prefix (resolves symlinks such as /var on macOS),
+    // then re-append the part that does not exist yet.
     let mut existing = abs.clone();
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     while !existing.exists() {
@@ -52,21 +64,8 @@ pub fn absolutize(path: &Path) -> Result<PathBuf> {
         }
     }
     let mut out = existing.canonicalize().unwrap_or(existing);
-    for part in rest.into_iter().rev() {
-        out.push(part);
-    }
-    // Drop `.` and resolve `..` lexically in the non-existing tail.
-    let mut norm = PathBuf::new();
-    for c in out.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                norm.pop();
-            }
-            other => norm.push(other),
-        }
-    }
-    Ok(norm)
+    out.extend(rest.into_iter().rev());
+    Ok(out)
 }
 
 /// True if `target` is `root` or lies beneath it.
