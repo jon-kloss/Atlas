@@ -61,7 +61,7 @@ pub fn survey(tree: &ContainerIn) -> Layout {
 #[must_use]
 pub fn survey_with(tree: &ContainerIn, rules: &SurveyRules) -> Layout {
     let mut out = Out::default();
-    let (w, h) = place(tree, None, rules, &mut out);
+    let (w, h) = place(tree, None, rules, &raw_bucket, &mut out);
     let extent = (w.max(1), h.max(1));
     // The root record is the first one pushed.
     out.containers[0].rect = Rect {
@@ -71,6 +71,25 @@ pub fn survey_with(tree: &ContainerIn, rules: &SurveyRules) -> Layout {
         h: extent.1,
     };
     Layout::new(extent, out.containers, out.plots)
+}
+
+/// The first-survey bucket of a file: no history, no hysteresis.
+fn raw_bucket(f: &FileIn) -> Bucket {
+    Bucket::next(None, f.measure)
+}
+
+/// Lays out a new container `c` with parent `parent` by the first survey
+/// with the default rules, for the rules for change (`crate::live_container`).
+/// Returns its size (border included) and its records, with positions
+/// relative to its own top-left corner. `bucket` gives each file's bucket.
+pub(crate) fn place_subtree(
+    c: &ContainerIn,
+    parent: NodeId,
+    bucket: &dyn Fn(&FileIn) -> Bucket,
+) -> ((u32, u32), Vec<ContainerRec>, Vec<PlotRec>) {
+    let mut out = Out::default();
+    let size = place(c, Some(parent), &SurveyRules::default(), bucket, &mut out);
+    (size, out.containers, out.plots)
 }
 
 #[derive(Default)]
@@ -129,6 +148,7 @@ fn place(
     c: &ContainerIn,
     parent: Option<NodeId>,
     rules: &SurveyRules,
+    bucket: &dyn Fn(&FileIn) -> Bucket,
     out: &mut Out,
 ) -> (u32, u32) {
     let is_root = parent.is_none();
@@ -158,11 +178,11 @@ fn place(
             Child::Container(sub) => {
                 let c0 = out.containers.len();
                 let p0 = out.plots.len();
-                sizes.push(place(sub, Some(c.id), rules, out));
+                sizes.push(place(sub, Some(c.id), rules, bucket, out));
                 spans.push(Some((c0..out.containers.len(), p0..out.plots.len())));
             }
             Child::File(f) => {
-                let side = Bucket::next(None, f.measure).side();
+                let side = bucket(f).side();
                 sizes.push((side, side));
                 spans.push(None);
             }
@@ -198,7 +218,7 @@ fn place(
                 parent: c.id,
                 col,
                 row,
-                bucket: Bucket::next(None, f.measure),
+                bucket: bucket(f),
             }),
         }
     }
