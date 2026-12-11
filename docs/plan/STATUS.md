@@ -8,7 +8,7 @@ Last updated: 2026-12-11
 
 **Phase 4 (run the build), milestone M0.** Jon gave the go-ahead on 2026-12-11.
 
-**STOPPED AT THE M0 GATE (2026-12-11).** All M0 stories (#2 to #16) are merged; no open bugs. `docs/reports/m0/GATE.md` shows every required row missing: the gate needs Jon's runs (list in `QUESTIONS.md`). Do not start M1 stories. When Jon's reports are committed: run `atlas-bench gate`, rewrite the Recommendation section of GATE.md, ask Jon for the go or no-go. Still allowed meanwhile: bug lane, test batches, infra follow-ups.
+**STOPPED AT THE M0 GATE (2026-12-11).** All M0 stories (#2 to #16) are merged; no open bugs. `docs/reports/m0/GATE.md` shows every required row missing: the gate needs Jon's runs (list in `QUESTIONS.md`). Do not start M1 stories. When Jon's reports are committed: run `atlas-bench gate`, rewrite the Recommendation section of GATE.md, ask Jon for the go or no-go. Still allowed meanwhile: bug lane, test batches, infra follow-ups. Both hourly scheduled tasks (orchestrator sweep, merge-keeper sweep) are paused since 13:30 UTC because nothing is in flight: re-enable them when work resumes.
 
 ## Done
 
