@@ -5,6 +5,11 @@
 //! several devices live at once. On software Vulkan (Mesa llvmpipe) that is
 //! suspected to be behind rare SIGSEGVs in CI (issue #33). Holding one
 //! process-wide lock for the whole test keeps a single device alive at a time.
+//!
+//! The lock is per test binary and needs plain `cargo test` (one process per
+//! file, threads inside it), which is what CI uses. A runner that gives every
+//! test its own process (nextest) bypasses it. Anything in the crate that
+//! opens a device must live in `tests/` and take the lock.
 
 use std::sync::{Mutex, MutexGuard};
 
