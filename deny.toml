@@ -27,3 +27,27 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+# Provisional, decision 0023: unmodified MPL-2.0 dependencies required by
+# Tauri 2; pending Jon's confirmation. cssparser, cssparser-macros,
+# dtoa-short and selectors are build time only (tauri-macros, tauri-build);
+# option-ext is linked into atlas-app (via dirs). Do not modify or vendor them.
+[[licenses.exceptions]]
+crate = "cssparser"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "cssparser-macros"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "dtoa-short"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "selectors"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "option-ext"
+allow = ["MPL-2.0"]

@@ -1,0 +1,77 @@
+/* Night theme tokens, SDD 4.4. */
+:root {
+  --ground: #070b18;
+  --panel: rgba(15, 23, 43, 0.9); /* #0F172B at 90% */
+  --panel-opaque: #0f172b;
+  --text: #e9effb;
+  --quiet-text: #93a3c4;
+  --accent: #ffb84d;
+  /* System fonts in M0; IBM Plex is bundled in a later story. */
+  --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+/* The page must be transparent so the native map shows through. */
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+body {
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  overflow: hidden;
+}
+
+.overlay {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.over-scene {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  color: var(--accent);
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.panel {
+  position: absolute;
+  top: 64px;
+  width: 280px;
+  padding: 16px;
+  border-radius: 10px;
+}
+
+.panel h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.panel p {
+  margin: 4px 0;
+}
+
+.panel-translucent {
+  left: 16px;
+  background: var(--panel);
+}
+
+.panel-opaque {
+  right: 16px;
+  background: var(--panel-opaque);
+}
+
+.quiet {
+  color: var(--quiet-text);
+}

@@ -1,4 +1,4 @@
-//! `atlas-bench <suite> --host-label <label> [--out <dir>]`
+//! `atlas-bench <suite> --host-label <label> [--out <dir>] [suite options]`
 //!
 //! Exit code: 0 whenever the suite ran and the report was written, even if a
 //! measurement failed its budget (CI must not gate on timing, decision 0011).
@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Result, bail};
+use atlas_bench::suites::frame::{FrameMode, parse_mode, parse_size};
 use atlas_bench::{Context, Verdict, suites};
 use clap::Parser;
 
@@ -39,6 +40,32 @@ struct Cli {
     /// Default: `cold` or `warm`.
     #[arg(long)]
     run_id: Option<String>,
+    /// Buildings in the synthetic city (`frame`). Default 1000000.
+    #[arg(long)]
+    buildings: Option<u32>,
+    /// Synthetic city seed, decimal or 0x hex (`frame`). Default: the
+    /// generator's default seed.
+    #[arg(long, value_parser = parse_seed)]
+    seed: Option<u64>,
+    /// Surface size in physical pixels, WIDTHxHEIGHT (`frame`). Default 2560x1440.
+    #[arg(long, value_parser = parse_size)]
+    size: Option<(u32, u32)>,
+    /// window, offscreen or both (`frame`). Default both.
+    #[arg(long, value_parser = parse_mode)]
+    mode: Option<FrameMode>,
+    /// Frames per pass over the camera path (`frame`). Default 3600.
+    #[arg(long)]
+    frames: Option<u32>,
+}
+
+/// Decimal, or hexadecimal with a `0x` prefix.
+fn parse_seed(s: &str) -> Result<u64, String> {
+    let t = s.replace('_', "");
+    match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16),
+        None => t.parse(),
+    }
+    .map_err(|_| format!("invalid seed {s:?}: use a decimal or 0x hex number"))
 }
 
 /// `docs/reports/m0` under the workspace root containing `start`, if there is one.
@@ -63,6 +90,12 @@ fn run() -> Result<()> {
         threads: cli.threads,
         cold: cli.cold,
         run_id: cli.run_id.clone(),
+        out_dir: None,
+        buildings: cli.buildings,
+        seed: cli.seed,
+        size: cli.size,
+        mode: cli.mode,
+        frames: cli.frames,
     };
     let Some(suite) = suites::find(&cli.suite) else {
         let names: Vec<_> = suites::all().iter().map(|s| s.name()).collect();
@@ -76,6 +109,7 @@ fn run() -> Result<()> {
         Some(p) => p,
         None => default_out(&std::env::current_dir()?),
     };
+    ctx.options.out_dir = Some(out.clone());
     let report = suite.run(&ctx)?;
     let path = report.write_variant(&out, suite.file_variant(&ctx).as_deref())?;
     for m in &report.measurements {
