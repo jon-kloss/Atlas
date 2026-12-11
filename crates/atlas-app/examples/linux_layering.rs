@@ -79,7 +79,7 @@ html, body { margin: 0; height: 100%; background: transparent; font: 15px sans-s
 </style></head><body>
 <div id="input"></div>
 <div class="panel" id="translucent"><b>Translucent panel</b><p>rgba alpha 0.55: the map shows through.</p><p id="count">pointer events: 0</p></div>
-<div class="panel" id="opaque"><b>Opaque panel</b><p>The map must not show through here.</p><div id="patch"></div></div>
+<div class="panel" id="opaque" onpointerdown="window.ipc.postMessage('opaque panel pointerdown')"><b>Opaque panel</b><p>The map must not show through here.</p><div id="patch"></div></div>
 <script>
 let n = 0;
 document.getElementById('input').addEventListener('pointerdown', (e) => {
@@ -97,13 +97,13 @@ document.getElementById('input').addEventListener('pointerdown', (e) => {
     const RAIL_PAGE: &str = r#"<!doctype html>
 <html><head><meta charset="utf-8"><style>
 html, body { margin: 0; height: 100%; background: rgb(43, 47, 58); color: #fff; font: 13px sans-serif; }
-</style></head><body><p style="padding: 8px">Rail</p></body></html>"#;
+</style></head><body onpointerdown="window.ipc.postMessage('rail pointerdown')"><p style="padding: 8px">Rail</p></body></html>"#;
 
     const INSPECTOR_PAGE: &str = r#"<!doctype html>
 <html><head><meta charset="utf-8"><style>
 html, body { margin: 0; height: 100%; background: rgb(250, 250, 250); color: #111; font: 15px sans-serif; }
 #patch { position: absolute; left: 16px; bottom: 16px; width: 64px; height: 64px; background: #ff00ff; }
-</style></head><body><p style="padding: 16px"><b>Inspector</b> (opaque, docked)</p><div id="patch"></div></body></html>"#;
+</style></head><body onpointerdown="window.ipc.postMessage('inspector pointerdown')"><p style="padding: 16px"><b>Inspector</b> (opaque, docked)</p><div id="patch"></div></body></html>"#;
 
     fn rect(x: f64, width: f64, height: f64) -> tauri_runtime_wry::wry::Rect {
         use tauri_runtime_wry::wry::dpi::{LogicalPosition, LogicalSize as WryLogicalSize};
@@ -221,6 +221,11 @@ html, body { margin: 0; height: 100%; background: rgb(250, 250, 250); color: #11
             if width == 0 || height == 0 {
                 return;
             }
+            // Past the adapter's largest texture the read-back would fail on
+            // every frame; draw the largest frame that fits (it is then
+            // painted unscaled, cropped at the edges).
+            let max = self.renderer.max_texture_dimension();
+            let (width, height) = (width.min(max), height.min(max));
             if self.renderer.size() != PhysicalSize::new(width, height) {
                 self.renderer.resize(PhysicalSize::new(width, height));
             }
@@ -303,28 +308,34 @@ html, body { margin: 0; height: 100%; background: rgb(250, 250, 250); color: #11
     /// Draws `widget` and its children into an image, the way a self-test
     /// would read the composed window without any display-server call, and
     /// writes it as a PNG. Returns the image for classification.
-    fn self_capture(widget: &gtk::Overlay, out: &Path) -> Option<cairo::ImageSurface> {
+    /// The image is in physical pixels (allocation times GTK's scale), with
+    /// the scale as its device scale, so the map is drawn as on screen.
+    fn self_capture(widget: &gtk::Overlay, out: &Path) -> Option<(cairo::ImageSurface, i32)> {
         let a = widget.allocation();
-        let surface =
-            cairo::ImageSurface::create(cairo::Format::ARgb32, a.width(), a.height()).ok()?;
+        let scale = widget.scale_factor().max(1);
+        let (pw, ph) = (a.width() * scale, a.height() * scale);
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, pw, ph).ok()?;
+        surface.set_device_scale(f64::from(scale), f64::from(scale));
         {
             let cr = cairo::Context::new(&surface).ok()?;
             widget.draw(&cr);
         }
         surface.flush();
         let path = out.join("self-capture.png");
-        let saved = gtk::gdk::pixbuf_get_from_surface(&surface, 0, 0, a.width(), a.height())
+        let saved = gtk::gdk::pixbuf_get_from_surface(&surface, 0, 0, pw, ph)
             .map(|p| p.savev(&path, "png", &[]));
         match saved {
             Some(Ok(())) => println!("linux_layering: self-capture written to {}", path.display()),
             Some(Err(e)) => eprintln!("linux_layering: could not write {}: {e}", path.display()),
             None => eprintln!("linux_layering: could not convert the self-capture"),
         }
-        Some(surface)
+        Some((surface, scale))
     }
 
-    /// The colour at logical point (x, y) of a self-capture, as RGB.
-    fn pixel(surface: &mut cairo::ImageSurface, x: i32, y: i32) -> Option<[u8; 3]> {
+    /// The colour at logical point (x, y) of a self-capture made at
+    /// `scale`, as RGB.
+    fn pixel(surface: &mut cairo::ImageSurface, scale: i32, x: i32, y: i32) -> Option<[u8; 3]> {
+        let (x, y) = (x * scale, y * scale);
         let stride = usize::try_from(surface.stride()).ok()?;
         let (w, h) = (surface.width(), surface.height());
         if x < 0 || y < 0 || x >= w || y >= h {
@@ -339,6 +350,9 @@ html, body { margin: 0; height: 100%; background: rgb(250, 250, 250); color: #11
 
     pub fn main() {
         let args = parse_args();
+        if args.docked && args.no_webview {
+            usage("--no-webview with --docked");
+        }
         let event_loop = EventLoopBuilder::<()>::new().build();
         let display = if event_loop.is_wayland() {
             "wayland"
@@ -504,24 +518,25 @@ html, body { margin: 0; height: 100%; background: rgb(250, 250, 250); color: #11
             let secs = started.elapsed().as_secs();
             if !captured && secs >= args.capture_at {
                 captured = true;
-                if let Some(mut image) = self_capture(&overlay, &args.out) {
-                    let h = image.height();
-                    let w = image.width();
+                if let Some((mut image, scale)) = self_capture(&overlay, &args.out) {
+                    // Logical size; `pixel` converts to physical.
+                    let h = image.height() / scale;
+                    let w = image.width() / scale;
                     // Top middle: map only (overlay) or the gap
                     // (docked). Middle: map under the translucent panel
                     // (overlay) or the gap (docked). Inside the opaque
                     // panel's magenta patch: page only.
-                    let map_px = pixel(&mut image, w / 2, h / 10);
-                    let blend_px = pixel(&mut image, w / 2, h / 2);
+                    let map_px = pixel(&mut image, scale, w / 2, h / 10);
+                    let blend_px = pixel(&mut image, scale, w / 2, h / 2);
                     let patch_x = if args.docked {
                         w - INSPECTOR_W as i32 + 16 + 32
                     } else {
                         w - 24 - 260 + 16 + 32
                     };
                     let patch_y = if args.docked { h - 16 - 32 } else { h - 24 - 16 - 32 };
-                    let patch_px = pixel(&mut image, patch_x, patch_y);
+                    let patch_px = pixel(&mut image, scale, patch_x, patch_y);
                     println!(
-                        "linux_layering: self-capture {w}x{h} map={map_px:?} middle={blend_px:?} patch={patch_px:?} (patch expected [255, 0, 255])"
+                        "linux_layering: self-capture {w}x{h} scale={scale} map={map_px:?} middle={blend_px:?} patch={patch_px:?} (patch expected [255, 0, 255])"
                     );
                 }
             }

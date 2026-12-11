@@ -4,6 +4,7 @@
 # No input is sent. Usage: run-weston.sh <prototype binary> <output folder> [prototype flags]
 set -u
 BIN=$1; OUT=$2; shift 2
+mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 export XDG_RUNTIME_DIR="$OUT/rt"
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 weston --backend=headless --renderer=pixman --width=1400 --height=900 --socket=wayland-w --debug --idle-time=0 >"$OUT/weston.log" 2>&1 &
@@ -18,4 +19,4 @@ sleep 5
 sleep 4
 pkill -x weston
 i=1
-for f in "$OUT"/wayland-screenshot-*.png; do mv "$f" "$OUT/weston-$i.png"; i=$((i+1)); done
+for f in "$OUT"/wayland-screenshot-*.png; do [ -e "$f" ] || continue; mv "$f" "$OUT/weston-$i.png"; i=$((i+1)); done

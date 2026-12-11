@@ -4,7 +4,7 @@ Issue #120 (research, with a prototype). Date: 2026-12-11.
 
 ## 1. Result in one paragraph
 
-**Recommended route: route 3, the map as a GTK widget under the webview.** wgpu renders the map offscreen and a `gtk::DrawingArea` paints it; the WebKitGTK webview sits above it in a `gtk::Overlay`. GTK composes both into one window surface, so there is no stacking fight between a swap chain and the webview, no compositor is needed and the same code runs on X11 and Wayland. The prototype (`crates/atlas-app/examples/linux_layering.rs`) showed a transparent page with a translucent and an opaque panel over a moving wgpu city on **X11** (Xvfb, with and without the picom compositor) and on **Wayland** (headless Sway and headless Weston), in **overlay and docked layout**, with a pointer press reaching the page (overlay) or the map (docked), a resize followed, and an in-process self-capture that reads the composed window on both display servers without any prompt. The prototype copies each frame through the CPU; that is the correctness path, not the performance path. Its cost on real hardware is unknown, and a zero-copy variant (Vulkan memory shared with GTK's GL context) is the main follow-up. Everything ran on a software renderer in a container: nothing here says the route works on a real Linux desktop with a GPU (section 10).
+**Recommended route: route 3, the map as a GTK widget under the webview.** wgpu renders the map offscreen and a `gtk::DrawingArea` paints it; the WebKitGTK webview sits above it in a `gtk::Overlay`. GTK composes both into one window surface, so there is no stacking fight between a swap chain and the webview, no compositor is needed and the same code runs on X11 and Wayland. The prototype (`crates/atlas-app/examples/linux_layering.rs`) showed a transparent page with a translucent and an opaque panel over a moving wgpu city on **X11** (Xvfb, with and without the picom compositor) and on **Wayland** (headless Sway and headless Weston), in **overlay and docked layout**, with pointer presses reaching the page and its panels (overlay), the map and the docked panels (docked), a resize followed, and an in-process self-capture that reads the composed window on both display servers without any prompt. The prototype copies each frame through the CPU; that is the correctness path, not the performance path. Its cost on real hardware is unknown, and a zero-copy variant (Vulkan memory shared with GTK's GL context) is the main follow-up. Everything ran on a software renderer in a container: nothing here says the route works on a real Linux desktop with a GPU (section 8).
 
 ## 2. Machine, packages and how things were checked
 
@@ -36,7 +36,7 @@ Each claim below is marked **run** (done in this container), **read** (read in t
 | Works on X11 | Map: yes. Translucent web layer over it: **not verified**, likely not (see 4.1) | No | **Yes (run, Xvfb, with and without a compositor)** | Follows the map route; with route 3 **yes (run)** | Needs a compositing manager for a transparent window; positioning works | Where WebKitGTK gives WebGL2 or WebGPU (not run here) |
 | Works on Wayland | No | Plausible (read), not tried | **Yes (run, Sway and Weston headless)** | With route 3 **yes (run)** | Toplevels cannot be positioned; only a GTK popup mapped as a subsurface (4.5) | Same as X11 |
 | Per-frame cost | None extra (own swap chain) | None extra; compositor blends | CPU variant: read-back + copy of the whole map each frame (measured only on llvmpipe). GL variant: none extra beyond GTK drawing one texture (read) | Same as the map route | None extra | WebGL in WebKitGTK can fall back to slow paths (SDD 22) |
-| Input and decision 0009 | Overlay: webview window on top takes input, forwarding as now. Docked: map window takes native X events | Parent surface on top takes input; same as now | Overlay: webview on top takes all input, forwarding unchanged (run). Docked: presses in the gap reach the map widget natively (run) | Docked input path works (run, X11 and Sway) | Popup takes input; map window gets native events where the popup's input region is empty | No forwarding needed |
+| Input and decision 0009 | Overlay: webview window on top takes input, forwarding as now. Docked: map window takes native X events | Parent surface on top takes input; same as now | Overlay: webview on top takes all input, forwarding unchanged (run). Docked: presses in the gap reach the map widget natively, presses on a panel reach its page (run) | Docked input path works (run, X11 and Sway) | Popup takes input; map window gets native events where the popup's input region is empty | No forwarding needed |
 | Docked layout with it | Yes: opaque child webviews beside the map window need no transparency | Yes | **Yes, same widget tree (run)** | (this is it) | Yes | n/a |
 | `unsafe` and platform code | Raw Xlib or XCB handle for wgpu, XID lookup, stacking calls; 3 to 5 blocks, X11-only file (estimate) | Foreign `wl_display`, new `wl_surface` and `wl_subsurface`, raw handle for wgpu; 4 to 6 blocks, Wayland-only file (estimate) | CPU variant: **none** (the prototype has no `unsafe`). GL zero-copy variant: Vulkan export and GL import, about 5 to 8 blocks in one Linux file (estimate) | Same as the map route | Wayland variant: one FFI call for the map surface; X11: window tracking | None in Rust |
 | Needs from Tauri, tao, wry | A native child window and its handle; wry `build_as_child` is X11 only (`wry` 0.58.2 `src/lib.rs:77-78`, `1540`) | `gdk_wayland_window_get_wl_surface` (tao already calls it), the GDK `wl_display` | `Window::default_vbox()` (`tauri` 2.13.0 `src/window/mod.rs:1821`) to wrap Tauri's webview container in a `gtk::Overlay`; no change to Tauri (read, not run in a Tauri app) | Same | A second Tauri window per platform rules | Exists (#16) |
@@ -80,7 +80,7 @@ GtkApplicationWindow (tao)
 ### 4.4 Route 4: docked layout (run with route 3)
 
 - Docked layout needs the map in its own surface exactly like the overlay (`docked-linux.md`); with route 3 the map widget is that surface and nothing else changes. The prototype's `--docked` mode puts two opaque webviews (72 px rail, 420 px inspector, as `layout::docked_rects`) into a `gtk::Fixed` above the map, the same container type Tauri uses, positioned with wry's `set_bounds` (`wry` 0.58.2 `src/webkitgtk/mod.rs:997-1020`).
-- The Fixed must be an input pass-through overlay child (`gtk_overlay_set_overlay_pass_through`), or GTK gives the gap's presses to the Fixed and the map never sees them. With it, a press in the gap reached the map widget on X11 and Sway (decision 0009, run). tao reads its window events from the toplevel, so events the map widget does not stop still reach the shell's input plugin (read, not run).
+- The Fixed must be an input pass-through overlay child (`gtk_overlay_set_overlay_pass_through`), or GTK gives the gap's presses to the Fixed and the map never sees them. With it, a press in the gap reached the map widget and a press on the inspector reached its page, on X11 and Sway (decision 0009, run). Presses on the rail were not sent. tao reads its window events from the toplevel, so events the map widget does not stop still reach the shell's input plugin (read, not run).
 - Since route 3 gives both layouts, docked becomes a user choice on Linux, not the only fallback.
 
 ### 4.5 Route 5: two windows (read, not run)
@@ -94,7 +94,7 @@ Exists from M0 (#16, decision 0016). Works wherever WebKitGTK offers WebGL2 or W
 
 ## 5. The prototype and its results (run)
 
-`crates/atlas-app/examples/linux_layering.rs`: tao 0.38 and wry 0.58.2 through `tauri_runtime_wry` (the versions Tauri 2.13 uses), the M0 demo city (`atlas_app::demo_scene`) on the shell's orbit at 20 times speed, a page with a translucent panel (alpha 0.55) over the middle and an opaque panel with a magenta patch on the right, and a full-window input layer that posts `pointerdown x y` to Rust. It resizes itself to 1000 x 700 after 10 seconds and draws its own widget tree into an image after 6 seconds. Outside Linux it is an empty `main`. It adds `gtk = "0.19.0"` as a Linux-only dev-dependency of `atlas-app`, the version tao and wry already use. No `unsafe`.
+`crates/atlas-app/examples/linux_layering.rs`: tao 0.38 and wry 0.58.2 through `tauri_runtime_wry` (the versions Tauri 2.13 uses), the M0 demo city (`atlas_app::demo_scene`) on the shell's orbit at 20 times speed, a page with a translucent panel (alpha 0.55) over the middle and an opaque panel with a magenta patch on the right, and a full-window input layer that posts `pointerdown x y` to Rust. It resizes itself to 1000 x 700 after `--resize-at` seconds (default 8; the scripts pass 10) and draws its own widget tree into an image after `--capture-at` seconds (default 5; the scripts pass 6). The panels post their own presses (`opaque panel pointerdown`, `rail pointerdown`, `inspector pointerdown`). Outside Linux it is an empty `main`. It adds `gtk = "0.19.0"` as a Linux-only dev-dependency of `atlas-app`, the version tao and wry already use. No `unsafe`.
 
 Commands (from the repository root, Ubuntu 24.04; package names as installed here):
 
@@ -111,48 +111,53 @@ cargo build --release --manifest-path docs/research/linux-layering/tools/vclick/
 ```
 
 ```
-mkdir -p /tmp/ll/x11-overlay /tmp/ll/x11-docked /tmp/ll/sway-overlay /tmp/ll/sway-docked /tmp/ll/weston-overlay /tmp/ll/weston-docked
+sh docs/research/linux-layering/scripts/run-x11.sh target/release/examples/linux_layering docs/research/linux-layering/x11-overlay
 ```
 
 ```
-sh docs/research/linux-layering/scripts/run-x11.sh "$PWD/target/release/examples/linux_layering" /tmp/ll/x11-overlay
+sh docs/research/linux-layering/scripts/run-x11.sh target/release/examples/linux_layering docs/research/linux-layering/x11-docked --docked
 ```
 
 ```
-sh docs/research/linux-layering/scripts/run-x11.sh "$PWD/target/release/examples/linux_layering" /tmp/ll/x11-docked --docked
+NO_COMPOSITOR=1 sh docs/research/linux-layering/scripts/run-x11.sh target/release/examples/linux_layering docs/research/linux-layering/x11-overlay-no-compositor
 ```
 
 ```
-sh docs/research/linux-layering/scripts/run-wayland.sh "$PWD/target/release/examples/linux_layering" /tmp/ll/sway-overlay "$PWD/docs/research/linux-layering/tools/vclick/target/release/vclick"
+sh docs/research/linux-layering/scripts/run-wayland.sh target/release/examples/linux_layering docs/research/linux-layering/sway-overlay docs/research/linux-layering/tools/vclick/target/release/vclick
 ```
 
 ```
-sh docs/research/linux-layering/scripts/run-wayland.sh "$PWD/target/release/examples/linux_layering" /tmp/ll/sway-docked "$PWD/docs/research/linux-layering/tools/vclick/target/release/vclick" --docked
+sh docs/research/linux-layering/scripts/run-wayland.sh target/release/examples/linux_layering docs/research/linux-layering/sway-docked docs/research/linux-layering/tools/vclick/target/release/vclick --docked
 ```
 
 ```
-sh docs/research/linux-layering/scripts/run-weston.sh "$PWD/target/release/examples/linux_layering" /tmp/ll/weston-overlay
+sh docs/research/linux-layering/scripts/run-weston.sh target/release/examples/linux_layering docs/research/linux-layering/weston-overlay
 ```
 
 ```
-sh docs/research/linux-layering/scripts/run-weston.sh "$PWD/target/release/examples/linux_layering" /tmp/ll/weston-docked --docked
+sh docs/research/linux-layering/scripts/run-weston.sh target/release/examples/linux_layering docs/research/linux-layering/weston-docked --docked
 ```
 
-The X11 script also takes `NO_COMPOSITOR=1` to skip picom. `tools/vclick` is a 50-line test client that holds a wlroots virtual pointer open and clicks; `wlrctl` was tried first, but its pointer device exists only for the instant of the click, so GTK never binds a pointer and the click is lost. It is not part of Atlas and not in the workspace. Weston gets no input (no injection tool here).
+These are the exact commands that produced the committed files (the scripts' compositor logs and runtime folders were deleted afterwards, and the repository path was cut from `run.log`). A tester can write to any other folder instead; the scripts make it absolute. Every script presses twice: at (640, 100), which is the input layer in overlay layout and the map gap in docked layout, and at (1100, 300), which is the opaque right panel or the docked inspector.
+
+The X11 script also takes `NO_COMPOSITOR=1` to skip picom. `tools/vclick` is a 60-line test client that holds one wlroots virtual pointer open and clicks each given point (`vclick 1400 900 640 100 1100 300`); `wlrctl` was tried first, but its pointer device exists only for the instant of the click, so GTK never binds a pointer and the click is lost; a second `vclick` process for the second press was lost the same way, hence one device for all presses. It is not part of Atlas and not in the workspace. Weston gets no input (no injection tool here).
 
 Results (screenshots and logs in `docs/research/linux-layering/`):
 
-| Case | Panels over a moving map | Pointer press | Resize | Self-capture (map, middle, patch) |
+| Case | Panels over a moving map | Pointer presses | Resize | Self-capture (map, middle, patch) |
 | --- | --- | --- | --- | --- |
-| X11, picom, overlay | yes: `x11-overlay/x11-1.png`, `x11-2.png` (134,207 pixels differ a second apart) | reached the page: `page received pointerdown 640 100` | `x11-resized.png` | `[7,11,24]`, `[108,83,33]` (map through the translucent panel), `[255,0,255]` |
-| X11, no compositor, overlay | yes, same picture: `x11-overlay-no-compositor/` | reached the page | yes | same classes |
-| X11, picom, docked | yes: `x11-docked/` | reached the map widget natively: `map received a native press at 640,100` | panels follow: `x11-resized.png` | `[7,11,24]`, map colour, `[255,0,255]` |
-| Sway, overlay | yes: `sway-overlay/wayland-1.png`, `wayland-2.png` (136,367 pixels differ) | reached the page | `wayland-resized.png` | `[7,11,24]`, `[108,83,33]`, `[255,0,255]` |
-| Sway, docked | yes: `sway-docked/` | reached the map widget natively | panels follow | as X11 docked |
-| Weston, overlay | yes: `weston-overlay/weston-1.png`, `weston-2.png` (GTK client-side decorations visible) | not sent | yes (`weston-2.png`) | `[7,11,24]`, map through the panel, `[255,0,255]` |
-| Weston, docked | yes: `weston-docked/` | not sent | yes | as X11 docked |
+| X11, picom, overlay | yes: `x11-overlay/x11-1.png`, `x11-2.png` (133,811 pixels differ a second apart) | `page received pointerdown 640 100`, `page received opaque panel pointerdown` | `x11-resized.png` | `[7,11,24]`, `[73,58,33]` (map through the translucent panel), `[255,0,255]` |
+| X11, no compositor, overlay | yes, same picture: `x11-overlay-no-compositor/` | both reached the page | yes | `[7,11,24]`, `[108,83,33]`, `[255,0,255]` |
+| X11, picom, docked | yes: `x11-docked/` | `map received a native press at 640,100`, `page received inspector pointerdown` | panels follow: `x11-resized.png` | `[7,11,24]`, map colour `[138,94,0]`, `[255,0,255]` |
+| Sway, overlay | yes: `sway-overlay/wayland-1.png`, `wayland-2.png` (133,790 pixels differ) | both reached the page | `wayland-resized.png` | `[7,11,24]`, `[102,79,33]`, `[255,0,255]` |
+| Sway, docked | yes: `sway-docked/` | map press natively, inspector press in its page | panels follow | `[7,11,24]`, `[137,93,0]`, `[255,0,255]` |
+| Weston, overlay | yes: `weston-overlay/weston-1.png`, `weston-2.png` (GTK client-side decorations visible; the second is after the resize) | not sent | yes (`weston-2.png`) | `[7,11,24]`, `[73,58,33]`, `[255,0,255]` |
+| Weston, docked | yes: `weston-docked/` | not sent | yes | `[7,11,24]`, `[141,96,0]`, `[255,0,255]` |
+| X11, `GDK_SCALE=2`, overlay (one manual run, Xvfb 2800 x 1800, not committed) | yes | not sent | not run | `scale=2`, a 2560 x 1600 capture with the map at full size, `[7,11,24]`, `[73,58,33]`, `[255,0,255]` |
 
-Frame numbers, all on llvmpipe in a release build and **not a measurement of anything real**: about 15 to 19 frames per second at 1280 x 800, of which about 45 to 60 ms per frame is the read-back (mostly waiting for the software rasteriser to finish) and about 2.5 ms the RGBA to cairo copy; 1.7 ms at 1000 x 700. The read-back currently blocks the main thread.
+The middle value varies between runs because the map turns under the probe point; any dark blue-grey is the map's ground, any orange or brown mix is a district, seen through the panel in overlay layout.
+
+Frame numbers, all on llvmpipe in a release build and **not a measurement of anything real**: about 15 to 19 frames per second at 1280 x 800, of which about 45 to 60 ms per frame is the read-back (mostly waiting for the software rasteriser to finish) and about 2.2 to 3 ms the RGBA to cairo copy; about 1.7 ms at 1000 x 700, about 8.5 ms at 2560 x 1600 (the `GDK_SCALE=2` run, 70 ms read-back). The read-back currently blocks the main thread.
 
 ## 6. The layout decision and the self-test on Linux
 
@@ -167,7 +172,7 @@ Frame numbers, all on llvmpipe in a release build and **not a measurement of any
 - **Docked layout:** works with the same widget tree (run).
 - **4 ms input path (SDD 19, overlay only):** unchanged in shape: the full-window webview receives every event and forwards it over IPC to the main thread (run: a press reached the page and Rust). The risk is the main thread itself: with route 3 it also paints the map. In the prototype a frame holds it for the whole GPU wait, which would break the budget. The product version has to wait for the GPU on a worker (`map_async` and `poll` there) and leave the main thread only a texture or image swap and GTK's paint. Whether the CPU-copy paint at 2560 x 1440 fits beside 4 ms forwarding is **not measured**; the GL variant draws one texture and should not matter.
 - **Decision 0025 (swap-chain thread):** route 3 has no swap chain to acquire or present, and GTK's frame clock paces frames without blocking. The thread's purpose (the main thread never waits for the display) carries over as "the main thread never waits for the GPU": a worker waits for the read-back or the GPU fence. `surface_thread.rs` would not be used on Linux. The GL variant that renders inside the GLArea callback runs on the main thread by construction.
-- **Decision 0002 (physical pixels):** the prototype sizes the renderer as the widget allocation times GTK's integer scale. GTK 3 has no fractional scale; on a fractional Wayland output the compositor rescales the window. Not verified on HiDPI.
+- **Decision 0002 (physical pixels):** the prototype sizes the renderer as the widget allocation times GTK's integer scale; with `GDK_SCALE=2` on Xvfb it rendered 2560 x 1600 for a 1280 x 800 window and the self-capture matched (run). GTK 3 has no fractional scale; on a fractional Wayland output the compositor rescales the window. Not verified on a real HiDPI screen.
 - **`unsafe` (QUESTIONS 13):** CPU-copy route: none. GL zero-copy route: an estimated 5 to 8 `unsafe` blocks (Vulkan image and memory export through `ash`, `create_texture_from_hal`, GL memory-object and semaphore import through `glow`), all in one Linux-only file of the shell such as `crates/atlas-app/src/map_widget/platform_linux_gl.rs`. Routes 1 and 2 need 3 to 6 blocks each in their own files.
 
 ## 8. Not verified

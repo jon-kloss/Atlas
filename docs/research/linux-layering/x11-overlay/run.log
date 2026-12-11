@@ -2,14 +2,15 @@ linux_layering: display_server=x11 route=gtk-overlay-copy layout=overlay
 libEGL warning: DRI3 error: Could not get DRI3 device
 libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
 linux_layering: adapter="llvmpipe (LLVM 20.1.2, 256 bits)" backend=Vulkan device_type=Cpu
-linux_layering: frames=22 size=1280x800 avg render_ms=0.24 readback_ms=49.18 copy_ms=2.59 (software renderer, not a measurement)
-linux_layering: frames=31 size=1280x800 avg render_ms=0.25 readback_ms=50.14 copy_ms=2.48 (software renderer, not a measurement)
+linux_layering: frames=17 size=1280x800 avg render_ms=0.26 readback_ms=54.47 copy_ms=2.54 (software renderer, not a measurement)
+linux_layering: frames=31 size=1280x800 avg render_ms=0.23 readback_ms=50.43 copy_ms=2.37 (software renderer, not a measurement)
 linux_layering: self-capture written to docs/research/linux-layering/x11-overlay/self-capture.png
-linux_layering: self-capture 1280x800 map=Some([7, 11, 24]) middle=Some([108, 83, 33]) patch=Some([255, 0, 255]) (patch expected [255, 0, 255])
-linux_layering: frames=31 size=1280x800 avg render_ms=0.24 readback_ms=48.87 copy_ms=2.48 (software renderer, not a measurement)
+linux_layering: self-capture 1280x800 scale=1 map=Some([7, 11, 24]) middle=Some([73, 58, 33]) patch=Some([255, 0, 255]) (patch expected [255, 0, 255])
+linux_layering: frames=28 size=1280x800 avg render_ms=0.24 readback_ms=51.63 copy_ms=2.30 (software renderer, not a measurement)
 linux_layering: page received pointerdown 640 100
-linux_layering: frames=35 size=1280x800 avg render_ms=0.24 readback_ms=41.06 copy_ms=2.51 (software renderer, not a measurement)
+linux_layering: frames=32 size=1280x800 avg render_ms=0.24 readback_ms=48.22 copy_ms=2.25 (software renderer, not a measurement)
+linux_layering: page received opaque panel pointerdown
 linux_layering: resized to 1000x700 (logical)
-linux_layering: frames=39 size=1000x700 avg render_ms=0.23 readback_ms=37.41 copy_ms=2.42 (software renderer, not a measurement)
-linux_layering: frames=46 size=1000x700 avg render_ms=0.23 readback_ms=35.07 copy_ms=1.77 (software renderer, not a measurement)
-linux_layering: frames=46 size=1000x700 avg render_ms=0.22 readback_ms=36.44 copy_ms=1.71 (software renderer, not a measurement)
+linux_layering: frames=32 size=1000x700 avg render_ms=0.23 readback_ms=48.10 copy_ms=2.19 (software renderer, not a measurement)
+linux_layering: frames=37 size=1000x700 avg render_ms=0.23 readback_ms=46.45 copy_ms=1.68 (software renderer, not a measurement)
+linux_layering: frames=35 size=1000x700 avg render_ms=0.25 readback_ms=49.68 copy_ms=1.66 (software renderer, not a measurement)

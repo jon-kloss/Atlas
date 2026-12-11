@@ -1,10 +1,11 @@
 #!/bin/sh
 # Wayland case (#120): headless Sway (pixman renderer, floating window), the
 # prototype, two screenshots a second apart (grim), one virtual-pointer click
-# at (640, 100) (tools/vclick), and the prototype's own resize.
+# at (640, 100) and one on the opaque right panel at (1100, 300) (tools/vclick), and the prototype's own resize.
 # Usage: run-wayland.sh <prototype binary> <output folder> <vclick binary> [prototype flags]
 set -u
 BIN=$1; OUT=$2; VCLICK=$3; shift 3
+mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 export XDG_RUNTIME_DIR="$OUT/rt"
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 cat >"$OUT/sway.conf" <<'CONF'
@@ -22,7 +23,7 @@ sleep 7
 grim "$OUT/wayland-1.png"
 sleep 1
 grim "$OUT/wayland-2.png"
-"$VCLICK" 640 100 1400 900
+"$VCLICK" 1400 900 640 100 1100 300
 sleep 1
 grim "$OUT/wayland-after-click.png"
 sleep 3
