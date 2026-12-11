@@ -490,6 +490,12 @@ impl Driver {
     /// measured, with `why`.
     pub fn abort(&mut self, why: String) -> Action {
         eprintln!("atlas bench: {why}");
+        if self.stage == Stage::Idle {
+            // The busy pass will not run: say why, not just that it did not.
+            self.run.busy_ui = Some(Outcome::Aborted(format!(
+                "not made: the idle pass ended first ({why})"
+            )));
+        }
         self.outcome(Outcome::Aborted(why));
         self.finished()
     }

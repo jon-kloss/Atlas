@@ -62,6 +62,11 @@ const SOLID_FRAMES_BEFORE_CAPTURE: u32 = 2;
 /// panel colour, so no white flash shows beside the map.
 const DOCKED_BACKGROUND: Color = Color(0x0F, 0x17, 0x2B, 0xFF);
 
+/// The bench waits this long after the page loaded before its first frame.
+const PAGE_SETTLE: Duration = Duration::from_millis(1000);
+/// The bench gives up when the page has not loaded by then.
+const PAGE_DEADLINE: Duration = Duration::from_secs(30);
+
 /// Set from a webview's page-load handler (any thread), read by the render
 /// loop.
 type LoadedAt = Arc<Mutex<Option<Instant>>>;
@@ -128,6 +133,7 @@ struct MainThreadState {
 struct BenchState {
     driver: Driver,
     waker: BenchWaker,
+    started: Instant,
 }
 
 /// Asks the event loop for the next frame as soon as one is done, so the
@@ -476,12 +482,13 @@ fn setup(
             Some(BenchState {
                 driver: Driver::new(prepared, r, facts, webview),
                 waker,
+                started: Instant::now(),
             })
         }
         (Some((prepared, _)), None) => {
             // No renderer, nothing to measure: say so in the report.
-            write_unmeasured_report(&prepared, &options, "the renderer did not start");
-            std::process::exit(1);
+            let code = write_unmeasured_report(&prepared, &options, "the renderer did not start");
+            std::process::exit(code);
         }
         (None, _) => None,
     };
@@ -551,9 +558,9 @@ fn ask_bench_size(window: &Window<Wry>) {
 }
 
 /// Writes a report that says the capture did not run, then the caller exits.
-fn write_unmeasured_report(prepared: &Prepared, options: &Options, why: &str) {
+fn write_unmeasured_report(prepared: &Prepared, options: &Options, why: &str) -> i32 {
     let run = bench::unmeasured(prepared, options.layering.as_str(), why);
-    bench::write_report(prepared.context(), &run, prepared.out());
+    bench::write_report(prepared.context(), &run, prepared.out())
 }
 
 fn start_renderer(
@@ -755,7 +762,11 @@ impl MainThreadState {
             && (self.overlay_sent_for.is_none()
                 || self.overlay_sent_for != loaded_at(&self.overlay_loaded));
         let waiting = matches!(self.phase, Phase::SelfTest(_)) || unsent;
-        self.wake.store(orbit || waiting, Ordering::Relaxed);
+        // The bench asks for its own frames; the timer would add irregular ones.
+        self.wake.store(
+            (orbit || waiting) && self.bench.is_none(),
+            Ordering::Relaxed,
+        );
     }
 
     fn frame(&mut self) {
@@ -789,6 +800,22 @@ impl MainThreadState {
         let Some(bench) = self.bench.as_mut() else {
             return;
         };
+        // The idle pass starts once the page has loaded and had a moment to
+        // paint, so a load never falls inside a measured pass.
+        let page_ready =
+            loaded_at(&self.overlay_loaded).is_some_and(|t| t.elapsed() >= PAGE_SETTLE);
+        if !page_ready {
+            if bench.started.elapsed() > PAGE_DEADLINE {
+                let action = bench.driver.abort(format!(
+                    "the web layer did not finish loading within {} s",
+                    PAGE_DEADLINE.as_secs()
+                ));
+                self.apply_bench(action);
+            } else {
+                bench.waker.request();
+            }
+            return;
+        }
         if bench.driver.wants_borderless() {
             // The decorated window did not get the size: try one without
             // decorations (a Resized event then restarts the warm-up).
@@ -807,7 +834,17 @@ impl MainThreadState {
     fn apply_bench(&mut self, action: Action) {
         match action {
             Action::Continue => {}
-            Action::StartBusyPage => self.start_bench_busy_page(),
+            Action::StartBusyPage => {
+                if let Err(why) = self.start_bench_busy_page()
+                    && let Some(b) = self.bench.as_mut()
+                {
+                    // A busy pass without the animation would look like
+                    // evidence; stop instead.
+                    let action = b.driver.abort(why);
+                    self.apply_bench(action);
+                    return;
+                }
+            }
             Action::Finished(run) => {
                 let Some(bench) = self.bench.take() else {
                     return;
@@ -823,9 +860,9 @@ impl MainThreadState {
     }
 
     /// Tells the full-window page to animate one panel.
-    fn start_bench_busy_page(&mut self) {
+    fn start_bench_busy_page(&mut self) -> Result<(), String> {
         let Some(overlay) = &self.overlay else {
-            return;
+            return Err("there is no web layer to animate".to_owned());
         };
         let choice = LayoutChoice {
             mode: LayoutMode::Overlay,
@@ -834,9 +871,9 @@ impl MainThreadState {
         let script = PageConfig::decided(&choice, Region::Full, false)
             .with_bench_busy(true)
             .update_script();
-        if let Err(e) = overlay.eval(script) {
-            eprintln!("atlas-app: could not update the page for the bench: {e}");
-        }
+        overlay
+            .eval(script)
+            .map_err(|e| format!("could not start the panel animation: {e}"))
     }
 
     fn note_first_frame(&mut self) {
