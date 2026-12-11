@@ -185,6 +185,9 @@ impl MapCamera {
     /// Near the horizon, where a point has no ground under it, it falls back
     /// to moving by the scale at the target.
     pub fn pan_screen(&mut self, from: DVec2, to: DVec2) {
+        if !(from.is_finite() && to.is_finite()) {
+            return;
+        }
         match (self.ground_point(from), self.ground_point(to)) {
             (Some(a), Some(b)) => self.target += a - b,
             _ => {
@@ -197,6 +200,9 @@ impl MapCamera {
     /// Moves the target along the ground, `right` cells to the camera's right
     /// and `forward` cells in the direction it faces.
     pub fn pan_view(&mut self, right: f64, forward: f64) {
+        if !(right.is_finite() && forward.is_finite()) {
+            return;
+        }
         let h = self.heading_dir();
         let r = DVec2::new(h.y, -h.x);
         self.target += r * right + h * forward;
@@ -206,6 +212,9 @@ impl MapCamera {
     /// [`MIN_DISTANCE`]..=[`MAX_DISTANCE`], keeping the ground point under
     /// `screen` fixed. Zooms about the centre when that point has no ground.
     pub fn zoom_about(&mut self, screen: DVec2, scale: f64) {
+        if !(screen.is_finite() && scale.is_finite()) {
+            return;
+        }
         let before = self.ground_point(screen);
         self.distance = (self.distance * scale).clamp(MIN_DISTANCE, MAX_DISTANCE);
         if let (Some(before), Some(after)) = (before, self.ground_point(screen)) {
@@ -216,17 +225,27 @@ impl MapCamera {
     /// Turns the camera about the target by `delta` radians, clockwise seen
     /// from above.
     pub fn rotate(&mut self, delta: f64) {
+        if !delta.is_finite() {
+            return;
+        }
         self.heading = (self.heading + delta).rem_euclid(std::f64::consts::TAU);
     }
 
-    /// Sets the tilt in radians, clamped to `0..=MAX_TILT`.
+    /// Sets the tilt in radians, clamped to `0..=MAX_TILT`. Non-finite input is
+    /// ignored, as it is by every other setter and gesture method.
     pub fn set_tilt(&mut self, tilt: f64) {
+        if !tilt.is_finite() {
+            return;
+        }
         self.tilt = tilt.clamp(0.0, MAX_TILT);
     }
 
     /// Frames the ground rectangle `min..max` (cells) in the view, keeping
     /// heading and tilt.
     pub fn fit(&mut self, min: DVec2, max: DVec2) {
+        if !(min.is_finite() && max.is_finite()) {
+            return;
+        }
         self.target = (min + max) * 0.5;
         let radius = ((max - min) * 0.5).length().max(MIN_DISTANCE);
         let half_y = self.fov_y * 0.5;
@@ -434,5 +453,30 @@ mod tests {
             worst_naive > 2.0,
             "naive f32 path unexpectedly precise ({worst_naive} px)"
         );
+    }
+
+    #[test]
+    fn non_finite_input_leaves_camera_unchanged() {
+        let base = MapCamera {
+            target: DVec2::new(10.0, -3.0),
+            heading: 1.0,
+            ..MapCamera::default()
+        };
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let v = DVec2::new(bad, 1.0);
+            let ok = DVec2::new(5.0, 5.0);
+            let mut c = base;
+            c.set_tilt(bad);
+            c.rotate(bad);
+            c.pan_view(bad, 1.0);
+            c.pan_view(1.0, bad);
+            c.pan_screen(v, ok);
+            c.pan_screen(ok, v);
+            c.zoom_about(v, 0.5);
+            c.zoom_about(ok, bad);
+            c.fit(v, ok);
+            c.fit(ok, v);
+            assert_eq!(c, base, "input {bad}");
+        }
     }
 }

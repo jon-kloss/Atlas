@@ -69,6 +69,8 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Format check | `cargo fmt --all -- --check` | yes |
 | Licence check | `cargo deny check` | yes |
 | Benchmarks | `cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>]` | yes (`selftest` only; real suites come with #8, #10, #12, #14) |
+| Renderer viewer | `cargo run -p atlas-render --example viewer --release [-- --no-vsync]` (needs a GPU and a display) | yes |
+| File walk | `cargo run --release -p atlas-walk --example walk -- <folder>` | yes |
 | Test repositories | `cargo run --release -p atlas-testrepos -- fetch [name...] [--all] [--dir <path>]`; also `list`, `verify-pins`. Manifest: `testdata/repos.toml`. Default folder: `$ATLAS_TEST_REPOS`, else the OS cache folder; never inside the repo | yes |
 | Web layer (`ui/`) | `pnpm --dir ui install --frozen-lockfile`, then `pnpm --dir ui build` (type-check and build into `ui/dist`) | yes |
 | Run the shell (dev) | `pnpm --dir ui dev` in one terminal, `cargo run -p atlas-app -- [--overlay-check] [--layering child\|content]` in another. Linux needs the Tauri packages listed in `.github/workflows/ci.yml` | yes |
