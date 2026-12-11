@@ -7,6 +7,76 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::process::Command;
 
+/// How much history a checkout should have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Depth {
+    /// At least this many commits reachable from the pinned commit (or all, if fewer exist).
+    Commits(u32),
+    /// The whole history.
+    Full,
+}
+
+impl std::str::FromStr for Depth {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        if s.eq_ignore_ascii_case("full") {
+            return Ok(Depth::Full);
+        }
+        match s.parse::<u32>() {
+            Ok(n) if n >= 1 => Ok(Depth::Commits(n)),
+            _ => Err(format!(
+                "{s:?} is not a commit count of 1 or more, or `full`"
+            )),
+        }
+    }
+}
+
+impl std::fmt::Display for Depth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Depth::Commits(n) => write!(f, "{n}"),
+            Depth::Full => f.write_str("full"),
+        }
+    }
+}
+
+/// History present in a checkout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Present {
+    /// Commits reachable from `HEAD`.
+    pub commits: u64,
+    /// The history is cut off (a shallow clone).
+    pub shallow: bool,
+}
+
+impl Present {
+    pub fn satisfies(&self, want: Depth) -> bool {
+        match want {
+            Depth::Full => !self.shallow,
+            Depth::Commits(n) => !self.shallow || self.commits >= u64::from(n),
+        }
+    }
+
+    pub fn label(&self) -> String {
+        let n = self.commits;
+        let unit = if n == 1 { "commit" } else { "commits" };
+        if self.shallow {
+            format!("{n} {unit}, shallow")
+        } else {
+            format!("{n} {unit}, full history")
+        }
+    }
+}
+
+/// History present at `HEAD` of the checkout in `dir`.
+pub fn present(dir: &Path) -> Result<Present> {
+    let commits = text(git(dir, &["rev-list", "--count", "HEAD"])?)
+        .parse()
+        .context("reading the commit count")?;
+    let shallow = text(git(dir, &["rev-parse", "--is-shallow-repository"])?) == "true";
+    Ok(Present { commits, shallow })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     Missing,
@@ -16,6 +86,10 @@ pub enum State {
     Dirty,
     WrongCommit {
         actual: String,
+    },
+    /// `HEAD` is right but the history is shorter than requested.
+    TooShallow {
+        have: u64,
     },
 }
 
@@ -27,6 +101,7 @@ impl State {
             State::Ok => "ok".into(),
             State::Dirty => "modified".into(),
             State::WrongCommit { actual } => format!("wrong commit ({actual})"),
+            State::TooShallow { have } => format!("history too short ({have} commits)"),
         }
     }
 }
@@ -107,8 +182,13 @@ pub fn counts(dir: &Path) -> Result<Counts> {
     })
 }
 
-/// Local state only; never touches the network.
+/// Local state at depth 1: any checkout at the pinned commit counts.
 pub fn state(repo: &Repo, dir: &Path) -> Result<State> {
+    state_at(repo, dir, Depth::Commits(1))
+}
+
+/// Local state only; never touches the network. `Ok` needs at least `depth` of history.
+pub fn state_at(repo: &Repo, dir: &Path, depth: Depth) -> Result<State> {
     if !dir.exists() {
         return Ok(State::Missing);
     }
@@ -138,23 +218,32 @@ pub fn state(repo: &Repo, dir: &Path) -> Result<State> {
         .filter(|s| s.len() > 3)
         .map(|s| String::from_utf8_lossy(&s[3..]).into_owned())
         .collect();
-    if changed.is_empty() {
-        return Ok(State::Ok);
+    if !changed.is_empty() {
+        let Ok(tracked) = tracked_paths(dir) else {
+            return Ok(State::Dirty);
+        };
+        let colliding: HashSet<String> = case_collisions(&tracked).into_iter().flatten().collect();
+        if !changed.iter().all(|p| colliding.contains(p)) {
+            return Ok(State::Dirty);
+        }
     }
-    let Ok(tracked) = tracked_paths(dir) else {
-        return Ok(State::Dirty);
-    };
-    let colliding: HashSet<String> = case_collisions(&tracked).into_iter().flatten().collect();
-    if changed.iter().all(|p| colliding.contains(p)) {
+    let have = present(dir)?;
+    if have.satisfies(depth) {
         Ok(State::Ok)
     } else {
-        Ok(State::Dirty)
+        Ok(State::TooShallow { have: have.commits })
     }
 }
 
-/// Fetch one repository to `dir` at the pinned commit and verify it.
+/// Fetch one repository to `dir` at the pinned commit with depth 1, and verify it.
 pub fn fetch(repo: &Repo, dir: &Path) -> Result<Outcome> {
-    if state(repo, dir)? == State::Ok {
+    fetch_at(repo, dir, Depth::Commits(1))
+}
+
+/// Fetch one repository to `dir` at the pinned commit with `depth` of history and verify it.
+/// An existing checkout is deepened in place, never cloned again.
+pub fn fetch_at(repo: &Repo, dir: &Path, depth: Depth) -> Result<Outcome> {
+    if state_at(repo, dir, depth)? == State::Ok {
         return Ok(Outcome::UpToDate);
     }
     if dir.exists() && !dir.join(".git").exists() {
@@ -184,20 +273,21 @@ pub fn fetch(repo: &Repo, dir: &Path) -> Result<Outcome> {
             &repo.url,
         ],
     )?;
-    // Depth 1 always: without it the whole history comes along.
-    git(
-        dir,
-        &[
-            "fetch",
-            "--quiet",
-            "--depth",
-            "1",
-            "--no-tags",
-            "origin",
-            &repo.commit,
-        ],
-    )
-    .with_context(|| format!("fetching {} at {}", repo.name, repo.commit))?;
+    let mut args: Vec<String> = vec!["fetch".into(), "--quiet".into()];
+    match depth {
+        Depth::Commits(n) => args.extend(["--depth".into(), n.to_string()]),
+        // `--unshallow` is an error on a complete repository, so only pass it when shallow.
+        Depth::Full => {
+            let shallow = dir.join(".git").exists()
+                && text(git(dir, &["rev-parse", "--is-shallow-repository"])?) == "true";
+            if shallow {
+                args.push("--unshallow".into());
+            }
+        }
+    }
+    args.extend(["--no-tags".into(), "origin".into(), repo.commit.clone()]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    git(dir, &args).with_context(|| format!("fetching {} at {}", repo.name, repo.commit))?;
     git(
         dir,
         &[

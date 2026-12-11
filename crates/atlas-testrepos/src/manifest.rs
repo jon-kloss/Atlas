@@ -1,5 +1,6 @@
 //! The manifest of pinned test repositories (`testdata/repos.toml`).
 
+use crate::repo::Depth;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
@@ -21,6 +22,28 @@ pub struct Repo {
     /// Warning printed before fetching a very large repository.
     #[serde(default)]
     pub large: Option<String>,
+    /// Commits of history fetched when no `--history` flag is given. Absent means depth 1.
+    #[serde(default)]
+    pub history: Option<u32>,
+}
+
+impl Repo {
+    /// The depth to fetch: the flag if given, else the manifest default, else 1.
+    /// With `all`, an explicit flag is not applied to a repository marked `large`
+    /// (the note says why); naming such a repository asks for it explicitly.
+    pub fn resolve_depth(&self, flag: Option<Depth>, all: bool) -> (Depth, Option<String>) {
+        match flag {
+            Some(_) if all && self.large.is_some() => (
+                Depth::Commits(1),
+                Some(
+                    "--history not applied to a large repository with --all; name it to fetch history"
+                        .into(),
+                ),
+            ),
+            Some(d) => (d, None),
+            None => (Depth::Commits(self.history.unwrap_or(1).max(1)), None),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,6 +139,26 @@ mod tests {
             .collect();
         assert_eq!(m0, ["ripgrep", "linux"]);
         assert_eq!(m.select(&[], true).unwrap().len(), 12);
+    }
+
+    #[test]
+    fn history_defaults_and_flag() {
+        let m = Manifest::embedded().unwrap();
+        for n in ["excalidraw", "django", "tokio", "ripgrep"] {
+            assert_eq!(m.get(n).unwrap().history, Some(2500), "{n}");
+        }
+        let tokio = m.get("tokio").unwrap();
+        let linux = m.get("linux").unwrap();
+        assert_eq!(tokio.resolve_depth(None, false).0, Depth::Commits(2500));
+        assert_eq!(linux.resolve_depth(None, true).0, Depth::Commits(1));
+        assert_eq!(
+            tokio.resolve_depth(Some(Depth::Commits(5)), false).0,
+            Depth::Commits(5)
+        );
+        assert_eq!(linux.resolve_depth(Some(Depth::Full), false).0, Depth::Full);
+        let (d, note) = linux.resolve_depth(Some(Depth::Full), true);
+        assert_eq!(d, Depth::Commits(1));
+        assert!(note.is_some());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use atlas_testrepos::manifest::Manifest;
-use atlas_testrepos::repo::{self, Outcome, PinCheck, State};
+use atlas_testrepos::repo::{self, Depth, Outcome, PinCheck, State};
 use atlas_testrepos::target;
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
@@ -29,6 +29,10 @@ enum Cmd {
         /// Fetch all twelve repositories.
         #[arg(long, conflicts_with = "names")]
         all: bool,
+        /// History to fetch: a commit count or `full`. Default: the manifest's `history`, else 1.
+        /// Deepens an existing checkout in place.
+        #[arg(long)]
+        history: Option<Depth>,
     },
     /// Show each repository's pinned commit, state and file count.
     List {
@@ -83,7 +87,12 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     let manifest = Manifest::embedded()?;
     match cli.command {
-        Cmd::Fetch { names, dir, all } => {
+        Cmd::Fetch {
+            names,
+            dir,
+            all,
+            history,
+        } => {
             let dir = target_dir(dir.as_deref())?;
             let selected = manifest.select(&names, all)?;
             println!("target folder: {}", dir.display());
@@ -92,11 +101,17 @@ fn run() -> Result<()> {
                 if let Some(w) = &r.large {
                     println!("{}: warning: {w}", r.name);
                 }
+                let (depth, note) = r.resolve_depth(history, all);
+                if let Some(n) = note {
+                    println!("{}: note: {n}", r.name);
+                }
                 let start = Instant::now();
-                match repo::fetch(r, &dir.join(&r.name)) {
-                    Ok(Outcome::UpToDate) => println!("{}: up to date at {}", r.name, r.commit),
+                match repo::fetch_at(r, &dir.join(&r.name), depth) {
+                    Ok(Outcome::UpToDate) => {
+                        println!("{}: up to date at {} (history {depth})", r.name, r.commit)
+                    }
                     Ok(Outcome::Fetched) => println!(
-                        "{}: fetched {} ({}) in {:.1} s",
+                        "{}: fetched {} ({}) with history {depth} in {:.1} s",
                         r.name,
                         r.tag,
                         r.commit,
@@ -173,9 +188,15 @@ fn run() -> Result<()> {
 fn list_row(r: &atlas_testrepos::manifest::Repo, path: &Path) -> Result<(String, String)> {
     let st = repo::state(r, path)?;
     let mut extra = String::new();
-    if matches!(st, State::Ok | State::Dirty | State::WrongCommit { .. }) {
+    if matches!(
+        st,
+        State::Ok | State::Dirty | State::WrongCommit { .. } | State::TooShallow { .. }
+    ) {
         let c = repo::counts(path)?;
         extra = format!(", {} files", c.files);
+        if let Ok(p) = repo::present(path) {
+            extra += &format!(", {}", p.label());
+        }
         if c.case_colliding_paths > 0 {
             extra += &format!(", {} paths differ only by case", c.case_colliding_paths);
         }
