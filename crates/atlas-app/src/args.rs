@@ -1,5 +1,7 @@
 //! Command-line options of the shell.
 
+use crate::layout::LayoutSetting;
+
 /// How the native map and the webview are stacked in the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Layering {
@@ -33,10 +35,20 @@ pub struct Options {
     /// Do not move the camera.
     pub no_orbit: bool,
     pub help: bool,
+    /// `--layout`: force a layout, or `auto` (the default when neither this
+    /// nor `ATLAS_LAYOUT` is set) to decide from the self-test.
+    pub layout: Option<LayoutSetting>,
+    /// Make the page opaque so the self-test fails on purpose (for testers).
+    pub debug_opaque_page: bool,
+    /// Let the self-test attempt a capture even where it may prompt for
+    /// permission (macOS screen recording). Diagnostic only.
+    pub self_test_capture: bool,
 }
 
 pub const USAGE: &str = "\
 usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
+                 [--layout auto|overlay|docked] [--debug-opaque-page]
+                 [--self-test-capture]
 
   --overlay-check         print window, webview and surface facts at start-up
                           and frame counts every 5 seconds (to stderr)
@@ -44,6 +56,16 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                           child above it (default)
   --layering content      webview as window content, map surface attached after
   --no-orbit              keep the camera still
+  --layout auto           decide overlay or docked layout from the compositing
+                          self-test (default; ATLAS_LAYOUT sets it too, the
+                          flag wins)
+  --layout overlay        force panels over the map
+  --layout docked         force the map into its own rectangle between opaque
+                          panels
+  --debug-opaque-page     make the page opaque so the self-test fails (testing)
+  --self-test-capture     on macOS, capture the window for the self-test even
+                          without screen-recording permission (may prompt;
+                          diagnostic only)
   -h, --help              show this help";
 
 impl Options {
@@ -63,6 +85,17 @@ impl Options {
                 "--overlay-check" => options.overlay_check = true,
                 "--no-orbit" => options.no_orbit = true,
                 "-h" | "--help" => options.help = true,
+                "--debug-opaque-page" => options.debug_opaque_page = true,
+                "--self-test-capture" => options.self_test_capture = true,
+                "--layout" => {
+                    let value = args.next().ok_or_else(|| {
+                        "--layout needs a value: auto, overlay or docked".to_owned()
+                    })?;
+                    options.layout = Some(LayoutSetting::parse(value.as_ref())?);
+                }
+                _ if arg.starts_with("--layout=") => {
+                    options.layout = Some(LayoutSetting::parse(&arg["--layout=".len()..])?);
+                }
                 "--layering" => {
                     let value = args
                         .next()
@@ -123,6 +156,19 @@ mod tests {
         assert!(parse(&["--layering", "sideways"]).is_err());
         assert!(parse(&["--frobnicate"]).is_err());
         assert!(parse(&["extra"]).is_err());
+    }
+
+    #[test]
+    fn layout_and_self_test_flags() {
+        let o = parse(&["--layout", "docked", "--debug-opaque-page"]).unwrap();
+        assert_eq!(o.layout, Some(LayoutSetting::Docked));
+        assert!(o.debug_opaque_page && !o.self_test_capture);
+        let o = parse(&["--layout=auto", "--self-test-capture"]).unwrap();
+        assert_eq!(o.layout, Some(LayoutSetting::Auto));
+        assert!(o.self_test_capture);
+        assert_eq!(parse(&[]).unwrap().layout, None);
+        assert!(parse(&["--layout"]).is_err());
+        assert!(parse(&["--layout", "floating"]).is_err());
     }
 
     #[test]

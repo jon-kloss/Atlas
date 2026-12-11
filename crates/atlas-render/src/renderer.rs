@@ -421,6 +421,13 @@ fn ground_linear() -> [f64; 3] {
     [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)]
 }
 
+/// A texture to draw one frame into, from [`Renderer::acquire`].
+struct Acquired {
+    surface_texture: Option<wgpu::SurfaceTexture>,
+    view: wgpu::TextureView,
+    reconfigure_after_present: bool,
+}
+
 enum Target {
     Window {
         window: Arc<dyn RenderWindow>,
@@ -1009,68 +1016,11 @@ impl Renderer {
     /// Batches with an unknown buffer, an empty range, or a range past the
     /// end of their buffer are skipped and not counted.
     pub fn render(&mut self, camera: &MapCamera, batches: &[BuildingBatch]) -> FrameStats {
-        if self.size.is_empty() {
-            return FrameStats::skipped(FrameSkip::ZeroSize);
-        }
-        if self.size.width > self.max_dimension || self.size.height > self.max_dimension {
-            return FrameStats::skipped(FrameSkip::Oversize);
-        }
-
-        let mut reconfigure_after_present = false;
-        let (surface_texture, view) = match &mut self.target {
-            Target::Window {
-                window,
-                surface,
-                config,
-            } => {
-                let current = surface.get_current_texture();
-                let status = SurfaceStatus::from_wgpu(&current);
-                match surface_action(status) {
-                    SurfaceAction::Render => {}
-                    SurfaceAction::RenderThenReconfigure => reconfigure_after_present = true,
-                    SurfaceAction::Reconfigure => {
-                        drop(current);
-                        surface.configure(&self.device, config);
-                        return FrameStats::skipped(FrameSkip::Reconfigured);
-                    }
-                    SurfaceAction::Recreate => {
-                        drop(current);
-                        match self
-                            .instance
-                            .create_surface(wgpu::SurfaceTarget::Window(Box::new(window.clone())))
-                        {
-                            Ok(new_surface) => {
-                                *surface = new_surface;
-                                surface.configure(&self.device, config);
-                                return FrameStats::skipped(FrameSkip::Recreated);
-                            }
-                            Err(e) => {
-                                log_error(&format!("surface lost and not recreated: {e}"));
-                                return FrameStats::skipped(FrameSkip::SurfaceLost);
-                            }
-                        }
-                    }
-                    SurfaceAction::Skip => {
-                        return FrameStats::skipped(match status {
-                            SurfaceStatus::Occluded => FrameSkip::Occluded,
-                            SurfaceStatus::Timeout => FrameSkip::Timeout,
-                            _ => FrameSkip::Validation,
-                        });
-                    }
-                }
-                let texture = match current {
-                    wgpu::CurrentSurfaceTexture::Success(t)
-                    | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-                    _ => return FrameStats::skipped(FrameSkip::Validation),
-                };
-                let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
-                    format: Some(self.color_format),
-                    ..Default::default()
-                });
-                (Some(texture), view)
-            }
-            Target::Offscreen { view, .. } => (None, view.clone()),
+        let acquired = match self.acquire() {
+            Ok(a) => a,
+            Err(skip) => return FrameStats::skipped(skip),
         };
+        let view = acquired.view.clone();
 
         let clock = Stopwatch::start();
         let (view_proj, eye) = camera.view_proj_relative();
@@ -1185,16 +1135,138 @@ impl Renderer {
         self.queue.submit([encoder.finish()]);
         stats.cpu_encode_ms = clock.ms();
 
-        if let Some(texture) = surface_texture {
+        self.finish(acquired);
+        stats
+    }
+
+    /// Gets the texture to draw into: the next surface texture (with whether
+    /// the surface must be reconfigured after presenting it), or the
+    /// offscreen target. `Err` names why this frame is skipped.
+    fn acquire(&mut self) -> Result<Acquired, FrameSkip> {
+        if self.size.is_empty() {
+            return Err(FrameSkip::ZeroSize);
+        }
+        if self.size.width > self.max_dimension || self.size.height > self.max_dimension {
+            return Err(FrameSkip::Oversize);
+        }
+        let mut reconfigure_after_present = false;
+        let (surface_texture, view) = match &mut self.target {
+            Target::Window {
+                window,
+                surface,
+                config,
+            } => {
+                let current = surface.get_current_texture();
+                let status = SurfaceStatus::from_wgpu(&current);
+                match surface_action(status) {
+                    SurfaceAction::Render => {}
+                    SurfaceAction::RenderThenReconfigure => reconfigure_after_present = true,
+                    SurfaceAction::Reconfigure => {
+                        drop(current);
+                        surface.configure(&self.device, config);
+                        return Err(FrameSkip::Reconfigured);
+                    }
+                    SurfaceAction::Recreate => {
+                        drop(current);
+                        match self
+                            .instance
+                            .create_surface(wgpu::SurfaceTarget::Window(Box::new(window.clone())))
+                        {
+                            Ok(new_surface) => {
+                                *surface = new_surface;
+                                surface.configure(&self.device, config);
+                                return Err(FrameSkip::Recreated);
+                            }
+                            Err(e) => {
+                                log_error(&format!("surface lost and not recreated: {e}"));
+                                return Err(FrameSkip::SurfaceLost);
+                            }
+                        }
+                    }
+                    SurfaceAction::Skip => {
+                        return Err(match status {
+                            SurfaceStatus::Occluded => FrameSkip::Occluded,
+                            SurfaceStatus::Timeout => FrameSkip::Timeout,
+                            _ => FrameSkip::Validation,
+                        });
+                    }
+                }
+                let texture = match current {
+                    wgpu::CurrentSurfaceTexture::Success(t)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+                    _ => return Err(FrameSkip::Validation),
+                };
+                let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
+                    format: Some(self.color_format),
+                    ..Default::default()
+                });
+                (Some(texture), view)
+            }
+            Target::Offscreen { view, .. } => (None, view.clone()),
+        };
+        Ok(Acquired {
+            surface_texture,
+            view,
+            reconfigure_after_present,
+        })
+    }
+
+    /// Presents an acquired surface texture and reconfigures the surface if
+    /// acquiring asked for it.
+    fn finish(&mut self, acquired: Acquired) {
+        if let Some(texture) = acquired.surface_texture {
             self.queue.present(texture);
         }
-        if reconfigure_after_present
+        if acquired.reconfigure_after_present
             && let Target::Window {
                 surface, config, ..
             } = &self.target
         {
             surface.configure(&self.device, config);
         }
+    }
+
+    /// Fills the whole target with one sRGB colour and presents it: no
+    /// ground, no buildings. The desktop shell's compositing self-test uses
+    /// it to show a colour it can recognise in a capture of the window.
+    pub fn render_solid(&mut self, srgb: [u8; 3]) -> FrameStats {
+        let acquired = match self.acquire() {
+            Ok(a) => a,
+            Err(skip) => return FrameStats::skipped(skip),
+        };
+        let clock = Stopwatch::start();
+        let [r, g, b] = if self.encode_srgb {
+            srgb.map(|c| f64::from(c) / 255.0)
+        } else {
+            srgb.map(srgb_to_linear)
+        };
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("solid"),
+            });
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("solid"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &acquired.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        }));
+        self.queue.submit([encoder.finish()]);
+        let stats = FrameStats {
+            cpu_encode_ms: clock.ms(),
+            ..FrameStats::default()
+        };
+        self.finish(acquired);
         stats
     }
 
