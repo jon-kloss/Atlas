@@ -10,7 +10,8 @@ struct Globals {
     // xyz: unit vector towards the light, world space.
     light_dir: vec4<f32>,
     // x: lens blend (0 = set a, 1 = set b), y: plot inset fraction,
-    // z: half side of the ground quad in cells.
+    // z: half side of the ground quad in cells, w: 1 when the target has no
+    // sRGB view and the shader must encode sRGB itself.
     params: vec4<f32>,
     // Linear ground colour.
     ground: vec4<f32>,
@@ -28,6 +29,19 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     let lo = c / 12.92;
     let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
     return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+fn output(linear: vec3<f32>) -> vec4<f32> {
+    if (globals.params.w > 0.5) {
+        return vec4<f32>(linear_to_srgb(linear), 1.0);
+    }
+    return vec4<f32>(linear, 1.0);
 }
 
 struct BuildingIn {
@@ -75,7 +89,7 @@ fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
     let lambert = max(dot(n, globals.light_dir.xyz), 0.0);
     let rim = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
     let lit = in.color * (0.3 + 0.7 * lambert) + in.color * rim * 0.5;
-    return vec4<f32>(lit, 1.0);
+    return output(lit);
 }
 
 @vertex
@@ -88,5 +102,5 @@ fn vs_ground(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> 
 
 @fragment
 fn fs_ground() -> @location(0) vec4<f32> {
-    return vec4<f32>(globals.ground.rgb, 1.0);
+    return output(globals.ground.rgb);
 }

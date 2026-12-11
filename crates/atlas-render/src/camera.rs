@@ -64,8 +64,15 @@ impl MapCamera {
         self.viewport = DVec2::new(f64::from(width.max(1)), f64::from(height.max(1)));
     }
 
+    /// The viewport with each side at least one pixel, so the field being
+    /// set to zero directly never produces NaN.
+    fn vp(&self) -> DVec2 {
+        self.viewport.max(DVec2::ONE)
+    }
+
     fn aspect(&self) -> f64 {
-        self.viewport.x.max(1.0) / self.viewport.y.max(1.0)
+        let vp = self.vp();
+        vp.x / vp.y
     }
 
     /// Near plane distance. The far plane is at infinity (reversed Z).
@@ -137,9 +144,10 @@ impl MapCamera {
             return None;
         }
         let ndc = clip.truncate() / clip.w;
+        let vp = self.vp();
         Some(DVec2::new(
-            (ndc.x + 1.0) * 0.5 * self.viewport.x,
-            (1.0 - ndc.y) * 0.5 * self.viewport.y,
+            (ndc.x + 1.0) * 0.5 * vp.x,
+            (1.0 - ndc.y) * 0.5 * vp.y,
         ))
     }
 
@@ -148,8 +156,9 @@ impl MapCamera {
     #[must_use]
     pub fn screen_ray(&self, screen: DVec2) -> DVec3 {
         let f = self.frame();
-        let ndc_x = 2.0 * screen.x / self.viewport.x - 1.0;
-        let ndc_y = 1.0 - 2.0 * screen.y / self.viewport.y;
+        let vp = self.vp();
+        let ndc_x = 2.0 * screen.x / vp.x - 1.0;
+        let ndc_y = 1.0 - 2.0 * screen.y / vp.y;
         let tan_half = (self.fov_y * 0.5).tan();
         f.forward + f.right * (ndc_x * tan_half * self.aspect()) + f.up * (ndc_y * tan_half)
     }
@@ -169,7 +178,7 @@ impl MapCamera {
 
     /// World cells per physical pixel at the target.
     fn cells_per_pixel(&self) -> f64 {
-        2.0 * self.distance * (self.fov_y * 0.5).tan() / self.viewport.y
+        2.0 * self.distance * (self.fov_y * 0.5).tan() / self.vp().y
     }
 
     /// Drags the map so the ground point under `from` ends up under `to`.
@@ -306,6 +315,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn zero_viewport_field_stays_finite() {
+        let mut c = MapCamera {
+            viewport: DVec2::ZERO,
+            ..MapCamera::default()
+        };
+        c.pan_screen(DVec2::ZERO, DVec2::new(5.0, 5.0));
+        c.zoom_about(DVec2::ZERO, 0.5);
+        assert!(c.target.is_finite() && c.distance.is_finite());
     }
 
     #[test]

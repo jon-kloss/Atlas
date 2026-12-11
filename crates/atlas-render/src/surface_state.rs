@@ -20,6 +20,10 @@ pub enum SurfaceStatus {
 pub enum SurfaceAction {
     /// Draw into the texture and present it.
     Render,
+    /// Draw and present this still usable texture, then reconfigure so the
+    /// next one matches the window. Never drops a frame, so a surface that
+    /// stays suboptimal cannot leave the window blank.
+    RenderThenReconfigure,
     /// Drop the texture, reconfigure the surface, draw on the next frame.
     Reconfigure,
     /// Create the surface again from the window, then configure it.
@@ -43,15 +47,16 @@ impl SurfaceStatus {
     }
 }
 
-/// The surface policy: render on success; reconfigure when the surface no
-/// longer matches the window; recreate it when lost; skip when the window is
+/// The surface policy: render on success; render a suboptimal texture and
+/// then reconfigure; reconfigure when the surface is outdated; recreate it when lost; skip when the window is
 /// hidden, the acquire timed out, or validation failed (already logged by
 /// wgpu's error handler).
 #[must_use]
 pub fn surface_action(status: SurfaceStatus) -> SurfaceAction {
     match status {
         SurfaceStatus::Success => SurfaceAction::Render,
-        SurfaceStatus::Suboptimal | SurfaceStatus::Outdated => SurfaceAction::Reconfigure,
+        SurfaceStatus::Suboptimal => SurfaceAction::RenderThenReconfigure,
+        SurfaceStatus::Outdated => SurfaceAction::Reconfigure,
         SurfaceStatus::Lost => SurfaceAction::Recreate,
         SurfaceStatus::Timeout | SurfaceStatus::Occluded | SurfaceStatus::Validation => {
             SurfaceAction::Skip
@@ -67,7 +72,10 @@ mod tests {
     fn every_status_has_the_planned_action() {
         let cases = [
             (SurfaceStatus::Success, SurfaceAction::Render),
-            (SurfaceStatus::Suboptimal, SurfaceAction::Reconfigure),
+            (
+                SurfaceStatus::Suboptimal,
+                SurfaceAction::RenderThenReconfigure,
+            ),
             (SurfaceStatus::Outdated, SurfaceAction::Reconfigure),
             (SurfaceStatus::Lost, SurfaceAction::Recreate),
             (SurfaceStatus::Timeout, SurfaceAction::Skip),

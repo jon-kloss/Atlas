@@ -31,9 +31,11 @@ fn renderer_or_skip() -> Option<Renderer> {
             );
             Some(r)
         }
-        Err(RenderError::NoAdapter(e)) => {
+        // No adapter, or an adapter that cannot open a device (some hosted
+        // runners expose a paravirtual one): skip, unless CI requires it.
+        Err(e @ (RenderError::NoAdapter(_) | RenderError::RequestDevice(_))) => {
             if std::env::var("ATLAS_REQUIRE_ADAPTER").as_deref() == Ok("1") {
-                panic!("ATLAS_REQUIRE_ADAPTER=1 but no adapter: {e}");
+                panic!("ATLAS_REQUIRE_ADAPTER=1 but no usable adapter: {e}");
             }
             println!("skipped: no adapter ({e})");
             None
@@ -212,6 +214,9 @@ fn stats_count_only_valid_batches() {
     });
     let gone = renderer.upload_instances(&[BuildingInstance::default()]);
     renderer.remove_instances(gone);
+    // A new upload reuses the freed slot; the stale id must still be invalid.
+    let _reuse = renderer.upload_instances(&[BuildingInstance::default(); 4]);
+    assert!(!renderer.write_instances(gone, 0, &[BuildingInstance::default()]));
     batches.push(BuildingBatch {
         buffer: gone,
         origin: DVec3::ZERO,

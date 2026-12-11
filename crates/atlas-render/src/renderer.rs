@@ -150,7 +150,10 @@ impl std::error::Error for RenderError {
 
 /// Handle to an instance buffer uploaded with [`Renderer::upload_instances`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct BufferId(u32);
+pub struct BufferId {
+    slot: u32,
+    generation: u32,
+}
 
 /// One draw: a range of instances from one uploaded buffer, positioned
 /// relative to `origin` (world cells, `f64`).
@@ -177,6 +180,9 @@ pub enum FrameSkip {
     Reconfigured,
     /// The surface was lost and created again; draw again.
     Recreated,
+    /// The surface was lost and could not be created again (logged). Drawing
+    /// again will not help until the window changes; do not redraw in a loop.
+    SurfaceLost,
     /// wgpu reported a validation error while acquiring the texture.
     Validation,
 }
@@ -189,8 +195,9 @@ pub struct FrameStats {
     pub instances: u32,
     /// Every draw call issued, ground included.
     pub draw_calls: u32,
-    /// CPU time from after the surface texture was acquired to after the
-    /// command buffer was submitted, in milliseconds. Measured with
+    /// CPU time to write the uniforms, encode the pass and submit it, in
+    /// milliseconds. Acquiring and presenting the surface texture are not
+    /// included. Measured with
     /// `std::time::Instant` on native targets. Always 0.0 on WebAssembly,
     /// where the page times the call itself.
     pub cpu_encode_ms: f64,
@@ -327,6 +334,48 @@ fn box_mesh() -> (Vec<MeshVertex>, Vec<u16>) {
     (vertices, indices)
 }
 
+/// The surface format, the view format pipelines render into, and whether the
+/// shader must encode sRGB itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FormatChoice {
+    format: wgpu::TextureFormat,
+    view_format: wgpu::TextureFormat,
+    shader_encodes_srgb: bool,
+}
+
+/// Prefers an sRGB surface format. Otherwise uses the first format with an
+/// sRGB view when the adapter allows surface view formats (GL does not).
+/// Otherwise renders into the plain format and encodes sRGB in the shader,
+/// except for float formats, which take linear values.
+fn choose_surface_format(
+    formats: &[wgpu::TextureFormat],
+    view_formats_supported: bool,
+) -> Option<FormatChoice> {
+    use wgpu::TextureFormat as F;
+    if let Some(&f) = formats.iter().find(|f| f.remove_srgb_suffix() != **f) {
+        return Some(FormatChoice {
+            format: f,
+            view_format: f,
+            shader_encodes_srgb: false,
+        });
+    }
+    let first = *formats.first()?;
+    let srgb = first.add_srgb_suffix();
+    if srgb != first && view_formats_supported {
+        return Some(FormatChoice {
+            format: first,
+            view_format: srgb,
+            shader_encodes_srgb: false,
+        });
+    }
+    let is_float = matches!(first, F::Rgba16Float | F::Rgba32Float | F::Rg11b10Ufloat);
+    Some(FormatChoice {
+        format: first,
+        view_format: first,
+        shader_encodes_srgb: !is_float,
+    })
+}
+
 fn srgb_to_linear(c: u8) -> f64 {
     let c = f64::from(c) / 255.0;
     if c <= 0.04045 {
@@ -356,6 +405,7 @@ enum Target {
 struct InstanceBuffer {
     buffer: wgpu::Buffer,
     len: u32,
+    generation: u32,
 }
 
 /// The renderer. Create one per window (or one offscreen), upload instance
@@ -384,7 +434,10 @@ pub struct Renderer {
     mesh_vertices: wgpu::Buffer,
     mesh_indices: wgpu::Buffer,
     mesh_index_count: u32,
+    encode_srgb: bool,
     buffers: Vec<Option<InstanceBuffer>>,
+    /// Bumped on every upload so a stale [`BufferId`] never names a reused slot.
+    next_generation: u32,
     lens_blend: f32,
 }
 
@@ -446,14 +499,19 @@ impl Renderer {
             .await
             .map_err(RenderError::RequestDevice)?;
 
+        // True when the target has no sRGB view and the shader must encode.
+        let mut encode_srgb = false;
         let (target, color_format, present_mode) = match (target, surface) {
             (RenderTarget::Window(window), Some(surface)) => {
                 let caps = surface.get_capabilities(&adapter);
-                let format = *caps
-                    .formats
-                    .first()
+                let view_formats_ok = adapter
+                    .get_downlevel_capabilities()
+                    .flags
+                    .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS);
+                let choice = choose_surface_format(&caps.formats, view_formats_ok)
                     .ok_or(RenderError::UnsupportedSurface)?;
-                let view_format = format.add_srgb_suffix();
+                let (format, view_format) = (choice.format, choice.view_format);
+                encode_srgb = choice.shader_encodes_srgb;
                 let present_mode = options.present_mode.choose(&caps.present_modes);
                 let config = wgpu::SurfaceConfiguration {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -668,7 +726,9 @@ impl Renderer {
             mesh_vertices,
             mesh_indices,
             mesh_index_count: mesh_i.len() as u32,
+            encode_srgb,
             buffers: Vec::new(),
+            next_generation: 0,
             lens_blend: 0.0,
         })
     }
@@ -718,6 +778,10 @@ impl Renderer {
     }
 
     /// Resizes the target, in physical pixels. A zero size pauses drawing.
+    ///
+    /// Call this on every window resize before the next [`Renderer::render`]:
+    /// the renderer cannot ask the window for its size, so a reconfigure uses
+    /// the last size given here.
     pub fn resize(&mut self, size: PhysicalSize) {
         if size == self.size {
             return;
@@ -755,16 +819,23 @@ impl Renderer {
                 contents,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             });
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.wrapping_add(1);
         let entry = InstanceBuffer {
             buffer,
             len: instances.len() as u32,
+            generation,
         };
-        if let Some(slot) = self.buffers.iter().position(Option::is_none) {
+        let slot = if let Some(slot) = self.buffers.iter().position(Option::is_none) {
             self.buffers[slot] = Some(entry);
-            BufferId(slot as u32)
+            slot
         } else {
             self.buffers.push(Some(entry));
-            BufferId((self.buffers.len() - 1) as u32)
+            self.buffers.len() - 1
+        };
+        BufferId {
+            slot: slot as u32,
+            generation,
         }
     }
 
@@ -777,7 +848,7 @@ impl Renderer {
         first: u32,
         instances: &[BuildingInstance],
     ) -> bool {
-        let Some(Some(entry)) = self.buffers.get(id.0 as usize) else {
+        let Some(entry) = self.buffer(id) else {
             return false;
         };
         let end = u64::from(first) + instances.len() as u64;
@@ -792,10 +863,15 @@ impl Renderer {
         true
     }
 
-    /// Frees an uploaded buffer. Its id may be reused by a later upload.
+    fn buffer(&self, id: BufferId) -> Option<&InstanceBuffer> {
+        lookup(&self.buffers, id)
+    }
+
+    /// Frees an uploaded buffer. Its id stays invalid: batches still naming it
+    /// are skipped, even after the slot is reused.
     pub fn remove_instances(&mut self, id: BufferId) {
-        if let Some(slot) = self.buffers.get_mut(id.0 as usize) {
-            *slot = None;
+        if self.buffer(id).is_some() {
+            self.buffers[id.slot as usize] = None;
         }
     }
 
@@ -808,6 +884,7 @@ impl Renderer {
             return FrameStats::skipped(FrameSkip::ZeroSize);
         }
 
+        let mut reconfigure_after_present = false;
         let (surface_texture, view) = match &mut self.target {
             Target::Window {
                 window,
@@ -818,6 +895,7 @@ impl Renderer {
                 let status = SurfaceStatus::from_wgpu(&current);
                 match surface_action(status) {
                     SurfaceAction::Render => {}
+                    SurfaceAction::RenderThenReconfigure => reconfigure_after_present = true,
                     SurfaceAction::Reconfigure => {
                         drop(current);
                         surface.configure(&self.device, config);
@@ -832,10 +910,13 @@ impl Renderer {
                             Ok(new_surface) => {
                                 *surface = new_surface;
                                 surface.configure(&self.device, config);
+                                return FrameStats::skipped(FrameSkip::Recreated);
                             }
-                            Err(e) => log_error(&format!("surface lost and not recreated: {e}")),
+                            Err(e) => {
+                                log_error(&format!("surface lost and not recreated: {e}"));
+                                return FrameStats::skipped(FrameSkip::SurfaceLost);
+                            }
                         }
-                        return FrameStats::skipped(FrameSkip::Recreated);
                     }
                     SurfaceAction::Skip => {
                         return FrameStats::skipped(match status {
@@ -846,7 +927,8 @@ impl Renderer {
                     }
                 }
                 let texture = match current {
-                    wgpu::CurrentSurfaceTexture::Success(t) => t,
+                    wgpu::CurrentSurfaceTexture::Success(t)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
                     _ => return FrameStats::skipped(FrameSkip::Validation),
                 };
                 let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
@@ -866,7 +948,7 @@ impl Renderer {
         let drawn: Vec<(&BuildingBatch, &InstanceBuffer)> = batches
             .iter()
             .filter_map(|b| {
-                let entry = self.buffers.get(b.buffer.0 as usize)?.as_ref()?;
+                let entry = lookup(&self.buffers, b.buffer)?;
                 (b.instances.start < b.instances.end && b.instances.end <= entry.len)
                     .then_some((b, entry))
             })
@@ -895,7 +977,11 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        let [gr, gg, gb] = ground_linear();
+        let [gr, gg, gb] = if self.encode_srgb {
+            crate::NIGHT_GROUND_SRGB.map(|c| f64::from(c) / 255.0)
+        } else {
+            ground_linear()
+        };
         let mut stats = FrameStats::default();
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -957,6 +1043,13 @@ impl Renderer {
         if let Some(texture) = surface_texture {
             self.queue.present(texture);
         }
+        if reconfigure_after_present
+            && let Target::Window {
+                surface, config, ..
+            } = &self.target
+        {
+            surface.configure(&self.device, config);
+        }
         stats
     }
 
@@ -970,7 +1063,7 @@ impl Renderer {
                 self.lens_blend,
                 PLOT_INSET,
                 (distance * 1000.0).max(10_000.0) as f32,
-                0.0,
+                if self.encode_srgb { 1.0 } else { 0.0 },
             ],
             ground: [gr as f32, gg as f32, gb as f32, 1.0],
         };
@@ -1059,6 +1152,13 @@ const ZERO_INSTANCE: BuildingInstance = BuildingInstance {
     color_b: 0,
     flags: 0,
 };
+
+fn lookup(buffers: &[Option<InstanceBuffer>], id: BufferId) -> Option<&InstanceBuffer> {
+    buffers
+        .get(id.slot as usize)?
+        .as_ref()
+        .filter(|e| e.generation == id.generation)
+}
 
 fn write_slot(scratch: &mut [u8], slot: usize, stride: usize, offset: [f32; 3]) {
     let uniform = DrawUniform {
@@ -1185,6 +1285,38 @@ mod tests {
             P::Immediate
         );
         assert_eq!(PresentModePref::NoVsync.choose(&[P::Fifo]), P::Fifo);
+    }
+
+    #[test]
+    fn surface_format_choice() {
+        use wgpu::TextureFormat as F;
+        let pick = |f: &[F], ok| choose_surface_format(f, ok).unwrap();
+        let c = pick(&[F::Bgra8Unorm, F::Bgra8UnormSrgb], false);
+        assert_eq!(
+            (c.format, c.view_format, c.shader_encodes_srgb),
+            (F::Bgra8UnormSrgb, F::Bgra8UnormSrgb, false)
+        );
+        let c = pick(&[F::Rgba8Unorm], true);
+        assert_eq!(
+            (c.format, c.view_format, c.shader_encodes_srgb),
+            (F::Rgba8Unorm, F::Rgba8UnormSrgb, false)
+        );
+        let c = pick(&[F::Rgba8Unorm], false);
+        assert_eq!(
+            (c.format, c.view_format, c.shader_encodes_srgb),
+            (F::Rgba8Unorm, F::Rgba8Unorm, true)
+        );
+        let c = pick(&[F::Rgb10a2Unorm], true);
+        assert_eq!(
+            (c.view_format, c.shader_encodes_srgb),
+            (F::Rgb10a2Unorm, true)
+        );
+        let c = pick(&[F::Rgba16Float], true);
+        assert_eq!(
+            (c.view_format, c.shader_encodes_srgb),
+            (F::Rgba16Float, false)
+        );
+        assert!(choose_surface_format(&[], true).is_none());
     }
 
     #[test]

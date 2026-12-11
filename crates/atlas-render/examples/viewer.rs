@@ -210,10 +210,16 @@ impl State {
                 }
                 self.last_stats = Some(stats);
             }
+            // Draw again once the surface is usable. Occluded, zero size,
+            // timeout, validation and a lost surface wait for the next
+            // window event (Occluded(false), Resized, input) instead of
+            // spinning.
             Some(FrameSkip::Reconfigured | FrameSkip::Recreated) => self.redraw(),
             Some(_) => {}
         }
-        if self.lens_tween.is_some() {
+        // Keep a lens tween running only while frames are really drawn, so a
+        // hidden window does not redraw in a loop.
+        if self.lens_tween.is_some() && stats.skipped.is_none() {
             self.redraw();
         }
     }
