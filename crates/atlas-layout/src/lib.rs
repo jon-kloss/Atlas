@@ -7,6 +7,7 @@
 pub mod grid;
 pub mod model;
 pub mod pack;
+pub mod survey;
 pub mod synthetic;
 pub mod tiles;
 
@@ -15,5 +16,6 @@ pub use model::{Building, Container};
 pub use model::{
     City, ContainerIn, ContainerKind, ContainerRec, FileIn, Layout, Measure, NONE, PlotRec, Role,
 };
+pub use survey::{SurveyRules, survey, survey_with};
 pub use synthetic::{SyntheticCity, SyntheticParams, generate};
 pub use tiles::{NO_NODE, Span, TileNode, TileTree};

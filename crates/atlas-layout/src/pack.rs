@@ -4,6 +4,7 @@
 //! every system.
 
 use crate::grid::ceil_sqrt;
+use crate::survey::SurveyRules;
 
 /// Free space factor of SDD 4.3 step 2, as a ratio: a container holds
 /// `total_area * 112 / 100` cells. Note that this leaves at least 1 - 1/1.12,
@@ -24,18 +25,32 @@ pub struct Packed {
 /// Width in cells of a container with the given total child area and widest
 /// child (step 2): `max(ceil(sqrt(1.12 * area)), widest)`.
 pub fn container_width(total_child_area: u64, widest_child: u32) -> u32 {
-    let w = ceil_sqrt((total_child_area * SLACK_NUM).div_ceil(SLACK_DEN));
+    container_width_with(total_child_area, widest_child, &DEFAULT_RULES)
+}
+
+const DEFAULT_RULES: SurveyRules = SurveyRules {
+    slack_num: SLACK_NUM,
+    slack_den: SLACK_DEN,
+};
+
+/// `total_child_area * slack_num / slack_den`, rounded up. A zero
+/// denominator counts as one.
+fn slack_area(total_child_area: u64, rules: &SurveyRules) -> u64 {
+    (total_child_area * rules.slack_num).div_ceil(rules.slack_den.max(1))
+}
+
+/// [`container_width`] with the free-space factor taken from `rules`.
+pub fn container_width_with(total_child_area: u64, widest_child: u32, rules: &SurveyRules) -> u32 {
+    let w = ceil_sqrt(slack_area(total_child_area, rules));
     (w as u32).max(widest_child)
 }
 
-/// Smallest height that keeps `width * height >= 1.12 * area`.
-fn min_height(total_child_area: u64, width: u32) -> u32 {
+/// Smallest height that keeps `width * height >= slack * area`.
+fn min_height(total_child_area: u64, width: u32, rules: &SurveyRules) -> u32 {
     if width == 0 {
         return 0;
     }
-    (total_child_area * SLACK_NUM)
-        .div_ceil(SLACK_DEN)
-        .div_ceil(u64::from(width)) as u32
+    slack_area(total_child_area, rules).div_ceil(u64::from(width)) as u32
 }
 
 /// Pack `sizes` (width, height) in order into a container of fixed `width`.
@@ -63,6 +78,11 @@ pub fn pack(sizes: &[(u32, u32)], width: u32) -> Packed {
 /// Pack the children of a module or district: width by step 2, then step 3,
 /// with the height raised if needed so the contents leave the step 2 slack.
 pub fn pack_container(sizes: &[(u32, u32)]) -> Packed {
+    pack_container_with(sizes, &DEFAULT_RULES)
+}
+
+/// [`pack_container`] with the free-space factor taken from `rules`.
+pub fn pack_container_with(sizes: &[(u32, u32)], rules: &SurveyRules) -> Packed {
     if sizes.is_empty() {
         return Packed::default();
     }
@@ -71,9 +91,9 @@ pub fn pack_container(sizes: &[(u32, u32)]) -> Packed {
         .map(|&(w, h)| u64::from(w) * u64::from(h))
         .sum();
     let widest = sizes.iter().map(|s| s.0).max().unwrap_or(0);
-    let width = container_width(area, widest);
+    let width = container_width_with(area, widest, rules);
     let mut p = pack(sizes, width);
-    p.height = p.height.max(min_height(area, width));
+    p.height = p.height.max(min_height(area, width, rules));
     p
 }
 
@@ -83,6 +103,11 @@ pub fn pack_container(sizes: &[(u32, u32)]) -> Packed {
 /// "widest") and lets the city grow east. `width` of the result is the east
 /// extent, `height` the north-south extent.
 pub fn pack_city(sizes: &[(u32, u32)]) -> Packed {
+    pack_city_with(sizes, &DEFAULT_RULES)
+}
+
+/// [`pack_city`] with the free-space factor taken from `rules`.
+pub fn pack_city_with(sizes: &[(u32, u32)], rules: &SurveyRules) -> Packed {
     if sizes.is_empty() {
         return Packed::default();
     }
@@ -91,12 +116,12 @@ pub fn pack_city(sizes: &[(u32, u32)]) -> Packed {
         .map(|&(w, h)| u64::from(w) * u64::from(h))
         .sum();
     let tallest = sizes.iter().map(|s| s.1).max().unwrap_or(0);
-    let ns = container_width(area, tallest);
+    let ns = container_width_with(area, tallest, rules);
     // Turn the plane a quarter: east becomes south. In that frame the usual
     // rule (northernmost, then westernmost) is the city rule.
     let turned: Vec<(u32, u32)> = sizes.iter().map(|&(w, h)| (h, w)).collect();
     let p = pack(&turned, ns);
-    let east = p.height.max(min_height(area, ns));
+    let east = p.height.max(min_height(area, ns, rules));
     Packed {
         positions: p.positions.iter().map(|&(c, r)| (r, c)).collect(),
         width: east,
