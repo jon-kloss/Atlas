@@ -1,7 +1,11 @@
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 use atlas_core::{Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, Subkind};
-use atlas_graph::location::{INDEX_FILE, cache_root, repo_dir, repo_dir_for};
+#[cfg(unix)]
+use atlas_graph::location::repo_dir;
+use atlas_graph::location::{INDEX_FILE, cache_root, repo_dir_for};
 use atlas_graph::schema::SCHEMA_VERSION;
 use atlas_graph::{NodeRow, Store};
 
