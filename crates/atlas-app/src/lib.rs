@@ -23,3 +23,10 @@ pub use overlay_check::{FrameCounter, OverlayFacts};
 pub use scene::{Scene, demo_scene};
 pub use shell::run;
 pub use webmap::{USAGE as WEBMAP_USAGE, WebmapOptions, allow_wasm, run as run_webmap};
+
+/// The app context. `generate_context!` may expand only once per crate: on
+/// macOS it defines the embedded Info.plist symbol, so the shell and the web
+/// map mode share this one.
+pub(crate) fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}

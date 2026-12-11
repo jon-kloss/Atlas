@@ -394,7 +394,7 @@ fn parse_hex(s: &str) -> Option<u64> {
 
 /// Runs the web map. Returns the process exit code.
 pub fn run(options: WebmapOptions) -> i32 {
-    let mut context = tauri::generate_context!();
+    let mut context = crate::context();
     // WebAssembly needs 'wasm-unsafe-eval'; added for this mode only, so the
     // default shell keeps the policy in tauri.conf.json unchanged.
     let security = &mut context.config_mut().app.security;
