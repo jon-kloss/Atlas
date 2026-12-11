@@ -18,8 +18,9 @@ Last updated: 2026-12-11
 
 | Story | Session | Model | Branch | Started |
 | --- | --- | --- | --- | --- |
-| #8 Frame-time capture (gate) | title `Atlas #8: frame-time capture (gate)` | opus | `story/8-frame-capture` | 2026-12-11 |
-| #11 Tauri shell | `session_014AC4R9sT3AKfU4VWDUEgwY` | opus | `story/11-tauri-shell` | 2026-12-11 |
+| #8 Frame-time capture (gate) | title `Atlas #8: frame-time capture (gate)` | opus | `story/8-frame-capture`, PR #32 STORY COMPLETE and reviewed; asked to merge main (after #11) and confirm CI, then merge. AGENTS.md rows for `frame` are in its report | 2026-12-11 |
+| #12 Input forwarding and latency (gate) | title `Atlas #12` | opus | `story/12-input-forwarding` | 2026-12-11 |
+| #13 Compositing self-test, docked layout | title `Atlas #13` | opus | `story/13-compositing-selftest` | 2026-12-11 |
 
 Functional testing (decision 0020: a fresh session per batch, archived after its report). No test session running. Batch 1 (#2): PASS. Batch 2 (#3): PASS on Linux, bug #20 found and since fixed. Batch 3 (#4): PASS on Linux; three minor findings, none filed as bugs: (1) a wrong pin fails in `git fetch` before the expected/actual message, so that message is unreachable (spec nit); (2) refetch silently reverts local edits in a test checkout (by design, these are caches; a warning would be nicer); (3) cosmetic tag text with a hand-edited manifest. Batch 4 (#5, #6): PASS on Linux with lavapipe (1M hash matches; independent overlap/containment check passed; viewer driven under Xvfb). Bug #25 filed (oversize target panic, medium; non-finite camera input, low). Not filed: `generate(buildings = u32::MAX)` aborts on an 85 GB allocation (absurd input). Nobody has looked at the rendered image content, only hashes. Batch 5 (#9, #10, bug #25): PASS on Linux. Index on pinned linux, 3 threads, warm cache, 4-core cloud VM: 43.8 to 44.7 s (so about at the 45 s budget on a slow box; not a gate number). Symbol spot-check by hand in 6 languages plausible. Offscreen test 10/10, no SIGSEGV. Bug #30 filed (5 s per-file limit not honoured on deep nesting; huge `--threads` exhausts memory). Not filed: `walk /dev/null` gives 0 files and exit 0. Note for M3: about half of parsed kernel C files have error nodes (macros), so an error-based metric will be noisy on C. Tester also saw `cargo deny check` exit 1 locally on an unused-allowance warning (ISC) with cargo-deny 0.22.3 while CI passes: fold into the infra follow-up with `--locked` and pinning cargo-deny.
 
@@ -42,6 +43,7 @@ Bug lane (decision 0021): one fresh bug-fix session at a time, beside the three 
 - #25 (bug) Oversize target panic, non-finite camera input: PR #26, squash-merged 2026-12-11.
 - #7 Tiles, LOD, culling, caps: PR #28, squash-merged 2026-12-11 as c3cefa8. New crate `atlas-scene`, tile tree in `atlas-layout`, block pipeline in `atlas-render`. 1M city, 10,500 poses: max 4,000 instances, 115 draws; real FrameStats over 246 frames match. select 0.03 to 0.05 ms mean, 0.6 ms worst (cloud container). 26% of modules are split across leaf tiles (QUESTIONS 10). Known limit: if district blocks alone exceed the cap only ground is drawn (not reachable with 206 districts; M1). Viewer never seen on a display. Not yet functionally tested: next batch.
 - #30 (bug) Per-file limit on deep nesting (cause: symbol query had no deadline), thread cap 256: PR #31, squash-merged 2026-12-11. linux counts unchanged.
+- #11 Tauri shell: PR #29, squash-merged 2026-12-11 as 58d51a5. New crate `atlas-app`, `ui/`. Two layering modes (`child` default, `content`). Linux under Xvfb: map only, overlay not working (as expected; write-up in `docs/reports/m0/overlay-linux.md`). **Nothing visual verified on macOS or Windows**: run steps in `docs/reports/m0/overlay-run.md`. MPL exceptions per decision 0023. Not yet functionally tested: next batch with #7 and #8.
 
 ## Ready, not started
 
