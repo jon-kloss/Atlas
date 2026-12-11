@@ -1,21 +1,29 @@
 //! Stage 3 of the index pipeline (SDD 18.2): parse files in parallel with
 //! tree-sitter and run one symbol query per parsed file.
 //!
-//! M0 scope: count symbols only. Nothing is stored, no references, no
-//! complexity, no error graph (those are M1 and later). Project code is never
-//! executed (SDD 2): only the grammars compiled into this binary run.
+//! [`extract_file`] and [`parse_each`] return symbol records ([`Symbol`],
+//! [`FileParse`]); [`parse_file`] and [`parse_all`] only count, as in M0, and
+//! feed the index benchmark. Nothing is stored here; no references,
+//! complexity or error graph yet. Project code is never executed (SDD 20):
+//! only the grammars compiled into this binary run.
 
 mod driver;
-mod grammar;
+mod extract;
+pub mod lang;
+mod symbols;
 
-pub use driver::{LangStats, MAX_THREADS, ParseStats, default_threads, parse_all, resolve_threads};
-pub use grammar::{Queries, language};
+pub use driver::{
+    LangStats, MAX_THREADS, ParseStats, default_threads, parse_all, parse_each, resolve_threads,
+};
+pub use extract::extract_file;
+pub use lang::{EXTRACT_FORMAT, LangSpec, Queries, ScopeName, language};
+pub use symbols::{FileParse, Span, Symbol};
 
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
-use atlas_walk::Lang;
-use tree_sitter::{ParseOptions, Parser, QueryCursor, QueryCursorOptions, StreamingIterator};
+use atlas_core::Lang;
+use tree_sitter::{ParseOptions, Parser, QueryCursor, QueryCursorOptions, StreamingIterator, Tree};
 
 /// Result of parsing one file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,9 +81,9 @@ pub fn max_nesting(bytes: &[u8]) -> usize {
 /// Per-thread parser state: one [`Parser`] and one [`QueryCursor`], reused for
 /// every file the thread handles. Compiled queries are shared by reference.
 pub struct ThreadCtx<'q> {
-    queries: &'q Queries,
+    pub(crate) queries: &'q Queries,
     parser: Parser,
-    cursor: QueryCursor,
+    pub(crate) cursor: QueryCursor,
     current: Option<Lang>,
     /// Wall-clock limit for parsing one file.
     pub timeout: Duration,
@@ -100,24 +108,26 @@ impl<'q> ThreadCtx<'q> {
         }
     }
 
-    fn run(&mut self, lang: Lang, bytes: &[u8], mut on_symbol: impl FnMut(&[u8])) -> ParseOutput {
-        let mut out = ParseOutput {
-            bytes: bytes.len() as u64,
-            ..ParseOutput::default()
-        };
-        let Some(support) = self.queries.get(lang) else {
-            return out;
-        };
+    /// Parse `bytes` into a tree, filling `out`. Returns the tree and the
+    /// file's deadline, or `None` when there is no grammar, the file is too
+    /// deeply nested, or the parse was abandoned.
+    pub(crate) fn parse_tree(
+        &mut self,
+        lang: Lang,
+        bytes: &[u8],
+        out: &mut ParseOutput,
+    ) -> Option<(Tree, Instant)> {
+        let support = self.queries.get(lang)?;
         if self.current != Some(lang) {
             if self.parser.set_language(&support.language).is_err() {
                 self.current = None;
-                return out;
+                return None;
             }
             self.current = Some(lang);
         }
         if max_nesting(bytes) > self.max_nesting {
             out.too_deep = true;
-            return out;
+            return None;
         }
         out.parsed = true;
 
@@ -141,9 +151,24 @@ impl<'q> ThreadCtx<'q> {
             self.parser.reset();
             out.timed_out = timed_out;
             out.parsed = timed_out;
-            return out;
+            return None;
         };
         out.error_nodes = tree.root_node().has_error();
+        Some((tree, deadline))
+    }
+
+    fn run(&mut self, lang: Lang, bytes: &[u8], mut on_symbol: impl FnMut(&[u8])) -> ParseOutput {
+        let mut out = ParseOutput {
+            bytes: bytes.len() as u64,
+            ..ParseOutput::default()
+        };
+        let queries = self.queries;
+        let Some(support) = queries.get(lang) else {
+            return out;
+        };
+        let Some((tree, deadline)) = self.parse_tree(lang, bytes, &mut out) else {
+            return out;
+        };
 
         let name = support.name_capture;
         // The query shares the file's deadline: on deeply nested input the
@@ -179,7 +204,8 @@ impl<'q> ThreadCtx<'q> {
     }
 }
 
-/// Parse `bytes` as `lang` and run the language's symbol query.
+/// Parse `bytes` as `lang` and count the matches of the language's M0
+/// counting query (`queries/<lang>/count.scm`).
 ///
 /// Files are bytes, not text: invalid UTF-8 is accepted. A language without a
 /// grammar returns `parsed: false`.

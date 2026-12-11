@@ -1,0 +1,61 @@
+//! Symbol records: what one parsed file yields (SDD 18.2 stage 3, 18.4).
+
+use atlas_core::SymbolKind;
+
+use crate::ParseOutput;
+
+/// A byte range and the lines it covers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Span {
+    /// Byte range in the file, end exclusive.
+    pub bytes: (u32, u32),
+    /// 1-based line range, inclusive.
+    pub lines: (u32, u32),
+}
+
+/// One symbol definition found in a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    /// The name as written, decoded as UTF-8 with replacement.
+    pub name: String,
+    /// The names of the enclosing definitions and scopes and this name,
+    /// joined by the language's separator (`Foo::bar`, `<Foo as Trait>::bar`, `K.m`).
+    pub qualified: String,
+    pub kind: SymbolKind,
+    /// Index into [`FileParse::symbols`] of the enclosing symbol. For a Rust
+    /// method in `impl Foo`, the symbol `Foo` when it is defined in the same
+    /// file (it may come later in the list).
+    pub parent: Option<u32>,
+    /// 1-based, inclusive lines of the whole definition. Attributes and doc
+    /// comments written before the item are not part of it (see `doc`).
+    pub start_line: u32,
+    pub end_line: u32,
+    /// Byte range of the whole definition, end exclusive.
+    pub bytes: (u32, u32),
+    /// Byte range of the signature: the start of the definition up to the
+    /// start of its body, or to the end of its first line when it has no
+    /// body; trailing whitespace is not included.
+    pub sig: (u32, u32),
+    /// 1-based, inclusive lines of `sig`.
+    pub sig_lines: (u32, u32),
+    /// The doc comment written for this definition, where the language
+    /// support finds one.
+    pub doc: Option<Span>,
+    pub exported: bool,
+    pub test: bool,
+    /// Position among the symbols of this file with the same `qualified`
+    /// and `kind`, in source order (two `cfg` variants of one function get 0 and 1).
+    pub ordinal: u16,
+}
+
+/// Everything [`crate::extract_file`] learns from one file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileParse {
+    /// Symbols in source order (by start byte, outer before inner).
+    pub symbols: Vec<Symbol>,
+    /// Parse outcome; `outcome.symbols` is the number of symbols found.
+    pub outcome: ParseOutput,
+    /// The file itself is a test by its content (SDD 4.1 kind rule 3). For
+    /// Rust: a test function outside any `#[cfg(test)]` module.
+    pub has_test_marker: bool,
+}
