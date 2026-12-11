@@ -22,7 +22,7 @@ Last updated: 2026-12-11
 | #5 Synthetic city | `session_014AC4RCGomhBfthqHBNFgRM` | sonnet | `story/5-synthetic-city` | 2026-12-11 |
 | #6 Renderer core | `session_014AC4RCRAZzF9fB9VZBpVmy` | opus | `story/6-renderer-core` | 2026-12-11 |
 
-Functional test session: `session_014AC4RDGf7tX23q11ahWChY` (sonnet). Batch 1 (#2 at 0043753): PASS, no bugs. Two observations to fold into a later infra change: AGENTS.md commands omit `--locked` that CI uses; the cargo-deny action does not pin the cargo-deny version.
+Functional testing (decision 0020: a fresh session per batch, titled `Atlas test: #N ...`, archived after its report). Current: `session_014AC4RDGf7tX23q11ahWChY` (sonnet) is running batch 2 (#3); it also ran batch 1, before the rule. Archive it after its report and start a new one for the next batch. Batch 1 (#2 at 0043753): PASS, no bugs. Two observations to fold into a later infra change: AGENTS.md commands omit `--locked` that CI uses; the cargo-deny action does not pin the cargo-deny version.
 
 Merge keeper: `session_014AC4RADZFphwGCq72b5tkw` (sonnet), decision 0018. Message it after every STORY COMPLETE and every merge; it also sweeps hourly through a scheduled task. It reports READY TO MERGE; the orchestrator still reviews and merges.
 
@@ -54,6 +54,7 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 
 ## How sessions are run here
 
+- Session titles always name the ticket (`Atlas #N: short title`); set the title when assigning. Archive a story session as soon as its pull request is merged, and a test session as soon as it has reported. Never give a session a second ticket (decision 0020). Archived so far: the #2 and #3 story sessions.
 - Sub-sessions are cloud sessions created by the orchestrator, one story each, on the model in the story's `model:` label, each with its own fresh clone (this meets the handoff's "isolated worktree" contract). They report back with messages in the formats in `AGENTS.md`.
 - Watch for sessions that claim to have read everything within seconds of starting (the #2 session did; it redid the reading when challenged). The brief now says to read first.
 - Sessions have no GPU and no display. Every gate number comes from Jon's machines through report files in `docs/reports/m0/`.
@@ -61,6 +62,7 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 ## Last decisions
 
 - 2026-12-11: decisions 0001 to 0015 (see `docs/decisions/`).
+- 2026-12-11: decision 0020: session titles match their ticket; fresh session per story and per test batch; archive when done.
 - 2026-12-11: decision 0019: sessions never wait for Jon; the orchestrator answers with best effort, logs assumptions in QUESTIONS.md, and goes to Jon only with no basis for an answer.
 - 2026-12-11: decision 0018: merge-keeper session added at Jon's request.
 - 2026-12-11: SIGN-OFF #5 approved: SDD 4.3 formula as written (10.7% free), not the "12%" sentence; queued as QUESTIONS item 9.
