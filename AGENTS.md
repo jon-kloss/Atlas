@@ -66,7 +66,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` | yes |
 | Format check | `cargo fmt --all -- --check` | yes |
 | Licence check | `cargo deny check` | yes |
-| Benchmarks | `cargo run --release -p atlas-bench -- <suite>` | not yet |
+| Benchmarks | `cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>]` | yes (`selftest` only; real suites come with #8, #10, #12, #14) |
 
 ## Conventions
 
