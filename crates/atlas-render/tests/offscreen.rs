@@ -10,6 +10,8 @@ use atlas_render::{
     NIGHT_GROUND_SRGB, PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions,
     pack_rgba,
 };
+mod common;
+
 use glam::{DVec2, DVec3};
 
 const W: u32 = 96;
@@ -140,6 +142,7 @@ fn scene(renderer: &mut Renderer) -> Scene {
 
 #[test]
 fn offscreen_scene_has_buildings_and_ground_where_expected() {
+    let _gpu = common::gpu_lock();
     let Some(mut renderer) = renderer_or_skip() else {
         return;
     };
@@ -183,6 +186,7 @@ fn offscreen_scene_has_buildings_and_ground_where_expected() {
 
 #[test]
 fn lens_blend_switches_colour_set_on_gpu() {
+    let _gpu = common::gpu_lock();
     let Some(mut renderer) = renderer_or_skip() else {
         return;
     };
@@ -196,6 +200,7 @@ fn lens_blend_switches_colour_set_on_gpu() {
 
 #[test]
 fn stats_count_only_valid_batches() {
+    let _gpu = common::gpu_lock();
     let Some(mut renderer) = renderer_or_skip() else {
         return;
     };
@@ -241,6 +246,7 @@ fn stats_count_only_valid_batches() {
 
 #[test]
 fn zero_size_skips_and_resize_recovers() {
+    let _gpu = common::gpu_lock();
     let Some(mut renderer) = renderer_or_skip() else {
         return;
     };
@@ -260,6 +266,7 @@ fn zero_size_skips_and_resize_recovers() {
 
 #[test]
 fn blocks_and_plates_draw_and_count_apart() {
+    let _gpu = common::gpu_lock();
     let Some(mut renderer) = renderer_or_skip() else {
         return;
     };
@@ -331,6 +338,7 @@ fn blocks_and_plates_draw_and_count_apart() {
 
 #[test]
 fn oversize_target_is_an_error_and_resize_does_not_panic() {
+    let _gpu = common::gpu_lock();
     let Some(mut r) = renderer_or_skip() else {
         return;
     };
@@ -351,4 +359,41 @@ fn oversize_target_is_an_error_and_resize_does_not_panic() {
     r.resize(PhysicalSize::new(W, H));
     assert_eq!(r.render(&cam, &[]).skipped, None);
     assert_eq!(r.read_pixels().expect("read").len(), (W * H * 4) as usize);
+}
+
+#[test]
+fn finish_frame_waits_and_reports_gpu_time_when_supported() {
+    let _gpu = common::gpu_lock();
+    let Ok(mut renderer) = Renderer::new_blocking(
+        RenderTarget::Offscreen,
+        PhysicalSize::new(W, H),
+        RendererOptions {
+            gpu_timing: true,
+            ..RendererOptions::default()
+        },
+    ) else {
+        // renderer_or_skip covers the no-adapter case and the CI requirement.
+        assert!(renderer_or_skip().is_none());
+        return;
+    };
+    // Nothing drawn yet: nothing to time.
+    assert_eq!(renderer.finish_frame().expect("wait"), None);
+    let mut camera = MapCamera::default();
+    camera.set_viewport(W, H);
+    let stats = renderer.render(&camera, &[]);
+    assert!(stats.skipped.is_none());
+    let gpu = renderer.finish_frame().expect("wait");
+    if renderer.gpu_timing_supported() {
+        let ms = gpu.expect("timed pass");
+        assert!(ms.is_finite() && ms >= 0.0, "{ms}");
+    } else {
+        assert_eq!(gpu, None);
+    }
+    // The read-back is consumed: a second call has nothing new.
+    assert_eq!(renderer.finish_frame().expect("wait"), None);
+    // Without timing asked for, nothing is timed.
+    let mut plain = renderer_or_skip().unwrap();
+    assert!(!plain.gpu_timing_supported());
+    plain.render(&camera, &[]);
+    assert_eq!(plain.finish_frame().expect("wait"), None);
 }

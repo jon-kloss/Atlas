@@ -107,3 +107,75 @@ fn unknown_suite_lists_available() {
         "{err}"
     );
 }
+
+#[test]
+fn frame_rejects_bad_arguments_before_running() {
+    for args in [
+        ["--size", "100"],
+        ["--size", "0x10"],
+        ["--mode", "fast"],
+        ["--frames", "0"],
+        ["--seed", "zz"],
+        ["--buildings", "-1"],
+    ] {
+        let out = temp_dir("frame-bad");
+        let o = bin()
+            .args(["frame", "--host-label", "test", "--out"])
+            .arg(&out)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!o.status.success(), "{args:?}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            err.contains(args[0]) || err.contains("frames") || err.contains(args[1]),
+            "{args:?}: {err}"
+        );
+        assert!(!out.join("test-frame.json").exists(), "{args:?}");
+    }
+}
+
+/// The CI smoke run, small. Without an adapter the report says so.
+#[test]
+fn frame_offscreen_writes_report_and_csv() {
+    let out = temp_dir("frame");
+    let o = bin()
+        .args([
+            "frame",
+            "--host-label",
+            "test",
+            "--buildings",
+            "3000",
+            "--frames",
+            "20",
+            "--mode",
+            "offscreen",
+            "--size",
+            "64x36",
+            "--seed",
+            "0x2a",
+            "--out",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let r: Report =
+        serde_json::from_str(&std::fs::read_to_string(out.join("test-frame.json")).unwrap())
+            .unwrap();
+    assert_eq!(r.suite, "frame");
+    assert_eq!(r.params["frames"], 20);
+    assert_eq!(r.params["seed"], "0x000000000000002a");
+    assert_eq!(r.params["mode"], "offscreen");
+    let csv = std::fs::read_to_string(out.join("test-frame-times.csv")).unwrap();
+    if r.notes.iter().any(|n| n.contains("skipped: no adapter")) {
+        assert!(r.gpu.is_none());
+    } else {
+        assert_eq!(csv.lines().count(), 21);
+        let gpu = r.gpu.as_ref().unwrap();
+        assert_eq!((gpu.surface_width, gpu.surface_height), (64, 36));
+        assert!(r.measurements.iter().any(|m| m.id == "frame_ms.offscreen"));
+        assert!(r.measurements.iter().all(|m| m.id != "frame_ms.window"));
+    }
+    let _ = std::fs::remove_dir_all(&out);
+}

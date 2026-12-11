@@ -8,7 +8,7 @@ One JSON file per suite per machine, produced by `atlas-bench` (decision 0015).
 cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>]
 ```
 
-- `<suite>` is a registered suite. `selftest` proves the harness works and is the only one until the real suites land (`frame`, `index`, `input`, `shell-frame`).
+- `<suite>` is a registered suite: `selftest` proves the harness works; `frame` and `index` are M0 gate suites (`input` and `shell-frame` come later).
 - `--host-label` is required: 1 to 32 characters from `a-z`, `0-9` and `-`. Pick a label for the machine, such as `m1-mac` or `win-6700xt`. **Never the real hostname.**
 - `--out` defaults to this folder (`docs/reports/m0`) when run inside the workspace, otherwise the current folder.
 
@@ -52,6 +52,38 @@ Walks, hashes, parses with tree-sitter and runs one symbol query per parsed file
 ### What is in the report
 
 Parameters: the repository folder's base name only, its `git rev-parse HEAD`, thread count, cold flag, run id, file and byte counts. Measurements: `index_total_s`, `walk_hash_s`, `parse_s`, `budget_share`, `files` (walk entries: includes symlinks and unreadable files), `files_parsed`, `files_skipped` (no grammar in M0: C++ and other languages; over 2 MB; symlinks), `bytes`, `bytes_parsed`, `symbols`, `mb_per_s` (parsed bytes over `parse_s`), `files_with_errors` (the tree has error nodes; the file still yields the symbols that parsed), `parse_timeouts` (5 s per file limit), `read_errors`, `walk_errors`. No file content, file name or full path is written.
+
+## `frame` suite (M0 gate: 1,000,000 buildings at 60 frames per second)
+
+Flies the scripted camera path (`crates/atlas-scene/src/camera_path.rs`) over the synthetic city through tile selection and the bare renderer (decision 0003): whole city, down to one district, module level, street level, a low pass across several districts, a full turn at mid height, and back out. A pose is a pure function of the frame index, so every machine renders the same 3,600 frames; the report's `path_hash` proves it. Each mode flies the path once as warm-up and measures the second pass.
+
+```
+cargo run --release -p atlas-bench -- frame --host-label <label> [--buildings 1000000] [--seed S] [--size 2560x1440] [--mode window|offscreen|both] [--frames 3600]
+```
+
+Defaults are the gate run: 1,000,000 buildings, the generator's default seed, 2560 by 1440 physical pixels, both modes, 3,600 frames.
+
+- **Window** (the gate number): a window whose inner size must be exactly `--size` in physical pixels, with vsync off where the system allows it. If the decorated window cannot get the size, a borderless one is tried and noted; if that fails too, the run is measured at the surface size it really got, the report states that size and gives no gate verdict. The size is the configured surface in physical pixels, never the logical window size (decision 0002). The run is abandoned with a note if the window is resized, minimised, covered or closed. Frame time is wall clock from the start of selection for one frame to the start for the next.
+- **Offscreen** (cross-check): renders to a texture and waits for the GPU every frame, so no compositor can pace it. Where the adapter offers timestamp queries, `gpu_pass_ms` records the map pass on the GPU (informational; accuracy on Apple Silicon is not confirmed).
+
+Pass (decision 0002): `frame_ms.window` (the 99th percentile) at most 16.6 ms **and** `frame_ms.window.max` at most 33.3 ms. These two verdicts are given only under gate conditions: 1,000,000 buildings, 3,600 frames, a verified 2560 by 1440 surface and a hardware adapter. Otherwise they say `no_budget` and a note gives the reason. **If the present mode is `Fifo`, vsync was on: the run is not valid and both are `fail`, never `pass`.** `instances.max` (4,000, decision 0004) and `draw_calls.max` (200) are checked on every run.
+
+Files: `<label>-frame.json` and `<label>-frame-times.csv` (one row per frame: window, offscreen and GPU times, selection time, instances, draw calls). The report names the adapter, backend, driver, the present mode in force, the verified surface size and whether the adapter is a software one (`params.software_adapter`; a software adapter never gets a gate verdict).
+
+### Steps for Jon
+
+Do this on the M1 Mac (label `m1-mac`) and the Windows desktop (label `win-6700xt`). Each run takes a few minutes.
+
+1. Plug in power. Close other apps, browsers included. On the Mac, turn off Low Power Mode. On Windows, use the Balanced or High performance power plan.
+2. Update `main` and build once: `git pull`, then `cargo build --release -p atlas-bench`.
+3. Run, then leave the machine alone: do not move, cover or minimise the window that opens (that aborts the windowed run) and do not touch the mouse.
+   - macOS: `cargo run --release -p atlas-bench -- frame --host-label m1-mac`
+   - Windows: `cargo run --release -p atlas-bench -- frame --host-label win-6700xt`
+4. Check the printed lines. `frame_ms.window` and `frame_ms.window.max` say `PASS` or `FAIL`. If they say `----`, or the notes say "NOT VALID" or "Windowed run not measured", the run did not count: read the notes in the JSON for the reason.
+5. The files land in `docs/reports/m0/`: `<label>-frame.json` and `<label>-frame-times.csv`. Read the JSON: it must name your GPU and show `"present_mode"` other than `Fifo` and `"surface_width": 2560, "surface_height": 1440`.
+6. Send them: commit both files to a branch named `reports/<label>-frame` and push, or attach them to issue #15.
+
+If the window cannot be 2560 by 1440 on this display, the report says so, gives the surface size actually measured and no gate verdict. In that case use a display of at least 2560 by 1440 physical pixels, or lower the display's scaling so the window fits; `--size WxH` measures another size for comparison only and never gives a gate verdict. On a 2560 by 1600 MacBook Air panel at the default scaling a 2560 by 1440 physical window is 1280 by 720 points and fits. A display that can only give `Fifo` makes the windowed run not valid; the offscreen numbers are still in the report.
 
 ## `input` suite (M0 gate: forwarded input within 4 ms)
 

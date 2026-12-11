@@ -53,6 +53,19 @@ pub struct Options {
     pub cold: bool,
     /// Name added to the report file, `<label>-<suite>-<run-id>.json` (`index`).
     pub run_id: Option<String>,
+    /// Folder the report goes to, for suites that write sidecar files
+    /// (`frame`). Set by the binary.
+    pub out_dir: Option<std::path::PathBuf>,
+    /// Synthetic city size (`frame`). Default 1,000,000.
+    pub buildings: Option<u32>,
+    /// Synthetic city seed (`frame`). Default: the generator's default seed.
+    pub seed: Option<u64>,
+    /// Surface size in physical pixels (`frame`). Default 2560 by 1440.
+    pub size: Option<(u32, u32)>,
+    /// Window, offscreen or both (`frame`). Default both.
+    pub mode: Option<suites::frame::FrameMode>,
+    /// Frames per pass over the path (`frame`). Default 3,600.
+    pub frames: Option<u32>,
 }
 
 /// Inputs every suite receives.
