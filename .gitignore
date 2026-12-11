@@ -4,3 +4,6 @@ dist/
 .DS_Store
 *.atlas-report.json
 !docs/reports/**/*.atlas-report.json
+
+# Web map WebAssembly module, built by `pnpm --dir ui webmap:wasm` (#16).
+ui/public/webmap/

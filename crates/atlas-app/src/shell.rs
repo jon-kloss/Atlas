@@ -165,7 +165,7 @@ pub fn run(options: Options) {
             let _ = state_tx.send(state);
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(crate::context())
         .unwrap_or_else(|e| {
             eprintln!("atlas-app: could not start Tauri: {e}");
             std::process::exit(1);
