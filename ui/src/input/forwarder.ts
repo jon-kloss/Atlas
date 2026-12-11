@@ -71,19 +71,9 @@ export class Forwarder {
   private buf = new Uint8Array(40);
   /** Set in bench mode to collect sent counts and round trips. */
   stats: SendStats | null = null;
-  /**
-   * Bench mode with no real-input phase (`--real-secs 0`): drop events the
-   * system produced (a pointer resting over the window, focus changes) so the
-   * run records no real rows (#46). Synthetic events are unaffected.
-   */
-  ignoreReal = false;
   errors = 0;
 
-  private transport: InputTransport;
-
-  constructor(transport: InputTransport) {
-    this.transport = transport;
-  }
+  constructor(private transport: InputTransport) {}
 
   get pending(): number {
     return this.inFlight;
@@ -91,7 +81,6 @@ export class Forwarder {
 
   /** `t` must be the page clock read first thing in the handler. */
   private send(t: number, kind: KindName, synthetic: boolean, fields: Partial<InputRecord>): void {
-    if (this.ignoreReal && !synthetic) return;
     const seq = this.seq++ >>> 0;
     const rec: InputRecord = {
       kind,
