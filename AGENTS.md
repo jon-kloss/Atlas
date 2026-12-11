@@ -1,0 +1,113 @@
+# Atlas: notes for every session
+
+Read this first. It is short on purpose. Keep it current when a command or convention changes.
+
+## What Atlas is
+
+- Atlas turns any code repository into one continuous 3D city map a developer can fly through, question, and jump from into their editor.
+- Rust core, indexer and renderer (tree-sitter, wgpu). Tauri 2 interface in TypeScript and React, drawn as a transparent web layer over the natively rendered map.
+- Local first. It never runs the code it analyses.
+- **Source of truth: `docs/SDD.md`.** Jon's answers to open questions are in `docs/decisions/`. Both outrank everything else, including this file.
+- `docs/prototype/atlas-prototype.html` is a mood reference only. Never reuse its code or data model.
+
+Jon owns the product. The **orchestrator** session plans, assigns, reviews and merges, and is the only session that talks to Jon. See `HANDOFF.md` for the orchestrator's own instructions.
+
+## Rules
+
+1. **The SDD decides.** Do not change a decision in it or fill a gap with a guess. A conflict or gap goes to Jon through the orchestrator.
+2. **Be honest about results.** Never report a test, benchmark or check as passing unless you ran it and saw it pass. Give measured numbers with the machine they came from. Say plainly what you did not verify.
+3. **Check current docs before using a library.** wgpu, Tauri, wry, tree-sitter and friends change quickly. Confirm versions and APIs from their documentation or source at the time of writing.
+4. **`main` stays green.** No direct pushes of code to `main`. Everything goes through a pull request with passing CI. If `main` breaks, revert first and fix after.
+5. **No copied code.** Atlas is Apache-2.0. Celesketch has no licence: read nothing from it into this repo. The same goes for any other tool. Ideas only.
+6. **No secrets in the repo.** No keys, tokens, personal paths or real hostnames.
+7. **Stay in scope.** A session works on its story and nothing else. A needed change outside the story is raised, not made.
+8. **Write things down.** Context does not survive. Decisions, state and plans live in files and issues.
+
+## Repo layout
+
+Target layout from SDD 18.1. Most of it does not exist yet; a crate is created by the first story that needs it.
+
+```
+Cargo.toml            workspace root
+crates/
+  atlas-core          shared types: ids, node and edge kinds, metrics, errors
+  atlas-walk          file discovery, ignore rules, watching
+  atlas-parse         tree-sitter parsing, symbols, complexity, error graph, risk rules
+  atlas-resolve       references to edges, SCIP import
+  atlas-adapt         framework adapters
+  atlas-git           history, blame, churn, renames
+  atlas-graph         SQLite store and graph queries
+  atlas-layout        grid packing, rules for change, lock file, ground tiles
+  atlas-scene         graph + layout + lens -> instance buffers, labels, ribbons
+  atlas-render        wgpu renderer
+  atlas-api           typed commands and events for the interface
+  atlas-ai  atlas-mcp  atlas-bridge  atlas-snapshot
+  atlas-app           Tauri shell
+  atlas-cli           the `atlas` command
+  atlas-web           WebAssembly snapshot viewer
+  atlas-bench         (M0) benchmark harness and report format
+ui/                   TypeScript, React, Vite, CodeMirror 6 (pnpm)
+docs/SDD.md           design document
+docs/decisions/       decision records, NNNN-short-title.md
+docs/plan/            STATUS.md, backlog.md, dependency-map.md, QUESTIONS.md, test-repos.md
+docs/reports/m0/      benchmark reports from real machines
+```
+
+`atlas-core`, `atlas-graph`, `atlas-layout`, `atlas-scene` and `atlas-render` must have no desktop-only dependencies: they compile to WebAssembly later.
+
+## Commands
+
+None exist yet. Story #2 (workspace scaffold) creates them; whoever adds or changes a command updates this table in the same pull request.
+
+| Task | Command | Exists |
+| --- | --- | --- |
+| Build | `cargo build --workspace` | not yet |
+| Test | `cargo test --workspace` | not yet |
+| Lint | `cargo clippy --workspace --all-targets -- -D warnings` | not yet |
+| Format check | `cargo fmt --all -- --check` | not yet |
+| Licence check | `cargo deny check` | not yet |
+| Benchmarks | `cargo run --release -p atlas-bench -- <suite>` | not yet |
+
+## Conventions
+
+- **Toolchain.** Latest stable Rust pinned in `rust-toolchain.toml`, edition 2024, `pnpm` for `ui/`, every crate `publish = false` (decision 0014).
+- **Branches.** `story/N-short-slug` from the latest `main`, where N is the issue number.
+- **Commits.** Conventional style: `type(area): summary`. Types: feat, fix, chore, docs, test, perf, refactor, spike.
+- **Pull requests.** Title `type(area): summary (#N)`. Body: `Closes #N`, what changed, how it was tested with commands and results, measured numbers with the machine, approved deviations. Follow `.github/pull_request_template.md` once it exists. Squash-merged by the orchestrator only.
+- **Tests.** Every story adds the tests in its test plan. Unit tests beside the code, integration tests in `tests/`. Anything deterministic by design (layout, generators) has a determinism test.
+- **Dependencies.** Permissive licences only (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode). Anything else goes to Jon first.
+- **Benchmarks.** One command, one JSON report per host, named by a host label and never the real hostname (decision 0015). CI only smoke-tests benchmarks in M0 (decision 0011). Gate numbers come from Jon's machines (decision 0001).
+- **Planning files** (`AGENTS.md`, `CLAUDE.md`, `docs/plan/`, `docs/decisions/`) are edited by the orchestrator only.
+
+## Session workflow
+
+**Implementation session** (one story, clean context, own checkout):
+
+1. Read this file, the story issue in full, and every SDD section and decision record it references.
+2. Check the story's plan against `main` as it is now and against current library documentation.
+3. To change any implementation detail, send the orchestrator a SIGN-OFF REQUEST and wait. If the plan stands, say so in one line and continue.
+4. Work only on `story/N-short-slug`, branched from the latest `main`.
+5. Implement, add the tests, run format, lint, the full test suite and any benchmark the story names.
+6. Push and open a pull request against `main`.
+7. Run the code-review skill in a sub-agent on the pull request. Fix each finding or reply on the pull request with why it does not apply. CI must be green.
+8. Send STORY COMPLETE with the pull request link. Do not merge. Do not start another story. If stuck after a few attempts, send BLOCKED and stop.
+
+**Functional test session:** builds the latest `main` from scratch, runs the suite, exercises each merged story as a user would, tries bad input, and sends one TEST REPORT. It does not fix code.
+
+**Message formats** (short, structured):
+
+- **SIGN-OFF REQUEST** `#N`: proposed change, reason, impact on scope, tests and other stories.
+- **SIGN-OFF** `#N`: approved, rejected, or sent to Jon, with one line of reasoning.
+- **STORY COMPLETE** `#N`: pull request link, summary, test results, measured numbers, review findings and handling, what the tester should look at.
+- **BLOCKED** `#N`: what you tried, what failed, what you need.
+- **TEST REPORT**: commit tested, machine, per-story result, bugs.
+- **BUG REPORT**: title, commit, steps, expected, actual, logs, suspected story.
+
+## Things that will trip you up
+
+- **Sessions run in a Linux cloud container with no GPU and no display.** You cannot measure a frame rate or see a window. Renderer and shell work must be built so that logic is testable headless, and anything visual or timed is left for Jon's machines and reported as *not verified here*.
+- **Jon's machines are an M1 Mac and a Windows desktop with a Radeon RX 6700 XT.** There is no Linux desktop and no integrated-Intel reference laptop (decision 0001). Do not claim either is covered.
+- **In these sessions only `gh api` (REST) works.** `gh pr`, `gh issue` and GraphQL are refused.
+- **The 2560 by 1440 budget is in physical pixels** (decision 0002). HiDPI scaling must not change the measured surface size.
+- **The instance cap includes merged blocks** (decision 0004): at most 4,000 buildings plus merged blocks, 200 draw calls.
+- **Test repositories are never committed.** They are fetched to a folder outside the repo at the commits in `docs/plan/test-repos.md`.
