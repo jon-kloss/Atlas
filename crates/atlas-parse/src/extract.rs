@@ -1,0 +1,320 @@
+//! Language-neutral symbol extraction: run a language's symbols query, keep
+//! one match per definition, nest definitions by byte range, build
+//! qualified names, signatures and ordinals.
+
+use std::collections::HashMap;
+use std::ops::ControlFlow;
+use std::time::Instant;
+
+use atlas_core::{Lang, SymbolKind};
+use tree_sitter::{Node, QueryCursorOptions, QueryMatch, StreamingIterator};
+
+use crate::lang::{LangSpec, Role, text};
+use crate::{FileParse, ParseOutput, Span, Symbol, ThreadCtx, parse_file};
+
+/// Parse `bytes` as `lang` and return its symbols in source order.
+///
+/// A language without extraction support (C in M1) is only counted, as by
+/// [`parse_file`]: `symbols` is empty and `outcome.symbols` holds the count.
+/// A file that timed out, was too deeply nested or could not be parsed
+/// returns no symbols; a file with syntax errors returns the symbols that
+/// parsed and `outcome.error_nodes`.
+pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FileParse {
+    let queries = ctx.queries;
+    let Some(ex) = queries.get(lang).and_then(|s| s.extract.as_ref()) else {
+        return FileParse {
+            outcome: parse_file(ctx, lang, bytes),
+            ..FileParse::default()
+        };
+    };
+    let mut outcome = ParseOutput {
+        bytes: bytes.len() as u64,
+        ..ParseOutput::default()
+    };
+    let Some((tree, deadline)) = ctx.parse_tree(lang, bytes, &mut outcome) else {
+        return FileParse {
+            outcome,
+            ..FileParse::default()
+        };
+    };
+
+    let mut raws = Vec::new();
+    let mut timed_out = false;
+    {
+        let mut progress = |_: &tree_sitter::QueryCursorState| {
+            if Instant::now() >= deadline {
+                timed_out = true;
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let mut matches = ctx.cursor.matches_with_options(
+            &ex.query,
+            tree.root_node(),
+            bytes,
+            QueryCursorOptions::new().progress_callback(&mut progress),
+        );
+        // A match is only valid until the next `next()`: copy the nodes out.
+        while let Some(m) = matches.next() {
+            if let Some(r) = Raw::from_match(m, &ex.roles) {
+                raws.push(r);
+            }
+        }
+    }
+    if timed_out {
+        // Halted early: the list is incomplete, so report none.
+        outcome.timed_out = true;
+        return FileParse {
+            outcome,
+            ..FileParse::default()
+        };
+    }
+
+    let mut has_test_marker = false;
+    let symbols = build(ex.spec, raws, bytes, &mut has_test_marker);
+    outcome.symbols = u32::try_from(symbols.len()).unwrap_or(u32::MAX);
+    FileParse {
+        symbols,
+        outcome,
+        has_test_marker,
+    }
+}
+
+/// One query match, reduced to what extraction needs.
+#[derive(Clone, Copy)]
+struct Raw<'t> {
+    node: Node<'t>,
+    name: Node<'t>,
+    body: Option<Node<'t>>,
+    /// `None` for a scope.
+    kind: Option<SymbolKind>,
+}
+
+impl<'t> Raw<'t> {
+    fn from_match(m: &QueryMatch<'_, 't>, roles: &[Role]) -> Option<Self> {
+        let (mut node, mut name, mut body, mut kind) = (None, None, None, None);
+        for c in m.captures() {
+            match roles.get(c.index as usize) {
+                Some(Role::Def(k)) => {
+                    node = Some(c.node);
+                    kind = Some(Some(*k));
+                }
+                Some(Role::Scope) => {
+                    node = Some(c.node);
+                    kind = Some(None);
+                }
+                Some(Role::Name) => name = Some(c.node),
+                Some(Role::Body) => body = Some(c.node),
+                Some(Role::Other) | None => {}
+            }
+        }
+        Some(Raw {
+            node: node?,
+            name: name?,
+            body,
+            kind: kind?,
+        })
+    }
+
+    /// Among matches of the same node: any specific kind over `function`,
+    /// then a match with a body over one without.
+    fn preference(&self) -> u8 {
+        let specific = !matches!(self.kind, Some(SymbolKind::Function));
+        u8::from(specific) * 2 + u8::from(self.body.is_some())
+    }
+}
+
+/// What the direct members of a definition or scope get as their parent.
+#[derive(Clone)]
+enum Parent {
+    None,
+    Symbol(u32),
+    /// A symbol of this file with this qualified name, if there is one.
+    Link(String),
+}
+
+struct Frame {
+    end: usize,
+    qualified: String,
+    parent: Parent,
+}
+
+fn build(
+    spec: &LangSpec,
+    mut raws: Vec<Raw<'_>>,
+    src: &[u8],
+    has_test_marker: &mut bool,
+) -> Vec<Symbol> {
+    // Outer before inner; for one node, scope before definition and the
+    // preferred match first, so the duplicates that follow can be dropped.
+    raws.sort_by_key(|r| {
+        (
+            r.node.start_byte(),
+            std::cmp::Reverse(r.node.end_byte()),
+            r.kind.is_some(),
+            std::cmp::Reverse(r.preference()),
+        )
+    });
+    raws.dedup_by_key(|r| (r.node.byte_range(), r.kind.is_some()));
+
+    let join = |prefix: &str, name: &str| {
+        if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}{}{name}", spec.separator)
+        }
+    };
+
+    let mut symbols: Vec<Symbol> = Vec::with_capacity(raws.len());
+    let mut pending: Vec<Parent> = Vec::with_capacity(raws.len());
+    let mut stack: Vec<Frame> = Vec::new();
+    for r in raws {
+        let start = r.node.start_byte();
+        while stack.last().is_some_and(|f| f.end <= start) {
+            stack.pop();
+        }
+        let (prefix, inherited) = stack.last().map_or(("", Parent::None), |f| {
+            (f.qualified.as_str(), f.parent.clone())
+        });
+        let Some(kind) = r.kind else {
+            let sn = (spec.scope_name)(r.node, r.name, src);
+            let qualified = join(prefix, &sn.display);
+            let parent = match sn.link {
+                Some(l) => Parent::Link(join(prefix, &l)),
+                None => inherited,
+            };
+            stack.push(Frame {
+                end: r.node.end_byte(),
+                qualified,
+                parent,
+            });
+            continue;
+        };
+        let name = text(r.name, src);
+        let qualified = join(prefix, &name);
+        let mut sym = new_symbol(r, src, name, qualified.clone(), kind);
+        (spec.decorate)(r.node, src, &mut sym, has_test_marker);
+        let index = u32::try_from(symbols.len()).unwrap_or(u32::MAX);
+        symbols.push(sym);
+        pending.push(inherited);
+        stack.push(Frame {
+            end: r.node.end_byte(),
+            qualified,
+            parent: Parent::Symbol(index),
+        });
+    }
+
+    // Links name a type-like symbol of this file; the first one wins.
+    let mut types: HashMap<&str, u32> = HashMap::new();
+    for (i, s) in symbols.iter().enumerate() {
+        if is_type_like(s.kind) {
+            types
+                .entry(s.qualified.as_str())
+                .or_insert(u32::try_from(i).unwrap_or(u32::MAX));
+        }
+    }
+    let parents: Vec<Option<u32>> = pending
+        .into_iter()
+        .map(|p| match p {
+            Parent::None => None,
+            Parent::Symbol(i) => Some(i),
+            Parent::Link(q) => types.get(q.as_str()).copied(),
+        })
+        .collect();
+
+    let mut seen: HashMap<(String, SymbolKind), u16> = HashMap::new();
+    for (s, p) in symbols.iter_mut().zip(parents) {
+        s.parent = p;
+        let n = seen.entry((s.qualified.clone(), s.kind)).or_insert(0);
+        s.ordinal = *n;
+        *n = n.saturating_add(1);
+    }
+    symbols
+}
+
+fn is_type_like(k: SymbolKind) -> bool {
+    matches!(
+        k,
+        SymbolKind::Struct
+            | SymbolKind::Enum
+            | SymbolKind::Trait
+            | SymbolKind::Type
+            | SymbolKind::Class
+            | SymbolKind::Interface
+    )
+}
+
+fn new_symbol(r: Raw<'_>, src: &[u8], name: String, qualified: String, kind: SymbolKind) -> Symbol {
+    let n = r.node;
+    let (start, end) = (n.start_byte(), n.end_byte());
+    let (sp, ep) = (n.start_position(), n.end_position());
+    // A node that ends with its line break ends on the line before.
+    let end_line = if ep.column == 0 && ep.row > sp.row {
+        ep.row
+    } else {
+        ep.row + 1
+    };
+    // Without a body, a function or method declaration is all signature;
+    // anything else is cut at its first line.
+    let sig_end = match r.body {
+        Some(b) => b.start_byte(),
+        None if matches!(kind, SymbolKind::Function | SymbolKind::Method) => end,
+        None => src[start..end]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(end, |i| start + i),
+    };
+    let sig = span(src, start, sig_end, sp.row);
+    Symbol {
+        name,
+        qualified,
+        kind,
+        parent: None,
+        start_line: u32_of(sp.row + 1),
+        end_line: u32_of(end_line),
+        bytes: (u32_of(start), u32_of(end)),
+        sig: sig.bytes,
+        sig_lines: sig.lines,
+        doc: None,
+        exported: false,
+        test: false,
+        ordinal: 0,
+    }
+}
+
+fn u32_of(x: usize) -> u32 {
+    u32::try_from(x).unwrap_or(u32::MAX)
+}
+
+/// The span of `src[start..end]` without trailing whitespace, where `start`
+/// is on 0-based line `start_row`.
+pub(crate) fn span(src: &[u8], start: usize, end: usize, start_row: usize) -> Span {
+    let mut end = end.min(src.len()).max(start);
+    while end > start && src[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    let newlines = src[start..end].iter().filter(|&&b| b == b'\n').count();
+    Span {
+        bytes: (u32_of(start), u32_of(end)),
+        lines: (u32_of(start_row + 1), u32_of(start_row + 1 + newlines)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::span;
+
+    #[test]
+    fn span_trims_trailing_whitespace_and_counts_lines() {
+        let src = b"fn a(\n  x: u8,\n) {\n}";
+        let s = span(src, 0, 17, 4);
+        assert_eq!(
+            &src[s.bytes.0 as usize..s.bytes.1 as usize],
+            b"fn a(\n  x: u8,\n)"
+        );
+        assert_eq!(s.lines, (5, 7));
+        assert_eq!(span(src, 3, 3, 0).bytes, (3, 3));
+        assert_eq!(span(b"  \n ", 0, 4, 0).lines, (1, 1));
+    }
+}

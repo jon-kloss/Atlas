@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
-use atlas_walk::{FileEntry, Lang};
+use atlas_core::Lang;
+use atlas_walk::FileEntry;
 use rayon::prelude::*;
 
-use crate::{Queries, ThreadCtx, parse_file};
+use crate::{FileParse, ParseOutput, Queries, ThreadCtx, extract_file, parse_file};
 
 /// Counts for one language.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -107,24 +108,32 @@ const WORKER_STACK: usize = 8 << 20;
 /// Files per work unit (and per `ThreadCtx`).
 const CHUNK: usize = 64;
 
-fn one_file(ctx: &mut ThreadCtx<'_>, queries: &Queries, root: &Path, f: &FileEntry) -> Partial {
+/// Read and parse one file with `parse`; `None` in the second place when the
+/// file was skipped or unreadable.
+fn one_file<T>(
+    ctx: &mut ThreadCtx<'_>,
+    queries: &Queries,
+    root: &Path,
+    f: &FileEntry,
+    parse: &impl Fn(&mut ThreadCtx<'_>, Lang, &[u8]) -> (ParseOutput, T),
+) -> (Partial, Option<T>) {
     let mut p = Partial::default();
     if !f.parse || f.is_symlink || !queries.languages().any(|l| l == f.lang) {
         p.skipped = 1;
-        return p;
+        return (p, None);
     }
     let Ok(bytes) = std::fs::read(root.join(&f.rel_path)) else {
         p.read_errors = 1;
-        return p;
+        return (p, None);
     };
-    let out = parse_file(ctx, f.lang, &bytes);
+    let (out, value) = parse(ctx, f.lang, &bytes);
     if out.timed_out {
         p.timeouts = 1;
-        return p;
+        return (p, Some(value));
     }
     if !out.parsed {
         p.failures = 1;
-        return p;
+        return (p, Some(value));
     }
     let l = &mut p.per_lang[lang_index(f.lang)];
     l.files_parsed = 1;
@@ -135,7 +144,7 @@ fn one_file(ctx: &mut ThreadCtx<'_>, queries: &Queries, root: &Path, f: &FileEnt
     p.bytes = out.bytes;
     p.symbols = u64::from(out.symbols);
     p.with_errors = u64::from(out.error_nodes);
-    p
+    (p, Some(value))
 }
 
 fn lang_index(lang: Lang) -> usize {
@@ -151,6 +160,52 @@ pub fn parse_all(
     threads: usize,
     queries: &Queries,
 ) -> Result<ParseStats, String> {
+    drive(
+        files,
+        root,
+        threads,
+        queries,
+        &|ctx, lang, bytes| (parse_file(ctx, lang, bytes), ()),
+        &|_, ()| {},
+    )
+}
+
+/// Extract symbols from every eligible file under `root` on a pool of
+/// `threads` workers (0 means [`default_threads`]), with [`extract_file`].
+///
+/// `sink` is called once for each file that was read and handed to the
+/// parser (including files that timed out or were too deeply nested; see
+/// their `outcome`), with the file's index in `files`. It is called from the
+/// worker threads in no particular order: store results by index, never by
+/// arrival order. Skipped and unreadable files are only counted.
+pub fn parse_each(
+    files: &[FileEntry],
+    root: &Path,
+    threads: usize,
+    queries: &Queries,
+    sink: &(dyn Fn(usize, FileParse) + Sync),
+) -> Result<ParseStats, String> {
+    drive(
+        files,
+        root,
+        threads,
+        queries,
+        &|ctx, lang, bytes| {
+            let fp = extract_file(ctx, lang, bytes);
+            (fp.outcome, fp)
+        },
+        sink,
+    )
+}
+
+fn drive<T>(
+    files: &[FileEntry],
+    root: &Path,
+    threads: usize,
+    queries: &Queries,
+    parse: &(impl Fn(&mut ThreadCtx<'_>, Lang, &[u8]) -> (ParseOutput, T) + Sync),
+    sink: &(dyn Fn(usize, T) + Sync),
+) -> Result<ParseStats, String> {
     let threads = resolve_threads(threads)?;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
@@ -164,16 +219,21 @@ pub fn parse_all(
         // rayon split, which is not one per thread either.
         files
             .par_chunks(CHUNK)
-            .map(|chunk| {
+            .enumerate()
+            .map(|(c, chunk)| {
                 let mut ctx = ThreadCtx::new(queries);
-                chunk
-                    .iter()
-                    .map(|f| one_file(&mut ctx, queries, root, f))
-                    .fold(Partial::default(), Partial::merge)
+                let mut sum = Partial::default();
+                for (i, f) in chunk.iter().enumerate() {
+                    let (p, value) = one_file(&mut ctx, queries, root, f, parse);
+                    if let Some(v) = value {
+                        sink(c * CHUNK + i, v);
+                    }
+                    sum = sum.merge(p);
+                }
+                sum
             })
             .reduce(Partial::default, Partial::merge)
     });
-
     let mut per_lang = BTreeMap::new();
     for (lang, s) in Lang::ALL.iter().zip(total.per_lang) {
         if s.files_parsed > 0 {

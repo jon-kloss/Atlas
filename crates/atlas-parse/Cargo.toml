@@ -1,6 +1,6 @@
 [package]
 name = "atlas-parse"
-description = "Stage 3 of the index pipeline: parallel tree-sitter parsing and one symbol query per language."
+description = "Stage 3 of the index pipeline: parallel tree-sitter parsing and symbol extraction."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+atlas-core = { path = "../atlas-core" }
 atlas-walk = { path = "../atlas-walk" }
 rayon = "1.12"
 tree-sitter = "0.27.2"
@@ -16,6 +17,7 @@ tree-sitter-javascript = "0.25.0"
 tree-sitter-python = "0.25.0"
 tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
+twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash3_64"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,0 +1,29 @@
+5-5 Struct Unit parent=- pub=true test=false ord=0 sig_lines=5-5 doc=4-4 sig=pub struct Unit;
+10-13 Struct Point parent=- pub=false test=false ord=0 sig_lines=10-10 doc=7-8 sig=pub(crate) struct Point
+15-15 Struct Pair parent=- pub=true test=false ord=0 sig_lines=15-15 doc=- sig=pub struct Pair(u8, u8);
+17-20 Struct Bits parent=- pub=true test=false ord=0 sig_lines=17-17 doc=- sig=pub union Bits
+22-25 Enum Color parent=- pub=false test=false ord=0 sig_lines=22-22 doc=- sig=enum Color
+28-34 Trait Shape parent=- pub=true test=false ord=0 sig_lines=28-28 doc=27-27 sig=pub trait Shape
+29-29 Constant Shape::SIDES parent=Shape pub=true test=false ord=0 sig_lines=29-29 doc=- sig=const SIDES: u32;
+30-30 Method Shape::area parent=Shape pub=true test=false ord=0 sig_lines=30-30 doc=- sig=fn area(&self) -> f64;
+31-33 Method Shape::name parent=Shape pub=true test=false ord=0 sig_lines=31-31 doc=- sig=fn name(&self) -> String
+36-36 Type Alias parent=- pub=true test=false ord=0 sig_lines=36-36 doc=- sig=pub type Alias = Point;
+38-38 Constant MAX parent=- pub=true test=false ord=0 sig_lines=38-38 doc=- sig=pub const MAX: u32 = 10;
+39-39 Constant COUNTER parent=- pub=false test=false ord=0 sig_lines=39-39 doc=- sig=static mut COUNTER: u32 = 0;
+42-44 Method Point::new parent=Point pub=true test=false ord=0 sig_lines=42-42 doc=- sig=pub fn new(x: i32, y: i32) -> Self
+46-51 Method Point::norm parent=Point pub=false test=false ord=0 sig_lines=46-46 doc=- sig=fn norm(&self) -> i32
+47-49 Function Point::norm::helper parent=Point::norm pub=false test=false ord=0 sig_lines=47-47 doc=- sig=fn helper(v: i32) -> i32
+55-55 Constant <Point as Shape>::SIDES parent=Point pub=false test=false ord=0 sig_lines=55-55 doc=- sig=const SIDES: u32 = 0;
+56-58 Method <Point as Shape>::area parent=Point pub=false test=false ord=0 sig_lines=56-56 doc=- sig=fn area(&self) -> f64
+62-64 Method <Pair as From<T>>::from parent=Pair pub=false test=false ord=0 sig_lines=62-62 doc=- sig=fn from(_: T) -> Self
+68-68 Method Remote::elsewhere parent=- pub=false test=false ord=0 sig_lines=68-68 doc=- sig=fn elsewhere()
+71-76 Function free parent=- pub=true test=false ord=0 sig_lines=71-74 doc=- sig=pub fn free( a: u8, b: u8, ) -> u8
+79-79 Function platform parent=- pub=false test=false ord=0 sig_lines=79-79 doc=- sig=fn platform()
+82-82 Function platform parent=- pub=false test=false ord=1 sig_lines=82-82 doc=- sig=fn platform()
+85-85 Struct outer::Inner parent=- pub=true test=false ord=0 sig_lines=85-85 doc=- sig=pub struct Inner;
+88-88 Method outer::Inner::go parent=outer::Inner pub=true test=false ord=0 sig_lines=88-88 doc=- sig=pub fn go()
+92-92 Function outer::deeper::leaf parent=- pub=true test=false ord=0 sig_lines=92-92 doc=- sig=pub fn leaf()
+107-107 Function top_level_test parent=- pub=false test=true ord=0 sig_lines=107-107 doc=- sig=fn top_level_test()
+113-113 Function tests::helper parent=- pub=false test=true ord=0 sig_lines=113-113 doc=- sig=fn helper()
+116-116 Function tests::async_case parent=- pub=false test=true ord=0 sig_lines=116-116 doc=- sig=async fn async_case()
+has_test_marker=true
