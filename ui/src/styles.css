@@ -33,7 +33,18 @@ body {
   height: 100%;
 }
 
+/* The full-window input surface under the panels (#12). Panels come later
+   in the document, so they sit above it and keep their own pointer events. */
+.input-surface {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
 .over-scene {
+  pointer-events: none;
   position: absolute;
   top: 16px;
   left: 50%;
@@ -74,4 +85,13 @@ body {
 
 .quiet {
   color: var(--quiet-text);
+}
+
+.bench-status {
+  left: 50%;
+  top: auto;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: min(640px, calc(100% - 64px));
+  background: var(--panel-opaque);
 }

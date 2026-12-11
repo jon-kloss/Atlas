@@ -15,15 +15,22 @@ path = "src/main.rs"
 tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
+anyhow = "1.0.105"
+atlas-bench = { path = "../atlas-bench" }
 atlas-layout = { path = "../atlas-layout" }
 atlas-render = { path = "../atlas-render" }
+atlas-scene = { path = "../atlas-scene" }
+getrandom = "0.3.4"
 glam = "0.34.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 # `unstable` enables the multiwebview API (`Window::add_child`) used by the
 # default "child" layering mode; see src/shell.rs.
 tauri = { version = "2.13.0", features = ["unstable"] }
+# The opt-in WebSocket input transport (#12): a blocking server on one thread.
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
 [dev-dependencies]
-serde_json = "1.0.157"
 
 [lints]
 workspace = true

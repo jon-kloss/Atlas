@@ -3,12 +3,14 @@
 use crate::Suite;
 
 pub mod index;
+pub mod input;
 pub mod selftest;
 
 /// Every registered suite.
 pub fn all() -> Vec<&'static dyn Suite> {
     vec![
         &index::Index,
+        &input::Input,
         &selftest::SelfTest,
         // New suites: add one line here, e.g. `&frame::Frame,`.
     ]

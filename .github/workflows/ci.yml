@@ -53,6 +53,9 @@ jobs:
         working-directory: ui
       - run: pnpm build
         working-directory: ui
+      # Input record encoder against the fixture the Rust decoder also reads (#12).
+      - run: pnpm test
+        working-directory: ui
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace

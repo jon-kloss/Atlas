@@ -1,9 +1,13 @@
 // M0 overlay check (#11): two sample panels and a line of text drawn by the
 // webview over the natively rendered map. The map itself is never drawn here.
+// Input that lands outside the panels goes to the map (#12).
+
+import { InputSurface } from "./input/InputSurface";
 
 export function App() {
   return (
     <main className="overlay">
+      <InputSurface />
       <p className="over-scene">
         Text drawn by the webview directly over the native scene
       </p>

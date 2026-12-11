@@ -3,10 +3,13 @@
 //! The map is never drawn inside the webview.
 //!
 //! Everything that can be decided without a window (argument parsing, the
-//! orbit, the scene, the overlay-check report) lives in plain modules with
-//! unit tests. [`run`] holds the Tauri glue, which needs a display.
+//! orbit, the scene, the overlay-check report, input forwarding and its
+//! measurement) lives in plain modules with unit tests. [`run`] holds the
+//! Tauri glue, which needs a display.
 
 mod args;
+mod city;
+pub mod input;
 mod orbit;
 mod overlay_check;
 mod scene;

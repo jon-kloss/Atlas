@@ -48,7 +48,7 @@ The release executable without an installer is `target/release/atlas-app` (`atla
 | `--layering content` | The webview is the window's content and the map's surface is attached to the window afterwards |
 | `--no-orbit` | Keep the camera still |
 
-The camera turns once around the city every 90 seconds so compositing can be judged in motion. There is no input forwarding yet (#12): dragging or scrolling over the map does nothing.
+The camera turns once around the city every 90 seconds so compositing can be judged in motion, until the first forwarded input (#12) takes over; see [`input-run.md`](input-run.md) for the controls.
 
 ## What to look for
 

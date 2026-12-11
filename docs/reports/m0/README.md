@@ -18,7 +18,7 @@ cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>]
 
 ## Contents
 
-The schema lives in `crates/atlas-bench/src/report.rs` (`schema_version` 1): commit, suite, host label, start time (UTC), OS, CPU, cores and memory, optional GPU and surface facts, suite parameters, measurements (value, unit, optional budget, optional statistics, verdict) and notes. Percentiles use the nearest-rank method.
+The schema lives in `crates/atlas-bench/src/report.rs` (`schema_version` 2): commit, suite, host label, start time (UTC), OS, CPU, cores and memory, optional GPU and surface facts, suite parameters, measurements (value, unit, optional budget, optional statistics, verdict, optional error bound) and notes. Percentiles use the nearest-rank method. Verdicts are `pass`, `fail`, `no_budget` and, since version 2, `inconclusive`: a value whose error bound straddles the limit (#12).
 
 ## Exit code
 
@@ -52,3 +52,7 @@ Walks, hashes, parses with tree-sitter and runs one symbol query per parsed file
 ### What is in the report
 
 Parameters: the repository folder's base name only, its `git rev-parse HEAD`, thread count, cold flag, run id, file and byte counts. Measurements: `index_total_s`, `walk_hash_s`, `parse_s`, `budget_share`, `files` (walk entries: includes symlinks and unreadable files), `files_parsed`, `files_skipped` (no grammar in M0: C++ and other languages; over 2 MB; symlinks), `bytes`, `bytes_parsed`, `symbols`, `mb_per_s` (parsed bytes over `parse_s`), `files_with_errors` (the tree has error nodes; the file still yields the symbols that parsed), `parse_timeouts` (5 s per file limit), `read_errors`, `walk_errors`. No file content, file name or full path is written.
+
+## `input` suite (M0 gate: forwarded input within 4 ms)
+
+Runs inside the shell, not in `atlas-bench`, because it needs the webview: `atlas-app --bench input --host-label <label>` writes `<label>-input.json`. Steps, options, what the report holds and what to check by hand: [`input-run.md`](input-run.md).
