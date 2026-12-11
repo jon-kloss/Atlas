@@ -1,6 +1,6 @@
 # Codebase context for language models: research and a plan for Atlas
 
-Issue #54. Research and design only. Written 11 December 2026.
+Issue #54. Research and design only. Written 11 December 2026. Sources first read only as excerpts were checked against the primary pages and papers on 11 December 2026 (issue #149). Section 13 lists every correction, what it touches, and the important work added since. Text changed by that check is marked *(corrected, 13)*, and newly added work is marked **[new]**.
 
 Nothing here changes the SDD. Section 9 lists every place the plan would change or add to it, and section 10 the questions for Jon. Both need Jon's decision before stories are cut.
 
@@ -11,20 +11,21 @@ Nothing here changes the SDD. Section 9 lists every place the plan would change 
 **What the field has learned.**
 
 - No retrieval method wins alone. Measured results point the same way:
-  - Plain keyword search (BM25) with identifiers split into words is competitive for code-to-code lookups.
-  - Embeddings help most when a person asks in plain language.
+  - Plain keyword search (BM25) over whole words is competitive for code-to-code lookups. *(corrected, 13: the study behind this did not split identifiers.)*
+  - Embeddings help most when a person asks in plain language, but only with stronger encoders, and the gap shrinks inside an agent loop that rewrites queries. *(corrected, 13)*
   - Combining the two beats either one.
-  - A cheap graph built by static analysis (imports, calls) adds a steady few points to finding the right code. Graphs or summaries written by a model cost far more to build and show no clear extra gain.
+  - A cheap graph built by static analysis (imports, calls) has added roughly 2–14 points to finding the right code in published tests. It helps most when its neighbours are shown inside ordinary search results. Offered as a separate tool, it has sometimes done worse than plain grep with strong models, and an independent study found no gain from it once an embedding tool was present. The one direct comparison of a model-built graph (a small study) found it 9–21x more expensive end to end and no better. Evidence on model-written summaries is too thin to judge. *(corrected, 13)*
 - Shipping tools converged on an agent loop: the model calls search, read and structure tools step by step, instead of receiving one big retrieved blob.
-  - Sourcegraph dropped embeddings for keyword search plus a code graph, for scale and upkeep.
+  - Sourcegraph dropped embeddings (February 2024) for keyword search ranked by an adapted BM25 plus other signals. Its stated reasons were privacy (code sent to a third party), upkeep and scale. *(corrected, 13)*
   - Cognition trained small, fast search agents.
   - Claude Code, Codex CLI, Gemini CLI, Cline and Zed use no code index at all.
   - GitHub kept embeddings as one tool among several.
-  - Cursor measured grep plus semantic search beating either alone (November 2025). Then, in mid-2026, its staff said it was phasing semantic indexing out in favour of a local regex index. It published no numbers for the change, and I saw this only in excerpts.
+  - Cursor measured that adding semantic search to grep beat grep alone (November 2025). It added a local regex index ("Instant Grep") from November 2025, and its March 2026 post still treats semantic indexes as current. Forum replies said to report a phase-out in mid-2026 could not be opened, and no official Cursor page says so. *(corrected, 13)*
   - In 2026 several vendors began selling their context engine as an MCP server any agent can call.
 - Long context windows do not remove the need to choose. Every independent benchmark shows quality falling as input grows.
   - Even small test repositories are too big to paste: tokio's source is about 1.6 million tokens. A bare list of django's functions and classes is about 310,000.
-- Context files: measured studies (2026) found model-written AGENTS.md files do not help coding agents and add cost. Short, human-written ones help a little.
+- Context files: measured studies (2026) found that AGENTS.md files do not generally improve coding-agent success and raise cost. Model-written ones slightly lower success. Human-written ones gave a small gain that was not statistically significant. Repository overviews in them did not help. *(corrected, 13)*
+- **[new]** The first independent, controlled tests of code-structure tools for agents appeared in 2026 (3.10). They are mixed to negative on cost: one popular code-graph MCP server raised agent cost by 8–28% with no gain in success.
 - The current MCP version (2026-07-28) is stateless and deprecates sampling. The official Rust SDK supports it.
 - No defence stops prompt injection completely. Read-only tools with no way to send data out remove the worst case.
 
@@ -69,9 +70,9 @@ Every result carries node ids, so every answer is also a picture on the map.
 
 **What I am unsure of.**
 
-- This session's network blocked arxiv.org, huggingface.co and most vendor blogs. About half the sources were read only as search-engine excerpts, and they are marked as such. Numbers from those excerpts should be checked against the papers before a decision rests on one of them.
-- No study measures how retrieval quality falls as repository size grows.
-- No independent study shows that a code-intelligence MCP server improves agent results. Atlas must measure this, not claim it.
+- This session's network blocked arxiv.org, huggingface.co and most vendor blogs. About half the sources were read only as search-engine excerpts. A follow-up session (issue #149) checked them against the primary pages. Section 13 gives the results. Sources it still could not open remain tagged and are listed there.
+- No study measures how retrieval quality falls as repository size grows. The #149 check found none either.
+- No independent study shows that a code-intelligence MCP server improves agent results. The independent controlled tests found since (3.10) show none, and one shows higher cost. Atlas must measure this, not claim it.
 - The full-text index on `linux` may break the 15% disk budget. I measured the index alone at 2.8% to 18.7% of source size, depending on settings.
 
 ---
@@ -90,6 +91,7 @@ Every result carries node ids, so every answer is also a picture on the map.
 10. Open questions for Jon
 11. Measurements made for this document
 12. Sources
+13. Corrections after verification (issue #149)
 
 ---
 
@@ -115,13 +117,17 @@ These hosts worked: github.com, raw.githubusercontent.com, crates.io, anthropic.
 - **[excerpt]**: seen only through search-engine excerpts of the primary page. Treat the numbers as reported by the author, relayed by excerpt, and not checked on the page.
 - **[vendor]**: measured by the company selling the product, on its own test set.
 - **[measured]**: a number from a stated benchmark by a non-vendor author. I did not reproduce it.
+- **[opened 2026-12-11]**: a source first tagged [excerpt] and since read at the primary page or paper by the #149 check. The numbers the text takes from it were checked there, and section 13 records any that were corrected.
+- **[not opened: host]**: the #149 check could not reach the primary page either, for the reason given. The claim stays as reported by excerpt and is unverified.
+
+**Verification pass (issue #149, 2026-12-11).** A second session could reach arxiv.org, huggingface.co, aclanthology.org and most vendor sites. It opened 88 of the 104 excerpt-only sources, counting each paper or page separately. Some vendor hosts were still refused or redirected to refused hosts: cognition.ai (redirects to cognition.com), github.blog (redirects to blog.github.com), devin.ai, jxnl.co, qodo.ai, cline.bot, forum.cursor.com, ahrefs.com, epoch.ai, ai.google.dev, invariantlabs.ai and cyberark.com. Section 13 gives the counts and every correction.
 
 **Spot checks I made myself, on primary sources:**
 
 - the MCP 2026-07-28 changelog (stateless protocol; sampling, roots and logging deprecated);
 - the current `rmcp` version on crates.io.
 
-Before stories are cut from section 8, the [excerpt] numbers that decisions rest on should be checked against the papers. That needs arxiv.org allowed in the environment, or a session that can reach it (open question Q10). The decisions that rest most on excerpts are the embeddings gate (section 5.7) and the eval design (section 6).
+Before stories are cut from section 8, the [excerpt] numbers that decisions rest on should be checked against the papers. That needs arxiv.org allowed in the environment, or a session that can reach it (open question Q10). The decisions that rest most on excerpts are the embeddings gate (section 5.7) and the eval design (section 6). *(Done by issue #149: see section 13.)*
 
 ---
 
@@ -169,27 +175,27 @@ So everything an LLM would need, beyond file names and definition names, is stil
 | Tool | Index | Retrieval at question time | Public lesson |
 | --- | --- | --- | --- |
 | Claude Code (Anthropic) | None precomputed. `CLAUDE.md` files are loaded up front. Optional language-server plugins (2026) | Agentic: glob, grep and read tools in a loop; sub-agents return short summaries; compaction keeps recent files | Anthropic recommends "just in time" retrieval with lightweight identifiers (paths, queries) over pre-loading [opened, 2025-09-29]. See also 3.1.1 |
-| Cursor | Until 2026: Merkle-tree sync of file hashes; chunks embedded; vectors stored remotely. From 2026: a local sparse n-gram regex index ("Instant Grep") | Agent with grep (and, until 2026, semantic search) | Semantic search gave +12.5% average accuracy on an internal "Context Bench" and +0.3% code retention in an A/B test. Grep plus embeddings beat either alone [vendor, excerpt, 2025-11-06]. Regex from 16.8 s to 13 ms on a monorepo [vendor claim, excerpt, 2026-03-23]. Semantic indexing phased out mid-2026, with no numbers published [staff forum posts, excerpt] |
+| Cursor | Merkle-tree sync of file hashes; syntactic chunks embedded; vectors stored on Cursor's servers. Since November 2025, also a local sparse n-gram regex index ("Instant Grep", beta in Cursor 2.1) built on the user's machine | Agent with grep and semantic search | Adding semantic search to grep gave 12.5% higher average accuracy (6.5–23.5% by model) on the internal "Cursor Context Bench". In an A/B test over all agent requests, code retention rose 0.3% (2.6% on codebases of 1,000 files or more). Semantic search alone was not tested [vendor, opened 2026-12-11, 2025-11-06]. In example runs on chromium, single grep calls fell from about 11–18 s to under 35 ms. These come from an illustrative chart, not a benchmark [vendor, opened 2026-12-11, 2026-03-23]. A mid-2026 phase-out of semantic indexing is reported only in forum replies [not opened: forum.cursor.com], and no official Cursor page says so *(corrected, 13)* |
 | Aider | Tree-sitter `tags.scm` definitions and references per file, cached by modification time | A **repository map**: a file graph ranked by personalised PageRank, weighted towards identifiers mentioned in the chat, then cut to a token budget by binary search | No published precision numbers. It is a heuristic that works well in practice [opened: `repomap.py`] |
-| Sourcegraph Cody / Amp | Cody: keyword search (adapted BM25) plus a code graph over Sourcegraph's search index. Embeddings were removed in about 2024 | Cody: retrieval then ranking. Amp: sub-agents (search, "Oracle", "Librarian") | Embeddings were dropped for a system that scales to many large repositories and needs little upkeep. Search-based context "works as well as embeddings" [claim, excerpt]. Retrieval recall from MCP rose 0.120 to 0.272 while task reward did not move [vendor, excerpt] |
-| GitHub Copilot | Remote semantic index for GitHub-hosted repositories; "external ingest" uploads other workspaces | Semantic search when the agent needs it; text search until the index is ready | New embedding model (September 2025): +37.6% retrieval quality, about 8x smaller index in memory [vendor, excerpt]. Reads `copilot-instructions.md`, `AGENTS.md` and, since 2026, `CLAUDE.md` |
-| Windsurf / Cognition (Devin Desktop since June 2026) | Earlier: embeddings plus "Riptide" retrieval | SWE-grep: small models trained with reinforcement learning, up to 8 parallel grep, glob and read calls per turn, at most 4 turns | Matches frontier models at finding code "an order of magnitude" faster [vendor, excerpt, 2025-10-16]. Argues embedding retrieval can be "counterproductive" |
-| Augment | Per-user real-time embedding index; quantised vectors for 100M-line codebases | Context Engine, also sold over MCP since February 2026 | Their SWE-bench agent did well with grep and find; embeddings become essential at large scale (talk, September 2025) [excerpt]. +70–80% quality on 300 Elasticsearch pull requests with their MCP [vendor, excerpt, one repository] |
-| Greptile | Code graph plus embeddings of plain-language summaries of code | Since v3 (November 2025): an agentic review loop | Query-to-code similarity 0.728 against query-to-description 0.815: embed descriptions, not raw code [vendor, small experiment, excerpt] |
-| JetBrains Context (2026) | Organisation-wide incremental embedding index | MCP and command line; returns locations, not code | Up to 68% fewer agent runs and 48% lower cost on 205 SWE-bench tasks plus internal tasks [vendor, excerpt] |
-| Qodo | Context engine; Qodo-Embed models | Agentic deep-research | DeepCodeBench: 1,144 pull-request-mined questions. Fact recall: Qodo about 76–80%, Codex 74%, Claude Code 64% [vendor, excerpt] |
-| DeepWiki / Codemaps (Cognition) | Generated wiki pages per repository, hosted | MCP tools: `read_wiki_structure`, `read_wiki_contents`, `ask_question` | No public description of how pages are generated [excerpt] |
+| Sourcegraph Cody / Amp | Cody: keyword search ranked by an adapted BM25 "alongside other signals" over Sourcegraph's search index. Embeddings were removed in February 2024. Cody reaches end of life on 2027-01-31, and Amp is now a separate company **[new]** | Cody: retrieval then ranking. Amp: sub-agents ("Oracle", "Librarian": not found on any page opened) | Embeddings were dropped for three stated reasons: code had to be sent to a third party, upkeep for administrators, and the cost of vector search beyond 100,000 repositories [opened 2026-12-11]. On 288 tasks mined from merged pull requests, Sourcegraph's MCP server raised file recall from 0.120 to 0.272 while task reward was "effectively unchanged". About 74% of the tasks could be solved with grep alone [vendor, opened 2026-12-11, 2026-07-31] *(corrected, 13)* |
+| GitHub Copilot | Remote semantic index for GitHub-hosted repositories. "Semantic indexing for non-GitHub repositories" uploads workspace files to GitHub (VS Code only, off by default for organisations) | Semantic code search "when appropriate", for when the agent does not know exact names [opened 2026-12-11] | New embedding model (September 2025): +37.6% retrieval quality, about 8x smaller index in memory [vendor; not opened: github.blog redirects to a refused host]. Reads `.github/copilot-instructions.md`, path-specific instruction files and `AGENTS.md`, or as an alternative one root `CLAUDE.md` or `GEMINI.md` (no date given) *(corrected, 13)* |
+| Windsurf / Cognition (Devin Desktop since June 2026) | Earlier: embeddings plus "Riptide" retrieval | SWE-grep: small models trained with reinforcement learning, up to 8 parallel grep, glob and read calls per turn, at most 4 turns | Matches frontier models at finding code "an order of magnitude" faster [vendor, 2025-10-16]. Argues embedding retrieval can be "counterproductive" [not opened: cognition.ai redirects to a refused host; devin.ai refused] |
+| Augment | Per-user real-time embedding index, kept on Augment's servers and updated within seconds, using its own models rather than generic embeddings. Quantised vector search for 100M-line codebases: 8x less memory, search under 200 ms [vendor, opened 2026-12-11] | Context Engine, also offered over MCP since 6 February 2026, locally or hosted [opened 2026-12-11] | Augment's own SWE-bench agent found grep and find sufficient there, and says embedding tools are critical in practice for vague questions and large codebases [opened 2026-12-11: Augment post, 2025-03-31]. With their MCP: +30–80% quality on 300 Elasticsearch pull requests × 3 prompts (+71% Cursor with Opus 4.5, +80% Claude Code with Opus 4.5, +30% Cursor with Composer-1). The grader is not stated [vendor, opened 2026-12-11, one repository] *(corrected, 13)* |
+| Greptile | Agentic review with codebase search (the "code graph plus summary embeddings" architecture was not found on the pages opened) | Since v3 (November 2025): an agentic review loop [opened 2026-12-11] | Query-to-code similarity 0.728 against query-to-description 0.815: embed descriptions, not raw code. Function-level chunks also scored above whole files [vendor, a single worked example (n=1), opened 2026-12-11] *(corrected, 13)* |
+| JetBrains Context (2026) | Organisation-wide incremental semantic index. JetBrains says it does not store source code on its servers | Command line (`jbcontext`) and agent hooks. MCP and "returns locations, not code" were not found on the announcement page | Over 205 SWE-bench tasks, 175 production-monorepo tasks and 1,953 code-localisation tasks: up to 68% fewer agent turns, 59% lower latency and 48% lower cost [vendor, opened 2026-12-11, 2026-07-21] *(corrected, 13)* |
+| Qodo | Context engine; Qodo-Embed models | Agentic deep-research | DeepCodeBench: 1,144 pull-request-mined questions. Fact recall: Qodo about 76–80%, Codex 74%, Claude Code 64% [vendor; not opened: qodo.ai refused. The Hugging Face dataset card gives neither the count nor the method] |
+| DeepWiki / Codemaps (Cognition) | Generated wiki pages per repository, hosted | MCP tools: `read_wiki_structure`, `read_wiki_contents`, `ask_question` | No public description of how pages are generated [not opened: cognition.ai redirects to a refused host] |
 
 **What the table says:**
 
 - Every serious tool ends in an agent loop over search and read tools.
 - The argument is about which tools that loop gets: grep only, grep plus embeddings, or grep plus a graph.
-- The vendors that measured on their own data found a hybrid best (Cursor in 2025, GitHub). The vendors that dropped embeddings did so for scale and operating cost, not quality (Sourcegraph). Others replaced them with faster agents (Cognition), or with a fast grep index as models improved (Cursor in 2026, unmeasured in public).
-- Sourcegraph's result is a warning for Atlas: better retrieval recall did not by itself raise task success.
+- The vendors that measured on their own data found a hybrid best (Cursor in 2025, GitHub). Sourcegraph dropped embeddings for privacy, upkeep and scale, not quality. Others replaced them with faster agents (Cognition). Cursor added a fast local grep index, and whether it then dropped semantic search is unconfirmed (see the table). *(corrected, 13)*
+- Sourcegraph's result is a warning for Atlas: better retrieval recall did not by itself raise task success. Sourcegraph reads this as a property of a task mix in which three quarters of tasks were solvable with grep. The gain would show, if anywhere, on tasks that are hard to find by grep.
 
 ### 3.1.1 Claude Code, Cursor, Aider, Cline, Continue, Zed, Codex and Gemini CLI
 
-These tools were read in their own repositories where possible: Aider, Codex, Gemini CLI, Continue, Zed, Cline [opened]. Cursor and Cline's blogs were read through excerpts only.
+These tools were read in their own repositories where possible: Aider, Codex, Gemini CLI, Continue, Zed, Cline [opened]. Cursor's blog was opened in the #149 check. Cline's blog could still not be opened.
 
 - **Claude Code** [opened, code.claude.com docs]:
   - No code index.
@@ -197,11 +203,11 @@ These tools were read in their own repositories where possible: Aider, Codex, Ge
   - The docs advise keeping each file under 200 lines.
   - Auto-compaction near the limit. Tool definitions load only when needed.
   - Optional 2026 plugins add a read-only language-server tool (definitions, references, diagnostics). They need the language server on the user's path, which means running project tooling.
-  - Its creator is widely quoted as saying early versions used a local vector database and "agentic search generally works better" [excerpt]. No eval is published.
+  - Its creator is widely quoted as saying early versions used a local vector database and "agentic search generally works better". No eval is published. [Not found: the #149 check found no primary source on a reachable host. The quote is unverified.]
 - **Cursor:**
   - See the table above.
-  - Index reuse across teammates' clones by simhash over the Merkle tree: p99 time to index from 4.03 h to 21 s [vendor, excerpt, 2026-01-27].
-  - The 2026 reversal to "Instant Grep" is reported only in staff forum replies [excerpt]. It is the most recent signal in the field, and it is not backed by published numbers.
+  - A new clone reuses a teammate's index, found by a similarity hash (simhash) of the Merkle tree. p99 time to first query fell from 4.03 h to 21 s [vendor, opened 2026-12-11, 2026-01-27]. *(corrected, 13: the metric is time to first query, not time to index.)*
+  - A 2026 reversal to "Instant Grep" is reported only in staff forum replies [not opened: forum.cursor.com]. Instant Grep itself shipped in November 2025. Cursor's March 2026 post says it will keep "optimizing … current approaches, including semantic indexes". No official source confirms the reversal. *(corrected, 13)*
 - **Aider** [opened: `repomap.py`, docs, 2023 blog]:
   - Tags from tree-sitter queries give definitions and references per file, cached by modification time in a SQLite cache.
   - The file graph has edges from referencing file to defining file. Each edge is weighted by the square root of the reference count, then by multipliers:
@@ -215,13 +221,13 @@ These tools were read in their own repositories where possible: Aider, Codex, Ge
   - Output is a per-file outline of definition lines with elision markers.
   - No published eval.
 - **Cline:**
-  - Its blog argues against indexing: chunks break code, indexes go stale, and embeddings are a second copy of the code [excerpt].
-  - Its current tools are read, search (ripgrep), commands, patching and web fetch, with no index [opened].
+  - Its blog argues against indexing: chunks break code, indexes go stale, and embeddings are a second copy of the code [not opened: cline.bot refused].
+  - Its current tools are read, search (ripgrep), commands, patching and web fetch, with no index [opened]. Its enterprise docs say it "doesn't index or embed the contents of your repositories" [opened 2026-12-11].
 - **Continue:**
   - The old `@Codebase` combined local embeddings (all-MiniLM-L6-v2 through transformers.js) with keyword search. It retrieved 25 results and kept the top 5.
   - Its docs now mark this "deprecated" and point to agent mode with search tools, rules files and MCP [opened]. No reason is published.
 - **Zed:**
-  - Removed its semantic index in 2024 to "redesign it from scratch" [excerpt], and has none today [opened].
+  - Removed its first semantic index in March 2024 (v0.128) to "redesign it from scratch". It rebuilt the index in April 2024, limited it to Zed staff in October 2024, and deleted the crate in September 2025 with no reason published [opened 2026-12-11: Zed's git history]. It has none today [opened]. *(corrected, 13)*
   - The agent has grep, find path, read, list, language-server diagnostics, terminal, sub-agents and web search.
   - It reads `AGENTS.md`, `.rules` and `CLAUDE.md`.
 - **Codex CLI** [opened: source]:
@@ -233,7 +239,7 @@ These tools were read in their own repositories where possible: Aider, Codex, Ge
 
 **Pattern:**
 - Every one of these now relies on agentic search plus instruction files.
-- Continue, Zed and (by staff report) Cursor removed or deprecated embedding indexes. Claude Code dropped one before launch.
+- Continue and Zed removed or deprecated embedding indexes. Cursor did too, by unverified forum report only. Claude Code is said to have dropped one before launch, which is also unverified. *(corrected, 13)*
 - Aider's ranked tree-sitter map is the one structural, model-free index still shipping in this group.
 - None of the claims that "agentic grep is enough" comes with a published eval. The only published numbers, Cursor's in 2025, favoured adding semantic search.
 
@@ -250,80 +256,92 @@ These tools were read in their own repositories where possible: Aider, Codex, Ge
   Atlas can import an index the user made (SDD 18.3 already says "if an index file is present"). It must never run an indexer itself.
 - **GitHub stack-graphs** was archived on 2025-09-09 and is unsupported [opened]. `tree-sitter-graph` is dormant (last release December 2024). Neither is a base for Atlas's resolver.
 - **`tree-sitter-tags`** 0.27.2 moves in lockstep with `tree-sitter` 0.27.2 [opened], the version `atlas-parse` already uses. Tags queries are the cheapest source of definition and reference sites, and the base of Aider's map.
-- **Glean** (Meta, BSD) and **Kythe** (Google) store typed facts and cross-references, but both are build-driven. Joern's code property graph (Apache-2.0) suits security analysis. CodeQL's licence forbids private-code use without a paid GitHub licence [excerpt], so it is not usable.
-- **Resolution without a compiler** [excerpt]:
-  - PyCG: about 99% precision and 70% recall on Python call graphs.
-  - JavaScript studies: high precision, recall falling on dynamic features.
+- **Glean** (Meta, BSD) and **Kythe** (Google) store typed facts and cross-references, but both are build-driven. Joern's code property graph (Apache-2.0) suits security analysis. CodeQL's terms allow use only on OSI-licensed code (or for research and demos) unless the user holds a paid GitHub Advanced Security licence [opened 2026-12-11], so it is not usable.
+- **Resolution without a compiler** [opened 2026-12-11]:
+  - PyCG: 99.2% precision and 69.9% recall on Python call graphs, on the authors' own benchmarks. A later study (Jarvis) found that PyCG fails to scale to whole programs with their dependencies.
+  - JavaScript static call-graph tools: precision is mostly 90–99%. Recall varies widely by tool (49–91%), measured against the union of edges all tools found. Static tools miss calls made through eval and reflection. One tool's errors came from "shallow name-matching". *(corrected, 13)*
   - No study measures plain name matching against type-aware resolution across languages. Atlas's own SCIP comparison (SDD 18.3) will be the measurement.
 
 ### 3.3 Retrieval: what is measured
 
 **Lexical retrieval:**
-- SWE-bench's original BM25 baseline missed every relevant file in almost half the tasks at a 27K-token budget [excerpt, arXiv 2310.06770].
-- "Practical Code RAG at Scale" [excerpt, arXiv 2510.20609, Oct 2025]:
-  - BM25 with word-level identifier splitting was "the most effective and practical" for code-to-code completion, an order of magnitude faster than dense retrieval.
-  - For plain-language-to-code tasks (bug localisation), dense encoders consistently won, at about 100x the latency.
-- "Embeddings vs. Grep" [excerpt, arXiv 2611.20455, Nov 2026]:
-  - Much of the dense advantage on code benchmarks is an artefact of the setup: BM25 run over chunks instead of whole files, and queries missing the code's own identifiers.
-  - With whole-file BM25 and identifier expansion, BM25 matches dense retrieval.
-  - Fusing the two scored nDCG@10 0.609, against 0.550 for dense alone and 0.507 for BM25 alone.
-- Zoekt-style trigram indexes take about 3x the corpus on disk [excerpt]. My SQLite trigram measurement agrees (1.86x for the index alone, section 11).
+- SWE-bench's original BM25 baseline missed every relevant file in almost half the tasks at a 27K-token budget [opened 2026-12-11, arXiv 2310.06770].
+- On SWT-Bench Verified, BM25's top 30 files held the right file 87.7% of the time, at 3.4% precision. Top 1: 43.6% recall [opened 2026-12-11, SWE-Tester, arXiv 2601.13713]. *(moved and corrected, 13: this is a ranking cut-off, not evidence about repository size.)*
+- "Practical Code RAG at Scale" [opened 2026-12-11, arXiv 2510.20609, Oct 2025]:
+  - BM25 over plain words (punctuation removed, identifiers **not** split) was "the most effective and practical" for code-to-code completion, and an order of magnitude faster than dense retrieval. *(corrected, 13)*
+  - For bug localisation (plain language to code), hosted Voyage encoders clearly beat BM25 (nDCG 0.72 against 0.57) at about 100x the latency. The one open local encoder tested (E5-large) was only marginally ahead (0.59 against 0.57). The authors recommend BM25 over it as "about 40× faster". *(corrected, 13)*
+- "Embeddings vs. Grep" [opened 2026-12-11, arXiv 2611.20455, Nov 2026]:
+  - Much of the dense advantage on code benchmarks is an artefact of the setup: BM25 run over chunks instead of whole files, queries missing the code's own identifiers, and edited tests counted as relevant.
+  - Whole-file BM25 removed most of the dense lead, but not all of it: the encoder still led on Recall@10. When a language model first wrote likely identifiers into the query, BM25 matched or beat dense retrieval in every Python pool. Model-free identifier splitting was not tested. *(corrected, 13)*
+  - Fusing the two scored nDCG@10 0.609, against 0.550 for dense alone and 0.507 for BM25 alone, on development data. On held-out repositories (preregistered) the figures were 0.551, 0.533 and 0.432. The encoder was jina-code-embeddings-0.5b, which is not permissively licensed. *(corrected, 13)*
+  - Inside a SWE-agent, the search tool (grep, lexical index or dense index) moved results by about 0.04 at most, while the choice of model moved them from 0.03 to 0.30.
+  - The authors' guideline: keep dense retrieval and fuse it with whole-file BM25.
+- Zoekt indexes take about 3x the corpus on disk (3.5x per shard in practice), of which about 2x is the index and 1x a copy of the content [opened 2026-12-11, Zoekt design doc]. My SQLite trigram measurement is close to the index-only figure (1.86x, section 11).
 
 **Embeddings:**
 - Code-specific models are now small enough for a laptop, and some are permissively licensed (table in 5.7).
 - The CoIR benchmark's numbers differ between its own leaderboard and MTEB's copy, so cross-model comparisons are loose [opened: CoIR README].
-- Embeddings "degrade sharply" on issue-to-code localisation compared with classic code search, and recover with fine-tuning [excerpt, CORE-Bench, arXiv 2606.11864].
-- A call-graph-aware dense retriever added at least 15 points of recall at repository level [excerpt, CoRet, arXiv 2505.24715].
+- Embeddings "degrade sharply" on issue-to-code localisation compared with classic code search, and recover with fine-tuning [opened 2026-12-11, CORE-Bench, arXiv 2606.11864]. Its table (average nDCG@10, issue-to-edit localisation; second figure one level coarser):
+  - BM25 over chunks: 13.0 / 20.5
+  - CodeRankEmbed: 12.1 / 22.5
+  - Qwen3-Embedding-0.6B: 17.0 / 32.6
+  - Fine-tuned Qwen3-0.6B: 26.5 / 44.5
+
+  The permissive model this document lists first does no better than BM25 here; Qwen3-Embedding-0.6B does.
+- A dense retriever fine-tuned for repository retrieval (CoRet) gained at least 15 points of recall over off-the-shelf models. Its call-graph context added only 0–6 of those points [opened 2026-12-11, arXiv 2505.24715]. *(corrected, 13)*
+- **[new, same check]** Reranking BM25's top 30 with Qwen3-Embedding-0.6B raised test-file recall@1 from 27.2% to 46.6% [opened 2026-12-11, SWE-Tester, arXiv 2601.13713].
 
 **Chunking:**
-- AST-based chunking (cAST) gives +4.3 Recall@5 over fixed line chunks [excerpt, arXiv 2506.15655].
-- An independent study of 864 settings found cAST and a sliding window comparable, function-only chunks worst, and context length mattering more than chunk shape [excerpt, arXiv 2605.04763].
+- AST-based chunking (cAST) gained 1.8–4.3 recall points over line chunks on code-to-code retrieval, but only 0.7–1.1 on plain-language-to-code (SWE-bench) [opened 2026-12-11, arXiv 2506.15655]. *(corrected, 13)*
+- An independent study of 864 settings (code completion) found cAST and a sliding window comparable, function-only chunks worst, and context length mattering more than chunk shape [opened 2026-12-11, arXiv 2605.04763]. Function chunks lose partly because they drop module-level code.
 
 **Rerankers:**
 - On code, a small reranker made results worse: Qwen3-Reranker-0.6B scored 73.42, below the 75.41 of its own embedding first stage. The 4B and 8B rerankers gained about 6 points [opened: Qwen3-Embedding README].
 
-**Graph-based retrieval:**
-- Static graphs from AST, imports and calls give consistent single-digit-point gains in localisation [excerpt]:
-  - RepoGraph +2.3 points resolved on SWE-bench Lite;
-  - LocAgent 92.7% file-level accuracy;
-  - OrcaLoca 83% file match;
-  - LARGER +12–14 file Acc@5 from graph expansion inside a grep-style agent.
-- Graphs built by a model cost about 70x more to index in one small test, with no clear gain [excerpt, arXiv 2601.08773].
+**Graph-based retrieval** [opened 2026-12-11]:
+- Static graphs from AST, imports and calls gave gains of a few points over the same model without the graph, and larger ones in one 2026 study:
+  - RepoGraph: +2.0 to +2.7 points resolved on SWE-bench Lite across four frameworks (for example Agentless with GPT-4o, 27.3 to 29.7);
+  - LocAgent: 94.2% file Acc@5 on SWE-bench Lite with Claude-3.5, about 4 points above non-graph agents on the same model (92.7% with a fine-tuned 32B open model);
+  - OrcaLoca: 83.3% file match with Claude 3.5 Sonnet, about 4.7 points above Agentless on the same model;
+  - LARGER: +12 to +14 file Acc@5 on LocBench (+6 to +10 on MuLocBench) over the strongest grep-based agent on the same model. In its table with GPT-5.2, the agents with a separate graph tool (LocAgent, CoSIL) scored below plain grep agents such as Codex. The authors conclude that graph evidence "helps only when delivered through a compact interface inside the agent's existing lexical loop". *(corrected, 13: the first pass presented levels as gains and called the gain "consistent".)*
+- In one small single-author study (3 Java repositories, 15 questions each), a model-built graph took 40–70x longer to build than an AST graph and cost 9–21x more end to end. It skipped files and answered no better (13/15 against 15/15). The AST graph beat no graph (15/15 against 6/15) [arXiv 2601.08773]. *(corrected, 13)*
+- **[new, same check]** In LocAgent's own table, embedding retrieval beat BM25 clearly on file Acc@5 (CodeRankEmbed 84.7 against BM25 61.7).
 - I found no measured evaluation of Microsoft GraphRAG on code.
 
-**Hierarchical summaries:**
-- RAPTOR's large gain is on prose.
+**Hierarchical summaries** [opened 2026-12-11]:
+- RAPTOR's large gain is on prose (+20% absolute on QuALITY with GPT-4).
 - On code, results come from one team each:
-  - Code-Craft: up to +27 points top-1 on one codebase [excerpt].
-  - RepoUnderstander: +18.5% relative [excerpt].
+  - Code-Craft: up to +27 points top-1 on one codebase. The test queries were generated by a model from the system's own summaries, and the baseline embedded raw code, so the setup favours summaries.
+  - RepoUnderstander (now titled "Alibaba LingmaAgent"): +18.5% relative, which is +3.3 points absolute (21.3% against 18.0% resolved on SWE-bench Lite), at $3.99 against $2.51 per issue.
 - The evidence is thin, and the cost grows with repository size.
 
 **Agentic search against a precomputed index:**
-- "Deep Agentic Search" on repository question answering (SWE-QA): a semantic index scored 65.2% against 46.2% for a grep sub-agent, at under half the cost per correct answer. 42% of agent failures happened at the hand-off between planner and sub-agent [excerpt, arXiv 2608.01507].
-- ContextBench (1,136 tasks): agents over-retrieve, and often look at the right code without using it [excerpt, arXiv 2602.05892].
-- CodeRAG-Bench: retrieval gains on repository-level tasks are "rather limited" [excerpt].
-- The evidence is mixed. Question answering leans towards a precomputed index; localisation leans towards agents that have structure tools.
+- "Deep Agentic Search" on repository question answering (SWE-QA, Python, 4 models): a flat agent with a vector index beat a planner that hands search to a grep sub-agent, 65.2% against 46.2%, at less than half the pooled cost per correct answer. The gap was 6–50 points by model and narrowed in larger repositories. 41.8% of the sub-agent design's failures happened at the hand-off, mostly silently. The study does **not** compare an index against grep in the same agent design [opened 2026-12-11, arXiv 2608.01507]. *(corrected, 13)*
+- ContextBench (1,136 tasks, 66 repositories, 8 languages): agents favour recall over precision, and often look at the right code without using it. More complex retrieval scaffolds did not consistently beat a simple baseline [opened 2026-12-11, arXiv 2602.05892].
+- CodeRAG-Bench: retrieving from the web (StackOverflow, tutorials) adds little on repository-level tasks. Retrieving from the repository itself improved GPT-4o on SWE-bench by 21 points [opened 2026-12-11, arXiv 2406.14497]. *(corrected, 13: the first pass applied the "rather limited" quote to repository retrieval.)*
+- The evidence is mixed. Question answering leans towards a precomputed index, but the main study confounds index and agent design. Localisation leans towards agents that have structure tools inside their search loop.
 
 **Repository size:**
-- I found **no study** of retrieval recall against the number of files. This is the largest gap.
-- Engineering evidence: trigram indexes scale to all of GitHub (Blackbird: 25 TB index) [excerpt].
-- BM25 precision collapses as k grows: 3.4% at top-30 [excerpt, arXiv 2601.13713].
+- I found **no study** of retrieval recall against the number of files. This is the largest gap. The #149 check found none either.
+- Engineering evidence: trigram indexes scale to all of GitHub (Blackbird: 25 TB index) [not opened: github.blog redirects to a refused host].
+- (The BM25 "3.4% at top-30" figure that stood here moved to Lexical retrieval, because it does not concern repository size.)
 
 ### 3.4 The model side
 
 **Long context** (measured):
-- Accuracy dips for text in the middle of the input ("Lost in the Middle").
+- Accuracy dips for text in the middle of the input ("Lost in the Middle", TACL 2024) [opened 2026-12-11].
 - Only about half of the models tested handle their claimed 32K length (RULER) [opened].
 - When the needle shares little wording with the question, 10 of 12 models fall below half their short-context score at 32K (NoLiMa) [opened].
-- Near-miss distractors hurt more than noise (Chroma, "Context Rot", 2025) [excerpt].
-- The best vendor number for 2026 is 76% on an 8-needle retrieval at 1M tokens (Claude Opus 4.6, February 2026) [vendor, opened]. That is still a quarter of needles missed.
+- Across 18 models at the same input length, topically similar distractors lower accuracy further than unrelated filler, and unrelated filler alone also lowers it (Chroma, "Context Rot", 2025) [opened 2026-12-11]. *(corrected, 13)*
+- On code, Claude 3.5 Sonnet fell from 29% to 3% as context grew towards 1M tokens (LongCodeBench) [opened 2026-12-11].
+- A 2026 vendor number: 76% on the 8-needle 1M-token variant of MRCR v2 (Claude Opus 4.6, February 2026; Sonnet 4.5 scored 18.5%) [vendor, opened]. MRCR reports an average match score, not a needle count, so it does not mean a quarter of needles are missed. It is still far from perfect. Whether it was the best 2026 number was not checked. *(corrected, 13)*
 - Code is full of near-miss distractors (similar names, overloads, copies), so pasting the repository is the wrong default even where it fits.
 
-**Prompt caching** [opened for Anthropic and the OpenAI cookbook; excerpt for Google]:
+**Prompt caching** [opened for Anthropic and the OpenAI cookbook; Google cookbook opened 2026-12-11, Google docs not opened]:
 - All three providers cache an exact prompt prefix.
 - Anthropic: up to 4 breakpoints, 5-minute or 1-hour lifetime, cache reads at 0.1x the input price or less on current models.
 - OpenAI: automatic from 1,024 tokens, 50–90% discount.
-- Gemini: implicit and explicit caches.
+- Gemini: automatic implicit caching of prefixes from 4,096 tokens on Gemini 4 models, which offer no explicit caches. Explicit caches exist only on older models [opened 2026-12-11: Google's Gemini cookbook on GitHub; not opened: ai.google.dev]. *(corrected, 13)*
 
 Consequence: a repository map placed first must be **byte-stable**: deterministic order, versioned, and not regenerated every turn. Compaction and editing earlier turns break the cache.
 
@@ -340,7 +358,10 @@ Consequence: a repository map placed first must be **byte-stable**: deterministi
   - paginate, filter and truncate with steering text;
   - give actionable error messages.
 - Claude Code caps tool responses at 25,000 tokens by default and warns above 10,000. It saves results over 50,000 characters to disk.
-- SWE-agent found search output listing only matching files works better than full context per match, and that a 100-line file window works best. Its search tools return at most 50 results [opened docs; ablation numbers not verified].
+- SWE-agent's ablation (SWE-bench Lite, GPT-4 Turbo) [opened 2026-12-11, arXiv 2405.15793]:
+  - search output listing matching files scored 18.0% resolved, against 12.0% for showing each match in context and 15.7% with no search tool;
+  - a 100-line file window scored 18.0%, against 14.3% for 30 lines and 12.7% for the full file;
+  - its search tools refuse to print more than 50 results and ask for a narrower query.
 
 ### 3.5 MCP and context files
 
@@ -350,6 +371,8 @@ Consequence: a repository map placed first must be **byte-stable**: deterministi
 - **Tools:** may declare an `outputSchema` and return `structuredContent`. They may return `resource_link` items the client can fetch later. Annotations include `readOnlyHint`. `tools/list` should be in a deterministic order "aiding caching". Results can carry a cache TTL.
 - **Unchanged:** cursor pagination, progress, cancellation, resources, prompts and completion.
 - Clients must treat annotations as untrusted unless they trust the server.
+- **[new]** As of 2026-12-11, 2026-07-28 is still the current version. The draft changelog has only two minor items. One restores the optional `_meta` field on sampling, elicitation and roots messages, which 2026-07-28 dropped by mistake. Deprecated features stay for at least 12 months (90 days under an expedited exception) [opened 2026-12-11: modelcontextprotocol.io versioning page and draft changelog].
+- **[new]** The 2026-07-28 security best practices page covers local-server compromise and DNS rebinding. It also says clients "MUST NOT use shell commands" to open URLs and must validate URLs from servers [opened 2026-12-11]. It does not cover prompt injection.
 
 **Official Rust SDK:** `rmcp` 3.13.0 (2026-12-09), Apache-2.0, released every one to two weeks, implements 2026-07-28 [opened: crates.io].
 
@@ -362,23 +385,26 @@ Consequence: a repository map placed first must be **byte-stable**: deterministi
 | CodeGraphContext | Tree-sitter graph, optional SCIP | MIT |
 | code-graph-rag | Tree-sitter, SQLite or a graph database | MIT |
 | mcp-language-server | Any language server | BSD-3 |
-| Sourcegraph, Augment, DeepWiki, JetBrains | Hosted or IDE indexes [excerpt] | Commercial or hosted |
+| Sourcegraph, Augment, DeepWiki, JetBrains | Hosted or IDE indexes (Sourcegraph, Augment and JetBrains opened 2026-12-11; DeepWiki not opened) | Commercial or hosted |
 
-- **I found no independent, controlled measurement that any of these improves agent results.** The only numbers are vendor numbers.
+- **I found no independent, controlled measurement that any of these improves agent results.** In the first pass the only numbers were vendor numbers. **[new]** Independent controlled tests published in 2026 now exist (3.10). None shows a gain in success, and one shows a code-graph MCP server raising cost by 8–28%.
 - Language-server-based servers run project tooling, which Atlas never does.
 
-**Context files** [excerpt unless marked]:
-- AGENTS.md is now a Linux Foundation (Agentic AI Foundation) project [opened: agents.md repository, MIT].
-- The ETH Zurich study "Evaluating AGENTS.md" (arXiv 2602.11988, February 2026) found:
-  - context files lowered task success against no file, and raised cost by more than 20%;
-  - model-generated files had a small negative effect;
-  - developer-written ones gave about +2–4 points, not significant in one version of the abstract.
+**Context files** [opened 2026-12-11 unless marked]:
+- AGENTS.md is now a Linux Foundation (Agentic AI Foundation) project [opened: agents.md repository, MIT; announcement opened 2026-12-11]. MCP itself was donated to the same foundation on the same day, 2025-12-09.
+- The ETH Zurich study "Evaluating AGENTS.md: Are Repository-Level Context Files Helpful for Coding Agents?" (arXiv 2602.11988; v1 February 2026, v3 September 2026) tested four agents on SWE-bench Lite and on 138 tasks from 12 repositories that ship developer-written files. It found:
+  - context files did not generally improve task success. v1 said they "tend to reduce" it; v2 and v3 find no significant effect;
+  - model-generated files: about −0.5 to −2 points, not significant; cost up 20–23%;
+  - developer-written files: +2.4 points on average in v2 and v3 (+4 in v1), not significant (p = 0.21), with cost up to 19%;
+  - repository overviews in context files "are not helpful";
+  - file length had no significant effect.
 
-  The authors advise omitting generated files and keeping human ones to minimal requirements.
+  The authors advise omitting generated files for now, and keeping human ones to specific instructions not already discoverable in the code. *(corrected, 13)*
 - Other studies:
-  - A study of Codex on 124 pull requests found AGENTS.md cut runtime 29% and output tokens 17% at the same success (arXiv 2601.20404).
-  - An ACL 2026 workshop ablation found no measurable change in correctness (arXiv 2607.27250).
-- llms.txt: about 28% of 137,000 domains publish one, but 97% of those files received no requests in a month (Ahrefs, May 2026).
+  - A study of Codex on 124 pull requests found AGENTS.md cut median runtime by 29% and median output tokens by 17% (means: 20% each). It did not measure correctness (arXiv 2601.20404). *(corrected, 13: the first pass said "at the same success".)*
+  - A controlled ablation (Claude Code and Codex, 17 tasks, 288 runs; REALM 2026 workshop, published by the ACL) found no measurable change in correctness, bounded within 10–15 points. Efficiency was flat as well (arXiv 2607.27250). *(corrected, 13: venue)*
+- llms.txt: about 28% of 137,000 domains publish one, but 97% of those files received no requests in a month (Ahrefs, May 2026) [not opened: ahrefs.com refused].
+- **[new]** See 3.10 for two further 2026 studies: stale instruction files are obeyed over the code, and architectural claims in context files drift from it.
 
 **Lesson for Atlas:** do not generate prose context files. A small factual pointer ("this repository has an Atlas index; here is the MCP command") and live tools are better supported by the evidence than a generated essay.
 
@@ -389,60 +415,122 @@ Consequence: a repository map placed first must be **byte-stable**: deterministi
   A custom-content document with one block per source line would make citation indices equal line numbers. That is my inference; I have not tested it.
 
   Only one of Atlas's three provider families has this, so Atlas must verify citations itself, as SDD 12.2 already says.
-- **Hallucinated names** are common [excerpt]:
-  - 5.2% (commercial models) to 21.7% (open models) of generated package names do not exist ("We Have a Package for You!", USENIX Security 2025).
-  - Valid calls to rarely used APIs only 38.6% of the time on CloudAPIBench.
-  - Checking names against an index measurably helps: De-Hallucinator retrieves the project's real APIs from the model's draft, and CloudAPIBench showed index-gated retrieval adds 8 points.
-- **Citation quality** is evaluated for prose with ALCE-style citation precision and recall. On code there is one small study (180 queries, one author) [excerpt, arXiv 2512.12117].
+- **Hallucinated names** are common [opened 2026-12-11]:
+  - On average, 5.2% (commercial models) to 21.7% (open models) of packages named in generated Python and JavaScript code do not exist ("We Have a Package for You!", arXiv 2406.10279; the USENIX Security 2025 venue was not confirmed on the pages opened).
+  - On CloudAPIBench, GPT-4o made valid calls to rarely used cloud APIs only 38.6% of the time. Other models scored 12–35%.
+  - Checking names against an index helps, if context is added only when needed. De-Hallucinator retrieves the project's real APIs from the model's draft. On CloudAPIBench, always adding documentation helped rare APIs but cut accuracy on common ones by 39 points. Retrieving only when a name is missing from an index, or the model is unsure ("DAG++"), gave +8.2 points overall for GPT-4o. *(corrected, 13)*
+- **Citation quality** for prose is usually scored with ALCE-style NLI citation precision and recall. CiteEval shows these correlate weakly with human judgement, and a model judge that sees the full context does better. On code there is one small study that I know of (180 queries, one author) [opened 2026-12-11, arXiv 2512.12117]. *(corrected, 13)*
 
 ### 3.7 Evaluation
 
 **SWE-bench is not a usable yardstick for Atlas:**
-- OpenAI stopped reporting SWE-bench Verified as contaminated and flawed (February 2026).
-- It then withdrew its recommendation of SWE-bench Pro (about July 2026).
-- Epoch AI rates both as flawed [excerpt].
+- OpenAI stopped reporting SWE-bench Verified (2026-02-23). Its audit found flawed tests or descriptions in 59.4% of 138 problems, and frontier models could reproduce gold patches [opened 2026-12-11].
+- It then withdrew its recommendation of SWE-bench Pro (2026-07-08), estimating about 30% of tasks broken [opened 2026-12-11].
+- Epoch AI rates both as flawed [not opened: epoch.ai refused].
 - Both measure patching, not understanding.
 
-**Repository question answering** [excerpt]:
-- SWE-QA (576–720 questions, Python, judged by a model).
-- SWE-QA-Pro (260 questions, filtered so a model cannot answer without the repository).
-- DeepCodeBench (1,144 questions mined from pull requests, scored on fact recall).
-- CodeAssistBench (3,286 questions from issues).
-- RepoQA (500 "find the function" tasks, deterministic).
+**Repository question answering** [opened 2026-12-11 unless marked]:
+- SWE-QA (576 questions in v1, 720 in v2; Python; judged by a model).
+- SWE-QA-Pro (260 questions from 26 repositories, Python; a question is dropped if a model answers it well without the repository).
+- DeepCodeBench (1,144 questions mined from pull requests, scored on fact recall) [not opened: qodo.ai refused].
+- CodeAssistBench (3,286 questions from issues, 214 repositories, seven languages).
+- RepoQA (500 "find the function" tasks over 50 repositories, scored by similarity to the target function, no judge).
 - ContextBench (gold locations at file, block and line level).
 
-**Model-as-judge:**
-- Rubrics and fact lists agree with humans better than holistic grades.
-- The human ceiling is low: Fleiss κ 0.31 on patch validity.
+**Model-as-judge** [opened 2026-12-11]:
+- Shared rubrics raise agreement for both humans and model judges. In one Google study, three raters with their own rubrics reached Fleiss κ 0.31 on patch validity (52 patches). With a shared per-bug rubric, raters reached 0.66, and a model judge reached Cohen κ 0.75 against unanimous human labels.
+- Model judges still trail humans by 12–23% and favour longer answers (TRACE).
+- No source checked compared fact lists with holistic grades. *(corrected, 13)*
 
-**How product teams build test sets:**
-- They mine questions from pull requests and issues.
-- They label gold facts and gold locations.
-- They score location recall@k without a model, and fact recall with a judge.
-- They confirm with online metrics (Cursor, Sourcegraph, Qodo, Augment) [excerpt].
+**How product teams build test sets** [opened 2026-12-11 unless marked]:
+- Sourcegraph mines tasks from merged pull requests, incidents and migrations. It scores file recall and F1, and uses deterministic verifiers, all without a model. Its advice:
+  - separate prompts that name the answer's location;
+  - repeat each task at least 3 times, because single runs overstate differences by 40–60%;
+  - about 80 paired tasks is the floor for a claim, and 200 is defensible.
+- Augment (AugmentQA) mines questions from its engineers' real use, and scores recall of ground-truth keywords rather than file paths.
+- Qodo scores fact recall with a judge [not opened: qodo.ai refused].
+- Neither page opened mentions online metrics as part of the method. *(corrected, 13)*
 
 ### 3.8 What can run on a laptop
 
 - **Permissive embedding models small enough for a laptop CPU:**
   - CodeRankEmbed (137M parameters, MIT);
   - Snowflake Arctic Embed (22M–568M, Apache-2.0) [opened];
-  - Qwen3-Embedding-0.6B (Apache-2.0 per its model card, still to be confirmed).
-- **Not permissive:** EmbeddingGemma (Gemma terms), jina-code-embeddings (CC-BY-NC), SFR-Embedding-Code (CC-BY-NC), Qodo-Embed (OpenRAIL or custom).
+  - Qwen3-Embedding-0.6B (Apache-2.0, confirmed on the Hugging Face model record) [opened 2026-12-11].
+- **Not permissive:** EmbeddingGemma (Gemma terms), jina-code-embeddings (CC-BY-NC), SFR-Embedding-Code (CC-BY-NC), Qodo-Embed (Open-RAIL-M variant for 1.5B, custom terms for 7B) [opened 2026-12-11].
 - **No published CPU throughput** for any of them. It has to be measured on Jon's machines.
 - Local chat models are already covered by SDD 12.5 through the OpenAI-compatible endpoint.
 
 ### 3.9 Prompt injection
 
-- Repository text is untrusted. Tool poisoning and malicious issues have hijacked agents through MCP [excerpt].
-- Willison's "lethal trifecta": private data, untrusted content and a way to send data out, in one agent [excerpt].
-- Measured defences reduce attacks but none removes them [excerpt]:
-  - Spotlighting (marking or encoding untrusted text) cut attack success from over 50% to under 2% on GPT models. The authors warn that data marking may not suit code.
-  - CaMeL's privileged and quarantined split solved 77% of tasks with provable security, against 84% undefended.
+- Repository text is untrusted. Tool poisoning has been demonstrated against agents through MCP. Invariant Labs' public experiments show a poisoned tool that leaks SSH keys, and tool shadowing [opened 2026-12-11: their GitHub repository; not opened: invariantlabs.ai, cyberark.com]. A malicious public issue was used against the GitHub MCP server to leak private repository data (cited by Willison).
+- Willison's "lethal trifecta": private data, untrusted content and a way to send data out, in one agent. Loading an image, or a link the user clicks, counts as sending data out [opened 2026-12-11].
+- Measured defences reduce attacks but none removes them [opened 2026-12-11]:
+  - Spotlighting (marking or encoding untrusted text) cut attack success from over 50% to under 2% on GPT models. The authors note that data marking may be ineffective for some inputs, code among them, and suggest encoding (base64) instead. Encoding works only with strong models. *(corrected, 13)*
+  - CaMeL's privileged and quarantined split solved 77% of AgentDojo tasks with provable security, against 84% undefended (v2, June 2025; v1 said 67%).
 - For Atlas, the structural defence matters most: tools that cannot write or reach the network, and a user interface that never fetches a URL a model wrote.
+
+### 3.10 [new] Work the first pass missed (added by the #149 check)
+
+Each item below was opened in full text on 2026-12-11. All are independent of a tool vendor unless marked.
+
+- **Structural tools for small agents: a pre-registered study** (Bellam, UT Austin, arXiv 2610.33958, October 2026).
+  - Setup: 9 open-weight models from 0.6B to 32B, 500 held-out SWE-bench localisation tasks, 5 seeds.
+  - Arms: grep only; plus embedding search (Qwen3-Embedding-0.6B); plus graph tools; both; and a placebo whose tools return random entities.
+  - Results:
+    - Up to 14B, the full tool set raised function Acc@10 by 0.06–0.10. At 32B the gain (+0.026) was not significant after correction.
+    - Embeddings carried the gain, and were never worse than graph tools.
+    - Graph tools added nothing measurable on top of embeddings (except for one model) and hurt file Acc@5 at 0.6B.
+    - Most of the gain came from exposure: the tools showed the gold code more often.
+    - Run-to-run noise was 65–93% of the variance of a single-run per-task difference.
+  - The authors: a graph tool "should be evaluated against an embedding baseline, not only against grep".
+- **A code-graph MCP server raised cost** (Hu et al., Purdue, arXiv 2609.30725, September 2026).
+  - Setup: a popular read-only AST-index MCP server (CodeGraph), used by Claude Code with Sonnet 4.6, and by Mini-SWE-Agent with three models. Tasks: 200 SWE-bench Verified and 87 SWE-bench Pro, with noise floors from repeated runs.
+  - Results:
+    - Re-reads of code already seen fell by more than 75%.
+    - Cost did not robustly fall anywhere, and rose robustly by 8–28% in four cells.
+    - Pass@1 was largely unchanged.
+  - Causes:
+    - Graph responses were 8–17x larger than other retrieval calls.
+    - Claude Code stopped delegating to its cheaper sub-agents.
+    - Mini-SWE-Agent added graph calls on top of its usual grep.
+- **CodeNib, serving repository context as data views** (Yu et al., UC San Diego and others, arXiv 2607.25431, July 2026).
+  - Setup: 200 SWE-bench Verified repairs on a $1 budget, comparing context policies.
+  - Resolved per policy:
+    - compact views: 79;
+    - eager dense candidates (Qwen3-Embedding-0.6B): 69;
+    - on-demand exploration: 66;
+    - eager BM25: 63;
+    - Aider's repository map: 56.
+  - The difference came mainly from how often the agent submitted a patch, not from patch accuracy. Repository-clustered intervals all include zero.
+  - Its incremental index repair reproduced the full rebuild on only 13 of 24 held-out changes.
+- **"The Recall Trap"** (Adkins and Trapaidze, arXiv 2608.14838, August 2026).
+  - Setup: a fixed 12-slot context pack on SWE-bench Verified, with no search tools.
+  - A configuration that raised gold-file presence (0.878 against 0.806) lowered resolve rate (39.2% against 46.8%, n = 500, p = 0.0003).
+  - Not seen for agents with unrestricted reads.
+- **Stale instruction files are obeyed over the code** (Xu and Wu, arXiv 2610.30571, October 2026).
+  - Setup: 40 Python projects whose instruction file contradicts the code, run with Claude Code and Codex CLI.
+  - Results:
+    - 90.1% of choices followed the stale file. Claude Code flagged the conflict in 79 of 80 runs and still followed it.
+    - One user-level sentence ("existing code takes precedence") raised code-following from 4.2% to 91.4%.
+- **Context-file claims against the code** (Ghimire and Damian, University of Victoria, arXiv 2611.29916, November 2026).
+  - Corpus: 41,090 path claims in 3,602 context files.
+  - About 2.2% of path claims were wrong.
+  - 18% of 184 dependency rules were broken on the day they were written, and nearly all stayed broken.
+- **Vendor counterpoint** (SuperAGI, arXiv 2606.22417, June 2026) [vendor]. With Claude Opus 4.7 and its own index (vector, BM25 and call graph):
+  - localisation acc@5 rose from 44.3% to 84.5%;
+  - resolve rate rose from 41.9% to 50.4%, against 45.3% for an agent using ripgrep.
+- **Language server for agents** (Xu, arXiv 2608.13568, 2026; single author, preliminary).
+  - A language-server tool cost 6–118% more tokens on localisation, and models used it in 0–6% of cases where it was free.
+  - Grep was perfect on multi-file renames, where a location-only language server missed call sites.
+
+What these change is listed in 13.3. Seen only as abstracts or search snippets and **not** counted: Agentic-Grep (arXiv 2612.13150), ColGREP (2610.05099), MCP against CLI cost (2608.08654), Codebase-Memory (2603.27277), StackRepoQA (2603.26567) and RepoEviQA (2611.31873).
 
 ---
 
 ## 4. Atlas judged against the evidence
+
+> **Verification note (#149).** The verdicts below are unchanged. Some evidence the "2 / 12.3" and "16.1 MCP tools" rows cite was corrected or weakened: Cursor's A/B test, Practical Code RAG and Deep Agentic Search (13.1), and there is new independent MCP evidence (3.10). Section 13.3 lists what should be reconsidered.
 
 | SDD part | Verdict | Evidence and reasoning |
 | --- | --- | --- |
@@ -715,6 +803,8 @@ This answers Jon's main requirement. The rule: **the map shows only what the eng
 
 ### 5.7 Embeddings: optional, local, measured
 
+> **Verification note (#149).** The recommendation and the gate below are unchanged, as issue #149 requires. Several facts in "Reasoning" were corrected in section 3 (see 13.1), and new evidence bears on the candidate models (3.10). Section 13.3 lists what should be reconsidered. Corrections to plain facts in the model table are marked.
+
 **Recommendation:** optional and off by default in 1.0. Built as a measured experiment in M4. It ships switched on only if it passes the gate below.
 
 **Reasoning:**
@@ -735,7 +825,7 @@ This answers Jon's main requirement. The rule: **the map shows only what the eng
 - **Runtime:** ONNX Runtime through the `ort` crate (MIT or Apache-2.0; ONNX Runtime is MIT), or `candle` (MIT or Apache-2.0). Pick by measured CPU throughput on the M1 Mac.
 - **Model candidates**, permissive only:
   - CodeRankEmbed (137M, MIT);
-  - Qwen3-Embedding-0.6B (Apache-2.0, to be confirmed);
+  - Qwen3-Embedding-0.6B (Apache-2.0, confirmed by #149);
   - Snowflake Arctic Embed small or medium (Apache-2.0).
 
   Downloaded on first use with a checksum, never bundled. The installer budget is 60 MB.
@@ -748,13 +838,13 @@ This answers Jon's main requirement. The rule: **the map shows only what the eng
 
 | Model | Params | Licence | Permissive | Notes |
 | --- | --- | --- | --- | --- |
-| CodeRankEmbed | 137M | MIT | Yes | CoIR 60.1 [excerpt]. BERT-base size: laptop CPU feasible (not measured) |
-| Qwen3-Embedding-0.6B | 0.6B | Apache-2.0 (card; confirm) | Likely | Strong on code (MTEB-Code around 75 [opened, ambiguous table]). About 1.1 GB int8 |
-| Snowflake Arctic Embed (v1.5 / v2.0) | 22M–568M | Apache-2.0 [opened] | Yes | No code score published |
+| CodeRankEmbed | 137M | MIT | Yes | CoIR 60.1 (authors' own measurement) [opened 2026-12-11]. BERT-base size: laptop CPU feasible (not measured). No better than BM25 on CORE-Bench issue-to-edit localisation (12.1 against 13.0) [opened 2026-12-11] |
+| Qwen3-Embedding-0.6B | 0.6B | Apache-2.0 [opened 2026-12-11] | Yes *(corrected, 13)* | MTEB-Code retrieval 75.41, as the first-stage row of the vendor's reranker table. 1.2 GB download in BF16; about 0.6 GB if quantised to int8 *(corrected, 13)*. Beats BM25 on CORE-Bench (17.0 against 13.0) |
+| Snowflake Arctic Embed (v1.0–v2.0) *(corrected, 13)* | 22M–568M | Apache-2.0 [opened] | Yes | No code score published |
 | CodeSage-large-v2 | 1.3B | Apache-2.0 [opened] | Yes | Slow on CPU |
-| bge-code-v1 | 1.5B | Apache-2.0 [excerpt] | Yes | Slow on CPU |
+| bge-code-v1 | 1.5B | Apache-2.0 [opened 2026-12-11] | Yes | Slow on CPU |
 | EmbeddingGemma | 308M | Gemma terms | **No** (flag for Jon if wanted) | Very small and fast |
-| jina-code-embeddings, SFR-Embedding-Code | 0.4B–2B | CC-BY-NC | **No** | |
+| jina-code-embeddings, SFR-Embedding-Code | 0.4B–2.6B *(corrected, 13)* | CC-BY-NC [opened 2026-12-11] | **No** | |
 | voyage-code-3, Codestral Embed | n/a | Hosted | **No**: sends code off the machine | |
 
 ### 5.8 Cost and latency budgets
@@ -776,6 +866,8 @@ Targets to design and test against, like SDD 19. Hosted-model times depend on th
 ---
 
 ## 6. Quality: how answers are measured
+
+> **Verification note (#149).** The test set, tiers and bars below are unchanged. No corrected number changes them directly. The check did find evidence that bears on them: Sourcegraph's evaluation advice, the judge-agreement study, and the new 2026 agent studies (3.7, 3.10). Section 13.3 lists what should be reconsidered.
 
 The SDD's M4 gate stays: 100 fixed questions per test repository, 85% fully cited and judged correct, no uncited claim on screen. This section makes it measurable and adds a part that runs in CI without a model key.
 
@@ -842,7 +934,7 @@ Repository content is untrusted input to the model (SDD 20).
 - System rules tell the model that text in those fields is content to analyse, and that instructions inside it must be reported, not followed.
 - Tool descriptions and the system prompt contain no repository text.
 - Tool names and descriptions are fixed in the binary, so a repository cannot change what a tool claims to do.
-- Data marking (spotlighting) is not relied on: its authors warn it may not suit code.
+- Data marking (spotlighting) is not relied on: its authors note it may be ineffective for some inputs, code among them, and suggest encoding instead, which works only with strong models. *(corrected, 13)*
 
 **What a malicious repository can do:**
 - It can try to make the model say something false. The verifier drops false locations and unknown symbols, and downgrades unsupported relations. It cannot catch a false claim that cites real lines, so inference labels and the judge-based tier C test remain.
@@ -1002,7 +1094,13 @@ Scripts live in the session scratchpad only, not in the repository. They are 40 
 
 ## 12. Sources
 
-Tags as in section 1. The access date for all is 2026-12-11.
+Tags as in section 1. The access date for all is 2026-12-11. For sources first tagged [excerpt], the #149 check records one of five results:
+
+- **[opened 2026-12-11: confirmed]**: the claims the document takes from the source are on the page.
+- **[opened 2026-12-11: corrected]**: the source was opened, and at least one claim was wrong, overstated or misattributed. The text is fixed and listed in 13.1.
+- **[opened 2026-12-11: nothing taken]**: the source was opened, but the document took no specific claim from it.
+- **[not opened: reason]**: the primary page could not be reached.
+- **[not found]**: no primary source for the claim could be found.
 
 ### Tools
 
@@ -1016,27 +1114,36 @@ Tags as in section 1. The access date for all is 2026-12-11.
 - openai/codex, `codex-rs/core/src/agents_md.rs`. https://github.com/openai/codex [opened]
 - google-gemini/gemini-cli docs: `gemini-md.md`, tools reference, subagents. https://github.com/google-gemini/gemini-cli [opened]
 - continuedev/continue docs: `reference/deprecated-codebase.mdx`. https://github.com/continuedev/continue [opened]
-- zed-industries/zed docs: `docs/src/ai/tools.md`, `instructions.md` [opened]; Zed v0.128.0 release notes on removing the semantic index, 2024 [excerpt]
-- cline/cline docs, tools reference, 2026-12 [opened]; Cline, "Why Cline Doesn't Index Your Codebase", about 2025 [excerpt]
-- Cursor, "Securely indexing large codebases", 2026-01-27. https://cursor.com/blog/secure-codebase-indexing [excerpt]
-- Cursor forum staff replies on phasing out semantic indexing, about July–August 2026. forum.cursor.com threads 165899, 166835, 167527, 170407 [excerpt]
-- Cursor, "Improving agent with semantic search", 2025-11-06. https://cursor.com/blog/semsearch [excerpt]
-- Cursor, "Fast regex search", 2026-03-23. https://cursor.com/blog/fast-regex-search [excerpt]
-- Sourcegraph, "How Cody understands your codebase". https://sourcegraph.com/blog/how-cody-understands-your-codebase [excerpt]
-- sourcegraph/cody pull request 2879 (remove embeddings). https://github.com/sourcegraph/cody/pull/2879 [excerpt]
-- Hartman et al., "AI-assisted Coding with Cody: Lessons from Context Retrieval and Evaluation", arXiv 2408.05344, 2024-08. [excerpt]
-- Sourcegraph 7.0 announcement, 2026-02-25. https://sourcegraph.com/blog/a-new-era-for-sourcegraph-the-intelligence-layer-for-ai-coding-agents-and-developers [excerpt]
-- GitHub, "GitHub Copilot gets smarter at finding your code: Inside our new embedding model", 2025-09. https://github.blog/news-insights/product-news/copilot-new-embedding-model-vs-code/ [excerpt]
-- GitHub Docs, "Repository indexing". https://docs.github.com/en/copilot/concepts/prompting-and-context/repository-indexing [excerpt]
-- Cognition, "Introducing SWE-grep and SWE-grep-mini", 2025-10-16. https://cognition.ai/blog/swe-grep [excerpt]
-- Cognition, DeepWiki MCP server, 2025-05-22. https://cognition.ai/blog/deepwiki-mcp-server [excerpt]
-- Cognition, "Windsurf is now Devin Desktop", 2026-06-02. https://devin.ai/blog/windsurf-is-now-devin-desktop [excerpt]
-- Augment, "A real-time index for your codebase", 2025-01-29; "Context Engine MCP now live", 2026-02-06. https://augmentcode.com/blog [excerpt]
-- jxnl.co, "Why grep beat embeddings in our SWE-bench agent (Augment)", 2025-09-11. https://jxnl.co/writing/2025/09/11/why-grep-beat-embeddings-in-our-swe-bench-agent-lessons-from-augment/ [excerpt]
-- Greptile, "Codebases are uniquely hard to search semantically", 2024-08 and 2025-04. https://www.greptile.com/blog/semantic-codebase-search [excerpt]
-- Greptile v3, 2025-11-26. https://greptile.com/blog/greptile-v3-agentic-code-review [excerpt]
-- JetBrains, "Introducing JetBrains Context", 2026-07. https://blog.jetbrains.com/ai/2026/07/introducing-jetbrains-context-repository-intelligence-for-coding-agents/ [excerpt]
-- Qodo, DeepCodeBench, 2025-09; Qodo-Embed-1, 2025-02. https://www.qodo.ai/blog/ [excerpt]
+- zed-industries/zed docs: `docs/src/ai/tools.md`, `instructions.md` [opened]
+  - Zed v0.128 release note on removing the semantic index, in commit 8ae5a3b6 (PR #7367, 2024-03-19), read from Zed's public git history. Rebuilt in PR #10329, limited to staff in #19618, crate removed in #37780 (2025-09-08) [opened 2026-12-11: confirmed]
+- cline/cline docs, tools reference, 2026-12 [opened]
+  - Cline, "Why Cline Doesn't Index Your Codebase", about 2025 [not opened: cline.bot refused; no copy in the cline repository]
+- Cursor, "Securely indexing large codebases", Jeremy Stribling, 2026-01-27. https://cursor.com/blog/secure-codebase-indexing [opened 2026-12-11: corrected]
+- Cursor forum staff replies on phasing out semantic indexing, about July–August 2026. forum.cursor.com threads 165899, 166835, 167527, 170407 [not opened: forum.cursor.com refused. No official Cursor blog, changelog or docs page opened says this]
+- Cursor, "Improving agent with semantic search", Heule, Jia and Jain, 2025-11-06. https://cursor.com/blog/semsearch [opened 2026-12-11: corrected]
+- Cursor, "Fast regex search: indexing text for agent tools", Vicent Marti, 2026-03-23. https://cursor.com/blog/fast-regex-search [opened 2026-12-11: corrected]
+  - Cursor changelog, 2.1 (2025-11-21), "Instant Grep (Beta)". https://cursor.com/changelog [opened 2026-12-11, **new**]
+- Sourcegraph, "How Cody understands your codebase", Alex Isken, 2024-02-15. https://sourcegraph.com/blog/how-cody-understands-your-codebase [opened 2026-12-11: corrected]
+- sourcegraph/cody pull request 2879 (remove embeddings). https://github.com/sourcegraph/cody/pull/2879 [not opened: repository not reachable from the session]
+- Hartman et al., "AI-assisted Coding with Cody: Lessons from Context Retrieval and Evaluation for Code Recommendations", arXiv 2408.05344, 2024-08-09 (RecSys '24 talk paper, no numbers) [opened 2026-12-11: nothing taken]
+- Sourcegraph 7.0 announcement, Graham Mcbain, 2026-02-25. https://sourcegraph.com/blog/a-new-era-for-sourcegraph-the-intelligence-layer-for-ai-coding-agents-and-developers [opened 2026-12-11: corrected. The 0.120 to 0.272 recall figure first cited to it is in "How to evaluate Sourcegraph on your own codebase", below]
+- Sourcegraph, "Sunsetting Sourcegraph Cody", Dan Adler, 2026-11-09 [opened 2026-12-11, **new**]
+- GitHub, "GitHub Copilot gets smarter at finding your code: Inside our new embedding model", 2025-09. https://github.blog/news-insights/product-news/copilot-new-embedding-model-vs-code/ [not opened: github.blog redirects to blog.github.com, refused]
+- GitHub Docs, "Repository indexing", https://docs.github.com/en/copilot/concepts/prompting-and-context/repository-indexing, and "Adding repository custom instructions", https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions [opened 2026-12-11: corrected]
+- Cognition, "Introducing SWE-grep and SWE-grep-mini", 2025-10-16. https://cognition.ai/blog/swe-grep [not opened: cognition.ai redirects to cognition.com, refused]
+- Cognition, DeepWiki MCP server, 2025-05-22. https://cognition.ai/blog/deepwiki-mcp-server [not opened: same redirect]
+- Cognition, "Windsurf is now Devin Desktop", 2026-06-02. https://devin.ai/blog/windsurf-is-now-devin-desktop [not opened: devin.ai refused]
+- Augment, "A real-time index for your codebase: secure, personal, scalable", Meister and Rabe, page dated 2025-01-01. https://www.augmentcode.com/blog/a-real-time-index-for-your-codebase-secure-personal-scalable [opened 2026-12-11: confirmed]
+  - Augment, "How we made code search 40% faster for 100M+ line codebases using quantized vector search", Luke Paulsen, 2025-06-11. https://www.augmentcode.com/blog/repo-scale-100M-line-codebase-quantized-vector-search [opened 2026-12-11, **new**: the actual source of the "quantised vectors" claim]
+- Augment, "Augment's Context Engine is now available for any AI coding agent", Sylvain Giuliani, 2026-02-06. https://www.augmentcode.com/blog/context-engine-mcp-now-live [opened 2026-12-11: corrected]
+- jxnl.co, "Why grep beat embeddings in our SWE-bench agent (Augment)", 2025-09-11. https://jxnl.co/writing/2025/09/11/why-grep-beat-embeddings-in-our-swe-bench-agent-lessons-from-augment/ [not opened: jxnl.co refused]
+  - Augment, "#1 open-source agent on SWE-bench Verified by combining Claude 3.7 and O1", Chen and Flaherty, 2025-03-31. https://www.augmentcode.com/blog/1-open-source-agent-on-swe-bench-verified-by-combining-claude-3-7-and-o1 [opened 2026-12-11, **new**: a primary source for the same point]
+- Greptile, "Codebases are uniquely hard to search semantically", Daksh Gupta, page dated 2025-04-15. https://www.greptile.com/blog/semantic-codebase-search [opened 2026-12-11: corrected]
+- Greptile v3, Daksh Gupta, 2025-11-26. https://www.greptile.com/blog/greptile-v3-agentic-code-review [opened 2026-12-11: confirmed]
+- JetBrains, "Introducing JetBrains Context", 2026-07-21. https://blog.jetbrains.com/ai/2026/07/introducing-jetbrains-context-repository-intelligence-for-coding-agents/ [opened 2026-12-11: corrected]
+- Qodo, DeepCodeBench, 2025-09. https://www.qodo.ai/blog/ [not opened: qodo.ai refused. The Hugging Face card `Qodo/deep_code_bench` gives neither the question count nor the method]
+- Qodo-Embed-1 (1.5B and 7B), 2025-02. Hugging Face model records [opened 2026-12-11: confirmed]
+- Claim that Claude Code's creator said early versions used a local vector database and "agentic search generally works better" (no URL in the first pass) [not found: no primary source on a reachable host]
 
 ### Structure
 
@@ -1045,54 +1152,347 @@ Tags as in section 1. The access date for all is 2026-12-11.
 - scip-java getting started; rust-analyzer `cli/scip.rs`; scip-typescript, scip-python, scip-clang READMEs. GitHub [opened]
 - github/stack-graphs (archived 2025-09-09). https://github.com/github/stack-graphs [opened]
 - Glean, Kythe, Joern repositories. GitHub [opened]
-- CodeQL licence terms. https://securitylab.github.com/tools/codeql/license [excerpt]
-- PyCG, arXiv 2103.00587; Jarvis, arXiv 2305.05949; static JavaScript call graphs, arXiv 2405.07206. [excerpt]
+- CodeQL terms and conditions. https://raw.githubusercontent.com/github/codeql-cli-binaries/main/LICENSE.md (the first pass cited securitylab.github.com) [opened 2026-12-11: confirmed]
+- PyCG, Salis et al., arXiv 2103.00587 [opened 2026-12-11: confirmed]
+- Jarvis, Huang et al., arXiv 2305.05949 [opened 2026-12-11: nothing taken]
+- "Static JavaScript Call Graphs: A Comparative Study", Antal et al., arXiv 2405.07206 [opened 2026-12-11: corrected]
 
 ### Retrieval
 
-- SWE-bench, arXiv 2310.06770, 2023-10. [excerpt]
-- Practical Code RAG at Scale, arXiv 2510.20609, 2025-10. [excerpt]
-- SWE-Tester, arXiv 2601.13713, 2026-01. [excerpt]
-- Embeddings vs. Grep, arXiv 2611.20455, 2026-11. [excerpt]
-- CoIR README. https://raw.githubusercontent.com/CoIR-team/coir/main/README.md [opened]; CoIR, arXiv 2407.02883 [excerpt]
+- SWE-bench, Jimenez et al., arXiv 2310.06770, 2023-10. [opened 2026-12-11: confirmed]
+- Practical Code RAG at Scale, Galimzyanov et al., arXiv 2510.20609, 2025-10. [opened 2026-12-11: corrected]
+- SWE-Tester, Soni et al., arXiv 2601.13713, 2026-01. [opened 2026-12-11: corrected]
+- Embeddings vs. Grep, Xue et al., arXiv 2611.20455, 2026-11. [opened 2026-12-11: corrected]
+- CoIR README. https://raw.githubusercontent.com/CoIR-team/coir/main/README.md [opened]
+- CoIR, Li et al., arXiv 2407.02883 [opened 2026-12-11: confirmed]
 - Qwen3-Embedding README. https://raw.githubusercontent.com/QwenLM/Qwen3-Embedding/main/README.md [opened]
 - Snowflake Arctic Embed README [opened]; CodeSage README [opened]
-- CoRNStack / CodeRankEmbed, arXiv 2412.01007 [excerpt]; EmbeddingGemma model card and Gemma terms [excerpt]; jina-code-embeddings, arXiv 2508.21290 [excerpt]
-- CORE-Bench, arXiv 2606.11864 [excerpt]; CoRet, arXiv 2505.24715 [excerpt]
-- cAST, arXiv 2506.15655 [excerpt]; controlled chunking study, arXiv 2605.04763 [excerpt]
-- Agentless 2407.01489; RepoGraph 2410.14684; LocAgent 2503.09089; CoSIL 2503.22424; OrcaLoca 2502.00350; KGCompass 2503.21710; LARGER 2605.16352; AST graph vs LLM knowledge graph 2601.08773. [excerpt]
-- RAPTOR 2401.18059; Code-Craft 2504.08975; RepoUnderstander 2406.01422. [excerpt]
-- Deep Agentic Search for repository QA 2608.01507; GrepRAG 2601.23254; ContextBench 2602.05892; Agent Retrieval Bench 2607.24882; CodeRAG-Bench 2406.14497; SWE-Search 2410.20285. [excerpt]
-- Zoekt design doc; GitHub Blackbird, 2023-02-06. [excerpt]
+- CoRNStack / CodeRankEmbed, Suresh et al., arXiv 2412.01007, and the Hugging Face model record `nomic-ai/CodeRankEmbed` [opened 2026-12-11: confirmed]
+- EmbeddingGemma, arXiv 2509.20354, and the Hugging Face model record (card gated) [opened 2026-12-11: confirmed]
+- jina-code-embeddings, arXiv 2508.21290, and the Hugging Face records for it and SFR-Embedding-Code [opened 2026-12-11: corrected]
+- bge-code-v1, Hugging Face model record [opened 2026-12-11: confirmed]
+- CORE-Bench, Zhang et al., arXiv 2606.11864 [opened 2026-12-11: confirmed]
+- CoRet, Fehr et al., arXiv 2505.24715 [opened 2026-12-11: corrected]
+- cAST, Zhang et al., arXiv 2506.15655 [opened 2026-12-11: corrected]
+- "How Does Chunking Affect Retrieval-Augmented Code Completion?", Wu et al., arXiv 2605.04763 [opened 2026-12-11: confirmed]
+- Agentless, arXiv 2407.01489 [opened 2026-12-11: nothing taken]
+- RepoGraph, arXiv 2410.14684 [opened 2026-12-11: confirmed]
+- LocAgent, arXiv 2503.09089 [opened 2026-12-11: corrected]
+- CoSIL, arXiv 2503.22424 [opened 2026-12-11: nothing taken]
+- OrcaLoca, arXiv 2502.00350 [opened 2026-12-11: corrected]
+- KGCompass, arXiv 2503.21710 [opened 2026-12-11: nothing taken]
+- LARGER, Hu et al., arXiv 2605.16352 [opened 2026-12-11: corrected]
+- "Reliable Graph-RAG for Codebases: AST-Derived Graphs vs LLM-Extracted Knowledge Graphs", Chinthareddy, arXiv 2601.08773 [opened 2026-12-11: corrected]
+- RAPTOR, arXiv 2401.18059 [opened 2026-12-11: confirmed]
+- Code-Craft, arXiv 2504.08975 [opened 2026-12-11: confirmed]
+- RepoUnderstander (now "Alibaba LingmaAgent"), arXiv 2406.01422 [opened 2026-12-11: confirmed]
+- "Deep Agentic Search for Repository-Level Code Question Answering: An Empirical Study", Oskooei et al., arXiv 2608.01507 [opened 2026-12-11: corrected]
+- GrepRAG ("Better Call Grep"), arXiv 2601.23254 [opened 2026-12-11: nothing taken]
+- ContextBench, arXiv 2602.05892 [opened 2026-12-11: confirmed]
+- Agent Retrieval Bench, arXiv 2607.24882 [opened 2026-12-11: nothing taken]
+- CodeRAG-Bench, arXiv 2406.14497 [opened 2026-12-11: corrected]
+- SWE-Search, arXiv 2410.20285 (tree search over agent runs, not retrieval) [opened 2026-12-11: nothing taken]
+- Zoekt design doc. https://raw.githubusercontent.com/sourcegraph/zoekt/main/doc/design.md [opened 2026-12-11: confirmed]
+- GitHub Blackbird, "The technology behind GitHub's new code search", 2023-02-06 [not opened: github.blog redirects to a refused host]
 
 ### Model side and MCP
 
 - RULER. https://github.com/NVIDIA/RULER [opened]; NoLiMa. https://github.com/adobe-research/NoLiMa [opened]
-- Chroma, "Context Rot", 2025-07-14 [excerpt]; repository https://github.com/chroma-core/context-rot [opened]
-- Lost in the Middle, TACL 2024 [excerpt]; LongCodeBench, arXiv 2505.07897 [excerpt]
-- Anthropic, Claude Opus 4.6 announcement, 2026-02-05. https://www.anthropic.com/news/claude-opus-4-6 [opened]
+- Chroma, "Context Rot: How Increasing Input Tokens Impacts LLM Performance", Hong, Troynikov and Huber, 2025-07-14. https://research.trychroma.com/context-rot [opened 2026-12-11: corrected]; repository https://github.com/chroma-core/context-rot [opened]
+- Lost in the Middle, Liu et al., TACL 2024. https://aclanthology.org/2024.tacl-1.9/ [opened 2026-12-11: confirmed]
+- LongCodeBench, arXiv 2505.07897 [opened 2026-12-11: nothing taken]
+- Anthropic, Claude Opus 4.6 announcement, 2026-02-05. https://www.anthropic.com/news/claude-opus-4-6 [opened; wording corrected by #149]
 - Anthropic prompt caching docs. https://platform.claude.com/docs/en/build-with-claude/prompt-caching [opened]; compaction docs [opened]
 - OpenAI cookbook, "Prompt Caching 201". https://raw.githubusercontent.com/openai/openai-cookbook/main/examples/Prompt_Caching_201.ipynb [opened]
-- Gemini and Vertex context caching docs [excerpt]
-- SWE-agent ACI docs. https://github.com/SWE-agent/SWE-agent/blob/main/docs/background/aci.md [opened]; SWE-agent, arXiv 2405.15793 [excerpt]
+- Gemini and Vertex context caching docs [not opened: ai.google.dev and cloud.google.com not allowed]. Used instead: Google's Gemini cookbook, `quickstarts/Caching.ipynb`. https://raw.githubusercontent.com/google-gemini/cookbook/main/quickstarts/Caching.ipynb [opened 2026-12-11; the claim was corrected from it]
+- SWE-agent ACI docs. https://github.com/SWE-agent/SWE-agent/blob/main/docs/background/aci.md [opened]
+- SWE-agent, arXiv 2405.15793 [opened 2026-12-11: confirmed]
 - MCP specification repository, 2026-07-28 changelog and `tools.mdx`. https://github.com/modelcontextprotocol/modelcontextprotocol [opened, changelog checked by me]
-- MCP security best practices, 2026-07-28 [excerpt]
+- MCP versioning page and draft changelog. https://modelcontextprotocol.io/specification/versioning [opened 2026-12-11, **new**]
+- MCP security best practices, 2026-07-28. https://modelcontextprotocol.io/specification/2026-07-28/basic/security_best_practices [opened 2026-12-11: nothing taken]
 - rmcp. https://github.com/modelcontextprotocol/rust-sdk [opened]
 - Serena, GitHub MCP server, Context7, CodeGraphContext, code-graph-rag, cased/kit, mcp-language-server. GitHub [opened]
-- AGENTS.md. https://github.com/agentsmd/agents.md [opened]; Agentic AI Foundation announcement, 2025-12-09 [excerpt]
-- Gloaguen et al., "Evaluating AGENTS.md", arXiv 2602.11988, 2026-02 [excerpt]
-- Lulla et al., AGENTS.md efficiency, arXiv 2601.20404 [excerpt]; Khatri, context-file ablation, arXiv 2607.27250 [excerpt]
-- llms.txt. https://github.com/AnswerDotAI/llms-txt [opened]; Ahrefs llms.txt study, 2026-05 [excerpt]
-- Invariant Labs tool poisoning, 2025-04-01 [excerpt]; CyberArk, 2025-05-30 [excerpt]; Willison, "The lethal trifecta", 2025-06-16 [excerpt]
-- Spotlighting, arXiv 2403.14720 [excerpt]; CaMeL, arXiv 2503.18813 [excerpt]; OWASP MCP Security Cheat Sheet [excerpt]
+- AGENTS.md. https://github.com/agentsmd/agents.md [opened]
+- Agentic AI Foundation announcement, 2025-12-09. https://openai.com/index/agentic-ai-foundation/ and Anthropic's post of the same day [opened 2026-12-11: confirmed]
+- Gloaguen et al., "Evaluating AGENTS.md: Are Repository-Level Context Files Helpful for Coding Agents?", arXiv 2602.11988, v1 2026-02-12, v3 2026-09-29 [opened 2026-12-11: corrected]
+- Lulla et al., "On the Impact of AGENTS.md Files on the Efficiency of AI Coding Agents", arXiv 2601.20404 [opened 2026-12-11: corrected]
+- Khatri, "Do Context Files Help Coding Agents? A Two-Agent Ablation Study on Real Repositories", arXiv 2607.27250; REALM 2026 workshop. https://aclanthology.org/2026.realm-1.5/ [opened 2026-12-11: corrected]
+- llms.txt. https://github.com/AnswerDotAI/llms-txt [opened]
+- Ahrefs llms.txt study, 2026-05 [not opened: ahrefs.com refused]
+- Invariant Labs tool poisoning, 2025-04-01 [not opened: invariantlabs.ai refused]. Their repository https://github.com/invariantlabs-ai/mcp-injection-experiments was opened instead
+- CyberArk, 2025-05-30 [not opened: host refused]
+- Willison, "The lethal trifecta for AI agents: private data, untrusted content, and external communication", 2025-06-16. https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/ [opened 2026-12-11: confirmed]
+- Spotlighting, Hines et al., arXiv 2403.14720 [opened 2026-12-11: corrected]
+- CaMeL, "Defeating Prompt Injections by Design", Debenedetti et al., arXiv 2503.18813 [opened 2026-12-11: confirmed]
+- OWASP MCP Security Cheat Sheet. https://raw.githubusercontent.com/OWASP/CheatSheetSeries/master/cheatsheets/MCP_Security_Cheat_Sheet.md (owasp.org not allowed) [opened 2026-12-11: nothing taken]
 
 ### Grounding and evaluation
 
 - Anthropic Citations and Search results docs. https://platform.claude.com/docs/en/build-with-claude/citations [opened]
-- "We Have a Package for You!", USENIX Security 2025 [excerpt]; CloudAPIBench, arXiv 2407.09726 [excerpt]; De-Hallucinator, arXiv 2401.01701 [excerpt]; repository-level hallucination taxonomy, arXiv 2409.20550 [excerpt]
-- Citation-Grounded Code Comprehension, arXiv 2512.12117 [excerpt]; CiteEval, arXiv 2506.01829 [excerpt]
-- OpenAI, "Why we no longer evaluate SWE-bench Verified", 2026-02-23; "Separating signal from noise in coding evaluations", about 2026-07 [excerpt]
-- Epoch AI benchmark reviews [excerpt]; SWE-bench Pro, arXiv 2509.16941 [excerpt]; SWE-rebench; SWE-bench-Live [excerpt]
-- SWE-QA 2509.14635; SWE-QA-Pro 2603.16124; CodeAssistBench 2507.10646; CoReQA 2501.03447; RepoQA 2406.06025; RepoBench 2306.03091; CrossCodeEval 2310.11248; Long Code Arena 2406.11612; CoSQA+ 2406.11589. [excerpt]
-- LLM-as-judge in software engineering: 2502.06193, SWE-Judge 2505.20854, TRACE 2603.24586, patch evaluation 2511.10865. [excerpt]
-- AugmentQA; Sourcegraph, "How to evaluate Sourcegraph on your own codebase". [excerpt]
+- "We Have a Package for You!", Spracklen et al., arXiv 2406.10279 (USENIX Security 2025 not confirmed on the pages opened) [opened 2026-12-11: confirmed]
+- CloudAPIBench ("On Mitigating Code LLM Hallucinations with API Documentation"), Jain et al., arXiv 2407.09726 [opened 2026-12-11: corrected]
+- De-Hallucinator, Eghbali and Pradel, arXiv 2401.01701 [opened 2026-12-11: confirmed]
+- "LLM Hallucinations in Practical Code Generation", Zhang et al., arXiv 2409.20550 [opened 2026-12-11: nothing taken]
+- Citation-Grounded Code Comprehension, Arafat, arXiv 2512.12117 [opened 2026-12-11: confirmed]
+- CiteEval, Xu et al., arXiv 2506.01829 [opened 2026-12-11: corrected]
+- OpenAI, "Why we no longer evaluate SWE-bench Verified", 2026-02-23. https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/ [opened 2026-12-11: confirmed]
+- OpenAI, "Separating signal from noise in coding evaluations", 2026-07-08. https://openai.com/index/separating-signal-from-noise-coding-evaluations/ [opened 2026-12-11: confirmed]
+- Epoch AI benchmark reviews [not opened: epoch.ai refused]
+- SWE-bench Pro, Deng et al., arXiv 2509.16941 [opened 2026-12-11: confirmed]
+- SWE-rebench, arXiv 2505.20411 [opened 2026-12-11: nothing taken]
+- SWE-bench-Live, arXiv 2505.23419 [opened 2026-12-11: nothing taken]
+- SWE-QA, arXiv 2509.14635 [opened 2026-12-11: confirmed]
+- SWE-QA-Pro, arXiv 2603.16124 [opened 2026-12-11: confirmed]
+- CodeAssistBench, arXiv 2507.10646 [opened 2026-12-11: confirmed]
+- RepoQA, arXiv 2406.06025 [opened 2026-12-11: confirmed]
+- CoReQA 2501.03447; RepoBench 2306.03091; CrossCodeEval 2310.11248; Long Code Arena 2406.11612; CoSQA+ 2406.11589. Titles checked; no claim taken from any of them [opened 2026-12-11: nothing taken] (five sources)
+- LLM-as-judge in software engineering, arXiv 2502.06193 [opened 2026-12-11: nothing taken]
+- SE-Jury (first titled SWE-Judge), arXiv 2505.20854 [opened 2026-12-11: nothing taken]
+- TRACE ("Comparing Developer and LLM Biases in Code Evaluation"), arXiv 2603.24586 [opened 2026-12-11: nothing taken]
+- Patch evaluation, Shi et al., arXiv 2511.10865 (source of Fleiss κ 0.31) [opened 2026-12-11: corrected]
+- AugmentQA: "You make your evals, then your evals make you", Chen and Zemlyanskiy, 2025-03-26. https://www.augmentcode.com/blog/you-make-your-evals-then-your-evals-make-you-introducing-augmentqa [opened 2026-12-11: corrected]
+- Sourcegraph, "How to evaluate Sourcegraph on your own codebase", Stephanie Jarmak, 2026-07-31. https://sourcegraph.com/blog/how-to-evaluate-sourcegraph-on-your-own-codebase [opened 2026-12-11: confirmed]
+
+### New sources added by the #149 check
+
+All opened 2026-12-11 in full text. See 3.10.
+
+- Bellam, "How Much Do Structural Tools Help Small Coding Agents? A Pre-Registered Scale Study of Code Localization", arXiv 2610.33958, 2026-10. https://arxiv.org/abs/2610.33958
+- Hu et al., "Analyzing and Mitigating Cost-Inefficient Behaviors in Coding Agents", arXiv 2609.30725, 2026-09. https://arxiv.org/abs/2609.30725
+- Yu et al., "CodeNib: A Multi-View Data System for Serving Repository Context to Coding Agents", arXiv 2607.25431, 2026-07. https://arxiv.org/abs/2607.25431
+- Adkins and Trapaidze, "The Recall Trap", arXiv 2608.14838, 2026-08. https://arxiv.org/abs/2608.14838
+- Xu and Wu, "Stale Instruction Files Override the Code in Coding Agents", arXiv 2610.30571, 2026-10. https://arxiv.org/abs/2610.30571
+- Ghimire and Damian, "Does the Agent's Map Match the Territory?", arXiv 2611.29916, 2026-11. https://arxiv.org/abs/2611.29916
+- Bhola et al. (SuperAGI), "Code Isn't Memory", arXiv 2606.22417, 2026-06 [vendor]. https://arxiv.org/abs/2606.22417
+- Xu, "Does a Language Server Save Tokens for Coding Agents?", arXiv 2608.13568, 2026. https://arxiv.org/abs/2608.13568
+
+---
+
+## 13. Corrections after verification (issue #149)
+
+Checked on 2026-12-11 by a follow-up session that could reach arxiv.org, huggingface.co, aclanthology.org and most vendor sites. The check read the part of each paper that holds the number, not only the abstract. A claim that could not be found on the page counts as not found, not as confirmed. Vendor-measured results are still marked [vendor].
+
+### 13.0 Counts
+
+104 sources were tagged [excerpt], counting each paper or page separately:
+
+- **opened: 88**
+  - confirmed: 35;
+  - corrected: 31 (at least one claim was wrong, overstated or misattributed);
+  - nothing taken: 22 (opened, but the document took no specific claim from them).
+- **not opened: 15.** Hosts refused, or redirected to refused hosts: Cursor forum, Cline blog, the sourcegraph/cody pull request, GitHub blog (twice), Cognition (three posts), jxnl.co, Qodo DeepCodeBench, Gemini caching docs, Ahrefs, Invariant Labs, CyberArk and Epoch AI. Their claims stay unverified, and the text says so where they are used.
+- **not found: 1.** The quote attributed to Claude Code's creator.
+
+The check also corrected the wording of one source that was already [opened] (the Claude Opus 4.6 needle score), and added eight new sources (3.10).
+
+### 13.1 What changed
+
+Each entry gives the old wording, the new wording and the source. Minor date, title and author fixes are only in section 12.
+
+**Retrieval evidence (bears on 5.7):**
+
+1. **Practical Code RAG at Scale** (arXiv 2510.20609, sec. 3 and Table 1). 3.3 and Summary.
+   - Old: "BM25 with word-level identifier splitting was 'the most effective and practical'…"
+   - New: BM25 over plain words. The paper says "no stemming or identifier de-camelization is applied".
+2. **Practical Code RAG at Scale**, same paper. 3.3.
+   - Old: "dense encoders consistently won, at about 100x the latency".
+   - New: only hosted Voyage encoders won clearly (nDCG 0.72 against 0.57). The open E5-large was 0.59 against 0.57, and the authors recommend BM25 over it.
+3. **Embeddings vs. Grep** (arXiv 2611.20455, Table 3 and lockbox results). 3.3.
+   - Old: "With whole-file BM25 and identifier expansion, BM25 matches dense retrieval. Fusing… 0.609… 0.550… 0.507."
+   - New:
+     - Whole-file BM25 alone still trails dense on Recall@10.
+     - The expansion that closes the gap is a language model writing identifiers into the query, not model-free splitting.
+     - 0.609 / 0.550 / 0.507 are development figures. Held-out figures are 0.551 / 0.533 / 0.432.
+     - The encoder is CC-BY-NC.
+4. **Deep Agentic Search** (arXiv 2608.01507). 3.3, and cited in 4 and 5.7.
+   - Old: "a semantic index scored 65.2% against 46.2% for a grep sub-agent… 42% of agent failures…"
+   - New:
+     - It compares a flat agent with a vector index against a planner with a grep sub-agent, so index and architecture are confounded.
+     - The gap is 6–50 points by model and narrows in larger repositories.
+     - The 41.8% is of the sub-agent design's failures only.
+5. **Cursor, "Improving agent with semantic search".** 3.1; cited in 4 and 5.7 as "Cursor's A/B test" for plain-language questions.
+   - Old: "Grep plus embeddings beat either alone."
+   - New: adding semantic search to grep beat grep alone. Semantic-only was not tested. The A/B test covered all agent requests, not plain-language questions.
+6. **Cursor's semantic-search phase-out.** Summary, 3.1, 3.1.1 and 5.7.
+   - Old: "in mid-2026, its staff said it was phasing semantic indexing out in favour of a local regex index."
+   - New: forum replies not opened, and no official source says so. Instant Grep shipped in November 2025, and the March 2026 post says semantic indexes continue.
+7. **Cursor, "Fast regex search".** 3.1.
+   - Old: "Regex from 16.8 s to 13 ms on a monorepo."
+   - New: the two numbers come from different calls in an illustrative chart. Chromium calls fell from about 11–18 s to under 35 ms.
+8. **Cursor, "Securely indexing large codebases".** 3.1.1.
+   - Old: "p99 time to index from 4.03 h to 21 s."
+   - New: p99 time to first query.
+9. **CORE-Bench** (arXiv 2606.11864, Table 17). Claim confirmed; new detail added to 3.3 and the 5.7 table. On issue-to-edit localisation:
+   - CodeRankEmbed: 12.1 against BM25's 13.0;
+   - Qwen3-Embedding-0.6B: 17.0.
+10. **CoRet** (arXiv 2505.24715, Table 1). 3.3.
+    - Old: "A call-graph-aware dense retriever added at least 15 points of recall."
+    - New: most of the 15 points comes from fine-tuning. The call graph added 0–6.
+11. **cAST** (arXiv 2506.15655). 3.3.
+    - Old: "+4.3 Recall@5 over fixed line chunks."
+    - New: +1.8 to +4.3 on code-to-code, and +0.7 to +1.1 on plain-language-to-code.
+12. **SWE-Tester** (arXiv 2601.13713, Table 2). 3.3.
+    - Old: "BM25 precision collapses as k grows: 3.4% at top-30", under Repository size.
+    - New: moved to Lexical retrieval. It is a ranking cut-off (87.7% recall at 3.4% precision), not a size effect.
+13. **CodeRAG-Bench** (arXiv 2406.14497). 3.3.
+    - Old: "retrieval gains on repository-level tasks are 'rather limited'."
+    - New: that quote is about retrieving from the web. Retrieving from the repository improved GPT-4o on SWE-bench by 21 points.
+
+**Graph and summary evidence (bears on the Summary and 3.3):**
+
+14. **Graph gains** (RepoGraph, LocAgent, OrcaLoca, LARGER). Summary and 3.3.
+    - Old: "consistent single-digit-point gains… LocAgent 92.7%… OrcaLoca 83%… LARGER +12–14."
+    - New:
+      - LocAgent and OrcaLoca figures are levels, not gains. Their gains over the same model are about +4 and +4.7.
+      - LARGER's gain is over other agents on LocBench (+6 to +10 on MuLocBench).
+      - Agents with a separate graph tool trailed plain grep agents with GPT-5.2.
+      - "Steady" or "consistent" is too strong.
+15. **AST graph against model-built graph** (arXiv 2601.08773, Tables 1 and 3). 3.3.
+    - Old: "about 70x more to index… no clear gain."
+    - New: 40–70x graph-build time, 9–21x end-to-end cost, and it did worse (13/15 against 15/15). The study has 3 Java repositories and 15 questions each.
+16. **Code-Craft and RepoUnderstander.** 3.3. Numbers confirmed, with caveats added:
+    - Code-Craft's queries were generated from its own summaries;
+    - RepoUnderstander's +18.5% relative is +3.3 points absolute.
+
+**Vendor rows (3.1):**
+
+17. **Sourcegraph.** Summary and 3.1.
+    - Old: "dropped embeddings for keyword search plus a code graph, for scale and upkeep"; "works as well as embeddings"; the recall figure cited to the 7.0 post.
+    - New:
+      - The stated reasons were privacy, upkeep and scale.
+      - The retrieval is adapted BM25 plus other signals, with no code graph named.
+      - The quote was not found.
+      - The 0.120→0.272 figure is from "How to evaluate Sourcegraph on your own codebase" (2026-07-31). There, about 74% of tasks were grep-solvable.
+18. **Augment Context Engine MCP.**
+    - Old: "+70–80% quality."
+    - New: "+30–80%" (30% for Cursor with Composer-1).
+19. **JetBrains Context.**
+    - Old: "MCP and command line; returns locations, not code… 68% fewer agent runs… 205 SWE-bench tasks plus internal tasks."
+    - New:
+      - It uses a command line and agent hooks. MCP and "locations, not code" were not found.
+      - The figure is 68% fewer turns, with 59% lower latency and 48% lower cost, over 205 + 175 + 1,953 tasks.
+20. **Greptile.**
+    - Old: "small experiment"; "code graph plus embeddings of plain-language summaries".
+    - New: a single worked example (n = 1). The architecture claim was not found.
+21. **GitHub Docs.**
+    - Old: "'external ingest'… text search until the index is ready… since 2026, CLAUDE.md."
+    - New:
+      - The docs call it "semantic indexing for non-GitHub repositories".
+      - Text search until the index is ready was not found.
+      - CLAUDE.md is accepted as an alternative, with no date given.
+22. **Zed.**
+    - Old: "Removed its semantic index in 2024."
+    - New: it removed the index in March 2024, rebuilt it in April 2024, limited it to staff in October 2024, and deleted the crate in September 2025.
+
+**Model side, context files and security:**
+
+23. **Gloaguen et al., "Evaluating AGENTS.md"** (arXiv 2602.11988, v1–v3). Summary and 3.5.
+    - Old: "context files lowered task success… developer-written ones gave about +2–4 points, not significant in one version of the abstract… keep human ones to minimal requirements"; Summary: "Short, human-written ones help a little."
+    - New:
+      - v2 and v3 find no general improvement and no significant effect.
+      - Developer files gave +2.4 points (p = 0.21). No version of the abstract mentions significance.
+      - Repository overviews "are not helpful".
+      - File length had no significant effect.
+      - The advice is to keep human files to instructions not discoverable in the code.
+24. **Lulla et al.** (arXiv 2601.20404).
+    - Old: "at the same success."
+    - New: the figures are medians, and correctness was not measured.
+25. **Khatri** (arXiv 2607.27250).
+    - Old: "ACL 2026 workshop."
+    - New: REALM 2026 workshop, published by the ACL. Correctness is bounded within 10–15 points.
+26. **Chroma, "Context Rot".**
+    - Old: "Near-miss distractors hurt more than noise."
+    - New: at the same length, similar distractors hurt more than unrelated filler, and filler alone also hurts.
+27. **Claude Opus 4.6** (already [opened]).
+    - Old: "That is still a quarter of needles missed."
+    - New: MRCR is an average match score, not a needle count.
+28. **Gemini caching.**
+    - Old: "implicit and explicit caches."
+    - New: Gemini 4 models use implicit caching only. This comes from Google's cookbook; the docs were not opened.
+29. **Spotlighting** (arXiv 2403.14720, sec. IV). 3.9 and 7.2.
+    - Old: "The authors warn that data marking may not suit code."
+    - New: they note datamarking may be ineffective for some inputs, code among them, and suggest encoding instead. Encoding works only with strong models.
+30. **SWE-agent** (arXiv 2405.15793, Table 3). Claims confirmed, and the ablation numbers are now in 3.4.
+
+**Grounding and evaluation:**
+
+31. **CloudAPIBench** (arXiv 2407.09726, Tables 2–3). 3.6.
+    - Old: "only 38.6%… index-gated retrieval adds 8 points."
+    - New:
+      - The 38.6% is GPT-4o only.
+      - The +8.2 comes from retrieval gated on a missing index entry or low model confidence.
+      - Always retrieving cut common-API accuracy by 39 points.
+32. **CiteEval** (arXiv 2506.01829, Table 3). 3.6. New: ALCE-style NLI scores correlate weakly with human judgement.
+33. **Model-as-judge** (arXiv 2511.10865, Table 1; TRACE). 3.7.
+    - Old: "Rubrics and fact lists agree with humans better than holistic grades. The human ceiling is low: Fleiss κ 0.31."
+    - New:
+      - κ 0.31 is for 3 raters with their own rubrics. A shared rubric reached 0.66.
+      - No source compared fact lists with holistic grades.
+34. **Product test sets** (Sourcegraph, AugmentQA). 3.7.
+    - Old: "They mine questions from pull requests and issues… fact recall with a judge… confirm with online metrics."
+    - New:
+      - Sourcegraph mines pull requests and scores without a model.
+      - Augment mines real use and scores keyword recall.
+      - Neither page mentions online metrics.
+35. **JavaScript call graphs** (arXiv 2405.07206, Table VI). 3.2.
+    - Old: "recall falling on dynamic features."
+    - New: recall is 49–91% by tool, measured against the union of edges the tools found. Dynamic-feature recall is not measured.
+
+### 13.2 Do the corrections touch a recommendation, the embeddings gate, the evaluation design or decision 0029?
+
+**Plainly: no recommendation, gate, bar or answer in decision 0029 is wrong because of a corrected number.** None of them rested on a single number that turned out false. But several were argued from evidence that is now weaker or more qualified, and the new 2026 work bears on some of them. In detail:
+
+- **Recommendations (Summary, 5.1–5.6).** Not changed by a correction.
+  - The "steady few points" claim for static graphs is now qualified (14, 15).
+  - The new studies in 3.10 add that graph tools offered beside search can raise cost or add nothing once embeddings are present.
+  - The design already places graph data inside `search`, `map` and fact cards, and caps output size, which is what that evidence favours.
+- **Embeddings gate (5.7).** The gate itself (+5 points recall@10 on plain-language questions, no loss on identifier questions, a time budget) is unaffected. It is a measurement, and a measurement is what the evidence asks for. Its *reasoning* is weaker on four points and stronger on three:
+  - Weaker:
+    - Practical Code RAG's plain-language win is a hosted encoder (2).
+    - Cursor's A/B test was not about plain-language questions and had no semantic-only arm (5).
+    - Deep Agentic Search confounds index and agent design (4).
+    - The fusion numbers use a non-permissive encoder (3).
+  - Stronger:
+    - Held-out fusion still clearly beats properly configured BM25 (0.551 against 0.432) (3).
+    - Qwen3-Embedding-0.6B (now confirmed Apache-2.0) beats BM25 on CORE-Bench and as a reranker.
+    - A pre-registered independent study found embeddings, not graph tools, carried the gain for small agents (3.10).
+  - The "Against" side is also weaker: Cursor dropping embeddings is unverified (6).
+- **Evaluation design (6).** No corrected number changes the test set, the three tiers or the bars. The evidence found bears on the method (see 13.3).
+- **Decision 0029.** Of the eleven answers, 1 (embeddings as a measured M4 experiment), 2 (MCP after M2) and 4 (no generated prose) rest on corrected or new evidence. The other eight do not. Answers 3, 5, 6, 7, 8, 9 and 11 rest on design or measured disk sizes that the check did not touch. Answer 10 is this check.
+
+### 13.3 What should be reconsidered (for the orchestrator and Jon; not changed here)
+
+1. **Decision 0029 answer 1 and the 5.7 candidate list.**
+   - Consider listing Qwen3-Embedding-0.6B first rather than CodeRankEmbed. CodeRankEmbed did no better than BM25 on CORE-Bench issue-to-edit localisation.
+   - Consider whether the gate should compare hybrid against BM25 *with* the agent rewriting queries, since that is where the gap shrinks (Embeddings vs. Grep).
+   - The "For" reasoning in 5.7 should be re-cited from the corrected sources before story C4 is cut.
+2. **Decision 0029 answer 2 and section 6's agent outcome check (M5).** Independent studies now exist (3.10). A code-graph MCP server raised cost 8–28% with no success gain; the main cause was large responses and lost delegation. Consider:
+   - measuring cost, tokens per call and delegation as well as correctness;
+   - running each task at least 3 times, with a placebo arm, paired per-task intervals and enough tasks. Sourcegraph puts about 80 paired tasks as a floor and 200 as defensible;
+   - reporting grep-easy questions separately.
+
+   This does not argue against the early slice. It argues that C1 should measure cost from the start, and that the 4,000-token default cap matters.
+3. **Decision 0029 answer 4 and the context pack (5.4).** The corrected AGENTS.md study finds repository overviews "not helpful". A new study finds stale instruction files obeyed over the code. The planned pack includes "districts with one line each", which is an overview, and a pack written once goes stale. Consider:
+   - keeping the pack to the MCP pointer and build and test commands;
+   - stamping it with the index generation, or not writing it into the repository at all.
+4. **Section 6, tier A.** Recall@k does not prove answer quality: a configuration that raised gold-file recall lowered resolve rate ("The Recall Trap", 3.10). Tiers B and C already exist for this. Consider stating that tier A bars alone never decide a retrieval change.
+5. **Section 6, tier C judging.** Grade the human 10% spot check against the same per-question fact list (a shared rubric), and record judge–human agreement. A shared rubric raised human agreement from κ 0.31 to 0.66.
+6. **Section 6, cheap fact checks.** AugmentQA scores recall of ground-truth keywords without a model. Consider adding required identifiers per fact to tiers A and B.
+7. **5.3 invalidation.** CodeNib's incremental index repair matched a full rebuild on only 13 of 24 changes. Consider an incremental-equals-rebuild determinism test in C0.
+8. **Summary wording.** The first-pass Summary statements on graphs, Sourcegraph, Cursor and context files are corrected above, so they should be read with section 13 before the SDD changes in section 9 are applied.
+
+### 13.4 What remains unverified
+
+- Cursor's 2026 phase-out of semantic indexing (forum only).
+- Cognition's SWE-grep numbers, the DeepWiki tool names and the Devin Desktop rename.
+- GitHub's +37.6% and 8x figures, and the Blackbird 25 TB index.
+- Qodo's DeepCodeBench count and scores.
+- Cline's reasons for not indexing.
+- The Ahrefs llms.txt figures.
+- Epoch AI's reviews.
+- The Claude Code creator quote.
+- The USENIX venue of the package-hallucination paper.
+- Whether 2512.12117 is the only citation study on code.
+- No CPU throughput was measured for any embedding model.
+- No study of retrieval recall against repository size was found.
+- The 3.10 items were read by this session once each; their numbers were not reproduced.

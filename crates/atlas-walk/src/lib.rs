@@ -12,46 +12,7 @@ use std::time::Instant;
 
 use ignore::{WalkBuilder, WalkState};
 
-/// Languages recognised by extension. `.h` counts as C in M0 (it is ambiguous
-/// with C++; deciding by content is out of scope).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Lang {
-    C,
-    Cpp,
-    Rust,
-    Python,
-    TypeScript,
-    Tsx,
-    JavaScript,
-    Other,
-}
-
-impl Lang {
-    /// Classify a path by its extension (case-sensitive, as on Linux).
-    pub fn from_path(path: &Path) -> Lang {
-        match path.extension().and_then(|e| e.to_str()) {
-            Some("c" | "h") => Lang::C,
-            Some("cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx") => Lang::Cpp,
-            Some("rs") => Lang::Rust,
-            Some("py" | "pyi") => Lang::Python,
-            Some("ts" | "mts" | "cts") => Lang::TypeScript,
-            Some("tsx") => Lang::Tsx,
-            Some("js" | "mjs" | "cjs" | "jsx") => Lang::JavaScript,
-            _ => Lang::Other,
-        }
-    }
-
-    pub const ALL: [Lang; 8] = [
-        Lang::C,
-        Lang::Cpp,
-        Lang::Rust,
-        Lang::Python,
-        Lang::TypeScript,
-        Lang::Tsx,
-        Lang::JavaScript,
-        Lang::Other,
-    ];
-}
+pub use atlas_core::Lang;
 
 #[derive(Clone, Debug)]
 pub struct WalkOptions {
@@ -132,16 +93,8 @@ pub struct WalkResult {
     pub errors: Vec<WalkError>,
 }
 
-#[cfg(unix)]
 fn path_bytes(p: &Path) -> std::borrow::Cow<'_, [u8]> {
-    use std::os::unix::ffi::OsStrExt;
-    std::borrow::Cow::Borrowed(p.as_os_str().as_bytes())
-}
-
-#[cfg(not(unix))]
-fn path_bytes(p: &Path) -> std::borrow::Cow<'_, [u8]> {
-    // Normalise separators so order matches Unix; lossy for invalid UTF-16.
-    std::borrow::Cow::Owned(p.to_string_lossy().replace('\\', "/").into_bytes())
+    atlas_core::path::os_path_bytes(p)
 }
 
 /// Compare paths by their bytes (SDD 20: paths are compared by bytes).

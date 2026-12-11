@@ -83,7 +83,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Shell frame capture | `cargo run --release -p atlas-app -- --bench shell-frame --host-label <label> [--buildings N --seed S --frames N --out <dir> --layering child\|content]` (needs a GPU and a display, and `pnpm --dir ui dev` running or a bundled build; steps in `docs/reports/m0/shell-frame-run.md`) | yes |
 | Web map module (wasm) | `cargo install wasm-bindgen-cli --version 0.2.130 --locked` once, then `pnpm --dir ui webmap:wasm` (builds `atlas-web` for wasm32 into `ui/public/webmap/`, not committed) | yes |
 | Web map in the webview | `pnpm --dir ui dev`, then `cargo run --release -p atlas-app -- --webmap` or `-- --bench webmap-frame --host-label <label> [--out <dir>] [--buildings N --seed S --frames N --size WxH]`; steps in `docs/reports/m0/webmap.md` | yes |
-| WebAssembly build check | `cargo build --target wasm32-unknown-unknown -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web` | yes |
+| WebAssembly build check | `cargo build --target wasm32-unknown-unknown -p atlas-core -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web` | yes |
 
 ## Conventions
 
