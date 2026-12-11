@@ -23,6 +23,8 @@ mod python;
 mod rust;
 mod typescript;
 
+use std::collections::HashMap;
+
 use atlas_core::{Lang, SymbolKind};
 use tree_sitter::{Language, Node, Query};
 use twox_hash::XxHash3_64;
@@ -94,8 +96,19 @@ pub struct LangSpec {
     /// Names a `@scope` match from its node and its `@name` node.
     pub scope_name: fn(scope: Node<'_>, name: Node<'_>, src: &[u8]) -> ScopeName,
     /// Sets `exported`, `test` and `doc` from the definition node, and the
-    /// file's test marker.
-    pub decorate: fn(def: Node<'_>, src: &[u8], sym: &mut Symbol, has_test_marker: &mut bool),
+    /// file's test marker in `file`.
+    pub decorate: fn(def: Node<'_>, src: &[u8], sym: &mut Symbol, file: &mut FileState),
+}
+
+/// What [`LangSpec::decorate`] keeps across the symbols of one file.
+#[derive(Default)]
+pub struct FileState {
+    /// The file's test marker.
+    pub has_test_marker: bool,
+    /// Per-file answers about container nodes, keyed by node id, so a
+    /// question about a container with many members is answered once per
+    /// file rather than once per member (issue #162).
+    pub(crate) container_memo: HashMap<usize, bool>,
 }
 
 /// The language table: every language [`crate::extract_file`] supports.
