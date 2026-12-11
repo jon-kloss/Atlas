@@ -2,7 +2,9 @@
 
 Everything that needs Jon, in one place, so it can be handled in one sitting. The orchestrator keeps this file current and adds to it instead of interrupting, unless something blocks all work.
 
-Nothing here is blocking today: each question has a working assumption that the build uses until Jon answers. Answers become decision records in `docs/decisions/` and the row moves to "Answered".
+**M0 is built and waiting on you (2026-12-11).** Every M0 story is merged. The M0 gate cannot be judged until the runs under "Things only you can do" are done on the M1 Mac and the Windows PC: about 1.5 hours per machine in total. The gate runs that matter most, in order: overlay, frame rate, index, input latency. The current state of the gate is in `docs/reports/m0/GATE.md` (every row missing). No M1 work starts before your decision.
+
+The questions below are not blocking: each has a working assumption that the build uses until Jon answers. Answers become decision records in `docs/decisions/` and the row moves to "Answered".
 
 Last updated: 2026-12-11
 
@@ -26,7 +28,7 @@ Ordered by when the answer is needed.
 
 ## Things only you can do
 
-Sessions have no GPU and no display, so these need your machines. I will add exact commands here as each story merges.
+Sessions have no GPU and no display, so these need your machines. Before the first run on each machine: pull `main`, install Rust (the pinned toolchain installs itself), Node with `pnpm`, and run `pnpm --dir ui install --frozen-lockfile`.
 
 | When | What | Status |
 | --- | --- | --- |
@@ -39,7 +41,7 @@ Sessions have no GPU and no display, so these need your machines. I will add exa
 | Any time (10 minutes per machine) | **Self-test and docked layout.** Follow `docs/reports/m0/docked-run.md` on the M1 Mac and the Windows PC and fill in `docked-macos.md` and `docked-windows.md`: does the start-up self-test report the right result, does `--debug-opaque-page` make it fall back to docked layout, do the docked panels and map input work. Nothing here was verified on macOS or Windows | Ready now |
 | After the frame gate run (10 minutes per machine) | **Shell frame capture (#14).** Follow `docs/reports/m0/shell-frame-run.md` on both machines: `atlas-app --bench shell-frame --host-label <label>`. Same camera path as the frame gate run, but inside the app with the panels on top; shows what the web layer costs. Not gated (decision 0003). Check that the panels stay visible and the translucent one animates in the second half | Ready now |
 | After the frame gate run (15 minutes per machine) | **Web map comparison (#16).** Follow `docs/reports/m0/webmap.md` on both machines: build the WebAssembly module, run `atlas-app --bench webmap-frame --host-label <label>`, and fill in `webmap-comparison.md`. It shows what drawing the map inside the webview costs against the native overlay, and whether each webview gives WebGPU or falls back to WebGL2. Nothing timed was measured here | Ready now |
-| After #12, #14, #16 merge | Run the input-latency, shell frame and in-webview benchmarks on both machines | Waiting |
+| After all the runs above (2 minutes) | **Build the gate report.** Commit the report JSON files and the filled-in result files in `docs/reports/m0/`, check `docs/reports/m0/hosts.toml` has the labels you used, then `cargo run --release -p atlas-bench -- gate`. It fills `docs/reports/m0/GATE.md`. Tell the orchestrator; it writes the recommendation and you make the go or no-go call for M0 | Ready now |
 | Between M0 and M1 | Run any competitor tool that needs an account (decision 0012) | Later |
 
 ## Answered

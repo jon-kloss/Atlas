@@ -8,6 +8,8 @@ Last updated: 2026-12-11
 
 **Phase 4 (run the build), milestone M0.** Jon gave the go-ahead on 2026-12-11.
 
+**STOPPED AT THE M0 GATE (2026-12-11).** All M0 stories (#2 to #16) are merged; no open bugs. `docs/reports/m0/GATE.md` shows every required row missing: the gate needs Jon's runs (list in `QUESTIONS.md`). Do not start M1 stories. When Jon's reports are committed: run `atlas-bench gate`, rewrite the Recommendation section of GATE.md, ask Jon for the go or no-go. Still allowed meanwhile: bug lane, test batches, infra follow-ups.
+
 ## Done
 
 - Phase 1: SDD read in full; 15 questions sent; Jon answered (machines: M1 Mac and a Windows desktop with a Radeon RX 6700 XT; yes to every other assumption). Recorded as decisions 0001 to 0015.
@@ -18,7 +20,7 @@ Last updated: 2026-12-11
 
 | Story | Session | Model | Branch | Started |
 | --- | --- | --- | --- | --- |
-| #15 M0 gate report | title `Atlas #15` | sonnet | `story/15-gate-report` | 2026-12-11 |
+| none | | | | |
 
 Functional testing (decision 0020: a fresh session per batch, archived after its report). Batch 8 (#12, #14, bugs #38, #39) running. Batch 7 (#13, #16, bug #33) on `bbafa47`: PASS on Linux (Xvfb, llvmpipe, WebKitGTK falls back to WebGL2). Layout flags and precedence behave; web map bench writes its report, caps held at 1M (1,303 instances, 54 draws, 230 MB wasm heap); `cargo test -p atlas-render` 10 of 10 (the crash never reproduced locally anyway). Tester did not look at pixels for #13. Bug #43 filed (webmap bench hangs silently without the dev server; unknown `--bench` name message). Next batch: #12, #14, bugs #38, #39; also recheck the linux index time after #38. Batch 1 (#2): PASS. Batch 2 (#3): PASS on Linux, bug #20 found and since fixed. Batch 3 (#4): PASS on Linux; three minor findings, none filed as bugs: (1) a wrong pin fails in `git fetch` before the expected/actual message, so that message is unreachable (spec nit); (2) refetch silently reverts local edits in a test checkout (by design, these are caches; a warning would be nicer); (3) cosmetic tag text with a hand-edited manifest. Batch 4 (#5, #6): PASS on Linux with lavapipe (1M hash matches; independent overlap/containment check passed; viewer driven under Xvfb). Bug #25 filed (oversize target panic, medium; non-finite camera input, low). Not filed: `generate(buildings = u32::MAX)` aborts on an 85 GB allocation (absurd input). Nobody has looked at the rendered image content, only hashes. Batch 5 (#9, #10, bug #25): PASS on Linux. Index on pinned linux, 3 threads, warm cache, 4-core cloud VM: 43.8 to 44.7 s (so about at the 45 s budget on a slow box; not a gate number). Symbol spot-check by hand in 6 languages plausible. Offscreen test 10/10, no SIGSEGV. Bug #30 filed (5 s per-file limit not honoured on deep nesting; huge `--threads` exhausts memory). Not filed: `walk /dev/null` gives 0 files and exit 0. Note for M3: about half of parsed kernel C files have error nodes (macros), so an error-based metric will be noisy on C. Batch 6 (#7, #8, #11, bug #30): PASS on Linux (Xvfb, llvmpipe), with bugs. Caps held (viewer max 2,434 instances and 61 draws sampled; frame suite 4,000 and 115 over 3,600 frames); frame suite refuses a gate verdict on the software adapter; `path_hash` stable; shell starts in both layering modes, map only on Linux. Screenshots looked at: plates at whole-city view, towers at mid zoom, boxes at street level, no holes. Bugs filed: #38 (a `{a:` x 70,000 file overflows the stack and kills indexing, medium), #39 (viewer: Home/fit and far zoom lose the city, zoom-in ends inside a flat band, L shows no change, bad `--buildings` panics). Tester also saw `cargo deny check` exit 1 locally on an unused-allowance warning (ISC) with cargo-deny 0.22.3 while CI passes: fold into the infra follow-up with `--locked` and pinning cargo-deny.
 
@@ -51,6 +53,7 @@ Bug lane (decision 0021): one fresh bug-fix session at a time, beside the three 
 - #16 merged (PR #37), 2026-12-11: `atlas-web`, wasm32 CI job, `--webmap`, `--bench webmap-frame`. Software GPU only here; Jon's run is in QUESTIONS. Story lane free; nothing left to start until #12 and #14 land (#15 blocked on them).
 - #12 merged (PR #36), 2026-12-11: input surface, three transports (default `invoke`), `--bench input`, report schema v2 (`Inconclusive`, `error`). Software-renderer numbers only (p99 11 to 14 ms, meaningless). #14 is STORY COMPLETE (PR #41), re-merging main after #12; then #15.
 - #14 merged (PR #41, `dcd864d`), 2026-12-11: `--bench shell-frame`, two passes (idle and busy web layer), no verdicts. Harness only proven on llvmpipe. #15 (gate report command) started: the last M0 story. After it merges: write the recommendation section of GATE.md and STOP for Jon at the M0 gate (all gate numbers need his machines).
+- #15 merged (PR #45, `723b5b7`), 2026-12-11: `atlas-bench gate`, `hosts.toml`, GATE.md. Hand sections written by the orchestrator (not verified, deviations, no recommendation possible yet). Only ever run on fixtures and an empty folder.
 
 
 - #9 File walk: start when a slot frees (three implementation sessions at most). #11 takes priority as soon as #6 merges.

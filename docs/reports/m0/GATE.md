@@ -70,12 +70,31 @@ No report files were used.
 
 ## What was not verified
 
+Written by the orchestrator on 2026-12-11, before any run on Jon's machines.
+
+- **No gate number exists.** Every session ran in a Linux cloud container with no GPU and no display (4 cores, software rasteriser). Nothing in the table above has been measured on a required machine.
+- **Nothing has been run on macOS or Windows by a person.** CI builds and tests on both, but nobody has seen the renderer, the shell, the overlay, the docked layout, the start-up self-test, the input path or the web map on either system. The Windows window capture (`PrintWindow`) and the macOS capture path have never executed outside CI compilation.
+- **Which layering mode works is unknown.** The shell has two ways to put the web layer over the map (`--layering child`, the default, and `--layering content`). Whether either composites correctly on macOS and Windows is the central open question of M0.
+- **Nobody has looked at the picture on a real GPU.** Screenshots from the software rasteriser look right (districts, towers, street level, no holes); colour, flicker, resize and HiDPI behaviour are unseen.
+- **The cause of the random crash in the renderer tests on Linux CI (bug #33) was never found.** A test lock was added and the crash has not come back in the runs since; that is absence of evidence, not a diagnosis.
+- **What the cloud container did show**, as smoke only: the 1,000,000-building city stays within the caps (4,000 instances, 115 draw calls at most on the gate path); the pinned linux checkout (96,080 files) indexes in about 44 to 47 s on 3 to 4 slow cores, which is at the 45 s budget on a machine well below the reference; the overlay does not composite on Linux under Xvfb (accepted gap, decision 0017); input forwarding delivers every event in order on all three transports.
 
 ## Deviations from the SDD machines
 
+- SDD 19 names an M1 MacBook Air with 8 GB and an integrated-Intel laptop. Jon's machines are an M1 Mac (model and memory to be confirmed from its first report, question 3 in `docs/plan/QUESTIONS.md`) and a Windows desktop with a Radeon RX 6700 XT (decision 0001).
+- The Windows desktop is far faster than the integrated-Intel reference. It fills the Windows rows for input and overlay and is listed under "Additional machines" for frame time and indexing; it never fills an integrated-Intel row.
+- The integrated-Intel rows and every Linux row are missing and accepted as missing for M0 (decision 0017). They are owed before 1.0.
 
 ## Recommendation
 
+Orchestrator, 2026-12-11: **no recommendation is possible yet.** All M0 stories are built and merged, and every gate measurement has a one-command run, but the gate is decided by numbers and observations from Jon's two machines and none exist. The run list, in order, with time per machine, is at the top of `docs/plan/QUESTIONS.md`. After the runs, `cargo run --release -p atlas-bench -- gate` fills the table above and this section is rewritten against it.
+
+What each outcome would mean (SDD 23.1: if a budget fails, the design changes before more is built):
+
+- **Overlay does not composite in either layering mode on macOS or Windows:** the SDD's transparent-web-layer design does not hold there. The fallbacks already built for comparison are the docked layout (#13) and the map drawn inside the webview through WebAssembly (#16); their runs give the data to choose.
+- **Input p99 over 4 ms on every transport:** same decision, since the docked layout takes native input and the web map takes input in the page.
+- **Frame time over budget on the M1:** renderer work (tile sizes, merged blocks, instance cap) before M1 stories start.
+- **Index over 45 s cold on the M1:** indexer work (I/O and parse scheduling) before M1 stories start.
 
 ## Jon's decision
 
