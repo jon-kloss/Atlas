@@ -1120,6 +1120,13 @@ impl Renderer {
             return Err(RenderError::NotOffscreen);
         };
         let PhysicalSize { width, height } = self.size;
+        if width > self.max_dimension || height > self.max_dimension {
+            // The texture still has its last valid size (see `resize`).
+            return Err(RenderError::TargetTooLarge {
+                requested: self.size,
+                max: self.max_dimension,
+            });
+        }
         if width == 0 || height == 0 {
             return Ok(Vec::new());
         }

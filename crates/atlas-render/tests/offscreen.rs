@@ -272,6 +272,10 @@ fn oversize_target_is_an_error_and_resize_does_not_panic() {
     r.resize(big);
     let cam = MapCamera::default();
     assert_eq!(r.render(&cam, &[]).skipped, Some(FrameSkip::Oversize));
+    assert!(matches!(
+        r.read_pixels(),
+        Err(RenderError::TargetTooLarge { .. })
+    ));
     r.resize(PhysicalSize::new(W, H));
     assert_eq!(r.render(&cam, &[]).skipped, None);
     assert_eq!(r.read_pixels().expect("read").len(), (W * H * 4) as usize);
