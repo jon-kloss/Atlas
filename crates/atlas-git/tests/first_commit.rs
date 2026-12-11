@@ -373,3 +373,87 @@ fn merged_histories_sharing_an_old_path() {
         vec![(rp("core/lib.rs"), 1_000), (rp("sig/lib.rs"), 1_000)]
     );
 }
+
+/// A submodule recorded at HEAD whose checkout has no such commit (here an
+/// empty repository) leaves its files out; the rest keeps its times.
+#[test]
+fn broken_submodule_keeps_the_parent_result() {
+    need_git!();
+    let t = tempfile::tempdir().unwrap();
+    let root = init(&t.path().join("r"));
+    write(&root, "a.txt", "a\n");
+    commit_all(&root, 1_000, "init");
+    let missing = "1111111111111111111111111111111111111111";
+    git(
+        &root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{missing},libs/sub"),
+        ],
+    );
+    git_at(&root, 2_000, &["commit", "-q", "-m", "gitlink"]);
+    init(&root.join("libs/sub")); // checked out, but without that commit
+    let fc = run(&root);
+    assert_eq!(fc.times, vec![(rp("a.txt"), 1_000)]);
+    assert!(!fc.complete);
+}
+
+/// A submodule path that leads back to the repository itself is not walked
+/// again.
+#[cfg(unix)]
+#[test]
+fn submodule_loop_is_not_followed() {
+    need_git!();
+    let t = tempfile::tempdir().unwrap();
+    let root = init(&t.path().join("r"));
+    write(&root, "a.txt", "a\n");
+    commit_all(&root, 1_000, "init");
+    let head = head_hex(&root);
+    git(
+        &root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{head},loop"),
+        ],
+    );
+    git_at(&root, 2_000, &["commit", "-q", "-m", "loop"]);
+    std::os::unix::fs::symlink(".", root.join("loop")).unwrap();
+    let fc = run(&root);
+    assert_eq!(fc.times, vec![(rp("a.txt"), 1_000)]);
+    assert!(!fc.complete);
+}
+
+/// A blobless clone cannot compare old contents: renames in such commits
+/// count as additions and the result says it is incomplete.
+#[test]
+fn partial_clone_without_old_blobs() {
+    need_git!();
+    let t = tempfile::tempdir().unwrap();
+    let src = init(&t.path().join("src"));
+    write(&src, "a.txt", &body("a"));
+    commit_all(&src, 1_000, "add");
+    git(&src, &["mv", "a.txt", "b.txt"]);
+    write(&src, "b.txt", &(body("a") + "x\n"));
+    commit_all(&src, 2_000, "rename with an edit");
+    git(&src, &["config", "uploadpack.allowFilter", "true"]);
+    let dst = t.path().join("dst");
+    let url = format!("file:///{}", plain(&src).trim_start_matches('/'));
+    git(
+        t.path(),
+        &[
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            &url,
+            dst.to_str().unwrap(),
+        ],
+    );
+    let fc = run(&dst);
+    assert_eq!(fc.commits_walked, 2);
+    assert_eq!(fc.times, vec![(rp("b.txt"), 2_000)]);
+    assert!(!fc.complete);
+}

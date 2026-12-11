@@ -61,14 +61,22 @@ fn main() {
         threads,
         secs
     );
-    let mut sorted: Vec<_> = fc.times.iter().collect();
+    let mut sorted: Vec<_> = fc
+        .times
+        .iter()
+        .filter(|(_, t)| *t != atlas_git::NO_COMMIT_TIME)
+        .collect();
     sorted.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-    println!("oldest:");
-    for (p, t) in sorted.iter().take(count) {
-        println!("  {t}  {}", p.display());
+    let oldest = count.min(sorted.len());
+    let newest = count.min(sorted.len() - oldest);
+    let mut out = String::from("oldest:\n");
+    for (p, t) in &sorted[..oldest] {
+        out.push_str(&format!("  {t}  {}\n", p.display()));
     }
-    println!("newest:");
-    for (p, t) in sorted.iter().rev().take(count).rev() {
-        println!("  {t}  {}", p.display());
+    out.push_str("newest:\n");
+    for (p, t) in &sorted[sorted.len() - newest..] {
+        out.push_str(&format!("  {t}  {}\n", p.display()));
     }
+    // Ignore a closed pipe (`| head`).
+    let _ = std::io::Write::write_all(&mut std::io::stdout(), out.as_bytes());
 }

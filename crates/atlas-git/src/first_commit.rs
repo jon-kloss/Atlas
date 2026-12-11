@@ -47,7 +47,10 @@ pub struct FirstCommits {
     pub head: [u8; 20],
     /// Commits walked, submodules included.
     pub commits_walked: u64,
-    /// False when this history or a submodule's is shallow.
+    /// False when this history or a submodule's is shallow, a submodule
+    /// could not be walked (its files are then left out), or renames could
+    /// not be followed in some commit because old file contents are missing
+    /// (a partial clone; that commit counts its new paths as additions).
     pub complete: bool,
 }
 
@@ -78,8 +81,9 @@ pub fn first_commit_times(
 
 /// The first-commit time of every file at `HEAD`, diffing on `threads`
 /// workers. `progress` gets the number of commits walked so far. Setting
-/// `cancel` stops the walk between commits with an error whose message is
-/// [`CANCELLED`]. A repository without a commit is an error; callers fall
+/// `cancel` stops the walk with an error whose message is [`CANCELLED`]:
+/// no new diff starts, and the call returns once the diffs already running
+/// finish. A repository without a commit is an error; callers fall
 /// back to path order.
 pub fn first_commit_times_threads(
     repo: &GitRepo,
@@ -87,20 +91,50 @@ pub fn first_commit_times_threads(
     progress: &dyn Fn(u64),
     cancel: &AtomicBool,
 ) -> Result<FirstCommits> {
-    let mut walked = 0;
-    walk_repo(repo, threads.max(1), progress, cancel, &mut walked)
+    let mut ctx = Walk {
+        threads: threads.max(1),
+        progress,
+        cancel,
+        walked: 0,
+        visited: Vec::new(),
+    };
+    walk_repo(repo, None, &mut ctx, 0)
 }
 
+/// Submodules inside submodules are followed this deep at most.
+const MAX_SUBMODULE_DEPTH: usize = 8;
+
+struct Walk<'a> {
+    threads: usize,
+    progress: &'a dyn Fn(u64),
+    cancel: &'a AtomicBool,
+    walked: u64,
+    /// Git directories already walked, so a submodule path that leads back
+    /// to a repository on the way (a symbolic link, say) is not walked again.
+    visited: Vec<std::path::PathBuf>,
+}
+
+/// Walk `repo` from `start`, or from its `HEAD` when `None`.
 fn walk_repo(
     repo: &GitRepo,
-    threads: usize,
-    progress: &dyn Fn(u64),
-    cancel: &AtomicBool,
-    walked: &mut u64,
+    start: Option<gix::ObjectId>,
+    ctx: &mut Walk<'_>,
+    depth: usize,
 ) -> Result<FirstCommits> {
+    let threads = ctx.threads;
+    let cancel = ctx.cancel;
+    let git_dir = repo.inner.git_dir();
+    ctx.visited.push(
+        git_dir
+            .canonicalize()
+            .unwrap_or_else(|_| git_dir.to_path_buf()),
+    );
     let mut local = repo.inner.to_thread_local();
     local.object_cache_size_if_unset(16 * 1024 * 1024);
-    let head = local.head_id().map_err(|e| git_err("reading HEAD", e))?;
+    let head = match start {
+        Some(id) => gix::prelude::ObjectIdExt::attach(id, &local),
+        None => local.head_id().map_err(|e| git_err("reading HEAD", e))?,
+    };
     let head_bytes: [u8; 20] = head
         .as_bytes()
         .try_into()
@@ -121,12 +155,16 @@ fn walk_repo(
         .breadthfirst(&mut recorder)
         .map_err(|e| git_err("listing HEAD tree", e))?;
     let mut files: Vec<(RepoPath, BString)> = Vec::new();
+    // Submodules as HEAD records them: path and commit.
+    let mut gitlinks: Vec<(RepoPath, gix::ObjectId)> = Vec::new();
     for entry in recorder.records {
-        if !entry.mode.is_blob_or_symlink() {
+        let Ok(p) = repo.prefixed(entry.filepath.as_slice()) else {
             continue;
-        }
-        if let Ok(p) = repo.prefixed(entry.filepath.as_slice()) {
+        };
+        if entry.mode.is_blob_or_symlink() {
             files.push((p, entry.filepath));
+        } else if entry.mode.is_commit() {
+            gitlinks.push((p, entry.oid));
         }
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
@@ -154,11 +192,14 @@ fn walk_repo(
     // Workers each own a thread-local repository (it is not `Send`); the
     // walk stays on this thread and results are applied in walk order.
     type Job = (usize, gix::ObjectId, Option<gix::ObjectId>);
-    type Outcome = Result<(i64, Vec<Event>)>;
+    type Outcome = Result<CommitEvents>;
     type Done = (usize, Outcome);
     let (job_tx, job_rx) = mpsc::sync_channel::<Job>(CHUNK);
     let job_rx = Mutex::new(job_rx);
     let (done_tx, done_rx) = mpsc::channel::<Done>();
+    let progress = ctx.progress;
+    let mut walked = ctx.walked;
+    let mut all_renames = true;
     std::thread::scope(|scope| -> Result<()> {
         let job_tx = job_tx; // dropped when the walk ends, which stops the workers
         for _ in 0..threads {
@@ -212,8 +253,13 @@ fn walk_repo(
                 let Some(result) = slot else {
                     return Err(AtlasError::Git("a history result went missing".into()));
                 };
-                let (time, events) = result?;
-                *walked += 1;
+                let CommitEvents {
+                    time,
+                    events,
+                    renames_followed,
+                } = result?;
+                walked += 1;
+                all_renames &= renames_followed;
                 // Additions name paths in this commit's tree, so they use
                 // the map as it is; then all renames of the commit move
                 // together (a commit can rename A to B and C to A).
@@ -237,30 +283,54 @@ fn walk_repo(
                     map.entry(from).or_default().extend(files);
                 }
             }
-            progress(*walked);
+            progress(walked);
         }
         Ok(())
     })?;
 
-    let mut out: Vec<(RepoPath, i64)> = files.into_iter().map(|(p, _)| p).zip(times).collect();
-    let mut complete = !shallow;
+    ctx.walked = walked;
 
-    // Submodules: their own history, their paths in front.
-    let info = repo.info()?;
-    if !info.submodules.is_empty()
+    let mut out: Vec<(RepoPath, i64)> = files.into_iter().map(|(p, _)| p).zip(times).collect();
+    let mut complete = !shallow && all_renames;
+
+    // Submodules: the commit HEAD records, walked in the submodule's own
+    // history, with the submodule's path in front of its files. One that
+    // cannot be walked leaves its files out and the result incomplete.
+    if !gitlinks.is_empty()
         && let Some(workdir) = repo.inner.work_dir()
     {
         let base = repo.prefix.to_os(workdir);
-        for sub in &info.submodules {
-            let dir = sub.to_os(&base);
-            let opened = match crate::open_detailed(&dir) {
-                Ok(crate::Opened::Repo(r)) => r,
-                _ => continue, // not checked out: nothing at HEAD to time
-            };
-            if !opened.prefix.is_root() {
-                continue; // not initialised: the folder belongs to the parent
+        for (sub, commit) in &gitlinks {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(cancelled());
             }
-            let inner = walk_repo(&opened, threads, progress, cancel, walked)?;
+            let opened = match crate::open_detailed(&sub.to_os(&base)) {
+                // `prefix` not at the top: not initialised, the folder
+                // belongs to this repository.
+                Ok(crate::Opened::Repo(r)) if r.prefix.is_root() => r,
+                _ => {
+                    complete = false; // not checked out
+                    continue;
+                }
+            };
+            let sub_git = opened.inner.git_dir();
+            let sub_git = sub_git
+                .canonicalize()
+                .unwrap_or_else(|_| sub_git.to_path_buf());
+            if depth >= MAX_SUBMODULE_DEPTH || ctx.visited.contains(&sub_git) {
+                tracing::warn!(submodule = %sub.display(), "submodule loop or nesting too deep");
+                complete = false;
+                continue;
+            }
+            let inner = match walk_repo(&opened, Some(*commit), ctx, depth + 1) {
+                Ok(inner) => inner,
+                Err(AtlasError::Git(m)) if m == CANCELLED => return Err(cancelled()),
+                Err(e) => {
+                    tracing::warn!(submodule = %sub.display(), error = %e, "submodule history unreadable");
+                    complete = false;
+                    continue;
+                }
+            };
             complete &= inner.complete;
             for (p, t) in inner.times {
                 let mut bytes = sub.as_bytes().to_vec();
@@ -275,9 +345,19 @@ fn walk_repo(
     Ok(FirstCommits {
         times: out,
         head: head_bytes,
-        commits_walked: *walked,
+        commits_walked: ctx.walked,
         complete,
     })
+}
+
+/// What one commit contributes.
+struct CommitEvents {
+    /// Author time.
+    time: i64,
+    events: Vec<Event>,
+    /// False when rename detection failed (old contents missing) and the
+    /// commit's new paths all count as additions.
+    renames_followed: bool,
 }
 
 /// The author time of `id` and what it adds and renames relative to its
@@ -286,7 +366,7 @@ fn commit_events(
     repo: &gix::Repository,
     id: gix::ObjectId,
     parent: Option<gix::ObjectId>,
-) -> Result<(i64, Vec<Event>)> {
+) -> Result<CommitEvents> {
     let commit = repo
         .find_commit(id)
         .map_err(|e| git_err("reading a commit", e))?;
@@ -306,15 +386,25 @@ fn commit_events(
         ),
         None => None,
     };
-    let options = gix::diff::Options::default().with_rewrites(Some(gix::diff::Rewrites {
+    let rewrites = gix::diff::Rewrites {
         copies: None,
         percentage: Some(0.5),
         limit: 1000,
         track_empty: false,
-    }));
-    let changes = repo
-        .diff_tree_to_tree(parent_tree.as_ref(), &tree, options)
-        .map_err(|e| git_err("diffing a commit", e))?;
+    };
+    let with_renames = gix::diff::Options::default().with_rewrites(Some(rewrites));
+    let mut renames_followed = true;
+    let changes = match repo.diff_tree_to_tree(parent_tree.as_ref(), &tree, with_renames) {
+        Ok(c) => c,
+        Err(e) => {
+            // Rename detection reads file contents, which a partial clone
+            // may not have; the tree diff alone needs only trees.
+            tracing::debug!(error = %e, "diff without renames");
+            renames_followed = false;
+            repo.diff_tree_to_tree(parent_tree.as_ref(), &tree, gix::diff::Options::default())
+                .map_err(|e| git_err("diffing a commit", e))?
+        }
+    };
     let mut events = Vec::new();
     for change in changes {
         use gix::object::tree::diff::ChangeDetached as C;
@@ -336,5 +426,9 @@ fn commit_events(
             _ => {}
         }
     }
-    Ok((time, events))
+    Ok(CommitEvents {
+        time,
+        events,
+        renames_followed,
+    })
 }
