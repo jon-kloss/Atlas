@@ -206,7 +206,9 @@ fn bucket_cdf(weights: &[f32; BUCKET_COUNT]) -> [u64; BUCKET_COUNT] {
     let mut total = 0u64;
     for (i, &w) in weights.iter().enumerate() {
         // Basic multiply and truncating cast: deterministic. Negative and NaN
-        // weights become 0.
+        // weights become 0; huge and infinite ones are capped so the sum
+        // cannot overflow.
+        let w = if w > 0.0 { w.min(1.0e6) } else { 0.0 };
         total += (w * 1000.0) as u64;
         cdf[i] = total;
     }
@@ -351,17 +353,19 @@ fn assign_heights(buildings: &mut [Building], params: &SyntheticParams) {
     }
     // A separate stream, so changing the height model never moves a plot.
     let mut rng = Rng(params.seed ^ 0x005E_ED0F_4E16_47A1);
-    let tail = f64::from(params.reach_tail.max(0.01));
+    let tail = f64::from(params.reach_tail.max(0.1));
     let reach: Vec<f64> = buildings
         .iter()
         .map(|_| {
-            // Pareto shifted to start at 0: most files reach nothing.
+            // Pareto shifted to start at 0: mostly small values, a long tail.
             let u = 1.0 - rng.unit();
             u.powf(-1.0 / tail) - 1.0
         })
         .collect();
     let mut sorted = reach.clone();
     sorted.sort_by(f64::total_cmp);
+    // Nearest rank. In a city under 100 buildings this is the tallest one, so
+    // a tiny city is scaled to its own landmark; that is intended.
     let p99 = sorted[((sorted.len() - 1) * 99) / 100];
     let denom = (1.0 + p99).ln();
     for (b, &v) in buildings.iter_mut().zip(&reach) {

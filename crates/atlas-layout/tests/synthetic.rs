@@ -179,6 +179,8 @@ fn bad_weights_do_not_panic() {
     let city = generate(&p);
     check_invariants(&city, 300);
     assert!(city.buildings.iter().all(|b| b.bucket == 0));
+    p.bucket_weights = [f32::INFINITY, f32::MAX, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    check_invariants(&generate(&p), 300);
     p.bucket_weights = [f32::NAN, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0];
     let city = generate(&p);
     assert!(city.buildings.iter().all(|b| b.bucket == 7));
