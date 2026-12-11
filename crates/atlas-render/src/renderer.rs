@@ -473,6 +473,14 @@ fn ground_linear() -> [f64; 3] {
     [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)]
 }
 
+/// The surface, shareable with a [`SurfaceLink`]. On WebAssembly nothing
+/// crosses threads (wgpu's surface is not `Send` there), so the `Arc` is only
+/// shared ownership.
+#[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
+fn shared_surface(surface: wgpu::Surface<'static>) -> Arc<wgpu::Surface<'static>> {
+    Arc::new(surface)
+}
+
 /// Acquires and presents a window surface from a thread other than the
 /// renderer's (#50). From [`Renderer::surface_link`].
 #[derive(Clone)]
@@ -780,7 +788,7 @@ impl Renderer {
                 (
                     Target::Window {
                         source,
-                        surface: Arc::new(surface),
+                        surface: shared_surface(surface),
                         config,
                     },
                     view_format,
@@ -1584,7 +1592,7 @@ impl Renderer {
                 drop(current);
                 match self.instance.create_surface(source.target()) {
                     Ok(new_surface) => {
-                        *surface = Arc::new(new_surface);
+                        *surface = shared_surface(new_surface);
                         surface.configure(&self.device, config);
                         return Err(FrameSkip::Recreated);
                     }
