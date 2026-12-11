@@ -130,7 +130,7 @@ struct GateCli {
     /// Folder with the report files. Default: docs/reports/m0 in the workspace.
     #[arg(long)]
     dir: Option<PathBuf>,
-    /// Output file. Default: GATE.md inside --dir.
+    /// Output file; its folder must exist. Default: GATE.md inside --dir.
     #[arg(long)]
     out: Option<PathBuf>,
     /// Host label to role mapping. Default: hosts.toml inside --dir.
@@ -149,12 +149,17 @@ fn run_gate() -> Result<ExitCode> {
         None => atlas_bench::default_out(&std::env::current_dir()?),
     };
     let out = cli.out.unwrap_or_else(|| dir.join("GATE.md"));
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty())
+        && !parent.is_dir()
+    {
+        anyhow::bail!("the folder for --out does not exist: {}", parent.display());
+    }
     let inputs = atlas_bench::gate::load(&dir, cli.hosts.as_deref())?;
     let gate = atlas_bench::gate::build(&inputs);
-    atlas_bench::gate::write(&gate, &out)?;
     for w in gate.warnings() {
         eprintln!("WARNING: {w}");
     }
+    atlas_bench::gate::write(&gate, &out)?;
     println!("{}", gate.summary());
     println!("wrote {}", out.display());
     if cli.require_complete && !gate.is_complete() {

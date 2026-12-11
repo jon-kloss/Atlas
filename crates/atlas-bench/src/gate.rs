@@ -491,6 +491,15 @@ fn fmt_ms(v: f64, unit: &str) -> String {
     format!("{v:.2} {unit}")
 }
 
+/// Counts and sizes without decimals, times with two.
+fn fmt_value(v: f64, unit: &str) -> String {
+    if matches!(unit, "count" | "bytes") {
+        format!("{v:.0} {unit}")
+    } else {
+        fmt_ms(v, unit)
+    }
+}
+
 fn stats_text(m: &Measurement) -> String {
     m.stats.as_ref().map_or_else(String::new, |s| {
         format!(
@@ -854,7 +863,7 @@ pub fn build(inputs: &Inputs) -> Gate {
     // that never happened.
     for f in &inputs.skipped {
         warnings.push(format!(
-            "`{f}` could not be read as a report (unreadable, truncated or not a report). Its rows read missing; re-run the benchmark or restore the file."
+            "`{f}` could not be read as a report (unreadable, truncated or not a report). Any rows it should fill read missing; re-run the benchmark or restore the file, or delete it if it is not a report."
         ));
     }
 
@@ -1067,7 +1076,7 @@ pub fn build(inputs: &Inputs) -> Gate {
                 what: format!("{}: {}", r.suite, m.id),
                 value: format!(
                     "{}{}",
-                    fmt_ms(m.value, &m.unit),
+                    fmt_value(m.value, &m.unit),
                     m.stats
                         .as_ref()
                         .map_or_else(String::new, |s| format!(" (max {:.2})", s.max))
