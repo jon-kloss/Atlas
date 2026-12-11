@@ -1,0 +1,411 @@
+//! Prebuilt instance data for every tile at three levels of detail.
+
+use atlas_layout::{Building, Container, Span, SyntheticCity, TileTree};
+
+use crate::view::Aabb;
+
+/// Buildings are drawn inset from each plot edge by this fraction of the plot
+/// side (SDD 4.3). Same value as the renderer's `PLOT_INSET`.
+pub const PLOT_INSET: f32 = 0.12;
+
+/// Instance positions are stored relative to an anchor tile at least this
+/// many cells wide, so they stay small for 32-bit floats while neighbouring
+/// tiles under one anchor can still be drawn in one call.
+pub const ANCHOR_CELLS: u32 = 1024;
+
+/// Height of a district plate and a module plate above the ground, cells.
+pub const DISTRICT_PLATE_Z: f32 = 0.02;
+pub const MODULE_PLATE_Z: f32 = 0.05;
+
+/// Okabe-Ito district colours (SDD 4.4), as in the renderer viewer.
+pub const DISTRICT_COLOURS: [[u8; 3]; 8] = [
+    [0xE6, 0x9F, 0x00],
+    [0x56, 0xB4, 0xE9],
+    [0x00, 0x9E, 0x73],
+    [0xF0, 0xE4, 0x42],
+    [0x00, 0x72, 0xB2],
+    [0xD5, 0x5E, 0x00],
+    [0xCC, 0x79, 0xA7],
+    [0x9A, 0xA3, 0xB2],
+];
+
+/// Level of detail of one tile. Coarse to fine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Rep {
+    /// One merged block per district part in the tile.
+    Districts = 0,
+    /// One merged block per module part in the tile.
+    Modules = 1,
+    /// One instance per file.
+    Buildings = 2,
+}
+
+impl Rep {
+    pub const ALL: [Rep; 3] = [Rep::Districts, Rep::Modules, Rep::Buildings];
+
+    #[must_use]
+    pub fn finer(self) -> Option<Rep> {
+        match self {
+            Rep::Districts => Some(Rep::Modules),
+            Rep::Modules => Some(Rep::Buildings),
+            Rep::Buildings => None,
+        }
+    }
+}
+
+/// One building, positioned relative to its batch origin. Same fields as the
+/// renderer's building instance with a single lens set: `local_xy` is the
+/// plot's south-west corner, `footprint` the plot side; the renderer insets.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BuildingRecord {
+    pub local_xy: [f32; 2],
+    pub footprint: f32,
+    pub height: f32,
+    /// Packed sRGB, red in the lowest byte.
+    pub color: u32,
+}
+
+/// A rectangular block: a merged block or a plate. `local_xy` is the
+/// south-west corner and `size` the extent, already inset; drawn as is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BlockRecord {
+    pub local_xy: [f32; 2],
+    pub size: [f32; 2],
+    pub height: f32,
+    pub color: u32,
+}
+
+/// Per-tile data, parallel to [`TileTree::nodes`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneNode {
+    /// Everything this tile draws at any level: plots and full height.
+    pub bounds: Aabb,
+    /// The tile whose north-west corner is the origin of this tile's local
+    /// positions.
+    pub anchor: u32,
+    /// Range of [`SceneData::district_blocks`].
+    pub district_blocks: Span,
+    /// Range of [`SceneData::module_blocks`].
+    pub module_blocks: Span,
+}
+
+/// Instance data for the whole city.
+#[derive(Clone, Debug)]
+pub struct SceneData {
+    pub tree: TileTree,
+    pub nodes: Vec<SceneNode>,
+    /// Depth of the anchor tiles. Building ranges are only drawn from tiles
+    /// at this depth or deeper, so one draw never spans two anchors.
+    pub anchor_depth: u8,
+    /// Every building in tile order ([`TileTree::building_order`]), relative
+    /// to the anchor of its leaf.
+    pub buildings: Vec<BuildingRecord>,
+    /// Merged module blocks of every tile, tile by tile in node order,
+    /// relative to the tile's anchor.
+    pub module_blocks: Vec<BlockRecord>,
+    /// Merged district blocks, laid out like `module_blocks`.
+    pub district_blocks: Vec<BlockRecord>,
+    /// One plate per district in [`TileTree::district_order`], relative to
+    /// the world origin.
+    pub district_plates: Vec<BlockRecord>,
+    /// One plate per module in [`TileTree::module_order`], relative to the
+    /// world origin.
+    pub module_plates: Vec<BlockRecord>,
+    /// How many modules are split over more than one leaf tile.
+    pub split_modules: u32,
+}
+
+/// Packs 8-bit sRGB into the renderer's `u32` layout (red lowest).
+#[must_use]
+pub const fn pack_rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
+    u32::from_le_bytes([r, g, b, a])
+}
+
+/// World x and y of a cell corner: x east is the column, y north is minus
+/// the row.
+fn world_xy(col: u32, row: u32) -> [f64; 2] {
+    [f64::from(col), -f64::from(row)]
+}
+
+/// Colour of a building: its district's colour, darker when low.
+fn building_colour(district: u32, height: f32) -> [u8; 3] {
+    let base = DISTRICT_COLOURS[district as usize % DISTRICT_COLOURS.len()];
+    let k = 0.45 + 0.55 * (height / 40.0).clamp(0.0, 1.0);
+    base.map(|c| (f32::from(c) * k) as u8)
+}
+
+/// Accumulates one merged block.
+#[derive(Clone, Copy)]
+struct Merge {
+    min: [f32; 2],
+    max: [f32; 2],
+    area: f32,
+    height_area: f32,
+    rgb_area: [f32; 3],
+}
+
+impl Merge {
+    fn new() -> Self {
+        Merge {
+            min: [f32::INFINITY; 2],
+            max: [f32::NEG_INFINITY; 2],
+            area: 0.0,
+            height_area: 0.0,
+            rgb_area: [0.0; 3],
+        }
+    }
+
+    /// Adds a building whose inset footprint is `min..max` (world, relative
+    /// to the anchor).
+    fn add(&mut self, min: [f32; 2], max: [f32; 2], height: f32, rgb: [u8; 3]) {
+        for i in 0..2 {
+            self.min[i] = self.min[i].min(min[i]);
+            self.max[i] = self.max[i].max(max[i]);
+        }
+        let a = (max[0] - min[0]) * (max[1] - min[1]);
+        self.area += a;
+        self.height_area += height * a;
+        for i in 0..3 {
+            self.rgb_area[i] += f32::from(rgb[i]) * a;
+        }
+    }
+
+    /// Area-weighted mean height and colour over the bounding box.
+    fn finish(&self) -> BlockRecord {
+        let a = self.area.max(f32::MIN_POSITIVE);
+        let c = self
+            .rgb_area
+            .map(|v| (v / a).round().clamp(0.0, 255.0) as u8);
+        BlockRecord {
+            local_xy: self.min,
+            size: [self.max[0] - self.min[0], self.max[1] - self.min[1]],
+            height: self.height_area / a,
+            color: pack_rgba(c[0], c[1], c[2], 255),
+        }
+    }
+}
+
+fn plate(rect: atlas_layout::Rect, inset: f32, z: f32, rgb: [u8; 3]) -> BlockRecord {
+    let [x, y] = world_xy(rect.col, rect.row + rect.h);
+    BlockRecord {
+        local_xy: [x as f32 + inset, y as f32 + inset],
+        size: [
+            (rect.w as f32 - 2.0 * inset).max(0.0),
+            (rect.h as f32 - 2.0 * inset).max(0.0),
+        ],
+        height: z,
+        color: pack_rgba(rgb[0], rgb[1], rgb[2], 255),
+    }
+}
+
+impl SceneData {
+    /// Builds the instance data of `city` over `tree` (which must have been
+    /// built from the same city).
+    #[must_use]
+    pub fn build(city: &SyntheticCity, tree: TileTree) -> SceneData {
+        let anchor_depth = {
+            let ratio = (tree.root_cells / ANCHOR_CELLS).max(1);
+            (ratio.trailing_zeros() as u8).min(tree.leaf_depth)
+        };
+        let n_nodes = tree.nodes.len();
+
+        // Anchor of every node: itself down to the anchor depth, then the
+        // ancestor at that depth.
+        let mut anchors = vec![0u32; n_nodes];
+        for (i, node) in tree.nodes.iter().enumerate() {
+            anchors[i] = if node.depth <= anchor_depth {
+                i as u32
+            } else {
+                anchors[node.parent as usize]
+            };
+        }
+        let anchor_xy: Vec<[f64; 2]> = anchors
+            .iter()
+            .map(|&a| {
+                let r = tree.nodes[a as usize].rect;
+                world_xy(r.col, r.row)
+            })
+            .collect();
+
+        // Buildings in tile order, relative to their leaf's anchor; leaf
+        // bounds on the way.
+        let district_of = |b: &Building| city.modules[b.module as usize].parent;
+        let mut buildings = vec![BuildingRecord::default(); city.buildings.len()];
+        let mut bounds = vec![Aabb::EMPTY; n_nodes];
+        let leaves = tree.levels[usize::from(tree.leaf_depth)];
+        for leaf in leaves.start..leaves.end {
+            let node = &tree.nodes[leaf as usize];
+            let [ax, ay] = anchor_xy[leaf as usize];
+            let mut bb = Aabb::EMPTY;
+            for pos in node.buildings.range() {
+                let b = &city.buildings[tree.building_order[pos] as usize];
+                let side = b.bucket as u32 + 1;
+                let [x, y] = world_xy(b.col, b.row + side);
+                let rgb = building_colour(district_of(b), b.height);
+                buildings[pos] = BuildingRecord {
+                    local_xy: [(x - ax) as f32, (y - ay) as f32],
+                    footprint: side as f32,
+                    height: b.height,
+                    color: pack_rgba(rgb[0], rgb[1], rgb[2], 255),
+                };
+                bb = bb.union(&Aabb {
+                    min: [x, y, 0.0],
+                    max: [
+                        x + f64::from(side),
+                        y + f64::from(side),
+                        f64::from(b.height),
+                    ],
+                });
+            }
+            bounds[leaf as usize] = bb;
+        }
+        // Internal bounds, deepest level first.
+        for depth in (0..tree.leaf_depth).rev() {
+            let level = tree.levels[usize::from(depth)];
+            for i in level.start..level.end {
+                let mut bb = Aabb::EMPTY;
+                for c in tree.nodes[i as usize].children().range() {
+                    bb = bb.union(&bounds[c]);
+                }
+                bounds[i as usize] = bb;
+            }
+        }
+
+        // Merged blocks per tile, node by node. `stamp` marks which tile a
+        // module's or district's current block belongs to.
+        let mut module_blocks = Vec::new();
+        let mut district_blocks = Vec::new();
+        let mut nodes = Vec::with_capacity(n_nodes);
+        let mut m_stamp = vec![u32::MAX; city.modules.len()];
+        let mut m_slot = vec![0u32; city.modules.len()];
+        let mut d_stamp = vec![u32::MAX; city.districts.len()];
+        let mut d_slot = vec![0u32; city.districts.len()];
+        let mut m_acc: Vec<Merge> = Vec::new();
+        let mut d_acc: Vec<Merge> = Vec::new();
+        let mut leaf_parts = vec![0u32; city.modules.len()];
+        for (i, node) in tree.nodes.iter().enumerate() {
+            let [ax, ay] = anchor_xy[i];
+            m_acc.clear();
+            d_acc.clear();
+            for pos in node.buildings.range() {
+                let b = &city.buildings[tree.building_order[pos] as usize];
+                let side = b.bucket as u32 + 1;
+                let inset = PLOT_INSET * side as f32;
+                let [x, y] = world_xy(b.col, b.row + side);
+                let (x, y) = ((x - ax) as f32, (y - ay) as f32);
+                let min = [x + inset, y + inset];
+                let max = [x + side as f32 - inset, y + side as f32 - inset];
+                let rgb = building_colour(district_of(b), b.height);
+                let m = b.module as usize;
+                if m_stamp[m] != i as u32 {
+                    m_stamp[m] = i as u32;
+                    m_slot[m] = m_acc.len() as u32;
+                    m_acc.push(Merge::new());
+                    if node.is_leaf() {
+                        leaf_parts[m] += 1;
+                    }
+                }
+                m_acc[m_slot[m] as usize].add(min, max, b.height, rgb);
+                let d = district_of(b) as usize;
+                if d_stamp[d] != i as u32 {
+                    d_stamp[d] = i as u32;
+                    d_slot[d] = d_acc.len() as u32;
+                    d_acc.push(Merge::new());
+                }
+                d_acc[d_slot[d] as usize].add(min, max, b.height, rgb);
+            }
+            let m_start = module_blocks.len() as u32;
+            module_blocks.extend(m_acc.iter().map(Merge::finish));
+            let d_start = district_blocks.len() as u32;
+            district_blocks.extend(d_acc.iter().map(Merge::finish));
+            nodes.push(SceneNode {
+                bounds: bounds[i],
+                anchor: anchors[i],
+                district_blocks: Span::new(d_start, district_blocks.len() as u32),
+                module_blocks: Span::new(m_start, module_blocks.len() as u32),
+            });
+        }
+        let split_modules = leaf_parts.iter().filter(|&&p| p > 1).count() as u32;
+
+        let plate_rgb = |d: u32, k: f32| {
+            DISTRICT_COLOURS[d as usize % DISTRICT_COLOURS.len()].map(|c| (f32::from(c) * k) as u8)
+        };
+        let district_plates = tree
+            .district_order
+            .iter()
+            .map(|&d| {
+                plate(
+                    city.districts[d as usize].rect,
+                    0.5,
+                    DISTRICT_PLATE_Z,
+                    plate_rgb(d, 0.12),
+                )
+            })
+            .collect();
+        let module_plates = tree
+            .module_order
+            .iter()
+            .map(|&m| {
+                let module: &Container = &city.modules[m as usize];
+                plate(
+                    module.rect,
+                    0.25,
+                    MODULE_PLATE_Z,
+                    plate_rgb(module.parent, 0.22),
+                )
+            })
+            .collect();
+
+        SceneData {
+            tree,
+            nodes,
+            anchor_depth,
+            buildings,
+            module_blocks,
+            district_blocks,
+            district_plates,
+            module_plates,
+            split_modules,
+        }
+    }
+
+    /// World origin (x, y, z) of a tile's local positions.
+    #[must_use]
+    pub fn anchor_origin(&self, node: u32) -> [f64; 3] {
+        let a = self.nodes[node as usize].anchor;
+        let r = self.tree.nodes[a as usize].rect;
+        let [x, y] = world_xy(r.col, r.row);
+        [x, y, 0.0]
+    }
+
+    /// Instance range a tile draws at `rep`.
+    #[must_use]
+    pub fn span(&self, node: u32, rep: Rep) -> Span {
+        let n = &self.nodes[node as usize];
+        match rep {
+            Rep::Districts => n.district_blocks,
+            Rep::Modules => n.module_blocks,
+            Rep::Buildings => self.tree.nodes[node as usize].buildings,
+        }
+    }
+
+    /// Whether a tile may draw at `rep`. Building ranges above the anchor
+    /// depth would span several anchors, so those tiles split instead.
+    #[must_use]
+    pub fn allows(&self, node: u32, rep: Rep) -> bool {
+        rep != Rep::Buildings || self.tree.nodes[node as usize].depth >= self.anchor_depth
+    }
+
+    /// Approximate heap size in bytes, tree included.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.tree.heap_bytes()
+            + self.nodes.capacity() * size_of::<SceneNode>()
+            + self.buildings.capacity() * size_of::<BuildingRecord>()
+            + (self.module_blocks.capacity()
+                + self.district_blocks.capacity()
+                + self.district_plates.capacity()
+                + self.module_plates.capacity())
+                * size_of::<BlockRecord>()
+    }
+}
