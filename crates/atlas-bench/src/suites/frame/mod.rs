@@ -1,0 +1,448 @@
+//! `frame`: flies the scripted camera path ([`atlas_scene::camera_path`])
+//! over the synthetic city through tile selection and the real renderer, and
+//! records frame times (SDD 19 "Frame capture", SDD 23.1, decision 0002).
+//!
+//! ```text
+//! atlas-bench frame --host-label <l> [--buildings 1000000] [--seed S]
+//!     [--size 2560x1440] [--mode window|offscreen|both] [--frames 3600]
+//! ```
+//!
+//! Each mode renders the whole path once as warm-up, then measures a second
+//! pass. City generation and scene building are timed separately and never
+//! count in frame times.
+//!
+//! - **Window:** a winit window whose inner size must be exactly `--size` in
+//!   physical pixels, presenting without vsync where the surface allows it.
+//!   The present mode actually used goes into the report; `Fifo` makes the
+//!   windowed verdict `fail` with a "not valid" note. The run is abandoned,
+//!   with a note, if the window cannot get the size, is resized, minimised,
+//!   covered or closed.
+//! - **Offscreen:** a texture of `--size`; every frame waits for the GPU, so
+//!   the time includes GPU work and no compositor can pace it. With
+//!   timestamp queries the map pass GPU time is recorded too.
+//!
+//! Writes `<label>-frame.json` and `<label>-frame-times.csv` (one row per
+//! frame) into the output folder. Without a graphics adapter the report says
+//! "skipped: no adapter", unless `ATLAS_REQUIRE_ADAPTER=1` makes that an
+//! error.
+
+pub mod gate;
+
+#[path = "../../../../atlas-render/examples/scene_glue/mod.rs"]
+mod scene_glue;
+
+use std::time::Instant;
+
+use anyhow::{Context as _, Result, bail};
+use atlas_layout::SyntheticParams;
+use atlas_render::{
+    AdapterInfo, BuildingBatch, FrameSkip, MapCamera, PhysicalSize, RenderError, RenderTarget,
+    Renderer, RendererOptions,
+};
+use atlas_scene::{
+    Caps, DEFAULT_FRAMES, LodParams, SceneData, Selection, path_hash, poses, select,
+};
+use glam::DVec2;
+
+pub use gate::FrameMode;
+use gate::{Adapter, FrameRun, ModeRun, Outcome, Samples};
+use scene_glue::{SceneGpu, build_scene, view_of};
+
+use crate::{Context, Report, Suite};
+
+pub struct Frame;
+
+/// Parses `WIDTHxHEIGHT`, each side 1 or more.
+pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
+    let bad = || format!("invalid size {s:?}: use WIDTHxHEIGHT in physical pixels, e.g. 2560x1440");
+    let (w, h) = s.split_once(['x', 'X']).ok_or_else(bad)?;
+    let w: u32 = w.trim().parse().map_err(|_| bad())?;
+    let h: u32 = h.trim().parse().map_err(|_| bad())?;
+    if w == 0 || h == 0 {
+        return Err(bad());
+    }
+    Ok((w, h))
+}
+
+/// Parses `window`, `offscreen` or `both`.
+pub fn parse_mode(s: &str) -> Result<FrameMode, String> {
+    match s {
+        "window" => Ok(FrameMode::Window),
+        "offscreen" => Ok(FrameMode::Offscreen),
+        "both" => Ok(FrameMode::Both),
+        _ => Err(format!("invalid mode {s:?}: use window, offscreen or both")),
+    }
+}
+
+/// The run's settings after defaults.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub buildings: u32,
+    pub seed: u64,
+    pub size: (u32, u32),
+    pub mode: FrameMode,
+    pub frames: u32,
+}
+
+impl Settings {
+    pub fn from_context(ctx: &Context) -> Result<Self> {
+        let o = &ctx.options;
+        let s = Self {
+            buildings: o.buildings.unwrap_or(gate::GATE_BUILDINGS),
+            seed: o.seed.unwrap_or(SyntheticParams::default().seed),
+            size: o.size.unwrap_or(gate::GATE_SIZE),
+            mode: o.mode.unwrap_or(FrameMode::Both),
+            frames: o.frames.unwrap_or(DEFAULT_FRAMES),
+        };
+        if s.frames == 0 {
+            bail!("--frames must be at least 1");
+        }
+        if s.size.0 == 0 || s.size.1 == 0 {
+            bail!("--size must be at least 1x1");
+        }
+        Ok(s)
+    }
+}
+
+fn adapter_of(info: &AdapterInfo) -> Adapter {
+    Adapter {
+        name: info.name.clone(),
+        vendor: info.vendor,
+        device: info.device,
+        device_type: format!("{:?}", info.device_type),
+        backend: format!("{:?}", info.backend),
+        driver: info.driver.clone(),
+        driver_info: info.driver_info.clone(),
+    }
+}
+
+fn require_adapter() -> bool {
+    std::env::var("ATLAS_REQUIRE_ADAPTER").as_deref() == Ok("1")
+}
+
+/// A renderer start failure as a mode outcome, or an error when an adapter
+/// is required.
+fn start_failure(mode: &str, e: &RenderError) -> Result<ModeRun> {
+    match e {
+        RenderError::NoAdapter(_) | RenderError::RequestDevice(_) => {
+            if require_adapter() {
+                bail!("ATLAS_REQUIRE_ADAPTER=1 but no usable adapter ({mode}): {e}");
+            }
+            eprintln!("{mode}: skipped: no adapter ({e})");
+            Ok(ModeRun::aborted(format!("skipped: no adapter ({e})")))
+        }
+        _ => Ok(ModeRun::aborted(format!("the renderer did not start: {e}"))),
+    }
+}
+
+/// The path as map cameras for a surface of `size`.
+pub fn cameras(extent: (u32, u32), size: (u32, u32), frames: u32) -> Vec<MapCamera> {
+    poses(extent, frames)
+        .into_iter()
+        .map(|p| {
+            let mut c = MapCamera {
+                target: DVec2::from_array(p.target),
+                distance: p.distance,
+                heading: p.heading,
+                tilt: p.tilt,
+                ..MapCamera::default()
+            };
+            c.set_viewport(size.0, size.1);
+            c
+        })
+        .collect()
+}
+
+/// What one step of a pass did.
+enum Step {
+    /// A frame was drawn (or, after the last frame, its time recorded).
+    Drawn,
+    /// The renderer skipped the frame.
+    Skipped(FrameSkip),
+    /// The measured pass is complete.
+    Done,
+    Failed(String),
+}
+
+/// Walks the path twice (warm-up, then measured) one frame per [`Pass::step`].
+struct Pass<'a> {
+    scene: &'a SceneData,
+    gpu: SceneGpu,
+    cameras: &'a [MapCamera],
+    /// Wait for the GPU after every frame (offscreen).
+    wait: bool,
+    measuring: bool,
+    index: usize,
+    last_start: Option<Instant>,
+    previous: Option<Selection>,
+    batches: Vec<BuildingBatch>,
+    samples: Samples,
+}
+
+impl<'a> Pass<'a> {
+    fn new(scene: &'a SceneData, gpu: SceneGpu, cameras: &'a [MapCamera], wait: bool) -> Self {
+        let n = cameras.len();
+        Self {
+            scene,
+            gpu,
+            cameras,
+            wait,
+            measuring: false,
+            index: 0,
+            last_start: None,
+            previous: None,
+            batches: Vec::new(),
+            samples: Samples {
+                frame_ms: Vec::with_capacity(n),
+                select_ms: Vec::with_capacity(n),
+                gpu_pass_ms: Vec::with_capacity(n),
+                instances: Vec::with_capacity(n),
+                draw_calls: Vec::with_capacity(n),
+            },
+        }
+    }
+
+    fn step(&mut self, renderer: &mut Renderer, before_present: impl FnOnce()) -> Step {
+        let start = Instant::now();
+        if self.measuring
+            && let Some(last) = self.last_start
+        {
+            self.samples
+                .frame_ms
+                .push((start - last).as_secs_f64() * 1e3);
+        }
+        if self.index == self.cameras.len() {
+            if self.measuring {
+                return Step::Done;
+            }
+            eprintln!("measuring {} frames", self.cameras.len());
+            self.measuring = true;
+            self.index = 0;
+            self.previous = None;
+            self.last_start = None;
+            return self.step(renderer, before_present);
+        }
+        let camera = &self.cameras[self.index];
+        let t = Instant::now();
+        let selection = select(
+            self.scene,
+            &view_of(camera),
+            Caps::default(),
+            &LodParams::default(),
+            self.previous.as_ref(),
+        );
+        let select_ms = t.elapsed().as_secs_f64() * 1e3;
+        self.gpu.batches(&selection, &mut self.batches);
+        before_present();
+        let stats = renderer.render(camera, &self.batches);
+        if let Some(skip) = stats.skipped {
+            // The frame is drawn again; its time would not be one frame.
+            self.last_start = None;
+            return Step::Skipped(skip);
+        }
+        let gpu_ms = if self.wait {
+            match renderer.finish_frame() {
+                Ok(ms) => ms,
+                Err(e) => return Step::Failed(e.to_string()),
+            }
+        } else {
+            None
+        };
+        if self.measuring {
+            self.samples.select_ms.push(select_ms);
+            self.samples.gpu_pass_ms.push(gpu_ms);
+            self.samples.instances.push(stats.instances);
+            self.samples.draw_calls.push(stats.draw_calls);
+        }
+        self.previous = Some(selection);
+        self.last_start = Some(start);
+        self.index += 1;
+        Step::Drawn
+    }
+}
+
+fn run_offscreen(scene: &SceneData, cams: &[MapCamera], size: (u32, u32)) -> Result<ModeRun> {
+    let options = RendererOptions {
+        gpu_timing: true,
+        ..RendererOptions::default()
+    };
+    let mut renderer = match Renderer::new_blocking(
+        RenderTarget::Offscreen,
+        PhysicalSize::new(size.0, size.1),
+        options,
+    ) {
+        Ok(r) => r,
+        Err(e) => return start_failure("offscreen", &e),
+    };
+    let adapter = adapter_of(renderer.adapter_info());
+    eprintln!(
+        "offscreen: {} ({}, {}), {}x{}",
+        adapter.name, adapter.backend, adapter.device_type, size.0, size.1
+    );
+    let gpu = SceneGpu::upload(&mut renderer, scene);
+    let mut pass = Pass::new(scene, gpu, cams, true);
+    let mut run = ModeRun {
+        adapter: Some(adapter),
+        present_mode: None,
+        surface: Some(size),
+        borderless: false,
+        timestamps: renderer.gpu_timing_supported(),
+        outcome: Outcome::Aborted(String::new()),
+    };
+    run.outcome = loop {
+        match pass.step(&mut renderer, || {}) {
+            Step::Drawn => {}
+            Step::Done => break Outcome::Measured(pass.samples),
+            Step::Skipped(s) => break Outcome::Aborted(format!("frame skipped offscreen: {s:?}")),
+            Step::Failed(e) => break Outcome::Aborted(e),
+        }
+    };
+    Ok(run)
+}
+
+mod window;
+
+impl Suite for Frame {
+    fn name(&self) -> &'static str {
+        "frame"
+    }
+
+    fn run(&self, ctx: &Context) -> Result<Report> {
+        let s = Settings::from_context(ctx)?;
+        let params = SyntheticParams {
+            buildings: s.buildings,
+            seed: s.seed,
+            ..SyntheticParams::default()
+        };
+        eprintln!("generating {} buildings", s.buildings);
+        let built = build_scene(s.buildings, s.seed);
+        let cams = cameras(built.extent, s.size, s.frames);
+        let scene = &built.scene;
+        let instance_bytes = (scene.buildings.len()
+            + scene.module_blocks.len()
+            + scene.district_blocks.len()
+            + scene.district_plates.len()
+            + scene.module_plates.len()) as u64
+            * 32;
+        let window = if s.mode.window() {
+            Some(window::run_window(scene, &cams, s.size)?)
+        } else {
+            None
+        };
+        let offscreen = if s.mode.offscreen() {
+            Some(run_offscreen(scene, &cams, s.size)?)
+        } else {
+            None
+        };
+        let run = FrameRun {
+            buildings: s.buildings,
+            seed: s.seed,
+            size: s.size,
+            mode: s.mode,
+            frames: s.frames,
+            extent: built.extent,
+            path_hash: path_hash(&poses(built.extent, s.frames)),
+            synthetic: params.describe(),
+            city_generate_s: built.generate.as_secs_f64(),
+            scene_build_s: (built.tree + built.data).as_secs_f64(),
+            instance_bytes,
+            window,
+            offscreen,
+        };
+        if let Some(dir) = &ctx.options.out_dir {
+            write_csv(dir, &ctx.host_label, &run)?;
+        }
+        Ok(gate::build_report(ctx, &run))
+    }
+}
+
+/// Writes `<label>-frame-times.csv` into `dir`.
+pub fn write_csv(dir: &std::path::Path, label: &str, run: &FrameRun) -> Result<()> {
+    crate::validate_host_label(label)?;
+    std::fs::create_dir_all(dir)
+        .with_context(|| format!("creating output folder {}", dir.display()))?;
+    let path = dir.join(format!("{label}-frame-times.csv"));
+    std::fs::write(&path, gate::frame_csv(run))
+        .with_context(|| format!("writing {}", path.display()))?;
+    println!("wrote {}", path.display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Options;
+
+    #[test]
+    fn size_parsing() {
+        assert_eq!(parse_size("2560x1440"), Ok((2560, 1440)));
+        assert_eq!(parse_size("640X360"), Ok((640, 360)));
+        for bad in ["", "2560", "0x10", "10x0", "axb", "-1x5", "1x1x1"] {
+            assert!(parse_size(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn mode_parsing() {
+        assert_eq!(parse_mode("both"), Ok(FrameMode::Both));
+        assert_eq!(parse_mode("window"), Ok(FrameMode::Window));
+        assert_eq!(parse_mode("offscreen"), Ok(FrameMode::Offscreen));
+        assert!(parse_mode("Both").is_err());
+    }
+
+    #[test]
+    fn defaults_are_the_gate_run() {
+        let ctx = Context::new("test").unwrap();
+        let s = Settings::from_context(&ctx).unwrap();
+        assert_eq!(
+            s,
+            Settings {
+                buildings: 1_000_000,
+                seed: SyntheticParams::default().seed,
+                size: (2560, 1440),
+                mode: FrameMode::Both,
+                frames: 3_600,
+            }
+        );
+        let mut ctx = ctx;
+        ctx.options = Options {
+            frames: Some(0),
+            ..Options::default()
+        };
+        assert!(Settings::from_context(&ctx).is_err());
+    }
+
+    #[test]
+    fn cameras_follow_the_path_at_the_surface_aspect() {
+        let cams = cameras((1000, 800), (640, 360), 60);
+        assert_eq!(cams.len(), 60);
+        let p = atlas_scene::pose((1000, 800), 17, 60);
+        assert_eq!(cams[17].target, DVec2::from_array(p.target));
+        assert_eq!(cams[17].viewport, DVec2::new(640.0, 360.0));
+    }
+
+    /// Small offscreen run end to end. Skips without an adapter unless
+    /// `ATLAS_REQUIRE_ADAPTER=1`. Timings are not looked at.
+    #[test]
+    fn offscreen_smoke() {
+        let built = build_scene(2_000, 7);
+        let cams = cameras(built.extent, (64, 36), 12);
+        let run = run_offscreen(&built.scene, &cams, (64, 36)).unwrap();
+        match &run.outcome {
+            Outcome::Measured(s) => {
+                assert_eq!(s.frame_ms.len(), 12);
+                assert_eq!(s.select_ms.len(), 12);
+                assert_eq!(s.instances.len(), 12);
+                assert!(s.draw_calls.iter().all(|&d| (1..=200).contains(&d)));
+                assert!(s.instances.iter().all(|&i| i <= 4_000));
+                assert!(s.frame_ms.iter().all(|t| t.is_finite() && *t >= 0.0));
+                if run.timestamps {
+                    assert!(s.gpu_pass_ms.iter().all(Option::is_some));
+                }
+            }
+            Outcome::Aborted(why) => {
+                assert!(why.starts_with("skipped: no adapter"), "{why}");
+            }
+        }
+    }
+}

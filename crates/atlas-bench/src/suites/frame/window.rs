@@ -1,0 +1,247 @@
+//! The windowed run: a winit window of an exact physical size, presenting
+//! without vsync where the surface allows it.
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use atlas_render::{
+    FrameSkip, MapCamera, PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
+};
+use atlas_scene::SceneData;
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::window::{Window, WindowId};
+
+use super::gate::{ModeRun, Outcome};
+use super::scene_glue::SceneGpu;
+use super::{Pass, Step, adapter_of, start_failure};
+
+struct Running<'a> {
+    window: Arc<Window>,
+    renderer: Renderer,
+    pass: Pass<'a>,
+}
+
+struct App<'a> {
+    scene: &'a SceneData,
+    cameras: &'a [MapCamera],
+    size: (u32, u32),
+    running: Option<Running<'a>>,
+    result: Option<Result<ModeRun>>,
+    run: Option<ModeRun>,
+}
+
+impl App<'_> {
+    fn finish(&mut self, event_loop: &ActiveEventLoop, outcome: Outcome) {
+        if let Some(mut run) = self.run.take() {
+            run.outcome = outcome;
+            self.result = Some(Ok(run));
+        }
+        self.running = None;
+        event_loop.exit();
+    }
+
+    fn abort(&mut self, event_loop: &ActiveEventLoop, why: String) {
+        eprintln!("window: {why}");
+        if self.run.is_none() {
+            self.run = Some(ModeRun::aborted(why.clone()));
+        }
+        self.finish(event_loop, Outcome::Aborted(why));
+    }
+
+    fn open(&self, event_loop: &ActiveEventLoop, decorated: bool) -> Result<Arc<Window>, String> {
+        let attrs = Window::default_attributes()
+            .with_title("Atlas frame benchmark")
+            .with_inner_size(winit::dpi::PhysicalSize::new(self.size.0, self.size.1))
+            .with_resizable(false)
+            .with_decorations(decorated);
+        event_loop
+            .create_window(attrs)
+            .map(Arc::new)
+            .map_err(|e| format!("could not create the window: {e}"))
+    }
+
+    fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        let want = self.size;
+        let got = |w: &Window| {
+            let s = w.inner_size();
+            (s.width, s.height)
+        };
+        let mut window = self.open(event_loop, true)?;
+        let mut borderless = false;
+        if got(&window) != want {
+            let first = got(&window);
+            drop(window);
+            window = self.open(event_loop, false)?;
+            borderless = true;
+            if got(&window) != want {
+                return Err(format!(
+                    "the display could not give a {}x{} physical-pixel window (decorated: {}x{}, \
+                     borderless: {}x{}); nothing was measured at another size",
+                    want.0,
+                    want.1,
+                    first.0,
+                    first.1,
+                    got(&window).0,
+                    got(&window).1
+                ));
+            }
+        }
+        let options = RendererOptions {
+            present_mode: PresentModePref::NoVsync,
+            ..RendererOptions::default()
+        };
+        let mut renderer = match Renderer::new_blocking(
+            RenderTarget::Window(window.clone()),
+            PhysicalSize::new(want.0, want.1),
+            options,
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                let run = start_failure("window", &e).map_err(|e| e.to_string())?;
+                self.run = Some(run);
+                return Err(format!("the renderer did not start: {e}"));
+            }
+        };
+        let adapter = adapter_of(renderer.adapter_info());
+        let present = renderer
+            .present_mode()
+            .map_or_else(|| "unknown".to_string(), |m| format!("{m:?}"));
+        eprintln!(
+            "window: {} ({}, {}), present mode {present}, {}x{} physical px{}",
+            adapter.name,
+            adapter.backend,
+            adapter.device_type,
+            want.0,
+            want.1,
+            if borderless { ", borderless" } else { "" }
+        );
+        let gpu = SceneGpu::upload(&mut renderer, self.scene);
+        self.run = Some(ModeRun {
+            adapter: Some(adapter),
+            present_mode: Some(present),
+            surface: Some(want),
+            borderless,
+            timestamps: false,
+            outcome: Outcome::Aborted(String::new()),
+        });
+        window.request_redraw();
+        self.running = Some(Running {
+            window,
+            renderer,
+            pass: Pass::new(self.scene, gpu, self.cameras, false),
+        });
+        Ok(())
+    }
+}
+
+impl ApplicationHandler for App<'_> {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.running.is_some() || self.result.is_some() {
+            return;
+        }
+        event_loop.set_control_flow(ControlFlow::Poll);
+        if let Err(why) = self.start(event_loop) {
+            self.abort(event_loop, why);
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if self.running.is_none() {
+            return;
+        }
+        match event {
+            WindowEvent::CloseRequested => {
+                self.abort(event_loop, "the window was closed during the run".into());
+            }
+            WindowEvent::Occluded(true) => self.abort(
+                event_loop,
+                "the window was minimised or covered during the run; no frames are recorded \
+                 from a hidden window"
+                    .into(),
+            ),
+            WindowEvent::Resized(s) if (s.width, s.height) != self.size => {
+                let why = format!(
+                    "the window was resized to {}x{} physical pixels during the run",
+                    s.width, s.height
+                );
+                self.abort(event_loop, why);
+            }
+            WindowEvent::RedrawRequested => {
+                let Some(r) = self.running.as_mut() else {
+                    return;
+                };
+                let window = r.window.clone();
+                let step = r.pass.step(&mut r.renderer, || window.pre_present_notify());
+                let measuring = r.pass.measuring;
+                match step {
+                    Step::Drawn => window.request_redraw(),
+                    Step::Done => {
+                        let samples = std::mem::take(&mut r.pass.samples);
+                        self.finish(event_loop, Outcome::Measured(samples));
+                    }
+                    Step::Failed(e) => self.abort(event_loop, e),
+                    Step::Skipped(skip) => match skip {
+                        FrameSkip::Occluded | FrameSkip::ZeroSize => self.abort(
+                            event_loop,
+                            format!(
+                                "the surface reported {skip:?}: the window is hidden or \
+                                 minimised; no frames are recorded from a hidden window"
+                            ),
+                        ),
+                        FrameSkip::Reconfigured | FrameSkip::Recreated | FrameSkip::Timeout
+                            if !measuring =>
+                        {
+                            window.request_redraw();
+                        }
+                        other => self.abort(
+                            event_loop,
+                            format!("the surface skipped a frame ({other:?}) during the run"),
+                        ),
+                    },
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Runs the windowed capture. Returns an aborted run, never an error, when
+/// no window can be opened (no display), unless an adapter is required.
+pub fn run_window(scene: &SceneData, cameras: &[MapCamera], size: (u32, u32)) -> Result<ModeRun> {
+    // winit panics instead of failing when a system library such as
+    // libxkbcommon-x11 is missing; report that like a missing display.
+    let created = std::panic::catch_unwind(EventLoop::new);
+    let event_loop = match created {
+        Ok(Ok(l)) => l,
+        Ok(Err(e)) => {
+            let why = format!("no window could be opened: {e}");
+            eprintln!("window: {why}");
+            return Ok(ModeRun::aborted(why));
+        }
+        Err(_) => {
+            let why = "no window could be opened: the windowing library panicked (see above)";
+            eprintln!("window: {why}");
+            return Ok(ModeRun::aborted(why));
+        }
+    };
+    let mut app = App {
+        scene,
+        cameras,
+        size,
+        running: None,
+        result: None,
+        run: None,
+    };
+    if let Err(e) = event_loop.run_app(&mut app) {
+        return Ok(ModeRun::aborted(format!(
+            "the window event loop failed: {e}"
+        )));
+    }
+    app.result.unwrap_or_else(|| {
+        Ok(ModeRun::aborted(
+            "the window event loop ended without a run",
+        ))
+    })
+}

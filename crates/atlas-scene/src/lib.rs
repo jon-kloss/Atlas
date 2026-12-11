@@ -8,6 +8,8 @@
 //! - [`select`] picks the tiles to draw and their level for a camera, never
 //!   exceeding [`Caps`] (4,000 instances and 200 draw calls by default).
 //!   Pure, deterministic and GPU-free.
+//! - [`camera_path`] is the scripted fly-over for frame-time capture: a
+//!   pose is a pure function of the frame index.
 //!
 //! A merged block in tile T covers the buildings of one module (or district)
 //! whose plot origin lies in T, so every tile has three complete forms of
@@ -16,11 +18,13 @@
 //!
 //! No dependencies beyond `atlas-layout`: this crate compiles to WebAssembly.
 
+pub mod camera_path;
 mod data;
 mod select;
 mod view;
 
 pub use atlas_layout::{Span, TileTree};
+pub use camera_path::{CameraPose, DEFAULT_FRAMES, path_hash, pose, poses};
 pub use data::{
     ANCHOR_CELLS, BlockRecord, BuildingRecord, DISTRICT_COLOURS, DISTRICT_PLATE_Z, MODULE_PLATE_Z,
     PLOT_INSET, Rep, SceneData, SceneNode, pack_rgba,

@@ -98,6 +98,11 @@ pub struct RendererOptions {
     pub power_preference: wgpu::PowerPreference,
     /// Backends to try. The `WGPU_BACKEND` environment variable overrides it.
     pub backends: wgpu::Backends,
+    /// Time the map pass on the GPU with timestamp queries, when the adapter
+    /// offers `Features::TIMESTAMP_QUERY` (see
+    /// [`Renderer::gpu_timing_supported`]). Read with
+    /// [`Renderer::finish_frame`]. Off by default.
+    pub gpu_timing: bool,
 }
 
 impl Default for RendererOptions {
@@ -106,6 +111,7 @@ impl Default for RendererOptions {
             present_mode: PresentModePref::Vsync,
             power_preference: wgpu::PowerPreference::HighPerformance,
             backends: wgpu::Backends::all(),
+            gpu_timing: false,
         }
     }
 }
@@ -122,6 +128,8 @@ pub enum RenderError {
     NotOffscreen,
     /// Mapping the read-back buffer failed.
     ReadBack(String),
+    /// Waiting for the GPU failed.
+    Poll(String),
     /// The requested target is larger than the adapter allows.
     TargetTooLarge {
         requested: PhysicalSize,
@@ -139,6 +147,7 @@ impl fmt::Display for RenderError {
             Self::UnsupportedSurface => f.write_str("the surface offers no texture format"),
             Self::NotOffscreen => f.write_str("read_pixels needs an offscreen target"),
             Self::ReadBack(e) => write!(f, "pixel read-back failed: {e}"),
+            Self::Poll(e) => write!(f, "waiting for the GPU failed: {e}"),
             Self::TargetTooLarge { requested, max } => write!(
                 f,
                 "target {}x{} exceeds the adapter limit of {max} pixels per side",
@@ -429,6 +438,21 @@ enum BufferKind {
     Blocks(BlockRole),
 }
 
+/// Timestamp queries around the map pass.
+struct GpuTimer {
+    query_set: wgpu::QuerySet,
+    /// Resolved timestamps, copied to `readback` after each timed pass.
+    resolve: wgpu::Buffer,
+    readback: wgpu::Buffer,
+    /// Nanoseconds per timestamp tick.
+    period_ns: f64,
+    /// A timed pass was submitted since the last [`Renderer::finish_frame`].
+    pending: bool,
+}
+
+/// Bytes of two resolved timestamps.
+const TIMESTAMP_BYTES: u64 = 2 * size_of::<u64>() as u64;
+
 struct InstanceBuffer {
     buffer: wgpu::Buffer,
     len: u32,
@@ -470,6 +494,7 @@ pub struct Renderer {
     /// Bumped on every upload so a stale [`BufferId`] never names a reused slot.
     next_generation: u32,
     lens_blend: f32,
+    gpu_timer: Option<GpuTimer>,
 }
 
 impl fmt::Debug for Renderer {
@@ -521,10 +546,17 @@ impl Renderer {
             .await
             .map_err(RenderError::NoAdapter)?;
         let adapter_info = adapter.get_info();
+        let timing =
+            options.gpu_timing && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("atlas-render"),
+                required_features: if timing {
+                    wgpu::Features::TIMESTAMP_QUERY
+                } else {
+                    wgpu::Features::empty()
+                },
                 ..Default::default()
             })
             .await
@@ -759,6 +791,28 @@ impl Renderer {
             usage: wgpu::BufferUsages::INDEX,
         });
 
+        let gpu_timer = timing.then(|| GpuTimer {
+            query_set: device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("map pass timestamps"),
+                ty: wgpu::QueryType::Timestamp,
+                count: 2,
+            }),
+            resolve: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("timestamp resolve"),
+                size: TIMESTAMP_BYTES,
+                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            }),
+            readback: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("timestamp read-back"),
+                size: TIMESTAMP_BYTES,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+            period_ns: f64::from(queue.get_timestamp_period()),
+            pending: false,
+        });
+
         Ok(Self {
             instance,
             adapter_info,
@@ -788,6 +842,7 @@ impl Renderer {
             buffers: Vec::new(),
             next_generation: 0,
             lens_blend: 0.0,
+            gpu_timer,
         })
     }
 
@@ -805,6 +860,59 @@ impl Renderer {
     #[must_use]
     pub fn adapter_info(&self) -> &wgpu::AdapterInfo {
         &self.adapter_info
+    }
+
+    /// Whether the map pass is timed on the GPU: timing was asked for in
+    /// [`RendererOptions::gpu_timing`] and the adapter offers timestamp
+    /// queries.
+    #[must_use]
+    pub fn gpu_timing_supported(&self) -> bool {
+        self.gpu_timer.is_some()
+    }
+
+    /// Waits until the GPU has finished all submitted work. When GPU timing
+    /// is on and a frame was drawn since the last call, returns that frame's
+    /// map pass GPU time in milliseconds.
+    ///
+    /// For benchmarks: call it after [`Renderer::render`] to include GPU time
+    /// in a measured frame. Not for interactive use, where it would stall the
+    /// pipeline.
+    pub fn finish_frame(&mut self) -> Result<Option<f64>, RenderError> {
+        let poll = |device: &wgpu::Device| {
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map(|_| ())
+                .map_err(|e| RenderError::Poll(e.to_string()))
+        };
+        poll(&self.device)?;
+        let Some(timer) = self.gpu_timer.as_mut().filter(|t| t.pending) else {
+            return Ok(None);
+        };
+        timer.pending = false;
+        let (tx, rx) = std::sync::mpsc::channel();
+        timer
+            .readback
+            .map_async(wgpu::MapMode::Read, .., move |result| {
+                let _ = tx.send(result);
+            });
+        poll(&self.device)?;
+        rx.recv()
+            .map_err(|e| RenderError::ReadBack(e.to_string()))?
+            .map_err(|e| RenderError::ReadBack(e.to_string()))?;
+        let ticks = {
+            let mapped = timer
+                .readback
+                .get_mapped_range(..)
+                .map_err(|e| RenderError::ReadBack(e.to_string()))?;
+            let stamp = |i: usize| {
+                let mut b = [0u8; 8];
+                b.copy_from_slice(&mapped[i * 8..i * 8 + 8]);
+                u64::from_le_bytes(b)
+            };
+            stamp(1).saturating_sub(stamp(0))
+        };
+        timer.readback.unmap();
+        Ok(Some(gpu_ms(ticks, timer.period_ns)))
     }
 
     /// The present mode actually configured, or `None` offscreen.
@@ -1104,7 +1212,13 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: self.gpu_timer.as_ref().map(|t| {
+                    wgpu::RenderPassTimestampWrites {
+                        query_set: &t.query_set,
+                        beginning_of_pass_write_index: Some(0),
+                        end_of_pass_write_index: Some(1),
+                    }
+                }),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -1145,6 +1259,11 @@ impl Renderer {
                     }
                 }
             }
+        }
+        if let Some(t) = self.gpu_timer.as_mut() {
+            encoder.resolve_query_set(&t.query_set, 0..2, &t.resolve, 0);
+            encoder.copy_buffer_to_buffer(&t.resolve, 0, &t.readback, 0, TIMESTAMP_BYTES);
+            t.pending = true;
         }
         self.queue.submit([encoder.finish()]);
         stats.cpu_encode_ms = clock.ms();
@@ -1257,6 +1376,11 @@ impl Renderer {
         buffer.unmap();
         Ok(out)
     }
+}
+
+/// Timestamp ticks to milliseconds.
+fn gpu_ms(ticks: u64, period_ns: f64) -> f64 {
+    ticks as f64 * period_ns / 1e6
 }
 
 const ZERO_INSTANCE: BuildingInstance = BuildingInstance {
@@ -1433,6 +1557,13 @@ mod tests {
             (F::Rgba16Float, false)
         );
         assert!(choose_surface_format(&[], true).is_none());
+    }
+
+    #[test]
+    fn timestamp_ticks_to_ms() {
+        assert_eq!(gpu_ms(0, 1.0), 0.0);
+        assert_eq!(gpu_ms(2_500_000, 1.0), 2.5);
+        assert!((gpu_ms(1_000, 41.666) - 0.041_666).abs() < 1e-12);
     }
 
     #[test]

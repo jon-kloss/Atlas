@@ -46,10 +46,16 @@ jobs:
       - run: cargo run --locked --release -p atlas-bench -- selftest --host-label ci --out target/reports
       # Smoke test only: parses this repository, which is not the pinned linux commit, so no budget applies.
       - run: cargo run --locked --release -p atlas-bench -- index --host-label ci --repo . --out target/reports
+      # Smoke test only: a small city offscreen. Says "skipped: no adapter" where
+      # there is none (Linux requires one: lavapipe). Never a gate number.
+      - run: cargo run --locked --release -p atlas-bench -- frame --host-label ci --buildings 20000 --frames 60 --mode offscreen --size 640x360 --out target/reports
       - uses: actions/upload-artifact@v7
         with:
           name: bench-selftest-${{ matrix.os }}
-          path: target/reports/ci-selftest.json
+          path: |
+            target/reports/ci-selftest.json
+            target/reports/ci-frame.json
+            target/reports/ci-frame-times.csv
           if-no-files-found: error
 
   deny:
