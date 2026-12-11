@@ -300,6 +300,18 @@ impl Report {
     }
 }
 
+/// Creates `dir` and proves a file can be written in it, before a run starts,
+/// so a bad `--out` costs nothing instead of a finished measurement (#46).
+pub fn ensure_writable_dir(dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir)
+        .with_context(|| format!("creating output folder {}", dir.display()))?;
+    let probe = dir.join(format!(".atlas-write-check-{}", std::process::id()));
+    std::fs::write(&probe, b"")
+        .with_context(|| format!("output folder {} is not writable", dir.display()))?;
+    std::fs::remove_file(&probe).with_context(|| format!("removing {}", probe.display()))?;
+    Ok(())
+}
+
 /// Checks a run id the same way as a suite name.
 pub fn validate_run_id(id: &str) -> Result<()> {
     validate_name("run id", id)
@@ -386,6 +398,21 @@ fn format_utc(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writable_dir_is_created_and_left_clean() {
+        let base = std::env::temp_dir().join(format!("atlas-ensure-{}", std::process::id()));
+        let dir = base.join("a/b");
+        ensure_writable_dir(&dir).unwrap();
+        assert!(dir.is_dir());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "probe removed");
+        // A file where the folder should be is refused, naming the folder.
+        let file = base.join("file");
+        std::fs::write(&file, "x").unwrap();
+        let e = ensure_writable_dir(&file.join("sub")).unwrap_err();
+        assert!(format!("{e:#}").contains("file"), "{e:#}");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     fn budget(limit: f64, comparison: Comparison) -> Budget {
         Budget {

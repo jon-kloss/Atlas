@@ -143,10 +143,21 @@ pub fn unmeasured(prepared: &Prepared, layering: &str, why: &str) -> ShellRun {
     }
 }
 
+/// Whether both passes were measured. A report written for a run that was
+/// aborted (window closed, page never loaded, hidden window) carries the
+/// reason, but the run itself failed.
+#[must_use]
+pub fn completed(run: &ShellRun) -> bool {
+    [&run.idle, &run.busy_ui]
+        .into_iter()
+        .all(|p| matches!(p, Some(Outcome::Measured(_))))
+}
+
 /// Writes `<label>-shell-frame.json` and `<label>-shell-frame-times.csv`,
 /// prints the measurements and returns the process exit code: 0 when the
-/// files were written (even if a pass was not measured; the report says so),
-/// 1 when they could not be.
+/// files were written and both passes were measured, 1 when they could not
+/// be written or a pass was not measured (the report says why, and a line on
+/// stderr repeats it).
 pub fn write_report(ctx: &Context, run: &ShellRun, out: Option<&PathBuf>) -> i32 {
     let report = shell::build_report(ctx, run);
     let dir = out.cloned().unwrap_or_else(|| {
@@ -169,7 +180,14 @@ pub fn write_report(ctx: &Context, run: &ShellRun, out: Option<&PathBuf>) -> i32
             Ok(())
         });
     match written {
-        Ok(()) => 0,
+        Ok(()) if completed(run) => 0,
+        Ok(()) => {
+            eprintln!(
+                "atlas-app: the run did not complete: a pass was not measured (see the report's \
+                 notes); exit 1"
+            );
+            1
+        }
         Err(e) => {
             eprintln!("atlas-app: could not write the report: {e}");
             1
@@ -536,6 +554,65 @@ mod tests {
         assert!(!wants_borderless(want, want, false, false, late));
         assert!(!wants_borderless(short, want, true, false, late));
         assert!(!wants_borderless(short, want, false, true, late));
+    }
+
+    fn run_with(idle: PassOutcome, busy: PassOutcome) -> ShellRun {
+        ShellRun {
+            buildings: 10,
+            seed: 1,
+            requested: REQUESTED_SIZE,
+            frames: 2,
+            extent: (10, 10),
+            path_hash: 0,
+            synthetic: Vec::new(),
+            city_generate_s: 0.0,
+            scene_build_s: 0.0,
+            adapter: None,
+            present_mode: None,
+            surface: None,
+            scale_factor: None,
+            borderless: false,
+            webview: webview_facts(None),
+            layering: "child".into(),
+            notes: Vec::new(),
+            idle: Some(idle),
+            busy_ui: Some(busy),
+        }
+    }
+
+    fn measured() -> PassOutcome {
+        Outcome::Measured(atlas_bench::suites::frame::gate::Samples::default())
+    }
+
+    /// A run stopped early (window closed, page never loaded) still writes
+    /// its report, but the process must fail (#46).
+    #[test]
+    fn an_aborted_run_writes_its_report_and_exits_non_zero() {
+        let dir = std::env::temp_dir().join(format!("atlas-app-shell-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = Context::new("test").unwrap();
+        let gone = || Outcome::Aborted("the window was closed during the run".into());
+
+        for (idle, busy, code) in [
+            (measured(), measured(), 0),
+            (gone(), gone(), 1),
+            (measured(), gone(), 1),
+        ] {
+            let run = run_with(idle, busy);
+            assert_eq!(completed(&run), code == 0);
+            assert_eq!(write_report(&ctx, &run, Some(&dir)), code);
+            assert!(
+                dir.join("test-shell-frame.json").is_file(),
+                "report written"
+            );
+        }
+        // Not written at all is also a failure.
+        let file = dir.join("test-shell-frame.json");
+        assert_eq!(
+            write_report(&ctx, &run_with(measured(), measured()), Some(&file)),
+            1
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

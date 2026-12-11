@@ -43,9 +43,9 @@ usage: atlas-app --webmap [run options]
                           workspace, else the current folder)
 
 run options:
-  --buildings N           synthetic city size (default 1000000)
+  --buildings N           synthetic city size, 1 to 100,000,000 (default 1000000)
   --seed S                decimal or 0x hex (default: the generator's seed)
-  --frames N              frames per pass (default 3600)
+  --frames N              frames per pass, 1 to 10,000,000 (default 3600)
   --size WxH              canvas size in device pixels (default 2560x1440)";
 
 /// Label of the web map window.
@@ -113,6 +113,9 @@ impl WebmapOptions {
                 "-h" | "--help" => return Err("help".into()),
                 "--bench" => {
                     let suite = value("webmap-frame")?;
+                    if o.bench {
+                        return Err("--bench given twice: one bench per run".into());
+                    }
                     if suite != SUITE {
                         return Err(format!(
                             "unknown benchmark '{suite}': atlas-app runs only {SUITE} \
@@ -127,8 +130,12 @@ impl WebmapOptions {
                     o.host_label = Some(label);
                 }
                 "--out" => o.out = Some(PathBuf::from(value("a folder")?)),
-                "--buildings" => o.buildings = positive(name, &value("a count")?)?,
-                "--frames" => o.frames = positive(name, &value("a count")?)?,
+                "--buildings" => {
+                    o.buildings = positive(name, &value("a count")?, atlas_bench::MAX_BUILDINGS)?;
+                }
+                "--frames" => {
+                    o.frames = positive(name, &value("a count")?, atlas_bench::MAX_FRAMES)?;
+                }
                 "--seed" => {
                     let seed = value("a decimal or 0x hex number")?;
                     parse_seed(&seed)?;
@@ -184,10 +191,11 @@ impl WebmapOptions {
     }
 }
 
-fn positive(name: &str, v: &str) -> Result<u32, String> {
+fn positive(name: &str, v: &str, max: u32) -> Result<u32, String> {
     match v.parse::<u32>() {
-        Ok(n) if n > 0 => Ok(n),
-        _ => Err(format!("{name} needs a whole number above 0, got '{v}'")),
+        Ok(n) if (1..=max).contains(&n) => Ok(n),
+        Ok(_) => Err(format!("{name} must be 1 to {max}, got '{v}'")),
+        Err(_) => Err(format!("{name} needs a whole number above 0, got '{v}'")),
     }
 }
 
@@ -446,6 +454,10 @@ pub fn run(options: WebmapOptions) -> i32 {
         std::env::current_dir().map_or_else(|_| PathBuf::from("."), |d| default_out(&d))
     });
     let bench = options.bench;
+    if bench && let Err(e) = atlas_bench::ensure_writable_dir(&out) {
+        eprintln!("atlas-app: {e:#}");
+        return 1;
+    }
     let code = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(-1));
     let watch = Arc::new(PageWatch::default());
     let state = BenchState {
@@ -581,6 +593,38 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn two_bench_flags_and_huge_counts_are_refused() {
+        let e = parse(&[
+            "--bench",
+            "webmap-frame",
+            "--bench",
+            "webmap-frame",
+            "--host-label",
+            "a",
+        ])
+        .unwrap_err();
+        assert!(e.contains("twice"), "{e}");
+        for args in [
+            ["--webmap", "--buildings", "4294967295"],
+            ["--webmap", "--buildings", "100000001"],
+            ["--webmap", "--frames", "10000001"],
+        ] {
+            let e = parse(&args).unwrap_err();
+            assert!(e.contains(" to 1"), "{args:?}: {e}");
+        }
+        assert!(
+            parse(&[
+                "--webmap",
+                "--buildings",
+                "100000000",
+                "--frames",
+                "10000000"
+            ])
+            .is_ok()
+        );
     }
 
     #[test]

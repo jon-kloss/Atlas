@@ -134,8 +134,9 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
   --transport T           how the web layer forwards input: invoke (default,
                           Tauri IPC over fetch), post-message (Tauri IPC over
                           postMessage) or websocket (local socket, opt-in)
-  --buildings N           draw the tiled synthetic city with N buildings
-                          (default: a 20,000-building demo; 1,000,000 in bench)
+  --buildings N           draw the tiled synthetic city with N buildings, at
+                          most 100,000,000 (default: a 20,000-building demo;
+                          1,000,000 in bench)
   --bench input           measure input forwarding on every transport in turn
                           and write <label>-input.json
   --bench shell-frame     fly the scripted camera path of `atlas-bench frame`
@@ -145,7 +146,8 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                           layout, transport or self-test flag applies
   --seed S                city seed, decimal or 0x hex (shell-frame; default:
                           the generator's)
-  --frames N              frames per pass over the path (shell-frame; 3600)
+  --frames N              frames per pass over the path, at most 10,000,000
+                          (shell-frame; 3600)
   --host-label L          report label, 1 to 32 of a-z 0-9 '-', never the
                           real hostname (bench only)
   --out DIR               report folder (default docs/reports/m0 when run in
@@ -187,6 +189,9 @@ impl Options {
                 }
                 "--bench" => {
                     let v = value(&mut args, arg)?;
+                    if options.bench.is_some() {
+                        return Err("--bench given twice: one bench per run".into());
+                    }
                     options.bench = Some(match v.as_str() {
                         "input" => BenchKind::Input,
                         "shell-frame" => BenchKind::ShellFrame,
@@ -206,8 +211,14 @@ impl Options {
                 "--seed" => {
                     options.seed = Some(atlas_bench::parse_seed(&value(&mut args, arg)?)?);
                 }
-                "--frames" => options.frames = Some(number(&value(&mut args, arg)?, arg)?),
-                "--buildings" => options.buildings = Some(number(&value(&mut args, arg)?, arg)?),
+                "--frames" => {
+                    let n = number(&value(&mut args, arg)?, arg)?;
+                    options.frames = Some(capped(arg, n, atlas_bench::MAX_FRAMES)?);
+                }
+                "--buildings" => {
+                    let n = number(&value(&mut args, arg)?, arg)?;
+                    options.buildings = Some(capped(arg, n, atlas_bench::MAX_BUILDINGS)?);
+                }
                 "--real-secs" => options.real_secs = Some(number(&value(&mut args, arg)?, arg)?),
                 "--synthetic" => {
                     options.synthetic_per_kind = Some(number(&value(&mut args, arg)?, arg)?);
@@ -315,6 +326,15 @@ fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Refuses a count above `max`, with the bound in the message (#46).
+fn capped(name: &str, n: u32, max: u32) -> Result<u32, String> {
+    if n > max {
+        Err(format!("{name} must be at most {max}, got {n}"))
+    } else {
+        Ok(n)
+    }
 }
 
 fn number(v: &str, name: &str) -> Result<u32, String> {
@@ -576,6 +596,50 @@ mod tests {
         for args in bad {
             assert!(parse(args).is_err(), "{args:?} should be refused");
         }
+    }
+
+    #[test]
+    fn two_bench_flags_are_a_usage_error() {
+        for args in [
+            &[
+                "--bench",
+                "input",
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "x",
+            ][..],
+            &[
+                "--bench",
+                "shell-frame",
+                "--bench",
+                "input",
+                "--host-label",
+                "x",
+            ],
+            &["--bench", "input", "--bench", "input", "--host-label", "x"],
+        ] {
+            let e = parse(args).unwrap_err();
+            assert!(e.contains("twice"), "{args:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn huge_counts_name_the_bound() {
+        let ok = ["--bench", "shell-frame", "--host-label", "a"];
+        for (flag, max) in [("--buildings", "100000000"), ("--frames", "10000000")] {
+            let mut a = ok.to_vec();
+            a.extend([flag, max]);
+            assert!(parse(&a).is_ok(), "{flag} at the cap");
+            for bad in ["4294967295", "100000001"] {
+                let mut a = ok.to_vec();
+                a.extend([flag, bad]);
+                let e = parse(&a).unwrap_err();
+                assert!(e.contains("at most") && e.contains(flag), "{e}");
+            }
+        }
+        assert!(parse(&["--buildings", "4294967295"]).is_err());
+        assert!(USAGE.contains("100,000,000") && USAGE.contains("10,000,000"));
     }
 
     #[test]

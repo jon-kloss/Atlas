@@ -80,6 +80,7 @@ export async function runBench(
 ): Promise<void> {
   const stats = new SendStats();
   fwd.stats = stats;
+  fwd.ignoreReal = cfg.realSecs === 0;
   const step = timerStep();
   const clock: ClockSample[] = [];
   const label = `Input benchmark, transport ${transport} (${cfg.index + 1} of ${cfg.count})`;

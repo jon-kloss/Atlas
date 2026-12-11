@@ -41,7 +41,7 @@ struct Cli {
     #[arg(long)]
     run_id: Option<String>,
     /// Buildings in the synthetic city (`frame`). Default 1000000.
-    #[arg(long)]
+    #[arg(long, value_parser = parse_buildings)]
     buildings: Option<u32>,
     /// Synthetic city seed, decimal or 0x hex (`frame`). Default: the
     /// generator's default seed.
@@ -54,8 +54,22 @@ struct Cli {
     #[arg(long, value_parser = parse_mode)]
     mode: Option<FrameMode>,
     /// Frames per pass over the camera path (`frame`). Default 3600.
-    #[arg(long)]
+    #[arg(long, value_parser = parse_frames)]
     frames: Option<u32>,
+}
+
+fn parse_buildings(v: &str) -> Result<u32, String> {
+    atlas_bench::check_buildings(
+        v.parse()
+            .map_err(|_| format!("--buildings needs a whole number, got {v:?}"))?,
+    )
+}
+
+fn parse_frames(v: &str) -> Result<u32, String> {
+    atlas_bench::check_frames(
+        v.parse()
+            .map_err(|_| format!("--frames needs a whole number, got {v:?}"))?,
+    )
 }
 
 fn run() -> Result<()> {
@@ -85,6 +99,8 @@ fn run() -> Result<()> {
         Some(p) => p,
         None => atlas_bench::default_out(&std::env::current_dir()?),
     };
+    // Before the run, not after it: a bad folder must not cost a measurement.
+    atlas_bench::ensure_writable_dir(&out)?;
     ctx.options.out_dir = Some(out.clone());
     let report = suite.run(&ctx)?;
     let path = report.write_variant(&out, suite.file_variant(&ctx).as_deref())?;
