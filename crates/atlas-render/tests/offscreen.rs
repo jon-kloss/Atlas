@@ -256,3 +256,23 @@ fn zero_size_skips_and_resize_recovers() {
     let c = pixel(&pixels, s.camera.project(s.red_top).unwrap());
     assert!(is_red(c), "after resize, got {c:?}");
 }
+
+#[test]
+fn oversize_target_is_an_error_and_resize_does_not_panic() {
+    let Some(mut r) = renderer_or_skip() else {
+        return;
+    };
+    let max = r.max_texture_dimension();
+    let big = PhysicalSize::new(max + 1, max + 1);
+    match Renderer::new_blocking(RenderTarget::Offscreen, big, RendererOptions::default()) {
+        Err(RenderError::TargetTooLarge { max: m, .. }) => assert_eq!(m, max),
+        Err(e) => panic!("wrong error: {e}"),
+        Ok(_) => panic!("oversize creation succeeded"),
+    }
+    r.resize(big);
+    let cam = MapCamera::default();
+    assert_eq!(r.render(&cam, &[]).skipped, Some(FrameSkip::Oversize));
+    r.resize(PhysicalSize::new(W, H));
+    assert_eq!(r.render(&cam, &[]).skipped, None);
+    assert_eq!(r.read_pixels().expect("read").len(), (W * H * 4) as usize);
+}
