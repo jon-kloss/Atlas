@@ -5,6 +5,7 @@
 //! Skips without an adapter unless `ATLAS_REQUIRE_ADAPTER=1`. A software
 //! adapter is enough; no timing is taken.
 
+mod common;
 #[path = "../examples/scene_glue/mod.rs"]
 mod scene_glue;
 
@@ -81,6 +82,7 @@ fn sweep(extent: (u32, u32)) -> Vec<MapCamera> {
 
 #[test]
 fn renderer_frames_stay_within_caps_over_a_sweep() {
+    let _gpu = common::gpu_lock();
     let Some(mut renderer) = renderer_or_skip() else {
         return;
     };
