@@ -227,6 +227,7 @@ mod tests {
             draw_calls: 3,
             cpu_encode_ms: 0.5,
             skipped: None,
+            ..FrameStats::default()
         };
         c.record(&drawn);
         c.record(&drawn);
