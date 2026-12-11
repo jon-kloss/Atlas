@@ -1,6 +1,5 @@
 (function_declaration name: (identifier) @name)
 (generator_function_declaration name: (identifier) @name)
-(function_signature name: (identifier) @name)
 (class_declaration name: (type_identifier) @name)
 (abstract_class_declaration name: (type_identifier) @name)
 (method_definition name: (property_identifier) @name)

@@ -12,3 +12,8 @@
 (union_specifier name: (type_identifier) @name body: (_))
 (enum_specifier name: (type_identifier) @name body: (_))
 (type_definition declarator: (type_identifier) @name)
+(type_definition declarator: (pointer_declarator declarator: (type_identifier) @name))
+(type_definition
+  declarator: (function_declarator
+    declarator: (parenthesized_declarator
+      (pointer_declarator declarator: (type_identifier) @name))))

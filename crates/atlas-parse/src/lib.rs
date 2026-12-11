@@ -93,6 +93,7 @@ impl<'q> ThreadCtx<'q> {
             // Cancelled: drop the half-finished parse so the next file starts clean.
             self.parser.reset();
             out.timed_out = timed_out;
+            out.parsed = timed_out;
             return out;
         };
         out.error_nodes = tree.root_node().has_error();

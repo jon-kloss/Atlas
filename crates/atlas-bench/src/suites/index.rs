@@ -31,6 +31,8 @@ pub struct IndexRun {
     /// Head equals the pinned `linux` commit, so the budget applies.
     pub pinned: bool,
     pub threads: usize,
+    /// Thread count is the default (cores minus one), as the gate requires.
+    pub default_threads: bool,
     pub cold: bool,
     pub run_id: String,
     pub walk: WalkStats,
@@ -76,6 +78,7 @@ pub fn build_report(ctx: &Context, run: &IndexRun) -> Report {
         "repo_head": run.repo_head,
         "pinned_linux": run.pinned,
         "threads": run.threads,
+        "default_threads": run.default_threads,
         "cold": run.cold,
         "run_id": run.run_id,
         "files": w.files,
@@ -87,7 +90,8 @@ pub fn build_report(ctx: &Context, run: &IndexRun) -> Report {
             "files_with_errors": l.files_with_errors,
         }))).collect::<serde_json::Map<_, _>>(),
     });
-    let budget = run.pinned.then(|| Budget {
+    let gate = run.pinned && run.cold && run.default_threads;
+    let budget = gate.then(|| Budget {
         limit: BUDGET_S,
         comparison: Comparison::Le,
         source: "SDD 19 and decision 0005: pinned linux, cold".into(),
@@ -120,18 +124,15 @@ pub fn build_report(ctx: &Context, run: &IndexRun) -> Report {
             None,
         ),
         m("parse_timeouts", "count", p.timeouts as f64, None),
+        m("parse_failures", "count", p.parse_failures as f64, None),
         m("read_errors", "count", p.read_errors as f64, None),
         m("walk_errors", "count", w.errors as f64, None),
     ];
-    if run.pinned {
-        r.notes
-            .push("Repository head is the pinned linux commit: the 45 s budget is applied.".into());
+    r.notes.push(if gate {
+        "Pinned linux commit, declared cold, default threads: the 45 s budget is applied.".into()
     } else {
-        r.notes.push(
-            "Repository head is not the pinned linux commit (or is not a git checkout root): no budget applied."
-                .into(),
-        );
-    }
+        "No budget applied: it needs the pinned linux commit at a checkout root, --cold and the default thread count.".into()
+    });
     r.notes.push(if run.cold {
         "Declared cold by the caller (--cold). The harness cannot verify the cache state.".into()
     } else {
@@ -155,6 +156,7 @@ impl Suite for Index {
     }
 
     fn run(&self, ctx: &Context) -> Result<Report> {
+        crate::report::validate_run_id(&run_id(ctx))?;
         let Some(repo) = ctx.options.repo.as_deref() else {
             bail!("the index suite needs --repo <folder>");
         };
@@ -189,6 +191,7 @@ impl Suite for Index {
             repo_head,
             pinned,
             threads,
+            default_threads: ctx.options.threads == 0 || threads == default_threads(),
             cold: ctx.options.cold,
             run_id: run_id(ctx),
             walk: walked.stats,
@@ -217,6 +220,7 @@ mod tests {
             repo_head: Some("abc".into()),
             pinned,
             threads: 3,
+            default_threads: true,
             cold: true,
             run_id: "cold".into(),
             walk: WalkStats {
@@ -251,6 +255,32 @@ mod tests {
         let other = build_report(&ctx, &run(false, 500.0));
         assert_eq!(get(&other, "index_total_s").verdict, Verdict::NoBudget);
         assert!(get(&other, "index_total_s").budget.is_none());
+    }
+
+    #[test]
+    fn warm_or_non_default_threads_get_no_budget() {
+        let ctx = Context::new("test").unwrap();
+        let mut warm = run(true, 10.0);
+        warm.cold = false;
+        assert_eq!(
+            get(&build_report(&ctx, &warm), "index_total_s").verdict,
+            Verdict::NoBudget
+        );
+        let mut one = run(true, 10.0);
+        one.default_threads = false;
+        assert_eq!(
+            get(&build_report(&ctx, &one), "index_total_s").verdict,
+            Verdict::NoBudget
+        );
+    }
+
+    #[test]
+    fn bad_run_id_fails_before_measuring() {
+        let mut ctx = Context::new("test").unwrap();
+        ctx.options.repo = Some(".".into());
+        ctx.options.run_id = Some("Bad_ID".into());
+        let e = Index.run(&ctx).unwrap_err().to_string();
+        assert!(e.contains("run id"), "{e}");
     }
 
     #[test]

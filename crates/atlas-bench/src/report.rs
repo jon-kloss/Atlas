@@ -246,6 +246,11 @@ impl Report {
     }
 }
 
+/// Checks a run id the same way as a suite name.
+pub fn validate_run_id(id: &str) -> Result<()> {
+    validate_name("run id", id)
+}
+
 /// Suite names go into file names, so they follow the same character rule.
 fn validate_name(what: &str, name: &str) -> Result<()> {
     let ok = (1..=32).contains(&name.len())

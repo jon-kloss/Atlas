@@ -27,6 +27,8 @@ pub struct ParseStats {
     pub read_errors: u64,
     /// Files abandoned at the per-file time limit.
     pub timeouts: u64,
+    /// Files with a grammar that produced no tree for another reason.
+    pub parse_failures: u64,
     /// Bytes of the files parsed.
     pub bytes: u64,
     pub symbols: u64,
@@ -52,6 +54,7 @@ struct Partial {
     skipped: u64,
     read_errors: u64,
     timeouts: u64,
+    failures: u64,
     bytes: u64,
     symbols: u64,
     with_errors: u64,
@@ -64,6 +67,7 @@ impl Partial {
         self.skipped += o.skipped;
         self.read_errors += o.read_errors;
         self.timeouts += o.timeouts;
+        self.failures += o.failures;
         self.bytes += o.bytes;
         self.symbols += o.symbols;
         self.with_errors += o.with_errors;
@@ -75,6 +79,40 @@ impl Partial {
         }
         self
     }
+}
+
+/// Files per work unit (and per `ThreadCtx`).
+const CHUNK: usize = 64;
+
+fn one_file(ctx: &mut ThreadCtx<'_>, queries: &Queries, root: &Path, f: &FileEntry) -> Partial {
+    let mut p = Partial::default();
+    if !f.parse || f.is_symlink || !queries.languages().any(|l| l == f.lang) {
+        p.skipped = 1;
+        return p;
+    }
+    let Ok(bytes) = std::fs::read(root.join(&f.rel_path)) else {
+        p.read_errors = 1;
+        return p;
+    };
+    let out = parse_file(ctx, f.lang, &bytes);
+    if out.timed_out {
+        p.timeouts = 1;
+        return p;
+    }
+    if !out.parsed {
+        p.failures = 1;
+        return p;
+    }
+    let l = &mut p.per_lang[lang_index(f.lang)];
+    l.files_parsed = 1;
+    l.bytes = out.bytes;
+    l.symbols = u64::from(out.symbols);
+    l.files_with_errors = u64::from(out.error_nodes);
+    p.parsed = 1;
+    p.bytes = out.bytes;
+    p.symbols = u64::from(out.symbols);
+    p.with_errors = u64::from(out.error_nodes);
+    p
 }
 
 fn lang_index(lang: Lang) -> usize {
@@ -102,40 +140,17 @@ pub fn parse_all(
 
     let started = Instant::now();
     let total = pool.install(|| {
+        // One context per chunk of files: a `map_init` would build one per
+        // rayon split, which is not one per thread either.
         files
-            .par_iter()
-            .map_init(
-                || ThreadCtx::new(queries),
-                |ctx, f| {
-                    let mut p = Partial::default();
-                    if !f.parse || f.is_symlink || !queries.languages().any(|l| l == f.lang) {
-                        p.skipped = 1;
-                        return p;
-                    }
-                    let bytes = match std::fs::read(root.join(&f.rel_path)) {
-                        Ok(b) => b,
-                        Err(_) => {
-                            p.read_errors = 1;
-                            return p;
-                        }
-                    };
-                    let out = parse_file(ctx, f.lang, &bytes);
-                    if out.timed_out {
-                        p.timeouts = 1;
-                        return p;
-                    }
-                    let l = &mut p.per_lang[lang_index(f.lang)];
-                    l.files_parsed = 1;
-                    l.bytes = out.bytes;
-                    l.symbols = u64::from(out.symbols);
-                    l.files_with_errors = u64::from(out.error_nodes);
-                    p.parsed = 1;
-                    p.bytes = out.bytes;
-                    p.symbols = u64::from(out.symbols);
-                    p.with_errors = u64::from(out.error_nodes);
-                    p
-                },
-            )
+            .par_chunks(CHUNK)
+            .map(|chunk| {
+                let mut ctx = ThreadCtx::new(queries);
+                chunk
+                    .iter()
+                    .map(|f| one_file(&mut ctx, queries, root, f))
+                    .fold(Partial::default(), Partial::merge)
+            })
             .reduce(Partial::default, Partial::merge)
     });
 
@@ -150,6 +165,7 @@ pub fn parse_all(
         files_skipped: total.skipped,
         read_errors: total.read_errors,
         timeouts: total.timeouts,
+        parse_failures: total.failures,
         bytes: total.bytes,
         symbols: total.symbols,
         files_with_errors: total.with_errors,
