@@ -27,7 +27,7 @@ enum Cmd {
         #[arg(long)]
         dir: Option<PathBuf>,
         /// Fetch all twelve repositories.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "names")]
         all: bool,
     },
     /// Show each repository's pinned commit, state and file count.
@@ -43,15 +43,20 @@ enum Cmd {
 }
 
 /// Roots of repositories the target folder must stay out of.
-fn forbidden_roots() -> Vec<PathBuf> {
+fn forbidden_roots(explicit: bool) -> Vec<PathBuf> {
     let mut roots = vec![
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join(".."),
     ];
-    if let Ok(out) = std::process::Command::new("git")
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
+    // The folder the user is standing in only matters for a folder they chose themselves;
+    // the default cache folder may legitimately sit under a git-managed home directory.
+    if explicit
+        && let Ok(out) = std::process::Command::new("git")
+            .args(["rev-parse", "--show-toplevel"])
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
         && out.status.success()
     {
         roots.push(PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()));
@@ -61,7 +66,9 @@ fn forbidden_roots() -> Vec<PathBuf> {
 
 fn target_dir(flag: Option<&Path>) -> Result<PathBuf> {
     let dir = target::resolve_dir(flag, |k| std::env::var(k).ok())?;
-    target::refuse_inside(&dir, &forbidden_roots())?;
+    let explicit =
+        flag.is_some() || std::env::var_os("ATLAS_TEST_REPOS").is_some_and(|v| !v.is_empty());
+    target::refuse_inside(&dir, &forbidden_roots(explicit))?;
     Ok(dir)
 }
 
@@ -82,7 +89,7 @@ fn run() -> Result<()> {
             println!("target folder: {}", dir.display());
             let mut failed = 0;
             for r in &selected {
-                if let (true, Some(w)) = (all, &r.large) {
+                if let Some(w) = &r.large {
                     println!("{}: warning: {w}", r.name);
                 }
                 let start = Instant::now();
@@ -123,16 +130,11 @@ fn run() -> Result<()> {
             println!("{:<20} {:<42} state", "name", "pinned commit");
             for r in &manifest.repos {
                 let path = dir.join(&r.name);
-                let st = repo::state(r, &path)?;
-                let mut extra = String::new();
-                if matches!(st, State::Ok | State::Dirty | State::WrongCommit { .. }) {
-                    let c = repo::counts(&path)?;
-                    extra = format!(", {} files", c.files);
-                    if c.case_colliding_paths > 0 {
-                        extra += &format!(", {} paths differ only by case", c.case_colliding_paths);
-                    }
-                }
-                println!("{:<20} {:<42} {}{}", r.name, r.commit, st.label(), extra);
+                let (label, extra) = match list_row(r, &path) {
+                    Ok(row) => row,
+                    Err(e) => (format!("error: {e:#}"), String::new()),
+                };
+                println!("{:<20} {:<42} {}{}", r.name, r.commit, label, extra);
             }
         }
         Cmd::VerifyPins { names } => {
@@ -166,4 +168,17 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn list_row(r: &atlas_testrepos::manifest::Repo, path: &Path) -> Result<(String, String)> {
+    let st = repo::state(r, path)?;
+    let mut extra = String::new();
+    if matches!(st, State::Ok | State::Dirty | State::WrongCommit { .. }) {
+        let c = repo::counts(path)?;
+        extra = format!(", {} files", c.files);
+        if c.case_colliding_paths > 0 {
+            extra += &format!(", {} paths differ only by case", c.case_colliding_paths);
+        }
+    }
+    Ok((st.label(), extra))
 }

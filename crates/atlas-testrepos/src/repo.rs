@@ -141,10 +141,10 @@ pub fn state(repo: &Repo, dir: &Path) -> Result<State> {
     if changed.is_empty() {
         return Ok(State::Ok);
     }
-    let colliding: HashSet<String> = case_collisions(&tracked_paths(dir)?)
-        .into_iter()
-        .flatten()
-        .collect();
+    let Ok(tracked) = tracked_paths(dir) else {
+        return Ok(State::Dirty);
+    };
+    let colliding: HashSet<String> = case_collisions(&tracked).into_iter().flatten().collect();
     if changed.iter().all(|p| colliding.contains(p)) {
         Ok(State::Ok)
     } else {

@@ -55,9 +55,14 @@ impl Manifest {
             if !seen.insert(name.as_str()) {
                 bail!("manifest: duplicate repository name {name:?}");
             }
-            if repo.commit.len() != 40 || !repo.commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if repo.commit.len() != 40
+                || !repo
+                    .commit
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            {
                 bail!(
-                    "manifest: {name}: commit {:?} is not a full 40-character id",
+                    "manifest: {name}: commit {:?} is not a full 40-character lowercase hex id",
                     repo.commit
                 );
             }
