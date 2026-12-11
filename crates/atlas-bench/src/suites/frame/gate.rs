@@ -105,6 +105,8 @@ pub struct ModeRun {
     pub borderless: bool,
     /// Timestamp queries were available and used.
     pub timestamps: bool,
+    /// Facts about this run for the report notes.
+    pub notes: Vec<String>,
     pub outcome: Outcome,
 }
 
@@ -116,6 +118,7 @@ impl ModeRun {
             surface: None,
             borderless: false,
             timestamps: false,
+            notes: Vec::new(),
             outcome: Outcome::Aborted(reason.into()),
         }
     }
@@ -297,6 +300,9 @@ pub fn build_report(ctx: &Context, run: &FrameRun) -> Report {
     let m = |id: &str, unit: &str, v: f64| Measurement::new(id, unit, v, None, None);
     let mut out = Vec::new();
 
+    for run in [window, offscreen].into_iter().flatten() {
+        r.notes.extend(run.notes.iter().cloned());
+    }
     if let Some(w) = window {
         match &w.outcome {
             Outcome::Measured(s) => {
@@ -495,6 +501,7 @@ mod tests {
             surface: Some(GATE_SIZE),
             borderless: false,
             timestamps: false,
+            notes: Vec::new(),
             outcome: Outcome::Measured(samples(frame_ms)),
         }
     }
@@ -619,6 +626,25 @@ mod tests {
     }
 
     #[test]
+    fn smaller_surface_is_reported_without_a_verdict() {
+        let ctx = Context::new("test").unwrap();
+        let mut w = window(set(5.0, 0, 0.0), "Immediate");
+        w.surface = Some((2560, 1350));
+        w.borderless = true;
+        w.notes
+            .push("The display could not give a 2560x1440 window.".into());
+        let r = build_report(&ctx, &run(Some(w), None));
+        let gpu = r.gpu.as_ref().unwrap();
+        assert_eq!((gpu.surface_width, gpu.surface_height), (2560, 1350));
+        assert_eq!(
+            get(&r, "frame_ms.window").unwrap().verdict,
+            Verdict::NoBudget
+        );
+        assert!(r.notes.iter().any(|n| n.contains("could not give")));
+        assert!(r.notes.iter().any(|n| n.contains("surface 2560x1350")));
+    }
+
+    #[test]
     fn software_adapter_detection() {
         let mut a = hw();
         assert!(!a.is_software());
@@ -661,6 +687,7 @@ mod tests {
             surface: Some(GATE_SIZE),
             borderless: false,
             timestamps: true,
+            notes: Vec::new(),
             outcome: Outcome::Measured(samples(set(8.0, 0, 0.0))),
         };
         let mut fr = run(None, Some(off));

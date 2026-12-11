@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use atlas_render::{
-    FrameSkip, MapCamera, PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
+    FrameSkip, PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
 };
 use atlas_scene::SceneData;
 use winit::application::ApplicationHandler;
@@ -25,7 +25,9 @@ struct Running<'a> {
 
 struct App<'a> {
     scene: &'a SceneData,
-    cameras: &'a [MapCamera],
+    extent: (u32, u32),
+    frames: u32,
+    /// Requested size, then the size the window really has.
     size: (u32, u32),
     running: Option<Running<'a>>,
     result: Option<Result<ModeRun>>,
@@ -70,24 +72,27 @@ impl App<'_> {
         };
         let mut window = self.open(event_loop, true)?;
         let mut borderless = false;
+        let mut notes = Vec::new();
         if got(&window) != want {
             let first = got(&window);
             drop(window);
             window = self.open(event_loop, false)?;
             borderless = true;
             if got(&window) != want {
-                return Err(format!(
-                    "the display could not give a {}x{} physical-pixel window (decorated: {}x{}, \
-                     borderless: {}x{}); nothing was measured at another size",
-                    want.0,
-                    want.1,
-                    first.0,
-                    first.1,
-                    got(&window).0,
-                    got(&window).1
+                let actual = got(&window);
+                notes.push(format!(
+                    "The display could not give a {}x{} physical-pixel window (decorated: {}x{}, \
+                     borderless: {}x{}). The window was measured at {}x{} physical pixels; \
+                     that is not the gate size, so it has no gate verdict.",
+                    want.0, want.1, first.0, first.1, actual.0, actual.1, actual.0, actual.1
                 ));
             }
         }
+        let want = got(&window);
+        if want.0 == 0 || want.1 == 0 {
+            return Err("the window has zero size".into());
+        }
+        self.size = want;
         let options = RendererOptions {
             present_mode: PresentModePref::NoVsync,
             ..RendererOptions::default()
@@ -104,6 +109,11 @@ impl App<'_> {
                 return Err(format!("the renderer did not start: {e}"));
             }
         };
+        // The configured surface, in physical pixels (decision 0002), is
+        // what is measured.
+        let surface = renderer.size();
+        let want = (surface.width, surface.height);
+        self.size = want;
         let adapter = adapter_of(renderer.adapter_info());
         let present = renderer
             .present_mode()
@@ -124,13 +134,19 @@ impl App<'_> {
             surface: Some(want),
             borderless,
             timestamps: false,
+            notes,
             outcome: Outcome::Aborted(String::new()),
         });
         window.request_redraw();
         self.running = Some(Running {
             window,
             renderer,
-            pass: Pass::new(self.scene, gpu, self.cameras, false),
+            pass: Pass::new(
+                self.scene,
+                gpu,
+                super::cameras(self.extent, want, self.frames),
+                false,
+            ),
         });
         Ok(())
     }
@@ -209,7 +225,12 @@ impl ApplicationHandler for App<'_> {
 
 /// Runs the windowed capture. Returns an aborted run, never an error, when
 /// no window can be opened (no display), unless an adapter is required.
-pub fn run_window(scene: &SceneData, cameras: &[MapCamera], size: (u32, u32)) -> Result<ModeRun> {
+pub fn run_window(
+    scene: &SceneData,
+    extent: (u32, u32),
+    frames: u32,
+    size: (u32, u32),
+) -> Result<ModeRun> {
     // winit panics instead of failing when a system library such as
     // libxkbcommon-x11 is missing; report that like a missing display.
     let created = std::panic::catch_unwind(EventLoop::new);
@@ -228,7 +249,8 @@ pub fn run_window(scene: &SceneData, cameras: &[MapCamera], size: (u32, u32)) ->
     };
     let mut app = App {
         scene,
-        cameras,
+        extent,
+        frames,
         size,
         running: None,
         result: None,

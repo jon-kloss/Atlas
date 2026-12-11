@@ -14,8 +14,10 @@
 //! - **Window:** a winit window whose inner size must be exactly `--size` in
 //!   physical pixels, presenting without vsync where the surface allows it.
 //!   The present mode actually used goes into the report; `Fifo` makes the
-//!   windowed verdict `fail` with a "not valid" note. The run is abandoned,
-//!   with a note, if the window cannot get the size, is resized, minimised,
+//!   windowed verdict `fail` with a "not valid" note. If neither a decorated
+//!   nor a borderless window gets the size, the run is measured at the size
+//!   the surface really has, the report says so and gives no gate verdict.
+//!   The run is abandoned, with a note, if the window is resized, minimised,
 //!   covered or closed.
 //! - **Offscreen:** a texture of `--size`; every frame waits for the GPU, so
 //!   the time includes GPU work and no compositor can pace it. With
@@ -168,7 +170,7 @@ enum Step {
 struct Pass<'a> {
     scene: &'a SceneData,
     gpu: SceneGpu,
-    cameras: &'a [MapCamera],
+    cameras: Vec<MapCamera>,
     /// Wait for the GPU after every frame (offscreen).
     wait: bool,
     measuring: bool,
@@ -180,7 +182,7 @@ struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
-    fn new(scene: &'a SceneData, gpu: SceneGpu, cameras: &'a [MapCamera], wait: bool) -> Self {
+    fn new(scene: &'a SceneData, gpu: SceneGpu, cameras: Vec<MapCamera>, wait: bool) -> Self {
         let n = cameras.len();
         Self {
             scene,
@@ -261,7 +263,7 @@ impl<'a> Pass<'a> {
     }
 }
 
-fn run_offscreen(scene: &SceneData, cams: &[MapCamera], size: (u32, u32)) -> Result<ModeRun> {
+fn run_offscreen(scene: &SceneData, cams: Vec<MapCamera>, size: (u32, u32)) -> Result<ModeRun> {
     let options = RendererOptions {
         gpu_timing: true,
         ..RendererOptions::default()
@@ -287,6 +289,7 @@ fn run_offscreen(scene: &SceneData, cams: &[MapCamera], size: (u32, u32)) -> Res
         surface: Some(size),
         borderless: false,
         timestamps: renderer.gpu_timing_supported(),
+        notes: Vec::new(),
         outcome: Outcome::Aborted(String::new()),
     };
     run.outcome = loop {
@@ -316,7 +319,6 @@ impl Suite for Frame {
         };
         eprintln!("generating {} buildings", s.buildings);
         let built = build_scene(s.buildings, s.seed);
-        let cams = cameras(built.extent, s.size, s.frames);
         let scene = &built.scene;
         let instance_bytes = (scene.buildings.len()
             + scene.module_blocks.len()
@@ -325,12 +327,13 @@ impl Suite for Frame {
             + scene.module_plates.len()) as u64
             * 32;
         let window = if s.mode.window() {
-            Some(window::run_window(scene, &cams, s.size)?)
+            Some(window::run_window(scene, built.extent, s.frames, s.size)?)
         } else {
             None
         };
         let offscreen = if s.mode.offscreen() {
-            Some(run_offscreen(scene, &cams, s.size)?)
+            let cams = cameras(built.extent, s.size, s.frames);
+            Some(run_offscreen(scene, cams, s.size)?)
         } else {
             None
         };
@@ -427,7 +430,7 @@ mod tests {
     fn offscreen_smoke() {
         let built = build_scene(2_000, 7);
         let cams = cameras(built.extent, (64, 36), 12);
-        let run = run_offscreen(&built.scene, &cams, (64, 36)).unwrap();
+        let run = run_offscreen(&built.scene, cams, (64, 36)).unwrap();
         match &run.outcome {
             Outcome::Measured(s) => {
                 assert_eq!(s.frame_ms.len(), 12);
