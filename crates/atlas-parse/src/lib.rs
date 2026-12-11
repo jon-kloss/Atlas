@@ -8,14 +8,14 @@
 mod driver;
 mod grammar;
 
-pub use driver::{LangStats, ParseStats, default_threads, parse_all};
+pub use driver::{LangStats, MAX_THREADS, ParseStats, default_threads, parse_all, resolve_threads};
 pub use grammar::{Queries, language};
 
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use atlas_walk::Lang;
-use tree_sitter::{ParseOptions, Parser, QueryCursor, StreamingIterator};
+use tree_sitter::{ParseOptions, Parser, QueryCursor, QueryCursorOptions, StreamingIterator};
 
 /// Result of parsing one file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,7 +26,8 @@ pub struct ParseOutput {
     pub error_nodes: bool,
     /// Size of the input.
     pub bytes: u64,
-    /// The parse hit the per-file time limit and was abandoned (no symbols).
+    /// The parse or the symbol query hit the per-file time limit and was
+    /// abandoned (no symbols).
     pub timed_out: bool,
     /// False when the language has no grammar in M0; nothing was parsed.
     pub parsed: bool,
@@ -99,12 +100,34 @@ impl<'q> ThreadCtx<'q> {
         out.error_nodes = tree.root_node().has_error();
 
         let name = support.name_capture;
-        let mut matches = self.cursor.matches(&support.query, tree.root_node(), bytes);
+        // The query shares the file's deadline: on deeply nested input the
+        // match search, not the parse, is where the time goes (issue #30).
+        let mut query_timed_out = false;
+        let mut query_progress = |_: &tree_sitter::QueryCursorState| {
+            if Instant::now() >= deadline {
+                query_timed_out = true;
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let mut matches = self.cursor.matches_with_options(
+            &support.query,
+            tree.root_node(),
+            bytes,
+            QueryCursorOptions::new().progress_callback(&mut query_progress),
+        );
         while let Some(m) = matches.next() {
             for cap in m.captures().iter().filter(|c| c.index == name) {
                 out.symbols += 1;
                 on_symbol(&bytes[cap.node.byte_range()]);
             }
+        }
+        drop(matches);
+        if query_timed_out {
+            // Halted early: the symbol list is incomplete, so report none.
+            out.timed_out = true;
+            out.symbols = 0;
         }
         out
     }
@@ -129,5 +152,8 @@ pub fn parse_file_symbols(
     let out = ctx.run(lang, bytes, |n| {
         names.push(String::from_utf8_lossy(n).into_owned());
     });
+    if out.timed_out {
+        names.clear();
+    }
     (out, names)
 }

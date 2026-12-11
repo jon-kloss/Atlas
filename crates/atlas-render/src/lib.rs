@@ -32,4 +32,6 @@ pub const NIGHT_GROUND_SRGB: [u8; 3] = [0x07, 0x0B, 0x18];
 
 /// Re-exported so callers can name adapter details without depending on wgpu
 /// directly.
-pub use wgpu::{AdapterInfo, Backends, PowerPreference, PresentMode};
+pub use wgpu::{
+    AdapterInfo, Backends, CompositeAlphaMode, PowerPreference, PresentMode, TextureFormat,
+};

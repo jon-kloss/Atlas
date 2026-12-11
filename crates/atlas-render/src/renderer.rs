@@ -405,6 +405,17 @@ fn choose_surface_format(
     })
 }
 
+/// The map is the bottom layer of the window (SDD 18.8): anything drawn over
+/// it, such as a transparent webview, does its own blending. So the surface is
+/// opaque whenever the surface offers it; otherwise `Auto` lets wgpu pick.
+fn choose_alpha_mode(available: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMode {
+    if available.contains(&wgpu::CompositeAlphaMode::Opaque) {
+        wgpu::CompositeAlphaMode::Opaque
+    } else {
+        wgpu::CompositeAlphaMode::Auto
+    }
+}
+
 fn srgb_to_linear(c: u8) -> f64 {
     let c = f64::from(c) / 255.0;
     if c <= 0.04045 {
@@ -472,6 +483,9 @@ pub struct Renderer {
     /// The adapter's `max_texture_dimension_2d`.
     max_dimension: u32,
     present_mode: Option<wgpu::PresentMode>,
+    /// The surface texture format and alpha mode configured, `None` offscreen.
+    surface_format: Option<wgpu::TextureFormat>,
+    alpha_mode: Option<wgpu::CompositeAlphaMode>,
     /// The format pipelines render into (the sRGB view of the surface).
     color_format: wgpu::TextureFormat,
     depth_view: wgpu::TextureView,
@@ -572,6 +586,8 @@ impl Renderer {
 
         // True when the target has no sRGB view and the shader must encode.
         let mut encode_srgb = false;
+        let mut surface_format = None;
+        let mut alpha_mode = None;
         let (target, color_format, present_mode) = match (target, surface) {
             (RenderTarget::Window(window), Some(surface)) => {
                 let caps = surface.get_capabilities(&adapter);
@@ -584,6 +600,9 @@ impl Renderer {
                 let (format, view_format) = (choice.format, choice.view_format);
                 encode_srgb = choice.shader_encodes_srgb;
                 let present_mode = options.present_mode.choose(&caps.present_modes);
+                let alpha = choose_alpha_mode(&caps.alpha_modes);
+                surface_format = Some(format);
+                alpha_mode = Some(alpha);
                 let config = wgpu::SurfaceConfiguration {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                     format,
@@ -593,7 +612,7 @@ impl Renderer {
                     } else {
                         vec![view_format]
                     },
-                    alpha_mode: wgpu::CompositeAlphaMode::Auto,
+                    alpha_mode: alpha,
                     width: size.width.max(1),
                     height: size.height.max(1),
                     desired_maximum_frame_latency: 2,
@@ -822,6 +841,8 @@ impl Renderer {
             size,
             max_dimension,
             present_mode,
+            surface_format,
+            alpha_mode,
             color_format,
             depth_view,
             building_pipeline,
@@ -929,6 +950,21 @@ impl Renderer {
     #[must_use]
     pub fn present_mode(&self) -> Option<wgpu::PresentMode> {
         self.present_mode
+    }
+
+    /// The surface texture format configured, or `None` offscreen. The
+    /// pipelines may render into an sRGB view of it, see
+    /// [`Renderer::color_format`].
+    #[must_use]
+    pub fn surface_format(&self) -> Option<wgpu::TextureFormat> {
+        self.surface_format
+    }
+
+    /// The surface alpha mode configured, or `None` offscreen. `Opaque`
+    /// whenever the surface offers it; `Auto` means wgpu chose.
+    #[must_use]
+    pub fn alpha_mode(&self) -> Option<wgpu::CompositeAlphaMode> {
+        self.alpha_mode
     }
 
     /// Current target size in physical pixels.
@@ -1499,6 +1535,17 @@ fn log_error(message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alpha_mode_is_opaque_when_offered() {
+        use wgpu::CompositeAlphaMode as A;
+        assert_eq!(
+            choose_alpha_mode(&[A::PostMultiplied, A::Opaque]),
+            A::Opaque
+        );
+        assert_eq!(choose_alpha_mode(&[A::Inherit]), A::Auto);
+        assert_eq!(choose_alpha_mode(&[]), A::Auto);
+    }
 
     #[test]
     fn box_mesh_has_five_faces_and_no_bottom() {

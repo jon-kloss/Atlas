@@ -48,6 +48,25 @@ pub fn default_threads() -> usize {
         .max(1)
 }
 
+/// Largest accepted worker count. Each worker owns a parser and a query
+/// cursor, and rayon one stack per thread, so an absurd count only exhausts
+/// memory (issue #30).
+pub const MAX_THREADS: usize = 256;
+
+/// Turn a requested worker count into the one used: 0 means
+/// [`default_threads`]; more than [`MAX_THREADS`] is an error, never clamped
+/// silently.
+pub fn resolve_threads(requested: usize) -> Result<usize, String> {
+    match requested {
+        0 => Ok(default_threads().min(MAX_THREADS)),
+        n if n > MAX_THREADS => Err(format!(
+            "thread count {n} is above the maximum of {MAX_THREADS}; 0 means the default ({})",
+            default_threads().min(MAX_THREADS)
+        )),
+        n => Ok(n),
+    }
+}
+
 #[derive(Default)]
 struct Partial {
     parsed: u64,
@@ -128,11 +147,7 @@ pub fn parse_all(
     threads: usize,
     queries: &Queries,
 ) -> Result<ParseStats, String> {
-    let threads = if threads == 0 {
-        default_threads()
-    } else {
-        threads
-    };
+    let threads = resolve_threads(threads)?;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()

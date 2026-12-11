@@ -28,7 +28,8 @@ struct Cli {
     /// Repository folder to measure (`index`).
     #[arg(long)]
     repo: Option<PathBuf>,
-    /// Worker threads (`index`). Default: cores minus one.
+    /// Worker threads (`index`). 0 (the default) means cores minus one, at least
+    /// one; above 256 is an error.
     #[arg(long, default_value_t = 0)]
     threads: usize,
     /// Declare that the file cache was cold for this run (`index`): the first
