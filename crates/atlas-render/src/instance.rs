@@ -35,6 +35,35 @@ pub struct BuildingInstance {
     pub flags: u32,
 }
 
+/// A rectangular block: a merged block of buildings (SDD 18.5) or a district
+/// or module plate. 32 bytes, read as a per-instance vertex buffer.
+///
+/// `local_xy` is the south-west corner relative to the batch origin and
+/// `size` the east-west and north-south extent, in cells. Unlike a building
+/// it is drawn exactly as given, with no inset. Two sets of height and colour
+/// blend like [`BuildingInstance`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct BlockInstance {
+    pub local_xy: [f32; 2],
+    pub size: [f32; 2],
+    pub height_a: f32,
+    pub height_b: f32,
+    pub color_a: u32,
+    pub color_b: u32,
+}
+
+/// What an uploaded block buffer holds, which decides how it is counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlockRole {
+    /// Merged blocks standing in for buildings: they count as building
+    /// instances (decision 0004).
+    Merged,
+    /// District or module plates on the ground: they count only as draw
+    /// calls (decision 0004), in [`FrameStats::plate_instances`](crate::FrameStats).
+    Plate,
+}
+
 /// Packs 8-bit sRGB colour channels into the `u32` layout the shader unpacks
 /// with `unpack4x8unorm` (red in the lowest byte).
 #[must_use]
@@ -61,6 +90,17 @@ mod tests {
         assert_eq!(std::mem::offset_of!(BuildingInstance, color_a), 20);
         assert_eq!(std::mem::offset_of!(BuildingInstance, color_b), 24);
         assert_eq!(std::mem::offset_of!(BuildingInstance, flags), 28);
+    }
+
+    #[test]
+    fn block_layout_matches_shader() {
+        assert_eq!(std::mem::size_of::<BlockInstance>(), 32);
+        assert_eq!(std::mem::offset_of!(BlockInstance, local_xy), 0);
+        assert_eq!(std::mem::offset_of!(BlockInstance, size), 8);
+        assert_eq!(std::mem::offset_of!(BlockInstance, height_a), 16);
+        assert_eq!(std::mem::offset_of!(BlockInstance, height_b), 20);
+        assert_eq!(std::mem::offset_of!(BlockInstance, color_a), 24);
+        assert_eq!(std::mem::offset_of!(BlockInstance, color_b), 28);
     }
 
     #[test]

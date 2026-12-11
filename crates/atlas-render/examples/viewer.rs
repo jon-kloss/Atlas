@@ -1,25 +1,35 @@
-//! A small viewer over a hard-coded demo city of 10,000 boxes.
+//! A viewer over the generated city (story #5), drawn through the tile
+//! level-of-detail selection (story #7).
 //!
 //! ```text
-//! cargo run -p atlas-render --example viewer --release [-- --no-vsync]
+//! cargo run -p atlas-render --example viewer --release -- \
+//!     [--buildings N] [--seed S] [--no-vsync]
 //! ```
+//!
+//! `--buildings` defaults to 1,000,000 and `--seed` to the generator's
+//! default seed.
 //!
 //! Controls (SDD 17.2): drag to move, wheel to zoom about the cursor,
 //! right-drag to rotate, Shift + right-drag to tilt, W A S D or arrows to
 //! move, Q and E to rotate, R and F to tilt, + and - to zoom, Home or middle
-//! click to fit everything, L to blend between the two lens sets, Esc to quit.
+//! click to fit everything, Esc to quit.
 //!
-//! The title bar shows instances and draw calls of the last frame. Nothing is
-//! redrawn while nothing moves.
+//! The title bar shows the last frame's building instances (buildings plus
+//! merged blocks), draw calls, plates and selection time. Nothing is redrawn
+//! while nothing moves.
+
+mod scene_glue;
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use atlas_render::{
-    BuildingBatch, BuildingInstance, FrameSkip, FrameStats, MapCamera, PhysicalSize,
-    PresentModePref, RenderTarget, Renderer, RendererOptions, pack_rgba,
+    BuildingBatch, FrameSkip, FrameStats, MapCamera, PhysicalSize, PresentModePref, RenderTarget,
+    Renderer, RendererOptions,
 };
-use glam::{DVec2, DVec3};
+use atlas_scene::{Caps, LodParams, SceneData, Selection, select};
+use glam::DVec2;
+use scene_glue::{SceneGpu, build_scene, view_of};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -27,113 +37,19 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
-/// Districts per side; each district is one batch with its own origin.
-const DISTRICTS: u32 = 4;
-/// Plots per district side. 4 * 4 * 25 * 25 = 10,000 buildings.
-const PLOTS: u32 = 25;
-/// Plot pitch in cells (largest plot is 8 cells, SDD 4.3).
-const PITCH: f64 = 9.0;
-/// Street between districts, in cells.
-const DISTRICT_GAP: f64 = 12.0;
-/// Lens transitions last 400 ms (SDD 4.4).
-const LENS_TWEEN: Duration = Duration::from_millis(400);
-
-/// Okabe-Ito district colours (SDD 4.4).
-const DISTRICT_COLOURS: [(u8, u8, u8); 8] = [
-    (0xE6, 0x9F, 0x00),
-    (0x56, 0xB4, 0xE9),
-    (0x00, 0x9E, 0x73),
-    (0xF0, 0xE4, 0x42),
-    (0x00, 0x72, 0xB2),
-    (0xD5, 0x5E, 0x00),
-    (0xCC, 0x79, 0xA7),
-    (0x9A, 0xA3, 0xB2),
-];
-
-/// A small integer hash so the city is the same on every run.
-fn hash(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^ (x >> 16)
-}
-
-struct City {
-    instances: Vec<BuildingInstance>,
-    /// (origin, instance range) per district.
-    districts: Vec<(DVec3, std::ops::Range<u32>)>,
-    min: DVec2,
-    max: DVec2,
-}
-
-fn demo_city() -> City {
-    let district_side = f64::from(PLOTS) * PITCH;
-    let mut instances = Vec::with_capacity((DISTRICTS * DISTRICTS * PLOTS * PLOTS) as usize);
-    let mut districts = Vec::new();
-    for dy in 0..DISTRICTS {
-        for dx in 0..DISTRICTS {
-            let d = dy * DISTRICTS + dx;
-            let origin = DVec3::new(
-                f64::from(dx) * (district_side + DISTRICT_GAP),
-                f64::from(dy) * (district_side + DISTRICT_GAP),
-                0.0,
-            );
-            let (r, g, b) = DISTRICT_COLOURS[d as usize % DISTRICT_COLOURS.len()];
-            let start = instances.len() as u32;
-            for py in 0..PLOTS {
-                for px in 0..PLOTS {
-                    let h = hash(d * 100_003 + py * PLOTS + px);
-                    let footprint = 1 + h % 8;
-                    let height_a = 1.0 + (hash(h) % 40) as f32;
-                    // Set b: a "heat" lens, height and colour from another hash.
-                    let heat = hash(h ^ 0x9e37_79b9) % 256;
-                    let height_b = 1.0 + heat as f32 / 8.0;
-                    let color_b = pack_rgba(255, (255 - heat) as u8, 64, 255);
-                    instances.push(BuildingInstance {
-                        local_xy: [
-                            (f64::from(px) * PITCH) as f32,
-                            (f64::from(py) * PITCH) as f32,
-                        ],
-                        footprint: footprint as f32,
-                        height_a,
-                        height_b,
-                        color_a: pack_rgba(r, g, b, 255),
-                        color_b,
-                        flags: 0,
-                    });
-                }
-            }
-            districts.push((origin, start..instances.len() as u32));
-        }
-    }
-    let total = f64::from(DISTRICTS) * (district_side + DISTRICT_GAP) - DISTRICT_GAP;
-    City {
-        instances,
-        districts,
-        min: DVec2::ZERO,
-        max: DVec2::splat(total),
-    }
-}
-
-struct LensTween {
-    start: Instant,
-    from: f32,
-    to: f32,
-}
-
 struct State {
     window: Arc<Window>,
     renderer: Renderer,
     camera: MapCamera,
+    scene: SceneData,
+    gpu: SceneGpu,
+    previous: Option<Selection>,
     batches: Vec<BuildingBatch>,
     bounds: (DVec2, DVec2),
     cursor: DVec2,
     left_down: bool,
     right_down: bool,
     modifiers: ModifiersState,
-    lens_to: f32,
-    lens_tween: Option<LensTween>,
     last_stats: Option<FrameStats>,
 }
 
@@ -172,14 +88,6 @@ impl State {
                 "f" | "F" => self.camera.set_tilt(self.camera.tilt - tilt),
                 "+" | "=" => self.camera.zoom_about(self.camera.viewport * 0.5, 0.8),
                 "-" | "_" => self.camera.zoom_about(self.camera.viewport * 0.5, 1.25),
-                "l" | "L" => {
-                    self.lens_to = 1.0 - self.lens_to;
-                    self.lens_tween = Some(LensTween {
-                        start: Instant::now(),
-                        from: self.renderer.lens_blend(),
-                        to: self.lens_to,
-                    });
-                }
                 _ => return false,
             },
             _ => return false,
@@ -188,27 +96,34 @@ impl State {
     }
 
     fn render(&mut self) {
-        if let Some(t) = &self.lens_tween {
-            let k = (t.start.elapsed().as_secs_f32() / LENS_TWEEN.as_secs_f32()).min(1.0);
-            self.renderer.set_lens_blend(t.from + (t.to - t.from) * k);
-            if k >= 1.0 {
-                self.lens_tween = None;
-            }
-        }
+        let t = Instant::now();
+        let selection = select(
+            &self.scene,
+            &view_of(&self.camera),
+            Caps::default(),
+            &LodParams::default(),
+            self.previous.as_ref(),
+        );
+        let select_ms = t.elapsed().as_secs_f64() * 1e3;
+        self.gpu.batches(&selection, &mut self.batches);
         self.window.pre_present_notify();
         let stats = self.renderer.render(&self.camera, &self.batches);
         match stats.skipped {
             None => {
-                let changed = self.last_stats.is_none_or(|s| {
-                    (s.instances, s.draw_calls) != (stats.instances, stats.draw_calls)
-                });
-                if changed {
-                    self.window.set_title(&format!(
-                        "Atlas viewer: {} instances, {} draw calls",
-                        stats.instances, stats.draw_calls
-                    ));
-                }
+                self.window.set_title(&format!(
+                    "Atlas viewer: {} instances, {} draw calls, {} plates, select {:.2} ms{}",
+                    stats.instances,
+                    stats.draw_calls,
+                    stats.plate_instances,
+                    select_ms,
+                    if selection.stats.capped {
+                        ", capped"
+                    } else {
+                        ""
+                    }
+                ));
                 self.last_stats = Some(stats);
+                self.previous = Some(selection);
             }
             // Draw again once the surface is usable. Occluded, zero size,
             // timeout, validation and a lost surface wait for the next
@@ -217,16 +132,13 @@ impl State {
             Some(FrameSkip::Reconfigured | FrameSkip::Recreated) => self.redraw(),
             Some(_) => {}
         }
-        // Keep a lens tween running only while frames are really drawn, so a
-        // hidden window does not redraw in a loop.
-        if self.lens_tween.is_some() && stats.skipped.is_none() {
-            self.redraw();
-        }
     }
 }
 
 struct App {
     options: RendererOptions,
+    buildings: u32,
+    seed: u64,
     state: Option<State>,
 }
 
@@ -263,17 +175,21 @@ impl ApplicationHandler for App {
             size.height
         );
 
-        let city = demo_city();
-        let buffer = renderer.upload_instances(&city.instances);
-        let batches = city
-            .districts
-            .iter()
-            .map(|(origin, range)| BuildingBatch {
-                buffer,
-                origin: *origin,
-                instances: range.clone(),
-            })
-            .collect();
+        let built = build_scene(self.buildings, self.seed);
+        let t = std::time::Instant::now();
+        let gpu = SceneGpu::upload(&mut renderer, &built.scene);
+        println!(
+            "{} buildings (seed {:#x}): generate {:.0} ms, tile tree {:.0} ms, scene data {:.0} ms, \
+             {:.0} MB, upload {:.0} ms",
+            self.buildings,
+            self.seed,
+            built.generate.as_secs_f64() * 1e3,
+            built.tree.as_secs_f64() * 1e3,
+            built.data.as_secs_f64() * 1e3,
+            built.scene.heap_bytes() as f64 / 1e6,
+            t.elapsed().as_secs_f64() * 1e3,
+        );
+        let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
         let mut camera = MapCamera::default();
         camera.set_viewport(size.width, size.height);
 
@@ -281,14 +197,15 @@ impl ApplicationHandler for App {
             window,
             renderer,
             camera,
-            batches,
-            bounds: (city.min, city.max),
+            scene: built.scene,
+            gpu,
+            previous: None,
+            batches: Vec::new(),
+            bounds: (DVec2::new(0.0, -h), DVec2::new(w, 0.0)),
             cursor: DVec2::ZERO,
             left_down: false,
             right_down: false,
             modifiers: ModifiersState::empty(),
-            lens_to: 0.0,
-            lens_tween: None,
             last_stats: None,
         };
         state.fit();
@@ -362,7 +279,7 @@ impl ApplicationHandler for App {
                 true
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                state.on_key(&event.logical_key, event_loop) || state.lens_tween.is_some()
+                state.on_key(&event.logical_key, event_loop)
             }
             _ => false,
         };
@@ -370,6 +287,21 @@ impl ApplicationHandler for App {
             state.redraw();
         }
     }
+}
+
+/// Number after `flag` on the command line (decimal, or hex with `0x`),
+/// or `default`.
+fn arg(flag: &str, default: u64) -> u64 {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(i) = args.iter().position(|a| a == flag) else {
+        return default;
+    };
+    let v = args.get(i + 1).map(|v| v.replace('_', ""));
+    let parsed = v.and_then(|v| match v.strip_prefix("0x") {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => v.parse().ok(),
+    });
+    parsed.unwrap_or_else(|| panic!("{flag} needs a number"))
 }
 
 fn main() {
@@ -387,6 +319,8 @@ fn main() {
     // so an idle map costs nothing (SDD 18.5).
     let mut app = App {
         options,
+        buildings: u32::try_from(arg("--buildings", 1_000_000)).expect("--buildings too large"),
+        seed: arg("--seed", atlas_layout::SyntheticParams::default().seed),
         state: None,
     };
     event_loop.run_app(&mut app).expect("run viewer");

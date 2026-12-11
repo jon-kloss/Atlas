@@ -1,4 +1,5 @@
-// Atlas renderer core: instanced box buildings over a flat ground plane.
+// Atlas renderer core: instanced box buildings and blocks over a flat ground
+// plane.
 //
 // Every position reaching this shader is relative to the camera eye, in f32.
 // The CPU subtracts the eye from each batch origin in f64 and passes the
@@ -69,6 +70,36 @@ fn vs_building(v: BuildingIn) -> BuildingOut {
     let side = v.footprint - 2.0 * inset;
     let height = mix(v.height_a, v.height_b, blend);
     let local = vec3<f32>(v.local_xy + vec2<f32>(inset) + v.position.xy * side, v.position.z * height);
+    let rel = local + draw.offset.xyz;
+
+    let ca = srgb_to_linear(unpack4x8unorm(v.color_a).rgb);
+    let cb = srgb_to_linear(unpack4x8unorm(v.color_b).rgb);
+
+    var out: BuildingOut;
+    out.clip = globals.view_proj * vec4<f32>(rel, 1.0);
+    out.rel_pos = rel;
+    out.normal = v.normal;
+    out.color = mix(ca, cb, blend);
+    return out;
+}
+
+struct BlockIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) local_xy: vec2<f32>,
+    @location(3) size: vec2<f32>,
+    @location(4) height_a: f32,
+    @location(5) height_b: f32,
+    @location(6) color_a: u32,
+    @location(7) color_b: u32,
+};
+
+// A merged block or a plate: the rectangle exactly as given, no inset.
+@vertex
+fn vs_block(v: BlockIn) -> BuildingOut {
+    let blend = globals.params.x;
+    let height = mix(v.height_a, v.height_b, blend);
+    let local = vec3<f32>(v.local_xy + v.position.xy * v.size, v.position.z * height);
     let rel = local + draw.offset.xyz;
 
     let ca = srgb_to_linear(unpack4x8unorm(v.color_a).rgb);

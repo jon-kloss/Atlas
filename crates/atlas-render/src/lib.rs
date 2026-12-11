@@ -6,7 +6,8 @@
 //!   colour and height so a lens switch blends on the GPU.
 //! - [`Renderer`], which opens a wgpu device on any window that provides raw
 //!   window and display handles (or renders offscreen) and draws batches of
-//!   instanced box buildings over the ground plane.
+//!   instanced box buildings and rectangular blocks (merged blocks and
+//!   plates, [`BlockInstance`]) over the ground plane.
 //!
 //! The library never names a windowing crate: the desktop shell passes a Tauri
 //! window and the viewer example passes a winit window, both through
@@ -19,7 +20,7 @@ mod surface_state;
 
 pub use camera::MapCamera;
 pub use camera::camera_relative;
-pub use instance::{BuildingInstance, PLOT_INSET, pack_rgba};
+pub use instance::{BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, pack_rgba};
 pub use renderer::{
     BufferId, BuildingBatch, FrameSkip, FrameStats, PhysicalSize, PresentModePref, RenderError,
     RenderTarget, RenderWindow, Renderer, RendererOptions,

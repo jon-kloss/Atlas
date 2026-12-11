@@ -386,7 +386,8 @@ fn finish(
     }
 
     // Plates: every district plate in one draw; module plates of the tiles
-    // at module level or finer as one span of the Morton-ordered array.
+    // at building level as one span of the Morton-ordered array (module
+    // blocks already cover their own ground).
     let mut plates = Vec::new();
     if !cut.is_empty() && !scene.district_plates.is_empty() {
         plates.push(SceneBatch {
@@ -397,7 +398,7 @@ fn finish(
     }
     let mut span: Option<Span> = None;
     for &(n, r) in &cut {
-        if r >= Rep::Modules {
+        if r == Rep::Buildings {
             let m = tree.nodes[n as usize].modules;
             if !m.is_empty() {
                 span = Some(match span {

@@ -178,6 +178,8 @@ version = "0.0.0"
 name = "atlas-render"
 version = "0.0.0"
 dependencies = [
+ "atlas-layout",
+ "atlas-scene",
  "bytemuck",
  "glam",
  "pollster",
