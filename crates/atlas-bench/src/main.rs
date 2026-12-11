@@ -24,6 +24,20 @@ struct Cli {
     /// otherwise the current folder.
     #[arg(long)]
     out: Option<PathBuf>,
+    /// Repository folder to measure (`index`).
+    #[arg(long)]
+    repo: Option<PathBuf>,
+    /// Worker threads (`index`). Default: cores minus one.
+    #[arg(long, default_value_t = 0)]
+    threads: usize,
+    /// Declare that the file cache was cold for this run (`index`): the first
+    /// run since boot or a cache purge. The harness cannot check this.
+    #[arg(long)]
+    cold: bool,
+    /// Name added to the report file, `<label>-<suite>-<run-id>.json` (`index`).
+    /// Default: `cold` or `warm`.
+    #[arg(long)]
+    run_id: Option<String>,
 }
 
 /// `docs/reports/m0` under the workspace root containing `start`, if there is one.
@@ -42,7 +56,13 @@ fn default_out(start: &Path) -> PathBuf {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    let ctx = Context::new(&cli.host_label)?;
+    let mut ctx = Context::new(&cli.host_label)?;
+    ctx.options = atlas_bench::Options {
+        repo: cli.repo.clone(),
+        threads: cli.threads,
+        cold: cli.cold,
+        run_id: cli.run_id.clone(),
+    };
     let Some(suite) = suites::find(&cli.suite) else {
         let names: Vec<_> = suites::all().iter().map(|s| s.name()).collect();
         bail!(
@@ -56,7 +76,7 @@ fn run() -> Result<()> {
         None => default_out(&std::env::current_dir()?),
     };
     let report = suite.run(&ctx)?;
-    let path = report.write(&out)?;
+    let path = report.write_variant(&out, suite.file_variant(&ctx).as_deref())?;
     for m in &report.measurements {
         let tag = match m.verdict {
             Verdict::Pass => "PASS",

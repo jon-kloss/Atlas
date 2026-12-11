@@ -1,0 +1,240 @@
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use atlas_parse::{Queries, ThreadCtx, language, parse_all, parse_file, parse_file_symbols};
+use atlas_walk::{FileEntry, Lang, WalkOptions, walk};
+
+fn names(lang: Lang, src: &str) -> Vec<String> {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    let (out, mut n) = parse_file_symbols(&mut ctx, lang, src.as_bytes());
+    assert!(out.parsed && !out.timed_out);
+    assert!(!out.error_nodes, "fixture for {lang:?} has syntax errors");
+    n.sort();
+    n
+}
+
+fn sorted(v: &[&str]) -> Vec<String> {
+    let mut v: Vec<String> = v.iter().map(|s| s.to_string()).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn every_supported_language_has_a_grammar() {
+    for l in [
+        Lang::C,
+        Lang::Rust,
+        Lang::Python,
+        Lang::JavaScript,
+        Lang::TypeScript,
+        Lang::Tsx,
+    ] {
+        assert!(language(l).is_some(), "{l:?}");
+    }
+    assert!(language(Lang::Cpp).is_none());
+    assert!(language(Lang::Other).is_none());
+}
+
+#[test]
+fn c_symbols() {
+    let src = "struct point { int x; };\nunion u { int a; };\nenum color { RED };\n\
+               typedef unsigned long ulong_t;\nint add(int a, int b) { return a + b; }\n\
+               static char *dup(const char *s) { return 0; }\n\
+               int **pp(void) { return 0; }\nint declared_only(int);\n";
+    assert_eq!(
+        names(Lang::C, src),
+        sorted(&["point", "u", "color", "ulong_t", "add", "dup", "pp"])
+    );
+}
+
+#[test]
+fn rust_symbols() {
+    let src = "struct S; enum E { A } union U { a: u8 } trait T { fn m(&self); }\n\
+               type Alias = u8;\nfn free() {}\nimpl S { fn method(&self) {} }\n";
+    // `m` is a signature without a body, not a function_item.
+    assert_eq!(
+        names(Lang::Rust, src),
+        sorted(&["S", "E", "U", "T", "Alias", "free", "method"])
+    );
+}
+
+#[test]
+fn python_symbols() {
+    let src = "def f():\n    pass\nclass C:\n    def m(self):\n        pass\n";
+    assert_eq!(names(Lang::Python, src), sorted(&["f", "C", "m"]));
+}
+
+#[test]
+fn javascript_symbols() {
+    let src = "function f() {}\nfunction* g() {}\nclass K { m() {} }\n\
+               const arrow = () => 1;\nconst fe = function () {};\nconst plain = 3;\n";
+    assert_eq!(
+        names(Lang::JavaScript, src),
+        sorted(&["f", "g", "K", "m", "arrow", "fe"])
+    );
+}
+
+const TS: &str = "interface I { x: number }\nenum E { A }\ntype Alias = string;\n\
+                  abstract class AC { abstract q(): void; }\nclass K { m(): void {} }\n\
+                  function f(a: number): number { return a; }\nconst arrow = (): void => {};\n";
+
+#[test]
+fn typescript_symbols() {
+    assert_eq!(
+        names(Lang::TypeScript, TS),
+        sorted(&["I", "E", "Alias", "AC", "K", "m", "f", "arrow"])
+    );
+}
+
+#[test]
+fn tsx_symbols() {
+    let src = format!("{TS}const el = <div>hi</div>;\nfunction Comp() {{ return <b/>; }}\n");
+    assert_eq!(
+        names(Lang::Tsx, &src),
+        sorted(&["I", "E", "Alias", "AC", "K", "m", "f", "arrow", "Comp"])
+    );
+}
+
+#[test]
+fn syntax_error_keeps_the_symbols_that_parsed() {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    let src =
+        b"int good(int a) { return a; }\nint broken( { ;;; \nint also_good(void) { return 0; }\n";
+    let (out, n) = parse_file_symbols(&mut ctx, Lang::C, src);
+    assert!(out.error_nodes);
+    assert!(n.contains(&"good".to_string()), "{n:?}");
+    assert!(out.symbols >= 1);
+}
+
+#[test]
+fn non_utf8_input_is_accepted() {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    let mut src = b"/* \xff\xfe\x80 */\nint ok(void) { return 0; }\n".to_vec();
+    src.extend_from_slice(b"char *s = \"\xc3\x28\";\n");
+    let (out, n) = parse_file_symbols(&mut ctx, Lang::C, &src);
+    assert!(out.parsed);
+    assert!(n.contains(&"ok".to_string()), "{n:?}");
+}
+
+#[test]
+fn empty_file_has_no_symbols_and_no_errors() {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    for l in [
+        Lang::C,
+        Lang::Rust,
+        Lang::Python,
+        Lang::JavaScript,
+        Lang::TypeScript,
+        Lang::Tsx,
+    ] {
+        let out = parse_file(&mut ctx, l, b"");
+        assert!(out.parsed && !out.error_nodes && out.symbols == 0 && out.bytes == 0);
+    }
+}
+
+#[test]
+fn unsupported_language_is_not_parsed() {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    let out = parse_file(&mut ctx, Lang::Cpp, b"int main() {}");
+    assert!(!out.parsed);
+    assert_eq!(out.symbols, 0);
+}
+
+#[test]
+fn one_context_serves_many_files_and_languages() {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    let a = parse_file(&mut ctx, Lang::Rust, b"fn a() {}");
+    let b = parse_file(&mut ctx, Lang::Python, b"def b(): pass\n");
+    let c = parse_file(&mut ctx, Lang::Rust, b"fn c() {} fn d() {}");
+    let again = parse_file(&mut ctx, Lang::Rust, b"fn a() {}");
+    assert_eq!((a.symbols, b.symbols, c.symbols), (1, 1, 2));
+    assert_eq!(a, again);
+}
+
+#[test]
+fn zero_timeout_abandons_the_parse_and_the_context_recovers() {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    ctx.timeout = Duration::ZERO;
+    let big = "fn f() {}\n".repeat(50_000);
+    let out = parse_file(&mut ctx, Lang::Rust, big.as_bytes());
+    assert!(out.timed_out, "{out:?}");
+    assert_eq!(out.symbols, 0);
+    ctx.timeout = Duration::from_secs(30);
+    let ok = parse_file(&mut ctx, Lang::Rust, b"fn a() {}");
+    assert!(!ok.timed_out);
+    assert_eq!(ok.symbols, 1);
+}
+
+fn tree(files: &[(&str, &[u8])]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (rel, bytes) in files {
+        let p: PathBuf = dir.path().join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, bytes).unwrap();
+    }
+    dir
+}
+
+fn listing(dir: &tempfile::TempDir) -> Vec<FileEntry> {
+    walk(&WalkOptions::new(dir.path())).files
+}
+
+#[test]
+fn parse_all_counts_and_is_independent_of_thread_count() {
+    let dir = tree(&[
+        ("a.c", b"int a(void) { return 0; }\n"),
+        ("b.rs", b"fn b() {}\nstruct S;\n"),
+        ("c.py", b"def c(): pass\n"),
+        ("d.cpp", b"int d() { return 0; }\n"),
+        ("notes.txt", b"text"),
+        ("bad.c", b"int ok(void) { return 0; }\nint bad( {{{ ;\n"),
+        ("sub/e.ts", b"export function e(): void {}\n"),
+    ]);
+    let files = listing(&dir);
+    let q = Queries::new().unwrap();
+    let one = parse_all(&files, dir.path(), 1, &q).unwrap();
+    let many = parse_all(&files, dir.path(), 4, &q).unwrap();
+    assert_eq!(one.threads, 1);
+    assert_eq!(many.threads, 4);
+    for s in [&one, &many] {
+        assert_eq!(s.files_parsed, 5);
+        assert_eq!(s.files_skipped, 2); // d.cpp, notes.txt
+        assert_eq!(s.files_with_errors, 1);
+        assert!(s.symbols >= 5, "{}", s.symbols);
+        assert_eq!(s.read_errors + s.timeouts, 0);
+        assert_eq!(s.per_lang["C"].files_parsed, 2);
+    }
+    assert_eq!(one.symbols, many.symbols);
+    assert_eq!(one.bytes, many.bytes);
+    assert_eq!(one.per_lang, many.per_lang);
+}
+
+#[test]
+fn parse_all_on_empty_and_unsupported_only_folders() {
+    let q = Queries::new().unwrap();
+    let empty = tree(&[]);
+    let s = parse_all(&listing(&empty), empty.path(), 2, &q).unwrap();
+    assert_eq!((s.files_parsed, s.files_skipped, s.symbols), (0, 0, 0));
+    let other = tree(&[("x.txt", b"hi"), ("y.md", b"# hi"), ("z.cpp", b"int z;")]);
+    let s = parse_all(&listing(&other), other.path(), 2, &q).unwrap();
+    assert_eq!((s.files_parsed, s.files_skipped), (0, 3));
+    assert!(s.per_lang.is_empty());
+}
+
+#[test]
+fn parse_all_counts_unreadable_files_without_failing() {
+    let dir = tree(&[("a.c", b"int a(void) { return 0; }\n")]);
+    let files = listing(&dir);
+    fs::remove_file(dir.path().join("a.c")).unwrap();
+    let q = Queries::new().unwrap();
+    let s = parse_all(&files, dir.path(), 1, &q).unwrap();
+    assert_eq!((s.files_parsed, s.read_errors), (0, 1));
+}

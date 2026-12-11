@@ -221,11 +221,25 @@ impl Report {
     /// Writes `<host_label>-<suite>.json` into `dir`, creating it if needed.
     /// Returns the path written.
     pub fn write(&self, dir: &Path) -> Result<PathBuf> {
+        self.write_variant(dir, None)
+    }
+
+    /// Like [`Report::write`] with an optional `-<variant>` in the file name
+    /// (`<label>-<suite>-<variant>.json`), so several runs of one suite on one
+    /// host can sit side by side.
+    pub fn write_variant(&self, dir: &Path, variant: Option<&str>) -> Result<PathBuf> {
         validate_host_label(&self.host_label)?;
         validate_name("suite name", &self.suite)?;
+        let name = match variant {
+            Some(v) => {
+                validate_name("run id", v)?;
+                format!("{}-{}-{}.json", self.host_label, self.suite, v)
+            }
+            None => self.file_name(),
+        };
         std::fs::create_dir_all(dir)
             .with_context(|| format!("creating output folder {}", dir.display()))?;
-        let path = dir.join(self.file_name());
+        let path = dir.join(name);
         std::fs::write(&path, self.to_json()?)
             .with_context(|| format!("writing {}", path.display()))?;
         Ok(path)
