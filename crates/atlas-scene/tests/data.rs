@@ -340,3 +340,39 @@ fn tiny_cities_build() {
         assert_eq!(s.buildings.len(), SHAPE_COUNT);
     }
 }
+
+/// Tiles and slabs stay half a unit tall but their colour still follows the
+/// lens (SDD 4.1): within one unit, a taller lens value is brighter.
+#[test]
+fn flat_shapes_take_colour_from_the_lens() {
+    let (c, files, s) = scene(40_000, 24, 64);
+    for shape in [Shape::Tile, Shape::Slab] {
+        let mut by_unit: BTreeMap<u32, Vec<(f32, u32)>> = BTreeMap::new();
+        for r in &s.buildings[shape.index()] {
+            let f = r.file as usize;
+            by_unit
+                .entry(files[f].unit)
+                .or_default()
+                .push((c.buildings[f].height, r.color));
+        }
+        let mut pairs = 0;
+        for list in by_unit.values() {
+            let lo = list.iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            let hi = list.iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            if hi.0 - lo.0 > 10.0 {
+                let sum = |c: u32| {
+                    c.to_le_bytes()[..3]
+                        .iter()
+                        .map(|&v| u32::from(v))
+                        .sum::<u32>()
+                };
+                assert!(sum(hi.1) > sum(lo.1), "{shape:?}: {hi:?} against {lo:?}");
+                pairs += 1;
+            }
+        }
+        assert!(
+            pairs > 0,
+            "{shape:?}: no unit with a spread of lens heights"
+        );
+    }
+}

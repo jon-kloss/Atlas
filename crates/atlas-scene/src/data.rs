@@ -153,7 +153,9 @@ fn world_xy(col: u32, row: u32) -> [f64; 2] {
     [f64::from(col), -f64::from(row)]
 }
 
-/// Colour of a building: its unit's colour, darker when low.
+/// Colour of a building: its unit's colour, darker when its lens height is
+/// low. Tiles, slabs and ghosts take it from the lens height too (SDD 4.1:
+/// their colour still follows the lens).
 fn building_colour(unit: u32, height: f32) -> [u8; 3] {
     let base = DISTRICT_COLOURS[unit as usize % DISTRICT_COLOURS.len()];
     let k = 0.45 + 0.55 * (height / 40.0).clamp(0.0, 1.0);
@@ -318,7 +320,7 @@ impl SceneData {
                 let side = b.bucket as u32 + 1;
                 let [x, y] = world_xy(b.col, b.row + side);
                 let height = shape_height(f.shape, b.height);
-                let rgb = building_colour(f.unit, height);
+                let rgb = building_colour(f.unit, b.height);
                 let s = f.shape.index();
                 buildings[s][rank[pos] as usize] = BuildingRecord {
                     local_xy: [(x - ax) as f32, (y - ay) as f32],
@@ -382,7 +384,7 @@ impl SceneData {
                 let min = [x + inset, y + inset];
                 let max = [x + side as f32 - inset, y + side as f32 - inset];
                 let height = shape_height(f.shape, b.height);
-                let rgb = building_colour(f.unit, height);
+                let rgb = building_colour(f.unit, b.height);
                 let weighed = f.shape != Shape::Ghost;
                 let m = b.module as usize;
                 if m_stamp[m] != i as u32 {

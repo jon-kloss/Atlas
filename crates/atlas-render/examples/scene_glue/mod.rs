@@ -62,7 +62,8 @@ pub fn scene_of(city: &atlas_layout::City, seed: u64, tree: TileTree) -> SceneDa
     )
 }
 
-/// Bytes of every instance array of a scene on the GPU (32 per record).
+/// Bytes of every instance array of a scene (32 per record). Leaves out the
+/// one placeholder record the renderer uploads for each empty array.
 pub fn instance_bytes(scene: &SceneData) -> u64 {
     (scene.building_count()
         + scene.module_blocks.len()
