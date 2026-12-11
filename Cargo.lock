@@ -74,6 +74,10 @@ name = "atlas-core"
 version = "0.0.0"
 
 [[package]]
+name = "atlas-layout"
+version = "0.0.0"
+
+[[package]]
 name = "atlas-testrepos"
 version = "0.0.0"
 dependencies = [
