@@ -1,0 +1,92 @@
+# Test repositories pinned per decision 0007. Human record: docs/plan/test-repos.md.
+# Changing a pin needs a new decision record; this file only mirrors the pins.
+# `m0 = true` marks the repositories fetched when no name is given.
+# `large` is a warning printed before a repository is fetched with --all.
+
+[[repo]]
+name = "excalidraw"
+url = "https://github.com/excalidraw/excalidraw"
+tag = "v0.18.1"
+commit = "a2ec2889babf7d2295469c6d90ebe77fae57df84"
+covers = "Web app, TypeScript"
+
+[[repo]]
+name = "django"
+url = "https://github.com/django/django"
+tag = "6.1.4"
+commit = "839abf0081a919cce3b73c11830df1a3482f2443"
+covers = "Web framework, Python"
+
+[[repo]]
+name = "tokio"
+url = "https://github.com/tokio-rs/tokio"
+tag = "tokio-1.54.1"
+commit = "b53b2001ed2ccfd9b87e32a0c6da1a1eebdc80b8"
+covers = "Library, Rust"
+
+[[repo]]
+name = "ripgrep"
+url = "https://github.com/BurntSushi/ripgrep"
+tag = "16.0.0"
+commit = "669cb4c755db20b26c3af3d923c042ae224c7496"
+covers = "Command-line tool, Rust"
+m0 = true
+
+[[repo]]
+name = "bevy"
+url = "https://github.com/bevyengine/bevy"
+tag = "v0.20.1"
+commit = "a0577b5c6a7b208719dd761c5c6a7a539e472a97"
+covers = "Game engine, Rust"
+
+[[repo]]
+name = "godot-demo-projects"
+url = "https://github.com/godotengine/godot-demo-projects"
+tag = "4.7-6ad6167"
+commit = "6ad6167e0577fe3622c18546138f456b107ce93c"
+covers = "Games, Godot"
+
+[[repo]]
+name = "aspnetcore"
+url = "https://github.com/dotnet/aspnetcore"
+tag = "v11.0.1"
+commit = "eaa350d1b3433cb72cdc1c80529274914e73374e"
+covers = "Services, C#"
+
+[[repo]]
+name = "spring-framework"
+url = "https://github.com/spring-projects/spring-framework"
+tag = "v7.1.0"
+commit = "f2e4863de60e6a20e827a0aa3c524ffb3ae96ad4"
+covers = "Framework, Java"
+
+[[repo]]
+name = "redis"
+url = "https://github.com/redis/redis"
+tag = "8.12.2"
+commit = "048c952b2e2625af56ed152431a18556804a322d"
+covers = "Server, C"
+
+[[repo]]
+name = "kubernetes"
+url = "https://github.com/kubernetes/kubernetes"
+tag = "v1.37.4"
+commit = "f1f5c455cad34a306c94bf844cc68f5feb1ee861"
+covers = "Large Go codebase"
+
+[[repo]]
+name = "linux"
+url = "https://github.com/torvalds/linux"
+tag = "v7.3"
+commit = "c03c1a14507dfaf8b856c2608f9ac216021fc222"
+covers = "Very large C codebase"
+m0 = true
+large = "about 96,000 files; some names differ only by case and collide on macOS and Windows"
+
+[[repo]]
+name = "chromium"
+url = "https://github.com/chromium/chromium"
+tag = "159.0.8154.58"
+commit = "dddaafb376caed960222ec039fe068737c3bb2db"
+covers = "Scale test, C++"
+large = "over 500,000 files; a very large download and checkout"

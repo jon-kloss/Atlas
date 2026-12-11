@@ -64,6 +64,7 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 ## Last decisions
 
 - 2026-12-11: decisions 0001 to 0015 (see `docs/decisions/`).
+- 2026-12-11: decision 0022: sessions keep output short; merge keeper and bug sessions report only READY, problems, or a short completion. Put this in every brief.
 - 2026-12-11: decision 0021: bug lane (fresh session per bug, hourly sweep) at Jon's request.
 - 2026-12-11: decision 0020: session titles match their ticket; fresh session per story and per test batch; archive when done.
 - 2026-12-11: decision 0019: sessions never wait for Jon; the orchestrator answers with best effort, logs assumptions in QUESTIONS.md, and goes to Jon only with no basis for an answer.
