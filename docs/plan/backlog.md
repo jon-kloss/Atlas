@@ -54,6 +54,29 @@ Gates are quoted from SDD 23.1. Decision records are in `docs/decisions/`.
 | CLI | `atlas [path]`, `atlas index`, `atlas doctor` | 18.7 |
 | Gate | Findability test kit for five developers, 3D and 2D; M1 gate report | 23.1, 23.3, 24 |
 
+### M1 stories as issues (2026-12-11)
+
+The title-level table above was the starting point; these are the stories as written. Epic "Index pipeline" was added (no backlog title covered the driver that joins walk, git, parse and store). The two "Between M0 and M1" research stories are issues too.
+
+| Epic | Issues |
+| --- | --- |
+| Core types | #60, #61 |
+| Graph store | #62, #63, #64 |
+| Walk | #65, #66, #67, #68, #69, #70 |
+| Parse | #71, #72, #73, #74, #80, #81 |
+| Git basics | #75, #76, #77, #78 |
+| Index pipeline | #79, #82, #85 |
+| CLI | #83, #84 |
+| Layout | #86, #87, #88, #89, #90, #91, #92, #93, #94, #95, #96 |
+| Scene | #97, #98, #99, #100, #101, #102, #103, #111 |
+| Renderer | #104, #105, #106, #107, #108, #109, #110, #112, #113, #114, #115, #116, #117, #118 |
+| Between M0 and M1 | #119, #120 |
+| API | #121, #122, #123 |
+| Interface shell | #124, #125, #126, #127, #128, #129, #130, #131, #132, #133, #134, #135, #136, #137, #141 |
+| Inspector | #138, #139, #140, #142, #143, #144 |
+| Editors | #145, #146 |
+| Gate | #147, #148 |
+
 ## M2 Links (6 weeks)
 
 **Gate:** Accuracy targets in SDD 18.3 met on the test repos. Blast radius inside its budget.
