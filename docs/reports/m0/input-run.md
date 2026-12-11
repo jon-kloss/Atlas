@@ -133,7 +133,7 @@ How to read the pair, transport `invoke`:
 | vsync run: `main_loop.invoke.acquire` p50 close to one refresh (8.3 ms at 120 Hz), `acquire_wait_share` near 1, `frame_overlap.invoke.synthetic` close to the latency at p50 and p99; no-vsync run: latency p99 falls to about the pass's CPU time (around 1 ms) | The main thread waits for the display inside acquire and forwarded events wait for it; the swap-chain thread (the default) removes that wait |
 | vsync run: the wait is in `present` or `encode` instead of `acquire` | Same cause, a different phase; tell the orchestrator which |
 | `frame_overlap` small against the latency, `outside_frame` large, and the no-vsync run no better | The main thread is not the cause; the delay is in the webview or the IPC path. Report it; the fix above would not help |
-| many `frames_skipped.<t>.occluded`, or `page_hidden_ms.<t>` above zero | The window was not in front for part of the run; run again with it clicked to the front |
+| `restarts.<t>` above zero | The window was hidden or covered during a measurement; that attempt was discarded and the transport measured again (older reports: many `frames_skipped.<t>.occluded` or `page_hidden_ms.<t>` above zero, which the current bench no longer keeps) |
 
 ### The swap-chain thread (default since decision 0025)
 
@@ -145,7 +145,9 @@ Where the thread is used: the interactive shell in overlay and docked layout, an
 
 ### Next Mac visit: one clean gate run and the hand checklist
 
-The bench brings its window to the front when each transport's page loads and does not start measuring a transport until the window has drawn several frames in a row without being covered and the page reports itself visible. If that does not happen within 20 seconds it stops with exit code 1 and writes no report (the terminal says `the window and page were not visible`): bring the Atlas window to the front and run again. Click the Atlas window once at the start and leave it in front, hands off.
+The bench brings its window to the front when each transport's page loads and does not start measuring a transport until the window has drawn several frames in a row without being covered and the page reports itself visible. If that does not happen within 20 seconds it stops with exit code 1 and writes no report (the terminal says `the window and page were not visible`): bring the Atlas window to the front and run again.
+
+Click the Atlas window once at the start, then keep your hands fully off the mouse, trackpad and keyboard until the window closes: do not switch to another app or Space, do not cover the window, do not touch the terminal. Any input you give is recorded as extra "real" events. If the window is hidden or covered during a transport's measurement, that measurement is thrown away and the transport is measured again once the window is back in front (the page says so); after three disturbed attempts the bench stops with exit code 1 and no report (`the window was hidden or covered during each of 3 attempts`). The report counts the discarded attempts in `restarts.<transport>`.
 
 Build the bundle (from the repository root):
 

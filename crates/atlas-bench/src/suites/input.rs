@@ -299,6 +299,9 @@ pub struct TransportRun {
     /// Event slots the generator dropped instead of catching up (only with
     /// `--no-catch-up`).
     pub generator_dropped: u64,
+    /// Measurement attempts discarded because the window was hidden or
+    /// covered during them; the numbers come from the attempt after (#50).
+    pub restarts: u32,
 }
 
 /// A whole `--bench input` run.
@@ -555,7 +558,7 @@ const DIAGNOSTIC_NOTE: &str = "Diagnostics (#50), no verdicts. main_loop.<transp
     generator_lag.<transport>: how far behind schedule the page's synthetic generator was at each \
     timer tick, ms; generator_burst.<transport>: events it dispatched in that tick (it catches up \
     in one burst unless run with --no-catch-up, which drops the overdue slots and counts them in \
-    generator_dropped). page_hidden_ms.<transport>: time the page was hidden. \
+    generator_dropped). page_hidden_ms.<transport>: time the page was hidden. restarts.<transport>: measurement attempts discarded because the window was hidden or covered (the numbers are from the attempt after). \
     frame_overlap.<transport>.<source>: per event, how much of its measured span (page stamp \
     converted to the Rust clock, to the enqueue) the main thread spent inside a render-loop pass, \
     ms; acquire_overlap is the part inside acquire; outside_frame is the rest of the span. If \
@@ -807,6 +810,21 @@ fn diagnose(r: &mut Report, t: &TransportRun, clock: &ClockModel) {
     }
     if let Some(warning) = window_warning(t) {
         r.notes.push(warning);
+    }
+    r.measurements.push(Measurement::new(
+        &format!("restarts.{name}"),
+        "count",
+        f64::from(t.restarts),
+        None,
+        None,
+    ));
+    if t.restarts > 0 {
+        r.notes.push(format!(
+            "{name}: measured on attempt {}: {} earlier attempt(s) were discarded because the \
+             window was hidden or covered during them.",
+            t.restarts + 1,
+            t.restarts
+        ));
     }
     if let Some(hidden) = t.page_hidden_ms {
         r.measurements.push(Measurement::new(
@@ -1202,6 +1220,20 @@ mod tests {
     }
 
     #[test]
+    fn restarts_are_counted_and_noted() {
+        let mut t = transport(1.0, 0.1, 0.005, 10);
+        t.restarts = 2;
+        let r = build_report(&Context::new("test").unwrap(), &run_of(t));
+        assert_eq!(get(&r, "restarts.invoke").value, 2.0);
+        assert_eq!(get(&r, "restarts.invoke").verdict, Verdict::NoBudget);
+        assert!(
+            r.notes
+                .iter()
+                .any(|n| n.starts_with("invoke: measured on attempt 3"))
+        );
+    }
+
+    #[test]
     fn an_occluded_or_hidden_run_is_flagged() {
         let mut t = transport(1.0, 0.1, 0.005, 10);
         let pass = |skipped: Option<&str>| FrameSpan {
@@ -1294,6 +1326,8 @@ mod tests {
         assert_eq!(get(&r, "generator_burst.invoke").value, 16.0);
         assert_eq!(get(&r, "page_hidden_ms.invoke").value, 0.0);
         assert_eq!(get(&r, "generator_dropped.invoke").value, 0.0);
+        assert_eq!(get(&r, "restarts.invoke").value, 0.0);
+        assert!(!r.notes.iter().any(|n| n.contains("measured on attempt")));
         // One skipped pass in 126 is under the warning share.
         assert!(!r.notes.iter().any(|n| n.starts_with("WARNING")));
         let w = get(&r, "process_wait.invoke.synthetic");

@@ -21,3 +21,33 @@ export async function waitUntil(
     await sleep(stepMs);
   }
 }
+
+/** How a series of attempts ended. */
+export type Attempts<T> =
+  | { kind: "done"; value: T; restarts: number }
+  | { kind: "exhausted"; restarts: number }
+  | { kind: "not-visible"; restarts: number }
+  | { kind: "cancelled"; restarts: number }
+  | { kind: "stuck"; restarts: number };
+
+/**
+ * Runs `attempt(1)`, `attempt(2)`, ... until one returns a value, at most
+ * `max` times. `"retry"` asks for another attempt; `"not-visible"`,
+ * `"cancelled"` and `"stuck"` end the series at once. `restarts` counts the retried
+ * attempts.
+ */
+export async function runAttempts<T>(
+  max: number,
+  attempt: (n: number) => Promise<T | "retry" | "not-visible" | "cancelled" | "stuck">,
+): Promise<Attempts<T>> {
+  let restarts = 0;
+  for (let n = 1; n <= max; n++) {
+    const r = await attempt(n);
+    if (r === "not-visible") return { kind: "not-visible", restarts };
+    if (r === "cancelled") return { kind: "cancelled", restarts };
+    if (r === "stuck") return { kind: "stuck", restarts };
+    if (r !== "retry") return { kind: "done", value: r as T, restarts };
+    if (n < max) restarts++;
+  }
+  return { kind: "exhausted", restarts };
+}

@@ -42,6 +42,9 @@ pub struct FrameLog {
     present_mode: Mutex<Option<String>>,
     /// Frames drawn since the window was last reported occluded (#50).
     drawn_in_a_row: AtomicU64,
+    /// Passes the system could not show (occluded, minimised, timed out)
+    /// since the current measurement began (#50).
+    unseen_since_begin: AtomicU64,
     /// Whether the swap-chain thread ran (`on`, `off: <why>`, `lost: ...`).
     surface_thread: Mutex<Option<String>>,
 }
@@ -82,12 +85,17 @@ impl FrameLog {
             .unwrap_or_default()
     }
 
-    /// Records one render pass's outcome for [`FrameLog::window_ready`]: a
-    /// drawn frame counts, a skip that means the window cannot be seen
-    /// (occluded, minimised, timed out) starts over, other skips (a resize)
-    /// leave the count as it is.
-    pub fn note_frame(&self, drawn: bool, unseen: bool) {
-        if unseen {
+    /// Records one render pass's outcome. For [`FrameLog::window_ready`] a
+    /// drawn frame counts and a skip that means the window may not be seen
+    /// (`hidden`: occluded or minimised; `timed_out`) starts over; other
+    /// skips (a resize) leave the count as it is. Only `hidden` disturbs a
+    /// running measurement ([`FrameLog::measurement_clean`]): a time-out can
+    /// come from a busy machine with the window in front.
+    pub fn note_frame(&self, drawn: bool, hidden: bool, timed_out: bool) {
+        if hidden {
+            self.unseen_since_begin.fetch_add(1, Ordering::Relaxed);
+        }
+        if hidden || timed_out {
             self.drawn_in_a_row.store(0, Ordering::Relaxed);
         } else if drawn {
             self.drawn_in_a_row.fetch_add(1, Ordering::Relaxed);
@@ -98,6 +106,18 @@ impl FrameLog {
     /// transport never starts on frames drawn before it.
     pub fn reset_ready(&self) {
         self.drawn_in_a_row.store(0, Ordering::Relaxed);
+    }
+
+    /// A measurement begins: forget earlier unseen passes.
+    pub fn begin_measurement(&self) {
+        self.unseen_since_begin.store(0, Ordering::Relaxed);
+    }
+
+    /// No pass since the measurement began was one the system could not
+    /// show (#50): the window stayed visible.
+    #[must_use]
+    pub fn measurement_clean(&self) -> bool {
+        self.unseen_since_begin.load(Ordering::Relaxed) == 0
     }
 
     /// The window is visible to the system: it drew [`READY_FRAMES`] frames
@@ -163,6 +183,10 @@ pub struct BenchPart {
     /// Slots the generator dropped instead of catching up (`--no-catch-up`).
     #[serde(default)]
     pub dropped_slots: u64,
+    /// Measurement attempts discarded because the window was hidden or
+    /// covered during them (#50).
+    #[serde(default)]
+    pub restarts: u32,
 }
 
 /// Bench settings and the parts collected so far.
@@ -369,6 +393,7 @@ pub fn transport_run(id: TransportId, part: BenchPart, log: &[Stamped]) -> Trans
             .collect(),
         page_hidden_ms: part.hidden_ms,
         generator_dropped: part.dropped_slots,
+        restarts: part.restarts,
     }
 }
 
@@ -392,7 +417,8 @@ mod tests {
             ],
             "realSecs": 20.0,
             "generator": [[0.5, 4.0], [3.0, 7.0]],
-            "hiddenMs": 12.5
+            "hiddenMs": 12.5,
+            "restarts": 2
         }))
         .unwrap();
         let stamp = |kind, flags, transport, path| {
@@ -434,6 +460,7 @@ mod tests {
         assert!(t.cross_origin_isolated);
         assert_eq!(t.generator_ticks, vec![(0.5, 4), (3.0, 7)]);
         assert_eq!(t.page_hidden_ms, Some(12.5));
+        assert_eq!(t.restarts, 2);
     }
 
     #[test]
@@ -484,24 +511,48 @@ mod tests {
         let log = FrameLog::default();
         assert!(!log.window_ready(), "nothing drawn yet");
         for _ in 0..READY_FRAMES - 1 {
-            log.note_frame(true, false);
+            log.note_frame(true, false, false);
         }
         assert!(!log.window_ready());
         // A skip for another reason (a resize) neither counts nor resets.
-        log.note_frame(false, false);
+        log.note_frame(false, false, false);
         assert!(!log.window_ready());
-        log.note_frame(true, false);
+        log.note_frame(true, false, false);
         assert!(log.window_ready());
         // Occluded, minimised or timed out: start over.
-        log.note_frame(false, true);
+        log.note_frame(false, true, false);
         assert!(!log.window_ready());
         for _ in 0..READY_FRAMES {
-            log.note_frame(true, false);
+            log.note_frame(true, false, false);
+        }
+        log.note_frame(false, false, true);
+        assert!(!log.window_ready(), "a time-out starts the count over too");
+        for _ in 0..READY_FRAMES {
+            log.note_frame(true, false, false);
         }
         assert!(log.window_ready());
         // A new transport's page load: frames from before do not count.
         log.reset_ready();
         assert!(!log.window_ready());
+    }
+
+    #[test]
+    fn a_measurement_is_clean_until_a_pass_cannot_be_shown() {
+        let log = FrameLog::default();
+        log.begin_measurement();
+        assert!(log.measurement_clean());
+        log.note_frame(true, false, false);
+        log.note_frame(false, false, false);
+        assert!(log.measurement_clean(), "drawn and resize skips are fine");
+        log.note_frame(false, false, true);
+        assert!(
+            log.measurement_clean(),
+            "a time-out alone does not disturb it"
+        );
+        log.note_frame(false, true, false);
+        assert!(!log.measurement_clean(), "covered or minimised: disturbed");
+        log.begin_measurement();
+        assert!(log.measurement_clean(), "a new attempt starts clean");
     }
 
     #[test]
