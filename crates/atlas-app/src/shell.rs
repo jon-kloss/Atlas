@@ -1,8 +1,12 @@
 //! The Tauri glue: window, webviews, renderer, the start-up layout decision
 //! and the main-thread render loop.
 //!
-//! Threads (SDD 18.6): the window, the renderer and every frame live on the
-//! main thread. The state is built in `setup` (main thread), handed to the
+//! Threads (SDD 18.6, decision 0025): the window, the renderer and every
+//! frame's selection, encoding and submit live on the main thread. By
+//! default the swap-chain thread ([`crate::surface_thread`]) does only the
+//! acquire and present, so the main thread, which receives forwarded input,
+//! never waits for the display; `--no-surface-thread` keeps them on the main
+//! thread. The state is built in `setup` (main thread), handed to the
 //! run-loop callback through a channel and never touched anywhere else. A
 //! small timer thread only wakes the event loop; it never renders.
 //!
@@ -175,7 +179,7 @@ struct MainThreadState {
     frame_log: Arc<FrameLog>,
     /// The pass being timed, when `frame_log` is active.
     span: Option<FrameSpan>,
-    /// `--surface-thread` (#50): acquire and present on their own thread.
+    /// The swap-chain thread (#50, decision 0025): acquire and present on their own thread.
     surface: Option<SurfaceThread<SurfaceLink>>,
     pipeline: Pipeline,
     /// Something changed that needs a frame (threaded loop only).
@@ -801,7 +805,19 @@ fn setup(
         dirty: true,
         shell_frame,
     };
-    if options.surface_thread && state.renderer.is_some() && state.shell_frame.is_none() {
+    // The swap-chain thread is the default (decision 0025). It starts here but
+    // stays idle while the self-test runs: the self-test draws its solid
+    // frames with the renderer's own acquire and present on the main thread
+    // and never sends the thread a job, so a resize then finds the pipeline
+    // idle and applies at once. The shell-frame bench drives its own frames
+    // without vsync and keeps them on the main thread to measure them.
+    let surface_state = if !options.uses_surface_thread() {
+        "off: --no-surface-thread".to_owned()
+    } else if state.renderer.is_none() {
+        "off: no renderer".to_owned()
+    } else if state.shell_frame.is_some() {
+        "off: shell-frame bench".to_owned()
+    } else {
         let wake = handle.clone();
         match SurfaceThread::spawn(move || {
             let _ = wake.run_on_main_thread(|| {});
@@ -809,10 +825,15 @@ fn setup(
             Ok(t) => {
                 eprintln!("atlas-app: surface thread on (acquire and present off the main thread)");
                 state.surface = Some(t);
+                "on".to_owned()
             }
-            Err(e) => eprintln!("atlas-app: no surface thread, drawing on the main thread: {e}"),
+            Err(e) => {
+                eprintln!("atlas-app: no surface thread, drawing on the main thread: {e}");
+                format!("off: could not start ({e})")
+            }
         }
-    }
+    };
+    state.frame_log.set_surface_thread(surface_state);
     state.frame_log.set_present_mode(
         state
             .renderer
@@ -1500,7 +1521,7 @@ impl MainThreadState {
             || self.forwarded.since_last_push_ms() < INPUT_FRAMES_FOR_MS
     }
 
-    /// One pass of the threaded loop (`--surface-thread`, #50): take what the
+    /// One pass of the threaded loop (the default, #50, decision 0025): take what the
     /// swap-chain thread finished, draw into a texture it acquired and send
     /// it back to present, then ask for the next one. Never waits.
     fn draw_threaded(&mut self) {
@@ -1613,6 +1634,8 @@ impl MainThreadState {
     fn lose_surface_thread(&mut self) {
         if self.surface.take().is_some() {
             eprintln!("atlas-app: the surface thread stopped; drawing on the main thread");
+            self.frame_log
+                .set_surface_thread("lost: stopped during the run, then main thread".to_owned());
         }
         // A resize that waited is applied now; the next frame redraws.
         if let Some(size) = self.pipeline.pending_resize() {

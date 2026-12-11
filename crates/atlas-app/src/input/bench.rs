@@ -42,6 +42,8 @@ pub struct FrameLog {
     present_mode: Mutex<Option<String>>,
     /// Frames drawn since the window was last reported occluded (#50).
     drawn_in_a_row: AtomicU64,
+    /// Whether the swap-chain thread ran (`on`, `off: <why>`, `lost: ...`).
+    surface_thread: Mutex<Option<String>>,
 }
 
 /// Frames the window must draw in a row, with none occluded, before a
@@ -103,6 +105,16 @@ impl FrameLog {
     #[must_use]
     pub fn window_ready(&self) -> bool {
         self.drawn_in_a_row.load(Ordering::Relaxed) >= READY_FRAMES
+    }
+
+    /// Records whether the swap-chain thread runs (decision 0025).
+    pub fn set_surface_thread(&self, state: String) {
+        *lock(&self.surface_thread) = Some(state);
+    }
+
+    #[must_use]
+    pub fn surface_thread(&self) -> Option<String> {
+        lock(&self.surface_thread).clone()
     }
 
     pub fn set_present_mode(&self, mode: Option<String>) {
@@ -273,6 +285,7 @@ impl Bench {
             frames_drawn: self.frames.load(Ordering::Relaxed),
             run_secs: self.started.elapsed().as_secs_f64(),
             present_mode: self.frame_log.present_mode(),
+            surface_thread: self.frame_log.surface_thread(),
             input_present_mode: self.input_present_mode.to_owned(),
             diagnostic: self.diagnostic.clone(),
         };
@@ -438,6 +451,7 @@ mod tests {
         );
         b.frame_log.start();
         b.frame_log.set_present_mode(Some("Fifo".into()));
+        b.frame_log.set_surface_thread("on".into());
         b.frame_log.record(FrameSpan {
             start: 1.0,
             end: 2.0,
@@ -455,6 +469,7 @@ mod tests {
         assert_eq!(r.suite, "input");
         assert_eq!(r.params["frames_drawn"], 3);
         assert_eq!(r.params["present_mode"], "Fifo");
+        assert_eq!(r.params["surface_thread"], "on");
         assert!(
             r.measurements
                 .iter()

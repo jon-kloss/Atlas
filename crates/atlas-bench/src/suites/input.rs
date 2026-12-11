@@ -248,9 +248,9 @@ pub struct FrameSpan {
     pub acquire_ms: f64,
     /// Uniforms, encoding and submit, ms.
     pub encode_ms: f64,
-    /// Presenting, ms (with `--surface-thread`: handing the frame over).
+    /// Presenting, ms (with the swap-chain thread: handing the frame over).
     pub present_ms: f64,
-    /// `--surface-thread` (#50): time the swap-chain thread waited for this
+    /// With the swap-chain thread (#50): time the swap-chain thread waited for this
     /// pass's texture, off the main thread, ms. Zero without it.
     #[serde(default)]
     pub surface_acquire_ms: f64,
@@ -315,6 +315,9 @@ pub struct InputRun {
     pub run_secs: f64,
     /// The surface's present mode (`Fifo` is vsync), when a renderer ran.
     pub present_mode: Option<String>,
+    /// Whether the swap-chain thread acquired and presented (`on`), or why
+    /// not (`off: ...`, `lost: ...`); decision 0025.
+    pub surface_thread: Option<String>,
     /// `--input-present-mode` as given (`vsync` for a gate run).
     pub input_present_mode: String,
     /// Non-default run options, one short slug each (`no-vsync`). Empty for
@@ -483,6 +486,7 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
         "min_events_for_verdict": MIN_EVENTS,
         "offset_window_ms": WINDOW_MS,
         "present_mode": run.present_mode,
+        "surface_thread": run.surface_thread,
         "input_present_mode": run.input_present_mode,
         "diagnostic": run.diagnostic,
         "transports": per_transport,
@@ -511,6 +515,9 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
          is NOT an upper bound."
             .into(),
     );
+    if let Some(warning) = surface_thread_warning(run) {
+        r.notes.insert(0, warning);
+    }
     if !run.diagnostic.is_empty() {
         r.notes.insert(
             0,
@@ -553,13 +560,30 @@ const DIAGNOSTIC_NOTE: &str = "Diagnostics (#50), no verdicts. main_loop.<transp
     converted to the Rust clock, to the enqueue) the main thread spent inside a render-loop pass, \
     ms; acquire_overlap is the part inside acquire; outside_frame is the rest of the span. If \
     the main thread being busy explains the latency, frame_overlap is most of it. \
-    surface_acquire.<transport>: with --surface-thread, the swap-chain thread's wait for each \
+    surface_acquire.<transport>: with the swap-chain thread (the default; params.surface_thread), the swap-chain thread's wait for each \
     texture, off the main thread, ms (acquire is then near zero on the main thread). \
     process_wait.<transport>.<source>: from the transport's own thread receiving the event to the \
     main thread enqueueing it, ms, for events received off the main thread (the websocket \
     reader; the IPC paths' first Rust code is already on the main thread). Overlaps carry the \
     same clock error as the latency; an event whose estimated latency is negative (clock \
     error) counts as a zero-length span.";
+
+/// A loud note when the swap-chain thread (the default, decision 0025) did
+/// not run for the whole run although it was not turned off on purpose: the
+/// numbers then show the main thread waiting for the display. Informational:
+/// verdicts and the gate's choice of report are unchanged.
+#[must_use]
+pub fn surface_thread_warning(run: &InputRun) -> Option<String> {
+    let state = run.surface_thread.as_deref()?;
+    let on_purpose = state == "on" || state.starts_with("off: --no-surface-thread");
+    (!on_purpose).then(|| {
+        format!(
+            "WARNING surface thread: {state}. Decision 0025 makes the swap-chain thread the \
+             default; this run did not use it throughout, so it does not show the shell as \
+             shipped. Run again."
+        )
+    })
+}
 
 /// Share of skipped passes above which a transport's run is flagged (#50).
 pub const SKIPPED_SHARE_WARN: f64 = 0.02;
@@ -1018,6 +1042,7 @@ mod tests {
             frames_drawn: 1_800,
             run_secs: 30.0,
             present_mode: Some("Fifo".into()),
+            surface_thread: Some("on".into()),
             input_present_mode: "vsync".into(),
             diagnostic: Vec::new(),
         }
@@ -1153,6 +1178,30 @@ mod tests {
     }
 
     #[test]
+    fn a_run_without_the_surface_thread_is_flagged_unless_asked_for() {
+        let ctx = Context::new("test").unwrap();
+        let mut run = run_of(transport(1.0, 0.1, 0.005, 10));
+        for (state, flagged) in [
+            ("on", false),
+            ("off: --no-surface-thread", false),
+            ("off: could not start (no threads)", true),
+            ("lost: stopped during the run, then main thread", true),
+            ("off: no renderer", true),
+        ] {
+            run.surface_thread = Some(state.into());
+            let r = build_report(&ctx, &run);
+            let warned = r.notes[0].starts_with("WARNING surface thread");
+            assert_eq!(warned, flagged, "{state}");
+            assert_eq!(r.params["surface_thread"], state);
+        }
+        run.surface_thread = None;
+        assert!(
+            surface_thread_warning(&run).is_none(),
+            "older reports say nothing"
+        );
+    }
+
+    #[test]
     fn an_occluded_or_hidden_run_is_flagged() {
         let mut t = transport(1.0, 0.1, 0.005, 10);
         let pass = |skipped: Option<&str>| FrameSpan {
@@ -1255,6 +1304,7 @@ mod tests {
             Verdict::NoBudget
         );
         assert_eq!(r.params["present_mode"], "Fifo");
+        assert_eq!(r.params["surface_thread"], "on");
         assert!(r.notes.iter().any(|n| n.starts_with("Diagnostics (#50)")));
         // Clock error can make an estimate negative: a zero-length span, never
         // a negative remainder.
