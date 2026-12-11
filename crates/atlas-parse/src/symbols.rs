@@ -36,8 +36,9 @@ pub struct Symbol {
     /// Byte range of the whole definition, end exclusive.
     pub bytes: (u32, u32),
     /// Byte range of the signature: the start of the definition up to the
-    /// start of its body, or to the end of its first line when it has no
-    /// body; trailing whitespace is not included.
+    /// start of its body. Without a body: the whole definition for a
+    /// function or method declaration, else its first line. Trailing
+    /// whitespace is not included.
     pub sig: (u32, u32),
     /// 1-based, inclusive lines of `sig`.
     pub sig_lines: (u32, u32),

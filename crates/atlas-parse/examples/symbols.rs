@@ -16,20 +16,25 @@ fn main() {
     let mut threads = 0usize;
     while let Some(a) = args.next() {
         match a.as_str() {
-            "--threads" => threads = args.next().and_then(|t| t.parse().ok()).unwrap_or(0),
+            "--threads" => match args.next().and_then(|t| t.parse().ok()) {
+                Some(n) => threads = n,
+                None => usage(),
+            },
             _ => path = Some(PathBuf::from(a)),
         }
     }
-    let Some(path) = path else {
-        eprintln!("usage: symbols <file-or-folder> [--threads N]");
-        std::process::exit(2);
-    };
+    let Some(path) = path else { usage() };
     let queries = Queries::new().expect("queries compile");
     if path.is_dir() {
         folder(&path, threads, &queries);
     } else {
         file(&path, &queries);
     }
+}
+
+fn usage() -> ! {
+    eprintln!("usage: symbols <file-or-folder> [--threads N]");
+    std::process::exit(2);
 }
 
 fn file(path: &Path, queries: &Queries) {

@@ -255,8 +255,11 @@ fn new_symbol(r: Raw<'_>, src: &[u8], name: String, qualified: String, kind: Sym
     } else {
         ep.row + 1
     };
+    // Without a body, a function or method declaration is all signature;
+    // anything else is cut at its first line.
     let sig_end = match r.body {
         Some(b) => b.start_byte(),
+        None if matches!(kind, SymbolKind::Function | SymbolKind::Method) => end,
         None => src[start..end]
             .iter()
             .position(|&b| b == b'\n')

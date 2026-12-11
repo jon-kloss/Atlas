@@ -43,7 +43,7 @@ use SymbolKind::*;
 
 #[test]
 fn python_at_m0_depth() {
-    let src = "def f():\n    def inner():\n        pass\nclass C:\n    def m(self):\n        pass\n    @staticmethod\n    def s():\n        pass\ndef _private():\n    pass\n";
+    let src = "def f():\n    def inner():\n        pass\nclass C:\n    def m(self):\n        pass\n    @staticmethod\n    def s():\n        pass\ndef _private():\n    pass\nclass D:\n    def __init__(self):\n        pass\n";
     let fp = extract(Lang::Python, src);
     assert_eq!(
         outline(&fp),
@@ -54,10 +54,12 @@ fn python_at_m0_depth() {
             row("C.m", Method, Some("C")),
             row("C.s", Method, Some("C")),
             row("_private", Function, None),
+            row("D", Class, None),
+            row("D.__init__", Method, Some("D")),
         ]
     );
     let exported: Vec<_> = fp.symbols.iter().map(|s| s.exported).collect();
-    assert_eq!(exported, [true, false, true, true, true, false]);
+    assert_eq!(exported, [true, false, true, true, true, false, true, true]);
     let sig = &fp.symbols[0].sig;
     assert_eq!(&src.as_bytes()[sig.0 as usize..sig.1 as usize], b"def f():");
 }

@@ -4,9 +4,9 @@
 17-20 Struct Bits parent=- pub=true test=false ord=0 sig_lines=17-17 doc=- sig=pub union Bits
 22-25 Enum Color parent=- pub=false test=false ord=0 sig_lines=22-22 doc=- sig=enum Color
 28-34 Trait Shape parent=- pub=true test=false ord=0 sig_lines=28-28 doc=27-27 sig=pub trait Shape
-29-29 Constant Shape::SIDES parent=Shape pub=false test=false ord=0 sig_lines=29-29 doc=- sig=const SIDES: u32;
-30-30 Method Shape::area parent=Shape pub=false test=false ord=0 sig_lines=30-30 doc=- sig=fn area(&self) -> f64;
-31-33 Method Shape::name parent=Shape pub=false test=false ord=0 sig_lines=31-31 doc=- sig=fn name(&self) -> String
+29-29 Constant Shape::SIDES parent=Shape pub=true test=false ord=0 sig_lines=29-29 doc=- sig=const SIDES: u32;
+30-30 Method Shape::area parent=Shape pub=true test=false ord=0 sig_lines=30-30 doc=- sig=fn area(&self) -> f64;
+31-33 Method Shape::name parent=Shape pub=true test=false ord=0 sig_lines=31-31 doc=- sig=fn name(&self) -> String
 36-36 Type Alias parent=- pub=true test=false ord=0 sig_lines=36-36 doc=- sig=pub type Alias = Point;
 38-38 Constant MAX parent=- pub=true test=false ord=0 sig_lines=38-38 doc=- sig=pub const MAX: u32 = 10;
 39-39 Constant COUNTER parent=- pub=false test=false ord=0 sig_lines=39-39 doc=- sig=static mut COUNTER: u32 = 0;

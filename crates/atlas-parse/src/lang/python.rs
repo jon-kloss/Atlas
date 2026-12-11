@@ -1,5 +1,5 @@
 //! Python at M0 depth: functions, classes and methods; `exported` for a
-//! name without a leading underscore that is not nested in a function; no
+//! name without a leading underscore (dunder names such as `__init__` count) that is not nested in a function; no
 //! tests or doc comments yet (story #73).
 
 use atlas_core::Lang;
@@ -20,5 +20,6 @@ pub static SPEC: LangSpec = LangSpec {
 fn decorate(def: Node<'_>, _src: &[u8], sym: &mut Symbol, _marker: &mut bool) {
     let in_function = std::iter::successors(def.parent(), |p| p.parent())
         .any(|p| p.kind() == "function_definition");
-    sym.exported = !sym.name.starts_with('_') && !in_function;
+    let dunder = sym.name.len() > 4 && sym.name.starts_with("__") && sym.name.ends_with("__");
+    sym.exported = (dunder || !sym.name.starts_with('_')) && !in_function;
 }

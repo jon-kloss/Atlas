@@ -34,6 +34,19 @@ use crate::Symbol;
 /// parses ([`Queries::fingerprint`]) are thrown away.
 pub const EXTRACT_FORMAT: u32 = 1;
 
+/// The tree-sitter and grammar crate versions compiled in, as pinned in
+/// `Cargo.toml` (a test keeps the two in step). Part of every fingerprint, so
+/// a grammar upgrade that changes node shapes invalidates cached parses even
+/// when the query and the ABI version stay the same.
+pub(crate) const GRAMMAR_VERSIONS: &[(&str, &str)] = &[
+    ("tree-sitter", "0.27.2"),
+    ("tree-sitter-c", "0.24.2"),
+    ("tree-sitter-javascript", "0.25.0"),
+    ("tree-sitter-python", "0.25.0"),
+    ("tree-sitter-rust", "0.24.2"),
+    ("tree-sitter-typescript", "0.23.2"),
+];
+
 /// The compiled-in grammar for a language, or `None` where there is none yet.
 pub fn language(lang: Lang) -> Option<Language> {
     Some(match lang {
@@ -222,7 +235,8 @@ impl Queries {
 
     /// A hash that changes whenever extraction for `lang` may give another
     /// result for the same file: xxHash3-64 of the query text in use, the
-    /// grammar's ABI version and [`EXTRACT_FORMAT`]. 0 for a language
+    /// grammar's ABI version, the pinned tree-sitter and grammar crate
+    /// versions and [`EXTRACT_FORMAT`]. 0 for a language
     /// without a grammar. For the parse cache.
     pub fn fingerprint(&self, lang: Lang) -> u64 {
         self.get(lang).map_or(0, |s| s.fingerprint)
@@ -245,6 +259,29 @@ fn fingerprint_of(query: &str, abi: usize) -> u64 {
     let mut buf = Vec::with_capacity(query.len() + 12);
     buf.extend_from_slice(query.as_bytes());
     buf.extend_from_slice(&(abi as u64).to_le_bytes());
+    for (name, version) in GRAMMAR_VERSIONS {
+        buf.extend_from_slice(name.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(version.as_bytes());
+        buf.push(0);
+    }
     buf.extend_from_slice(&EXTRACT_FORMAT.to_le_bytes());
     XxHash3_64::oneshot(&buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GRAMMAR_VERSIONS;
+
+    #[test]
+    fn grammar_versions_match_cargo_toml() {
+        let manifest = include_str!("../../Cargo.toml");
+        for (name, version) in GRAMMAR_VERSIONS {
+            let line = format!("{name} = \"{version}\"");
+            assert!(
+                manifest.lines().any(|l| l.trim() == line),
+                "Cargo.toml no longer pins {line}: update GRAMMAR_VERSIONS"
+            );
+        }
+    }
 }

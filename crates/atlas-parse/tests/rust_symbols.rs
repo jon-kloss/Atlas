@@ -202,3 +202,49 @@ fn macro_rules_and_macro_bodies_are_not_symbols() {
     let fp = extract(b"macro_rules! m { () => { fn inside() {} } }\nm!(fn also() {});\n");
     assert!(fp.symbols.is_empty(), "{:?}", fp.symbols);
 }
+
+#[test]
+fn members_of_a_pub_trait_are_exported() {
+    let fp = extract(
+        b"pub trait T {\n    fn a(&self);\n    fn b(&self) {}\n}\ntrait U {\n    fn c(&self);\n}\n",
+    );
+    let got: Vec<_> = fp
+        .symbols
+        .iter()
+        .map(|s| (s.qualified.as_str(), s.exported))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("T", true),
+            ("T::a", true),
+            ("T::b", true),
+            ("U", false),
+            ("U::c", false)
+        ]
+    );
+}
+
+#[test]
+fn cfg_all_test_and_inner_cfg_test_mark_tests_but_not_the_file() {
+    let fp = extract(b"#[cfg(all(test, unix))]\nmod tests {\n    #[test]\n    fn t() {}\n}\n");
+    assert!(!fp.has_test_marker && fp.symbols[0].test);
+    let fp = extract(b"#![cfg(test)]\n#[test]\nfn t() {}\nfn helper() {}\n");
+    assert!(!fp.has_test_marker);
+    assert!(fp.symbols.iter().all(|s| s.test));
+    let fp = extract(b"mod m {\n    #![cfg(test)]\n    fn h() {}\n}\nfn lib() {}\n");
+    let got: Vec<_> = fp.symbols.iter().map(|s| s.test).collect();
+    assert_eq!(got, [true, false]);
+}
+
+#[test]
+fn a_bodiless_declaration_is_all_signature() {
+    let src = b"trait T {\n    fn m(\n        a: u8,\n    ) -> u8;\n}\n";
+    let fp = extract(src);
+    let m = &fp.symbols[1];
+    assert_eq!(
+        &src[m.sig.0 as usize..m.sig.1 as usize],
+        b"fn m(\n        a: u8,\n    ) -> u8;"
+    );
+    assert_eq!(m.sig_lines, (2, 4));
+}

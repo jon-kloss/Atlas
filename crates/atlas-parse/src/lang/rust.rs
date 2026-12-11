@@ -54,10 +54,11 @@ fn scope_name(scope: Node<'_>, name: Node<'_>, src: &[u8]) -> ScopeName {
 }
 
 fn decorate(def: Node<'_>, src: &[u8], sym: &mut Symbol, has_test_marker: &mut bool) {
-    sym.exported = has_plain_pub(def, src);
+    sym.exported = has_plain_pub(def, src) || in_pub_trait(def, src);
     sym.doc = doc_span(def, src);
     let own = attrs(def, src);
-    let under_cfg_test = enclosing_items(def).any(|a| attrs(a, src).cfg_test);
+    let under_cfg_test = enclosing_items(def).any(|a| attrs(a, src).cfg_test)
+        || std::iter::successors(def.parent(), |p| p.parent()).any(|p| inner_cfg_test(p, src));
     sym.test = own.test || own.cfg_test || under_cfg_test;
     if own.test && !own.cfg_test && !under_cfg_test && is_function(def) {
         *has_test_marker = true;
@@ -72,6 +73,60 @@ fn has_plain_pub(def: Node<'_>, src: &[u8]) -> bool {
     let mut c = def.walk();
     def.named_children(&mut c)
         .any(|n| n.kind() == "visibility_modifier" && &src[n.byte_range()] == b"pub")
+}
+
+/// A member of a trait is public when the trait is: trait members cannot
+/// carry their own `pub`.
+fn in_pub_trait(def: Node<'_>, src: &[u8]) -> bool {
+    def.parent()
+        .filter(|p| p.kind() == "declaration_list")
+        .and_then(|p| p.parent())
+        .is_some_and(|t| t.kind() == "trait_item" && has_plain_pub(t, src))
+}
+
+/// `#![cfg(test)]` at the top of the file or of a module body (`n` is the
+/// `source_file` or a `declaration_list`).
+fn inner_cfg_test(n: Node<'_>, src: &[u8]) -> bool {
+    if !matches!(n.kind(), "source_file" | "declaration_list") {
+        return false;
+    }
+    let mut c = n.walk();
+    n.named_children(&mut c)
+        .filter(|i| i.kind() == "inner_attribute_item")
+        .filter_map(|i| i.named_child(0).filter(|a| a.kind() == "attribute"))
+        .any(|a| {
+            let mut out = Attrs::default();
+            read_attribute(a, src, &mut out);
+            out.cfg_test
+        })
+}
+
+/// The arguments of `cfg(...)` require `test`: `(test)` or `(all(..., test, ...))`.
+fn cfg_requires_test(args: &str) -> bool {
+    let a: String = args.chars().filter(|c| !c.is_whitespace()).collect();
+    if a == "(test)" {
+        return true;
+    }
+    let Some(inner) = a.strip_prefix("(all(").and_then(|r| r.strip_suffix("))")) else {
+        return false;
+    };
+    let mut depth = 0i32;
+    let mut part = String::new();
+    let mut parts = Vec::new();
+    for ch in inner.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(std::mem::take(&mut part));
+                continue;
+            }
+            _ => {}
+        }
+        part.push(ch);
+    }
+    parts.push(part);
+    parts.iter().any(|p| p == "test")
 }
 
 #[derive(Default)]
@@ -120,7 +175,7 @@ fn read_attribute(a: Node<'_>, src: &[u8], out: &mut Attrs) {
         let args = a
             .child_by_field_name("arguments")
             .map(|t| text_one_line(t, src));
-        if args.is_some_and(|t| t.replace(' ', "") == "(test)") {
+        if args.is_some_and(|t| cfg_requires_test(&t)) {
             out.cfg_test = true;
         }
     }
@@ -168,6 +223,21 @@ mod tests {
         let mut p = tree_sitter::Parser::new();
         p.set_language(&(SPEC.language)()).unwrap();
         p.parse(src, None).unwrap()
+    }
+
+    #[test]
+    fn cfg_test_forms() {
+        for (a, want) in [
+            ("(test)", true),
+            ("( test )", true),
+            ("(all(test, feature = \"x\"))", true),
+            ("(all(unix, not(test)))", false),
+            ("(not(test))", false),
+            ("(any(test, unix))", false),
+            ("(feature = \"test\")", false),
+        ] {
+            assert_eq!(cfg_requires_test(a), want, "{a}");
+        }
     }
 
     #[test]
