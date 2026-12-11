@@ -357,6 +357,9 @@ pub fn run(mut options: Options) {
             commands::input_config,
             commands::input_page_info,
             commands::input_bench_part,
+            commands::input_window_ready,
+            commands::input_bench_abort,
+            commands::input_bench_begin,
         ])
         .setup(move |app| {
             let state = setup(
@@ -1458,6 +1461,13 @@ impl MainThreadState {
             self.frames.fetch_add(1, Ordering::Relaxed);
             self.dirty = false;
         }
+        self.frame_log.note_frame(
+            stats.skipped.is_none(),
+            matches!(
+                stats.skipped,
+                Some(FrameSkip::Occluded | FrameSkip::ZeroSize | FrameSkip::Timeout)
+            ),
+        );
         // Drawing again does not help until the window is resized.
         self.stalled = matches!(
             stats.skipped,

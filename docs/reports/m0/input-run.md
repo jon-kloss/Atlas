@@ -6,11 +6,21 @@ Set the machine up as in [`overlay-run.md`](overlay-run.md) ("Once per machine")
 
 ## 1. The controls (both layering modes)
 
-Dev build, two terminals, from the repository root:
+Dev build, two terminals, from the repository root. In the first:
 
 ```
 pnpm --dir ui dev
+```
+
+In the second, child layering:
+
+```
 cargo run -p atlas-app -- --overlay-check
+```
+
+then content layering:
+
+```
 cargo run -p atlas-app -- --overlay-check --layering content
 ```
 
@@ -35,6 +45,9 @@ Also try the other two transports, one at a time:
 
 ```
 cargo run -p atlas-app -- --transport post-message
+```
+
+```
 cargo run -p atlas-app -- --transport websocket
 ```
 
@@ -42,19 +55,31 @@ cargo run -p atlas-app -- --transport websocket
 
 Use a bundled (release) build: a dev build is unoptimised and loads the page from Vite.
 
+macOS:
+
 ```
-pnpm --dir ui tauri build --bundles app        # macOS
-pnpm --dir ui tauri build --bundles nsis       # Windows
+pnpm --dir ui tauri build --bundles app
+```
+
+Windows:
+
+```
+pnpm --dir ui tauri build --bundles nsis
 ```
 
 Build the WebAssembly module (`pnpm --dir ui webmap:wasm`, see [`webmap.md`](webmap.md)) **before** the bundle if the web map will also be run, and rebuild the bundle after any change to `ui/`: a bundle embeds `ui/dist` as it was at build time, and `target/release/atlas-app` is replaced by whichever of `cargo run --release` and `pnpm --dir ui tauri build` ran last (a `cargo run --release` build needs the dev server and is not the bundled build).
 
 Then, from the repository root, so the report lands in `docs/reports/m0`:
 
+macOS:
+
 ```
-# macOS
 target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac
-# Windows (PowerShell)
+```
+
+Windows (PowerShell):
+
+```
 target\release\atlas-app.exe --bench input --host-label win-6700xt
 ```
 
@@ -87,9 +112,15 @@ Options: `--real-secs N` (0 skips the real-input part), `--synthetic N` per kind
 
 Two runs of the same bundled build, one after the other, window in front, hands off during the synthetic bursts (`--real-secs 0` skips the real-input part):
 
+macOS, from the repository root. First run:
+
 ```
-# macOS, from the repository root
 target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0
+```
+
+Second run:
+
+```
 target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0 --input-present-mode no-vsync
 ```
 
@@ -108,8 +139,15 @@ How to read the pair, transport `invoke`:
 
 `--surface-thread` moves getting the next surface texture and presenting it to a thread of their own. The main thread, which receives the forwarded input, then never waits for the display; it still selects, encodes and submits every frame, and all window and webview work stays on it. The default is off, because making it the default changes the thread table in SDD 18.6 (Jon's decision). A bench run with it is a diagnostic run (`m1-mac-input-thread.json`, ignored by the gate). Run it right after a default run of the same build, the window clicked to the front before the synthetic phase starts:
 
+Default run:
+
 ```
 target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0
+```
+
+With the thread:
+
+```
 target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0 --surface-thread
 ```
 
@@ -117,16 +155,30 @@ The run prints `atlas-app: surface thread on` at start. In its report, `main_loo
 
 ### Next Mac visit: one sequence, at most four runs
 
-Same bundled build, from the repository root, one after the other. The bench now brings its window to the front when each transport's page loads; still click the Atlas window once at the start and leave it in front, hands off. Each run prints its file name at the end.
+Same bundled build, from the repository root, one after the other. The bench brings its window to the front when each transport's page loads and does not start measuring a transport until the window has drawn several frames in a row without being covered and the page reports itself visible. If that does not happen within 20 seconds it stops with exit code 1 and writes no report (the terminal says `the window and page were not visible`): bring the Atlas window to the front and run again. Click the Atlas window once at the start and leave it in front, hands off. Each run prints its file name at the end.
+
+Run 1, the gate run (writes `m1-mac-input.json`):
 
 ```
-B=$(echo target/release/bundle/macos/Atlas.app/Contents/MacOS/*)
-$B --bench input --host-label m1-mac --real-secs 0                                   # 1. gate run (m1-mac-input.json)
-$B --bench input --host-label m1-mac --real-secs 0 --surface-thread                  # 2. m1-mac-input-thread.json
-$B --bench input --host-label m1-mac --real-secs 0 --surface-thread --synthetic-rate 120 --no-catch-up
-                                                                                     # 3. m1-mac-input-thread-r120-nocatchup.json (about 13 minutes)
-$B --bench input --host-label m1-mac --real-secs 0 --synthetic-rate 120 --no-catch-up
-                                                                                     # 4. only if 3 is much better than 2: m1-mac-input-r120-nocatchup.json
+target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0
+```
+
+Run 2 (writes `m1-mac-input-thread.json`):
+
+```
+target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0 --surface-thread
+```
+
+Run 3, about 13 minutes (writes `m1-mac-input-thread-r120-nocatchup.json`):
+
+```
+target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0 --surface-thread --synthetic-rate 120 --no-catch-up
+```
+
+Run 4, only if run 3 is much better than run 2 (writes `m1-mac-input-r120-nocatchup.json`):
+
+```
+target/release/bundle/macos/Atlas.app/Contents/MacOS/* --bench input --host-label m1-mac --real-secs 0 --synthetic-rate 120 --no-catch-up
 ```
 
 Runs 2 to 4 are diagnostic runs; the gate ignores them. First check every report's notes for `WARNING <transport>` (window not in front): such a transport must be run again.
