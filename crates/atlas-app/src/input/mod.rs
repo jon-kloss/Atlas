@@ -210,8 +210,22 @@ pub mod commands {
         state.queue.promote();
         let _ = state.queue.take_log();
         let _ = state.queue.take_handler_log();
-        let _ = lock(bench).frame_log.take();
+        let b = lock(bench);
+        let _ = b.frame_log.take();
+        b.frame_log.begin_measurement();
         Ok(())
+    }
+
+    /// Bench mode: whether the window stayed visible to the system since the
+    /// measurement began (no pass occluded, minimised or timed out). The page
+    /// discards and repeats a measurement that was not (#50). Always true
+    /// outside bench mode.
+    #[tauri::command]
+    pub fn input_measurement_clean(state: State<'_, InputState>) -> bool {
+        state
+            .bench
+            .as_ref()
+            .is_none_or(|b| lock(b).frame_log.measurement_clean())
     }
 
     /// Bench mode: one transport's results. Replies whether the page should

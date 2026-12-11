@@ -145,7 +145,9 @@ Where the thread is used: the interactive shell in overlay and docked layout, an
 
 ### Next Mac visit: one clean gate run and the hand checklist
 
-The bench brings its window to the front when each transport's page loads and does not start measuring a transport until the window has drawn several frames in a row without being covered and the page reports itself visible. If that does not happen within 20 seconds it stops with exit code 1 and writes no report (the terminal says `the window and page were not visible`): bring the Atlas window to the front and run again. Click the Atlas window once at the start and leave it in front, hands off.
+The bench brings its window to the front when each transport's page loads and does not start measuring a transport until the window has drawn several frames in a row without being covered and the page reports itself visible. If that does not happen within 20 seconds it stops with exit code 1 and writes no report (the terminal says `the window and page were not visible`): bring the Atlas window to the front and run again.
+
+Click the Atlas window once at the start, then keep your hands fully off the mouse, trackpad and keyboard until the window closes: do not switch to another app or Space, do not cover the window, do not touch the terminal. Any input you give is recorded as extra "real" events. If the window is hidden or covered during a transport's measurement, that measurement is thrown away and the transport is measured again once the window is back in front (the page says so); after three disturbed attempts the bench stops with exit code 1 and no report (`the window was hidden or covered during each of 3 attempts`). The report counts the discarded attempts in `restarts.<transport>`.
 
 Build the bundle (from the repository root):
 

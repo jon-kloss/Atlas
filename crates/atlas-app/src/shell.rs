@@ -364,6 +364,7 @@ pub fn run(mut options: Options) {
             commands::input_window_ready,
             commands::input_bench_abort,
             commands::input_bench_begin,
+            commands::input_measurement_clean,
         ])
         .setup(move |app| {
             let state = setup(
