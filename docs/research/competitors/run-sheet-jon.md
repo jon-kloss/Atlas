@@ -1,6 +1,6 @@
 # Run sheet for Jon: competitor review (#119)
 
-The session could not do these steps: they need an account, a coding agent, a hosted service, or a real screen. The total is about 55 minutes on the Mac. Use only the public test repositories; nothing from Atlas goes into any of these tools. Send what you record to the orchestrator, which adds it to `docs/research/competitors.md`.
+The session could not do these steps: they need an account, a coding agent, a hosted service, or a real screen. The total is about 55 minutes on the Mac, plus an optional 5. Use only the public test repositories; nothing from Atlas goes into any of these tools. Send what you record to the orchestrator, which adds it to `docs/research/competitors.md`.
 
 Commands are written for the Mac terminal, one per block. Commands not tried in the session are marked as such.
 
@@ -12,9 +12,9 @@ From the Atlas checkout:
 ATLAS_TEST_REPOS=~/atlas-test-repos cargo run --release -p atlas-testrepos -- fetch ripgrep django
 ```
 
-This gives `~/atlas-test-repos/ripgrep` and `~/atlas-test-repos/django` at the pinned commits. The session ran the same command in Linux.
+This gives `~/atlas-test-repos/ripgrep` and `~/atlas-test-repos/django` at the pinned commits. The session ran the same fetch command for four repositories in Linux.
 
-## 1. Floorplan with Claude Code (20 min)
+## 1. Floorplan with Claude Code (20 min for ripgrep; django is optional)
 
 Install the plugin (from the Floorplan README, not tried in the session):
 
@@ -40,7 +40,7 @@ In Claude Code, type: `Make me a floorplan of this app.` When it is done, open `
 
 Then, in a **new** Claude Code session in the same folder, delete the `floorplan` folder and run the same prompt again, so the two maps can be compared.
 
-Repeat the first run on `~/atlas-test-repos/django` if there is time left.
+Optional, outside the hour: repeat the first run on `~/atlas-test-repos/django`.
 
 Record for each run:
 - Minutes from prompt to map, and the token or cost figure Claude Code shows, if any.
@@ -89,7 +89,7 @@ Open the static map of django:
 ~/.local/bin/mindwalk map ~/atlas-test-repos/django
 ```
 
-Then open the replay of the Floorplan session from step 1, which is a real Claude Code session on a test repository:
+Then open the replay of the Floorplan session from step 1, which is a real Claude Code session on a test repository (not tried in the session; it ran only `build` and `map`):
 
 ```
 ~/.local/bin/mindwalk serve
@@ -104,7 +104,7 @@ Record:
 
 ## 4. Look and feel (optional, 5 min)
 
-Open the CodeCharta web studio at `https://codecharta.com/visualization/app/index.html`, load its sample map, and compare the feel with Mindwalk's django map from step 3. One sentence each is enough.
+Open the CodeCharta web studio at `https://codecharta.com/visualization/app/index.html` (address from the CodeCharta README, not opened in the session), load its sample map, and compare the feel with Mindwalk's django map from step 3. One sentence each is enough.
 
 ## What not to do
 
