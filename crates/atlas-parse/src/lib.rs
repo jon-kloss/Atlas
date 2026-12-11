@@ -49,8 +49,12 @@ pub const MAX_NESTING: usize = 2_000;
 
 /// Largest bracket nesting depth in `bytes`, counting `(`, `[` and `{` as
 /// opens and `)`, `]` and `}` as closes (floored at zero). Strings and
-/// comments are not understood, so this can over-count; it never under-counts
-/// real nesting. One pass, no recursion, no allocation.
+/// comments are not understood, so this can over-count: a valid file with
+/// [`MAX_NESTING`] or more unmatched brackets inside strings or comments is
+/// skipped too. Only bracket nesting is guarded: the other deep shapes tried
+/// (nested JSX tags, `a<` chains, `else if` chains, long operator and ternary
+/// chains, 3,000 Python indent levels) did not crash at 60,000 repeats on a
+/// 2 MiB stack. One pass, no recursion, no allocation.
 pub fn max_nesting(bytes: &[u8]) -> usize {
     let (mut depth, mut max) = (0usize, 0usize);
     for &b in bytes {
@@ -76,6 +80,8 @@ pub struct ThreadCtx<'q> {
     /// Wall-clock limit for parsing one file.
     pub timeout: Duration,
     /// Deepest bracket nesting parsed; deeper files are reported `too_deep`.
+    /// This cap is the only guard for callers that do not use [`parse_all`]
+    /// (which also gives its workers an 8 MiB stack); `usize::MAX` removes it.
     pub max_nesting: usize,
 }
 
