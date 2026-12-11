@@ -103,6 +103,10 @@ fn content_security_policy_is_strict() {
         dev,
         &["ipc:", "http://ipc.localhost", "ws://localhost:5173"],
     );
+    assert!(
+        !csp.contains("ws:"),
+        "production CSP has no WebSocket source: {csp}"
+    );
     for policy in [csp, dev] {
         for (name, sources) in csp_directives(policy) {
             if name != "connect-src" {
@@ -122,6 +126,15 @@ fn content_security_policy_is_strict() {
         // The WebSocket input transport is added at run time only when it
         // is selected (#12), never in the file.
         assert!(!policy.contains("127.0.0.1"), "{policy}");
+        let ws: Vec<&str> = policy
+            .split_whitespace()
+            .filter(|t| t.starts_with("ws:") || t.starts_with("wss:"))
+            .collect();
+        assert!(
+            ws.iter()
+                .all(|t| t.trim_end_matches(';') == "ws://localhost:5173"),
+            "no WebSocket source in tauri.conf.json beyond the dev server: {policy}"
+        );
     }
     assert_ne!(
         security["dangerousDisableAssetCspModification"], true,

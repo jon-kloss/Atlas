@@ -409,6 +409,14 @@ pub fn build_report(ctx: &Context, run: &InputRun) -> Report {
          is inconclusive otherwise."
             .into(),
     );
+    if run.transports.iter().any(|t| t.transport == "websocket") {
+        r.notes.push(
+            "websocket: a local socket on 127.0.0.1 is a security surface the SDD does not plan \
+             for (SDD 20). Its numbers are evidence for comparison, not a recommendation; making \
+             it the default needs Jon's sign-off."
+                .into(),
+        );
+    }
     r.notes.push(
         "rtt_half.*: half the page-measured round trip (handler start to reply). An upper-bound \
          estimate of the one-way delay on one clock, given without a verdict."
@@ -710,6 +718,11 @@ mod tests {
         let r = build_report(&ctx, &run_of(t));
         assert_eq!(get(&r, "main_thread_share.websocket").value, 0.0);
         assert!(r.notes[0].contains("picked the event up"), "{}", r.notes[0]);
+        assert!(
+            r.notes
+                .iter()
+                .any(|n| n.contains("security surface the SDD does not plan"))
+        );
         assert_eq!(r.params["buildings"], 1_000_000);
         assert_eq!(r.params["transports"]["websocket"]["timer_step_ms"], 0.005);
         let back: Report = serde_json::from_str(&r.to_json().unwrap()).unwrap();

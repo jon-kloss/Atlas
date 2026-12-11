@@ -18,7 +18,7 @@ cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>]
 
 ## Contents
 
-The schema lives in `crates/atlas-bench/src/report.rs` (`schema_version` 2): commit, suite, host label, start time (UTC), OS, CPU, cores and memory, optional GPU and surface facts, suite parameters, measurements (value, unit, optional budget, optional statistics, verdict, optional error bound) and notes. Percentiles use the nearest-rank method. Verdicts are `pass`, `fail`, `no_budget` and, since version 2, `inconclusive`: a value whose error bound straddles the limit (#12).
+The schema lives in `crates/atlas-bench/src/report.rs` (`schema_version` 2; version 1 files still read, with no error bounds): commit, suite, host label, start time (UTC), OS, CPU, cores and memory, optional GPU and surface facts, suite parameters, measurements (value, unit, optional budget, optional statistics, verdict, optional error bound) and notes. Percentiles use the nearest-rank method. Verdicts are `pass`, `fail`, `no_budget` and, since version 2, `inconclusive`: a value whose error bound straddles the limit (#12).
 
 ## Exit code
 

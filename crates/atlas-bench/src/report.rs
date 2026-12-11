@@ -525,6 +525,26 @@ mod tests {
     }
 
     #[test]
+    fn version_1_reports_still_read() {
+        let v1 = r#"{
+          "schema_version": 1, "atlas_commit": "abc", "suite": "selftest",
+          "host_label": "m1-mac", "started_utc": "2026-12-11T09:30:00Z",
+          "host": {"os_name": "macOS", "os_version": "26", "kernel": "25",
+                   "arch": "arm64", "cpu_brand": "Apple M1", "physical_cores": 8,
+                   "logical_cores": 8, "memory_bytes": 8589934592},
+          "gpu": null, "params": {},
+          "measurements": [{"id": "x", "unit": "ms", "value": 1.0,
+            "budget": {"limit": 4.0, "comparison": "le", "source": "SDD 19"},
+            "stats": null, "verdict": "pass"}],
+          "notes": []
+        }"#;
+        let r: Report = serde_json::from_str(v1).unwrap();
+        assert_eq!(r.schema_version, 1);
+        assert_eq!(r.measurements[0].error, None);
+        assert_eq!(r.measurements[0].verdict, Verdict::Pass);
+    }
+
+    #[test]
     fn error_is_omitted_when_absent_and_kept_when_present() {
         let plain = serde_json::to_string(&Measurement::new("m", "ms", 1.0, None, None)).unwrap();
         assert!(!plain.contains("error"), "{plain}");
