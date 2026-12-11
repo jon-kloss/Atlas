@@ -13,7 +13,7 @@ Accepted gaps (decision 0017) are the integrated-Intel reference rows and all Li
 
 Host labels and roles come from `hosts.toml` in this folder. The labels there (`m1-mac`, `win-6700xt`) are examples that Jon may change; rename the label in `hosts.toml` to match the files, never the files to match the roles.
 
-> **WARNING:** Reports come from 2 different commits (`201e4d03516868c5b4037d12afeed505cb420f13`, `3f0fed1aa152b9f48b3c223a61c8824da2379c70`). Numbers from different commits are not directly comparable; re-run on one commit before judging the gate.
+> **WARNING:** Reports come from 2 different commits (`2c42056ceb9464fd15b37b77db102e344d941986`, `3f0fed1aa152b9f48b3c223a61c8824da2379c70`). Numbers from different commits are not directly comparable; re-run on one commit before judging the gate.
 
 > **Machine note:** Host `m1-mac` (m1-reference) reports 16 GiB of memory; SDD 19 names an M1 MacBook Air with 8 GB. State the difference in the hand-written section on deviations.
 
@@ -40,7 +40,7 @@ Host labels and roles come from `hosts.toml` in this folder. The labels there (`
 
 | Measurement | Machine or system | Budget | Value | Statistics | Status | Detail | Machine facts | Commit | Report |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Forwarded input latency, 99th percentile, `invoke` transport | macOS | at most 4 ms, 10,000 events per kind (SDD 19, decision 0006) | pointer 20.58 ms ± 2.90; wheel 20.65 ms ± 2.90; key 20.72 ms ± 2.90 |  | **FAIL** | layering child | Darwin macOS 26.2 Tahoe, Apple M1 Pro, 8 threads, 16 GiB | `201e4d03516868c5b4037d12afeed505cb420f13` | `m1-mac-input.json` |
+| Forwarded input latency, 99th percentile, `invoke` transport | macOS | at most 4 ms, 10,000 events per kind (SDD 19, decision 0006) | pointer 12.78 ms ± 2.52; wheel 12.71 ms ± 2.52; key 12.74 ms ± 2.52 |  | **FAIL** | layering child | Darwin macOS 26.2 Tahoe, Apple M1 Pro, 8 threads, 16 GiB | `2c42056ceb9464fd15b37b77db102e344d941986` | `m1-mac-input.json` |
 | Forwarded input latency, 99th percentile, `invoke` transport | Windows | at most 4 ms, 10,000 events per kind (SDD 19, decision 0006) |  |  | **MISSING** | no report |  |  |  |
 | Forwarded input latency, 99th percentile, `invoke` transport | Linux | at most 4 ms, 10,000 events per kind (SDD 19, decision 0006) |  |  | missing (accepted for M0, decision 0017) | no Linux desktop |  |  |  |
 | Web layer draws over the map and works | macOS | works (SDD 23.1) | yes, in both layering modes in the dev build (child checked in detail, content reported working). Not checked: panels in the bundled app, moving between displays. If no layering mode works, docked layout is the fallback (SDD 18.8, 24) and Jon decides with the #16 numbers (decision 0016). |  | pass | hand-filled result | host `m1-mac` | `3f0fed1aa152b9f48b3c223a61c8824da2379c70` | `overlay-macos.md` |
@@ -57,9 +57,9 @@ Synthetic events, 99th percentile, budget 4 ms. Only `invoke` is the gate row; t
 
 | Machine | Transport | p99 per kind (verdict) | Report |
 | --- | --- | --- | --- |
-| `m1-mac` | invoke (gate row) | pointer 20.58 ms (FAIL); wheel 20.65 ms (FAIL); key 20.72 ms (FAIL) | `m1-mac-input.json` |
-| `m1-mac` | post-message | pointer 10.05 ms (FAIL); wheel 10.06 ms (FAIL); key 9.97 ms (FAIL) | `m1-mac-input.json` |
-| `m1-mac` | websocket | pointer 11.41 ms (FAIL); wheel 11.36 ms (FAIL); key 11.36 ms (FAIL) | `m1-mac-input.json` |
+| `m1-mac` | invoke (gate row) | pointer 12.78 ms (FAIL); wheel 12.71 ms (FAIL); key 12.74 ms (FAIL) | `m1-mac-input.json` |
+| `m1-mac` | post-message | pointer 10.05 ms (FAIL); wheel 10.02 ms (FAIL); key 9.98 ms (FAIL) | `m1-mac-input.json` |
+| `m1-mac` | websocket | pointer 9.10 ms (INCONCLUSIVE); wheel 9.11 ms (INCONCLUSIVE); key 9.12 ms (INCONCLUSIVE) | `m1-mac-input.json` |
 
 ## Informational (no verdict)
 
@@ -74,14 +74,13 @@ Synthetic events, 99th percentile, budget 4 ms. Only `invoke` is the gate row; t
 | `m1-mac` | index: budget_share | 0.62 ratio | `m1-mac-index-cold.json` |
 | `m1-mac` | index: index_total_s | 27.38 s | `m1-mac-index-warm.json` |
 | `m1-mac` | index: budget_share | 0.61 ratio | `m1-mac-index-warm.json` |
-| `m1-mac` | input: latency.invoke.real.pointer | 4.13 ms (max 4.13) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.post-message.synthetic.pointer | 10.05 ms (max 14.27) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.post-message.synthetic.wheel | 10.06 ms (max 14.40) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.post-message.synthetic.key | 9.97 ms (max 14.64) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.websocket.real.pointer | 6.00 ms (max 6.00) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.websocket.synthetic.pointer | 11.41 ms (max 34.40) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.websocket.synthetic.wheel | 11.36 ms (max 34.40) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.websocket.synthetic.key | 11.36 ms (max 34.40) | `m1-mac-input.json` |
+| `m1-mac` | input: latency.invoke.real.pointer | 1.95 ms (max 1.95) | `m1-mac-input.json` |
+| `m1-mac` | input: latency.post-message.synthetic.pointer | 10.05 ms (max 14.24) | `m1-mac-input.json` |
+| `m1-mac` | input: latency.post-message.synthetic.wheel | 10.02 ms (max 14.99) | `m1-mac-input.json` |
+| `m1-mac` | input: latency.post-message.synthetic.key | 9.98 ms (max 14.40) | `m1-mac-input.json` |
+| `m1-mac` | input: latency.websocket.synthetic.pointer | 9.10 ms (max 23.46) | `m1-mac-input.json` |
+| `m1-mac` | input: latency.websocket.synthetic.wheel | 9.11 ms (max 28.46) | `m1-mac-input.json` |
+| `m1-mac` | input: latency.websocket.synthetic.key | 9.12 ms (max 28.46) | `m1-mac-input.json` |
 
 ## Docked layout (hand-filled, not a required row)
 
@@ -98,11 +97,13 @@ Reports read:
 - m1-mac-frame.json (host `m1-mac`, suite `frame`, started 2026-12-11T15:03:45Z, commit `3f0fed1aa152b9f48b3c223a61c8824da2379c70`)
 - m1-mac-index-cold.json (host `m1-mac`, suite `index`, started 2026-12-11T15:07:29Z, commit `3f0fed1aa152b9f48b3c223a61c8824da2379c70`)
 - m1-mac-index-warm.json (host `m1-mac`, suite `index`, started 2026-12-11T15:08:29Z, commit `3f0fed1aa152b9f48b3c223a61c8824da2379c70`)
-- m1-mac-input.json (host `m1-mac`, suite `input`, started 2026-12-11T16:07:29Z, commit `201e4d03516868c5b4037d12afeed505cb420f13`)
+- m1-mac-input.json (host `m1-mac`, suite `input`, started 2026-12-11T16:56:11Z, commit `2c42056ceb9464fd15b37b77db102e344d941986`)
 
 Reports ignored (they fill no row):
 
 - m1-mac-input-no-vsync.json (diagnostic input run: no-vsync; not a gate run)
+- m1-mac-input-thread-r120-nocatchup.json (diagnostic input run: thread, r120, nocatchup; not a gate run)
+- m1-mac-input-thread.json (diagnostic input run: thread; not a gate run)
 <!-- gate:end -->
 
 ## What was not verified
