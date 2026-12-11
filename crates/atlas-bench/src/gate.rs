@@ -594,6 +594,7 @@ const KINDS: [&str; 3] = ["pointer", "wheel", "key"];
 /// and no lost event.
 fn judge_input(report: &Report) -> Outcome {
     let mut status = Status::Pass;
+    let mut lost_failed = false;
     let mut values = Vec::new();
     let mut details = Vec::new();
     for kind in KINDS {
@@ -618,6 +619,7 @@ fn judge_input(report: &Report) -> Outcome {
             }
             Some(m) if m.value != 0.0 => {
                 status = worst(status, Status::Fail);
+                lost_failed = true;
                 details.push(format!("{id} = {}: events were lost", m.value));
             }
             Some(_) => {}
@@ -626,14 +628,20 @@ fn judge_input(report: &Report) -> Outcome {
     for m in &report.measurements {
         if m.id.starts_with("lost.invoke.real.") && m.value != 0.0 {
             status = worst(status, Status::Fail);
+            lost_failed = true;
             details.push(format!("{} = {}: events were lost", m.id, m.value));
         }
     }
     // Decision 0026: a run whose gate transport was measured with the window
-    // hidden or covered shows WebKit's throttling, not the shell: not valid,
-    // neither pass nor fail, whatever its numbers say.
+    // hidden or covered shows WebKit's throttling, not the shell: its
+    // latencies give no verdict (not valid). Lost events stay a failure: an
+    // event that never arrived is wrong however the window was placed.
     if crate::suites::input::has_window_warning(report, "invoke") {
-        status = Status::NotValid;
+        status = if lost_failed {
+            Status::Fail
+        } else {
+            Status::NotValid
+        };
         details.insert(
             0,
             "the window was hidden or covered during the invoke measurement (report WARNING; \
@@ -945,7 +953,21 @@ pub fn build(inputs: &Inputs) -> Gate {
             }
             (Want::Input, Place::Os(os)) => {
                 let cands = by_suite(inputs_c, "input", |l| Os::of(&l.report) == os);
-                let (used, others) = newest(cands);
+                let (first, mut others) = newest(cands);
+                // As for the frame rows: a newer report that is not valid
+                // (for instance a hidden-window run, decision 0026) must not
+                // hide an older one that gave a verdict.
+                let mut used = first;
+                if let Some(f) = first
+                    && judge_input(&f.report).status == Status::NotValid
+                    && let Some(i) = others
+                        .iter()
+                        .position(|l| judge_input(&l.report).status != Status::NotValid)
+                {
+                    let better = others.remove(i);
+                    others.insert(0, f);
+                    used = Some(better);
+                }
                 let o = used.map_or_else(
                     || Outcome::new(Status::Missing, "no report"),
                     |l| judge_input(&l.report),

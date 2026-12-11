@@ -717,3 +717,61 @@ fn a_hidden_window_input_run_is_not_valid() {
     other.notes.push(warn("websocket"));
     assert_eq!(row_status("hidden-other", &other).0, Status::Pass);
 }
+
+/// Decision 0026 does not excuse lost events, and a newer hidden-window run
+/// does not hide an older valid one.
+#[test]
+fn a_hidden_window_run_keeps_lost_events_and_does_not_hide_a_valid_run() {
+    use atlas_bench::suites::input::window_warning_prefix;
+    let warn = format!(
+        "{}39% of render passes were skipped.",
+        window_warning_prefix("invoke")
+    );
+
+    // Lost events with the warning: still a failure.
+    let d = dir("hidden-lost");
+    let mut lost = input("m1-mac", "macOS", 1.0, 0.1, "aaa");
+    for m in &mut lost.measurements {
+        if m.id == "lost.invoke.synthetic.key" {
+            m.value = 5.0;
+        }
+    }
+    lost.notes.push(warn.clone());
+    put(&d, "m1-mac-input.json", &lost);
+    assert_eq!(
+        row(&build(&d), "Forwarded input", "macOS").status,
+        Status::Fail
+    );
+
+    // An older clean run and a newer hidden-window run: the clean one counts.
+    let d = dir("hidden-newer");
+    let mut older = input("m1-mac", "macOS", 1.0, 0.1, "aaa");
+    older.started_utc = "2026-12-11T10:00:00Z".into();
+    put(&d, "m1-mac-input-old.json", &older);
+    let mut newer = input("m1-mac", "macOS", 9.6, 2.7, "aaa");
+    newer.started_utc = "2026-12-12T10:00:00Z".into();
+    newer.notes.push(warn);
+    put(&d, "m1-mac-input.json", &newer);
+    let g = build(&d);
+    let r = row(&g, "Forwarded input", "macOS");
+    assert_eq!(r.status, Status::Pass);
+    assert_eq!(r.source, "m1-mac-input-old.json");
+    assert_eq!(r.superseded.len(), 1);
+
+    // A hidden-window run alone is not valid.
+    let d = dir("hidden-alone");
+    put(&d, "m1-mac-input.json", &newer_alone());
+    assert_eq!(
+        row(&build(&d), "Forwarded input", "macOS").status,
+        Status::NotValid
+    );
+}
+
+fn newer_alone() -> Report {
+    let mut r = input("m1-mac", "macOS", 9.6, 2.7, "aaa");
+    r.notes.push(format!(
+        "{}39% of render passes were skipped.",
+        atlas_bench::suites::input::window_warning_prefix("invoke")
+    ));
+    r
+}

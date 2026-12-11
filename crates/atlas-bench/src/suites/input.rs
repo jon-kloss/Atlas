@@ -607,7 +607,10 @@ pub const SKIPPED_SHARE_WARN: f64 = 0.02;
 
 /// A loud note when the window was probably not in front while `t` ran:
 /// passes skipped (occluded, time-outs) above [`SKIPPED_SHARE_WARN`], or the
-/// page reported itself hidden. Informational: verdicts are unchanged.
+/// page reported itself hidden. The report's verdicts are unchanged, but the
+/// gate reads an `invoke` run with this note as not valid (decision 0026)
+/// through [`has_window_warning`]: keep the note starting with
+/// [`window_warning_prefix`].
 #[must_use]
 pub fn window_warning(t: &TransportRun) -> Option<String> {
     let called = t
