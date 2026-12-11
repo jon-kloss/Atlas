@@ -47,7 +47,9 @@ impl RepoPath {
         self.0.is_empty()
     }
 
-    /// The path below `root` on this system.
+    /// The path below `root` on this system. On Windows a `\` byte inside a
+    /// segment (legal on Unix, never in a Windows file name) becomes a
+    /// separator; such a file cannot be checked out on Windows anyway.
     pub fn to_os(&self, root: &Path) -> PathBuf {
         if self.is_root() {
             return root.to_path_buf();
@@ -77,6 +79,9 @@ impl RepoPath {
 
     /// This path with one more segment.
     pub fn join(&self, segment: &[u8]) -> Result<RepoPath> {
+        if segment.is_empty() {
+            return Err(invalid(&self.0, "joined with an empty segment"));
+        }
         if segment.contains(&b'/') {
             return Err(invalid(segment, "segment contains '/'"));
         }
@@ -132,8 +137,13 @@ impl TryFrom<&[u8]> for RepoPath {
 }
 
 impl Serialize for RepoPath {
+    /// Human-readable formats get a string when the path is valid UTF-8
+    /// and bytes otherwise; binary formats always get bytes.
     fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        s.serialize_bytes(&self.0)
+        match std::str::from_utf8(&self.0) {
+            Ok(text) if s.is_human_readable() => s.serialize_str(text),
+            _ => s.serialize_bytes(&self.0),
+        }
     }
 }
 
@@ -194,18 +204,61 @@ fn validate(bytes: &[u8]) -> Result<()> {
 }
 
 /// The bytes of an OS path, as compared by Atlas: the raw bytes on Unix;
-/// elsewhere the OS encoding (WTF-8 on Windows) with `\` turned into `/`.
+/// WTF-8 built from the UTF-16 units on Windows, with `\` turned into `/`;
+/// UTF-8 (lossy) elsewhere.
+#[cfg(unix)]
 pub fn os_path_bytes(p: &Path) -> Cow<'_, [u8]> {
-    let raw = p.as_os_str().as_encoded_bytes();
-    if cfg!(windows) && raw.contains(&b'\\') {
-        Cow::Owned(
-            raw.iter()
-                .map(|b| if *b == b'\\' { b'/' } else { *b })
-                .collect(),
-        )
-    } else {
-        Cow::Borrowed(raw)
+    use std::os::unix::ffi::OsStrExt;
+    Cow::Borrowed(p.as_os_str().as_bytes())
+}
+
+/// See the Unix version. Built from `encode_wide`, not from
+/// `as_encoded_bytes`, whose encoding the standard library leaves
+/// unspecified: ids must not change with the toolchain.
+#[cfg(windows)]
+pub fn os_path_bytes(p: &Path) -> Cow<'_, [u8]> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = p.as_os_str().encode_wide().collect();
+    Cow::Owned(wide_to_wtf8(&wide))
+}
+
+/// See the Unix version.
+#[cfg(not(any(unix, windows)))]
+pub fn os_path_bytes(p: &Path) -> Cow<'_, [u8]> {
+    match p.to_string_lossy() {
+        Cow::Borrowed(s) => Cow::Borrowed(s.as_bytes()),
+        Cow::Owned(s) => Cow::Owned(s.into_bytes()),
     }
+}
+
+/// Encodes UTF-16 units as WTF-8 (a lone surrogate takes the 3-byte form),
+/// `\` becoming `/`. The inverse of [`wtf8_to_wide`].
+#[cfg(any(windows, test))]
+fn wide_to_wtf8(wide: &[u16]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(wide.len());
+    for r in char::decode_utf16(wide.iter().copied()) {
+        let cp = match r {
+            Ok('\\') => u32::from('/'),
+            Ok(c) => u32::from(c),
+            Err(e) => u32::from(e.unpaired_surrogate()),
+        };
+        match cp {
+            0..=0x7f => out.push(cp as u8),
+            0x80..=0x7ff => out.extend([0xc0 | (cp >> 6) as u8, 0x80 | (cp & 0x3f) as u8]),
+            0x800..=0xffff => out.extend([
+                0xe0 | (cp >> 12) as u8,
+                0x80 | ((cp >> 6) & 0x3f) as u8,
+                0x80 | (cp & 0x3f) as u8,
+            ]),
+            _ => out.extend([
+                0xf0 | (cp >> 18) as u8,
+                0x80 | ((cp >> 12) & 0x3f) as u8,
+                0x80 | ((cp >> 6) & 0x3f) as u8,
+                0x80 | (cp & 0x3f) as u8,
+            ]),
+        }
+    }
+    out
 }
 
 #[cfg(unix)]
@@ -322,8 +375,9 @@ mod tests {
         let back = RepoPath::from_rel_os(os.strip_prefix("/repo").unwrap()).unwrap();
         assert_eq!(back, rp);
         assert_eq!(rp.display().to_string(), "dir/caf\u{fffd}.rs");
-        // serde keeps the bytes.
+        // JSON keeps the bytes, as a byte array since they are not UTF-8.
         let j = serde_json::to_string(&rp).unwrap();
+        assert!(j.starts_with('['), "{j}");
         assert_eq!(serde_json::from_str::<RepoPath>(&j).unwrap(), rp);
     }
 
@@ -363,6 +417,7 @@ mod tests {
         assert!(p("a").join(b"..").is_err());
         assert!(p("a").join(b"b/c").is_err());
         assert!(p("a").join(b"").is_err());
+        assert!(RepoPath::root().join(b"").is_err());
         assert!(x.starts_with(&p("a/b")));
         assert!(x.starts_with(&x));
         assert!(x.starts_with(&RepoPath::root()));
@@ -380,9 +435,37 @@ mod tests {
     }
 
     #[test]
+    fn serde_forms() {
+        use serde_test::{Configure, Token, assert_de_tokens, assert_tokens};
+        let x = p("a/\u{e9}");
+        assert_tokens(&x.clone().readable(), &[Token::Str("a/\u{e9}")]);
+        assert_tokens(&x.clone().compact(), &[Token::Bytes("a/\u{e9}".as_bytes())]);
+        let raw = RepoPath::from_bytes(&b"a/\xff"[..]).unwrap();
+        assert_tokens(&raw.clone().readable(), &[Token::Bytes(b"a/\xff")]);
+        assert_de_tokens(
+            &raw.readable(),
+            &[
+                Token::Seq { len: Some(3) },
+                Token::U8(b'a'),
+                Token::U8(b'/'),
+                Token::U8(0xff),
+                Token::SeqEnd,
+            ],
+        );
+        // Non-UTF-8 through JSON, on every platform.
+        let j = serde_json::to_string(&RepoPath::from_bytes(&b"a/\xff"[..]).unwrap()).unwrap();
+        assert_eq!(j, "[97,47,255]");
+        assert_eq!(
+            serde_json::from_str::<RepoPath>(&j).unwrap().as_bytes(),
+            b"a/\xff"
+        );
+    }
+
+    #[test]
     fn serde_round_trip_and_validation() {
         let x = p("src/main.rs");
         let j = serde_json::to_string(&x).unwrap();
+        assert_eq!(j, "\"src/main.rs\"");
         assert_eq!(serde_json::from_str::<RepoPath>(&j).unwrap(), x);
         assert_eq!(
             serde_json::from_str::<RepoPath>("\"src/main.rs\"").unwrap(),
@@ -390,6 +473,21 @@ mod tests {
         );
         assert!(serde_json::from_str::<RepoPath>("\"../x\"").is_err());
         assert!(serde_json::from_str::<RepoPath>("[47,97]").is_err());
+    }
+
+    #[test]
+    fn wide_to_wtf8_encoding_and_round_trip() {
+        let e = |s: &[u16]| wide_to_wtf8(s);
+        assert_eq!(e(&[0x61, 0x5c, 0x62]), b"a/b");
+        assert_eq!(e(&[0xe9]), "\u{e9}".as_bytes());
+        assert_eq!(e(&[0xd83d, 0xde00]), "\u{1f600}".as_bytes());
+        assert_eq!(e(&[0xd800]), b"\xed\xa0\x80");
+        for wide in [
+            &[0x61u16, 0xe9, 0x65e5][..],
+            &[0xd83d, 0xde00, 0xdc00, 0x41],
+        ] {
+            assert_eq!(wtf8_to_wide(&wide_to_wtf8(wide)), wide);
+        }
     }
 
     #[test]

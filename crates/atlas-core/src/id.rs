@@ -91,11 +91,11 @@ impl fmt::Debug for NodeId {
 impl FromStr for NodeId {
     type Err = AtlasError;
 
-    /// Exactly 16 hex digits, either case.
+    /// Exactly 16 lower-case hex digits, the form `Display` writes.
     fn from_str(s: &str) -> Result<NodeId> {
-        if s.len() != 16 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if s.len() != 16 || !s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             return Err(AtlasError::Invalid(format!(
-                "node id {s:?} is not 16 hex digits"
+                "node id {s:?} is not 16 lower-case hex digits"
             )));
         }
         u64::from_str_radix(s, 16)
@@ -242,8 +242,8 @@ mod tests {
         assert_eq!(id.to_string(), "00abcdef01234567");
         assert_eq!(format!("{id:?}"), "NodeId(00abcdef01234567)");
         assert_eq!("00abcdef01234567".parse::<NodeId>().unwrap(), id);
-        assert_eq!("00ABCDEF01234567".parse::<NodeId>().unwrap(), id);
         for bad in [
+            "00ABCDEF01234567",
             "",
             "abc",
             "00abcdef012345678",
@@ -255,11 +255,35 @@ mod tests {
     }
 
     #[test]
-    fn serde_round_trip() {
+    fn serde_human_readable_form() {
+        // Above 2^53: a JavaScript number would lose the low bits.
+        let id = NodeId((1 << 53) + 1);
+        let j = serde_json::to_string(&id).unwrap();
+        assert_eq!(j, "\"0020000000000001\"");
+        assert_eq!(serde_json::from_str::<NodeId>(&j).unwrap(), id);
         let id = NodeId(u64::MAX - 1);
         let j = serde_json::to_string(&id).unwrap();
         assert_eq!(j, "\"fffffffffffffffe\"");
         assert_eq!(serde_json::from_str::<NodeId>(&j).unwrap(), id);
-        assert!(serde_json::from_str::<NodeId>("18446744073709551614").is_err());
+        for bad in [
+            "18446744073709551614",
+            "\"FFFFFFFFFFFFFFFE\"",
+            "\"fffe\"",
+            "\" fffffffffffffffe\"",
+        ] {
+            assert!(serde_json::from_str::<NodeId>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn serde_both_forms_through_tokens() {
+        use serde_test::{Configure, Token, assert_de_tokens_error, assert_tokens};
+        let id = NodeId((1 << 53) + 1);
+        assert_tokens(&id.readable(), &[Token::Str("0020000000000001")]);
+        assert_tokens(&id.compact(), &[Token::U64((1 << 53) + 1)]);
+        assert_de_tokens_error::<serde_test::Readable<NodeId>>(
+            &[Token::Str("0020000000000ABC")],
+            "invalid: node id \"0020000000000ABC\" is not 16 lower-case hex digits",
+        );
     }
 }
