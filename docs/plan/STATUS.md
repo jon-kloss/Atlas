@@ -72,6 +72,7 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 ## Last decisions
 
 - 2026-12-11: decisions 0001 to 0015 (see `docs/decisions/`).
+- 2026-12-11: decision 0023 (provisional, orchestrator): MPL-2.0 exceptions for five crates Tauri needs; Jon to confirm.
 - 2026-12-11: no session may prompt Jon for permission; Haiku banned for sessions (addition to decision 0019).
 - 2026-12-11: decision 0022: sessions keep output short; merge keeper and bug sessions report only READY, problems, or a short completion. Put this in every brief.
 - 2026-12-11: decision 0021: bug lane (fresh session per bug, hourly sweep) at Jon's request.
