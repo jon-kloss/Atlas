@@ -23,6 +23,7 @@ Jon owns the product. The **orchestrator** session plans, assigns, reviews and m
 7. **Stay in scope.** A session works on its story and nothing else. A needed change outside the story is raised, not made.
 8. **Write things down.** Context does not survive. Decisions, state and plans live in files and issues.
 9. **Never wait for Jon.** No session except the orchestrator asks Jon anything or waits for a human. Every question, sign-off request and blocker goes to the orchestrator, which answers (decision 0019). If you would otherwise stop and ask a person, send the orchestrator a message and carry on with whatever does not depend on the answer.
+10. **Keep output short.** Nobody reads your working output and it costs tokens. Do not narrate, restate command output or summarise what you are about to do. Message the orchestrator only with what it needs to act: a real sign-off request, a blocker, or the final report. Never trim honesty: failures and anything not verified are always reported (decision 0022).
 
 ## Repo layout
 
@@ -68,6 +69,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Format check | `cargo fmt --all -- --check` | yes |
 | Licence check | `cargo deny check` | yes |
 | Benchmarks | `cargo run --release -p atlas-bench -- <suite> --host-label <label> [--out <dir>]` | yes (`selftest` only; real suites come with #8, #10, #12, #14) |
+| Test repositories | `cargo run --release -p atlas-testrepos -- fetch [name...] [--all] [--dir <path>]`; also `list`, `verify-pins`. Manifest: `testdata/repos.toml`. Default folder: `$ATLAS_TEST_REPOS`, else the OS cache folder; never inside the repo | yes |
 
 ## Conventions
 
@@ -96,6 +98,8 @@ Whoever adds or changes a command updates this table in the same pull request.
 **Functional test session:** builds the latest `main` from scratch, runs the suite, exercises each merged story as a user would, tries bad input, and sends one TEST REPORT. It does not fix code.
 
 **Merge-keeper session** (decision 0018): keeps open story pull requests up to date with `main` by merging `main` in (never rebasing or force-pushing), resolves conflicts in shared configuration files, checks CI, and tells the orchestrator when a pull request is READY TO MERGE. It never merges and does not touch story logic. If it pushes a merge commit to your branch while you are still working, pull before you push.
+
+**Bug-fix session** (decision 0021): one at a time, a fresh session per bug, only for issues labelled `type:bug`. Reproduce first, make the smallest fix, add a regression test, then follow steps 6 to 8 of the implementation workflow.
 
 **Message formats** (short, structured):
 

@@ -26,6 +26,7 @@ Sessions have no GPU and no display, so these need your machines. I will add exa
 
 | When | What | Status |
 | --- | --- | --- |
+| Any time (optional, 1 minute per machine) | Run `cargo run --release -p atlas-bench -- selftest --host-label <label>` on each machine and check the JSON it writes under `docs/reports/m0/` names your OS, CPU and memory correctly. Nobody has seen a macOS or Windows report yet | Ready now |
 | After #6 merges | Run the renderer viewer on the M1 Mac and the Windows PC and say whether you see the demo city and the controls work | Waiting for #6 |
 | After #8 merges | Run the frame-rate benchmark on both machines | Waiting for #8 |
 | After #10 merges | Fetch the pinned `linux` checkout and run the index benchmark, cold and warm, on both machines | Waiting for #10 |

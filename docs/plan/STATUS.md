@@ -18,21 +18,24 @@ Last updated: 2026-12-11
 
 | Story | Session | Model | Branch | Started |
 | --- | --- | --- | --- | --- |
-| #3 Benchmark harness | `session_014AC4REBExkmTgu8PERPZH4` | sonnet | `story/3-bench-harness` | 2026-12-11 |
+| #4 Test-repository fetcher | `session_014AC4RA2UFsxnb7Y2KZP7kX` | sonnet | `story/4-test-repo-fetcher` | 2026-12-11 |
 | #5 Synthetic city | `session_014AC4RCGomhBfthqHBNFgRM` | sonnet | `story/5-synthetic-city` | 2026-12-11 |
 | #6 Renderer core | `session_014AC4RCRAZzF9fB9VZBpVmy` | opus | `story/6-renderer-core` | 2026-12-11 |
 
-Functional test session: `session_014AC4RDGf7tX23q11ahWChY` (sonnet). Batch 1 (#2 at 0043753): PASS, no bugs. Two observations to fold into a later infra change: AGENTS.md commands omit `--locked` that CI uses; the cargo-deny action does not pin the cargo-deny version.
+Functional testing (decision 0020: a fresh session per batch, titled `Atlas test: #N ...`, archived after its report). No test session is running. Batch 1 (#2 at 0043753): PASS, no bugs. Batch 2 (#3 at 09d589b): PASS on Linux; one minor bug filed as #20 (unbounded label echoed in an error); Windows CI on 09d589b was still running when checked, confirm it at the next check. Tester session archived.
 
 Merge keeper: `session_014AC4RADZFphwGCq72b5tkw` (sonnet), decision 0018. Message it after every STORY COMPLETE and every merge; it also sweeps hourly through a scheduled task. It reports READY TO MERGE; the orchestrator still reviews and merges.
+
+Bug lane (decision 0021): one fresh bug-fix session at a time, beside the three story sessions. Current: #20 in `session_014AC4RCvxTDqwdatCKozvGs` (haiku), branch `story/20-bound-label-error`. An hourly scheduled task ("Atlas bug lane sweep") wakes the orchestrator to start the next unassigned ready bug.
 
 ## Merged
 
 - #2 Workspace scaffold, licence, CI: PR #17, squash-merged 2026-12-11 as 0043753. CI green on three systems plus licence check. Review: five nits, four fixed, one declined with reason (toolchain version in two places).
+- #3 Benchmark harness and report format: PR #18, squash-merged 2026-12-11 as 09d589b. CI green on three systems. Review: one important and seven nits, all fixed. Not verified by anyone: the contents of the macOS and Windows selftest reports (CI artifacts could not be downloaded from a session). Sent to the tester as batch 2.
 
 ## Ready, not started
 
-- #4 Test-repository fetcher and #9 File walk: start as slots free up (three implementation sessions at most).
+- #9 File walk: start when a slot frees (three implementation sessions at most). #11 takes priority as soon as #6 merges.
 
 ## Waiting on Jon
 
@@ -53,6 +56,7 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 
 ## How sessions are run here
 
+- Session titles always name the ticket (`Atlas #N: short title`); set the title when assigning. Archive a story session as soon as its pull request is merged, and a test session as soon as it has reported. Never give a session a second ticket (decision 0020). Archived so far: the #2 and #3 story sessions.
 - Sub-sessions are cloud sessions created by the orchestrator, one story each, on the model in the story's `model:` label, each with its own fresh clone (this meets the handoff's "isolated worktree" contract). They report back with messages in the formats in `AGENTS.md`.
 - Watch for sessions that claim to have read everything within seconds of starting (the #2 session did; it redid the reading when challenged). The brief now says to read first.
 - Sessions have no GPU and no display. Every gate number comes from Jon's machines through report files in `docs/reports/m0/`.
@@ -60,6 +64,9 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 ## Last decisions
 
 - 2026-12-11: decisions 0001 to 0015 (see `docs/decisions/`).
+- 2026-12-11: decision 0022: sessions keep output short; merge keeper and bug sessions report only READY, problems, or a short completion. Put this in every brief.
+- 2026-12-11: decision 0021: bug lane (fresh session per bug, hourly sweep) at Jon's request.
+- 2026-12-11: decision 0020: session titles match their ticket; fresh session per story and per test batch; archive when done.
 - 2026-12-11: decision 0019: sessions never wait for Jon; the orchestrator answers with best effort, logs assumptions in QUESTIONS.md, and goes to Jon only with no basis for an answer.
 - 2026-12-11: decision 0018: merge-keeper session added at Jon's request.
 - 2026-12-11: SIGN-OFF #5 approved: SDD 4.3 formula as written (10.7% free), not the "12%" sentence; queued as QUESTIONS item 9.

@@ -20,6 +20,7 @@ The single record of what blocks what. Mirrored in each issue under "Dependencie
 | #13 | Compositing self-test and docked layout | #11 | #15 | opus | M |
 | #14 | Frame capture inside the shell (gate) | #8, #11 | #15 | sonnet | S |
 | #15 | M0 gate report (gate) | #8, #10, #12, #13, #14, #16 | none | sonnet | S |
+| #20 | Bug: atlas-bench echoes an unbounded host label | none | none | haiku | S |
 | #16 | Renderer in the webview: WebAssembly comparison (gate, informational) | #8, #11 | #15 | opus | L |
 
 ```mermaid
