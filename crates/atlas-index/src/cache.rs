@@ -34,6 +34,12 @@ impl StoreCache {
         let reader = store
             .file_path()
             .and_then(|p| Store::open_read_only(&p).ok())
+            .inspect(|s| {
+                // A lookup waits for a writer's checkpoint instead of missing.
+                let _ = s
+                    .raw_connection()
+                    .busy_timeout(std::time::Duration::from_secs(5));
+            })
             .map(Mutex::new);
         StoreCache {
             reader,

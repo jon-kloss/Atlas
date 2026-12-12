@@ -512,11 +512,12 @@ fn run(
         cancel,
     )?;
 
-    if opts.parse_cache {
-        prune(store, now_secs())?;
-    }
     if let Some(head) = head {
         store.write(|tx| tx.set_meta(meta_key::LAST_INDEXED_COMMIT, &hex(&head)))?;
+    }
+    if opts.parse_cache {
+        // Housekeeping: a failure here must not fail a finished index.
+        let _ = prune(store, now_secs());
     }
     sum.total_ms = ms(started);
     Ok(sum)

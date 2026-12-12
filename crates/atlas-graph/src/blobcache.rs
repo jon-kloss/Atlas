@@ -98,13 +98,14 @@ impl WriteTx<'_> {
         Ok(())
     }
 
-    /// Mark entries as used at `now`.
+    /// Mark entries as used at `now`. A row used within the last day is left
+    /// alone: rewriting `last_used` rewrites the whole payload record.
     pub fn cache_touch(&mut self, keys: &[([u8; 32], Lang)], now: i64) -> Result<()> {
         let mut st = self
             .tx
             .prepare_cached(
                 "UPDATE parse_cache SET last_used = ?3 \
-                 WHERE content_hash = ?1 AND lang = ?2 AND last_used < ?3",
+                 WHERE content_hash = ?1 AND lang = ?2 AND last_used < ?3 - 86400",
             )
             .map_err(db_err)?;
         for (hash, lang) in keys {

@@ -26,7 +26,7 @@ pub const FORMAT: u8 = 1;
 const NO_PARENT: u32 = u32::MAX;
 const TRAILER: usize = 8;
 /// Smallest encoded symbol: two empty strings and every fixed field.
-const MIN_SYMBOL: usize = 4 + 4 + 1 + 4 + 4 * 2 + 8 + 8 + 8 + 1 + 1 + 1 + 2;
+const MIN_SYMBOL: usize = 4 + 4 + 1 + 4 + 4 * 2 + 8 + 8 + 8 + 1 + 1 + 2;
 
 /// What a cached parse is looked up by: the BLAKE3 of the file's bytes, the
 /// language (the same bytes parse differently as `.ts` and `.tsx`) and the

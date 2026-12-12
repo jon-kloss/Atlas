@@ -113,6 +113,28 @@ fn memory_cache_keys() {
 }
 
 #[test]
+fn smallest_symbol_round_trips() {
+    use atlas_core::SymbolKind;
+    let mut fp = FileParse::default();
+    fp.symbols.push(atlas_parse::Symbol {
+        name: String::new(),
+        qualified: String::new(),
+        kind: SymbolKind::Function,
+        parent: None,
+        start_line: 0,
+        end_line: 0,
+        bytes: (0, 0),
+        sig: (0, 0),
+        sig_lines: (0, 0),
+        doc: None,
+        exported: false,
+        test: false,
+        ordinal: 0,
+    });
+    assert_eq!(FileParse::decode(&encoded(&fp)), Some(fp));
+}
+
+#[test]
 fn timeouts_are_not_cached() {
     let mut fp = FileParse::default();
     fp.outcome.timed_out = true;
