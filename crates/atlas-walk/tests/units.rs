@@ -414,14 +414,22 @@ fn every_manifest_kind_caps_the_name() {
     assert!(name.len() <= MAX_NAME_BYTES);
 }
 
-/// Path of a built example, found beside the test executable.
+/// Builds an example and returns its executable, as cargo reports it (the
+/// build folder is configurable, so no path is guessed).
 fn example(name: &str) -> std::path::PathBuf {
-    let mut p = std::env::current_exe().unwrap();
-    p.pop();
-    p.pop();
-    p.push("examples");
-    p.push(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    p
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let out = std::process::Command::new(cargo)
+        .args(["build", "-q", "-p", "atlas-walk", "--example", name])
+        .args(["--message-format", "json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "cannot build example {name}");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v["reason"] == "compiler-artifact" && v["target"]["name"] == name)
+        .find_map(|v| v["executable"].as_str().map(std::path::PathBuf::from))
+        .unwrap_or_else(|| panic!("cargo reported no executable for {name}"))
 }
 
 #[test]
@@ -432,15 +440,6 @@ fn examples_reject_a_missing_folder() {
     fs::write(&file, "x").unwrap();
     for ex in ["units", "walk", "detect_report"] {
         let bin = example(ex);
-        if !bin.exists() {
-            // `cargo test --test units` alone does not build examples.
-            let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-            let st = std::process::Command::new(cargo)
-                .args(["build", "-q", "-p", "atlas-walk", "--example", ex])
-                .status()
-                .unwrap();
-            assert!(st.success() && bin.exists(), "cannot build example {ex}");
-        }
         for bad in [&missing, &file] {
             let o = std::process::Command::new(&bin).arg(bad).output().unwrap();
             assert!(!o.status.success(), "{ex} accepted {bad:?}");
