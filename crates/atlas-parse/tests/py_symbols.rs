@@ -201,3 +201,24 @@ fn huge_literal_constant() {
     assert_eq!(fp.symbols.len(), 1);
     assert_eq!(fp.symbols[0].kind, SymbolKind::Constant);
 }
+
+#[test]
+fn review_cases() {
+    let q = |src: &str| extract_as(Lang::Python, src.as_bytes());
+    let fp =
+        q("def make():\n    class H:\n        def run(self): ...\n        def test_x(self): ...\n");
+    assert!(
+        fp.symbols
+            .iter()
+            .filter(|s| s.name != "make")
+            .all(|s| !s.exported && !s.test)
+    );
+    let fp =
+        q("__all__ = ['\\tfoo', b'bar', 'baz']\ndef foo(): ...\ndef bar(): ...\ndef baz(): ...\n");
+    let e: Vec<_> = fp.symbols.iter().map(|s| s.exported).collect();
+    assert_eq!(e, [false, false, true]);
+    let fp =
+        q("__all__ = ['a']\n__all__ += helper.names\ndef a(): ...\ndef _b(): ...\ndef c(): ...\n");
+    let e: Vec<_> = fp.symbols.iter().map(|s| s.exported).collect();
+    assert_eq!(e, [true, false, true]);
+}

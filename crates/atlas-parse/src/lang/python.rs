@@ -13,6 +13,7 @@
 //!   not start with an underscore. A member of a class (method or nested
 //!   class): the name does not start with an underscore, or is a dunder
 //!   name. Anything nested in a function is not exported.
+//! - A single upper-case letter (`T = TypeVar("T")`) is a constant too.
 //! - `test`: a function or method named `test_*` that is not nested in a
 //!   function, and a class named `Test*` with everything inside it.
 //! - The file's test marker is an import of `pytest`, `unittest`, `nose` or
@@ -42,6 +43,8 @@ const TEST_MODULES: &[&str] = &["pytest", "unittest", "nose", "hypothesis"];
 
 /// Stands in `exported_names` for "the module assigns a literal to `__all__`".
 const ALL_MARKER: &str = "\0__all__";
+/// Stands in for "some `__all__` assignment is not a literal list or tuple".
+const DYNAMIC_ALL: &str = "\0__all__dynamic";
 
 /// The bare definition inside a decorated one is covered by the wrapper.
 fn skip(def: Node<'_>, _kind: SymbolKind, _src: &[u8]) -> bool {
@@ -69,10 +72,12 @@ fn decorate(def: Node<'_>, src: &[u8], sym: &mut Symbol, file: &mut FileState) {
     // Nearest enclosing definition, and whether any enclosing class is a test class.
     let mut nearest: Option<&'static str> = None;
     let mut in_test_class = false;
+    let mut in_function = false;
     let mut up = def.parent();
     while let Some(p) = up {
         match p.kind() {
             "function_definition" => {
+                in_function = true;
                 nearest.get_or_insert("function");
             }
             "class_definition" => {
@@ -92,14 +97,18 @@ fn decorate(def: Node<'_>, src: &[u8], sym: &mut Symbol, file: &mut FileState) {
         sym.kind = SymbolKind::Method;
     }
     sym.exported = match nearest {
-        Some("function") => false,
+        _ if in_function => false,
         Some(_) => is_dunder(&sym.name) || !sym.name.starts_with('_'),
-        None if file.exported_names.contains(ALL_MARKER) => file.exported_names.contains(&sym.name),
+        None if file.exported_names.contains(ALL_MARKER)
+            && !file.exported_names.contains(DYNAMIC_ALL) =>
+        {
+            file.exported_names.contains(&sym.name)
+        }
         None => !sym.name.starts_with('_'),
     };
     let is_def = matches!(sym.kind, SymbolKind::Function | SymbolKind::Method);
     let is_test_class = sym.kind == SymbolKind::Class && sym.name.starts_with("Test");
-    sym.test = nearest != Some("function")
+    sym.test = !in_function
         && (in_test_class || is_test_class || (is_def && sym.name.starts_with("test_")));
 }
 
@@ -173,10 +182,11 @@ fn note_all(e: Node<'_>, src: &[u8], file: &mut FileState) {
     ) else {
         return;
     };
-    if left.kind() != "identifier"
-        || text(left, src) != "__all__"
-        || !matches!(right.kind(), "list" | "tuple")
-    {
+    if left.kind() != "identifier" || text(left, src) != "__all__" {
+        return;
+    }
+    if !matches!(right.kind(), "list" | "tuple") {
+        file.exported_names.insert(DYNAMIC_ALL.to_owned());
         return;
     }
     file.exported_names.insert(ALL_MARKER.to_owned());
