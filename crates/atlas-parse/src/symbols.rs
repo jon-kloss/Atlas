@@ -62,4 +62,7 @@ pub struct FileParse {
     /// The file itself is a test by its content (SDD 4.1 kind rule 3). For
     /// Rust: a test function outside any `#[cfg(test)]` module.
     pub has_test_marker: bool,
+    /// Line counts of the file (SDD 4.1). Zeroed only when the file could
+    /// not be counted at all, which does not happen for text.
+    pub lines: crate::LineCounts,
 }
