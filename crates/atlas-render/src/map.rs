@@ -161,6 +161,13 @@ impl MapRenderer {
         &mut self.renderer
     }
 
+    /// Sets the text drawn over the map from the next frame on
+    /// ([`Renderer::draw_text`]). Text draws count in the frame's draw calls
+    /// (at most one per font) but not in its building instances.
+    pub fn draw_text(&mut self, items: &[crate::TextItem]) {
+        self.renderer.draw_text(items);
+    }
+
     /// Gives the renderer back, with the map's buffers freed.
     #[must_use]
     pub fn into_renderer(mut self) -> Renderer {
