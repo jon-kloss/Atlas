@@ -137,7 +137,8 @@ fn check_dither(r: &mut Renderer, cam: &MapCamera, old: BuildingBatch, new: Buil
         ];
         let stats = r.render(cam, &batches);
         assert_eq!(stats.skipped, None);
-        assert_eq!(stats.draw_calls, 3);
+        // Ground, two batches, and the tone map with HDR (#113).
+        assert_eq!(stats.draw_calls, 3 + stats.post_draw_calls);
         let [o, n, g, x] = shares(&r.read_pixels().unwrap(), &mask);
         assert_eq!(g, 0, "t {t}: {g} holes to the ground in the footprint");
         assert_eq!(x, 0, "t {t}: {x} pixels neither form");
@@ -231,7 +232,10 @@ fn fly(
         assert!(f.render.instances <= caps.instances, "{:?}", f.render);
         assert!(f.render.draw_calls <= caps.draw_calls, "{:?}", f.render);
         assert_eq!(f.render.instances, f.selection.instances);
-        assert_eq!(f.render.draw_calls, f.selection.draw_calls);
+        assert_eq!(
+            f.render.draw_calls,
+            f.selection.draw_calls + f.render.post_draw_calls
+        );
         let fades = map.batches().iter().any(|b| b.fade != BatchFade::Solid);
         assert_eq!(fades, f.selection.fades > 0);
         fading += u32::from(fades);
@@ -411,7 +415,11 @@ fn scripted_path_with_fades_keeps_the_caps_in_every_frame() {
         assert!(stats.instances <= caps.instances, "frame {i}: {stats:?}");
         assert!(stats.draw_calls <= caps.draw_calls, "frame {i}: {stats:?}");
         assert_eq!(stats.instances, sel.instances, "frame {i}");
-        assert_eq!(stats.draw_calls, sel.draw_calls, "frame {i}");
+        assert_eq!(
+            stats.draw_calls,
+            sel.draw_calls + stats.post_draw_calls,
+            "frame {i}"
+        );
         max_i = max_i.max(stats.instances);
         max_d = max_d.max(stats.draw_calls);
         fading += u32::from(sel.fades > 0);

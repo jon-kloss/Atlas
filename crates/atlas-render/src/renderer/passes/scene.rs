@@ -144,11 +144,17 @@ enum Pipe {
 }
 
 impl ScenePass {
-    /// Builds the pipelines for `color_format`, the uniforms and the mesh.
+    /// Builds the pipelines for `color_format` at `samples` per pixel, the
+    /// uniforms and the mesh.
     pub(in crate::renderer) fn new(
         device: &wgpu::Device,
         color_format: wgpu::TextureFormat,
+        samples: u32,
     ) -> Self {
+        let multisample = wgpu::MultisampleState {
+            count: samples,
+            ..Default::default()
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("atlas-render shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/scene.wgsl").into()),
@@ -273,7 +279,7 @@ impl ScenePass {
                     ..Default::default()
                 },
                 depth_stencil: Some(depth_stencil.clone()),
-                multisample: wgpu::MultisampleState::default(),
+                multisample,
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(fragment),
@@ -331,7 +337,7 @@ impl ScenePass {
                 ..Default::default()
             },
             depth_stencil: Some(depth_stencil),
-            multisample: wgpu::MultisampleState::default(),
+            multisample,
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_ground"),
@@ -391,6 +397,25 @@ impl ScenePass {
             shape_ranges: mesh.shape_ranges(),
             box_range: mesh.range(MeshKind::Box),
         }
+    }
+
+    /// Builds the pipelines again for a new colour format or sample count
+    /// (a quality change, #113), keeping the floor table.
+    pub(in crate::renderer) fn rebuild(
+        &mut self,
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        samples: u32,
+    ) {
+        let mut next = Self::new(device, color_format, samples);
+        std::mem::swap(&mut next.floors, &mut self.floors);
+        next.globals_bind_group = create_globals_bind_group(
+            device,
+            &next.globals_layout,
+            &next.globals_buffer,
+            &next.floors,
+        );
+        *self = next;
     }
 
     /// Writes the shared uniforms for one frame.

@@ -244,8 +244,15 @@ fn check_frame(map: &MapRenderer, frame: &atlas_render::MapFrameStats, what: &st
     assert_eq!(frame.render.skipped, None, "{what}");
     assert_eq!(frame.mismatched, 0, "{what}");
     assert_eq!(frame.render.instances, frame.selection.instances, "{what}");
+    // The tone map's draw (#113) is the renderer's, not selection's.
     assert_eq!(
-        frame.render.draw_calls, frame.selection.draw_calls,
+        frame.render.draw_calls - frame.render.post_draw_calls,
+        frame.selection.draw_calls,
+        "{what}"
+    );
+    assert_eq!(
+        frame.render.post_draw_calls,
+        map.renderer().post_draw_calls(),
         "{what}"
     );
     assert_eq!(
@@ -415,7 +422,7 @@ fn a_refused_batch_changes_nothing() {
     map.clear();
     let frame = map.frame(&cams[0], 0.0);
     assert_eq!(frame.render.instances, 0);
-    assert_eq!(frame.render.draw_calls, 1);
+    assert_eq!(frame.render.draw_calls - frame.render.post_draw_calls, 1);
     for b in &built.batches {
         map.apply(b, 0.0).unwrap();
     }

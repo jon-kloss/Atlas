@@ -390,3 +390,76 @@ fn labels_place_in_the_2d_map() {
         }
     }
 }
+
+/// Labels draw on both paths (#113): HDR with 4x MSAA, text after the tone
+/// map, and the M0 path. The label pixels change the image, and scene,
+/// text and tone-map draws together stay within 200.
+#[test]
+fn labels_draw_on_both_quality_paths() {
+    let _gpu = common::gpu_lock();
+    let built = synthetic_scene(100_000, 3);
+    for quality in [
+        atlas_render::RenderQuality::HIGH,
+        atlas_render::RenderQuality::LOW,
+    ] {
+        let renderer = match Renderer::new_blocking(
+            RenderTarget::Offscreen,
+            PhysicalSize::new(640, 360),
+            RendererOptions {
+                quality,
+                ..RendererOptions::default()
+            },
+        ) {
+            Ok(r) => r,
+            Err(e @ (RenderError::NoAdapter(_) | RenderError::RequestDevice(_))) => {
+                if std::env::var("ATLAS_REQUIRE_ADAPTER").as_deref() == Ok("1") {
+                    panic!("ATLAS_REQUIRE_ADAPTER=1 but no usable adapter: {e}");
+                }
+                println!("skipped: no adapter ({e})");
+                return;
+            }
+            Err(e) => panic!("renderer failed to start: {e}"),
+        };
+        let mut map = MapRenderer::new(renderer);
+        for b in &built.batches {
+            map.apply(b, 0.0).unwrap();
+        }
+        let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
+        let mut cam = MapCamera {
+            target: DVec2::new(w * 0.5, -h * 0.5),
+            distance: w.max(h) * 0.9,
+            tilt: 0.3,
+            ..MapCamera::default()
+        };
+        cam.set_viewport(640, 360);
+        map.set_label_source(None);
+        map.frame(&cam, 0.0);
+        let plain = map.renderer().read_pixels().unwrap();
+        map.set_label_source(Some(Box::new(SyntheticLabels)));
+        // Past the fade-in, so the labels are drawn at full alpha.
+        map.frame(&cam, 1000.0);
+        let stats = map.frame(&cam, 2000.0);
+        let drawn = map.renderer().quality();
+        assert!(!map.labels().is_empty(), "{drawn:?}: no labels");
+        assert!(stats.render.glyphs > 0 && stats.render.text_draw_calls > 0);
+        assert!(stats.render.draw_calls <= 200, "{drawn:?}: {stats:?}");
+        assert!(
+            stats.selection.draw_calls + 2 + map.renderer().post_draw_calls() <= 200,
+            "{drawn:?}: text and tone map draws not kept"
+        );
+        let labelled = map.renderer().read_pixels().unwrap();
+        let changed = plain
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(labelled.as_chunks::<4>().0)
+            .filter(|(a, b)| a != b)
+            .count();
+        println!(
+            "{drawn:?}: {} labels, {changed} pixels changed, {} draws",
+            map.labels().len(),
+            stats.render.draw_calls
+        );
+        assert!(changed > 100, "{drawn:?}: labels left the image unchanged");
+    }
+}

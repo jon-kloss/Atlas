@@ -1,0 +1,148 @@
+//! [`SessionState`]: the main thread's copy of the mirrored state (#124).
+//! Pure: every setter returns the event to publish when the value really
+//! changed, and `None` when it did not.
+
+use atlas_api::{
+    ApiEvent, CameraSummary, IndexState, LensId, Location, MapMode, NodeRef, RepoInfo, Snapshot,
+    Theme,
+};
+
+/// The session state, owned by the main thread. Its fields are the
+/// [`Snapshot`]'s (without `seq`, which the event hub stamps).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionState {
+    s: Snapshot,
+}
+
+macro_rules! setter {
+    ($(#[$doc:meta])* $name:ident, $field:ident: $ty:ty, $variant:ident) => {
+        $(#[$doc])*
+        pub fn $name(&mut self, $field: $ty) -> Option<ApiEvent> {
+            if self.s.$field == $field {
+                return None;
+            }
+            self.s.$field = $field.clone();
+            Some(ApiEvent::$variant { $field })
+        }
+    };
+}
+
+impl SessionState {
+    /// The state as a snapshot with `seq` 0.
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.s
+    }
+
+    setter!(set_repo, repo: Option<RepoInfo>, RepoChanged);
+    setter!(set_index, index: IndexState, IndexChanged);
+    setter!(set_selection, selection: Option<NodeRef>, SelectionChanged);
+    setter!(set_hover, hover: Option<NodeRef>, HoverChanged);
+
+    pub fn set_location(&mut self, location: Location) -> Option<ApiEvent> {
+        if self.s.location == location {
+            return None;
+        }
+        self.s.location = location.clone();
+        Some(ApiEvent::LocationChanged {
+            location: Box::new(location),
+        })
+    }
+    setter!(
+        /// Exact comparison; the main thread throttles camera events with
+        /// [`super::camera::CameraThrottle`] before calling this.
+        set_camera, camera: CameraSummary, CameraChanged
+    );
+    setter!(set_lens, lens: LensId, LensChanged);
+    setter!(set_mode, mode: MapMode, ModeChanged);
+    setter!(set_theme, theme: Theme, ThemeChanged);
+    setter!(set_low_power, low_power: bool, LowPowerChanged);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atlas_api::{IndexPhase, NodeId, NodeKind, ZoomLevel};
+
+    fn node(n: u64) -> NodeRef {
+        NodeRef {
+            id: NodeId::from(atlas_core::NodeId(n)),
+            kind: NodeKind::File,
+            name: format!("f{n}"),
+            path: None,
+        }
+    }
+
+    /// Calls `set` with `value` twice: one event, then none; the snapshot
+    /// follows `apply`.
+    fn once<T: Clone>(set: impl Fn(&mut SessionState, T) -> Option<ApiEvent>, value: T) {
+        let mut state = SessionState::default();
+        let event = set(&mut state, value.clone()).expect("a change publishes an event");
+        let mut mirror = Snapshot::default();
+        mirror.apply(&event);
+        assert_eq!(&mirror, state.snapshot());
+        assert_eq!(set(&mut state, value), None, "no change, no event");
+        assert_eq!(&mirror, state.snapshot());
+    }
+
+    #[test]
+    fn each_setter_publishes_once_per_change() {
+        once(
+            SessionState::set_repo,
+            Some(RepoInfo {
+                name: "r".into(),
+                branch: None,
+                root_label: "r".into(),
+            }),
+        );
+        once(
+            SessionState::set_index,
+            IndexState {
+                phase: IndexPhase::Indexing,
+                ..IndexState::default()
+            },
+        );
+        once(SessionState::set_selection, Some(node(1)));
+        once(SessionState::set_hover, Some(node(2)));
+        once(
+            SessionState::set_location,
+            Location {
+                level: ZoomLevel::Code,
+                ..Location::default()
+            },
+        );
+        once(
+            SessionState::set_camera,
+            CameraSummary {
+                heading: 1.0,
+                ..CameraSummary::default()
+            },
+        );
+        once(SessionState::set_lens, LensId::Size);
+        once(SessionState::set_mode, MapMode::TwoD);
+        once(SessionState::set_theme, Theme::Blueprint);
+        once(SessionState::set_low_power, true);
+    }
+
+    #[test]
+    fn setting_the_current_value_publishes_nothing() {
+        let mut state = SessionState::default();
+        assert_eq!(state.set_lens(LensId::Structure), None);
+        assert_eq!(state.set_selection(None), None);
+        assert_eq!(state.set_mode(MapMode::ThreeD), None);
+        assert_eq!(state.set_theme(Theme::Night), None);
+        assert_eq!(state.set_low_power(false), None);
+        assert_eq!(state.set_location(Location::default()), None);
+        assert_eq!(state, SessionState::default());
+    }
+
+    #[test]
+    fn changing_back_publishes_again() {
+        let mut state = SessionState::default();
+        assert!(state.set_selection(Some(node(1))).is_some());
+        assert!(state.set_selection(Some(node(2))).is_some());
+        assert_eq!(
+            state.set_selection(None),
+            Some(ApiEvent::SelectionChanged { selection: None })
+        );
+    }
+}

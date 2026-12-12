@@ -190,6 +190,102 @@ fn a_reload_replaces_the_webviews_channel() {
     assert_eq!(count(2), 2);
 }
 
+/// Manages a session handle and plays its main thread on another thread;
+/// with `drain` false the main thread is busy and never answers.
+fn with_session(app: &App<MockRuntime>, drain: bool) -> std::thread::JoinHandle<()> {
+    use crate::session::Session;
+    let (wake_tx, wake_rx) = std::sync::mpsc::channel::<()>();
+    let wake_tx = Mutex::new(wake_tx);
+    let (mut session, handle) = Session::new(
+        hub_of(app),
+        Arc::new(move || {
+            let _ = wake_tx.lock().unwrap().send(());
+        }),
+    );
+    app.manage(handle);
+    std::thread::spawn(move || {
+        // A busy main thread: it holds the session and never drains.
+        while wake_rx.recv().is_ok() {
+            if drain {
+                session.drain();
+            }
+        }
+    })
+}
+
+#[test]
+fn state_commands_round_trip_through_the_main_thread() {
+    let (app, seen) = app(true);
+    let _main = with_session(&app, true);
+    let w = webview(&app, "main");
+    let snap = snapshot(invoke(&w, "subscribe", json!({"channel": "__CHANNEL__:5"})).unwrap());
+    assert_eq!(snap.lens, atlas_api::LensId::Structure);
+    for (cmd, body) in [
+        ("set_lens", json!({"lens": "size"})),
+        ("set_lens", json!({"lens": "size"})),
+        ("set_mode", json!({"mode": "2d"})),
+        ("set_theme", json!({"theme": "blueprint"})),
+        ("clear_selection", json!({})),
+    ] {
+        assert_eq!(invoke(&w, cmd, body).unwrap(), Value::Null, "{cmd}");
+    }
+    // No repository is open: select is refused, and nothing changes.
+    let err = invoke(&w, "select", json!({"id": "0000000000000001"})).unwrap_err();
+    assert_eq!(err["code"], "noRepository");
+    assert!(invoke(&w, "set_lens", json!({"lens": "nope"})).is_err());
+
+    let after = snapshot(invoke(&w, "get_snapshot", json!({})).unwrap());
+    assert_eq!(after.lens, atlas_api::LensId::Size);
+    assert_eq!(after.mode, atlas_api::MapMode::TwoD);
+    assert_eq!(after.theme, atlas_api::Theme::Blueprint);
+    hub_of(&app).flush();
+    let events: Vec<ApiEvent> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(c, _, _)| *c == 5)
+        .map(|(_, _, e)| e.event.clone())
+        .collect();
+    // Hello, then one event per change: the repeated lens and the empty
+    // selection changed nothing.
+    assert_eq!(
+        events[1..],
+        [
+            ApiEvent::LensChanged {
+                lens: atlas_api::LensId::Size
+            },
+            ApiEvent::ModeChanged {
+                mode: atlas_api::MapMode::TwoD
+            },
+            ApiEvent::ThemeChanged {
+                theme: atlas_api::Theme::Blueprint
+            },
+        ]
+    );
+}
+
+#[test]
+fn snapshot_and_subscribe_answer_while_the_main_thread_is_busy() {
+    let (app, _) = app(true);
+    let _main = with_session(&app, false);
+    let w = webview(&app, "main");
+    let started = std::time::Instant::now();
+    snapshot(invoke(&w, "get_snapshot", json!({})).unwrap());
+    snapshot(invoke(&w, "subscribe", json!({"channel": "__CHANNEL__:3"})).unwrap());
+    // Well under the command timeout: neither went near the main thread.
+    assert!(started.elapsed() < crate::session::command::REPLY_TIMEOUT / 5);
+}
+
+#[test]
+fn without_a_session_state_commands_fail_with_an_api_error() {
+    let (app, _) = app(true);
+    let w = webview(&app, "main");
+    let err: atlas_api::ApiError =
+        serde_json::from_value(invoke(&w, "set_lens", json!({"lens": "size"})).unwrap_err())
+            .unwrap();
+    assert_eq!(err.code, ErrorCode::Internal);
+}
+
 /// Calls `cmd` with a raw body and returns the raw response bytes.
 fn invoke_raw(
     webview: &WebviewWindow<MockRuntime>,
