@@ -151,7 +151,7 @@ pub enum Moment {
     /// The lens switches from Size to Structure, kept `ms` later, inside
     /// the blend.
     LensSwitch { ms: f64 },
-    /// A tower selected and another hovered (#109).
+    /// A tower selected (#109); the hover highlight is not drawn.
     Highlight,
 }
 
@@ -451,7 +451,7 @@ pub const SCENES: &[Scene] = &[
     },
     Scene {
         name: "night-highlight",
-        title: "Close-up of towers, one selected and one hovered, Night",
+        title: "Close-up of towers, one selected, Night",
         city: City::Demo,
         theme: ThemeId::Night,
         lens: None,
@@ -628,7 +628,7 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
             c.tilt = p.tilt;
         }
         View::Building => {
-            let (centre, side, _) = tower_near(source, centre - DVec2::new(w * 0.1, 0.0));
+            let (centre, side, _) = tower_near(source, building_search_point(source));
             c.target = centre;
             c.distance = side * DIST_BUILDING;
             c.heading = 0.6;
@@ -650,6 +650,15 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
             }
         },
     }
+}
+
+/// Where the Building view and the highlight look for their tower.
+fn building_search_point(source: &SceneSource) -> DVec2 {
+    let (w, h) = (
+        f64::from(source.city.extent.0),
+        f64::from(source.city.extent.1),
+    );
+    DVec2::new(w * 0.5, -h * 0.5) - DVec2::new(w * 0.1, 0.0)
 }
 
 /// The widest tower near `near` as a pick result.
@@ -729,13 +738,8 @@ fn draw_scene(
             frame(map, &cam, T0 + ms)?
         }
         Moment::Highlight => {
-            let stats = settle(map, &cam, &mut frame)?;
-            let _ = stats;
-            let (w, h) = (
-                f64::from(source.city.extent.0),
-                f64::from(source.city.extent.1),
-            );
-            let near = DVec2::new(w * 0.5, -h * 0.5) - DVec2::new(w * 0.1, 0.0);
+            settle(map, &cam, &mut frame)?;
+            let near = building_search_point(source);
             map.set_selection(Some(tower_pick(source, near)));
             frame(map, &cam, T0)?
         }
@@ -811,8 +815,7 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
                 .map_err(|e| format!("{}: batch refused: {e}", scene.name))?;
         }
         map.renderer_mut().set_quality(scene.rung.limit(QUALITY));
-        let (cam, stats) = draw_scene(&mut map, &mut built.worker, &source, &scene)?;
-        let _ = cam;
+        let (_, stats) = draw_scene(&mut map, &mut built.worker, &source, &scene)?;
         let zoom = map.zoom_level();
         let rgba = map
             .renderer()
@@ -826,6 +829,8 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
         });
         renderer = map.into_renderer();
     }
+    // Back to the suite's own quality for whoever reuses the renderer.
+    renderer.set_quality(QUALITY);
     Ok((shots, renderer))
 }
 
