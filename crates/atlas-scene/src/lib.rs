@@ -69,7 +69,7 @@ pub use diff::{
     ApplyError, ArrayId, ArrayKind, DiffBatch, DiffReceiver, DiffSender, KIND_COUNT, SceneDiff,
     SceneModel, SceneSnapshot, SceneStage, Slot, diff_channel,
 };
-pub use fade::Fade;
+pub use fade::{Fade, Held};
 pub use floors::{FloorError, FloorTable, SymbolIn, TableDiff};
 pub use ids::BuildingIds;
 pub use input::{
@@ -88,8 +88,8 @@ pub use lens::{
 pub use paged::Paged;
 pub use pick::{PickKind, PickNodes};
 pub use select::{
-    BatchFade, BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats,
-    select, select_faded,
+    BatchFade, BatchKind, Caps, FADE_RESERVE, FADE_WAIT_MS, FadeReserve, LodParams, RESERVED_DRAWS,
+    SceneBatch, Selection, SelectionStats, select, select_faded,
 };
 pub use view::{Aabb, View, ViewProjection, Visibility};
 pub use worker::{

@@ -60,6 +60,15 @@ pub fn view_of(camera: &MapCamera) -> View {
     )
 }
 
+/// When the cross-fades of `sel` end and its changes waiting for room
+/// (`Selection::held`) are due to fade or cut, ms; `None` when it has
+/// neither.
+fn fades_end_ms(sel: &Selection, lod: &LodParams) -> Option<f64> {
+    let fades = sel.fades.iter().map(|f| f.end_ms(lod.fade_ms));
+    let held = sel.held.iter().map(|h| h.asked_ms + lod.fade_wait_ms);
+    fades.chain(held).reduce(f64::max)
+}
+
 /// What one map frame did.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MapFrameStats {
@@ -899,12 +908,13 @@ impl MapRenderer {
             // Fades: keep drawing until a frame without any was drawn. The
             // selection may have been prepared before `now_ms`
             // ([`MapRenderer::prepare`]), so a frame drawn after the last
-            // fade's end can still show it: ask for one more.
-            let fade_ms = self.lod.fade_ms;
+            // fade's end can still show it: ask for one more. A change
+            // waiting for room to fade keeps the loop drawing too, so that
+            // it fades or cuts on a still camera.
             match self
                 .previous
                 .as_ref()
-                .and_then(|s| s.fades.iter().map(|f| f.end_ms(fade_ms)).reduce(f64::max))
+                .and_then(|s| fades_end_ms(s, &self.lod))
             {
                 Some(end) => self
                     .animations
@@ -1027,6 +1037,31 @@ const _: () = {
 
 #[cfg(test)]
 mod tests {
+
+    /// A change waiting for room keeps the loop drawing until it is due to
+    /// fade or cut, even with no fade running (#278).
+    #[test]
+    fn a_waiting_change_keeps_the_fade_animation() {
+        use atlas_scene::{Fade, Held, Rep};
+        let lod = LodParams::default();
+        let mut sel = Selection::default();
+        assert_eq!(fades_end_ms(&sel, &lod), None);
+        sel.held.push(Held {
+            node: 3,
+            old: vec![(3, Rep::Districts)],
+            new: vec![(4, Rep::Modules)],
+            asked_ms: 1_000.0,
+        });
+        assert_eq!(fades_end_ms(&sel, &lod), Some(1_000.0 + lod.fade_wait_ms));
+        sel.fades.push(Fade {
+            node: 9,
+            out: vec![(9, Rep::Districts)],
+            inc: vec![(10, Rep::Modules)],
+            start_ms: 1_100.0,
+            asked_ms: 1_100.0,
+        });
+        assert_eq!(fades_end_ms(&sel, &lod), Some(1_100.0 + lod.fade_ms));
+    }
     use super::*;
     use glam::DVec2;
 
