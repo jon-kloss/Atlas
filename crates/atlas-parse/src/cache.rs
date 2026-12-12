@@ -17,11 +17,11 @@ use std::sync::Mutex;
 use atlas_core::{Lang, SymbolKind};
 use twox_hash::XxHash3_64;
 
-use crate::{FileParse, LineCounts, ParseOutput, Span, Symbol};
+use crate::{FileParse, LineCounts, ParseOutput, ParseProblem, Span, Symbol};
 
 /// Version of the byte layout below. Part of nothing else: a change here
 /// makes old payloads decode to `None`.
-pub const FORMAT: u8 = 1;
+pub const FORMAT: u8 = 2;
 
 const NO_PARENT: u32 = u32::MAX;
 const TRAILER: usize = 8;
@@ -111,7 +111,7 @@ fn put_pair(out: &mut Vec<u8>, p: (u32, u32)) {
 impl FileParse {
     /// A timed-out parse is a transient failure and must not be cached.
     pub fn cacheable(&self) -> bool {
-        !self.outcome.timed_out
+        !self.outcome.timed_out && self.problem != Some(ParseProblem::TimedOut)
     }
 
     /// Append the encoding of `self` to `out`.
@@ -135,6 +135,22 @@ impl FileParse {
             self.lines.code,
         ] {
             put_u32(out, n);
+        }
+        match self.problem {
+            None => out.push(0),
+            Some(ParseProblem::SyntaxErrors { count, first_line }) => {
+                out.push(1);
+                put_u32(out, count);
+                put_u32(out, first_line);
+            }
+            Some(ParseProblem::TimedOut) => out.push(2),
+            Some(ParseProblem::TooDeep) => out.push(3),
+            Some(ParseProblem::Unreadable) => out.push(4),
+            Some(ParseProblem::TooLarge { bytes }) => {
+                out.push(5);
+                out.extend_from_slice(&bytes.to_le_bytes());
+            }
+            Some(ParseProblem::NoGrammar) => out.push(6),
         }
         put_u32(out, self.symbols.len() as u32);
         for s in &self.symbols {
@@ -193,6 +209,19 @@ impl FileParse {
             comment: r.u32()?,
             code: r.u32()?,
         };
+        let problem = match r.u8()? {
+            0 => None,
+            1 => Some(ParseProblem::SyntaxErrors {
+                count: r.u32()?,
+                first_line: r.u32()?,
+            }),
+            2 => Some(ParseProblem::TimedOut),
+            3 => Some(ParseProblem::TooDeep),
+            4 => Some(ParseProblem::Unreadable),
+            5 => Some(ParseProblem::TooLarge { bytes: r.u64()? }),
+            6 => Some(ParseProblem::NoGrammar),
+            _ => return None,
+        };
         let count = r.u32()? as usize;
         if count > r.0.len() / MIN_SYMBOL {
             return None;
@@ -245,6 +274,7 @@ impl FileParse {
             outcome,
             has_test_marker,
             lines,
+            problem,
         })
     }
 }

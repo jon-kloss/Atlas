@@ -156,6 +156,21 @@ impl WriteTx<'_> {
         Ok(())
     }
 
+    /// Delete the values of `keys` for each node of `ids`.
+    pub fn delete_metrics(&mut self, ids: &[NodeId], keys: &[MetricKey]) -> Result<()> {
+        let mut st = self
+            .tx
+            .prepare_cached("DELETE FROM metric WHERE node = ?1 AND key = ?2")
+            .map_err(db_err)?;
+        for id in ids {
+            for k in keys {
+                st.execute(params![id.as_i64(), k.value()])
+                    .map_err(db_err)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Record old paths that now belong to a node (renames).
     pub fn add_aliases(&mut self, rows: &[(RepoPath, NodeId)]) -> Result<()> {
         let mut st = self

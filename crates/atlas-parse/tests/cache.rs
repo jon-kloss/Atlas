@@ -135,6 +135,30 @@ fn smallest_symbol_round_trips() {
 }
 
 #[test]
+fn every_problem_round_trips() {
+    use atlas_parse::ParseProblem::*;
+    for p in [
+        None,
+        Some(SyntaxErrors {
+            count: 3,
+            first_line: 9,
+        }),
+        Some(TimedOut),
+        Some(TooDeep),
+        Some(Unreadable),
+        Some(TooLarge { bytes: u64::MAX }),
+        Some(NoGrammar),
+    ] {
+        let fp = FileParse {
+            problem: p,
+            ..FileParse::default()
+        };
+        assert_eq!(FileParse::decode(&encoded(&fp)), Some(fp.clone()), "{p:?}");
+        assert_eq!(fp.cacheable(), p != Some(TimedOut));
+    }
+}
+
+#[test]
 fn timeouts_are_not_cached() {
     let mut fp = FileParse::default();
     fp.outcome.timed_out = true;
