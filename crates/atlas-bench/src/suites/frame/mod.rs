@@ -457,6 +457,70 @@ mod tests {
     use super::*;
     use crate::Options;
 
+    // DIAG #262 (temporary, removed before the fix is final).
+    #[allow(unsafe_code)]
+    mod diag262 {
+        use std::io::Write;
+        use std::sync::Once;
+        pub fn mark(what: &str) {
+            let t = std::thread::current();
+            let _ = writeln!(
+                std::io::stderr(),
+                "[diag262 {:?} {:?}] {what}",
+                t.name(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+            );
+        }
+        unsafe extern "C" {
+            fn backtrace(buf: *mut *mut libc::c_void, size: libc::c_int) -> libc::c_int;
+            fn backtrace_symbols_fd(
+                buf: *const *mut libc::c_void,
+                size: libc::c_int,
+                fd: libc::c_int,
+            );
+        }
+        extern "C" fn on_segv(sig: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
+            let addr = unsafe { (*info).si_addr() };
+            let t = std::thread::current();
+            let _ = writeln!(
+                std::io::stderr(),
+                "[diag262] SIGNAL {sig} at {addr:?} on thread {:?}",
+                t.name()
+            );
+            let mut buf = [std::ptr::null_mut(); 128];
+            unsafe {
+                let n = backtrace(buf.as_mut_ptr(), 128);
+                backtrace_symbols_fd(buf.as_ptr(), n, 2);
+            }
+            let _ = writeln!(std::io::stderr(), "[diag262] maps:");
+            if let Ok(m) = std::fs::read_to_string("/proc/self/maps") {
+                for l in m.lines().filter(|l| l.contains("r-xp")) {
+                    let _ = writeln!(std::io::stderr(), "{l}");
+                }
+            }
+            let _ = writeln!(
+                std::io::stderr(),
+                "[diag262] std backtrace:\n{}",
+                std::backtrace::Backtrace::force_capture()
+            );
+            unsafe {
+                libc::signal(sig, libc::SIG_DFL);
+            }
+        }
+        pub fn install() {
+            static ONCE: Once = Once::new();
+            ONCE.call_once(|| unsafe {
+                let mut sa: libc::sigaction = std::mem::zeroed();
+                sa.sa_sigaction = on_segv as *const () as usize;
+                sa.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
+                libc::sigaction(libc::SIGSEGV, &sa, std::ptr::null_mut());
+                libc::sigaction(libc::SIGBUS, &sa, std::ptr::null_mut());
+            });
+        }
+    }
+
     #[test]
     fn size_parsing() {
         assert_eq!(parse_size("2560x1440"), Ok((2560, 1440)));
@@ -510,9 +574,12 @@ mod tests {
     /// `ATLAS_REQUIRE_ADAPTER=1`. Timings are not looked at.
     #[test]
     fn offscreen_smoke() {
+        diag262::install();
         let built = synthetic_scene(2_000, 7);
         let cams = cameras(built.extent, (64, 36), 12);
+        diag262::mark("smoke: run_offscreen start");
         let run = run_offscreen(&built.batches, cams, (64, 36), None).unwrap();
+        diag262::mark("smoke: run_offscreen end");
         match &run.outcome {
             Outcome::Measured(s) => {
                 assert_eq!(s.frame_ms.len(), 12);
@@ -539,9 +606,13 @@ mod tests {
     fn low_quality_is_the_m0_path_and_the_report_says_so() {
         let built = synthetic_scene(2_000, 7);
         let size = (64, 36);
+        diag262::install();
         let run_at = |q: Option<RenderQuality>| {
             let cams = cameras(built.extent, size, 6);
-            run_offscreen(&built.batches, cams, size, q).unwrap()
+            diag262::mark(&format!("low: run_offscreen {q:?} start"));
+            let r = run_offscreen(&built.batches, cams, size, q).unwrap();
+            diag262::mark(&format!("low: run_offscreen {q:?} end"));
+            r
         };
         let (high, low) = (run_at(None), run_at(Some(RenderQuality::LOW)));
         let (Outcome::Measured(h), Outcome::Measured(l)) = (&high.outcome, &low.outcome) else {
