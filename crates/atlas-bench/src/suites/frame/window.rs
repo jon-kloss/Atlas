@@ -15,6 +15,7 @@ use winit::window::{Window, WindowId};
 
 use super::gate::{ModeRun, Outcome};
 use super::{Pass, Step, adapter_of, load_map, start_failure};
+use crate::quality::render_info;
 
 struct Running {
     id: WindowId,
@@ -32,6 +33,7 @@ struct App<'a> {
     /// Requested size, then the size the window really has.
     size: (u32, u32),
     running: Option<Running>,
+    quality: Option<atlas_render::RenderQuality>,
     result: Option<Result<ModeRun>>,
     run: Option<ModeRun>,
     /// An error that must fail the suite (no adapter while one is required).
@@ -99,6 +101,7 @@ impl App<'_> {
         self.size = want;
         let options = RendererOptions {
             present_mode: PresentModePref::NoVsync,
+            quality: self.quality.unwrap_or_default(),
             ..RendererOptions::default()
         };
         let renderer = match Renderer::new_blocking(
@@ -148,6 +151,7 @@ impl App<'_> {
             surface: Some(want),
             borderless,
             timestamps: false,
+            render: Some(render_info(map.renderer(), self.quality)),
             notes,
             outcome: Outcome::Aborted(String::new()),
         });
@@ -280,6 +284,7 @@ pub fn run_window(
     extent: (u32, u32),
     frames: u32,
     size: (u32, u32),
+    quality: Option<atlas_render::RenderQuality>,
 ) -> Result<ModeRun> {
     // winit panics instead of failing when a system library such as
     // libxkbcommon-x11 is missing; report that like a missing display.
@@ -303,6 +308,7 @@ pub fn run_window(
         frames,
         requested: size,
         size,
+        quality,
         running: None,
         result: None,
         run: None,
