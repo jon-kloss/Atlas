@@ -256,6 +256,9 @@ dependencies = [
  "atlas-api",
  "atlas-bench",
  "atlas-core",
+ "atlas-git",
+ "atlas-graph",
+ "atlas-index",
  "atlas-layout",
  "atlas-parse",
  "atlas-render",
@@ -323,6 +326,7 @@ dependencies = [
 name = "atlas-cli"
 version = "0.0.0"
 dependencies = [
+ "atlas-git",
  "atlas-graph",
  "atlas-index",
  "atlas-parse",

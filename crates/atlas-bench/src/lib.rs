@@ -33,14 +33,15 @@
 //! Reports never contain a hostname, user name or path under the home folder.
 
 pub mod gate;
+pub mod quality;
 pub mod report;
 pub mod stats;
 pub mod suites;
 
 pub use atlas_render::viewer::MAX_BUILDINGS;
 pub use report::{
-    Budget, Comparison, GpuInfo, HostInfo, Measurement, Report, SCHEMA_VERSION, Verdict,
-    ensure_writable_dir, validate_host_label, verdict_with_error,
+    Budget, CapsInfo, Comparison, GpuInfo, HostInfo, Measurement, RenderInfo, Report,
+    SCHEMA_VERSION, Verdict, ensure_writable_dir, validate_host_label, verdict_with_error,
 };
 
 /// The most frames per pass any bench flag accepts (#46).
@@ -117,6 +118,8 @@ pub struct Options {
     /// and the default thread count, at least 2.
     pub threads_a: Option<usize>,
     pub threads_b: Option<usize>,
+    /// Render quality asked for (`frame`). Default: the renderer's.
+    pub quality: Option<atlas_render::RenderQuality>,
 }
 
 /// Inputs every suite receives.

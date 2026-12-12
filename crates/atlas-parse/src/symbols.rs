@@ -66,4 +66,7 @@ pub struct FileParse {
     /// [`crate::ThreadCtx::count_lines`] is off and the file parsed (a
     /// measuring switch, not for production use).
     pub lines: crate::LineCounts,
+    /// Why the file did not parse cleanly; `None` when it did. The driver
+    /// adds the problems only it can see (unreadable, too large).
+    pub problem: Option<crate::ParseProblem>,
 }

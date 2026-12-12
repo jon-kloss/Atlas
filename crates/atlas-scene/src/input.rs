@@ -141,8 +141,10 @@ pub struct SceneInput<'a> {
 }
 
 impl<'a> SceneInput<'a> {
-    /// Pairs a city with its files. Panics if the lengths differ or a unit
-    /// is out of range: both are caller bugs.
+    /// Pairs a city with its files. Panics if the lengths differ, a unit
+    /// is out of range (caller bugs), or the city has more files, modules,
+    /// districts or regions than a pick word can name (2^28 of each,
+    /// [`crate::pick::check_count`]).
     #[must_use]
     pub fn new(city: &'a City, files: &'a [FileIn], unit_count: u32) -> SceneInput<'a> {
         assert_eq!(city.buildings.len(), files.len(), "one FileIn per building");
@@ -150,6 +152,17 @@ impl<'a> SceneInput<'a> {
             files.iter().all(|f| f.unit < unit_count),
             "unit index out of range"
         );
+        use crate::pick::{PickKind, check_count};
+        for (kind, count) in [
+            (PickKind::File, files.len()),
+            (PickKind::Module, city.modules.len()),
+            (PickKind::District, city.districts.len()),
+            (PickKind::Region, city.regions.len()),
+        ] {
+            if let Err(e) = check_count(kind, count) {
+                panic!("{e}");
+            }
+        }
         SceneInput {
             city,
             files,

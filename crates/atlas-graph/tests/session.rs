@@ -439,3 +439,18 @@ fn forget_refuses_a_folder_that_is_not_an_index() {
     assert!(forget(t.path()).is_err());
     assert!(t.path().join("precious.txt").exists());
 }
+
+#[test]
+fn version_1_store_is_rebuilt_not_migrated() {
+    // Schema 2 added the parse cache table (story #80).
+    const { assert!(SCHEMA_VERSION >= 2) };
+    let t = tempfile::tempdir().unwrap();
+    make_store(&t.path().join(INDEX_FILE), "1");
+    let mut s = Session::open(t.path()).unwrap();
+    assert_eq!(s.state, IndexState::WrongVersion { found: Some(1) });
+    build_new(&mut s);
+    assert_eq!(s.state, IndexState::Current);
+    // The rebuilt store has the table; nothing was carried over.
+    assert_eq!(s.current().unwrap().cache_entries().unwrap(), 0);
+    assert_eq!(marker(&s).as_deref(), Some("new"));
+}

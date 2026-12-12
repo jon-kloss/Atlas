@@ -63,6 +63,10 @@ struct Cli {
     /// one, at least 2.
     #[arg(long)]
     threads_b: Option<usize>,
+    /// high, hdr, msaa or low (`frame`). Default: the renderer's (high). The
+    /// report records what the device could do of it.
+    #[arg(long, value_parser = atlas_bench::quality::parse_quality)]
+    quality: Option<atlas_render::RenderQuality>,
 }
 
 fn parse_buildings(v: &str) -> Result<u32, String> {
@@ -95,6 +99,7 @@ fn run() -> Result<()> {
         frames: cli.frames,
         threads_a: cli.threads_a,
         threads_b: cli.threads_b,
+        quality: cli.quality,
     };
     let Some(suite) = suites::find(&cli.suite) else {
         let names: Vec<_> = suites::all().iter().map(|s| s.name()).collect();

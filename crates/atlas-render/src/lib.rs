@@ -16,6 +16,12 @@
 //!   and the draw (#106). [`synthetic`] builds the seeded synthetic city as
 //!   scene-worker batches for it.
 //!
+//! - Picking (#109): [`MapRenderer::pick`] reads what lies under a pixel
+//!   from a 1 x 1 id buffer without waiting for the GPU
+//!   ([`MapRenderer::picked`] gives [`PickResult`]s), and
+//!   [`MapRenderer::set_hover`] and [`MapRenderer::set_selection`] draw the
+//!   hovered and selected item in the theme's accent colour.
+//!
 //! - [`Theme`], the Night and Blueprint looks of SDD 4.4, switched at run
 //!   time with [`Renderer::set_theme`] (#108).
 //!
@@ -23,9 +29,15 @@
 //!   from baked multi-channel signed distance field atlases of IBM Plex Sans
 //!   and Mono over the map ([`text`]).
 //!
+//! - Labels (#111): with a label source set
+//!   ([`MapRenderer::set_label_source`]) each frame places the zoom level's
+//!   labels through [`atlas_scene::labels`] and draws them as text
+//!   ([`labels`]).
+//!
 //! - The 2D map (SDD 17.4, #115): [`Projection::TopDown`], the renderer's
 //!   flatness ([`Renderer::set_flat`]) and [`ModeSwitch`], the 300 ms
 //!   switch between the two.
+//!
 //! - [`Animations`], the one clock every map animation runs from, and
 //!   [`FramePacer`], the frame-rate cap: with nothing moving the loop stops
 //!   drawing (SDD 18.5 "Idle"; [`Renderer::needs_frame`]).
@@ -37,6 +49,7 @@
 mod camera;
 mod clock;
 mod instance;
+pub mod labels;
 mod map;
 mod pacer;
 mod renderer;
@@ -59,13 +72,16 @@ pub use clock::{
 pub use instance::{
     BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
 };
-pub use map::{FADE_ANIM, FLOORS_ANIM, MapFrameStats, MapRenderer, ZOOM_SETTLE_ANIM, view_of};
+pub use map::{
+    FADE_ANIM, FLOORS_ANIM, MapFrameStats, MapRenderer, PickResult, ZOOM_SETTLE_ANIM, pick_batches,
+    scene_height, view_of,
+};
 pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
     AcquiredSurface, AntiAliasing, BufferId, BuildingBatch, FrameSkip, FrameStats, HDR_FORMAT,
-    KNEE, MSAA_SAMPLES, PhysicalSize, PresentFrame, PresentModePref, RenderCaps, RenderError,
-    RenderQuality, RenderTarget, RenderWindow, Renderer, RendererOptions, SurfaceLink, ToneMap,
-    target_bytes, tone_map,
+    KNEE, MSAA_SAMPLES, PICK_MAX_DRAWS, PICK_SLOTS, PhysicalSize, PickMode, PresentFrame,
+    PresentModePref, RawPick, RenderCaps, RenderError, RenderQuality, RenderTarget, RenderWindow,
+    Renderer, RendererOptions, SurfaceLink, ToneMap, pick_matrix, target_bytes, tone_map,
 };
 pub use surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 pub use text::{FontFace, TextAlign, TextAnchor, TextItem};

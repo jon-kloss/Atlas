@@ -91,7 +91,7 @@ fn blocks(records: &[BlockRecord]) -> Vec<BlockInstance> {
             height_b: b.height,
             color_a: b.color,
             color_b: b.color,
-            id: 0,
+            id: b.pick,
         })
         .collect()
 }
@@ -136,7 +136,7 @@ impl M0 {
                                 (b.flags & 0xFF) as u8,
                             ),
                             strip: 0,
-                            id: b.file + 1,
+                            id: atlas_scene::pick::word(atlas_scene::PickKind::File, b.file),
                         })
                         .collect();
                     renderer.upload_instances(&instances)

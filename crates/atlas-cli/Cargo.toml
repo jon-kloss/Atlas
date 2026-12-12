@@ -12,6 +12,7 @@ name = "atlas"
 path = "src/main.rs"
 
 [dependencies]
+atlas-git = { path = "../atlas-git" }
 atlas-graph = { path = "../atlas-graph" }
 atlas-index = { path = "../atlas-index" }
 atlas-parse = { path = "../atlas-parse" }

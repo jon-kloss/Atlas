@@ -10,13 +10,13 @@ use atlas_layout::{Bucket, Container, Rect};
 use atlas_render::synthetic::{LEAF_CELLS, SyntheticScene, synthetic_floors, synthetic_source};
 use atlas_render::{
     MapCamera, MapFrameStats, MapRenderer, ModeSwitch, PhysicalSize, RenderError, RenderQuality,
-    RenderTarget, Renderer, RendererOptions, TextAlign, TextAnchor, TextItem, ThemeId,
+    RenderTarget, Renderer, RendererOptions, ThemeId,
 };
 use atlas_scene::{
     LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage, SceneWorker, Shape,
     WorkerConfig, ZoomLevel, synthetic_input, synthetic_unit_count,
 };
-use glam::{DVec2, DVec3};
+use glam::DVec2;
 
 use crate::image::Image;
 
@@ -417,29 +417,6 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
     c
 }
 
-/// Names of the `n` largest districts, pinned to their centres.
-fn labels(city: &atlas_layout::City, n: usize) -> Vec<TextItem> {
-    let mut districts: Vec<(usize, &atlas_layout::Container)> =
-        city.districts.iter().enumerate().collect();
-    districts.sort_by_key(|(i, d)| (std::cmp::Reverse(d.rect.area()), *i));
-    districts
-        .iter()
-        .take(n)
-        .map(|(i, d)| {
-            let r = d.rect;
-            let centre = DVec3::new(
-                f64::from(r.col) + f64::from(r.w) / 2.0,
-                -(f64::from(r.row) + f64::from(r.h) / 2.0),
-                0.0,
-            );
-            TextItem {
-                align: TextAlign::Center,
-                ..TextItem::new(format!("district {i}"), TextAnchor::World(centre), 16.0)
-            }
-        })
-        .collect()
-}
-
 /// Frames drawn before the one kept, a second apart: long enough for the
 /// zoom level's minimum stay and any cross-fade to settle.
 const WARM_FRAMES: u32 = 4;
@@ -502,12 +479,13 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
         let floors = synthetic_floors(&mut built, SEED);
         let batches = built.batches.into_iter().chain(floors);
         renderer.set_theme(&theme);
-        renderer.draw_text(&if scene.labels {
-            labels(&source.city, 24)
-        } else {
-            Vec::new()
-        });
+        // No text left over from the scene before.
+        renderer.draw_text(&[]);
         let mut map = MapRenderer::new(renderer);
+        if scene.labels {
+            // The label pass (#111) with made-up names.
+            map.set_label_source(Some(Box::new(atlas_scene::SyntheticLabels)));
+        }
         map.animations_mut().set_reduced_motion(true);
         for b in batches {
             map.apply(&b, 0.0)

@@ -41,6 +41,8 @@ pub struct BenchArgs {
     pub buildings: u32,
     pub seed: u64,
     pub frames: u32,
+    /// `--quality`; `None` is the renderer's default.
+    pub quality: Option<atlas_render::RenderQuality>,
     /// Report folder; `None` means `docs/reports/m0` in the workspace.
     pub out: Option<PathBuf>,
 }
@@ -59,6 +61,7 @@ impl BenchArgs {
             buildings: options.buildings.unwrap_or(GATE_BUILDINGS),
             seed: options.seed.unwrap_or(SyntheticParams::default().seed),
             frames: options.frames.unwrap_or(DEFAULT_FRAMES),
+            quality: options.quality,
             out: options.out.clone(),
         })
     }
@@ -148,6 +151,7 @@ pub fn unmeasured(prepared: &Prepared, layering: &str, why: &str) -> ShellRun {
         city_generate_s: prepared.generate_s,
         scene_build_s: prepared.build_s,
         adapter: None,
+        render: None,
         present_mode: None,
         surface: None,
         scale_factor: None,
@@ -333,6 +337,7 @@ impl Driver {
             city_generate_s: prepared.generate_s,
             scene_build_s: prepared.build_s,
             adapter: Some(adapter_of(renderer.adapter_info())),
+            render: Some(atlas_bench::quality::render_info(renderer, args.quality)),
             present_mode: Some(present),
             surface: Some(size),
             scale_factor: facts.scale_factor,
@@ -499,7 +504,42 @@ mod tests {
         assert_eq!(b.buildings, 1_000_000);
         assert_eq!(b.seed, SyntheticParams::default().seed);
         assert_eq!(b.frames, 3_600);
+        assert_eq!(b.quality, None, "the renderer's default");
         assert_eq!(b.out, None);
+    }
+
+    #[test]
+    fn quality_reaches_the_shell_bench_and_bad_use_is_refused() {
+        use atlas_render::RenderQuality;
+        let with = |q: &str| {
+            bench(&[
+                "--bench",
+                "shell-frame",
+                "--host-label",
+                "m",
+                "--quality",
+                q,
+            ])
+        };
+        assert_eq!(with("low").quality, Some(RenderQuality::LOW));
+        assert_eq!(with("high").quality, Some(RenderQuality::HIGH));
+        let bad = |extra: &[&str]| {
+            let mut a = vec!["--host-label", "m", "--quality", "low"];
+            a.extend_from_slice(extra);
+            Options::parse(a).unwrap_err()
+        };
+        assert!(bad(&["--bench", "input"]).contains("--quality"));
+        assert!(bad(&[]).contains("--quality"));
+        let e = Options::parse([
+            "--bench",
+            "shell-frame",
+            "--host-label",
+            "m",
+            "--quality",
+            "ultra",
+        ])
+        .unwrap_err();
+        assert!(e.contains("high, hdr, msaa or low"), "{e}");
     }
 
     #[test]
@@ -579,6 +619,7 @@ mod tests {
             city_generate_s: 0.0,
             scene_build_s: 0.0,
             adapter: None,
+            render: None,
             present_mode: None,
             surface: None,
             scale_factor: None,

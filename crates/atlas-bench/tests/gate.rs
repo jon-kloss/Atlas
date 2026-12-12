@@ -55,6 +55,7 @@ fn report(suite: &str, label: &str, os: &str, commit: &str, started: &str) -> Re
             surface_width: 2560,
             surface_height: 1440,
         }),
+        render: None,
         params: serde_json::json!({}),
         measurements: vec![],
         notes: vec![],
@@ -774,4 +775,103 @@ fn newer_alone() -> Report {
         atlas_bench::suites::input::window_warning_prefix("invoke")
     ));
     r
+}
+
+fn with_quality(mut r: Report, aa: &str, hdr: bool) -> Report {
+    r.render = Some(atlas_bench::RenderInfo {
+        aa: aa.into(),
+        samples: if aa == "off" { 1 } else { 4 },
+        hdr,
+        caps: atlas_bench::CapsInfo {
+            hdr: true,
+            msaa4: true,
+            msaa4_ldr: true,
+        },
+        target_bytes: 1,
+        reduced_from: None,
+    });
+    r
+}
+
+fn mac_frame() -> Report {
+    frame("m1-mac", "macOS", 4.0, 8.0, "aaa", "2026-12-12T10:00:00Z")
+}
+
+#[test]
+fn quality_column_shows_each_rows_quality_and_old_reports_read_unknown() {
+    let d = dir("quality-old");
+    put(&d, "m1-mac-frame.json", &mac_frame());
+    let g = build(&d);
+    assert_eq!(
+        row(&g, "99th percentile, 1,000,000", "m1-reference").quality,
+        "unknown (M0 path)"
+    );
+    // Rows with no report, and suites that draw nothing, have no quality.
+    assert_eq!(
+        row(&g, "99th percentile, 1,000,000", "intel-reference").quality,
+        ""
+    );
+    let md = gate::render(&g);
+    assert!(md.contains("| Statistics | Quality | Status |"), "{md}");
+    assert!(md.contains("unknown (M0 path)"));
+    assert!(
+        !md.contains("different render qualities"),
+        "one quality only"
+    );
+    assert!(
+        !md.contains("**unknown (M0 path)**"),
+        "no bold for a single quality"
+    );
+}
+
+#[test]
+fn rows_of_different_quality_are_marked_not_compared_silently() {
+    let d = dir("quality-mixed");
+    put(
+        &d,
+        "m1-mac-frame.json",
+        &with_quality(mac_frame(), "msaa4", true),
+    );
+    put(
+        &d,
+        "win-6700xt-frame.json",
+        &with_quality(
+            frame(
+                "win-6700xt",
+                "Windows",
+                5.0,
+                9.0,
+                "aaa",
+                "2026-12-12T10:00:00Z",
+            ),
+            "off",
+            false,
+        ),
+    );
+    let g = build(&d);
+    assert_eq!(
+        row(&g, "slowest frame", "m1-reference").quality,
+        "hdr+msaa4"
+    );
+    assert!(
+        g.warnings()
+            .iter()
+            .any(|w| w.contains("different render qualities"))
+    );
+    let md = gate::render(&g);
+    assert!(
+        md.contains("**hdr+msaa4**") && md.contains("**ldr**"),
+        "{md}"
+    );
+}
+
+#[test]
+fn a_reduced_quality_says_what_was_asked() {
+    let d = dir("quality-reduced");
+    let mut r = with_quality(mac_frame(), "off", true);
+    r.render.as_mut().unwrap().reduced_from = Some("hdr+msaa4".into());
+    put(&d, "m1-mac-frame.json", &r);
+    let g = build(&d);
+    let q = &row(&g, "slowest frame", "m1-reference").quality;
+    assert!(q.starts_with("hdr (asked hdr+msaa4"), "{q}");
 }

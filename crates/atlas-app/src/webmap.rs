@@ -46,7 +46,9 @@ run options:
   --buildings N           synthetic city size, 1 to 100,000,000 (default 1000000)
   --seed S                decimal or 0x hex (default: the generator's seed)
   --frames N              frames per pass, 1 to 10,000,000 (default 3600)
-  --size WxH              canvas size in device pixels (default 2560x1440)";
+  --size WxH              canvas size in device pixels (default 2560x1440)
+  --quality Q             render quality: high (default), hdr, msaa or low, the M0
+                          path";
 
 /// Label of the web map window.
 const WINDOW: &str = "webmap";
@@ -65,6 +67,9 @@ pub struct WebmapOptions {
     pub seed: Option<String>,
     pub frames: u32,
     pub size: (u32, u32),
+    /// `--quality` as typed (checked here, parsed again by the page);
+    /// `None` is the renderer's default.
+    pub quality: Option<String>,
 }
 
 impl Default for WebmapOptions {
@@ -77,6 +82,7 @@ impl Default for WebmapOptions {
             seed: None,
             frames: atlas_scene::DEFAULT_FRAMES,
             size: (2560, 1440),
+            quality: None,
         }
     }
 }
@@ -136,6 +142,11 @@ impl WebmapOptions {
                 "--frames" => {
                     o.frames = positive(name, &value("a count")?, atlas_bench::MAX_FRAMES)?;
                 }
+                "--quality" => {
+                    let q = value("high, hdr, msaa or low")?;
+                    atlas_bench::quality::parse_quality(&q)?;
+                    o.quality = Some(q);
+                }
                 "--seed" => {
                     let seed = value("a decimal or 0x hex number")?;
                     parse_seed(&seed)?;
@@ -186,6 +197,7 @@ impl WebmapOptions {
             "frames": self.frames,
             "width": self.size.0,
             "height": self.size.1,
+            "quality": self.quality.clone().unwrap_or_default(),
         });
         format!("window.__ATLAS_WEBMAP__ = Object.freeze({config});")
     }
@@ -564,6 +576,19 @@ mod tests {
         assert!(parse(&["--bench", "webmap-frame"]).is_err());
         assert!(parse(&["--bench", "webmap-frame", "--host-label", "Bad Label"]).is_err());
         assert!(parse(&["--bench", "frame", "--host-label", "x"]).is_err());
+    }
+
+    #[test]
+    fn quality_option_reaches_the_page() {
+        let o = parse(&["--webmap", "--quality", "low"]).unwrap();
+        assert_eq!(o.quality.as_deref(), Some("low"));
+        assert!(o.init_script().contains("\"quality\":\"low\""));
+        let d = parse(&["--webmap"]).unwrap();
+        assert_eq!(d.quality, None);
+        assert!(d.init_script().contains("\"quality\":\"\""));
+        let e = parse(&["--webmap", "--quality", "ultra"]).unwrap_err();
+        assert!(e.contains("high, hdr, msaa or low"), "{e}");
+        assert!(parse(&["--webmap", "--quality"]).is_err());
     }
 
     #[test]

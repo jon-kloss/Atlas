@@ -16,10 +16,11 @@ export default defineConfig({
   reporter: [["list"], ["html", { outputFolder: "../target/e2e/report", open: "never" }]],
   // Reference images are made on the Linux CI image only, so one name for all.
   snapshotPathTemplate: "{testDir}/__screenshots__/{testFilePath}/{arg}{ext}",
-  // The first reference was made in a cloud container, and the CI image drew
-  // 1% of its pixels differently (text edges), so the limit is loose until
-  // the references come from the CI artifact; layout changes still exceed it.
-  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.03 } },
+  // The reference image is what the CI job draws. A text change is only tens
+  // of pixels in a 1280x720 frame (a changed heading 30, a re-wrapped
+  // paragraph 215), so the limit is a pixel count, not a ratio; text and line
+  // counts are also asserted in e2e/panels.spec.ts.
+  expect: { toHaveScreenshot: { maxDiffPixels: 50 } },
   use: {
     baseURL: url,
     viewport: { width: 1280, height: 720 },
