@@ -134,7 +134,6 @@ impl State {
             self.wake_at = Some(self.pacer.next_wake());
             return;
         }
-        self.pacer.mark_drawn(now);
         self.wake_at = None;
         self.renderer.apply_animations(&self.animations, now);
         let t = Instant::now();
@@ -172,6 +171,8 @@ impl State {
                 self.last_stats = Some(stats);
                 self.previous = Some(selection);
                 self.animations.frame_drawn(now);
+                // Only frames really drawn count against the cap.
+                self.pacer.mark_drawn(now);
                 self.dirty = false;
             }
             // Draw again once the surface is usable. Occluded, zero size,
@@ -299,6 +300,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Occluded(false) => true,
             WindowEvent::RedrawRequested => {
+                // The system may ask too (expose, restore): the window needs
+                // its picture, so this always counts as a change.
+                state.dirty = true;
                 state.render();
                 false
             }

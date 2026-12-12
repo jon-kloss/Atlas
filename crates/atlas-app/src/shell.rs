@@ -1110,7 +1110,11 @@ impl MainThreadState {
             && (self.overlay_sent_for.is_none()
                 || self.overlay_sent_for != loaded_at(&self.overlay_loaded));
         let waiting = matches!(self.phase, Phase::SelfTest(_)) || unsent;
-        let animating = self.animations.active(self.now_ms());
+        let now = self.now_ms();
+        // A change the frame-rate cap held back needs the timer to come
+        // back for it (never with the display rate: always ready).
+        let held = self.dirty && !self.pacer.ready(now);
+        let animating = self.animations.active(now) || held;
         // The shell-frame capture asks for its own frames; the timer would
         // add irregular ones.
         self.wake.store(
@@ -1547,7 +1551,7 @@ impl MainThreadState {
     /// `--overlay-check`: one line each time the shell goes idle, so a
     /// tester can see the redraw count stop rising (#105).
     fn log_idle(&mut self) {
-        if self.report.is_none() || !matches!(self.phase, Phase::Decided) || self.frame_wanted() {
+        if self.report.is_none() || !matches!(self.phase, Phase::Decided) || self.moving() {
             return;
         }
         let total = self.frames.load(Ordering::Relaxed);
@@ -1563,12 +1567,16 @@ impl MainThreadState {
     /// cap allows a frame now. When false nothing is drawn (SDD 18.5
     /// "Idle"); without this the threads' own wake-ups would keep drawing.
     fn frame_wanted(&self) -> bool {
-        let now = self.now_ms();
-        let moving = self.dirty
-            || self.animations.active(now)
+        self.moving() && self.pacer.ready(self.now_ms())
+    }
+
+    /// Something wants a frame, whether or not the frame-rate cap allows
+    /// one now.
+    fn moving(&self) -> bool {
+        self.dirty
+            || self.animations.active(self.now_ms())
             || self.wake.load(Ordering::Relaxed)
-            || self.forwarded.since_last_push_ms() < INPUT_FRAMES_FOR_MS;
-        moving && self.pacer.ready(now)
+            || self.forwarded.since_last_push_ms() < INPUT_FRAMES_FOR_MS
     }
 
     /// One pass of the threaded loop (the default, #50, decision 0025): take what the

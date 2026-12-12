@@ -76,14 +76,15 @@ impl FramePacer {
     }
 
     /// A frame started at `now_ms`: the next is due one interval after this
-    /// one was due, or one interval from now after an idle spell or a stall
-    /// longer than one interval (no burst to catch up).
+    /// one was due, or one interval from now when this one started later
+    /// than the early tolerance after its due time (an idle spell, a stall,
+    /// a late wake-up): no burst to catch up.
     pub fn mark_drawn(&mut self, now_ms: f64) {
         let Some(interval) = self.cap.interval_ms() else {
             return;
         };
         let next = match self.due_ms {
-            Some(due) if now_ms - due < interval => due + interval,
+            Some(due) if now_ms - due <= interval * 0.25 => due + interval,
             _ => now_ms + interval,
         };
         self.due_ms = Some(next);
@@ -186,6 +187,17 @@ mod tests {
         assert!(!p.ready(5020.0));
         assert!(p.should_draw(5034.0));
         assert!((p.next_wake() - (5000.0 + 2000.0 / 30.0 - 25.0 / 3.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn late_frame_does_not_pull_the_next_one_early() {
+        let mut p = FramePacer::new(FrameCap::Hz30);
+        assert!(p.should_draw(66.7));
+        // Due at 100, drawn 30 ms late: the next waits a full interval.
+        assert!(p.should_draw(130.0));
+        assert!(!p.should_draw(137.0));
+        assert!(!p.ready(150.0));
+        assert!(p.ready(160.0));
     }
 
     #[test]
