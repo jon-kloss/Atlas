@@ -213,6 +213,7 @@ impl Renderer {
             next_generation: 0,
             lens_blend: 0.0,
             floors_factor: 0.0,
+            flat: 0.0,
             theme: crate::Theme::night(),
             gpu_timer,
             frames_drawn: 0,

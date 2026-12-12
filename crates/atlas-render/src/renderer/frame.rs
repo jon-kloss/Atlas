@@ -8,7 +8,7 @@ use glam::DVec3;
 
 use super::Renderer;
 use super::buffers::{BufferId, lookup};
-use super::passes::scene::Drawn;
+use super::passes::scene::{Animated, Drawn};
 use super::passes::text::TextPass;
 use super::quality::ToneMap;
 use super::target::{AcquiredSurface, PresentFrame};
@@ -251,8 +251,12 @@ impl Renderer {
             &self.queue,
             view_proj,
             camera.distance,
-            self.lens_blend,
-            self.floors_factor,
+            Animated {
+                lens_blend: self.lens_blend,
+                floors_factor: self.floors_factor,
+                flat: self.flat,
+                lift_scale: super::passes::scene::lift_scale(camera),
+            },
             scene_encodes_srgb,
             &self.theme,
         );

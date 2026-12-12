@@ -159,8 +159,12 @@ fn theme_grounds_read_back_after_tone_mapping() {
         let Some(mut r) = renderer_at(target.clone(), RenderQuality::HIGH) else {
             continue;
         };
-        for (theme, tol) in [(Theme::night(), 3), (Theme::blueprint(), 2)] {
+        for ((theme, tol), flat) in [(Theme::night(), 3), (Theme::blueprint(), 2)]
+            .into_iter()
+            .flat_map(|t| [(t, 0.0), (t, 1.0)])
+        {
             r.set_theme(&theme);
+            r.set_flat(flat);
             let stats = r.render(&MapCamera::default(), &[]);
             assert_eq!(stats.skipped, None);
             assert_eq!(stats.post_draw_calls, 1);
@@ -222,15 +226,19 @@ fn msaa_smooths_diagonal_edges_and_off_leaves_none() {
             continue;
         };
         let batch = tower(&mut r, 10.0, [200, 120, 40]);
-        let stats = r.render(&diagonal_camera(10.0, 4.0), &[batch]);
-        assert_eq!(stats.skipped, None);
-        let pixels = r.read_pixels().unwrap();
-        let n = partly_covered(&pixels, ground);
-        println!("{quality:?}: {n} partly covered edge pixels");
-        match quality.aa {
-            AntiAliasing::Off => assert_eq!(n, 0, "{quality:?}"),
-            // The square's outline is about 150 pixels long.
-            AntiAliasing::Msaa4 => assert!(n >= 10, "{quality:?}: only {n}"),
+        // 3D, then the 2D map (#115), which draws through the same targets.
+        for flat in [0.0, 1.0] {
+            r.set_flat(flat);
+            let stats = r.render(&diagonal_camera(10.0, 4.0), std::slice::from_ref(&batch));
+            assert_eq!(stats.skipped, None);
+            let pixels = r.read_pixels().unwrap();
+            let n = partly_covered(&pixels, ground);
+            println!("{quality:?} flat {flat}: {n} partly covered edge pixels");
+            match quality.aa {
+                AntiAliasing::Off => assert_eq!(n, 0, "{quality:?} flat {flat}"),
+                // The square's outline is about 150 pixels long.
+                AntiAliasing::Msaa4 => assert!(n >= 10, "{quality:?} flat {flat}: only {n}"),
+            }
         }
     }
 }

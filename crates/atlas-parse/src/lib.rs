@@ -10,6 +10,7 @@
 mod driver;
 mod extract;
 pub mod lang;
+mod lines;
 mod symbols;
 
 pub use driver::{
@@ -17,6 +18,9 @@ pub use driver::{
 };
 pub use extract::extract_file;
 pub use lang::{EXTRACT_FORMAT, LangSpec, Queries, ScopeName, language};
+pub use lines::{
+    LineCounts, VERY_LARGE_LINES, count_lines, count_lines_plain, count_lines_unparsed,
+};
 pub use symbols::{FileParse, Span, Symbol};
 
 use std::ops::ControlFlow;
@@ -92,6 +96,9 @@ pub struct ThreadCtx<'q> {
     /// This cap is the only guard for callers that do not use [`parse_all`]
     /// (which also gives its workers an 8 MiB stack); `usize::MAX` removes it.
     pub max_nesting: usize,
+    /// Whether [`extract_file`] counts lines. On by default; off only to
+    /// measure what counting costs.
+    pub count_lines: bool,
 }
 
 /// Default per-file parse limit.
@@ -106,6 +113,7 @@ impl<'q> ThreadCtx<'q> {
             current: None,
             timeout: DEFAULT_TIMEOUT,
             max_nesting: MAX_NESTING,
+            count_lines: true,
         }
     }
 
