@@ -40,10 +40,10 @@ test("a list of 50,000 parse problems draws under 100 rows, scrolls, and a row s
   expect(await rows.count()).toBeLessThan(100);
   await list.getByText("file-40000.rs").click();
   await expect(page.getByTestId("api-probe")).toBeVisible();
-  const selected = await page.evaluate(async () => {
+  const selected = await page.evaluate(`(async () => {
     await import("/e2eApi.js");
     return (await window.__atlasApi.getSnapshot()).selection?.name;
-  });
+  })()`);
   expect(selected).toBe("file-40000.rs");
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
@@ -76,10 +76,10 @@ for (const theme of ["night", "blueprint"] as const) {
   }) => {
     await open("error");
     if (theme === "blueprint") {
-      await page.evaluate(async () => {
+      await page.evaluate(`(async () => {
         await import("/e2eApi.js");
         await window.__atlasApi.setTheme("blueprint");
-      });
+      })()`);
       await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe("blueprint");
     }
     const alert = page.getByRole("alert");
