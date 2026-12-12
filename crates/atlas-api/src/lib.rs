@@ -67,6 +67,7 @@
 //!    the sequence number and sends it to every subscribed webview.
 //! 3. Regenerate and commit the bindings as above.
 
+pub mod file;
 pub mod frame;
 
 use std::fmt;
@@ -76,6 +77,7 @@ use specta::Type;
 
 mod state;
 
+pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use state::{
     CameraSummary, ChangedFiles, IndexError, IndexPhase, IndexStage, IndexState, LensId,
     LiveUpdates, Location, MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
@@ -280,6 +282,10 @@ pub enum ApiEvent {
     /// Live updates started, or stopped with a reason (#141).
     LiveUpdatesChanged {
         live_updates: LiveUpdates,
+    },
+    /// A file open in the code panel changed on disk, not by Atlas (#142).
+    FileChangedOnDisk {
+        disk_change: DiskChange,
     },
 }
 

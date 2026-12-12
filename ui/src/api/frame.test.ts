@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import {
   FrameKind,
   decodeBytes,
+  decodeFile,
   decodeFrame,
   decodeNodeList,
   decodeSpans,
@@ -15,12 +16,13 @@ import {
   encodeNodeList,
   type NodeRow,
 } from "./frame.ts";
-import type { SpansMeta } from "./bindings.ts";
+import type { FileMeta, SpansMeta } from "./bindings.ts";
 
 interface Case {
   name: string;
-  kind: "bytes" | "nodeList" | "spans";
-  meta: { mediaType?: string; total?: number; valueUnit?: string; count?: number; skipped?: string | null; classNames?: string[] };
+  kind: "bytes" | "nodeList" | "spans" | "file";
+  meta: { mediaType?: string; total?: number; valueUnit?: string; count?: number; skipped?: string | null; classNames?: string[] } | FileMeta;
+  text?: string;
   hex: string;
   payloadHex?: string;
   rows?: NodeRow[] | number[][];
@@ -40,6 +42,11 @@ for (const c of fixture.cases) {
       assert.ok(r.ok);
       assert.deepEqual(r.value.meta, c.meta);
       assert.equal(hex(r.value.payload), c.payloadHex);
+    } else if (c.kind === "file") {
+      const r = decodeFile(bytes);
+      assert.ok(r.ok);
+      assert.deepEqual(r.value.meta, c.meta);
+      assert.equal(r.value.text, (c.meta as FileMeta).hasText ? c.text : null);
     } else if (c.kind === "spans") {
       const r = decodeSpans(bytes);
       assert.ok(r.ok);
@@ -56,6 +63,9 @@ for (const c of fixture.cases) {
     }
   });
 
+  // The page never sends a file frame (and serde writes `len` as `31.0`,
+  // JavaScript as `31`): decoding is what matters there.
+  if (c.kind === "file") continue;
   test(`encodes: ${c.name}`, () => {
     const rows = c.rows as number[][];
     const out =

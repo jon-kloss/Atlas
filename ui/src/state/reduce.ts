@@ -55,6 +55,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, layoutGeneration: e.layoutGeneration };
     case "liveUpdatesChanged":
       return { ...s, liveUpdates: e.liveUpdates };
+    case "fileChangedOnDisk":
+      return { ...s, diskChange: e.diskChange };
     default:
       // An event this page does not know yet (a newer shell): ignored, so
       // an old page keeps working.
@@ -88,4 +90,5 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   changedFiles: { generation: 0, nodes: [], more: false },
   layoutGeneration: 0,
   liveUpdates: { on: false, reason: null },
+  diskChange: { generation: 0, node: null, diskHash: null, deleted: false },
 };

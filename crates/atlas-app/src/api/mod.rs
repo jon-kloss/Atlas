@@ -11,6 +11,7 @@
 //! the API: they are a shell-private transport measured by decision 0006.
 
 mod binary;
+mod files;
 mod hub;
 
 use atlas_api::{ApiError, Backend, Envelope, ErrorCode, LensId, MapMode, NodeId, Snapshot, Theme};
@@ -20,7 +21,7 @@ use tauri::ipc::{Channel, Invoke};
 use tauri::{AppHandle, Manager, Runtime, Webview};
 use tauri_specta::{ErrorHandlingMode, collect_commands};
 
-pub use binary::{BINARY_COMMANDS, NodePaths, request_bytes};
+pub use binary::{BINARY_COMMANDS, FileEntry, NodePaths, node_paths, request_bytes};
 pub use hub::{EventHub, Sink};
 
 use crate::session::{SessionCommand, SessionHandle};
@@ -37,6 +38,8 @@ pub const API_COMMANDS: &[&str] = &[
     "set_theme",
     "open_repository",
     "rebuild_index",
+    "stat_file",
+    "close_file",
 ];
 
 /// The tauri-specta builder holding every API command, for the invoke
@@ -53,11 +56,15 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             set_theme::<R>,
             open_repository::<R>,
             rebuild_index::<R>,
+            files::stat_file::<R>,
+            files::close_file::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
         .typ::<atlas_api::frame::NodeListMeta>()
         .typ::<atlas_api::frame::SpansMeta>()
+        .typ::<atlas_api::frame::FileMeta>()
+        .typ::<atlas_api::SaveOutcome>()
         .typ::<atlas_api::NodeId>()
         .typ::<atlas_api::NodeKind>()
         .error_handling(ErrorHandlingMode::Result)
