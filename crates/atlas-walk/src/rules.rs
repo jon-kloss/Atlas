@@ -9,6 +9,8 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use crate::config::{ConfigProblem, Severity};
 
+/// Only the `.atlas` folder at the repository root is pruned; a nested one is listed.
+///
 /// What is pruned, on top of `.gitignore`: `.git`, the `.atlas` folder at the
 /// root, `skip_dirs` at any depth and the `[index] ignore` patterns.
 ///
@@ -30,7 +32,7 @@ impl WalkRules {
         skip_dirs: &[String],
         config: &RepoConfig,
     ) -> (Self, Vec<ConfigProblem>) {
-        let mut b = GitignoreBuilder::new(root);
+        let mut b = GitignoreBuilder::new("");
         let mut probs = Vec::new();
         for pat in &config.index.ignore {
             if let Err(e) = b.add_line(None, pat) {
@@ -84,7 +86,12 @@ impl WalkRules {
             Ok(rel) if rel.as_os_str().is_empty() => false,
             Ok(rel) => self.is_pruned(rel, is_dir),
             Err(_) if path.is_relative() => self.is_pruned(path, is_dir),
-            Err(_) => false,
+            // Not under the root: only the name rules can apply.
+            Err(_) => {
+                let name = path.file_name().unwrap_or_default();
+                name == OsStr::new(".git")
+                    || (is_dir && self.skip_dirs.iter().any(|d| name == OsStr::new(d)))
+            }
         }
     }
 }

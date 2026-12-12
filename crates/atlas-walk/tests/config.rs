@@ -242,3 +242,41 @@ fn symlinked_config_is_not_followed() {
     assert_eq!(r.files.len(), 1);
     assert!(!r.config_problems.is_empty());
 }
+
+#[test]
+fn anchored_pattern_with_relative_root_named_like_a_subfolder() {
+    let d = tempfile::tempdir().unwrap();
+    put(
+        d.path(),
+        "proj/.atlas/atlas.toml",
+        b"[index]\nignore = [\"/proj/gen/\"]\n",
+    );
+    put(d.path(), "proj/gen/a.rs", b"");
+    put(d.path(), "proj/proj/gen/b.rs", b"");
+    let cwd = std::env::current_dir().unwrap();
+    std::env::set_current_dir(d.path()).unwrap();
+    let r = walk(&WalkOptions::new("proj"));
+    std::env::set_current_dir(cwd).unwrap();
+    let n: Vec<_> = r
+        .files
+        .iter()
+        .map(|f| f.rel_path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    assert_eq!(n, ["gen/a.rs"]); // `/proj/gen/` is anchored at the root: only the nested one goes
+}
+
+#[test]
+fn single_file_root_has_no_config_problem() {
+    let d = tempfile::tempdir().unwrap();
+    put(d.path(), "one.rs", b"");
+    let r = walk(&WalkOptions::new(d.path().join("one.rs")));
+    assert!(r.config_problems.is_empty(), "{:?}", r.config_problems);
+}
+
+#[test]
+fn only_the_root_atlas_folder_is_pruned() {
+    let d = tempfile::tempdir().unwrap();
+    put(d.path(), ".atlas/x", b"");
+    put(d.path(), "pkg/.atlas/y", b"");
+    assert_eq!(names(d.path()), ["pkg/.atlas/y"]);
+}

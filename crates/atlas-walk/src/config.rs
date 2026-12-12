@@ -49,7 +49,12 @@ pub fn load_config(root: &Path) -> (RepoConfig, Vec<ConfigProblem>) {
     let path = root.join(".atlas").join("atlas.toml");
     let meta = match std::fs::symlink_metadata(&path) {
         Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
             return (RepoConfig::default(), Vec::new());
         }
         Err(e) => {
