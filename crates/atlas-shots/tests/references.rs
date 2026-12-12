@@ -1,0 +1,47 @@
+//! Every scene drawn by the real renderer and compared with its committed
+//! reference (#203). Writes the gallery to `$ATLAS_SHOTS_OUT`, or
+//! `target/shots` in the workspace.
+//!
+//! Skips without an adapter unless `ATLAS_REQUIRE_ADAPTER=1`. References
+//! come from Mesa lavapipe on Linux (CI); on another adapter only the checks
+//! that need no reference decide.
+
+use std::path::PathBuf;
+
+use atlas_shots::{SCENES, references_dir};
+
+fn out_dir() -> PathBuf {
+    std::env::var_os("ATLAS_SHOTS_OUT").map_or_else(
+        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/shots"),
+        PathBuf::from,
+    )
+}
+
+#[test]
+fn scenes_match_their_references() {
+    let out = out_dir();
+    let report = match atlas_shots::run(SCENES, &references_dir(), &out) {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            println!("skipped: no adapter");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    print!("{}", report.summary());
+    println!("gallery: {}", out.join("index.html").display());
+    let failed: Vec<&str> = report
+        .outcomes
+        .iter()
+        .filter(|o| !o.passed(report.compared))
+        .map(|o| o.shot.scene.name)
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "scenes failed: {}. Actual, expected and difference images are in {}. \
+         If the change in look is intended, regenerate the references \
+         (crates/atlas-shots/README.md).",
+        failed.join(", "),
+        out.join("failures").display()
+    );
+}

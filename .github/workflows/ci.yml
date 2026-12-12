@@ -103,3 +103,34 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
+
+  # Map screenshot suite (#203, decision 0033): fixed scenes drawn by the real
+  # renderer on Mesa lavapipe, compared with crates/atlas-shots/references.
+  # The gallery is kept on every run; the failure images when it fails.
+  screenshots:
+    name: map screenshots
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Mesa lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers
+      - name: Draw the scenes and compare them with the references
+        env:
+          ATLAS_REQUIRE_ADAPTER: "1"
+        run: cargo run --locked --release -p atlas-shots -- write --out target/shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: map-screenshots
+          path: target/shots/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: map-screenshots-failures
+          path: target/shots/failures/
+          if-no-files-found: ignore
