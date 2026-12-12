@@ -121,3 +121,9 @@ export function reasonText(config: ShellConfig): string {
   const detail = config.detail[0].toUpperCase() + config.detail.slice(1);
   return `${base[config.reason]} ${detail}${/[.!?]$/.test(detail) ? "" : "."}`;
 }
+
+// Whether the page runs inside the Tauri shell. The one place that decides
+// it: the API client uses it to refuse the mock backend inside the shell.
+export function inShell(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}

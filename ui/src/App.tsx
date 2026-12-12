@@ -8,10 +8,12 @@
 // The map itself is never drawn here.
 
 import { useEffect, useState } from "react";
+import { ApiProbe } from "./ApiProbe";
 import { InputSurface } from "./input/InputSurface";
 import {
   type ShellConfig,
   SHELL_EVENT,
+  inShell,
   parseShellConfig,
   reasonText,
   rootClasses,
@@ -122,6 +124,8 @@ export function App() {
       {/* Input outside the panels goes to the map (#12). */}
       <InputSurface />
       <Overlay />
+      {/* A plain browser with ?mock=...: show that the mock backend answers. */}
+      {!inShell() && new URLSearchParams(window.location.search).has("mock") && <ApiProbe />}
     </main>
   );
 }
