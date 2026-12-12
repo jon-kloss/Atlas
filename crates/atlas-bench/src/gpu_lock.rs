@@ -7,8 +7,10 @@
 //! which `atlas-render/tests/common` fixed the same way).
 //!
 //! The lock is per test binary and needs plain `cargo test` (one process per
-//! crate, threads inside it), which is what CI uses. Every test in this crate
-//! that opens a `Renderer`, directly or through a suite, takes it first.
+//! crate, threads inside it), which is what CI uses. Every unit test under
+//! `src/` that opens a `Renderer`, directly or through a suite, takes it
+//! first. It does not reach the integration tests in `tests/`, which run the
+//! `atlas-bench` binary as a child process (one GPU test there today).
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -66,10 +68,15 @@ mod tests {
     }
 
     /// Every unit test in this crate that opens a renderer takes the lock:
-    /// a test body that calls one of the openers must call `gpu_lock()`.
+    /// a test body that calls one of the openers binds `gpu_lock()` before it.
     #[test]
     fn every_test_that_opens_a_renderer_takes_the_lock() {
-        const OPENERS: [&str; 3] = ["run_offscreen(", "run_window(", "Renderer::new"];
+        const OPENERS: [&str; 4] = [
+            "run_offscreen(",
+            "run_window(",
+            "Renderer::new",
+            "Frame.run(",
+        ];
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = vec![src];
         let mut missing = Vec::new();
@@ -86,9 +93,11 @@ mod tests {
             // Each piece after a `#[test]` runs to the next one: a test body
             // plus, at worst, non-test code after it, which errs strict.
             for body in text.split("#[test]").skip(1) {
-                if OPENERS.iter().any(|o| body.contains(o)) {
+                let first_opener = OPENERS.iter().filter_map(|o| body.find(o)).min();
+                if let Some(at) = first_opener {
                     checked += 1;
-                    if !body.contains("gpu_lock()") {
+                    // The lock is taken before the first opener.
+                    if !body[..at].contains("let _gpu = gpu_lock();") {
                         let name = body.split("fn ").nth(1).and_then(|r| r.split('(').next());
                         missing.push(format!("{}: {}", path.display(), name.unwrap_or("?")));
                     }
