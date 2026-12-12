@@ -292,6 +292,8 @@ dependencies = [
  "anyhow",
  "atlas-core",
  "atlas-git",
+ "atlas-graph",
+ "atlas-index",
  "atlas-layout",
  "atlas-parse",
  "atlas-render",

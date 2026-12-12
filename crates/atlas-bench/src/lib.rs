@@ -114,6 +114,10 @@ pub struct Options {
     pub mode: Option<suites::frame::FrameMode>,
     /// Frames per pass over the path (`frame`). Default 3,600.
     pub frames: Option<u32>,
+    /// Worker threads of run A and run B (`layout-determinism`). Default: 1
+    /// and the default thread count, at least 2.
+    pub threads_a: Option<usize>,
+    pub threads_b: Option<usize>,
     /// Commits replayed (`layout-replay`). Default 500.
     pub commits: Option<usize>,
     /// Window in commits (`layout-replay`). Default 100.
@@ -158,6 +162,11 @@ pub trait Suite {
     /// Extra part of the report file name, `<label>-<suite>-<variant>.json`.
     fn file_variant(&self, _ctx: &Context) -> Option<String> {
         None
+    }
+    /// True when the finished report means the process must exit non-zero
+    /// (a correctness check, not a timing: decision 0011 keeps timings out).
+    fn failed(&self, _report: &Report) -> bool {
+        false
     }
 }
 
