@@ -4,7 +4,7 @@
 
 import { api } from "../../api/client";
 import { useRepo } from "../../state/selectors";
-import { middleEllipsis } from "./breadcrumb";
+import { middleEllipsis } from "./crumbs";
 
 const MAX_NAME = 24;
 const MAX_BRANCH = 20;

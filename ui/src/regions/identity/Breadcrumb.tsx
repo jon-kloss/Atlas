@@ -7,7 +7,7 @@
 import { Fragment } from "react";
 import { api } from "../../api/client";
 import { useLocation } from "../../state/selectors";
-import { segmentName, segments, shown } from "./breadcrumb";
+import { segmentName, segments, shown } from "./crumbs";
 
 export function Breadcrumb() {
   const location = useLocation();

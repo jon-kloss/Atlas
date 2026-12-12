@@ -4,7 +4,7 @@
 
 import { api } from "../../api/client";
 import { useLocation, useRepo } from "../../state/selectors";
-import { LEVELS, levelName, rungName } from "./breadcrumb";
+import { LEVELS, levelName, rungName } from "./crumbs";
 
 export function ZoomLadder() {
   const active = useLocation().level;

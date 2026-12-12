@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { middleEllipsis, segmentLabel, segments, shown, segmentName, rungName } from "./breadcrumb.ts";
+import { middleEllipsis, segmentLabel, segments, shown, segmentName, rungName } from "./crumbs.ts";
 import type { NodeRef } from "../../api/bindings.ts";
 
 const node = (kind: NodeRef["kind"], name: string, path: string | null = null): NodeRef => ({
