@@ -25,6 +25,9 @@ use std::collections::BTreeSet;
 use atlas_layout::{BatchReport, Change, FileIn, LiveLayout, Measure, survey};
 use tree::{Rng, lines};
 
+/// Far beyond what fits in memory; keeps the district count inside `u32`.
+const MAX_FILES: u64 = 1_000_000_000;
+
 const USAGE: &str =
     "usage: live_change [--files N] [--changes N] [--batches N] [--batch-size N] [--seed S]";
 
@@ -67,6 +70,9 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             .map_err(|_| format!("{flag} needs a whole number, got {v}"))?;
         let as_usize = |n: u64| usize::try_from(n).map_err(|_| format!("{flag} is too large: {n}"));
         match flag {
+            "--files" if n > MAX_FILES => {
+                return Err(format!("--files is above the maximum of {MAX_FILES}"));
+            }
             "--files" => o.files = n,
             "--changes" => o.changes = as_usize(n)?,
             "--seed" => o.seed = n,
@@ -366,6 +372,7 @@ mod tests {
         for bad in [
             &["--files", "x"][..],
             &["--files", "-1"],
+            &["--files", "1000000001"],
             &["--files", "99999999999999999999"],
             &["--bogus"],
             &["--seed"],
