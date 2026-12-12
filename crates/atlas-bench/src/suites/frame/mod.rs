@@ -877,6 +877,7 @@ pub fn write_csv(
 mod tests {
     use super::*;
     use crate::Options;
+    use crate::gpu_lock::gpu_lock;
 
     #[test]
     fn size_parsing() {
@@ -933,6 +934,7 @@ mod tests {
     /// `ATLAS_REQUIRE_ADAPTER=1`. Timings are not looked at.
     #[test]
     fn offscreen_smoke() {
+        let _gpu = gpu_lock();
         let city = prepare_city(2_000, 7, true, true);
         let cams = cameras(city.extent, (64, 36), 12);
         let run = run_offscreen(&city, &FeatureSet::ALL, cams, (64, 36), None).unwrap();
@@ -983,6 +985,7 @@ mod tests {
     /// every file a tower, no 2D pass.
     #[test]
     fn m0_features_draw_the_m0_workload() {
+        let _gpu = gpu_lock();
         let city = prepare_city(2_000, 7, false, false);
         assert!(city.floors.is_empty() && !city.shapes);
         let cams = cameras(city.extent, (64, 36), 8);
@@ -1031,6 +1034,7 @@ mod tests {
     /// Skips without an adapter unless `ATLAS_REQUIRE_ADAPTER=1`.
     #[test]
     fn low_quality_is_the_m0_path_and_the_report_says_so() {
+        let _gpu = gpu_lock();
         let city = prepare_city(2_000, 7, true, false);
         let size = (64, 36);
         // HDR, MSAA and bloom on, nothing else, so the draws differ only by

@@ -33,6 +33,8 @@
 //! Reports never contain a hostname, user name or path under the home folder.
 
 pub mod gate;
+#[cfg(test)]
+mod gpu_lock;
 pub mod quality;
 pub mod report;
 pub mod stats;
