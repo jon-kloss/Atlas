@@ -192,6 +192,9 @@ pub struct SceneWorker {
     /// What `top_held` was last encoded from: an update then encodes only
     /// the pages of the top that changed since.
     top_basis: Option<TopBasis>,
+    /// Top arrays the consumer may hold from an earlier build, with
+    /// unknown bytes: the next diff replaces or frees them.
+    top_stale: BTreeSet<ArrayKind>,
     last_error: Option<LensError>,
     /// What the last update did, for measurement.
     last_update: UpdateStats,
@@ -739,6 +742,7 @@ impl SceneWorker {
             sums: BTreeMap::new(),
             top_held: BTreeMap::new(),
             top_basis: None,
+            top_stale: BTreeSet::new(),
             last_error: None,
             last_update: UpdateStats::default(),
         }
@@ -889,6 +893,7 @@ impl SceneWorker {
     fn mirror(&mut self, d: &SceneDiff) {
         match d {
             SceneDiff::Replace { array, bytes, .. } if array.chunk == TOP_CHUNK => {
+                self.top_stale.remove(&array.kind);
                 if bytes.is_empty() {
                     self.top_held.remove(&array.kind);
                 } else {
@@ -928,7 +933,7 @@ impl SceneWorker {
         let rb = array.record_bytes();
         let held = self.top_held.get(&array.kind);
         match held {
-            None if bytes.is_empty() => {}
+            None if bytes.is_empty() && !self.top_stale.contains(&array.kind) => {}
             Some(h) if h.len() == bytes.len() => {
                 const JOIN: usize = 8;
                 let mut runs: Vec<(usize, usize)> = Vec::new();
@@ -1172,6 +1177,10 @@ impl SceneWorker {
         // chunks it no longer has are freed.
         let held: Vec<ArrayId> = self.sums.keys().copied().collect();
         self.forget(&held);
+        // Top arrays held become unknown: each is replaced, or freed when
+        // the new scene has none of that kind.
+        let stale: Vec<ArrayKind> = self.top_held.keys().copied().collect();
+        self.top_stale.extend(stale);
         self.top_held.clear();
         self.top_basis = None;
         self.lens = lens;
@@ -1495,7 +1504,10 @@ impl SceneWorker {
             .sum();
         self.last_update = UpdateStats {
             chunks: data.chunks.len() as u32,
-            rebuilt: dirty.len() as u32,
+            rebuilt: dirty
+                .iter()
+                .filter(|&&k| data.chunk_index(k).is_some())
+                .count() as u32,
             encoded: if only.is_none() {
                 data.chunks.len() as u32
             } else {

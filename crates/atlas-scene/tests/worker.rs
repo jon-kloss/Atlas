@@ -1171,3 +1171,19 @@ fn arrays_held_at_a_million() {
         bytes as f64 / 1e6
     );
 }
+
+/// Review of #102: a new build of a smaller city (no tiles above the anchor
+/// depth) frees the top block arrays the earlier build left in the
+/// consumer.
+#[test]
+fn a_new_build_frees_top_arrays_it_no_longer_has() {
+    let big = source(120_000, 22);
+    let small = source(3_000, 23);
+    let mut w = worker();
+    let mut m = SceneModel::default();
+    apply_all(&mut m, &w.handle(build_msg(1, &big, None), 0));
+    assert!(m.len(ArrayId::top(ArrayKind::ModuleBlocks)) > 0);
+    apply_all(&mut m, &w.handle(build_msg(2, &small, None), 10));
+    assert_eq!(m.len(ArrayId::top(ArrayKind::ModuleBlocks)), 0);
+    assert_arrays(&m, &encode_scene(&direct(&small), [None, None]));
+}

@@ -1214,6 +1214,11 @@ impl SceneChunk {
                 + self.region_blocks.capacity())
                 * size_of::<BlockRecord>()
             + self.module_block_modules.capacity() * size_of::<u32>()
+            + (self.root.modules.capacity()
+                + self.root.districts.capacity()
+                + self.root.regions.capacity())
+                * size_of::<(u32, Merge)>()
+            + self.leaf_parts.capacity() * size_of::<(u32, u32)>()
     }
 }
 
@@ -1760,6 +1765,23 @@ impl SceneData {
         self.tiles.capacity() * size_of::<TileNode>()
             + self.nodes.capacity() * size_of::<SceneNode>()
             + self.chunks.iter().map(|c| c.heap_bytes()).sum::<usize>()
+            + self.top.merges.iter().map(Paged::len).sum::<usize>() * size_of::<Merge>()
+            + (self.top.module_keys.len()
+                + self.top.district_keys.len()
+                + self.top.region_keys.len()
+                + self.top.tile_starts.iter().map(|t| t.len()).sum::<usize>())
+                * size_of::<u32>()
+            + (0..3)
+                .map(|k| {
+                    (self.links.start[k].len() + self.links.parent[k].len()) * size_of::<u32>()
+                        + self.links.children[k].len() * size_of::<(u32, u32)>()
+                        + self.links.root_parent[k]
+                            .iter()
+                            .map(Vec::len)
+                            .sum::<usize>()
+                            * size_of::<u32>()
+                })
+                .sum::<usize>()
             + (self.top.module_blocks.len()
                 + self.top.district_blocks.len()
                 + self.top.region_blocks.len()
