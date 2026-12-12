@@ -59,4 +59,8 @@ pub enum IndexEvent {
     /// An update is stored and applied to the session's in-memory graph.
     /// Only sent when something changed.
     Changed(GraphChange),
+    /// The update an `Updating` started is done, whether or not it changed
+    /// anything (after its `Changed`, if any). A failed update sends
+    /// `Failed` instead (story #141).
+    Updated,
 }

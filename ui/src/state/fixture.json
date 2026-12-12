@@ -48,7 +48,17 @@
     "lens": "structure",
     "mode": "3d",
     "theme": "night",
-    "lowPower": false
+    "lowPower": false,
+    "changedFiles": {
+      "generation": 0,
+      "nodes": [],
+      "more": false
+    },
+    "layoutGeneration": 0,
+    "liveUpdates": {
+      "on": false,
+      "reason": null
+    }
   },
   "snapshot": {
     "seq": 1,
@@ -99,7 +109,17 @@
     "lens": "size",
     "mode": "3d",
     "theme": "night",
-    "lowPower": false
+    "lowPower": false,
+    "changedFiles": {
+      "generation": 0,
+      "nodes": [],
+      "more": false
+    },
+    "layoutGeneration": 0,
+    "liveUpdates": {
+      "on": false,
+      "reason": null
+    }
   },
   "envelopes": [
     {
@@ -211,10 +231,40 @@
           "path": "src/file43.rs"
         }
       }
+    },
+    {
+      "seq": 12,
+      "event": {
+        "type": "liveUpdatesChanged",
+        "liveUpdates": {
+          "on": true,
+          "reason": null
+        }
+      }
+    },
+    {
+      "seq": 13,
+      "event": {
+        "type": "filesChanged",
+        "changedFiles": {
+          "generation": 1,
+          "nodes": [
+            "000000000000002b"
+          ],
+          "more": false
+        }
+      }
+    },
+    {
+      "seq": 14,
+      "event": {
+        "type": "layoutChanged",
+        "layoutGeneration": 1
+      }
     }
   ],
   "final": {
-    "seq": 11,
+    "seq": 14,
     "repo": null,
     "index": {
       "phase": "noRepo",
@@ -272,6 +322,18 @@
     "lens": "structure",
     "mode": "2d",
     "theme": "blueprint",
-    "lowPower": true
+    "lowPower": true,
+    "changedFiles": {
+      "generation": 1,
+      "nodes": [
+        "000000000000002b"
+      ],
+      "more": false
+    },
+    "layoutGeneration": 1,
+    "liveUpdates": {
+      "on": true,
+      "reason": null
+    }
   }
 }

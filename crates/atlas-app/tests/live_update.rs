@@ -1,0 +1,262 @@
+//! Live updates with the real watcher and the real incremental pipeline on
+//! a temporary folder (#141), headless: a write, a new file, a rename and a
+//! delete each reach the scene and the interface without a restart, and
+//! the session stops cleanly with the watcher running.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use atlas_api::{IndexPhase, LensId};
+use atlas_app::repo::live::{LiveEvents, LiveIndex, LiveStarter, Watching};
+use atlas_app::repo::pipeline::ColdIndex;
+use atlas_app::repo::{
+    LiveChange, OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validate_root,
+};
+use atlas_core::{NodeId, NodeKind, RepoPath};
+use atlas_graph::Store;
+
+const LIMIT: Duration = Duration::from_secs(30);
+
+fn fixture(root: &Path) {
+    for d in 0..2 {
+        let dir = root.join(format!("pkg{d}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in 0..4 {
+            std::fs::write(
+                dir.join(format!("m{f}.rs")),
+                format!("pub fn f{f}() -> u32 {{\n    {f}\n}}\n"),
+            )
+            .unwrap();
+        }
+    }
+}
+
+struct Main {
+    repo: OpenRepo,
+    phases: Vec<IndexPhase>,
+    live: Option<bool>,
+    changes: Vec<LiveChange>,
+    scenes: usize,
+}
+
+impl Main {
+    fn frame(&mut self) {
+        let mut got = Vec::new();
+        self.repo.drain(|u| got.push(u));
+        for u in got {
+            match u {
+                RepoUpdate::Index(s) => self.phases.push(s.phase),
+                RepoUpdate::Scene(_) => self.scenes += 1,
+                RepoUpdate::Live(l) => self.live = Some(l.on),
+                RepoUpdate::Changed(c) => self.changes.push(c),
+                _ => {}
+            }
+        }
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&Main) -> bool) {
+        let end = Instant::now() + LIMIT;
+        while !done(self) {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            self.frame();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn ready(&self) -> bool {
+        self.phases.last() == Some(&IndexPhase::Ready)
+    }
+}
+
+/// The id of the file at `path`, read from the index beside the writer.
+fn file_id(cache: &Path, root: &Path, path: &str) -> Option<NodeId> {
+    let dir = atlas_graph::location::repo_dir(cache, root);
+    let store = Store::open_read_only(&atlas_graph::location::index_path(&dir)).unwrap();
+    store
+        .node_by_path(&RepoPath::try_from(path).unwrap(), NodeKind::File)
+        .unwrap()
+        .map(|n| n.id)
+}
+
+fn names(c: &LiveChange, id: NodeId) -> bool {
+    c.files.contains(&atlas_api::NodeId::from(id))
+}
+
+#[test]
+fn writes_adds_renames_and_deletes_reach_the_map() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root: PathBuf = tmp.path().join("repo");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(&root).unwrap();
+    fixture(&root);
+    let root = validate_root(&root).unwrap();
+    let options = RepoOptions {
+        cache_root: cache.clone(),
+        pipeline: Arc::new(ColdIndex { threads: 2 }),
+        lens: LensId::Structure,
+        theme: atlas_api::Theme::Night,
+        live: Arc::new(Watching { threads: 2 }),
+    };
+    let repo = OpenRepo::open(root.clone(), options, Arc::new(|| {})).unwrap();
+    let mut m = Main {
+        repo,
+        phases: Vec::new(),
+        live: None,
+        changes: Vec::new(),
+        scenes: 0,
+    };
+    m.until("live updates", |m| m.live.is_some() && m.ready());
+    assert_eq!(m.live, Some(true), "the watcher started");
+    // Give the backend a moment to set up its watches.
+    std::thread::sleep(Duration::from_millis(300));
+
+    // A write: a scene diff and the file named, Updating then Ready.
+    let edited = file_id(&cache, &root, "pkg0/m1.rs").expect("indexed");
+    m.phases.clear();
+    let scenes = m.scenes;
+    std::fs::write(
+        root.join("pkg0/m1.rs"),
+        "pub fn f1() -> u32 {\n    1\n}\n\npub fn more() -> u32 {\n    2\n}\n",
+    )
+    .unwrap();
+    m.until("the write", |m| {
+        m.changes.iter().any(|c| names(c, edited)) && m.ready()
+    });
+    assert!(m.scenes > scenes, "a scene diff went out");
+    assert!(m.phases.contains(&IndexPhase::Updating), "{:?}", m.phases);
+    assert!(m.repo.update_timing.is_some_and(|t| t.apply_ms.is_some()));
+
+    // A new file: a new plot.
+    m.changes.clear();
+    std::fs::write(root.join("pkg1/added.rs"), "pub fn added() {}\n").unwrap();
+    m.until("the new file", |m| {
+        m.changes.iter().any(|c| c.layout_changed)
+    });
+    let added = file_id(&cache, &root, "pkg1/added.rs").expect("indexed");
+    m.until("the new file named", |m| {
+        m.changes.iter().any(|c| names(c, added))
+    });
+    let last = m.changes.last().unwrap();
+    assert!(last.nodes.file_path(added).is_some());
+
+    // A rename in the same folder: the id stays and the path follows.
+    m.changes.clear();
+    std::fs::rename(root.join("pkg1/added.rs"), root.join("pkg1/renamed.rs")).unwrap();
+    m.until("the rename", |m| {
+        m.changes.last().is_some_and(|c| {
+            c.nodes
+                .file_path(added)
+                .is_some_and(|p| p.ends_with("renamed.rs"))
+        })
+    });
+
+    // A delete: the plot goes.
+    m.changes.clear();
+    std::fs::remove_file(root.join("pkg0/m1.rs")).unwrap();
+    m.until("the delete", |m| {
+        m.changes
+            .iter()
+            .any(|c| names(c, edited) && c.layout_changed && c.nodes.file_path(edited).is_none())
+    });
+
+    // Closing with the watcher running stops cleanly and lets the index go.
+    let t = Instant::now();
+    assert!(m.repo.session.shutdown(SHUTDOWN_LIMIT));
+    assert!(t.elapsed() < SHUTDOWN_LIMIT);
+    let dir = atlas_graph::location::repo_dir(&cache, &root);
+    let s = atlas_graph::session::Session::open(&dir).unwrap();
+    assert_eq!(s.role, atlas_graph::session::Role::Writer);
+    drop(s);
+    // Nothing went into the repository but the files the test wrote.
+    assert!(!root.join(".atlas").exists());
+}
+
+/// Wraps the real live index and does `gap` between the repository
+/// thread releasing the index and the live index opening it.
+struct Gap<F: Fn(&Path, &Path) + Send + Sync + 'static> {
+    gap: F,
+}
+
+impl<F: Fn(&Path, &Path) + Send + Sync + 'static> LiveStarter for Gap<F> {
+    fn start(
+        &self,
+        root: &Path,
+        cache_root: &Path,
+        events: LiveEvents,
+    ) -> atlas_core::Result<Box<dyn LiveIndex>> {
+        (self.gap)(root, cache_root);
+        Watching { threads: 2 }.start(root, cache_root, events)
+    }
+}
+
+fn open_with(root: &Path, cache: &Path, live: Arc<dyn LiveStarter>) -> Main {
+    let options = RepoOptions {
+        cache_root: cache.to_path_buf(),
+        pipeline: Arc::new(ColdIndex { threads: 2 }),
+        lens: LensId::Structure,
+        theme: atlas_api::Theme::Night,
+        live,
+    };
+    Main {
+        repo: OpenRepo::open(root.to_path_buf(), options, Arc::new(|| {})).unwrap(),
+        phases: Vec::new(),
+        live: None,
+        changes: Vec::new(),
+        scenes: 0,
+    }
+}
+
+fn temp_repo() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    fixture(&root);
+    let root = validate_root(&root).unwrap();
+    let cache = tmp.path().join("cache");
+    (tmp, root, cache)
+}
+
+#[test]
+fn a_save_during_the_handover_is_picked_up() {
+    let (_tmp, root, cache) = temp_repo();
+    let gap = Gap {
+        gap: |root: &Path, _: &Path| {
+            std::fs::write(root.join("pkg1/m2.rs"), "pub fn saved_in_the_gap() {}\n").unwrap();
+        },
+    };
+    let mut m = open_with(&root, &cache, Arc::new(gap));
+    m.until("live updates", |m| m.live.is_some());
+    assert_eq!(m.live, Some(true));
+    let id = file_id(&cache, &root, "pkg1/m2.rs").unwrap();
+    m.until("the save in the gap", |m| {
+        m.changes.iter().any(|c| names(c, id)) && m.ready()
+    });
+    assert!(m.repo.session.shutdown(SHUTDOWN_LIMIT));
+}
+
+#[test]
+fn another_process_taking_the_index_in_the_gap_turns_live_updates_off() {
+    let (_tmp, root, cache) = temp_repo();
+    let held = Arc::new(std::sync::Mutex::new(None));
+    let keep = held.clone();
+    let gap = Gap {
+        gap: move |root: &Path, cache: &Path| {
+            let dir = atlas_graph::location::repo_dir(cache, root);
+            let s = atlas_graph::session::Session::open(&dir).unwrap();
+            assert_eq!(s.role, atlas_graph::session::Role::Writer);
+            *keep.lock().unwrap() = Some(s);
+        },
+    };
+    let mut m = open_with(&root, &cache, Arc::new(gap));
+    m.until("live status", |m| m.live.is_some());
+    assert_eq!(m.live, Some(false));
+    assert!(m.ready(), "the map stays on the last index: {:?}", m.phases);
+    // A rebuild while the other process writes is refused, not a crash.
+    m.repo.session.rebuild();
+    m.until("the refusal", |m| {
+        m.phases.last() == Some(&IndexPhase::Error)
+    });
+    drop(held.lock().unwrap().take());
+    assert!(m.repo.session.shutdown(SHUTDOWN_LIMIT));
+}

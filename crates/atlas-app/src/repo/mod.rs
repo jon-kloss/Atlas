@@ -23,6 +23,7 @@
 //! layout lock and the log live in the cache folder (SDD 18.4, 20).
 
 mod driver;
+pub mod live;
 pub mod nodes;
 pub mod pipeline;
 pub mod place;
@@ -44,6 +45,7 @@ use atlas_scene::diff::SceneDiff;
 
 pub use driver::LOG_FILE;
 use driver::{Driver, Msg, RunCancel};
+use live::{LiveStarter, UpdateTiming};
 use nodes::RepoNodes;
 use pipeline::Pipeline;
 
@@ -188,6 +190,35 @@ pub enum RepoUpdate {
         nodes: Arc<RepoNodes>,
         timing: OpenTiming,
     },
+    /// Live updates started, or could not (#141).
+    Live(LiveStatus),
+    /// A change on disk is on the map: its scene diff went out just
+    /// before (#141).
+    Changed(LiveChange),
+}
+
+/// Whether changes on disk reach the map, and why not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveStatus {
+    pub on: bool,
+    pub reason: Option<String>,
+}
+
+/// One live run, for the interface (#141).
+#[derive(Clone)]
+pub struct LiveChange {
+    /// The nodes of the index as it is now.
+    pub nodes: Arc<RepoNodes>,
+    /// Nodes the change named, at most [`live::MAX_CHANGED_NODES`].
+    pub files: Vec<atlas_api::NodeId>,
+    /// The change named more nodes than `files` holds.
+    pub more: bool,
+    /// A plot or container was added, removed, moved or resized.
+    pub layout_changed: bool,
+    /// The run's timing; `apply_ms` is filled by the main thread.
+    pub timing: UpdateTiming,
+    /// When the repository thread sent it.
+    pub sent: Instant,
 }
 
 impl RepoUpdate {
@@ -221,6 +252,8 @@ pub struct RepoOptions {
     pub lens: LensId,
     /// The theme whose ramp lens colours use.
     pub theme: atlas_api::Theme,
+    /// What follows the folder once the index is shown (#141).
+    pub live: Arc<dyn LiveStarter>,
 }
 
 /// The main thread's handle on the `atlas-repo` thread. Sending never
@@ -260,6 +293,7 @@ impl RepoSession {
             opened,
             lens: options.lens,
             theme: options.theme,
+            live: options.live,
         };
         let join = std::thread::Builder::new()
             .name("atlas-repo".into())
@@ -339,6 +373,8 @@ pub struct OpenRepo {
     dead: bool,
     /// The last open's timing, for the status area.
     pub timing: Option<OpenTiming>,
+    /// The last live run's timing, for diagnostics (#141).
+    pub update_timing: Option<UpdateTiming>,
 }
 
 impl OpenRepo {
@@ -356,6 +392,7 @@ impl OpenRepo {
             theme,
             dead: false,
             timing: None,
+            update_timing: None,
         })
     }
 
@@ -415,7 +452,17 @@ impl OpenRepo {
             if let RepoUpdate::Ready { timing, .. } = &next {
                 self.timing = Some(timing.clone());
             }
+            // Its scene diff came before it and is applied by now.
+            let live_run = match &next {
+                RepoUpdate::Changed(c) => Some((c.timing, c.sent)),
+                _ => None,
+            };
             apply(next);
+            if let Some((mut timing, sent)) = live_run {
+                timing.apply_ms = Some(sent.elapsed().as_secs_f64() * 1e3);
+                eprintln!("{}", timing.line());
+                self.update_timing = Some(timing);
+            }
             any = true;
         }
     }

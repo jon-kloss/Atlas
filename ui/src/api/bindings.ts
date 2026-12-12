@@ -110,7 +110,13 @@ export type ApiEvent =
 /**  Boxed: five node references would make every event that large. */
 { type: "locationChanged"; location: Location } | 
 /**  At most 30 a second, and none while the camera is still. */
-{ type: "cameraChanged"; camera: CameraSummary } | { type: "lensChanged"; lens: LensId } | { type: "modeChanged"; mode: MapMode } | { type: "themeChanged"; theme: Theme } | { type: "lowPowerChanged"; lowPower: boolean };
+{ type: "cameraChanged"; camera: CameraSummary } | { type: "lensChanged"; lens: LensId } | { type: "modeChanged"; mode: MapMode } | { type: "themeChanged"; theme: Theme } | { type: "lowPowerChanged"; lowPower: boolean } | 
+/**  A change on disk reached the map and touched these nodes (#141). */
+{ type: "filesChanged"; changedFiles: ChangedFiles } | 
+/**  Plots were added, removed or moved (#141). */
+{ type: "layoutChanged"; layoutGeneration: number } | 
+/**  Live updates started, or stopped with a reason (#141). */
+{ type: "liveUpdatesChanged"; liveUpdates: LiveUpdates };
 
 /**  Metadata of a `Bytes` frame. */
 export type BytesMeta = {
@@ -138,6 +144,19 @@ export type CameraSummary = {
 	 *  A corner above the horizon is cut off at a finite distance.
 	 */
 	frame: [([(number | null), (number | null)]), ([(number | null), (number | null)]), ([(number | null), (number | null)]), ([(number | null), (number | null)])],
+};
+
+/**
+ *  The nodes one change on disk touched (#141). `generation` counts the
+ *  changes since the app started, so the same nodes changing twice is two
+ *  values.
+ */
+export type ChangedFiles = {
+	generation: number,
+	/**  At most 100 nodes: files, and the units and modules they are in. */
+	nodes: NodeId[],
+	/**  The change touched more nodes than `nodes` lists: refresh anyway. */
+	more: boolean,
 };
 
 /**
@@ -211,6 +230,17 @@ export type IndexState = {
  *  and M3.
  */
 export type LensId = "structure" | "size";
+
+/**  Whether the open repository follows the files on disk (#141). */
+export type LiveUpdates = {
+	/**  Changes on disk reach the map. False before a repository is ready. */
+	on: boolean,
+	/**
+	 *  Why they do not, when they could not start (for example the
+	 *  system's limit on watched folders). Shown to the user only.
+	 */
+	reason?: string | null,
+};
 
 /**
  *  Where the camera is, as the breadcrumb names it: the zoom level and the
@@ -291,6 +321,19 @@ export type Snapshot = {
 	theme: Theme,
 	/**  Low-power mode is on (#116): lower frame-rate cap, fewer effects. */
 	lowPower: boolean,
+	/**
+	 *  The nodes the last change on disk touched (#141), so open panels
+	 *  can refresh.
+	 */
+	changedFiles: ChangedFiles,
+	/**
+	 *  Counts changes of the map's layout (plots added, removed or moved)
+	 *  since the app started; the minimap fetches again when it moves
+	 *  (#141).
+	 */
+	layoutGeneration: number,
+	/**  Whether changes on disk reach the map (#141). */
+	liveUpdates: LiveUpdates,
 };
 
 /**  Metadata of a `Spans` frame. */

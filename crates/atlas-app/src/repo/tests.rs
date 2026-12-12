@@ -31,14 +31,14 @@ struct FakeCfg {
 /// Writes a small repository's files straight into the store and reports
 /// the stages like the real driver, sleeping between them.
 #[derive(Default)]
-struct Fake {
+pub(super) struct Fake {
     cfg: Mutex<FakeCfg>,
     runs: AtomicUsize,
     files: usize,
 }
 
 impl Fake {
-    fn new(files: usize, sleep_ms: u64) -> Arc<Fake> {
+    pub(super) fn new(files: usize, sleep_ms: u64) -> Arc<Fake> {
         Arc::new(Fake {
             cfg: Mutex::new(FakeCfg {
                 sleep_ms,
@@ -167,7 +167,7 @@ impl Pipeline for Fake {
 }
 
 /// A fake main thread: drains every few ms like the frame loop.
-struct Main {
+pub(super) struct Main {
     repo: OpenRepo,
     index: Vec<IndexState>,
     stages: Vec<SceneStage>,
@@ -180,14 +180,26 @@ struct Main {
     /// The longest gap between two frames, ms.
     max_gap_ms: f64,
     last_frame: Option<Instant>,
+    live: Vec<LiveStatus>,
+    changes: Vec<LiveChange>,
 }
 
 fn open(root: &Path, cache: &Path, pipeline: Arc<dyn Pipeline>) -> Main {
+    open_live(root, cache, pipeline, Arc::new(super::live::NoLive))
+}
+
+fn open_live(
+    root: &Path,
+    cache: &Path,
+    pipeline: Arc<dyn Pipeline>,
+    live: Arc<dyn super::live::LiveStarter>,
+) -> Main {
     let options = RepoOptions {
         cache_root: cache.to_path_buf(),
         pipeline,
         lens: LensId::Structure,
         theme: atlas_api::Theme::Night,
+        live,
     };
     let repo = OpenRepo::open(root.to_path_buf(), options, Arc::new(|| {})).unwrap();
     Main {
@@ -201,6 +213,8 @@ fn open(root: &Path, cache: &Path, pipeline: Arc<dyn Pipeline>) -> Main {
         max_drain_ms: 0.0,
         max_gap_ms: 0.0,
         last_frame: None,
+        live: Vec::new(),
+        changes: Vec::new(),
     }
 }
 
@@ -230,6 +244,8 @@ impl Main {
                 RepoUpdate::Ready { timing, .. } => self.ready.push(timing),
                 RepoUpdate::Branch(_) => self.branch_seen = true,
                 RepoUpdate::City { .. } => {}
+                RepoUpdate::Live(l) => self.live.push(l),
+                RepoUpdate::Changed(c) => self.changes.push(c),
             }
         }
     }
@@ -519,6 +535,7 @@ fn the_frame_budget_spreads_large_scenes() {
             pipeline: Fake::new(1, 0),
             lens: LensId::Structure,
             theme: atlas_api::Theme::Night,
+            live: Arc::new(super::live::NoLive),
         },
         stx,
         Arc::new(|| {}),
@@ -532,6 +549,7 @@ fn the_frame_budget_spreads_large_scenes() {
         theme: atlas_api::Theme::Night,
         dead: false,
         timing: None,
+        update_timing: None,
     };
     let mut n = 0;
     repo.drain(|_| n += 1);
@@ -553,4 +571,402 @@ fn the_frame_budget_spreads_large_scenes() {
     };
     assert_eq!(s.phase, IndexPhase::Error);
     repo.session.shutdown(SHUTDOWN_LIMIT);
+}
+
+// ------------------------------------------------------- live updates (#141)
+
+mod live_fake {
+    //! A live index that the test drives: it holds the index's writer
+    //! session like the real one, and the test plays its watcher thread.
+
+    use atlas_graph::session::{Role, Session};
+    use atlas_graph::{Graph, Load, WriteTx};
+    use atlas_index::GraphChange;
+
+    use super::super::live::{LiveEvents, LiveIndex, LiveStarter};
+    use super::*;
+
+    struct Inner {
+        session: Session,
+        events: LiveEvents,
+    }
+
+    #[derive(Default)]
+    pub struct Ctl {
+        inner: Mutex<Option<Inner>>,
+        graph: Mutex<Option<Arc<Graph>>>,
+        pub starts: AtomicUsize,
+        pub stops: AtomicUsize,
+        /// Refuse to start with this reason.
+        pub refuse: Mutex<Option<String>>,
+    }
+
+    pub struct Starter(pub Arc<Ctl>);
+
+    struct Handle {
+        ctl: Arc<Ctl>,
+    }
+
+    impl LiveStarter for Starter {
+        fn start(
+            &self,
+            root: &Path,
+            cache_root: &Path,
+            events: LiveEvents,
+        ) -> atlas_core::Result<Box<dyn LiveIndex>> {
+            if let Some(r) = self.0.refuse.lock().unwrap().clone() {
+                return Err(AtlasError::Invalid(r));
+            }
+            let dir = super::super::place::cache_dir(cache_root, root)?;
+            let session = Session::open(&dir)?;
+            assert_eq!(session.role, Role::Writer, "the driver let the lock go");
+            let graph = Graph::load(session.current().expect("current index"), Load::Structure)?;
+            *self.0.graph.lock().unwrap() = Some(Arc::new(graph));
+            *self.0.inner.lock().unwrap() = Some(Inner { session, events });
+            self.0.starts.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(Handle {
+                ctl: self.0.clone(),
+            }))
+        }
+    }
+
+    impl LiveIndex for Handle {
+        fn snapshot(&self) -> Arc<Graph> {
+            self.ctl.graph.lock().unwrap().clone().unwrap()
+        }
+
+        fn with_store(&self, f: &mut dyn FnMut(&Store)) -> atlas_core::Result<()> {
+            let inner = self.ctl.inner.lock().unwrap();
+            let store = inner
+                .as_ref()
+                .and_then(|i| i.session.current())
+                .ok_or_else(|| AtlasError::Store("closed".into()))?;
+            f(store);
+            Ok(())
+        }
+
+        fn shutdown(self: Box<Self>) {
+            *self.ctl.inner.lock().unwrap() = None;
+            self.ctl.stops.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    impl Ctl {
+        pub fn running(&self) -> bool {
+            self.inner.lock().unwrap().is_some()
+        }
+
+        /// One update as the watcher thread runs it: `Updating`, `delay`
+        /// of work, the store written and the graph reloaded, `Changed`
+        /// when `change` is not empty, `Updated`.
+        pub fn batch(
+            &self,
+            files: u64,
+            delay: Duration,
+            write: impl FnOnce(&mut WriteTx<'_>) -> atlas_core::Result<()>,
+            change: GraphChange,
+        ) {
+            let mut guard = self.inner.lock().unwrap();
+            let inner = guard.as_mut().expect("live index running");
+            (inner.events)(IndexEvent::Updating { files });
+            std::thread::sleep(delay);
+            let store = inner.session.current_mut().unwrap();
+            store.write(write).unwrap();
+            let g = Graph::load(store, Load::Structure).unwrap();
+            *self.graph.lock().unwrap() = Some(Arc::new(g));
+            if !change.is_empty() {
+                (inner.events)(IndexEvent::Changed(change));
+            }
+            (inner.events)(IndexEvent::Updated);
+        }
+
+        /// A burst: the store written once, then one update per change,
+        /// back to back, as fast as a watcher thread can send them.
+        pub fn burst(
+            &self,
+            write: impl FnOnce(&mut WriteTx<'_>) -> atlas_core::Result<()>,
+            changes: Vec<GraphChange>,
+        ) {
+            let mut guard = self.inner.lock().unwrap();
+            let inner = guard.as_mut().expect("live index running");
+            let store = inner.session.current_mut().unwrap();
+            store.write(write).unwrap();
+            let g = Graph::load(store, Load::Structure).unwrap();
+            *self.graph.lock().unwrap() = Some(Arc::new(g));
+            for change in changes {
+                (inner.events)(IndexEvent::Updating { files: 1 });
+                (inner.events)(IndexEvent::Changed(change));
+                (inner.events)(IndexEvent::Updated);
+            }
+        }
+    }
+}
+
+use atlas_index::GraphChange;
+use live_fake::{Ctl, Starter};
+
+/// The id and row of the fake pipeline's file `i` (or any path).
+fn row(path: &str) -> NodeRow {
+    let p = RepoPath::try_from(path).unwrap();
+    NodeRow {
+        id: NodeId::derive(&p, path, NodeKind::File),
+        parent: None,
+        kind: NodeKind::File,
+        subkind: Subkind::from(FileKind::Source),
+        name: path.rsplit('/').next().unwrap().to_owned(),
+        path: p,
+        file: None,
+        start_line: 0,
+        end_line: 0,
+        lang: Lang::Rust,
+        flags: NodeFlags::EMPTY,
+        content_hash: None,
+    }
+}
+
+fn fake_path(i: usize) -> String {
+    format!("src/m{}/f{i}.rs", i % 3)
+}
+
+fn open_with_live(files: usize) -> (tempfile::TempDir, PathBuf, PathBuf, Main, Arc<Ctl>) {
+    let (tmp, root, cache) = dirs();
+    let ctl = Arc::new(Ctl::default());
+    let mut m = open_live(
+        &root,
+        &cache,
+        Fake::new(files, 0),
+        Arc::new(Starter(ctl.clone())),
+    );
+    m.until(LIMIT, |m| m.live.iter().any(|l| l.on));
+    (tmp, root, cache, m, ctl)
+}
+
+/// Runs `f` on a thread (the fake's watcher thread) while the main thread
+/// keeps drawing until `done`.
+fn on_watcher(m: &mut Main, f: impl FnOnce() + Send + 'static, done: impl Fn(&Main) -> bool) {
+    let t = std::thread::spawn(f);
+    m.until(LIMIT, done);
+    t.join().unwrap();
+}
+
+#[test]
+fn a_changed_file_reaches_the_scene_and_the_interface() {
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    assert_eq!(ctl.starts.load(Ordering::SeqCst), 1);
+    let batches = m.batches;
+    let r = row(&fake_path(4));
+    let id = r.id;
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.batch(
+                1,
+                Duration::ZERO,
+                |w| w.set_metrics(&[(id, MetricKey::Loc, 900.0)]),
+                GraphChange {
+                    updated: vec![id],
+                    size_changed: vec![(id, 14, 900)],
+                    ..GraphChange::default()
+                },
+            );
+        },
+        |m| !m.changes.is_empty() && m.phase() == Some(IndexPhase::Ready),
+    );
+    assert!(m.batches > batches, "a scene diff went out");
+    let change = &m.changes[0];
+    assert!(change.files.contains(&atlas_api::NodeId::from(id)));
+    assert!(!change.more);
+    assert!(change.timing.index_ms >= 0.0);
+    assert!(m.repo.update_timing.is_some_and(|t| t.apply_ms.is_some()));
+    assert!(
+        m.repo
+            .update_timing
+            .unwrap()
+            .line()
+            .starts_with("atlas update: files=1 watch_to_index_ms=")
+    );
+}
+
+#[test]
+fn adding_and_deleting_files_change_the_layout() {
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    let new = row("src/m0/new.rs");
+    let new_id = new.id;
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.batch(
+                1,
+                Duration::ZERO,
+                |w| {
+                    w.upsert_nodes(&[new])?;
+                    w.set_metrics(&[(new_id, MetricKey::Loc, 30.0)])
+                },
+                GraphChange {
+                    added: vec![new_id],
+                    ..GraphChange::default()
+                },
+            );
+        },
+        |m| !m.changes.is_empty(),
+    );
+    assert!(m.changes[0].layout_changed, "a new plot");
+    assert!(m.changes[0].nodes.file_path(new_id).is_some());
+    let gone = row(&fake_path(2)).id;
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.batch(
+                1,
+                Duration::ZERO,
+                |w| w.delete_nodes(&[gone]),
+                GraphChange {
+                    removed: vec![gone],
+                    ..GraphChange::default()
+                },
+            );
+        },
+        |m| m.changes.len() >= 2,
+    );
+    let del = &m.changes[1];
+    assert!(del.layout_changed, "a plot freed");
+    assert!(del.files.contains(&atlas_api::NodeId::from(gone)));
+    assert!(del.nodes.file_path(gone).is_none());
+}
+
+#[test]
+fn the_phase_goes_updating_and_back_while_frames_keep_coming() {
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    m.index.clear();
+    m.max_drain_ms = 0.0;
+    m.max_gap_ms = 0.0;
+    let id = row(&fake_path(1)).id;
+    let c = ctl.clone();
+    let frames = m.frames;
+    on_watcher(
+        &mut m,
+        move || {
+            // A slow pipeline: 400 ms between Updating and Changed.
+            c.batch(
+                1,
+                Duration::from_millis(400),
+                |w| w.set_metrics(&[(id, MetricKey::Loc, 99.0)]),
+                GraphChange {
+                    size_changed: vec![(id, 11, 99)],
+                    ..GraphChange::default()
+                },
+            );
+        },
+        |m| !m.changes.is_empty() && m.phase() == Some(IndexPhase::Ready),
+    );
+    let phases: Vec<IndexPhase> = m.index.iter().map(|s| s.phase).collect();
+    assert_eq!(phases, [IndexPhase::Updating, IndexPhase::Ready]);
+    // The counts of the ready index stay through the update.
+    assert_eq!(m.index[0].done, 9);
+    assert!(m.frames - frames > 20, "{} frames", m.frames - frames);
+    assert!(m.max_drain_ms < 50.0, "a drain took {} ms", m.max_drain_ms);
+    assert!(m.max_gap_ms < 250.0, "a frame gap of {} ms", m.max_gap_ms);
+
+    // A batch that changes nothing still ends in Ready.
+    m.index.clear();
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.batch(
+                1,
+                Duration::from_millis(100),
+                |_| Ok(()),
+                GraphChange::default(),
+            )
+        },
+        |m| m.phase() == Some(IndexPhase::Ready),
+    );
+    let phases: Vec<IndexPhase> = m.index.iter().map(|s| s.phase).collect();
+    assert_eq!(phases, [IndexPhase::Updating, IndexPhase::Ready]);
+    assert_eq!(m.changes.len(), 1, "no change, no run");
+}
+
+#[test]
+fn a_burst_of_a_thousand_files_is_shown_in_few_runs() {
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(1000);
+    let frames = m.frames;
+    m.max_drain_ms = 0.0;
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            // A branch checkout: one update per file, back to back.
+            let ids: Vec<NodeId> = (0..1000).map(|i| row(&fake_path(i)).id).collect();
+            let metrics: Vec<_> = ids.iter().map(|&id| (id, MetricKey::Loc, 500.0)).collect();
+            let changes = ids
+                .iter()
+                .enumerate()
+                .map(|(i, &id)| GraphChange {
+                    size_changed: vec![(id, 10 + i as u32, 500)],
+                    ..GraphChange::default()
+                })
+                .collect();
+            c.burst(|w| w.set_metrics(&metrics), changes);
+        },
+        |m| {
+            m.phase() == Some(IndexPhase::Ready)
+                && m.changes.iter().map(|c| c.timing.files).sum::<u64>() == 1000
+        },
+    );
+    let runs = m.changes.len();
+    assert!(runs <= 10, "{runs} runs for 1,000 batches");
+    assert!(m.changes.iter().any(|c| c.more), "over 100 nodes: `more`");
+    assert!(m.max_drain_ms < 50.0, "a drain took {} ms", m.max_drain_ms);
+    assert!(m.frames > frames);
+}
+
+#[test]
+fn a_live_index_that_cannot_start_leaves_the_app_working() {
+    let (_tmp, root, cache) = dirs();
+    let ctl = Arc::new(Ctl::default());
+    *ctl.refuse.lock().unwrap() = Some("too many watched folders".into());
+    let fake = Fake::new(6, 0);
+    let mut m = open_live(&root, &cache, fake.clone(), Arc::new(Starter(ctl.clone())));
+    m.until(LIMIT, |m| m.live.iter().any(|l| !l.on));
+    let off = m.live.last().unwrap();
+    assert!(
+        off.reason
+            .as_deref()
+            .unwrap()
+            .contains("too many watched folders")
+    );
+    assert_eq!(m.phase(), Some(IndexPhase::Ready));
+    // Rebuild is the manual refresh, and it can start live updates again.
+    *ctl.refuse.lock().unwrap() = None;
+    m.repo.session.rebuild();
+    m.until(LIMIT, |m| m.live.last().is_some_and(|l| l.on));
+    assert_eq!(fake.runs.load(Ordering::SeqCst), 2);
+    assert_eq!(m.phase(), Some(IndexPhase::Ready));
+}
+
+#[test]
+fn rebuild_stops_the_live_index_and_starts_it_again() {
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(6);
+    m.repo.session.rebuild();
+    m.until(LIMIT, |m| m.ready.len() == 2);
+    m.until(LIMIT, |_| ctl.starts.load(Ordering::SeqCst) == 2);
+    assert_eq!(ctl.stops.load(Ordering::SeqCst), 1);
+    assert!(ctl.running());
+}
+
+#[test]
+fn shutdown_with_live_updates_running_releases_the_index() {
+    let (_tmp, root, cache, m, ctl) = open_with_live(6);
+    assert!(ctl.running());
+    let t = Instant::now();
+    assert!(m.repo.session.shutdown(Duration::from_secs(2)));
+    assert!(t.elapsed() < Duration::from_secs(2));
+    assert!(!ctl.running(), "stopped before the session ended");
+    let dir = place::cache_dir(&cache, &root).unwrap();
+    let s = atlas_graph::session::Session::open(&dir).unwrap();
+    assert_eq!(s.role, atlas_graph::session::Role::Writer);
 }

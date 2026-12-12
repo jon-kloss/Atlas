@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::{ApiEvent, NodeRef};
+use crate::{ApiEvent, NodeId, NodeRef};
 
 /// The state the interface mirrors (SDD 18.8: Rust is the source of truth).
 /// `seq` is the sequence number of the last event already reflected in it:
@@ -31,6 +31,39 @@ pub struct Snapshot {
     pub theme: Theme,
     /// Low-power mode is on (#116): lower frame-rate cap, fewer effects.
     pub low_power: bool,
+    /// The nodes the last change on disk touched (#141), so open panels
+    /// can refresh.
+    pub changed_files: ChangedFiles,
+    /// Counts changes of the map's layout (plots added, removed or moved)
+    /// since the app started; the minimap fetches again when it moves
+    /// (#141).
+    pub layout_generation: u32,
+    /// Whether changes on disk reach the map (#141).
+    pub live_updates: LiveUpdates,
+}
+
+/// The nodes one change on disk touched (#141). `generation` counts the
+/// changes since the app started, so the same nodes changing twice is two
+/// values.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFiles {
+    pub generation: u32,
+    /// At most 100 nodes: files, and the units and modules they are in.
+    pub nodes: Vec<NodeId>,
+    /// The change touched more nodes than `nodes` lists: refresh anyway.
+    pub more: bool,
+}
+
+/// Whether the open repository follows the files on disk (#141).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveUpdates {
+    /// Changes on disk reach the map. False before a repository is ready.
+    pub on: bool,
+    /// Why they do not, when they could not start (for example the
+    /// system's limit on watched folders). Shown to the user only.
+    pub reason: Option<String>,
 }
 
 impl Snapshot {
@@ -49,6 +82,13 @@ impl Snapshot {
             ApiEvent::ModeChanged { mode } => self.mode = *mode,
             ApiEvent::ThemeChanged { theme } => self.theme = *theme,
             ApiEvent::LowPowerChanged { low_power } => self.low_power = *low_power,
+            ApiEvent::FilesChanged { changed_files } => self.changed_files = changed_files.clone(),
+            ApiEvent::LayoutChanged { layout_generation } => {
+                self.layout_generation = *layout_generation;
+            }
+            ApiEvent::LiveUpdatesChanged { live_updates } => {
+                self.live_updates = live_updates.clone();
+            }
         }
     }
 }
@@ -197,7 +237,7 @@ pub enum Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NodeId, NodeKind};
+    use crate::NodeKind;
     use serde_json::json;
 
     fn node(n: u64) -> NodeRef {
@@ -228,7 +268,10 @@ mod tests {
                 "lens": "structure",
                 "mode": "3d",
                 "theme": "night",
-                "lowPower": false
+                "lowPower": false,
+                "changedFiles": {"generation": 0, "nodes": [], "more": false},
+                "layoutGeneration": 0,
+                "liveUpdates": {"on": false, "reason": null}
             })
         );
         assert_eq!(
@@ -249,6 +292,33 @@ mod tests {
             (
                 ApiEvent::LowPowerChanged { low_power: true },
                 json!({"type": "lowPowerChanged", "lowPower": true}),
+            ),
+            (
+                ApiEvent::LayoutChanged {
+                    layout_generation: 3,
+                },
+                json!({"type": "layoutChanged", "layoutGeneration": 3}),
+            ),
+            (
+                ApiEvent::FilesChanged {
+                    changed_files: ChangedFiles {
+                        generation: 2,
+                        nodes: vec![],
+                        more: true,
+                    },
+                },
+                json!({"type": "filesChanged",
+                       "changedFiles": {"generation": 2, "nodes": [], "more": true}}),
+            ),
+            (
+                ApiEvent::LiveUpdatesChanged {
+                    live_updates: LiveUpdates {
+                        on: true,
+                        reason: None,
+                    },
+                },
+                json!({"type": "liveUpdatesChanged",
+                       "liveUpdates": {"on": true, "reason": null}}),
             ),
             (
                 ApiEvent::SelectionChanged { selection: None },
@@ -318,6 +388,22 @@ mod tests {
                 theme: Theme::Blueprint,
             },
             ApiEvent::LowPowerChanged { low_power: true },
+            ApiEvent::FilesChanged {
+                changed_files: ChangedFiles {
+                    generation: 1,
+                    nodes: vec![node(4).id],
+                    more: true,
+                },
+            },
+            ApiEvent::LayoutChanged {
+                layout_generation: 2,
+            },
+            ApiEvent::LiveUpdatesChanged {
+                live_updates: LiveUpdates {
+                    on: false,
+                    reason: Some("no watch".into()),
+                },
+            },
         ];
         let base = serde_json::to_value(Snapshot::default()).unwrap();
         for event in &events {

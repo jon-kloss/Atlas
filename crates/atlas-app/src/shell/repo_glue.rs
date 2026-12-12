@@ -11,6 +11,7 @@ use tauri::Manager;
 
 use super::{MainThreadState, city_bounds};
 use crate::api::NodePaths;
+use crate::repo::live::Watching;
 use crate::repo::nodes::{Lookup, SharedPaths};
 use crate::repo::pipeline::ColdIndex;
 use crate::repo::{OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, repo_name};
@@ -80,6 +81,7 @@ impl MainThreadState {
             pipeline: Arc::new(ColdIndex::default()),
             lens: self.session.state().snapshot().lens,
             theme: self.session.state().snapshot().theme,
+            live: Arc::new(Watching::default()),
         };
         let wake = Arc::new(move || {
             let _ = handle.run_on_main_thread(|| {});
@@ -167,6 +169,25 @@ impl MainThreadState {
                     self.reframe();
                 }
                 self.repo.fitted_ready = true;
+            }
+            RepoUpdate::Live(status) => {
+                self.session.set_live_updates(atlas_api::LiveUpdates {
+                    on: status.on,
+                    reason: status.reason,
+                });
+            }
+            // Its scene diff is applied (it came first); the next frame
+            // presents it. The timing line is printed by `OpenRepo::drain`.
+            RepoUpdate::Changed(change) => {
+                self.session.files_changed(
+                    Box::new(Lookup(change.nodes.clone())),
+                    change.files,
+                    change.more,
+                    change.layout_changed,
+                );
+                if let Some(p) = &self.repo.paths {
+                    p.set(change.nodes);
+                }
             }
         }
     }

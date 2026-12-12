@@ -159,6 +159,53 @@ impl Session {
         self.publish(event)
     }
 
+    /// Publishes that live updates are on or off, and why (#141).
+    pub fn set_live_updates(&mut self, live: atlas_api::LiveUpdates) -> bool {
+        let event = self.state.set_live_updates(live);
+        self.publish(event)
+    }
+
+    /// A change on disk reached the map (#141): the new nodes for lookups,
+    /// `filesChanged` with the nodes it named, `layoutChanged` when plots
+    /// moved, and the selection and hover looked up again, so a deleted
+    /// node is cleared and a renamed one carries its new path.
+    pub fn files_changed(
+        &mut self,
+        lookup: Box<dyn NodeLookup>,
+        nodes: Vec<atlas_api::NodeId>,
+        more: bool,
+        layout_changed: bool,
+    ) -> bool {
+        self.lookup = lookup;
+        let s = self.state.snapshot();
+        let files = atlas_api::ChangedFiles {
+            generation: s.changed_files.generation.wrapping_add(1),
+            nodes,
+            more,
+        };
+        let layout = s.layout_generation.wrapping_add(1);
+        let selection = s.selection.clone();
+        let hover = s.hover.clone();
+        let mut changed = false;
+        let event = self.state.set_changed_files(files);
+        changed |= self.publish(event);
+        if layout_changed {
+            let event = self.state.set_layout_generation(layout);
+            changed |= self.publish(event);
+        }
+        if let Some(sel) = selection {
+            let now = self.lookup.node(&sel.id).ok();
+            let event = self.state.set_selection(now);
+            changed |= self.publish(event);
+        }
+        if let Some(h) = hover {
+            let now = self.lookup.node(&h.id).ok();
+            let event = self.state.set_hover(now);
+            changed |= self.publish(event);
+        }
+        changed
+    }
+
     /// Publishes `event` if there is one. Never blocks.
     pub fn publish(&mut self, event: Option<ApiEvent>) -> bool {
         match event {
