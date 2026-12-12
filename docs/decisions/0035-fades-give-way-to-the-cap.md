@@ -22,3 +22,7 @@ SDD 4.2 says a level switch "cross-fades over 200 ms". SDD 19 and decision 0004 
 - A story implements point 3 and re-measures. Jon re-runs the M1 frame benchmark on the Mac afterwards, together with the re-run owed for bug #276.
 - If the reserve cannot reach 0.25 within 600 instances, the story reports the curve and the orchestrator brings it back to Jon.
 - Jon can overturn any point here; this record says what was assumed in his place.
+
+## Outcome (2026-12-12, #278)
+
+Measured on the scripted fly-over at 1,000,000 buildings in a Linux container (headless selection): a 600-instance reserve alone leaves 0.476 (3D) and 0.656 (2D) of changes cutting; 0.25 would need about 1,000 and 1,400. The orchestrator signed off one addition to point 2: a change with no room keeps its old form for up to 200 ms and fades when room frees, and cuts after that. With it the shares are 0.238 (3D) and 0.359 (2D). 2D misses the aim; accepted for now and put to Jon in `docs/plan/QUESTIONS.md`. Selection time rose from about 0.20 ms to 0.25 ms mean, accepted.

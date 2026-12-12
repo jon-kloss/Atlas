@@ -182,10 +182,12 @@ pub enum RepoUpdate {
     Git(atlas_api::GitState),
     Index(IndexState),
     Scene(DiffBatch),
-    /// The city on screen now has this extent in cells and this many files.
+    /// The city on screen now has this extent in cells and this many files;
+    /// `world` is it laid out, for navigation (#129), built on this thread.
     City {
         extent: (u32, u32),
         files: usize,
+        world: Arc<crate::nav::world::NavWorld>,
     },
     /// The index is ready.
     Ready {
