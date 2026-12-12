@@ -73,6 +73,20 @@ fn main() {
         }
         repo.session.shutdown(SHUTDOWN_LIMIT);
     }
+    // Peak resident memory of the whole run (Linux), for the report.
+    if let Some(peak) = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmHWM:"))
+                .map(str::to_owned)
+        })
+    {
+        println!(
+            "open: peak resident {}",
+            peak.trim_start_matches("VmHWM:").trim()
+        );
+    }
 }
 
 fn fail(message: &str) -> ! {

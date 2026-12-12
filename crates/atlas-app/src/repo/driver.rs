@@ -18,7 +18,7 @@ use atlas_scene::{FloorTable, SceneStage};
 
 use super::nodes::RepoNodes;
 use super::pipeline::Pipeline;
-use super::place::{self, LayoutFrom, Placed};
+use super::place::{self, Placed};
 use super::progress::Progress;
 use super::{OpenMode, OpenTiming, RepoUpdate, Waker, scene_lens};
 
@@ -473,7 +473,7 @@ impl State {
         for p in &placed.problems {
             self.log(p);
         }
-        if placed.from == LayoutFrom::Survey
+        if placed.from.needs_save()
             && let Err(e) = place::save(&self.repo_dir, &placed.layout)
         {
             self.log(&format!("could not save the layout lock: {e}"));
@@ -508,7 +508,13 @@ impl State {
         });
         let first_plots =
             first_plots.unwrap_or_else(|| self.d.opened.elapsed().as_secs_f64() * 1e3);
+        let floors_start = Instant::now();
+        let rss_before = super::resident_mb();
         self.floors(&mut graph, &input);
+        let floors_ms = floors_start.elapsed().as_secs_f64() * 1e3;
+        let floors_mb = rss_before
+            .zip(super::resident_mb())
+            .map(|(a, b)| (b - a).max(0.0));
         let parse_problems = input
             .graph_ix
             .iter()
@@ -524,6 +530,8 @@ impl State {
             first_plots_ms: first_plots,
             ready_ms: self.d.opened.elapsed().as_secs_f64() * 1e3,
             files_parsed: summary.map_or(0, |s| s.files_parsed),
+            floors_ms,
+            floors_mb,
         };
         if !self.reported {
             self.reported = true;

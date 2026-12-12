@@ -111,6 +111,21 @@ pub fn map_theme(theme: atlas_api::Theme) -> atlas_render::Theme {
     .theme()
 }
 
+/// Resident memory of this process, MB, where the system says (Linux).
+#[must_use]
+pub fn resident_mb() -> Option<f64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let kb: f64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kb / 1024.0)
+}
+
 /// Whether the open used an existing index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenMode {
@@ -129,6 +144,10 @@ pub struct OpenTiming {
     pub ready_ms: f64,
     /// Files the pipeline parsed: 0 on a warm start.
     pub files_parsed: u64,
+    /// Loading every file's symbols into floors at Ready, ms.
+    pub floors_ms: f64,
+    /// Resident memory that load added, MB (Linux only; `None` elsewhere).
+    pub floors_mb: Option<f64>,
 }
 
 impl OpenTiming {
@@ -136,7 +155,8 @@ impl OpenTiming {
     #[must_use]
     pub fn line(&self) -> String {
         format!(
-            "atlas open: mode={} files={} first_plots_ms={:.0} ready_ms={:.0} parsed={}",
+            "atlas open: mode={} files={} first_plots_ms={:.0} ready_ms={:.0} parsed={} \
+             floors_ms={:.0} floors_mb={}",
             match self.mode {
                 OpenMode::Warm => "warm",
                 OpenMode::Cold => "cold",
@@ -144,7 +164,10 @@ impl OpenTiming {
             self.files,
             self.first_plots_ms,
             self.ready_ms,
-            self.files_parsed
+            self.files_parsed,
+            self.floors_ms,
+            self.floors_mb
+                .map_or_else(|| "n/a".to_owned(), |m| format!("{m:.0}"))
         )
     }
 }
