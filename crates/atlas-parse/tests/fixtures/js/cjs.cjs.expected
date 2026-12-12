@@ -1,0 +1,9 @@
+1-1 Function a parent=- exported=true test=false ord=0 doc=- sig=function a()
+2-2 Function b parent=- exported=false test=false ord=0 doc=- sig=function b()
+3-3 Function c parent=- exported=true test=false ord=0 doc=- sig=function c()
+4-4 Function d parent=- exported=false test=false ord=0 doc=- sig=function d()
+5-5 Function e parent=- exported=true test=false ord=0 doc=- sig=function e()
+6-6 Function f parent=- exported=true test=false ord=0 doc=- sig=f = () =>
+7-7 Class G parent=- exported=true test=false ord=0 doc=- sig=class G
+8-8 Function unexported parent=- exported=false test=false ord=0 doc=- sig=function unexported()
+has_test_marker=false

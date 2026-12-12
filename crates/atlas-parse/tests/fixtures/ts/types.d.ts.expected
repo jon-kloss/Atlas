@@ -1,0 +1,11 @@
+1-1 Function parse parent=- exported=true test=false ord=0 doc=- sig=function parse(input: string): number;
+2-2 Function parse parent=- exported=true test=false ord=1 doc=- sig=function parse(input: number): number;
+3-6 Class Parser parent=- exported=true test=false ord=0 doc=- sig=class Parser
+4-4 Method Parser.constructor parent=Parser exported=false test=false ord=0 doc=- sig=constructor()
+5-5 Method Parser.parse parent=Parser exported=false test=false ord=0 doc=- sig=parse(): void
+7-7 Constant VERSION parent=- exported=true test=false ord=0 doc=- sig=VERSION: string
+9-9 Function Legacy.old parent=- exported=false test=false ord=0 doc=- sig=function old(): void;
+11-13 Interface Options parent=- exported=true test=false ord=0 doc=- sig=interface Options
+14-14 Type Mode parent=- exported=true test=false ord=0 doc=- sig=type Mode = "a" | "b";
+15-17 Enum E parent=- exported=false test=false ord=0 doc=- sig=enum E
+has_test_marker=false

@@ -98,6 +98,13 @@ pub struct LangSpec {
     /// Sets `exported`, `test` and `doc` from the definition node, and the
     /// file's test marker in `file`.
     pub decorate: fn(def: Node<'_>, src: &[u8], sym: &mut Symbol, file: &mut FileState),
+    /// Whether a matched definition of `kind` is left out. Asked for every
+    /// match before duplicates of one node are merged (overload signatures
+    /// that an implementation follows, constants whose value is a function).
+    pub skip: fn(def: Node<'_>, kind: SymbolKind, src: &[u8]) -> bool,
+    /// Runs once per file before the symbols are built: sets the file's test
+    /// marker and gathers what `decorate` needs from the whole file.
+    pub scan_file: fn(root: Node<'_>, src: &[u8], file: &mut FileState),
 }
 
 /// What [`LangSpec::decorate`] keeps across the symbols of one file.
@@ -105,6 +112,9 @@ pub struct LangSpec {
 pub struct FileState {
     /// The file's test marker.
     pub has_test_marker: bool,
+    /// Names the file exports by a clause or an assignment elsewhere than
+    /// at the definition (`export { a as b }`, `module.exports = a`).
+    pub(crate) exported_names: std::collections::HashSet<String>,
     /// Per-file answers about container nodes, keyed by node id, so a
     /// question about a container with many members is answered once per
     /// file rather than once per member (issue #162).

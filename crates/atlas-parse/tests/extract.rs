@@ -65,7 +65,7 @@ fn python_at_m0_depth() {
 }
 
 #[test]
-fn javascript_at_m0_depth() {
+fn javascript_basics() {
     let src = "export function f() {}\nfunction* g() {}\nclass K { m() {} }\n\
                export const arrow = () => 1;\nconst fe = function () {};\nconst plain = 3;\n";
     let fp = extract(Lang::JavaScript, src);
@@ -78,10 +78,11 @@ fn javascript_at_m0_depth() {
             row("K.m", Method, Some("K")),
             row("arrow", Function, None),
             row("fe", Function, None),
+            row("plain", Constant, None),
         ]
     );
     let exported: Vec<_> = fp.symbols.iter().map(|s| s.exported).collect();
-    assert_eq!(exported, [true, false, false, false, true, false]);
+    assert_eq!(exported, [true, false, false, false, true, false, false]);
 }
 
 const TS: &str = "interface I { x: number }\nenum E { A }\ntype Alias = string;\n\
@@ -89,12 +90,13 @@ const TS: &str = "interface I { x: number }\nenum E { A }\ntype Alias = string;\
                   function f(a: number): number { return a; }\nconst arrow = (): void => {};\n";
 
 #[test]
-fn typescript_and_tsx_at_m0_depth() {
+fn typescript_and_tsx_basics() {
     let expected = [
         row("I", Interface, None),
         row("E", Enum, None),
         row("Alias", Type, None),
         row("AC", Class, None),
+        row("AC.q", Method, Some("AC")),
         row("K", Class, None),
         row("K.m", Method, Some("K")),
         row("f", Function, None),

@@ -1,9 +1,10 @@
-//! TypeScript and TSX at M0 depth: coarse kinds, `exported` when the
-//! definition sits in an `export` statement, no tests or doc comments yet
-//! (story #72).
+//! TypeScript and TSX: JavaScript's rules (see `javascript.rs`) plus
+//! interfaces, enums, type aliases, abstract classes, namespaces and
+//! `declare` forms (`.d.ts` files are ordinary TypeScript).
 
 use atlas_core::Lang;
 
+use super::javascript::{decorate, scan_file, skip};
 use super::{LangSpec, plain_scope_name};
 
 const QUERY: &str = include_str!("../../queries/typescript/symbols.scm");
@@ -14,7 +15,9 @@ pub static TYPESCRIPT: LangSpec = LangSpec {
     symbols_query: QUERY,
     separator: ".",
     scope_name: plain_scope_name,
-    decorate: super::javascript::decorate,
+    decorate,
+    skip,
+    scan_file,
 };
 
 /// TSX is a superset of TypeScript: same query, compiled against its own grammar.
