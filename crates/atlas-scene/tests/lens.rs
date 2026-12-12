@@ -9,8 +9,8 @@ use std::time::Instant;
 use atlas_layout::{SyntheticCity, SyntheticParams, generate};
 use atlas_scene::{
     BuildingRecord, ColourSource, DISTRICT_COLOURS, FLAT_HEIGHT, FileIn, GHOST_HEIGHT, LensError,
-    LensId, LensPlan, LensSet, LensValues, PLOT_INSET, SceneData, SceneInput, Shape, TOP_CHUNK,
-    Reuse, ThemeRamps, build_lens_set, height_for, legend, p99, pack_rgba, rebuild_lens_set,
+    LensId, LensPlan, LensSet, LensValues, PLOT_INSET, Reuse, SceneData, SceneInput, Shape,
+    TOP_CHUNK, ThemeRamps, build_lens_set, height_for, legend, p99, pack_rgba, rebuild_lens_set,
     synthetic_input, synthetic_unit_count,
 };
 
@@ -32,7 +32,11 @@ fn pairs(data: &SceneData, set: &LensSet, shape: Shape) -> Vec<(BuildingRecord, 
 fn module_values(data: &SceneData, set: &LensSet, node: u32) -> Vec<(f32, u32)> {
     let n = &data.nodes[node as usize];
     if n.chunk == TOP_CHUNK {
-        set.top.module_blocks.range(n.module_blocks.range()).copied().collect()
+        set.top
+            .module_blocks
+            .range(n.module_blocks.range())
+            .copied()
+            .collect()
     } else {
         set.chunks[n.chunk as usize].module_blocks[n.module_blocks.range()].to_vec()
     }
@@ -70,7 +74,10 @@ fn colour_hash(set: &atlas_scene::LensSet) -> u64 {
         c.district_blocks.iter().for_each(|x| x.1.hash(&mut h));
     }
     set.top.module_blocks.iter().for_each(|x| x.1.hash(&mut h));
-    set.top.district_blocks.iter().for_each(|x| x.1.hash(&mut h));
+    set.top
+        .district_blocks
+        .iter()
+        .for_each(|x| x.1.hash(&mut h));
     h.finish()
 }
 
@@ -96,7 +103,10 @@ fn set_matches_scene_layout_and_aggregation_is_a_brute_force_mean() {
         assert_eq!(l.district_blocks.len(), c.district_blocks.len());
     }
     assert_eq!(set.top.module_blocks.len(), data.top.module_blocks.len());
-    assert_eq!(set.top.district_blocks.len(), data.top.district_blocks.len());
+    assert_eq!(
+        set.top.district_blocks.len(),
+        data.top.district_blocks.len()
+    );
 
     // Flat shapes and ghosts.
     for s in [Shape::Tile, Shape::Slab] {
@@ -176,8 +186,12 @@ fn set_matches_scene_layout_and_aggregation_is_a_brute_force_mean() {
             k += 1;
         }
     }
-    let total: usize =
-        set.top.module_blocks.len() + set.chunks.iter().map(|c| c.module_blocks.len()).sum::<usize>();
+    let total: usize = set.top.module_blocks.len()
+        + set
+            .chunks
+            .iter()
+            .map(|c| c.module_blocks.len())
+            .sum::<usize>();
     assert_eq!(k, total);
 }
 

@@ -495,7 +495,13 @@ fn tree_order(tiles: &mut Vec<TileNode>, nodes: &mut Vec<SceneNode>) {
     for (new, &old) in perm.iter().enumerate() {
         new_of[old as usize] = new as u32;
     }
-    let remap = |i: u32| if i == NO_NODE { NO_NODE } else { new_of[i as usize] };
+    let remap = |i: u32| {
+        if i == NO_NODE {
+            NO_NODE
+        } else {
+            new_of[i as usize]
+        }
+    };
     let t: Vec<TileNode> = perm
         .iter()
         .map(|&o| {
@@ -527,7 +533,10 @@ fn tree_order(tiles: &mut Vec<TileNode>, nodes: &mut Vec<SceneNode>) {
 
 /// Tiles above the anchor depth come first in a scene's tiles.
 fn top_count(data: &SceneData) -> usize {
-    data.nodes.iter().take_while(|n| n.chunk == TOP_CHUNK).count()
+    data.nodes
+        .iter()
+        .take_while(|n| n.chunk == TOP_CHUNK)
+        .count()
 }
 
 /// Folds every top tile's blocks from its children, deepest first, and
@@ -660,7 +669,8 @@ fn refold(prev: &SceneData, chunks: &[Arc<SceneChunk>], tiles: &[TileNode]) -> T
             let m = m.expect("a top block has children");
             top.merges[kind].set(b, m);
             let r = tiles[top.tile_of(kind, b)].rect;
-            top.records_mut(kind).set(b, m.finish(world_xy(r.col, r.row)));
+            top.records_mut(kind)
+                .set(b, m.finish(world_xy(r.col, r.row)));
         }
     }
     top
@@ -1463,8 +1473,7 @@ impl SceneData {
 
         let mut tiles = Vec::with_capacity(n_tiles);
         let mut nodes = Vec::with_capacity(n_tiles);
-        for i in 0..n_top {
-            let t = top_tree.nodes[i];
+        for (i, &t) in top_tree.nodes.iter().take(n_top).enumerate() {
             tiles.push(TileNode {
                 parent: if t.parent == NO_NODE {
                     NO_NODE

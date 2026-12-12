@@ -757,7 +757,11 @@ fn top_lens(
                         }
                     }
                 }
-                (p.top_sums[kind].clone(), p.top.values(kind).clone(), Some(marked))
+                (
+                    p.top_sums[kind].clone(),
+                    p.top.values(kind).clone(),
+                    Some(marked),
+                )
             }
             None => (
                 std::iter::repeat_n(Sums::default(), n).collect(),
@@ -901,10 +905,12 @@ pub fn rebuild_lens_set(
         .iter()
         .zip(&plan.chunks)
         .map(|(c, p)| {
-            if let Some(old) = prev
-                .filter(|_| !dirty.contains(&c.key))
-                .and_then(|p| p.chunks.binary_search_by_key(&c.key, |l| l.key).ok().map(|i| &p.chunks[i]))
-            {
+            if let Some(old) = prev.filter(|_| !dirty.contains(&c.key)).and_then(|p| {
+                p.chunks
+                    .binary_search_by_key(&c.key, |l| l.key)
+                    .ok()
+                    .map(|i| &p.chunks[i])
+            }) {
                 Arc::clone(old)
             } else {
                 Arc::new(chunk_lens(input, p, c, &looks))

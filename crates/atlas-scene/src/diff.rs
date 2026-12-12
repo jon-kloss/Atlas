@@ -505,7 +505,10 @@ mod tests {
             assert_eq!(a.index(), i);
         }
         assert!(ArrayKind::DistrictPlates.is_plate() && !ArrayKind::ModuleBlocks.is_plate());
-        assert_eq!(ArrayKind::CHUNK.len() + ArrayKind::TOP.len(), KIND_COUNT + 3);
+        assert_eq!(
+            ArrayKind::CHUNK.len() + ArrayKind::TOP.len(),
+            KIND_COUNT + 3
+        );
         assert_eq!(Slot::A.other(), Slot::B);
     }
 

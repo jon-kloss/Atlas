@@ -49,18 +49,16 @@ pub mod worker;
 mod zoom;
 
 pub use atlas_layout::{Span, TileTree};
-pub use paged::Paged;
 pub use camera_path::{CameraPose, DEFAULT_FRAMES, path_hash, pose, poses};
 pub use data::{
     ANCHOR_CELLS, BlockRecord, BuildingRecord, DISTRICT_COLOURS, DISTRICT_PLATE_Z, FLAT_HEIGHT,
-    GHOST_BLOCK_RGB, GHOST_HEIGHT, Grid, LENS_MAX_HEIGHT, MODULE_PLATE_Z, Merge, PLOT_INSET,
-    NO_BLOCK, REGION_PLATE_Z, Rep, RootMerges, SceneChunk, SceneData, SceneNode, TOP_CHUNK,
-    TopBlocks, TopLinks,
-    morton, pack_rgba,
+    GHOST_BLOCK_RGB, GHOST_HEIGHT, Grid, LENS_MAX_HEIGHT, MODULE_PLATE_Z, Merge, NO_BLOCK,
+    PLOT_INSET, REGION_PLATE_Z, Rep, RootMerges, SceneChunk, SceneData, SceneNode, TOP_CHUNK,
+    TopBlocks, TopLinks, morton, pack_rgba,
 };
 pub use diff::{
-    ApplyError, ArrayId, ArrayKind, DiffBatch, DiffReceiver, DiffSender, SceneDiff, SceneModel,
-    KIND_COUNT, SceneSnapshot, SceneStage, Slot, diff_channel,
+    ApplyError, ArrayId, ArrayKind, DiffBatch, DiffReceiver, DiffSender, KIND_COUNT, SceneDiff,
+    SceneModel, SceneSnapshot, SceneStage, Slot, diff_channel,
 };
 pub use floors::{FloorError, FloorTable, SymbolIn, TableDiff};
 pub use input::{
@@ -68,9 +66,10 @@ pub use input::{
     synthetic_unit_count,
 };
 pub use lens::{
-    ChunkLens, ColourSource, Legend, LegendScale, LensError, LensId, LensPlan, LensSet,
-    LensValues, Reuse, ThemeRamps, TopLens, build_lens_set, height_for, legend, p99, rebuild_lens_set,
+    ChunkLens, ColourSource, Legend, LegendScale, LensError, LensId, LensPlan, LensSet, LensValues,
+    Reuse, ThemeRamps, TopLens, build_lens_set, height_for, legend, p99, rebuild_lens_set,
 };
+pub use paged::Paged;
 pub use select::{
     BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats, select,
 };

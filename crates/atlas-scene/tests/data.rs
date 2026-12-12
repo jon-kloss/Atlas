@@ -11,8 +11,7 @@ use atlas_core::NodeId;
 use atlas_layout::{SyntheticCity, SyntheticParams, generate};
 use atlas_scene::{
     ANCHOR_CELLS, BuildingFlags, FLAT_HEIGHT, FileIn, GHOST_BLOCK_RGB, GHOST_HEIGHT, PLOT_INSET,
-    Rep, SceneData, SceneInput, Shape, TOP_CHUNK, pack_rgba, synthetic_input,
-    synthetic_unit_count,
+    Rep, SceneData, SceneInput, Shape, TOP_CHUNK, pack_rgba, synthetic_input, synthetic_unit_count,
 };
 
 use common::{records, tile_files};

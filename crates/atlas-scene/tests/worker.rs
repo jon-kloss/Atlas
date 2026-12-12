@@ -14,10 +14,11 @@ use std::collections::BTreeMap;
 use atlas_layout::{BatchReport, City, Moved, SyntheticParams, generate};
 use atlas_scene::record::{BUILDING_RECORD_BYTES, building};
 use atlas_scene::{
-    ArrayId, ArrayKind, BLEND_MS, TOP_CHUNK, BuildingFlags, Caps, ColourSource, DiffBatch, LensColour, LensId, LensInput,
-    LensPlan, LensSet, LensValues, LodParams, PULSE_MS, SceneData, SceneDiff, SceneInput,
-    SceneModel, SceneMsg, SceneSource, SceneStage, SceneWorker, Slot, ThemeRamps, WorkerConfig,
-    build_lens_set, diff_channel, encode_scene, select, synthetic_input, synthetic_unit_count,
+    ArrayId, ArrayKind, BLEND_MS, BuildingFlags, Caps, ColourSource, DiffBatch, LensColour, LensId,
+    LensInput, LensPlan, LensSet, LensValues, LodParams, PULSE_MS, SceneData, SceneDiff,
+    SceneInput, SceneModel, SceneMsg, SceneSource, SceneStage, SceneWorker, Slot, TOP_CHUNK,
+    ThemeRamps, WorkerConfig, build_lens_set, diff_channel, encode_scene, select, synthetic_input,
+    synthetic_unit_count,
 };
 
 const LEAF: u32 = 64;
@@ -642,8 +643,7 @@ fn floor_writes_reach_the_table_and_the_strip_fields() {
         for s in atlas_scene::Shape::ALL {
             for a in shape_arrays(&m, s) {
                 for r in m.bytes(a).as_chunks::<BUILDING_RECORD_BYTES>().0 {
-                    if u32::from_le_bytes(r[building::ID..][..4].try_into().unwrap()) == file + 1
-                    {
+                    if u32::from_le_bytes(r[building::ID..][..4].try_into().unwrap()) == file + 1 {
                         return u32::from_le_bytes(r[building::STRIP..][..4].try_into().unwrap());
                     }
                 }
@@ -694,7 +694,10 @@ fn the_worker_thread_delivers_every_stage_and_the_pulse_end() {
     handle.shutdown();
 }
 
-fn edited(src: &SceneSource, edit: impl FnOnce(&mut City, &mut Vec<atlas_scene::FileIn>)) -> SceneSource {
+fn edited(
+    src: &SceneSource,
+    edit: impl FnOnce(&mut City, &mut Vec<atlas_scene::FileIn>),
+) -> SceneSource {
     let mut city: City = (*src.city).clone();
     let mut files = src.files.to_vec();
     edit(&mut city, &mut files);
@@ -1063,9 +1066,6 @@ fn new_ramps_reach_the_next_lens_set() {
     };
     let night = build_lens_set(&input, &plan, &data, &values, ThemeRamps::NIGHT).unwrap();
     let blue = build_lens_set(&input, &plan, &data, &values, ThemeRamps::BLUEPRINT).unwrap();
-    assert_ne!(
-        night.buildings, blue.buildings,
-        "the ramps colour differently"
-    );
+    assert_ne!(night, blue, "the ramps colour differently");
     assert_arrays(&m, &encode_scene(&data, [Some(&night), Some(&blue)]));
 }

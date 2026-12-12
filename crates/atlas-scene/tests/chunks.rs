@@ -80,7 +80,11 @@ fn assert_same_data(b: &Both) {
         matched[o] = true;
         let (sn, on) = (&new.nodes[i], &old.nodes[o]);
         assert_eq!(sn.bounds, on.bounds, "tile {i}");
-        assert_eq!(t.buildings.len(), old.tree.nodes[o].buildings.len(), "tile {i}");
+        assert_eq!(
+            t.buildings.len(),
+            old.tree.nodes[o].buildings.len(),
+            "tile {i}"
+        );
         assert_eq!(
             new.anchor_origin(i as u32),
             old.anchor_origin(o as u32),
@@ -104,8 +108,7 @@ fn assert_same_data(b: &Both) {
         }
         if sn.chunk != TOP_CHUNK {
             for shape in Shape::ALL {
-                let got =
-                    &new.buildings(sn.chunk, shape)[new.shape_span(i as u32, shape).range()];
+                let got = &new.buildings(sn.chunk, shape)[new.shape_span(i as u32, shape).range()];
                 let want = &old.buildings[shape.index()][old.shape_span(o as u32, shape).range()];
                 assert_eq!(got, want, "tile {i} {shape:?}");
             }
@@ -171,7 +174,12 @@ fn drawn(
 }
 
 fn key(x: f64, y: f64, a: f32, b: f32) -> [u64; 4] {
-    [x.to_bits(), y.to_bits(), f64::from(a).to_bits(), f64::from(b).to_bits()]
+    [
+        x.to_bits(),
+        y.to_bits(),
+        f64::from(a).to_bits(),
+        f64::from(b).to_bits(),
+    ]
 }
 
 fn new_drawn(s: &SceneData, sel: &Selection) -> Vec<(u8, [u64; 4])> {
@@ -293,7 +301,12 @@ fn assert_same_selection(b: &Both, views: &[View], caps: Caps) -> (u32, u32) {
         };
         let (dn, pn) = split(new_drawn(&b.new, &sn));
         let (dold, pold) = split(old_drawn(&b.old, &so));
-        assert!(dn == dold, "view {i}: {} instances vs {}", dn.len(), dold.len());
+        assert!(
+            dn == dold,
+            "view {i}: {} instances vs {}",
+            dn.len(),
+            dold.len()
+        );
         // A chunk's blocks of neighbouring levels sit next to each other in
         // its own arrays, so some merge into one draw where M0 needed two.
         // Never more draws; with draws to spare, module plate runs are
@@ -432,7 +445,9 @@ fn a_chunk_rebuild_equals_a_full_build() {
     let far = c
         .buildings
         .iter()
-        .position(|b| grid.anchor_key(b.col, b.row) != grid.anchor_key(c.buildings[0].col, c.buildings[0].row))
+        .position(|b| {
+            grid.anchor_key(b.col, b.row) != grid.anchor_key(c.buildings[0].col, c.buildings[0].row)
+        })
         .unwrap();
     let to = c.buildings[far];
     c.buildings[0] = Building {

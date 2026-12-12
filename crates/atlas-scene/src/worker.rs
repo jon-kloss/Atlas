@@ -36,12 +36,11 @@ use crate::data::{
 };
 use crate::diff::{ArrayId, ArrayKind, DiffBatch, SceneDiff, SceneSnapshot, SceneStage, Slot};
 use crate::input::{BuildingFlags, FileIn, SceneInput, Shape};
-use crate::paged::Paged;
 use crate::lens::{
     ColourSource, LensError, LensId, LensPlan, LensSet, LensValues, Reuse, ThemeRamps,
-    rebuild_lens_set,
-    unit_colour_index, unit_colour_table,
+    rebuild_lens_set, unit_colour_index, unit_colour_table,
 };
+use crate::paged::Paged;
 use crate::record::{
     BLOCK_RECORD_BYTES, BUILDING_RECORD_BYTES, LENS_ENTRY_BYTES, put_block, put_building,
 };
@@ -198,6 +197,9 @@ pub struct SceneWorker {
     last_update: UpdateStats,
 }
 
+/// The 99th percentiles (height, colour) a lens set may keep.
+type Percentiles = Option<(f32, f32)>;
+
 /// The state the consumer's top arrays were last encoded from.
 #[derive(Debug)]
 struct TopBasis {
@@ -299,8 +301,14 @@ impl<'a, T: Clone> Seq<'a, T> {
     fn each(self, range: std::ops::Range<usize>, mut f: impl FnMut(usize, &T)) {
         let start = range.start;
         match self {
-            Seq::Slice(s) => s[range].iter().enumerate().for_each(|(i, r)| f(start + i, r)),
-            Seq::Paged(p) => p.range(range).enumerate().for_each(|(i, r)| f(start + i, r)),
+            Seq::Slice(s) => s[range]
+                .iter()
+                .enumerate()
+                .for_each(|(i, r)| f(start + i, r)),
+            Seq::Paged(p) => p
+                .range(range)
+                .enumerate()
+                .for_each(|(i, r)| f(start + i, r)),
         }
     }
 }
@@ -474,10 +482,7 @@ fn blocks_of(data: &SceneData, array: ArrayId) -> Seq<'_, BlockRecord> {
 /// with no pulse and no floor strips. The reference the diff streams are
 /// tested against.
 #[must_use]
-pub fn encode_scene(
-    data: &SceneData,
-    slots: [Option<&LensSet>; 2],
-) -> BTreeMap<ArrayId, Vec<u8>> {
+pub fn encode_scene(data: &SceneData, slots: [Option<&LensSet>; 2]) -> BTreeMap<ArrayId, Vec<u8>> {
     let look = Look {
         stage: SceneStage::Measured,
         slots,
@@ -565,8 +570,7 @@ fn same_structure(a: &City, b: &City) -> bool {
 
 /// Whether the containers' rectangles differ (with the same structure).
 fn rects_differ(a: &City, b: &City) -> bool {
-    let differ =
-        |x: &[Container], y: &[Container]| x.iter().zip(y).any(|(p, q)| p.rect != q.rect);
+    let differ = |x: &[Container], y: &[Container]| x.iter().zip(y).any(|(p, q)| p.rect != q.rect);
     differ(&a.regions, &b.regions)
         || differ(&a.districts, &b.districts)
         || differ(&a.modules, &b.modules)
@@ -589,10 +593,7 @@ fn changed_files(old: &SceneSource, new: &SceneSource) -> Vec<u32> {
         .min(new.files.len());
     let mut mask = vec![false; n];
     if !Arc::ptr_eq(oc, nc) {
-        for (m, (a, b)) in mask
-            .iter_mut()
-            .zip(oc.buildings.iter().zip(&nc.buildings))
-        {
+        for (m, (a, b)) in mask.iter_mut().zip(oc.buildings.iter().zip(&nc.buildings)) {
             *m = a != b;
         }
     }
@@ -1081,7 +1082,10 @@ impl SceneWorker {
         if held.len() != n * array.record_bytes() {
             return None;
         }
-        let mut ranges = data.top.records(k).pages_unlike(basis.data.top.records(k))?;
+        let mut ranges = data
+            .top
+            .records(k)
+            .pages_unlike(basis.data.top.records(k))?;
         for (now, then) in self.slots.iter().zip(&basis.slots) {
             match (now, then) {
                 (None, None) => {}
@@ -1128,7 +1132,14 @@ impl SceneWorker {
             self.plan = Some(LensPlan::new(&input, &data));
         }
         let plan = self.plan.as_ref().expect("plan");
-        match rebuild_lens_set(reuse, &input, plan, &data, &lens.values(), self.config.ramps) {
+        match rebuild_lens_set(
+            reuse,
+            &input,
+            plan,
+            &data,
+            &lens.values(),
+            self.config.ramps,
+        ) {
             Ok(set) => Some(Arc::new(set)),
             Err(e) => {
                 self.last_error = Some(e);
@@ -1200,7 +1211,9 @@ impl SceneWorker {
             self.lens = lens;
             return;
         }
-        let set = lens.as_ref().and_then(|l| self.lens_set(l, Reuse::default()));
+        let set = lens
+            .as_ref()
+            .and_then(|l| self.lens_set(l, Reuse::default()));
         if lens.is_some() && set.is_none() {
             // Values that do not fit are ignored (see `last_error`).
             return;
@@ -1307,10 +1320,15 @@ impl SceneWorker {
         } else {
             Vec::new()
         };
-        let mut dirty: Vec<u32> =
-            anchors_of(&changed_files, &old_source.city, &source.city, &old_grid, &old_grid)
-                .into_iter()
-                .collect();
+        let mut dirty: Vec<u32> = anchors_of(
+            &changed_files,
+            &old_source.city,
+            &source.city,
+            &old_grid,
+            &old_grid,
+        )
+        .into_iter()
+        .collect();
         let containers = rects_differ(&old_source.city, &source.city);
         let same_count = old_source.files.len() == source.files.len();
         let rebuilt = if structure {
@@ -1375,14 +1393,15 @@ impl SceneWorker {
                 let ghost = |s: &SceneSource| s.files[f as usize].shape == Shape::Ghost;
                 ghost(&old_source) == ghost(self.source.as_ref().expect("source"))
             });
-        let reuse_for = |l: &LensInput, src: &SceneSource| -> Option<(Vec<u32>, Option<(f32, f32)>)> {
+        let reuse_for = |l: &LensInput, src: &SceneSource| -> Option<(Vec<u32>, Percentiles)> {
             let old = shown_lens.as_ref()?;
             let mask = lens_changes(old, l, n)?;
             let mut keys: BTreeSet<u32> = dirty.iter().copied().collect();
             keys_of_list(&src.city, &grid, &mask, &mut keys);
-            let held = shown_set.as_ref().map(|s| s.percentiles()).filter(|&p| {
-                ghosts_same && percentiles_hold(old, l, &mask, &src.files, p)
-            });
+            let held = shown_set
+                .as_ref()
+                .map(|s| s.percentiles())
+                .filter(|&p| ghosts_same && percentiles_hold(old, l, &mask, &src.files, p));
             Some((keys.into_iter().collect(), held))
         };
         let source = self.source.clone().expect("source");
@@ -1426,7 +1445,8 @@ impl SceneWorker {
         // Chunks whose lens values are new in either slot.
         let data = self.data.clone().expect("data");
         for c in &data.chunks {
-            let fresh = |slot: &Option<Arc<LensSet>>, new: &Option<Arc<LensSet>>| match (slot, new) {
+            let fresh = |slot: &Option<Arc<LensSet>>, new: &Option<Arc<LensSet>>| match (slot, new)
+            {
                 (None, None) => false,
                 (Some(a), Some(b)) => match (a.chunk(c.key), b.chunk(c.key)) {
                     (Some(x), Some(y)) => !std::ptr::eq(x, y),

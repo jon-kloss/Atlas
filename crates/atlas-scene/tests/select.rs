@@ -21,7 +21,8 @@ fn check(scene: &SceneData, view: &View, caps: Caps, s: &Selection, what: &str) 
     // The batches really hold what the stats say, and stay in bounds.
     let mut drawn = 0;
     for b in &s.batches {
-        let chunk = (b.chunk != TOP_CHUNK).then(|| &scene.chunks[scene.chunk_index(b.chunk).unwrap()]);
+        let chunk =
+            (b.chunk != TOP_CHUNK).then(|| &scene.chunks[scene.chunk_index(b.chunk).unwrap()]);
         let len = match (b.kind, chunk) {
             (BatchKind::Buildings(shape), Some(c)) => c.buildings[shape.index()].len(),
             (BatchKind::ModuleBlocks, Some(c)) => c.module_blocks.len(),

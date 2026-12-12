@@ -144,12 +144,17 @@ mod tests {
         let a: Paged<u32> = (0..10_000).collect();
         assert_eq!(a.len(), 10_000);
         assert_eq!(a[9_999], 9_999);
-        assert_eq!(a.range(4_090..4_100).copied().collect::<Vec<_>>(), (4_090..4_100).collect::<Vec<_>>());
+        assert_eq!(
+            a.range(4_090..4_100).copied().collect::<Vec<_>>(),
+            (4_090..4_100).collect::<Vec<_>>()
+        );
         let mut b = a.clone();
         b.set(5_000, 7);
         assert_eq!(b[5_000], 7);
         assert_eq!(a[5_000], 5_000);
-        assert_eq!(b.pages_unlike(&a), Some(vec![4_096..8_192]));
+        let unlike = b.pages_unlike(&a).unwrap();
+        assert_eq!(unlike.len(), 1);
+        assert_eq!(unlike[0], 4_096..8_192);
         assert_ne!(a, b);
         b.set(5_000, 5_000);
         assert_eq!(a, b);
