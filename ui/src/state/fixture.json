@@ -58,6 +58,12 @@
     "liveUpdates": {
       "on": false,
       "reason": null
+    },
+    "diskChange": {
+      "generation": 0,
+      "node": null,
+      "diskHash": null,
+      "deleted": false
     }
   },
   "snapshot": {
@@ -119,6 +125,12 @@
     "liveUpdates": {
       "on": false,
       "reason": null
+    },
+    "diskChange": {
+      "generation": 0,
+      "node": null,
+      "diskHash": null,
+      "deleted": false
     }
   },
   "envelopes": [
@@ -261,10 +273,22 @@
         "type": "layoutChanged",
         "layoutGeneration": 1
       }
+    },
+    {
+      "seq": 15,
+      "event": {
+        "type": "fileChangedOnDisk",
+        "diskChange": {
+          "generation": 1,
+          "node": "000000000000002b",
+          "diskHash": "abababababababababababababababababababababababababababababababab",
+          "deleted": false
+        }
+      }
     }
   ],
   "final": {
-    "seq": 14,
+    "seq": 15,
     "repo": null,
     "index": {
       "phase": "noRepo",
@@ -334,6 +358,12 @@
     "liveUpdates": {
       "on": true,
       "reason": null
+    },
+    "diskChange": {
+      "generation": 1,
+      "node": "000000000000002b",
+      "diskHash": "abababababababababababababababababababababababababababababababab",
+      "deleted": false
     }
   }
 }

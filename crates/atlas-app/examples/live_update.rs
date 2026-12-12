@@ -3,7 +3,11 @@
 //! `--saves` times and measures each save until its change is on the map
 //! (the scene diff and the change applied by the stand-in main thread).
 //!
-//! `cargo run --release -p atlas-app --example live_update -- <folder> --file <path in the folder> [--saves N] [--cache <dir>]`
+//! `cargo run --release -p atlas-app --example live_update -- <folder> --file <path in the folder> [--saves N] [--cache <dir>] [--via-save]`
+//!
+//! `--via-save` writes through the code panel's save (`Files::save`, #142:
+//! hash check, conversion, write in place, sync) and starts each timing
+//! when the save returns, the way `save_file` answers the page.
 //!
 //! It WRITES to `--file` (a comment line is added and removed in turn) and
 //! puts the file's first content back at the end: run it on a copy of a
@@ -22,7 +26,16 @@ use atlas_app::repo::pipeline::ColdIndex;
 use atlas_app::repo::{OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validate_root};
 
 const USAGE: &str =
-    "usage: live_update <folder> --file <path in the folder> [--saves N] [--cache <dir>]";
+    "usage: live_update <folder> --file <path in the folder> [--saves N] [--cache <dir>] [--via-save]";
+
+/// The one file `--via-save` writes, as node 1.
+struct OneFile(atlas_app::api::FileEntry);
+
+impl atlas_app::api::NodePaths for OneFile {
+    fn file(&self, node: atlas_core::NodeId) -> Option<atlas_app::api::FileEntry> {
+        (node.0 == 1).then(|| self.0.clone())
+    }
+}
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
@@ -30,8 +43,10 @@ fn main() {
     let mut file = None;
     let mut cache = None;
     let mut saves = 50u32;
+    let mut via_save = false;
     while let Some(a) = args.next() {
         match a.to_str() {
+            Some("--via-save") => via_save = true,
             Some("--file") => {
                 file = Some(args.next().unwrap_or_else(|| fail("--file needs a path")));
             }
@@ -104,15 +119,60 @@ fn main() {
     // The catch-up after the open, and the watches settling.
     settle(&mut repo, Duration::from_millis(500));
 
+    let files = via_save.then(|| {
+        atlas_app::files::Files::new(
+            Arc::new(OneFile(atlas_app::api::FileEntry {
+                path: path.clone(),
+                root: root.clone(),
+                name: String::new(),
+                asset: false,
+            })),
+            Box::new(|_| {}),
+        )
+    });
+    let one = atlas_core::NodeId(1);
+    let original_text = files.as_ref().map(|f| {
+        let (_, read) = f.read(one).unwrap_or_else(|e| fail(&e.message));
+        if read.facts.read_only.is_some() {
+            fail("the file is read-only in the code panel");
+        }
+        read.text.unwrap_or_default()
+    });
     let mut totals = Vec::new();
+    let mut save_ms = Vec::new();
     let mut runs: Vec<UpdateTiming> = Vec::new();
     for k in 0..saves {
         let mut body = original.clone();
+        let line = format!("\n// atlas live_update {k}\n");
         if k % 2 == 0 {
-            body.extend_from_slice(format!("\n// atlas live_update {k}\n").as_bytes());
+            body.extend_from_slice(line.as_bytes());
         }
-        let t = Instant::now();
-        std::fs::write(&path, &body).unwrap_or_else(|e| fail(&format!("cannot write: {e}")));
+        let t = match (&files, &original_text) {
+            (Some(f), Some(text)) => {
+                let text = if k % 2 == 0 {
+                    format!("{text}{line}")
+                } else {
+                    text.clone()
+                };
+                let (_, read) = f.read(one).unwrap_or_else(|e| fail(&e.message));
+                let s = Instant::now();
+                let out = f
+                    .save(one, Some(read.facts.hash), &text)
+                    .unwrap_or_else(|e| fail(&e.message));
+                if !matches!(out, atlas_api::SaveOutcome::Saved { .. }) {
+                    restore(&path, &original);
+                    fail(&format!("save answered {out:?}"));
+                }
+                save_ms.push(s.elapsed().as_secs_f64() * 1e3);
+                Instant::now()
+            }
+            _ => {
+                let t = Instant::now();
+                std::fs::write(&path, &body)
+                    .unwrap_or_else(|e| fail(&format!("cannot write: {e}")));
+                t
+            }
+        };
         let mut done = false;
         while !done {
             repo.drain(|u| {
@@ -147,7 +207,10 @@ fn main() {
             v[v.len() - 1]
         )
     };
-    println!("live_update: saves={saves}");
+    println!("live_update: saves={saves} via_save={via_save}");
+    if !save_ms.is_empty() {
+        println!("  save_file_ms      {}", stat(save_ms));
+    }
     println!("  save_to_map_ms    {}", stat(totals));
     if !runs.is_empty() {
         println!(

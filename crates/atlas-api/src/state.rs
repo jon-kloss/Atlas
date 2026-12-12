@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::{ApiEvent, NodeId, NodeRef};
+use crate::{ApiEvent, DiskChange, NodeId, NodeRef};
 
 /// The state the interface mirrors (SDD 18.8: Rust is the source of truth).
 /// `seq` is the sequence number of the last event already reflected in it:
@@ -40,6 +40,8 @@ pub struct Snapshot {
     pub layout_generation: u32,
     /// Whether changes on disk reach the map (#141).
     pub live_updates: LiveUpdates,
+    /// The last change on disk to a file open in the code panel (#142).
+    pub disk_change: DiskChange,
 }
 
 /// The nodes one change on disk touched (#141). `generation` counts the
@@ -90,6 +92,9 @@ impl Snapshot {
             }
             ApiEvent::LiveUpdatesChanged { live_updates } => {
                 self.live_updates = live_updates.clone();
+            }
+            ApiEvent::FileChangedOnDisk { disk_change } => {
+                self.disk_change = disk_change.clone();
             }
         }
     }
@@ -273,7 +278,8 @@ mod tests {
                 "lowPower": false,
                 "changedFiles": {"generation": 0, "nodes": [], "more": false},
                 "layoutGeneration": 0,
-                "liveUpdates": {"on": false, "reason": null}
+                "liveUpdates": {"on": false, "reason": null},
+                "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false}
             })
         );
         assert_eq!(
@@ -321,6 +327,19 @@ mod tests {
                 },
                 json!({"type": "liveUpdatesChanged",
                        "liveUpdates": {"on": true, "reason": null}}),
+            ),
+            (
+                ApiEvent::FileChangedOnDisk {
+                    disk_change: DiskChange {
+                        generation: 4,
+                        node: Some(NodeId::from(atlas_core::NodeId(9))),
+                        disk_hash: None,
+                        deleted: true,
+                    },
+                },
+                json!({"type": "fileChangedOnDisk",
+                       "diskChange": {"generation": 4, "node": "0000000000000009",
+                                      "diskHash": null, "deleted": true}}),
             ),
             (
                 ApiEvent::SelectionChanged { selection: None },

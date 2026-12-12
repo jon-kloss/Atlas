@@ -21,6 +21,8 @@ use atlas_api::frame::{SpanRow, SpansMeta, encode_spans};
 use atlas_api::{ApiError, ErrorCode, NodeId};
 use atlas_core::Lang;
 use atlas_parse::highlight::{self, CLASS_NAMES, Highlighted};
+
+use crate::files::resolve::{Resolved, resolve};
 use serde_json::Value;
 use tauri::ipc::{Invoke, InvokeBody, Request, Response};
 use tauri::{Manager, Runtime};
@@ -33,9 +35,18 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "debug_node_list_frame",
     "highlight_file",
     "highlight_text",
+    "read_file",
+    "open_file",
+    "save_file",
 ];
 #[cfg(not(debug_assertions))]
-pub const BINARY_COMMANDS: &[&str] = &["highlight_file", "highlight_text"];
+pub const BINARY_COMMANDS: &[&str] = &[
+    "highlight_file",
+    "highlight_text",
+    "read_file",
+    "open_file",
+    "save_file",
+];
 
 /// The bytes a request carries, by whichever path they came.
 pub fn request_bytes(body: &InvokeBody) -> Result<std::borrow::Cow<'_, [u8]>, ApiError> {
@@ -104,12 +115,26 @@ pub async fn debug_node_list_frame(count: u32) -> Result<Response, ApiError> {
     ))
 }
 
-/// Where the open repository keeps a file. #124 (session state) manages one
-/// as `Arc<dyn NodePaths>`; until it does, the highlight commands answer
-/// `notFound`.
+/// A file of the open repository as the graph records it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileEntry {
+    /// The repository path joined to the root, not yet resolved: resolve
+    /// it with `crate::files::resolve` before touching the disk.
+    pub path: PathBuf,
+    /// The repository root.
+    pub root: PathBuf,
+    /// The file name, for display.
+    pub name: String,
+    /// The index classed it as an asset (an image, a font).
+    pub asset: bool,
+}
+
+/// Where the open repository keeps a file. Kept in Tauri's state as
+/// `Arc<dyn NodePaths>` from the first open on; until then the file
+/// commands answer `noRepository`.
 pub trait NodePaths: Send + Sync {
-    /// The file's path on disk, or `None` if the node is not a known file.
-    fn file_path(&self, node: atlas_core::NodeId) -> Option<PathBuf>;
+    /// The file `node` names, or `None` if it is not a known file.
+    fn file(&self, node: atlas_core::NodeId) -> Option<FileEntry>;
 }
 
 /// The request in flight, so that a newer request stops an older one.
@@ -125,14 +150,11 @@ fn begin_request() -> Arc<AtomicUsize> {
     flag
 }
 
-fn resolve<R: Runtime>(app: &tauri::AppHandle<R>, node: &NodeId) -> Result<PathBuf, ApiError> {
-    let id = node.parse()?;
-    let paths = app
-        .try_state::<Arc<dyn NodePaths>>()
-        .ok_or_else(|| ApiError::new(ErrorCode::NoRepository, "no repository is open"))?;
-    paths
-        .file_path(id)
-        .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "not a file of this repository"))
+/// The paths of the open repository; `noRepository` before the first open.
+pub fn node_paths<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<Arc<dyn NodePaths>, ApiError> {
+    app.try_state::<Arc<dyn NodePaths>>()
+        .map(|p| p.inner().clone())
+        .ok_or_else(|| ApiError::new(ErrorCode::NoRepository, "no repository is open"))
 }
 
 /// The `spans` frame for a highlight result.
@@ -154,33 +176,25 @@ pub fn spans_frame(h: &Highlighted) -> Result<Vec<u8>, ApiError> {
     encode_spans(&meta, &rows).map_err(internal)
 }
 
-/// Highlights the file at `path` and returns the frame. A file that is not
-/// UTF-8 is answered as `skipped`.
-///
-/// NOTE (#142): this reads the file itself. When `read_file` lands, read
-/// through its reader so the text is identical to what the editor was sent
-/// (line endings included); offsets depend on it.
-pub fn highlight_path(path: &std::path::Path, cancel: &AtomicUsize) -> Result<Vec<u8>, ApiError> {
+/// Highlights the resolved file and returns the frame. The text is exactly
+/// what `read_file` sends the editor (#142), so offsets agree; a file that
+/// is not UTF-8 or is binary is answered as `skipped`.
+pub fn highlight_path(r: &Resolved, cancel: &AtomicUsize) -> Result<Vec<u8>, ApiError> {
     // Over the limit: say so without reading a possibly huge file.
-    if std::fs::metadata(path).is_ok_and(|m| m.len() > highlight::MAX_BYTES as u64) {
+    if std::fs::metadata(&r.path).is_ok_and(|m| m.len() > highlight::MAX_BYTES as u64) {
         return spans_frame(&Highlighted {
             spans: Vec::new(),
             skipped: Some(format!("file is over {} bytes", highlight::MAX_BYTES)),
         });
     }
-    let bytes = std::fs::read(path).map_err(|e| {
-        let code = if e.kind() == std::io::ErrorKind::NotFound {
-            ErrorCode::NotFound
-        } else {
-            ErrorCode::Internal
-        };
-        ApiError::new(code, format!("cannot read the file: {e}"))
-    })?;
-    let h = match String::from_utf8(bytes) {
-        Ok(text) => highlight_text_of(Lang::from_path(path), &text, cancel),
-        Err(_) => Highlighted {
+    let read = crate::files::read_resolved(r)?;
+    let h = match read.text {
+        Some(text) if !matches!(read.facts.encoding(), atlas_api::Encoding::Other) => {
+            highlight_text_of(Lang::from_path(&r.path), &text, cancel)
+        }
+        _ => Highlighted {
             spans: Vec::new(),
-            skipped: Some("file is not valid UTF-8".into()),
+            skipped: Some("file is not valid UTF-8 text".into()),
         },
     };
     spans_frame(&h)
@@ -202,11 +216,14 @@ pub async fn highlight_file<R: Runtime>(
     app: tauri::AppHandle<R>,
     node: NodeId,
 ) -> Result<Response, ApiError> {
-    let path = resolve(&app, &node)?;
+    let id = node.parse()?;
+    let paths = node_paths(&app)?;
     let cancel = begin_request();
-    let bytes = tauri::async_runtime::spawn_blocking(move || highlight_path(&path, &cancel))
-        .await
-        .map_err(internal)??;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        highlight_path(&resolve(paths.as_ref(), id)?, &cancel)
+    })
+    .await
+    .map_err(internal)??;
     Ok(Response::new(bytes))
 }
 
@@ -224,7 +241,11 @@ pub async fn highlight_text<R: Runtime>(
         .and_then(|v| v.to_str().ok())
         .map(|v| NodeId(v.to_owned()))
         .ok_or_else(|| ApiError::new(ErrorCode::Refused, "missing x-atlas-node header"))?;
-    let path = resolve(&app, &node)?;
+    let entry = node_paths(&app)?
+        .file(node.parse()?)
+        .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "not a file of this repository"))?;
+    // Only the language comes from the path: nothing is read from disk.
+    let path = entry.path;
     let body = request_bytes(request.body())?.into_owned();
     let text = String::from_utf8(body)
         .map_err(|_| ApiError::new(ErrorCode::Refused, "the text is not valid UTF-8"))?;
@@ -244,13 +265,22 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         debug_echo_frame,
         debug_node_list_frame,
         highlight_file,
-        highlight_text
+        highlight_text,
+        super::files::read_file,
+        super::files::open_file,
+        super::files::save_file
     ]
 }
 
 #[cfg(not(debug_assertions))]
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![highlight_file, highlight_text]
+    tauri::generate_handler![
+        highlight_file,
+        highlight_text,
+        super::files::read_file,
+        super::files::open_file,
+        super::files::save_file
+    ]
 }
 
 #[cfg(test)]
@@ -258,12 +288,22 @@ mod tests {
     use super::*;
     use atlas_api::frame::decode_spans;
 
+    fn hl(p: &std::path::Path, cancel: &AtomicUsize) -> Result<Vec<u8>, ApiError> {
+        let r = crate::files::resolve::resolve_entry(FileEntry {
+            path: p.to_path_buf(),
+            root: p.parent().unwrap().to_path_buf(),
+            name: String::new(),
+            asset: false,
+        })?;
+        highlight_path(&r, cancel)
+    }
+
     #[test]
     fn highlights_a_file_into_a_spans_frame() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("a.rs");
         std::fs::write(&p, "fn main() { let s = \"😀\"; }\n").unwrap();
-        let bytes = highlight_path(&p, &AtomicUsize::new(0)).unwrap();
+        let bytes = hl(&p, &AtomicUsize::new(0)).unwrap();
         let (meta, rows) = decode_spans(&bytes).unwrap();
         assert_eq!(meta.count as usize, rows.len());
         assert!(meta.skipped.is_none() && !rows.is_empty());
@@ -273,18 +313,32 @@ mod tests {
     }
 
     #[test]
+    fn crlf_files_are_highlighted_in_editor_offsets() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.rs");
+        std::fs::write(&p, "\u{FEFF}fn a() {}\r\nfn b() {}\r\n").unwrap();
+        let (_, rows) = decode_spans(&hl(&p, &AtomicUsize::new(0)).unwrap()).unwrap();
+        // The editor holds "fn a() {}\nfn b() {}\n": the second `fn` is at 10.
+        assert_eq!((rows[0].start, rows[0].end), (0, 2));
+        assert!(
+            rows.iter().any(|r| (r.start, r.end) == (10, 12)),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
     fn unknown_language_binary_and_missing_files() {
         let dir = tempfile::tempdir().unwrap();
         let none = AtomicUsize::new(0);
         let txt = dir.path().join("a.txt");
         std::fs::write(&txt, "fn x").unwrap();
-        let (m, r) = decode_spans(&highlight_path(&txt, &none).unwrap()).unwrap();
+        let (m, r) = decode_spans(&hl(&txt, &none).unwrap()).unwrap();
         assert!(r.is_empty() && m.skipped.is_none());
         let bin = dir.path().join("b.rs");
         std::fs::write(&bin, [0xff, 0xfe, 0, 1]).unwrap();
-        let (m, r) = decode_spans(&highlight_path(&bin, &none).unwrap()).unwrap();
+        let (m, r) = decode_spans(&hl(&bin, &none).unwrap()).unwrap();
         assert!(r.is_empty() && m.skipped.is_some());
-        let err = highlight_path(&dir.path().join("gone.rs"), &none).unwrap_err();
+        let err = hl(&dir.path().join("gone.rs"), &none).unwrap_err();
         assert_eq!(err.code, ErrorCode::NotFound);
     }
 

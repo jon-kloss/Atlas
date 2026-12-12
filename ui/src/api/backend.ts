@@ -6,7 +6,8 @@
 // Kept free of enums and parameter properties so Node's test runner can load
 // it (type stripping only).
 
-import type { ApiError, Envelope, LensId, MapMode, NodeId, Snapshot, Theme } from "./bindings.ts";
+import type { ApiError, Envelope, FileMeta, LensId, MapMode, NodeId, SaveOutcome, Snapshot, Theme } from "./bindings.ts";
+import type { FileFrame } from "./frame.ts";
 
 /** A command that came back with an `ApiError`. */
 export class ApiFailure extends Error {
@@ -41,6 +42,21 @@ export interface ApiBackend {
   openRepository(path: string): Promise<void>;
   /** Indexes the open repository again; `noRepository` when none is. */
   rebuildIndex(): Promise<void>;
+  // File commands (#142), for the code panel. Files are named by node id,
+  // never by path.
+  /** The file's metadata and editor text (`null` for binary or huge files). */
+  readFile(node: NodeId): Promise<FileFrame>;
+  /** As `readFile`, and changes on disk arrive as `fileChangedOnDisk`. */
+  openFile(node: NodeId): Promise<FileFrame>;
+  /** Stops watching the file. */
+  closeFile(node: NodeId): Promise<void>;
+  /** The file's metadata, without its text. */
+  statFile(node: NodeId): Promise<FileMeta>;
+  /**
+   * Saves the editor text if the file on disk still hashes to
+   * `expectedHash` (`null`: the file was deleted and is saved again).
+   */
+  saveFile(node: NodeId, expectedHash: string | null, text: string): Promise<SaveOutcome>;
 }
 
 /** Unwraps a generated command result: data, or throws `ApiFailure`. */

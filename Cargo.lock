@@ -263,6 +263,7 @@ dependencies = [
  "atlas-parse",
  "atlas-render",
  "atlas-scene",
+ "blake3",
  "getrandom 0.3.4",
  "glam 0.34.3",
  "gtk",

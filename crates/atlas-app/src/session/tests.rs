@@ -402,6 +402,15 @@ fn generate_fixture() -> Fixture {
         reason: None,
     });
     s.files_changed(Some(Box::new(Fake)), vec![id(43)], false, true, &[]);
+    // Published by the file service (#142), not the session.
+    hub.publish(atlas_api::ApiEvent::FileChangedOnDisk {
+        disk_change: atlas_api::DiskChange {
+            generation: 1,
+            node: Some(id(43)),
+            disk_hash: Some("ab".repeat(32)),
+            deleted: false,
+        },
+    });
     hub.flush();
     let envelopes = log.lock().unwrap().clone();
     Fixture {
