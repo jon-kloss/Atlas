@@ -12,6 +12,9 @@
 //! - [`select`] picks the tiles to draw and their level for a camera, never
 //!   exceeding [`Caps`] (4,000 instances and 200 draw calls by default).
 //!   Pure, deterministic and GPU-free.
+//! - [`worker`] builds and updates the scene off the main thread and sends
+//!   it as [`diff`] batches the frame loop applies without waiting
+//!   (SDD 18.6); [`record`] is the renderer's instance byte layout.
 //! - [`camera_path`] is the scripted fly-over for frame-time capture: a
 //!   pose is a pure function of the frame index.
 //!
@@ -25,10 +28,13 @@
 
 pub mod camera_path;
 mod data;
+pub mod diff;
 mod input;
 pub mod lens;
+pub mod record;
 mod select;
 mod view;
+pub mod worker;
 
 pub use atlas_layout::{Span, TileTree};
 pub use camera_path::{CameraPose, DEFAULT_FRAMES, path_hash, pose, poses};
@@ -36,6 +42,10 @@ pub use data::{
     ANCHOR_CELLS, BlockRecord, BuildingRecord, DISTRICT_COLOURS, DISTRICT_PLATE_Z, FLAT_HEIGHT,
     GHOST_BLOCK_RGB, GHOST_HEIGHT, MODULE_PLATE_Z, PLOT_INSET, Rep, SceneData, SceneNode,
     pack_rgba,
+};
+pub use diff::{
+    ARRAY_COUNT, ApplyError, ArrayId, DiffBatch, DiffReceiver, DiffSender, SceneDiff, SceneModel,
+    SceneSnapshot, SceneStage, Slot, diff_channel,
 };
 pub use input::{
     BuildingFlags, FileIn, SHAPE_COUNT, SYNTHETIC_MIX, SceneInput, Shape, synthetic_input,
@@ -49,3 +59,9 @@ pub use select::{
     BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats, select,
 };
 pub use view::{Aabb, View, Visibility};
+pub use worker::{
+    BLEND_MS, LensColour, LensInput, PULSE_MS, SceneMsg, SceneSource, SceneWorker, WorkerConfig,
+    encode_scene,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use worker::{SceneHandle, spawn};

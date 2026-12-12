@@ -237,6 +237,16 @@ fn category_index(u: u32) -> usize {
     (u % 8) as usize + if u >= 8 { 8 } else { 0 }
 }
 
+/// Structure-lens colour of every unit, as `table[category_index(u)]`.
+pub(crate) fn unit_colour_table() -> [u32; 16] {
+    category_table()
+}
+
+/// Index of unit `u` in [`unit_colour_table`].
+pub(crate) fn unit_colour_index(u: u32) -> usize {
+    category_index(u)
+}
+
 fn ramp_table(r: ThemeRamps) -> [u32; RAMP_STEPS] {
     let (lo, hi) = (r.low.map(to_linear), r.high.map(to_linear));
     std::array::from_fn(|i| {
