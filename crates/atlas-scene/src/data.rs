@@ -1,4 +1,4 @@
-//! Prebuilt instance data for every tile at three levels of detail, with
+//! Prebuilt instance data for every tile at four levels of detail, with
 //! buildings in one array per shape.
 
 use atlas_layout::{Container, Span, TileTree};
@@ -15,7 +15,9 @@ pub const PLOT_INSET: f32 = 0.12;
 /// tiles under one anchor can still be drawn in one call.
 pub const ANCHOR_CELLS: u32 = 1024;
 
-/// Height of a district plate and a module plate above the ground, cells.
+/// Height of a region plate, a district plate and a module plate above the
+/// ground, cells.
+pub const REGION_PLATE_Z: f32 = 0.01;
 pub const DISTRICT_PLATE_Z: f32 = 0.02;
 pub const MODULE_PLATE_Z: f32 = 0.05;
 
@@ -45,22 +47,31 @@ pub const DISTRICT_COLOURS: [[u8; 3]; 8] = [
 ];
 
 /// Level of detail of one tile. Coarse to fine.
+///
+/// This is the per-tile mechanism that keeps the caps. It is separate from
+/// the zoom level ([`crate::ZoomLevel`]), which is a statement about the
+/// screen centre: at Systems level a far tile can still be drawn as
+/// buildings and a near one as district blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Rep {
+    /// One merged block per region part in the tile. Only cities with
+    /// regions (more than 24 units, SDD 4.1 and 21) have these.
+    Regions = 0,
     /// One merged block per district part in the tile.
-    Districts = 0,
+    Districts = 1,
     /// One merged block per module part in the tile.
-    Modules = 1,
+    Modules = 2,
     /// One instance per file.
-    Buildings = 2,
+    Buildings = 3,
 }
 
 impl Rep {
-    pub const ALL: [Rep; 3] = [Rep::Districts, Rep::Modules, Rep::Buildings];
+    pub const ALL: [Rep; 4] = [Rep::Regions, Rep::Districts, Rep::Modules, Rep::Buildings];
 
     #[must_use]
     pub fn finer(self) -> Option<Rep> {
         match self {
+            Rep::Regions => Some(Rep::Districts),
             Rep::Districts => Some(Rep::Modules),
             Rep::Modules => Some(Rep::Buildings),
             Rep::Buildings => None,
@@ -108,6 +119,9 @@ pub struct SceneNode {
     /// The tile whose north-west corner is the origin of this tile's local
     /// positions.
     pub anchor: u32,
+    /// Range of [`SceneData::region_blocks`]; empty when the city has no
+    /// regions.
+    pub region_blocks: Span,
     /// Range of [`SceneData::district_blocks`].
     pub district_blocks: Span,
     /// Range of [`SceneData::module_blocks`].
@@ -138,6 +152,13 @@ pub struct SceneData {
     pub module_block_plates: Vec<u32>,
     /// Merged district blocks, laid out like `module_blocks`.
     pub district_blocks: Vec<BlockRecord>,
+    /// Merged region blocks, laid out like `module_blocks`; empty when the
+    /// city has no regions. A district with no region counts as a region of
+    /// its own here.
+    pub region_blocks: Vec<BlockRecord>,
+    /// One plate per region, in region index order, relative to the world
+    /// origin; empty when the city has no regions.
+    pub region_plates: Vec<BlockRecord>,
     /// One plate per district in [`TileTree::district_order`], relative to
     /// the world origin.
     pub district_plates: Vec<BlockRecord>,
@@ -256,13 +277,39 @@ fn plate(rect: atlas_layout::Rect, inset: f32, z: f32, rgb: [u8; 3]) -> BlockRec
     }
 }
 
-/// District plates in [`TileTree::district_order`] and module plates in
-/// [`TileTree::module_order`], relative to the world origin.
-fn plates(input: &SceneInput<'_>, tree: &TileTree) -> (Vec<BlockRecord>, Vec<BlockRecord>) {
+/// Plates relative to the world origin.
+struct Plates {
+    /// In region index order.
+    regions: Vec<BlockRecord>,
+    /// In [`TileTree::district_order`].
+    districts: Vec<BlockRecord>,
+    /// In [`TileTree::module_order`].
+    modules: Vec<BlockRecord>,
+}
+
+/// Key of the region block a district's buildings go to: its region, or
+/// for a district without one (a missing parent), a key of its own past the
+/// regions.
+pub(crate) fn region_key(city: &atlas_layout::City, d: usize) -> usize {
+    let r = city.districts[d].parent as usize;
+    if r < city.regions.len() {
+        r
+    } else {
+        city.regions.len() + d
+    }
+}
+
+fn plates(input: &SceneInput<'_>, tree: &TileTree) -> Plates {
     let city = input.city;
     let plate_rgb = |d: u32, k: f32| {
         DISTRICT_COLOURS[d as usize % DISTRICT_COLOURS.len()].map(|c| (f32::from(c) * k) as u8)
     };
+    let regions = city
+        .regions
+        .iter()
+        .enumerate()
+        .map(|(r, region)| plate(region.rect, 0.5, REGION_PLATE_Z, plate_rgb(r as u32, 0.07)))
+        .collect();
     let district_plates = tree
         .district_order
         .iter()
@@ -288,7 +335,11 @@ fn plates(input: &SceneInput<'_>, tree: &TileTree) -> (Vec<BlockRecord>, Vec<Blo
             )
         })
         .collect();
-    (district_plates, module_plates)
+    Plates {
+        regions,
+        districts: district_plates,
+        modules: module_plates,
+    }
 }
 
 fn anchor_depth_of(tree: &TileTree) -> u8 {
@@ -304,7 +355,7 @@ impl SceneData {
     /// scene worker shows first (SDD 17.3 "ground and plots first").
     #[must_use]
     pub fn ground(input: &SceneInput<'_>, tree: TileTree) -> SceneData {
-        let (district_plates, module_plates) = plates(input, &tree);
+        let plates = plates(input, &tree);
         let anchor_depth = anchor_depth_of(&tree);
         let nodes = tree
             .nodes
@@ -319,6 +370,7 @@ impl SceneData {
                         max: [x1, y1, f64::from(MODULE_PLATE_Z)],
                     },
                     anchor: i as u32,
+                    region_blocks: Span::default(),
                     district_blocks: Span::default(),
                     module_blocks: Span::default(),
                     building_spans: [Span::default(); SHAPE_COUNT],
@@ -333,8 +385,10 @@ impl SceneData {
             module_blocks: Vec::new(),
             module_block_plates: Vec::new(),
             district_blocks: Vec::new(),
-            district_plates,
-            module_plates,
+            region_blocks: Vec::new(),
+            region_plates: plates.regions,
+            district_plates: plates.districts,
+            module_plates: plates.modules,
             split_modules: 0,
         }
     }
@@ -456,12 +510,23 @@ impl SceneData {
             plate_of[m as usize] = pos as u32;
         }
         let mut d_acc: Vec<Merge> = Vec::new();
+        let has_regions = !city.regions.is_empty();
+        let mut region_blocks = Vec::new();
+        let n_region_keys = if has_regions {
+            city.regions.len() + city.districts.len()
+        } else {
+            0
+        };
+        let mut r_stamp = vec![u32::MAX; n_region_keys];
+        let mut r_slot = vec![0u32; n_region_keys];
+        let mut r_acc: Vec<Merge> = Vec::new();
         let mut leaf_parts = vec![0u32; city.modules.len()];
         for (i, node) in tree.nodes.iter().enumerate() {
             let [ax, ay] = anchor_xy[i];
             m_acc.clear();
             m_ids.clear();
             d_acc.clear();
+            r_acc.clear();
             for pos in node.buildings.range() {
                 let file = tree.building_order[pos] as usize;
                 let b = &city.buildings[file];
@@ -493,15 +558,27 @@ impl SceneData {
                     d_acc.push(Merge::new());
                 }
                 d_acc[d_slot[d] as usize].add(min, max, height, rgb, weighed);
+                if has_regions {
+                    let r = region_key(city, d);
+                    if r_stamp[r] != i as u32 {
+                        r_stamp[r] = i as u32;
+                        r_slot[r] = r_acc.len() as u32;
+                        r_acc.push(Merge::new());
+                    }
+                    r_acc[r_slot[r] as usize].add(min, max, height, rgb, weighed);
+                }
             }
             let m_start = module_blocks.len() as u32;
             module_blocks.extend(m_acc.iter().map(Merge::finish));
             module_block_plates.extend_from_slice(&m_ids);
             let d_start = district_blocks.len() as u32;
             district_blocks.extend(d_acc.iter().map(Merge::finish));
+            let r_start = region_blocks.len() as u32;
+            region_blocks.extend(r_acc.iter().map(Merge::finish));
             nodes.push(SceneNode {
                 bounds: bounds[i],
                 anchor: anchors[i],
+                region_blocks: Span::new(r_start, region_blocks.len() as u32),
                 district_blocks: Span::new(d_start, district_blocks.len() as u32),
                 module_blocks: Span::new(m_start, module_blocks.len() as u32),
                 building_spans: spans_of(node.buildings),
@@ -509,7 +586,7 @@ impl SceneData {
         }
         let split_modules = leaf_parts.iter().filter(|&&p| p > 1).count() as u32;
 
-        let (district_plates, module_plates) = plates(input, &tree);
+        let plates = plates(input, &tree);
 
         SceneData {
             tree,
@@ -519,8 +596,10 @@ impl SceneData {
             module_blocks,
             module_block_plates,
             district_blocks,
-            district_plates,
-            module_plates,
+            region_blocks,
+            region_plates: plates.regions,
+            district_plates: plates.districts,
+            module_plates: plates.modules,
             split_modules,
         }
     }
@@ -549,6 +628,7 @@ impl SceneData {
     pub fn span(&self, node: u32, rep: Rep) -> Span {
         let n = &self.nodes[node as usize];
         match rep {
+            Rep::Regions => n.region_blocks,
             Rep::Districts => n.district_blocks,
             Rep::Modules => n.module_blocks,
             Rep::Buildings => self.tree.nodes[node as usize].buildings,
@@ -560,6 +640,23 @@ impl SceneData {
     #[must_use]
     pub fn allows(&self, node: u32, rep: Rep) -> bool {
         rep != Rep::Buildings || self.tree.nodes[node as usize].depth >= self.anchor_depth
+    }
+
+    /// Whether the city has regions: selection then starts from region
+    /// blocks (SDD 4.1, 21: "Systems level shows regions first").
+    #[must_use]
+    pub fn has_regions(&self) -> bool {
+        !self.region_plates.is_empty()
+    }
+
+    /// The coarsest level of detail selection starts from.
+    #[must_use]
+    pub fn coarsest_rep(&self) -> Rep {
+        if self.has_regions() {
+            Rep::Regions
+        } else {
+            Rep::Districts
+        }
     }
 
     /// Buildings over all shape arrays: one per file.
@@ -581,6 +678,8 @@ impl SceneData {
             + self.module_block_plates.capacity() * size_of::<u32>()
             + (self.module_blocks.capacity()
                 + self.district_blocks.capacity()
+                + self.region_blocks.capacity()
+                + self.region_plates.capacity()
                 + self.district_plates.capacity()
                 + self.module_plates.capacity())
                 * size_of::<BlockRecord>()

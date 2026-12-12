@@ -1,0 +1,5 @@
+3-3 Function App parent=- exported=true test=false ord=0 doc=- sig=App = ({ title }: { title: string }) =>
+5-8 Function Panel parent=- exported=true test=false ord=0 doc=- sig=function Panel(props: { children: React.ReactNode })
+10-14 Class Legacy parent=- exported=false test=false ord=0 doc=- sig=class Legacy extends React.Component<{}>
+11-13 Method Legacy.render parent=Legacy exported=false test=false ord=0 doc=- sig=render()
+has_test_marker=false

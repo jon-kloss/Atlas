@@ -1,0 +1,5 @@
+1-3 Function Button parent=- exported=true test=false ord=0 doc=- sig=function Button({ label })
+5-5 Function Icon parent=- exported=true test=false ord=0 doc=- sig=Icon = () =>
+7-11 Class Card parent=- exported=false test=false ord=0 doc=- sig=class Card extends Component
+8-10 Method Card.render parent=Card exported=false test=false ord=0 doc=- sig=render()
+has_test_marker=false

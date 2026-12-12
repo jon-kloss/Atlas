@@ -1,0 +1,24 @@
+1-1 Constant fs parent=- exported=false test=false ord=0 doc=- sig=fs = require("fs")
+4-6 Function add parent=- exported=true test=false ord=0 doc=3-3 sig=function add(a, b)
+8-8 Function gen parent=- exported=false test=false ord=0 doc=- sig=function* gen()
+10-25 Class Animal parent=- exported=false test=false ord=0 doc=- sig=class Animal
+13-13 Method Animal.speak parent=Animal exported=false test=false ord=0 doc=- sig=speak = () =>
+14-14 Method Animal.handler parent=Animal exported=false test=false ord=0 doc=- sig=handler = function ()
+15-17 Method Animal.constructor parent=Animal exported=false test=false ord=0 doc=- sig=constructor(name)
+18-20 Method Animal.label parent=Animal exported=false test=false ord=0 doc=- sig=get label()
+21-23 Method Animal.create parent=Animal exported=false test=false ord=0 doc=- sig=static create()
+24-24 Method Animal.#hidden parent=Animal exported=false test=false ord=0 doc=- sig=#hidden()
+27-29 Class Dog parent=- exported=false test=false ord=0 doc=- sig=Dog = class extends Animal
+28-28 Method Dog.bark parent=Dog exported=false test=false ord=0 doc=- sig=bark()
+31-31 Constant MAX parent=- exported=true test=false ord=0 doc=- sig=MAX = 3
+33-33 Function legacy parent=- exported=false test=false ord=0 doc=- sig=legacy = function ()
+34-34 Function arrow parent=- exported=false test=false ord=0 doc=- sig=arrow = (x) =>
+35-37 Constant cb parent=- exported=false test=false ord=0 doc=- sig=cb = [1].map(function (x) {
+40-43 Constant config parent=- exported=false test=false ord=0 doc=- sig=config = {
+45-54 Function outer parent=- exported=false test=false ord=0 doc=- sig=function outer()
+48-48 Function outer.named parent=outer exported=false test=false ord=0 doc=- sig=function named()
+49-49 Class outer.InFn parent=outer exported=false test=false ord=0 doc=- sig=class InFn
+57-57 Function iife parent=- exported=false test=false ord=0 doc=- sig=function iife()
+60-60 Function default parent=- exported=true test=false ord=0 doc=- sig=() =>
+61-61 Function exp parent=- exported=true test=false ord=0 doc=- sig=exp = () =>
+has_test_marker=false

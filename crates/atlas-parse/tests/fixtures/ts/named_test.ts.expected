@@ -1,0 +1,3 @@
+1-3 Function test parent=- exported=true test=false ord=0 doc=- sig=function test(name: string)
+4-4 Constant it parent=- exported=true test=false ord=0 doc=- sig=it = 1
+has_test_marker=false

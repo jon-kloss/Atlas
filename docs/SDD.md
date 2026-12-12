@@ -149,7 +149,7 @@ The repository is drawn as a city: districts hold neighbourhoods, neighbourhoods
 
 ### 4.2 Zoom levels
 
-Zoom is continuous. The level in force is decided by how large things appear on screen, with 10% hysteresis so a level never flickers at its boundary. A switch cross-fades over 200 ms with no loading screen.
+Zoom is continuous. The level in force is decided by how large things appear on screen, with 10% hysteresis so a level never flickers at its boundary. A level stays in force for at least 200 ms before the next switch. A switch cross-fades over 200 ms with no loading screen.
 
 | From | To | Switches when |
 | --- | --- | --- |

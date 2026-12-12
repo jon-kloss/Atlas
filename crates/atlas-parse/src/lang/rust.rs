@@ -26,6 +26,8 @@ pub static SPEC: LangSpec = LangSpec {
     separator: "::",
     scope_name,
     decorate,
+    skip: |_, _, _| false,
+    scan_file: |_, _, _| {},
 };
 
 /// `impl Foo` is `Foo`, `impl<T> Foo<T>` is `Foo`, `impl Trait for Foo` is

@@ -19,8 +19,9 @@
 //! worker and drawn through [`MapRenderer`]; a lens switch is a worker
 //! message whose diffs the map applies between frames (#106).
 //!
-//! The title bar shows the last frame's building instances (buildings plus
-//! merged blocks), draw calls, plates and selection time. Nothing is redrawn
+//! The title bar shows the zoom level in force (SDD 4.2), the last frame's
+//! building instances (buildings plus merged blocks), draw calls, plates and
+//! selection time. Nothing is redrawn
 //! while nothing moves (SDD 18.5): a frame is drawn only when input changed
 //! the view or an animation of the clock ([`Animations`]) still runs, at most
 //! at the `--frame-cap` rate ([`FramePacer`]). The lens switch is a 400 ms
@@ -35,7 +36,7 @@ use atlas_render::{
     FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, MonotonicClock,
     PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
 };
-use atlas_scene::{LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneWorker};
+use atlas_scene::{LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneWorker, ZoomLevel};
 use glam::DVec2;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -65,6 +66,7 @@ struct State {
     right_down: bool,
     modifiers: ModifiersState,
     last_stats: Option<FrameStats>,
+    last_zoom: Option<ZoomLevel>,
     last_title: Instant,
     clock: MonotonicClock,
     pacer: FramePacer,
@@ -193,11 +195,13 @@ impl State {
             None => {
                 let changed = self.last_stats.is_none_or(|s| {
                     (s.instances, s.draw_calls) != (stats.instances, stats.draw_calls)
-                });
+                }) || self.last_zoom != self.map.zoom_level();
+                self.last_zoom = self.map.zoom_level();
                 if changed || self.last_title.elapsed() >= TITLE_EVERY {
                     self.last_title = Instant::now();
                     self.window.set_title(&format!(
-                        "Atlas viewer: {} instances, {} draw calls, {} plates, select {:.2} ms{}",
+                        "Atlas viewer: {}, {} instances, {} draw calls, {} plates, select {:.2} ms{}",
+                        self.last_zoom.map_or("no scene", ZoomLevel::name),
                         stats.instances,
                         stats.draw_calls,
                         stats.plate_instances,
@@ -314,6 +318,7 @@ impl ApplicationHandler for App {
             right_down: false,
             modifiers: ModifiersState::empty(),
             last_stats: None,
+            last_zoom: None,
             last_title: Instant::now(),
             clock,
             pacer: FramePacer::new(self.frame_cap),
