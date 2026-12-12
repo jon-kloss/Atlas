@@ -70,6 +70,10 @@ pub struct FrameStats {
     pub draw_calls: u32,
     /// Of `draw_calls`, the text pass's: one per font page with glyphs.
     pub text_draw_calls: u32,
+    /// Of `draw_calls`, the pick pass's (#109): draws of the picks
+    /// submitted since the previous frame, at most
+    /// [`PICK_MAX_DRAWS`](crate::PICK_MAX_DRAWS) each.
+    pub pick_draw_calls: u32,
     /// Glyph quads drawn. Not building instances: they do not count against
     /// the 4,000-instance cap.
     pub glyphs: u32,
@@ -234,6 +238,7 @@ impl Renderer {
             self.floors_factor,
             self.encode_srgb,
             &self.theme,
+            self.highlight,
         );
 
         let drawn: Vec<Drawn<'_>> = batches
@@ -305,6 +310,8 @@ impl Renderer {
                 text.draw(&mut pass, &mut stats);
             }
         }
+        stats.pick_draw_calls = self.take_pick_draws();
+        stats.draw_calls += stats.pick_draw_calls;
         let frame = self.frames_drawn;
         self.frames_drawn += 1;
         // The non-blocking slot this frame's timestamps go to, if any.

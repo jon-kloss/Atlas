@@ -381,3 +381,71 @@ fn flat_shapes_take_colour_from_the_lens() {
         );
     }
 }
+
+#[test]
+fn every_record_carries_the_pick_word_of_what_it_stands_for() {
+    use atlas_scene::pick::{self, PickKind};
+    for (n, seed) in [(40_000, 21), (3_000, 5)] {
+        let (city, _, s) = scene(n, seed, 32);
+        assert_eq!(s.pick_nodes.files, city.building_nodes);
+        assert_eq!(s.pick_nodes.modules, city.module_nodes);
+        assert_eq!(s.pick_nodes.districts, city.district_nodes);
+        assert_eq!(s.pick_nodes.regions, city.region_nodes);
+        for list in &s.buildings {
+            for r in list {
+                assert_eq!(
+                    pick::split(pick::word(PickKind::File, r.file)),
+                    Some((PickKind::File, r.file))
+                );
+            }
+        }
+        let tree = &s.tree;
+        for (i, node) in tree.nodes.iter().enumerate() {
+            let sn = &s.nodes[i];
+            let mut modules = BTreeSet::new();
+            let mut districts = BTreeSet::new();
+            for &b in &tree.building_order[node.buildings.range()] {
+                let m = city.buildings[b as usize].module;
+                modules.insert(m);
+                districts.insert(city.modules[m as usize].parent);
+            }
+            let picked = |range: std::ops::Range<usize>, blocks: &[atlas_scene::BlockRecord]| {
+                blocks[range]
+                    .iter()
+                    .map(|b| pick::split(b.pick).expect("a block carries a pick word"))
+                    .collect::<BTreeSet<_>>()
+            };
+            let want_m: BTreeSet<_> = modules.iter().map(|&m| (PickKind::Module, m)).collect();
+            let want_d: BTreeSet<_> = districts.iter().map(|&d| (PickKind::District, d)).collect();
+            assert_eq!(picked(sn.module_blocks.range(), &s.module_blocks), want_m);
+            assert_eq!(
+                picked(sn.district_blocks.range(), &s.district_blocks),
+                want_d
+            );
+            for b in &s.region_blocks[sn.region_blocks.range()] {
+                let (kind, index) = pick::split(b.pick).expect("region block word");
+                match kind {
+                    PickKind::Region => assert!((index as usize) < city.regions.len()),
+                    PickKind::District => assert!(districts.contains(&index)),
+                    other => panic!("region block carries {other:?}"),
+                }
+            }
+        }
+        // A module block and its module's plate carry the same word.
+        for (b, &p) in s.module_blocks.iter().zip(&s.module_block_plates) {
+            assert_eq!(b.pick, s.module_plates[p as usize].pick);
+        }
+        for (pos, &m) in tree.module_order.iter().enumerate() {
+            assert_eq!(s.module_plates[pos].pick, pick::word(PickKind::Module, m));
+        }
+        for (pos, &d) in tree.district_order.iter().enumerate() {
+            assert_eq!(
+                s.district_plates[pos].pick,
+                pick::word(PickKind::District, d)
+            );
+        }
+        for (r, p) in s.region_plates.iter().enumerate() {
+            assert_eq!(p.pick, pick::word(PickKind::Region, r as u32));
+        }
+    }
+}

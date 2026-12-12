@@ -4,6 +4,7 @@
 use atlas_layout::{Container, Span, TileTree};
 
 use crate::input::{SHAPE_COUNT, SceneInput, Shape};
+use crate::pick::{self, PickKind, PickNodes};
 use crate::view::Aabb;
 
 /// Buildings are drawn inset from each plot edge by this fraction of the plot
@@ -90,7 +91,8 @@ pub struct BuildingRecord {
     /// Packed sRGB, red in the lowest byte.
     pub color: u32,
     /// Index of the file in [`atlas_layout::City::buildings`] (and in
-    /// [`SceneInput::files`]): the pick id later.
+    /// [`SceneInput::files`]): its pick word is
+    /// `pick::word(PickKind::File, file)`.
     pub file: u32,
     /// [`crate::BuildingFlags`] bits.
     pub flags: u16,
@@ -106,6 +108,9 @@ pub struct BlockRecord {
     pub size: [f32; 2],
     pub height: f32,
     pub color: u32,
+    /// The pick word of the module, district or region the block stands
+    /// for ([`crate::pick`]).
+    pub pick: u32,
 }
 
 /// Per-tile data, parallel to [`TileTree::nodes`].
@@ -167,6 +172,8 @@ pub struct SceneData {
     pub module_plates: Vec<BlockRecord>,
     /// How many modules are split over more than one leaf tile.
     pub split_modules: u32,
+    /// The node behind every pick word the arrays carry (#109).
+    pub pick_nodes: PickNodes,
 }
 
 /// Packs 8-bit sRGB into the renderer's `u32` layout (red lowest).
@@ -249,6 +256,7 @@ impl Merge {
                 size: [self.max[0] - self.min[0], self.max[1] - self.min[1]],
                 height: GHOST_HEIGHT,
                 color: pack_rgba(c[0], c[1], c[2], 255),
+                pick: 0,
             };
         }
         let a = self.area;
@@ -260,11 +268,12 @@ impl Merge {
             size: [self.max[0] - self.min[0], self.max[1] - self.min[1]],
             height: self.height_area / a,
             color: pack_rgba(c[0], c[1], c[2], 255),
+            pick: 0,
         }
     }
 }
 
-fn plate(rect: atlas_layout::Rect, inset: f32, z: f32, rgb: [u8; 3]) -> BlockRecord {
+fn plate(rect: atlas_layout::Rect, inset: f32, z: f32, rgb: [u8; 3], pick: u32) -> BlockRecord {
     let [x, y] = world_xy(rect.col, rect.row + rect.h);
     BlockRecord {
         local_xy: [x as f32 + inset, y as f32 + inset],
@@ -274,6 +283,17 @@ fn plate(rect: atlas_layout::Rect, inset: f32, z: f32, rgb: [u8; 3]) -> BlockRec
         ],
         height: z,
         color: pack_rgba(rgb[0], rgb[1], rgb[2], 255),
+        pick,
+    }
+}
+
+/// The pick word of the region key `r` ([`region_key`]): a region, or a
+/// district that has none.
+fn region_pick(city: &atlas_layout::City, r: usize) -> u32 {
+    if r < city.regions.len() {
+        pick::word(PickKind::Region, r as u32)
+    } else {
+        pick::word(PickKind::District, (r - city.regions.len()) as u32)
     }
 }
 
@@ -308,7 +328,15 @@ fn plates(input: &SceneInput<'_>, tree: &TileTree) -> Plates {
         .regions
         .iter()
         .enumerate()
-        .map(|(r, region)| plate(region.rect, 0.5, REGION_PLATE_Z, plate_rgb(r as u32, 0.07)))
+        .map(|(r, region)| {
+            plate(
+                region.rect,
+                0.5,
+                REGION_PLATE_Z,
+                plate_rgb(r as u32, 0.07),
+                pick::word(PickKind::Region, r as u32),
+            )
+        })
         .collect();
     let district_plates = tree
         .district_order
@@ -319,6 +347,7 @@ fn plates(input: &SceneInput<'_>, tree: &TileTree) -> Plates {
                 0.5,
                 DISTRICT_PLATE_Z,
                 plate_rgb(d, 0.12),
+                pick::word(PickKind::District, d),
             )
         })
         .collect();
@@ -332,6 +361,7 @@ fn plates(input: &SceneInput<'_>, tree: &TileTree) -> Plates {
                 0.25,
                 MODULE_PLATE_Z,
                 plate_rgb(module.parent, 0.22),
+                pick::word(PickKind::Module, m),
             )
         })
         .collect();
@@ -390,6 +420,7 @@ impl SceneData {
             district_plates: plates.districts,
             module_plates: plates.modules,
             split_modules: 0,
+            pick_nodes: PickNodes::of(input.city),
         }
     }
 
@@ -504,6 +535,10 @@ impl SceneData {
         let mut d_slot = vec![0u32; city.districts.len()];
         let mut m_acc: Vec<Merge> = Vec::new();
         let mut m_ids: Vec<u32> = Vec::new();
+        // Pick word of each block being merged, parallel to the `*_acc`.
+        let mut m_picks: Vec<u32> = Vec::new();
+        let mut d_picks: Vec<u32> = Vec::new();
+        let mut r_picks: Vec<u32> = Vec::new();
         let mut module_block_plates = Vec::new();
         let mut plate_of = vec![0u32; city.modules.len()];
         for (pos, &m) in tree.module_order.iter().enumerate() {
@@ -527,6 +562,9 @@ impl SceneData {
             m_ids.clear();
             d_acc.clear();
             r_acc.clear();
+            m_picks.clear();
+            d_picks.clear();
+            r_picks.clear();
             for pos in node.buildings.range() {
                 let file = tree.building_order[pos] as usize;
                 let b = &city.buildings[file];
@@ -546,6 +584,7 @@ impl SceneData {
                     m_slot[m] = m_acc.len() as u32;
                     m_acc.push(Merge::new());
                     m_ids.push(plate_of[m]);
+                    m_picks.push(pick::word(PickKind::Module, m as u32));
                     if node.is_leaf() {
                         leaf_parts[m] += 1;
                     }
@@ -556,6 +595,7 @@ impl SceneData {
                     d_stamp[d] = i as u32;
                     d_slot[d] = d_acc.len() as u32;
                     d_acc.push(Merge::new());
+                    d_picks.push(pick::word(PickKind::District, d as u32));
                 }
                 d_acc[d_slot[d] as usize].add(min, max, height, rgb, weighed);
                 if has_regions {
@@ -564,17 +604,27 @@ impl SceneData {
                         r_stamp[r] = i as u32;
                         r_slot[r] = r_acc.len() as u32;
                         r_acc.push(Merge::new());
+                        r_picks.push(region_pick(city, r));
                     }
                     r_acc[r_slot[r] as usize].add(min, max, height, rgb, weighed);
                 }
             }
             let m_start = module_blocks.len() as u32;
-            module_blocks.extend(m_acc.iter().map(Merge::finish));
+            module_blocks.extend(m_acc.iter().zip(&m_picks).map(|(acc, &pick)| BlockRecord {
+                pick,
+                ..acc.finish()
+            }));
             module_block_plates.extend_from_slice(&m_ids);
             let d_start = district_blocks.len() as u32;
-            district_blocks.extend(d_acc.iter().map(Merge::finish));
+            district_blocks.extend(d_acc.iter().zip(&d_picks).map(|(acc, &pick)| BlockRecord {
+                pick,
+                ..acc.finish()
+            }));
             let r_start = region_blocks.len() as u32;
-            region_blocks.extend(r_acc.iter().map(Merge::finish));
+            region_blocks.extend(r_acc.iter().zip(&r_picks).map(|(acc, &pick)| BlockRecord {
+                pick,
+                ..acc.finish()
+            }));
             nodes.push(SceneNode {
                 bounds: bounds[i],
                 anchor: anchors[i],
@@ -601,6 +651,7 @@ impl SceneData {
             district_plates: plates.districts,
             module_plates: plates.modules,
             split_modules,
+            pick_nodes: PickNodes::of(city),
         }
     }
 
@@ -676,6 +727,7 @@ impl SceneData {
                 .map(|b| b.capacity() * size_of::<BuildingRecord>())
                 .sum::<usize>()
             + self.module_block_plates.capacity() * size_of::<u32>()
+            + self.pick_nodes.heap_bytes()
             + (self.module_blocks.capacity()
                 + self.district_blocks.capacity()
                 + self.region_blocks.capacity()

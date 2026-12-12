@@ -38,6 +38,7 @@ pub mod diff;
 pub mod floors;
 mod input;
 pub mod lens;
+pub mod pick;
 pub mod record;
 mod select;
 mod view;
@@ -64,6 +65,7 @@ pub use lens::{
     ColourSource, Legend, LegendScale, LensError, LensId, LensPlan, LensSet, LensValues,
     ThemeRamps, build_lens_set, height_for, legend, p99,
 };
+pub use pick::{PickKind, PickNodes};
 pub use select::{
     BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats, select,
 };

@@ -67,7 +67,7 @@ fn encoded_records_are_the_instance_bytes() {
                 color_b: 0xFF12_3456,
                 flags: BuildingInstance::flags_for(shape, (r.flags & 0xFF) as u8),
                 strip: 99,
-                id: r.file + 1,
+                id: atlas_scene::pick::word(atlas_scene::PickKind::File, r.file),
             };
             assert_eq!(flags_word(shape as u8, r.flags), theirs.flags);
             assert_eq!(ours, bytemuck::bytes_of(&theirs), "{shape:?} {flags:?}");
@@ -78,6 +78,7 @@ fn encoded_records_are_the_instance_bytes() {
         size: [30.0, 12.5],
         height: 3.0,
         color: 5,
+        pick: atlas_scene::pick::word(atlas_scene::PickKind::District, 3),
     };
     let mut ours = Vec::new();
     put_block(&mut ours, &r, (1.5, 6), (2.5, 7));
@@ -88,7 +89,7 @@ fn encoded_records_are_the_instance_bytes() {
         height_b: 2.5,
         color_a: 6,
         color_b: 7,
-        id: 0,
+        id: 0x3000_0003,
     };
     assert_eq!(ours, bytemuck::bytes_of(&theirs));
 }

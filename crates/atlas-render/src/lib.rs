@@ -16,6 +16,12 @@
 //!   and the draw (#106). [`synthetic`] builds the seeded synthetic city as
 //!   scene-worker batches for it.
 //!
+//! - Picking (#109): [`MapRenderer::pick`] reads what lies under a pixel
+//!   from a 1 x 1 id buffer without waiting for the GPU
+//!   ([`MapRenderer::picked`] gives [`PickResult`]s), and
+//!   [`MapRenderer::set_hover`] and [`MapRenderer::set_selection`] draw the
+//!   hovered and selected item in the theme's accent colour.
+//!
 //! - [`Theme`], the Night and Blueprint looks of SDD 4.4, switched at run
 //!   time with [`Renderer::set_theme`] (#108).
 //!
@@ -51,12 +57,12 @@ pub use clock::{AnimId, Animations, LENS_TWEEN_MS, MonotonicClock, Tween, ease_i
 pub use instance::{
     BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
 };
-pub use map::{MapFrameStats, MapRenderer, view_of};
+pub use map::{MapFrameStats, MapRenderer, PickResult, pick_batches, view_of};
 pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
-    AcquiredSurface, BufferId, BuildingBatch, FrameSkip, FrameStats, PhysicalSize, PresentFrame,
-    PresentModePref, RenderError, RenderTarget, RenderWindow, Renderer, RendererOptions,
-    SurfaceLink,
+    AcquiredSurface, BufferId, BuildingBatch, FrameSkip, FrameStats, PICK_MAX_DRAWS, PICK_SLOTS,
+    PhysicalSize, PickMode, PresentFrame, PresentModePref, RawPick, RenderError, RenderTarget,
+    RenderWindow, Renderer, RendererOptions, SurfaceLink, pick_matrix,
 };
 pub use surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 pub use text::{FontFace, TextAlign, TextAnchor, TextItem};

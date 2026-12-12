@@ -11,6 +11,7 @@
 //! - `mesh`: the shape meshes in one vertex and index buffer.
 //! - `passes::scene`: the map pass, its pipelines and uniforms.
 //! - `passes::text`: the text pass over the scene (#110).
+//! - `passes::pick`: the pick pass and its read-back (#109).
 
 mod buffers;
 mod device;
@@ -28,9 +29,11 @@ use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 pub use buffers::BufferId;
 pub(crate) use frame::Stopwatch;
 pub use frame::{BuildingBatch, FrameSkip, FrameStats};
+pub use passes::pick::{PICK_MAX_DRAWS, PICK_SLOTS, PickMode, RawPick, pick_matrix};
 pub use target::{AcquiredSurface, PresentFrame, RenderTarget, SurfaceLink};
 
 use buffers::InstanceBuffer;
+use passes::pick::PickPass;
 use passes::scene::ScenePass;
 use passes::text::TextPass;
 use target::Target;
@@ -205,6 +208,10 @@ pub struct Renderer {
     /// The look every frame is drawn in (#108).
     theme: crate::Theme,
     gpu_timer: Option<GpuTimer>,
+    /// The pick pass, created with the first pick (#109).
+    pick: Option<PickPass>,
+    /// Pick words drawn hovered and selected (#109), 0 for none.
+    highlight: [u32; 2],
     /// Frames drawn so far (skipped frames are not counted).
     frames_drawn: u64,
 }
@@ -321,6 +328,19 @@ impl Renderer {
     /// next frame is drawn.
     pub fn set_theme(&mut self, theme: &crate::Theme) {
         self.theme = *theme;
+    }
+
+    /// Draws the instances carrying pick word `hover` towards the theme's
+    /// accent colour and those carrying `selected` in it, from the next
+    /// frame on (#109); 0 for none. Mark the view dirty.
+    pub fn set_highlight(&mut self, hover: u32, selected: u32) {
+        self.highlight = [hover, selected];
+    }
+
+    /// The pick words drawn hovered and selected.
+    #[must_use]
+    pub fn highlight(&self) -> (u32, u32) {
+        (self.highlight[0], self.highlight[1])
     }
 
     /// The theme frames are drawn in.

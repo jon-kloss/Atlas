@@ -1,0 +1,619 @@
+//! Picking through the id buffer and the hover and selection highlight
+//! (#109), offscreen on whatever adapter exists (Mesa lavapipe in CI, where
+//! `ATLAS_REQUIRE_ADAPTER=1` makes a missing adapter fail).
+//!
+//! Nothing here waits for the GPU on the pick path: results are taken with
+//! `take_picks` / `picked` between frames, which only poll. `read_pixels`
+//! (which does wait) is used only to look at the highlight.
+
+mod common;
+
+use std::sync::Arc;
+
+use atlas_render::synthetic::synthetic_scene;
+use atlas_render::{
+    BuildingBatch, BuildingInstance, MapCamera, MapRenderer, PICK_MAX_DRAWS, PICK_SLOTS,
+    PhysicalSize, PickMode, PickResult, RawPick, RenderError, RenderTarget, Renderer,
+    RendererOptions, Shape, Theme, pack_rgba, view_of,
+};
+use atlas_scene::floors::pack;
+use atlas_scene::pick::{NodeId, PickKind, word};
+use atlas_scene::{Caps, DiffBatch, LodParams, SceneDiff, SceneSnapshot, select};
+use glam::{DVec2, DVec3};
+
+const W: u32 = 128;
+const H: u32 = 96;
+
+fn renderer_or_skip(w: u32, h: u32) -> Option<Renderer> {
+    match Renderer::new_blocking(
+        RenderTarget::Offscreen,
+        PhysicalSize::new(w, h),
+        RendererOptions::default(),
+    ) {
+        Ok(r) => {
+            let info = r.adapter_info();
+            println!("adapter: {} ({:?})", info.name, info.backend);
+            Some(r)
+        }
+        Err(e @ (RenderError::NoAdapter(_) | RenderError::RequestDevice(_))) => {
+            if std::env::var("ATLAS_REQUIRE_ADAPTER").as_deref() == Ok("1") {
+                panic!("ATLAS_REQUIRE_ADAPTER=1 but no usable adapter: {e}");
+            }
+            println!("skipped: no adapter ({e})");
+            None
+        }
+        Err(e) => panic!("renderer failed to start: {e}"),
+    }
+}
+
+fn px_of(p: DVec2) -> (u32, u32) {
+    (p.x.floor() as u32, p.y.floor() as u32)
+}
+
+/// Draws frames and polls until `token` comes back; the number of frames
+/// it took. Never waits for the GPU.
+fn await_pick(
+    renderer: &mut Renderer,
+    camera: &MapCamera,
+    batches: &[BuildingBatch],
+    token: u64,
+) -> (RawPick, u32) {
+    for frame in 1..=10 {
+        renderer.render(camera, batches);
+        if let Some((_, p)) = renderer.take_picks().into_iter().find(|(t, _)| *t == token) {
+            return (p, frame);
+        }
+    }
+    panic!("pick {token} not delivered within 10 frames");
+}
+
+struct Three {
+    camera: MapCamera,
+    batches: Vec<BuildingBatch>,
+    /// Roof centres, world.
+    roofs: [DVec3; 3],
+    words: [u32; 3],
+    ground: DVec3,
+}
+
+/// Three coloured towers side by side, seen from above, far from the
+/// world origin.
+fn three(renderer: &mut Renderer) -> Three {
+    const FAR: f64 = 1_000_000.0;
+    let colours = [
+        pack_rgba(230, 20, 20, 255),
+        pack_rgba(20, 230, 20, 255),
+        pack_rgba(20, 20, 230, 255),
+    ];
+    let words = [
+        word(PickKind::File, 7),
+        word(PickKind::File, 8),
+        word(PickKind::File, 9),
+    ];
+    let heights = [3.0, 4.0, 2.0];
+    let instances: Vec<BuildingInstance> = (0..3)
+        .map(|i| BuildingInstance {
+            local_xy: [i as f32 * 8.0, 0.0],
+            footprint: 4.0,
+            height_a: heights[i],
+            height_b: heights[i],
+            color_a: colours[i],
+            color_b: colours[i],
+            flags: BuildingInstance::flags_for(Shape::Tower, 0),
+            strip: 0,
+            id: words[i],
+        })
+        .collect();
+    let buffer = renderer.upload_instances(&instances);
+    let origin = DVec3::new(FAR - 10.0, FAR, 0.0);
+    let batches = vec![BuildingBatch {
+        buffer,
+        origin,
+        instances: 0..3,
+        shape: Shape::Tower,
+    }];
+    let mut camera = MapCamera {
+        target: DVec2::new(FAR + 0.0, FAR + 2.0),
+        distance: 40.0,
+        heading: 0.0,
+        tilt: 0.0,
+        ..MapCamera::default()
+    };
+    camera.set_viewport(W, H);
+    let roofs = std::array::from_fn(|i| {
+        origin + DVec3::new(i as f64 * 8.0 + 2.0, 2.0, f64::from(heights[i]))
+    });
+    Three {
+        camera,
+        batches,
+        roofs,
+        words,
+        ground: DVec3::new(FAR, FAR + 12.0, 0.0),
+    }
+}
+
+#[test]
+fn picking_returns_each_building_and_ground_within_three_frames() {
+    let _gpu = common::gpu_lock();
+    let Some(mut renderer) = renderer_or_skip(W, H) else {
+        return;
+    };
+    let s = three(&mut renderer);
+    let mut worst = 0;
+    for (i, roof) in s.roofs.iter().enumerate() {
+        let px = px_of(s.camera.project(*roof).unwrap());
+        renderer.request_pick(&s.camera, px, i as u64, PickMode::Click, &s.batches);
+        let (got, frames) = await_pick(&mut renderer, &s.camera, &s.batches, i as u64);
+        assert_eq!(got.word, s.words[i], "building {i} at {px:?}");
+        assert_eq!(got.floor, None, "a roof has no floor");
+        worst = worst.max(frames);
+    }
+    let px = px_of(s.camera.project(s.ground).unwrap());
+    renderer.request_pick(&s.camera, px, 99, PickMode::Click, &s.batches);
+    let (got, frames) = await_pick(&mut renderer, &s.camera, &s.batches, 99);
+    assert_eq!(got, RawPick::default(), "ground picks nothing");
+    worst = worst.max(frames);
+    // Off the target: nothing, no GPU work.
+    renderer.request_pick(&s.camera, (W, 0), 100, PickMode::Click, &s.batches);
+    assert_eq!(renderer.take_picks(), vec![(100, RawPick::default())]);
+    println!("picks delivered within {worst} frames");
+    assert!(worst <= 3, "a pick took {worst} frames");
+    assert!(!renderer.picks_pending());
+    // The pick draws are counted in the frame after them.
+    renderer.request_pick(&s.camera, (0, 0), 101, PickMode::Click, &s.batches);
+    let stats = renderer.render(&s.camera, &s.batches);
+    assert_eq!(stats.pick_draw_calls, 1);
+    assert_eq!(stats.draw_calls, 2 + 1, "ground, batch, pick");
+    while renderer.picks_pending() {
+        renderer.take_picks();
+        renderer.render(&s.camera, &s.batches);
+    }
+}
+
+#[test]
+fn a_pixel_on_a_facade_returns_its_floor() {
+    let _gpu = common::gpu_lock();
+    let Some(mut renderer) = renderer_or_skip(256, 256) else {
+        return;
+    };
+    const FOOTPRINT: f32 = 10.0;
+    const HEIGHT: f32 = 20.0;
+    const OFFSET: u32 = 4100;
+    // Four bands of a quarter each, top first.
+    let words: Vec<u32> = (1..=4)
+        .map(|i| pack(if i == 4 { 65535 } else { i * 65535 / 4 }, 0))
+        .collect();
+    renderer.write_floors(OFFSET, &words);
+    let strip = OFFSET << 8 | 4;
+    let id = word(PickKind::File, 3);
+    let buffer = renderer.upload_instances(&[BuildingInstance {
+        local_xy: [0.0, 0.0],
+        footprint: FOOTPRINT,
+        height_a: HEIGHT,
+        height_b: HEIGHT,
+        color_a: pack_rgba(120, 130, 150, 255),
+        color_b: pack_rgba(120, 130, 150, 255),
+        flags: BuildingInstance::flags_for(Shape::Tower, 0),
+        strip,
+        id,
+    }]);
+    let batches = vec![BuildingBatch {
+        buffer,
+        origin: DVec3::ZERO,
+        instances: 0..1,
+        shape: Shape::Tower,
+    }];
+    // Looking north at the south wall.
+    let wall_x = f64::from(FOOTPRINT) / 2.0;
+    let wall_y = 0.12 * f64::from(FOOTPRINT);
+    let mut camera = MapCamera {
+        target: DVec2::new(wall_x, 12.0),
+        distance: 60.0,
+        heading: 0.0,
+        tilt: 70f64.to_radians(),
+        ..MapCamera::default()
+    };
+    camera.set_viewport(256, 256);
+    let at = |v: f64| {
+        px_of(
+            camera
+                .project(DVec3::new(wall_x, wall_y, f64::from(HEIGHT) * (1.0 - v)))
+                .unwrap(),
+        )
+    };
+    renderer.set_floors_factor(1.0);
+    for (token, v, band) in [(1, 0.125, 0), (2, 0.375, 1), (3, 0.625, 2), (4, 0.875, 3)] {
+        renderer.request_pick(&camera, at(v), token, PickMode::Click, &batches);
+        let (got, _) = await_pick(&mut renderer, &camera, &batches, token);
+        assert_eq!(got.word, id, "v {v}");
+        assert_eq!(got.floor, Some(band), "v {v}");
+    }
+    // Floors not drawn: no floor reported.
+    renderer.set_floors_factor(0.0);
+    renderer.request_pick(&camera, at(0.375), 5, PickMode::Click, &batches);
+    let (got, _) = await_pick(&mut renderer, &camera, &batches, 5);
+    assert_eq!((got.word, got.floor), (id, None));
+}
+
+#[test]
+fn hovers_coalesce_and_clicks_are_never_dropped() {
+    let _gpu = common::gpu_lock();
+    let Some(mut renderer) = renderer_or_skip(W, H) else {
+        return;
+    };
+    let s = three(&mut renderer);
+    let px: Vec<(u32, u32)> = s
+        .roofs
+        .iter()
+        .map(|r| px_of(s.camera.project(*r).unwrap()))
+        .collect();
+    // More requests than read-back slots, with no poll in between.
+    let mut clicks = Vec::new();
+    for k in 0..(PICK_SLOTS as u64 * 3) {
+        let b = (k % 3) as usize;
+        if k % 2 == 0 {
+            clicks.push((k, s.words[b]));
+            renderer.request_pick(&s.camera, px[b], k, PickMode::Click, &s.batches);
+        } else {
+            renderer.request_pick(&s.camera, px[b], k, PickMode::Hover, &s.batches);
+        }
+    }
+    let last_hover = PICK_SLOTS as u64 * 3 - 1;
+    let mut got = Vec::new();
+    for _ in 0..20 {
+        renderer.render(&s.camera, &s.batches);
+        got.extend(renderer.take_picks());
+        if !renderer.picks_pending() {
+            break;
+        }
+    }
+    assert!(!renderer.picks_pending());
+    let got_clicks: Vec<(u64, u32)> = got
+        .iter()
+        .filter(|(t, _)| t % 2 == 0)
+        .map(|(t, p)| (*t, p.word))
+        .collect();
+    assert_eq!(
+        got_clicks, clicks,
+        "every click, in order, with its building"
+    );
+    let hovers: Vec<&(u64, RawPick)> = got.iter().filter(|(t, _)| t % 2 == 1).collect();
+    assert!(
+        hovers.iter().any(|(t, _)| *t == last_hover),
+        "the newest hover is answered: {hovers:?}"
+    );
+    assert!(
+        hovers.len() < PICK_SLOTS * 3 / 2,
+        "older hovers coalesced: {hovers:?}"
+    );
+    let (_, p) = hovers.iter().find(|(t, _)| *t == last_hover).unwrap();
+    assert_eq!(p.word, s.words[(last_hover % 3) as usize]);
+}
+
+/// Colour with the brightest channel scaled to 1: the hue and saturation,
+/// whatever the shading did to the brightness.
+fn chroma(c: [u8; 3]) -> [f64; 3] {
+    let m = f64::from(*c.iter().max().unwrap()).max(1.0);
+    c.map(|v| f64::from(v) / m)
+}
+
+fn chroma_distance(a: [u8; 3], b: [u8; 3]) -> f64 {
+    chroma(a)
+        .iter()
+        .zip(chroma(b))
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f64::max)
+}
+
+fn pixel(pixels: &[u8], w: u32, p: (u32, u32)) -> [u8; 3] {
+    let i = (p.1 as usize * w as usize + p.0 as usize) * 4;
+    [pixels[i], pixels[i + 1], pixels[i + 2]]
+}
+
+#[test]
+fn hover_and_selection_draw_in_the_accent_colour() {
+    let _gpu = common::gpu_lock();
+    let Some(mut renderer) = renderer_or_skip(W, H) else {
+        return;
+    };
+    let s = three(&mut renderer);
+    for theme in [Theme::night(), Theme::blueprint()] {
+        renderer.set_theme(&theme);
+        renderer.set_highlight(0, 0);
+        renderer.render(&s.camera, &s.batches);
+        let plain = renderer.read_pixels().unwrap();
+        let roof = px_of(s.camera.project(s.roofs[0]).unwrap());
+        let other = px_of(s.camera.project(s.roofs[1]).unwrap());
+
+        renderer.set_highlight(s.words[1], s.words[0]);
+        renderer.render(&s.camera, &s.batches);
+        let lit = renderer.read_pixels().unwrap();
+        let accent = theme.accent;
+        let (before, sel) = (pixel(&plain, W, roof), pixel(&lit, W, roof));
+        println!(
+            "{:?}: selected roof {before:?} -> {sel:?}, accent {accent:?}",
+            theme.id
+        );
+        // The theme shades the roof (Night glass darkens it, Blueprint
+        // lifts it towards white): its hue is the accent's.
+        let tolerance = match theme.id {
+            atlas_render::ThemeId::Night => 0.06,
+            atlas_render::ThemeId::Blueprint => 0.06,
+        };
+        assert!(
+            chroma_distance(sel, accent) < tolerance,
+            "selected roof takes the accent: {before:?} -> {sel:?}"
+        );
+        assert!(chroma_distance(before, accent) > 0.6, "{before:?}");
+        assert!(sel[0] > sel[1] && sel[1] > sel[2], "accent hue: {sel:?}");
+        let (before, hov) = (pixel(&plain, W, other), pixel(&lit, W, other));
+        assert!(
+            chroma_distance(hov, accent) < chroma_distance(before, accent),
+            "hovered roof moves towards the accent: {before:?} -> {hov:?}"
+        );
+        // The third building and the ground are untouched.
+        let third = px_of(s.camera.project(s.roofs[2]).unwrap());
+        assert_eq!(pixel(&plain, W, third), pixel(&lit, W, third));
+        let ground = px_of(s.camera.project(s.ground).unwrap());
+        assert_eq!(pixel(&plain, W, ground), pixel(&lit, W, ground));
+    }
+}
+
+/// Tags every file of each snapshot in `batches` with node `base + file`.
+fn with_nodes(batches: &mut [DiffBatch], base: u64) {
+    for b in batches {
+        for d in &mut b.diffs {
+            if let SceneDiff::Snapshot(s) = d {
+                let mut data = (*s.data).clone();
+                data.pick_nodes.files = (0..data.building_count() as u64)
+                    .map(|i| NodeId(base + i))
+                    .collect();
+                *d = SceneDiff::Snapshot(SceneSnapshot {
+                    version: s.version,
+                    data: Arc::new(data),
+                });
+            }
+        }
+    }
+}
+
+fn map_camera(extent: (u32, u32), distance: f64, w: u32, h: u32) -> MapCamera {
+    let (ew, eh) = (f64::from(extent.0), f64::from(extent.1));
+    let mut camera = MapCamera {
+        target: DVec2::new(ew * 0.5, -eh * 0.5),
+        distance,
+        heading: 0.3,
+        tilt: 0.0,
+        ..MapCamera::default()
+    };
+    camera.set_viewport(w, h);
+    camera
+}
+
+/// The tower the map drew whose roof centre is nearest the middle of the
+/// screen: its pixel and pick word.
+fn tower_near_centre(map: &MapRenderer, camera: &MapCamera) -> ((u32, u32), u32) {
+    let towers = atlas_scene::ArrayId::Buildings(Shape::Tower);
+    let bytes = map.array_bytes(towers);
+    let buffer = map.array_buffer(towers);
+    let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let mid = camera.viewport * 0.5;
+    let mut best: Option<(f64, (u32, u32), u32)> = None;
+    for b in map.batches().iter().filter(|b| Some(b.buffer) == buffer) {
+        for i in b.instances.clone() {
+            let r = i as usize * 40;
+            let side = f64::from(f(r + 8));
+            let centre = b.origin
+                + DVec3::new(
+                    f64::from(f(r)) + side * 0.5,
+                    f64::from(f(r + 4)) + side * 0.5,
+                    f64::from(f(r + 12)),
+                );
+            let Some(p) = camera.project(centre) else {
+                continue;
+            };
+            let d = p.distance(mid);
+            let id = u32::from_le_bytes(bytes[r + 36..r + 40].try_into().unwrap());
+            if best.is_none_or(|(bd, _, _)| d < bd) {
+                best = Some((d, px_of(p), id));
+            }
+        }
+    }
+    let (_, px, id) = best.expect("a tower on screen");
+    (px, id)
+}
+
+/// Polls `map` (drawing frames) until `token` comes back.
+fn await_map(map: &mut MapRenderer, camera: &MapCamera, token: u64) -> (PickResult, u32) {
+    for frame in 1..=10 {
+        if let Some((_, r)) = map.picked().into_iter().find(|(t, _)| *t == token) {
+            return (r, frame - 1);
+        }
+        map.frame(camera, 0.0);
+    }
+    panic!("pick {token} not delivered");
+}
+
+#[test]
+fn map_picks_resolve_through_the_snapshot_they_were_drawn_with() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip(W, H) else {
+        return;
+    };
+    let mut first = synthetic_scene(3_000, 11);
+    with_nodes(&mut first.batches, 1_000_000);
+    let mut map = MapRenderer::new(renderer);
+    // Before any scene: the ground.
+    map.pick((1, 1), PickMode::Click, 1);
+    assert_eq!(map.picked(), vec![(1, PickResult::Ground)]);
+    for b in &first.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    let camera = map_camera(first.extent, 15.0, W, H);
+    map.prepare(&camera);
+    let (centre, id) = tower_near_centre(&map, &camera);
+    // Asked before a frame of this version: drawn after the next one.
+    map.pick(centre, PickMode::Click, 2);
+    assert!(map.picks_pending());
+    let frame = map.draw(&camera, 0.0);
+    assert!(frame.render.instances > 0);
+    let (got, _) = await_map(&mut map, &camera, 2);
+    let PickResult::File { file, node, .. } = got else {
+        panic!("a tower's roof picks its file: {got:?}");
+    };
+    assert_eq!(word(PickKind::File, file), id);
+    assert_eq!(node, Some(NodeId(1_000_000 + u64::from(file))));
+
+    // Pick, then replace the scene before the result is taken: it still
+    // names the old snapshot's node.
+    map.pick(centre, PickMode::Click, 3);
+    let mut second = synthetic_scene(2_000, 12);
+    with_nodes(&mut second.batches, 5_000_000);
+    let base = map.version();
+    for b in &second.batches {
+        let mut b = b.clone();
+        b.version += base;
+        if let Some(SceneDiff::Snapshot(s)) = b.diffs.iter_mut().find_map(|d| match d {
+            SceneDiff::Snapshot(_) => Some(d),
+            _ => None,
+        }) {
+            s.version += base;
+        }
+        map.apply(&b, 0.0).unwrap();
+    }
+    let mut got = None;
+    for _ in 0..10 {
+        if let Some((_, r)) = map.picked().into_iter().find(|(t, _)| *t == 3) {
+            got = Some(r);
+            break;
+        }
+        // No frame: the pick needs none.
+    }
+    let got = got.expect("pick delivered without a frame");
+    assert_eq!(
+        got,
+        PickResult::File {
+            file,
+            node: Some(NodeId(1_000_000 + u64::from(file))),
+            floor: None
+        },
+        "resolved through the old snapshot"
+    );
+    assert!(!map.picks_pending());
+}
+
+#[test]
+fn map_selection_highlights_the_picked_building() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip(W, H) else {
+        return;
+    };
+    let built = synthetic_scene(3_000, 11);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    let camera = map_camera(built.extent, 15.0, W, H);
+    map.frame(&camera, 0.0);
+    let plain = map.renderer().read_pixels().unwrap();
+    let (centre, id) = tower_near_centre(&map, &camera);
+    map.pick(centre, PickMode::Hover, 7);
+    let (got, frames) = await_map(&mut map, &camera, 7);
+    assert_eq!(got.word(), id, "{got:?}");
+    assert!(frames <= 3, "{frames} frames");
+    map.set_selection(Some(got));
+    map.frame(&camera, 0.0);
+    let lit = map.renderer().read_pixels().unwrap();
+    let accent = Theme::night().accent;
+    let (a, b) = (pixel(&plain, W, centre), pixel(&lit, W, centre));
+    assert!(
+        chroma_distance(b, accent) < 0.06,
+        "selected building takes the accent: {a:?} -> {b:?}"
+    );
+    // Clearing restores the plain image.
+    map.set_selection(Some(PickResult::Ground));
+    map.frame(&camera, 0.0);
+    assert_eq!(map.renderer().read_pixels().unwrap(), plain);
+    // A block of the scene at a far zoom picks its module or district.
+    let far = map_camera(built.extent, 4_000.0, W, H);
+    map.frame(&far, 0.0);
+    map.pick((W / 2, H / 2), PickMode::Click, 8);
+    let (got, _) = await_map(&mut map, &far, 8);
+    println!("far pick: {got:?}");
+    assert!(!matches!(got, PickResult::File { .. }), "{got:?}");
+}
+
+/// The draws a pick takes on the 1,000,000-building city, over a sweep of
+/// views and pixels: at most `PICK_MAX_DRAWS`, and how many the ray would
+/// need without the cap. Release build recommended.
+#[test]
+#[ignore = "builds the 1,000,000-building city; run with --ignored"]
+fn pick_draws_on_the_million_building_city() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip(2560, 1440) else {
+        return;
+    };
+    let built = synthetic_scene(1_000_000, atlas_layout::SyntheticParams::default().seed);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    let data = map.snapshot().expect("a snapshot").data.clone();
+    let mut max_capped = 0;
+    let mut max_needed = 0;
+    let mut picks = 0;
+    let caps = Caps {
+        draw_calls: Caps::default().draw_calls - PICK_MAX_DRAWS,
+        ..Caps::default()
+    };
+    for distance in [20_000.0, 5_000.0, 1_000.0, 200.0, 40.0] {
+        let camera = map_camera(built.extent, distance, 2560, 1440);
+        let sel = select(&data, &view_of(&camera), caps, &LodParams::default(), None);
+        for py in (0..1440).step_by(180) {
+            for px in (0..2560).step_by(320) {
+                let eye = camera.eye();
+                let dir = camera.screen_ray(DVec2::new(f64::from(px) + 0.5, f64::from(py) + 0.5));
+                let needed = atlas_render::pick_batches(&data, &sel, eye, dir, usize::MAX).len();
+                let capped =
+                    atlas_render::pick_batches(&data, &sel, eye, dir, PICK_MAX_DRAWS as usize)
+                        .len();
+                max_needed = max_needed.max(needed);
+                max_capped = max_capped.max(capped);
+                picks += 1;
+            }
+        }
+        // Through the map on the GPU: the draws show in the next frame.
+        map.frame(&camera, 0.0);
+        map.pick((1280, 720), PickMode::Click, 1);
+        let frame = map.frame(&camera, 0.0);
+        assert!(frame.render.pick_draw_calls <= PICK_MAX_DRAWS);
+        assert!(frame.render.draw_calls <= Caps::default().draw_calls);
+        println!(
+            "distance {distance}: centre pick {} draws, frame {} draws",
+            frame.render.pick_draw_calls, frame.render.draw_calls
+        );
+        while map.picks_pending() {
+            map.picked();
+            map.frame(&camera, 0.0);
+        }
+    }
+    println!(
+        "{picks} picks: at most {max_capped} draws (cap {PICK_MAX_DRAWS}); uncapped the ray would need {max_needed}"
+    );
+    assert!(max_capped <= PICK_MAX_DRAWS as usize);
+}
+
+#[test]
+fn the_pick_path_never_waits_for_the_gpu() {
+    // Review aid for "no blocking call on the pick path": neither pick
+    // module names a waiting poll.
+    for src in [
+        include_str!("../src/renderer/passes/pick.rs"),
+        include_str!("../src/map/pick.rs"),
+    ] {
+        assert!(!src.contains("PollType::Wait"));
+        assert!(!src.contains("wait_indefinitely"));
+        assert!(!src.contains("finish_frame"));
+        assert!(!src.contains("read_pixels("));
+    }
+}
