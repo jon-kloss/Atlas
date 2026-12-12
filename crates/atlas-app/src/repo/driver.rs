@@ -65,6 +65,9 @@ struct Shown {
     /// The layout under the rules for change, made at the first live
     /// change that needs it.
     live: Option<LiveLayout>,
+    /// `live` was built ahead of a change for this layout once already:
+    /// a failed build is not tried again on every pass.
+    live_tried: bool,
 }
 
 /// The live index (#141).
@@ -702,6 +705,7 @@ impl State {
             layout: placed.layout,
             tree: placed.tree,
             live: None,
+            live_tried: false,
         });
         self.progress.ready(files as u64, parse_problems);
         let timing = OpenTiming {
@@ -841,6 +845,9 @@ impl State {
         self.live = LiveMode::Off;
         self.pending = None;
         self.outstanding = 0;
+        self.delivered = None;
+        self.batch_files = 0;
+        self.catch_up = false;
         self.progress.settled();
         self.emit(RepoUpdate::Live(LiveStatus {
             on: false,
@@ -896,7 +903,8 @@ impl State {
                 self.batch_files += files;
                 self.delivered.get_or_insert_with(Instant::now);
                 // Updates before the live index is handed over are its
-                // catch-up walk while opening.
+                // catch-up walk while opening; a save made during that walk
+                // is merged into it and timed with it.
                 self.catch_up |= matches!(self.live, LiveMode::Starting);
                 if self.shown.is_some() {
                     self.progress.updating();
@@ -1105,6 +1113,7 @@ impl State {
                 shown.layout = p.layout.clone();
                 shown.tree = p.tree;
                 shown.live = None;
+                shown.live_tried = false;
                 (p.layout, None, true)
             }
             None => (shown.layout.clone(), None, false),
@@ -1129,14 +1138,16 @@ impl State {
             self.save_lock();
         }
         // The rules for change, ready before the first save rather than
-        // built during it (#273). A failure here is left for that save's
-        // run, which places the city again.
+        // built during it (#273). Tried once per layout: after a failure
+        // the next live run builds it again and, failing, places the city
+        // again as before.
         if matches!(self.live, LiveMode::On(_))
             && let Some(shown) = self.shown.as_mut()
             && shown.live.is_none()
-            && let Ok(l) = LiveLayout::from_layout(shown.layout.clone(), &shown.tree)
+            && !shown.live_tried
         {
-            shown.live = Some(l);
+            shown.live_tried = true;
+            shown.live = LiveLayout::from_layout(shown.layout.clone(), &shown.tree).ok();
         }
     }
 

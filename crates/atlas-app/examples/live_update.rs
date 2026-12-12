@@ -186,7 +186,8 @@ fn main() {
             std::thread::sleep(Duration::from_micros(200));
         }
         totals.push(t.elapsed().as_secs_f64() * 1e3);
-        if let Some(u) = repo.update_timing {
+        // The open's catch-up (#273) is not a save.
+        if let Some(u) = repo.update_timing.filter(|u| !u.catch_up) {
             runs.push(u);
         }
         // Let any trailing work (floors) finish before the next save.
