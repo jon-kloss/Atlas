@@ -235,8 +235,9 @@ fn msaa_smooths_diagonal_edges_and_off_leaves_none() {
     }
 }
 
-/// The HDR path draws what the M0 path draws, for colours under the knee
-/// (Night) and for any colour (Blueprint, clamped).
+/// The HDR path draws what the M0 path draws: buildings in every SDD 4.4
+/// token colour of the theme read as themselves (within 3 per channel) in
+/// Night and Blueprint, on both kinds of output.
 #[test]
 fn hdr_off_renders_the_same_scene() {
     let _gpu = common::gpu_lock();
@@ -245,26 +246,34 @@ fn hdr_off_renders_the_same_scene() {
         hdr: true,
     };
     for target in TARGETS {
+        let (Some(mut low), Some(mut hdr)) = (
+            renderer_at(target.clone(), RenderQuality::LOW),
+            renderer_at(target.clone(), hdr_no_aa),
+        ) else {
+            return;
+        };
         for theme in [Theme::night(), Theme::blueprint()] {
-            let mut shots = Vec::new();
-            for quality in [RenderQuality::LOW, hdr_no_aa] {
-                let Some(mut r) = renderer_at(target.clone(), quality) else {
-                    return;
-                };
-                r.set_theme(&theme);
-                let batch = tower(&mut r, 10.0, [180, 60, 60]);
-                let stats = r.render(&diagonal_camera(10.0, 4.0), &[batch]);
-                assert_eq!(stats.skipped, None);
-                shots.push(r.read_pixels().unwrap());
+            let mut worst = 0;
+            for (name, colour) in theme.tokens() {
+                let mut shots = Vec::new();
+                for r in [&mut low, &mut hdr] {
+                    r.set_theme(&theme);
+                    let batch = tower(r, 10.0, colour);
+                    let stats = r.render(&diagonal_camera(10.0, 4.0), std::slice::from_ref(&batch));
+                    assert_eq!(stats.skipped, None);
+                    shots.push(r.read_pixels().unwrap());
+                    r.remove_instances(batch.buffer);
+                }
+                let d = shots[0]
+                    .iter()
+                    .zip(&shots[1])
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max()
+                    .unwrap();
+                assert!(d <= 3, "{target:?} {:?} {name}: {d}", theme.id);
+                worst = worst.max(d);
             }
-            let worst = shots[0]
-                .iter()
-                .zip(&shots[1])
-                .map(|(a, b)| a.abs_diff(*b))
-                .max()
-                .unwrap();
             println!("{target:?} {:?}: largest difference {worst}", theme.id);
-            assert!(worst <= 2, "{target:?} {:?}: {worst}", theme.id);
         }
     }
 }
@@ -274,7 +283,7 @@ fn hdr_off_renders_the_same_scene() {
 #[test]
 fn bright_colours_roll_off_as_the_cpu_curve_says() {
     let _gpu = common::gpu_lock();
-    let colour = [240, 30, 30];
+    let colour = [255, 30, 30];
     let mut reds = Vec::new();
     for quality in [
         RenderQuality::LOW,

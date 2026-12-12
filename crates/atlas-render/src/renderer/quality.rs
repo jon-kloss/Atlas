@@ -184,8 +184,10 @@ impl ToneMap {
 }
 
 /// Linear value below which the filmic curve is the identity, so authored
-/// colours (the ground, the SDD tokens) read as themselves.
-pub const KNEE: f32 = 0.6;
+/// colours (the ground, the SDD tokens) read as themselves: a token channel
+/// at 1.0 comes out at 0.975, sRGB 252. Only HDR values (above 1, bloom in
+/// #114) are really compressed, into 0.95 to 1.0.
+pub const KNEE: f32 = 0.95;
 
 /// The tone-map curve for one linear channel. Mirrors `tone_map` in
 /// `tonemap.wgsl`; the tests check the curve here and the offscreen tests
@@ -348,7 +350,7 @@ mod tests {
     #[test]
     fn filmic_keeps_authored_colours_and_rolls_off() {
         // Identity up to the knee: the ground and the tokens are untouched.
-        for x in [0.0, 0.002, 0.009, 0.3, KNEE] {
+        for x in [0.0, 0.002, 0.009, 0.3, 0.6, KNEE] {
             assert_eq!(tone_map(ToneMap::Filmic, x), x);
         }
         // Continuous with slope 1 at the knee, monotonic, below 1 for ever.
@@ -361,11 +363,48 @@ mod tests {
             assert!(y >= last && y < 1.0);
             last = y;
         }
-        assert!((tone_map(ToneMap::Filmic, 1.0) - 0.8).abs() < 1e-6);
+        assert!((tone_map(ToneMap::Filmic, 1.0) - 0.975).abs() < 1e-6);
         assert!(tone_map(ToneMap::Filmic, 1e6) > 0.999);
         // Bad input never reaches the output as NaN.
         assert_eq!(tone_map(ToneMap::Filmic, f32::NAN), 0.0);
         assert_eq!(tone_map(ToneMap::Filmic, -1.0), 0.0);
+    }
+
+    fn srgb_to_linear(c: u8) -> f32 {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn linear_to_srgb(c: f32) -> u8 {
+        let s = if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        };
+        (s.clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+
+    #[test]
+    fn every_token_reads_as_itself_in_both_themes() {
+        for theme in [crate::Theme::night(), crate::Theme::blueprint()] {
+            let op = ToneMap::for_style(theme.style);
+            for (name, c) in theme.tokens() {
+                for ch in c {
+                    let out = linear_to_srgb(tone_map(op, srgb_to_linear(ch)));
+                    assert!(
+                        out.abs_diff(ch) <= 3,
+                        "{:?} {name}: {ch} -> {out}",
+                        theme.id
+                    );
+                }
+            }
+        }
+        assert_eq!(ToneMap::for_style(crate::MapStyle::Glass), ToneMap::Filmic);
+        assert_eq!(ToneMap::for_style(crate::MapStyle::Ink), ToneMap::Clamp);
     }
 
     #[test]

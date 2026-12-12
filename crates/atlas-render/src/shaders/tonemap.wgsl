@@ -12,7 +12,7 @@ struct Post {
 @group(0) @binding(0) var<uniform> post: Post;
 @group(0) @binding(1) var scene: texture_2d<f32>;
 
-const KNEE: f32 = 0.6;
+const KNEE: f32 = 0.95;
 
 @vertex
 fn vs_post(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
