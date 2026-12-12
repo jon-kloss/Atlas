@@ -35,7 +35,7 @@ node 217889f2ece39d6d File/Doc path="FAQ.md" name="FAQ.md" parent=6f15e63fb37c57
   metrics Loc=846 Bytes=43306 TotalLines=1091 FirstCommitTime=1517960970 SymbolCount=0
 node cf69cb58f6d5b0f4 File/Doc path="GUIDE.md" name="GUIDE.md" parent=6f15e63fb37c575a file=- lines=0-0 lang=Other flags=- hash=845ca030679c61e888f5c8abd6f8a2548796fbe043f11e1bbf620c435854f272
   metrics Loc=831 Bytes=41258 TotalLines=1031 FirstCommitTime=1517960970 SymbolCount=0
-node a3a770685688c46a File/Source path="HomebrewFormula/ripgrep-bin.rb" name="ripgrep-bin.rb" parent=beadbd697fcad46a file=- lines=0-0 lang=Other flags=STRUCTURE_ONLY hash=fe9524dd8d23fb9a7e5a437f8cf03b92e0e022f34f573cde3e87a396d74e7e76
+node a3a770685688c46a File/Source path="HomebrewFormula/ripgrep-bin.rb" name="ripgrep-bin.rb" parent=beadbd697fcad46a file=- lines=0-0 lang=Other flags=STRUCTURE_ONLY|VIA_LINK hash=fe9524dd8d23fb9a7e5a437f8cf03b92e0e022f34f573cde3e87a396d74e7e76
   metrics Loc=19 Bytes=804 TotalLines=23 SymbolCount=0
 node a2af57e39d65ff37 File/Doc path="LICENSE-MIT" name="LICENSE-MIT" parent=6f15e63fb37c575a file=- lines=0-0 lang=Other flags=- hash=fbeb393c6fa776ec263e6bc2ae2d73f8b226480523b718c8a6cd615bbb97b759
   metrics Loc=17 Bytes=1081 TotalLines=21 FirstCommitTime=1456589246 SymbolCount=0
