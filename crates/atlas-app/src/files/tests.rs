@@ -418,3 +418,28 @@ fn expected_hash_header() {
     assert_eq!(parse_expected(&hex(&h)).unwrap(), Some(h));
     assert_eq!(parse_expected("zz").unwrap_err().code, ErrorCode::Refused);
 }
+
+#[cfg(unix)]
+#[test]
+fn saving_a_deleted_file_never_writes_outside_the_root() {
+    let r = repo(&[(1, "src/a.rs", b"x\n")]);
+    r.files.open(id(1)).unwrap();
+    std::fs::remove_dir_all(r.root.join("src")).unwrap();
+    r.paths.files.lock().unwrap().remove(&1);
+    // The change feed only reports the deletion; it never writes.
+    r.files.changed(&[id(1)], false);
+    assert!(r.events.lock().unwrap()[0].deleted);
+    assert!(!r.root.join("src").exists());
+    // The folder comes back as a link to a folder outside the root.
+    let outside = r.root.parent().unwrap().join("elsewhere");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, r.root.join("src")).unwrap();
+    r.files.changed(&[], true);
+    let err = r.files.save(id(1), None, "y\n").unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused);
+    assert_eq!(
+        std::fs::read_dir(&outside).unwrap().count(),
+        0,
+        "nothing written outside"
+    );
+}

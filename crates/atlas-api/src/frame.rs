@@ -125,8 +125,11 @@ pub struct FileMeta {
     pub read_only: Option<crate::file::ReadOnlyReason>,
     pub binary: bool,
     /// The payload holds the text. False for binary files and files over
-    /// 64 MB.
+    /// `text_limit` bytes.
     pub has_text: bool,
+    /// Bytes above which a file's text is not sent (64,000,000), for the
+    /// page to show when `has_text` is false.
+    pub text_limit: f64,
     /// BLAKE3 of the bytes on disk, 64 hex digits: the `expected_hash` of
     /// the next save.
     pub disk_hash: String,

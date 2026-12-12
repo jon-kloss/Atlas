@@ -244,9 +244,14 @@ export type FileMeta = {
 	binary: boolean,
 	/**
 	 *  The payload holds the text. False for binary files and files over
-	 *  64 MB.
+	 *  `text_limit` bytes.
 	 */
 	hasText: boolean,
+	/**
+	 *  Bytes above which a file's text is not sent (64,000,000), for the
+	 *  page to show when `has_text` is false.
+	 */
+	textLimit: number | null,
 	/**
 	 *  BLAKE3 of the bytes on disk, 64 hex digits: the `expected_hash` of
 	 *  the next save.

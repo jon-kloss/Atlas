@@ -68,6 +68,7 @@ export function createMockFiles(
       readOnly: null,
       binary: false,
       hasText: true,
+      textLimit: 64_000_000,
       diskHash: mockHash(text),
     };
   };

@@ -358,6 +358,37 @@ mod tests {
     }
 
     #[test]
+    fn svg_lfs_pointer_utf16_and_nul_files() {
+        // An SVG is an asset that is text: it opens, editable.
+        let svg = detect(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n", true, true);
+        assert!(!svg.binary && svg.read_only.is_none() && svg.has_text());
+        // A Git LFS pointer under an image name opens as what it is.
+        let lfs = b"version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
+        let f = detect(lfs, true, true);
+        assert!(!f.binary && f.read_only.is_none());
+        assert_eq!((f.line_ending, f.lines), (LineEnding::Lf, 3));
+        // UTF-16 big-endian with a byte-order mark: text, read-only.
+        let mut be = vec![0xFE, 0xFF];
+        for u in "x\ny".encode_utf16() {
+            be.extend_from_slice(&u.to_be_bytes());
+        }
+        let f = detect(&be, false, true);
+        assert!(!f.binary && f.has_text());
+        assert_eq!(
+            (f.encoding(), f.read_only),
+            (Encoding::Other, Some(ReadOnlyReason::NotUtf8))
+        );
+        assert_eq!(decode(&be, f.decoding), "x\ny");
+        // A NUL byte in valid UTF-8 text makes it binary; past 8 KB it does not.
+        let f = detect(b"abc\0def\n", false, true);
+        assert!(f.binary && !f.has_text());
+        assert_eq!(f.read_only, Some(ReadOnlyReason::Binary));
+        let mut late = vec![b'a'; BINARY_PROBE];
+        late.push(0);
+        assert!(!detect(&late, false, true).binary);
+    }
+
+    #[test]
     fn size_and_line_limits() {
         let big = vec![b'a'; MAX_EDIT_BYTES as usize + 1];
         assert_eq!(facts(&big).read_only, Some(ReadOnlyReason::TooLarge));

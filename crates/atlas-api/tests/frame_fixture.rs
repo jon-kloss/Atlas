@@ -122,6 +122,7 @@ fn generate() -> Value {
         read_only: binary.then_some(atlas_api::ReadOnlyReason::Binary),
         binary,
         has_text: !binary,
+        text_limit: 64_000_000.0,
         disk_hash: "0123456789abcdef".repeat(4),
     };
     let span = |start, end, class| SpanRow { start, end, class };

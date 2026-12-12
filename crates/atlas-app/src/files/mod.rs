@@ -89,6 +89,7 @@ pub fn file_meta(node: atlas_core::NodeId, name: &str, read: &ReadFile) -> FileM
         read_only: f.read_only,
         binary: f.binary,
         has_text: read.text.is_some(),
+        text_limit: MAX_SEND_BYTES as f64,
         disk_hash: f.hash_hex(),
     }
 }

@@ -25,8 +25,7 @@ use atlas_app::repo::live::{UpdateTiming, Watching};
 use atlas_app::repo::pipeline::ColdIndex;
 use atlas_app::repo::{OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validate_root};
 
-const USAGE: &str =
-    "usage: live_update <folder> --file <path in the folder> [--saves N] [--cache <dir>] [--via-save]";
+const USAGE: &str = "usage: live_update <folder> --file <path in the folder> [--saves N] [--cache <dir>] [--via-save]";
 
 /// The one file `--via-save` writes, as node 1.
 struct OneFile(atlas_app::api::FileEntry);

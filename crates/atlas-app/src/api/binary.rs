@@ -312,6 +312,23 @@ mod tests {
         assert_eq!((rows[0].start, rows[0].end), (0, 2));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_root_is_never_highlighted() {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.rs"), "fn secret() {}\n").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("a.rs");
+        std::os::unix::fs::symlink(outside.path().join("secret.rs"), &link).unwrap();
+        let r = crate::files::resolve::resolve_entry(FileEntry {
+            path: link,
+            root: dir.path().to_path_buf(),
+            name: String::new(),
+            asset: false,
+        });
+        assert_eq!(r.unwrap_err().code, ErrorCode::Refused);
+    }
+
     #[test]
     fn crlf_files_are_highlighted_in_editor_offsets() {
         let dir = tempfile::tempdir().unwrap();
