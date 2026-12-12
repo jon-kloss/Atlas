@@ -241,7 +241,8 @@ mod tests {
                 "lens": "structure",
                 "mode": "3d",
                 "theme": "night",
-                "lowPower": false
+                "lowPower": false,
+                "insets": {"left": 0, "top": 0, "right": 0, "bottom": 0}
             })
         );
         assert_eq!(

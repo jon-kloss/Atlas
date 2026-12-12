@@ -265,6 +265,12 @@ fn state_commands_round_trip_through_the_main_thread() {
             ApiEvent::ThemeChanged {
                 theme: atlas_api::Theme::Blueprint
             },
+            ApiEvent::InsetsChanged {
+                insets: atlas_api::MapInsets {
+                    right: 420,
+                    ..Default::default()
+                }
+            },
         ]
     );
 }

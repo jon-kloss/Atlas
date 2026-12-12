@@ -602,6 +602,8 @@ fn setup(
     let shell_frame = forwarded.shell_frame.take();
     let watch = forwarded.watch.clone();
     let config = main_window_config(handle)?;
+    // The M0 sample panels stay for the runs that measure them (#127).
+    let sample_panels = options.overlay_check || shell_frame.is_some();
     // The shell-frame bench presents without vsync and asks for its size;
     // `--input-present-mode no-vsync` is the input bench's diagnostic (#50).
     let pace = if shell_frame.is_some()
@@ -640,6 +642,7 @@ fn setup(
         Plan::Decided(choice) => {
             PageConfig::decided(choice, Region::Full, options.debug_opaque_page)
                 .with_theme(options.theme.unwrap_or_default())
+                .with_sample_panels(sample_panels)
         }
     };
 
@@ -1136,12 +1139,22 @@ impl MainThreadState {
     fn reframe(&mut self) {
         let (w, h) = self.surface_size();
         let (min, max) = self.bounds;
+        let map = self.map_rect((w, h));
         if self.layout == LayoutMode::Docked {
             frame_in_rect(&mut self.camera, min, max, (w, h), self.docked.map);
+        } else if !map.is_empty() {
+            frame_in_rect(&mut self.camera, min, max, (w, h), map);
         } else {
             self.camera.set_viewport(w, h);
             self.camera.fit(min, max);
         }
+    }
+
+    /// The part of the surface the panels leave to the map in overlay layout
+    /// (#127); empty when nothing is inset.
+    fn map_rect(&self, surface: (u32, u32)) -> crate::layout::PxRect {
+        let scale = self.window.scale_factor().unwrap_or(1.0);
+        crate::insets::map_rect(self.session.state().snapshot().insets, scale, surface)
     }
 
     fn update_wake(&self) {
@@ -1187,7 +1200,11 @@ impl MainThreadState {
         self.flush_overlay_update();
         self.handle_input();
         self.handle_forwarded();
+        let insets = self.session.state().snapshot().insets;
         self.dirty |= self.session.drain();
+        if self.session.state().snapshot().insets != insets && !self.user_camera {
+            self.reframe();
+        }
         if self.shell_frame.is_some() {
             self.shell_frame_step();
             return;
@@ -1301,6 +1318,7 @@ impl MainThreadState {
         let script = PageConfig::decided(&choice, Region::Full, false)
             .with_theme(self.theme())
             .with_bench_busy(true)
+            .with_sample_panels(true)
             .update_script();
         overlay
             .eval(script)
@@ -1498,14 +1516,12 @@ impl MainThreadState {
                 size.width,
                 size.height,
             );
+            let surface = (size.width, size.height);
+            let overlay_map = self.map_rect(surface);
             if self.layout == LayoutMode::Docked {
-                frame_in_rect(
-                    &mut self.camera,
-                    min,
-                    max,
-                    (size.width, size.height),
-                    self.docked.map,
-                );
+                frame_in_rect(&mut self.camera, min, max, surface, self.docked.map);
+            } else if !overlay_map.is_empty() {
+                frame_in_rect(&mut self.camera, min, max, surface, overlay_map);
             }
         }
     }
