@@ -3,7 +3,7 @@
 //! privileges the CI runner may not have, so link behaviour there is not covered.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use atlas_walk::{
     FileKind, ManifestKind, NodeFlags, WalkOptions, WalkResult, discover_units_with,
@@ -201,6 +201,29 @@ mod links {
         let mut paths = names(&r);
         paths.dedup();
         assert_eq!(paths.len(), r.files.len());
+    }
+
+    #[test]
+    fn walk_paths_agrees_with_the_full_walk_on_link_flags() {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), "real/a.rs", b"a");
+        symlink(d.path().join("real"), d.path().join("alias")).unwrap();
+        let opts = WalkOptions::new(d.path());
+        let full = walk(&opts);
+        // Real files carry no link flag in either walk. A scoped walk does not
+        // follow links (callers walk everything then); the full walk is what
+        // `atlas-index` compares against, in its `update` tests.
+        let part = atlas_walk::walk_paths(&opts, &[PathBuf::from("real")]);
+        for f in &part.files {
+            let g = find(&full, &f.rel_path.display().to_string());
+            assert_eq!((f.flags, &f.link_target), (g.flags, &g.link_target));
+            assert!(!f.flags.contains(NodeFlags::VIA_LINK));
+        }
+        assert!(
+            find(&full, "alias/a.rs")
+                .flags
+                .contains(NodeFlags::VIA_LINK)
+        );
     }
 
     #[test]
