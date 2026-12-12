@@ -13,5 +13,5 @@ test("a component reads the mirrored state from the store over the mock", async 
   // lens change at 7).
   render(<ApiProbe />);
   await connect(api);
-  expect(await screen.findByText("seq 7, lens size")).toBeTruthy();
+  expect(await screen.findByText("seq 7, lens size, repository small")).toBeTruthy();
 });
