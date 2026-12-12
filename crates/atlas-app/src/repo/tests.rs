@@ -888,7 +888,11 @@ fn the_phase_goes_updating_and_back_while_frames_keep_coming() {
     assert_eq!(phases, [IndexPhase::Updating, IndexPhase::Ready]);
     // The counts of the ready index stay through the update.
     assert_eq!(m.index[0].done, 9);
-    assert!(m.frames - frames > 20, "{} frames", m.frames - frames);
+    // Frames kept coming while the 400 ms update ran: the count depends on
+    // the runner (a loaded macOS runner drew 20), so only a floor of a few
+    // frames is asserted here; the gap and drain bounds below are what show
+    // the main thread never waited on the pipeline.
+    assert!(m.frames - frames >= 3, "{} frames", m.frames - frames);
     assert!(m.max_drain_ms < 50.0, "a drain took {} ms", m.max_drain_ms);
     assert!(m.max_gap_ms < 250.0, "a frame gap of {} ms", m.max_gap_ms);
 
