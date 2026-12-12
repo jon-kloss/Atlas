@@ -13,10 +13,12 @@ import type {
   LensId,
   MapInsets,
   MapMode,
+  NavTarget,
   NodeId,
   SaveOutcome,
   Snapshot,
   Theme,
+  ZoomLevel,
 } from "./bindings.ts";
 import type { FileFrame } from "./frame.ts";
 
@@ -54,6 +56,25 @@ export interface ApiBackend {
   openRepository(path: string): Promise<void>;
   /** Indexes the open repository again; `noRepository` when none is. */
   rebuildIndex(): Promise<void>;
+  // Navigation (#129). Each resolves once the move started; the camera
+  // flies and the change arrives as `cameraChanged` and `locationChanged`.
+  /** Flies to a node; `notFound` for an unknown one. */
+  flyTo(target: NavTarget): Promise<void>;
+  /** Flies to the framing of a zoom level around the centre of the view. */
+  jumpToLevel(level: ZoomLevel): Promise<void>;
+  /** Up one zoom level; nothing at the top. */
+  goUp(): Promise<void>;
+  /** Zooms into a node: one level deeper; a symbol to its file at Code. */
+  zoomInto(node: NodeId): Promise<void>;
+  /** Frames everything. */
+  fitAll(): Promise<void>;
+  /** Turns to `heading`, radians clockwise from north, in one flight. */
+  setHeading(heading: number): Promise<void>;
+  /** Moves the centre of the view to a ground point at once. */
+  panTo(centre: [number, number]): Promise<void>;
+  /** Back and forward through the places visited; nothing at either end. */
+  historyBack(): Promise<void>;
+  historyForward(): Promise<void>;
   // File commands (#142), for the code panel. Files are named by node id,
   // never by path.
   /** The file's metadata and editor text (`null` for binary or huge files). */

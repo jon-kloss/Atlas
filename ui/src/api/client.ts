@@ -9,10 +9,12 @@ import type {
   LensId,
   MapInsets,
   MapMode,
+  NavTarget,
   NodeId,
   SaveOutcome,
   Snapshot,
   Theme,
+  ZoomLevel,
 } from "./bindings.ts";
 import type { FileFrame } from "./frame.ts";
 import type { ApiBackend } from "./backend.ts";
@@ -37,6 +39,7 @@ export type {
   Location,
   MapInsets,
   MapMode,
+  NavTarget,
   NodeId,
   NodeRef,
   ReadOnlyReason,
@@ -44,6 +47,7 @@ export type {
   SaveOutcome,
   Snapshot,
   Theme,
+  ZoomLevel,
 } from "./bindings.ts";
 export type { FileFrame } from "./frame.ts";
 export { ApiFailure } from "./backend.ts";
@@ -75,6 +79,20 @@ export interface Api {
    */
   openRepository(path: string): Promise<void>;
   rebuildIndex(): Promise<void>;
+  /**
+   * Navigation (#129): the breadcrumb, zoom ladder, minimap and keys call
+   * these. Each resolves once the move started; the store follows the
+   * `cameraChanged` and `locationChanged` events.
+   */
+  flyTo(target: NavTarget): Promise<void>;
+  jumpToLevel(level: ZoomLevel): Promise<void>;
+  goUp(): Promise<void>;
+  zoomInto(node: NodeId): Promise<void>;
+  fitAll(): Promise<void>;
+  setHeading(heading: number): Promise<void>;
+  panTo(centre: [number, number]): Promise<void>;
+  historyBack(): Promise<void>;
+  historyForward(): Promise<void>;
   /**
    * File commands (#142) for the code panel. `openFile` also asks Rust to
    * watch the file: a change on disk not made by Atlas arrives as
@@ -116,6 +134,15 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setMapInsets: async (insets) => (await backend).setMapInsets(insets),
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
+    flyTo: async (target) => (await backend).flyTo(target),
+    jumpToLevel: async (level) => (await backend).jumpToLevel(level),
+    goUp: async () => (await backend).goUp(),
+    zoomInto: async (node) => (await backend).zoomInto(node),
+    fitAll: async () => (await backend).fitAll(),
+    setHeading: async (heading) => (await backend).setHeading(heading),
+    panTo: async (centre) => (await backend).panTo(centre),
+    historyBack: async () => (await backend).historyBack(),
+    historyForward: async () => (await backend).historyForward(),
     readFile: async (node) => (await backend).readFile(node),
     openFile: async (node) => (await backend).openFile(node),
     closeFile: async (node) => (await backend).closeFile(node),
@@ -145,6 +172,15 @@ export const api: Api = createApi({
   setMapInsets: async (insets) => (await backend()).setMapInsets(insets),
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
+  flyTo: async (target) => (await backend()).flyTo(target),
+  jumpToLevel: async (level) => (await backend()).jumpToLevel(level),
+  goUp: async () => (await backend()).goUp(),
+  zoomInto: async (node) => (await backend()).zoomInto(node),
+  fitAll: async () => (await backend()).fitAll(),
+  setHeading: async (heading) => (await backend()).setHeading(heading),
+  panTo: async (centre) => (await backend()).panTo(centre),
+  historyBack: async () => (await backend()).historyBack(),
+  historyForward: async () => (await backend()).historyForward(),
   readFile: async (node) => (await backend()).readFile(node),
   openFile: async (node) => (await backend()).openFile(node),
   closeFile: async (node) => (await backend()).closeFile(node),

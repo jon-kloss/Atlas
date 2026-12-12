@@ -20,6 +20,10 @@ const file = (n: number, name: string, path: string): NodeRef => ({
   path,
 });
 
+/** The small mock repository's one unit and module (#129: the mock's location). */
+export const SMALL_UNIT: NodeRef = { id: "0000000000000010", kind: "unit", name: "small", path: null };
+export const SMALL_MODULE: NodeRef = { id: "0000000000000020", kind: "module", name: "src", path: "src" };
+
 /** The small mock repository's files. Names are repository text. */
 export const SMALL_NODES: NodeRef[] = [
   file(1, "main.rs", "src/main.rs"),
