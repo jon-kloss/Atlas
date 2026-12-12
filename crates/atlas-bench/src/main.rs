@@ -25,7 +25,7 @@ struct Cli {
     /// otherwise the current folder.
     #[arg(long)]
     out: Option<PathBuf>,
-    /// Repository folder to measure (`index`).
+    /// Repository folder to measure (`index`, `layout-replay`).
     #[arg(long)]
     repo: Option<PathBuf>,
     /// Worker threads (`index`). 0 (the default) means cores minus one, at least
@@ -56,6 +56,19 @@ struct Cli {
     /// Frames per pass over the camera path (`frame`). Default 3600.
     #[arg(long, value_parser = parse_frames)]
     frames: Option<u32>,
+    /// Worker threads of run A (`layout-determinism`). Default 1.
+    #[arg(long)]
+    threads_a: Option<usize>,
+    /// Worker threads of run B (`layout-determinism`). Default: cores minus
+    /// one, at least 2.
+    #[arg(long)]
+    threads_b: Option<usize>,
+    /// Commits to replay, ending at HEAD (`layout-replay`). Default 500.
+    #[arg(long)]
+    commits: Option<usize>,
+    /// Window in commits (`layout-replay`). Default 100 (the gate).
+    #[arg(long)]
+    window: Option<usize>,
     /// high, hdr, msaa or low (`frame`). Default: the renderer's (high). The
     /// report records what the device could do of it.
     #[arg(long, value_parser = atlas_bench::quality::parse_quality)]
@@ -90,6 +103,10 @@ fn run() -> Result<()> {
         size: cli.size,
         mode: cli.mode,
         frames: cli.frames,
+        threads_a: cli.threads_a,
+        threads_b: cli.threads_b,
+        commits: cli.commits,
+        window: cli.window,
         quality: cli.quality,
     };
     let Some(suite) = suites::find(&cli.suite) else {
@@ -122,6 +139,9 @@ fn run() -> Result<()> {
         }
     }
     println!("wrote {}", path.display());
+    if suite.failed(&report) {
+        bail!("{}: the check failed; see the report", suite.name());
+    }
     Ok(())
 }
 

@@ -4,23 +4,26 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use atlas_core::{AtlasError, NodeFlags, NodeKind};
 use atlas_graph::session::{BUILDING_FILE, IndexState as StoreState, Role, Session};
 use atlas_graph::{Graph, Load, Store};
-use atlas_index::{IndexEvent, IndexSummary, is_cancelled};
+use atlas_index::{GraphChange, IndexEvent, IndexSummary, is_cancelled};
+use atlas_layout::model::{ContainerIn, Layout};
+use atlas_layout::{BatchReport, LiveLayout};
 use atlas_scene::from_graph::{OwnedSceneInput, lens_values, load_symbols, scene_input};
 use atlas_scene::worker::{SceneMsg, SceneWorker, WorkerConfig};
 use atlas_scene::{FloorTable, SceneStage};
 
+use super::live::{self, LiveIndex, LiveStarter, UpdateTiming};
 use super::nodes::RepoNodes;
 use super::pipeline::Pipeline;
 use super::place::{self, Placed};
 use super::progress::Progress;
-use super::{OpenMode, OpenTiming, RepoUpdate, Waker, scene_lens};
+use super::{LiveChange, LiveStatus, OpenMode, OpenTiming, RepoUpdate, Waker, scene_lens};
 
 /// The longest the driver sleeps without looking at the stop flag.
 const POLL: Duration = Duration::from_millis(50);
@@ -38,6 +41,10 @@ pub(super) enum Msg {
     Event(u64, IndexEvent),
     /// Run `id` returned; its store comes back with it.
     Done(u64, Box<Store>, atlas_core::Result<IndexSummary>),
+    /// An event of the live index started as number `epoch` (#141).
+    Live(u64, IndexEvent),
+    /// The live index `epoch` opened, or could not.
+    LiveOpened(u64, atlas_core::Result<Box<dyn LiveIndex>>),
 }
 
 /// The cancel flag of the run in progress, shared with the handle so that
@@ -48,6 +55,23 @@ pub(super) type RunCancel = Arc<Mutex<Arc<AtomicBool>>>;
 struct Shown {
     graph: Arc<Graph>,
     input: OwnedSceneInput,
+    layout: Layout,
+    /// The container tree `layout` places.
+    tree: ContainerIn,
+    /// The layout under the rules for change, made at the first live
+    /// change that needs it.
+    live: Option<LiveLayout>,
+}
+
+/// The live index (#141).
+enum LiveMode {
+    /// Not started: no index shown yet, or a rebuild runs.
+    Idle,
+    /// Opening on its helper thread.
+    Starting,
+    On(Box<dyn LiveIndex>),
+    /// Could not start; the reason was published.
+    Off,
 }
 
 struct Run {
@@ -71,6 +95,7 @@ pub(super) struct Driver {
     pub opened: Instant,
     pub lens: atlas_api::LensId,
     pub theme: atlas_api::Theme,
+    pub live: Arc<dyn LiveStarter>,
 }
 
 struct State {
@@ -91,6 +116,30 @@ struct State {
     /// The first open has reached Ready or Error (timing line printed).
     reported: bool,
     woke: bool,
+    live: LiveMode,
+    /// Numbers live indexes; events of an older one are dropped.
+    live_epoch: u64,
+    live_opener: Option<std::thread::JoinHandle<()>>,
+    /// Changes not shown yet, merged.
+    pending: Option<GraphChange>,
+    /// Updates started and not ended.
+    outstanding: u32,
+    /// When the first batch not shown yet was delivered.
+    delivered: Option<Instant>,
+    /// When the index last finished an update.
+    indexed: Option<Instant>,
+    /// Paths the batches not shown yet named.
+    batch_files: u64,
+    /// Work left for a quiet moment after live runs.
+    /// Floors to send once quiet: `Some(true)` loads them again, `Some(false)`
+    /// sends the last table again (an update resets the strips).
+    floors_due: Option<bool>,
+    /// The last floor message sent, for runs that changed no symbol.
+    last_floors: Option<SceneMsg>,
+    lock_due: bool,
+    /// Times the rules for change could not follow a change and the city
+    /// was placed again from the lock (never silent: logged and published).
+    replaced: u32,
 }
 
 impl Driver {
@@ -114,6 +163,18 @@ impl Driver {
             runner: None,
             reported: false,
             woke: false,
+            live: LiveMode::Idle,
+            live_epoch: 0,
+            live_opener: None,
+            pending: None,
+            outstanding: 0,
+            delivered: None,
+            indexed: None,
+            batch_files: 0,
+            floors_due: None,
+            last_floors: None,
+            lock_due: false,
+            replaced: 0,
             d: self,
         };
         s.main();
@@ -178,21 +239,32 @@ impl State {
         self.emit(RepoUpdate::Branch(branch));
         self.start();
         self.flush();
-        while !self.stopping() {
-            let msg = match self.d.rx.recv_timeout(self.timeout()) {
-                Ok(m) => Some(m),
-                Err(RecvTimeoutError::Timeout) => None,
+        'run: while !self.stopping() {
+            match self.d.rx.recv_timeout(self.timeout()) {
+                Ok(m) => {
+                    if self.handle(m) {
+                        break;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
-            };
-            match msg {
-                Some(Msg::Stop) => break,
-                Some(Msg::Rebuild) => self.rebuild(),
-                Some(Msg::Lens(l)) => self.set_lens(l),
-                Some(Msg::Theme(t)) => self.set_theme(t),
-                Some(Msg::Event(id, e)) => self.event(id, &e),
-                Some(Msg::Done(id, store, r)) => self.done(id, *store, r),
-                None => {}
             }
+            // Everything already waiting, each published as it is taken
+            // (so `Updating` shows before its run), then one live run for
+            // the changes merged meanwhile (#141).
+            loop {
+                self.flush();
+                match self.d.rx.try_recv() {
+                    Ok(m) => {
+                        if self.handle(m) {
+                            break 'run;
+                        }
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => break 'run,
+                }
+            }
+            self.live_run();
             if self
                 .scene
                 .next_deadline()
@@ -201,6 +273,26 @@ impl State {
                 self.scene(SceneMsg::Tick);
             }
             self.flush();
+            self.settle();
+            self.flush();
+        }
+        // A live index still opening is not waited for (its catch-up can be
+        // long): its thread shuts it down when its message finds the
+        // channel gone. One already opened and not yet taken is shut here.
+        let starting = matches!(self.live, LiveMode::Starting);
+        self.stop_live();
+        while let Ok(m) = self.d.rx.try_recv() {
+            if let Msg::LiveOpened(_, Ok(li)) = m {
+                li.shutdown();
+            }
+        }
+        if let Some(j) = self.live_opener.take()
+            && !starting
+        {
+            let _ = j.join();
+        }
+        if self.lock_due {
+            self.save_lock();
         }
         // Stop the run and wait for its thread, which ends after the batch
         // in progress: its store must be closed before the index session's
@@ -211,6 +303,21 @@ impl State {
         if let Some(j) = self.runner.take() {
             let _ = j.join();
         }
+    }
+
+    /// Handles one message; true to stop.
+    fn handle(&mut self, msg: Msg) -> bool {
+        match msg {
+            Msg::Stop => return true,
+            Msg::Rebuild => self.rebuild(),
+            Msg::Lens(l) => self.set_lens(l),
+            Msg::Theme(t) => self.set_theme(t),
+            Msg::Event(id, e) => self.event(id, &e),
+            Msg::Done(id, store, r) => self.done(id, *store, r),
+            Msg::Live(epoch, e) => self.live_event(epoch, e),
+            Msg::LiveOpened(epoch, r) => self.live_opened(epoch, r),
+        }
+        false
     }
 
     fn cancel_run(&self) {
@@ -331,6 +438,21 @@ impl State {
     }
 
     fn rebuild(&mut self) {
+        match self.live {
+            // The live index holds the writer lock: it is stopped first and
+            // started again when the run is shown.
+            LiveMode::On(_) => {
+                self.stop_live();
+                self.retake();
+                return self.cold();
+            }
+            // Rebuilt once it has opened (or failed to).
+            LiveMode::Starting => {
+                self.rebuild_after = true;
+                return;
+            }
+            LiveMode::Idle | LiveMode::Off => {}
+        }
         if self.index.is_none() {
             // The first open failed before the index session existed.
             return self.start();
@@ -538,7 +660,13 @@ impl State {
             .count() as u64;
         let graph = Arc::new(graph);
         let nodes = Arc::new(RepoNodes::new(self.d.root.clone(), graph.clone()));
-        self.shown = Some(Shown { graph, input });
+        self.shown = Some(Shown {
+            graph,
+            input,
+            layout: placed.layout,
+            tree: placed.tree,
+            live: None,
+        });
         self.progress.ready(files as u64, parse_problems);
         let timing = OpenTiming {
             mode,
@@ -554,6 +682,7 @@ impl State {
             eprintln!("{}", timing.line());
         }
         self.emit(RepoUpdate::Ready { nodes, timing });
+        self.start_live();
     }
 
     /// Loads the symbols of every file, one group per top-level node (a
@@ -562,33 +691,436 @@ impl State {
         let Some(store) = self.index.as_ref().and_then(Session::current) else {
             return;
         };
-        let units: Vec<_> = graph
-            .nodes()
-            .filter(|&ix| graph.parent(ix).is_none() && graph.kind(ix) != NodeKind::Symbol)
-            .map(|ix| graph.id(ix))
-            .collect();
-        let mut table = FloorTable::new();
-        let mut problem = None;
-        for unit in units {
-            if let Err(e) = load_symbols(graph, store, input, unit, &mut table) {
-                problem = Some(e);
-                break;
-            }
-        }
+        let (msg, problem) = floor_msg(graph, store, input);
         if let Some(e) = problem {
-            self.log(&format!("floors incomplete: {e}"));
+            self.log(&e);
         }
-        let strips: Vec<(u32, u32)> = (0..input.source.files.len() as u32)
-            .filter_map(|b| Some((b, table.strip_of(b))).filter(|&(_, s)| s != 0))
-            .collect();
-        if strips.is_empty() {
+        if let Some(m) = msg {
+            self.last_floors = Some(m.clone());
+            self.scene(m);
+        }
+    }
+
+    // ------------------------------------------------------------ live (#141)
+
+    /// Hands the index to a live index once one is shown: the writer
+    /// session is released and the live index opened on a helper thread,
+    /// so the map stays usable while it catches up with the disk.
+    fn start_live(&mut self) {
+        if self.stopping() || !matches!(self.live, LiveMode::Idle | LiveMode::Off) {
             return;
         }
-        self.scene(SceneMsg::Floors {
-            offset: 0,
-            words: table.words().into(),
-            strips,
+        if self.index.as_ref().is_none_or(|s| s.role != Role::Writer) {
+            if !matches!(self.live, LiveMode::Off) {
+                self.live_off("another Atlas process is writing this index");
+            }
+            return;
+        }
+        // The lock goes with the session; the live index takes it again.
+        self.index = None;
+        self.live_epoch += 1;
+        let epoch = self.live_epoch;
+        let tx = self.d.tx.clone();
+        let events_tx = std::sync::Mutex::new(self.d.tx.clone());
+        let starter = self.d.live.clone();
+        let root = self.d.root.clone();
+        let cache = self.d.cache_root.clone();
+        let spawned = std::thread::Builder::new()
+            .name("atlas-live-open".into())
+            .spawn(move || {
+                let events: live::LiveEvents = Box::new(move |e| {
+                    let tx = events_tx
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let _ = tx.send(Msg::Live(epoch, e));
+                });
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    starter.start(&root, &cache, events)
+                }))
+                .unwrap_or_else(|_| {
+                    Err(AtlasError::Invalid(
+                        "the live index stopped unexpectedly".into(),
+                    ))
+                });
+                if let Err(std::sync::mpsc::SendError(Msg::LiveOpened(_, Ok(li)))) =
+                    tx.send(Msg::LiveOpened(epoch, r))
+                {
+                    // The session is gone: release the index here.
+                    li.shutdown();
+                }
+            });
+        match spawned {
+            Ok(j) => {
+                if let Some(old) = self.live_opener.replace(j) {
+                    let _ = old.join();
+                }
+                self.live = LiveMode::Starting;
+            }
+            Err(e) => {
+                self.retake();
+                self.live_off(&format!("could not start the live index thread: {e}"));
+            }
+        }
+    }
+
+    fn live_opened(&mut self, epoch: u64, r: atlas_core::Result<Box<dyn LiveIndex>>) {
+        if epoch != self.live_epoch || !matches!(self.live, LiveMode::Starting) {
+            if let Ok(li) = r {
+                li.shutdown();
+            }
+            return;
+        }
+        match r {
+            Ok(li) if !self.rebuild_after && !self.stopping() => {
+                self.live = LiveMode::On(li);
+                self.emit(RepoUpdate::Live(LiveStatus {
+                    on: true,
+                    reason: None,
+                }));
+            }
+            Ok(li) => {
+                li.shutdown();
+                self.live = LiveMode::Idle;
+                self.retake();
+            }
+            Err(e) => {
+                self.retake();
+                self.live_off(&format!("could not watch the folder: {e}"));
+            }
+        }
+        if self.rebuild_after && !self.stopping() {
+            self.rebuild_after = false;
+            self.stop_live();
+            if self.index.is_none() {
+                self.retake();
+            }
+            self.cold();
+        }
+    }
+
+    /// Live updates are off: the reason goes to the log and the interface.
+    fn live_off(&mut self, reason: &str) {
+        self.log(&format!("live updates off: {reason}"));
+        let reason = format!("{} Cause: {reason}.", live::LIVE_OFF_NOTICE);
+        self.live = LiveMode::Off;
+        self.pending = None;
+        self.outstanding = 0;
+        self.progress.settled();
+        self.emit(RepoUpdate::Live(LiveStatus {
+            on: false,
+            reason: Some(reason),
+        }));
+    }
+
+    /// Stops the live index, if one runs, and drops what it had not shown.
+    fn stop_live(&mut self) {
+        match std::mem::replace(&mut self.live, LiveMode::Idle) {
+            LiveMode::On(li) => {
+                li.shutdown();
+                // Until it starts again (after a rebuild), say it is off.
+                self.emit(RepoUpdate::Live(LiveStatus {
+                    on: false,
+                    reason: None,
+                }));
+            }
+            LiveMode::Off => self.live = LiveMode::Off,
+            LiveMode::Idle | LiveMode::Starting => {}
+        }
+        // Events still on their way belong to the old index.
+        self.live_epoch += 1;
+        self.pending = None;
+        self.outstanding = 0;
+        self.delivered = None;
+        self.batch_files = 0;
+        self.progress.settled();
+    }
+
+    /// Takes the index's writer session again (after the live index let
+    /// it go). A failure is the index error.
+    fn retake(&mut self) {
+        if self.index.is_some() {
+            return;
+        }
+        match Session::open(&self.repo_dir) {
+            Ok(s) => self.index = Some(s),
+            Err(e) => self.fail(&e, "could not open the index"),
+        }
+    }
+
+    fn live_event(&mut self, epoch: u64, e: IndexEvent) {
+        if epoch != self.live_epoch {
+            return;
+        }
+        match e {
+            IndexEvent::Updating { files } => {
+                self.outstanding += 1;
+                self.batch_files += files;
+                self.delivered.get_or_insert_with(Instant::now);
+                if self.shown.is_some() {
+                    self.progress.updating();
+                }
+            }
+            IndexEvent::Changed(change) => {
+                self.indexed = Some(Instant::now());
+                match self.pending.as_mut() {
+                    Some(p) => live::merge(p, change),
+                    None => self.pending = Some(change),
+                }
+            }
+            IndexEvent::Updated => {
+                self.indexed = Some(Instant::now());
+                self.outstanding = self.outstanding.saturating_sub(1);
+                self.maybe_settled();
+            }
+            // From an update (its `Updated` follows) or from the history
+            // walk after a `HEAD` move: neither ends an update here.
+            IndexEvent::Failed(e) => self.fail(&e, "the index could not follow the disk"),
+            // First-commit times after a `HEAD` move: plots stay put.
+            _ => {}
+        }
+    }
+
+    /// Nothing left to index or show: `Ready` again.
+    fn maybe_settled(&mut self) {
+        if self.outstanding == 0 && self.pending.is_none() {
+            // Batches that changed nothing end here, with no timing line.
+            self.progress.settled();
+            self.delivered = None;
+            self.batch_files = 0;
+        }
+    }
+
+    /// Shows the changes merged so far: rules for change, scene diff, and
+    /// the change for the interface.
+    fn live_run(&mut self) {
+        if !matches!(self.live, LiveMode::On(_)) || self.shown.is_none() {
+            return;
+        }
+        let Some(change) = self.pending.take() else {
+            return;
+        };
+        let started = Instant::now();
+        let graph = match &self.live {
+            LiveMode::On(li) => li.snapshot(),
+            _ => return,
+        };
+        let (layout, report, moved_plots) = self.relayout(&graph, &change);
+        let input = scene_input(&graph, &layout);
+        let lens = lens_values(&graph, &input, scene_lens(self.d.lens));
+        let mut changed: Vec<u32> = change
+            .added
+            .iter()
+            .chain(&change.updated)
+            .chain(&change.symbols_changed)
+            .chain(change.size_changed.iter().map(|s| &s.0))
+            .filter_map(|&id| graph.ix(id).and_then(|ix| input.building_of(ix)))
+            .collect();
+        changed.sort_unstable();
+        changed.dedup();
+        let old = self
+            .shown
+            .as_ref()
+            .map(|s| (s.input.source.city.extent, s.input.source.files.len()));
+        let extent = input.source.city.extent;
+        let files = input.source.files.len();
+        self.input_version += 1;
+        self.scene(SceneMsg::Update {
+            input_version: self.input_version,
+            source: input.source.clone(),
+            changed,
+            report,
+            lens: Some(lens),
         });
+        if old != Some((extent, files)) {
+            self.emit(RepoUpdate::City { extent, files });
+        }
+        let parse_problems = input
+            .graph_ix
+            .iter()
+            .filter(|&&ix| graph.flags(ix).contains(NodeFlags::PARSE_ERRORS))
+            .count() as u64;
+        // Names and paths change only with a structural change; symbols only
+        // when a file's symbols did. Otherwise the lookup in use stays (it
+        // knows the symbols loaded with the floors).
+        let reload = live::is_structural(&change)
+            || !change.symbols_changed.is_empty()
+            || self.last_floors.is_none();
+        let nodes = reload.then(|| Arc::new(RepoNodes::new(self.d.root.clone(), graph.clone())));
+        if let Some(s) = self.shown.as_mut() {
+            s.graph = graph;
+            s.input = input;
+        }
+        let (named, more) = live::named_nodes(&change);
+        let now = Instant::now();
+        let timing = UpdateTiming {
+            files: self.batch_files,
+            watch_to_index_ms: match (self.delivered, self.indexed) {
+                (Some(d), Some(i)) => i.saturating_duration_since(d).as_secs_f64() * 1e3,
+                _ => 0.0,
+            },
+            index_ms: now.duration_since(started).as_secs_f64() * 1e3,
+            apply_ms: None,
+        };
+        self.delivered = None;
+        self.batch_files = 0;
+        self.floors_due = Some(self.floors_due.unwrap_or(false) || reload);
+        self.lock_due |= moved_plots;
+        if self.outstanding == 0 {
+            self.progress.ready(files as u64, parse_problems);
+        }
+        self.emit(RepoUpdate::Changed(LiveChange {
+            nodes,
+            removed: change
+                .removed
+                .iter()
+                .map(|&id| atlas_api::NodeId::from(id))
+                .collect(),
+            files: named.into_iter().map(atlas_api::NodeId::from).collect(),
+            more,
+            layout_changed: moved_plots,
+            timing,
+            sent: now,
+        }));
+    }
+
+    /// Brings the shown layout to `graph` by the rules for change. Returns
+    /// the layout, the batch report for the scene, and whether any plot or
+    /// container changed. A batch the rules refuse is logged and the city
+    /// placed again from the lock on disk.
+    fn relayout(
+        &mut self,
+        graph: &Graph,
+        change: &GraphChange,
+    ) -> (Layout, Option<BatchReport>, bool) {
+        let name = self.name.clone();
+        let structural = live::is_structural(change);
+        let Some(shown) = self.shown.as_mut() else {
+            return (Layout::default(), None, false);
+        };
+        if shown.live.is_none() {
+            match LiveLayout::from_layout(shown.layout.clone(), &shown.tree) {
+                Ok(l) => shown.live = Some(l),
+                Err(e) => {
+                    let line = format!("layout could not follow changes ({e:?}): placed again");
+                    return self.replace(graph, &line);
+                }
+            }
+        }
+        let tree = structural.then(|| place::plan_tree(graph, &name));
+        let shown = self.shown.as_mut().expect("shown");
+        let live_layout = shown.live.as_mut().expect("live layout");
+        let changes = live::layout_changes(live_layout, graph, tree.as_ref(), change);
+        if changes.is_empty() {
+            if let Some(t) = tree {
+                shown.tree = t;
+            }
+            return (shown.layout.clone(), None, false);
+        }
+        match live_layout.apply(&changes) {
+            Ok(report) => {
+                let layout = live_layout.layout();
+                shown.layout = layout.clone();
+                if let Some(t) = tree {
+                    shown.tree = t;
+                }
+                let moved = !report.moved.is_empty()
+                    || !report.grown.is_empty()
+                    || !report.relocated.is_empty()
+                    || !report.added.is_empty()
+                    || !report.removed.is_empty()
+                    || report.city_grew;
+                (layout, Some(report), moved)
+            }
+            Err(e) => {
+                let line = format!("rules for change refused a batch ({e}): placed again");
+                self.replace(graph, &line)
+            }
+        }
+    }
+
+    /// Places the city again from the lock on disk, after `why`.
+    fn replace(&mut self, graph: &Graph, why: &str) -> (Layout, Option<BatchReport>, bool) {
+        self.log(why);
+        // Plots the lock does not hold may move: the interface says so.
+        self.replaced += 1;
+        self.emit(RepoUpdate::Live(LiveStatus {
+            on: true,
+            reason: Some(format!(
+                "the layout could not follow a change and was placed again from the saved \
+                 lock ({} so far): {why}",
+                self.replaced
+            )),
+        }));
+        let placed = place::place(graph, &self.name, &self.d.root, &self.repo_dir, true);
+        let Some(shown) = self.shown.as_mut() else {
+            return (Layout::default(), None, false);
+        };
+        match placed {
+            Some(p) => {
+                shown.layout = p.layout.clone();
+                shown.tree = p.tree;
+                shown.live = None;
+                (p.layout, None, true)
+            }
+            None => (shown.layout.clone(), None, false),
+        }
+    }
+
+    /// Work for a quiet moment after live runs: floors for the new city and
+    /// the personal lock, once no change waits.
+    fn settle(&mut self) {
+        if self.pending.is_some() || self.outstanding > 0 {
+            return;
+        }
+        if let Some(reload) = self.floors_due.take() {
+            if reload {
+                self.reload_floors();
+            } else if let Some(m) = self.last_floors.clone() {
+                self.scene(m);
+            }
+        }
+        if self.lock_due {
+            self.lock_due = false;
+            self.save_lock();
+        }
+    }
+
+    /// Loads the floors of the shown city again, from a read-only view of
+    /// the index so the live index never waits for it, and hands the
+    /// interface a lookup that knows the symbols.
+    fn reload_floors(&mut self) {
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        let path = atlas_graph::location::index_path(&self.repo_dir);
+        let store = match Store::open_read_only(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                self.log(&format!("floors not loaded: {e}"));
+                return;
+            }
+        };
+        let mut graph = (*shown.graph).clone();
+        let (msg, problem) = floor_msg(&mut graph, &store, &shown.input);
+        drop(store);
+        if let Some(p) = problem {
+            self.log(&p);
+        }
+        if let Some(m) = msg {
+            self.last_floors = Some(m.clone());
+            self.scene(m);
+        }
+        let nodes = Arc::new(RepoNodes::new(self.d.root.clone(), Arc::new(graph)));
+        self.emit(RepoUpdate::Nodes(nodes));
+    }
+
+    fn save_lock(&mut self) {
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        if let Err(e) = place::save_lock(&self.repo_dir, &shown.layout) {
+            self.log(&format!("could not save the layout lock: {e}"));
+        }
     }
 
     /// Indexing stopped: `Error` with the message and the log path. The
@@ -632,4 +1164,39 @@ impl State {
 
 fn display(p: &Path) -> String {
     p.to_string_lossy().into_owned()
+}
+
+/// The floor table of every file: the symbols of each top-level node (a
+/// unit, a module or a file outside both) loaded into `graph`. Returns the
+/// message for the scene, if any file has floors, and a problem for the log.
+fn floor_msg(
+    graph: &mut Graph,
+    store: &Store,
+    input: &OwnedSceneInput,
+) -> (Option<SceneMsg>, Option<String>) {
+    let units: Vec<_> = graph
+        .nodes()
+        .filter(|&ix| graph.parent(ix).is_none() && graph.kind(ix) != NodeKind::Symbol)
+        .map(|ix| graph.id(ix))
+        .collect();
+    let mut table = FloorTable::new();
+    let mut problem = None;
+    for unit in units {
+        if let Err(e) = load_symbols(graph, store, input, unit, &mut table) {
+            problem = Some(format!("floors incomplete: {e}"));
+            break;
+        }
+    }
+    let strips: Vec<(u32, u32)> = (0..input.source.files.len() as u32)
+        .filter_map(|b| Some((b, table.strip_of(b))).filter(|&(_, s)| s != 0))
+        .collect();
+    if strips.is_empty() {
+        return (None, problem);
+    }
+    let msg = SceneMsg::Floors {
+        offset: 0,
+        words: table.words().into(),
+        strips,
+    };
+    (Some(msg), problem)
 }

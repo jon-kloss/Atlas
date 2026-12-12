@@ -456,6 +456,7 @@ pub fn write_csv(dir: &std::path::Path, label: &str, run: &FrameRun) -> Result<(
 mod tests {
     use super::*;
     use crate::Options;
+    use crate::gpu_lock::gpu_lock;
 
     #[test]
     fn size_parsing() {
@@ -510,6 +511,7 @@ mod tests {
     /// `ATLAS_REQUIRE_ADAPTER=1`. Timings are not looked at.
     #[test]
     fn offscreen_smoke() {
+        let _gpu = gpu_lock();
         let built = synthetic_scene(2_000, 7);
         let cams = cameras(built.extent, (64, 36), 12);
         let run = run_offscreen(&built.batches, cams, (64, 36), None).unwrap();
@@ -537,6 +539,7 @@ mod tests {
     /// Skips without an adapter unless `ATLAS_REQUIRE_ADAPTER=1`.
     #[test]
     fn low_quality_is_the_m0_path_and_the_report_says_so() {
+        let _gpu = gpu_lock();
         let built = synthetic_scene(2_000, 7);
         let size = (64, 36);
         let run_at = |q: Option<RenderQuality>| {

@@ -9,8 +9,10 @@
 import { useStore } from "zustand";
 import type {
   CameraSummary,
+  ChangedFiles,
   IndexState,
   LensId,
+  LiveUpdates,
   Location,
   MapMode,
   NodeRef,
@@ -37,6 +39,9 @@ const pick = {
   index: field("index"),
   repo: field("repo"),
   lowPower: field("lowPower"),
+  changedFiles: field("changedFiles"),
+  layoutGeneration: field("layoutGeneration"),
+  liveUpdates: field("liveUpdates"),
   seq: field("seq"),
 };
 
@@ -63,6 +68,15 @@ export const useRepo = (store: AtlasStore = atlasStore): RepoInfo | null =>
   useStore(store, pick.repo) ?? null;
 export const useLowPower = (store: AtlasStore = atlasStore): boolean =>
   useStore(store, pick.lowPower);
+/** The nodes the last change on disk touched; refresh panels showing them. */
+export const useChangedFiles = (store: AtlasStore = atlasStore): ChangedFiles =>
+  useStore(store, pick.changedFiles);
+/** Moves when plots are added, removed or moved: the minimap fetches again. */
+export const useLayoutGeneration = (store: AtlasStore = atlasStore): number =>
+  useStore(store, pick.layoutGeneration);
+/** Whether changes on disk reach the map, and why not. */
+export const useLiveUpdates = (store: AtlasStore = atlasStore): LiveUpdates =>
+  useStore(store, pick.liveUpdates);
 /** The `seq` of the last event in the mirror. */
 export const useSeq = (store: AtlasStore = atlasStore): number => useStore(store, pick.seq);
 export const useConnection = (store: AtlasStore = atlasStore): Connection =>
