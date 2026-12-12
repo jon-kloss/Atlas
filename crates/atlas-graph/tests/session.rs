@@ -232,6 +232,50 @@ fn forget_removes_folder_and_tolerates_missing() {
     forget(&dir).unwrap();
 }
 
+/// A lock that is released a moment late (a forked child still holding a copy
+/// of the descriptor, #185) must not make `forget` or `open` give up.
+#[test]
+fn lock_released_shortly_after_is_still_taken() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("repo");
+    let mut s = Session::open(&dir).unwrap();
+    build_new(&mut s);
+    let holder = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        drop(s);
+    });
+    forget(&dir).unwrap();
+    holder.join().unwrap();
+    assert!(!dir.exists());
+}
+
+/// Stress for #185: processes spawned on other threads must not keep a
+/// dropped writer lock alive.
+#[test]
+fn writer_lock_survives_concurrent_spawns() {
+    let t = tempfile::tempdir().unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let spawners: Vec<_> = (0..3)
+        .map(|_| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = Command::new("true").status();
+                }
+            })
+        })
+        .collect();
+    for _ in 0..200 {
+        let s = Session::open(t.path()).unwrap();
+        assert_eq!(s.role, Role::Writer);
+        drop(s);
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    for h in spawners {
+        h.join().unwrap();
+    }
+}
+
 // ---- two processes ----
 
 /// Not a test: the child half of the two-process tests. Opens the folder in
