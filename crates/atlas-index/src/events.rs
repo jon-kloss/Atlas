@@ -22,6 +22,8 @@ pub enum Stage {
 /// order. `FilesReady` comes before any `SymbolsReady`; `OrderReady` may come
 /// before, between or after the `SymbolsReady` events; the last event is
 /// exactly one `Finished` or `Failed`.
+// `Finished` is sent once per run; boxing it would change every consumer.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum IndexEvent {
     StageStarted(Stage),

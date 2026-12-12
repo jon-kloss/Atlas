@@ -24,6 +24,9 @@
 //!   where a small project starts. The zoom level is about the screen
 //!   centre and drives labels and floors; the per-tile level of detail
 //!   ([`Rep`]) is separate and keeps the caps.
+//! - [`labels`] chooses and places the labels of a frame for the zoom
+//!   level in force: at most 60, greedy by priority, within 0.5 ms, each
+//!   kept at its slot from frame to frame (SDD 18.5, 19).
 //! - [`camera_path`] is the scripted fly-over for frame-time capture: a
 //!   pose is a pure function of the frame index.
 //!
@@ -43,8 +46,10 @@ pub mod floors;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod from_graph;
 mod input;
+pub mod labels;
 pub mod lens;
 mod paged;
+pub mod pick;
 pub mod record;
 mod select;
 mod view;
@@ -69,11 +74,17 @@ pub use input::{
     BuildingFlags, FileIn, SHAPE_COUNT, SYNTHETIC_MIX, SceneInput, Shape, synthetic_input,
     synthetic_unit_count,
 };
+pub use labels::{
+    BUDGET_US as BUDGET_US_LABELS, Budget, DrawnFloors, FADE_MS as LABEL_FADE_MS, Floor, Focus,
+    LabelFace, LabelFrame, LabelKey, LabelKind, LabelParams, LabelSource, LabelStats, LabelTarget,
+    Labeler, PlacedLabel, Slot as LabelSlot, SyntheticLabels, TextMeasure, floors_from_strip,
+};
 pub use lens::{
     ChunkLens, ColourSource, Legend, LegendScale, LensError, LensId, LensPlan, LensSet, LensValues,
     Reuse, ThemeRamps, TopLens, build_lens_set, height_for, legend, p99, rebuild_lens_set,
 };
 pub use paged::Paged;
+pub use pick::{PickKind, PickNodes};
 pub use select::{
     BatchFade, BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats,
     select, select_faded,

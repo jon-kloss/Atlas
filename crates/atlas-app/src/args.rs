@@ -76,6 +76,9 @@ pub struct Options {
     pub seed: Option<u64>,
     /// Frames per pass over the path (`--bench shell-frame`).
     pub frames: Option<u32>,
+    /// `--quality high|hdr|msaa|low` (`--bench shell-frame`, #228); `None` is
+    /// the renderer's default.
+    pub quality: Option<atlas_render::RenderQuality>,
     /// `--input-present-mode` (`--bench input` only, diagnostic, #50).
     pub input_present_mode: InputPresentMode,
     /// The swap-chain thread (#50, decision 0025): acquire and present the
@@ -90,6 +93,9 @@ pub struct Options {
     /// `--no-catch-up`: the generator never sends overdue events in one
     /// burst (`--bench input`, diagnostic, #50).
     pub no_catch_up: bool,
+    /// The folder to open (`atlas-app <folder>`, SDD 18.7 `atlas [path]`),
+    /// as given: [`crate::repo::validate_root`] checks and canonicalises it.
+    pub repo: Option<PathBuf>,
 }
 
 /// How the map presents during `--bench input` (#50). `Vsync` is the
@@ -181,17 +187,19 @@ impl Default for Options {
             synthetic_per_kind: None,
             seed: None,
             frames: None,
+            quality: None,
             input_present_mode: InputPresentMode::Vsync,
             surface_thread: None,
             synthetic_rate: None,
             no_catch_up: false,
+            repo: None,
         }
     }
 }
 
 pub const USAGE: &str = "\
-usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
-                 [--no-map]
+usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
+                 [--no-orbit] [--no-map]
                  [--layout auto|overlay|docked] [--theme night|blueprint]
                  [--debug-opaque-page]
                  [--self-test-capture]
@@ -202,10 +210,16 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                  [--input-present-mode vsync|no-vsync] [--no-surface-thread]
                  [--synthetic-rate N] [--no-catch-up]
        atlas-app --bench shell-frame --host-label <label> [--buildings N]
-                 [--seed S] [--frames N] [--out <dir>] [--layering child|content]
+                 [--seed S] [--frames N] [--quality high|hdr|msaa|low] [--out <dir>]
+                 [--layering child|content]
        atlas-app --bench webmap-frame --host-label <label> [--buildings N]
-                 [--seed S] [--frames N] [--size WxH] [--out <dir>]
+                 [--seed S] [--frames N] [--size WxH] [--quality high|hdr|msaa|low]
+                 [--out <dir>]
 
+  <folder>                open this folder as a repository: index it in the
+                          background and show it as a city (the cache folder
+                          holds the index; nothing in the folder is written).
+                          Not with --bench or --buildings
   --overlay-check         print window, webview and surface facts at start-up
                           and frame counts every 5 seconds (to stderr)
   --layering child        bare window, map surface first, webview added as a
@@ -254,6 +268,8 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                           the generator's)
   --frames N              frames per pass over the path, at most 10,000,000
                           (shell-frame; 3600)
+  --quality Q             render quality: high (default), hdr, msaa or low, the M0
+                          path (shell-frame, webmap-frame)
   --host-label L          report label, 1 to 32 of a-z 0-9 '-', never the
                           real hostname (bench only)
   --out DIR               report folder (default docs/reports/m0 when run in
@@ -276,9 +292,41 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
   -h, --help              show this help";
 
 impl Options {
-    /// Parses the arguments after the program name. Unknown arguments are an
+    /// [`Options::parse`] over the raw arguments. An argument that is not
+    /// valid UTF-8 can only be the folder (SDD 21: paths are bytes), so it
+    /// is taken as the folder unchanged.
+    pub fn parse_os(args: Vec<std::ffi::OsString>) -> Result<Self, String> {
+        // The raw argument is parsed as a placeholder; it must land as the
+        // folder, not as some flag's value.
+        const RAW: &str = "\u{0}atlas-raw-folder";
+        let mut raw = None;
+        let mut text = Vec::with_capacity(args.len());
+        for a in args {
+            match a.into_string() {
+                Ok(s) => text.push(s),
+                Err(os) if raw.is_none() => {
+                    raw = Some(PathBuf::from(os));
+                    text.push(RAW.to_owned());
+                }
+                Err(_) => return Err("more than one folder given: open one at a time".into()),
+            }
+        }
+        let mut options = Self::parse(text)?;
+        if let Some(path) = raw {
+            if options.repo.as_deref() != Some(std::path::Path::new(RAW)) {
+                return Err(
+                    "an argument that is not valid UTF-8 is accepted only as the folder".into(),
+                );
+            }
+            options.repo = Some(path);
+        }
+        Ok(options)
+    }
+
+    /// Parses the arguments after the program name. Unknown flags are an
     /// error, except those starting with `-psn_` (macOS adds one when an app
-    /// bundle is opened from Finder).
+    /// bundle is opened from Finder). One argument that is not a flag is the
+    /// folder to open.
     pub fn parse<I, S>(args: I) -> Result<Self, String>
     where
         I: IntoIterator<Item = S>,
@@ -331,6 +379,11 @@ impl Options {
                 "--frames" => {
                     let n = number(&value(&mut args, arg)?, arg)?;
                     options.frames = Some(capped(arg, n, atlas_bench::MAX_FRAMES)?);
+                }
+                "--quality" => {
+                    options.quality = Some(atlas_bench::quality::parse_quality(&value(
+                        &mut args, arg,
+                    )?)?);
                 }
                 "--buildings" => {
                     let n = number(&value(&mut args, arg)?, arg)?;
@@ -392,12 +445,33 @@ impl Options {
                     options.layering = parse_layering(&arg["--layering=".len()..])?;
                 }
                 _ if arg.starts_with("-psn_") => {}
-                _ => return Err(format!("unknown argument: {arg}")),
+                _ if arg.starts_with('-') => return Err(format!("unknown argument: {arg}")),
+                _ => {
+                    if options.repo.is_some() {
+                        return Err("more than one folder given: open one at a time".into());
+                    }
+                    options.repo = Some(PathBuf::from(arg));
+                }
             }
         }
         check_bench(&options, transport_given)?;
+        check_repo(&options)?;
         Ok(options)
     }
+}
+
+/// Refuses a folder with the flags that draw something else.
+fn check_repo(options: &Options) -> Result<(), String> {
+    if options.repo.is_none() {
+        return Ok(());
+    }
+    if options.bench.is_some() {
+        return Err("a folder does not go with --bench: the benches draw their own city".into());
+    }
+    if options.buildings.is_some() {
+        return Err("a folder does not go with --buildings: the city is the folder's".into());
+    }
+    Ok(())
 }
 
 /// Refuses flag combinations the chosen bench cannot honour.
@@ -418,10 +492,11 @@ fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
             || options.synthetic_per_kind.is_some()
             || options.seed.is_some()
             || options.frames.is_some()
+            || options.quality.is_some()
         {
             return Err(
-                "--host-label, --out, --real-secs, --synthetic, --seed and --frames go with \
-                 --bench"
+                "--host-label, --out, --real-secs, --synthetic, --seed, --frames and --quality \
+                 go with --bench"
                     .into(),
             );
         }
@@ -449,8 +524,8 @@ fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
                     "--bench input measures every transport in turn; drop --transport".into(),
                 );
             }
-            if options.seed.is_some() || options.frames.is_some() {
-                return Err("--seed and --frames go with --bench shell-frame".into());
+            if options.seed.is_some() || options.frames.is_some() || options.quality.is_some() {
+                return Err("--seed, --frames and --quality go with --bench shell-frame".into());
             }
         }
         BenchKind::ShellFrame => {
@@ -720,7 +795,8 @@ mod tests {
         assert!(parse(&["--layering"]).is_err());
         assert!(parse(&["--layering", "sideways"]).is_err());
         assert!(parse(&["--frobnicate"]).is_err());
-        assert!(parse(&["extra"]).is_err());
+        // One folder is the repository to open (#125); a second is refused.
+        assert!(parse(&["one", "two"]).is_err());
     }
 
     #[test]
@@ -983,5 +1059,56 @@ mod tests {
     #[test]
     fn macos_process_serial_number_is_ignored() {
         assert_eq!(parse(&["-psn_0_12345"]).unwrap(), Options::default());
+    }
+
+    #[test]
+    fn a_folder_is_the_repository_to_open() {
+        let o = parse(&["some/folder", "--no-map"]).unwrap();
+        assert_eq!(o.repo, Some(PathBuf::from("some/folder")));
+        assert!(o.no_map);
+        let o = parse(&["--no-orbit", "."]).unwrap();
+        assert_eq!(o.repo, Some(PathBuf::from(".")));
+        assert_eq!(parse(&[]).unwrap().repo, None);
+        // A word that looks like a flag is still a flag.
+        assert!(parse(&["-x"]).is_err());
+    }
+
+    #[test]
+    fn a_folder_with_a_bench_or_synthetic_city_is_refused() {
+        let e = parse(&["r", "--bench", "input", "--host-label", "m"]).unwrap_err();
+        assert!(e.contains("--bench"), "{e}");
+        let e = parse(&["r", "--buildings", "10"]).unwrap_err();
+        assert!(e.contains("--buildings"), "{e}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_need_not_be_utf8() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let raw = OsString::from_vec(b"caf\xe9".to_vec());
+        let o = Options::parse_os(vec![raw.clone(), OsString::from("--no-map")]).unwrap();
+        assert_eq!(o.repo, Some(PathBuf::from(raw.clone())));
+        assert!(o.no_map);
+        assert!(Options::parse_os(vec![raw.clone(), OsString::from("x")]).is_err());
+        // Never a flag's value.
+        let e = Options::parse_os(vec![
+            OsString::from("--bench"),
+            OsString::from("input"),
+            OsString::from("--host-label"),
+            OsString::from("m"),
+            OsString::from("--out"),
+            raw.clone(),
+        ])
+        .unwrap_err();
+        assert!(e.contains("only as the folder"), "{e}");
+        assert!(
+            Options::parse_os(vec![
+                raw,
+                OsString::from("--buildings"),
+                OsString::from("5")
+            ])
+            .is_err()
+        );
     }
 }

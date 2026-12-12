@@ -48,7 +48,7 @@ pub(crate) fn path_value(p: &RepoPath) -> rusqlite::types::Value {
 
 /// The writes of one transaction. Made by [`Store::write`].
 pub struct WriteTx<'a> {
-    tx: &'a Transaction<'a>,
+    pub(crate) tx: &'a Transaction<'a>,
 }
 
 impl Store {
@@ -152,6 +152,21 @@ impl WriteTx<'_> {
         for (n, k, v) in rows {
             st.execute(params![n.as_i64(), k.value(), v])
                 .map_err(db_err)?;
+        }
+        Ok(())
+    }
+
+    /// Delete the values of `keys` for each node of `ids`.
+    pub fn delete_metrics(&mut self, ids: &[NodeId], keys: &[MetricKey]) -> Result<()> {
+        let mut st = self
+            .tx
+            .prepare_cached("DELETE FROM metric WHERE node = ?1 AND key = ?2")
+            .map_err(db_err)?;
+        for id in ids {
+            for k in keys {
+                st.execute(params![id.as_i64(), k.value()])
+                    .map_err(db_err)?;
+            }
         }
         Ok(())
     }

@@ -37,8 +37,8 @@ use anyhow::{Context as _, Result, bail};
 use atlas_layout::SyntheticParams;
 use atlas_render::synthetic::synthetic_scene;
 use atlas_render::{
-    AdapterInfo, FrameSkip, MapCamera, MapRenderer, PhysicalSize, RenderError, RenderTarget,
-    Renderer, RendererOptions,
+    AdapterInfo, FrameSkip, MapCamera, MapRenderer, PhysicalSize, RenderError, RenderQuality,
+    RenderTarget, Renderer, RendererOptions,
 };
 use atlas_scene::{DEFAULT_FRAMES, DiffBatch, SceneData, path_hash, poses};
 use glam::DVec2;
@@ -46,6 +46,7 @@ use glam::DVec2;
 pub use gate::FrameMode;
 use gate::{Adapter, FrameRun, ModeRun, Outcome, Samples};
 
+use crate::quality::render_info;
 use crate::{Context, Report, Suite};
 
 pub struct Frame;
@@ -80,6 +81,8 @@ pub struct Settings {
     pub size: (u32, u32),
     pub mode: FrameMode,
     pub frames: u32,
+    /// `--quality`; `None` is the renderer's default.
+    pub quality: Option<atlas_render::RenderQuality>,
 }
 
 impl Settings {
@@ -91,6 +94,7 @@ impl Settings {
             size: o.size.unwrap_or(gate::GATE_SIZE),
             mode: o.mode.unwrap_or(FrameMode::Both),
             frames: o.frames.unwrap_or(DEFAULT_FRAMES),
+            quality: o.quality,
         };
         if s.frames == 0 {
             bail!("--frames must be at least 1");
@@ -326,9 +330,15 @@ impl Pass {
     }
 }
 
-fn run_offscreen(batches: &[DiffBatch], cams: Vec<MapCamera>, size: (u32, u32)) -> Result<ModeRun> {
+fn run_offscreen(
+    batches: &[DiffBatch],
+    cams: Vec<MapCamera>,
+    size: (u32, u32),
+    quality: Option<RenderQuality>,
+) -> Result<ModeRun> {
     let options = RendererOptions {
         gpu_timing: true,
+        quality: quality.unwrap_or_default(),
         ..RendererOptions::default()
     };
     let renderer = match Renderer::new_blocking(
@@ -345,6 +355,7 @@ fn run_offscreen(batches: &[DiffBatch], cams: Vec<MapCamera>, size: (u32, u32)) 
         adapter.name, adapter.backend, adapter.device_type, size.0, size.1
     );
     let timestamps = renderer.gpu_timing_supported();
+    let render = Some(render_info(&renderer, quality));
     let mut map = match load_map(renderer, batches) {
         Ok(m) => m,
         Err(e) => return Ok(ModeRun::aborted(e)),
@@ -356,6 +367,7 @@ fn run_offscreen(batches: &[DiffBatch], cams: Vec<MapCamera>, size: (u32, u32)) 
         surface: Some(size),
         borderless: false,
         timestamps,
+        render,
         notes: Vec::new(),
         outcome: Outcome::Aborted(String::new()),
     };
@@ -393,13 +405,14 @@ impl Suite for Frame {
                 built.extent,
                 s.frames,
                 s.size,
+                s.quality,
             )?)
         } else {
             None
         };
         let offscreen = if s.mode.offscreen() {
             let cams = cameras(built.extent, s.size, s.frames);
-            Some(run_offscreen(&built.batches, cams, s.size)?)
+            Some(run_offscreen(&built.batches, cams, s.size, s.quality)?)
         } else {
             None
         };
@@ -473,6 +486,7 @@ mod tests {
                 size: (2560, 1440),
                 mode: FrameMode::Both,
                 frames: 3_600,
+                quality: None,
             }
         );
         let mut ctx = ctx;
@@ -498,7 +512,7 @@ mod tests {
     fn offscreen_smoke() {
         let built = synthetic_scene(2_000, 7);
         let cams = cameras(built.extent, (64, 36), 12);
-        let run = run_offscreen(&built.batches, cams, (64, 36)).unwrap();
+        let run = run_offscreen(&built.batches, cams, (64, 36), None).unwrap();
         match &run.outcome {
             Outcome::Measured(s) => {
                 assert_eq!(s.frame_ms.len(), 12);
@@ -515,5 +529,32 @@ mod tests {
                 assert!(why.starts_with("skipped: no adapter"), "{why}");
             }
         }
+    }
+
+    /// `--quality low` is the M0 path: no tone-map pass, so one draw call
+    /// fewer than the default on the same frames, and the report says so.
+    /// Skips without an adapter unless `ATLAS_REQUIRE_ADAPTER=1`.
+    #[test]
+    fn low_quality_is_the_m0_path_and_the_report_says_so() {
+        let built = synthetic_scene(2_000, 7);
+        let size = (64, 36);
+        let run_at = |q: Option<RenderQuality>| {
+            let cams = cameras(built.extent, size, 6);
+            run_offscreen(&built.batches, cams, size, q).unwrap()
+        };
+        let (high, low) = (run_at(None), run_at(Some(RenderQuality::LOW)));
+        let (Outcome::Measured(h), Outcome::Measured(l)) = (&high.outcome, &low.outcome) else {
+            return; // no adapter here; the required-adapter check ran in start_failure
+        };
+        assert_eq!(h.draw_calls.len(), l.draw_calls.len());
+        for (hi, lo) in h.draw_calls.iter().zip(&l.draw_calls) {
+            assert_eq!(*hi, lo + 1, "the tone map is the only extra draw");
+        }
+        let (hr, lr) = (high.render.unwrap(), low.render.unwrap());
+        assert_eq!((lr.hdr, lr.aa.as_str(), lr.samples), (false, "off", 1));
+        assert_eq!(lr.label(), "ldr");
+        assert!(lr.reduced_from.is_none());
+        assert!(hr.target_bytes >= lr.target_bytes && lr.target_bytes > 0);
+        assert_eq!(lr.caps, hr.caps, "the device is the same");
     }
 }

@@ -1,0 +1,308 @@
+//! End-to-end tests of the built binary against temporary repositories and a
+//! temporary cache.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use atlas_graph::session::{Role, Session};
+
+fn atlas() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_atlas"))
+}
+
+struct Env {
+    _tmp: tempfile::TempDir,
+    repo: PathBuf,
+    cache: PathBuf,
+}
+
+fn env() -> Env {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(repo.join("src/lib.rs"), "pub fn a() {}\npub fn b() {}\n").unwrap();
+    fs::write(repo.join("src/util.rs"), "pub struct S;\n").unwrap();
+    fs::write(repo.join("README.md"), "hello\n").unwrap();
+    let cache = tmp.path().join("cache");
+    Env {
+        _tmp: tmp,
+        repo,
+        cache,
+    }
+}
+
+fn index(e: &Env, extra: &[&str]) -> Output {
+    atlas()
+        .arg("index")
+        .arg(&e.repo)
+        .arg("--cache-dir")
+        .arg(&e.cache)
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+fn json(out: &Output) -> serde_json::Value {
+    let text = String::from_utf8(out.stdout.clone()).unwrap();
+    serde_json::from_str(text.trim_end()).expect("stdout is one JSON object")
+}
+
+fn listing(dir: &Path) -> Vec<(PathBuf, std::time::SystemTime, u64)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in fs::read_dir(&d).unwrap() {
+            let p = entry.unwrap().path();
+            let m = fs::symlink_metadata(&p).unwrap();
+            out.push((p.clone(), m.modified().unwrap(), m.len()));
+            if m.is_dir() {
+                stack.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn index_file(e: &Env) -> PathBuf {
+    let canon = fs::canonicalize(&e.repo).unwrap();
+    atlas_graph::location::index_path(&atlas_graph::location::repo_dir(&e.cache, &canon))
+}
+
+#[test]
+fn fresh_index_exits_zero_with_known_counts() {
+    let e = env();
+    let out = index(&e, &["--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let j = json(&out);
+    assert_eq!(j["files"], 4);
+    assert_eq!(j["units"], 1);
+    assert_eq!(j["files_parsed"], 2);
+    assert!(j["symbols"].as_u64().unwrap() >= 3);
+    assert_eq!(j["rebuilt"], false);
+    assert!(index_file(&e).is_file());
+    // The one place the index path is named: the cache folder.
+    assert!(
+        j["index"]
+            .as_str()
+            .unwrap()
+            .starts_with(e.cache.to_str().unwrap())
+    );
+}
+
+#[test]
+fn second_run_same_counts_and_rebuild_replaces() {
+    let e = env();
+    let first = json(&index(&e, &["--json"]));
+    let second_out = index(&e, &["--json"]);
+    assert_eq!(second_out.status.code(), Some(0));
+    let second = json(&second_out);
+    for k in ["files", "units", "modules", "symbols", "files_parsed"] {
+        assert_eq!(first[k], second[k], "{k}");
+    }
+    assert_eq!(second["added"], 0);
+    let rebuilt = index(&e, &["--json", "--rebuild"]);
+    assert_eq!(rebuilt.status.code(), Some(0));
+    let r = json(&rebuilt);
+    assert_eq!(r["rebuilt"], true);
+    assert_eq!(r["symbols"], first["symbols"]);
+    let dir = index_file(&e).parent().unwrap().to_path_buf();
+    assert!(!dir.join("index.building.sqlite").exists());
+}
+
+#[test]
+fn json_is_exactly_one_object_and_quiet_text_goes_to_stdout() {
+    let e = env();
+    let out = index(&e, &["--json"]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.lines().count(), 1);
+    assert!(text.starts_with('{'));
+    let quiet = index(&e, &["--quiet"]);
+    assert!(quiet.stderr.is_empty(), "{:?}", quiet.stderr);
+    assert!(String::from_utf8(quiet.stdout).unwrap().contains("files:"));
+}
+
+#[test]
+fn second_writer_exits_three_and_changes_nothing() {
+    let e = env();
+    assert!(index(&e, &[]).status.success());
+    let canon = fs::canonicalize(&e.repo).unwrap();
+    let dir = atlas_graph::location::repo_dir(&e.cache, &canon);
+    let holder = Session::open(&dir).unwrap();
+    assert_eq!(holder.role, Role::Writer);
+    let before = listing(&e.cache);
+    let out = index(&e, &[]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("another Atlas process"), "{err}");
+    assert_eq!(before, listing(&e.cache));
+}
+
+#[test]
+fn usage_errors_exit_two_with_one_line() {
+    let e = env();
+    let cache = e.cache.to_str().unwrap();
+    let missing = e.repo.join("nope");
+    let file = e.repo.join("README.md");
+    let cases: Vec<Vec<String>> = vec![
+        vec![
+            "index".into(),
+            missing.to_str().unwrap().into(),
+            "--cache-dir".into(),
+            cache.into(),
+        ],
+        vec![
+            "index".into(),
+            file.to_str().unwrap().into(),
+            "--cache-dir".into(),
+            cache.into(),
+        ],
+        vec![
+            "index".into(),
+            e.repo.to_str().unwrap().into(),
+            "--threads".into(),
+            "100000".into(),
+            "--cache-dir".into(),
+            cache.into(),
+        ],
+    ];
+    for args in cases {
+        let out = atlas().args(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?} {out:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(err.trim_end().lines().count(), 1, "{err}");
+    }
+    assert!(!e.cache.exists());
+}
+
+#[test]
+fn other_schema_version_is_rebuilt_and_said() {
+    let e = env();
+    assert!(index(&e, &[]).status.success());
+    {
+        let conn = rusqlite::Connection::open(index_file(&e)).unwrap();
+        conn.execute(
+            "UPDATE meta SET value = '9999' WHERE key = 'schema_version'",
+            [],
+        )
+        .unwrap();
+    }
+    let out = index(&e, &["--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let j = json(&out);
+    assert_eq!(j["rebuilt"], true);
+    assert!(j["rebuild_reason"].as_str().unwrap().contains("9999"));
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("rebuilding")
+    );
+    let again = json(&index(&e, &["--json"]));
+    assert_eq!(again["rebuilt"], false);
+}
+
+#[test]
+fn nothing_under_the_repository_changes() {
+    let e = env();
+    let before = listing(&e.repo);
+    assert!(index(&e, &[]).status.success());
+    assert!(index(&e, &["--rebuild"]).status.success());
+    assert_eq!(before, listing(&e.repo));
+}
+
+#[test]
+fn dump_is_written_and_identical_across_runs() {
+    let e = env();
+    let a = e.cache.parent().unwrap().join("a.txt");
+    let b = e.cache.parent().unwrap().join("b.txt");
+    assert!(index(&e, &["--dump", a.to_str().unwrap()]).status.success());
+    assert!(
+        index(&e, &["--rebuild", "--dump", b.to_str().unwrap()])
+            .status
+            .success()
+    );
+    let (ta, tb) = (
+        fs::read_to_string(&a).unwrap(),
+        fs::read_to_string(&b).unwrap(),
+    );
+    assert!(!ta.is_empty());
+    assert_eq!(ta, tb);
+}
+
+#[test]
+#[cfg(unix)]
+fn control_characters_in_paths_are_not_printed_raw() {
+    let e = env();
+    let odd = e.repo.parent().unwrap().join("re\u{1b}[31mpo");
+    fs::rename(&e.repo, &odd).unwrap();
+    let out = atlas()
+        .arg("index")
+        .arg(&odd)
+        .arg("--cache-dir")
+        .arg(&e.cache)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(!String::from_utf8(out.stdout).unwrap().contains('\u{1b}'));
+}
+
+#[test]
+fn help_lists_only_index() {
+    let out = atlas().arg("--help").output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("index"));
+    for other in ["query", "diff", "snapshot", "doctor", "mcp"] {
+        assert!(!text.contains(other), "{other}");
+    }
+}
+
+#[test]
+fn golden_write_check_and_mismatch() {
+    let e = env();
+    let golden = e.repo.parent().unwrap().join("golden");
+    let g = golden.to_str().unwrap();
+    let w = index(
+        &e,
+        &["--write-golden", "demo", "--golden-dir", g, "--quiet"],
+    );
+    assert_eq!(w.status.code(), Some(0), "{w:?}");
+    assert!(golden.join("demo.summary.toml").exists());
+    assert!(golden.join("demo.sample.txt").exists());
+    assert!(golden.join("demo.files.txt").exists());
+    let ok = index(
+        &e,
+        &["--check-golden", "demo", "--golden-dir", g, "--quiet"],
+    );
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    assert!(String::from_utf8_lossy(&ok.stdout).contains("match"));
+
+    fs::write(
+        e.repo.join("src/lib.rs"),
+        "pub fn a() {}\npub fn renamed() {}\n",
+    )
+    .unwrap();
+    let bad = index(
+        &e,
+        &["--check-golden", "demo", "--golden-dir", g, "--quiet"],
+    );
+    assert_eq!(bad.status.code(), Some(5), "{bad:?}");
+    let out = String::from_utf8_lossy(&bad.stdout);
+    assert!(
+        out.contains("MISMATCH") && out.contains("src/lib.rs"),
+        "{out}"
+    );
+
+    let missing = index(
+        &e,
+        &["--check-golden", "nope", "--golden-dir", g, "--quiet"],
+    );
+    assert_eq!(missing.status.code(), Some(1));
+    let both = index(&e, &["--check-golden", "a", "--write-golden", "b"]);
+    assert_eq!(both.status.code(), Some(2));
+}

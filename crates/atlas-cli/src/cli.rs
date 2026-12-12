@@ -1,0 +1,55 @@
+//! Argument types (SDD 18.7). Only commands that work are registered.
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser, Debug)]
+#[command(name = "atlas", version, about = "Atlas: a city map of your code")]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Command {
+    /// Build or refresh a repository's index without opening a window
+    Index(IndexArgs),
+}
+
+#[derive(clap::Args, Debug)]
+pub struct IndexArgs {
+    /// The repository folder (default: the current folder)
+    pub path: Option<PathBuf>,
+    /// Parse workers; 0 means the core count minus one
+    #[arg(long, default_value_t = 0)]
+    pub threads: usize,
+    /// Build a new index from scratch and swap it in
+    #[arg(long)]
+    pub rebuild: bool,
+    /// Print the summary as one JSON object on stdout and nothing else
+    #[arg(long)]
+    pub json: bool,
+    /// List files with parse problems
+    #[arg(long)]
+    pub problems: bool,
+    /// Write the deterministic text dump of the graph to this file
+    #[arg(long, value_name = "FILE")]
+    pub dump: Option<PathBuf>,
+    /// Compare the index with the committed golden snapshot NAME; exit 5 on a
+    /// mismatch (SDD 23.3)
+    #[arg(long, value_name = "NAME", conflicts_with = "write_golden")]
+    pub check_golden: Option<String>,
+    /// Write the golden snapshot NAME from this index; read the sample first
+    #[arg(long, value_name = "NAME")]
+    pub write_golden: Option<String>,
+    /// Folder of golden snapshots
+    #[arg(long, value_name = "DIR", default_value = "testdata/golden")]
+    pub golden_dir: PathBuf,
+    /// Cache folder root instead of the OS cache folder
+    #[arg(long, value_name = "DIR", env = "ATLAS_CACHE_DIR")]
+    pub cache_dir: Option<PathBuf>,
+    /// Print nothing but errors (and the summary on stdout)
+    #[arg(long, short)]
+    pub quiet: bool,
+}

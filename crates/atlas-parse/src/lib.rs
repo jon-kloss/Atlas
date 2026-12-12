@@ -7,13 +7,16 @@
 //! complexity or error graph yet. Project code is never executed (SDD 20):
 //! only the grammars compiled into this binary run.
 
+pub mod cache;
 mod driver;
 mod extract;
 pub mod highlight;
 pub mod lang;
 mod lines;
+mod problems;
 mod symbols;
 
+pub use cache::{CacheKey, MemoryCache, ParseCache};
 pub use driver::{
     LangStats, MAX_THREADS, ParseStats, default_threads, parse_all, parse_each, resolve_threads,
 };
@@ -22,6 +25,7 @@ pub use lang::{EXTRACT_FORMAT, LangSpec, Queries, ScopeName, language};
 pub use lines::{
     LineCounts, VERY_LARGE_LINES, count_lines, count_lines_plain, count_lines_unparsed,
 };
+pub use problems::{MAX_ERRORS_COUNTED, ParseProblem};
 pub use symbols::{FileParse, Span, Symbol};
 
 use std::ops::ControlFlow;
@@ -167,17 +171,27 @@ impl<'q> ThreadCtx<'q> {
         Some((tree, deadline))
     }
 
-    fn run(&mut self, lang: Lang, bytes: &[u8], mut on_symbol: impl FnMut(&[u8])) -> ParseOutput {
+    /// Parse and count; with `problems`, also find the syntax errors (a walk
+    /// of the error subtrees, only when the tree has one).
+    fn run(
+        &mut self,
+        lang: Lang,
+        bytes: &[u8],
+        problems: bool,
+        mut on_symbol: impl FnMut(&[u8]),
+    ) -> (ParseOutput, Option<ParseProblem>) {
         let mut out = ParseOutput {
             bytes: bytes.len() as u64,
             ..ParseOutput::default()
         };
         let queries = self.queries;
         let Some(support) = queries.get(lang) else {
-            return out;
+            let p = problems.then(|| problems::outcome_problem(&out)).flatten();
+            return (out, p);
         };
         let Some((tree, deadline)) = self.parse_tree(lang, bytes, &mut out) else {
-            return out;
+            let p = problems.then(|| problems::outcome_problem(&out)).flatten();
+            return (out, p);
         };
 
         let name = support.name_capture;
@@ -210,7 +224,14 @@ impl<'q> ThreadCtx<'q> {
             out.timed_out = true;
             out.symbols = 0;
         }
-        out
+        let problem = if !problems {
+            None
+        } else if out.timed_out {
+            Some(ParseProblem::TimedOut)
+        } else {
+            problems::syntax_errors(&tree, deadline)
+        };
+        (out, problem)
     }
 }
 
@@ -220,7 +241,7 @@ impl<'q> ThreadCtx<'q> {
 /// Files are bytes, not text: invalid UTF-8 is accepted. A language without a
 /// grammar returns `parsed: false`.
 pub fn parse_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> ParseOutput {
-    ctx.run(lang, bytes, |_| {})
+    ctx.run(lang, bytes, false, |_| {}).0
 }
 
 /// Like [`parse_file`] but also returns the symbol names found, in tree order.
@@ -231,7 +252,7 @@ pub fn parse_file_symbols(
     bytes: &[u8],
 ) -> (ParseOutput, Vec<String>) {
     let mut names = Vec::new();
-    let out = ctx.run(lang, bytes, |n| {
+    let (out, _) = ctx.run(lang, bytes, false, |n| {
         names.push(String::from_utf8_lossy(n).into_owned());
     });
     if out.timed_out {

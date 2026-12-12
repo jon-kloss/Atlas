@@ -13,7 +13,9 @@ use crate::stats::Stats;
 /// Version of the report schema.
 ///
 /// 2 (#12): `Verdict::Inconclusive` and `Measurement::error`.
-pub const SCHEMA_VERSION: u32 = 2;
+/// 3 (#228): `Report::render`, the render quality, device capabilities and
+/// target memory of frame reports. Older reports read with `render` absent.
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// One benchmark report: one suite on one host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,6 +28,11 @@ pub struct Report {
     pub started_utc: String,
     pub host: HostInfo,
     pub gpu: Option<GpuInfo>,
+    /// Render quality in force, device capabilities and target memory (#228).
+    /// Only frame, shell-frame and webmap-frame reports carry it; reports
+    /// from before it read as `None`: the M0 path, quality unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render: Option<RenderInfo>,
     /// Suite parameters (scale, seed, and so on).
     pub params: serde_json::Value,
     pub measurements: Vec<Measurement>,
@@ -59,6 +66,53 @@ pub struct GpuInfo {
     pub present_mode: String,
     pub surface_width: u32,
     pub surface_height: u32,
+}
+
+/// What the adapter offers, as plain values (`RenderCaps` of atlas-render).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapsInfo {
+    pub hdr: bool,
+    pub msaa4: bool,
+    pub msaa4_ldr: bool,
+}
+
+/// The render quality a frame report was measured at (#228).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenderInfo {
+    /// Anti-aliasing in force after reduction to the device: `off` or
+    /// `msaa4`, as the renderer names it.
+    pub aa: String,
+    /// Samples per pixel of the scene pass.
+    pub samples: u32,
+    /// The scene drew into an HDR target and was tone mapped.
+    pub hdr: bool,
+    pub caps: CapsInfo,
+    /// Bytes of scene targets at the surface size, beyond the output.
+    pub target_bytes: u64,
+    /// The quality asked for (`--quality`), as a label like `quality_label`
+    /// gives, when it differs from what is in force: the device reduced it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduced_from: Option<String>,
+}
+
+/// `hdr+msaa4`, `hdr`, `ldr+msaa4` or `ldr`: `ldr` is the M0 path without
+/// anti-aliasing.
+#[must_use]
+pub fn quality_label(aa: &str, hdr: bool) -> String {
+    let base = if hdr { "hdr" } else { "ldr" };
+    if aa == "off" {
+        base.to_string()
+    } else {
+        format!("{base}+{aa}")
+    }
+}
+
+impl RenderInfo {
+    /// The label of the quality in force.
+    #[must_use]
+    pub fn label(&self) -> String {
+        quality_label(&self.aa, self.hdr)
+    }
 }
 
 /// One measured value.
@@ -240,6 +294,7 @@ impl Report {
             started_utc,
             host: HostInfo::collect(),
             gpu: None,
+            render: None,
             params: serde_json::Value::Object(Default::default()),
             measurements: Vec::new(),
             notes,
@@ -569,6 +624,43 @@ mod tests {
         assert_eq!(r.schema_version, 1);
         assert_eq!(r.measurements[0].error, None);
         assert_eq!(r.measurements[0].verdict, Verdict::Pass);
+    }
+
+    #[test]
+    fn render_facts_round_trip_and_old_reports_read_without_them() {
+        let mut r = Report::new("unit", "lbl", "abc");
+        assert!(r.render.is_none());
+        let plain = r.to_json().unwrap();
+        assert!(!plain.contains("\"render\""), "absent stays absent");
+        let back: Report = serde_json::from_str(&plain).unwrap();
+        assert_eq!(back.render, None);
+        r.render = Some(RenderInfo {
+            aa: "msaa4".into(),
+            samples: 4,
+            hdr: true,
+            caps: CapsInfo {
+                hdr: true,
+                msaa4: true,
+                msaa4_ldr: false,
+            },
+            target_bytes: 123_456_789,
+            reduced_from: None,
+        });
+        let back: Report = serde_json::from_str(&r.to_json().unwrap()).unwrap();
+        assert_eq!(back, r);
+        assert_eq!(back.render.as_ref().unwrap().label(), "hdr+msaa4");
+        // A reduced run keeps what was asked for.
+        r.render.as_mut().unwrap().reduced_from = Some("ldr".into());
+        let back: Report = serde_json::from_str(&r.to_json().unwrap()).unwrap();
+        assert_eq!(back.render.unwrap().reduced_from.as_deref(), Some("ldr"));
+    }
+
+    #[test]
+    fn labels() {
+        assert_eq!(quality_label("off", false), "ldr");
+        assert_eq!(quality_label("off", true), "hdr");
+        assert_eq!(quality_label("msaa4", false), "ldr+msaa4");
+        assert_eq!(quality_label("msaa4", true), "hdr+msaa4");
     }
 
     #[test]

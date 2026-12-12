@@ -32,6 +32,9 @@ export const test = base.extend<{
       page.on("response", (r) => {
         if (r.status() >= 400) problems.list.push(`HTTP ${r.status()}: ${r.url()}`);
       });
+      // Full Chromium asks for /favicon.ico, the headless shell does not; the
+      // page has none, so answer it rather than count a 404.
+      await page.route("**/favicon.ico", (r) => r.fulfill({ status: 204 }));
       await use(problems);
       expect(problems.list, "console errors and failed requests").toEqual([]);
     },
