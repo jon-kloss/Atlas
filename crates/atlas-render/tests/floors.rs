@@ -87,7 +87,24 @@ fn building(
     strip: u32,
     distance: f64,
 ) -> (MapCamera, Vec<BuildingBatch>) {
-    let grey = pack_rgba(120, 130, 150, 255);
+    coloured(
+        renderer,
+        shape,
+        pack_rgba(120, 130, 150, 255),
+        strip,
+        distance,
+    )
+}
+
+/// One building of `shape` in `color`, otherwise as [`tower`].
+fn coloured(
+    renderer: &mut Renderer,
+    shape: Shape,
+    color: u32,
+    strip: u32,
+    distance: f64,
+) -> (MapCamera, Vec<BuildingBatch>) {
+    let grey = color;
     let buffer = renderer.upload_instances(&[BuildingInstance {
         local_xy: [0.0, 0.0],
         footprint: FOOTPRINT,
@@ -223,6 +240,83 @@ fn check_boundaries(renderer: &mut Renderer, shape: Shape) {
             .fold((f64::MAX, 0f64), |(a, b), &l| (a.min(l), b.max(l)));
         assert!(hi - lo < 3.0, "no boundary expected at {v}: {around:?}");
     }
+}
+
+/// The eight district colours (`atlas_scene::data`, Okabe-Ito) and the
+/// grey of the other tests.
+const FACADE_COLOURS: [[u8; 3]; 9] = [
+    [0xE6, 0x9F, 0x00],
+    [0x56, 0xB4, 0xE9],
+    [0x00, 0x9E, 0x73],
+    [0xF0, 0xE4, 0x42],
+    [0x00, 0x72, 0xB2],
+    [0xD5, 0x5E, 0x00],
+    [0xCC, 0x79, 0xA7],
+    [0x9A, 0xA3, 0xB2],
+    [120, 130, 150],
+];
+
+/// Bug #220: band lines must stay visible on the darkest facade, the wall
+/// the sun does not reach, in both themes and every district colour. The
+/// line's output luma over its band's is at most `NORMAL_RATIO` (class
+/// lines `CLASS_RATIO`), and the line is at least `MIN_STEP` sRGB levels
+/// darker, so a tone curve that crushes Night's dark glass fails here.
+/// Measured on lavapipe at the time of writing: Night ratios 0.60 to 0.66
+/// (class 0.37 to 0.44), steps 15.5 and up; Blueprint 0.69 (class 0.16 to
+/// 0.21).
+#[test]
+fn band_lines_keep_their_contrast_on_the_unlit_wall_in_both_themes() {
+    const NORMAL_RATIO: f64 = 0.75;
+    const CLASS_RATIO: f64 = 0.55;
+    const MIN_STEP: f64 = 10.0;
+    let _gpu = common::gpu_lock();
+    let Some(mut renderer) = renderer_or_skip() else {
+        return;
+    };
+    // Boundaries at 0.25 (above a class: heavy), 0.5 and 0.75 (normal).
+    let words = strip_words(&[0.25, 0.25, 0.25, 0.25], &[0, CLASS_BREAK, 0, 0]);
+    renderer.write_floors(OFFSET, &words);
+    let mut failures = Vec::new();
+    for theme in [Theme::night(), Theme::blueprint()] {
+        renderer.set_theme(&theme);
+        for [r, g, b] in FACADE_COLOURS {
+            let (camera, batches) = coloured(
+                &mut renderer,
+                Shape::Tower,
+                pack_rgba(r, g, b, 255),
+                strip_ref(OFFSET, 4),
+                60.0,
+            );
+            renderer.set_floors_factor(1.0);
+            let px = draw(&mut renderer, &camera, &batches);
+            let x = wall_column(&camera);
+            for (v, max_ratio) in [
+                (0.25, CLASS_RATIO),
+                (0.5, NORMAL_RATIO),
+                (0.75, NORMAL_RATIO),
+            ] {
+                let y = row_at(&camera, v);
+                let line = (y as usize - 4..=y as usize + 4)
+                    .map(|row| luma(&px, x, row))
+                    .fold(f64::MAX, f64::min);
+                let band = luma(&px, x, (y + 8.0) as usize);
+                let ratio = line / band;
+                println!(
+                    "{:?} #{r:02X}{g:02X}{b:02X} boundary {v}: line {line:.1}, band {band:.1}, ratio {ratio:.2}, step {:.1}",
+                    theme.id,
+                    band - line
+                );
+                if ratio > max_ratio || band - line < MIN_STEP {
+                    failures.push(format!(
+                        "{:?} #{r:02X}{g:02X}{b:02X} at {v}: ratio {ratio:.2} (max {max_ratio}), step {:.1} (min {MIN_STEP})",
+                        theme.id,
+                        band - line
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "band lines too faint: {failures:#?}");
 }
 
 #[test]
