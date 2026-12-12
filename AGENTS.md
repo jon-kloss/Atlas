@@ -39,6 +39,7 @@ crates/
   atlas-adapt         framework adapters
   atlas-git           history, blame, churn, renames
   atlas-graph         SQLite store and graph queries
+  atlas-index         cold index pipeline: walk, units, parse, store, progress events
   atlas-layout        grid packing, rules for change, lock file, ground tiles
   atlas-scene         graph + layout + lens -> instance buffers, labels, ribbons
   atlas-render        wgpu renderer
@@ -75,6 +76,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Renderer viewer | `cargo run -p atlas-render --example viewer --release [-- --no-vsync --buildings N --seed S --frame-cap 30\|60\|display --reduced-motion]` (needs a GPU and a display; T switches theme, L switches lens, 2 switches between 3D and 2D, M cycles quality: HDR with MSAA, HDR, MSAA, off) | yes |
 | Text atlas bake | `cargo run --release -p atlas-fontbake [-- --fonts <dir> --out <dir>]` (rewrites `crates/atlas-render/assets/text/` from `assets/fonts/`; run only when the fonts, glyph set or bake settings change) | yes |
 | File walk | `cargo run --release -p atlas-walk --example walk -- <folder>` | yes |
+| File watcher | `cargo run --release -p atlas-walk --example watch -- <folder> [--poll] [--measure N]` (prints each batch of changes; `--poll` uses the polling backend; `--measure N` times save-to-batch over N writes) | yes |
 | Units and containment | `cargo run --release -p atlas-walk --example units -- <folder>` (units found from manifests, then counts of units, modules and files) | yes |
 | Generated and vendored report | `cargo run --release -p atlas-walk --example detect_report -- <folder> [--list N]` (counts of generated, minified and vendored files, vendored folders, and sample generated paths) | yes |
 | Git info | `cargo run -p atlas-git --example info -- <folder>` (repository state as Atlas reads it; desktop only, not WebAssembly) | yes |
@@ -83,12 +85,17 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Live layout change timing | `cargo run --release -p atlas-layout --example live_change -- [--files N] [--changes N] [--batches N] [--batch-size N] [--seed S] [--growth annex\|sdd\|push\|parent\|hybrid:N] [--rule3 hold\|sdd\|nudge]` (defaults 1,000,000 files, 20,000 single changes, 20 batches of 1,000, growth annex and rule 3 hold, which are SDD 4.3 rules 4 and 3; the other rules are spike #178 research; prints per-kind median, p99 and max in µs, rows for changes that relocated a container or grew the city, batch timing, resident memory on Linux, and annex and held counts) | yes |
 | Replay stability (synthetic) | `cargo run --release -p atlas-layout --example replay -- [--files N] [--commits N] [--seed S] [--window N]` (defaults 20,000 files, 500 commits, seed 1, window 100; report on stdout, timings on stderr; prints the every-move share and the gate share, which leaves out files the commits move to another directory, and judges the gate share) | yes |
 | Replay rules (spike #178) | `cargo run --release -p atlas-layout --example replay_rules -- (--history FILE \| --synthetic [--files N] [--commits N] [--seed S]) [--rules sdd,push,parent,annex,hybrid:N] [--slack 112,125,150] [--rule3 sdd,nudge,hold] [--window N] [--twice]` (candidate growth rules against the stability budget; histories from `python3 -I docs/research/layout-stability/git_history.py <repo> --commits N`; all tables: `docs/research/layout-stability/run.sh`) | yes |
+| Lock file timing | `cargo test --release -p atlas-layout --test lock -- --ignored --nocapture` (serialise and parse about 1,000,000 plots); the golden lock file is rewritten with `ATLAS_BLESS=1 cargo test -p atlas-layout --test lock golden_file` | yes |
+| Determinism suite | `cargo test -p atlas-layout --test determinism` (golden lock files compared as bytes; regenerate them with `ATLAS_BLESS=1`, and explain any blessed difference in the pull request; fixtures come from `python3 -I crates/atlas-layout/tests/fixtures/determinism/gen.py`) | yes |
 | Lens set timing | `cargo test --release -p atlas-scene --test lens -- --ignored --nocapture` (time to build a lens set for 1,000,000 files) | yes |
-| Scene worker update timing | `cargo test --release -p atlas-scene --test worker -- --ignored --nocapture` (full build and a one-file update on 100,000 buildings) | yes |
+| Scene worker update timing | `cargo test --release -p atlas-scene --test worker -- --ignored --nocapture --test-threads=1` (full build, one-file update, and edit, lens value, add and remove cases at 100,000 and 1,000,000 buildings: time, megabytes written, chunks rebuilt) | yes |
+| Chunk equivalence | `cargo test --release -p atlas-scene --test chunks -- --ignored --nocapture` (chunked scene against a frozen copy of the M0 scene, and select time against it, up to 1,000,000 buildings) | yes |
 | Zoom probe timing | `cargo test --release -p atlas-scene --test zoom -- --ignored --nocapture` (cost of the zoom-level probe per frame over the scripted path on 1,000,000 buildings) | yes |
 | Floor table size | `cargo test --release -p atlas-scene --test floors -- --ignored --nocapture` (floor strip table size and build time at 1,000,000 files) | yes |
 | Graph memory measurements | `cargo test --release -p atlas-graph --test memory -- --ignored --nocapture --test-threads=1` (load time and heap of the in-memory graph at 100,000 and 1,000,000 files) | yes |
+| Cold index | `cargo run --release -p atlas-index --example index -- <folder> [--threads N] [--store FILE] [--dump FILE]` (walks, finds units, counts lines, extracts symbols and writes the graph store; prints stage timings, store row counts, index size against source size and peak memory; `--dump` writes the deterministic text dump) | yes |
 | Symbol outline | `cargo run --release -p atlas-parse --example symbols -- <file-or-folder> [--threads N]` (outline of one file, or extraction totals for a folder) | yes |
+| Highlight a file | `cargo run --release -p atlas-parse --example highlight -- <file>` (highlight class counts and timing for one file; reports the skip reason for files over the limits) | yes |
 | Line counts over test repos | `cargo test --release -p atlas-parse --test lines -- --ignored --nocapture` with `ATLAS_TEST_REPOS` set (checks total = blank + comment + code on tokio, django and excalidraw, and extraction time with and without counting) | yes |
 | Test repositories | `cargo run --release -p atlas-testrepos -- fetch [name...] [--all] [--dir <path>] [--history <N\|full>]`; also `list`, `verify-pins`. Manifest: `testdata/repos.toml`; its `history` key sets the default depth (2500 for excalidraw, django, tokio, ripgrep; linux and chromium stay at depth 1). Default folder: `$ATLAS_TEST_REPOS`, else the OS cache folder; never inside the repo | yes |
 | Web layer (`ui/`) | `pnpm --dir ui install --frozen-lockfile`, then `pnpm --dir ui build` (type-check and build into `ui/dist`) | yes |

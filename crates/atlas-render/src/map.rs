@@ -1,6 +1,7 @@
 //! [`MapRenderer`]: scene in, frame out (#106).
 //!
-//! One type holds the GPU buffer of every scene array ([`ArrayId`]),
+//! One type holds the GPU buffer of every scene array ([`ArrayId`]: one
+//! kind of one chunk, #102),
 //! applies [`DiffBatch`]es from the scene worker between frames (SDD 18.6:
 //! the frame loop never waits for the worker), runs tile selection against
 //! the current [`SceneSnapshot`] within the caps (SDD 18.5, 19, decision
@@ -12,8 +13,10 @@
 //! belong to the same scene version.
 
 use atlas_scene::record::{BLOCK_RECORD_BYTES, BUILDING_RECORD_BYTES, LENS_ENTRY_BYTES};
+use std::collections::{BTreeMap, BTreeSet};
+
 use atlas_scene::{
-    ARRAY_COUNT, ApplyError, ArrayId, BatchKind, Caps, DiffBatch, LodParams, SceneData, SceneDiff,
+    ApplyError, ArrayId, ArrayKind, BatchKind, Caps, DiffBatch, LodParams, SceneData, SceneDiff,
     SceneSnapshot, SceneStage, Selection, SelectionStats, Shape, Slot, View, ViewProjection,
     ZoomLevel, ZoomProbe, ZoomState, opening_level, probe, select_faded,
 };
@@ -92,7 +95,8 @@ impl GpuArray {
 /// Scene in, frame out: the GPU side of the map.
 pub struct MapRenderer {
     renderer: Renderer,
-    arrays: [GpuArray; ARRAY_COUNT],
+    /// Every array held; an array replaced with nothing is freed.
+    arrays: BTreeMap<ArrayId, GpuArray>,
     snapshot: Option<SceneSnapshot>,
     version: u64,
     stage: Option<SceneStage>,
@@ -136,27 +140,33 @@ impl std::fmt::Debug for MapRenderer {
 }
 
 fn role(array: ArrayId) -> Option<BlockRole> {
-    match array {
-        ArrayId::Buildings(_) => None,
-        ArrayId::ModuleBlocks | ArrayId::DistrictBlocks | ArrayId::RegionBlocks => {
+    match array.kind {
+        ArrayKind::Buildings(_) => None,
+        ArrayKind::ModuleBlocks | ArrayKind::DistrictBlocks | ArrayKind::RegionBlocks => {
             Some(BlockRole::Merged)
         }
-        ArrayId::DistrictPlates | ArrayId::ModulePlates | ArrayId::RegionPlates => {
+        ArrayKind::DistrictPlates | ArrayKind::ModulePlates | ArrayKind::RegionPlates => {
             Some(BlockRole::Plate)
         }
     }
 }
 
-fn array_of(kind: BatchKind) -> ArrayId {
-    match kind {
-        BatchKind::Buildings(shape) => ArrayId::Buildings(shape),
-        BatchKind::ModuleBlocks => ArrayId::ModuleBlocks,
-        BatchKind::DistrictBlocks => ArrayId::DistrictBlocks,
-        BatchKind::DistrictPlates => ArrayId::DistrictPlates,
-        BatchKind::ModulePlates => ArrayId::ModulePlates,
-        BatchKind::RegionBlocks => ArrayId::RegionBlocks,
-        BatchKind::RegionPlates => ArrayId::RegionPlates,
-    }
+/// Whether two scenes have the same tile tree: the same tiles in the same
+/// places, so a selection over one names the same tiles in the other.
+fn same_tiles(a: &SceneData, b: &SceneData) -> bool {
+    a.tiles.len() == b.tiles.len()
+        && a.tiles.iter().zip(&b.tiles).all(|(x, y)| {
+            x.rect == y.rect
+                && x.depth == y.depth
+                && x.parent == y.parent
+                && x.first_child == y.first_child
+                && x.child_count == y.child_count
+        })
+}
+
+/// The array a batch draws from.
+fn array_of(b: &atlas_scene::SceneBatch) -> ArrayId {
+    ArrayId::new(b.chunk, ArrayKind::from(b.kind))
 }
 
 const fn slot_blend(slot: Slot) -> f32 {
@@ -173,7 +183,7 @@ impl MapRenderer {
     pub fn new(renderer: Renderer) -> Self {
         Self {
             renderer,
-            arrays: Default::default(),
+            arrays: BTreeMap::new(),
             snapshot: None,
             version: 0,
             stage: None,
@@ -270,13 +280,18 @@ impl MapRenderer {
     /// Records in `array` as the GPU holds it.
     #[must_use]
     pub fn array_len(&self, array: ArrayId) -> usize {
-        self.arrays[array.index()].len(array)
+        self.arrays.get(&array).map_or(0, |a| a.len(array))
     }
 
     /// Bytes of `array` as the GPU holds it.
     #[must_use]
     pub fn array_bytes(&self, array: ArrayId) -> &[u8] {
-        &self.arrays[array.index()].bytes
+        self.arrays.get(&array).map_or(&[], |a| a.bytes.as_slice())
+    }
+
+    /// Every array the map holds, in order.
+    pub fn arrays(&self) -> impl Iterator<Item = ArrayId> + '_ {
+        self.arrays.keys().copied()
     }
 
     /// Bytes of every instance array on the GPU (40 per building record, 36
@@ -284,7 +299,7 @@ impl MapRenderer {
     /// renderer uploads for an empty array.
     #[must_use]
     pub fn instance_bytes(&self) -> u64 {
-        self.arrays.iter().map(|a| a.bytes.len() as u64).sum()
+        self.arrays.values().map(|a| a.bytes.len() as u64).sum()
     }
 
     /// Zoom level in force (SDD 4.2): the view is measured with each
@@ -323,11 +338,10 @@ impl MapRenderer {
     /// Empties the map: every buffer freed, version 0, no snapshot. The
     /// next batch may start again from version 1.
     pub fn clear(&mut self) {
-        for a in &mut self.arrays {
+        for (_, mut a) in std::mem::take(&mut self.arrays) {
             if let Some(id) = a.id.take() {
                 self.renderer.remove_instances(id);
             }
-            a.bytes = Vec::new();
         }
         self.snapshot = None;
         self.version = 0;
@@ -357,15 +371,18 @@ impl MapRenderer {
                 got: batch.version,
             });
         }
-        let mut lens: [usize; ARRAY_COUNT] =
-            std::array::from_fn(|i| self.arrays[i].len(ArrayId::ALL[i]));
+        // Lengths after the diffs so far, where they differ from now.
+        let mut lens: BTreeMap<ArrayId, usize> = BTreeMap::new();
+        let len = |lens: &BTreeMap<ArrayId, usize>, a: ArrayId| {
+            lens.get(&a).copied().unwrap_or_else(|| self.array_len(a))
+        };
         for d in &batch.diffs {
             match d {
                 SceneDiff::Replace { array, bytes, len } => {
                     if bytes.len() != *len as usize * array.record_bytes() {
                         return Err(ApplyError::BadReplace { array: *array });
                     }
-                    lens[array.index()] = *len as usize;
+                    lens.insert(*array, *len as usize);
                 }
                 SceneDiff::Write {
                     array,
@@ -374,12 +391,12 @@ impl MapRenderer {
                 } => {
                     let rb = array.record_bytes();
                     let end = *offset as usize + bytes.len() / rb;
-                    if !bytes.len().is_multiple_of(rb) || end > lens[array.index()] {
+                    if !bytes.len().is_multiple_of(rb) || end > len(&lens, *array) {
                         return Err(ApplyError::BadWrite { array: *array });
                     }
                 }
                 SceneDiff::LensSet { array, bytes, .. } => {
-                    if array.is_plate() || bytes.len() != lens[array.index()] * LENS_ENTRY_BYTES {
+                    if array.is_plate() || bytes.len() != len(&lens, *array) * LENS_ENTRY_BYTES {
                         return Err(ApplyError::BadLensSet { array: *array });
                     }
                 }
@@ -408,32 +425,43 @@ impl MapRenderer {
     pub fn apply(&mut self, batch: &DiffBatch, now_ms: f64) -> Result<(), ApplyError> {
         self.check(batch)?;
         self.clock_ms = now_ms;
-        let mut rewrite = [false; ARRAY_COUNT];
+        // Arrays whose CPU copy changed by lens sets: written whole once at
+        // the end.
+        let mut rewrite: BTreeSet<ArrayId> = BTreeSet::new();
         for d in &batch.diffs {
             match d {
                 SceneDiff::Replace { array, bytes, .. } => {
+                    rewrite.remove(array);
+                    if bytes.is_empty() {
+                        // A chunk that is gone, or an array left empty.
+                        if let Some(old) = self.arrays.remove(array).and_then(|a| a.id) {
+                            self.renderer.remove_instances(old);
+                        }
+                        continue;
+                    }
                     let new = match role(*array) {
                         None => self.renderer.upload_building_bytes(bytes),
                         Some(r) => self.renderer.upload_block_bytes(bytes, r),
                     }
                     .expect("checked: whole records");
-                    let a = &mut self.arrays[array.index()];
+                    let a = self.arrays.entry(*array).or_default();
                     if let Some(old) = a.id.replace(new) {
                         self.renderer.remove_instances(old);
                     }
                     a.bytes.clear();
                     a.bytes.extend_from_slice(bytes);
-                    rewrite[array.index()] = false;
                 }
                 SceneDiff::Write {
                     array,
                     offset,
                     bytes,
                 } => {
-                    let a = &mut self.arrays[array.index()];
+                    let Some(a) = self.arrays.get_mut(array) else {
+                        continue;
+                    };
                     let start = *offset as usize * array.record_bytes();
                     a.bytes[start..start + bytes.len()].copy_from_slice(bytes);
-                    if !rewrite[array.index()]
+                    if !rewrite.contains(array)
                         && let Some(id) = a.id
                     {
                         self.renderer.write_record_bytes(id, *offset, bytes);
@@ -442,7 +470,9 @@ impl MapRenderer {
                 SceneDiff::LensSet { slot, array, bytes } => {
                     let (h, c) = array.slot_offsets(*slot);
                     let rb = array.record_bytes();
-                    let a = &mut self.arrays[array.index()];
+                    let Some(a) = self.arrays.get_mut(array) else {
+                        continue;
+                    };
                     for (rec, e) in a
                         .bytes
                         .chunks_exact_mut(rb)
@@ -451,7 +481,7 @@ impl MapRenderer {
                         rec[h..h + 4].copy_from_slice(&e[0..4]);
                         rec[c..c + 4].copy_from_slice(&e[4..8]);
                     }
-                    rewrite[array.index()] = true;
+                    rewrite.insert(*array);
                 }
                 SceneDiff::Show { slot } => {
                     let to = slot_blend(*slot);
@@ -472,15 +502,24 @@ impl MapRenderer {
                         }
                         self.follow_floors(now_ms);
                     }
+                    // Hysteresis and fades carry over only to the same tile
+                    // tree: an update that rebuilt chunks without changing
+                    // any tile keeps them (#102); another tree would be
+                    // wrong.
+                    let same = self
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|old| same_tiles(&old.data, &s.data));
+                    if !same {
+                        self.previous = None;
+                    }
                     self.snapshot = Some(s.clone());
-                    // Hysteresis from another tile tree would be wrong.
-                    self.previous = None;
                 }
                 SceneDiff::Stage(s) => self.stage = Some(*s),
             }
         }
-        for (i, a) in self.arrays.iter().enumerate() {
-            if rewrite[i]
+        for array in rewrite {
+            if let Some(a) = self.arrays.get(&array)
                 && let Some(id) = a.id
             {
                 self.renderer.write_record_bytes(id, 0, &a.bytes);
@@ -551,20 +590,25 @@ impl MapRenderer {
                     };
                     let arrays = &self.arrays;
                     let data: &SceneData = &s.data;
-                    let height = |shape: Shape, i: u32| {
-                        let array = ArrayId::Buildings(shape);
+                    let height = |chunk: u32, shape: Shape, i: u32| {
+                        let array = ArrayId::new(chunk, ArrayKind::Buildings(shape));
                         let at = i as usize * BUILDING_RECORD_BYTES + array.slot_offsets(slot).0;
-                        arrays[array.index()]
-                            .bytes
-                            .get(at..at + 4)
-                            .map_or(data.buildings[shape.index()][i as usize].height, |b| {
-                                f32::from_le_bytes([b[0], b[1], b[2], b[3]])
-                            })
+                        arrays
+                            .get(&array)
+                            .and_then(|a| a.bytes.get(at..at + 4))
+                            .map_or_else(
+                                || {
+                                    data.chunk_index(chunk).map_or(0.0, |c| {
+                                        data.buildings(c as u32, shape)[i as usize].height
+                                    })
+                                },
+                                |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                            )
                     };
                     self.zoom_probe = Some(probe(data, &view, &sel, height));
                 }
                 for b in sel.plates.iter().chain(&sel.batches) {
-                    let Some(buffer) = self.arrays[array_of(b.kind).index()].id else {
+                    let Some(buffer) = self.arrays.get(&array_of(b)).and_then(|a| a.id) else {
                         continue;
                     };
                     self.batches.push(BuildingBatch {
@@ -641,9 +685,10 @@ impl MapRenderer {
                 .iter()
                 .chain(&s.batches)
                 .filter(|b| {
-                    let a = array_of(b.kind);
-                    b.range.end as usize > self.arrays[a.index()].len(a)
-                        || self.arrays[a.index()].id.is_none()
+                    let a = array_of(b);
+                    self.arrays
+                        .get(&a)
+                        .is_none_or(|g| b.range.end as usize > g.len(a) || g.id.is_none())
                 })
                 .count()
         }) as u32;

@@ -9,13 +9,16 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use atlas_core::NodeId;
-use atlas_layout::{BatchReport, City, Moved, SyntheticParams, TileTree, generate};
+use std::collections::BTreeMap;
+
+use atlas_layout::{BatchReport, City, Moved, SyntheticParams, generate};
 use atlas_scene::record::{BUILDING_RECORD_BYTES, building};
 use atlas_scene::{
-    ArrayId, BLEND_MS, BuildingFlags, Caps, ColourSource, DiffBatch, LensColour, LensId, LensInput,
-    LensPlan, LensSet, LensValues, LodParams, PULSE_MS, SceneData, SceneDiff, SceneInput,
-    SceneModel, SceneMsg, SceneSource, SceneStage, SceneWorker, Slot, ThemeRamps, WorkerConfig,
-    build_lens_set, diff_channel, encode_scene, select, synthetic_input, synthetic_unit_count,
+    ArrayId, ArrayKind, BLEND_MS, BuildingFlags, Caps, ColourSource, DiffBatch, LensColour, LensId,
+    LensInput, LensPlan, LensSet, LensValues, LodParams, PULSE_MS, SceneData, SceneDiff,
+    SceneInput, SceneModel, SceneMsg, SceneSource, SceneStage, SceneWorker, Slot, TOP_CHUNK,
+    ThemeRamps, WorkerConfig, build_lens_set, diff_channel, encode_scene, select, synthetic_input,
+    synthetic_unit_count,
 };
 
 const LEAF: u32 = 64;
@@ -66,7 +69,7 @@ fn structure_lens(src: &SceneSource, seed: u64) -> LensInput {
 /// worker.
 fn direct(src: &SceneSource) -> SceneData {
     let input = SceneInput::new(&src.city, &src.files, src.unit_count);
-    SceneData::build(&input, TileTree::build(&src.city, LEAF))
+    SceneData::build(&input, LEAF)
 }
 
 fn direct_set(src: &SceneSource, data: &SceneData, lens: &LensInput) -> LensSet {
@@ -89,15 +92,25 @@ fn apply_all(model: &mut SceneModel, batches: &[DiffBatch]) {
     }
 }
 
-fn assert_arrays(model: &SceneModel, want: &[Vec<u8>]) {
-    for a in ArrayId::ALL {
+fn assert_arrays(model: &SceneModel, want: &BTreeMap<ArrayId, Vec<u8>>) {
+    for a in model.arrays.keys().chain(want.keys()) {
+        let w = want.get(a).map_or(&[][..], Vec::as_slice);
         assert!(
-            model.bytes(a) == want[a.index()].as_slice(),
+            model.bytes(*a) == w,
             "{a:?}: {} bytes, want {}",
-            model.bytes(a).len(),
-            want[a.index()].len()
+            model.bytes(*a).len(),
+            w.len()
         );
     }
+}
+
+/// Every building array the model holds of `shape`.
+fn shape_arrays(m: &SceneModel, shape: atlas_scene::Shape) -> Vec<ArrayId> {
+    m.arrays
+        .keys()
+        .copied()
+        .filter(|a| a.kind == ArrayKind::Buildings(shape))
+        .collect()
 }
 
 fn build_msg(v: u64, src: &SceneSource, lens: Option<LensInput>) -> SceneMsg {
@@ -136,7 +149,8 @@ fn build_replays_to_the_direct_build() {
     // The snapshot is the same scene as the direct build.
     let snap = m.snapshot.as_ref().unwrap();
     assert_eq!(snap.data.nodes, data.nodes);
-    assert_eq!(snap.data.tree, data.tree);
+    assert_eq!(snap.data.tiles, data.tiles);
+    assert_eq!(snap.data.chunks, data.chunks);
 
     // With a lens, both slots hold it.
     let lens = structure_lens(&src, 9);
@@ -164,7 +178,7 @@ fn assert_drawable(m: &SceneModel, extent: (u32, u32)) {
             None,
         );
         for b in sel.batches.iter().chain(&sel.plates) {
-            let array = ArrayId::from(b.kind);
+            let array = ArrayId::new(b.chunk, ArrayKind::from(b.kind));
             assert!(
                 b.range.end as usize <= m.len(array),
                 "{array:?} {:?} past {} at {:?}",
@@ -203,25 +217,29 @@ fn stages_arrive_in_order_and_each_is_drawable() {
     // Ground holds plates only; plots are flat; buildings stand at height 1.
     let mut m = SceneModel::default();
     m.apply(&batches[0]).unwrap();
-    assert!(m.len(ArrayId::DistrictPlates) > 0 && m.len(ArrayId::ModulePlates) > 0);
-    assert_eq!(m.len(ArrayId::Buildings(atlas_scene::Shape::Tower)), 0);
-    let height_a = |m: &SceneModel, a: ArrayId| -> Vec<f32> {
-        m.bytes(a)
-            .as_chunks::<BUILDING_RECORD_BYTES>()
-            .0
-            .iter()
-            .map(|r| f32::from_le_bytes(r[building::HEIGHT_A..][..4].try_into().unwrap()))
+    assert!(
+        m.len(ArrayId::top(ArrayKind::DistrictPlates)) > 0
+            && m.len(ArrayId::top(ArrayKind::ModulePlates)) > 0
+    );
+    assert!(shape_arrays(&m, atlas_scene::Shape::Tower).is_empty());
+    let height_a = |m: &SceneModel| -> Vec<f32> {
+        shape_arrays(m, atlas_scene::Shape::Tower)
+            .into_iter()
+            .flat_map(|a| {
+                m.bytes(a)
+                    .as_chunks::<BUILDING_RECORD_BYTES>()
+                    .0
+                    .iter()
+                    .map(|r| f32::from_le_bytes(r[building::HEIGHT_A..][..4].try_into().unwrap()))
+                    .collect::<Vec<_>>()
+            })
             .collect()
     };
-    let tower = ArrayId::Buildings(atlas_scene::Shape::Tower);
     m.apply(&batches[1]).unwrap();
-    assert!(
-        height_a(&m, tower)
-            .iter()
-            .all(|&h| h == atlas_scene::FLAT_HEIGHT)
-    );
+    let h = height_a(&m);
+    assert!(!h.is_empty() && h.iter().all(|&h| h == atlas_scene::FLAT_HEIGHT));
     m.apply(&batches[2]).unwrap();
-    assert!(height_a(&m, tower).iter().all(|&h| h == 1.0));
+    assert!(height_a(&m).iter().all(|&h| h == 1.0));
 
     // A build can stop at a stage and be measured later.
     let mut w = worker();
@@ -297,7 +315,7 @@ fn a_switch_during_a_blend_waits_for_it_to_end() {
     assert_eq!(m.shown, Some(Slot::A));
     assert_arrays(&m, &encode_scene(&data, [Some(&a_set), Some(&z_set)]));
     // Slot B (shown during the blend) was never touched.
-    for a in ArrayId::ALL {
+    for &a in m.arrays.keys() {
         let (h, c) = a.slot_offsets(Slot::B);
         let rb = a.record_bytes();
         for (x, y) in m
@@ -324,12 +342,11 @@ fn with_height(src: &SceneSource, f: usize, height: f32) -> SceneSource {
 }
 
 fn flags_of(m: &SceneModel, file: u32) -> u32 {
-    for s in atlas_scene::Shape::ALL {
-        for r in m
-            .bytes(ArrayId::Buildings(s))
-            .as_chunks::<BUILDING_RECORD_BYTES>()
-            .0
-        {
+    for (a, bytes) in &m.arrays {
+        if !matches!(a.kind, ArrayKind::Buildings(_)) {
+            continue;
+        }
+        for r in bytes.as_chunks::<BUILDING_RECORD_BYTES>().0 {
             let id = u32::from_le_bytes(r[building::ID..][..4].try_into().unwrap());
             if id == file + 1 {
                 return u32::from_le_bytes(r[building::FLAGS..][..4].try_into().unwrap());
@@ -373,10 +390,26 @@ fn an_update_replaces_what_changed_pulses_and_replays_exactly() {
             _ => None,
         })
         .collect();
-    assert!(replaced.contains(&ArrayId::Buildings(atlas_scene::Shape::Tower)));
-    assert!(!replaced.contains(&ArrayId::DistrictPlates));
-    assert!(!replaced.contains(&ArrayId::ModulePlates));
-    assert!(!replaced.contains(&ArrayId::Buildings(atlas_scene::Shape::Ghost)));
+    assert!(
+        replaced
+            .iter()
+            .any(|a| a.kind == ArrayKind::Buildings(atlas_scene::Shape::Tower))
+    );
+    assert!(!replaced.contains(&ArrayId::top(ArrayKind::DistrictPlates)));
+    assert!(!replaced.contains(&ArrayId::top(ArrayKind::ModulePlates)));
+    assert!(
+        !replaced
+            .iter()
+            .any(|a| a.kind == ArrayKind::Buildings(atlas_scene::Shape::Ghost))
+    );
+    // Only the changed file's chunk (and the blocks above it) is replaced.
+    let chunks: std::collections::BTreeSet<u32> = replaced
+        .iter()
+        .map(|a| a.chunk)
+        .filter(|&c| c != TOP_CHUNK)
+        .collect();
+    assert_eq!(chunks.len(), 1, "{replaced:?}");
+    assert_eq!(w.last_update().rebuilt, 1);
     apply_all(&mut m, &b);
     assert_ne!(
         flags_of(&m, f as u32) & UPDATING_BIT,
@@ -608,13 +641,11 @@ fn floor_writes_reach_the_table_and_the_strip_fields() {
     assert_eq!(m.floors, vec![0, 0xFFFF, 0x1_8000, 0xFFFF]);
     let strip_of = |file: u32| {
         for s in atlas_scene::Shape::ALL {
-            for r in m
-                .bytes(ArrayId::Buildings(s))
-                .as_chunks::<BUILDING_RECORD_BYTES>()
-                .0
-            {
-                if u32::from_le_bytes(r[building::ID..][..4].try_into().unwrap()) == file + 1 {
-                    return u32::from_le_bytes(r[building::STRIP..][..4].try_into().unwrap());
+            for a in shape_arrays(&m, s) {
+                for r in m.bytes(a).as_chunks::<BUILDING_RECORD_BYTES>().0 {
+                    if u32::from_le_bytes(r[building::ID..][..4].try_into().unwrap()) == file + 1 {
+                        return u32::from_le_bytes(r[building::STRIP..][..4].try_into().unwrap());
+                    }
                 }
             }
         }
@@ -663,22 +694,162 @@ fn the_worker_thread_delivers_every_stage_and_the_pulse_end() {
     handle.shutdown();
 }
 
-/// #101 acceptance: one changed file in a 100,000-building scene produces
-/// its diffs in under 150 ms. Timed, so run on demand:
-/// `cargo test --release -p atlas-scene --test worker -- --ignored --nocapture`.
+fn edited(
+    src: &SceneSource,
+    edit: impl FnOnce(&mut City, &mut Vec<atlas_scene::FileIn>),
+) -> SceneSource {
+    let mut city: City = (*src.city).clone();
+    let mut files = src.files.to_vec();
+    edit(&mut city, &mut files);
+    SceneSource {
+        unit_count: src.unit_count,
+        city: Arc::new(city),
+        files: files.into(),
+    }
+}
+
+/// Chunked updates over a city of many chunks: every kind of change
+/// replays to exactly the direct build of the new input, with the lens
+/// shown, and a change inside one anchor replaces only that chunk's arrays
+/// and the top's.
 #[test]
-#[ignore = "timing; run on demand"]
-fn update_timing_100k() {
-    let src = source(100_000, 14);
-    let lens = size_lens(100_000, 3);
+fn chunked_updates_replay_exactly() {
+    let src = source(120_000, 16);
+    let n = src.files.len();
+    let lens = size_lens(n, 8);
+    let mut w = worker();
+    let mut m = SceneModel::default();
+    apply_all(&mut m, &w.handle(build_msg(1, &src, Some(lens.clone())), 0));
+    let chunks = w.data().unwrap().chunks.len();
+    assert!(chunks > 4, "{chunks} chunks");
+    let grid = w.data().unwrap().grid();
+    let key = |s: &SceneSource, f: usize| {
+        let b = s.city.buildings[f];
+        grid.anchor_key(b.col, b.row)
+    };
+    let far = (1..n).find(|&f| key(&src, f) != key(&src, 0)).unwrap();
+    let edits: Vec<(&str, SceneSource, usize)> = vec![
+        ("height", with_height(&src, 5, 31.0), 1),
+        (
+            "shape",
+            edited(&src, |_, f| f[9].shape = atlas_scene::Shape::Ghost),
+            1,
+        ),
+        (
+            "move across anchors",
+            edited(&src, |c, _| {
+                let to = c.buildings[far];
+                c.buildings[0].col = to.col;
+                c.buildings[0].row = to.row;
+            }),
+            2,
+        ),
+        (
+            "module plate",
+            edited(&src, |c, _| c.modules[3].rect.w += 1),
+            0,
+        ),
+        (
+            "file added",
+            edited(&src, |c, f| {
+                c.buildings.push(c.buildings[100]);
+                f.push(f[100]);
+            }),
+            1,
+        ),
+        (
+            "file removed",
+            edited(&src, |c, f| {
+                c.buildings.remove(50_000);
+                f.remove(50_000);
+            }),
+            usize::MAX,
+        ),
+        (
+            "city grew",
+            edited(&src, |c, _| c.extent = (c.extent.0 * 4, c.extent.1)),
+            usize::MAX,
+        ),
+    ];
+    let mut v = 2;
+    let mut now = 1_000;
+    for (what, new, max_rebuilt) in edits {
+        // Back to the base first, then the edit.
+        for next in [src.clone(), new.clone()] {
+            let lens = size_lens(next.files.len(), 8);
+            let b = w.handle(
+                SceneMsg::Update {
+                    input_version: v,
+                    source: next.clone(),
+                    changed: Vec::new(),
+                    report: None,
+                    lens: Some(lens.clone()),
+                },
+                now,
+            );
+            v += 1;
+            now += 1_000;
+            apply_all(&mut m, &b);
+            let data = direct(&next);
+            let set = direct_set(&next, &data, &lens);
+            assert_arrays(&m, &encode_scene(&data, [Some(&set), Some(&set)]));
+            let snap = &m.snapshot.as_ref().unwrap().data;
+            assert_eq!(snap.chunks, data.chunks, "{what}");
+            assert_eq!(snap.tiles, data.tiles, "{what}");
+        }
+        let st = w.last_update();
+        assert!(st.rebuilt as usize <= max_rebuilt, "{what}: {st:?}");
+        if max_rebuilt < chunks {
+            assert!(!st.full, "{what}");
+        }
+    }
+    // A lens value of one file: one chunk's values and the top's.
+    let mut h = lens.height.to_vec();
+    h[777] += 1.0;
+    let new_lens = LensInput {
+        id: LensId::Size,
+        height: h.into(),
+        colour: LensColour::Height,
+    };
+    let b = w.handle(
+        SceneMsg::Update {
+            input_version: v,
+            source: src.clone(),
+            changed: vec![777],
+            report: None,
+            lens: Some(new_lens.clone()),
+        },
+        now,
+    );
+    let replaced: std::collections::BTreeSet<u32> = b[0]
+        .diffs
+        .iter()
+        .filter_map(|d| match d {
+            SceneDiff::Replace { array, .. } if array.chunk != TOP_CHUNK => Some(array.chunk),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replaced.len(), 1, "{replaced:?}");
+    apply_all(&mut m, &b);
+    apply_all(&mut m, &w.handle(SceneMsg::Tick, now + PULSE_MS));
+    let data = direct(&src);
+    let set = direct_set(&src, &data, &new_lens);
+    assert_arrays(&m, &encode_scene(&data, [Some(&set), Some(&set)]));
+}
+
+fn timing(buildings: u32) -> (f64, f64, f64, u64, u32, u32) {
+    let src = source(buildings, 14);
+    let n = buildings as usize;
+    let lens = size_lens(n, 3);
     let mut w = worker();
     let t = Instant::now();
     let b = w.handle(build_msg(1, &src, Some(lens.clone())), 0);
     let build = t.elapsed();
     assert_eq!(b.len(), 4);
     let mut times = Vec::new();
+    let mut bytes = 0u64;
     for i in 0..10u64 {
-        let f = (i * 7_919) as usize % 100_000;
+        let f = (i * 7_919) as usize % n;
         let new = with_height(&src, f, 5.0 + i as f32);
         let mut l = lens.height.to_vec();
         l[f] += 100.0;
@@ -699,16 +870,50 @@ fn update_timing_100k() {
         );
         times.push(t.elapsed());
         assert_eq!(b.len(), 1);
+        let st = w.last_update();
+        assert!(!st.full);
+        bytes = bytes.max(st.replaced_bytes);
     }
     times.sort();
     let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
-    println!(
-        "100,000 buildings: full build to measured {:.1} ms; one-file update median {:.1} ms, max {:.1} ms",
+    let st = w.last_update();
+    (
         ms(build),
         ms(times[times.len() / 2]),
-        ms(times[times.len() - 1])
+        ms(times[times.len() - 1]),
+        bytes,
+        st.chunks,
+        st.rebuilt,
+    )
+}
+
+/// #101 acceptance: one changed file in a 100,000-building scene produces
+/// its diffs in under 150 ms. Timed, so run on demand:
+/// `cargo test --release -p atlas-scene --test worker -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing; run on demand"]
+fn update_timing_100k() {
+    let (build, median, max, bytes, chunks, rebuilt) = timing(100_000);
+    println!(
+        "100,000 buildings: full build to measured {build:.1} ms; one-file update median {median:.1} ms, max {max:.1} ms; at most {:.2} MB replaced; {rebuilt} of {chunks} chunks rebuilt",
+        bytes as f64 / 1e6
     );
-    assert!(times[times.len() - 1].as_millis() < 150);
+    assert!(max < 150.0);
+}
+
+/// #102 acceptance: one changed file in a 1,000,000-building scene, from
+/// change to diffs, under 50 ms and under 4 MB uploaded. Timed, so run on
+/// demand (see `update_timing_100k`).
+#[test]
+#[ignore = "timing; run on demand"]
+fn update_timing_1m() {
+    let (build, median, max, bytes, chunks, rebuilt) = timing(1_000_000);
+    println!(
+        "1,000,000 buildings: full build to measured {build:.1} ms; one-file update median {median:.1} ms, max {max:.1} ms; at most {:.2} MB replaced; {rebuilt} of {chunks} chunks rebuilt",
+        bytes as f64 / 1e6
+    );
+    assert!(bytes < 4_000_000, "{bytes} bytes");
+    assert!(max < 50.0, "{max} ms");
 }
 
 #[test]
@@ -861,9 +1066,124 @@ fn new_ramps_reach_the_next_lens_set() {
     };
     let night = build_lens_set(&input, &plan, &data, &values, ThemeRamps::NIGHT).unwrap();
     let blue = build_lens_set(&input, &plan, &data, &values, ThemeRamps::BLUEPRINT).unwrap();
-    assert_ne!(
-        night.buildings, blue.buildings,
-        "the ramps colour differently"
-    );
+    assert_ne!(night, blue, "the ramps colour differently");
     assert_arrays(&m, &encode_scene(&data, [Some(&night), Some(&blue)]));
+}
+
+/// Update time and bytes written for four kinds of change at `n` buildings:
+/// one file's height, one lens value (percentile kept), one file added at
+/// the end, one file removed from the middle. Each from the same base.
+fn cases(n: u32) {
+    let src = source(n, 21);
+    let lens = size_lens(n as usize, 3);
+    let base = || {
+        let mut w = worker();
+        w.handle(build_msg(1, &src, Some(lens.clone())), 0);
+        w
+    };
+    let mid = n as usize / 2;
+    let mut l = lens.height.to_vec();
+    l[mid] = (l[mid] * 0.5).max(1.0);
+    let edits: Vec<(&str, SceneSource, LensInput)> = vec![
+        ("edit one file", with_height(&src, mid, 7.0), lens.clone()),
+        (
+            "lens value",
+            src.clone(),
+            LensInput {
+                id: LensId::Size,
+                height: l.into(),
+                colour: LensColour::Height,
+            },
+        ),
+        (
+            "add one file",
+            edited(&src, |c, f| {
+                c.buildings.push(c.buildings[mid]);
+                f.push(f[mid]);
+            }),
+            size_lens(n as usize + 1, 3),
+        ),
+        (
+            "remove one file",
+            edited(&src, |c, f| {
+                c.buildings.remove(mid);
+                f.remove(mid);
+            }),
+            size_lens(n as usize - 1, 3),
+        ),
+    ];
+    for (what, new, l) in edits {
+        let mut times = Vec::new();
+        let mut st = None;
+        for _ in 0..5 {
+            let mut w = base();
+            let t = Instant::now();
+            w.handle(
+                SceneMsg::Update {
+                    input_version: 2,
+                    source: new.clone(),
+                    changed: vec![mid as u32],
+                    report: None,
+                    lens: Some(l.clone()),
+                },
+                1_000,
+            );
+            times.push(t.elapsed().as_secs_f64() * 1e3);
+            st = Some(w.last_update());
+        }
+        times.sort_by(f64::total_cmp);
+        let st = st.unwrap();
+        println!(
+            "{n} buildings, {what}: median {:.1} ms, max {:.1} ms, {:.2} MB written, {} of {} chunks rebuilt, full {}",
+            times[2],
+            times[4],
+            st.replaced_bytes as f64 / 1e6,
+            st.rebuilt,
+            st.chunks,
+            st.full
+        );
+    }
+}
+
+/// `cargo test --release -p atlas-scene --test worker update_cases -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "timing; run on demand"]
+fn update_cases_100k_and_1m() {
+    cases(100_000);
+    cases(1_000_000);
+}
+
+/// Arrays (GPU buffers) and bytes a consumer holds after a full build.
+#[test]
+#[ignore = "measurement; run on demand"]
+fn arrays_held_at_a_million() {
+    let src = source(1_000_000, 21);
+    let mut w = worker();
+    let mut m = SceneModel::default();
+    apply_all(
+        &mut m,
+        &w.handle(build_msg(1, &src, Some(size_lens(1_000_000, 3))), 0),
+    );
+    let bytes: usize = m.arrays.values().map(Vec::len).sum();
+    println!(
+        "1,000,000 buildings: {} arrays held, {:.1} MB",
+        m.arrays.len(),
+        bytes as f64 / 1e6
+    );
+}
+
+/// Review of #102: a new build of a smaller city (no tiles above the anchor
+/// depth) frees the top block arrays the earlier build left in the
+/// consumer.
+#[test]
+fn a_new_build_frees_top_arrays_it_no_longer_has() {
+    let big = source(120_000, 22);
+    let small = source(3_000, 23);
+    let mut w = worker();
+    let mut m = SceneModel::default();
+    apply_all(&mut m, &w.handle(build_msg(1, &big, None), 0));
+    assert!(m.len(ArrayId::top(ArrayKind::ModuleBlocks)) > 0);
+    apply_all(&mut m, &w.handle(build_msg(2, &small, None), 10));
+    assert_eq!(m.len(ArrayId::top(ArrayKind::ModuleBlocks)), 0);
+    assert_arrays(&m, &encode_scene(&direct(&small), [None, None]));
 }
