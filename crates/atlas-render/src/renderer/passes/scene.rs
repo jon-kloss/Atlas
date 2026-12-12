@@ -9,9 +9,10 @@ use wgpu::util::DeviceExt;
 use crate::camera::{MapCamera, camera_relative};
 use crate::instance::{BlockInstance, BlockRole, BuildingInstance, PLOT_INSET};
 use crate::renderer::buffers::{BufferId, BufferKind, InstanceBuffer};
-use crate::renderer::frame::{BuildingBatch, FrameStats, ground_linear};
+use crate::renderer::frame::{BuildingBatch, FrameStats};
 use crate::renderer::mesh::{MeshKind, MeshVertex, Meshes};
 use crate::renderer::target::DEPTH_FORMAT;
+use crate::theme::{Theme, linear};
 use atlas_scene::{BatchFade, SHAPE_COUNT, Shape};
 
 /// Uniforms shared by every draw. Layout matches `Globals` in the shader.
@@ -22,10 +23,18 @@ struct Globals {
     light_dir: [f32; 4],
     params: [f32; 4],
     ground: [f32; 4],
+    /// x: map style (0 Night glass, 1 Blueprint ink), y: outline width in
+    /// physical pixels, z: glass, w: rim.
+    style: [f32; 4],
+    /// x: ambient, y: fill lift; zw unused.
+    look: [f32; 4],
+    /// Linear ink colour of Blueprint outlines.
+    ink: [f32; 4],
 }
 
-/// Per-draw uniform: batch origin minus camera eye, and the cross-fade.
-/// Layout matches `Draw` in the shader.
+/// Per-draw uniform: batch origin minus camera eye in xyz; w is 1 for a
+/// plate draw, else 0; and the cross-fade. Layout matches `Draw` in the
+/// shader.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct DrawUniform {
@@ -35,14 +44,14 @@ struct DrawUniform {
 }
 
 impl DrawUniform {
-    fn new(offset: [f32; 3], fade: BatchFade) -> Self {
+    fn new(offset: [f32; 3], plate: f32, fade: BatchFade) -> Self {
         let (t, side) = match fade {
             BatchFade::Solid => (1.0, 0.0),
             BatchFade::In(t) => (t, 1.0),
             BatchFade::Out(t) => (t, 2.0),
         };
         DrawUniform {
-            offset: [offset[0], offset[1], offset[2], 0.0],
+            offset: [offset[0], offset[1], offset[2], plate],
             fade: [t, side, 0.0, 0.0],
         }
     }
@@ -340,8 +349,10 @@ impl ScenePass {
         distance: f64,
         lens_blend: f32,
         encode_srgb: bool,
+        theme: &Theme,
     ) {
-        let [gr, gg, gb] = ground_linear();
+        let [gr, gg, gb] = linear(theme.ground);
+        let [ir, ig, ib] = linear(theme.ink());
         let light = glam::Vec3::new(0.35, 0.55, 0.76).normalize();
         let globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
@@ -353,6 +364,14 @@ impl ScenePass {
                 if encode_srgb { 1.0 } else { 0.0 },
             ],
             ground: [gr as f32, gg as f32, gb as f32, 1.0],
+            style: [
+                theme.style.shader_value(),
+                theme.outline_px,
+                theme.glass,
+                theme.rim,
+            ],
+            look: [theme.ambient, theme.fill_lift, 0.0, 0.0],
+            ink: [ir as f32, ig as f32, ib as f32, 1.0],
         };
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
@@ -382,15 +401,16 @@ impl ScenePass {
             &mut self.draw_scratch,
             0,
             stride,
-            DrawUniform::new(ground_rel.to_array(), BatchFade::Solid),
+            DrawUniform::new(ground_rel.to_array(), 0.0, BatchFade::Solid),
         );
-        for (i, (batch, _)) in drawn.iter().enumerate() {
+        for (i, (batch, entry)) in drawn.iter().enumerate() {
             let rel = camera_relative(batch.origin, eye);
+            let plate = f32::from(u8::from(entry.kind == BufferKind::Blocks(BlockRole::Plate)));
             write_slot(
                 &mut self.draw_scratch,
                 i + 1,
                 stride,
-                DrawUniform::new(rel.to_array(), batch.fade),
+                DrawUniform::new(rel.to_array(), plate, batch.fade),
             );
         }
         queue.write_buffer(&self.draw_buffer, 0, &self.draw_scratch);
@@ -501,7 +521,13 @@ mod tests {
 
     #[test]
     fn uniform_layouts_match_shader() {
-        assert_eq!(size_of::<Globals>(), 112);
+        assert_eq!(size_of::<Globals>(), 160);
+        assert_eq!(std::mem::offset_of!(Globals, ground), 96);
+        assert_eq!(std::mem::offset_of!(Globals, style), 112);
+        assert_eq!(std::mem::offset_of!(Globals, look), 128);
+        assert_eq!(std::mem::offset_of!(Globals, ink), 144);
+        // One uniform buffer, well under WebGL2's 16 KiB binding limit.
+        assert!(size_of::<Globals>() <= 16 * 1024);
         assert_eq!(size_of::<DrawUniform>(), 32);
     }
 }

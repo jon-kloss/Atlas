@@ -352,7 +352,12 @@ fn blocks_and_plates_draw_and_count_apart() {
         .project(origin + DVec3::new(0.0, -5.0, 0.05))
         .unwrap();
     let p = pixel(&pixels, on_plate);
-    assert!(is_blue(p), "plate at {on_plate}: {p:?}");
+    // Night draws a plate in its colour at low saturation (#108): blue
+    // leads, not at full strength.
+    assert!(
+        p[2] > p[0] + 30 && p[2] > p[1] + 30 && !is_ground(p),
+        "plate at {on_plate}: {p:?}"
+    );
     // Off the plate: ground.
     let off = camera.project(origin + DVec3::new(0.0, 15.0, 0.0)).unwrap();
     assert!(is_ground(pixel(&pixels, off)));

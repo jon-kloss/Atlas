@@ -184,7 +184,11 @@ fn each_shape_draws_its_own_mesh() {
         .map(|i| luma(test.at(LO + 0.2 + 7.2 * f64::from(i) / 79.0, 4.0, h.into())))
         .collect();
     let (lo, hi) = (*row.iter().min().unwrap(), *row.iter().max().unwrap());
-    assert!(hi - lo > 100, "hatched roof should alternate: {row:?}");
+    // Relative: Night's dark glass compresses the range (#108).
+    assert!(
+        hi - lo > 50 && hi * 2 > lo * 3,
+        "hatched roof should alternate: {row:?}"
+    );
     let mid = (lo + hi) / 2;
     let flips = row
         .windows(2)
