@@ -1,0 +1,3 @@
+6-7 Function x parent=- exported=true test=false ord=0 doc=- sig=def x():
+10-11 Function _y parent=- exported=false test=false ord=0 doc=- sig=def _y():
+has_test_marker=false
