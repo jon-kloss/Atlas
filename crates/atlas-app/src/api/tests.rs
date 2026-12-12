@@ -524,7 +524,10 @@ fn file_commands_read_save_and_watch() {
         },
     };
     hub.publish(changed(1));
-    std::fs::write(dir.path().join("a.rs"), "theirs\n").unwrap();
+    // Atomically (a rename), so the check of the first change cannot see a
+    // half-written file and report it as a change of its own.
+    std::fs::write(dir.path().join("a.rs.tmp"), "theirs\n").unwrap();
+    std::fs::rename(dir.path().join("a.rs.tmp"), dir.path().join("a.rs")).unwrap();
     hub.publish(changed(2));
     let start = std::time::Instant::now();
     let disk_events = || {
