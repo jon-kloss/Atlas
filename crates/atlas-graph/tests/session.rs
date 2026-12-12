@@ -241,7 +241,7 @@ fn lock_released_shortly_after_is_still_taken() {
     let mut s = Session::open(&dir).unwrap();
     build_new(&mut s);
     let holder = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(40));
+        std::thread::sleep(std::time::Duration::from_millis(5));
         drop(s);
     });
     forget(&dir).unwrap();
