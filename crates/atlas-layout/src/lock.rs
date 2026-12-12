@@ -186,7 +186,8 @@ pub enum LockReason {
     BadNumber,
     /// A bucket above 7.
     BadBucket,
-    /// A rectangle with no area, or one that ends past the cell range.
+    /// A rectangle with no area, one that ends past the cell range or the
+    /// city's extent, or an extent over 2^31 cells.
     BadRect,
     /// The id was already used by another line.
     DuplicateId,
@@ -292,6 +293,8 @@ pub fn parse_lock(text: &str) -> Result<Lock, LockError> {
     let mut ids: BTreeSet<NodeId> = BTreeSet::new();
     let mut annex_lines: Vec<(usize, NodeId)> = Vec::new();
     let mut last = 0;
+    // The furthest cell any record reaches, with its line.
+    let mut reach = ((0u32, 0usize), (0u32, 0usize));
     let rest: Vec<(usize, &str)> = lines.collect();
     let n = rest.len();
     for (k, (i, raw)) in rest.into_iter().enumerate() {
@@ -322,6 +325,14 @@ pub fn parse_lock(text: &str) -> Result<Lock, LockError> {
                 Ok(())
             }
         };
+        let mut note = |col: u32, row: u32, w: u32, h: u32| {
+            if col + w > reach.0.0 {
+                reach.0 = (col + w, i);
+            }
+            if row + h > reach.1.0 {
+                reach.1 = (row + h, i);
+            }
+        };
         match f[0] {
             b"x" => {
                 if have_extent {
@@ -339,6 +350,7 @@ pub fn parse_lock(text: &str) -> Result<Lock, LockError> {
                     h: num(f[5])?,
                 };
                 rect(c.col, c.row, c.w, c.h)?;
+                note(c.col, c.row, c.w, c.h);
                 if !ids.insert(c.id) {
                     return Err(err(i, LockReason::DuplicateId));
                 }
@@ -354,6 +366,7 @@ pub fn parse_lock(text: &str) -> Result<Lock, LockError> {
                     h: num(f[6])?,
                 };
                 rect(a.col, a.row, a.w, a.h)?;
+                note(a.col, a.row, a.w, a.h);
                 if !ids.insert(a.annex) {
                     return Err(err(i, LockReason::DuplicateId));
                 }
@@ -375,6 +388,7 @@ pub fn parse_lock(text: &str) -> Result<Lock, LockError> {
                 if p.col.checked_add(side).is_none() || p.row.checked_add(side).is_none() {
                     return Err(err(i, LockReason::BadRect));
                 }
+                note(p.col, p.row, side, side);
                 if !ids.insert(p.id) {
                     return Err(err(i, LockReason::DuplicateId));
                 }
@@ -387,6 +401,17 @@ pub fn parse_lock(text: &str) -> Result<Lock, LockError> {
     }
     if !have_extent {
         return Err(err(last, LockReason::MissingExtent));
+    }
+    // Nothing may lie outside the city, and the city must be of a size a
+    // bitmap can hold (2^31 cells): a damaged file cannot ask for more.
+    if u64::from(lock.extent.0) * u64::from(lock.extent.1) > 1 << 31 {
+        return Err(err(last, LockReason::BadRect));
+    }
+    if reach.0.0 > lock.extent.0 {
+        return Err(err(reach.0.1, LockReason::BadRect));
+    }
+    if reach.1.0 > lock.extent.1 {
+        return Err(err(reach.1.1, LockReason::BadRect));
     }
     lock.containers.sort_by_key(|c| c.id);
     lock.annexes.sort_by_key(|a| a.annex);
@@ -426,7 +451,7 @@ pub fn reconcile(lock: &Lock, tree: &ContainerIn) -> Result<Reconciled, BuildErr
     let mut file_parent: BTreeMap<NodeId, NodeId> = BTreeMap::new();
     let mut stack: Vec<(&ContainerIn, Option<NodeId>)> = vec![(tree, None)];
     while let Some((c, parent)) = stack.pop() {
-        if cont.insert(c.id, (c.kind, parent)).is_some() {
+        if file_parent.contains_key(&c.id) || cont.insert(c.id, (c.kind, parent)).is_some() {
             return Err(BuildError::Duplicate(c.id));
         }
         for f in &c.files {
@@ -525,6 +550,53 @@ pub fn reconcile(lock: &Lock, tree: &ContainerIn) -> Result<Reconciled, BuildErr
             .collect();
         for (i, h) in pmoves {
             layout.plots[i].parent = h;
+        }
+        // Whatever the tree now puts under a parent that is missing from the
+        // lock, or whose rectangle no longer holds it, is placed afresh.
+        let mut pruned = false;
+        loop {
+            let bad: Vec<NodeId> = layout
+                .containers
+                .iter()
+                .filter_map(|c| Some((c.node, c.parent?, c.rect)))
+                .chain(
+                    layout
+                        .plots
+                        .iter()
+                        .map(|p| (p.node, p.parent, plot_rect(p.col, p.row, p.bucket))),
+                )
+                .filter(|&(_, p, r)| {
+                    layout
+                        .container(p)
+                        .is_none_or(|pc| !inner_of(pc).contains(r))
+                })
+                .map(|(n, _, _)| n)
+                .collect();
+            if bad.is_empty() {
+                break;
+            }
+            pruned = true;
+            let gone: BTreeSet<NodeId> = bad.into_iter().collect();
+            layout.containers.retain(|c| !gone.contains(&c.node));
+            layout.plots.retain(|p| !gone.contains(&p.node));
+            layout.annexes.retain(|a| {
+                !gone.contains(&a.annex)
+                    && layout
+                        .containers
+                        .binary_search_by_key(&a.container, |c| c.node)
+                        .is_ok()
+            });
+        }
+        if pruned {
+            recs = layout
+                .containers
+                .iter()
+                .filter(|c| layout.annex(c.node).is_none())
+                .copied()
+                .collect();
+            plots = layout.plots.clone();
+            annexes = layout.annexes.clone();
+            continue;
         }
         for c in &layout.containers {
             used.extend(c.parent);

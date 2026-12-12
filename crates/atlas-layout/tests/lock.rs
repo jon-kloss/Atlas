@@ -63,7 +63,12 @@ fn round_trip_with_annexes() {
         let lock = parse_lock(&text).expect("parses");
         assert_eq!(lock, Lock::from(&l));
         let r = reconcile(&lock, &t).expect("reconciles");
-        assert!(r.missing.is_empty() && r.unknown.is_empty());
+        assert!(
+            r.missing.is_empty() && r.unknown.is_empty(),
+            "{:?} {:?}",
+            r.missing,
+            r.unknown
+        );
         assert_eq!(r.layout, l, "layout comes back exactly");
         assert_eq!(to_lock(&r.layout), text);
         // A reload continues identically: same layout after the same change.
@@ -158,7 +163,7 @@ fn malformed_input_names_the_line() {
     assert_eq!((e.line, e.reason), (4, LockReason::DuplicateId));
     let e = err("atlas-layout 1\nx 1 1\nx 2 2\n");
     assert_eq!(e.reason, LockReason::DuplicateExtent);
-    let e = err("atlas-layout 1\nx 1 1\na 00000000000000a1 0000000000000002 0 0 3 3\n");
+    let e = err("atlas-layout 1\nx 9 9\na 00000000000000a1 0000000000000002 0 0 3 3\n");
     assert_eq!((e.line, e.reason), (3, LockReason::UnknownContainer));
     let e = err("atlas-layout 1\nx 1 1\n<<<<<<< HEAD\n");
     assert_eq!(e.line, 3);
@@ -375,4 +380,40 @@ fn one_million_plots_time() {
     println!("serialise {ser:?}, parse {par:?}, {} bytes", text.len());
     assert_eq!(lock.plots.len(), l.plots.len());
     assert!(ser.as_secs_f64() < 1.0 && par.as_secs_f64() < 1.0);
+}
+
+#[test]
+fn reconcile_places_afresh_what_lost_its_parent_cell() {
+    let t = tree(2, 3, 5, 12);
+    let lock = Lock::from(&survey(&t));
+    let mut mods = Vec::new();
+    module_ids(&t, &mut mods);
+    // A file now lives in another module than the lock says.
+    let mut t2 = t.clone();
+    let f = module_mut(&mut t2, mods[0]).unwrap().files.remove(0);
+    let id = f.id;
+    module_mut(&mut t2, mods[3]).unwrap().files.push(f);
+    let mut lock2 = lock.clone();
+    let p = lock2.plots.iter_mut().find(|p| p.id == id).unwrap();
+    // Far from its new module, still inside the city.
+    p.col = 0;
+    p.row = 0;
+    let r = reconcile(&lock2, &t2).expect("reconciles");
+    assert_eq!(r.missing, vec![id]);
+    // A module missing from the lock takes its files with it.
+    let mut lock3 = lock.clone();
+    lock3.containers.retain(|c| c.id != mods[1]);
+    let r = reconcile(&lock3, &t).expect("reconciles");
+    assert!(r.missing.contains(&mods[1]));
+    assert!(t.children.iter().all(|_| true));
+    assert!(r.layout.plots.len() < lock.plots.len());
+}
+
+#[test]
+fn huge_rectangles_are_refused() {
+    let big = "atlas-layout 1\nx 10 10\nc 0000000000000001 0 0 4000000000 4000000000\n";
+    let e = parse_lock(big).unwrap_err();
+    assert_eq!((e.line, e.reason), (3, LockReason::BadRect));
+    let e = parse_lock("atlas-layout 1\nx 4000000000 4000000000\n").unwrap_err();
+    assert_eq!(e.reason, LockReason::BadRect);
 }

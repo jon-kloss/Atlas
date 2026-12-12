@@ -3,11 +3,13 @@
 //!
 //! The only file this module creates in a repository is
 //! `.atlas/layout.lock`, and only [`share`] does it. Writes go to a
-//! temporary file in the same folder, then a rename.
+//! temporary file in the same folder (removed again, also on failure), then a
+//! rename.
 
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::lock::{Lock, LockError, parse_lock};
 
@@ -106,15 +108,29 @@ pub fn load(repo_root: &Path, cache_dir: &Path) -> Loaded {
 }
 
 fn write_atomic(dir: &Path, text: &str) -> io::Result<PathBuf> {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
     let target = dir.join(LOCK_NAME);
-    let tmp = dir.join(format!(".{LOCK_NAME}.tmp"));
+    // Unique per process and call, so two writers never share a file.
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(".{LOCK_NAME}.{}.{n}.tmp", std::process::id()));
     let result = (|| {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
         drop(f);
-        // Renaming over a file that is open fails on Windows: retry once.
-        fs::rename(&tmp, &target).or_else(|_| fs::rename(&tmp, &target))
+        // Renaming over a file that is open fails on Windows: a scanner or
+        // watcher may hold it for a moment, so retry a few times.
+        let mut last = Ok(());
+        for attempt in 0..4 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            last = fs::rename(&tmp, &target);
+            if last.is_ok() {
+                break;
+            }
+        }
+        last
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
