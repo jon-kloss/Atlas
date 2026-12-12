@@ -1,0 +1,336 @@
+//! The session state the interface mirrors (#124, SDD 18.8: "Rust is the
+//! source of truth for selection, camera, lens, flow and index state").
+//!
+//! [`Snapshot`] is the whole mirrored state. Each [`ApiEvent`] other than
+//! `hello` carries the new value of exactly one snapshot field, so the
+//! interface's mirror is the snapshot with every later event applied in
+//! `seq` order ([`Snapshot::apply`]; `ui/src/state/reduce.ts` is the same
+//! function in TypeScript and a shared fixture keeps the two equal).
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::{ApiEvent, NodeRef};
+
+/// The state the interface mirrors (SDD 18.8: Rust is the source of truth).
+/// `seq` is the sequence number of the last event already reflected in it:
+/// the page drops any event whose `seq` is at or below it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub seq: u32,
+    /// The open repository; `None` before one is opened.
+    pub repo: Option<RepoInfo>,
+    pub index: IndexState,
+    pub selection: Option<NodeRef>,
+    pub hover: Option<NodeRef>,
+    pub location: Location,
+    pub camera: CameraSummary,
+    pub lens: LensId,
+    pub mode: MapMode,
+    pub theme: Theme,
+    /// Low-power mode is on (#116): lower frame-rate cap, fewer effects.
+    pub low_power: bool,
+}
+
+impl Snapshot {
+    /// The snapshot after `event`. `hello` changes nothing; `seq` is the
+    /// caller's to set.
+    pub fn apply(&mut self, event: &ApiEvent) {
+        match event {
+            ApiEvent::Hello { .. } => {}
+            ApiEvent::RepoChanged { repo } => self.repo = repo.clone(),
+            ApiEvent::IndexChanged { index } => self.index = index.clone(),
+            ApiEvent::SelectionChanged { selection } => self.selection = selection.clone(),
+            ApiEvent::HoverChanged { hover } => self.hover = hover.clone(),
+            ApiEvent::LocationChanged { location } => self.location = (**location).clone(),
+            ApiEvent::CameraChanged { camera } => self.camera = *camera,
+            ApiEvent::LensChanged { lens } => self.lens = *lens,
+            ApiEvent::ModeChanged { mode } => self.mode = *mode,
+            ApiEvent::ThemeChanged { theme } => self.theme = *theme,
+            ApiEvent::LowPowerChanged { low_power } => self.low_power = *low_power,
+        }
+    }
+}
+
+/// The open repository as the interface names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoInfo {
+    /// The repository's folder name. Repository text: insert as text.
+    pub name: String,
+    /// The checked-out branch; `None` for a detached head or no Git.
+    pub branch: Option<String>,
+    /// How the page names where the repository is, as the user opened it.
+    /// Never written to logs or reports (it can hold the user's home).
+    pub root_label: String,
+}
+
+/// Where indexing is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IndexPhase {
+    /// No repository is open.
+    #[default]
+    NoRepo,
+    /// The first index of the open repository is running.
+    Indexing,
+    /// The index is complete and current.
+    Ready,
+    /// A change on disk is being indexed; the map stays usable.
+    Updating,
+    /// Indexing stopped; see [`IndexState::error`].
+    Error,
+}
+
+/// The stage of an index run, as SDD 18.2 numbers them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IndexStage {
+    Walk,
+    Place,
+    Parse,
+    Resolve,
+    Adapt,
+    History,
+    Measure,
+    Import,
+}
+
+/// Why indexing stopped.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexError {
+    /// For people, not for matching on.
+    pub message: String,
+}
+
+/// Index progress. Filled by the index pipeline (#125).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexState {
+    pub phase: IndexPhase,
+    pub stage: Option<IndexStage>,
+    /// Items done in the current stage.
+    pub done: u32,
+    /// Items in the current stage, when known.
+    pub total: Option<u32>,
+    /// Files that parsed with errors so far.
+    pub parse_problems: u32,
+    pub error: Option<IndexError>,
+}
+
+/// The five zoom levels of the map (SDD 4.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ZoomLevel {
+    #[default]
+    Systems,
+    Modules,
+    Files,
+    Symbols,
+    Code,
+}
+
+/// Where the camera is, as the breadcrumb names it: the zoom level and the
+/// containers at the centre of the view, outermost first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Location {
+    pub level: ZoomLevel,
+    pub unit: Option<NodeRef>,
+    pub module: Option<NodeRef>,
+    pub file: Option<NodeRef>,
+    pub symbol: Option<NodeRef>,
+}
+
+/// The camera as the interface needs it (a minimap, a compass), not the
+/// full camera: ground positions in grid cells, angles in radians.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraSummary {
+    /// The ground point at the centre of the view.
+    pub centre: [f64; 2],
+    /// Compass direction the camera faces, clockwise from north.
+    pub heading: f64,
+    /// Away from looking straight down (0 is a plan view).
+    pub tilt: f64,
+    /// The view's footprint on the ground, for the minimap: the ground under
+    /// the bottom-left, bottom-right, top-right and top-left screen corners.
+    /// A corner above the horizon is cut off at a finite distance.
+    pub frame: [[f64; 2]; 4],
+}
+
+/// A lens: what the map's colour shows. M1 has two; others arrive in M2
+/// and M3.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum LensId {
+    #[default]
+    Structure,
+    Size,
+}
+
+/// The map seen in perspective or as a flat plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+pub enum MapMode {
+    #[default]
+    #[serde(rename = "3d")]
+    ThreeD,
+    #[serde(rename = "2d")]
+    TwoD,
+}
+
+/// The colour theme of the map and panels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    #[default]
+    Night,
+    Blueprint,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NodeId, NodeKind};
+    use serde_json::json;
+
+    fn node(n: u64) -> NodeRef {
+        NodeRef {
+            id: NodeId::from(atlas_core::NodeId(n)),
+            kind: NodeKind::File,
+            name: format!("f{n}.rs"),
+            path: Some(format!("src/f{n}.rs")),
+        }
+    }
+
+    #[test]
+    fn default_snapshot_shape() {
+        let v = serde_json::to_value(Snapshot::default()).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "seq": 0,
+                "repo": null,
+                "index": {"phase": "noRepo", "stage": null, "done": 0, "total": null,
+                          "parseProblems": 0, "error": null},
+                "selection": null,
+                "hover": null,
+                "location": {"level": "systems", "unit": null, "module": null,
+                             "file": null, "symbol": null},
+                "camera": {"centre": [0.0, 0.0], "heading": 0.0, "tilt": 0.0,
+                           "frame": [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]},
+                "lens": "structure",
+                "mode": "3d",
+                "theme": "night",
+                "lowPower": false
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Snapshot>(v).unwrap(),
+            Snapshot::default()
+        );
+    }
+
+    #[test]
+    fn event_shapes() {
+        let cases = [
+            (
+                ApiEvent::ModeChanged {
+                    mode: MapMode::TwoD,
+                },
+                json!({"type": "modeChanged", "mode": "2d"}),
+            ),
+            (
+                ApiEvent::LowPowerChanged { low_power: true },
+                json!({"type": "lowPowerChanged", "lowPower": true}),
+            ),
+            (
+                ApiEvent::SelectionChanged { selection: None },
+                json!({"type": "selectionChanged", "selection": null}),
+            ),
+            (
+                ApiEvent::IndexChanged {
+                    index: IndexState {
+                        phase: IndexPhase::Indexing,
+                        stage: Some(IndexStage::Parse),
+                        done: 3,
+                        total: Some(9),
+                        parse_problems: 1,
+                        error: None,
+                    },
+                },
+                json!({"type": "indexChanged", "index": {"phase": "indexing", "stage": "parse",
+                       "done": 3, "total": 9, "parseProblems": 1, "error": null}}),
+            ),
+        ];
+        for (event, wire) in cases {
+            assert_eq!(serde_json::to_value(&event).unwrap(), wire);
+            assert_eq!(serde_json::from_value::<ApiEvent>(wire).unwrap(), event);
+        }
+    }
+
+    #[test]
+    fn apply_sets_exactly_one_field() {
+        let events = [
+            ApiEvent::RepoChanged {
+                repo: Some(RepoInfo {
+                    name: "atlas".into(),
+                    branch: Some("main".into()),
+                    root_label: "~/atlas".into(),
+                }),
+            },
+            ApiEvent::IndexChanged {
+                index: IndexState {
+                    phase: IndexPhase::Ready,
+                    ..IndexState::default()
+                },
+            },
+            ApiEvent::SelectionChanged {
+                selection: Some(node(1)),
+            },
+            ApiEvent::HoverChanged {
+                hover: Some(node(2)),
+            },
+            ApiEvent::LocationChanged {
+                location: Box::new(Location {
+                    level: ZoomLevel::Files,
+                    file: Some(node(3)),
+                    ..Location::default()
+                }),
+            },
+            ApiEvent::CameraChanged {
+                camera: CameraSummary {
+                    centre: [1.0, 2.0],
+                    ..CameraSummary::default()
+                },
+            },
+            ApiEvent::LensChanged { lens: LensId::Size },
+            ApiEvent::ModeChanged {
+                mode: MapMode::TwoD,
+            },
+            ApiEvent::ThemeChanged {
+                theme: Theme::Blueprint,
+            },
+            ApiEvent::LowPowerChanged { low_power: true },
+        ];
+        let base = serde_json::to_value(Snapshot::default()).unwrap();
+        for event in &events {
+            let mut s = Snapshot::default();
+            s.apply(event);
+            let after = serde_json::to_value(&s).unwrap();
+            let changed: Vec<_> = base
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(k, v)| after[k.as_str()] != **v)
+                .map(|(k, _)| k.clone())
+                .collect();
+            assert_eq!(changed.len(), 1, "{event:?} changed {changed:?}");
+        }
+        let mut s = Snapshot::default();
+        s.apply(&ApiEvent::Hello { seq: 9 });
+        assert_eq!(s, Snapshot::default());
+    }
+}

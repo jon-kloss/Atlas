@@ -6,11 +6,14 @@
 //! The only dependency is the workspace crate `atlas-core`, so this crate
 //! compiles to WebAssembly unchanged.
 
+pub mod districts;
 pub mod grid;
 pub mod growth;
 pub mod history;
 pub mod live;
 pub mod live_container;
+pub mod lock;
+pub mod lock_io;
 pub mod model;
 pub mod pack;
 pub mod replay;
@@ -18,11 +21,19 @@ pub mod survey;
 pub mod synthetic;
 pub mod tiles;
 
+pub use districts::{
+    CustomDistrict, DistrictPlan, Grouping, MAX_UNITS_WITHOUT_REGIONS, UnitRef, plan_tree,
+    plan_tree_named,
+};
 pub use grid::{Bucket, Cell, Plot, Rect};
 pub use growth::{AnnexReport, ContainerAnnexes, Growth, Rule3};
 pub use history::{HistoryParams, SyntheticHistory, synthetic_history};
 pub use live::{BuildError, Change, ChangeError, LiveLayout, Moved, Place};
 pub use live_container::BatchReport;
+pub use lock::{
+    Lock, LockContainer, LockError, LockPlot, LockReason, Reconciled, parse_lock, reconcile,
+    to_lock,
+};
 pub use model::{
     AnnexRec, City, ContainerIn, ContainerKind, ContainerRec, FileIn, Layout, Measure, NONE,
     PlotRec, Role,
