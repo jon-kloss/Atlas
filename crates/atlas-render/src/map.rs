@@ -14,8 +14,8 @@
 use atlas_scene::record::{BLOCK_RECORD_BYTES, BUILDING_RECORD_BYTES, LENS_ENTRY_BYTES};
 use atlas_scene::{
     ARRAY_COUNT, ApplyError, ArrayId, BatchKind, Caps, DiffBatch, LodParams, SceneData, SceneDiff,
-    SceneSnapshot, SceneStage, Selection, SelectionStats, Shape, Slot, View, ZoomLevel, next_level,
-    opening_level, probe, select,
+    SceneSnapshot, SceneStage, Selection, SelectionStats, Shape, Slot, View, ZoomLevel, ZoomProbe,
+    ZoomState, opening_level, probe, select,
 };
 use glam::DVec3;
 
@@ -91,11 +91,12 @@ pub struct MapRenderer {
     lod: LodParams,
     animations: Animations,
     stats: MapFrameStats,
-    /// Zoom level in force, once a snapshot with buildings arrived.
-    zoom: Option<ZoomLevel>,
-    /// The project's opening level: the level never goes coarser than this
-    /// (SDD 4.2, small projects skip levels).
-    zoom_floor: ZoomLevel,
+    /// Zoom level in force, once a snapshot with buildings arrived; never
+    /// coarser than the project's opening level (SDD 4.2).
+    zoom: Option<ZoomState>,
+    /// The view measured by the last [`MapRenderer::prepare`], applied to
+    /// the zoom level when that frame is drawn.
+    zoom_probe: Option<ZoomProbe>,
 }
 
 impl std::fmt::Debug for MapRenderer {
@@ -160,7 +161,7 @@ impl MapRenderer {
             animations: Animations::new(),
             stats: MapFrameStats::default(),
             zoom: None,
-            zoom_floor: ZoomLevel::Systems,
+            zoom_probe: None,
         }
     }
 
@@ -242,13 +243,14 @@ impl MapRenderer {
         self.arrays.iter().map(|a| a.bytes.len() as u64).sum()
     }
 
-    /// Zoom level in force (SDD 4.2): decided after each selection from the
-    /// view and the previous level, with 10% hysteresis; `None` until the
-    /// scene has buildings. A project opens at [`opening_level`] and never
+    /// Zoom level in force (SDD 4.2): the view is measured with each
+    /// selection and the level updated when that frame is drawn
+    /// ([`atlas_scene::ZoomState`], with the zoom fields of the
+    /// [`LodParams`]); `None` until the scene has buildings. A project opens at [`opening_level`] and never
     /// goes coarser than it.
     #[must_use]
     pub fn zoom_level(&self) -> Option<ZoomLevel> {
-        self.zoom
+        self.zoom.map(|z| z.level())
     }
 
     /// The last frame's stats.
@@ -281,7 +283,7 @@ impl MapRenderer {
         self.prepared = None;
         self.batches.clear();
         self.zoom = None;
-        self.zoom_floor = ZoomLevel::Systems;
+        self.zoom_probe = None;
     }
 
     /// Checks a batch against what the map holds without changing anything.
@@ -397,11 +399,11 @@ impl MapRenderer {
                 SceneDiff::Snapshot(s) => {
                     let files = s.data.building_count();
                     if files > 0 {
-                        self.zoom_floor = opening_level(files);
-                        self.zoom = Some(
-                            self.zoom
-                                .map_or(self.zoom_floor, |z| z.max(self.zoom_floor)),
-                        );
+                        let opening = opening_level(files);
+                        match &mut self.zoom {
+                            Some(z) => z.set_floor(opening),
+                            None => self.zoom = Some(ZoomState::new(opening)),
+                        }
                     }
                     self.snapshot = Some(s.clone());
                     // Hysteresis from another tile tree would be wrong.
@@ -440,7 +442,7 @@ impl MapRenderer {
             Some(s) => {
                 let view = view_of(camera);
                 let sel = select(&s.data, &view, self.caps, &self.lod, self.previous.as_ref());
-                if let Some(z) = self.zoom {
+                if self.zoom.is_some() {
                     let slot = if self.animations.lens_target() >= 0.5 {
                         Slot::B
                     } else {
@@ -458,19 +460,7 @@ impl MapRenderer {
                                 f32::from_le_bytes([b[0], b[1], b[2], b[3]])
                             })
                     };
-                    let p = probe(data, &view, &sel, height);
-                    // One level per step: settle within the frame, so a still
-                    // camera after a fast zoom or a new scene shows the right
-                    // level without waiting for more input.
-                    let mut z = z;
-                    for _ in 0..ZoomLevel::ALL.len() {
-                        let n = next_level(z, &p).max(self.zoom_floor);
-                        if n == z {
-                            break;
-                        }
-                        z = n;
-                    }
-                    self.zoom = Some(z);
+                    self.zoom_probe = Some(probe(data, &view, &sel, &self.lod, height));
                 }
                 for b in sel.plates.iter().chain(&sel.batches) {
                     let Some(buffer) = self.arrays[array_of(b.kind).index()].id else {
@@ -536,6 +526,9 @@ impl MapRenderer {
         if render.skipped.is_none() {
             if let Some(sel) = self.pending.take() {
                 self.previous = Some(sel);
+            }
+            if let (Some(z), Some(p)) = (&mut self.zoom, self.zoom_probe.take()) {
+                z.update(&p, now_ms, self.lod.min_dwell_ms);
             }
             self.animations.frame_drawn(now_ms);
         }

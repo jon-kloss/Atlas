@@ -15,7 +15,7 @@
 
 use crate::data::{PLOT_INSET, SceneData};
 use crate::input::Shape;
-use crate::select::Selection;
+use crate::select::{LodParams, Selection};
 use crate::view::View;
 
 /// One of the five zoom levels, coarse to fine.
@@ -198,14 +198,6 @@ pub const FACADE_SHARE: f64 = 0.7;
 pub const HYSTERESIS: f64 = 0.1;
 /// Buildings the median is taken over, at most.
 pub const MEDIAN_SAMPLES: usize = 512;
-/// The median building in view counts buildings no farther from the eye
-/// than this multiple of the distance to the ground point under the screen
-/// centre, so the far half of a tilted view does not pull it down.
-pub const MEDIAN_REACH: f64 = 2.0;
-/// "The building nearest the centre" is measured as the median of this many
-/// buildings nearest the ground point under the screen centre, so the
-/// measure does not jump whenever another building becomes the nearest.
-pub const CENTRE_NEIGHBOURS: usize = 96;
 
 /// What [`next_level`] needs to know about a view. Pixels are physical.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -276,6 +268,63 @@ pub fn opening_level(file_count: usize) -> ZoomLevel {
         1 => ZoomLevel::Symbols,
         n if n < 30 => ZoomLevel::Files,
         _ => ZoomLevel::Systems,
+    }
+}
+
+/// The zoom level over time: [`next_level`] applied until it settles, no
+/// coarser than the project's opening level, and with
+/// [`LodParams::min_dwell_ms`] no change within that time of the last one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoomState {
+    level: ZoomLevel,
+    floor: ZoomLevel,
+    changed_at: Option<f64>,
+}
+
+impl ZoomState {
+    /// Starts at `opening`, which is also the floor.
+    #[must_use]
+    pub fn new(opening: ZoomLevel) -> ZoomState {
+        ZoomState {
+            level: opening,
+            floor: opening,
+            changed_at: None,
+        }
+    }
+
+    #[must_use]
+    pub fn level(&self) -> ZoomLevel {
+        self.level
+    }
+
+    /// A new opening level (the file count changed): the level is kept, no
+    /// coarser than it.
+    pub fn set_floor(&mut self, floor: ZoomLevel) {
+        self.floor = floor;
+        self.level = self.level.max(floor);
+    }
+
+    /// The level after a frame at `now_ms` measured by `probe`: unchanged
+    /// within `min_dwell_ms` of the last change, else [`next_level`] until
+    /// it settles (a still camera after a fast zoom shows the right level at
+    /// once).
+    pub fn update(&mut self, probe: &ZoomProbe, now_ms: f64, min_dwell_ms: f64) -> ZoomLevel {
+        if min_dwell_ms > 0.0 && self.changed_at.is_some_and(|t| now_ms - t < min_dwell_ms) {
+            return self.level;
+        }
+        let mut z = self.level;
+        for _ in 0..ZoomLevel::ALL.len() {
+            let n = next_level(z, probe).max(self.floor);
+            if n == z {
+                break;
+            }
+            z = n;
+        }
+        if z != self.level {
+            self.level = z;
+            self.changed_at = Some(now_ms);
+        }
+        z
     }
 }
 
@@ -412,7 +461,9 @@ fn building_centre(scene: &SceneData, node: u32, shape: Shape, idx: u32) -> [f64
 ///   nearest one; its width is the larger side of its rectangle, at the
 ///   distance of that point.
 /// - The building nearest the centre is found through the tile tree; its
-///   width is its drawn width at its distance. Its facade is a vertical
+///   width is its drawn width at its distance. With
+///   [`LodParams::centre_k`] above 1, both centre measures are the median
+///   over that many buildings nearest the centre (a candidate rule). Its facade is a vertical
 ///   segment `height(shape, index)` tall, the building's current lens
 ///   height (the caller knows which lens set is shown), measured at its
 ///   middle and shortened by the sine of the angle between the line of
@@ -421,7 +472,9 @@ fn building_centre(scene: &SceneData, node: u32, shape: Shape, idx: u32) -> [f64
 ///   in `sel`'s cut, whether drawn individually or inside merged blocks: at
 ///   most [`MEDIAN_SAMPLES`], chosen by a fixed stride, so the cost does not
 ///   grow with the city. Samples outside the frustum are left out unless
-///   all are.
+///   all are. With [`LodParams::median_reach`], so are tiles and samples
+///   farther from the eye than that multiple of the distance to the centre
+///   (a candidate rule).
 ///
 /// A view whose centre misses the ground measures 0 for the centre rules.
 #[must_use]
@@ -429,6 +482,7 @@ pub fn probe(
     scene: &SceneData,
     view: &View,
     sel: &Selection,
+    lod: &LodParams,
     height: impl Fn(Shape, u32) -> f32,
 ) -> ZoomProbe {
     let [vw, vh] = view.viewport;
@@ -441,7 +495,9 @@ pub fn probe(
         out.median_building_px = median_building_px(scene, view, sel, f64::INFINITY, &height);
         return out;
     };
-    let reach = MEDIAN_REACH * view.distance_to(c);
+    let reach = lod
+        .median_reach
+        .map_or(f64::INFINITY, |k| k * view.distance_to(c));
     out.median_building_px = median_building_px(scene, view, sel, reach, &height);
 
     // District under the centre: plates are inset by half a cell.
@@ -464,7 +520,7 @@ pub fn probe(
         out.centre_district_px = w * view.px_per_cell(view.distance_to(c));
     }
 
-    let near = nearest_buildings(scene, c, CENTRE_NEIGHBOURS);
+    let near = nearest_buildings(scene, c, lod.centre_k.max(1));
     let mut widths = Vec::with_capacity(near.len());
     let mut facades = Vec::with_capacity(near.len());
     for (leaf, shape, idx) in near {

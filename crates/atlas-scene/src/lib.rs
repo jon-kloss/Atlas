@@ -73,7 +73,7 @@ pub use worker::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use worker::{SceneHandle, spawn};
 pub use zoom::{
-    CENTRE_BUILDING_PX, CENTRE_NEIGHBOURS, DISTRICT_SHARE, FACADE_SHARE, HYSTERESIS, LabelClass,
-    LabelClassSet, LevelContent, MEDIAN_BUILDING_PX, MEDIAN_REACH, MEDIAN_SAMPLES, ZoomLevel,
-    ZoomProbe, next_level, opening_level, probe,
+    CENTRE_BUILDING_PX, DISTRICT_SHARE, FACADE_SHARE, HYSTERESIS, LabelClass, LabelClassSet,
+    LevelContent, MEDIAN_BUILDING_PX, MEDIAN_SAMPLES, ZoomLevel, ZoomProbe, ZoomState, next_level,
+    opening_level, probe,
 };
