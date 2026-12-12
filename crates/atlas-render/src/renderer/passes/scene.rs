@@ -30,6 +30,8 @@ struct Globals {
     look: [f32; 4],
     /// Linear ink colour of Blueprint outlines.
     ink: [f32; 4],
+    /// x: flat, 0 for the 3D map to 1 for the 2D map; yzw unused.
+    view_mode: [f32; 4],
 }
 
 /// Per-draw uniform: batch origin minus camera eye in xyz; w is 1 for a
@@ -38,6 +40,15 @@ struct Globals {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct DrawUniform {
     offset: [f32; 4],
+}
+
+/// The animated values of one frame.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::renderer) struct Animated {
+    /// 0 draws lens set `a`, 1 set `b`.
+    pub lens_blend: f32,
+    /// 0 the 3D map, 1 the flat 2D map.
+    pub flat: f32,
 }
 
 /// Room for at least this many draws before the per-draw buffer grows.
@@ -300,7 +311,7 @@ impl ScenePass {
         queue: &wgpu::Queue,
         view_proj: Mat4,
         distance: f64,
-        lens_blend: f32,
+        animated: Animated,
         encode_srgb: bool,
         theme: &Theme,
     ) {
@@ -311,7 +322,7 @@ impl ScenePass {
             view_proj: view_proj.to_cols_array_2d(),
             light_dir: [light.x, light.y, light.z, 0.0],
             params: [
-                lens_blend,
+                animated.lens_blend,
                 PLOT_INSET,
                 (distance * 1000.0).max(10_000.0) as f32,
                 if encode_srgb { 1.0 } else { 0.0 },
@@ -325,6 +336,7 @@ impl ScenePass {
             ],
             look: [theme.ambient, theme.fill_lift, 0.0, 0.0],
             ink: [ir as f32, ig as f32, ib as f32, 1.0],
+            view_mode: [animated.flat, 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
@@ -467,11 +479,12 @@ mod tests {
 
     #[test]
     fn uniform_layouts_match_shader() {
-        assert_eq!(size_of::<Globals>(), 160);
+        assert_eq!(size_of::<Globals>(), 176);
         assert_eq!(std::mem::offset_of!(Globals, ground), 96);
         assert_eq!(std::mem::offset_of!(Globals, style), 112);
         assert_eq!(std::mem::offset_of!(Globals, look), 128);
         assert_eq!(std::mem::offset_of!(Globals, ink), 144);
+        assert_eq!(std::mem::offset_of!(Globals, view_mode), 160);
         // One uniform buffer, well under WebGL2's 16 KiB binding limit.
         assert!(size_of::<Globals>() <= 16 * 1024);
         assert_eq!(size_of::<DrawUniform>(), 16);

@@ -16,7 +16,8 @@
 //! click to fit everything (zoom stays between street level and twice the
 //! fit distance), L to switch lens (Size: a height ramp; then Structure:
 //! unit colours; and back), T to switch theme (Night, then Blueprint, and
-//! back; #108), Esc to quit. The city is built by the scene
+//! back; #108), 2 to switch between the 3D and the flat 2D map (#115), Esc
+//! to quit. The city is built by the scene
 //! worker and drawn through [`MapRenderer`]; a lens switch is a worker
 //! message whose diffs the map applies between frames (#106).
 //!
@@ -26,7 +27,7 @@
 //! while nothing moves (SDD 18.5): a frame is drawn only when input changed
 //! the view or an animation of the clock ([`Animations`]) still runs, at most
 //! at the `--frame-cap` rate ([`FramePacer`]). The lens switch is a 400 ms
-//! tween, or a cut with `--reduced-motion`.
+//! tween and the 2D switch a 300 ms one, or cuts with `--reduced-motion`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -34,8 +35,8 @@ use std::time::{Duration, Instant};
 use atlas_render::synthetic::synthetic_scene;
 use atlas_render::viewer::{USAGE, ViewerArgs, ZoomLimits, parse_args};
 use atlas_render::{
-    FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, MonotonicClock,
-    PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
+    FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, ModeSwitch,
+    MonotonicClock, PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
 };
 use atlas_scene::{LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneWorker, ZoomLevel};
 use glam::DVec2;
@@ -62,6 +63,8 @@ struct State {
     /// The lens shown, `None` for the city's own heights and unit colours.
     shown_lens: Option<LensId>,
     camera: MapCamera,
+    /// 3D or 2D, and the switch between them.
+    mode: ModeSwitch,
     bounds: (DVec2, DVec2),
     limits: ZoomLimits,
     cursor: DVec2,
@@ -128,6 +131,12 @@ impl State {
                     self.send(SceneMsg::Lens(lens));
                 }
                 "t" | "T" => self.toggle_theme(),
+                "2" => {
+                    let now = self.clock.now_ms();
+                    self.mode
+                        .toggle(&mut self.camera, self.map.animations_mut(), now);
+                    println!("map: {}", if self.mode.is_2d() { "2D" } else { "3D" });
+                }
                 _ => return false,
             },
             _ => return false,
@@ -207,6 +216,8 @@ impl State {
             return;
         }
         self.wake_at = None;
+        self.mode
+            .update(&mut self.camera, self.map.animations(), now);
         let select_ms = self.map.prepare(&self.camera);
         self.window.pre_present_notify();
         let map_stats = self.map.draw(&self.camera, now);
@@ -332,6 +343,7 @@ impl ApplicationHandler for App {
             next_lens: LensId::Size,
             shown_lens: None,
             camera,
+            mode: ModeSwitch::new(),
             bounds,
             limits,
             cursor: DVec2::ZERO,

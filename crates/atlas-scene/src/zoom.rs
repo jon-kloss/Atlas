@@ -519,11 +519,7 @@ pub fn probe(
         // the sine of the angle between the line of sight and the vertical.
         let mid = [at[0], at[1], h * 0.5];
         let d = view.distance_to(mid);
-        let cos = if d > 0.0 {
-            ((mid[2] - view.eye[2]) / d).abs().min(1.0)
-        } else {
-            0.0
-        };
+        let cos = view.sight_cos(mid);
         out.centre_facade_px = h * (1.0 - cos * cos).sqrt() * view.px_per_cell(d);
     }
     out

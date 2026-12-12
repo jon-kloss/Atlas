@@ -9,8 +9,8 @@ mod common;
 
 use atlas_render::synthetic::synthetic_scene;
 use atlas_render::{
-    MapCamera, MapRenderer, NIGHT_GROUND_SRGB, PhysicalSize, RenderError, RenderTarget, Renderer,
-    RendererOptions,
+    MapCamera, MapRenderer, NIGHT_GROUND_SRGB, PhysicalSize, Projection, RenderError, RenderTarget,
+    Renderer, RendererOptions,
 };
 use atlas_scene::Caps;
 use glam::DVec2;
@@ -80,18 +80,34 @@ fn sweep(extent: (u32, u32)) -> Vec<MapCamera> {
 
 #[test]
 fn renderer_frames_stay_within_caps_over_a_sweep() {
+    sweep_within_caps(Projection::Perspective);
+}
+
+/// The same sweep on the 2D map (#115): orthographic, straight down.
+#[test]
+fn renderer_frames_stay_within_caps_over_a_2d_sweep() {
+    sweep_within_caps(Projection::TopDown);
+}
+
+fn sweep_within_caps(projection: Projection) {
     let _gpu = common::gpu_lock();
     let Some(renderer) = renderer_or_skip() else {
         return;
     };
     let built = synthetic_scene(1_000_000, atlas_layout::SyntheticParams::default().seed);
     let mut map = MapRenderer::new(renderer);
+    if projection == Projection::TopDown {
+        map.renderer_mut().set_flat(1.0);
+    }
     for b in &built.batches {
         map.apply(b, 0.0).unwrap();
     }
     let caps = Caps::default();
     let (mut max_i, mut max_d, mut max_p) = (0, 0, 0);
-    let cameras = sweep(built.extent);
+    let cameras: Vec<MapCamera> = sweep(built.extent)
+        .into_iter()
+        .map(|c| MapCamera { projection, ..c })
+        .collect();
     for (i, cam) in cameras.iter().enumerate() {
         let frame = map.frame(cam, 0.0);
         let (stats, sel) = (frame.render, frame.selection);
@@ -127,7 +143,7 @@ fn renderer_frames_stay_within_caps_over_a_sweep() {
         }
     }
     println!(
-        "{} frames: max {max_i} instances, {max_d} draw calls, {max_p} plates",
+        "{projection:?}: {} frames: max {max_i} instances, {max_d} draw calls, {max_p} plates",
         cameras.len()
     );
 }

@@ -198,6 +198,8 @@ pub struct Renderer {
     /// Bumped on every upload so a stale [`BufferId`] never names a reused slot.
     next_generation: u32,
     lens_blend: f32,
+    /// 0 draws the 3D map, 1 the flat 2D map (SDD 17.4).
+    flat: f32,
     /// The look every frame is drawn in (#108).
     theme: crate::Theme,
     gpu_timer: Option<GpuTimer>,
@@ -271,6 +273,24 @@ impl Renderer {
         self.lens_blend
     }
 
+    /// How flat the map is drawn: 0.0 is the 3D map, 1.0 the 2D map, where
+    /// every building lies at its footprint and height shows as shade (SDD
+    /// 17.4). Between, during the transition, heights shrink and the shade
+    /// fades in. Pair 1.0 with [`Projection::TopDown`](crate::Projection);
+    /// [`ModeSwitch`](crate::ModeSwitch) drives both.
+    pub fn set_flat(&mut self, flat: f32) {
+        self.flat = if flat.is_finite() {
+            flat.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+
+    #[must_use]
+    pub fn flat(&self) -> f32 {
+        self.flat
+    }
+
     /// Switches the look from the next frame on. Only the shared uniforms
     /// change, which every frame rewrites anyway: no buffer is uploaded
     /// again. Sequential lens colours depend on the theme, so the caller
@@ -296,9 +316,10 @@ impl Renderer {
     }
 
     /// Takes the animated values for a frame sampled at `now_ms` from the
-    /// clock (today the lens blend).
+    /// clock: the lens blend and the 2D flatness.
     pub fn apply_animations(&mut self, animations: &crate::Animations, now_ms: f64) {
         self.set_lens_blend(animations.lens_blend(now_ms));
+        self.set_flat(animations.flat(now_ms));
     }
 }
 

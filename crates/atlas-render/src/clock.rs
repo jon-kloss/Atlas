@@ -12,6 +12,9 @@
 /// Lens and data changes tween over 400 ms (SDD 4.4 and 9).
 pub const LENS_TWEEN_MS: f64 = 400.0;
 
+/// The switch between the 3D and the 2D map takes 300 ms (#115).
+pub const FLAT_TWEEN_MS: f64 = 300.0;
+
 /// Names a timed animation registered with [`Animations::register`], such as
 /// a camera flight. The caller chooses the number; registering the same id
 /// again replaces its end time.
@@ -66,6 +69,9 @@ pub struct Animations {
     lens: Option<Tween>,
     /// The lens blend when no tween runs.
     lens_rest: f32,
+    /// 3D to 2D: 0 is the 3D map, 1 the flat 2D map.
+    flat: Option<Tween>,
+    flat_rest: f32,
     timed: Vec<(AnimId, f64)>,
     continuous: u32,
     reduced_motion: bool,
@@ -120,6 +126,38 @@ impl Animations {
         self.lens.map_or(self.lens_rest, |t| t.to)
     }
 
+    /// Starts the move from the flatness shown at `now_ms` to `to` (0.0 the
+    /// 3D map, 1.0 the 2D map) over [`FLAT_TWEEN_MS`]. A switch during the
+    /// move starts from where it is, taking the same share of the time.
+    /// With reduced motion it cuts: one frame shows the end value.
+    pub fn start_flat(&mut self, now_ms: f64, to: f32) {
+        let to = to.clamp(0.0, 1.0);
+        let from = self.flat(now_ms);
+        let length = if self.reduced_motion {
+            0.0
+        } else {
+            FLAT_TWEEN_MS * f64::from((to - from).abs())
+        };
+        self.flat = Some(Tween {
+            from,
+            to,
+            start_ms: now_ms,
+            end_ms: now_ms + length,
+        });
+    }
+
+    /// The flatness to draw at `now_ms`.
+    #[must_use]
+    pub fn flat(&self, now_ms: f64) -> f32 {
+        self.flat.map_or(self.flat_rest, |t| t.value(now_ms))
+    }
+
+    /// The flatness the running move ends on, or the resting one.
+    #[must_use]
+    pub fn flat_target(&self) -> f32 {
+        self.flat.map_or(self.flat_rest, |t| t.to)
+    }
+
     /// Registers a timed animation (a camera flight, a cross-fade) that ends
     /// at `until_ms`. Registering the same id again replaces its end.
     pub fn register(&mut self, id: AnimId, until_ms: f64) {
@@ -148,7 +186,7 @@ impl Animations {
     /// an animation's start until a frame at or after its end was drawn.
     #[must_use]
     pub fn active(&self, _now_ms: f64) -> bool {
-        self.lens.is_some() || !self.timed.is_empty() || self.continuous > 0
+        self.lens.is_some() || self.flat.is_some() || !self.timed.is_empty() || self.continuous > 0
     }
 
     /// The earliest end among the running tweens and timed animations, ms.
@@ -158,6 +196,7 @@ impl Animations {
         self.lens
             .map(|t| t.end_ms)
             .into_iter()
+            .chain(self.flat.map(|t| t.end_ms))
             .chain(self.timed.iter().map(|&(_, end)| end))
             .min_by(f64::total_cmp)
     }
@@ -170,6 +209,12 @@ impl Animations {
         {
             self.lens_rest = t.to;
             self.lens = None;
+        }
+        if let Some(t) = self.flat
+            && drawn_at_ms >= t.end_ms
+        {
+            self.flat_rest = t.to;
+            self.flat = None;
         }
         self.timed.retain(|&(_, end)| drawn_at_ms < end);
     }
@@ -329,5 +374,30 @@ mod tests {
         let a = c.now_ms();
         let b = c.now_ms();
         assert!(a >= 0.0 && b >= a);
+    }
+
+    #[test]
+    fn flat_tweens_over_300_ms_and_settles() {
+        let mut a = Animations::new();
+        assert_eq!(a.flat(0.0), 0.0);
+        a.start_flat(100.0, 1.0);
+        assert!(a.active(100.0));
+        assert_eq!(a.next_deadline(), Some(100.0 + FLAT_TWEEN_MS));
+        assert!((a.flat(250.0) - 0.5).abs() < 1e-6);
+        assert_eq!(a.flat_target(), 1.0);
+        a.frame_drawn(399.0);
+        assert!(a.active(399.0));
+        a.frame_drawn(400.0);
+        assert!(!a.active(400.0));
+        assert_eq!(a.flat(1e6), 1.0);
+        // Back half-way: half the time.
+        a.start_flat(1000.0, 0.0);
+        a.start_flat(1150.0, 1.0);
+        assert!((a.flat(1150.0) - 0.5).abs() < 1e-6);
+        assert_eq!(a.next_deadline(), Some(1150.0 + FLAT_TWEEN_MS * 0.5));
+        a.set_reduced_motion(true);
+        a.start_flat(2000.0, 0.0);
+        assert_eq!(a.flat(2000.0), 0.0);
+        assert_eq!(a.next_deadline(), Some(2000.0));
     }
 }

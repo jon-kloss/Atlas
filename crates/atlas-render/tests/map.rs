@@ -560,3 +560,52 @@ fn zoom_level_follows_the_view_and_small_projects_skip_levels() {
         println!("{n} files: {levels:?}");
     }
 }
+
+/// In 2D the zoom level follows the view too (#115): zooming down over the
+/// 4,000-file city steps from Systems to Symbols and never back. Facades
+/// are not seen from straight above, so it stops at Symbols (no Code).
+#[test]
+fn zoom_level_steps_down_to_symbols_in_2d() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let mut map = MapRenderer::new(renderer);
+    map.renderer_mut().set_flat(1.0);
+    let built = synthetic_scene(4_000, SEED);
+    let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
+    let centre = DVec2::new(w * 0.5, -h * 0.5);
+    let mut now = 0.0;
+    for b in &built.batches {
+        map.apply(b, now).unwrap();
+        now += 16.0;
+    }
+    let top_down = |d: f64| MapCamera {
+        projection: atlas_render::Projection::TopDown,
+        ..camera(centre, d, 0.7, 0.6)
+    };
+    let far = w.max(h) * 50.0;
+    map.frame(&top_down(far), now);
+    assert_eq!(map.zoom_level(), Some(ZoomLevel::Systems));
+    let mut last = ZoomLevel::Systems;
+    let mut levels = vec![last];
+    for i in 0..=300 {
+        let t = f64::from(i) / 300.0;
+        now += 16.0;
+        map.frame(&top_down(far * (2.0 / far).powf(t)), now);
+        let z = map.zoom_level().unwrap();
+        assert!(z >= last, "{last:?} to {z:?}");
+        if z != last {
+            levels.push(z);
+        }
+        last = z;
+    }
+    // Hold at street level: the minimum stay passes, still no Code.
+    for _ in 0..60 {
+        now += 16.0;
+        map.frame(&top_down(2.0), now);
+    }
+    println!("2D: {levels:?}, then {:?}", map.zoom_level());
+    assert_eq!(map.zoom_level(), Some(ZoomLevel::Symbols), "{levels:?}");
+    assert!(levels.contains(&ZoomLevel::Files), "{levels:?}");
+}
