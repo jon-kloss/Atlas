@@ -303,7 +303,6 @@ dependencies = [
  "gix",
  "glam 0.34.3",
  "ignore",
- "libc",
  "serde",
  "serde_json",
  "sysinfo",
