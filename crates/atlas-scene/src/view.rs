@@ -69,8 +69,10 @@ impl View {
     /// clip conventions (depth 0 to 1), the eye, the viewport height in
     /// physical pixels and the vertical field of view in radians.
     ///
-    /// Works for normal and reversed depth, finite or infinite far plane,
-    /// perspective or orthographic. The viewport width is not an argument:
+    /// Works for normal and reversed depth, finite or infinite far plane.
+    /// The viewport width and the ground centre are derived for any
+    /// projection; [`View::px_per_cell`] assumes a perspective one. The
+    /// viewport width is not an argument:
     /// it follows from the projection's aspect ratio (the ratio of the
     /// lengths of the matrix's clip x and clip y rows, which the view
     /// rotation leaves unchanged).

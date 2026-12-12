@@ -510,8 +510,8 @@ fn a_batch_naming_a_replaced_array_is_refused_whole() {
 
 /// The map decides the zoom level after each selection: a project opens at
 /// its opening level and never goes coarser (SDD 4.2, small projects skip
-/// levels), and flying down from far away over a larger city goes one level
-/// at a time from Systems to at least Files.
+/// levels), and flying down from far away over a larger city only goes finer,
+/// from Systems to at least Files.
 #[test]
 fn zoom_level_follows_the_view_and_small_projects_skip_levels() {
     let _gpu = common::gpu_lock();
@@ -537,21 +537,18 @@ fn zoom_level_follows_the_view_and_small_projects_skip_levels() {
         assert_eq!(map.zoom_level(), Some(opening), "{n} files");
         // Far away: no coarser than the opening level.
         let far = camera(centre, w.max(h) * 50.0, 0.0, 0.0);
-        let frame = map.frame(&far, now);
-        assert_eq!(frame.zoom, Some(opening), "{n} files, far");
-        assert_eq!(map.zoom_level(), frame.zoom);
-        // Down to street level, slowly: one level at a time, never back.
+        map.frame(&far, now);
+        assert_eq!(map.zoom_level(), Some(opening), "{n} files, far");
+        // Down to street level, slowly: never back.
         let mut last = opening;
         let mut levels = vec![opening];
         for i in 0..=200 {
             let t = f64::from(i) / 200.0;
             let d = (w.max(h) * 50.0) * (8.0 / (w.max(h) * 50.0)).powf(t);
             now += 16.0;
-            let z = map.frame(&camera(centre, d, 0.0, 0.6), now).zoom.unwrap();
-            assert!(
-                z >= last && z.number() <= last.number() + 1,
-                "{n}: {last:?} to {z:?}"
-            );
+            map.frame(&camera(centre, d, 0.0, 0.6), now);
+            let z = map.zoom_level().unwrap();
+            assert!(z >= last, "{n}: {last:?} to {z:?}");
             if z != last {
                 levels.push(z);
             }

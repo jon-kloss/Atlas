@@ -195,13 +195,13 @@ impl State {
             None => {
                 let changed = self.last_stats.is_none_or(|s| {
                     (s.instances, s.draw_calls) != (stats.instances, stats.draw_calls)
-                }) || self.last_zoom != map_stats.zoom;
-                self.last_zoom = map_stats.zoom;
+                }) || self.last_zoom != self.map.zoom_level();
+                self.last_zoom = self.map.zoom_level();
                 if changed || self.last_title.elapsed() >= TITLE_EVERY {
                     self.last_title = Instant::now();
                     self.window.set_title(&format!(
                         "Atlas viewer: {}, {} instances, {} draw calls, {} plates, select {:.2} ms{}",
-                        map_stats.zoom.map_or("no scene", |z| z.name()),
+                        self.last_zoom.map_or("no scene", ZoomLevel::name),
                         stats.instances,
                         stats.draw_calls,
                         stats.plate_instances,

@@ -41,8 +41,7 @@ pub fn view_of(camera: &MapCamera) -> View {
 pub struct MapFrameStats {
     /// The renderer's own counts and timings.
     pub render: FrameStats,
-    /// Time spent in tile selection, turning it into batches and deciding
-    /// the zoom level, ms.
+    /// Time spent in tile selection and turning it into batches, ms.
     pub select_ms: f64,
     /// What selection planned. The renderer's counts equal these unless a
     /// batch named a range its buffer does not hold, which
@@ -55,9 +54,6 @@ pub struct MapFrameStats {
     pub version: u64,
     /// Lens blend drawn, 0.0 (slot A) to 1.0 (slot B).
     pub lens_blend: f32,
-    /// Zoom level in force for this frame (SDD 4.2), once the scene has
-    /// buildings.
-    pub zoom: Option<ZoomLevel>,
 }
 
 /// One scene array on the GPU and its CPU copy.
@@ -125,7 +121,15 @@ fn role(array: ArrayId) -> Option<BlockRole> {
 }
 
 fn array_of(kind: BatchKind) -> ArrayId {
-    ArrayId::from(kind)
+    match kind {
+        BatchKind::Buildings(shape) => ArrayId::Buildings(shape),
+        BatchKind::ModuleBlocks => ArrayId::ModuleBlocks,
+        BatchKind::DistrictBlocks => ArrayId::DistrictBlocks,
+        BatchKind::DistrictPlates => ArrayId::DistrictPlates,
+        BatchKind::ModulePlates => ArrayId::ModulePlates,
+        BatchKind::RegionBlocks => ArrayId::RegionBlocks,
+        BatchKind::RegionPlates => ArrayId::RegionPlates,
+    }
 }
 
 const fn slot_blend(slot: Slot) -> f32 {
@@ -455,7 +459,18 @@ impl MapRenderer {
                             })
                     };
                     let p = probe(data, &view, &sel, height);
-                    self.zoom = Some(next_level(z, &p).max(self.zoom_floor));
+                    // One level per step: settle within the frame, so a still
+                    // camera after a fast zoom or a new scene shows the right
+                    // level without waiting for more input.
+                    let mut z = z;
+                    for _ in 0..ZoomLevel::ALL.len() {
+                        let n = next_level(z, &p).max(self.zoom_floor);
+                        if n == z {
+                            break;
+                        }
+                        z = n;
+                    }
+                    self.zoom = Some(z);
                 }
                 for b in sel.plates.iter().chain(&sel.batches) {
                     let Some(buffer) = self.arrays[array_of(b.kind).index()].id else {
@@ -514,7 +529,6 @@ impl MapRenderer {
             mismatched,
             version: self.version,
             lens_blend: self.renderer.lens_blend(),
-            zoom: self.zoom,
         };
         // A selection is drawn once: the next frame selects again, also
         // after a skipped frame (the camera may have moved meanwhile).

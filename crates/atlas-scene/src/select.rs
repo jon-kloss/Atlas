@@ -32,9 +32,9 @@ impl Default for Caps {
     }
 }
 
-/// Draw calls kept back for the ground, the region plates, the district
-/// plates and the module plates.
-pub const RESERVED_DRAWS: u32 = 4;
+/// Draw calls kept back for the ground, the district plates and the module
+/// plates. A city with regions keeps back one more, for its region plates.
+pub const RESERVED_DRAWS: u32 = 3;
 
 /// When a tile asks for more detail. This is the per-tile level of detail
 /// that keeps the caps; the zoom level ([`crate::ZoomLevel`]) is separate.
@@ -335,7 +335,8 @@ pub fn select(
     // Level of each tile in the cut, or NONE.
     let mut rep_of: Vec<u8> = vec![NONE; n_nodes];
     let mut stats = SelectionStats::default();
-    let draw_budget = caps.draw_calls.saturating_sub(RESERVED_DRAWS);
+    let reserved = RESERVED_DRAWS + u32::from(scene.has_regions());
+    let draw_budget = caps.draw_calls.saturating_sub(reserved);
 
     let count = |node: u32, rep: Rep| scene.span(node, rep).len();
     let mut instances: u32 = 0;
