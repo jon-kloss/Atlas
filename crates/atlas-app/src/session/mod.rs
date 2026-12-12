@@ -508,6 +508,18 @@ impl Session {
     pub fn set_nav_world(&mut self, world: Arc<crate::nav::world::NavWorld>) {
         self.nav.set_world(world);
         self.relocate();
+        self.publish_levels();
+    }
+
+    /// Tells the page which zoom levels the project has (SDD 4.2: the ones
+    /// coarser than its opening level are skipped).
+    fn publish_levels(&mut self) {
+        let floor = self.nav.floor();
+        let Some(mut repo) = self.state.snapshot().repo.clone() else {
+            return;
+        };
+        repo.levels = crate::nav::level::levels_from(floor);
+        self.set_repo(Some(repo));
     }
 
     /// [`Session::camera`] with the summary of the map camera.

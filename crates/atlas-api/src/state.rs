@@ -128,6 +128,23 @@ pub struct RepoInfo {
     /// How the page names where the repository is, as the user opened it.
     /// Never written to logs or reports (it can hold the user's home).
     pub root_label: String,
+    /// The zoom levels this project has, coarse to fine (SDD 4.2: small
+    /// projects skip the coarse ones). All five until the city is laid out.
+    pub levels: Vec<ZoomLevel>,
+}
+
+impl RepoInfo {
+    /// All five zoom levels, coarse to fine.
+    #[must_use]
+    pub fn all_levels() -> Vec<ZoomLevel> {
+        vec![
+            ZoomLevel::Systems,
+            ZoomLevel::Modules,
+            ZoomLevel::Files,
+            ZoomLevel::Symbols,
+            ZoomLevel::Code,
+        ]
+    }
 }
 
 /// Where indexing is.
@@ -392,6 +409,7 @@ mod tests {
                     name: "atlas".into(),
                     branch: Some("main".into()),
                     root_label: "~/atlas".into(),
+                    levels: RepoInfo::all_levels(),
                 }),
             },
             ApiEvent::IndexChanged {

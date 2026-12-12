@@ -455,6 +455,11 @@ export type RepoInfo = {
 	 *  Never written to logs or reports (it can hold the user's home).
 	 */
 	rootLabel: string,
+	/**
+	 *  The zoom levels this project has, coarse to fine (SDD 4.2: small
+	 *  projects skip the coarse ones). All five until the city is laid out.
+	 */
+	levels: ZoomLevel[],
 };
 
 /**  What a save did. */

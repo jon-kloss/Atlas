@@ -153,7 +153,7 @@ export function createMockBackend(
       }
       if (path === "") throw new ApiFailure({ code: "refused", message: "mock: no such folder" });
       const name = path.split(/[\\/]/).filter((p) => p !== "").pop() ?? "repository";
-      const repo = { name, branch: null, rootLabel: path };
+      const repo = { name, branch: null, rootLabel: path, levels: LEVELS.slice(LEVELS.indexOf(opening())) };
       publish({ type: "repoChanged", repo });
       publish({ type: "indexChanged", index: { ...INDEXING } });
       publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null } });

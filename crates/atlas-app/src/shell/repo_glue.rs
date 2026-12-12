@@ -45,6 +45,7 @@ impl MainThreadState {
             name: repo_name(&root),
             branch: None,
             root_label: label,
+            levels: RepoInfo::all_levels(),
         };
         self.session.set_repo(Some(info.clone()));
         self.session
@@ -136,6 +137,10 @@ impl MainThreadState {
             RepoUpdate::Branch(branch) => {
                 if let Some(info) = self.repo.info.as_mut() {
                     info.branch = branch;
+                    // The levels come from the layout, which the session has.
+                    if let Some(now) = self.session.state().snapshot().repo.as_ref() {
+                        info.levels.clone_from(&now.levels);
+                    }
                     let info = info.clone();
                     self.session.set_repo(Some(info));
                 }

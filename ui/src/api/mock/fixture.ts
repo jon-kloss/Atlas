@@ -1,7 +1,7 @@
 // Fixtures for the mock backend, typed by the generated bindings: a change
 // to a Rust type breaks this file at compile time. Plain data, no behaviour.
 
-import type { Envelope, IndexStage, IndexState, NodeRef, Snapshot } from "../bindings.ts";
+import type { Envelope, IndexStage, IndexState, NodeRef, Snapshot, ZoomLevel } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 
 export interface Scenario {
@@ -23,6 +23,9 @@ const file = (n: number, name: string, path: string): NodeRef => ({
 /** The small mock repository's one unit and module (#129: the mock's location). */
 export const SMALL_UNIT: NodeRef = { id: "0000000000000010", kind: "unit", name: "small", path: null };
 export const SMALL_MODULE: NodeRef = { id: "0000000000000020", kind: "module", name: "src", path: "src" };
+
+/** A project of under 30 files opens at Files: Systems and Modules are skipped (SDD 4.2). */
+export const SMALL_LEVELS: ZoomLevel[] = ["files", "symbols", "code"];
 
 /** The small mock repository's files. Names are repository text. */
 export const SMALL_NODES: NodeRef[] = [
@@ -51,7 +54,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 5,
-      repo: { name: "small", branch: "main", rootLabel: "~/src/small" },
+      repo: { name: "small", branch: "main", rootLabel: "~/src/small", levels: SMALL_LEVELS },
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
     },
     script: [
@@ -68,7 +71,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
-      repo: { name: "small", branch: "main", rootLabel: "~/src/small" },
+      repo: { name: "small", branch: "main", rootLabel: "~/src/small", levels: SMALL_LEVELS },
       index: { ...INDEXING },
     },
     script: [

@@ -36,7 +36,6 @@
 .region-identity {
   top: var(--region-gap);
   left: var(--region-gap);
-  width: 280px;
   height: var(--identity-height);
 }
 
