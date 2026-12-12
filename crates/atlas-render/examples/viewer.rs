@@ -47,9 +47,9 @@ use std::time::{Duration, Instant};
 use atlas_render::synthetic::{synthetic_floors, synthetic_scene};
 use atlas_render::viewer::{USAGE, ViewerArgs, ZoomLimits, parse_args};
 use atlas_render::{
-    FrameCap, FramePacer, FrameSkip, FrameStats, GovernorEvent, MapCamera, MapRenderer, ModeSwitch,
-    MonotonicClock, PhysicalSize, PickMode, PickResult, PresentModePref, RenderTarget, Renderer,
-    RendererOptions,
+    FrameCap, FramePacer, FrameSkip, FrameStats, GovernorEvent, LowPower, LowPowerParts,
+    LowPowerSetting, MapCamera, MapRenderer, ModeSwitch, MonotonicClock, PhysicalSize, PickMode,
+    PickResult, PresentModePref, RenderTarget, Renderer, RendererOptions,
 };
 use atlas_scene::{LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneWorker, ZoomLevel};
 use glam::DVec2;
@@ -97,6 +97,8 @@ struct State {
     last_title: Instant,
     clock: MonotonicClock,
     pacer: FramePacer,
+    /// Low-power mode (#116): `ATLAS_LOW_POWER=on|off|auto`.
+    low_power: LowPower,
     /// The view changed since the last frame drawn.
     dirty: bool,
     /// The frame-rate cap held a frame back: draw it at this clock time.
@@ -360,6 +362,28 @@ impl State {
         self.continuous = false;
     }
 
+    /// Applies the low-power decision and says what changed.
+    fn sync_low_power(&mut self) {
+        let now = self.clock.now_ms();
+        let event = self.low_power.sync(
+            &mut LowPowerParts {
+                map: &mut self.map,
+                camera: &mut self.camera,
+                mode: &mut self.mode,
+                pacer: &mut self.pacer,
+            },
+            now,
+        );
+        if let Some(event) = event {
+            match event.0 {
+                Some(reason) => println!("low power: on ({}): {}", reason.name(), reason.message()),
+                None => println!("low power: off"),
+            }
+            self.dirty = true;
+            self.window.request_redraw();
+        }
+    }
+
     /// Feeds the quality governor one frame drawn at `now`: the interval
     /// since the previous frame when that one asked for this one at once
     /// (an animation), else this frame's own time, `own_ms` (select, draw
@@ -389,9 +413,9 @@ impl State {
                 self.window.request_redraw();
             }
             Some(GovernorEvent::ProposeLowPower) => {
-                println!(
-                    "governor: below 30 frames per second at the bottom rung; low-power mode would be proposed (#116)"
-                );
+                println!("governor: below 30 frames per second at the bottom rung");
+                self.low_power.on_governor(GovernorEvent::ProposeLowPower);
+                self.sync_low_power();
             }
             None => {}
         }
@@ -474,6 +498,10 @@ impl ApplicationHandler for App {
 
         let bounds = (DVec2::new(0.0, -h), DVec2::new(w, 0.0));
         let limits = ZoomLimits::for_city(&camera, bounds.0, bounds.1);
+        let low_power = LowPower::new(
+            LowPowerSetting::from_env(),
+            atlas_render::detect_low_power(map.renderer().adapter_info()),
+        );
         let mut state = State {
             window,
             map,
@@ -499,12 +527,14 @@ impl ApplicationHandler for App {
             last_title: Instant::now(),
             clock,
             pacer: FramePacer::new(self.frame_cap),
+            low_power,
             dirty: true,
             wake_at: None,
             last_frame_ms: None,
             continuous: false,
         };
         state.fit();
+        state.sync_low_power();
         state.redraw();
         self.state = Some(state);
     }

@@ -3,7 +3,7 @@
 // against frame.fixture.json. No dependencies, and no non-erasable
 // TypeScript, so Node's test runner loads it (the ui/src/shell.ts rule).
 
-import type { BytesMeta, NodeId, NodeKind, NodeListMeta, SpansMeta } from "./bindings.ts";
+import type { BytesMeta, FileMeta, NodeId, NodeKind, NodeListMeta, SpansMeta } from "./bindings.ts";
 
 export const MAGIC = [0x41, 0x54, 0x4c, 0x46]; // "ATLF"
 export const VERSION = 1;
@@ -12,7 +12,7 @@ export const ROW_LEN = 16;
 export const SPAN_LEN = 12;
 
 /** Frame kinds, as the numbers in the header. */
-export const FrameKind = { bytes: 1, nodeList: 2, spans: 3 } as const;
+export const FrameKind = { bytes: 1, nodeList: 2, spans: 3, file: 4 } as const;
 export type FrameKindValue = (typeof FrameKind)[keyof typeof FrameKind];
 
 // In the order of atlas_core::NodeKind's numbers.
@@ -61,7 +61,9 @@ export function decodeFrame(input: ArrayBuffer | Uint8Array): Decoded<RawFrame> 
   const version = v.getUint16(4, true);
   if (version !== VERSION) return fail(`unsupported frame version ${version}`);
   const kind = v.getUint16(6, true);
-  if (kind !== FrameKind.bytes && kind !== FrameKind.nodeList && kind !== FrameKind.spans) return fail(`unknown frame kind ${kind}`);
+  if (kind !== FrameKind.bytes && kind !== FrameKind.nodeList && kind !== FrameKind.spans && kind !== FrameKind.file) {
+    return fail(`unknown frame kind ${kind}`);
+  }
   const m = v.getUint32(8, true);
   const p = v.getUint32(12, true);
   const total = HEADER_LEN + m + p; // below 2^33: exact in a double
@@ -84,6 +86,31 @@ export function decodeBytes(input: ArrayBuffer | Uint8Array): Decoded<{ meta: By
   const m = f.value.meta as Partial<BytesMeta> | null;
   if (typeof m !== "object" || m === null || typeof m.mediaType !== "string") return fail("bad frame metadata");
   return { ok: true, value: { meta: m as BytesMeta, payload: f.value.payload } };
+}
+
+/** A file read for the code panel (#142). */
+export interface FileFrame {
+  meta: FileMeta;
+  /**
+   * The editor text: no byte-order mark, and `\n` endings for a file whose
+   * endings are all `\r\n` or all `\r` (a mixed file keeps its `\r`).
+   * `null` when `meta.hasText` is false (binary, or over 64 MB).
+   * Repository text: insert as text, never as HTML.
+   */
+  text: string | null;
+}
+
+/** A `file` frame, its payload decoded as UTF-8. Never throws. */
+export function decodeFile(input: ArrayBuffer | Uint8Array): Decoded<FileFrame> {
+  const f = decodeFrame(input);
+  if (!f.ok) return f;
+  if (f.value.kind !== FrameKind.file) return fail("expected a file frame");
+  const m = f.value.meta as Partial<FileMeta> | null;
+  if (typeof m !== "object" || m === null || typeof m.node !== "string" || typeof m.diskHash !== "string" || typeof m.hasText !== "boolean") {
+    return fail("bad frame metadata");
+  }
+  const text = m.hasText ? new TextDecoder("utf-8", { fatal: false }).decode(f.value.payload) : null;
+  return { ok: true, value: { meta: m as FileMeta, text } };
 }
 
 const HEX: string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));

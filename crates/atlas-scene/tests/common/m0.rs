@@ -371,7 +371,7 @@ pub mod data {
                         footprint: side as f32,
                         height,
                         color: pack_rgba(rgb[0], rgb[1], rgb[2], 255),
-                        file: i,
+                        id: i,
                         flags: f.flags.0,
                         shape: f.shape as u8,
                     };

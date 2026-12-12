@@ -3,8 +3,8 @@
 //! changed, and `None` when it did not.
 
 use atlas_api::{
-    ApiEvent, CameraSummary, IndexState, LensId, Location, MapInsets, MapMode, NodeRef, RepoInfo,
-    Snapshot, Theme,
+    ApiEvent, CameraSummary, ChangedFiles, IndexState, LensId, LiveUpdates, Location, MapInsets,
+    MapMode, NodeRef, RepoInfo, Snapshot, Theme,
 };
 
 /// The session state, owned by the main thread. Its fields are the
@@ -71,6 +71,9 @@ impl SessionState {
         /// ([`crate::insets::cap`]).
         set_insets, insets: MapInsets, InsetsChanged
     );
+    setter!(set_changed_files, changed_files: ChangedFiles, FilesChanged);
+    setter!(set_layout_generation, layout_generation: u32, LayoutChanged);
+    setter!(set_live_updates, live_updates: LiveUpdates, LiveUpdatesChanged);
 }
 
 #[cfg(test)]

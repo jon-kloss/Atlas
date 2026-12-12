@@ -63,6 +63,7 @@ pub fn render_info(renderer: &Renderer, requested: Option<RenderQuality>) -> Ren
             msaa4_ldr: caps.msaa4_ldr,
         },
         target_bytes: atlas_render::target_bytes(q, u64::from(output_bpp), size.width, size.height),
+        bloom: Some(format!("{:?}", q.bloom).to_lowercase()),
         reduced_from: Some(requested.unwrap_or_default())
             .filter(|r| *r != q)
             .map(label_of),

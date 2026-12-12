@@ -477,7 +477,7 @@ fn forty_unit_city_starts_from_region_blocks() {
     for (c, l) in scene.chunks.iter().zip(&set.chunks) {
         for s in 0..atlas_scene::SHAPE_COUNT {
             for (rec, got) in c.buildings[s].iter().zip(&l.buildings[s]) {
-                by_file[rec.file as usize] = got.0;
+                by_file[rec.id as usize] = got.0;
             }
         }
     }

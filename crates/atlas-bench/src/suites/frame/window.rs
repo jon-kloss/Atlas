@@ -13,8 +13,12 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
-use super::gate::{ModeRun, Outcome};
-use super::{Pass, Step, adapter_of, load_map, start_failure};
+use super::features::FeatureSet;
+use super::gate::{Facts, ModeRun, Outcome, Samples};
+use super::{
+    Pass, PassOptions, Step, adapter_of, close_facts, configure, facts_of, load_map, start_failure,
+    two_d_cameras,
+};
 use crate::quality::render_info;
 
 struct Running {
@@ -22,10 +26,14 @@ struct Running {
     window: Arc<Window>,
     map: MapRenderer,
     pass: Pass,
+    facts: Facts,
+    /// The 3D pass's samples while the 2D pass runs.
+    first: Option<Samples>,
 }
 
 struct App<'a> {
-    batches: &'a [DiffBatch],
+    batches: &'a [&'a DiffBatch],
+    features: FeatureSet,
     extent: (u32, u32),
     frames: u32,
     /// The size asked for on the command line.
@@ -44,6 +52,11 @@ impl App<'_> {
     fn finish(&mut self, event_loop: &ActiveEventLoop, outcome: Outcome) {
         if let Some(mut run) = self.run.take() {
             run.outcome = outcome;
+            if let Some(r) = self.running.as_mut() {
+                let mut facts = r.facts.clone();
+                close_facts(&mut facts, &r.map, &mut run.notes);
+                run.facts = Some(facts);
+            }
             self.result = Some(Ok(run));
         }
         self.running = None;
@@ -54,6 +67,14 @@ impl App<'_> {
         eprintln!("window: {why}");
         if self.run.is_none() {
             self.run = Some(ModeRun::aborted(why.clone()));
+        }
+        // An abandoned 2D pass leaves the measured 3D pass standing.
+        if let Some(first) = self.running.as_mut().and_then(|r| r.first.take()) {
+            if let Some(run) = self.run.as_mut() {
+                run.notes.push(format!("2D pass not measured: {why}"));
+            }
+            self.finish(event_loop, Outcome::Measured(first));
+            return;
         }
         self.finish(event_loop, Outcome::Aborted(why));
     }
@@ -99,9 +120,10 @@ impl App<'_> {
             return Err("the window has zero size".into());
         }
         self.size = want;
+        let quality = self.features.quality(self.quality);
         let options = RendererOptions {
             present_mode: PresentModePref::NoVsync,
-            quality: self.quality.unwrap_or_default(),
+            quality,
             ..RendererOptions::default()
         };
         let renderer = match Renderer::new_blocking(
@@ -144,15 +166,19 @@ impl App<'_> {
             want.1,
             if borderless { ", borderless" } else { "" }
         );
-        let map = load_map(renderer, self.batches)?;
+        let mut map = load_map(renderer, self.batches.iter().copied())?;
+        configure(&mut map, &self.features);
+        let facts = facts_of(&map);
         self.run = Some(ModeRun {
             adapter: Some(adapter),
             present_mode: Some(present),
             surface: Some(want),
             borderless,
             timestamps: false,
-            render: Some(render_info(map.renderer(), self.quality)),
+            render: Some(render_info(map.renderer(), Some(quality))),
             notes,
+            facts: None,
+            two_d: None,
             outcome: Outcome::Aborted(String::new()),
         });
         window.request_redraw();
@@ -160,7 +186,16 @@ impl App<'_> {
             id: window.id(),
             window,
             map,
-            pass: Pass::new(super::cameras(self.extent, want, self.frames), false),
+            pass: Pass::with_options(
+                super::cameras(self.extent, want, self.frames),
+                false,
+                PassOptions {
+                    pick: self.features.pick,
+                    observe_governor: true,
+                },
+            ),
+            facts,
+            first: None,
         });
         Ok(())
     }
@@ -211,8 +246,12 @@ impl ApplicationHandler for App<'_> {
                 let surface = r.map.renderer().size();
                 let size = (surface.width, surface.height);
                 self.size = size;
-                r.pass
-                    .restart(super::cameras(self.extent, size, self.frames));
+                let cams = super::cameras(self.extent, size, self.frames);
+                r.pass.restart(if r.first.is_some() {
+                    two_d_cameras(&cams)
+                } else {
+                    cams
+                });
                 if let Some(run) = self.run.as_mut() {
                     run.surface = Some(size);
                     if size != requested {
@@ -248,7 +287,24 @@ impl ApplicationHandler for App<'_> {
                     Step::Drawn => window.request_redraw(),
                     Step::Done => {
                         let samples = r.pass.take_samples();
-                        self.finish(event_loop, Outcome::Measured(samples));
+                        if r.first.is_some() {
+                            // The 2D pass is over.
+                            let first = r.first.take().unwrap_or_default();
+                            if let Some(run) = self.run.as_mut() {
+                                run.two_d = Some(samples);
+                            }
+                            self.finish(event_loop, Outcome::Measured(first));
+                        } else if self.features.two_d {
+                            // On to the 2D map, warmed up again like the 3D.
+                            r.first = Some(samples);
+                            r.map.animations_mut().set_flat(1.0);
+                            let cams = super::cameras(self.extent, self.size, self.frames);
+                            r.pass.restart(two_d_cameras(&cams));
+                            eprintln!("window: 3D pass done; flying the path in 2D");
+                            window.request_redraw();
+                        } else {
+                            self.finish(event_loop, Outcome::Measured(samples));
+                        }
                     }
                     Step::Failed(e) => self.abort(event_loop, e),
                     Step::Skipped(skip) => match skip {
@@ -280,11 +336,12 @@ impl ApplicationHandler for App<'_> {
 /// opened (no display) or the run was abandoned. Fails only when no adapter
 /// is found while `ATLAS_REQUIRE_ADAPTER=1`.
 pub fn run_window(
-    batches: &[DiffBatch],
+    batches: &[&DiffBatch],
     extent: (u32, u32),
     frames: u32,
     size: (u32, u32),
     quality: Option<atlas_render::RenderQuality>,
+    features: &FeatureSet,
 ) -> Result<ModeRun> {
     // winit panics instead of failing when a system library such as
     // libxkbcommon-x11 is missing; report that like a missing display.
@@ -304,6 +361,7 @@ pub fn run_window(
     };
     let mut app = App {
         batches,
+        features: *features,
         extent,
         frames,
         requested: size,

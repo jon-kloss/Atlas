@@ -1023,8 +1023,11 @@ impl Labeler {
                     if px < p.min_building_px {
                         continue;
                     }
+                    let Some(file) = scene.file_of(rec.id) else {
+                        continue;
+                    };
                     self.seen.push(Seen {
-                        file: rec.file,
+                        file,
                         chunk: key,
                         shape,
                         idx,

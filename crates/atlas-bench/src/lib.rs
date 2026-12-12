@@ -33,6 +33,8 @@
 //! Reports never contain a hostname, user name or path under the home folder.
 
 pub mod gate;
+#[cfg(test)]
+mod gpu_lock;
 pub mod quality;
 pub mod report;
 pub mod stats;
@@ -114,12 +116,20 @@ pub struct Options {
     pub mode: Option<suites::frame::FrameMode>,
     /// Frames per pass over the path (`frame`). Default 3,600.
     pub frames: Option<u32>,
+    /// Worker threads of run A and run B (`layout-determinism`). Default: 1
+    /// and the default thread count, at least 2.
+    pub threads_a: Option<usize>,
+    pub threads_b: Option<usize>,
     /// Commits replayed (`layout-replay`). Default 500.
     pub commits: Option<usize>,
     /// Window in commits (`layout-replay`). Default 100.
     pub window: Option<usize>,
     /// Render quality asked for (`frame`). Default: the renderer's.
     pub quality: Option<atlas_render::RenderQuality>,
+    /// Feature switches (`frame`). Default: everything M1 added.
+    pub features: Option<suites::frame::features::FeatureSet>,
+    /// Also run each feature off, offscreen (`frame`).
+    pub ablate: bool,
 }
 
 /// Inputs every suite receives.
@@ -158,6 +168,11 @@ pub trait Suite {
     /// Extra part of the report file name, `<label>-<suite>-<variant>.json`.
     fn file_variant(&self, _ctx: &Context) -> Option<String> {
         None
+    }
+    /// True when the finished report means the process must exit non-zero
+    /// (a correctness check, not a timing: decision 0011 keeps timings out).
+    fn failed(&self, _report: &Report) -> bool {
+        false
     }
 }
 

@@ -96,9 +96,8 @@ impl Progress {
                 }
             }
             IndexEvent::OrderReady { .. } | IndexEvent::Finished(_) | IndexEvent::Failed(_) => {}
-            // Sent only by a watching `IndexSession`; the shell takes them
-            // up when it uses one (#141).
-            IndexEvent::Updating { .. } | IndexEvent::Changed(_) => {}
+            // Live updates (#141): the driver calls `updating` and `ready`.
+            IndexEvent::Updating { .. } | IndexEvent::Changed(_) | IndexEvent::Updated => {}
         }
     }
 
@@ -113,6 +112,22 @@ impl Progress {
             parse_problems: count(parse_problems),
             error: None,
         };
+    }
+
+    /// A change on disk is being indexed (#141): `Updating`, the counts of
+    /// the ready index kept and any earlier error cleared.
+    pub fn updating(&mut self) {
+        self.state.phase = IndexPhase::Updating;
+        self.state.stage = None;
+        self.state.error = None;
+    }
+
+    /// The live updates are all shown: `Ready` with the counts kept, unless
+    /// an error came meanwhile.
+    pub fn settled(&mut self) {
+        if self.state.phase == IndexPhase::Updating {
+            self.state.phase = IndexPhase::Ready;
+        }
     }
 
     /// Indexing stopped with `message`; the details are in `log_path`.

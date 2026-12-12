@@ -67,6 +67,7 @@
 //!    the sequence number and sends it to every subscribed webview.
 //! 3. Regenerate and commit the bindings as above.
 
+pub mod file;
 pub mod frame;
 
 use std::fmt;
@@ -76,9 +77,10 @@ use specta::Type;
 
 mod state;
 
+pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use state::{
-    CameraSummary, IndexError, IndexPhase, IndexStage, IndexState, LensId, Location, MapInsets,
-    MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
+    CameraSummary, ChangedFiles, IndexError, IndexPhase, IndexStage, IndexState, LensId,
+    LiveUpdates, Location, MapInsets, MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -271,6 +273,22 @@ pub enum ApiEvent {
     },
     InsetsChanged {
         insets: MapInsets,
+    },
+    /// A change on disk reached the map and touched these nodes (#141).
+    FilesChanged {
+        changed_files: ChangedFiles,
+    },
+    /// Plots were added, removed or moved (#141).
+    LayoutChanged {
+        layout_generation: u32,
+    },
+    /// Live updates started, or stopped with a reason (#141).
+    LiveUpdatesChanged {
+        live_updates: LiveUpdates,
+    },
+    /// A file open in the code panel changed on disk, not by Atlas (#142).
+    FileChangedOnDisk {
+        disk_change: DiskChange,
     },
 }
 

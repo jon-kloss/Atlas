@@ -33,9 +33,13 @@ impl NodeFlags {
     pub const STRUCTURE_ONLY: NodeFlags = NodeFlags(1 << 13);
     /// The parser recovered from syntax errors.
     pub const PARSE_ERRORS: NodeFlags = NodeFlags(1 << 14);
+    /// The file was found by walking through a followed folder link, so the
+    /// same file also exists at its real path. `SYMLINK` keeps meaning that
+    /// the entry is itself a link.
+    pub const VIA_LINK: NodeFlags = NodeFlags(1 << 15);
 
     /// Every named flag with its name, in bit order.
-    pub const NAMED: [(NodeFlags, &'static str); 13] = [
+    pub const NAMED: [(NodeFlags, &'static str); 14] = [
         (NodeFlags::TEST, "TEST"),
         (NodeFlags::GENERATED, "GENERATED"),
         (NodeFlags::VENDORED, "VENDORED"),
@@ -49,6 +53,7 @@ impl NodeFlags {
         (NodeFlags::NOT_PARSED, "NOT_PARSED"),
         (NodeFlags::STRUCTURE_ONLY, "STRUCTURE_ONLY"),
         (NodeFlags::PARSE_ERRORS, "PARSE_ERRORS"),
+        (NodeFlags::VIA_LINK, "VIA_LINK"),
     ];
 
     pub const fn bits(self) -> u32 {
@@ -144,6 +149,7 @@ mod tests {
             (NodeFlags::NOT_PARSED, 0x1000),
             (NodeFlags::STRUCTURE_ONLY, 0x2000),
             (NodeFlags::PARSE_ERRORS, 0x4000),
+            (NodeFlags::VIA_LINK, 0x8000),
         ];
         assert_eq!(NodeFlags::NAMED.map(|(f, _)| f), pinned.map(|(f, _)| f));
         for (f, v) in pinned {

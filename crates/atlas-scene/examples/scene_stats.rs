@@ -98,7 +98,13 @@ fn main() {
     }
     let t = Instant::now();
     let store = match (store_path, synth) {
-        (Some(p), _) => Store::open_read_only(&p).expect("open store"),
+        (Some(p), _) => match Store::open_read_only(&p) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("cannot open store {}: {e}", p.display());
+                std::process::exit(1);
+            }
+        },
         (None, Some(n)) => synthetic(n),
         _ => {
             eprintln!("usage: scene_stats (--store <index.sqlite> | --synthetic <files>)");

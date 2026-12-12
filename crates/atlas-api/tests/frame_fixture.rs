@@ -4,8 +4,8 @@
 
 use atlas_api::NodeKind;
 use atlas_api::frame::{
-    BytesMeta, Frame, NodeListMeta, NodeRow, SpanRow, SpansMeta, decode_node_list, decode_spans,
-    encode_node_list, encode_spans,
+    BytesMeta, FileMeta, Frame, NodeListMeta, NodeRow, SpanRow, SpansMeta, decode_node_list,
+    decode_spans, encode_node_list, encode_spans,
 };
 use serde_json::{Value, json};
 
@@ -95,6 +95,36 @@ fn generate() -> Value {
             "hex": hex(&encode_spans(&meta, &rows).unwrap()),
         })
     };
+    let file_case = |name: &str, meta: FileMeta, text: &str| {
+        json!({
+            "name": name,
+            "kind": "file",
+            "meta": serde_json::to_value(&meta).unwrap(),
+            "text": text,
+            "hex": hex(&Frame::new(meta, text.as_bytes().to_vec()).encode().unwrap()),
+        })
+    };
+    let file_meta = |binary: bool| FileMeta {
+        node: atlas_api::NodeId::from(atlas_core::NodeId(0x8000_0000_0000_0007)),
+        name: if binary { "logo.png" } else { "größe.rs" }.into(),
+        len: if binary { 6_000_000.0 } else { 31.0 },
+        lines: if binary { 0 } else { 2 },
+        encoding: if binary {
+            atlas_api::Encoding::Utf8
+        } else {
+            atlas_api::Encoding::Utf8Bom
+        },
+        line_ending: if binary {
+            atlas_api::LineEnding::None
+        } else {
+            atlas_api::LineEnding::CrLf
+        },
+        read_only: binary.then_some(atlas_api::ReadOnlyReason::Binary),
+        binary,
+        has_text: !binary,
+        text_limit: 64_000_000.0,
+        disk_hash: "0123456789abcdef".repeat(4),
+    };
     let span = |start, end, class| SpanRow { start, end, class };
     let list_meta = |total, unit: &str| NodeListMeta {
         total,
@@ -120,6 +150,8 @@ fn generate() -> Value {
                 span(13, 40, 2),
                 span(4_294_967_000, 4_294_967_295, 1),
             ]),
+            file_case("file with editor text", file_meta(false), "fn größe() {}\n// 😀\n"),
+            file_case("file binary without text", file_meta(true), ""),
         ],
     })
 }
@@ -149,6 +181,11 @@ fn rust_and_fixture_agree() {
                     case["meta"]["mediaType"].as_str().unwrap()
                 );
                 assert_eq!(hex(&f.payload), case["payloadHex"].as_str().unwrap());
+            }
+            "file" => {
+                let f = Frame::<FileMeta>::decode(&bytes).unwrap();
+                assert_eq!(serde_json::to_value(&f.meta).unwrap(), case["meta"]);
+                assert_eq!(f.payload, case["text"].as_str().unwrap().as_bytes());
             }
             "spans" => {
                 let (meta, rows) = decode_spans(&bytes).unwrap();

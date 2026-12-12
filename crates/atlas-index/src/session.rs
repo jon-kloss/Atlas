@@ -5,7 +5,8 @@
 //! the tree on disk, loads the in-memory graph and starts the file watcher.
 //! From then on each watcher batch is one incremental update: the store is
 //! written, the change is applied to the graph under its write lock (held
-//! only for [`Graph::apply`]) and a [`IndexEvent::Changed`] goes out.
+//! only for [`Graph::apply`]) and a [`IndexEvent::Changed`] goes out, then
+//! [`IndexEvent::Updated`], which ends every update that did not fail.
 //!
 //! Threads (SDD 18.6): the watcher's thread is the I/O thread; it owns the
 //! store through a mutex that only updates and the history walk take. When
@@ -17,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use atlas_core::{AtlasError, Result};
 use atlas_graph::session::{IndexState, Role, Session};
@@ -78,7 +80,9 @@ struct Shared {
     inner: Mutex<Inner>,
     /// Apart from `inner`, so a reader holding the graph can ask for it.
     last: Mutex<UpdateStats>,
-    graph: Arc<RwLock<Graph>>,
+    /// Copy on write: an update clones the graph only while a reader holds
+    /// a [`IndexSession::snapshot`] of it.
+    graph: RwLock<Arc<Graph>>,
     events: Events,
     threads: usize,
     root: PathBuf,
@@ -88,6 +92,18 @@ struct Shared {
     /// old walk's flag: its result is for a commit no longer checked out.
     walk_cancel: Mutex<Arc<AtomicBool>>,
     history: Mutex<Vec<JoinHandle<()>>>,
+}
+
+/// How long each part of [`IndexSession::shutdown`] took (#270).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StopTimes {
+    /// Stopping the watcher: its thread ends after the batch it is
+    /// applying, if any.
+    pub watcher: Duration,
+    /// Waiting for history walks: one storing its times finishes first.
+    pub history: Duration,
+    /// Closing the store and releasing the writer lock.
+    pub close: Duration,
 }
 
 /// An open repository whose index follows the files on disk.
@@ -152,7 +168,7 @@ impl IndexSession {
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner { session, updater }),
             last: Mutex::new(UpdateStats::default()),
-            graph: Arc::new(RwLock::new(graph)),
+            graph: RwLock::new(Arc::new(graph)),
             events,
             threads,
             root: root.clone(),
@@ -185,8 +201,16 @@ impl IndexSession {
     /// The in-memory graph (structure and metrics; symbols load on demand).
     /// Take the read lock for each frame; an update holds the write lock
     /// only while it applies a change.
-    pub fn graph(&self) -> &RwLock<Graph> {
+    pub fn graph(&self) -> &RwLock<Arc<Graph>> {
         &self.shared.graph
+    }
+
+    /// The graph as it is now, shared and never changed (story #141). The
+    /// next update copies the graph before it applies its change if this
+    /// snapshot is still held, so a holder pays one copy per update at
+    /// most and the session never holds two graphs for long.
+    pub fn snapshot(&self) -> Arc<Graph> {
+        Arc::clone(&self.shared.graph.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Apply one batch now, as the watcher does, and return what changed.
@@ -221,26 +245,46 @@ impl IndexSession {
     }
 
     /// Stop watching, stop a running history walk and release the index.
-    pub fn shutdown(mut self) {
-        self.stop();
+    /// Returns how long each part took.
+    pub fn shutdown(mut self) -> StopTimes {
+        let mut times = self.stop();
+        let t = Instant::now();
+        // The watcher and history threads have ended, so this is the last
+        // reference to the store: dropping it closes the store and releases
+        // the lock (the second `stop` in `Drop` finds nothing to do).
+        drop(self);
+        times.close = t.elapsed();
+        times
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self) -> StopTimes {
+        // Cancel first: a history walk winds down while the watcher stops.
+        self.shared.cancel.store(true, Ordering::Relaxed);
+        lock(&self.shared.walk_cancel).store(true, Ordering::Relaxed);
+        let t = Instant::now();
         if let Some(w) = self.watcher.take() {
             w.stop();
         }
-        self.shared.cancel.store(true, Ordering::Relaxed);
+        // A batch that passed the cancel check just before it was set may
+        // have swapped in a fresh walk flag: cancel that walk too.
         lock(&self.shared.walk_cancel).store(true, Ordering::Relaxed);
+        let watcher = t.elapsed();
+        let t = Instant::now();
         let pending: Vec<JoinHandle<()>> = std::mem::take(&mut *lock(&self.shared.history));
         for h in pending {
             let _ = h.join();
+        }
+        StopTimes {
+            watcher,
+            history: t.elapsed(),
+            close: Duration::ZERO,
         }
     }
 }
 
 impl Drop for IndexSession {
     fn drop(&mut self) {
-        self.stop();
+        let _ = self.stop();
     }
 }
 
@@ -271,6 +315,7 @@ impl Shared {
         if !outcome.change.is_empty() {
             (this.events)(IndexEvent::Changed(outcome.change.clone()));
         }
+        (this.events)(IndexEvent::Updated);
         Ok(outcome.change)
     }
 
@@ -337,13 +382,29 @@ impl Shared {
 /// refuses it the graph is loaded again from the store: the two never
 /// drift apart.
 fn apply_or_reload(
-    graph: &RwLock<Graph>,
+    graph: &RwLock<Arc<Graph>>,
     store: &Store,
     change: &atlas_graph::GraphChange,
 ) -> Result<()> {
+    if change.removed.is_empty()
+        && change.upserted.is_empty()
+        && change.symbols.is_empty()
+        && change.metrics.is_empty()
+    {
+        return Ok(());
+    }
+    // A snapshot is held: copy under the read lock, so readers never wait
+    // for the copy (the store mutex keeps this the only writer).
+    let copy = {
+        let g = graph.read().unwrap_or_else(|e| e.into_inner());
+        (Arc::strong_count(&g) > 1).then(|| Graph::clone(&g))
+    };
     let mut g = graph.write().unwrap_or_else(|e| e.into_inner());
-    if g.apply(change).is_err() {
-        *g = Graph::load(store, Load::Structure)?;
+    if let Some(c) = copy {
+        *g = Arc::new(c);
+    }
+    if Arc::make_mut(&mut g).apply(change).is_err() {
+        *g = Arc::new(Graph::load(store, Load::Structure)?);
     }
     Ok(())
 }
@@ -359,7 +420,9 @@ fn start_watcher(shared: &Arc<Shared>) -> Result<Watcher> {
         let s = Arc::clone(shared);
         Watcher::start(&shared.root, Arc::clone(&rules), mode, move |b| {
             if let Err(e) = Shared::handle(&s, &b) {
+                // `Updated` still ends the update `Updating` started.
                 (s.events)(IndexEvent::Failed(e));
+                (s.events)(IndexEvent::Updated);
             }
         })
     };

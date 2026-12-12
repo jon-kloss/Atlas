@@ -110,14 +110,14 @@ fn every_file_is_in_its_shape_array_once() {
     for (c, ch) in s.chunks.iter().enumerate() {
         for (k, array) in ch.buildings.iter().enumerate() {
             for r in array {
-                let f = &files[r.file as usize];
-                assert_eq!(f.shape.index(), k, "file {} in the wrong array", r.file);
+                let f = &files[r.id as usize];
+                assert_eq!(f.shape.index(), k, "file {} in the wrong array", r.id);
                 assert_eq!(r.shape, f.shape as u8);
                 assert_eq!(r.flags, f.flags.0);
-                assert!(!seen[r.file as usize], "file {} twice", r.file);
-                seen[r.file as usize] = true;
+                assert!(!seen[r.id as usize], "file {} twice", r.id);
+                seen[r.id as usize] = true;
                 // The file's plot origin lies in its chunk's anchor tile.
-                let b = &city.buildings[r.file as usize];
+                let b = &city.buildings[r.id as usize];
                 let rect = ch.rect;
                 assert!(
                     (rect.col..rect.col + rect.w).contains(&b.col)
@@ -141,11 +141,7 @@ fn every_file_is_in_its_shape_array_once() {
         let mut got: Vec<u32> = Vec::new();
         for shape in Shape::ALL {
             let span = s.shape_span(i as u32, shape);
-            got.extend(
-                s.buildings(chunk, shape)[span.range()]
-                    .iter()
-                    .map(|r| r.file),
-            );
+            got.extend(s.buildings(chunk, shape)[span.range()].iter().map(|r| r.id));
         }
         want.sort_unstable();
         got.sort_unstable();
@@ -312,7 +308,7 @@ fn scene_hash(s: &SceneData) -> u64 {
         for v in [b.local_xy[0], b.local_xy[1], b.footprint, b.height] {
             v.to_bits().hash(&mut h);
         }
-        (b.color, b.file, b.flags, b.shape).hash(&mut h);
+        (b.color, b.id, b.flags, b.shape).hash(&mut h);
     }
     let blocks = s
         .chunks
@@ -381,7 +377,7 @@ fn flat_shapes_take_colour_from_the_lens() {
     for shape in [Shape::Tile, Shape::Slab] {
         let mut by_unit: BTreeMap<u32, Vec<(f32, u32)>> = BTreeMap::new();
         for (_, _, r) in records(&s).filter(|(_, sh, _)| *sh == shape) {
-            let f = r.file as usize;
+            let f = r.id as usize;
             by_unit
                 .entry(files[f].unit)
                 .or_default()

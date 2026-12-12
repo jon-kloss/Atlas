@@ -2,9 +2,10 @@
 //! and the node ids they name.
 //!
 //! A pick word is `kind << 28 | index`: the kind of thing drawn
-//! ([`PickKind`]) and its index in the city ([`atlas_layout::City`]: a
-//! building, module, district or region index). `0` is nothing: no kind is
-//! 0. A building carries its file, a merged block or a plate the module,
+//! ([`PickKind`]) and its index: a building's stable id
+//! ([`crate::BuildingIds`], #234), or a module, district or region index in
+//! the city ([`atlas_layout::City`]). `0` is nothing: no kind is 0. A
+//! building carries its file's id, a merged block or a plate the module,
 //! district or region it stands for (a region block of a district that has
 //! no region carries that district). The renderer writes the word of the
 //! instance under the cursor into its id buffer and [`PickNodes`] turns it
@@ -12,6 +13,8 @@
 
 pub use atlas_core::NodeId;
 use atlas_layout::City;
+
+use crate::ids::BuildingIds;
 
 /// Bits of a pick word above the index.
 pub const KIND_SHIFT: u32 = 28;
@@ -119,7 +122,9 @@ pub const fn split(word: u32) -> Option<(PickKind, u32)> {
 /// version it was drawn with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PickNodes {
-    /// By building index ([`City::building_nodes`]).
+    /// By building id ([`crate::SceneData::ids`]): the file's entry of
+    /// [`City::building_nodes`], or [`PickNodes::FREED`] for an id no file
+    /// has. Empty for a city without node ids.
     pub files: Vec<NodeId>,
     /// By module index ([`City::module_nodes`]).
     pub modules: Vec<NodeId>,
@@ -129,25 +134,54 @@ pub struct PickNodes {
     pub regions: Vec<NodeId>,
 }
 
+/// The file node table of `city` by building id.
+fn files_by_id(city: &City, ids: &BuildingIds) -> Vec<NodeId> {
+    let nodes = &city.building_nodes;
+    if nodes.len() != ids.files() {
+        return Vec::new();
+    }
+    if ids.is_identity() {
+        return nodes.clone();
+    }
+    (0..ids.id_count() as u32)
+        .map(|id| ids.file(id).map_or(PickNodes::FREED, |f| nodes[f as usize]))
+        .collect()
+}
+
 impl PickNodes {
-    /// The node tables of `city`.
+    /// What [`PickNodes::files`] holds for an id no file has. Never a node
+    /// [`PickNodes::node`] returns.
+    pub const FREED: NodeId = NodeId(u64::MAX);
+
+    /// The node tables of `city`, whose files have the building ids `ids`.
     #[must_use]
-    pub fn of(city: &City) -> PickNodes {
+    pub fn of(city: &City, ids: &BuildingIds) -> PickNodes {
         PickNodes {
-            files: city.building_nodes.clone(),
+            files: files_by_id(city, ids),
             modules: city.module_nodes.clone(),
             districts: city.district_nodes.clone(),
             regions: city.region_nodes.clone(),
         }
     }
 
-    /// Whether the tables are `city`'s.
+    /// Whether the tables are those of `city` with ids `ids`.
     #[must_use]
-    pub fn is_of(&self, city: &City) -> bool {
-        self.files == city.building_nodes
-            && self.modules == city.module_nodes
+    pub fn is_of(&self, city: &City, ids: &BuildingIds) -> bool {
+        self.modules == city.module_nodes
             && self.districts == city.district_nodes
             && self.regions == city.region_nodes
+            && if ids.is_identity() {
+                self.files == city.building_nodes
+            } else if city.building_nodes.len() == ids.files() {
+                self.files.len() == ids.id_count()
+                    && self.files.iter().enumerate().all(|(id, &n)| {
+                        ids.file(id as u32).map_or(n == PickNodes::FREED, |f| {
+                            city.building_nodes[f as usize] == n
+                        })
+                    })
+            } else {
+                self.files.is_empty()
+            }
     }
 
     /// The node `index` of `kind` names, if the tables hold it.
@@ -159,7 +193,10 @@ impl PickNodes {
             PickKind::District => &self.districts,
             PickKind::Region => &self.regions,
         };
-        table.get(index as usize).copied()
+        table
+            .get(index as usize)
+            .copied()
+            .filter(|&n| kind != PickKind::File || n != PickNodes::FREED)
     }
 
     /// Heap bytes of the tables.
@@ -227,5 +264,32 @@ mod tests {
         assert_eq!(p.node(PickKind::District, 0), Some(NodeId(30)));
         assert_eq!(p.node(PickKind::Region, 0), None);
         assert_eq!(p.node(PickKind::File, 2), None);
+    }
+
+    #[test]
+    fn files_are_keyed_by_building_id() {
+        let city = City {
+            building_nodes: vec![NodeId(10), NodeId(11), NodeId(12)],
+            ..City::default()
+        };
+        // File 1 removed: ids 0 and 2 stay, id 1 is freed.
+        let ids = BuildingIds::identity(3).follow(&[0, 2]);
+        let less = City {
+            building_nodes: vec![NodeId(10), NodeId(12)],
+            ..City::default()
+        };
+        let p = PickNodes::of(&less, &ids);
+        assert_eq!(p.files, vec![NodeId(10), PickNodes::FREED, NodeId(12)]);
+        assert_eq!(p.node(PickKind::File, 1), None);
+        assert_eq!(p.node(PickKind::File, 2), Some(NodeId(12)));
+        assert!(p.is_of(&less, &ids));
+        assert!(!p.is_of(&city, &BuildingIds::identity(3)));
+        // No node ids: no file table.
+        let bare = City::default();
+        assert!(
+            PickNodes::of(&bare, &BuildingIds::identity(0))
+                .files
+                .is_empty()
+        );
     }
 }

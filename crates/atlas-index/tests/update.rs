@@ -506,6 +506,14 @@ fn a_change_behind_a_symlink_walks_everything() {
     assert!(s.last_stats().full_walk);
     std::os::unix::fs::symlink("web", r.root.join("weblink")).unwrap();
     step(&mut s, &r, changed(&["weblink"]), "new folder link");
+    // Files under the link carry the link flag, and the dump matches a cold index.
+    put(&r.root, "web/new.ts", "export const n = 1;\n");
+    step(
+        &mut s,
+        &r,
+        changed(&["web/new.ts"]),
+        "file under a folder link",
+    );
     // A link to a file that is not parsed: its sizes follow the target.
     put(&r.root, "notes.md", "a\n");
     std::os::unix::fs::symlink("notes.md", r.root.join("link.md")).unwrap();
@@ -1059,4 +1067,66 @@ fn the_golden_fixture_repository_follows_edits() {
         ..ChangeBatch::default()
     };
     step(&mut s, &r, mv, "rename a folder holding a unit");
+}
+
+#[test]
+fn every_update_ends_with_updated_even_when_nothing_changed() {
+    let r = repo(false);
+    let (tx, rx) = mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let opts = SessionOptions {
+        threads: 2,
+        cache_root: Some(r.cache.clone()),
+        watch: false,
+        ..SessionOptions::new(&r.root)
+    };
+    let mut s = IndexSession::open(
+        &opts,
+        Box::new(move |e| {
+            let name = match e {
+                IndexEvent::Updating { .. } => "updating",
+                IndexEvent::Changed(_) => "changed",
+                IndexEvent::Updated => "updated",
+                _ => return,
+            };
+            let _ = tx.lock().unwrap().send(name);
+        }),
+    )
+    .unwrap();
+    s.wait_for_history();
+    let seen = |rx: &mpsc::Receiver<&'static str>| -> Vec<&'static str> { rx.try_iter().collect() };
+    // The catch-up update while opening.
+    assert_eq!(seen(&rx).last(), Some(&"updated"));
+    // Nothing changed on disk: no `Changed`, but the update still ends.
+    s.apply_batch(changed(&["core/src/util.rs"])).unwrap();
+    assert_eq!(seen(&rx), vec!["updating", "updated"]);
+    put(&r.root, "core/src/util.rs", "pub fn other() {}\n");
+    s.apply_batch(changed(&["core/src/util.rs"])).unwrap();
+    assert_eq!(seen(&rx), vec!["updating", "changed", "updated"]);
+    s.shutdown();
+}
+
+#[test]
+fn a_snapshot_keeps_its_graph_while_updates_go_on() {
+    let r = repo(false);
+    let mut s = open(&r);
+    let before = s.snapshot();
+    let count = before.live_count();
+    put(&r.root, "core/src/brand_new.rs", "pub fn n() {}\n");
+    s.apply_batch(changed(&["core/src/brand_new.rs"])).unwrap();
+    assert_eq!(before.live_count(), count, "a held snapshot never changes");
+    let after = s.snapshot();
+    assert!(after.live_count() > count);
+    assert!(!std::sync::Arc::ptr_eq(&before, &after));
+    // Nobody holds the old one now: the next update changes the graph in
+    // place, and an unchanged batch keeps the same graph.
+    drop(before);
+    drop(after);
+    let held = s.snapshot();
+    s.apply_batch(changed(&["core/src/brand_new.rs"])).unwrap();
+    assert!(
+        std::sync::Arc::ptr_eq(&held, &s.snapshot()),
+        "nothing changed"
+    );
+    s.shutdown();
 }

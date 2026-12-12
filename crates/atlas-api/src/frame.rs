@@ -57,6 +57,9 @@ pub enum FrameKind {
     NodeList = 2,
     /// Syntax highlight spans, described by [`SpansMeta`] (#140).
     Spans = 3,
+    /// A file of the repository for the code panel, described by
+    /// [`FileMeta`] (#142); the payload is the editor text as UTF-8.
+    File = 4,
 }
 
 impl FrameKind {
@@ -65,6 +68,7 @@ impl FrameKind {
             1 => Some(FrameKind::Bytes),
             2 => Some(FrameKind::NodeList),
             3 => Some(FrameKind::Spans),
+            4 => Some(FrameKind::File),
             _ => None,
         }
     }
@@ -102,6 +106,35 @@ pub struct SpansMeta {
     pub class_names: Vec<String>,
 }
 
+/// Metadata of a `File` frame (#142). The payload is the editor text as
+/// UTF-8 (see [`crate::file`]); empty for a binary file and for a file too
+/// large to send.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMeta {
+    pub node: crate::NodeId,
+    /// The file name. Repository text: insert as text, never as HTML.
+    pub name: String,
+    /// Bytes on disk. A number, exact below 2^53 bytes.
+    pub len: f64,
+    /// Lines in the file (a last line without an ending counts).
+    pub lines: u32,
+    pub encoding: crate::file::Encoding,
+    pub line_ending: crate::file::LineEnding,
+    /// Why the file may not be edited; `None` when it may.
+    pub read_only: Option<crate::file::ReadOnlyReason>,
+    pub binary: bool,
+    /// The payload holds the text. False for binary files and files over
+    /// `text_limit` bytes.
+    pub has_text: bool,
+    /// Bytes above which a file's text is not sent (64,000,000), for the
+    /// page to show when `has_text` is false.
+    pub text_limit: f64,
+    /// BLAKE3 of the bytes on disk, 64 hex digits: the `expected_hash` of
+    /// the next save.
+    pub disk_hash: String,
+}
+
 /// Ties a metadata type to its frame kind.
 pub trait FrameMeta: Serialize + DeserializeOwned {
     const KIND: FrameKind;
@@ -114,6 +147,9 @@ impl FrameMeta for NodeListMeta {
 }
 impl FrameMeta for SpansMeta {
     const KIND: FrameKind = FrameKind::Spans;
+}
+impl FrameMeta for FileMeta {
+    const KIND: FrameKind = FrameKind::File;
 }
 
 /// Why a frame could not be read or written. The decoder never panics.

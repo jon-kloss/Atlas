@@ -36,6 +36,8 @@ serde_json = "1.0.157"
 # default "child" layering mode; see src/shell.rs.
 tauri = { version = "2.13.0", features = ["unstable", "specta"] }
 atlas-api = { path = "../atlas-api" }
+# BLAKE3 of files the code panel reads and saves (#142).
+blake3 = "1.8"
 specta = { version = "=2.0.0-rc.29" }
 specta-typescript = "=0.0.16"
 tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }

@@ -136,7 +136,7 @@ impl M0 {
                                 (b.flags & 0xFF) as u8,
                             ),
                             strip: 0,
-                            id: atlas_scene::pick::word(atlas_scene::PickKind::File, b.file),
+                            id: atlas_scene::pick::word(atlas_scene::PickKind::File, b.id),
                         })
                         .collect();
                     renderer.upload_instances(&instances)

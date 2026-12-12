@@ -40,6 +40,10 @@
 //!   flatness ([`Renderer::set_flat`]) and [`ModeSwitch`], the 300 ms
 //!   switch between the two.
 //!
+//! - Low-power mode (SDD 17.3, #116): [`detect_low_power`] reads the adapter,
+//!   [`LowPower`] holds the setting and the reason and switches the map to
+//!   2D, no bloom, no MSAA and 30 frames per second, and back.
+//!
 //! - [`Animations`], the one clock every map animation runs from, and
 //!   [`FramePacer`], the frame-rate cap: with nothing moving the loop stops
 //!   drawing (SDD 18.5 "Idle"; [`Renderer::needs_frame`]).
@@ -53,6 +57,7 @@ mod clock;
 pub mod governor;
 mod instance;
 pub mod labels;
+pub mod low_power;
 mod map;
 mod pacer;
 mod renderer;
@@ -75,6 +80,10 @@ pub use clock::{
 pub use governor::{Governor, GovernorEvent, QualityLevel};
 pub use instance::{
     BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
+};
+pub use low_power::{
+    LowPower, LowPowerEvent, LowPowerParts, LowPowerReason, LowPowerSetting,
+    detect as detect_low_power,
 };
 pub use map::{
     FADE_ANIM, FLOORS_ANIM, MapFrameStats, MapRenderer, PickResult, ZOOM_SETTLE_ANIM, pick_batches,

@@ -289,6 +289,7 @@ mod tests {
             gpu_pass_ms: vec![None; n],
             instances: vec![3_000; n],
             draw_calls: vec![40; n],
+            extra: Default::default(),
         }
     }
 
@@ -437,6 +438,8 @@ mod tests {
                 timestamps: false,
                 render: None,
                 notes: vec![],
+                facts: None,
+                two_d: None,
                 outcome: Outcome::Measured(samples_of(&[5.0, 6.0])),
             };
             let fr = FrameRun {
@@ -451,6 +454,8 @@ mod tests {
                 city_generate_s: 0.0,
                 scene_build_s: 0.0,
                 instance_bytes: 0,
+                features: crate::suites::frame::features::FeatureSet::ALL,
+                ablation: None,
                 window: Some(mode),
                 offscreen: None,
             };

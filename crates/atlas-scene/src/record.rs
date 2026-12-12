@@ -71,8 +71,8 @@ fn put_u32(out: &mut Vec<u8>, v: u32) {
 
 /// Appends one building record. `a` and `b` are the height and colour of
 /// the two lens slots, `flags` the [`crate::BuildingFlags`] bits to carry,
-/// `strip` the floor strip reference (0 for none). The id is the file's
-/// pick word ([`crate::pick`]).
+/// `strip` the floor strip reference (0 for none). The id is the pick word
+/// ([`crate::pick`]) of the record's stable building id (#234).
 pub fn put_building(
     out: &mut Vec<u8>,
     r: &BuildingRecord,
@@ -90,7 +90,7 @@ pub fn put_building(
     put_u32(out, b.1);
     put_u32(out, flags_word(r.shape, flags));
     put_u32(out, strip);
-    put_u32(out, crate::pick::word(crate::pick::PickKind::File, r.file));
+    put_u32(out, crate::pick::word(crate::pick::PickKind::File, r.id));
 }
 
 /// Appends one block record with the two lens slots `a` and `b`. The id is
@@ -130,7 +130,7 @@ mod tests {
             footprint: 3.0,
             height: 9.0,
             color: 7,
-            file: 41,
+            id: 41,
             flags: 0x1_09,
             shape: Shape::TestTower as u8,
         };

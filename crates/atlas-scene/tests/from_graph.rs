@@ -322,7 +322,7 @@ fn building_twice_is_identical() {
             for (u, v) in x.iter().zip(y) {
                 assert_eq!(u.local_xy, v.local_xy);
                 assert_eq!(u.color, v.color);
-                assert_eq!((u.file, u.flags, u.shape), (v.file, v.flags, v.shape));
+                assert_eq!((u.id, u.flags, u.shape), (v.id, v.flags, v.shape));
                 assert!((u.height - v.height).abs() <= f32::EPSILON * u.height.abs().max(1.0));
             }
         }

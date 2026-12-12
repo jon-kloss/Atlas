@@ -31,6 +31,9 @@ pub struct Placed {
     pub from: LayoutFrom,
     /// Locks that were found but not used, one line each, for the log.
     pub problems: Vec<String>,
+    /// The container tree the layout places, for the rules for change of
+    /// live updates (#141).
+    pub tree: ContainerIn,
 }
 
 /// Where a layout came from.
@@ -105,7 +108,7 @@ fn extend(layout: Layout, tree: &ContainerIn, missing: &[NodeId]) -> Result<Layo
 
 /// The container tree input of `graph`: units, and files with their sizes
 /// and first-commit times.
-fn plan_input(graph: &Graph) -> (Vec<FileIn>, Vec<UnitRef>) {
+pub(crate) fn plan_input(graph: &Graph) -> (Vec<FileIn>, Vec<UnitRef>) {
     let mut units = Vec::new();
     let mut files = Vec::new();
     for ix in graph.nodes() {
@@ -169,6 +172,7 @@ pub fn place(
                         LayoutFrom::PersonalLock
                     },
                     problems,
+                    tree: plan.tree,
                 });
             }
             Ok(_) if !order_ready => return None,
@@ -179,6 +183,7 @@ pub fn place(
                         names: plan.names,
                         from: LayoutFrom::ExtendedLock,
                         problems,
+                        tree: plan.tree,
                     });
                 }
                 Err(e) => problems.push(format!(
@@ -197,6 +202,7 @@ pub fn place(
         names: plan.names,
         from: LayoutFrom::Survey,
         problems,
+        tree: plan.tree,
     })
 }
 
@@ -213,6 +219,22 @@ pub fn save(cache_dir: &Path, layout: &Layout) -> Result<(), String> {
     lock_io::save_personal(cache_dir, &lock).map_err(|e| e.to_string())?;
     lock_io::save_baseline(cache_dir, &lock).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// The plan tree of `graph`, as [`place`] builds it.
+#[must_use]
+pub fn plan_tree(graph: &Graph, repo_name: &str) -> ContainerIn {
+    let (files, units) = plan_input(graph);
+    plan_tree_named(&files, &units, &Grouping::default(), repo_name).tree
+}
+
+/// Writes the personal lock alone, after live changes moved plots (#141).
+/// The baseline stays the one of the last survey.
+pub fn save_lock(cache_dir: &Path, layout: &Layout) -> Result<(), String> {
+    let lock = parse_lock(&to_lock(layout)).map_err(|e| format!("{e:?}"))?;
+    lock_io::save_personal(cache_dir, &lock)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

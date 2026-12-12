@@ -18,6 +18,8 @@ path = "src/main.rs"
 
 [dependencies]
 atlas-core = { path = "../atlas-core" }
+atlas-graph = { path = "../atlas-graph" }
+atlas-index = { path = "../atlas-index" }
 atlas-git = { path = "../atlas-git" }
 atlas-layout = { path = "../atlas-layout" }
 atlas-parse = { path = "../atlas-parse" }
@@ -27,6 +29,7 @@ atlas-testrepos = { path = "../atlas-testrepos" }
 atlas-walk = { path = "../atlas-walk" }
 anyhow = "1.0"
 blake3 = "1.8"
+tempfile = "3"
 clap = { version = "4.6", features = ["derive"] }
 gix = { version = "0.91.0", default-features = false, features = ["sha1", "revision", "blob-diff", "parallel"] }
 ignore = "0.4.35"
@@ -40,5 +43,3 @@ winit = "0.30.13"
 [lints]
 workspace = true
 
-[dev-dependencies]
-tempfile = "3"

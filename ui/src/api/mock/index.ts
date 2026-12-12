@@ -9,6 +9,7 @@ import type { ApiEvent, Envelope, Snapshot } from "../bindings.ts";
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
 import { INDEXING, scenarios, type Scenario } from "./fixture.ts";
+import { createMockFiles, type MockFiles } from "./files.ts";
 
 export { scenarios };
 
@@ -16,7 +17,7 @@ export function createMockBackend(
   name: string | Scenario = "small",
   /** How events are delivered; the default is a macrotask per envelope. */
   schedule: (run: () => void) => void = (run) => void setTimeout(run, 0),
-): ApiBackend {
+): ApiBackend & Pick<MockFiles, "simulateDiskChange"> {
   const scenario = typeof name === "string" ? (scenarios[name] ?? scenarios.small) : name;
   // The state is the scenario's snapshot with its script applied. Until a
   // command changes something, `subscribe` replays the scenario (snapshot,
@@ -50,7 +51,19 @@ export function createMockBackend(
     if (JSON.stringify(current()[field]) !== JSON.stringify(value)) publish(event);
   };
 
+  const files = createMockFiles(
+    () => scenario.nodes,
+    () => current().repo != null,
+    (event) => publish(event),
+  );
+
   return {
+    readFile: files.readFile,
+    openFile: files.openFile,
+    closeFile: files.closeFile,
+    statFile: files.statFile,
+    saveFile: files.saveFile,
+    simulateDiskChange: files.simulateDiskChange,
     async getSnapshot() {
       return structuredClone(current());
     },

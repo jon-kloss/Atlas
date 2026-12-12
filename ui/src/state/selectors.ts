@@ -9,8 +9,11 @@
 import { useStore } from "zustand";
 import type {
   CameraSummary,
+  ChangedFiles,
+  DiskChange,
   IndexState,
   LensId,
+  LiveUpdates,
   Location,
   MapInsets,
   MapMode,
@@ -45,6 +48,10 @@ const pick = {
   repo: field("repo"),
   lowPower: field("lowPower"),
   insets: field("insets"),
+  changedFiles: field("changedFiles"),
+  layoutGeneration: field("layoutGeneration"),
+  liveUpdates: field("liveUpdates"),
+  diskChange: field("diskChange"),
   seq: field("seq"),
 };
 
@@ -73,6 +80,21 @@ export const useLowPower = (store: AtlasStore = atlasStore): boolean =>
   useStore(store, pick.lowPower);
 export const useInsets = (store: AtlasStore = atlasStore): MapInsets =>
   useStore(store, pick.insets);
+/** The nodes the last change on disk touched; refresh panels showing them. */
+export const useChangedFiles = (store: AtlasStore = atlasStore): ChangedFiles =>
+  useStore(store, pick.changedFiles);
+/** Moves when plots are added, removed or moved: the minimap fetches again. */
+export const useLayoutGeneration = (store: AtlasStore = atlasStore): number =>
+  useStore(store, pick.layoutGeneration);
+/** Whether changes on disk reach the map, and why not. */
+export const useLiveUpdates = (store: AtlasStore = atlasStore): LiveUpdates =>
+  useStore(store, pick.liveUpdates);
+/**
+ * The last change on disk to a file open in the code panel, not by Atlas
+ * (#142): the panel offers reload, keep mine, or compare.
+ */
+export const useDiskChange = (store: AtlasStore = atlasStore): DiskChange =>
+  useStore(store, pick.diskChange);
 /** The `seq` of the last event in the mirror. */
 export const useSeq = (store: AtlasStore = atlasStore): number => useStore(store, pick.seq);
 export const useConnection = (store: AtlasStore = atlasStore): Connection =>
