@@ -1,0 +1,84 @@
+/* Design tokens (SDD 4.4, 18.8): the one place a colour or a font family is
+   named. Components use `var(--...)` only. Token names are an interface for
+   every panel: do not rename them.
+
+   The eight colour tokens carry the SDD table's values exactly; the renderer's
+   `Theme` has the same ones and crates/atlas-render/tests/tokens_css.rs
+   checks both. The theme is the `data-theme` attribute on <html>
+   (`applyTheme` in theme.ts), set before the first paint. Night is the
+   default when the attribute is missing. */
+
+:root,
+:root[data-theme="night"] {
+  --ground: #070B18;
+  --panel-opaque: #0F172B;
+  --panel-opacity: 90%;
+  --text: #E9EFFB;
+  --quiet-text: #93A3C4;
+  --accent: #FFB84D; /* selection and flows */
+  --depends-on: #5CC8FF;
+  --used-by: #FF7A6B; /* used by, and risk */
+  --handled: #3FD0B0; /* handled, and good */
+}
+
+:root[data-theme="blueprint"] {
+  --ground: #F4F1EA;
+  --panel-opaque: #FFFFFF;
+  --panel-opacity: 92%;
+  --text: #1B2433;
+  --quiet-text: #5B6678;
+  --accent: #B8660A;
+  --depends-on: #0072B2;
+  --used-by: #D55E00;
+  --handled: #009E73;
+}
+
+/* Everything below is the same in both themes. */
+:root {
+  /* The panel colour at its opacity; docked regions use --panel-opaque. */
+  --panel: color-mix(in srgb, var(--panel-opaque) var(--panel-opacity), transparent);
+
+  /* No colour of their own in the SDD table: derived from Text and Accent at
+     fixed opacities, defined once here. */
+  --border: color-mix(in srgb, var(--text) 18%, transparent);
+  --hover: color-mix(in srgb, var(--text) 8%, transparent);
+  --focus-ring: var(--accent);
+  --accent-glow: color-mix(in srgb, var(--accent) 60%, transparent);
+
+  /* Category colours, Okabe-Ito with #9AA3B2 in place of black. A ninth or
+     later category is made in theme.ts (categoryColour). */
+  --cat-0: #E69F00;
+  --cat-1: #56B4E9;
+  --cat-2: #009E73;
+  --cat-3: #F0E442;
+  --cat-4: #0072B2;
+  --cat-5: #D55E00;
+  --cat-6: #CC79A7;
+  --cat-7: #9AA3B2;
+
+  /* Plex first; a generic family only after it. A font that failed to load
+     is caught by the font tests, not hidden by a system face. */
+  --font-ui: "IBM Plex Sans", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+
+  /* The text-scale control is M6 (SDD 17.4); sizes already follow it. */
+  --text-scale: 1;
+  --text-xs: calc(11px * var(--text-scale));
+  --text-sm: calc(12px * var(--text-scale));
+  --text-md: calc(14px * var(--text-scale));
+  --text-lg: calc(15px * var(--text-scale));
+  --text-xl: calc(16px * var(--text-scale));
+
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 24px;
+  --space-8: 32px;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+}

@@ -507,3 +507,31 @@ fn cancelled_rerun_keeps_previous_parse_results() {
     assert!(is_cancelled(&r.expect_err("cancelled")));
     assert_eq!(before, dump_string(&store).unwrap());
 }
+
+/// Followed folder links, file links and loops give one node per path and
+/// the run ends (SDD 21).
+#[cfg(unix)]
+#[test]
+fn folder_links_and_loops_give_unique_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    std::fs::create_dir_all(root.join("real/sub")).unwrap();
+    std::fs::write(root.join("real/a.rs"), "pub fn a() {}\n").unwrap();
+    std::fs::write(root.join("real/sub/b.rs"), "pub fn b() {}\n").unwrap();
+    std::os::unix::fs::symlink(root.join("real"), root.join("alias")).unwrap();
+    std::os::unix::fs::symlink(root.join("real"), root.join("real/loop")).unwrap();
+    std::os::unix::fs::symlink(root.join("real/a.rs"), root.join("fl.rs")).unwrap();
+    let mut store = Store::in_memory().unwrap();
+    run(&root, &mut store, 2, atlas_index::BATCH_FILES);
+    let dump = dump_string(&store).unwrap();
+    let mut paths: Vec<&str> = dump
+        .lines()
+        .filter(|l| l.starts_with("node ") && (l.contains(" File/") || l.contains(" Module/")))
+        .filter_map(|l| l.split("path=\"").nth(1)?.split('"').next())
+        .collect();
+    let n = paths.len();
+    paths.sort_unstable();
+    paths.dedup();
+    assert_eq!(paths.len(), n, "{dump}");
+    assert!(paths.contains(&"alias/sub/b.rs") && paths.contains(&"fl.rs"));
+}

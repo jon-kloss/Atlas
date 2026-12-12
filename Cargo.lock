@@ -423,8 +423,20 @@ name = "atlas-scene"
 version = "0.0.0"
 dependencies = [
  "atlas-core",
+ "atlas-graph",
  "atlas-layout",
  "glam 0.34.3",
+]
+
+[[package]]
+name = "atlas-shots"
+version = "0.0.0"
+dependencies = [
+ "atlas-layout",
+ "atlas-render",
+ "atlas-scene",
+ "glam 0.34.3",
+ "png",
 ]
 
 [[package]]
