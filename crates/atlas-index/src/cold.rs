@@ -280,6 +280,12 @@ fn run(
         .root
         .canonicalize()
         .map_err(|e| AtlasError::io_at(&opts.root, &e))?;
+    if !root.is_dir() {
+        return Err(AtlasError::Invalid(format!(
+            "not a folder: {}",
+            opts.root.display()
+        )));
+    }
     let mut sum = IndexSummary {
         threads,
         ..IndexSummary::default()
