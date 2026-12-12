@@ -67,6 +67,8 @@ fn file_path_and_used_bytes() {
     let t = tempfile::tempdir().unwrap();
     let p = t.path().join("a.db");
     let s = Store::create(&p).unwrap();
-    assert_eq!(s.file_path().as_deref(), Some(p.as_path()));
+    // macOS reports temp folders through their `/private` link.
+    let got = s.file_path().unwrap();
+    assert_eq!(got.canonicalize().unwrap(), p.canonicalize().unwrap());
     assert!(s.used_bytes().unwrap() > 0);
 }
