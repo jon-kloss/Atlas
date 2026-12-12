@@ -236,6 +236,7 @@ fn dump_is_written_and_identical_across_runs() {
 }
 
 #[test]
+#[cfg(unix)]
 fn control_characters_in_paths_are_not_printed_raw() {
     let e = env();
     let odd = e.repo.parent().unwrap().join("re\u{1b}[31mpo");
