@@ -125,9 +125,11 @@ fn glowing_edges_brighten_the_ground_around_them() {
     let is_ground = |c: &[u8]| c[..3].iter().zip(ground).all(|(&a, b)| a.abs_diff(b) <= 2);
     // Ground pixels in the image without bloom.
     let ground_px: Vec<usize> = off
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
-        .filter(|(_, c)| is_ground(c))
+        .filter(|(_, c)| is_ground(c.as_slice()))
         .map(|(i, _)| i)
         .collect();
     assert!(ground_px.len() > (W * H / 3) as usize, "too little ground");
@@ -277,7 +279,7 @@ fn slow_frames_step_the_quality_down_and_fast_ones_back_up() {
     let batch = tower(&mut r, 10.0, [240, 160, 40]);
     let mut now = 0.0;
     let mut events = Vec::new();
-    let mut frame = |r: &mut Renderer, now: &mut f64, fps: f64, events: &mut Vec<_>| {
+    let frame = |r: &mut Renderer, now: &mut f64, fps: f64, events: &mut Vec<_>| {
         *now += 1000.0 / fps;
         events.extend(r.note_frame(*now, 1000.0 / fps));
         // Every rung draws.

@@ -300,13 +300,15 @@ impl Governor {
         let settled = self
             .last_down_ms
             .is_none_or(|t| now_ms - t >= NO_STEP_UP_WITHIN_MS);
-        if self.level < self.ceiling && now_ms - since >= STEP_UP_AFTER_MS && settled {
-            if let Some(up) = self.level.up() {
-                self.level = up.min(self.ceiling);
-                self.low_power_proposed = false;
-                self.restart();
-                return Some(GovernorEvent::StepUp(self.level));
-            }
+        if self.level < self.ceiling
+            && now_ms - since >= STEP_UP_AFTER_MS
+            && settled
+            && let Some(up) = self.level.up()
+        {
+            self.level = up.min(self.ceiling);
+            self.low_power_proposed = false;
+            self.restart();
+            return Some(GovernorEvent::StepUp(self.level));
         }
         None
     }
