@@ -123,16 +123,37 @@ fn mean_roof_change(a: &MapCamera, b: &MapCamera, pa: &[u8], pb: &[u8]) -> (u32,
 }
 
 /// A field of hatched test roofs seen from far enough that their stripes
-/// are about a pixel wide, drawn twice with the camera panned by a third
-/// of a pixel. The roofs must keep their colour: stripes too narrow to
-/// draw fade to their mean (#272). Before the fix the mean change was 13
-/// to 20 (sum of three 8-bit channels) on Mesa lavapipe; after it, under 0.5.
+/// are about a pixel wide, drawn twice with the camera panned by 0.37 of a
+/// pixel. The roofs must keep their colour: stripes too narrow to draw
+/// fade to their mean (#272). Before the fix the mean change at the first
+/// distance was 19.7 (sum of three 8-bit channels) on Mesa lavapipe; after
+/// it, under 0.5. Close up the stripes must still be drawn.
 #[test]
 fn hatched_roofs_hold_still_under_a_sub_pixel_pan() {
     let _gpu = common::gpu_lock();
     let Some(mut r) = renderer_or_skip() else {
         return;
     };
+    // Close: stripes several pixels wide, still dark and light.
+    let mut near = camera();
+    near.distance *= 0.55;
+    let shot = shoot(&mut r, &near);
+    let (mut lo, mut hi) = (i32::MAX, 0);
+    for y in 0..H {
+        for x in 0..W {
+            let p = DVec2::new(f64::from(x) + 0.5, f64::from(y) + 0.5);
+            if inside_roof(&near, p) {
+                let l = luma(&shot, x, y);
+                lo = lo.min(l);
+                hi = hi.max(l);
+            }
+        }
+    }
+    println!("close: roof luma {lo} to {hi}");
+    assert!(
+        hi - lo > 190,
+        "close hatched roofs should alternate: luma {lo} to {hi}"
+    );
     for scale in [1.0, 1.7, 2.8] {
         let mut a = camera();
         a.distance *= scale;
