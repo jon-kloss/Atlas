@@ -249,17 +249,96 @@ fn plate(rect: atlas_layout::Rect, inset: f32, z: f32, rgb: [u8; 3]) -> BlockRec
     }
 }
 
+/// District plates in [`TileTree::district_order`] and module plates in
+/// [`TileTree::module_order`], relative to the world origin.
+fn plates(input: &SceneInput<'_>, tree: &TileTree) -> (Vec<BlockRecord>, Vec<BlockRecord>) {
+    let city = input.city;
+    let plate_rgb = |d: u32, k: f32| {
+        DISTRICT_COLOURS[d as usize % DISTRICT_COLOURS.len()].map(|c| (f32::from(c) * k) as u8)
+    };
+    let district_plates = tree
+        .district_order
+        .iter()
+        .map(|&d| {
+            plate(
+                city.districts[d as usize].rect,
+                0.5,
+                DISTRICT_PLATE_Z,
+                plate_rgb(d, 0.12),
+            )
+        })
+        .collect();
+    let module_plates = tree
+        .module_order
+        .iter()
+        .map(|&m| {
+            let module: &Container = &city.modules[m as usize];
+            plate(
+                module.rect,
+                0.25,
+                MODULE_PLATE_Z,
+                plate_rgb(module.parent, 0.22),
+            )
+        })
+        .collect();
+    (district_plates, module_plates)
+}
+
+fn anchor_depth_of(tree: &TileTree) -> u8 {
+    let ratio = (tree.root_cells / ANCHOR_CELLS).max(1);
+    (ratio.trailing_zeros() as u8).min(tree.leaf_depth)
+}
+
 impl SceneData {
+    /// The ground stage of `input` over `tree`: district and module plates
+    /// only. Every tile's building and block ranges are empty and its bounds
+    /// are its square at plate height, so a selection over it draws plates
+    /// and nothing else. Built without walking the buildings: it is what the
+    /// scene worker shows first (SDD 17.3 "ground and plots first").
+    #[must_use]
+    pub fn ground(input: &SceneInput<'_>, tree: TileTree) -> SceneData {
+        let (district_plates, module_plates) = plates(input, &tree);
+        let anchor_depth = anchor_depth_of(&tree);
+        let nodes = tree
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let [x0, y1] = world_xy(n.rect.col, n.rect.row);
+                let [x1, y0] = world_xy(n.rect.col + n.rect.w, n.rect.row + n.rect.h);
+                SceneNode {
+                    bounds: Aabb {
+                        min: [x0, y0, 0.0],
+                        max: [x1, y1, f64::from(MODULE_PLATE_Z)],
+                    },
+                    anchor: i as u32,
+                    district_blocks: Span::default(),
+                    module_blocks: Span::default(),
+                    building_spans: [Span::default(); SHAPE_COUNT],
+                }
+            })
+            .collect();
+        SceneData {
+            tree,
+            nodes,
+            anchor_depth,
+            buildings: Default::default(),
+            module_blocks: Vec::new(),
+            module_block_plates: Vec::new(),
+            district_blocks: Vec::new(),
+            district_plates,
+            module_plates,
+            split_modules: 0,
+        }
+    }
+
     /// Builds the instance data of `input` over `tree` (which must have been
     /// built from the same city).
     #[must_use]
     pub fn build(input: &SceneInput<'_>, tree: TileTree) -> SceneData {
         let city = input.city;
         let files = input.files;
-        let anchor_depth = {
-            let ratio = (tree.root_cells / ANCHOR_CELLS).max(1);
-            (ratio.trailing_zeros() as u8).min(tree.leaf_depth)
-        };
+        let anchor_depth = anchor_depth_of(&tree);
         let n_nodes = tree.nodes.len();
 
         // Anchor of every node: itself down to the anchor depth, then the
@@ -420,34 +499,7 @@ impl SceneData {
         }
         let split_modules = leaf_parts.iter().filter(|&&p| p > 1).count() as u32;
 
-        let plate_rgb = |d: u32, k: f32| {
-            DISTRICT_COLOURS[d as usize % DISTRICT_COLOURS.len()].map(|c| (f32::from(c) * k) as u8)
-        };
-        let district_plates = tree
-            .district_order
-            .iter()
-            .map(|&d| {
-                plate(
-                    city.districts[d as usize].rect,
-                    0.5,
-                    DISTRICT_PLATE_Z,
-                    plate_rgb(d, 0.12),
-                )
-            })
-            .collect();
-        let module_plates = tree
-            .module_order
-            .iter()
-            .map(|&m| {
-                let module: &Container = &city.modules[m as usize];
-                plate(
-                    module.rect,
-                    0.25,
-                    MODULE_PLATE_Z,
-                    plate_rgb(module.parent, 0.22),
-                )
-            })
-            .collect();
+        let (district_plates, module_plates) = plates(input, &tree);
 
         SceneData {
             tree,
