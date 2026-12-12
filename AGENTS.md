@@ -76,6 +76,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | File walk | `cargo run --release -p atlas-walk --example walk -- <folder>` | yes |
 | Git info | `cargo run -p atlas-git --example info -- <folder>` (repository state as Atlas reads it; desktop only, not WebAssembly) | yes |
 | First-commit times | `cargo run --release -p atlas-git --example first_commits -- <folder> [--threads N] [--count N]` (walk totals, oldest and newest files) | yes |
+| Commit changes | `cargo run --release -p atlas-git --example changes -- <folder> [<40-hex commit>] [--replay N] [--loose F]` (one commit's changes like `git show --name-status -M`; with `--replay`, timing and renames under the 50% threshold for the newest N first-parent commits) | yes |
 | Live layout change timing | `cargo run --release -p atlas-layout --example live_change -- [--files N] [--changes N] [--batches N] [--batch-size N] [--seed S]` (defaults 1,000,000 files, 20,000 single changes, 20 batches of 1,000; prints per-kind median, p99 and max in µs, rows for changes that relocated a container or grew the city, batch timing and resident memory on Linux) | yes |
 | Replay stability (synthetic) | `cargo run --release -p atlas-layout --example replay -- [--files N] [--commits N] [--seed S] [--window N]` (defaults 20,000 files, 500 commits, seed 1, window 100; report on stdout, timings on stderr) | yes |
 | Lens set timing | `cargo test --release -p atlas-scene --test lens -- --ignored --nocapture` (time to build a lens set for 1,000,000 files) | yes |
