@@ -367,3 +367,89 @@ fn manifest_symlinks_are_not_followed() {
         );
     }
 }
+
+#[test]
+fn every_manifest_kind_caps_the_name() {
+    use atlas_walk::units::MAX_NAME_BYTES;
+    let long = "a".repeat(100_000);
+    let multi = "é".repeat(1000); // 2 bytes each: the cut must stay on a boundary
+    let cases = |n: &str| -> Vec<(&'static str, String)> {
+        vec![
+            ("a/package.json", format!(r#"{{"name":"{n}"}}"#)),
+            ("a/Cargo.toml", format!("[package]\nname = \"{n}\"\n")),
+            ("a/pyproject.toml", format!("[project]\nname = \"{n}\"\n")),
+            (
+                "a/pyproject.toml",
+                format!("[tool.poetry]\nname = \"{n}\"\n"),
+            ),
+            ("a/go.mod", format!("module example.com/{n}\n")),
+            (
+                "a/pom.xml",
+                format!("<project><artifactId>{n}</artifactId></project>"),
+            ),
+            ("a/project.godot", format!("config/name=\"{n}\"\n")),
+            (
+                "a/CMakeLists.txt",
+                format!("project({n})\nadd_library(x x.c)"),
+            ),
+            ("a/x.csproj", String::new()),
+        ]
+    };
+    for n in [&long, &multi] {
+        for (rel, body) in cases(n) {
+            // File and folder names are limited by the file system, so they use a shorter stem.
+            let stem: String = n.chars().take(120).collect();
+            let (_, name) = one(&rel.replace("x.csproj", &format!("{stem}.csproj")), &body);
+            assert!(name.len() <= MAX_NAME_BYTES, "{rel}: {} bytes", name.len());
+            let want = if rel.ends_with(".csproj") {
+                1
+            } else {
+                MAX_NAME_BYTES - 1
+            };
+            assert!(name.len() >= want, "{rel}: cut too short");
+        }
+    }
+    // Names of folders and of unnamed manifests fall back to a capped folder name.
+    let (_, name) = one(&format!("{}/build.gradle", "b".repeat(250)), "");
+    assert!(name.len() <= MAX_NAME_BYTES);
+}
+
+/// Path of a built example, found beside the test executable.
+fn example(name: &str) -> std::path::PathBuf {
+    let mut p = std::env::current_exe().unwrap();
+    p.pop();
+    p.pop();
+    p.push("examples");
+    p.push(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    p
+}
+
+#[test]
+fn examples_reject_a_missing_folder() {
+    let d = tempfile::tempdir().unwrap();
+    let missing = d.path().join("nope");
+    let file = d.path().join("f.txt");
+    fs::write(&file, "x").unwrap();
+    for ex in ["units", "walk", "detect_report"] {
+        let bin = example(ex);
+        if !bin.exists() {
+            // `cargo test --test units` alone does not build examples.
+            let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+            let st = std::process::Command::new(cargo)
+                .args(["build", "-q", "-p", "atlas-walk", "--example", ex])
+                .status()
+                .unwrap();
+            assert!(st.success() && bin.exists(), "cannot build example {ex}");
+        }
+        for bad in [&missing, &file] {
+            let o = std::process::Command::new(&bin).arg(bad).output().unwrap();
+            assert!(!o.status.success(), "{ex} accepted {bad:?}");
+            assert!(!o.stderr.is_empty(), "{ex}: no message for {bad:?}");
+        }
+        let ok = std::process::Command::new(&bin)
+            .arg(d.path())
+            .output()
+            .unwrap();
+        assert!(ok.status.success(), "{ex} refused a real folder");
+    }
+}
