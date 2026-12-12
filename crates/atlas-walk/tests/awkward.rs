@@ -3,7 +3,7 @@
 //! privileges the CI runner may not have, so link behaviour there is not covered.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use atlas_walk::{
     FileKind, ManifestKind, NodeFlags, WalkOptions, WalkResult, discover_units_with,
@@ -125,6 +125,7 @@ fn case_twins_and_non_utf8_names() {
 mod links {
     use super::*;
     use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
 
     #[test]
     fn file_link_inside_has_target_content() {
