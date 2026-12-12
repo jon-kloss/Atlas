@@ -130,7 +130,13 @@ fn write_temp_then_rename_gives_the_final_name() {
     let got = r.until_seen("doc.txt");
     let all: Vec<_> = got.iter().flat_map(|(_, b)| b.changed.iter()).collect();
     assert_eq!(all, vec![&rp("doc.txt")], "{got:#?}");
-    assert!(got.iter().all(|(_, b)| b.removed.is_empty()), "{got:#?}");
+    // macOS keeps old flags on events, so the temp name may be reported
+    // removed there (harmless: the index never had it). Nothing else may be.
+    assert!(
+        got.iter()
+            .all(|(_, b)| b.removed.iter().all(|p| *p == rp(".doc.txt.swp"))),
+        "{got:#?}"
+    );
 }
 
 #[test]
@@ -143,6 +149,8 @@ fn ignored_and_pruned_changes_make_no_batch() {
         fs::create_dir_all(root.join("out")).unwrap();
         fs::write(root.join(".gitignore"), "out/\n").unwrap();
     });
+    // FSEvents may replay the setup (the `.gitignore` write) after the start.
+    while r.rx.recv_timeout(Duration::from_millis(500)).is_ok() {}
     fs::write(r.root.join(".git/objects/ab/cd"), "x").unwrap();
     fs::write(r.root.join(".git/index"), "x").unwrap();
     fs::write(r.root.join("vendor/lib.js"), "x").unwrap();
