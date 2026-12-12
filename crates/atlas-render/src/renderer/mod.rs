@@ -7,12 +7,14 @@
 //! - `frame`: [`BuildingBatch`], the per-frame encode, [`FrameStats`].
 //! - `buffers`: instance buffers and [`BufferId`].
 //! - `timing`: GPU timestamp queries.
+//! - `floors`: the floor table texture the facade floors read (#107).
 //! - `mesh`: the shape meshes in one vertex and index buffer.
 //! - `passes::scene`: the map pass, its pipelines and uniforms.
 //! - `passes::text`: the text pass over the scene (#110).
 
 mod buffers;
 mod device;
+mod floors;
 mod frame;
 mod mesh;
 mod passes;
@@ -198,6 +200,8 @@ pub struct Renderer {
     /// Bumped on every upload so a stale [`BufferId`] never names a reused slot.
     next_generation: u32,
     lens_blend: f32,
+    /// Facade floors, 0 off to 1 fully drawn (#107).
+    floors_factor: f32,
     /// 0 draws the 3D map, 1 the flat 2D map (SDD 17.4).
     flat: f32,
     /// The look every frame is drawn in (#108).
@@ -293,6 +297,44 @@ impl Renderer {
     #[must_use]
     pub fn flat(&self) -> f32 {
         self.flat
+    }
+
+    /// How strongly facade floors are drawn: 0.0 not at all (zoom levels 1
+    /// to 3, where the shader skips the floor lookup), 1.0 fully (Symbols
+    /// and Code levels, SDD 4.2). Values between fade them in.
+    pub fn set_floors_factor(&mut self, factor: f32) {
+        self.floors_factor = factor.clamp(0.0, 1.0);
+    }
+
+    #[must_use]
+    pub fn floors_factor(&self) -> f32 {
+        self.floors_factor
+    }
+
+    /// Writes floor table words (`atlas_scene::floors`, #99) at word
+    /// `offset`, as a `SceneDiff::Floors` carries them. The table texture
+    /// grows as needed up to the adapter's `max_texture_dimension_2d` rows
+    /// of 2048 words; words past that are dropped with a logged error.
+    pub fn write_floors(&mut self, offset: u32, words: &[u32]) {
+        self.scene
+            .write_floors(&self.device, &self.queue, self.max_dimension, offset, words);
+    }
+
+    /// Words the floor table texture can hold now (it grows on write).
+    #[must_use]
+    pub fn floor_capacity(&self) -> u64 {
+        u64::from(self.scene.floor_rows()) * u64::from(floors::TABLE_WIDTH)
+    }
+
+    /// Reads the whole floor table texture back, for tests. Blocks until the
+    /// GPU is done.
+    ///
+    /// # Errors
+    /// [`RenderError::ReadBack`] when the copy or the mapping fails.
+    pub fn read_floors(&self) -> Result<Vec<u32>, RenderError> {
+        self.scene
+            .read_floors(&self.device, &self.queue)
+            .map_err(RenderError::ReadBack)
     }
 
     /// Switches the look from the next frame on. Only the shared uniforms

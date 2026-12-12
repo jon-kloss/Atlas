@@ -7,11 +7,13 @@
   "packageManager": "pnpm@10.28.0",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json && vite build",
     "typecheck": "tsc --noEmit",
     "tauri": "cd .. && tauri",
     "webmap:wasm": "node scripts/build-wasm.mjs",
-    "test": "node --experimental-strip-types --test \"test/*.test.mjs\" \"src/**/*.test.ts\""
+    "test": "pnpm run test:unit && pnpm run test:dom",
+    "test:unit": "node --experimental-strip-types --test \"test/*.test.mjs\" \"src/**/*.test.ts\"",
+    "test:dom": "vitest run"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
@@ -20,9 +22,14 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.0",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "22.19.17",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "happy-dom": "21.0.4",
     "typescript": "7.0.2",
-    "vite": "8.4.2"
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
   }
 }

@@ -270,6 +270,17 @@ impl MapRenderer {
         self.zoom.map(|z| z.level())
     }
 
+    /// How strongly facade floors are drawn this frame: 1.0 at Symbols and
+    /// Code level (SDD 4.2), 0.0 coarser or with no scene. The cross-fade at
+    /// the switch (#112) replaces this step.
+    #[must_use]
+    pub fn floors_factor(&self) -> f32 {
+        match self.zoom_level() {
+            Some(l) if l.content().floors => 1.0,
+            _ => 0.0,
+        }
+    }
+
     /// The last frame's stats.
     #[must_use]
     pub fn last_stats(&self) -> MapFrameStats {
@@ -354,8 +365,8 @@ impl MapRenderer {
     /// A `Replace` uploads a new buffer and frees the old one at once: no
     /// frame is being encoded, and wgpu keeps a dropped buffer alive until
     /// the work already submitted with it has finished. A `Show` starts the
-    /// lens blend toward its slot. Floor words wait for the floor table
-    /// (#107).
+    /// lens blend toward its slot. `Floors` writes its words into the
+    /// renderer's floor table (#107).
     ///
     /// # Errors
     /// [`ApplyError`] says why the batch was refused.
@@ -412,7 +423,9 @@ impl MapRenderer {
                         self.animations.start_lens_blend(now_ms, to);
                     }
                 }
-                SceneDiff::Floors { .. } => {}
+                SceneDiff::Floors { offset, words } => {
+                    self.renderer.write_floors(*offset, words);
+                }
                 SceneDiff::Snapshot(s) => {
                     let files = s.data.building_count();
                     if files > 0 {
@@ -446,7 +459,10 @@ impl MapRenderer {
     /// (SDD 18.5 "Idle").
     #[must_use]
     pub fn needs_frame(&self, now_ms: f64, dirty: bool) -> bool {
+        // The zoom level is updated after a frame is drawn: when that turned
+        // floors on or off, one more frame shows it (#107).
         self.renderer.needs_frame(&self.animations, now_ms, dirty)
+            || self.floors_factor() != self.renderer.floors_factor()
     }
 
     /// Selects what `camera` sees and turns it into renderer batches, ready
@@ -571,6 +587,7 @@ impl MapRenderer {
     pub fn draw(&mut self, camera: &MapCamera, now_ms: f64) -> MapFrameStats {
         self.ensure_prepared(camera);
         self.renderer.apply_animations(&self.animations, now_ms);
+        self.renderer.set_floors_factor(self.floors_factor());
         let render = self.renderer.render(camera, &self.batches);
         self.finish(render, now_ms)
     }
@@ -586,6 +603,7 @@ impl MapRenderer {
     ) -> (MapFrameStats, Option<PresentFrame>) {
         self.ensure_prepared(camera);
         self.renderer.apply_animations(&self.animations, now_ms);
+        self.renderer.set_floors_factor(self.floors_factor());
         let (render, frame) = self
             .renderer
             .render_acquired(acquired, camera, &self.batches);

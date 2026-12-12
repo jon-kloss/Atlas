@@ -232,6 +232,7 @@ impl Renderer {
             camera.distance,
             Animated {
                 lens_blend: self.lens_blend,
+                floors_factor: self.floors_factor,
                 flat: self.flat,
                 lift_scale: super::passes::scene::lift_scale(camera),
             },

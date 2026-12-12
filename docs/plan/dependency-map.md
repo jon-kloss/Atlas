@@ -101,6 +101,8 @@ Issues #60 to #148, written 2026-12-11 after the M0 go (decision 0027). Each iss
 | #88 first survey over the real container tree | Layout | opus | m | #86 | #90, #93, #94, #125, #129 |
 | #187 annex and hold as the rules for change, and the gate metric that leaves out history moves | Layout | opus | m | #91, #94, #178 | #89 |
 | #89 lock file format, personal and shared locks, share layout | Layout | sonnet | m | #86, #187 | #92, #93, #95, #96, #125 |
+| #203 map screenshot suite: fixed scenes drawn offscreen, compared with references, gallery kept by CI | Renderer | opus | m | #106, #108, #110 | none |
+| #204 Playwright end-to-end tests of the web layer against the mock backend, with screenshots | API | sonnet | m | #123 | none |
 | #90 rules for change for files: new, deleted, bucket change, r… | Layout | opus | m | #88 | #91 |
 | #91 rules for change for containers: growth, moves, new and em… | Layout | opus | m | #90 | #92, #93, #94, #101, #141 |
 | #92 re-survey advice and explicit re-survey with before and af… | Layout | sonnet | s | #89, #91 | nothing |
@@ -194,6 +196,8 @@ graph LR
   N88["#88 first survey over the real container tre"]
   N187["#187 annex and hold as the rules for change"]
   N89["#89 lock file format, personal and shared lo"]
+  N203["#203 map screenshot suite"]
+  N204["#204 Playwright end-to-end tests of the web"]
   N90["#90 rules for change for files: new, deleted"]
   N91["#91 rules for change for containers: growth,"]
   N92["#92 re-survey advice and explicit re-survey "]
@@ -390,6 +394,7 @@ graph LR
   N121 --> N123
   N121 --> N124
   N123 --> N124
+  N123 --> N204
   N62 --> N125
   N64 --> N125
   N66 --> N125

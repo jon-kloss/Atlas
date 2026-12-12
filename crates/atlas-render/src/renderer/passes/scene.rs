@@ -9,6 +9,7 @@ use wgpu::util::DeviceExt;
 use crate::camera::{MapCamera, camera_relative};
 use crate::instance::{BlockInstance, BlockRole, BuildingInstance, PLOT_INSET};
 use crate::renderer::buffers::{BufferId, BufferKind, InstanceBuffer};
+use crate::renderer::floors::FloorTexture;
 use crate::renderer::frame::{BuildingBatch, FrameStats};
 use crate::renderer::mesh::{MeshKind, MeshVertex, Meshes};
 use crate::renderer::target::DEPTH_FORMAT;
@@ -30,7 +31,11 @@ struct Globals {
     look: [f32; 4],
     /// Linear ink colour of Blueprint outlines.
     ink: [f32; 4],
-    /// x: flat, 0 for the 3D map to 1 for the 2D map; yzw unused.
+    /// x: facade floors factor, 0 off to 1 fully drawn; yzw: linear accent
+    /// colour of lit floors (#107).
+    floors: [f32; 4],
+    /// x: flat, 0 for the 3D map to 1 for the 2D map; y: scale of the
+    /// class lifts; zw unused.
     view_mode: [f32; 4],
 }
 
@@ -47,6 +52,8 @@ struct DrawUniform {
 pub(in crate::renderer) struct Animated {
     /// 0 draws lens set `a`, 1 set `b`.
     pub lens_blend: f32,
+    /// Facade floors, 0 off to 1 fully drawn.
+    pub floors_factor: f32,
     /// 0 the 3D map, 1 the flat 2D map.
     pub flat: f32,
     /// Scale of the 2D map's class lifts.
@@ -85,7 +92,10 @@ pub(in crate::renderer) struct ScenePass {
     block_pipeline: wgpu::RenderPipeline,
     ground_pipeline: wgpu::RenderPipeline,
     globals_buffer: wgpu::Buffer,
+    globals_layout: wgpu::BindGroupLayout,
     globals_bind_group: wgpu::BindGroup,
+    /// The floor table the building fragment shader reads (#107).
+    floors: FloorTexture,
     draw_layout: wgpu::BindGroupLayout,
     draw_buffer: wgpu::Buffer,
     draw_bind_group: wgpu::BindGroup,
@@ -121,16 +131,29 @@ impl ScenePass {
 
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(size_of::<Globals>() as u64),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(size_of::<Globals>() as u64),
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                // The floor table: integer texels, read with `textureLoad`.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
         });
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("per-draw layout"),
@@ -177,7 +200,7 @@ impl ScenePass {
         let instance_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<BuildingInstance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            // `strip` (offset 32) and `id` (offset 36) are not read yet.
+            // `id` (offset 36) is not read yet.
             attributes: &wgpu::vertex_attr_array![
                 4 => Float32x2,
                 5 => Float32,
@@ -185,7 +208,8 @@ impl ScenePass {
                 7 => Float32,
                 8 => Uint32,
                 9 => Uint32,
-                10 => Uint32
+                10 => Uint32,
+                11 => Uint32
             ],
         };
 
@@ -279,14 +303,9 @@ impl ScenePass {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("globals"),
-            layout: &globals_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals_buffer.as_entire_binding(),
-            }],
-        });
+        let floors = FloorTexture::new(device);
+        let globals_bind_group =
+            create_globals_bind_group(device, &globals_layout, &globals_buffer, &floors);
 
         let align = u64::from(device.limits().min_uniform_buffer_offset_alignment);
         let draw_stride = (size_of::<DrawUniform>() as u64).next_multiple_of(align.max(1));
@@ -311,7 +330,9 @@ impl ScenePass {
             block_pipeline,
             ground_pipeline,
             globals_buffer,
+            globals_layout,
             globals_bind_group,
+            floors,
             draw_layout,
             draw_buffer,
             draw_bind_group,
@@ -326,6 +347,7 @@ impl ScenePass {
     }
 
     /// Writes the shared uniforms for one frame.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::renderer) fn write_globals(
         &self,
         queue: &wgpu::Queue,
@@ -337,6 +359,7 @@ impl ScenePass {
     ) {
         let [gr, gg, gb] = linear(theme.ground);
         let [ir, ig, ib] = linear(theme.ink());
+        let [ar, ag, ab] = linear(theme.accent);
         let light = glam::Vec3::new(0.35, 0.55, 0.76).normalize();
         let globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
@@ -356,9 +379,44 @@ impl ScenePass {
             ],
             look: [theme.ambient, theme.fill_lift, 0.0, 0.0],
             ink: [ir as f32, ig as f32, ib as f32, 1.0],
+            floors: [animated.floors_factor, ar as f32, ag as f32, ab as f32],
             view_mode: [animated.flat, animated.lift_scale, 0.0, 0.0],
         };
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
+    }
+
+    /// Writes floor table words at word `offset` (#107), growing the table
+    /// up to `max_rows` rows.
+    pub(in crate::renderer) fn write_floors(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        max_rows: u32,
+        offset: u32,
+        words: &[u32],
+    ) {
+        if self.floors.write(device, queue, max_rows, offset, words) {
+            self.globals_bind_group = create_globals_bind_group(
+                device,
+                &self.globals_layout,
+                &self.globals_buffer,
+                &self.floors,
+            );
+        }
+    }
+
+    /// Rows the floor table texture has.
+    pub(in crate::renderer) fn floor_rows(&self) -> u32 {
+        self.floors.rows()
+    }
+
+    /// Reads the floor table back (tests).
+    pub(in crate::renderer) fn read_floors(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Vec<u32>, String> {
+        self.floors.read(device, queue)
     }
 
     /// Writes the per-draw offsets: slot 0 is the ground, then one per drawn
@@ -466,6 +524,28 @@ fn write_slot(scratch: &mut [u8], slot: usize, stride: usize, offset: [f32; 3], 
     scratch[start..start + size_of::<DrawUniform>()].copy_from_slice(bytemuck::bytes_of(&uniform));
 }
 
+fn create_globals_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+    floors: &FloorTexture,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("globals"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&floors.view),
+            },
+        ],
+    })
+}
+
 fn create_draw_buffer(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -499,12 +579,13 @@ mod tests {
 
     #[test]
     fn uniform_layouts_match_shader() {
-        assert_eq!(size_of::<Globals>(), 176);
+        assert_eq!(size_of::<Globals>(), 192);
         assert_eq!(std::mem::offset_of!(Globals, ground), 96);
         assert_eq!(std::mem::offset_of!(Globals, style), 112);
         assert_eq!(std::mem::offset_of!(Globals, look), 128);
         assert_eq!(std::mem::offset_of!(Globals, ink), 144);
-        assert_eq!(std::mem::offset_of!(Globals, view_mode), 160);
+        assert_eq!(std::mem::offset_of!(Globals, floors), 160);
+        assert_eq!(std::mem::offset_of!(Globals, view_mode), 176);
         // One uniform buffer, well under WebGL2's 16 KiB binding limit.
         assert!(size_of::<Globals>() <= 16 * 1024);
         assert_eq!(size_of::<DrawUniform>(), 16);
