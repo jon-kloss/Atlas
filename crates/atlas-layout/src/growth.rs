@@ -1,49 +1,66 @@
-//! Candidate container-growth rules measured against the M1 stability
-//! budget (spike #178, QUESTIONS item 33). Research code: the default,
-//! [`Growth::Sdd`], is SDD 4.3 rule 4 exactly as `crate::live_container`
-//! builds it, and no other rule is used unless a caller asks for it with
-//! [`LiveLayout::set_growth`].
+//! SDD 4.3 rules 4 and 3 as decision 0030 words them, annexes in the
+//! layout model, and the other candidate rules of spike #178.
 //!
-//! Every candidate starts the same way: a child that does not fit is first
-//! looked for in every rectangle of its container (the container and, for
-//! the annex rules, its annexes), and the city always grows as in rule 4.
-//! They differ in what a full container other than the city does:
+//! The rules in force by default:
 //!
+//! - Rule 4, [`Growth::Annex`]: a child that does not fit is placed by rule
+//!   1 over every rectangle of its container (the container and its
+//!   annexes), closest to its previous sibling. A container with no room
+//!   first grows in place, south (and east when a child is wider), in any of
+//!   its rectangles, starting with the one the child was looked for in.
+//!   Otherwise it keeps its place and gains an annex: a second rectangle,
+//!   placed by rule 1 in its parent as the next child after the container
+//!   (anchored on the container's centre), with an inner side of the larger
+//!   of what the child needs and the ceiling of the square root of a
+//!   quarter of the container's inner area. A parent with no room for the
+//!   annex follows the same rule; the city always grows. Nothing already
+//!   placed ever moves.
+//! - Rule 3, [`Rule3::Hold`]: a file that grows a bucket and cannot grow in
+//!   place keeps its plot and its old bucket (it is held). It grows in place
+//!   to its bucket as soon as a batch frees cells in its rectangle (a
+//!   deletion, a move away, a shrink, or the rectangle growing) and the
+//!   cells east and south of it are free, or at the next re-survey.
+//!
+//! An annex has an id of its own, `u64::MAX - n` for the smallest `n >= 1`
+//! not taken when it is made, so the same layout gives the same id whether
+//! or not it was reloaded. Its key in step 1 order is its container's with
+//! its own id; it is never the anchor of rule 1. It is a container record of
+//! its container's kind whose parent is the rectangle it lies in, listed in
+//! [`crate::Layout::annexes`] with the container it belongs to; a file in it
+//! has it as its parent. It goes when it is emptied, and its container is
+//! kept while any annex holds something. A rename between a container and
+//! its annex keeps the plot; a change never names an annex as a parent.
+//!
+//! The other candidates are selectable only so that the `replay_rules`
+//! example and `docs/research/layout-stability.md` can be reproduced; the
+//! product does not use them:
+//!
+//! - [`Growth::Sdd`]: rule 4 before decision 0030 (`crate::live_container`):
+//!   the container moves within its parent at its new size.
 //! - [`Growth::PushSouth`] (candidate A): the container grows south (and
 //!   east if a child is wider) in place, keeping its north-west corner. Every
 //!   sibling its new rectangle overlaps shifts south just enough to clear it,
 //!   and so on down the parent; the parent grows the same way if the shifted
-//!   children no longer fit, up to the city, which grows south and east. The
-//!   full container never moves; its southern neighbours do.
+//!   children no longer fit, up to the city, which grows south and east.
 //! - [`Growth::ParentFirst`] (candidate B): when the container cannot grow
 //!   in place, the parent grows first if the new rectangle runs past the
 //!   parent's edge; then the cheaper of two moves is made, counted in plots
-//!   carried: move the container by rule 1 at its new size (as rule 4), or
-//!   move the siblings that block the new rectangle by rule 1 and grow in
-//!   place. Ties move the container. If the parent has no room for the move,
-//!   it grows by the same rule and the choice is made again.
-//! - [`Growth::Annex`] (candidate C): the container grows in place when it
-//!   can (any of its rectangles); otherwise it keeps its place and gets an
-//!   annex, a second rectangle placed by rule 1 in its parent, anchored on
-//!   the container. The annex's inner side is the larger of what the child
-//!   needs and the ceiling of the square root of a quarter of the
-//!   container's inner area. A parent with no room for the annex applies the
-//!   same rule. Nothing already placed ever moves.
+//!   carried: move the container by rule 1 at its new size, or move the
+//!   siblings that block the new rectangle by rule 1 and grow in place. Ties
+//!   move the container. If the parent has no room for the move, it grows by
+//!   the same rule and the choice is made again.
 //! - [`Growth::Hybrid`] (candidate E): as the annex rule, but before making
 //!   an annex it tries the moves of candidate B without growing the parent,
 //!   and makes one when it carries at most `per_mille` thousandths of the
 //!   plots (at least one plot).
+//! - [`Rule3::Sdd`]: rule 3 before decision 0030, the file moves by rule 1;
+//!   [`Rule3::Nudge`]: it first takes the nearest larger square covering its
+//!   old plot.
 //!
-//! An annex is held as a container of its own whose id counts down from
-//! `u64::MAX`; it is listed in [`LiveLayout::layout`] and in batch reports
-//! like a container. Such a layout cannot be rebuilt by
-//! [`LiveLayout::from_layout`], whose tree has no annexes (the lock file
-//! would need annex records). It
-//! goes when it is emptied, and its container is kept while any annex holds
-//! something. A rename between a container and its annex keeps the plot.
-//!
-//! All choices are integer arithmetic with total orders, so every candidate
-//! is as deterministic as rule 4.
+//! All choices are integer arithmetic with total orders, so every rule is
+//! deterministic.
+
+use std::collections::BTreeSet;
 
 use atlas_core::NodeId;
 
@@ -56,15 +73,16 @@ use crate::survey::SurveyRules;
 /// Which rule makes room in a full container. See the module documentation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Growth {
-    /// SDD 4.3 rule 4 as written (the default).
-    #[default]
+    /// SDD 4.3 rule 4 before decision 0030: the container moves.
     Sdd,
     /// Candidate A: grow in place, push southern siblings south.
     PushSouth,
     /// Candidate B: grow the parent first, move the cheaper of the container
     /// and its blockers.
     ParentFirst,
-    /// Candidate C: grow in place or add an annex; nothing moves.
+    /// SDD 4.3 rule 4 (decision 0030): grow in place or add an annex;
+    /// nothing moves. The default.
+    #[default]
     Annex,
     /// Candidate E: a B move when it carries at most `per_mille` thousandths
     /// of the plots, otherwise an annex.
@@ -76,15 +94,16 @@ pub enum Growth {
 /// rule 3 under every variant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Rule3 {
-    /// SDD 4.3 rule 3: it moves by rule 1 (the default).
-    #[default]
+    /// SDD 4.3 rule 3 before decision 0030: it moves by rule 1.
     Sdd,
     /// It first takes the nearest larger square that covers its old plot
     /// (its north-west corner moves west or north by at most the growth),
     /// then rule 1.
     Nudge,
-    /// It keeps its plot and its old bucket: its footprint lags its size
-    /// until it can grow in place or the next re-survey.
+    /// SDD 4.3 rule 3 (decision 0030): it keeps its plot and its old
+    /// bucket; its footprint lags its size until it can grow in place or the
+    /// next re-survey. The default.
+    #[default]
     Hold,
 }
 
@@ -182,20 +201,70 @@ impl LiveLayout {
             .find(|&(col, row)| occ.fits(plot_rect(col, row, nb)))
     }
 
-    /// Annexes made so far, and annexes that hold something now.
+    /// Annexes made since this live layout was built, and annexes that
+    /// hold something now.
     #[must_use]
     pub fn annexes(&self) -> (u64, usize) {
         (self.annex_count, self.annex_of.len())
     }
 
-    /// The tree container that `c` belongs to: itself, or the container an
-    /// annex extends.
-    pub(crate) fn owner(&self, c: NodeId) -> NodeId {
+    /// The annexes of container `c`, in id order (empty for none).
+    #[must_use]
+    pub fn annexes_of(&self, c: NodeId) -> &[NodeId] {
+        self.annexes.get(&c).map_or(&[], Vec::as_slice)
+    }
+
+    /// Counts for the re-survey offer (SDD 4.3, story #92): annexes per
+    /// container and their share of container area.
+    #[must_use]
+    pub fn annex_report(&self) -> AnnexReport {
+        let area = |id: NodeId| self.conts[&id].rec.rect.area();
+        let per_container: Vec<ContainerAnnexes> = self
+            .annexes
+            .iter()
+            .map(|(&container, list)| ContainerAnnexes {
+                container,
+                annexes: list.len(),
+                annex_area: list.iter().map(|&a| area(a)).sum(),
+                area: area(container),
+            })
+            .collect();
+        AnnexReport {
+            annex_area: per_container.iter().map(|c| c.annex_area).sum(),
+            container_area: self
+                .conts
+                .keys()
+                .filter(|&&id| id != self.root)
+                .map(|&id| area(id))
+                .sum(),
+            per_container,
+        }
+    }
+
+    /// Files drawn smaller than their size says (rule 3 hold): their bucket
+    /// is below the one their last measure gives.
+    #[must_use]
+    pub fn held_count(&self) -> usize {
+        self.held.values().map(BTreeSet::len).sum()
+    }
+
+    /// Is this file's footprint held below its size?
+    #[must_use]
+    pub fn is_held(&self, id: NodeId) -> bool {
+        self.plots
+            .get(&id)
+            .is_some_and(|p| self.held.get(&p.parent).is_some_and(|h| h.contains(&id)))
+    }
+
+    /// The tree container that rectangle `c` belongs to: itself, or the
+    /// container an annex extends.
+    #[must_use]
+    pub fn owner(&self, c: NodeId) -> NodeId {
         self.annex_of.get(&c).copied().unwrap_or(c)
     }
 
     /// The rectangles of `c`'s container: `c` first, then the container,
-    /// then its annexes, oldest first.
+    /// then its annexes in id order.
     fn group(&self, c: NodeId) -> Vec<NodeId> {
         let o = self.owner(c);
         let mut g = vec![c];
@@ -206,6 +275,61 @@ impl LiveLayout {
             g.extend(list.iter().copied().filter(|&a| a != c));
         }
         g
+    }
+
+    /// Rule 1's anchor in a container with annexes: the doubled centre of
+    /// the child just before `key` in any rectangle of `cid`'s container,
+    /// skipping `skip` and annexes (an annex is part of its container, never
+    /// a sibling to anchor on); the doubled north-west inner corner of the
+    /// container if none.
+    fn group_anchor(&self, cid: NodeId, key: &Key, skip: Option<NodeId>) -> (i64, i64) {
+        let mut best: Option<(&Key, Rect)> = None;
+        for g in self.group(cid) {
+            let kids = &self.conts[&g].kids;
+            let end = kids.partition_point(|k| k.key < *key);
+            if let Some(k) = kids[..end]
+                .iter()
+                .rev()
+                .find(|k| Some(k.key.4) != skip && !self.annex_of.contains_key(&k.key.4))
+                && best.is_none_or(|(b, _)| k.key > *b)
+            {
+                best = Some((&k.key, self.kid_rect(k)));
+            }
+        }
+        match best {
+            Some((_, r)) => centre(r),
+            None => {
+                let inner = self.conts[&self.owner(cid)].occ.inner;
+                (2 * i64::from(inner.col), 2 * i64::from(inner.row))
+            }
+        }
+    }
+
+    /// Rule 1 over every rectangle of `cid`'s container: the free position
+    /// closest to `anchor`, ties north, then west, then `cid` first and
+    /// annexes in id order.
+    fn search_group(
+        &self,
+        cid: NodeId,
+        size: (u32, u32),
+        anchor: (i64, i64),
+        skip: Option<NodeId>,
+        search: Search,
+    ) -> Option<(NodeId, (u32, u32))> {
+        let (w, h) = (i64::from(size.0), i64::from(size.1));
+        let mut best: Option<((i128, u32, u32), NodeId)> = None;
+        for g in self.group(cid) {
+            let Some((col, row)) = self.search_from(g, size, anchor, skip, search) else {
+                continue;
+            };
+            let dx = i128::from(2 * i64::from(col) + w - anchor.0);
+            let dy = i128::from(2 * i64::from(row) + h - anchor.1);
+            let rank = (dx * dx + dy * dy, row, col);
+            if best.is_none_or(|(b, _)| rank < b) {
+                best = Some((rank, g));
+            }
+        }
+        best.map(|((_, row, col), g)| (g, (col, row)))
     }
 
     /// Rule 1 and, with `grow`, a candidate rule for a full container.
@@ -220,40 +344,56 @@ impl LiveLayout {
         grow: bool,
         rep: &mut Rep,
     ) -> Result<(NodeId, (u32, u32)), ChangeError> {
-        for g in self.group(cid) {
-            if let Some(pos) = self.search(g, size, key, skip, search) {
-                return Ok((g, pos));
-            }
+        self.find_pos_at(cid, size, At::Key(key), skip, search, grow, rep)
+    }
+
+    /// As [`LiveLayout::find_pos_candidate`], anchored on a child's key or
+    /// on a fixed point.
+    #[allow(clippy::too_many_arguments)]
+    fn find_pos_at(
+        &mut self,
+        cid: NodeId,
+        size: (u32, u32),
+        at: At<'_>,
+        skip: Option<NodeId>,
+        search: Search,
+        grow: bool,
+        rep: &mut Rep,
+    ) -> Result<(NodeId, (u32, u32)), ChangeError> {
+        let anchor = |l: &LiveLayout| match at {
+            At::Key(k) => l.group_anchor(cid, k, skip),
+            At::Point(p) => p,
+        };
+        if let Some(found) = self.search_group(cid, size, anchor(self), skip, search) {
+            return Ok(found);
         }
         if !grow {
             return Err(ChangeError::NoRoom { container: cid });
         }
-        let host = if cid == self.root {
+        if cid == self.root {
             self.grow_city(size, skip, rep);
-            cid
         } else {
             match self.growth {
-                Growth::Sdd => unreachable!("rule 4 is not a candidate"),
+                Growth::Sdd => unreachable!("rule 4 before decision 0030 is not here"),
                 Growth::PushSouth => {
                     let s = self.grown_size(cid, size, skip);
                     self.push_grow(cid, s, rep);
-                    cid
                 }
                 Growth::ParentFirst => {
                     let s = self.grown_size(cid, size, skip);
                     self.b_grow(cid, s, rep);
-                    cid
                 }
                 Growth::Annex => self.annex_room(cid, size, skip, None, rep),
                 Growth::Hybrid { per_mille } => {
-                    self.annex_room(cid, size, skip, Some(per_mille), rep)
+                    self.annex_room(cid, size, skip, Some(per_mille), rep);
                 }
             }
-        };
-        let pos = self
-            .search(host, size, key, skip, search)
-            .expect("the candidate rule made room");
-        Ok((host, pos))
+        }
+        // Only the rectangle that grew, or the new annex, has room; a
+        // candidate that moves things may have moved the anchor.
+        Ok(self
+            .search_group(cid, size, anchor(self), skip, search)
+            .expect("the rule made room"))
     }
 
     /// Outer size of container `c` for an inner rectangle of `w` by `h`.
@@ -285,6 +425,7 @@ impl LiveLayout {
             self.extent.1.max(n.row + n.h),
         );
         rep.city_grew = true;
+        rep.freed.insert(root);
     }
 
     /// Files placed anywhere inside `k` (1 for a file).
@@ -567,9 +708,8 @@ impl LiveLayout {
         false
     }
 
-    /// Candidates C and E: grows a rectangle of `cid`'s container in place,
-    /// or (E) makes a cheap move, or adds an annex. Returns the rectangle
-    /// that now has room.
+    /// Rule 4 (candidate C) and candidate E: grows a rectangle of `cid`'s
+    /// container in place, or (E) makes a cheap move, or adds an annex.
     fn annex_room(
         &mut self,
         cid: NodeId,
@@ -577,31 +717,42 @@ impl LiveLayout {
         skip: Option<NodeId>,
         per_mille: Option<u32>,
         rep: &mut Rep,
-    ) -> NodeId {
+    ) {
         for g in self.group(cid) {
             let s = self.grown_size(g, need, skip);
             if self.grow_in_place(g, s, rep) {
-                return g;
+                return;
             }
         }
         if let Some(pm) = per_mille {
             let cap = (self.plots.len() as u64 * u64::from(pm) / 1000).max(1);
             if self.cheap_move(cid, need, skip, cap, rep) {
-                return cid;
+                return;
             }
         }
-        let owner = self.owner(cid);
+        self.add_annex(self.owner(cid), need, rep);
+    }
+
+    /// Adds an annex to `owner` with room for a child of `need`: inner
+    /// sides the larger of `need` and the ceiling of the square root of a
+    /// quarter of the container's inner area, placed by rule 1 in the
+    /// container's parent as the next child after the container (anchored on
+    /// the container's centre). A parent with no room makes room by the same
+    /// rule; the annex then lies in the parent's annex or grown rectangle.
+    fn add_annex(&mut self, owner: NodeId, need: (u32, u32), rep: &mut Rep) -> NodeId {
         let parent = self.conts[&owner].rec.parent.expect("not the city");
         let oi = self.conts[&owner].occ.inner;
         let side = ceil_sqrt((u64::from(oi.w) * u64::from(oi.h)).div_ceil(4));
         let size = (need.0.max(side) + 2, need.1.max(side) + 2);
+        let at = At::Point(centre(self.conts[&owner].rec.rect));
+        let (host, (col, row)) = self
+            .find_pos_at(parent, size, at, None, Search::Rects, true, rep)
+            .expect("the city can always grow");
+        // After the parent made room, which may have added its own annex.
+        let id = self.free_annex_id();
         self.annex_count += 1;
-        let id = NodeId(u64::MAX - self.annex_count);
         let mut key = self.conts[&owner].key.clone();
         key.4 = id;
-        let (host, (col, row)) = self
-            .find_pos(parent, size, &key, None, Search::Rects, true, rep)
-            .expect("the city can always grow");
         let rect = Rect {
             col,
             row,
@@ -626,8 +777,69 @@ impl LiveLayout {
         self.occ_mut(host).set(rect, true);
         self.insert_kid(host, key, false);
         self.annex_of.insert(id, owner);
-        self.annexes.entry(owner).or_default().push(id);
+        let list = self.annexes.entry(owner).or_default();
+        let i = list.partition_point(|&a| a < id);
+        list.insert(i, id);
         id
+    }
+
+    /// The id of a new annex: `u64::MAX - n` for the smallest `n >= 1` not
+    /// taken by a container, an annex or a file. It depends only on the
+    /// layout as it is, so a reloaded layout gives the same id.
+    fn free_annex_id(&self) -> NodeId {
+        (1..u64::MAX)
+            .map(|n| NodeId(u64::MAX - n))
+            .find(|id| !self.conts.contains_key(id) && !self.plots.contains_key(id))
+            .expect("fewer than 2^64 nodes")
+    }
+}
+
+/// Where rule 1 measures from.
+#[derive(Clone, Copy)]
+enum At<'a> {
+    /// The child just before this key.
+    Key(&'a Key),
+    /// A doubled point.
+    Point((i64, i64)),
+}
+
+/// Doubled centre of a rectangle.
+fn centre(r: Rect) -> (i64, i64) {
+    (
+        2 * i64::from(r.col) + i64::from(r.w),
+        2 * i64::from(r.row) + i64::from(r.h),
+    )
+}
+
+/// What a re-survey offer reads about annexes (SDD 4.3, story #92).
+/// Areas are outer rectangles in cells, borders included.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AnnexReport {
+    /// Every container with at least one annex, by node id.
+    pub per_container: Vec<ContainerAnnexes>,
+    /// Area of every annex.
+    pub annex_area: u64,
+    /// Area of every container rectangle except the city, annexes
+    /// included. Nested containers count at every level, in both sums.
+    pub container_area: u64,
+}
+
+/// One container's annexes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContainerAnnexes {
+    pub container: NodeId,
+    pub annexes: usize,
+    /// Area of its annexes.
+    pub annex_area: u64,
+    /// Area of the container itself.
+    pub area: u64,
+}
+
+impl AnnexReport {
+    /// Containers with more than one annex.
+    #[must_use]
+    pub fn containers_over_one(&self) -> usize {
+        self.per_container.iter().filter(|c| c.annexes > 1).count()
     }
 }
 
@@ -784,14 +996,18 @@ mod tests {
     }
 
     #[test]
-    fn the_default_is_the_sdd_rule() {
+    fn the_default_is_annex_and_hold() {
+        // Rewritten for decision 0030 (was the_default_is_the_sdd_rule).
         let l = hand(1);
-        assert_eq!((l.growth(), l.rule3), (Growth::Sdd, Rule3::Sdd));
+        assert_eq!((l.growth(), l.rule3), (Growth::Annex, Rule3::Hold));
         assert_eq!(l.new_rules, SurveyRules::default());
     }
 
     #[test]
-    fn with_default_rules_is_the_sdd_replay() {
+    fn with_default_rules_is_annex_and_hold() {
+        // Rewritten for decision 0030 (was with_default_rules_is_the_sdd_
+        // replay): `Replay::new` is `with_rules(.., Growth::Annex)`, and
+        // nothing relocates.
         for seed in 1..=3 {
             let p = HistoryParams {
                 seed,
@@ -803,19 +1019,38 @@ mod tests {
             let h = synthetic_history(&p);
             let mut a = Replay::new(&h.tree, 50).unwrap();
             let mut b =
-                Replay::with_rules(&h.tree, 50, &SurveyRules::default(), Growth::Sdd).unwrap();
+                Replay::with_rules(&h.tree, 50, &SurveyRules::default(), Growth::Annex).unwrap();
             for c in &h.commits {
                 assert_eq!(a.step(c), b.step(c));
             }
             assert_eq!(a.report(), b.report());
             assert_eq!(a.live().layout(), b.live().layout());
-            assert!(a.report().relocated > 0, "rule 4 relocates in this history");
+            assert_eq!(a.report().relocated, 0);
+            assert!(a.live().annexes().0 > 0, "the history fills some module");
         }
+    }
+
+    #[test]
+    fn research_sdd_rule_relocates_in_replay() {
+        let p = HistoryParams {
+            seed: 1,
+            files: 1_500,
+            commits: 300,
+            files_per_module: 8,
+            modules_per_district: 6,
+        };
+        let h = synthetic_history(&p);
+        let mut b = Replay::with_rules(&h.tree, 50, &SurveyRules::default(), Growth::Sdd).unwrap();
+        for c in &h.commits {
+            b.step(c).unwrap();
+        }
+        assert!(b.report().relocated > 0, "rule 4 relocates in this history");
     }
 
     #[test]
     fn sdd_relocates_the_full_module() {
         let mut l = hand(4);
+        l.set_growth(Growth::Sdd);
         let m = add_to_m1(&mut l);
         assert_eq!(moved(&m), vec![10, 11, 12, 13]);
         assert_ne!(rect_of(&l, M1).col, 1);
@@ -915,7 +1150,8 @@ mod tests {
     #[test]
     fn an_annex_emptied_by_a_measure_change_goes() {
         let mut l = hand(4);
-        l.set_growth(Growth::Annex);
+        // Only the research rule 3 moves a file that grows.
+        l.set_rule3(Rule3::Sdd);
         add_to_m1(&mut l);
         let all: Vec<Change> = (10..14).map(|i| Change::Remove(NodeId(i))).collect();
         l.apply(&all).unwrap();
@@ -927,6 +1163,25 @@ mod tests {
         assert_eq!(l.annexes(), (1, 0));
         let r = l.apply(&[Change::Remove(NodeId(14))]).unwrap();
         assert_eq!(r.removed, vec![NodeId(M1)]);
+        assert!(l.occupancy_matches());
+    }
+
+    #[test]
+    fn a_held_file_keeps_its_annex() {
+        // The default rules: 14 cannot grow in its 1 x 1 annex, so it is
+        // held there and the annex stays.
+        let mut l = hand(4);
+        add_to_m1(&mut l);
+        let a = l.plot(NodeId(14)).unwrap().parent;
+        let all: Vec<Change> = (10..14).map(|i| Change::Remove(NodeId(i))).collect();
+        l.apply(&all).unwrap();
+        let r = l
+            .apply(&[Change::Measure(NodeId(14), Measure::Lines(40))])
+            .unwrap();
+        assert!(r.moved.is_empty());
+        assert_eq!(l.plot(NodeId(14)).map(|p| p.parent), Some(a));
+        assert!(l.is_held(NodeId(14)));
+        assert_eq!(l.annexes(), (1, 1));
         assert!(l.occupancy_matches());
     }
 
@@ -1010,6 +1265,10 @@ mod tests {
                 .or_default()
                 .push(crate::live::plot_rect(p.col, p.row, p.bucket));
         }
+        // An empty annex is gone.
+        for a in &lay.annexes {
+            assert!(kids.contains_key(&a.annex), "empty annex {a:?}");
+        }
         for (parent, rs) in kids {
             let inner = crate::live::inner_of(&recs[&parent]);
             for (i, a) in rs.iter().enumerate() {
@@ -1019,6 +1278,196 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_held_file_moved_to_a_roomy_module_grows_there() {
+        // Review of #187: a held file renamed into another module keeps its
+        // bucket (rule 5) and then grows in place if its new place lets it.
+        let mut l = hand(0);
+        l.apply(&[Change::Measure(NodeId(10), Measure::Lines(40))])
+            .unwrap();
+        assert!(l.is_held(NodeId(10)));
+        l.apply(&[Change::Rename {
+            id: NodeId(10),
+            new_path: b"d/m3/f10".to_vec(),
+            new_parent: NodeId(M3),
+        }])
+        .unwrap();
+        let p = *l.plot(NodeId(10)).unwrap();
+        assert_eq!(
+            (p.parent, p.col, p.row, p.bucket),
+            (NodeId(M3), 2, 6, Bucket(1))
+        );
+        assert!(!l.is_held(NodeId(10)));
+        assert!(l.occupancy_matches());
+    }
+
+    #[test]
+    fn a_removed_container_lets_a_held_file_grow() {
+        // Review of #187: a district holds file 50 at (1, 1) and module M1
+        // east of it at (2, 1). 50 grows a bucket and is held; deleting M1's
+        // only file removes M1 at the end of the batch, and 50 grows then.
+        let mut m = cont(M1, ContainerKind::Module, 2, "d/m1");
+        m.files.push(file(60, "d/m1/f60"));
+        let mut d = cont(DIST, ContainerKind::District, 1, "d");
+        d.files.push(file(50, "d/f50"));
+        d.children = vec![m];
+        let mut city = cont(CITY, ContainerKind::City, 0, "");
+        city.children = vec![d];
+        let rec = |node: u64, kind, parent: Option<u64>, rect| ContainerRec {
+            node: NodeId(node),
+            kind,
+            parent: parent.map(NodeId),
+            rect,
+        };
+        let plot = |node: u64, parent: u64, col, row| PlotRec {
+            node: NodeId(node),
+            parent: NodeId(parent),
+            col,
+            row,
+            bucket: Bucket(0),
+        };
+        let layout = Layout::new(
+            (8, 8),
+            vec![
+                rec(CITY, ContainerKind::City, None, rect(0, 0, 8, 8)),
+                rec(DIST, ContainerKind::District, Some(CITY), rect(0, 0, 8, 8)),
+                rec(M1, ContainerKind::Module, Some(DIST), rect(2, 1, 3, 3)),
+            ],
+            vec![plot(50, DIST, 1, 1), plot(60, M1, 3, 2)],
+        );
+        let mut l = LiveLayout::from_layout(layout, &city).unwrap();
+        l.apply(&[Change::Measure(NodeId(50), Measure::Lines(40))])
+            .unwrap();
+        assert!(l.is_held(NodeId(50)));
+        let r = l.apply(&[Change::Remove(NodeId(60))]).unwrap();
+        assert_eq!(r.removed, vec![NodeId(M1)]);
+        assert_eq!(l.plot(NodeId(50)).map(|p| p.bucket), Some(Bucket(1)));
+        assert!(!l.is_held(NodeId(50)));
+        assert!(l.occupancy_matches());
+    }
+
+    #[test]
+    fn a_full_region_gains_an_annex_too() {
+        // City 10 x 10 = region (inner 8 x 8) = district (inner 6 x 6) =
+        // module (inner 4 x 4) holding 16 files. A new file needs a module
+        // annex (inner 2 x 2), which needs a district annex (inner 4 x 4),
+        // which needs a region annex (inner 6 x 6), for which the city grows
+        // east by 8 columns. Each annex lies in the one above it.
+        const REGION: u64 = 6;
+        let mut m = cont(M1, ContainerKind::Module, 1, "r/d/m");
+        let mut plots = Vec::new();
+        for i in 0..16u32 {
+            let id = 100 + u64::from(i);
+            m.files.push(file(id, &format!("r/d/m/f{id}")));
+            plots.push(PlotRec {
+                node: NodeId(id),
+                parent: NodeId(M1),
+                col: 3 + i % 4,
+                row: 3 + i / 4,
+                bucket: Bucket(0),
+            });
+        }
+        let mut d = cont(DIST, ContainerKind::District, 1, "r/d");
+        d.children = vec![m];
+        let mut r = cont(REGION, ContainerKind::Region, 1, "r");
+        r.children = vec![d];
+        let mut city = cont(CITY, ContainerKind::City, 0, "");
+        city.children = vec![r];
+        let rec = |node: u64, kind, parent: Option<u64>, rect| ContainerRec {
+            node: NodeId(node),
+            kind,
+            parent: parent.map(NodeId),
+            rect,
+        };
+        let layout = Layout::new(
+            (10, 10),
+            vec![
+                rec(CITY, ContainerKind::City, None, rect(0, 0, 10, 10)),
+                rec(
+                    REGION,
+                    ContainerKind::Region,
+                    Some(CITY),
+                    rect(0, 0, 10, 10),
+                ),
+                rec(
+                    DIST,
+                    ContainerKind::District,
+                    Some(REGION),
+                    rect(1, 1, 8, 8),
+                ),
+                rec(M1, ContainerKind::Module, Some(DIST), rect(2, 2, 6, 6)),
+            ],
+            plots,
+        );
+        let mut l = LiveLayout::from_layout(layout, &city).unwrap();
+        let before = l.layout();
+        let r = l
+            .apply(&[Change::Add(file(200, "r/d/m/new"), NodeId(M1))])
+            .unwrap();
+        assert!(moved(&r.moved).is_empty());
+        for c in before.containers.iter().filter(|c| c.parent.is_some()) {
+            assert_eq!(l.container(c.node).map(|x| x.rect), Some(c.rect));
+        }
+        assert_eq!(l.extent(), (18, 10));
+        let ann = |c: u64| l.annexes_of(NodeId(c))[0];
+        let (ar, ad, am) = (ann(REGION), ann(DIST), ann(M1));
+        assert_eq!(rect_of(&l, ar.0), rect(10, 1, 8, 8));
+        assert_eq!(rect_of(&l, ad.0), rect(11, 2, 6, 6));
+        assert_eq!(rect_of(&l, am.0), rect(12, 3, 4, 4));
+        assert_eq!(l.container(ar).unwrap().kind, ContainerKind::Region);
+        assert_eq!(l.container(ar).unwrap().parent, Some(NodeId(CITY)));
+        assert_eq!(l.container(ad).unwrap().parent, Some(ar));
+        assert_eq!(l.container(am).unwrap().parent, Some(ad));
+        // Closest to the previous sibling, file 115 at (6, 6): the annex's
+        // south-west cell.
+        assert_eq!(
+            l.plot(NodeId(200)).map(|p| (p.parent, p.col, p.row)),
+            Some((am, 13, 5))
+        );
+        check(&l);
+        // Consumers that do not know annexes see three more containers.
+        let c = crate::model::City::from(&l.layout());
+        assert_eq!(
+            (c.regions.len(), c.districts.len(), c.modules.len()),
+            (2, 2, 2)
+        );
+        // The counts for the re-survey offer.
+        let rep = l.annex_report();
+        assert_eq!(rep.per_container.len(), 3);
+        assert_eq!(rep.containers_over_one(), 0);
+        assert_eq!(rep.annex_area, 64 + 36 + 16);
+        assert_eq!(rep.container_area, 100 + 64 + 36 + rep.annex_area);
+        // Reloading gives the same layout and the same next annex id.
+        let tree_now = {
+            let mut t = city.clone();
+            t.children[0].children[0].children[0]
+                .files
+                .push(file(200, "r/d/m/new"));
+            t
+        };
+        let mut again = LiveLayout::from_layout(l.layout(), &tree_now).unwrap();
+        assert_eq!(again.layout(), l.layout());
+        let next = [Change::Add(file(201, "r/d/m/z"), NodeId(M1))];
+        for i in 0..4 {
+            let mut more = next.clone();
+            if let Change::Add(f, _) = &mut more[0] {
+                f.id = NodeId(201 + i);
+            }
+            assert_eq!(l.apply(&more), again.apply(&more));
+        }
+        assert_eq!(again.layout(), l.layout());
+        // Emptying the module's annex removes all three.
+        l.apply(&[Change::Remove(NodeId(200))]).unwrap();
+        let _ = l.apply(
+            &(201..205)
+                .map(|i| Change::Remove(NodeId(i)))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(l.annexes().1, 0);
+        assert_eq!(l.layout().annexes, Vec::new());
+        check(&l);
     }
 
     fn all_rules() -> Vec<(Growth, Rule3)> {
