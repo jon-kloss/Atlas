@@ -20,7 +20,7 @@ use tauri::ipc::{Channel, Invoke};
 use tauri::{AppHandle, Manager, Runtime, Webview};
 use tauri_specta::{ErrorHandlingMode, collect_commands};
 
-pub use binary::{BINARY_COMMANDS, request_bytes};
+pub use binary::{BINARY_COMMANDS, NodePaths, request_bytes};
 pub use hub::{EventHub, Sink};
 
 use crate::session::{SessionCommand, SessionHandle};
@@ -35,6 +35,8 @@ pub const API_COMMANDS: &[&str] = &[
     "set_lens",
     "set_mode",
     "set_theme",
+    "open_repository",
+    "rebuild_index",
 ];
 
 /// The tauri-specta builder holding every API command, for the invoke
@@ -49,6 +51,8 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             set_lens::<R>,
             set_mode::<R>,
             set_theme::<R>,
+            open_repository::<R>,
+            rebuild_index::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
@@ -125,6 +129,16 @@ impl Backend for AppBackend {
     }
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetTheme(theme))
+    }
+    fn open_repository(&self, path: String) -> Result<(), ApiError> {
+        // Checked here, on the blocking pool: the main thread never touches
+        // the disk for it.
+        let root = crate::repo::validate_root(std::path::Path::new(&path))?;
+        self.session
+            .call(SessionCommand::OpenRepository { root, label: path })
+    }
+    fn rebuild_index(&self) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::RebuildIndex)
     }
 }
 
@@ -217,6 +231,23 @@ pub async fn set_mode<R: Runtime>(app: AppHandle<R>, mode: MapMode) -> Result<()
 #[tauri::command]
 pub async fn set_theme<R: Runtime>(app: AppHandle<R>, theme: Theme) -> Result<(), ApiError> {
     on_backend(&app, move |b| b.set_theme(theme)).await
+}
+
+/// Opens a folder as this window's repository: an existing folder, not a
+/// file (a symbolic link to a folder is followed). Fails with `refused`
+/// otherwise and while a repository is already open. Resolves when the
+/// open has started; `repoChanged` and `indexChanged` events follow.
+#[tauri::command]
+pub async fn open_repository<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.open_repository(path)).await
+}
+
+/// Indexes the open repository again from scratch; the map keeps the last
+/// good index until the new one is ready. Fails with `noRepository` when
+/// none is open.
+#[tauri::command]
+pub async fn rebuild_index<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
+    on_backend(&app, |b| b.rebuild_index()).await
 }
 
 /// Starts the hub with the default session state, the one

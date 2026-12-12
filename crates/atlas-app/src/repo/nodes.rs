@@ -1,0 +1,99 @@
+//! The open repository's nodes for the interface: [`NodeLookup`] for the
+//! session (select) and [`NodePaths`] for the highlight commands (#140).
+//! Built from the graph once it is ready and shared read-only.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+
+use atlas_api::{ApiError, ErrorCode, NodeId, NodeRef};
+use atlas_graph::Graph;
+use atlas_graph::memory::SYMBOL_BIT;
+
+use crate::api::NodePaths;
+use crate::session::NodeLookup;
+
+/// The graph of a ready index and the folder it describes.
+pub struct RepoNodes {
+    root: PathBuf,
+    graph: Arc<Graph>,
+}
+
+impl RepoNodes {
+    #[must_use]
+    pub fn new(root: PathBuf, graph: Arc<Graph>) -> Self {
+        RepoNodes { root, graph }
+    }
+
+    fn node_ref(&self, id: atlas_core::NodeId) -> Option<NodeRef> {
+        let g = &self.graph;
+        let ix = g.ix(id)?;
+        let path = g.path(ix);
+        Some(NodeRef {
+            id: NodeId::from(id),
+            kind: g.kind(ix).into(),
+            name: g.name(ix).to_owned(),
+            // Paths are bytes (SDD 21); the interface gets a lossy form.
+            path: (!path.is_empty()).then(|| String::from_utf8_lossy(path).into_owned()),
+        })
+    }
+
+    /// The file's path on disk, for a file node of this repository.
+    #[must_use]
+    pub fn file_path(&self, id: atlas_core::NodeId) -> Option<PathBuf> {
+        let g = &self.graph;
+        let ix = g.ix(id).filter(|ix| ix & SYMBOL_BIT == 0)?;
+        if g.kind(ix) != atlas_core::NodeKind::File {
+            return None;
+        }
+        Some(join(&self.root, g.path(ix)))
+    }
+}
+
+/// `root` joined with a repository path stored as bytes.
+fn join(root: &Path, rel: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        root.join(std::ffi::OsStr::from_bytes(rel))
+    }
+    #[cfg(not(unix))]
+    {
+        root.join(String::from_utf8_lossy(rel).as_ref())
+    }
+}
+
+/// [`NodeLookup`] over the nodes of the ready index.
+pub struct Lookup(pub Arc<RepoNodes>);
+
+impl NodeLookup for Lookup {
+    fn node(&self, id: &NodeId) -> Result<NodeRef, ApiError> {
+        let core = id.parse()?;
+        self.0
+            .node_ref(core)
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "no such node in this repository"))
+    }
+}
+
+/// [`NodePaths`] kept in Tauri's state from the first open on. Until the
+/// first index is ready it knows no file.
+#[derive(Default)]
+pub struct SharedPaths(RwLock<Option<Arc<RepoNodes>>>);
+
+impl SharedPaths {
+    pub fn set(&self, nodes: Arc<RepoNodes>) {
+        *self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(nodes);
+    }
+}
+
+impl NodePaths for SharedPaths {
+    fn file_path(&self, node: atlas_core::NodeId) -> Option<PathBuf> {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()?
+            .file_path(node)
+    }
+}

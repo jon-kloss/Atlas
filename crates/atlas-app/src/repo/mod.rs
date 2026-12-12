@@ -1,0 +1,386 @@
+//! Opening a repository in the shell (#125, SDD 18.2, 17.3, 18.6).
+//!
+//! [`RepoSession::open`] starts the `atlas-repo` thread, which owns the
+//! repository's index session ([`atlas_graph::session`]):
+//!
+//! - **Warm start.** A current index of this schema version is loaded, laid
+//!   out from its lock and shown at once; the pipeline does not run.
+//! - **Cold start.** `atlas_index::index_cold` (the same code as
+//!   `atlas index`) runs on its own `atlas-index` thread, with a pool of the
+//!   core count minus one, into the index's building file. The city appears
+//!   as the stages land: ground, plots and buildings as soon as a lock places
+//!   them or first-commit times are stored, then heights, colours and floors
+//!   when the parse is done. The building file replaces the index only when
+//!   the run finishes, so the index on disk is always a complete run and an
+//!   error leaves the last good index and scene in place.
+//!
+//! Everything the main thread receives is already built ([`RepoUpdate`]):
+//! scene diff batches, index state (at most ten updates a second) and the
+//! nodes for the interface. It drains them at the start of a frame with
+//! [`OpenRepo::drain`], within a per-frame budget, and never waits.
+//!
+//! Nothing is written inside the opened folder: the index, the personal
+//! layout lock and the log live in the cache folder (SDD 18.4, 20).
+
+mod driver;
+pub mod nodes;
+pub mod pipeline;
+pub mod place;
+pub mod progress;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use atlas_api::{ApiError, ErrorCode, IndexState, LensId};
+use atlas_scene::DiffBatch;
+use atlas_scene::diff::SceneDiff;
+
+pub use driver::LOG_FILE;
+use driver::{Driver, Msg, RunCancel};
+use nodes::RepoNodes;
+use pipeline::Pipeline;
+
+/// Wakes the main thread after the driver sent something.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// Scene bytes the main thread applies in one frame at most, unless a
+/// single batch is larger (a batch is applied whole). Keeps a large first
+/// scene from stalling forwarded input for many frames in a row (decision
+/// 0025); the rest waits for the next frame.
+pub const FRAME_BUDGET_BYTES: usize = 32 << 20;
+
+/// How long [`RepoSession::shutdown`] waits for the driver by default.
+pub const SHUTDOWN_LIMIT: Duration = Duration::from_millis(1500);
+
+/// Checks that `path` is an existing folder (a symbolic link to one is
+/// followed) and returns its canonical form, so two spellings of one folder
+/// share an index.
+pub fn validate_root(path: &Path) -> Result<PathBuf, ApiError> {
+    let refused = |m: String| ApiError::new(ErrorCode::Refused, m);
+    let meta = std::fs::metadata(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            refused("no such folder".into())
+        } else {
+            refused(format!("cannot read the folder: {e}"))
+        }
+    })?;
+    if !meta.is_dir() {
+        return Err(refused("not a folder: open a folder, not a file".into()));
+    }
+    std::fs::canonicalize(path).map_err(|e| refused(format!("cannot resolve the folder: {e}")))
+}
+
+/// The repository's name: its folder name, lossy (SDD 21).
+#[must_use]
+pub fn repo_name(root: &Path) -> String {
+    root.file_name().map_or_else(
+        || "repository".to_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// The scene's lens for an interface lens.
+#[must_use]
+pub fn scene_lens(lens: LensId) -> atlas_scene::LensId {
+    match lens {
+        LensId::Structure => atlas_scene::LensId::Structure,
+        LensId::Size => atlas_scene::LensId::Size,
+    }
+}
+
+/// The lens colour ramps of an interface theme.
+#[must_use]
+pub fn theme_ramps(theme: atlas_api::Theme) -> atlas_scene::ThemeRamps {
+    map_theme(theme).ramps()
+}
+
+/// The map's look for an interface theme.
+#[must_use]
+pub fn map_theme(theme: atlas_api::Theme) -> atlas_render::Theme {
+    match theme {
+        atlas_api::Theme::Night => atlas_render::ThemeId::Night,
+        atlas_api::Theme::Blueprint => atlas_render::ThemeId::Blueprint,
+    }
+    .theme()
+}
+
+/// Whether the open used an existing index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenMode {
+    Warm,
+    Cold,
+}
+
+/// How long an open took, ms from [`RepoSession::open`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenTiming {
+    pub mode: OpenMode,
+    pub files: u64,
+    /// The first city (ground, plots and buildings) was sent.
+    pub first_plots_ms: f64,
+    /// The measured city was sent and the index is ready.
+    pub ready_ms: f64,
+    /// Files the pipeline parsed: 0 on a warm start.
+    pub files_parsed: u64,
+}
+
+impl OpenTiming {
+    /// The one line printed per open. No paths.
+    #[must_use]
+    pub fn line(&self) -> String {
+        format!(
+            "atlas open: mode={} files={} first_plots_ms={:.0} ready_ms={:.0} parsed={}",
+            match self.mode {
+                OpenMode::Warm => "warm",
+                OpenMode::Cold => "cold",
+            },
+            self.files,
+            self.first_plots_ms,
+            self.ready_ms,
+            self.files_parsed
+        )
+    }
+}
+
+/// What the driver sends the main thread, in order.
+pub enum RepoUpdate {
+    /// The checked-out branch, once read (`None`: detached or no git).
+    Branch(Option<String>),
+    Index(IndexState),
+    Scene(DiffBatch),
+    /// The city on screen now has this extent in cells and this many files.
+    City {
+        extent: (u32, u32),
+        files: usize,
+    },
+    /// The index is ready.
+    Ready {
+        nodes: Arc<RepoNodes>,
+        timing: OpenTiming,
+    },
+}
+
+impl RepoUpdate {
+    /// Bytes of instance data a scene batch carries; 0 for the rest.
+    #[must_use]
+    pub fn scene_bytes(&self) -> usize {
+        let RepoUpdate::Scene(b) = self else {
+            return 0;
+        };
+        b.diffs
+            .iter()
+            .map(|d| match d {
+                SceneDiff::Replace { bytes, .. }
+                | SceneDiff::Write { bytes, .. }
+                | SceneDiff::LensSet { bytes, .. } => bytes.len(),
+                SceneDiff::Floors { words, .. } => words.len() * 4,
+                _ => 0,
+            })
+            .sum()
+    }
+}
+
+/// What a session is started with.
+#[derive(Clone)]
+pub struct RepoOptions {
+    /// The cache folder (SDD 18.4); the repository's index lives in a
+    /// subfolder named by its root.
+    pub cache_root: PathBuf,
+    pub pipeline: Arc<dyn Pipeline>,
+    /// The lens to measure the city with.
+    pub lens: LensId,
+    /// The theme whose ramp lens colours use.
+    pub theme: atlas_api::Theme,
+}
+
+/// The main thread's handle on the `atlas-repo` thread. Sending never
+/// blocks. Dropping it stops the thread and the run in progress without
+/// waiting.
+pub struct RepoSession {
+    tx: Option<Sender<Msg>>,
+    stop: Arc<AtomicBool>,
+    cancel: RunCancel,
+    join: Option<JoinHandle<()>>,
+}
+
+impl RepoSession {
+    /// Starts the session for the canonical folder `root` (see
+    /// [`validate_root`]). Updates go to `out`; `wake` is called after each
+    /// burst of them.
+    pub fn open(
+        root: PathBuf,
+        options: RepoOptions,
+        out: Sender<RepoUpdate>,
+        wake: Waker,
+    ) -> std::io::Result<RepoSession> {
+        let opened = Instant::now();
+        let (tx, rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let cancel: RunCancel = Arc::new(Mutex::new(Arc::new(AtomicBool::new(false))));
+        let driver = Driver {
+            root,
+            cache_root: options.cache_root,
+            pipeline: options.pipeline,
+            rx,
+            tx: tx.clone(),
+            out,
+            wake,
+            stop: stop.clone(),
+            cancel: cancel.clone(),
+            opened,
+            lens: options.lens,
+            theme: options.theme,
+        };
+        let join = std::thread::Builder::new()
+            .name("atlas-repo".into())
+            .spawn(move || driver.run())?;
+        Ok(RepoSession {
+            tx: Some(tx),
+            stop,
+            cancel,
+            join: Some(join),
+        })
+    }
+
+    fn send(&self, msg: Msg) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(msg);
+        }
+    }
+
+    /// Index again from scratch; the scene on screen stays until it is done.
+    pub fn rebuild(&self) {
+        self.send(Msg::Rebuild);
+    }
+
+    pub fn set_lens(&self, lens: LensId) {
+        self.send(Msg::Lens(lens));
+    }
+
+    pub fn set_theme(&self, theme: atlas_api::Theme) {
+        self.send(Msg::Theme(theme));
+    }
+
+    fn signal_stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.cancel
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .store(true, Ordering::Relaxed);
+        self.send(Msg::Stop);
+        self.tx = None;
+    }
+
+    /// Stops the session and waits up to `limit` for its thread. Returns
+    /// whether it ended in time; the index thread ends on its own after
+    /// the write batch in progress.
+    pub fn shutdown(mut self, limit: Duration) -> bool {
+        self.signal_stop();
+        let Some(join) = self.join.take() else {
+            return true;
+        };
+        let deadline = Instant::now() + limit;
+        while !join.is_finished() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = join.join();
+        true
+    }
+}
+
+impl Drop for RepoSession {
+    fn drop(&mut self) {
+        self.signal_stop();
+    }
+}
+
+/// The open repository as the main thread holds it: the session and the
+/// updates not yet applied.
+pub struct OpenRepo {
+    pub session: RepoSession,
+    rx: Receiver<RepoUpdate>,
+    held: Option<RepoUpdate>,
+    lens: LensId,
+    theme: atlas_api::Theme,
+    /// The last open's timing, for the status area.
+    pub timing: Option<OpenTiming>,
+}
+
+impl OpenRepo {
+    /// Opens `root` (canonical) with the receiving end made here.
+    pub fn open(root: PathBuf, options: RepoOptions, wake: Waker) -> std::io::Result<OpenRepo> {
+        let (tx, rx) = mpsc::channel();
+        let lens = options.lens;
+        let theme = options.theme;
+        let session = RepoSession::open(root, options, tx, wake)?;
+        Ok(OpenRepo {
+            session,
+            rx,
+            held: None,
+            lens,
+            theme,
+            timing: None,
+        })
+    }
+
+    /// Passes the theme on when it changed.
+    pub fn set_theme(&mut self, theme: atlas_api::Theme) {
+        if theme != self.theme {
+            self.theme = theme;
+            self.session.set_theme(theme);
+        }
+    }
+
+    /// Passes the lens on when it changed.
+    pub fn set_lens(&mut self, lens: LensId) {
+        if lens != self.lens {
+            self.lens = lens;
+            self.session.set_lens(lens);
+        }
+    }
+
+    /// Hands waiting updates to `apply` in order, at most
+    /// [`FRAME_BUDGET_BYTES`] of scene data (and always at least one
+    /// batch). Never blocks. Returns whether anything was applied.
+    pub fn drain(&mut self, mut apply: impl FnMut(RepoUpdate)) -> bool {
+        let mut used = 0usize;
+        let mut any = false;
+        loop {
+            let next = match self.held.take() {
+                Some(u) => u,
+                None => match self.rx.try_recv() {
+                    Ok(u) => u,
+                    Err(TryRecvError::Empty | TryRecvError::Disconnected) => return any,
+                },
+            };
+            let bytes = next.scene_bytes();
+            if used > 0 && used + bytes > FRAME_BUDGET_BYTES {
+                self.held = Some(next);
+                return any;
+            }
+            used += bytes;
+            if let RepoUpdate::Ready { timing, .. } = &next {
+                self.timing = Some(timing.clone());
+            }
+            apply(next);
+            any = true;
+        }
+    }
+
+    /// Updates are waiting that the budget held back: the frame loop must
+    /// come back for them.
+    #[must_use]
+    pub fn backlog(&self) -> bool {
+        self.held.is_some()
+    }
+}

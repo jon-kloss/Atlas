@@ -87,6 +87,9 @@ pub struct Options {
     /// `--no-catch-up`: the generator never sends overdue events in one
     /// burst (`--bench input`, diagnostic, #50).
     pub no_catch_up: bool,
+    /// The folder to open (`atlas-app <folder>`, SDD 18.7 `atlas [path]`),
+    /// as given: [`crate::repo::validate_root`] checks and canonicalises it.
+    pub repo: Option<PathBuf>,
 }
 
 /// How the map presents during `--bench input` (#50). `Vsync` is the
@@ -181,13 +184,14 @@ impl Default for Options {
             surface_thread: None,
             synthetic_rate: None,
             no_catch_up: false,
+            repo: None,
         }
     }
 }
 
 pub const USAGE: &str = "\
-usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
-                 [--no-map]
+usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
+                 [--no-orbit] [--no-map]
                  [--layout auto|overlay|docked] [--debug-opaque-page]
                  [--self-test-capture]
                  [--transport invoke|post-message|websocket] [--buildings N]
@@ -201,6 +205,10 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
        atlas-app --bench webmap-frame --host-label <label> [--buildings N]
                  [--seed S] [--frames N] [--size WxH] [--out <dir>]
 
+  <folder>                open this folder as a repository: index it in the
+                          background and show it as a city (the cache folder
+                          holds the index; nothing in the folder is written).
+                          Not with --bench or --buildings
   --overlay-check         print window, webview and surface facts at start-up
                           and frame counts every 5 seconds (to stderr)
   --layering child        bare window, map surface first, webview added as a
@@ -269,9 +277,34 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
   -h, --help              show this help";
 
 impl Options {
-    /// Parses the arguments after the program name. Unknown arguments are an
+    /// [`Options::parse`] over the raw arguments. An argument that is not
+    /// valid UTF-8 can only be the folder (SDD 21: paths are bytes), so it
+    /// is taken as the folder unchanged.
+    pub fn parse_os(args: Vec<std::ffi::OsString>) -> Result<Self, String> {
+        let mut raw = None;
+        let mut text = Vec::with_capacity(args.len());
+        for a in args {
+            match a.into_string() {
+                Ok(s) => text.push(s),
+                Err(os) if raw.is_none() => raw = Some(PathBuf::from(os)),
+                Err(_) => return Err("more than one folder given: open one at a time".into()),
+            }
+        }
+        let mut options = Self::parse(text)?;
+        if let Some(path) = raw {
+            if options.repo.is_some() {
+                return Err("more than one folder given: open one at a time".into());
+            }
+            options.repo = Some(path);
+            check_repo(&options)?;
+        }
+        Ok(options)
+    }
+
+    /// Parses the arguments after the program name. Unknown flags are an
     /// error, except those starting with `-psn_` (macOS adds one when an app
-    /// bundle is opened from Finder).
+    /// bundle is opened from Finder). One argument that is not a flag is the
+    /// folder to open.
     pub fn parse<I, S>(args: I) -> Result<Self, String>
     where
         I: IntoIterator<Item = S>,
@@ -376,12 +409,33 @@ impl Options {
                     options.layering = parse_layering(&arg["--layering=".len()..])?;
                 }
                 _ if arg.starts_with("-psn_") => {}
-                _ => return Err(format!("unknown argument: {arg}")),
+                _ if arg.starts_with('-') => return Err(format!("unknown argument: {arg}")),
+                _ => {
+                    if options.repo.is_some() {
+                        return Err("more than one folder given: open one at a time".into());
+                    }
+                    options.repo = Some(PathBuf::from(arg));
+                }
             }
         }
         check_bench(&options, transport_given)?;
+        check_repo(&options)?;
         Ok(options)
     }
+}
+
+/// Refuses a folder with the flags that draw something else.
+fn check_repo(options: &Options) -> Result<(), String> {
+    if options.repo.is_none() {
+        return Ok(());
+    }
+    if options.bench.is_some() {
+        return Err("a folder does not go with --bench: the benches draw their own city".into());
+    }
+    if options.buildings.is_some() {
+        return Err("a folder does not go with --buildings: the city is the folder's".into());
+    }
+    Ok(())
 }
 
 /// Refuses flag combinations the chosen bench cannot honour.
@@ -704,7 +758,8 @@ mod tests {
         assert!(parse(&["--layering"]).is_err());
         assert!(parse(&["--layering", "sideways"]).is_err());
         assert!(parse(&["--frobnicate"]).is_err());
-        assert!(parse(&["extra"]).is_err());
+        // One folder is the repository to open (#125); a second is refused.
+        assert!(parse(&["one", "two"]).is_err());
     }
 
     #[test]
@@ -967,5 +1022,45 @@ mod tests {
     #[test]
     fn macos_process_serial_number_is_ignored() {
         assert_eq!(parse(&["-psn_0_12345"]).unwrap(), Options::default());
+    }
+
+    #[test]
+    fn a_folder_is_the_repository_to_open() {
+        let o = parse(&["some/folder", "--no-map"]).unwrap();
+        assert_eq!(o.repo, Some(PathBuf::from("some/folder")));
+        assert!(o.no_map);
+        let o = parse(&["--no-orbit", "."]).unwrap();
+        assert_eq!(o.repo, Some(PathBuf::from(".")));
+        assert_eq!(parse(&[]).unwrap().repo, None);
+        // A word that looks like a flag is still a flag.
+        assert!(parse(&["-x"]).is_err());
+    }
+
+    #[test]
+    fn a_folder_with_a_bench_or_synthetic_city_is_refused() {
+        let e = parse(&["r", "--bench", "input", "--host-label", "m"]).unwrap_err();
+        assert!(e.contains("--bench"), "{e}");
+        let e = parse(&["r", "--buildings", "10"]).unwrap_err();
+        assert!(e.contains("--buildings"), "{e}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_need_not_be_utf8() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let raw = OsString::from_vec(b"caf\xe9".to_vec());
+        let o = Options::parse_os(vec![raw.clone(), OsString::from("--no-map")]).unwrap();
+        assert_eq!(o.repo, Some(PathBuf::from(raw.clone())));
+        assert!(o.no_map);
+        assert!(Options::parse_os(vec![raw.clone(), OsString::from("x")]).is_err());
+        assert!(
+            Options::parse_os(vec![
+                raw,
+                OsString::from("--buildings"),
+                OsString::from("5")
+            ])
+            .is_err()
+        );
     }
 }

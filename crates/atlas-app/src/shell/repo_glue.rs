@@ -1,0 +1,210 @@
+//! The open repository in the render loop (#125): starting it, draining
+//! what its thread built into the map and the session at the start of a
+//! frame, framing the city, and stopping it at shutdown. The pipeline and
+//! the scene building are in [`crate::repo`]; nothing here waits.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use atlas_api::{IndexError, IndexPhase, IndexState, MapMode, RepoInfo};
+use tauri::Manager;
+
+use super::{MainThreadState, city_bounds};
+use crate::api::NodePaths;
+use crate::repo::nodes::{Lookup, SharedPaths};
+use crate::repo::pipeline::ColdIndex;
+use crate::repo::{OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, repo_name};
+
+/// The repository part of the main thread's state.
+#[derive(Default)]
+pub(super) struct RepoView {
+    pub open: Option<OpenRepo>,
+    /// Given to Tauri's state at the first open (#140's file paths).
+    paths: Option<Arc<SharedPaths>>,
+    /// The branch from the driver, kept to rebuild `RepoInfo`.
+    info: Option<RepoInfo>,
+    /// The fit-all view was set for a city, and for the ready one.
+    fitted_city: bool,
+    fitted_ready: bool,
+}
+
+impl MainThreadState {
+    /// Opens the canonical folder `root` as this window's repository. The
+    /// map's demo city goes; the orbit stops. Errors become the index
+    /// state, never a panic.
+    pub(super) fn open_repo(&mut self, root: PathBuf, label: String) {
+        if let Some(map) = self.map.as_mut() {
+            map.clear();
+        }
+        self.bounds = city_bounds((1, 1));
+        self.reframe();
+        let info = RepoInfo {
+            name: repo_name(&root),
+            branch: None,
+            root_label: label,
+        };
+        self.session.set_repo(Some(info.clone()));
+        self.repo.info = Some(info);
+        self.session.set_index(IndexState {
+            phase: IndexPhase::Indexing,
+            ..IndexState::default()
+        });
+        let handle = self.window.app_handle().clone();
+        if self.repo.paths.is_none() {
+            let paths = Arc::new(SharedPaths::default());
+            let provider: Arc<dyn NodePaths> = paths.clone();
+            handle.manage(provider);
+            self.repo.paths = Some(paths);
+        }
+        let failed = |m: String| IndexState {
+            phase: IndexPhase::Error,
+            error: Some(IndexError {
+                message: m,
+                log_path: None,
+            }),
+            ..IndexState::default()
+        };
+        let cache_root = match atlas_graph::location::cache_root_from_env() {
+            Ok(c) => c,
+            Err(e) => {
+                self.session.set_index(failed(e.to_string()));
+                return;
+            }
+        };
+        let options = RepoOptions {
+            cache_root,
+            pipeline: Arc::new(ColdIndex::default()),
+            lens: self.session.state().snapshot().lens,
+            theme: self.session.state().snapshot().theme,
+        };
+        let wake = Arc::new(move || {
+            let _ = handle.run_on_main_thread(|| {});
+        });
+        match OpenRepo::open(root, options, wake) {
+            Ok(r) => self.repo.open = Some(r),
+            Err(e) => {
+                self.session.set_index(failed(format!(
+                    "could not start the repository thread: {e}"
+                )));
+            }
+        }
+        self.update_wake();
+    }
+
+    /// Takes the session's repository requests, then applies what the
+    /// repository thread built since the last frame, within the frame
+    /// budget. Returns whether anything changed.
+    pub(super) fn repo_frame(&mut self) -> bool {
+        let mut changed = false;
+        for request in self.session.take_repo_requests() {
+            match request {
+                crate::session::RepoRequest::Open { root, label } => {
+                    self.open_repo(root, label);
+                    changed = true;
+                }
+                crate::session::RepoRequest::Rebuild => {
+                    if let Some(r) = &self.repo.open {
+                        r.session.rebuild();
+                    }
+                }
+            }
+        }
+        self.apply_view();
+        let Some(mut open) = self.repo.open.take() else {
+            return changed;
+        };
+        open.set_lens(self.session.state().snapshot().lens);
+        open.set_theme(self.session.state().snapshot().theme);
+        let now = self.now_ms();
+        changed |= open.drain(|u| self.repo_update(u, now));
+        self.repo.open = Some(open);
+        changed
+    }
+
+    fn repo_update(&mut self, update: RepoUpdate, now_ms: f64) {
+        match update {
+            RepoUpdate::Branch(branch) => {
+                if let Some(info) = self.repo.info.as_mut() {
+                    info.branch = branch;
+                    let info = info.clone();
+                    self.session.set_repo(Some(info));
+                }
+            }
+            RepoUpdate::Index(state) => {
+                self.session.set_index(state);
+            }
+            RepoUpdate::Scene(batch) => {
+                if let Some(map) = self.map.as_mut()
+                    && let Err(e) = map.apply(&batch, now_ms)
+                {
+                    eprintln!("atlas-app: scene batch {} refused: {e}", batch.version);
+                }
+            }
+            RepoUpdate::City { extent, .. } => {
+                self.bounds = city_bounds(extent);
+                // Fit-all when the first plots land, unless the user has
+                // moved the camera.
+                if !self.repo.fitted_city && !self.user_camera {
+                    self.reframe();
+                }
+                self.repo.fitted_city = true;
+            }
+            RepoUpdate::Ready { nodes, .. } => {
+                self.session.set_lookup(Box::new(Lookup(nodes.clone())));
+                if let Some(p) = &self.repo.paths {
+                    p.set(nodes);
+                }
+                // Ready: the fit-all view again, unless the user moved. A
+                // project under 30 files opens at the Files level and a
+                // single file at Symbols: the map's zoom level follows its
+                // opening level (`atlas_scene::opening_level`); framing the
+                // camera at a level is #129's.
+                if !self.repo.fitted_ready && !self.user_camera {
+                    self.reframe();
+                }
+                self.repo.fitted_ready = true;
+            }
+        }
+    }
+
+    /// The 2D or 3D mode and the theme the session asks for, onto the
+    /// camera and the renderer.
+    fn apply_view(&mut self) {
+        let two_d = self.session.state().snapshot().mode == MapMode::TwoD;
+        let theme = crate::repo::map_theme(self.session.state().snapshot().theme);
+        let now = self.now_ms();
+        let Some(map) = self.map.as_mut() else {
+            return;
+        };
+        if map.renderer().theme().id != theme.id {
+            map.renderer_mut().set_theme(&theme);
+            self.dirty = true;
+        }
+        if two_d != self.mode.is_2d() {
+            self.mode
+                .set_2d(two_d, &mut self.camera, map.animations_mut(), now);
+        }
+        self.mode.update(&mut self.camera, map.animations(), now);
+    }
+
+    /// A repository is open: the camera never orbits.
+    pub(super) fn repo_open(&self) -> bool {
+        self.repo.open.is_some()
+    }
+
+    /// Updates are waiting for the next frame.
+    pub(super) fn repo_backlog(&self) -> bool {
+        self.repo.open.as_ref().is_some_and(OpenRepo::backlog)
+    }
+
+    /// Stops the repository thread at shutdown, waiting a moment so the
+    /// index closes cleanly. The run in progress is cancelled; its building
+    /// file is removed at the next open.
+    pub(super) fn stop_repo(&mut self) {
+        if let Some(r) = self.repo.open.take()
+            && !r.session.shutdown(SHUTDOWN_LIMIT)
+        {
+            eprintln!("atlas-app: the repository thread did not stop in time");
+        }
+    }
+}

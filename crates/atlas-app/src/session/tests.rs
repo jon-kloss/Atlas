@@ -431,3 +431,38 @@ fn shared_fixture_is_fresh_and_consistent() {
          ATLAS_WRITE_FIXTURE=1 cargo test -p atlas-app --lib session\n\nand commit the result."
     );
 }
+
+#[test]
+fn open_and_rebuild_are_queued_for_the_shell() {
+    let hub = spawn_hub().unwrap();
+    let (mut s, h) = Session::new(hub.clone(), Arc::new(|| {}));
+    let err = call(&mut s, &h, SessionCommand::RebuildIndex).unwrap_err();
+    assert_eq!(err.code, ErrorCode::NoRepository);
+    let open = SessionCommand::OpenRepository {
+        root: PathBuf::from("/r"),
+        label: "~/r".into(),
+    };
+    call(&mut s, &h, open.clone()).unwrap();
+    // A second open before the first is taken is refused too.
+    let err = call(&mut s, &h, open.clone()).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused);
+    assert_eq!(
+        s.take_repo_requests(),
+        [RepoRequest::Open {
+            root: PathBuf::from("/r"),
+            label: "~/r".into()
+        }]
+    );
+    assert!(s.take_repo_requests().is_empty());
+    // The shell opened it: one repository per window.
+    assert!(s.set_repo(Some(atlas_api::RepoInfo {
+        name: "r".into(),
+        branch: None,
+        root_label: "~/r".into(),
+    })));
+    let err = call(&mut s, &h, open).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused);
+    call(&mut s, &h, SessionCommand::RebuildIndex).unwrap();
+    assert_eq!(s.take_repo_requests(), [RepoRequest::Rebuild]);
+    assert!(hub.snapshot().unwrap().repo.is_some());
+}

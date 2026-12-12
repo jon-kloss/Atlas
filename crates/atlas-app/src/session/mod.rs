@@ -48,6 +48,18 @@ impl NodeLookup for NoRepository {
     }
 }
 
+/// What the shell must do with the open repository, asked for through the
+/// API (#125). The session checks it and queues it; the shell takes the
+/// queue with [`Session::take_repo_requests`] after each drain.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RepoRequest {
+    Open {
+        root: std::path::PathBuf,
+        label: String,
+    },
+    Rebuild,
+}
+
 /// Most commands one frame applies; the rest wait for the next frame, so a
 /// flood of commands cannot stretch a frame.
 pub const MAX_COMMANDS_PER_FRAME: usize = 64;
@@ -63,6 +75,8 @@ pub struct Session {
     backlog: bool,
     /// Events published, for tests and diagnostics.
     published: u64,
+    /// Repository requests for the shell, in order.
+    repo_requests: Vec<RepoRequest>,
 }
 
 impl Session {
@@ -79,6 +93,7 @@ impl Session {
             camera: CameraThrottle::default(),
             backlog: false,
             published: 0,
+            repo_requests: Vec::new(),
         };
         (session, handle)
     }
@@ -115,6 +130,23 @@ impl Session {
 
     pub fn set_lookup(&mut self, lookup: Box<dyn NodeLookup>) {
         self.lookup = lookup;
+    }
+
+    /// Requests for the shell queued by the last drains, oldest first.
+    pub fn take_repo_requests(&mut self) -> Vec<RepoRequest> {
+        std::mem::take(&mut self.repo_requests)
+    }
+
+    /// Sets and publishes the open repository.
+    pub fn set_repo(&mut self, repo: Option<atlas_api::RepoInfo>) -> bool {
+        let event = self.state.set_repo(repo);
+        self.publish(event)
+    }
+
+    /// Sets and publishes the index state.
+    pub fn set_index(&mut self, index: atlas_api::IndexState) -> bool {
+        let event = self.state.set_index(index);
+        self.publish(event)
     }
 
     /// Publishes `event` if there is one. Never blocks.
@@ -160,6 +192,31 @@ impl Session {
             SessionCommand::SetLens(lens) => self.state.set_lens(lens),
             SessionCommand::SetMode(mode) => self.state.set_mode(mode),
             SessionCommand::SetTheme(theme) => self.state.set_theme(theme),
+            SessionCommand::OpenRepository { root, label } => {
+                if self.state.snapshot().repo.is_some()
+                    || self
+                        .repo_requests
+                        .iter()
+                        .any(|r| matches!(r, RepoRequest::Open { .. }))
+                {
+                    return Err(ApiError::new(
+                        ErrorCode::Refused,
+                        "a repository is already open in this window",
+                    ));
+                }
+                self.repo_requests.push(RepoRequest::Open { root, label });
+                None
+            }
+            SessionCommand::RebuildIndex => {
+                if self.state.snapshot().repo.is_none() {
+                    return Err(ApiError::new(
+                        ErrorCode::NoRepository,
+                        "no repository is open",
+                    ));
+                }
+                self.repo_requests.push(RepoRequest::Rebuild);
+                None
+            }
         };
         Ok(self.publish(event))
     }
