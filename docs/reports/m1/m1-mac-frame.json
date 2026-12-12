@@ -1,0 +1,555 @@
+{
+  "schema_version": 3,
+  "atlas_commit": "b802ce16f19c4a2b67ee2fa38c842042efb8bb6d",
+  "suite": "frame",
+  "host_label": "m1-mac",
+  "started_utc": "2026-12-12T18:11:13Z",
+  "host": {
+    "os_name": "Darwin",
+    "os_version": "macOS 26.2 Tahoe",
+    "kernel": "25.2.0",
+    "arch": "arm64",
+    "cpu_brand": "Apple M1 Pro",
+    "physical_cores": 8,
+    "logical_cores": 8,
+    "memory_bytes": 17179869184
+  },
+  "gpu": {
+    "name": "Apple M1 Pro",
+    "vendor": 0,
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "backend": "Metal",
+    "driver": "",
+    "driver_info": "",
+    "present_mode": "Immediate",
+    "surface_width": 2560,
+    "surface_height": 1440
+  },
+  "render": {
+    "aa": "msaa4",
+    "samples": 4,
+    "hdr": true,
+    "caps": {
+      "hdr": true,
+      "msaa4": true,
+      "msaa4_ldr": true
+    },
+    "target_bytes": 226051200,
+    "bloom": "full"
+  },
+  "params": {
+    "buildings": 1000000,
+    "city_extent": "6086x5994",
+    "frames": 3600,
+    "m1": {
+      "ablation": null,
+      "bloom_in_force": "full",
+      "features": "all",
+      "floor_source": "synthetic: stand-in symbols from the seed",
+      "governor": {
+        "lowest_rung": "full",
+        "mode": "observe-only: fed the frame times, nothing applied",
+        "renderer_rung_end": "full",
+        "renderer_rung_pinned": true,
+        "renderer_rung_start": "full",
+        "would_propose_low_power": false,
+        "would_step_down": 0,
+        "would_step_up": 0
+      },
+      "label_source": "synthetic: made-up names, one to twelve floors a file",
+      "labels_on": true,
+      "low_power": {
+        "adapter_would_propose": null,
+        "in_force": false,
+        "note": "the suite never enters low-power mode and ignores ATLAS_LOW_POWER"
+      },
+      "pick": "one hover pick per frame at the screen centre",
+      "quality_in_force": "hdr+msaa4",
+      "switches": {
+        "bloom": true,
+        "fades": true,
+        "floors": true,
+        "hdr": true,
+        "labels": true,
+        "msaa": true,
+        "pick": true,
+        "shapes": true,
+        "two_d": true
+      },
+      "theme": "night"
+    },
+    "mode": "both",
+    "offscreen_adapter": null,
+    "path_hash": "0x04a4c16bffdf2f4b",
+    "seed": "0xa71a500000000001",
+    "size": "2560x1440",
+    "software_adapter": false,
+    "synthetic": {
+      "bucket_weights": "[17.4, 13.2, 15.8, 16.4, 15.0, 11.2, 6.7, 4.3]",
+      "buildings": "1000000",
+      "files_per_module": "median 6, sigma 1.19, max 1521",
+      "modules_per_district": "median 47, sigma 2.4, max 2428",
+      "reach_tail": "1.5",
+      "seed": "0xa71a500000000001"
+    },
+    "timestamp_query": true,
+    "warmup": "one full pass of the path before the measured pass",
+    "window_borderless": false
+  },
+  "measurements": [
+    {
+      "id": "frame_ms.window",
+      "unit": "ms",
+      "value": 7.590541999999999,
+      "budget": {
+        "limit": 16.6,
+        "comparison": "le",
+        "source": "decision 0002"
+      },
+      "stats": {
+        "count": 3600,
+        "mean": 2.1615525924999988,
+        "p50": 1.357667,
+        "p95": 4.9573339999999995,
+        "p99": 7.590541999999999,
+        "max": 19.261375,
+        "min": 0.44775000000000004
+      },
+      "verdict": "pass"
+    },
+    {
+      "id": "frame_ms.window.max",
+      "unit": "ms",
+      "value": 19.261375,
+      "budget": {
+        "limit": 33.3,
+        "comparison": "le",
+        "source": "decision 0002"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "frame_ms.window.2d",
+      "unit": "ms",
+      "value": 7.021999999999999,
+      "budget": {
+        "limit": 16.6,
+        "comparison": "le",
+        "source": "decision 0002"
+      },
+      "stats": {
+        "count": 3600,
+        "mean": 2.4388684955555564,
+        "p50": 1.425917,
+        "p95": 5.774375,
+        "p99": 7.021999999999999,
+        "max": 25.604625,
+        "min": 0.417
+      },
+      "verdict": "pass"
+    },
+    {
+      "id": "frame_ms.window.2d.max",
+      "unit": "ms",
+      "value": 25.604625,
+      "budget": {
+        "limit": 33.3,
+        "comparison": "le",
+        "source": "decision 0002"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "frame_ms.offscreen",
+      "unit": "ms",
+      "value": 3.161708,
+      "budget": null,
+      "stats": {
+        "count": 3600,
+        "mean": 1.9915280208333337,
+        "p50": 2.017042,
+        "p95": 2.585333,
+        "p99": 3.161708,
+        "max": 7.8960420000000004,
+        "min": 1.276583
+      },
+      "verdict": "no_budget"
+    },
+    {
+      "id": "frame_ms.offscreen.2d",
+      "unit": "ms",
+      "value": 2.183167,
+      "budget": null,
+      "stats": {
+        "count": 3600,
+        "mean": 1.5990041202777747,
+        "p50": 1.574417,
+        "p95": 2.019542,
+        "p99": 2.183167,
+        "max": 2.49075,
+        "min": 1.118708
+      },
+      "verdict": "no_budget"
+    },
+    {
+      "id": "gpu_pass_ms",
+      "unit": "ms",
+      "value": 1.583584,
+      "budget": null,
+      "stats": {
+        "count": 3600,
+        "mean": 0.9534574658333327,
+        "p50": 0.964125,
+        "p95": 1.330084,
+        "p99": 1.583584,
+        "max": 3.4645,
+        "min": 0.6765
+      },
+      "verdict": "no_budget"
+    },
+    {
+      "id": "instances.max",
+      "unit": "count",
+      "value": 4000.0,
+      "budget": {
+        "limit": 4000.0,
+        "comparison": "le",
+        "source": "SDD 19, decision 0004"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "draw_calls.max",
+      "unit": "count",
+      "value": 163.0,
+      "budget": {
+        "limit": 200.0,
+        "comparison": "le",
+        "source": "SDD 19"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "select_ms",
+      "unit": "ms",
+      "value": 0.373833,
+      "budget": null,
+      "stats": {
+        "count": 7200,
+        "mean": 0.204365865833333,
+        "p50": 0.227209,
+        "p95": 0.33349999999999996,
+        "p99": 0.373833,
+        "max": 0.511834,
+        "min": 0.053459
+      },
+      "verdict": "no_budget"
+    },
+    {
+      "id": "label_place_ms",
+      "unit": "ms",
+      "value": 0.265,
+      "budget": {
+        "limit": 0.5,
+        "comparison": "le",
+        "source": "SDD 18.5, 19"
+      },
+      "stats": {
+        "count": 7200,
+        "mean": 0.10952902777777761,
+        "p50": 0.135,
+        "p95": 0.19,
+        "p99": 0.265,
+        "max": 0.999,
+        "min": 0.006
+      },
+      "verdict": "pass"
+    },
+    {
+      "id": "labels.max",
+      "unit": "count",
+      "value": 60.0,
+      "budget": {
+        "limit": 60.0,
+        "comparison": "le",
+        "source": "SDD 19"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "text_draw_calls.max",
+      "unit": "count",
+      "value": 2.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "post_draw_calls.max",
+      "unit": "count",
+      "value": 10.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "bloom_draw_calls.max",
+      "unit": "count",
+      "value": 9.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "pick_draw_calls.max",
+      "unit": "count",
+      "value": 5.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "picks_asked",
+      "unit": "count",
+      "value": 7200.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "picks_answered",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "fades.max",
+      "unit": "count",
+      "value": 42.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "fades_started",
+      "unit": "count",
+      "value": 3850.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "fades_popped",
+      "unit": "count",
+      "value": 29704.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "popped_fade_share",
+      "unit": "ratio",
+      "value": 0.8852595815700065,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "governor_would_step_down",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "instances.max.2d",
+      "unit": "count",
+      "value": 4000.0,
+      "budget": {
+        "limit": 4000.0,
+        "comparison": "le",
+        "source": "SDD 19, decision 0004"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "draw_calls.max.2d",
+      "unit": "count",
+      "value": 160.0,
+      "budget": {
+        "limit": 200.0,
+        "comparison": "le",
+        "source": "SDD 19"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "label_place_ms.2d",
+      "unit": "ms",
+      "value": 0.2,
+      "budget": {
+        "limit": 0.5,
+        "comparison": "le",
+        "source": "SDD 18.5, 19"
+      },
+      "stats": {
+        "count": 7200,
+        "mean": 0.052343750000000244,
+        "p50": 0.029,
+        "p95": 0.158,
+        "p99": 0.2,
+        "max": 0.339,
+        "min": 0.0
+      },
+      "verdict": "pass"
+    },
+    {
+      "id": "labels.max.2d",
+      "unit": "count",
+      "value": 60.0,
+      "budget": {
+        "limit": 60.0,
+        "comparison": "le",
+        "source": "SDD 19"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "text_draw_calls.max.2d",
+      "unit": "count",
+      "value": 1.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "post_draw_calls.max.2d",
+      "unit": "count",
+      "value": 10.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "bloom_draw_calls.max.2d",
+      "unit": "count",
+      "value": 9.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "pick_draw_calls.max.2d",
+      "unit": "count",
+      "value": 2.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "picks_asked.2d",
+      "unit": "count",
+      "value": 7200.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "picks_answered.2d",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "fades.max.2d",
+      "unit": "count",
+      "value": 27.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "fades_started.2d",
+      "unit": "count",
+      "value": 1220.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "fades_popped.2d",
+      "unit": "count",
+      "value": 22574.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "popped_fade_share.2d",
+      "unit": "ratio",
+      "value": 0.9487265697234597,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "governor_would_step_down.2d",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "gpu_instance_bytes",
+      "unit": "bytes",
+      "value": 69232936.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "city_generate_s",
+      "unit": "s",
+      "value": 2.890744209,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "scene_build_s",
+      "unit": "s",
+      "value": 0.25321491599999985,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "instance_bytes",
+      "unit": "bytes",
+      "value": 69232936.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    }
+  ],
+  "notes": [
+    "Gate conditions met: decision 0002 budgets applied to the window (present mode Immediate).",
+    "Features on: all. The renderer's quality governor is fed nothing, so the rung is fixed; an observe-only copy was fed the frame times (rows governor_would_step_down). Low-power mode is never entered. Pick answers are taken between frames and hover requests coalesce, so picks_answered is below picks_asked.",
+    "Frame time: wall clock from the start of selection for one frame to the start for the next. Window mode presents without waiting for the GPU; offscreen mode waits for the GPU every frame, so it includes GPU time and cannot be paced by a compositor. City generation and scene building are not in frame times. Percentiles are nearest-rank."
+  ]
+}
