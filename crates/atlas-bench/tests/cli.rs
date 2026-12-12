@@ -180,6 +180,195 @@ fn frame_offscreen_writes_report_and_csv() {
     let _ = std::fs::remove_dir_all(&out);
 }
 
+/// A small offscreen frame run with extra arguments; the report it wrote
+/// (`<label>-frame<variant>.json`) and whether the machine had an adapter.
+fn small_frame_run(out: &std::path::Path, extra: &[&str]) -> std::process::Output {
+    bin()
+        .args([
+            "frame",
+            "--host-label",
+            "test",
+            "--buildings",
+            "3000",
+            "--frames",
+            "12",
+            "--mode",
+            "offscreen",
+            "--size",
+            "64x36",
+            "--seed",
+            "0x2a",
+            "--out",
+        ])
+        .arg(out)
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+fn read_report(path: std::path::PathBuf) -> Report {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn has_adapter(r: &Report) -> bool {
+    r.gpu.is_some()
+}
+
+/// `--features all` (the default) and `--features m0` both run and write
+/// valid reports that say what was on (#118).
+#[test]
+fn frame_features_all_and_m0_write_valid_reports() {
+    let out = temp_dir("frame-features");
+    for (features, file) in [("all", "test-frame.json"), ("m0", "test-frame-m0.json")] {
+        let o = small_frame_run(&out, &["--features", features]);
+        assert!(
+            o.status.success(),
+            "{features}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        let r = read_report(out.join(file));
+        assert_eq!(r.params["m1"]["features"], features, "{features}");
+        let m1 = &r.params["m1"];
+        assert_eq!(m1["low_power"]["in_force"], false);
+        assert_eq!(
+            m1["governor"]["mode"].as_str().unwrap().split(':').next(),
+            Some("observe-only")
+        );
+        if !has_adapter(&r) {
+            continue;
+        }
+        let id = |id: &str| r.measurements.iter().find(|m| m.id == id);
+        assert_eq!(m1["labels_on"], features == "all");
+        assert_eq!(m1["governor"]["renderer_rung_pinned"], true);
+        // The renderer's own governor is fed nothing, so it stays where it
+        // started (the top of what the device can draw: `full` on a GPU
+        // with HDR and MSAA).
+        assert_eq!(
+            m1["governor"]["renderer_rung_start"],
+            m1["governor"]["renderer_rung_end"]
+        );
+        let render = r.render.as_ref().unwrap();
+        if features == "all" {
+            // Bloom, labels, picks and the 2D pass are in the report.
+            assert!(render.bloom.is_some());
+            for needed in [
+                "label_place_ms",
+                "labels.max",
+                "pick_draw_calls.max",
+                "popped_fade_share",
+                "frame_ms.offscreen.2d",
+                "instances.max.2d",
+            ] {
+                assert!(id(needed).is_some(), "{needed}");
+            }
+            assert!(id("labels.max").unwrap().value <= 60.0);
+            assert!(id("instances.max").unwrap().value <= 4_000.0);
+            assert!(id("draw_calls.max").unwrap().value <= 200.0);
+        } else {
+            assert_eq!(render.bloom.as_deref(), Some("off"));
+            assert_eq!(render.label(), "ldr");
+            assert!(id("label_place_ms").is_none());
+            assert!(id("frame_ms.offscreen.2d").is_none());
+        }
+    }
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn frame_rejects_bad_features() {
+    for bad in [
+        "",
+        "nope",
+        "shapes,",
+        "bloom",
+        "theme-night,theme-blueprint",
+        "all,m0",
+    ] {
+        let out = temp_dir("frame-bad-features");
+        let o = bin()
+            .args(["frame", "--host-label", "test", "--out"])
+            .arg(&out)
+            .args(["--features", bad])
+            .output()
+            .unwrap();
+        assert!(!o.status.success(), "{bad:?}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains("--features"), "{bad:?}: {err}");
+        assert!(!out.join("test-frame.json").exists(), "{bad:?}");
+    }
+}
+
+/// `--ablate` runs each switch off beside the main run, offscreen, and
+/// refuses a window-only run (a window cannot be opened twice).
+#[test]
+fn frame_ablate_writes_one_report_per_variant() {
+    let out = temp_dir("frame-ablate");
+    let o = small_frame_run(
+        &out,
+        &["--features", "shapes,labels,hdr,bloom,2d", "--ablate"],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let main = read_report(out.join("test-frame-shapes-labels-hdr-bloom-2d.json"));
+    let variants = [
+        "no-shapes",
+        "no-labels",
+        "no-hdr",
+        "no-bloom",
+        "blueprint",
+        "m0",
+    ];
+    let mut gpu = has_adapter(&main);
+    for v in variants {
+        let r = read_report(out.join(format!("test-frame-{v}.json")));
+        assert_eq!(r.params["m1"]["ablation"], v);
+        assert_eq!(r.params["mode"], "offscreen");
+        assert!(
+            out.join(format!("test-frame-{v}-times.csv")).is_file(),
+            "{v}"
+        );
+        gpu &= has_adapter(&r);
+    }
+    if gpu {
+        let bloom = |name: &str| {
+            let r = read_report(out.join(format!("test-frame-{name}.json")));
+            r.params["m1"]["bloom_in_force"]
+                .as_str()
+                .map(str::to_string)
+        };
+        assert_eq!(bloom("no-bloom").as_deref(), Some("off"));
+        assert_eq!(
+            bloom("blueprint").as_deref(),
+            Some("off"),
+            "Blueprint has no bloom"
+        );
+        assert_eq!(bloom("m0").as_deref(), Some("off"));
+        assert_eq!(main.params["m1"]["bloom_in_force"], "full");
+    }
+    let _ = std::fs::remove_dir_all(&out);
+
+    let out = temp_dir("frame-ablate-window");
+    let o = bin()
+        .args([
+            "frame",
+            "--host-label",
+            "test",
+            "--ablate",
+            "--mode",
+            "window",
+            "--out",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("--ablate") && err.contains("offscreen"),
+        "{err}"
+    );
+    assert!(!out.join("test-frame.json").exists());
+}
+
 #[test]
 fn huge_counts_are_refused_with_exit_2() {
     for args in [
