@@ -11,7 +11,7 @@ mod common;
 
 use atlas_render::{
     BatchFade, BuildingBatch, BuildingInstance, MapCamera, MapRenderer, PhysicalSize, RenderError,
-    RenderTarget, Renderer, RendererOptions, Shape, Theme, pack_rgba,
+    RenderQuality, RenderTarget, Renderer, RendererOptions, Shape, Theme, pack_rgba,
 };
 use atlas_scene::floors::{CLASS_BREAK, LIT, MAX_FLOORS, pack};
 use atlas_scene::{DiffBatch, SceneDiff};
@@ -31,11 +31,11 @@ const WALL_X: f64 = FOOTPRINT as f64 / 2.0;
 const OFFSET: u32 = 4100;
 
 fn renderer_or_skip() -> Option<Renderer> {
-    match Renderer::new_blocking(
-        RenderTarget::Offscreen,
-        PhysicalSize::new(W, H),
-        RendererOptions::default(),
-    ) {
+    renderer_at_or_skip(RendererOptions::default())
+}
+
+fn renderer_at_or_skip(options: RendererOptions) -> Option<Renderer> {
+    match Renderer::new_blocking(RenderTarget::Offscreen, PhysicalSize::new(W, H), options) {
         Ok(r) => {
             let info = r.adapter_info();
             println!("adapter: {} ({:?})", info.name, info.backend);
@@ -263,32 +263,47 @@ const FACADE_COLOURS: [[u8; 3]; 9] = [
 /// darker, so a tone curve that crushes Night's dark glass fails here.
 /// Measured on lavapipe at the time of writing: Night ratios 0.60 to 0.66
 /// (class 0.37 to 0.44), steps 15.5 and up; Blueprint 0.69 (class 0.16 to
-/// 0.21).
+/// 0.21). Checked at both render qualities (HDR with 4x MSAA, and LDR
+/// without); the samples lie inside the wall, away from polygon edges.
+const NORMAL_RATIO: f64 = 0.75;
+const CLASS_RATIO: f64 = 0.55;
+const MIN_STEP: f64 = 10.0;
+
 #[test]
 fn band_lines_keep_their_contrast_on_the_unlit_wall_in_both_themes() {
-    const NORMAL_RATIO: f64 = 0.75;
-    const CLASS_RATIO: f64 = 0.55;
-    const MIN_STEP: f64 = 10.0;
     let _gpu = common::gpu_lock();
-    let Some(mut renderer) = renderer_or_skip() else {
-        return;
-    };
+    let mut failures = Vec::new();
+    for quality in [RenderQuality::HIGH, RenderQuality::LOW] {
+        let Some(mut renderer) = renderer_at_or_skip(RendererOptions {
+            quality,
+            ..RendererOptions::default()
+        }) else {
+            return;
+        };
+        println!("quality {:?}", renderer.quality());
+        check_band_contrast(&mut renderer, &mut failures);
+    }
+    assert!(failures.is_empty(), "band lines too faint: {failures:#?}");
+}
+
+/// The checks of [`band_lines_keep_their_contrast_on_the_unlit_wall_in_both_themes`]
+/// on one renderer; failures are collected in `failures`.
+fn check_band_contrast(renderer: &mut Renderer, failures: &mut Vec<String>) {
     // Boundaries at 0.25 (above a class: heavy), 0.5 and 0.75 (normal).
     let words = strip_words(&[0.25, 0.25, 0.25, 0.25], &[0, CLASS_BREAK, 0, 0]);
     renderer.write_floors(OFFSET, &words);
-    let mut failures = Vec::new();
     for theme in [Theme::night(), Theme::blueprint()] {
         renderer.set_theme(&theme);
         for [r, g, b] in FACADE_COLOURS {
             let (camera, batches) = coloured(
-                &mut renderer,
+                renderer,
                 Shape::Tower,
                 pack_rgba(r, g, b, 255),
                 strip_ref(OFFSET, 4),
                 60.0,
             );
             renderer.set_floors_factor(1.0);
-            let px = draw(&mut renderer, &camera, &batches);
+            let px = draw(renderer, &camera, &batches);
             let x = wall_column(&camera);
             for (v, max_ratio) in [
                 (0.25, CLASS_RATIO),
@@ -317,7 +332,6 @@ fn band_lines_keep_their_contrast_on_the_unlit_wall_in_both_themes() {
             }
         }
     }
-    assert!(failures.is_empty(), "band lines too faint: {failures:#?}");
 }
 
 #[test]
