@@ -10,6 +10,7 @@ use atlas_core::{Lang, SymbolKind};
 use tree_sitter::{Node, QueryCursorOptions, QueryMatch, StreamingIterator};
 
 use crate::lang::{FileState, LangSpec, Role, text};
+use crate::lines::{LineCounts, count_lines, count_lines_plain};
 use crate::{FileParse, ParseOutput, Span, Symbol, ThreadCtx, parse_file};
 
 /// Parse `bytes` as `lang` and return its symbols in source order.
@@ -25,6 +26,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
     let Some(ex) = queries.get(lang).and_then(|s| s.extract.as_ref()) else {
         return FileParse {
             outcome: parse_file(ctx, lang, bytes),
+            lines: count_lines_plain(bytes),
             ..FileParse::default()
         };
     };
@@ -35,6 +37,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
     let Some((tree, deadline)) = ctx.parse_tree(lang, bytes, &mut outcome) else {
         return FileParse {
             outcome,
+            lines: count_lines_plain(bytes),
             ..FileParse::default()
         };
     };
@@ -71,6 +74,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         outcome.timed_out = true;
         return FileParse {
             outcome,
+            lines: count_lines_plain(bytes),
             ..FileParse::default()
         };
     }
@@ -82,15 +86,23 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         outcome.timed_out = true;
         return FileParse {
             outcome,
+            lines: count_lines_plain(bytes),
             ..FileParse::default()
         };
     };
     let has_test_marker = file.has_test_marker;
+    let comment_ids = queries.get(lang).map_or(&[][..], |s| &s.comment_ids[..]);
+    let lines = if ctx.count_lines {
+        count_lines(&tree, bytes, comment_ids)
+    } else {
+        LineCounts::default()
+    };
     outcome.symbols = u32::try_from(symbols.len()).unwrap_or(u32::MAX);
     FileParse {
         symbols,
         outcome,
         has_test_marker,
+        lines,
     }
 }
 

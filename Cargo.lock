@@ -423,6 +423,7 @@ dependencies = [
  "ignore",
  "memchr",
  "notify",
+ "serde_json",
  "tempfile",
  "toml",
 ]

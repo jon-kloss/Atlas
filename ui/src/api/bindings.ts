@@ -76,6 +76,15 @@ export type ApiEvent =
  */
 { type: "hello"; seq: number };
 
+/**  Metadata of a `Bytes` frame. */
+export type BytesMeta = {
+	/**
+	 *  What the bytes are, for the receiver to branch on (for example
+	 *  `"text/utf-8"`). Chosen by the command that sends the frame.
+	 */
+	mediaType: string,
+};
+
 /**
  *  One event on a webview's stream. `seq` comes from one counter for the
  *  whole run of the app and is never reused; a subscriber sees its events in
@@ -100,6 +109,28 @@ export type ErrorCode =
 "refused" | 
 /**  A fault in Atlas itself. */
 "internal";
+
+/**
+ *  A node id (SDD 5.1) as 16 lowercase hex digits.
+ * 
+ *  The 64-bit id cannot be a JavaScript number, so the API carries it as a
+ *  string. Convert with `From<atlas_core::NodeId>` and [`NodeId::parse`].
+ */
+export type NodeId = string;
+
+/**
+ *  What a node is (SDD 5.1). Mirrors `atlas_core::NodeKind`; the conversions
+ *  match exhaustively, so a new core kind does not compile until it is here.
+ */
+export type NodeKind = "region" | "unit" | "module" | "file" | "symbol" | "entry" | "external" | "resource";
+
+/**  Metadata of a `NodeList` frame. */
+export type NodeListMeta = {
+	/**  Rows the whole result has; at least the rows in this frame. */
+	total: number,
+	/**  What each row's `value` measures, for display (empty when unused). */
+	valueUnit: string,
+};
 
 /**
  *  The state the interface mirrors (SDD 18.8: Rust is the source of truth).

@@ -1,0 +1,72 @@
+{
+  "_comment": "Written by crates/atlas-api/tests/frame_fixture.rs (ATLAS_WRITE_FIXTURE=1); read by it and by ui/src/api/frame.test.ts.",
+  "cases": [
+    {
+      "hex": "41544c460100010028000000000000007b226d6564696154797065223a226170706c69636174696f6e2f6f637465742d73747265616d227d",
+      "kind": "bytes",
+      "meta": {
+        "mediaType": "application/octet-stream"
+      },
+      "name": "bytes empty",
+      "payloadHex": ""
+    },
+    {
+      "hex": "41544c46010001001a000000260000007b226d6564696154797065223a22746578742f7574662d38227d666e206772c3b6c39f652829207b202f2a20e697a5e69cace8aa9e20f09f9880202a2f207d0a",
+      "kind": "bytes",
+      "meta": {
+        "mediaType": "text/utf-8"
+      },
+      "name": "bytes text with multi-byte characters",
+      "payloadHex": "666e206772c3b6c39f652829207b202f2a20e697a5e69cace8aa9e20f09f9880202a2f207d0a"
+    },
+    {
+      "hex": "41544c46010002001a000000040000007b22746f74616c223a302c2276616c7565556e6974223a22227d00000000",
+      "kind": "nodeList",
+      "meta": {
+        "total": 0,
+        "valueUnit": ""
+      },
+      "name": "node list empty",
+      "rows": []
+    },
+    {
+      "hex": "41544c460100020022000000710000007b22746f74616c223a313233342c2276616c7565556e6974223a226c696e6573227d04000000000000000000000000000000000000000100000000002000030100000000a03f010000000000008004ff0000000000bfffffffffffffffff078000005ed0324f000007006d61696e2e727316006772c3b6c39f6520e697a5e69cace8aa9e20f09f988008003c623e783c2f623e",
+      "kind": "nodeList",
+      "meta": {
+        "total": 1234,
+        "valueUnit": "lines"
+      },
+      "name": "node list with ids above 2^53 and multi-byte names",
+      "rows": [
+        {
+          "flags": 0,
+          "id": "0000000000000000",
+          "kind": "region",
+          "name": "",
+          "value": 0.0
+        },
+        {
+          "flags": 1,
+          "id": "0020000000000001",
+          "kind": "file",
+          "name": "main.rs",
+          "value": 1.25
+        },
+        {
+          "flags": 255,
+          "id": "8000000000000001",
+          "kind": "symbol",
+          "name": "größe 日本語 😀",
+          "value": -0.5
+        },
+        {
+          "flags": 128,
+          "id": "ffffffffffffffff",
+          "kind": "resource",
+          "name": "<b>x</b>",
+          "value": 3000000000.0
+        }
+      ]
+    }
+  ]
+}
