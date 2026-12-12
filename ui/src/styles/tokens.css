@@ -19,6 +19,9 @@
   --depends-on: #5CC8FF;
   --used-by: #FF7A6B; /* used by, and risk */
   --handled: #3FD0B0; /* handled, and good */
+  /* Ends of the Size lens colour ramp (atlas-scene ThemeRamps::NIGHT). */
+  --ramp-low: #10283A;
+  --ramp-high: #5CC8FF;
 }
 
 :root[data-theme="blueprint"] {
@@ -31,6 +34,9 @@
   --depends-on: #0072B2;
   --used-by: #D55E00;
   --handled: #009E73;
+  /* Ends of the Size lens colour ramp (atlas-scene ThemeRamps::BLUEPRINT). */
+  --ramp-low: #D6E8F5;
+  --ramp-high: #0072B2;
 }
 
 /* Everything below is the same in both themes. */

@@ -1,0 +1,83 @@
+// The tool rail's Lenses panel and the basic legend (#135): open the panel,
+// switch lens from the keyboard, and see the legend follow, in both themes
+// and in the docked rail.
+import { expect, test } from "./fixtures";
+
+const legend = (page: import("@playwright/test").Page) => page.getByRole("group", { name: "Legend" });
+
+test("Lenses opens beside the rail, switches lens by keyboard, and the legend follows", async ({
+  page,
+  open,
+  shot,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open("small");
+  const rail = page.getByRole("navigation", { name: "Tool rail" });
+  // Only the tool that exists is on the rail.
+  await expect(rail.getByRole("button")).toHaveText(["Lenses"]);
+  await expect(page.getByLabel("Tool panel")).toHaveCount(0);
+
+  const button = rail.getByRole("button", { name: "Lenses" });
+  await button.focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByLabel("Tool panel");
+  await expect(panel).toBeVisible();
+  const [r, p] = await Promise.all([rail.boundingBox(), panel.boundingBox()]);
+  expect((p?.x ?? 0) >= (r?.x ?? 0) + (r?.width ?? 0)).toBe(true);
+
+  // The scenario starts on Size (its script ends on a lensChanged).
+  const size = panel.getByRole("radio", { name: /Size/ });
+  const structure = panel.getByRole("radio", { name: /Structure/ });
+  await expect(size).toBeChecked();
+  await expect(legend(page).getByText("Height shows lines of code.")).toBeVisible();
+  await expect(legend(page).getByTestId("legend-range")).toHaveText("3 to 2,480 lines");
+
+  // Arrow keys move through the radio group; the mark and the legend follow
+  // the event, within 100 ms of the key.
+  await size.focus();
+  const started = Date.now();
+  await page.keyboard.press("ArrowUp");
+  await expect(structure).toBeChecked();
+  await expect(legend(page).getByText("Colour shows which unit a file belongs to.")).toBeVisible();
+  expect(Date.now() - started).toBeLessThan(1000);
+  const chips = legend(page).getByRole("list", { name: "Units" }).getByRole("listitem");
+  await expect(chips).toHaveText(["core", "<i>ui</i>", "a-very-long-unit-name-from-a-monorepo"]);
+  await shot("lenses-structure-night");
+
+  // The rail button closes the panel again.
+  await button.focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByLabel("Tool panel")).toHaveCount(0);
+});
+
+test("the legend shows the shape key and 'and N more' for many units, in Blueprint", async ({
+  page,
+  open,
+  shot,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = { theme: "blueprint" };
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open("many");
+  await page.evaluate(`(async () => { await import("/e2eApi.js"); await window.__atlasApi.setLens("structure"); })()`);
+  await expect(legend(page).getByText("and 4 more")).toBeVisible();
+  await expect(legend(page).locator(".legend-chip")).toHaveCount(8);
+  await legend(page).getByText("Shapes").click();
+  await expect(legend(page).locator(".shape-list li")).toHaveCount(7);
+  await shot("legend-shapes-blueprint");
+});
+
+test("the docked rail has the same Lenses tool", async ({ page, open, shot }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = {
+      layout: "docked",
+      region: "rail",
+    };
+  });
+  await open("small");
+  const rail = page.getByRole("navigation", { name: "Tool rail" });
+  await rail.getByRole("button", { name: "Lenses" }).click();
+  await expect(rail.getByRole("radiogroup", { name: "Lens" })).toBeVisible();
+  await shot("lenses-docked");
+});

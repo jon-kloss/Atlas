@@ -69,6 +69,7 @@
 
 pub mod file;
 pub mod frame;
+pub mod lens;
 
 use std::fmt;
 
@@ -78,6 +79,7 @@ use specta::Type;
 mod state;
 
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
+pub use lens::{LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 pub use state::{
     CameraSummary, ChangedFiles, IndexError, IndexPhase, IndexStage, IndexState, LensId,
     LiveUpdates, Location, MapInsets, MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,

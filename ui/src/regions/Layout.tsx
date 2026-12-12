@@ -10,7 +10,9 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { api } from "../api/client";
 import { InputSurface } from "../input/InputSurface";
 import { setLayout } from "../state/store";
-import { useLayoutState } from "../state/selectors";
+import { useLayoutState, useOpenTool } from "../state/selectors";
+import { Legend } from "./legend/Legend";
+import { OpenToolPanel, RailButtons } from "./rail/ToolRail";
 import { InspectorFrame } from "./InspectorFrame";
 import { IdentityBar, MapCorner, StatusArea, ToolRail } from "./Regions";
 import {
@@ -62,6 +64,7 @@ export function useMapInsets(insets: Insets): void {
 export function Layout() {
   const windowWidth = useWindowWidth();
   const { inspectorWidth, inspectorCollapsed } = useLayoutState();
+  const openTool = useOpenTool();
   const width = clampWidth(inspectorWidth, windowWidth);
   useMapInsets(mapInsets(windowWidth, inspectorWidth, inspectorCollapsed));
 
@@ -74,8 +77,12 @@ export function Layout() {
       <InputSurface />
       <div className="regions">
         <IdentityBar />
-        <ToolRail />
-        <MapCorner />
+        <ToolRail panel={openTool != null ? <OpenToolPanel /> : undefined}>
+          <RailButtons />
+        </ToolRail>
+        <MapCorner>
+          <Legend />
+        </MapCorner>
         <InspectorFrame
           width={width}
           windowWidth={windowWidth}

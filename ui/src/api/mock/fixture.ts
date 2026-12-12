@@ -1,7 +1,14 @@
 // Fixtures for the mock backend, typed by the generated bindings: a change
 // to a Rust type breaks this file at compile time. Plain data, no behaviour.
 
-import type { Envelope, IndexStage, IndexState, NodeRef, Snapshot } from "../bindings.ts";
+import type {
+  Envelope,
+  IndexStage,
+  IndexState,
+  LensInfo,
+  NodeRef,
+  Snapshot,
+} from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 
 export interface Scenario {
@@ -11,6 +18,57 @@ export interface Scenario {
   script: Envelope[];
   /** The nodes `select` accepts. */
   nodes: NodeRef[];
+  /** Unit names for the Structure legend, and the Size range. */
+  units: MockUnits;
+}
+
+export interface MockUnits {
+  names: string[];
+  minLines: number;
+  maxLines: number;
+}
+
+/** Unit names are repository text: one has markup and one is long. */
+export const SMALL_UNITS: MockUnits = {
+  names: ["core", "<i>ui</i>", "a-very-long-unit-name-from-a-monorepo"],
+  minLines: 3,
+  maxLines: 2480,
+};
+
+/** A repository with more units than the legend shows chips for. */
+export const MANY_UNITS: MockUnits = {
+  names: Array.from({ length: 12 }, (_, i) => `unit-${i + 1}`),
+  minLines: 1,
+  maxLines: 90000,
+};
+
+/**
+ * The lens descriptions as Rust words them (crates/atlas-app/src/repo/lenses.rs),
+ * with values only when `units` is given.
+ */
+export function mockLenses(units: MockUnits | null): LensInfo[] {
+  return [
+    {
+      id: "structure",
+      name: "Structure",
+      colourMeans: "Colour shows which unit a file belongs to.",
+      heightMeans: "Height shows how many files depend on a file.",
+      note: "Height needs connections between files, which arrive later: every tower is one unit tall for now.",
+      scale: units
+        ? { kind: "categorical", entries: units.names.map((name) => ({ name })), more: 0 }
+        : { kind: "none" },
+    },
+    {
+      id: "size",
+      name: "Size",
+      colourMeans: "Colour shows lines of code, from light for few to dark for many.",
+      heightMeans: "Height shows lines of code.",
+      note: null,
+      scale: units
+        ? { kind: "sequential", min: units.minLines, max: units.maxLines, unit: "lines" }
+        : { kind: "none" },
+    },
+  ];
 }
 
 const file = (n: number, name: string, path: string): NodeRef => ({
@@ -57,6 +115,7 @@ export const scenarios: Record<string, Scenario> = {
       { seq: 7, event: { type: "lensChanged", lens: "size" } },
     ],
     nodes: SMALL_NODES,
+    units: SMALL_UNITS,
   },
   // A repository opening (#125): the index state names each stage and a
   // count, ends ready, and a rebuild fails with the log path.
@@ -81,9 +140,10 @@ export const scenarios: Record<string, Scenario> = {
       },
     ],
     nodes: SMALL_NODES,
+    units: SMALL_UNITS,
   },
   // No repository is open: like Rust, everything works but `select`.
-  empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [] },
+  empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], units: SMALL_UNITS },
   // A jump in `seq`, to see the gap report.
   gap: {
     snapshot: { ...EMPTY_SNAPSHOT, seq: 1 },
@@ -92,5 +152,18 @@ export const scenarios: Record<string, Scenario> = {
       { seq: 9, event: { type: "hello", seq: 1 } },
     ],
     nodes: [],
+    units: SMALL_UNITS,
+  },
+  // More units than the legend has chips for.
+  many: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: { name: "many", branch: "main", rootLabel: "~/src/many" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    units: MANY_UNITS,
   },
 };

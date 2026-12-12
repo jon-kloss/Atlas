@@ -30,6 +30,7 @@ import {
   type AtlasStore,
   type Connection,
   type LayoutState,
+  type ToolId,
 } from "./store.ts";
 
 function field<K extends keyof Snapshot>(key: K) {
@@ -103,3 +104,5 @@ export const useShellConfig = (store: AtlasStore = atlasStore): ShellConfig =>
   useStore(store, (s) => s.local.shell);
 export const useLayoutState = (store: AtlasStore = atlasStore): LayoutState =>
   useStore(store, (s) => s.local.layout);
+export const useOpenTool = (store: AtlasStore = atlasStore): ToolId | null =>
+  useStore(store, (s) => s.local.openTool);

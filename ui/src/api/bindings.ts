@@ -32,6 +32,11 @@ export const commands = {
 	clearSelection: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("clear_selection", undefined, options)),
 	/** Sets the lens. */
 	setLens: (lens: LensId, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_lens", { lens }, options)),
+	/**
+	 * The lenses the map offers, each with what its colour and height mean
+	 * and, once the index is ready, the real range or the unit names.
+	 */
+	listLenses: (options?: InvokeOptions) => typedError<LensInfo[], ApiError>(__TAURI_INVOKE("list_lenses", undefined, options)),
 	/** Switches between the 3D map and the flat 2D plan. */
 	setMode: (mode: MapMode, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_mode", { mode }, options)),
 	/** Sets the colour theme. */
@@ -303,10 +308,45 @@ export type IndexState = {
 };
 
 /**
+ *  One category of a categorical scale: a unit. Its colour is the
+ *  category colour of its position in the list (SDD 4.4), so entry `i` has
+ *  the colour of unit `i`. The name is repository text.
+ */
+export type LegendEntry = {
+	name: string,
+};
+
+/**
  *  A lens: what the map's colour shows. M1 has two; others arrive in M2
  *  and M3.
  */
 export type LensId = "structure" | "size";
+
+/**  A lens as the legend and the lens panel describe it. */
+export type LensInfo = {
+	id: LensId,
+	name: string,
+	/**  One sentence: what colour means. */
+	colourMeans: string,
+	/**  One sentence: what height means. */
+	heightMeans: string,
+	/**  A caveat to show under the legend, when the lens has one. */
+	note?: string | null,
+	scale: LensScale,
+};
+
+/**  How a lens colours the map. */
+export type LensScale = 
+/**
+ *  One colour per unit. `entries` holds at most
+ *  [`MAX_LEGEND_ENTRIES`] units, in unit order; `more` counts the units
+ *  after them.
+ */
+{ kind: "categorical"; entries: LegendEntry[]; more: number } | 
+/**  A ramp from the smallest to the largest real value, in `unit`. */
+{ kind: "sequential"; min: number | null; max: number | null; unit: string } | 
+/**  No values yet: no repository is open, or it is still being indexed. */
+{ kind: "none" };
 
 /**  The line endings of a file. */
 export type LineEnding = "lf" | "crLf" | "cr" | 

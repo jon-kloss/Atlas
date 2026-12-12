@@ -183,6 +183,7 @@ pub(super) struct Main {
     live: Vec<LiveStatus>,
     changes: Vec<LiveChange>,
     nodes_updates: usize,
+    lenses: Vec<Vec<atlas_api::LensInfo>>,
 }
 
 fn open(root: &Path, cache: &Path, pipeline: Arc<dyn Pipeline>) -> Main {
@@ -217,6 +218,7 @@ fn open_live(
         live: Vec::new(),
         changes: Vec::new(),
         nodes_updates: 0,
+        lenses: Vec::new(),
     }
 }
 
@@ -249,6 +251,7 @@ impl Main {
                 RepoUpdate::Live(l) => self.live.push(l),
                 RepoUpdate::Changed(c) => self.changes.push(c),
                 RepoUpdate::Nodes(_) => self.nodes_updates += 1,
+                RepoUpdate::Lenses(l) => self.lenses.push(l),
             }
         }
     }
@@ -1079,4 +1082,27 @@ fn shutdown_does_not_wait_for_a_live_index_still_opening() {
         assert!(Instant::now() < end, "the late live index was never shut");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn a_ready_index_publishes_both_lenses_with_real_scales() {
+    use atlas_api::LensScale;
+    let (_tmp, root, cache) = dirs();
+    let fake = Fake::new(10, 0);
+    let mut m = open(&root, &cache, fake);
+    m.until(LIMIT, |m| !m.ready.is_empty() && !m.lenses.is_empty());
+    let l = m.lenses.last().unwrap();
+    let ids: Vec<_> = l.iter().map(|i| i.id).collect();
+    assert_eq!(ids, [LensId::Structure, LensId::Size]);
+    assert!(
+        matches!(&l[0].scale, LensScale::Categorical { entries, .. } if !entries.is_empty()),
+        "{:?}",
+        l[0].scale
+    );
+    assert!(l[0].note.is_some());
+    let LensScale::Sequential { min, max, unit } = &l[1].scale else {
+        panic!("{:?}", l[1].scale);
+    };
+    assert_eq!(unit, "lines");
+    assert!(min <= max);
 }

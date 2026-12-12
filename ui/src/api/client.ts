@@ -7,6 +7,7 @@ import type {
   Envelope,
   FileMeta,
   LensId,
+  LensInfo,
   MapInsets,
   MapMode,
   NodeId,
@@ -32,6 +33,9 @@ export type {
   FileMeta,
   IndexState,
   LensId,
+  LensInfo,
+  LensScale,
+  LegendEntry,
   LineEnding,
   LiveUpdates,
   Location,
@@ -64,6 +68,8 @@ export interface Api {
   select(id: NodeId): Promise<void>;
   clearSelection(): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /** The lenses, with what colour and height mean and the real scale (#135). */
+  listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
   /** How much of the window the panels cover, in CSS pixels (#127). */
@@ -111,6 +117,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     select: async (id) => (await backend).select(id),
     clearSelection: async () => (await backend).clearSelection(),
     setLens: async (lens) => (await backend).setLens(lens),
+    listLenses: async () => (await backend).listLenses(),
     setMode: async (mode) => (await backend).setMode(mode),
     setTheme: async (theme) => (await backend).setTheme(theme),
     setMapInsets: async (insets) => (await backend).setMapInsets(insets),
@@ -140,6 +147,7 @@ export const api: Api = createApi({
   select: async (id) => (await backend()).select(id),
   clearSelection: async () => (await backend()).clearSelection(),
   setLens: async (lens) => (await backend()).setLens(lens),
+  listLenses: async () => (await backend()).listLenses(),
   setMode: async (mode) => (await backend()).setMode(mode),
   setTheme: async (theme) => (await backend()).setTheme(theme),
   setMapInsets: async (insets) => (await backend()).setMapInsets(insets),
