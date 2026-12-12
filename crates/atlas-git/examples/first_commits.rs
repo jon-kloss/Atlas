@@ -76,7 +76,7 @@ fn main() {
         fc.commits_walked,
         fc.complete,
         missing,
-        threads,
+        atlas_git::clamp_threads(threads),
         secs
     );
     let mut sorted: Vec<_> = fc
