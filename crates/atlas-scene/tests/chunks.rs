@@ -551,3 +551,36 @@ fn select_time_against_m0() {
         mn / mo
     );
 }
+
+/// What one array per kind (M0) held at 1,000,000 buildings: 13 arrays,
+/// and their bytes (40 per building, 36 per block or plate).
+#[test]
+#[ignore = "measurement; run on demand"]
+fn m0_arrays_at_a_million() {
+    let city = synthetic(1_000_000, 21);
+    let b = both(city, 21, common::LEAF_CELLS);
+    let o = &b.old;
+    let blocks = o.module_blocks.len()
+        + o.district_blocks.len()
+        + o.region_blocks.len()
+        + o.district_plates.len()
+        + o.module_plates.len()
+        + o.region_plates.len();
+    let bytes = o.buildings.iter().map(Vec::len).sum::<usize>() * 40 + blocks * 36;
+    let non_empty = o.buildings.iter().filter(|v| !v.is_empty()).count()
+        + [
+            o.module_blocks.len(),
+            o.district_blocks.len(),
+            o.region_blocks.len(),
+            o.district_plates.len(),
+            o.module_plates.len(),
+            o.region_plates.len(),
+        ]
+        .iter()
+        .filter(|&&n| n > 0)
+        .count();
+    println!(
+        "M0 at 1,000,000 buildings: {non_empty} non-empty arrays, {:.1} MB",
+        bytes as f64 / 1e6
+    );
+}

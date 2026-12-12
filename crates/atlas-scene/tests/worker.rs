@@ -1069,3 +1069,105 @@ fn new_ramps_reach_the_next_lens_set() {
     assert_ne!(night, blue, "the ramps colour differently");
     assert_arrays(&m, &encode_scene(&data, [Some(&night), Some(&blue)]));
 }
+
+/// Update time and bytes written for four kinds of change at `n` buildings:
+/// one file's height, one lens value (percentile kept), one file added at
+/// the end, one file removed from the middle. Each from the same base.
+fn cases(n: u32) {
+    let src = source(n, 21);
+    let lens = size_lens(n as usize, 3);
+    let base = || {
+        let mut w = worker();
+        w.handle(build_msg(1, &src, Some(lens.clone())), 0);
+        w
+    };
+    let mid = n as usize / 2;
+    let mut l = lens.height.to_vec();
+    l[mid] = (l[mid] * 0.5).max(1.0);
+    let edits: Vec<(&str, SceneSource, LensInput)> = vec![
+        ("edit one file", with_height(&src, mid, 7.0), lens.clone()),
+        (
+            "lens value",
+            src.clone(),
+            LensInput {
+                id: LensId::Size,
+                height: l.into(),
+                colour: LensColour::Height,
+            },
+        ),
+        (
+            "add one file",
+            edited(&src, |c, f| {
+                c.buildings.push(c.buildings[mid]);
+                f.push(f[mid]);
+            }),
+            size_lens(n as usize + 1, 3),
+        ),
+        (
+            "remove one file",
+            edited(&src, |c, f| {
+                c.buildings.remove(mid);
+                f.remove(mid);
+            }),
+            size_lens(n as usize - 1, 3),
+        ),
+    ];
+    for (what, new, l) in edits {
+        let mut times = Vec::new();
+        let mut st = None;
+        for _ in 0..5 {
+            let mut w = base();
+            let t = Instant::now();
+            w.handle(
+                SceneMsg::Update {
+                    input_version: 2,
+                    source: new.clone(),
+                    changed: vec![mid as u32],
+                    report: None,
+                    lens: Some(l.clone()),
+                },
+                1_000,
+            );
+            times.push(t.elapsed().as_secs_f64() * 1e3);
+            st = Some(w.last_update());
+        }
+        times.sort_by(f64::total_cmp);
+        let st = st.unwrap();
+        println!(
+            "{n} buildings, {what}: median {:.1} ms, max {:.1} ms, {:.2} MB written, {} of {} chunks rebuilt, full {}",
+            times[2],
+            times[4],
+            st.replaced_bytes as f64 / 1e6,
+            st.rebuilt,
+            st.chunks,
+            st.full
+        );
+    }
+}
+
+/// `cargo test --release -p atlas-scene --test worker update_cases -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "timing; run on demand"]
+fn update_cases_100k_and_1m() {
+    cases(100_000);
+    cases(1_000_000);
+}
+
+/// Arrays (GPU buffers) and bytes a consumer holds after a full build.
+#[test]
+#[ignore = "measurement; run on demand"]
+fn arrays_held_at_a_million() {
+    let src = source(1_000_000, 21);
+    let mut w = worker();
+    let mut m = SceneModel::default();
+    apply_all(
+        &mut m,
+        &w.handle(build_msg(1, &src, Some(size_lens(1_000_000, 3))), 0),
+    );
+    let bytes: usize = m.arrays.values().map(Vec::len).sum();
+    println!(
+        "1,000,000 buildings: {} arrays held, {:.1} MB",
+        m.arrays.len(),
+        bytes as f64 / 1e6
+    );
+}
