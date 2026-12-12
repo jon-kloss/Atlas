@@ -239,7 +239,11 @@ fn bloom_draws_are_counted_and_reserved() {
             assert!(want <= bloom.draw_calls());
             assert_eq!(r.bloom_draw_calls(), want);
             assert_eq!(r.post_draw_calls(), 1 + want);
-            assert_eq!(r.reserved_draw_calls(), 1 + want);
+            // The tone map, bloom and the draws kept for a pick (#109).
+            assert_eq!(
+                r.reserved_draw_calls(),
+                1 + want + atlas_render::PICK_MAX_DRAWS
+            );
             let stats = r.render(&top_camera(10.0, 8.0), std::slice::from_ref(&batch));
             assert_eq!(stats.bloom_draw_calls, want);
             assert_eq!(stats.post_draw_calls, 1 + want);

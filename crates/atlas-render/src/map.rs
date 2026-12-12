@@ -20,7 +20,14 @@ use atlas_scene::{
     SceneSnapshot, SceneStage, Selection, SelectionStats, Shape, Slot, View, ViewProjection,
     ZoomLevel, ZoomProbe, ZoomState, opening_level, probe, select_faded,
 };
+use atlas_scene::{
+    BUDGET_US_LABELS, Budget, Focus, LABEL_FADE_MS, LabelFrame, LabelSource, LabelStats,
+};
 use glam::DVec3;
+
+mod pick;
+
+pub use pick::{PickResult, pick_batches, scene_height};
 
 use crate::renderer::Stopwatch;
 use crate::{
@@ -123,6 +130,17 @@ pub struct MapRenderer {
     /// The view measured by the last [`MapRenderer::prepare`], applied to
     /// the zoom level when that frame is drawn.
     zoom_probe: Option<ZoomProbe>,
+    /// Picks and the highlight (#109).
+    picks: pick::MapPicks,
+    /// Labels (#111), once a source is set.
+    labels: Option<crate::labels::MapLabels>,
+    /// See [`MapRenderer::set_label_display_scale`].
+    label_display_scale: f32,
+    /// The caller's own text ([`MapRenderer::draw_text`]).
+    text: Vec<crate::TextItem>,
+    /// CPU copy of the floor table (#107), so floor labels sit on the
+    /// bands drawn (#111).
+    floor_words: Vec<u32>,
     /// Floors factor over time: 1.0 at a level that shows floors.
     floors: Tween,
     /// The latest clock time given to `apply`, `prepare_at` or a draw.
@@ -200,6 +218,11 @@ impl MapRenderer {
             stats: MapFrameStats::default(),
             zoom: None,
             zoom_probe: None,
+            picks: pick::MapPicks::default(),
+            labels: None,
+            label_display_scale: 1.0,
+            text: Vec::new(),
+            floor_words: Vec::new(),
             floors: Tween {
                 from: 0.0,
                 to: 0.0,
@@ -226,8 +249,68 @@ impl MapRenderer {
     /// (at most one per font) but not in its building instances.
     /// Selection leaves room for those draws.
     pub fn draw_text(&mut self, items: &[crate::TextItem]) {
-        self.renderer.draw_text(items);
+        // With labels on, drawn with them each frame.
+        self.text.clear();
+        self.text.extend_from_slice(items);
+        if self.labels.is_none() {
+            self.renderer.draw_text(items);
+        }
         self.prepared = None;
+    }
+
+    /// Turns labels on with `source` for their text, ids and floors, or off
+    /// with `None` (#111). With labels on, each frame places at most 60 for
+    /// the zoom level in force within 0.5 ms (SDD 18.5, 19), and selection
+    /// keeps two draw calls for text.
+    pub fn set_label_source(&mut self, source: Option<Box<dyn LabelSource + Send>>) {
+        let was_on = self.labels.take().is_some();
+        match source {
+            Some(source) => {
+                self.labels = Some(crate::labels::MapLabels {
+                    labeler: atlas_scene::Labeler::new(atlas_scene::LabelParams::default()),
+                    source,
+                    focus: Focus::default(),
+                    stats: LabelStats::default(),
+                    items: Vec::new(),
+                });
+            }
+            // Back to the caller's own text alone.
+            None if was_on => self.renderer.draw_text(&self.text),
+            None => {}
+        }
+        self.prepared = None;
+    }
+
+    /// Physical pixels per logical pixel of the display (2.0 on a HiDPI
+    /// panel): label sizes and gaps are multiplied by it, then by the
+    /// renderer's text scale (SDD 17.4). Default 1.0.
+    pub fn set_label_display_scale(&mut self, scale: f32) {
+        self.label_display_scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+    }
+
+    /// The selected and hovered nodes, by the label source's ids: their
+    /// labels go first from the next frame drawn (mark the frame dirty to
+    /// draw one).
+    pub fn set_label_focus(&mut self, focus: Focus) {
+        if let Some(l) = &mut self.labels {
+            l.focus = focus;
+        }
+    }
+
+    /// What the last frame's label placement did; default with labels off.
+    #[must_use]
+    pub fn label_stats(&self) -> LabelStats {
+        self.labels.as_ref().map(|l| l.stats).unwrap_or_default()
+    }
+
+    /// The labels the last frame placed.
+    #[must_use]
+    pub fn labels(&self) -> &[atlas_scene::PlacedLabel] {
+        self.labels.as_ref().map_or(&[], |l| l.labeler.labels())
     }
 
     /// Gives the renderer back, with the map's buffers freed.
@@ -281,6 +364,13 @@ impl MapRenderer {
     #[must_use]
     pub fn array_len(&self, array: ArrayId) -> usize {
         self.arrays.get(&array).map_or(0, |a| a.len(array))
+    }
+
+    /// The renderer buffer that holds `array`, once it was uploaded: which
+    /// of [`MapRenderer::batches`] draw it.
+    #[must_use]
+    pub fn array_buffer(&self, array: ArrayId) -> Option<BufferId> {
+        self.arrays.get(&array).and_then(|a| a.id)
     }
 
     /// Bytes of `array` as the GPU holds it.
@@ -352,6 +442,11 @@ impl MapRenderer {
         self.batches.clear();
         self.zoom = None;
         self.zoom_probe = None;
+        self.picks_clear();
+        self.floor_words.clear();
+        if let Some(l) = &mut self.labels {
+            l.labeler.reset();
+        }
         self.floors = Tween {
             from: 0.0,
             to: 0.0,
@@ -424,6 +519,7 @@ impl MapRenderer {
     /// [`ApplyError`] says why the batch was refused.
     pub fn apply(&mut self, batch: &DiffBatch, now_ms: f64) -> Result<(), ApplyError> {
         self.check(batch)?;
+        let old_data = self.snapshot.as_ref().map(|s| s.data.clone());
         self.clock_ms = now_ms;
         // Arrays whose CPU copy changed by lens sets: written whole once at
         // the end.
@@ -491,6 +587,11 @@ impl MapRenderer {
                 }
                 SceneDiff::Floors { offset, words } => {
                     self.renderer.write_floors(*offset, words);
+                    let (o, end) = (*offset as usize, *offset as usize + words.len());
+                    if self.floor_words.len() < end {
+                        self.floor_words.resize(end, 0);
+                    }
+                    self.floor_words[o..end].copy_from_slice(words);
                 }
                 SceneDiff::Snapshot(s) => {
                     let files = s.data.building_count();
@@ -527,6 +628,7 @@ impl MapRenderer {
         }
         self.version = batch.version;
         self.prepared = None;
+        self.picks_after_apply(old_data);
         Ok(())
     }
 
@@ -537,8 +639,11 @@ impl MapRenderer {
     pub fn needs_frame(&self, now_ms: f64, dirty: bool) -> bool {
         // The zoom level is updated after a frame is drawn: when that turned
         // floors on or off, one more frame shows it (#107).
+        // A pick waiting for a frame of the current scene version (#109)
+        // asks for that frame, so it never waits on an idle loop.
         self.renderer.needs_frame(&self.animations, now_ms, dirty)
             || self.floors_factor() != self.renderer.floors_factor()
+            || self.picks_want_frame()
     }
 
     /// [`MapRenderer::prepare_at`] at the latest clock time the map was
@@ -572,38 +677,30 @@ impl MapRenderer {
         let selection = match &self.snapshot {
             Some(s) => {
                 let view = view_of(camera);
-                // Text and tone-map draws come out of the same 200
-                // (decision 0004): selection gets what they leave.
+                // Text, tone-map and pick draws come out of the same 200
+                // (decision 0004): selection gets what they leave. With
+                // labels on, text can take both font draws. A pick's draws
+                // (#109) are always kept back, so hovering never changes the
+                // selection.
+                let reserved = match self.labels {
+                    Some(_) => {
+                        self.renderer.post_draw_calls()
+                            + self.renderer.text_draw_calls().max(2)
+                            + crate::PICK_MAX_DRAWS
+                    }
+                    None => self.renderer.reserved_draw_calls(),
+                };
                 let caps = Caps {
-                    draw_calls: self
-                        .caps
-                        .draw_calls
-                        .saturating_sub(self.renderer.reserved_draw_calls()),
+                    draw_calls: self.caps.draw_calls.saturating_sub(reserved),
                     ..self.caps
                 };
                 let sel = select_faded(&s.data, &view, caps, &lod, self.previous.as_ref(), now_ms);
                 if self.zoom.is_some() {
-                    let slot = if self.animations.lens_target() >= 0.5 {
-                        Slot::B
-                    } else {
-                        Slot::A
-                    };
+                    let slot = shown_slot(&self.animations);
                     let arrays = &self.arrays;
                     let data: &SceneData = &s.data;
                     let height = |chunk: u32, shape: Shape, i: u32| {
-                        let array = ArrayId::new(chunk, ArrayKind::Buildings(shape));
-                        let at = i as usize * BUILDING_RECORD_BYTES + array.slot_offsets(slot).0;
-                        arrays
-                            .get(&array)
-                            .and_then(|a| a.bytes.get(at..at + 4))
-                            .map_or_else(
-                                || {
-                                    data.chunk_index(chunk).map_or(0.0, |c| {
-                                        data.buildings(c as u32, shape)[i as usize].height
-                                    })
-                                },
-                                |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
-                            )
+                        lens_height(arrays, data, slot, chunk, shape, i)
                     };
                     self.zoom_probe = Some(probe(data, &view, &sel, height));
                 }
@@ -654,6 +751,87 @@ impl MapRenderer {
         }
     }
 
+    /// Places this frame's labels for the prepared selection and hands them
+    /// to the text pass, with the caller's own text.
+    fn update_labels(&mut self, camera: &MapCamera, now_ms: f64) {
+        let Some(labels) = &mut self.labels else {
+            return;
+        };
+        labels.items.clone_from(&self.text);
+        match (&self.snapshot, &self.pending, &self.zoom) {
+            (Some(s), Some(sel), Some(zoom)) => {
+                let view = view_of(camera);
+                let slot = shown_slot(&self.animations);
+                let (arrays, data) = (&self.arrays, &*s.data);
+                let height = |chunk: u32, shape: Shape, i: u32| {
+                    lens_height(arrays, data, slot, chunk, shape, i)
+                };
+                // Floor labels follow the strips the shader draws; with no
+                // floor table yet, the source's floors.
+                let words = &self.floor_words;
+                let drawn =
+                    |chunk: u32, shape: Shape, i: u32, out: &mut Vec<atlas_scene::Floor>| {
+                        let strip = building_strip(arrays, chunk, shape, i);
+                        atlas_scene::floors_from_strip(words, strip, out);
+                    };
+                let fade = if self.animations.reduced_motion() {
+                    0.0
+                } else {
+                    LABEL_FADE_MS
+                };
+                // Placement measures at the size drawn: display scale times
+                // the text scale the renderer applies (SDD 17.4).
+                let text_scale = self.renderer.text_scale();
+                let scale = self.label_display_scale * text_scale;
+                let mut params = *labels.labeler.params();
+                if params.fade_ms != fade || params.scale != scale {
+                    params.fade_ms = fade;
+                    params.scale = scale;
+                    labels.labeler.set_params(params);
+                }
+                let frame = LabelFrame {
+                    scene: data,
+                    view: &view,
+                    view_proj: camera.view_proj_f64().to_cols_array_2d(),
+                    selection: sel,
+                    level: zoom.level(),
+                    height: &height,
+                    focus: labels.focus,
+                    now_ms,
+                    version: self.version,
+                    floors: (words.len() > 1).then_some(&drawn as _),
+                };
+                let clock = Stopwatch::start();
+                let now_us = || (clock.ms() * 1000.0) as u64;
+                let budget = Budget::Clock {
+                    now_us: &now_us,
+                    limit_us: BUDGET_US_LABELS,
+                };
+                let placed = labels.labeler.place(
+                    &frame,
+                    &*labels.source,
+                    &crate::labels::FontMeasure,
+                    budget,
+                );
+                crate::labels::to_text_items(
+                    placed,
+                    text_scale,
+                    self.renderer.theme(),
+                    &mut labels.items,
+                );
+                labels.stats = labels.labeler.stats();
+                if let Some(until) = labels.stats.fading_until {
+                    self.animations.register(crate::labels::LABEL_FADE, until);
+                }
+            }
+            _ => {
+                labels.labeler.reset();
+                labels.stats = LabelStats::default();
+            }
+        }
+        self.renderer.draw_text(&labels.items);
+    }
+
     /// Starts the floors fading toward what the zoom level in force shows.
     fn follow_floors(&mut self, now_ms: f64) {
         let to = match self.zoom {
@@ -678,7 +856,7 @@ impl MapRenderer {
     }
 
     /// Bookkeeping after the renderer ran.
-    fn finish(&mut self, render: FrameStats, now_ms: f64) -> MapFrameStats {
+    fn finish(&mut self, render: FrameStats, now_ms: f64, camera: &MapCamera) -> MapFrameStats {
         let selection = self.pending.as_ref().map(|s| s.stats).unwrap_or_default();
         let mismatched = self.pending.as_ref().map_or(0, |s| {
             s.plates
@@ -734,6 +912,7 @@ impl MapRenderer {
                 None => self.animations.cancel(FADE_ANIM),
             }
             self.animations.frame_drawn(now_ms);
+            self.picks_after_frame(camera);
         }
         self.stats = stats;
         stats
@@ -745,10 +924,11 @@ impl MapRenderer {
     pub fn draw(&mut self, camera: &MapCamera, now_ms: f64) -> MapFrameStats {
         self.clock_ms = now_ms;
         self.ensure_prepared(camera, now_ms);
+        self.update_labels(camera, now_ms);
         self.renderer.apply_animations(&self.animations, now_ms);
         self.renderer.set_floors_factor(self.floors_factor());
         let render = self.renderer.render(camera, &self.batches);
-        self.finish(render, now_ms)
+        self.finish(render, now_ms, camera)
     }
 
     /// Like [`MapRenderer::draw`], into a texture the swap-chain thread
@@ -762,12 +942,13 @@ impl MapRenderer {
     ) -> (MapFrameStats, Option<PresentFrame>) {
         self.clock_ms = now_ms;
         self.ensure_prepared(camera, now_ms);
+        self.update_labels(camera, now_ms);
         self.renderer.apply_animations(&self.animations, now_ms);
         self.renderer.set_floors_factor(self.floors_factor());
         let (render, frame) = self
             .renderer
             .render_acquired(acquired, camera, &self.batches);
-        (self.finish(render, now_ms), frame)
+        (self.finish(render, now_ms, camera), frame)
     }
 
     /// Selects and draws one frame: [`MapRenderer::prepare`] then
@@ -787,6 +968,54 @@ impl MapRenderer {
         self.prepare_at(camera, now_ms);
         self.draw_acquired(acquired, camera, now_ms)
     }
+}
+
+/// The lens slot shown (or being blended to).
+fn shown_slot(animations: &Animations) -> Slot {
+    if animations.lens_target() >= 0.5 {
+        Slot::B
+    } else {
+        Slot::A
+    }
+}
+
+/// The map's GPU arrays by id.
+type Arrays = BTreeMap<ArrayId, GpuArray>;
+
+/// Lens height of building `i` of `shape` in chunk `chunk` (its key) in
+/// `slot`, from the bytes on the GPU, else the scene's own.
+fn lens_height(
+    arrays: &Arrays,
+    data: &SceneData,
+    slot: Slot,
+    chunk: u32,
+    shape: Shape,
+    i: u32,
+) -> f32 {
+    let array = ArrayId::new(chunk, ArrayKind::Buildings(shape));
+    let at = i as usize * BUILDING_RECORD_BYTES + array.slot_offsets(slot).0;
+    arrays
+        .get(&array)
+        .and_then(|a| a.bytes.get(at..at + 4))
+        .map_or_else(
+            || {
+                data.chunk_index(chunk)
+                    .map_or(0.0, |c| data.buildings(c as u32, shape)[i as usize].height)
+            },
+            |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        )
+}
+
+/// Floor strip reference of building `i` of `shape` in chunk `chunk` (its
+/// key), 0 for none.
+fn building_strip(arrays: &Arrays, chunk: u32, shape: Shape, i: u32) -> u32 {
+    let array = ArrayId::new(chunk, ArrayKind::Buildings(shape));
+    let at =
+        i as usize * BUILDING_RECORD_BYTES + std::mem::offset_of!(crate::BuildingInstance, strip);
+    arrays
+        .get(&array)
+        .and_then(|a| a.bytes.get(at..at + 4))
+        .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 /// Record sizes the map relies on, checked at compile time against the

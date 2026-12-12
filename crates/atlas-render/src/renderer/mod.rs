@@ -16,6 +16,7 @@
 //! - `passes::post`: the tone map from the HDR scene target (#113), adding
 //!   the bloom.
 //! - `passes::text`: the text pass over the output (#110).
+//! - `passes::pick`: the pick pass and its read-back (#109).
 
 mod buffers;
 mod device;
@@ -35,6 +36,7 @@ pub use buffers::BufferId;
 pub(crate) use frame::Stopwatch;
 pub use frame::{BuildingBatch, FrameSkip, FrameStats};
 pub use passes::bloom::{BLOOM_INTENSITY, BLOOM_KNEE, BLOOM_THRESHOLD, bloom_bytes, level_sizes};
+pub use passes::pick::{PICK_MAX_DRAWS, PICK_SLOTS, PickMode, RawPick, pick_matrix};
 pub use quality::{
     AntiAliasing, Bloom, HDR_FORMAT, KNEE, MSAA_SAMPLES, RenderCaps, RenderQuality, ToneMap,
     target_bytes, tone_map,
@@ -44,6 +46,7 @@ pub use target::{AcquiredSurface, PresentFrame, RenderTarget, SurfaceLink};
 use crate::governor::{Governor, GovernorEvent, QualityLevel};
 use buffers::InstanceBuffer;
 use passes::bloom::BloomPass;
+use passes::pick::PickPass;
 use passes::post::PostPass;
 use passes::scene::ScenePass;
 use passes::text::TextPass;
@@ -249,6 +252,10 @@ pub struct Renderer {
     /// The look every frame is drawn in (#108).
     theme: crate::Theme,
     gpu_timer: Option<GpuTimer>,
+    /// The pick pass, created with the first pick (#109).
+    pick: Option<PickPass>,
+    /// Pick words drawn hovered and selected (#109), 0 for none.
+    highlight: [u32; 2],
     /// Frames drawn so far (skipped frames are not counted).
     frames_drawn: u64,
 }
@@ -519,6 +526,19 @@ impl Renderer {
             self.governor.set_range(ceiling, floor);
             self.apply_quality();
         }
+    }
+
+    /// Draws the instances carrying pick word `hover` towards the theme's
+    /// accent colour and those carrying `selected` in it, from the next
+    /// frame on (#109); 0 for none. Mark the view dirty.
+    pub fn set_highlight(&mut self, hover: u32, selected: u32) {
+        self.highlight = [hover, selected];
+    }
+
+    /// The pick words drawn hovered and selected.
+    #[must_use]
+    pub fn highlight(&self) -> (u32, u32) {
+        (self.highlight[0], self.highlight[1])
     }
 
     /// The theme frames are drawn in.

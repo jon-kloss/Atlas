@@ -408,3 +408,56 @@ fn flat_shapes_take_colour_from_the_lens() {
         );
     }
 }
+
+#[test]
+fn every_record_carries_the_pick_word_of_what_it_stands_for() {
+    use atlas_scene::pick::{self, PickKind};
+    let (city, _, s) = scene(40_000, 21, 32);
+    assert_eq!(s.pick_nodes.files, city.building_nodes);
+    assert_eq!(s.pick_nodes.modules, city.module_nodes);
+    assert_eq!(s.pick_nodes.districts, city.district_nodes);
+    assert_eq!(s.pick_nodes.regions, city.region_nodes);
+    for (i, _) in s.tiles.iter().enumerate() {
+        let mut modules = BTreeSet::new();
+        let mut districts = BTreeSet::new();
+        for &b in &tile_files(&s, i as u32) {
+            let m = city.buildings[b as usize].module;
+            modules.insert(m);
+            districts.insert(city.modules[m as usize].parent);
+        }
+        let picked = |rep: Rep| -> BTreeSet<(PickKind, u32)> {
+            s.tile_blocks(i as u32, rep)
+                .iter()
+                .map(|b| pick::split(b.pick).expect("a block carries a pick word"))
+                .collect()
+        };
+        let want_m: BTreeSet<_> = modules.iter().map(|&m| (PickKind::Module, m)).collect();
+        let want_d: BTreeSet<_> = districts.iter().map(|&d| (PickKind::District, d)).collect();
+        assert_eq!(picked(Rep::Modules), want_m, "tile {i}");
+        assert_eq!(picked(Rep::Districts), want_d, "tile {i}");
+        // The modules a tile's blocks stand for, in block order.
+        let words: Vec<u32> = s
+            .tile_blocks(i as u32, Rep::Modules)
+            .iter()
+            .map(|b| b.pick)
+            .collect();
+        let keys: Vec<u32> = s
+            .module_block_modules(i as u32)
+            .iter()
+            .map(|&m| pick::word(PickKind::Module, m))
+            .collect();
+        assert_eq!(words, keys, "tile {i}");
+    }
+    for (pos, &m) in s.module_order.iter().enumerate() {
+        assert_eq!(s.module_plates[pos].pick, pick::word(PickKind::Module, m));
+    }
+    for (pos, &d) in s.district_order.iter().enumerate() {
+        assert_eq!(
+            s.district_plates[pos].pick,
+            pick::word(PickKind::District, d)
+        );
+    }
+    for (r, p) in s.region_plates.iter().enumerate() {
+        assert_eq!(p.pick, pick::word(PickKind::Region, r as u32));
+    }
+}

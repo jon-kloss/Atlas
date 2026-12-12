@@ -111,7 +111,8 @@ fn scene_plus_text_stays_within_200_draws() {
 
     // The sweep stays well under 200 with this city, so tighten the cap
     // until selection runs into it: scene plus text still fits. Selection
-    // gets 9 draws whatever the text and post passes (bloom, #114) take.
+    // gets 9 draws whatever the text, post (bloom, #114) and pick (#109)
+    // passes keep back.
     let tight = Caps {
         draw_calls: 9 + map.renderer().reserved_draw_calls(),
         ..caps
@@ -132,7 +133,7 @@ fn scene_plus_text_stays_within_200_draws() {
             "{distance}: {stats:?}"
         );
         println!("{distance}: {} draws", stats.draw_calls);
-        if stats.draw_calls + 2 >= tight.draw_calls {
+        if stats.draw_calls + atlas_render::PICK_MAX_DRAWS + 2 >= tight.draw_calls {
             hit += 1;
         }
     }

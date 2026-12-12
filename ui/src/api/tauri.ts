@@ -30,5 +30,11 @@ export function createTauriBackend(): ApiBackend {
     async setTheme(theme) {
       unwrap(await commands.setTheme(theme));
     },
+    async openRepository(path) {
+      unwrap(await commands.openRepository(path));
+    },
+    async rebuildIndex() {
+      unwrap(await commands.rebuildIndex());
+    },
   };
 }

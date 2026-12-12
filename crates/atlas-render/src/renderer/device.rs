@@ -234,6 +234,8 @@ impl Renderer {
             flat: 0.0,
             theme: crate::Theme::night(),
             gpu_timer,
+            pick: None,
+            highlight: [0, 0],
             frames_drawn: 0,
         })
     }

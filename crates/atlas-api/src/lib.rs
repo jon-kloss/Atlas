@@ -301,6 +301,16 @@ pub trait Backend: Send + Sync {
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError>;
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError>;
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError>;
+    /// Opens the folder at `path` as the repository of this window. Fails
+    /// with `refused` for anything but an existing folder, and while a
+    /// repository is already open (one per window in M1). Resolves once the
+    /// open has started; progress arrives as `repoChanged` and
+    /// `indexChanged` events.
+    fn open_repository(&self, path: String) -> Result<(), ApiError>;
+    /// Indexes the open repository again from scratch. The map keeps the
+    /// last good index until the new one is ready. Fails with
+    /// `noRepository` when none is open.
+    fn rebuild_index(&self) -> Result<(), ApiError>;
 }
 
 #[cfg(test)]

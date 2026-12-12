@@ -44,6 +44,8 @@ pub struct ShellRun {
     pub city_generate_s: f64,
     pub scene_build_s: f64,
     pub adapter: Option<Adapter>,
+    /// Quality in force, caps and target memory (#228).
+    pub render: Option<crate::RenderInfo>,
     /// The present mode in force, as wgpu names it.
     pub present_mode: Option<String>,
     /// The configured surface in physical pixels (decision 0002).
@@ -113,6 +115,7 @@ pub fn frame_csv(run: &ShellRun) -> String {
 pub fn build_report(ctx: &Context, run: &ShellRun) -> Report {
     let mut r = ctx.new_report(SUITE);
     let software = run.adapter.as_ref().is_some_and(Adapter::is_software);
+    r.render = run.render.clone();
     if let Some(a) = &run.adapter {
         r.gpu = Some(GpuInfo {
             name: a.name.clone(),
@@ -313,6 +316,7 @@ mod tests {
             city_generate_s: 1.5,
             scene_build_s: 2.5,
             adapter: Some(adapter("DiscreteGpu")),
+            render: None,
             present_mode: Some("Immediate".into()),
             surface: Some(GATE_SIZE),
             scale_factor: Some(2.0),
@@ -431,6 +435,7 @@ mod tests {
                 surface: Some(GATE_SIZE),
                 borderless: false,
                 timestamps: false,
+                render: None,
                 notes: vec![],
                 outcome: Outcome::Measured(samples_of(&[5.0, 6.0])),
             };

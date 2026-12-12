@@ -83,6 +83,14 @@ pub struct FrameStats {
     /// Of `post_draw_calls`, the bloom passes' (#114): 9 at full bloom, 5
     /// at half, 0 without bloom or in Blueprint.
     pub bloom_draw_calls: u32,
+    /// Of `draw_calls`, the pick pass's (#109): the most draws one pick
+    /// submitted since the previous frame took, at most
+    /// [`PICK_MAX_DRAWS`](crate::PICK_MAX_DRAWS), the room selection keeps
+    /// back. Every pick is its own small submission between frames, so a
+    /// frame's budget holds one pick; `picks` says how many there were.
+    pub pick_draw_calls: u32,
+    /// Picks drawn since the previous frame (#109).
+    pub picks: u32,
     /// Glyph quads drawn. Not building instances: they do not count against
     /// the 4,000-instance cap.
     pub glyphs: u32,
@@ -207,11 +215,14 @@ impl Renderer {
     }
 
     /// Draw calls every frame takes besides the scene's: text and post
-    /// passes, bloom included. They come out of the 200 (decision 0004),
-    /// so selection leaves room for them.
+    /// passes, bloom included, and the most one pick takes
+    /// ([`PICK_MAX_DRAWS`](crate::PICK_MAX_DRAWS), #109), kept back always
+    /// so hovering never changes the selection. They come out of the 200
+    /// (decision 0004), so selection leaves room for them; the bloom part
+    /// follows the quality the governor draws at (#114).
     #[must_use]
     pub fn reserved_draw_calls(&self) -> u32 {
-        self.text_draw_calls() + self.post_draw_calls()
+        self.text_draw_calls() + self.post_draw_calls() + super::PICK_MAX_DRAWS
     }
 
     /// Glyph quads the current text set draws.
@@ -290,6 +301,7 @@ impl Renderer {
             scene_encodes_srgb,
             bloom,
             &self.theme,
+            self.highlight,
         );
         if let Some(post) = &self.post {
             post.prepare(
@@ -417,6 +429,8 @@ impl Renderer {
                 text.draw(&mut pass, &mut stats);
             }
         }
+        (stats.picks, stats.pick_draw_calls) = self.take_pick_draws();
+        stats.draw_calls += stats.pick_draw_calls;
         let frame = self.frames_drawn;
         self.frames_drawn += 1;
         // The non-blocking slot this frame's timestamps go to, if any.

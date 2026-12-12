@@ -72,6 +72,14 @@ impl Store {
             .map_err(db_err)
     }
 
+    /// The database file, or `None` for an in-memory store.
+    pub fn file_path(&self) -> Option<std::path::PathBuf> {
+        self.conn
+            .path()
+            .filter(|p| !p.is_empty())
+            .map(std::path::PathBuf::from)
+    }
+
     /// A fresh in-memory store with the schema.
     pub fn in_memory() -> Result<Store> {
         let conn = Connection::open_in_memory().map_err(db_err)?;

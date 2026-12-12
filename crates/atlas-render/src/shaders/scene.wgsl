@@ -31,6 +31,8 @@ struct Globals {
     // classes stay apart in depth when far). z: 1 when alpha carries how
     // strongly the pixel emits, for bloom (#114); else alpha is 1. w unused.
     view_mode: vec4<f32>,
+    // x: pick word of the hovered item, y: of the selected item, 0 none.
+    highlight: vec4<u32>,
 };
 
 struct Draw {
@@ -72,6 +74,34 @@ fn output_emitting(linear: vec3<f32>, emission: f32) -> vec4<f32> {
         return vec4<f32>(linear, clamp(emission, 0.0, 1.0));
     }
     return vec4<f32>(linear, 1.0);
+}
+
+// Hover and selection (#109): an instance carrying the selected pick word
+// takes the theme's accent as its colour, a hovered one moves this far
+// towards it, so roof, rim and edges glow in the accent. Blueprint fills
+// it without the lift towards white (`MODE_HIGHLIGHT`).
+const HOVER_MIX: f32 = 0.6;
+
+// 0 plain, 1 hovered, 2 selected.
+fn highlight_level(id: u32) -> u32 {
+    if (id == 0u) {
+        return 0u;
+    }
+    if (id == globals.highlight.y) {
+        return 2u;
+    }
+    if (id == globals.highlight.x) {
+        return 1u;
+    }
+    return 0u;
+}
+
+fn highlight_mix(level: u32) -> f32 {
+    return select(select(0.0, HOVER_MIX, level == 1u), 1.0, level == 2u);
+}
+
+fn highlight(color: vec3<f32>, id: u32) -> vec3<f32> {
+    return mix(color, globals.floors.yzw, highlight_mix(highlight_level(id)));
 }
 
 // Mesh vertex (`MeshVertex`): unit-square shape, 0 to 1 high.
@@ -132,6 +162,7 @@ struct BuildingIn {
     @location(9) color_b: u32,
     @location(10) flags: u32,
     @location(11) strip: u32,
+    @location(12) id: u32,
 };
 
 // Fragment `mode` bits.
@@ -140,6 +171,8 @@ const MODE_HATCHED: u32 = 2u;
 const MODE_PLATE: u32 = 4u;
 // Bits 3 to 5: the building shape (`Shape` in atlas-scene), 0 for blocks.
 const MODE_SHAPE_SHIFT: u32 = 3u;
+// Bits 6 and 7: the highlight level (#109).
+const MODE_HIGHLIGHT_SHIFT: u32 = 6u;
 const SHAPE_HALL: u32 = 2u;
 const SHAPE_DRUM: u32 = 4u;
 
@@ -193,13 +226,13 @@ fn vs_building(v: BuildingIn) -> BuildingOut {
     out.clip = globals.view_proj * vec4<f32>(rel, 1.0);
     out.rel_pos = rel;
     out.normal = normal;
-    out.color = mix(ca, cb, blend);
+    out.color = highlight(mix(ca, cb, blend), v.id);
     out.uv = v.uv;
     var mode = (v.face & FACE_TOP) | ((v.flags & 7u) << MODE_SHAPE_SHIFT);
     if ((v.flags & FLAG_HATCHED_ROOF) != 0u) {
         mode |= MODE_HATCHED;
     }
-    out.mode = mode;
+    out.mode = mode | (highlight_level(v.id) << MODE_HIGHLIGHT_SHIFT);
     out.strip = facade_strip(v.strip, v.face, v.flags);
     // A hall's walls stop at the eaves; its gable triangles above them
     // (share over 1) belong to the top band. Shares of the drawn height,
@@ -224,6 +257,7 @@ struct BlockIn {
     @location(7) height_b: f32,
     @location(8) color_a: u32,
     @location(9) color_b: u32,
+    @location(10) id: u32,
 };
 
 // A merged block or a plate: the rectangle exactly as given, no inset.
@@ -246,13 +280,13 @@ fn vs_block(v: BlockIn) -> BuildingOut {
     out.clip = globals.view_proj * vec4<f32>(rel, 1.0);
     out.rel_pos = rel;
     out.normal = v.normal;
-    out.color = mix(ca, cb, blend);
+    out.color = highlight(mix(ca, cb, blend), v.id);
     out.uv = v.uv;
     var mode = v.face & FACE_TOP;
     if (draw.offset.w > 0.5) {
         mode |= MODE_PLATE;
     }
-    out.mode = mode;
+    out.mode = mode | (highlight_level(v.id) << MODE_HIGHLIGHT_SHIFT);
     out.strip = 0u;
     out.facade = 0.0;
     out.height = height;
@@ -330,7 +364,8 @@ fn shade_ink(color: vec3<f32>, mode: u32, edge: f32) -> vec3<f32> {
     if ((mode & MODE_PLATE) != 0u) {
         return mix(globals.ground.rgb, color, edge);
     }
-    var fill = mix(color, vec3<f32>(1.0), globals.look.y);
+    let level = (mode >> MODE_HIGHLIGHT_SHIFT) & 3u;
+    var fill = mix(color, vec3<f32>(1.0), globals.look.y * (1.0 - highlight_mix(level)));
     if ((mode & MODE_TOP) == 0u) {
         fill *= globals.look.x;
     }
