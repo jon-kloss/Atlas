@@ -4,7 +4,7 @@
 use atlas_core::identity::{SymbolKey, symbol_ordinals};
 use atlas_core::{FileKind, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, Subkind};
 use atlas_graph::NodeRow;
-use atlas_parse::{FileParse, Queries};
+use atlas_parse::{FileParse, ParseProblem, Queries};
 use atlas_walk::{FileEntry, Parent};
 
 /// Whether the parse stage reads and parses `f`: a regular file under the
@@ -105,6 +105,48 @@ pub(crate) fn file_row(
 
 /// The metrics of a file known from the walk alone: bytes, all lines and
 /// non-blank lines. Binary and unread files count zero lines.
+/// The problem of a file the parse stage will not read: over the size limit,
+/// or one the walk could not read. Files left out on purpose (generated,
+/// vendored, minified, links) and languages without a grammar (their flag
+/// says so) have none.
+pub(crate) fn skipped_problem(
+    f: &FileEntry,
+    queries: &Queries,
+    max_parse: u64,
+) -> Option<ParseProblem> {
+    let on_purpose = f.is_symlink
+        || matches!(f.kind, FileKind::Generated | FileKind::Vendored)
+        || f.flags.contains(NodeFlags::GENERATED)
+        || f.flags.contains(NodeFlags::VENDORED)
+        || f.flags.contains(NodeFlags::MINIFIED);
+    if on_purpose || !queries.languages().any(|l| l == f.lang) {
+        return None;
+    }
+    if f.size > max_parse {
+        Some(ParseProblem::TooLarge { bytes: f.size })
+    } else if !f.parse {
+        Some(ParseProblem::Unreadable)
+    } else {
+        None
+    }
+}
+
+/// Metric rows for a problem; the metrics a file does not have are in
+/// `clear`, so a fixed file loses its old values.
+pub(crate) fn problem_metrics(
+    id: NodeId,
+    problem: Option<&ParseProblem>,
+    set: &mut Vec<(NodeId, MetricKey, f64)>,
+) {
+    let (count, line) = problem.map_or((None, None), ParseProblem::metrics);
+    if let Some(v) = count {
+        set.push((id, MetricKey::ParseErrorCount, v));
+    }
+    if let Some(v) = line {
+        set.push((id, MetricKey::FirstErrorLine, v));
+    }
+}
+
 pub(crate) fn walk_metrics(id: NodeId, f: &FileEntry, out: &mut Vec<(NodeId, MetricKey, f64)>) {
     let (total, non_blank) = match f.scan.as_deref() {
         Some(s) if !s.binary => (s.total_lines, s.non_blank_lines),
@@ -126,8 +168,10 @@ pub(crate) fn apply_parse(row: &mut NodeRow, fp: &FileParse, hash: [u8; 32]) {
     }
     let failed = !fp.outcome.parsed || fp.outcome.timed_out || fp.outcome.too_deep;
     row.flags.set(NodeFlags::NOT_PARSED, failed);
-    row.flags
-        .set(NodeFlags::PARSE_ERRORS, fp.outcome.error_nodes);
+    row.flags.set(
+        NodeFlags::PARSE_ERRORS,
+        matches!(fp.problem, Some(ParseProblem::SyntaxErrors { .. })),
+    );
     row.flags.set(NodeFlags::VERY_LARGE, fp.lines.very_large());
 }
 

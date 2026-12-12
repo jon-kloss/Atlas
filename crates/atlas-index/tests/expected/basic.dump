@@ -36,7 +36,7 @@ node 93e12e1d843cd71b File/Test path="tools/tests/test_main.py" name="test_main.
 node b0edc25fed8984f2 Symbol/Function path="tools/tests/test_main.py" name="test_main" parent=93e12e1d843cd71b file=93e12e1d843cd71b lines=4-5 lang=Python flags=TEST|EXPORTED hash=-
 node 19d1d4dc01651d76 Module/0 path="tools/tools" name="tools" parent=994b20dbeb824750 file=- lines=0-0 lang=Other flags=- hash=-
 node ab67150010ded3ab File/Source path="tools/tools/broken.py" name="broken.py" parent=19d1d4dc01651d76 file=- lines=0-0 lang=Python flags=PARSE_ERRORS hash=59b5e40ffa48b3aff3822c343f10579f9553b51ff6c051ec28448adf7755313f
-  metrics Loc=4 Bytes=53 TotalLines=6 FirstCommitTime=1700086400 SymbolCount=2
+  metrics Loc=4 Bytes=53 TotalLines=6 FirstCommitTime=1700086400 SymbolCount=2 ParseErrorCount=1 FirstErrorLine=5
 node 0261a35aef597e8f Symbol/Function path="tools/tools/broken.py" name="fine" parent=ab67150010ded3ab file=ab67150010ded3ab lines=1-2 lang=Python flags=EXPORTED hash=-
 node de8fb90b75e54ef2 Symbol/Function path="tools/tools/broken.py" name="broken" parent=ab67150010ded3ab file=ab67150010ded3ab lines=5-6 lang=Python flags=EXPORTED hash=-
 node b3b0e9736f445c71 File/Source path="tools/tools/main.py" name="main.py" parent=19d1d4dc01651d76 file=- lines=0-0 lang=Python flags=- hash=b0e179b27e8279a040c21d04a3cb3f092ed15eed15038d922d95ef805d3c3acd
