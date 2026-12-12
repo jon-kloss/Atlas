@@ -3,13 +3,28 @@
 // on first use. The mock is loaded with a dynamic import, so it is its own
 // chunk and never loads inside the shell.
 
-import type { Envelope, Snapshot } from "./bindings.ts";
+import type { Envelope, LensId, MapMode, NodeId, Snapshot, Theme } from "./bindings.ts";
 import type { ApiBackend } from "./backend.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
 import { inShell } from "../shell.ts";
 
-export type { ApiError, ApiEvent, Envelope, ErrorCode, Snapshot } from "./bindings.ts";
+export type {
+  ApiError,
+  ApiEvent,
+  CameraSummary,
+  Envelope,
+  ErrorCode,
+  IndexState,
+  LensId,
+  Location,
+  MapMode,
+  NodeId,
+  NodeRef,
+  RepoInfo,
+  Snapshot,
+  Theme,
+} from "./bindings.ts";
 export { ApiFailure } from "./backend.ts";
 
 export interface Api {
@@ -20,6 +35,16 @@ export interface Api {
    * reported once to the console.
    */
   subscribe(onEnvelope: (envelope: Envelope) => void): Promise<Snapshot>;
+  /**
+   * State commands (#124). Each resolves once Rust changed its state; the
+   * store changes when the event comes back. Components never write the
+   * store themselves.
+   */
+  select(id: NodeId): Promise<void>;
+  clearSelection(): Promise<void>;
+  setLens(lens: LensId): Promise<void>;
+  setMode(mode: MapMode): Promise<void>;
+  setTheme(theme: Theme): Promise<void>;
 }
 
 async function load(): Promise<ApiBackend> {
@@ -42,6 +67,11 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
       filter.open(snapshot.seq);
       return snapshot;
     },
+    select: async (id) => (await backend).select(id),
+    clearSelection: async () => (await backend).clearSelection(),
+    setLens: async (lens) => (await backend).setLens(lens),
+    setMode: async (mode) => (await backend).setMode(mode),
+    setTheme: async (theme) => (await backend).setTheme(theme),
   };
 }
 
@@ -58,4 +88,9 @@ function backend(): Promise<ApiBackend> {
 export const api: Api = createApi({
   getSnapshot: async () => (await backend()).getSnapshot(),
   subscribe: async (cb) => (await backend()).subscribe(cb),
+  select: async (id) => (await backend()).select(id),
+  clearSelection: async () => (await backend()).clearSelection(),
+  setLens: async (lens) => (await backend()).setLens(lens),
+  setMode: async (mode) => (await backend()).setMode(mode),
+  setTheme: async (theme) => (await backend()).setTheme(theme),
 });
