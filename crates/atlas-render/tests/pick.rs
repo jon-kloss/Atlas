@@ -111,6 +111,7 @@ fn three(renderer: &mut Renderer) -> Three {
         origin,
         instances: 0..3,
         shape: Shape::Tower,
+        fade: Default::default(),
     }];
     let mut camera = MapCamera {
         target: DVec2::new(FAR + 0.0, FAR + 2.0),
@@ -202,6 +203,7 @@ fn a_pixel_on_a_facade_returns_its_floor() {
         origin: DVec3::ZERO,
         instances: 0..1,
         shape: Shape::Tower,
+        fade: Default::default(),
     }];
     // Looking north at the south wall.
     let wall_x = f64::from(FOOTPRINT) / 2.0;
@@ -857,4 +859,59 @@ fn picks_survive_new_versions_and_stay_in_budget() {
     );
     map.clear();
     assert_eq!(map.renderer().highlight(), (0, 0));
+}
+
+#[test]
+fn during_a_cross_fade_a_pick_takes_the_incoming_form() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip(W, H) else {
+        return;
+    };
+    let built = synthetic_scene(3_000, 11);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    // Far (blocks), then near at once: tiles fade from blocks to buildings.
+    let far = map_camera(built.extent, 120.0, W, H);
+    let near = map_camera(built.extent, 15.0, W, H);
+    map.frame(&far, 0.0);
+    let mut now = 1_000.0;
+    let mut frame = map.frame(&near, now);
+    for _ in 0..5 {
+        if frame.selection.fades > 0 {
+            break;
+        }
+        now += 10.0;
+        frame = map.frame(&near, now);
+    }
+    assert!(
+        frame.selection.fades > 0,
+        "no fade started: {:?}",
+        frame.selection
+    );
+    let (px, id) = tower_near_centre(&map, &near);
+    map.pick(px, PickMode::Click, 1);
+    let mut got = None;
+    for _ in 0..200 {
+        now += 2.0;
+        let f = map.frame(&near, now);
+        assert!(
+            f.render.draw_calls <= Caps::default().draw_calls,
+            "{:?}",
+            f.render
+        );
+        if let Some((_, r)) = map.picked().into_iter().find(|(t, _)| *t == 1) {
+            got = Some((r, f.selection.fades));
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let (got, fades) = got.expect("answered");
+    println!("picked {got:?} with {fades} fades running");
+    assert_eq!(
+        got.word(),
+        id,
+        "the incoming building, not the outgoing block"
+    );
 }

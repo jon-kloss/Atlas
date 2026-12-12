@@ -10,12 +10,19 @@
 //! [`PICK_MAX_DRAWS`] draws. Plates are not drawn: when the pick pass hits
 //! nothing, the ground point under the pixel is looked up in the plates the
 //! frame drew, module before district before region.
+//!
+//! During a level-of-detail cross-fade (#112) both forms of a tile are on
+//! screen, dithered. A pick takes the incoming form only: the cut holds
+//! it, and the pick pass draws it solid, so the answer is what the tile is
+//! becoming and does not flicker between the two forms as the fade runs.
 
 use std::sync::Arc;
 
 use atlas_scene::pick::{self, NodeId, PickKind};
 use atlas_scene::record;
-use atlas_scene::{BatchKind, BlockRecord, Rep, SceneBatch, SceneData, Selection, Shape};
+use atlas_scene::{
+    BatchFade, BatchKind, BlockRecord, Rep, SceneBatch, SceneData, Selection, Shape,
+};
 use glam::{DVec2, DVec3};
 
 use super::{MapRenderer, array_of};
@@ -196,6 +203,7 @@ pub fn pick_batches(
             kind,
             origin,
             range,
+            fade: BatchFade::Solid,
         });
     }
     out
@@ -522,6 +530,7 @@ impl MapRenderer {
                             BatchKind::Buildings(shape) => shape,
                             _ => Shape::Tower,
                         },
+                        fade: BatchFade::Solid,
                     })
                 })
                 .collect();
