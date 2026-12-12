@@ -338,7 +338,8 @@ fn goldens_have_substance() {
     assert!(t.children.iter().any(|c| c.kind == ContainerKind::Region));
 }
 
-/// (2) Twice in one process, and in two threads at once.
+/// (2) Twice in one process, and in two concurrent threads (this checks that
+/// nothing shared leaks between runs; the layout code itself is single-threaded).
 #[test]
 fn repeat_runs_and_threads_agree() {
     for name in NAMES {
@@ -412,7 +413,12 @@ fn reload_then_changes_equals_memory() {
                 "{name}"
             );
         }
-        golden(&format!("{name}.after.lock"), &lock(&re.live.layout()));
+        // Read only, never blessed here: `golden_locks` owns the file.
+        let want = read(&format!("{name}.after.lock"));
+        assert!(
+            lock(&re.live.layout()) == want,
+            "{name}: reload differs from the golden"
+        );
     }
 }
 
