@@ -90,6 +90,14 @@ struct BuildingIn {
 const MODE_TOP: u32 = 1u;
 const MODE_HATCHED: u32 = 2u;
 const MODE_PLATE: u32 = 4u;
+// Bits 3 to 5: the building shape (`Shape` in atlas-scene), 0 for blocks.
+const MODE_SHAPE_SHIFT: u32 = 3u;
+const SHAPE_HALL: u32 = 2u;
+const SHAPE_DRUM: u32 = 4u;
+
+// A face border is at most this fraction of the face's size on screen, so
+// small, far buildings do not turn into solid outline.
+const EDGE_MAX_FRACTION: f32 = 0.2;
 
 struct BuildingOut {
     @builtin(position) clip: vec4<f32>,
@@ -130,7 +138,7 @@ fn vs_building(v: BuildingIn) -> BuildingOut {
     out.normal = normal;
     out.color = mix(ca, cb, blend);
     out.uv = v.uv;
-    var mode = v.face & FACE_TOP;
+    var mode = (v.face & FACE_TOP) | ((v.flags & 7u) << MODE_SHAPE_SHIFT);
     if ((v.flags & FLAG_HATCHED_ROOF) != 0u) {
         mode |= MODE_HATCHED;
     }
@@ -177,13 +185,37 @@ fn vs_block(v: BlockIn) -> BuildingOut {
 }
 
 // How much of a pixel lies on a face border, 0 inside to 1 on the border,
-// for a border `width_px` physical pixels wide at any zoom: the distance to
-// the nearest face edge in uv, over the uv change per pixel. Smoothed over
-// one pixel.
-fn edge_cover(uv: vec2<f32>, px: vec2<f32>, width_px: f32) -> f32 {
+// for a border `width_px` physical pixels wide at any zoom, smoothed over one
+// pixel. `px` is the uv change per pixel and `r`, `pr` the distance from the
+// uv centre and its change per pixel (derivatives are taken by the caller in
+// uniform control flow).
+//
+// Most faces span uv 0 to 1, so the border is where uv reaches 0 or 1. A
+// drum's side strip runs u once around the drum, so only its top and bottom
+// (v) are borders, and its round roof's border is the rim (r = 0.5). A hall's
+// roof slopes meet at the ridge, v = 0.5, which is a border too.
+fn edge_cover(uv: vec2<f32>, px: vec2<f32>, r: f32, pr: f32, mode: u32, width_px: f32) -> f32 {
+    let shape = (mode >> MODE_SHAPE_SHIFT) & 7u;
+    let top = (mode & MODE_TOP) != 0u;
     let to_edge = min(uv, vec2<f32>(1.0) - uv) / px;
-    let d = min(to_edge.x, to_edge.y);
-    return 1.0 - smoothstep(width_px - 0.5, width_px + 0.5, d);
+    var d = min(to_edge.x, to_edge.y);
+    // The face's size on screen, pixels.
+    var size = min(1.0 / px.x, 1.0 / px.y);
+    if (shape == SHAPE_DRUM) {
+        if (top) {
+            d = (0.5 - r) / pr;
+            size = 1.0 / pr;
+        } else {
+            d = to_edge.y;
+            size = 1.0 / px.y;
+        }
+    } else if (shape == SHAPE_HALL && top) {
+        d = min(d, abs(uv.y - 0.5) / px.y);
+    }
+    let width = min(width_px, EDGE_MAX_FRACTION * size);
+    // Fades out on faces too small for a border of a pixel.
+    let fade = clamp(2.0 * width - 1.0, 0.0, 1.0);
+    return fade * (1.0 - smoothstep(width - 0.5, width + 0.5, d));
 }
 
 fn luminance(c: vec3<f32>) -> f32 {
@@ -236,7 +268,9 @@ fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
     let t = (in.uv.x + in.uv.y) * HATCH_STRIPES;
     let aa = max(fwidth(t), 1e-4);
     let px = max(fwidth(in.uv), vec2<f32>(1e-6));
-    let edge = edge_cover(in.uv, px, globals.style.y);
+    let r = length(in.uv - vec2<f32>(0.5));
+    let pr = max(fwidth(r), 1e-6);
+    let edge = edge_cover(in.uv, px, r, pr, in.mode, globals.style.y);
     if ((in.mode & (MODE_TOP | MODE_HATCHED)) == (MODE_TOP | MODE_HATCHED)) {
         // Diagonal stripes: a triangle wave, edges smoothed over one pixel.
         let d = abs(fract(t) - 0.5) - 0.25;

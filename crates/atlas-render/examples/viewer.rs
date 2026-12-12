@@ -137,14 +137,15 @@ impl State {
     }
 
     /// Switches between Night and Blueprint. The renderer only rewrites its
-    /// uniforms; a sequential lens is recoloured by asking the worker for a
-    /// lens set in the new theme's ramp.
+    /// uniforms; the Size lens (sequential colours) is recoloured by asking
+    /// the worker for a lens set in the new theme's ramp. Unit colours are
+    /// the same in both themes.
     fn toggle_theme(&mut self) {
         let theme = self.map.renderer().theme().id.toggled().theme();
         self.map.renderer_mut().set_theme(&theme);
         self.worker.set_ramps(theme.ramps());
-        if let Some(id) = self.shown_lens {
-            let lens = self.lens(id);
+        if self.shown_lens == Some(LensId::Size) {
+            let lens = self.lens(LensId::Size);
             self.send(SceneMsg::Lens(lens));
         }
         println!("theme: {}", theme.id.name());

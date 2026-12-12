@@ -57,7 +57,11 @@ fn props(css: &str) -> Vec<Prop> {
     for ch in css.chars() {
         match ch {
             '{' => {
-                stack.push(text.trim().to_string());
+                // Inside an at-rule (`@media` and the like) a rule applies
+                // only sometimes: not a theme's token set.
+                let sel = text.trim().to_string();
+                let inside_at = stack.iter().any(|s| s.starts_with('@'));
+                stack.push(if inside_at { format!("@ {sel}") } else { sel });
                 text.clear();
             }
             '}' | ';' => {
@@ -82,16 +86,25 @@ fn props(css: &str) -> Vec<Prop> {
     out
 }
 
-/// The theme a selector sets tokens for, if any.
+/// The theme a selector sets tokens for, if any: one of its comma-separated
+/// parts is exactly `:root`, `:root[data-theme="night"]` or
+/// `:root[data-theme="blueprint"]` (quotes and spacing aside).
 fn theme_of(selector: &str) -> Option<ThemeId> {
-    let s = selector.to_ascii_lowercase();
-    if s.contains("blueprint") {
-        Some(ThemeId::Blueprint)
-    } else if s.contains("night") || s.split(',').any(|part| part.trim() == ":root") {
-        Some(ThemeId::Night)
-    } else {
-        None
+    let mut found = None;
+    for part in selector.split(',') {
+        let p: String = part
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '"' && *c != '\'')
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let id = match p.as_str() {
+            ":root" | ":root[data-theme=night]" => ThemeId::Night,
+            ":root[data-theme=blueprint]" => ThemeId::Blueprint,
+            _ => continue,
+        };
+        found = Some(id);
     }
+    found
 }
 
 #[test]
@@ -146,6 +159,9 @@ fn parser_reads_theme_blocks() {
 :root, :root[data-theme="night"] { --ground: #070b18; --panel: rgba(1, 2, 3, 0.9); }
 :root[data-theme="blueprint"] { --ground: #F4F1EA; }
 .panel { --ground: #123456; }
+:root:not([data-theme="blueprint"]) { --ground: #111111; }
+.nightly { --ground: #222222; }
+@media (prefers-color-scheme: light) { :root { --ground: #333333; } }
 "#;
     let p = props(css);
     let found: Vec<(Option<ThemeId>, &str, &str)> = p
@@ -159,6 +175,9 @@ fn parser_reads_theme_blocks() {
             (Some(ThemeId::Night), "panel", "rgba(1, 2, 3, 0.9)"),
             (Some(ThemeId::Blueprint), "ground", "#F4F1EA"),
             (None, "ground", "#123456"),
+            (None, "ground", "#111111"),
+            (None, "ground", "#222222"),
+            (None, "ground", "#333333"),
         ]
     );
 }

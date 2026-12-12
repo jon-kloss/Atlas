@@ -46,12 +46,20 @@ fn world(x: f64, y: f64, z: f64) -> DVec3 {
 
 /// Straight down at the plot, which fills about half the view.
 fn camera() -> MapCamera {
+    camera_over(6.0)
+}
+
+/// Straight down, fitted to the plot with `margin` cells around it.
+fn camera_over(margin: f64) -> MapCamera {
     let mut c = MapCamera {
         tilt: 0.0,
         ..MapCamera::default()
     };
     c.set_viewport(W, H);
-    c.fit(DVec2::splat(FAR - 6.0), DVec2::splat(FAR + 16.0));
+    c.fit(
+        DVec2::splat(FAR - margin),
+        DVec2::splat(FAR + f64::from(PLOT) + margin),
+    );
     c
 }
 
@@ -137,6 +145,10 @@ struct Scene {
 }
 
 fn scene(r: &mut Renderer) -> Scene {
+    scene_of(r, Shape::Tower)
+}
+
+fn scene_of(r: &mut Renderer, shape: Shape) -> Scene {
     let [cr, cg, cb] = COLOUR;
     let colour = pack_rgba(cr, cg, cb, 255);
     let building = r.upload_instances(&[BuildingInstance {
@@ -146,7 +158,7 @@ fn scene(r: &mut Renderer) -> Scene {
         height_b: HEIGHT,
         color_a: colour,
         color_b: colour,
-        flags: BuildingInstance::flags_for(Shape::Tower, 0),
+        flags: BuildingInstance::flags_for(shape, 0),
         strip: 0,
         id: 1,
     }]);
@@ -176,7 +188,7 @@ fn scene(r: &mut Renderer) -> Scene {
                 buffer: building,
                 origin,
                 instances: 0..1,
-                shape: Shape::Tower,
+                shape,
             },
         ],
     }
@@ -322,5 +334,74 @@ fn switching_theme_changes_the_next_frame_without_new_buffers() {
     assert!(
         night.pixels == again.pixels,
         "switching back restores Night"
+    );
+}
+
+/// The darkest pixel in the 3 x 3 block around the one showing `p`.
+fn darkest_near(shot: &Shot, camera: &MapCamera, p: DVec3) -> [u8; 3] {
+    let s = camera.project(p).expect("in front");
+    let (x, y) = (s.x.floor() as usize, s.y.floor() as usize);
+    let around: Vec<[u8; 3]> = (y - 1..=y + 1)
+        .flat_map(|y| (x - 1..=x + 1).map(move |x| (x, y)))
+        .map(|(x, y)| shot.at(x, y))
+        .collect();
+    darkest(&around)
+}
+
+/// Borders follow each shape's faces (review of #195): a drum's roof is
+/// outlined along its rim, a hall's roof along its ridge.
+#[test]
+fn blueprint_outlines_drum_rims_and_hall_ridges() {
+    let _gpu = common::gpu_lock();
+    let Some(mut r) = renderer_or_skip(RenderTarget::Offscreen) else {
+        return;
+    };
+    r.set_theme(&Theme::blueprint());
+    let cam = camera();
+    let z = f64::from(HEIGHT);
+
+    let drum = scene_of(&mut r, Shape::Drum);
+    let shot = shoot(&mut r, &cam, &drum);
+    let centre = shot.at_world(&cam, world(MID, MID, z));
+    // Just inside the rim at 45 degrees, where the roof's uv is far from 0
+    // and 1.
+    let k = 3.7 * std::f64::consts::FRAC_1_SQRT_2;
+    let rim = darkest_near(&shot, &cam, world(MID + k, MID + k, z));
+    assert!(
+        luma(rim) + 200 < luma(centre),
+        "drum rim {rim:?} should be ink against the fill {centre:?}"
+    );
+    // Halfway out from the centre: fill, no stray ink.
+    let mid = darkest_near(&shot, &cam, world(MID + 1.3, MID + 1.3, z));
+    assert!(close(mid, centre, 4), "drum roof {mid:?} vs {centre:?}");
+
+    let hall = scene_of(&mut r, Shape::Hall);
+    let shot = shoot(&mut r, &cam, &hall);
+    let slope = shot.at_world(&cam, world(MID, 3.0, z));
+    let ridge = darkest_near(&shot, &cam, world(MID, MID, z));
+    assert!(
+        luma(ridge) + 150 < luma(slope),
+        "hall ridge {ridge:?} should be ink against the slope {slope:?}"
+    );
+}
+
+/// A building a couple of pixels wide keeps its fill: the border never
+/// takes more than a fifth of a face (review of #195).
+#[test]
+fn small_buildings_are_not_all_outline() {
+    let _gpu = common::gpu_lock();
+    let Some(mut r) = renderer_or_skip(RenderTarget::Offscreen) else {
+        return;
+    };
+    r.set_theme(&Theme::blueprint());
+    // About 0.3 px per cell: the roof is under 3 pixels wide.
+    let cam = camera_over(200.0);
+    let scene = scene(&mut r);
+    let shot = shoot(&mut r, &cam, &scene);
+    let c = shot.at_world(&cam, world(MID, MID, f64::from(HEIGHT)));
+    let fill = blueprint_fill(COLOUR);
+    assert!(
+        luma(c) + 60 > luma(fill),
+        "a tiny roof {c:?} should stay near its fill {fill:?}, not ink"
     );
 }

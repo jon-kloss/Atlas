@@ -192,12 +192,13 @@ impl Theme {
     }
 
     /// The SDD 4.4 colour tokens as `(name, sRGB)`, named as the web layer's
-    /// CSS custom properties (`--ground` and so on). Panel is left out: the
-    /// interface draws it with an opacity.
+    /// CSS custom properties (`--ground` and so on). The panel colour is the
+    /// opaque one (`--panel-opaque`); `--panel` carries the opacity.
     #[must_use]
-    pub const fn tokens(&self) -> [(&'static str, [u8; 3]); 7] {
+    pub const fn tokens(&self) -> [(&'static str, [u8; 3]); 8] {
         [
             ("ground", self.ground),
+            ("panel-opaque", self.panel),
             ("text", self.text),
             ("quiet-text", self.quiet_text),
             ("accent", self.accent),
