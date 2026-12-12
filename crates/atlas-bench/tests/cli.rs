@@ -253,7 +253,11 @@ fn layout_determinism_smoke_passes_and_writes_a_report() {
         .status()
         .unwrap();
     assert!(status.success());
-    let text = std::fs::read_to_string(out.join("test-layout-determinism.json")).unwrap();
+    let text = std::fs::read_to_string(out.join(format!(
+        "test-layout-determinism-{}.json",
+        repo.file_name().unwrap().to_string_lossy().to_lowercase()
+    )))
+    .unwrap();
     let r: Report = serde_json::from_str(&text).unwrap();
     assert_eq!(r.schema_version, SCHEMA_VERSION);
     let m = |id: &str| r.measurements.iter().find(|m| m.id == id).unwrap();
@@ -276,7 +280,11 @@ fn layout_determinism_exits_non_zero_on_a_difference() {
         .status()
         .unwrap();
     assert!(!status.success());
-    let text = std::fs::read_to_string(out.join("test-layout-determinism.json")).unwrap();
+    let text = std::fs::read_to_string(out.join(format!(
+        "test-layout-determinism-{}.json",
+        repo.file_name().unwrap().to_string_lossy().to_lowercase()
+    )))
+    .unwrap();
     assert!(text.contains("\"fail\""));
 }
 

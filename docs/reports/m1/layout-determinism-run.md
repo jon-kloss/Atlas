@@ -14,7 +14,7 @@ Run on each one (replace `<label>` with `m1-mac` on the Mac; the folder is where
 cargo run --release -p atlas-bench -- layout-determinism --host-label m1-mac --repo ~/Library/Caches/atlas-test-repos/ripgrep --out docs/reports/m1
 ```
 
-Repeat for `tokio`, `excalidraw`, `django` and `bevy`. Each run overwrites `<label>-layout-determinism.json`, so rename the file after each run to `<label>-layout-determinism-<repo>.json`. Options: `--threads-a N` (default 1), `--threads-b M` (default cores minus one, at least 2).
+Repeat for `tokio`, `excalidraw`, `django` and `bevy`. Each run writes `<label>-layout-determinism-<repo>.json`. Options: `--threads-a N` (default 1), `--threads-b M` (default cores minus one, at least 2).
 
 The run refuses a repository with a shared `.atlas/layout.lock`. A test-only switch, `ATLAS_LAYOUT_DETERMINISM_PERTURB=1`, moves one plot in run B to prove the check fails.
 

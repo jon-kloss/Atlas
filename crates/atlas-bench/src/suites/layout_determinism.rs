@@ -119,7 +119,10 @@ pub fn cold_run(repo: &Path, threads: usize, perturb: bool) -> Result<Placed> {
         .filter(|&ix| graph.kind(ix) == NodeKind::File)
         .count();
     let mut lock = place(&graph);
-    if perturb && let Some(p) = lock.plots.first_mut() {
+    if perturb {
+        let Some(p) = lock.plots.first_mut() else {
+            bail!("{PERTURB_ENV} is set but the layout has no plot to move");
+        };
         p.col += 1;
     }
     let plots = lock.plots.len();
@@ -135,6 +138,11 @@ pub fn cold_run(repo: &Path, threads: usize, perturb: bool) -> Result<Placed> {
 
 /// Runs A then B (perturbing B's lock when asked).
 pub fn run_pair(repo: &Path, threads_a: usize, threads_b: usize, perturb: bool) -> Result<Pair> {
+    if threads_a == threads_b {
+        bail!(
+            "--threads-a and --threads-b resolve to the same count ({threads_a}); the runs must differ"
+        );
+    }
     if shared_path(repo).exists() {
         bail!("the repository holds a shared .atlas/layout.lock; the run would prove nothing");
     }
@@ -188,6 +196,14 @@ pub fn build_report(ctx: &Context, repo_name: &str, head: Option<&str>, pair: &P
 impl Suite for LayoutDeterminism {
     fn name(&self) -> &'static str {
         "layout-determinism"
+    }
+
+    fn file_variant(&self, ctx: &Context) -> Option<String> {
+        let name = ctx.options.repo.as_deref()?.canonicalize().ok()?;
+        let name = name.file_name()?.to_string_lossy().to_lowercase();
+        let ok = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        let clean: String = name.chars().map(|c| if ok(c) { c } else { '-' }).collect();
+        (!clean.is_empty() && clean.len() <= 32).then_some(clean)
     }
 
     fn run(&self, ctx: &Context) -> Result<Report> {
@@ -303,6 +319,12 @@ mod tests {
         std::fs::write(d.path().join(".atlas/layout.lock"), "x").unwrap();
         let e = run_pair(d.path(), 1, 2, false).unwrap_err().to_string();
         assert!(e.contains("shared"), "{e}");
+    }
+
+    #[test]
+    fn equal_thread_counts_are_refused() {
+        let d = fixture();
+        assert!(run_pair(d.path(), 2, 2, false).is_err());
     }
 
     #[test]
