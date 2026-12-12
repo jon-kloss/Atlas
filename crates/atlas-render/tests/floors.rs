@@ -10,7 +10,7 @@
 mod common;
 
 use atlas_render::{
-    BuildingBatch, BuildingInstance, MapCamera, MapRenderer, PhysicalSize, RenderError,
+    BatchFade, BuildingBatch, BuildingInstance, MapCamera, MapRenderer, PhysicalSize, RenderError,
     RenderTarget, Renderer, RendererOptions, Shape, Theme, pack_rgba,
 };
 use atlas_scene::floors::{CLASS_BREAK, LIT, MAX_FLOORS, pack};
@@ -120,6 +120,7 @@ fn coloured(
         origin: DVec3::ZERO,
         instances: 0..1,
         shape,
+        fade: BatchFade::Solid,
     }];
     let mut camera = MapCamera {
         target: DVec2::new(WALL_X, 12.0 * distance / 60.0),
