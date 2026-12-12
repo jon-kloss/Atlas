@@ -35,10 +35,11 @@
 //! and floors, and its [`TextMeasure`] the glyph advances (the renderer's
 //! fonts), so this crate does not depend on the renderer.
 //!
-//! What it reads of the scene: [`SceneData`]'s `tree` (`district_order`,
-//! `module_order`), `nodes[..].module_blocks`, `module_block_plates`,
-//! `region_plates`, `district_plates`, `module_plates`, `buildings`,
-//! [`SceneData::shape_span`] and [`SceneData::anchor_origin`]; and
+//! What it reads of the scene: [`SceneData`]'s `district_order`,
+//! `plate_of`, `region_plates`, `district_plates`, `module_plates`,
+//! `nodes[..].chunk`, [`SceneData::module_block_modules`],
+//! [`SceneData::buildings`] (chunk-local), [`SceneData::shape_span`],
+//! [`SceneData::chunk_key`] and [`SceneData::anchor_origin`]; and
 //! [`Selection::cut`].
 
 use std::fmt::Write as _;
@@ -366,9 +367,10 @@ impl Default for LabelParams {
     }
 }
 
-/// The floors the map draws for a building: shape, index in the shape's
-/// array, and the floors appended to the vector.
-pub type DrawnFloors<'a> = &'a dyn Fn(Shape, u32, &mut Vec<Floor>);
+/// The floors the map draws for a building: its chunk's key (the chunk of
+/// its [`crate::ArrayId`]), shape, index in the chunk's shape array, and the
+/// floors appended to the vector.
+pub type DrawnFloors<'a> = &'a dyn Fn(u32, Shape, u32, &mut Vec<Floor>);
 
 /// One frame's inputs.
 pub struct LabelFrame<'a> {
@@ -379,15 +381,16 @@ pub struct LabelFrame<'a> {
     pub view_proj: [[f64; 4]; 4],
     pub selection: &'a Selection,
     pub level: ZoomLevel,
-    /// Lens height of a building, as [`crate::probe`] takes it.
-    pub height: &'a dyn Fn(Shape, u32) -> f32,
+    /// Lens height of a building by chunk key, shape and chunk-local index,
+    /// as [`crate::probe`] takes it.
+    pub height: &'a dyn Fn(u32, Shape, u32) -> f32,
     pub focus: Focus,
     /// Monotonic time for fades, ms.
     pub now_ms: f64,
     /// Changes when the source's text may have changed (the scene
     /// version): cached text is fetched again.
     pub version: u64,
-    /// The floors the map draws for building `index` of `shape` (its floor
+    /// The floors the map draws for a building ([`DrawnFloors`]: its floor
     /// strip, through [`floors_from_strip`]), so labels sit on the bands
     /// shown; `None` asks the [`LabelSource`] by file.
     pub floors: Option<DrawnFloors<'a>>,
@@ -583,6 +586,8 @@ impl Screen {
 #[derive(Clone, Copy, Debug)]
 struct Seen {
     file: u32,
+    /// Chunk key.
+    chunk: u32,
     shape: Shape,
     idx: u32,
     flags: u16,
@@ -945,12 +950,7 @@ impl Labeler {
                 );
             }
             for (i, b) in scene.district_plates.iter().enumerate() {
-                let index = scene
-                    .tree
-                    .district_order
-                    .get(i)
-                    .copied()
-                    .unwrap_or(i as u32);
+                let index = scene.district_order.get(i).copied().unwrap_or(i as u32);
                 plate(
                     &mut self.cands,
                     LabelKind::District,
@@ -963,28 +963,22 @@ impl Labeler {
         if LabelKind::Module.shown_at(level) {
             self.plates.clear();
             for &(n, r) in &frame.selection.cut {
-                if r >= Rep::Modules
-                    && let Some(node) = scene.nodes.get(n as usize)
-                {
-                    let span = node.module_blocks;
-                    if let Some(s) = scene.module_block_plates.get(span.range()) {
-                        self.plates.extend_from_slice(s);
-                    }
+                if r >= Rep::Modules && (n as usize) < scene.nodes.len() {
+                    // Module indices; their plates through `plate_of`.
+                    self.plates.extend_from_slice(scene.module_block_modules(n));
                 }
             }
             self.plates.sort_unstable();
             self.plates.dedup();
-            for &pi in &self.plates {
-                let Some(b) = scene.module_plates.get(pi as usize) else {
+            for &m in &self.plates {
+                let Some(b) = scene
+                    .plate_of
+                    .get(m as usize)
+                    .and_then(|&pi| scene.module_plates.get(pi as usize))
+                else {
                     continue;
                 };
-                let index = scene
-                    .tree
-                    .module_order
-                    .get(pi as usize)
-                    .copied()
-                    .unwrap_or(pi);
-                plate(&mut self.cands, LabelKind::Module, index, b, MODULE_PLATE_Z);
+                plate(&mut self.cands, LabelKind::Module, m, b, MODULE_PLATE_Z);
             }
         }
         if level < ZoomLevel::Files {
@@ -997,13 +991,18 @@ impl Labeler {
             if r != Rep::Buildings {
                 continue;
             }
+            let chunk = scene.nodes[n as usize].chunk;
+            if chunk == crate::TOP_CHUNK {
+                continue;
+            }
+            let key = scene.chunk_key(n);
             let o = scene.anchor_origin(n);
             for shape in Shape::ALL {
                 if shape == Shape::Ghost {
                     continue;
                 }
                 let span = scene.shape_span(n, shape);
-                let Some(recs) = scene.buildings[shape.index()].get(span.range()) else {
+                let Some(recs) = scene.buildings(chunk, shape).get(span.range()) else {
                     continue;
                 };
                 for (k, rec) in recs.iter().enumerate() {
@@ -1013,7 +1012,8 @@ impl Labeler {
                         o[0] + f64::from(rec.local_xy[0]) + half,
                         o[1] + f64::from(rec.local_xy[1]) + half,
                     ];
-                    let h = f64::from(shape_height(shape, (frame.height)(shape, idx)).max(0.0));
+                    let h =
+                        f64::from(shape_height(shape, (frame.height)(key, shape, idx)).max(0.0));
                     let top = [c[0], c[1], h];
                     let Some(s) = screen.on_screen(top) else {
                         continue;
@@ -1025,6 +1025,7 @@ impl Labeler {
                     }
                     self.seen.push(Seen {
                         file: rec.file,
+                        chunk: key,
                         shape,
                         idx,
                         flags: rec.flags,
@@ -1111,7 +1112,7 @@ impl Labeler {
             push_badge(&mut self.cands, b, id);
             self.floors.clear();
             match frame.floors {
-                Some(drawn) => drawn(b.shape, b.idx, &mut self.floors),
+                Some(drawn) => drawn(b.chunk, b.shape, b.idx, &mut self.floors),
                 None => source.floors(b.file, &mut self.floors),
             }
             // The facade that faces the eye.

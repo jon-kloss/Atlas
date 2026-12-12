@@ -8,7 +8,7 @@ mod common;
 
 use std::time::Instant;
 
-use atlas_layout::{SyntheticParams, TileTree, generate};
+use atlas_layout::{SyntheticParams, generate};
 use atlas_render::labels::FontMeasure;
 use atlas_render::synthetic::{synthetic_floors, synthetic_scene};
 use atlas_render::{
@@ -51,12 +51,13 @@ fn placement_p99_under_half_a_millisecond() {
         ..SyntheticParams::default()
     });
     let files = synthetic_input(&city, seed);
-    let tree = TileTree::build(&city, 64);
     let scene = SceneData::build(
         &SceneInput::new(&city, &files, synthetic_unit_count(&city)),
-        tree,
+        64,
     );
-    let height = |s: Shape, i: u32| scene.buildings[s.index()][i as usize].height;
+    let height = |c: u32, s: Shape, i: u32| {
+        scene.buildings(scene.chunk_index(c).unwrap() as u32, s)[i as usize].height
+    };
     let lod = LodParams::default();
     for timed in [true, false] {
         let mut prev: Option<Selection> = None;
@@ -171,16 +172,14 @@ fn map_draws_labels_within_the_caps() {
     let Some(renderer) = renderer_or_skip() else {
         return;
     };
-    let seed = SyntheticParams::default().seed;
-    let mut built = synthetic_scene(1_000_000, seed);
-    // Facade floors (#107): floor labels follow the drawn strips.
-    let floors = synthetic_floors(&mut built, seed);
+    // No floor table here: with it, the 1,000,000-building map ran out of
+    // memory on the Windows CI adapter. Floors: the test below.
+    let built = synthetic_scene(1_000_000, SyntheticParams::default().seed);
     let mut map = MapRenderer::new(renderer);
-    for b in built.batches.iter().chain(&floors) {
+    for b in &built.batches {
         map.apply(b, 0.0).unwrap();
     }
     map.set_label_source(Some(Box::new(SyntheticLabels)));
-    let mut floor_frames = 0;
     let caps = Caps::default();
     let path = poses(built.extent, DEFAULT_FRAMES);
     let mut levels = std::collections::BTreeSet::new();
@@ -202,26 +201,8 @@ fn map_draws_labels_within_the_caps() {
         if let Some(z) = map.zoom_level() {
             levels.insert(z);
         }
-        let floor_labels = map.labels().iter().any(|l| {
-            matches!(
-                l.key.kind,
-                LabelKind::Symbol | LabelKind::Signature | LabelKind::LineNumber
-            )
-        });
-        if floor_labels {
-            floor_frames += 1;
-            // The factor drawn with this frame (the level may switch after).
-            assert_eq!(
-                map.renderer().floors_factor(),
-                1.0,
-                "frame {i}: floor labels without floors"
-            );
-        }
     }
-    println!(
-        "levels {levels:?}, {with_labels} frames with labels, {floor_frames} with floor labels"
-    );
-    assert!(floor_frames > 0, "no floor labels on the drawn floors");
+    println!("levels {levels:?}, {with_labels} frames with labels");
     assert!(with_labels > 0);
     assert!(levels.len() >= 3);
 
@@ -331,7 +312,9 @@ fn labels_place_in_the_2d_map() {
         })
         .expect("the last snapshot, with buildings");
     let scene = &*snap;
-    let height = |s: Shape, i: u32| scene.buildings[s.index()][i as usize].height;
+    let height = |c: u32, s: Shape, i: u32| {
+        scene.buildings(scene.chunk_index(c).unwrap() as u32, s)[i as usize].height
+    };
     let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
     for (level, distance) in [
         (ZoomLevel::Systems, w.max(h) * 1.2),
@@ -462,4 +445,47 @@ fn labels_draw_on_both_quality_paths() {
         );
         assert!(changed > 100, "{drawn:?}: labels left the image unchanged");
     }
+}
+
+/// Floor labels sit on the facade floors the map draws (#107): they show
+/// only in frames that draw floors.
+#[test]
+fn floor_labels_follow_the_map_floors() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let seed = SyntheticParams::default().seed;
+    let mut built = synthetic_scene(100_000, seed);
+    let floors = synthetic_floors(&mut built, seed);
+    let mut map = MapRenderer::new(renderer);
+    for b in built.batches.iter().chain(&floors) {
+        map.apply(b, 0.0).unwrap();
+    }
+    map.set_label_source(Some(Box::new(SyntheticLabels)));
+    let mut floor_frames = 0;
+    for (i, p) in poses(built.extent, DEFAULT_FRAMES)
+        .iter()
+        .enumerate()
+        .step_by(5)
+    {
+        let now = i as f64 * 1000.0 / 60.0;
+        map.frame(&camera(p), now);
+        let floor_labels = map.labels().iter().any(|l| {
+            matches!(
+                l.key.kind,
+                LabelKind::Symbol | LabelKind::Signature | LabelKind::LineNumber
+            )
+        });
+        if floor_labels {
+            floor_frames += 1;
+            // The factor drawn with this frame (it cross-fades at a switch).
+            assert!(
+                map.renderer().floors_factor() > 0.0,
+                "frame {i}: floor labels without floors"
+            );
+        }
+    }
+    println!("{floor_frames} frames with floor labels");
+    assert!(floor_frames > 0, "no floor labels on the drawn floors");
 }

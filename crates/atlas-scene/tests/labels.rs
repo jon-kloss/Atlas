@@ -48,8 +48,8 @@ fn matrix(c: &Cam) -> [[f64; 4]; 4] {
     .to_cols_array_2d()
 }
 
-fn own_height(scene: &SceneData) -> impl Fn(Shape, u32) -> f32 + '_ {
-    |s, i| scene.buildings[s.index()][i as usize].height
+fn own_height(scene: &SceneData) -> impl Fn(u32, Shape, u32) -> f32 + '_ {
+    |c, s, i| scene.buildings(scene.chunk_index(c).unwrap() as u32, s)[i as usize].height
 }
 
 fn ms(i: usize) -> f64 {
@@ -573,7 +573,7 @@ fn floor_labels_follow_the_drawn_floors() {
     let sel = select(scene, &view, Caps::default(), &LodParams::default(), None);
     let height = own_height(scene);
     // Three bands per building, the middle one a gap.
-    let drawn = |_: Shape, _: u32, out: &mut Vec<Floor>| {
+    let drawn = |_: u32, _: Shape, _: u32, out: &mut Vec<Floor>| {
         out.extend([
             Floor {
                 top: 0.0,
