@@ -217,3 +217,84 @@ fn unwritable_out_fails_before_the_run() {
     assert!(!String::from_utf8_lossy(&o.stdout).contains("wrote"));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+fn fixture_repo(tag: &str) -> std::path::PathBuf {
+    let d = temp_dir(tag);
+    std::fs::create_dir_all(d.join("src")).unwrap();
+    std::fs::write(d.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(d.join("src/b.rs"), "fn b() {}\nfn c() {}\n").unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(&d)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "one"]);
+    d
+}
+
+#[test]
+fn layout_determinism_smoke_passes_and_writes_a_report() {
+    let repo = fixture_repo("ld-repo");
+    let out = temp_dir("ld-out");
+    let status = bin()
+        .args(["layout-determinism", "--host-label", "test", "--repo"])
+        .arg(&repo)
+        .args(["--threads-a", "1", "--threads-b", "2", "--out"])
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let text = std::fs::read_to_string(out.join(format!(
+        "test-layout-determinism-{}.json",
+        repo.file_name().unwrap().to_string_lossy().to_lowercase()
+    )))
+    .unwrap();
+    let r: Report = serde_json::from_str(&text).unwrap();
+    assert_eq!(r.schema_version, SCHEMA_VERSION);
+    let m = |id: &str| r.measurements.iter().find(|m| m.id == id).unwrap();
+    assert_eq!(m("lock_identical").value, 1.0);
+    assert!(m("plots").value >= 2.0);
+    assert_eq!(r.params["lock_blake3"].as_str().unwrap().len(), 64);
+    assert!(!text.contains(&repo.to_string_lossy().into_owned()));
+}
+
+#[test]
+fn layout_determinism_exits_non_zero_on_a_difference() {
+    let repo = fixture_repo("ld-bad-repo");
+    let out = temp_dir("ld-bad-out");
+    let status = bin()
+        .env("ATLAS_LAYOUT_DETERMINISM_PERTURB", "1")
+        .args(["layout-determinism", "--host-label", "test", "--repo"])
+        .arg(&repo)
+        .arg("--out")
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    let text = std::fs::read_to_string(out.join(format!(
+        "test-layout-determinism-{}.json",
+        repo.file_name().unwrap().to_string_lossy().to_lowercase()
+    )))
+    .unwrap();
+    assert!(text.contains("\"fail\""));
+}
+
+#[test]
+fn layout_determinism_needs_a_repo() {
+    let out = temp_dir("ld-norepo");
+    let status = bin()
+        .args(["layout-determinism", "--host-label", "test", "--out"])
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(!status.success());
+}

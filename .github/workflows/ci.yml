@@ -70,6 +70,8 @@ jobs:
       # Smoke test only: the cold index driver (#79) over this repository into a
       # temporary store. Prints events, summary, index size and peak memory.
       - run: cargo run --locked --release -p atlas-index --example index -- .
+      # Smoke test: two cold runs over this repository must give one lock (exits non-zero if not).
+      - run: cargo run --locked --release -p atlas-bench -- layout-determinism --host-label ci --repo . --out target/reports
       # Smoke test only: `atlas index` over this repository into a temporary cache.
       - run: cargo run --locked --release -p atlas-cli -- index . --cache-dir target/atlas-cache --json
       # Smoke test only: a small city offscreen. Says "skipped: no adapter" where

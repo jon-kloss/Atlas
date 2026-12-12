@@ -45,3 +45,29 @@ fn scenes_match_their_references() {
         out.join("failures").display()
     );
 }
+
+/// The scenes drawn at a moment in time use an injected clock, never wall
+/// time: drawn twice, each is byte-identical (#117).
+#[test]
+fn moment_scenes_draw_identically_twice() {
+    use atlas_shots::scenes::{Moment, open_renderer, shoot};
+    let moments: Vec<_> = SCENES
+        .iter()
+        .filter(|s| !matches!(s.moment, Moment::Settled))
+        .copied()
+        .collect();
+    assert!(!moments.is_empty());
+    let Some(renderer) = open_renderer().unwrap_or_else(|e| panic!("{e}")) else {
+        println!("skipped: no adapter");
+        return;
+    };
+    let (a, renderer) = shoot(renderer, &moments).unwrap_or_else(|e| panic!("{e}"));
+    let (b, _) = shoot(renderer, &moments).unwrap_or_else(|e| panic!("{e}"));
+    for (x, y) in a.iter().zip(&b) {
+        assert!(
+            x.image.rgb == y.image.rgb,
+            "{} differs between runs",
+            x.scene.name
+        );
+    }
+}
