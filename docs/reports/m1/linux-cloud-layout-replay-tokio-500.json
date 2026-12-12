@@ -1,0 +1,285 @@
+{
+  "schema_version": 2,
+  "atlas_commit": "33af623815ccae88fd94b346180463f80c947c74",
+  "suite": "layout-replay",
+  "host_label": "linux-cloud",
+  "started_utc": "2026-12-12T05:33:40Z",
+  "host": {
+    "os_name": "Ubuntu",
+    "os_version": "Linux (Ubuntu 24.04)",
+    "kernel": "6.18.44-fc-v1607",
+    "arch": "x86_64",
+    "cpu_brand": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "physical_cores": 4,
+    "logical_cores": 4,
+    "memory_bytes": 16868577280
+  },
+  "gpu": null,
+  "params": {
+    "commits": 500,
+    "extent_end": [
+      176,
+      144
+    ],
+    "extent_start": [
+      157,
+      144
+    ],
+    "files_end": 886,
+    "files_older_than_history": 0,
+    "files_start": 796,
+    "head": "b53b2001ed2ccfd9b87e32a0c6da1a1eebdc80b8",
+    "history_commits": 4194,
+    "repo": "tokio",
+    "skipped_at_start": {
+      "ignore_files": 0,
+      "submodules": 0,
+      "walk_rules": 0
+    },
+    "start": "94b6df699b566bcbff909e24f08b17416f8e1e52",
+    "unit_change_commits": [],
+    "window": 100,
+    "worst_every_move_window": {
+      "end_commit": 100,
+      "end_sha": "0a3e3862697d902cffd729506cb28f6007c204d1",
+      "moved": 0,
+      "plots_at_start": 796,
+      "start_commit": 0,
+      "start_sha": "94b6df699b566bcbff909e24f08b17416f8e1e52",
+      "top_commits": []
+    },
+    "worst_gate_window": {
+      "end_commit": 100,
+      "end_sha": "0a3e3862697d902cffd729506cb28f6007c204d1",
+      "moved": 0,
+      "plots_at_start": 796,
+      "start_commit": 0,
+      "start_sha": "94b6df699b566bcbff909e24f08b17416f8e1e52",
+      "top_commits": []
+    }
+  },
+  "measurements": [
+    {
+      "id": "gate_windows_over_budget",
+      "unit": "count",
+      "value": 0.0,
+      "budget": {
+        "limit": 0.0,
+        "comparison": "le",
+        "source": "SDD 20 and 23.3, decision 0030: under 2% of plots moved in every window of 100 commits, files the commits move to another directory left out"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "gate_max_moved_pct",
+      "unit": "%",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "every_move_max_moved_pct",
+      "unit": "%",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "every_move_windows_over_budget",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "cumulative_max_moved_pct",
+      "unit": "%",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "windows",
+      "unit": "count",
+      "value": 401.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "commits",
+      "unit": "count",
+      "value": 500.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "plots_start",
+      "unit": "count",
+      "value": 796.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "plots_end",
+      "unit": "count",
+      "value": 886.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "directory_moves",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "plan_moves",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "units_deferred",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "unit_change_commits",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "files_added",
+      "unit": "count",
+      "value": 95.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "files_removed",
+      "unit": "count",
+      "value": 5.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "file_moves",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "bucket_changes_in_place",
+      "unit": "count",
+      "value": 5.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "containers_added",
+      "unit": "count",
+      "value": 9.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "containers_relocated",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "containers_grown",
+      "unit": "count",
+      "value": 4.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "city_growth_commits",
+      "unit": "count",
+      "value": 3.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "wasted_start_pct",
+      "unit": "%",
+      "value": 38.911004953998585,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "wasted_end_pct",
+      "unit": "%",
+      "value": 36.96732954545455,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "wasted_max_pct",
+      "unit": "%",
+      "value": 39.433396464646464,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "invariants_ok",
+      "unit": "bool",
+      "value": 1.0,
+      "budget": {
+        "limit": 1.0,
+        "comparison": "ge",
+        "source": "#88: the final layout passes the invariants"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "wall_s",
+      "unit": "s",
+      "value": 11.57740834,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    }
+  ],
+  "notes": [
+    "Gate share: files present at both ends of a 100-commit window whose plot moved, leaving out files a commit of the window moved to another directory (decision 0030), over plots at the window start. Budget: under 2% in every window; `gate_windows_over_budget` must be 0. The every-move share counts every move.",
+    "Deterministic: the same checkout, history depth and Atlas commit give the same numbers on every machine; only wall_s depends on the machine. First-commit times depend on how much history was fetched (history_commits).",
+    "District plan as surveyed (issue #96 assumption): a unit stays while files remain under its folder; a new unit joins the plan only over a new folder. A unit that appears over files already placed is deferred to a re-survey and counted in units_deferred.",
+    "Plan moves: files whose container changed because a unit appeared or went while their folder did not. The engine counts them as moves to another directory, so they are left out of the gate share; they are counted and listed here."
+  ]
+}
