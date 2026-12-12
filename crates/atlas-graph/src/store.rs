@@ -64,6 +64,14 @@ impl Store {
         Ok(Store { conn })
     }
 
+    /// `PRAGMA data_version`: changes when another connection commits to the
+    /// file, so a reader can poll it cheaply to learn the writer wrote.
+    pub fn data_version(&self) -> Result<i64> {
+        self.conn
+            .query_row("PRAGMA data_version", [], |r| r.get(0))
+            .map_err(db_err)
+    }
+
     /// A fresh in-memory store with the schema.
     pub fn in_memory() -> Result<Store> {
         let conn = Connection::open_in_memory().map_err(db_err)?;
@@ -83,7 +91,7 @@ impl Store {
     }
 }
 
-fn make_private_dir(dir: &Path) -> Result<()> {
+pub(crate) fn make_private_dir(dir: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
