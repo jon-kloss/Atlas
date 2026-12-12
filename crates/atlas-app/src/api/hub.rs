@@ -2,17 +2,18 @@
 //!
 //! A single hub thread owns the sequence counter and the subscribed
 //! channels, so every subscriber sees events in `seq` order and a snapshot
-//! is taken between two events, never in the middle of one.
+//! is taken between two events, never in the middle of one. The hub keeps
+//! the published snapshot (#124): it applies each event to it as it stamps
+//! the `seq`, so a snapshot is exactly the state after its `seq`.
 //! [`EventHub::publish`] only queues the event on an unbounded channel: it
 //! never waits, so the main thread (render and input) may call it (SDD
 //! 18.6, decision 0025).
 
 use std::io;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread;
 
-use atlas_api::{ApiError, ApiEvent, Backend, Envelope, ErrorCode, Snapshot};
+use atlas_api::{ApiError, ApiEvent, Envelope, ErrorCode, Snapshot};
 use tauri::ipc::Channel;
 
 /// Something an [`Envelope`] can be sent to: a Tauri channel in the app, a
@@ -47,13 +48,13 @@ pub struct EventHub {
 }
 
 impl EventHub {
-    /// Starts the hub thread. `backend` answers snapshots; their `seq` is
-    /// set by the hub.
-    pub fn spawn(backend: Arc<dyn Backend>) -> io::Result<EventHub> {
+    /// Starts the hub thread with `initial` as the published snapshot (its
+    /// `seq` is ignored: the first event is 1).
+    pub fn spawn(initial: Snapshot) -> io::Result<EventHub> {
         let (tx, rx) = mpsc::channel();
         thread::Builder::new()
             .name("atlas-api-hub".into())
-            .spawn(move || run(backend.as_ref(), rx))?;
+            .spawn(move || run(initial, rx))?;
         Ok(EventHub { tx })
     }
 
@@ -104,45 +105,44 @@ fn stopped() -> ApiError {
     ApiError::new(ErrorCode::Internal, "the event hub has stopped")
 }
 
-fn run(backend: &dyn Backend, rx: Receiver<Msg>) {
+fn run(mut published: Snapshot, rx: Receiver<Msg>) {
     let mut seq: u32 = 0;
+    published.seq = seq;
     let mut sinks: Vec<(String, Box<dyn Sink>)> = Vec::new();
-    let snapshot = |seq: u32| {
-        backend.get_snapshot().map(|mut s| {
-            s.seq = seq;
-            s
-        })
-    };
     for msg in rx {
         match msg {
             Msg::Publish(event) => {
                 seq = seq.wrapping_add(1);
+                published.apply(&event);
+                published.seq = seq;
                 let envelope = Envelope { seq, event };
+                // A webview that has gone (reload, layout change) fails here
+                // once and is dropped: no log per frame.
                 sinks.retain(|(_, s)| s.send(envelope.clone()));
             }
             Msg::Subscribe(key, sink, reply) => {
                 // The webview's earlier stream (before a reload) ends here.
                 sinks.retain(|(k, _)| *k != key);
-                let answer = snapshot(seq).and_then(|snap| {
-                    seq = seq.wrapping_add(1);
-                    let hello = Envelope {
-                        seq,
-                        event: ApiEvent::Hello { seq: snap.seq },
-                    };
-                    if sink.send(hello) {
-                        sinks.push((key, sink));
-                        Ok(snap)
-                    } else {
-                        Err(ApiError::new(
-                            ErrorCode::Busy,
-                            "the event channel closed during subscribe; subscribe again",
-                        ))
-                    }
-                });
+                let snap = published.clone();
+                seq = seq.wrapping_add(1);
+                published.seq = seq;
+                let hello = Envelope {
+                    seq,
+                    event: ApiEvent::Hello { seq: snap.seq },
+                };
+                let answer = if sink.send(hello) {
+                    sinks.push((key, sink));
+                    Ok(snap)
+                } else {
+                    Err(ApiError::new(
+                        ErrorCode::Busy,
+                        "the event channel closed during subscribe; subscribe again",
+                    ))
+                };
                 let _ = reply.send(answer);
             }
             Msg::Snapshot(reply) => {
-                let _ = reply.send(snapshot(seq));
+                let _ = reply.send(Ok(published.clone()));
             }
             Msg::Flush(reply) => {
                 let _ = reply.send(());
@@ -154,15 +154,8 @@ fn run(backend: &dyn Backend, rx: Receiver<Msg>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
-
-    struct Empty;
-    impl Backend for Empty {
-        fn get_snapshot(&self) -> Result<Snapshot, ApiError> {
-            Ok(Snapshot::default())
-        }
-    }
+    use std::sync::{Arc, Mutex};
 
     type Log = Arc<Mutex<Vec<Envelope>>>;
 
@@ -194,7 +187,7 @@ mod tests {
     }
 
     fn hub() -> EventHub {
-        EventHub::spawn(Arc::new(Empty)).unwrap()
+        EventHub::spawn(Snapshot::default()).unwrap()
     }
 
     fn hello(seq: u32, snap: u32) -> Envelope {
@@ -263,22 +256,34 @@ mod tests {
     }
 
     #[test]
-    fn backend_errors_reach_the_caller_and_register_nothing() {
-        struct Failing;
-        impl Backend for Failing {
-            fn get_snapshot(&self) -> Result<Snapshot, ApiError> {
-                Err(ApiError::new(ErrorCode::NoRepository, "none"))
-            }
-        }
-        let hub = EventHub::spawn(Arc::new(Failing)).unwrap();
+    fn the_snapshot_is_the_state_after_its_seq() {
+        use atlas_api::{LensId, Theme};
+        let hub = EventHub::spawn(Snapshot {
+            seq: 99,
+            theme: Theme::Blueprint,
+            ..Snapshot::default()
+        })
+        .unwrap();
+        let first = hub.snapshot().unwrap();
+        assert_eq!(first.seq, 0);
+        assert_eq!(first.theme, Theme::Blueprint);
+        hub.publish(ApiEvent::LensChanged { lens: LensId::Size });
         let (a, log_a, _) = recorder();
-        assert_eq!(
-            hub.subscribe("a", a).unwrap_err().code,
-            ErrorCode::NoRepository
-        );
-        hub.publish(ApiEvent::Hello { seq: 1 });
+        let snap = hub.subscribe("a", a).unwrap();
+        assert_eq!(snap.seq, 1);
+        assert_eq!(snap.lens, LensId::Size);
+        hub.publish(ApiEvent::LensChanged {
+            lens: LensId::Structure,
+        });
         hub.flush();
-        assert!(log_a.lock().unwrap().is_empty());
+        // The mirror: the snapshot plus every later event.
+        let mut mirror = snap.clone();
+        for e in log_a.lock().unwrap().iter().filter(|e| e.seq > snap.seq) {
+            mirror.apply(&e.event);
+            mirror.seq = e.seq;
+        }
+        assert_eq!(mirror, hub.snapshot().unwrap());
+        assert_eq!(mirror.seq, 3);
     }
 
     #[test]

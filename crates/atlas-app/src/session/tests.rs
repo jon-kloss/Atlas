@@ -1,0 +1,335 @@
+//! The session against a real event hub: commands, coalescing, idle and the
+//! shared fixture read by the web reducer's test.
+
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use atlas_api::{
+    ApiError, ApiEvent, CameraSummary, Envelope, ErrorCode, LensId, MapMode, NodeId, NodeKind,
+    NodeRef, Snapshot, Theme,
+};
+use serde::{Deserialize, Serialize};
+
+use super::*;
+use crate::api::{EventHub, Sink, spawn_hub};
+
+type Log = Arc<Mutex<Vec<Envelope>>>;
+
+struct Recorder(Log);
+impl Sink for Recorder {
+    fn send(&self, e: Envelope) -> bool {
+        self.0.lock().unwrap().push(e);
+        true
+    }
+}
+
+fn subscribe(hub: &EventHub, key: &str) -> (Snapshot, Log) {
+    let log = Log::default();
+    let snap = hub.subscribe(key, Recorder(log.clone())).unwrap();
+    (snap, log)
+}
+
+/// The snapshot with every later event applied: what a webview's store
+/// holds.
+fn mirror(snap: &Snapshot, log: &Log) -> Snapshot {
+    let mut m = snap.clone();
+    for e in log.lock().unwrap().iter().filter(|e| e.seq > snap.seq) {
+        m.apply(&e.event);
+        m.seq = e.seq;
+    }
+    m
+}
+
+/// Ids 1 to 99 exist; the node is named after its id.
+struct Fake;
+impl NodeLookup for Fake {
+    fn node(&self, id: atlas_core::NodeId) -> Result<NodeRef, ApiError> {
+        if (1..100).contains(&id.0) {
+            Ok(NodeRef {
+                id: id.into(),
+                kind: NodeKind::File,
+                name: format!("file{}.rs", id.0),
+                path: Some(format!("src/file{}.rs", id.0)),
+            })
+        } else {
+            Err(ApiError::new(ErrorCode::NotFound, "no such node"))
+        }
+    }
+}
+
+fn id(n: u64) -> NodeId {
+    atlas_core::NodeId(n).into()
+}
+
+fn session() -> (Session, SessionHandle, EventHub) {
+    let hub = spawn_hub().unwrap();
+    let (mut s, h) = Session::new(hub.clone(), Arc::new(|| {}));
+    s.set_lookup(Box::new(Fake));
+    (s, h, hub)
+}
+
+/// Runs `command` through the handle on another thread while this thread
+/// plays the main thread.
+fn call(
+    session: &mut Session,
+    handle: &SessionHandle,
+    command: SessionCommand,
+) -> Result<(), ApiError> {
+    let h = handle.clone();
+    let caller = thread::spawn(move || h.call(command));
+    while !caller.is_finished() {
+        session.drain();
+        thread::yield_now();
+    }
+    caller.join().unwrap()
+}
+
+fn events(hub: &EventHub, log: &Log) -> Vec<ApiEvent> {
+    hub.flush();
+    log.lock()
+        .unwrap()
+        .iter()
+        .filter(|e| !matches!(e.event, ApiEvent::Hello { .. }))
+        .map(|e| e.event.clone())
+        .collect()
+}
+
+#[test]
+fn each_command_changes_the_snapshot_once() {
+    let (mut s, h, hub) = session();
+    let (_, log) = subscribe(&hub, "main");
+    let cases: Vec<(SessionCommand, ApiEvent)> = vec![
+        (
+            SessionCommand::Select(id(7)),
+            ApiEvent::SelectionChanged {
+                selection: Some(Fake.node(atlas_core::NodeId(7)).unwrap()),
+            },
+        ),
+        (
+            SessionCommand::ClearSelection,
+            ApiEvent::SelectionChanged { selection: None },
+        ),
+        (
+            SessionCommand::SetLens(LensId::Size),
+            ApiEvent::LensChanged { lens: LensId::Size },
+        ),
+        (
+            SessionCommand::SetMode(MapMode::TwoD),
+            ApiEvent::ModeChanged {
+                mode: MapMode::TwoD,
+            },
+        ),
+        (
+            SessionCommand::SetTheme(Theme::Blueprint),
+            ApiEvent::ThemeChanged {
+                theme: Theme::Blueprint,
+            },
+        ),
+    ];
+    for (command, event) in cases {
+        let before = events(&hub, &log).len();
+        call(&mut s, &h, command.clone()).unwrap();
+        // The same command again: no change, no event.
+        call(&mut s, &h, command.clone()).unwrap();
+        let after = events(&hub, &log);
+        assert_eq!(after[before..], [event], "{command:?}");
+    }
+    let snap = hub.snapshot().unwrap();
+    assert_eq!(snap.selection, None);
+    assert_eq!(snap.lens, LensId::Size);
+    assert_eq!(snap.mode, MapMode::TwoD);
+    assert_eq!(snap.theme, Theme::Blueprint);
+    assert_eq!(s.published(), 5);
+}
+
+#[test]
+fn select_refuses_unknown_and_malformed_ids() {
+    let (mut s, h, hub) = session();
+    let (_, log) = subscribe(&hub, "main");
+    let err = call(&mut s, &h, SessionCommand::Select(id(500))).unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+    let err = call(&mut s, &h, SessionCommand::Select(NodeId("x".into()))).unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+    assert!(events(&hub, &log).is_empty());
+}
+
+#[test]
+fn without_a_repository_select_fails_and_the_rest_works() {
+    let hub = spawn_hub().unwrap();
+    let (mut s, h) = Session::new(hub.clone(), Arc::new(|| {}));
+    let err = call(&mut s, &h, SessionCommand::Select(id(1))).unwrap_err();
+    assert_eq!(err.code, ErrorCode::NoRepository);
+    call(&mut s, &h, SessionCommand::SetLens(LensId::Size)).unwrap();
+    assert_eq!(hub.snapshot().unwrap().lens, LensId::Size);
+}
+
+#[test]
+fn a_command_wakes_the_main_thread_and_marks_a_change() {
+    let hub = spawn_hub().unwrap();
+    let (wake_tx, wake_rx) = mpsc::channel();
+    let wake_tx = Mutex::new(wake_tx);
+    let (mut s, h) = Session::new(
+        hub,
+        Arc::new(move || {
+            let _ = wake_tx.lock().unwrap().send(());
+        }),
+    );
+    let caller = thread::spawn(move || h.call(SessionCommand::SetMode(MapMode::TwoD)));
+    // The main thread sleeps until woken, then drains once.
+    wake_rx.recv().unwrap();
+    assert!(s.drain(), "a changed value marks the frame dirty");
+    caller.join().unwrap().unwrap();
+    assert!(!s.drain(), "nothing queued, nothing changed");
+}
+
+#[test]
+fn two_subscribers_converge() {
+    let (mut s, h, hub) = session();
+    let (snap_a, log_a) = subscribe(&hub, "rail");
+    call(&mut s, &h, SessionCommand::SetLens(LensId::Size)).unwrap();
+    call(&mut s, &h, SessionCommand::Select(id(3))).unwrap();
+    // The second webview subscribes half-way.
+    let (snap_b, log_b) = subscribe(&hub, "inspector");
+    call(&mut s, &h, SessionCommand::SetTheme(Theme::Blueprint)).unwrap();
+    s.camera(
+        CameraSummary {
+            centre: [5.0, 6.0],
+            ..CameraSummary::default()
+        },
+        0.0,
+    );
+    call(&mut s, &h, SessionCommand::ClearSelection).unwrap();
+    hub.flush();
+    let fin = hub.snapshot().unwrap();
+    assert_eq!(mirror(&snap_a, &log_a), fin);
+    assert_eq!(mirror(&snap_b, &log_b), fin);
+    assert_eq!(fin.camera.centre, [5.0, 6.0]);
+}
+
+#[test]
+fn a_still_camera_publishes_nothing_and_asks_for_no_frames() {
+    let (mut s, _h, hub) = session();
+    let (_, log) = subscribe(&hub, "main");
+    let still = CameraSummary {
+        centre: [10.0, 10.0],
+        ..CameraSummary::default()
+    };
+    s.camera(still, 0.0);
+    assert_eq!(events(&hub, &log).len(), 1, "the first position");
+    // Two seconds of frames at 60 Hz with nothing moving, on a fake clock.
+    let mut wants = 0;
+    for frame in 1..=120 {
+        s.drain();
+        s.camera(still, frame as f64 * 1000.0 / 60.0);
+        wants += usize::from(s.wants_frame());
+    }
+    assert_eq!(events(&hub, &log).len(), 1, "no event while still");
+    assert_eq!(wants, 0, "the event loop may sleep");
+}
+
+#[test]
+fn camera_events_stay_under_30_a_second_and_end_on_the_last_position() {
+    let (mut s, _h, hub) = session();
+    let (_, log) = subscribe(&hub, "main");
+    // A camera that moves every frame at 240 Hz for two seconds.
+    let frames = 480;
+    let at = |n: u32| CameraSummary {
+        centre: [f64::from(n), 0.0],
+        ..CameraSummary::default()
+    };
+    for n in 0..frames {
+        s.camera(at(n), f64::from(n) * 1000.0 / 240.0);
+    }
+    let sent = events(&hub, &log).len();
+    assert!(sent <= 2 * 30 + 1, "{sent} camera events in two seconds");
+    // Frames 4.2 ms apart: one every ninth frame, about 27 a second.
+    assert!(
+        sent >= 2 * 25,
+        "{sent}: the rate limit should not starve it"
+    );
+    // The last move was held back: the loop comes back once and sends it.
+    assert!(s.wants_frame());
+    s.camera(at(frames - 1), 2100.0);
+    assert!(!s.wants_frame());
+    assert_eq!(hub.snapshot().unwrap().camera, at(frames - 1));
+}
+
+/// The shared fixture: a snapshot, the envelopes that follow it, and the
+/// snapshot after them. `ui/src/state/reduce.test.ts` feeds the same file
+/// to the web reducer.
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+struct Fixture {
+    /// Rust's default snapshot: the web store's `EMPTY_SNAPSHOT`.
+    default: Snapshot,
+    snapshot: Snapshot,
+    envelopes: Vec<Envelope>,
+    #[serde(rename = "final")]
+    last: Snapshot,
+}
+
+fn fixture_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/state/fixture.json")
+}
+
+fn generate_fixture() -> Fixture {
+    let (mut s, h, hub) = session();
+    // Something happens before the page subscribes.
+    call(&mut s, &h, SessionCommand::SetLens(LensId::Size)).unwrap();
+    let (snapshot, log) = subscribe(&hub, "main");
+    call(&mut s, &h, SessionCommand::Select(id(42))).unwrap();
+    call(&mut s, &h, SessionCommand::SetMode(MapMode::TwoD)).unwrap();
+    s.camera(
+        CameraSummary {
+            centre: [12.5, -3.0],
+            heading: 0.5,
+            tilt: 0.25,
+            frame: [[0.0, 0.0], [25.0, 0.0], [25.0, -6.0], [0.0, -6.0]],
+        },
+        0.0,
+    );
+    let event = s
+        .state
+        .set_hover(Some(Fake.node(atlas_core::NodeId(9)).unwrap()));
+    s.publish(event);
+    let event = s.state.set_low_power(true);
+    s.publish(event);
+    call(&mut s, &h, SessionCommand::SetTheme(Theme::Blueprint)).unwrap();
+    call(&mut s, &h, SessionCommand::SetLens(LensId::Structure)).unwrap();
+    call(&mut s, &h, SessionCommand::ClearSelection).unwrap();
+    call(&mut s, &h, SessionCommand::Select(id(43))).unwrap();
+    hub.flush();
+    let envelopes = log.lock().unwrap().clone();
+    Fixture {
+        default: Snapshot::default(),
+        snapshot,
+        envelopes,
+        last: hub.snapshot().unwrap(),
+    }
+}
+
+/// Fails when the committed fixture is not what Rust generates. Regenerate
+/// with `ATLAS_WRITE_FIXTURE=1 cargo test -p atlas-app --lib session`.
+#[test]
+fn shared_fixture_is_fresh_and_consistent() {
+    let fresh = generate_fixture();
+    assert_eq!(
+        mirror(
+            &fresh.snapshot,
+            &Arc::new(Mutex::new(fresh.envelopes.clone()))
+        ),
+        fresh.last
+    );
+    let text = serde_json::to_string_pretty(&fresh).unwrap() + "\n";
+    let path = fixture_path();
+    if std::env::var_os("ATLAS_WRITE_FIXTURE").is_some() {
+        std::fs::write(&path, &text).unwrap();
+    }
+    let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        committed == text,
+        "ui/src/state/fixture.json is stale or missing. Regenerate it with\n\n    \
+         ATLAS_WRITE_FIXTURE=1 cargo test -p atlas-app --lib session\n\nand commit the result."
+    );
+}

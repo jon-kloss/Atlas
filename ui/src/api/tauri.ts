@@ -15,5 +15,20 @@ export function createTauriBackend(): ApiBackend {
       channel.onmessage = onEnvelope;
       return unwrap(await commands.subscribe(channel));
     },
+    async select(id) {
+      unwrap(await commands.select(id));
+    },
+    async clearSelection() {
+      unwrap(await commands.clearSelection());
+    },
+    async setLens(lens) {
+      unwrap(await commands.setLens(lens));
+    },
+    async setMode(mode) {
+      unwrap(await commands.setMode(mode));
+    },
+    async setTheme(theme) {
+      unwrap(await commands.setTheme(theme));
+    },
   };
 }

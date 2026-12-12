@@ -1,0 +1,175 @@
+//! Session state in Rust (#124, SDD 18.8): selection, hover, location,
+//! camera summary, lens, 2D or 3D mode, theme and index state.
+//!
+//! - [`SessionState`] is the one true copy, owned by the main thread.
+//! - The event hub keeps the published [`atlas_api::Snapshot`]: it applies
+//!   each event as it stamps the `seq`, so `get_snapshot` and `subscribe`
+//!   answer from the hub thread and never wait for the main thread.
+//! - Commands from the interface reach the main thread through
+//!   [`SessionHandle`]; [`Session::drain`] applies them at the start of a
+//!   frame and publishes one event per changed field.
+//!
+//! What a change does to the map (lens colours, 2D, theme) is wired by
+//! #125, #129 and #131; this module only holds and publishes the state.
+
+pub mod camera;
+pub mod command;
+pub mod state;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::mpsc::Receiver;
+
+use atlas_api::{ApiError, ApiEvent, CameraSummary, ErrorCode, NodeId, NodeRef};
+
+use crate::api::EventHub;
+pub use camera::{CameraThrottle, MAX_CAMERA_HZ};
+pub use command::{SessionCommand, SessionHandle, Waker};
+pub use state::SessionState;
+
+/// Turns a node id into the node the interface names. The index pipeline
+/// (#125) installs one with [`Session::set_lookup`].
+pub trait NodeLookup: Send {
+    fn node(&self, id: atlas_core::NodeId) -> Result<NodeRef, ApiError>;
+}
+
+/// The lookup while no repository is open: every id fails.
+pub struct NoRepository;
+
+impl NodeLookup for NoRepository {
+    fn node(&self, _id: atlas_core::NodeId) -> Result<NodeRef, ApiError> {
+        Err(ApiError::new(
+            ErrorCode::NoRepository,
+            "no repository is open",
+        ))
+    }
+}
+
+/// The main thread's end: the state, the command queue and the hub.
+pub struct Session {
+    state: SessionState,
+    commands: Receiver<command::Pending>,
+    hub: EventHub,
+    lookup: Box<dyn NodeLookup>,
+    camera: CameraThrottle,
+    /// Events published, for tests and diagnostics.
+    published: u64,
+}
+
+impl Session {
+    /// A session whose initial state is the default snapshot, the one
+    /// [`crate::api::spawn_hub`] starts from. Returns the handle for
+    /// Tauri's state; `wake` wakes the event loop after each command.
+    pub fn new(hub: EventHub, wake: Waker) -> (Session, SessionHandle) {
+        let (handle, commands) = SessionHandle::new(wake);
+        let session = Session {
+            state: SessionState::default(),
+            commands,
+            hub,
+            lookup: Box::new(NoRepository),
+            camera: CameraThrottle::default(),
+            published: 0,
+        };
+        (session, handle)
+    }
+
+    /// Builds the session for the app: the hub from Tauri's state, a
+    /// waker that posts an empty task to the event loop (as
+    /// `input::wake_main` does), and the handle put in Tauri's state for
+    /// the command wrappers. Call from `setup`, on the main thread.
+    pub fn install<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<Session, ApiError> {
+        use tauri::Manager;
+        let hub = app
+            .try_state::<EventHub>()
+            .map(|h| h.inner().clone())
+            .ok_or_else(|| ApiError::new(ErrorCode::Internal, "no event hub"))?;
+        let waker = app.clone();
+        let (session, handle) = Session::new(
+            hub,
+            std::sync::Arc::new(move || {
+                let _ = waker.run_on_main_thread(|| {});
+            }),
+        );
+        app.manage(handle);
+        Ok(session)
+    }
+
+    pub fn state(&self) -> &SessionState {
+        &self.state
+    }
+
+    /// Events published so far.
+    pub fn published(&self) -> u64 {
+        self.published
+    }
+
+    pub fn set_lookup(&mut self, lookup: Box<dyn NodeLookup>) {
+        self.lookup = lookup;
+    }
+
+    /// Publishes `event` if there is one. Never blocks.
+    pub fn publish(&mut self, event: Option<ApiEvent>) -> bool {
+        match event {
+            Some(e) => {
+                self.hub.publish(e);
+                self.published += 1;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Applies every queued command, publishes their events and answers
+    /// them. Returns whether any state changed (the frame loop marks itself
+    /// dirty). Never waits.
+    pub fn drain(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok((command, reply)) = self.commands.try_recv() {
+            let result = self.apply(command);
+            changed |= matches!(result, Ok(true));
+            // The caller may have timed out and gone: nothing to do then.
+            let _ = reply.send(result.map(|_| ()));
+        }
+        changed
+    }
+
+    fn apply(&mut self, command: SessionCommand) -> Result<bool, ApiError> {
+        let event = match command {
+            SessionCommand::Select(id) => {
+                let id = NodeId::parse(&id)?;
+                let node = self.lookup.node(id)?;
+                self.state.set_selection(Some(node))
+            }
+            SessionCommand::ClearSelection => self.state.set_selection(None),
+            SessionCommand::SetLens(lens) => self.state.set_lens(lens),
+            SessionCommand::SetMode(mode) => self.state.set_mode(mode),
+            SessionCommand::SetTheme(theme) => self.state.set_theme(theme),
+        };
+        Ok(self.publish(event))
+    }
+
+    /// [`Session::camera`] with the summary of the map camera.
+    pub fn map_camera(&mut self, camera: &atlas_render::MapCamera, now_ms: f64) {
+        self.camera(camera::summary(camera), now_ms);
+    }
+
+    /// Called once a frame with the camera as drawn. Publishes
+    /// `cameraChanged` at most [`MAX_CAMERA_HZ`] times a second and only
+    /// when it moved.
+    pub fn camera(&mut self, current: CameraSummary, now_ms: f64) {
+        if self
+            .camera
+            .offer(&self.state.snapshot().camera, &current, now_ms)
+        {
+            let event = self.state.set_camera(current);
+            self.publish(event);
+        }
+    }
+
+    /// A camera change is held back by the rate limit: the event loop must
+    /// come back for it.
+    pub fn wants_frame(&self) -> bool {
+        self.camera.pending()
+    }
+}

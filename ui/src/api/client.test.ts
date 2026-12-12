@@ -84,7 +84,9 @@ test("the empty scenario fails with noRepository", async () => {
 
 test("an unknown scenario falls back to small", async () => {
   const api = createApi(createMockBackend("nope"));
-  assert.deepEqual(await api.getSnapshot(), scenarios.small.snapshot);
+  assert.deepEqual(await api.getSnapshot(), await createMockBackend("small").getSnapshot());
+  // Its subscribe starts from the scenario's snapshot.
+  assert.deepEqual(await api.subscribe(() => {}), scenarios.small.snapshot);
 });
 
 // Only ui/src/api/ and ui/src/input/ may import @tauri-apps/api.
