@@ -1,0 +1,226 @@
+//! Labels on the map (#111): placement time over the scripted path on the
+//! 1,000,000-building city with the bundled fonts measuring, and the map
+//! drawing them within the caps.
+//!
+//! The map test skips without an adapter unless `ATLAS_REQUIRE_ADAPTER=1`.
+
+mod common;
+
+use std::time::Instant;
+
+use atlas_layout::{SyntheticParams, TileTree, generate};
+use atlas_render::labels::FontMeasure;
+use atlas_render::synthetic::synthetic_scene;
+use atlas_render::{
+    MapCamera, MapRenderer, PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions,
+    view_of,
+};
+use atlas_scene::{
+    BUDGET_US_LABELS, Budget, Caps, DEFAULT_FRAMES, Focus, LabelFrame, LabelParams, Labeler,
+    LodParams, SceneData, SceneInput, Selection, Shape, SyntheticLabels, ZoomLevel, ZoomState,
+    opening_level, poses, probe, select, synthetic_input, synthetic_unit_count,
+};
+use glam::DVec2;
+
+fn camera(p: &atlas_scene::CameraPose) -> MapCamera {
+    let mut c = MapCamera {
+        target: DVec2::from(p.target),
+        distance: p.distance,
+        heading: p.heading,
+        tilt: p.tilt,
+        ..MapCamera::default()
+    };
+    c.set_viewport(2560, 1440);
+    c
+}
+
+fn pct(v: &mut [f64], q: f64) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v[((v.len() - 1) as f64 * q).round() as usize]
+}
+
+/// Placement time per frame over the scripted path, 2560 x 1440, with the
+/// clock budget and with no budget at all.
+#[test]
+#[ignore = "timing: run in release"]
+fn placement_p99_under_half_a_millisecond() {
+    let seed = SyntheticParams::default().seed;
+    let city = generate(&SyntheticParams {
+        buildings: 1_000_000,
+        seed,
+        ..SyntheticParams::default()
+    });
+    let files = synthetic_input(&city, seed);
+    let tree = TileTree::build(&city, 64);
+    let scene = SceneData::build(
+        &SceneInput::new(&city, &files, synthetic_unit_count(&city)),
+        tree,
+    );
+    let height = |s: Shape, i: u32| scene.buildings[s.index()][i as usize].height;
+    let lod = LodParams::default();
+    for timed in [true, false] {
+        let mut prev: Option<Selection> = None;
+        let mut zoom = ZoomState::new(opening_level(scene.building_count()));
+        let mut labeler = Labeler::new(LabelParams::default());
+        let mut times = Vec::new();
+        let mut per_level: [(usize, Vec<f64>); 5] = Default::default();
+        let (mut cut, mut empty_cut, mut labels) = (0, 0, 0usize);
+        for (i, p) in poses(city.extent, DEFAULT_FRAMES).iter().enumerate() {
+            let cam = camera(p);
+            let view = view_of(&cam);
+            let sel = select(&scene, &view, Caps::default(), &lod, prev.as_ref());
+            let now_ms = i as f64 * 1000.0 / 60.0;
+            let frame = LabelFrame {
+                scene: &scene,
+                view: &view,
+                view_proj: cam.view_proj_f64().to_cols_array_2d(),
+                selection: &sel,
+                level: zoom.level(),
+                height: &height,
+                focus: Focus::default(),
+                now_ms,
+                version: 1,
+            };
+            let start = Instant::now();
+            let now_us = || start.elapsed().as_micros() as u64;
+            let budget = if timed {
+                Budget::Clock {
+                    now_us: &now_us,
+                    limit_us: BUDGET_US_LABELS,
+                }
+            } else {
+                Budget::Steps(u32::MAX)
+            };
+            let n = labeler
+                .place(&frame, &SyntheticLabels, &FontMeasure, budget)
+                .len();
+            let t = start.elapsed().as_secs_f64() * 1e3;
+            times.push(t);
+            let l = &mut per_level[zoom.level().number() as usize - 1];
+            l.0 += n;
+            l.1.push(t);
+            labels += n;
+            let st = labeler.stats();
+            if st.cut_off {
+                cut += 1;
+                if n == 0 {
+                    empty_cut += 1;
+                }
+            }
+            assert!(n <= 60);
+            let pr = probe(&scene, &view, &sel, height);
+            zoom.update(&pr, now_ms, lod.min_dwell_ms);
+            prev = Some(sel);
+        }
+        let frames = times.len();
+        let p50 = pct(&mut times, 0.5);
+        let p99 = pct(&mut times, 0.99);
+        let max = pct(&mut times, 1.0);
+        println!(
+            "{}: {frames} frames, p50 {p50:.3} ms, p99 {p99:.3} ms, max {max:.3} ms, \
+             {:.1} labels per frame, {cut} frames cut off ({empty_cut} of them empty)",
+            if timed { "0.5 ms budget" } else { "no budget" },
+            labels as f64 / frames as f64,
+        );
+        for (n, (count, t)) in per_level.iter_mut().enumerate() {
+            if t.is_empty() {
+                continue;
+            }
+            let f = t.len();
+            println!(
+                "  {}: {f} frames, {:.1} labels per frame, p50 {:.3} ms, p99 {:.3} ms",
+                ZoomLevel::ALL[n],
+                *count as f64 / f as f64,
+                pct(t, 0.5),
+                pct(t, 0.99)
+            );
+        }
+        if timed {
+            assert!(p99 < 0.5, "p99 {p99:.3} ms");
+            assert_eq!(empty_cut, 0, "a cut-off frame had no labels");
+        }
+    }
+}
+
+fn renderer_or_skip() -> Option<Renderer> {
+    match Renderer::new_blocking(
+        RenderTarget::Offscreen,
+        PhysicalSize::new(256, 144),
+        RendererOptions::default(),
+    ) {
+        Ok(r) => Some(r),
+        Err(e @ (RenderError::NoAdapter(_) | RenderError::RequestDevice(_))) => {
+            if std::env::var("ATLAS_REQUIRE_ADAPTER").as_deref() == Ok("1") {
+                panic!("ATLAS_REQUIRE_ADAPTER=1 but no usable adapter: {e}");
+            }
+            println!("skipped: no adapter ({e})");
+            None
+        }
+        Err(e) => panic!("renderer failed to start: {e}"),
+    }
+}
+
+/// The map places labels for the level in force and draws them as text
+/// within 200 draw calls; fades keep it drawing, then it idles.
+#[test]
+fn map_draws_labels_within_the_caps() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let built = synthetic_scene(100_000, 3);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    map.set_label_source(Some(Box::new(SyntheticLabels)));
+    let caps = Caps::default();
+    let path = poses(built.extent, DEFAULT_FRAMES);
+    let mut levels = std::collections::BTreeSet::new();
+    let mut with_labels = 0;
+    let mut rest = 0;
+    for (i, p) in path.iter().enumerate().step_by(10) {
+        let cam = camera(p);
+        let now = i as f64 * 1000.0 / 60.0;
+        let frame = map.frame(&cam, now);
+        let stats = frame.render;
+        assert!(stats.draw_calls <= caps.draw_calls, "frame {i}: {stats:?}");
+        assert!(frame.selection.draw_calls <= caps.draw_calls - 2);
+        assert!(map.labels().len() <= 60);
+        if !map.labels().is_empty() {
+            with_labels += 1;
+            rest = i;
+            assert!(stats.glyphs > 0, "frame {i}: labels but no glyphs");
+        }
+        if let Some(z) = map.zoom_level() {
+            levels.insert(z);
+        }
+    }
+    println!("levels {levels:?}, {with_labels} frames with labels");
+    assert!(with_labels > 0);
+    assert!(levels.len() >= 3);
+
+    // At rest, with fresh labels: once the fades end, no more frames are
+    // needed.
+    let cam = camera(&path[rest]);
+    map.set_label_source(Some(Box::new(SyntheticLabels)));
+    let t0 = 100_000.0;
+    map.frame(&cam, t0);
+    assert!(!map.labels().is_empty());
+    assert!(map.needs_frame(t0 + 1.0, false), "labels fade in");
+    map.frame(&cam, t0 + 200.0);
+    map.frame(&cam, t0 + 400.0);
+    assert!(!map.needs_frame(t0 + 401.0, false), "idle once faded");
+    // Caller text is kept alongside the labels, and labels can go off.
+    map.draw_text(&[atlas_render::TextItem::new(
+        "fixed",
+        atlas_render::TextAnchor::Screen(glam::Vec2::new(10.0, 20.0)),
+        16.0,
+    )]);
+    let n = map.labels().len();
+    let with = map.frame(&cam, t0 + 500.0).render.glyphs;
+    map.set_label_source(None);
+    let without = map.frame(&cam, t0 + 600.0).render.glyphs;
+    assert_eq!(without, 5, "only the fixed text");
+    assert!(n == 0 || with > without);
+}

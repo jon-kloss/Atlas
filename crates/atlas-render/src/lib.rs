@@ -20,6 +20,11 @@
 //!   from baked multi-channel signed distance field atlases of IBM Plex Sans
 //!   and Mono over the map ([`text`]).
 //!
+//! - Labels (#111): with a label source set
+//!   ([`MapRenderer::set_label_source`]) each frame places the zoom level's
+//!   labels through [`atlas_scene::labels`] and draws them as text
+//!   ([`labels`]).
+//!
 //! - [`Animations`], the one clock every map animation runs from, and
 //!   [`FramePacer`], the frame-rate cap: with nothing moving the loop stops
 //!   drawing (SDD 18.5 "Idle"; [`Renderer::needs_frame`]).
@@ -31,6 +36,7 @@
 mod camera;
 mod clock;
 mod instance;
+pub mod labels;
 mod map;
 mod pacer;
 mod renderer;
