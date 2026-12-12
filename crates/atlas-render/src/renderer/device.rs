@@ -3,8 +3,8 @@
 
 use super::passes::scene::ScenePass;
 use super::target::{
-    OFFSCREEN_FORMAT, SurfaceSource, Target, choose_alpha_mode, choose_surface_format,
-    create_depth, create_offscreen, shared_surface,
+    OFFSCREEN_FORMAT, OFFSCREEN_UNORM_FORMAT, SurfaceSource, Target, choose_alpha_mode,
+    choose_surface_format, create_depth, create_offscreen, shared_surface,
 };
 use super::timing::GpuTimer;
 use super::{PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions};
@@ -21,7 +21,7 @@ impl Renderer {
     ) -> Result<Self, RenderError> {
         let source = match &target {
             RenderTarget::Window(window) => Some(SurfaceSource::Window(window.clone())),
-            RenderTarget::Offscreen => None,
+            RenderTarget::Offscreen | RenderTarget::OffscreenNoSrgbView => None,
             #[cfg(target_arch = "wasm32")]
             RenderTarget::Canvas(canvas) => Some(SurfaceSource::Canvas(canvas.clone())),
         };
@@ -145,8 +145,22 @@ impl Renderer {
                 )
             }
             _ => {
-                let (texture, view) = create_offscreen(&device, size);
-                (Target::Offscreen { texture, view }, OFFSCREEN_FORMAT, None)
+                let format = if matches!(target, RenderTarget::OffscreenNoSrgbView) {
+                    encode_srgb = true;
+                    OFFSCREEN_UNORM_FORMAT
+                } else {
+                    OFFSCREEN_FORMAT
+                };
+                let (texture, view) = create_offscreen(&device, size, format);
+                (
+                    Target::Offscreen {
+                        texture,
+                        view,
+                        format,
+                    },
+                    format,
+                    None,
+                )
             }
         };
 
@@ -175,6 +189,8 @@ impl Renderer {
             buffers: Vec::new(),
             next_generation: 0,
             lens_blend: 0.0,
+            floors_factor: 0.0,
+            theme: crate::Theme::night(),
             gpu_timer,
             frames_drawn: 0,
         })

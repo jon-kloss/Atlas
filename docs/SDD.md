@@ -119,11 +119,11 @@ The repository is drawn as a city: districts hold neighbourhoods, neighbourhoods
 
 | Shape | Kind of file |
 | --- | --- |
-| Tower | Source code |
+| Tower | Source code, including shaders (GLSL, HLSL, WGSL) |
 | Tower with hatched roof | Tests |
 | Hall (low and wide) | Data definitions: schemas, models, migrations |
-| Tile (flat) | Configuration and manifests |
-| Drum (cylinder) | Assets: images, audio, 3D models, scenes, shaders |
+| Tile (flat) | Configuration and manifests, including dependency lists such as `requirements.txt` |
+| Drum (cylinder) | Assets: images, audio, 3D models, scenes |
 | Slab | Documentation |
 | Ghost | Generated or vendored |
 

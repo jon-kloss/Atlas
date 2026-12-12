@@ -33,10 +33,7 @@ export interface BenchConfig {
   readyTimeoutMs?: number;
 }
 
-/** Whether the page runs inside the Tauri shell. */
-export function inShell(): boolean {
-  return "__TAURI_INTERNALS__" in window;
-}
+export { inShell } from "../shell.ts";
 
 /** Tauri `invoke`: a `fetch` to the `ipc:` protocol with the raw record. */
 class IpcTransport implements InputTransport {
