@@ -49,7 +49,7 @@ Each run writes `<host-label>-layout-replay-<repo>-<commits>.json` and prints on
 Per commit, from git objects with nothing checked out (`crates/atlas-bench/src/suites/layout_replay/`):
 
 - **Files**: the files the walk would index. Left out as the walk leaves them out: `.git`, `.atlas`, vendored folders (`skip_dirs`), `[index] ignore` of `.atlas/atlas.toml`, and paths matched by the tree's `.gitignore` and `.ignore` files; submodules. At `HEAD` the replay's file count equals `atlas-walk`'s on the checkout for django (7,016), bevy (3,093) and excalidraw (1,116).
-- **Kind and measure**: `atlas-walk` classification with `.gitattributes`; assets by bytes, every other file by code lines from `atlas-parse` (non-blank lines for files over 2 MB and languages without a grammar); symbolic links measure 0.
+- **Kind and measure**: `atlas-walk` classification with `.gitattributes`; assets by bytes, every other file by code lines from `atlas-parse` (non-blank lines for files over 2 MB and languages without a grammar); symbolic links measure 0. A Git LFS pointer is an asset of the size it names, as the walk reads it (#69).
 - **Identity**: `atlas_core::identity::assign_files` with git's renames (50% similarity) and BLAKE3 content hashes.
 - **District plan**: `atlas_walk::discover_units` and `atlas_layout::plan_tree` each commit. The plan stays as surveyed (the issue's assumption): a unit stays while files remain under its folder; a new unit joins only over a new folder; a unit that appears over files already placed, or whose arrival would regroup the plan (SDD 4.1: one unit, or more than 24), is deferred to a re-survey (`units_deferred`).
 - **Changes**: the two plans are compared and the difference applied with `Replay::step` (annex and hold, decision 0030).
@@ -67,6 +67,7 @@ The suite has its own per-commit pipeline and does not use `atlas-index` (#79). 
 - **Unit ids.** The suite uses `NodeId::derive(root, "", Unit)` and does not follow a unit folder that moves (`assign_containers` rule 2).
 - **Bytes.** The suite reads stored blob bytes, with no line-ending conversion and no filters. The indexer reads the files on disk.
 - **First-commit times.** The suite walks the first-parent chain from the starting commit. `atlas_git::first_commit_times` walks every commit reachable from `HEAD`. Files older than the fetched history get the oldest fetched commit's time.
+- **Symbolic links.** The walk follows a link inside the root (#69): a file link is measured like its target, and a folder link is walked. The suite keeps every link as one entry measuring 0 lines and does not follow it. Following links in git objects means resolving targets in the tree, which was left for the switch to the indexer.
 - **Grouping.** The suite does not apply `.atlas/atlas.toml` custom districts.
 
 ## Results, Linux cloud container

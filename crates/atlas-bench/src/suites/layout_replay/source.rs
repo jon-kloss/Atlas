@@ -52,6 +52,8 @@ pub struct Indexed {
 #[derive(Clone)]
 struct Blob {
     scan: ContentScan,
+    /// The real size named by a Git LFS pointer.
+    lfs: Option<u64>,
     lines: LineCounts,
     hash: [u8; 32],
 }
@@ -255,10 +257,16 @@ impl<'q> Reader<'q> {
             } else {
                 attrs.lookup(&rel)
             };
-            let (kind, _flags) =
+            let (mut kind, _flags) =
                 atlas_walk::classify::classify_with(&rel, lang, Some(&blob.scan), &overrides, a);
+            // A Git LFS pointer is an asset of the size it names, as the
+            // walk reads it (#69), unless an override names its kind.
+            let size = blob.lfs.unwrap_or(f.size);
+            if blob.lfs.is_some() && overrides.find(&rel).is_none() {
+                kind = FileKind::Asset;
+            }
             let measure = if kind == FileKind::Asset {
-                Measure::AssetBytes(f.size)
+                Measure::AssetBytes(size)
             } else {
                 Measure::Lines(blob.lines.code)
             };
@@ -286,7 +294,12 @@ impl<'q> Reader<'q> {
         } else {
             extract_file(&mut self.ctx, lang, &self.buf).lines
         };
+        let lfs = (self.buf.len() < atlas_walk::lfs::MAX_POINTER_BYTES as usize
+            && atlas_walk::lfs::looks_like_pointer(scan.head()))
+        .then(|| atlas_walk::lfs::parse_pointer(&self.buf))
+        .flatten();
         let b = Blob {
+            lfs,
             scan,
             lines,
             hash: *blake3::hash(&self.buf).as_bytes(),
@@ -313,6 +326,8 @@ pub fn entry(f: &Indexed) -> FileEntry {
         kind: f.kind,
         flags: NodeFlags::EMPTY,
         scan: None,
+        link_target: None,
+        logical_size: f.size,
     }
 }
 
