@@ -134,6 +134,9 @@ struct State {
     indexed: Option<Instant>,
     /// Paths the batches not shown yet named.
     batch_files: u64,
+    /// The changes not shown yet include the live index's catch-up with
+    /// the disk while it opened (#273): timed as a catch-up, not a save.
+    catch_up: bool,
     /// Work left for a quiet moment after live runs.
     /// Floors to send once quiet: `Some(true)` loads them again, `Some(false)`
     /// sends the last table again (an update resets the strips).
@@ -175,6 +178,7 @@ impl Driver {
             delivered: None,
             indexed: None,
             batch_files: 0,
+            catch_up: false,
             floors_due: None,
             last_floors: None,
             lock_due: false,
@@ -865,6 +869,7 @@ impl State {
         self.outstanding = 0;
         self.delivered = None;
         self.batch_files = 0;
+        self.catch_up = false;
         self.progress.settled();
         times
     }
@@ -890,6 +895,9 @@ impl State {
                 self.outstanding += 1;
                 self.batch_files += files;
                 self.delivered.get_or_insert_with(Instant::now);
+                // Updates before the live index is handed over are its
+                // catch-up walk while opening.
+                self.catch_up |= matches!(self.live, LiveMode::Starting);
                 if self.shown.is_some() {
                     self.progress.updating();
                 }
@@ -921,6 +929,7 @@ impl State {
             self.progress.settled();
             self.delivered = None;
             self.batch_files = 0;
+            self.catch_up = false;
         }
     }
 
@@ -994,9 +1003,11 @@ impl State {
             },
             index_ms: now.duration_since(started).as_secs_f64() * 1e3,
             apply_ms: None,
+            catch_up: self.catch_up,
         };
         self.delivered = None;
         self.batch_files = 0;
+        self.catch_up = false;
         self.floors_due = Some(self.floors_due.unwrap_or(false) || reload);
         self.lock_due |= moved_plots;
         if self.outstanding == 0 {
@@ -1116,6 +1127,16 @@ impl State {
         if self.lock_due {
             self.lock_due = false;
             self.save_lock();
+        }
+        // The rules for change, ready before the first save rather than
+        // built during it (#273). A failure here is left for that save's
+        // run, which places the city again.
+        if matches!(self.live, LiveMode::On(_))
+            && let Some(shown) = self.shown.as_mut()
+            && shown.live.is_none()
+            && let Ok(l) = LiveLayout::from_layout(shown.layout.clone(), &shown.tree)
+        {
+            shown.live = Some(l);
         }
     }
 
