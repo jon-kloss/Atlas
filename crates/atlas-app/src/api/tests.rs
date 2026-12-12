@@ -286,7 +286,13 @@ fn node_list_frame_reaches_the_page_as_raw_bytes() {
             cmd: "debug_node_list_frame".into(),
             callback: CallbackFn(0),
             error: CallbackFn(1),
-            url: "tauri://localhost".parse().unwrap(),
+            url: if cfg!(any(windows, target_os = "android")) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
             body: InvokeBody::Json(json!({"count": 100_000})),
             headers: Default::default(),
             invoke_key: INVOKE_KEY.to_string(),
