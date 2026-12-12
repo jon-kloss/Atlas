@@ -291,7 +291,9 @@ fn stages_land_in_order_while_frames_keep_coming() {
     let (_tmp, root, cache) = dirs();
     let fake = Fake::new(40, 150);
     let mut m = open(&root, &cache, fake.clone());
-    m.until(LIMIT, |m| !m.ready.is_empty());
+    m.until(LIMIT, |m| {
+        !m.ready.is_empty() && m.phase() == Some(IndexPhase::Ready)
+    });
     // Ground, plots and buildings before the measured city.
     let pos = |s| m.stages.iter().position(|&x| x == s);
     let (g, p, b, me) = (
@@ -343,7 +345,9 @@ fn a_second_open_is_warm_and_does_not_index() {
     assert!(m.repo.session.shutdown(SHUTDOWN_LIMIT));
 
     let mut m = open(&root, &cache, fake.clone());
-    m.until(LIMIT, |m| !m.ready.is_empty());
+    m.until(LIMIT, |m| {
+        !m.ready.is_empty() && m.phase() == Some(IndexPhase::Ready)
+    });
     let t = &m.ready[0];
     assert_eq!(t.mode, OpenMode::Warm);
     assert_eq!(t.files_parsed, 0);
@@ -392,7 +396,9 @@ fn an_error_keeps_the_scene_and_rebuild_starts_again() {
     // The index on disk is still the last good one: a warm start works.
     fake.set_fail(None);
     m.repo.session.rebuild();
-    m.until(LIMIT, |m| m.ready.len() == 2);
+    m.until(LIMIT, |m| {
+        m.ready.len() == 2 && m.phase() == Some(IndexPhase::Ready)
+    });
     assert_eq!(m.phase(), Some(IndexPhase::Ready));
     assert_eq!(fake.runs.load(Ordering::SeqCst), 3);
 }
@@ -945,7 +951,9 @@ fn a_live_index_that_cannot_start_leaves_the_app_working() {
     *ctl.refuse.lock().unwrap() = Some("too many watched folders".into());
     let fake = Fake::new(6, 0);
     let mut m = open_live(&root, &cache, fake.clone(), Arc::new(Starter(ctl.clone())));
-    m.until(LIMIT, |m| m.live.iter().any(|l| !l.on));
+    m.until(LIMIT, |m| {
+        m.live.iter().any(|l| !l.on) && m.phase() == Some(IndexPhase::Ready)
+    });
     let off = m.live.last().unwrap();
     assert!(
         off.reason
@@ -957,7 +965,9 @@ fn a_live_index_that_cannot_start_leaves_the_app_working() {
     // Rebuild is the manual refresh, and it can start live updates again.
     *ctl.refuse.lock().unwrap() = None;
     m.repo.session.rebuild();
-    m.until(LIMIT, |m| m.live.last().is_some_and(|l| l.on));
+    m.until(LIMIT, |m| {
+        m.live.last().is_some_and(|l| l.on) && m.phase() == Some(IndexPhase::Ready)
+    });
     assert_eq!(fake.runs.load(Ordering::SeqCst), 2);
     assert_eq!(m.phase(), Some(IndexPhase::Ready));
 }
