@@ -29,7 +29,7 @@ export const legend = {
   /** The colour bar's range, e.g. "3 to 2,480 lines". */
   range: (min: string, max: string, unit: string): string => `${min} to ${max} ${unit}`,
   /** The bar's accessible name. */
-  barLabel: (unit: string): string => `Colour scale in ${unit}, light is fewer`,
+  barLabel: (unit: string): string => `Colour scale in ${unit}, Fewer to More`,
   shapes: "Shapes",
 };
 

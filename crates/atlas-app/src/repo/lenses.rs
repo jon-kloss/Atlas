@@ -29,7 +29,7 @@ fn info(id: atlas_api::LensId, scale: LensScale, note: Option<&str>) -> LensInfo
         ),
         atlas_api::LensId::Size => (
             "Size",
-            "Colour shows lines of code, from light for few to dark for many.",
+            "Colour shows lines of code, from the Fewer end of the scale to the More end.",
             "Height shows lines of code.",
         ),
     };

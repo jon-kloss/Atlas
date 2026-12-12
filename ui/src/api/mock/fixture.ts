@@ -61,7 +61,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
     {
       id: "size",
       name: "Size",
-      colourMeans: "Colour shows lines of code, from light for few to dark for many.",
+      colourMeans: "Colour shows lines of code, from the Fewer end of the scale to the More end.",
       heightMeans: "Height shows lines of code.",
       note: null,
       scale: units
