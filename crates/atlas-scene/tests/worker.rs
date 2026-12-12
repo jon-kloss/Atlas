@@ -348,7 +348,7 @@ fn flags_of(m: &SceneModel, file: u32) -> u32 {
         }
         for r in bytes.as_chunks::<BUILDING_RECORD_BYTES>().0 {
             let id = u32::from_le_bytes(r[building::ID..][..4].try_into().unwrap());
-            if id == file + 1 {
+            if id == atlas_scene::pick::word(atlas_scene::PickKind::File, file) {
                 return u32::from_le_bytes(r[building::FLAGS..][..4].try_into().unwrap());
             }
         }
@@ -643,7 +643,9 @@ fn floor_writes_reach_the_table_and_the_strip_fields() {
         for s in atlas_scene::Shape::ALL {
             for a in shape_arrays(&m, s) {
                 for r in m.bytes(a).as_chunks::<BUILDING_RECORD_BYTES>().0 {
-                    if u32::from_le_bytes(r[building::ID..][..4].try_into().unwrap()) == file + 1 {
+                    if u32::from_le_bytes(r[building::ID..][..4].try_into().unwrap())
+                        == atlas_scene::pick::word(atlas_scene::PickKind::File, file)
+                    {
                         return u32::from_le_bytes(r[building::STRIP..][..4].try_into().unwrap());
                     }
                 }

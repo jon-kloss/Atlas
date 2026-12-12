@@ -30,6 +30,7 @@ mod change;
 mod cold;
 mod dump;
 mod events;
+mod golden;
 mod nodes;
 mod session;
 mod update;
@@ -41,6 +42,7 @@ pub use cold::{
 };
 pub use dump::{DUMP_HEADER, dump_graph, dump_string};
 pub use events::{IndexEvent, Stage};
+pub use golden::{Committed, Diff, GOLDEN_FORMAT, Golden, SAMPLE_FILES, compare, snapshot};
 pub use nodes::should_parse;
 pub use session::{IndexSession, SessionOptions};
 pub use update::{FULL_WALK_PATHS, UpdateStats};

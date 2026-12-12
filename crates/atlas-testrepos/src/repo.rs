@@ -263,6 +263,9 @@ pub fn fetch_at(repo: &Repo, dir: &Path, depth: Depth) -> Result<Outcome> {
     }
     // Long paths: `linux` and `chromium` exceed the default Windows limit.
     git(dir, &["config", "core.longpaths", "true"])?;
+    // Byte-exact checkouts: a global `core.autocrlf` would change file bytes
+    // on Windows, and with them hashes and line counts (golden snapshots).
+    git(dir, &["config", "core.autocrlf", "false"])?;
     let remote_exists = git(dir, &["remote", "get-url", "origin"]).is_ok();
     git(
         dir,

@@ -150,6 +150,7 @@ pub mod data {
                     size: [self.max[0] - self.min[0], self.max[1] - self.min[1]],
                     height: GHOST_HEIGHT,
                     color: pack_rgba(c[0], c[1], c[2], 255),
+                    pick: 0,
                 };
             }
             let a = self.area;
@@ -161,6 +162,7 @@ pub mod data {
                 size: [self.max[0] - self.min[0], self.max[1] - self.min[1]],
                 height: self.height_area / a,
                 color: pack_rgba(c[0], c[1], c[2], 255),
+                pick: 0,
             }
         }
     }
@@ -175,6 +177,7 @@ pub mod data {
             ],
             height: z,
             color: pack_rgba(rgb[0], rgb[1], rgb[2], 255),
+            pick: 0,
         }
     }
 

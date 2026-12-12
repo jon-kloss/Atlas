@@ -23,6 +23,11 @@
 //! Buildings carry seeded stand-in symbols, so their facades show floors
 //! at Symbols and Code level and fade out further away (#107).
 //!
+//! Hovering a building, block or plate draws it towards the theme's accent
+//! colour; a click (press and release without dragging) selects it, draws
+//! it in the accent and names it at the end of the title bar; a click on
+//! empty ground clears the selection (#109).
+//!
 //! The title bar shows the zoom level in force (SDD 4.2), the last frame's
 //! building instances (buildings plus merged blocks), draw calls, plates and
 //! selection time, and the labels placed and their placement time (#111:
@@ -39,7 +44,8 @@ use atlas_render::synthetic::{synthetic_floors, synthetic_scene};
 use atlas_render::viewer::{USAGE, ViewerArgs, ZoomLimits, parse_args};
 use atlas_render::{
     FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, ModeSwitch,
-    MonotonicClock, PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
+    MonotonicClock, PhysicalSize, PickMode, PickResult, PresentModePref, RenderTarget, Renderer,
+    RendererOptions,
 };
 use atlas_scene::{LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneWorker, ZoomLevel};
 use glam::DVec2;
@@ -73,6 +79,14 @@ struct State {
     cursor: DVec2,
     left_down: bool,
     right_down: bool,
+    /// Where the left button went down: a release near it is a click.
+    press_at: Option<DVec2>,
+    /// The selected item, for the title bar.
+    selected: Option<PickResult>,
+    hovered: Option<PickResult>,
+    next_pick: u64,
+    /// Hover answers to tokens below this came before the cursor left.
+    hover_cutoff: u64,
     modifiers: ModifiersState,
     last_stats: Option<FrameStats>,
     last_zoom: Option<ZoomLevel>,
@@ -90,6 +104,40 @@ impl State {
         let (min, max) = self.bounds;
         self.camera.fit(min, max);
         self.limits.apply(&mut self.camera);
+    }
+
+    /// Asks what lies under the cursor (#109). Tokens: even for hovers, odd
+    /// for clicks.
+    fn pick(&mut self, mode: PickMode) {
+        // Off the window (a drag released outside it): nothing to pick.
+        if self.cursor.x < 0.0 || self.cursor.y < 0.0 {
+            return;
+        }
+        let px = (self.cursor.x as u32, self.cursor.y as u32);
+        self.next_pick += 1;
+        let token = self.next_pick * 2 + u64::from(mode == PickMode::Click);
+        self.map.pick(px, mode, token);
+    }
+
+    /// Takes pick results: a click selects (the ground clears), a hover
+    /// highlights. Never waits.
+    fn take_picks(&mut self) {
+        for (token, result) in self.map.picked() {
+            let item = (result != PickResult::Ground).then_some(result);
+            if token % 2 == 1 {
+                self.selected = item;
+                self.map.set_selection(item);
+                self.last_title = Instant::now() - TITLE_EVERY;
+            } else if token < self.hover_cutoff {
+                continue;
+            } else if self.hovered != item {
+                self.hovered = item;
+                self.map.set_hover(item);
+            } else {
+                continue;
+            }
+            self.redraw();
+        }
     }
 
     /// The view changed: draw a frame.
@@ -210,6 +258,7 @@ impl State {
 
     fn render(&mut self) {
         self.tick_worker();
+        self.take_picks();
         let now = self.clock.now_ms();
         if !self.map.needs_frame(now, self.dirty) {
             // A lens switch waiting for the blend to end: come back for it
@@ -242,7 +291,7 @@ impl State {
                     self.last_title = Instant::now();
                     self.window.set_title(&format!(
                         "Atlas viewer: {}, {} instances, {} draw calls, {} plates, {} fading, \
-                         select {:.2} ms, {} labels {:.2} ms{}",
+                         select {:.2} ms, {} labels {:.2} ms{}{}",
                         self.last_zoom.map_or("no scene", ZoomLevel::name),
                         stats.instances,
                         stats.draw_calls,
@@ -255,7 +304,9 @@ impl State {
                             ", capped"
                         } else {
                             ""
-                        }
+                        },
+                        self.selected
+                            .map_or(String::new(), |p| format!(", selected {p:?}"))
                     ));
                 }
                 self.last_stats = Some(stats);
@@ -370,6 +421,11 @@ impl ApplicationHandler for App {
             cursor: DVec2::ZERO,
             left_down: false,
             right_down: false,
+            press_at: None,
+            selected: None,
+            hovered: None,
+            next_pick: 0,
+            hover_cutoff: 0,
             modifiers: ModifiersState::empty(),
             last_stats: None,
             last_zoom: None,
@@ -415,6 +471,14 @@ impl ApplicationHandler for App {
                 state.modifiers = m.state();
                 false
             }
+            WindowEvent::CursorLeft { .. } => {
+                // Nothing is hovered once the cursor left the map.
+                state.next_pick += 1;
+                state.hover_cutoff = state.next_pick * 2;
+                state.hovered = None;
+                state.map.set_hover(None);
+                true
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 let now = DVec2::new(position.x, position.y);
                 let prev = std::mem::replace(&mut state.cursor, now);
@@ -430,6 +494,7 @@ impl ApplicationHandler for App {
                     }
                     true
                 } else {
+                    state.pick(PickMode::Hover);
                     false
                 }
             }
@@ -440,7 +505,18 @@ impl ApplicationHandler for App {
             } => {
                 let down = button_state == ElementState::Pressed;
                 match button {
-                    MouseButton::Left => state.left_down = down,
+                    MouseButton::Left => {
+                        state.left_down = down;
+                        if down {
+                            state.press_at = Some(state.cursor);
+                        } else if state
+                            .press_at
+                            .take()
+                            .is_some_and(|p| p.distance(state.cursor) < 3.0)
+                        {
+                            state.pick(PickMode::Click);
+                        }
+                    }
                     MouseButton::Right => state.right_down = down,
                     MouseButton::Middle if down => state.fit(),
                     _ => {}
@@ -473,20 +549,34 @@ impl ApplicationHandler for App {
         let Some(state) = self.state.as_mut() else {
             return;
         };
-        let Some(at) = state.wake_at else {
-            event_loop.set_control_flow(ControlFlow::Wait);
-            return;
-        };
-        let left_ms = at - state.clock.now_ms();
-        if left_ms <= 0.0 {
-            state.wake_at = None;
+        state.take_picks();
+        let now = state.clock.now_ms();
+        // A pick waiting for a frame of a new scene version asks for it.
+        if state.wake_at.is_none() && state.map.needs_frame(now, false) {
             state.window.request_redraw();
-            event_loop.set_control_flow(ControlFlow::Wait);
-        } else {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_secs_f64(left_ms / 1e3),
-            ));
         }
+        // A pick in flight needs polls, not frames: come back shortly.
+        let poll_at = state
+            .map
+            .picks_pending()
+            .then(|| Instant::now() + Duration::from_millis(2));
+        // The frame the cap held back.
+        let frame_at = state.wake_at.and_then(|at| {
+            let left_ms = at - now;
+            if left_ms <= 0.0 {
+                state.wake_at = None;
+                state.window.request_redraw();
+                None
+            } else {
+                Some(Instant::now() + Duration::from_secs_f64(left_ms / 1e3))
+            }
+        });
+        let flow = match (poll_at, frame_at) {
+            (Some(a), Some(b)) => ControlFlow::WaitUntil(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => ControlFlow::WaitUntil(a),
+            (None, None) => ControlFlow::Wait,
+        };
+        event_loop.set_control_flow(flow);
     }
 }
 
