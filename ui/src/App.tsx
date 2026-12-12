@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { ApiProbe } from "./ApiProbe";
 import { InputSurface } from "./input/InputSurface";
 import { Layout } from "./regions/Layout";
+import { Minimap } from "./regions/minimap/Minimap";
 import { SamplePanels } from "./regions/SamplePanels";
 import { type ShellConfig, inShell, reasonText, rootClasses } from "./shell";
 import { useActiveTheme, useShellConfig as useStoredShellConfig } from "./state/selectors";
@@ -71,6 +72,10 @@ function Inspector({ config }: { config: ShellConfig }) {
         Drag, scroll, right-drag and the arrow keys over the map move the camera.
       </p>
       <p className="quiet">Layout reason: {reasonText(config)}</p>
+      {/* Bottom of the right column (#134); the compass is part of it. */}
+      <div className="inspector-minimap">
+        <Minimap />
+      </div>
     </aside>
   );
 }

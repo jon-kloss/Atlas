@@ -20,7 +20,7 @@ import type {
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
-import type { FileFrame } from "./frame.ts";
+import type { FileFrame, RectsFrame } from "./frame.ts";
 
 /** A command that came back with an `ApiError`. */
 export class ApiFailure extends Error {
@@ -75,6 +75,8 @@ export interface ApiBackend {
   /** Back and forward through the places visited; nothing at either end. */
   historyBack(): Promise<void>;
   historyForward(): Promise<void>;
+  /** The city's outline for the minimap (#134); `noRepository` until laid out. */
+  getMinimap(): Promise<RectsFrame>;
   // File commands (#142), for the code panel. Files are named by node id,
   // never by path.
   /** The file's metadata and editor text (`null` for binary or huge files). */

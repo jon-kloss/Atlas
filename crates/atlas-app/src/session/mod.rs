@@ -14,6 +14,7 @@
 
 pub mod camera;
 pub mod command;
+pub mod minimap;
 pub mod state;
 
 #[cfg(test)]
@@ -97,6 +98,8 @@ pub struct Session {
     located: Option<(Located, atlas_api::ZoomLevel)>,
     /// The view the last location was computed for.
     locate_key: Option<LocateKey>,
+    /// The city for `get_minimap` (#134), shared with the command wrappers.
+    minimap: minimap::MinimapSlot,
 }
 
 /// What a location depends on besides the city and the scene.
@@ -133,6 +136,7 @@ impl Session {
             nav: Navigator::default(),
             located: None,
             locate_key: None,
+            minimap: handle.minimap.clone(),
         };
         (session, handle)
     }
@@ -228,6 +232,7 @@ impl Session {
         let event = self.state.set_changed_files(files);
         changed |= self.publish(event);
         if layout_changed {
+            self.minimap_generation(layout);
             let event = self.state.set_layout_generation(layout);
             changed |= self.publish(event);
         }
@@ -506,8 +511,26 @@ impl Session {
 
     /// The laid-out city changed: navigation uses it from now on.
     pub fn set_nav_world(&mut self, world: Arc<crate::nav::world::NavWorld>) {
+        // The minimap fetches again on `layoutChanged` (#134): the city is
+        // in the slot before the event goes out.
+        let generation = self.state.snapshot().layout_generation.wrapping_add(1);
+        self.minimap.set(Some(minimap::MinimapSource {
+            city: world.city.clone(),
+            generation,
+        }));
+        let event = self.state.set_layout_generation(generation);
+        self.publish(event);
         self.nav.set_world(world);
         self.relocate();
+    }
+
+    /// A live change moved plots: the rows in the slot carry the new
+    /// generation.
+    fn minimap_generation(&self, generation: u32) {
+        if let Some(mut source) = self.minimap.get() {
+            source.generation = generation;
+            self.minimap.set(Some(source));
+        }
     }
 
     /// [`Session::camera`] with the summary of the map camera.

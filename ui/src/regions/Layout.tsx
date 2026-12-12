@@ -12,6 +12,7 @@ import { InputSurface } from "../input/InputSurface";
 import { setLayout } from "../state/store";
 import { useLayoutState } from "../state/selectors";
 import { InspectorFrame } from "./InspectorFrame";
+import { Minimap } from "./minimap/Minimap";
 import { IdentityBar, MapCorner, StatusArea, ToolRail } from "./Regions";
 import {
   clampWidth,
@@ -75,7 +76,9 @@ export function Layout() {
       <div className="regions">
         <IdentityBar />
         <ToolRail />
-        <MapCorner />
+        <MapCorner>
+          <Minimap />
+        </MapCorner>
         <InspectorFrame
           width={width}
           windowWidth={windowWidth}

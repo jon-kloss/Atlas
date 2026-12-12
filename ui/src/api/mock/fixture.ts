@@ -11,6 +11,8 @@ export interface Scenario {
   script: Envelope[];
   /** The nodes `select` accepts. */
   nodes: NodeRef[];
+  /** Units in the city the minimap shows (#134); default 3. Over 24 they are regions. */
+  units?: number;
 }
 
 const file = (n: number, name: string, path: string): NodeRef => ({
@@ -85,6 +87,19 @@ export const scenarios: Record<string, Scenario> = {
       },
     ],
     nodes: SMALL_NODES,
+  },
+  // A project with 30 units: the minimap shows regions (#134).
+  big: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: { name: "big", branch: "main", rootLabel: "~/src/big" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
+    },
+    script: [],
+    // Thirty files or more: the project opens at the Systems level.
+    nodes: Array.from({ length: 30 }, (_, i) => file(i + 1, `file${i + 1}.rs`, `src/file${i + 1}.rs`)),
+    units: 30,
   },
   // No repository is open: like Rust, everything works but `select`.
   empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [] },
