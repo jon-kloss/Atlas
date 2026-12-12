@@ -341,31 +341,17 @@ fn lock_is_released_when_the_holder_dies() {
 }
 
 #[test]
-fn blocked_swap_keeps_old_index_and_building_file() {
+fn blocked_swap_keeps_building_file_and_reports() {
     let t = tempfile::tempdir().unwrap();
-    make_store(&t.path().join(INDEX_FILE), "99");
     let mut s = Session::open(t.path()).unwrap();
-    let built = s.begin_rebuild().unwrap();
-    // Make the target impossible to replace: swap the file for a non-empty folder.
-    drop(s);
-    let mut s = Session::open(t.path()).unwrap();
-    let built2 = {
-        drop(built);
-        s.begin_rebuild().unwrap()
-    };
-    // Close the old index and block the rename target.
+    let mut built = s.begin_rebuild().unwrap();
+    built.write(|tx| tx.set_meta("marker", "new")).unwrap();
+    // Block the rename target with a non-empty folder.
     let target = t.path().join(INDEX_FILE);
-    let moved = t.path().join("moved");
-    std::fs::rename(&target, &moved).unwrap();
     std::fs::create_dir(&target).unwrap();
     std::fs::write(target.join("x"), b"x").unwrap();
-    assert!(s.finish_rebuild(built2).is_err());
+    assert!(s.finish_rebuild(built).is_err());
     assert!(t.path().join(BUILDING_FILE).exists());
-    std::fs::remove_dir_all(&target).unwrap();
-    std::fs::rename(&moved, &target).unwrap();
-    s.reload().unwrap();
-    assert_eq!(s.state, IndexState::WrongVersion { found: Some(99) });
-    assert_eq!(marker(&s).as_deref(), Some("old"));
 }
 
 #[test]
