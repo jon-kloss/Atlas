@@ -31,6 +31,22 @@ pub struct Snapshot {
     pub theme: Theme,
     /// Low-power mode is on (#116): lower frame-rate cap, fewer effects.
     pub low_power: bool,
+    /// The part of the window the panels cover, in CSS pixels (#127). The
+    /// camera frames the rest.
+    pub insets: MapInsets,
+}
+
+/// How far the panels reach into the map from each window edge, in CSS
+/// pixels (#127, SDD 17.6). The camera treats the rectangle left over as
+/// the view. Whole pixels: the page sends rounded values, and a fraction
+/// would only make the camera chase sub-pixel noise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MapInsets {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
 }
 
 impl Snapshot {
@@ -49,6 +65,7 @@ impl Snapshot {
             ApiEvent::ModeChanged { mode } => self.mode = *mode,
             ApiEvent::ThemeChanged { theme } => self.theme = *theme,
             ApiEvent::LowPowerChanged { low_power } => self.low_power = *low_power,
+            ApiEvent::InsetsChanged { insets } => self.insets = *insets,
         }
     }
 }
@@ -228,7 +245,8 @@ mod tests {
                 "lens": "structure",
                 "mode": "3d",
                 "theme": "night",
-                "lowPower": false
+                "lowPower": false,
+                "insets": {"left": 0, "top": 0, "right": 0, "bottom": 0}
             })
         );
         assert_eq!(

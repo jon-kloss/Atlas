@@ -16,6 +16,7 @@ mod args;
 mod bench;
 pub mod input;
 mod input_plugin;
+pub mod insets;
 mod layout;
 mod native_input;
 mod orbit;

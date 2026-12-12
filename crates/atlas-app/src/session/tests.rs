@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use atlas_api::{
-    ApiError, ApiEvent, CameraSummary, Envelope, ErrorCode, LensId, MapMode, NodeId, NodeKind,
-    NodeRef, Snapshot, Theme,
+    ApiError, ApiEvent, CameraSummary, Envelope, ErrorCode, LensId, MapInsets, MapMode, NodeId,
+    NodeKind, NodeRef, Snapshot, Theme,
 };
 use serde::{Deserialize, Serialize};
 
@@ -128,6 +128,18 @@ fn each_command_changes_the_snapshot_once() {
                 theme: Theme::Blueprint,
             },
         ),
+        (
+            SessionCommand::SetMapInsets(MapInsets {
+                right: 420,
+                ..MapInsets::default()
+            }),
+            ApiEvent::InsetsChanged {
+                insets: MapInsets {
+                    right: 420,
+                    ..MapInsets::default()
+                },
+            },
+        ),
     ];
     for (command, event) in cases {
         let before = events(&hub, &log).len();
@@ -142,7 +154,8 @@ fn each_command_changes_the_snapshot_once() {
     assert_eq!(snap.lens, LensId::Size);
     assert_eq!(snap.mode, MapMode::TwoD);
     assert_eq!(snap.theme, Theme::Blueprint);
-    assert_eq!(s.published(), 5);
+    assert_eq!(snap.insets.right, 420);
+    assert_eq!(s.published(), 6);
 }
 
 #[test]
@@ -394,6 +407,15 @@ fn generate_fixture() -> Fixture {
     let event = s.state.set_low_power(true);
     s.publish(event);
     call(&mut s, &h, SessionCommand::SetTheme(Theme::Blueprint)).unwrap();
+    call(
+        &mut s,
+        &h,
+        SessionCommand::SetMapInsets(MapInsets {
+            right: 420,
+            ..MapInsets::default()
+        }),
+    )
+    .unwrap();
     call(&mut s, &h, SessionCommand::SetLens(LensId::Structure)).unwrap();
     call(&mut s, &h, SessionCommand::ClearSelection).unwrap();
     call(&mut s, &h, SessionCommand::Select(id(43))).unwrap();
@@ -429,6 +451,25 @@ fn shared_fixture_is_fresh_and_consistent() {
         committed == text,
         "ui/src/state/fixture.json is stale or missing. Regenerate it with\n\n    \
          ATLAS_WRITE_FIXTURE=1 cargo test -p atlas-app --lib session\n\nand commit the result."
+    );
+}
+
+#[test]
+fn absurd_insets_are_capped_before_they_are_kept() {
+    let (mut s, h, hub) = session();
+    call(
+        &mut s,
+        &h,
+        SessionCommand::SetMapInsets(MapInsets {
+            left: u32::MAX,
+            ..MapInsets::default()
+        }),
+    )
+    .unwrap();
+    hub.flush();
+    assert_eq!(
+        hub.snapshot().unwrap().insets.left,
+        crate::insets::MAX_INSET
     );
 }
 

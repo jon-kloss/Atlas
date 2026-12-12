@@ -33,6 +33,9 @@ export interface ShellConfig {
   // `atlas-app --bench shell-frame`: animate one panel continuously, to test
   // that interface work cannot slow the map (SDD 18.8, #14).
   benchBusy: boolean;
+  // `--overlay-check` and `--bench shell-frame`: show the M0 sample panels
+  // instead of the window layout's regions (#127).
+  samplePanels: boolean;
   // The theme the shell starts with (`--theme`, `ATLAS_THEME`), so the first
   // paint has it. Later changes arrive as `themeChanged` events.
   theme: ThemeName;
@@ -52,6 +55,7 @@ export const DEFAULT_CONFIG: ShellConfig = {
   selfTest: false,
   opaquePage: false,
   benchBusy: false,
+  samplePanels: false,
   theme: "night",
   reason: "pending",
   detail: "",
@@ -100,6 +104,7 @@ export function parseShellConfig(raw: unknown): ShellConfig {
     selfTest,
     opaquePage: flag(r.opaquePage, false),
     benchBusy: !selfTest && layout === "overlay" && flag(r.benchBusy, false),
+    samplePanels: !selfTest && layout === "overlay" && flag(r.samplePanels, false),
     theme: pick<ThemeName>(r.theme, THEME_NAMES, DEFAULT_CONFIG.theme),
     reason: pick<ReasonKind>(r.reason, REASONS, DEFAULT_CONFIG.reason),
     detail: typeof r.detail === "string" ? r.detail : "",

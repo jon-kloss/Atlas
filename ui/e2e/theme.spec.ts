@@ -78,7 +78,7 @@ test("the translucent panel is the panel colour at the theme's opacity, and the 
   open,
 }) => {
   await page.addInitScript(() => {
-    (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = { theme: "blueprint" };
+    (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = { theme: "blueprint", samplePanels: true };
   });
   await open("small");
   const bg = await page.evaluate(() => ({

@@ -6,7 +6,7 @@
 // Kept free of enums and parameter properties so Node's test runner can load
 // it (type stripping only).
 
-import type { ApiError, Envelope, LensId, MapMode, NodeId, Snapshot, Theme } from "./bindings.ts";
+import type { ApiError, Envelope, LensId, MapInsets, MapMode, NodeId, Snapshot, Theme } from "./bindings.ts";
 
 /** A command that came back with an `ApiError`. */
 export class ApiFailure extends Error {
@@ -35,6 +35,7 @@ export interface ApiBackend {
   setLens(lens: LensId): Promise<void>;
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
+  setMapInsets(insets: MapInsets): Promise<void>;
   // Repository commands (#125). Progress arrives as `repoChanged` and
   // `indexChanged` events.
   /** Opens a folder; `refused` for anything else or while one is open. */

@@ -12,6 +12,7 @@ import type {
   IndexState,
   LensId,
   Location,
+  MapInsets,
   MapMode,
   NodeRef,
   RepoInfo,
@@ -20,7 +21,13 @@ import type {
 } from "../api/client.ts";
 import type { ShellConfig } from "../shell.ts";
 import { EMPTY_SNAPSHOT } from "./reduce.ts";
-import { atlasStore, type AtlasState, type AtlasStore, type Connection } from "./store.ts";
+import {
+  atlasStore,
+  type AtlasState,
+  type AtlasStore,
+  type Connection,
+  type LayoutState,
+} from "./store.ts";
 
 function field<K extends keyof Snapshot>(key: K) {
   return (s: AtlasState): Snapshot[K] => (s.mirror ?? EMPTY_SNAPSHOT)[key];
@@ -37,6 +44,7 @@ const pick = {
   index: field("index"),
   repo: field("repo"),
   lowPower: field("lowPower"),
+  insets: field("insets"),
   seq: field("seq"),
 };
 
@@ -63,9 +71,13 @@ export const useRepo = (store: AtlasStore = atlasStore): RepoInfo | null =>
   useStore(store, pick.repo) ?? null;
 export const useLowPower = (store: AtlasStore = atlasStore): boolean =>
   useStore(store, pick.lowPower);
+export const useInsets = (store: AtlasStore = atlasStore): MapInsets =>
+  useStore(store, pick.insets);
 /** The `seq` of the last event in the mirror. */
 export const useSeq = (store: AtlasStore = atlasStore): number => useStore(store, pick.seq);
 export const useConnection = (store: AtlasStore = atlasStore): Connection =>
   useStore(store, (s) => s.connection);
 export const useShellConfig = (store: AtlasStore = atlasStore): ShellConfig =>
   useStore(store, (s) => s.local.shell);
+export const useLayoutState = (store: AtlasStore = atlasStore): LayoutState =>
+  useStore(store, (s) => s.local.layout);

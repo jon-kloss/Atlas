@@ -3,7 +3,7 @@
 // on first use. The mock is loaded with a dynamic import, so it is its own
 // chunk and never loads inside the shell.
 
-import type { Envelope, LensId, MapMode, NodeId, Snapshot, Theme } from "./bindings.ts";
+import type { Envelope, LensId, MapInsets, MapMode, NodeId, Snapshot, Theme } from "./bindings.ts";
 import type { ApiBackend } from "./backend.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
@@ -18,6 +18,7 @@ export type {
   IndexState,
   LensId,
   Location,
+  MapInsets,
   MapMode,
   NodeId,
   NodeRef,
@@ -45,6 +46,8 @@ export interface Api {
   setLens(lens: LensId): Promise<void>;
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
+  /** How much of the window the panels cover, in CSS pixels (#127). */
+  setMapInsets(insets: MapInsets): Promise<void>;
   /**
    * Repository commands (#125): open a folder (refused for anything else
    * or while one is open) and index it again. Progress arrives as
@@ -79,6 +82,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setLens: async (lens) => (await backend).setLens(lens),
     setMode: async (mode) => (await backend).setMode(mode),
     setTheme: async (theme) => (await backend).setTheme(theme),
+    setMapInsets: async (insets) => (await backend).setMapInsets(insets),
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
   };
@@ -102,6 +106,7 @@ export const api: Api = createApi({
   setLens: async (lens) => (await backend()).setLens(lens),
   setMode: async (mode) => (await backend()).setMode(mode),
   setTheme: async (theme) => (await backend()).setTheme(theme),
+  setMapInsets: async (insets) => (await backend()).setMapInsets(insets),
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
 });

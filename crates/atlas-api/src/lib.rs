@@ -77,8 +77,8 @@ use specta::Type;
 mod state;
 
 pub use state::{
-    CameraSummary, IndexError, IndexPhase, IndexStage, IndexState, LensId, Location, MapMode,
-    RepoInfo, Snapshot, Theme, ZoomLevel,
+    CameraSummary, IndexError, IndexPhase, IndexStage, IndexState, LensId, Location, MapInsets,
+    MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -269,6 +269,9 @@ pub enum ApiEvent {
     LowPowerChanged {
         low_power: bool,
     },
+    InsetsChanged {
+        insets: MapInsets,
+    },
 }
 
 /// One event on a webview's stream. `seq` comes from one counter for the
@@ -301,6 +304,9 @@ pub trait Backend: Send + Sync {
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError>;
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError>;
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError>;
+    /// Tells the map how much of the window the panels cover (#127), in
+    /// CSS pixels. The camera frames the rest.
+    fn set_map_insets(&self, insets: MapInsets) -> Result<(), ApiError>;
     /// Opens the folder at `path` as the repository of this window. Fails
     /// with `refused` for anything but an existing folder, and while a
     /// repository is already open (one per window in M1). Resolves once the
