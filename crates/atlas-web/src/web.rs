@@ -1,13 +1,9 @@
 //! The wasm-bindgen API. WebAssembly only.
 
-#[path = "../../atlas-render/examples/scene_glue/mod.rs"]
-mod scene_glue;
-
-use atlas_layout::{SyntheticParams, TileTree, generate};
-use atlas_render::{BuildingBatch, PhysicalSize, RenderTarget, Renderer, RendererOptions};
-use atlas_scene::{Caps, LodParams, SceneData, Selection, select};
+use atlas_layout::SyntheticParams;
+use atlas_render::synthetic::synthetic_scene;
+use atlas_render::{MapRenderer, PhysicalSize, RenderTarget, Renderer, RendererOptions};
 use js_sys::{Object, Reflect};
-use scene_glue::{LEAF_CELLS, SceneGpu, view_of};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -25,14 +21,10 @@ fn set(obj: &Object, key: &str, value: impl Into<JsValue>) {
 /// The city on a canvas, ready to fly the path.
 #[wasm_bindgen]
 pub struct WebMap {
-    scene: SceneData,
-    gpu: SceneGpu,
-    renderer: Renderer,
+    map: MapRenderer,
     extent: (u32, u32),
     size: (u32, u32),
     frames: u32,
-    previous: Option<Selection>,
-    batches: Vec<BuildingBatch>,
     buildings: u32,
     seed: u64,
     generate_ms: f64,
@@ -59,19 +51,13 @@ impl WebMap {
         if frames == 0 {
             return Err(JsError::new("frames must be at least 1"));
         }
-        let t = now_ms();
-        let city = generate(&SyntheticParams {
-            buildings,
-            seed,
-            ..SyntheticParams::default()
-        });
-        let generate_ms = now_ms() - t;
-        let t = now_ms();
-        let tree = TileTree::build(&city, LEAF_CELLS);
-        let scene = scene_glue::scene_of(&city, seed, tree);
-        let scene_build_ms = now_ms() - t;
-        let extent = city.extent;
-        drop(city);
+        // The city through the scene worker, run synchronously: there are
+        // no threads here (#106).
+        let built = synthetic_scene(buildings, seed);
+        let generate_ms = built.generate_ms;
+        let scene_build_ms = built.build_ms;
+        let extent = built.extent;
+        let batches = built.batches;
 
         let size = (canvas.width(), canvas.height());
         let t = now_ms();
@@ -79,7 +65,7 @@ impl WebMap {
             gpu_timing: true,
             ..RendererOptions::default()
         };
-        let mut renderer = Renderer::new(
+        let renderer = Renderer::new(
             RenderTarget::Canvas(canvas),
             PhysicalSize::new(size.0, size.1),
             options,
@@ -88,18 +74,19 @@ impl WebMap {
         .map_err(|e| JsError::new(&e.to_string()))?;
         let renderer_start_ms = now_ms() - t;
         let t = now_ms();
-        let gpu = SceneGpu::upload(&mut renderer, &scene);
+        let mut map = MapRenderer::new(renderer);
+        for b in &batches {
+            map.apply(b, 0.0)
+                .map_err(|e| JsError::new(&e.to_string()))?;
+        }
+        drop(batches);
         let upload_ms = now_ms() - t;
-        let instance_bytes = scene_glue::instance_bytes(&scene) as f64;
+        let instance_bytes = map.instance_bytes() as f64;
         Ok(WebMap {
-            scene,
-            gpu,
-            renderer,
+            map,
             extent,
             size,
             frames,
-            previous: None,
-            batches: Vec::new(),
             buildings,
             seed,
             generate_ms,
@@ -113,7 +100,7 @@ impl WebMap {
     /// Forgets the previous frame's selection, as the native benchmark does
     /// at the start of each pass.
     pub fn restart(&mut self) {
-        self.previous = None;
+        self.map.forget_selection();
     }
 
     /// Selects and draws path frame `index` (wrapped into the path). Returns
@@ -125,18 +112,8 @@ impl WebMap {
     pub fn frame(&mut self, index: u32) -> Object {
         let start = now_ms();
         let camera = crate::path::camera(self.extent, self.size, index % self.frames, self.frames);
-        let t = now_ms();
-        let selection = select(
-            &self.scene,
-            &view_of(&camera),
-            Caps::default(),
-            &LodParams::default(),
-            self.previous.as_ref(),
-        );
-        let select_ms = now_ms() - t;
-        self.gpu.batches(&selection, &mut self.batches);
-        let stats = self.renderer.render(&camera, &self.batches);
-        self.previous = Some(selection);
+        let select_ms = self.map.prepare(&camera);
+        let stats = self.map.draw(&camera, start).render;
         let out = Object::new();
         set(&out, "instances", stats.instances);
         set(&out, "plate_instances", stats.plate_instances);
@@ -148,7 +125,7 @@ impl WebMap {
         let frame_number = if stats.skipped.is_some() {
             -1.0
         } else {
-            self.renderer.frames_drawn().saturating_sub(1) as f64
+            self.map.renderer().frames_drawn().saturating_sub(1) as f64
         };
         set(&out, "frame_number", frame_number);
         set(
@@ -166,7 +143,8 @@ impl WebMap {
     /// `[frame_number, ms, frame_number, ms, ...]`. Empty when the adapter
     /// lacks timestamp queries.
     pub fn take_gpu_times(&mut self) -> Vec<f64> {
-        self.renderer
+        self.map
+            .renderer_mut()
             .take_gpu_times()
             .into_iter()
             .flat_map(|(frame, ms)| [frame as f64, ms])
@@ -177,7 +155,7 @@ impl WebMap {
     /// backend, driver, driver_info }`. `backend` is `BrowserWebGpu` or `Gl`
     /// (WebGL2).
     pub fn adapter_info(&self) -> Object {
-        let info = self.renderer.adapter_info();
+        let info = self.map.renderer().adapter_info();
         let out = Object::new();
         set(&out, "name", info.name.clone());
         set(&out, "vendor", info.vendor);
@@ -207,18 +185,24 @@ impl WebMap {
         set(
             &out,
             "surface_format",
-            self.renderer
+            self.map
+                .renderer()
                 .surface_format()
                 .map_or_else(|| "none".to_string(), |f| format!("{f:?}")),
         );
         set(
             &out,
             "present_mode",
-            self.renderer
+            self.map
+                .renderer()
                 .present_mode()
                 .map_or_else(|| "none".to_string(), |p| format!("{p:?}")),
         );
-        set(&out, "gpu_timing", self.renderer.gpu_timing_supported());
+        set(
+            &out,
+            "gpu_timing",
+            self.map.renderer().gpu_timing_supported(),
+        );
         set(&out, "generate_ms", self.generate_ms);
         set(&out, "scene_build_ms", self.scene_build_ms);
         set(&out, "renderer_start_ms", self.renderer_start_ms);

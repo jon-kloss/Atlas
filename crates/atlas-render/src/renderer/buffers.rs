@@ -62,6 +62,75 @@ impl Renderer {
         self.upload(contents, blocks.len(), BufferKind::Blocks(role))
     }
 
+    /// Uploads building records given as bytes (the layout of
+    /// [`BuildingInstance`], little-endian, as `atlas_scene::record` writes
+    /// them) into a new GPU buffer. `None` when the length is not whole
+    /// records.
+    pub fn upload_building_bytes(&mut self, bytes: &[u8]) -> Option<BufferId> {
+        let size = size_of::<BuildingInstance>();
+        if !bytes.len().is_multiple_of(size) {
+            return None;
+        }
+        let len = bytes.len() / size;
+        let contents = if bytes.is_empty() {
+            bytemuck::bytes_of(&ZERO_INSTANCE)
+        } else {
+            bytes
+        };
+        Some(self.upload(contents, len, BufferKind::Buildings))
+    }
+
+    /// Uploads block records given as bytes (the layout of
+    /// [`BlockInstance`]) into a new GPU buffer drawn as `role`. `None`
+    /// when the length is not whole records.
+    pub fn upload_block_bytes(&mut self, bytes: &[u8], role: BlockRole) -> Option<BufferId> {
+        let size = size_of::<BlockInstance>();
+        if !bytes.len().is_multiple_of(size) {
+            return None;
+        }
+        let len = bytes.len() / size;
+        let contents = if bytes.is_empty() {
+            bytemuck::bytes_of(&ZERO_INSTANCE)
+        } else {
+            bytes
+        };
+        Some(self.upload(contents, len, BufferKind::Blocks(role)))
+    }
+
+    /// Overwrites whole records from record `first` on in any uploaded
+    /// instance buffer, from bytes in the buffer's record layout. Returns
+    /// `false` (and writes nothing) if the buffer is unknown, the bytes are
+    /// not whole records or the range does not fit.
+    pub fn write_record_bytes(&mut self, id: BufferId, first: u32, bytes: &[u8]) -> bool {
+        let Some(entry) = self.buffer(id) else {
+            return false;
+        };
+        let size = match entry.kind {
+            BufferKind::Buildings => size_of::<BuildingInstance>(),
+            BufferKind::Blocks(_) => size_of::<BlockInstance>(),
+        };
+        if !bytes.len().is_multiple_of(size) {
+            return false;
+        }
+        let end = u64::from(first) + (bytes.len() / size) as u64;
+        if end > u64::from(entry.len) {
+            return false;
+        }
+        if !bytes.is_empty() {
+            // Records are 40 or 36 bytes: offset and length stay multiples
+            // of wgpu's 4-byte copy alignment.
+            self.queue
+                .write_buffer(&entry.buffer, u64::from(first) * size as u64, bytes);
+        }
+        true
+    }
+
+    /// Records in an uploaded buffer, or `None` for an unknown id.
+    #[must_use]
+    pub fn instance_count(&self, id: BufferId) -> Option<u32> {
+        self.buffer(id).map(|e| e.len)
+    }
+
     fn upload(&mut self, contents: &[u8], len: usize, kind: BufferKind) -> BufferId {
         let buffer = self
             .device

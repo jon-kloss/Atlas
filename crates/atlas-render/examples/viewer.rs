@@ -14,8 +14,10 @@
 //! right-drag to rotate, Shift + right-drag to tilt, W A S D or arrows to
 //! move, Q and E to rotate, R and F to tilt, + and - to zoom, Home or middle
 //! click to fit everything (zoom stays between street level and twice the
-//! fit distance), L to blend between the two lens sets (district
-//! colours and a height ramp), Esc to quit.
+//! fit distance), L to switch lens (Size: a height ramp; then Structure:
+//! unit colours; and back), Esc to quit. The city is built by the scene
+//! worker and drawn through [`MapRenderer`]; a lens switch is a worker
+//! message whose diffs the map applies between frames (#106).
 //!
 //! The title bar shows the last frame's building instances (buildings plus
 //! merged blocks), draw calls, plates and selection time. Nothing is redrawn
@@ -24,18 +26,17 @@
 //! at the `--frame-cap` rate ([`FramePacer`]). The lens switch is a 400 ms
 //! tween, or a cut with `--reduced-motion`.
 
-mod scene_glue;
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use atlas_render::synthetic::synthetic_scene;
+use atlas_render::viewer::{USAGE, ViewerArgs, ZoomLimits, parse_args};
 use atlas_render::{
-    Animations, BuildingBatch, FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera,
-    MonotonicClock, PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
+    FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, MonotonicClock,
+    PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
 };
-use atlas_scene::{Caps, LodParams, SceneData, Selection, select};
+use atlas_scene::{LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneWorker};
 use glam::DVec2;
-use scene_glue::{SceneGpu, USAGE, ViewerArgs, ZoomLimits, build_scene, parse_args, view_of};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -49,12 +50,14 @@ const TITLE_EVERY: Duration = Duration::from_millis(250);
 
 struct State {
     window: Arc<Window>,
-    renderer: Renderer,
+    map: MapRenderer,
+    /// Builds lens sets; run on this thread, its diffs applied between
+    /// frames.
+    worker: SceneWorker,
+    source: SceneSource,
+    /// The lens the next L switches to.
+    next_lens: LensId,
     camera: MapCamera,
-    scene: SceneData,
-    gpu: SceneGpu,
-    previous: Option<Selection>,
-    batches: Vec<BuildingBatch>,
     bounds: (DVec2, DVec2),
     limits: ZoomLimits,
     cursor: DVec2,
@@ -64,7 +67,6 @@ struct State {
     last_stats: Option<FrameStats>,
     last_title: Instant,
     clock: MonotonicClock,
-    animations: Animations,
     pacer: FramePacer,
     /// The view changed since the last frame drawn.
     dirty: bool,
@@ -112,8 +114,12 @@ impl State {
                 "+" | "=" => self.limits.zoom_about(&mut self.camera, centre, 0.8),
                 "-" | "_" => self.limits.zoom_about(&mut self.camera, centre, 1.25),
                 "l" | "L" => {
-                    let to = 1.0 - self.animations.lens_target();
-                    self.animations.start_lens_blend(self.clock.now_ms(), to);
+                    let lens = self.lens(self.next_lens);
+                    self.next_lens = match self.next_lens {
+                        LensId::Size => LensId::Structure,
+                        LensId::Structure => LensId::Size,
+                    };
+                    self.send(SceneMsg::Lens(lens));
                 }
                 _ => return false,
             },
@@ -123,9 +129,53 @@ impl State {
         true
     }
 
-    fn render(&mut self) {
+    /// The lens `id` over the city's own heights: Size colours by height,
+    /// Structure by unit.
+    fn lens(&self, id: LensId) -> LensInput {
+        let height: Arc<[f32]> = self
+            .source
+            .city
+            .buildings
+            .iter()
+            .map(|b| b.height)
+            .collect();
+        let colour = match id {
+            LensId::Size => LensColour::Height,
+            LensId::Structure => {
+                LensColour::Category(self.source.files.iter().map(|f| f.unit).collect())
+            }
+        };
+        LensInput { id, height, colour }
+    }
+
+    /// Hands the worker a message and applies what it sends back.
+    fn send(&mut self, msg: SceneMsg) {
         let now = self.clock.now_ms();
-        if !self.renderer.needs_frame(&self.animations, now, self.dirty) {
+        for batch in self.worker.handle(msg, now as u64) {
+            if let Err(e) = self.map.apply(&batch, now) {
+                eprintln!("viewer: scene batch refused: {e}");
+            }
+        }
+    }
+
+    /// A switch that waited for a blend to end is due.
+    fn tick_worker(&mut self) {
+        let now = self.clock.now_ms();
+        if self.worker.next_deadline().is_some_and(|d| d as f64 <= now) {
+            self.send(SceneMsg::Tick);
+            self.dirty = true;
+        }
+    }
+
+    fn render(&mut self) {
+        self.tick_worker();
+        let now = self.clock.now_ms();
+        if !self.map.needs_frame(now, self.dirty) {
+            // A lens switch waiting for the blend to end: come back for it
+            // (see `about_to_wait`).
+            if let Some(d) = self.worker.next_deadline() {
+                self.wake_at = Some(d as f64);
+            }
             return;
         }
         // A fixed cap on a faster display: skip this refresh and come back
@@ -135,19 +185,10 @@ impl State {
             return;
         }
         self.wake_at = None;
-        self.renderer.apply_animations(&self.animations, now);
-        let t = Instant::now();
-        let selection = select(
-            &self.scene,
-            &view_of(&self.camera),
-            Caps::default(),
-            &LodParams::default(),
-            self.previous.as_ref(),
-        );
-        let select_ms = t.elapsed().as_secs_f64() * 1e3;
-        self.gpu.batches(&selection, &mut self.batches);
+        let select_ms = self.map.prepare(&self.camera);
         self.window.pre_present_notify();
-        let stats = self.renderer.render(&self.camera, &self.batches);
+        let map_stats = self.map.draw(&self.camera, now);
+        let stats = map_stats.render;
         match stats.skipped {
             None => {
                 let changed = self.last_stats.is_none_or(|s| {
@@ -161,7 +202,7 @@ impl State {
                         stats.draw_calls,
                         stats.plate_instances,
                         select_ms,
-                        if selection.stats.capped {
+                        if map_stats.selection.capped {
                             ", capped"
                         } else {
                             ""
@@ -169,8 +210,6 @@ impl State {
                     ));
                 }
                 self.last_stats = Some(stats);
-                self.previous = Some(selection);
-                self.animations.frame_drawn(now);
                 // Only frames really drawn count against the cap.
                 self.pacer.mark_drawn(now);
                 self.dirty = false;
@@ -184,7 +223,9 @@ impl State {
         }
         // Keep an animation running only while frames are really drawn, so a
         // hidden window does not redraw in a loop.
-        if stats.skipped.is_none() && self.animations.active(now) {
+        if stats.skipped.is_none()
+            && (self.map.animations().active(now) || self.worker.next_deadline().is_some())
+        {
             self.window.request_redraw();
         }
     }
@@ -215,7 +256,7 @@ impl ApplicationHandler for App {
         );
         // Physical pixels, never logical (decision 0002).
         let size = window.inner_size();
-        let mut renderer = Renderer::new_blocking(
+        let renderer = Renderer::new_blocking(
             RenderTarget::Window(window.clone()),
             PhysicalSize::new(size.width, size.height),
             self.options,
@@ -232,18 +273,24 @@ impl ApplicationHandler for App {
             size.height
         );
 
-        let built = build_scene(self.buildings, self.seed);
+        let built = synthetic_scene(self.buildings, self.seed);
+        let clock = MonotonicClock::new();
         let t = std::time::Instant::now();
-        let gpu = SceneGpu::upload(&mut renderer, &built.scene);
+        let mut map = MapRenderer::new(renderer);
+        map.animations_mut().set_reduced_motion(self.reduced_motion);
+        for batch in &built.batches {
+            map.apply(batch, clock.now_ms())
+                .expect("worker batches apply");
+        }
         println!(
-            "{} buildings (seed {:#x}): generate {:.0} ms, tile tree {:.0} ms, scene data {:.0} ms, \
-             {:.0} MB, upload {:.0} ms",
+            "{} buildings (seed {:#x}): generate {:.0} ms, scene build {:.0} ms, \
+             scene data {:.0} MB, instances {:.0} MB, apply and upload {:.0} ms",
             self.buildings,
             self.seed,
-            built.generate.as_secs_f64() * 1e3,
-            built.tree.as_secs_f64() * 1e3,
-            built.data.as_secs_f64() * 1e3,
-            built.scene.heap_bytes() as f64 / 1e6,
+            built.generate_ms,
+            built.build_ms,
+            map.snapshot().map_or(0, |s| s.data.heap_bytes()) as f64 / 1e6,
+            map.instance_bytes() as f64 / 1e6,
             t.elapsed().as_secs_f64() * 1e3,
         );
         let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
@@ -254,12 +301,11 @@ impl ApplicationHandler for App {
         let limits = ZoomLimits::for_city(&camera, bounds.0, bounds.1);
         let mut state = State {
             window,
-            renderer,
+            map,
+            worker: built.worker,
+            source: built.source,
+            next_lens: LensId::Size,
             camera,
-            scene: built.scene,
-            gpu,
-            previous: None,
-            batches: Vec::new(),
             bounds,
             limits,
             cursor: DVec2::ZERO,
@@ -268,13 +314,11 @@ impl ApplicationHandler for App {
             modifiers: ModifiersState::empty(),
             last_stats: None,
             last_title: Instant::now(),
-            clock: MonotonicClock::new(),
-            animations: Animations::new(),
+            clock,
             pacer: FramePacer::new(self.frame_cap),
             dirty: true,
             wake_at: None,
         };
-        state.animations.set_reduced_motion(self.reduced_motion);
         state.fit();
         state.redraw();
         self.state = Some(state);
@@ -291,7 +335,8 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Resized(size) => {
                 state
-                    .renderer
+                    .map
+                    .renderer_mut()
                     .resize(PhysicalSize::new(size.width, size.height));
                 state.camera.set_viewport(size.width, size.height);
                 state.limits = ZoomLimits::for_city(&state.camera, state.bounds.0, state.bounds.1);

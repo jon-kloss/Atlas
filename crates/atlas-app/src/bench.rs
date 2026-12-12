@@ -21,13 +21,13 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use atlas_bench::suites::frame::gate::{GATE_BUILDINGS, GATE_SIZE, Outcome};
-use atlas_bench::suites::frame::scene_glue::{SceneGpu, build_scene};
 use atlas_bench::suites::frame::shell::{self, PassOutcome, ShellRun, Webview};
-use atlas_bench::suites::frame::{Pass, Step, adapter_of, cameras, path_hash_of};
+use atlas_bench::suites::frame::{Pass, Step, adapter_of, cameras, path_hash_of, reload_map};
 use atlas_bench::{Context, default_out};
 use atlas_layout::SyntheticParams;
-use atlas_render::{FrameSkip, Renderer};
-use atlas_scene::{DEFAULT_FRAMES, SceneData};
+use atlas_render::synthetic::synthetic_scene;
+use atlas_render::{FrameSkip, MapRenderer, Renderer};
+use atlas_scene::{DEFAULT_FRAMES, DiffBatch};
 
 use crate::args::{BenchKind, Options};
 
@@ -69,8 +69,9 @@ impl BenchArgs {
 pub struct Prepared {
     pub args: BenchArgs,
     pub context: Context,
-    /// Lives for the rest of the process: one bench run per process.
-    scene: &'static SceneData,
+    /// The scene worker's batches for the city, applied to the shell's map
+    /// when the capture starts.
+    batches: Vec<DiffBatch>,
     extent: (u32, u32),
     generate_s: f64,
     build_s: f64,
@@ -90,6 +91,22 @@ impl Prepared {
     pub fn out(&self) -> Option<&PathBuf> {
         self.args.out.as_ref()
     }
+
+    /// The city's extent in cells.
+    #[must_use]
+    pub fn extent(&self) -> (u32, u32) {
+        self.extent
+    }
+
+    /// Loads the city into the shell's `map`, replacing what it held, and
+    /// lets go of the batches.
+    ///
+    /// # Errors
+    /// The map refused a scene batch.
+    pub fn load_into(&mut self, map: &mut MapRenderer) -> Result<(), String> {
+        let batches = std::mem::take(&mut self.batches);
+        reload_map(map, &batches)
+    }
 }
 
 /// Generates the city and builds the scene.
@@ -101,14 +118,14 @@ pub fn prepare(args: BenchArgs) -> Result<Prepared, String> {
         ..SyntheticParams::default()
     };
     eprintln!("atlas bench: generating {} buildings", args.buildings);
-    let built = build_scene(args.buildings, args.seed);
+    let built = synthetic_scene(args.buildings, args.seed);
     let path_hash = path_hash_of(built.extent, args.frames);
     Ok(Prepared {
         context,
-        scene: Box::leak(Box::new(built.scene)),
+        batches: built.batches,
         extent: built.extent,
-        generate_s: built.generate.as_secs_f64(),
-        build_s: (built.tree + built.data).as_secs_f64(),
+        generate_s: built.generate_ms / 1e3,
+        build_s: built.build_ms / 1e3,
         synthetic: params.describe(),
         path_hash,
         args,
@@ -220,7 +237,7 @@ enum Stage {
 /// The two passes, driven one frame at a time from the shell's render loop.
 pub struct Driver {
     prepared: Prepared,
-    pass: Pass<'static>,
+    pass: Pass,
     stage: Stage,
     size: (u32, u32),
     run: ShellRun,
@@ -289,23 +306,17 @@ pub fn webview_facts(version: Option<String>) -> Webview {
 }
 
 impl Driver {
-    /// Uploads the scene to `renderer` and starts the idle pass at the
-    /// renderer's surface size.
+    /// Starts the idle pass at the renderer's surface size. The city must
+    /// be in the shell's map already ([`Prepared::load_into`]).
     pub fn new(
         prepared: Prepared,
-        renderer: &mut Renderer,
+        renderer: &Renderer,
         facts: SurfaceFacts,
         webview: Webview,
     ) -> Self {
         let surface = renderer.size();
         let size = (surface.width, surface.height);
-        let gpu = SceneGpu::upload(renderer, prepared.scene);
-        let pass = Pass::new(
-            prepared.scene,
-            gpu,
-            cameras(prepared.extent, size, prepared.args.frames),
-            false,
-        );
+        let pass = Pass::new(cameras(prepared.extent, size, prepared.args.frames), false);
         let present = renderer
             .present_mode()
             .map_or_else(|| "unknown".to_owned(), |m| format!("{m:?}"));
@@ -415,8 +426,8 @@ impl Driver {
 
     /// The window changed size. Before measuring, the pass restarts at the
     /// new size and says so; during measuring the pass is abandoned.
-    pub fn resized(&mut self, renderer: &Renderer) -> Option<Action> {
-        let s = renderer.size();
+    pub fn resized(&mut self, map: &MapRenderer) -> Option<Action> {
+        let s = map.renderer().size();
         let size = (s.width, s.height);
         if size == self.size || size.0 == 0 || size.1 == 0 {
             return None;
@@ -444,8 +455,8 @@ impl Driver {
 
     /// Draws the next frame of the path. `before_present` runs just before
     /// the frame is presented.
-    pub fn frame(&mut self, renderer: &mut Renderer, before_present: impl FnOnce()) -> Action {
-        match self.pass.step(renderer, before_present) {
+    pub fn frame(&mut self, map: &mut MapRenderer, before_present: impl FnOnce()) -> Action {
+        match self.pass.step(map, before_present) {
             Step::Drawn => Action::Continue,
             Step::Skipped(skip) => match judge_skip(skip, self.pass.measuring()) {
                 SkipVerdict::Retry => Action::Continue,

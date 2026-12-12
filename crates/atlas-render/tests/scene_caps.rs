@@ -1,21 +1,19 @@
-//! The 1,000,000-building city through selection and the real renderer:
-//! the renderer's own frame counts stay within 4,000 instances and 200 draw
-//! calls over a camera sweep (SDD 19, decision 0004).
+//! The 1,000,000-building city through `MapRenderer` (selection and the
+//! real renderer): the renderer's own frame counts stay within 4,000
+//! instances and 200 draw calls over a camera sweep (SDD 19, decision 0004).
 //!
 //! Skips without an adapter unless `ATLAS_REQUIRE_ADAPTER=1`. A software
 //! adapter is enough; no timing is taken.
 
 mod common;
-#[path = "../examples/scene_glue/mod.rs"]
-mod scene_glue;
 
+use atlas_render::synthetic::synthetic_scene;
 use atlas_render::{
-    BuildingBatch, MapCamera, NIGHT_GROUND_SRGB, PhysicalSize, RenderError, RenderTarget, Renderer,
+    MapCamera, MapRenderer, NIGHT_GROUND_SRGB, PhysicalSize, RenderError, RenderTarget, Renderer,
     RendererOptions,
 };
-use atlas_scene::{Caps, LodParams, Selection, select};
+use atlas_scene::Caps;
 use glam::DVec2;
-use scene_glue::{SceneGpu, build_scene, view_of};
 
 /// Small target, same aspect as the 2560 x 1440 camera viewport used for
 /// selection.
@@ -83,34 +81,34 @@ fn sweep(extent: (u32, u32)) -> Vec<MapCamera> {
 #[test]
 fn renderer_frames_stay_within_caps_over_a_sweep() {
     let _gpu = common::gpu_lock();
-    let Some(mut renderer) = renderer_or_skip() else {
+    let Some(renderer) = renderer_or_skip() else {
         return;
     };
-    let built = build_scene(1_000_000, atlas_layout::SyntheticParams::default().seed);
-    let gpu = SceneGpu::upload(&mut renderer, &built.scene);
+    let built = synthetic_scene(1_000_000, atlas_layout::SyntheticParams::default().seed);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
     let caps = Caps::default();
-    let lod = LodParams::default();
-    let mut prev: Option<Selection> = None;
-    let mut batches: Vec<BuildingBatch> = Vec::new();
     let (mut max_i, mut max_d, mut max_p) = (0, 0, 0);
     let cameras = sweep(built.extent);
     for (i, cam) in cameras.iter().enumerate() {
-        let sel = select(&built.scene, &view_of(cam), caps, &lod, prev.as_ref());
-        gpu.batches(&sel, &mut batches);
-        let stats = renderer.render(cam, &batches);
+        let frame = map.frame(cam, 0.0);
+        let (stats, sel) = (frame.render, frame.selection);
         assert_eq!(stats.skipped, None);
+        assert_eq!(frame.mismatched, 0, "pose {i}");
         assert!(stats.instances <= caps.instances, "pose {i}: {stats:?}");
         assert!(stats.draw_calls <= caps.draw_calls, "pose {i}: {stats:?}");
         // The renderer counts exactly what selection planned.
-        assert_eq!(stats.instances, sel.stats.instances, "pose {i}");
-        assert_eq!(stats.draw_calls, sel.stats.draw_calls, "pose {i}");
-        assert_eq!(stats.plate_instances, sel.stats.plate_instances, "pose {i}");
+        assert_eq!(stats.instances, sel.instances, "pose {i}");
+        assert_eq!(stats.draw_calls, sel.draw_calls, "pose {i}");
+        assert_eq!(stats.plate_instances, sel.plate_instances, "pose {i}");
         max_i = max_i.max(stats.instances);
         max_d = max_d.max(stats.draw_calls);
         max_p = max_p.max(stats.plate_instances);
         if i == 0 {
             // The whole city is not just ground.
-            let px = renderer.read_pixels().expect("read back");
+            let px = map.renderer().read_pixels().expect("read back");
             let lit = px
                 .as_chunks::<4>()
                 .0
@@ -127,7 +125,6 @@ fn renderer_frames_stay_within_caps_over_a_sweep() {
                 "whole city frame nearly empty: {lit}"
             );
         }
-        prev = Some(sel);
     }
     println!(
         "{} frames: max {max_i} instances, {max_d} draw calls, {max_p} plates",

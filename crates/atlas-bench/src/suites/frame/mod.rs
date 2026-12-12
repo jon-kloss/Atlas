@@ -31,27 +31,20 @@
 pub mod gate;
 pub mod shell;
 
-/// The viewer's glue between scene and renderer, shared so the shell's
-/// capture (#14) runs the same selection and upload code.
-#[path = "../../../../atlas-render/examples/scene_glue/mod.rs"]
-pub mod scene_glue;
-
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, bail};
 use atlas_layout::SyntheticParams;
+use atlas_render::synthetic::synthetic_scene;
 use atlas_render::{
-    AdapterInfo, BuildingBatch, FrameSkip, MapCamera, PhysicalSize, RenderError, RenderTarget,
+    AdapterInfo, FrameSkip, MapCamera, MapRenderer, PhysicalSize, RenderError, RenderTarget,
     Renderer, RendererOptions,
 };
-use atlas_scene::{
-    Caps, DEFAULT_FRAMES, LodParams, SceneData, Selection, path_hash, poses, select,
-};
+use atlas_scene::{DEFAULT_FRAMES, DiffBatch, SceneData, path_hash, poses};
 use glam::DVec2;
 
 pub use gate::FrameMode;
 use gate::{Adapter, FrameRun, ModeRun, Outcome, Samples};
-use scene_glue::{SceneGpu, build_scene, view_of};
 
 use crate::{Context, Report, Suite};
 
@@ -165,6 +158,44 @@ pub fn cameras(extent: (u32, u32), size: (u32, u32), frames: u32) -> Vec<MapCame
         .collect()
 }
 
+/// Bytes of every instance array of a scene on the GPU: 40 per building
+/// record, 36 per block or plate (the report's `instance_bytes`).
+#[must_use]
+pub fn instance_bytes(scene: &SceneData) -> u64 {
+    let blocks = scene.module_blocks.len()
+        + scene.district_blocks.len()
+        + scene.district_plates.len()
+        + scene.module_plates.len();
+    (scene.building_count() * atlas_scene::record::BUILDING_RECORD_BYTES
+        + blocks * atlas_scene::record::BLOCK_RECORD_BYTES) as u64
+}
+
+/// A map on `renderer` holding the scene the batches build.
+///
+/// # Errors
+/// A batch the map refused (a bug in the worker or the map).
+pub fn load_map(renderer: Renderer, batches: &[DiffBatch]) -> Result<MapRenderer, String> {
+    let mut map = MapRenderer::new(renderer);
+    for b in batches {
+        map.apply(b, 0.0)
+            .map_err(|e| format!("scene batch {} refused: {e}", b.version))?;
+    }
+    Ok(map)
+}
+
+/// Applies the batches to a map that may hold another scene (the shell's).
+///
+/// # Errors
+/// A batch the map refused.
+pub fn reload_map(map: &mut MapRenderer, batches: &[DiffBatch]) -> Result<(), String> {
+    map.clear();
+    for b in batches {
+        map.apply(b, 0.0)
+            .map_err(|e| format!("scene batch {} refused: {e}", b.version))?;
+    }
+    Ok(())
+}
+
 /// What one step of a pass did.
 pub enum Step {
     /// A frame was drawn (or, after the last frame, its time recorded).
@@ -176,34 +207,30 @@ pub enum Step {
     Failed(String),
 }
 
-/// Walks the path twice (warm-up, then measured) one frame per [`Pass::step`].
-pub struct Pass<'a> {
-    scene: &'a SceneData,
-    gpu: SceneGpu,
+/// Walks the path twice (warm-up, then measured) one frame per
+/// [`Pass::step`], drawing through a [`MapRenderer`] that holds the scene.
+pub struct Pass {
     cameras: Vec<MapCamera>,
     /// Wait for the GPU after every frame (offscreen).
     wait: bool,
     measuring: bool,
     index: usize,
     last_start: Option<Instant>,
-    previous: Option<Selection>,
-    batches: Vec<BuildingBatch>,
+    /// The next frame starts without hysteresis from the previous one.
+    forget: bool,
     samples: Samples,
 }
 
-impl<'a> Pass<'a> {
-    pub fn new(scene: &'a SceneData, gpu: SceneGpu, cameras: Vec<MapCamera>, wait: bool) -> Self {
+impl Pass {
+    pub fn new(cameras: Vec<MapCamera>, wait: bool) -> Self {
         let n = cameras.len();
         Self {
-            scene,
-            gpu,
             cameras,
             wait,
             measuring: false,
             index: 0,
             last_start: None,
-            previous: None,
-            batches: Vec::new(),
+            forget: true,
             samples: Samples {
                 frame_ms: Vec::with_capacity(n),
                 select_ms: Vec::with_capacity(n),
@@ -221,7 +248,7 @@ impl<'a> Pass<'a> {
         self.measuring = false;
         self.index = 0;
         self.last_start = None;
-        self.previous = None;
+        self.forget = true;
         self.samples = Samples::default();
     }
 
@@ -236,7 +263,7 @@ impl<'a> Pass<'a> {
     }
 
     /// Draws the next frame of the path and records it once measuring.
-    pub fn step(&mut self, renderer: &mut Renderer, before_present: impl FnOnce()) -> Step {
+    pub fn step(&mut self, map: &mut MapRenderer, before_present: impl FnOnce()) -> Step {
         let start = Instant::now();
         if self.measuring
             && let Some(last) = self.last_start
@@ -252,30 +279,25 @@ impl<'a> Pass<'a> {
             eprintln!("measuring {} frames", self.cameras.len());
             self.measuring = true;
             self.index = 0;
-            self.previous = None;
+            self.forget = true;
             self.last_start = None;
-            return self.step(renderer, before_present);
+            return self.step(map, before_present);
+        }
+        if std::mem::take(&mut self.forget) {
+            map.forget_selection();
         }
         let camera = &self.cameras[self.index];
-        let t = Instant::now();
-        let selection = select(
-            self.scene,
-            &view_of(camera),
-            Caps::default(),
-            &LodParams::default(),
-            self.previous.as_ref(),
-        );
-        let select_ms = t.elapsed().as_secs_f64() * 1e3;
-        self.gpu.batches(&selection, &mut self.batches);
+        // Selection and batching, timed by the map.
+        let select_ms = map.prepare(camera);
         before_present();
-        let stats = renderer.render(camera, &self.batches);
+        let stats = map.draw(camera, 0.0).render;
         if let Some(skip) = stats.skipped {
             // The frame is drawn again; its time would not be one frame.
             self.last_start = None;
             return Step::Skipped(skip);
         }
         let gpu_ms = if self.wait {
-            match renderer.finish_frame() {
+            match map.renderer_mut().finish_frame() {
                 Ok(ms) => ms,
                 Err(e) => return Step::Failed(e.to_string()),
             }
@@ -288,19 +310,18 @@ impl<'a> Pass<'a> {
             self.samples.instances.push(stats.instances);
             self.samples.draw_calls.push(stats.draw_calls);
         }
-        self.previous = Some(selection);
         self.last_start = Some(start);
         self.index += 1;
         Step::Drawn
     }
 }
 
-fn run_offscreen(scene: &SceneData, cams: Vec<MapCamera>, size: (u32, u32)) -> Result<ModeRun> {
+fn run_offscreen(batches: &[DiffBatch], cams: Vec<MapCamera>, size: (u32, u32)) -> Result<ModeRun> {
     let options = RendererOptions {
         gpu_timing: true,
         ..RendererOptions::default()
     };
-    let mut renderer = match Renderer::new_blocking(
+    let renderer = match Renderer::new_blocking(
         RenderTarget::Offscreen,
         PhysicalSize::new(size.0, size.1),
         options,
@@ -313,19 +334,23 @@ fn run_offscreen(scene: &SceneData, cams: Vec<MapCamera>, size: (u32, u32)) -> R
         "offscreen: {} ({}, {}), {}x{}",
         adapter.name, adapter.backend, adapter.device_type, size.0, size.1
     );
-    let gpu = SceneGpu::upload(&mut renderer, scene);
-    let mut pass = Pass::new(scene, gpu, cams, true);
+    let timestamps = renderer.gpu_timing_supported();
+    let mut map = match load_map(renderer, batches) {
+        Ok(m) => m,
+        Err(e) => return Ok(ModeRun::aborted(e)),
+    };
+    let mut pass = Pass::new(cams, true);
     let mut run = ModeRun {
         adapter: Some(adapter),
         present_mode: None,
         surface: Some(size),
         borderless: false,
-        timestamps: renderer.gpu_timing_supported(),
+        timestamps,
         notes: Vec::new(),
         outcome: Outcome::Aborted(String::new()),
     };
     run.outcome = loop {
-        match pass.step(&mut renderer, || {}) {
+        match pass.step(&mut map, || {}) {
             Step::Drawn => {}
             Step::Done => break Outcome::Measured(pass.samples),
             Step::Skipped(s) => break Outcome::Aborted(format!("frame skipped offscreen: {s:?}")),
@@ -350,17 +375,21 @@ impl Suite for Frame {
             ..SyntheticParams::default()
         };
         eprintln!("generating {} buildings", s.buildings);
-        let built = build_scene(s.buildings, s.seed);
-        let scene = &built.scene;
-        let instance_bytes = scene_glue::instance_bytes(scene);
+        let built = synthetic_scene(s.buildings, s.seed);
+        let instance_bytes = built.worker.data().map_or(0, |d| instance_bytes(d));
         let window = if s.mode.window() {
-            Some(window::run_window(scene, built.extent, s.frames, s.size)?)
+            Some(window::run_window(
+                &built.batches,
+                built.extent,
+                s.frames,
+                s.size,
+            )?)
         } else {
             None
         };
         let offscreen = if s.mode.offscreen() {
             let cams = cameras(built.extent, s.size, s.frames);
-            Some(run_offscreen(scene, cams, s.size)?)
+            Some(run_offscreen(&built.batches, cams, s.size)?)
         } else {
             None
         };
@@ -373,8 +402,10 @@ impl Suite for Frame {
             extent: built.extent,
             path_hash: path_hash_of(built.extent, s.frames),
             synthetic: params.describe(),
-            city_generate_s: built.generate.as_secs_f64(),
-            scene_build_s: (built.tree + built.data).as_secs_f64(),
+            city_generate_s: built.generate_ms / 1e3,
+            // The scene worker's build: tile tree, scene data and the
+            // staged encodes of every array (#106).
+            scene_build_s: built.build_ms / 1e3,
             instance_bytes,
             window,
             offscreen,
@@ -455,9 +486,9 @@ mod tests {
     /// `ATLAS_REQUIRE_ADAPTER=1`. Timings are not looked at.
     #[test]
     fn offscreen_smoke() {
-        let built = build_scene(2_000, 7);
+        let built = synthetic_scene(2_000, 7);
         let cams = cameras(built.extent, (64, 36), 12);
-        let run = run_offscreen(&built.scene, cams, (64, 36)).unwrap();
+        let run = run_offscreen(&built.batches, cams, (64, 36)).unwrap();
         match &run.outcome {
             Outcome::Measured(s) => {
                 assert_eq!(s.frame_ms.len(), 12);

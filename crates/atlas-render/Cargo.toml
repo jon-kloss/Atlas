@@ -8,10 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 # No desktop-only dependencies here (SDD 18.1): this crate compiles to
-# WebAssembly (crates/atlas-web). winit and atlas-layout are dev-dependencies
-# for the viewer example and tests only. atlas-scene names the building
-# shapes (#104).
+# WebAssembly (crates/atlas-web). winit is a dev-dependency for the viewer
+# example only. atlas-scene names the building shapes (#104) and its diffs
+# feed `MapRenderer` (#106); atlas-layout generates the synthetic city. Both
+# compile to WebAssembly.
 [dependencies]
+atlas-layout = { path = "../atlas-layout" }
 atlas-scene = { path = "../atlas-scene" }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = "0.34.3"
@@ -27,7 +29,6 @@ wgpu = { version = "31.0.1", features = ["webgl"] }
 web-sys = { version = "0.3.107", features = ["HtmlCanvasElement", "Window", "Performance", "console"] }
 
 [dev-dependencies]
-atlas-layout = { path = "../atlas-layout" }
 winit = "0.30.13"
 
 [lints]

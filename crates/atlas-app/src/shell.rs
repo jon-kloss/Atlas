@@ -32,9 +32,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use atlas_bench::suites::input::FrameSpan;
+use atlas_render::synthetic::{synthetic_scene, synthetic_source};
 use atlas_render::{
-    AcquiredSurface, Animations, BuildingBatch, FramePacer, FrameSkip, FrameStats, MapCamera,
-    PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions, Shape, SurfaceLink,
+    AcquiredSurface, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, PhysicalSize,
+    PresentModePref, RenderTarget, Renderer, RendererOptions, SurfaceLink,
 };
 use tauri::utils::config::{Csp, WindowConfig};
 use tauri::webview::{Color, PageLoadEvent, PageLoadPayload, WebviewBuilder};
@@ -43,7 +44,6 @@ use tauri::{Manager, RunEvent, Webview, WebviewWindowBuilder, Window, WindowEven
 
 use crate::args::{InputPresentMode, Layering, Options};
 use crate::bench::{self, Action, BenchArgs, Driver, Prepared, SurfaceFacts};
-use crate::city::{CityGpu, build_city};
 use crate::input::bench::{BENCH_BUILDINGS, Bench, FrameLog, REAL_SECS, SYNTHETIC_PER_KIND};
 use crate::input::control::map_inputs;
 use crate::input::message::TransportId;
@@ -59,7 +59,6 @@ use crate::native_input::{MapController, MapInput, frame_in_rect};
 use crate::orbit::orbit_camera;
 use crate::overlay_check::{FrameCounter, OverlayFacts, skip_name};
 use crate::pagewatch::PageWatch;
-use crate::scene::demo_scene;
 use crate::selftest::{self, CAPTURE_DELAYS_MS, CaptureError, CapturePolicy, MAP_COLOUR, classify};
 use crate::surface_thread::{Done, Job, OnAcquired, Pipeline, SurfaceThread};
 use crate::webui::{PageConfig, Region};
@@ -76,8 +75,11 @@ const WAKE_INTERVAL: Duration = Duration::from_millis(8);
 /// produced almost no frames. The measured span ends at the enqueue, so
 /// this timer is not part of it.
 const INPUT_FRAMES_FOR_MS: f64 = 500.0;
-/// Seed of the tiled city, as in the renderer's viewer.
+/// Seed of the synthetic city.
 const CITY_SEED: u64 = 1;
+/// Buildings in the shell's city without `--buildings`: enough to look like
+/// a city, small enough to build in a moment at start-up.
+pub const DEMO_BUILDINGS: u32 = 20_000;
 /// Order in which `--bench input` measures the transports.
 const BENCH_ORDER: [TransportId; 3] = [
     TransportId::Invoke,
@@ -126,21 +128,14 @@ fn loaded_at(flag: &LoadedAt) -> Option<Instant> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// What is drawn: the small demo city with fixed batches, or the tiled
-/// city with level-of-detail selection every frame (`--buildings`, bench).
-enum Map {
-    Demo(Vec<BuildingBatch>),
-    City(Box<CityGpu>, Vec<BuildingBatch>),
-}
-
 /// Everything the render loop needs. Built and used on the main thread only.
 struct MainThreadState {
     window: Window<Wry>,
     config: WindowConfig,
     options: Options,
+    /// The map: renderer, scene buffers, selection and animations (#106).
     /// `None` when the renderer did not start; the webviews still work.
-    renderer: Option<Renderer>,
-    map: Map,
+    map: Option<MapRenderer>,
     bounds: (glam::DVec2, glam::DVec2),
     camera: MapCamera,
     started: Instant,
@@ -184,8 +179,6 @@ struct MainThreadState {
     pipeline: Pipeline,
     /// Something changed that needs a frame: input, resize, layout (#105).
     dirty: bool,
-    /// Every running animation (#105): frames are drawn while one runs.
-    animations: Animations,
     /// The frame-rate cap (#105). The display rate until the settings
     /// (M6) or low-power mode (#116) set another.
     pacer: FramePacer,
@@ -708,58 +701,59 @@ fn setup(
     };
 
     let size = window.inner_size()?;
-    let mut renderer = renderer;
-    let buildings = if shell_frame.is_some() {
-        None
-    } else {
-        options
-            .buildings
-            .or(options.input_bench().then_some(BENCH_BUILDINGS))
-    };
-    let (map, bounds) = match (renderer.as_mut(), buildings) {
-        // The shell-frame capture draws its own city; nothing else is
-        // uploaded.
-        (_, None) if shell_frame.is_some() => (Map::Demo(Vec::new()), demo_bounds()),
-        (Some(r), Some(n)) => {
+    let mut map = renderer.map(MapRenderer::new);
+    let buildings = options
+        .buildings
+        .or(options.input_bench().then_some(BENCH_BUILDINGS))
+        .unwrap_or(DEMO_BUILDINGS);
+    let bounds = match map.as_mut() {
+        // The shell-frame capture loads its own city into the map.
+        Some(_) if let Some((prepared, _)) = &shell_frame => city_bounds(prepared.extent()),
+        // The synthetic city through the scene worker, built here before
+        // the first frame as before #106. Real repositories come through
+        // the index pipeline's wiring, not here.
+        Some(m) => {
             let clock = Instant::now();
-            let city = CityGpu::upload(r, build_city(n, CITY_SEED));
+            let built = synthetic_scene(buildings, CITY_SEED);
+            for b in &built.batches {
+                if let Err(e) = m.apply(b, 0.0) {
+                    // Half a scene would draw spans its arrays do not hold:
+                    // show the ground only and say why.
+                    eprintln!(
+                        "atlas-app: scene batch {} refused, showing no city: {e}",
+                        b.version
+                    );
+                    m.clear();
+                    break;
+                }
+            }
             eprintln!(
-                "atlas-app: tiled city of {n} buildings ready in {:.1} s",
+                "atlas-app: synthetic city of {buildings} buildings ready in {:.1} s",
                 clock.elapsed().as_secs_f64()
             );
-            let bounds = city.bounds();
-            (Map::City(Box::new(city), Vec::new()), bounds)
+            city_bounds(built.extent)
         }
-        (r, _) => {
-            let scene = demo_scene();
-            let batches = r.map_or_else(Vec::new, |r| {
-                let buffer = r.upload_instances(&scene.instances);
-                scene
-                    .batches
-                    .iter()
-                    .map(|(origin, range)| BuildingBatch {
-                        buffer,
-                        origin: *origin,
-                        instances: range.clone(),
-                        shape: Shape::Tower,
-                    })
-                    .collect()
-            });
-            (Map::Demo(batches), (scene.min, scene.max))
-        }
+        None => demo_bounds(),
     };
     let camera = orbit_camera(0.0, bounds.0, bounds.1, size.width, size.height);
     let scale = window.scale_factor().unwrap_or(1.0);
-    let shell_frame = match (shell_frame, renderer.as_mut()) {
-        (Some((prepared, waker)), Some(r)) => {
+    let shell_frame = match (shell_frame, map.as_mut()) {
+        (Some((prepared, waker)), Some(m)) => {
             let facts = SurfaceFacts {
                 scale_factor: window.scale_factor().ok(),
                 layering: options.layering.as_str(),
                 notes: Vec::new(),
             };
             let webview = bench::webview_facts(tauri::webview_version().ok());
+            let mut prepared = prepared;
+            if let Err(why) = prepared.load_into(m) {
+                // The scene did not load: nothing honest to measure.
+                let run = bench::unmeasured(&prepared, options.layering.as_str(), &why);
+                let code = bench::write_report(prepared.context(), &run, prepared.out());
+                std::process::exit(code);
+            }
             Some(ShellFrame {
-                driver: Driver::new(prepared, r, facts, webview),
+                driver: Driver::new(prepared, m.renderer(), facts, webview),
                 waker,
                 started: Instant::now(),
                 watch,
@@ -782,7 +776,6 @@ fn setup(
         window,
         config,
         options: options.clone(),
-        renderer,
         map,
         bounds,
         camera,
@@ -815,7 +808,6 @@ fn setup(
         surface: None,
         pipeline: Pipeline::default(),
         dirty: true,
-        animations: Animations::new(),
         pacer: FramePacer::default(),
         sampled_ms: 0.0,
         idle_logged: None,
@@ -829,7 +821,7 @@ fn setup(
     // without vsync and keeps them on the main thread to measure them.
     let surface_state = if !options.uses_surface_thread() {
         "off: --no-surface-thread".to_owned()
-    } else if state.renderer.is_none() {
+    } else if state.map.is_none() {
         "off: no renderer".to_owned()
     } else if state.shell_frame.is_some() {
         "off: shell-frame bench".to_owned()
@@ -852,9 +844,8 @@ fn setup(
     state.frame_log.set_surface_thread(surface_state);
     state.frame_log.set_present_mode(
         state
-            .renderer
-            .as_ref()
-            .and_then(|r| r.present_mode())
+            .renderer()
+            .and_then(Renderer::present_mode)
             .map(|m| format!("{m:?}")),
     );
     match plan {
@@ -880,10 +871,18 @@ fn setup(
     Ok(state)
 }
 
-/// Bounds of the demo city, for the camera set up before a bench takes over.
+/// Ground bounds of a synthetic city of `extent` cells in world cells (x
+/// east, y north is minus the row, as the scene data has them).
+fn city_bounds(extent: (u32, u32)) -> (glam::DVec2, glam::DVec2) {
+    let (w, h) = (f64::from(extent.0), f64::from(extent.1));
+    (glam::DVec2::new(0.0, -h), glam::DVec2::new(w, 0.0))
+}
+
+/// Bounds of the default city, for the camera when no city is loaded here
+/// (no renderer, or the shell-frame capture loads its own).
 fn demo_bounds() -> (glam::DVec2, glam::DVec2) {
-    let s = demo_scene();
-    (s.min, s.max)
+    let (source, _) = synthetic_source(DEMO_BUILDINGS, CITY_SEED);
+    city_bounds(source.city.extent)
 }
 
 /// Asks for an inner size of the bench size in physical pixels (decision
@@ -1074,7 +1073,7 @@ impl MainThreadState {
     fn surface_size(&self) -> (u32, u32) {
         if let Some(size) = self.pipeline.pending_resize() {
             size
-        } else if let Some(r) = &self.renderer {
+        } else if let Some(r) = self.renderer() {
             let s = r.size();
             (s.width, s.height)
         } else {
@@ -1114,7 +1113,7 @@ impl MainThreadState {
         // A change the frame-rate cap held back needs the timer to come
         // back for it (never with the display rate: always ready).
         let held = self.dirty && !self.pacer.ready(now);
-        let animating = self.animations.active(now) || held;
+        let animating = self.animating(now) || held;
         // The shell-frame capture asks for its own frames; the timer would
         // add irregular ones.
         self.wake.store(
@@ -1174,7 +1173,7 @@ impl MainThreadState {
 
     /// One frame of the shell-frame capture, then a request for the next.
     fn shell_frame_step(&mut self) {
-        let Some(renderer) = self.renderer.as_mut() else {
+        let Some(map) = self.map.as_mut() else {
             return;
         };
         let Some(bench) = self.shell_frame.as_mut() else {
@@ -1214,7 +1213,7 @@ impl MainThreadState {
                 Err(e) => eprintln!("atlas-app: could not remove the window decorations: {e}"),
             }
         }
-        let action = bench.driver.frame(renderer, || {});
+        let action = bench.driver.frame(map, || {});
         self.apply_bench(action);
     }
 
@@ -1279,7 +1278,7 @@ impl MainThreadState {
     /// One frame of the self-test: the map in the test colour, then a
     /// capture once the page has painted.
     fn self_test_frame(&mut self) {
-        let Some(renderer) = self.renderer.as_mut() else {
+        let Some(renderer) = self.renderer_mut() else {
             self.finish_self_test(SelfTestOutcome::Unavailable(
                 "the renderer did not start".to_owned(),
             ));
@@ -1408,7 +1407,7 @@ impl MainThreadState {
         let usable = self.layout == LayoutMode::Overlay
             && matches!(self.phase, Phase::Decided)
             && !self.stalled
-            && self.renderer.is_some();
+            && self.map.is_some();
         if !usable || self.drained.is_empty() {
             return;
         }
@@ -1441,7 +1440,7 @@ impl MainThreadState {
 
     /// Moves the orbiting camera to this moment, until the user takes over.
     fn update_orbit(&mut self) {
-        let Some(renderer) = self.renderer.as_ref() else {
+        let Some(renderer) = self.renderer() else {
             return;
         };
         if !self.options.no_orbit && !self.user_camera {
@@ -1466,33 +1465,23 @@ impl MainThreadState {
         }
     }
 
-    /// Selects the batches to draw, then runs `render` with the renderer,
-    /// the camera and the batches. Times selection for the frame log.
+    /// Selects what the camera sees (timed for the frame log), then runs
+    /// `render` with the map, the camera and the clock time the frame's
+    /// animated values are sampled at.
     fn select_and_render<T>(
         &mut self,
-        render: impl FnOnce(&mut Renderer, &MapCamera, &[BuildingBatch]) -> T,
+        render: impl FnOnce(&mut MapRenderer, &MapCamera, f64) -> T,
     ) -> Option<T> {
-        let renderer = self.renderer.as_mut()?;
+        let map = self.map.as_mut()?;
         let clock = self.forwarded.clock();
         self.sampled_ms = clock.now_ms();
-        renderer.apply_animations(&self.animations, self.sampled_ms);
-        let timing = self.span.is_some();
-        let batches = match &mut self.map {
-            Map::Demo(batches) => batches,
-            Map::City(city, batches) => {
-                let select_start = if timing { clock.now_ms() } else { 0.0 };
-                city.batches(&self.camera, batches);
-                if let Some(span) = self.span.as_mut() {
-                    span.select_ms = clock.now_ms() - select_start;
-                }
-                batches
-            }
-        };
+        let select_ms = map.prepare(&self.camera);
         if let Some(span) = self.span.as_mut() {
+            span.select_ms = select_ms;
             // Skipped passes too: their acquire may be the wait (#50).
             span.acquire_start = Some(clock.now_ms());
         }
-        Some(render(renderer, &self.camera, batches))
+        Some(render(map, &self.camera, self.sampled_ms))
     }
 
     /// Bookkeeping after the renderer ran: frame log, counters, stall.
@@ -1531,8 +1520,7 @@ impl MainThreadState {
     /// One frame on the main thread: acquire, draw, present.
     fn draw(&mut self) {
         self.update_orbit();
-        if let Some(stats) = self.select_and_render(|r, camera, batches| r.render(camera, batches))
-        {
+        if let Some(stats) = self.select_and_render(|m, camera, now| m.draw(camera, now).render) {
             if stats.skipped.is_none() {
                 self.frame_shown();
             }
@@ -1541,11 +1529,26 @@ impl MainThreadState {
     }
 
     /// A frame was drawn: it shows the change and the animated values of
-    /// its sample time, so finished animations retire and the cap counts it.
+    /// its sample time, so the cap counts it. (The map retires finished
+    /// animations itself when it draws.)
     fn frame_shown(&mut self) {
         self.dirty = false;
-        self.animations.frame_drawn(self.sampled_ms);
         self.pacer.mark_drawn(self.sampled_ms);
+    }
+
+    fn renderer(&self) -> Option<&Renderer> {
+        self.map.as_ref().map(MapRenderer::renderer)
+    }
+
+    fn renderer_mut(&mut self) -> Option<&mut Renderer> {
+        self.map.as_mut().map(MapRenderer::renderer_mut)
+    }
+
+    /// Whether a map animation still runs at `now_ms`.
+    fn animating(&self, now_ms: f64) -> bool {
+        self.map
+            .as_ref()
+            .is_some_and(|m| m.animations().active(now_ms))
     }
 
     /// `--overlay-check`: one line each time the shell goes idle, so a
@@ -1574,7 +1577,7 @@ impl MainThreadState {
     /// one now.
     fn moving(&self) -> bool {
         self.dirty
-            || self.animations.active(self.now_ms())
+            || self.animating(self.now_ms())
             || self.wake.load(Ordering::Relaxed)
             || self.forwarded.since_last_push_ms() < INPUT_FRAMES_FOR_MS
     }
@@ -1596,7 +1599,7 @@ impl MainThreadState {
             };
             match done {
                 Done::Presented { reconfigure, .. } => {
-                    if reconfigure && let Some(r) = self.renderer.as_mut() {
+                    if reconfigure && let Some(r) = self.renderer_mut() {
                         r.reconfigure();
                     }
                     if let Some(size) = self.pipeline.presented() {
@@ -1617,11 +1620,10 @@ impl MainThreadState {
         }
         // A minimised window has no size: nothing to acquire for.
         let drawable = self
-            .renderer
-            .as_ref()
+            .renderer()
             .is_some_and(|r| r.size().width > 0 && r.size().height > 0);
         if !self.stalled && drawable && self.pipeline.may_acquire(now, self.frame_wanted()) {
-            let link = self.renderer.as_ref().and_then(Renderer::surface_link);
+            let link = self.renderer().and_then(Renderer::surface_link);
             let sent = match (link, self.surface.as_ref()) {
                 (Some(link), Some(t)) => t.send(Job::Acquire(link)),
                 _ => false,
@@ -1643,9 +1645,10 @@ impl MainThreadState {
             return;
         }
         self.update_orbit();
-        let Some((mut stats, frame)) = self
-            .select_and_render(|r, camera, batches| r.render_acquired(acquired, camera, batches))
-        else {
+        let Some((mut stats, frame)) = self.select_and_render(|m, camera, now| {
+            let (stats, frame) = m.draw_acquired(acquired, camera, now);
+            (stats.render, frame)
+        }) else {
             let _ = self.pipeline.skipped(now, false);
             return;
         };
@@ -1655,7 +1658,7 @@ impl MainThreadState {
                 // This frame shows the change; ask for more only if still wanted.
                 self.frame_shown();
                 let next = !frame.needs_reconfigure() && self.frame_wanted();
-                let link = self.renderer.as_ref().and_then(Renderer::surface_link);
+                let link = self.renderer().and_then(Renderer::surface_link);
                 let sent = match (link, self.surface.as_ref()) {
                     (Some(link), Some(t)) => t.send(Job::Present {
                         link,
@@ -1705,7 +1708,7 @@ impl MainThreadState {
 
     /// Applies a window size to the renderer (the pipeline is idle).
     fn apply_surface_resize(&mut self, (width, height): (u32, u32)) {
-        if let Some(r) = self.renderer.as_mut() {
+        if let Some(r) = self.renderer_mut() {
             r.resize(PhysicalSize::new(width, height));
         }
     }
@@ -1724,8 +1727,8 @@ impl MainThreadState {
             // It is still inside an acquire on this surface: do not tear the
             // device and surface down under it. The process is exiting, so
             // leaking the renderer costs nothing.
-            if let Some(r) = self.renderer.take() {
-                std::mem::forget(r);
+            if let Some(m) = self.map.take() {
+                std::mem::forget(m);
             }
         }
     }
@@ -1752,7 +1755,7 @@ impl MainThreadState {
         // with the same size: act on the first only.
         // Against the pending size too, or a resize back to the renderer's
         // current size while another waits would be lost (#50).
-        let changed = match &self.renderer {
+        let changed = match &self.map {
             Some(_) => self.stalled || self.surface_size() != (size.width, size.height),
             None => true,
         };
@@ -1764,14 +1767,14 @@ impl MainThreadState {
             if let Some(now) = self.pipeline.request_resize((size.width, size.height)) {
                 self.apply_surface_resize(now);
             }
-        } else if let Some(r) = self.renderer.as_mut() {
+        } else if let Some(r) = self.renderer_mut() {
             r.resize(PhysicalSize::new(size.width, size.height));
         }
         self.dirty = true;
         self.camera.set_viewport(size.width, size.height);
         self.stalled = false;
-        if let (Some(bench), Some(renderer)) = (self.shell_frame.as_mut(), self.renderer.as_ref())
-            && let Some(action) = bench.driver.resized(renderer)
+        if let (Some(bench), Some(map)) = (self.shell_frame.as_mut(), self.map.as_ref())
+            && let Some(action) = bench.driver.resized(map)
         {
             self.apply_bench(action);
             return;

@@ -92,14 +92,15 @@ impl FrameStats {
     }
 }
 
+/// Elapsed wall-clock time, in milliseconds, on every target.
 #[cfg(not(target_arch = "wasm32"))]
-struct Stopwatch(std::time::Instant);
+pub(crate) struct Stopwatch(std::time::Instant);
 #[cfg(not(target_arch = "wasm32"))]
 impl Stopwatch {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         Self(std::time::Instant::now())
     }
-    fn ms(&self) -> f64 {
+    pub(crate) fn ms(&self) -> f64 {
         self.0.elapsed().as_secs_f64() * 1000.0
     }
 }
@@ -114,14 +115,15 @@ fn now_ms() -> f64 {
         .map_or(0.0, |p| p.now())
 }
 
+/// Elapsed wall-clock time, in milliseconds, on every target.
 #[cfg(target_arch = "wasm32")]
-struct Stopwatch(f64);
+pub(crate) struct Stopwatch(f64);
 #[cfg(target_arch = "wasm32")]
 impl Stopwatch {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         Self(now_ms())
     }
-    fn ms(&self) -> f64 {
+    pub(crate) fn ms(&self) -> f64 {
         now_ms() - self.0
     }
 }

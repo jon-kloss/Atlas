@@ -48,10 +48,9 @@ mod linux {
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
-    use atlas_app::{demo_scene, orbit_camera};
-    use atlas_render::{
-        BuildingBatch, PhysicalSize, RenderTarget, Renderer, RendererOptions, Shape,
-    };
+    use atlas_app::{DEMO_BUILDINGS, orbit_camera};
+    use atlas_render::synthetic::synthetic_scene;
+    use atlas_render::{MapRenderer, PhysicalSize, RenderTarget, Renderer, RendererOptions};
     use glam::DVec2;
     use gtk::cairo;
     use gtk::glib;
@@ -164,8 +163,7 @@ html, body { margin: 0; height: 100%; background: rgb(250, 250, 250); color: #11
 
     /// The map: an offscreen renderer and the last frame as a cairo image.
     struct Map {
-        renderer: Renderer,
-        batches: Vec<BuildingBatch>,
+        map: MapRenderer,
         min: DVec2,
         max: DVec2,
         image: Option<cairo::ImageSurface>,
@@ -178,8 +176,7 @@ html, body { margin: 0; height: 100%; background: rgb(250, 250, 250); color: #11
 
     impl Map {
         fn new() -> Self {
-            let scene = demo_scene();
-            let mut renderer = Renderer::new_blocking(
+            let renderer = Renderer::new_blocking(
                 RenderTarget::Offscreen,
                 PhysicalSize::new(1280, 800),
                 RendererOptions::default(),
@@ -193,22 +190,16 @@ html, body { margin: 0; height: 100%; background: rgb(250, 250, 250); color: #11
                 "linux_layering: adapter=\"{}\" backend={:?} device_type={:?}",
                 info.name, info.backend, info.device_type
             );
-            let buffer = renderer.upload_instances(&scene.instances);
-            let batches = scene
-                .batches
-                .iter()
-                .map(|(origin, range)| BuildingBatch {
-                    buffer,
-                    origin: *origin,
-                    instances: range.clone(),
-                    shape: Shape::Tower,
-                })
-                .collect();
+            let built = synthetic_scene(DEMO_BUILDINGS, 1);
+            let mut map = MapRenderer::new(renderer);
+            for b in &built.batches {
+                map.apply(b, 0.0).expect("scene batches apply");
+            }
+            let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
             Self {
-                renderer,
-                batches,
-                min: scene.min,
-                max: scene.max,
+                map,
+                min: DVec2::new(0.0, -h),
+                max: DVec2::new(w, 0.0),
                 image: None,
                 start: Instant::now(),
                 frames: 0,
@@ -227,17 +218,19 @@ html, body { margin: 0; height: 100%; background: rgb(250, 250, 250); color: #11
             // Past the adapter's largest texture the read-back would fail on
             // every frame; draw the largest frame that fits (it is then
             // painted unscaled, cropped at the edges).
-            let max = self.renderer.max_texture_dimension();
+            let max = self.map.renderer().max_texture_dimension();
             let (width, height) = (width.min(max), height.min(max));
-            if self.renderer.size() != PhysicalSize::new(width, height) {
-                self.renderer.resize(PhysicalSize::new(width, height));
+            if self.map.renderer().size() != PhysicalSize::new(width, height) {
+                self.map
+                    .renderer_mut()
+                    .resize(PhysicalSize::new(width, height));
             }
             let t = self.start.elapsed().as_secs_f64() * TIME_SCALE;
             let camera = orbit_camera(t, self.min, self.max, width, height);
             let t0 = Instant::now();
-            self.renderer.render(&camera, &self.batches);
+            self.map.frame(&camera, 0.0);
             let t1 = Instant::now();
-            let rgba = match self.renderer.read_pixels() {
+            let rgba = match self.map.renderer().read_pixels() {
                 Ok(p) => p,
                 Err(e) => {
                     eprintln!("linux_layering: read-back failed: {e:?}");
@@ -258,7 +251,7 @@ html, body { margin: 0; height: 100%; background: rgb(250, 250, 250); color: #11
                 return;
             }
             let n = self.frames as f64;
-            let size = self.renderer.size();
+            let size = self.map.renderer().size();
             println!(
                 "linux_layering: frames={} size={}x{} avg render_ms={:.2} readback_ms={:.2} copy_ms={:.2} (software renderer, not a measurement)",
                 self.frames,

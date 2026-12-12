@@ -11,6 +11,11 @@
 //!   with that batch's shape mesh) and rectangular blocks (merged blocks and
 //!   plates, [`BlockInstance`]) over the ground plane.
 //!
+//! - [`MapRenderer`], scene in and frame out: the GPU buffer of every scene
+//!   array, scene diffs applied between frames, selection within the caps
+//!   and the draw (#106). [`synthetic`] builds the seeded synthetic city as
+//!   scene-worker batches for it.
+//!
 //! - [`Animations`], the one clock every map animation runs from, and
 //!   [`FramePacer`], the frame-rate cap: with nothing moving the loop stops
 //!   drawing (SDD 18.5 "Idle"; [`Renderer::needs_frame`]).
@@ -22,9 +27,12 @@
 mod camera;
 mod clock;
 mod instance;
+mod map;
 mod pacer;
 mod renderer;
 mod surface_state;
+pub mod synthetic;
+pub mod viewer;
 
 /// The building shapes, from `atlas-scene`: [`BuildingBatch::shape`] names one.
 pub use atlas_scene::Shape;
@@ -34,6 +42,7 @@ pub use clock::{AnimId, Animations, LENS_TWEEN_MS, MonotonicClock, Tween, ease_i
 pub use instance::{
     BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
 };
+pub use map::{MapFrameStats, MapRenderer, view_of};
 pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
     AcquiredSurface, BufferId, BuildingBatch, FrameSkip, FrameStats, PhysicalSize, PresentFrame,

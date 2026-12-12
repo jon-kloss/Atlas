@@ -3,7 +3,7 @@
 //! The map is never drawn inside the webview.
 //!
 //! Everything that can be decided without a window (argument parsing, the
-//! orbit, the scene, the overlay-check report, input forwarding and its
+//! orbit, the overlay-check report, input forwarding and its
 //! measurement) lives in plain modules with unit tests. [`run`] holds the
 //! Tauri glue, which needs a display.
 //!
@@ -13,7 +13,6 @@
 
 mod args;
 mod bench;
-mod city;
 pub mod input;
 mod input_plugin;
 mod layout;
@@ -21,7 +20,6 @@ mod native_input;
 mod orbit;
 mod overlay_check;
 mod pagewatch;
-mod scene;
 mod selftest;
 mod shell;
 mod surface_thread;
@@ -37,12 +35,11 @@ pub use layout::{
 pub use native_input::{MapController, MapInput};
 pub use orbit::{ORBIT_PERIOD_SECS, ORBIT_TILT_DEG, orbit_camera};
 pub use overlay_check::{FrameCounter, OverlayFacts};
-pub use scene::{Scene, demo_scene};
 pub use selftest::{
     Capture, CaptureError, MAP_COLOUR, PATCH_COLOUR, PATCH_CSS_PX, PixelLayout, Reading, classify,
     to_rgba,
 };
-pub use shell::run;
+pub use shell::{DEMO_BUILDINGS, run};
 pub use webmap::{USAGE as WEBMAP_USAGE, WebmapOptions, allow_wasm, run as run_webmap};
 
 /// The app context. `generate_context!` may expand only once per crate: on
