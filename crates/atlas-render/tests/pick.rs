@@ -782,6 +782,37 @@ fn a_hover_every_frame_is_answered_at_a_steady_rate() {
     }
 }
 
+/// A hover answered at once (off the map) supersedes an older hover still
+/// in flight (#276 review): the older answer is never delivered after it,
+/// and nothing stays pending.
+#[test]
+fn a_hover_off_the_map_supersedes_one_in_flight() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip(W, H) else {
+        return;
+    };
+    let built = synthetic_scene(3_000, 11);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    let camera = map_camera(built.extent, 15.0, W, H);
+    map.frame(&camera, 0.0);
+    let (px, _) = tower_near_centre(&map, &camera);
+    map.pick(px, PickMode::Hover, 1);
+    map.pick((W + 5, H / 2), PickMode::Hover, 2);
+    let mut got = Vec::new();
+    for _ in 0..MAX_FRAMES {
+        got.extend(map.picked());
+        if !map.picks_pending() {
+            break;
+        }
+        frame_pause();
+    }
+    assert!(!map.picks_pending(), "a superseded hover stayed pending");
+    assert_eq!(got, vec![(2, PickResult::Ground)]);
+}
+
 /// The draws a pick takes on the 1,000,000-building city, over a sweep of
 /// views and pixels: at most `PICK_MAX_DRAWS`, and how many the ray would
 /// need without the cap. Release build recommended.

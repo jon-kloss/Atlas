@@ -654,6 +654,10 @@ pub fn cap_violations(run: &FrameRun) -> Vec<String> {
 /// means answers are being lost (#276).
 pub const PICK_ANSWER_SHARE_MIN_INV: u64 = 10;
 
+/// Fewest picks a pass asks before [`pick_shortfalls`] judges it: the
+/// first answers lag a frame or two, so a very short run is not flagged.
+pub const PICK_SHORTFALL_MIN_ASKED: u64 = 60;
+
 /// Passes that asked for picks but got fewer than one in
 /// [`PICK_ANSWER_SHARE_MIN_INV`] answered, described; empty when picking
 /// is off or answers came back.
@@ -662,7 +666,8 @@ pub fn pick_shortfalls(run: &FrameRun) -> Vec<String> {
         .into_iter()
         .filter(|(_, _, s)| {
             let x = &s.extra;
-            x.picks_asked > 0 && x.picks_answered * PICK_ANSWER_SHARE_MIN_INV < x.picks_asked
+            x.picks_asked >= PICK_SHORTFALL_MIN_ASKED
+                && x.picks_answered * PICK_ANSWER_SHARE_MIN_INV < x.picks_asked
         })
         .map(|(mode, two_d, s)| {
             format!(
