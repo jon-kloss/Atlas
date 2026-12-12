@@ -201,3 +201,32 @@ fn ids_are_unique_and_every_file_lands_once() {
     assert_eq!(count_files(&t), 3);
     assert_eq!(Role::Library, t.children[0].role);
 }
+
+#[test]
+fn single_unit_in_a_folder_splits_its_first_level() {
+    let t = plan(
+        &["svc/src/a.rs", "svc/lib.rs", "svc/tests/t.rs"],
+        &[unit(1, "svc")],
+    );
+    assert_eq!(paths(&t.children), ["svc", "svc/src", "svc/tests"]);
+}
+
+#[test]
+fn unit_swallowed_by_a_custom_district_does_not_count_toward_regions() {
+    let us: Vec<UnitRef> = (0..25)
+        .map(|i| unit(i + 1, &format!("p/u{i:02}")))
+        .collect();
+    let f: Vec<String> = (0..25).map(|i| format!("p/u{i:02}/x")).collect();
+    let fr: Vec<&str> = f.iter().map(String::as_str).collect();
+    let g = Grouping {
+        districts: vec![CustomDistrict {
+            name: "C".into(),
+            dirs: vec![b"p/u00".to_vec()],
+            order: None,
+        }],
+        renames: Vec::new(),
+    };
+    let t = plan_tree(&files(&fr), &us, &g, "repo");
+    assert!(t.children.iter().all(|c| c.kind == ContainerKind::District));
+    assert_eq!(t.children.len(), 25);
+}

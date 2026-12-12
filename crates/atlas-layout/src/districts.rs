@@ -349,7 +349,11 @@ impl<'a> Planner<'a> {
     }
 
     fn assemble(mut self, districts: Vec<District<'a>>) -> DistrictPlan {
-        let regions = self.units.len() > MAX_UNITS_WITHOUT_REGIONS;
+        let unit_districts = districts
+            .iter()
+            .filter(|d| self.units.iter().any(|u| u.id == d.id))
+            .count();
+        let regions = unit_districts > MAX_UNITS_WITHOUT_REGIONS;
         let mut names: Vec<(NodeId, String)> = Vec::new();
         let mut built: Vec<(Vec<u8>, ContainerIn)> = Vec::new();
         for d in districts {
@@ -407,6 +411,8 @@ impl<'a> Planner<'a> {
         }
     }
 
+    /// A rename applies to the container at that folder; with regions, to
+    /// the region and to a district at the same folder alike.
     fn renamed(&self, path: &[u8], default: String) -> String {
         self.grouping
             .renames
