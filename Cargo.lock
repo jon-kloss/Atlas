@@ -319,6 +319,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "atlas-cli"
+version = "0.0.0"
+dependencies = [
+ "atlas-graph",
+ "atlas-index",
+ "atlas-parse",
+ "clap",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "atlas-core"
 version = "0.0.0"
 dependencies = [
@@ -424,6 +437,17 @@ dependencies = [
  "atlas-graph",
  "atlas-layout",
  "glam 0.34.3",
+]
+
+[[package]]
+name = "atlas-shots"
+version = "0.0.0"
+dependencies = [
+ "atlas-layout",
+ "atlas-render",
+ "atlas-scene",
+ "glam 0.34.3",
+ "png",
 ]
 
 [[package]]

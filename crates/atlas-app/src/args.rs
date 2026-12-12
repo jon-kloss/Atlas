@@ -76,6 +76,9 @@ pub struct Options {
     pub seed: Option<u64>,
     /// Frames per pass over the path (`--bench shell-frame`).
     pub frames: Option<u32>,
+    /// `--quality high|hdr|msaa|low` (`--bench shell-frame`, #228); `None` is
+    /// the renderer's default.
+    pub quality: Option<atlas_render::RenderQuality>,
     /// `--input-present-mode` (`--bench input` only, diagnostic, #50).
     pub input_present_mode: InputPresentMode,
     /// The swap-chain thread (#50, decision 0025): acquire and present the
@@ -184,6 +187,7 @@ impl Default for Options {
             synthetic_per_kind: None,
             seed: None,
             frames: None,
+            quality: None,
             input_present_mode: InputPresentMode::Vsync,
             surface_thread: None,
             synthetic_rate: None,
@@ -206,9 +210,11 @@ usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
                  [--input-present-mode vsync|no-vsync] [--no-surface-thread]
                  [--synthetic-rate N] [--no-catch-up]
        atlas-app --bench shell-frame --host-label <label> [--buildings N]
-                 [--seed S] [--frames N] [--out <dir>] [--layering child|content]
+                 [--seed S] [--frames N] [--quality high|hdr|msaa|low] [--out <dir>]
+                 [--layering child|content]
        atlas-app --bench webmap-frame --host-label <label> [--buildings N]
-                 [--seed S] [--frames N] [--size WxH] [--out <dir>]
+                 [--seed S] [--frames N] [--size WxH] [--quality high|hdr|msaa|low]
+                 [--out <dir>]
 
   <folder>                open this folder as a repository: index it in the
                           background and show it as a city (the cache folder
@@ -262,6 +268,8 @@ usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
                           the generator's)
   --frames N              frames per pass over the path, at most 10,000,000
                           (shell-frame; 3600)
+  --quality Q             render quality: high (default), hdr, msaa or low, the M0
+                          path (shell-frame, webmap-frame)
   --host-label L          report label, 1 to 32 of a-z 0-9 '-', never the
                           real hostname (bench only)
   --out DIR               report folder (default docs/reports/m0 when run in
@@ -372,6 +380,11 @@ impl Options {
                     let n = number(&value(&mut args, arg)?, arg)?;
                     options.frames = Some(capped(arg, n, atlas_bench::MAX_FRAMES)?);
                 }
+                "--quality" => {
+                    options.quality = Some(atlas_bench::quality::parse_quality(&value(
+                        &mut args, arg,
+                    )?)?);
+                }
                 "--buildings" => {
                     let n = number(&value(&mut args, arg)?, arg)?;
                     options.buildings = Some(capped(arg, n, atlas_bench::MAX_BUILDINGS)?);
@@ -479,10 +492,11 @@ fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
             || options.synthetic_per_kind.is_some()
             || options.seed.is_some()
             || options.frames.is_some()
+            || options.quality.is_some()
         {
             return Err(
-                "--host-label, --out, --real-secs, --synthetic, --seed and --frames go with \
-                 --bench"
+                "--host-label, --out, --real-secs, --synthetic, --seed, --frames and --quality \
+                 go with --bench"
                     .into(),
             );
         }
@@ -510,8 +524,8 @@ fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
                     "--bench input measures every transport in turn; drop --transport".into(),
                 );
             }
-            if options.seed.is_some() || options.frames.is_some() {
-                return Err("--seed and --frames go with --bench shell-frame".into());
+            if options.seed.is_some() || options.frames.is_some() || options.quality.is_some() {
+                return Err("--seed, --frames and --quality go with --bench shell-frame".into());
             }
         }
         BenchKind::ShellFrame => {

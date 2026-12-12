@@ -37,6 +37,8 @@ export interface WebmapConfig {
   frames: number;
   width: number;
   height: number;
+  /** high, hdr, msaa or low; empty is the renderer's default (#228). */
+  quality: string;
 }
 
 export const DEFAULT_CONFIG: WebmapConfig = {
@@ -46,6 +48,7 @@ export const DEFAULT_CONFIG: WebmapConfig = {
   frames: 3_600,
   width: 2560,
   height: 1440,
+  quality: "",
 };
 
 function positiveInt(value: unknown, fallback: number): number {
@@ -63,6 +66,7 @@ export function resolveConfig(raw: Record<string, unknown> | undefined): WebmapC
     frames: positiveInt(r.frames, DEFAULT_CONFIG.frames),
     width: positiveInt(r.width, DEFAULT_CONFIG.width),
     height: positiveInt(r.height, DEFAULT_CONFIG.height),
+    quality: typeof r.quality === "string" ? r.quality : DEFAULT_CONFIG.quality,
   };
 }
 

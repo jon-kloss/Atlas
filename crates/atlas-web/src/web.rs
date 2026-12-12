@@ -2,7 +2,9 @@
 
 use atlas_layout::SyntheticParams;
 use atlas_render::synthetic::synthetic_scene;
-use atlas_render::{MapRenderer, PhysicalSize, RenderTarget, Renderer, RendererOptions};
+use atlas_render::{
+    MapRenderer, PhysicalSize, RenderQuality, RenderTarget, Renderer, RendererOptions,
+};
 use js_sys::{Object, Reflect};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
@@ -32,6 +34,7 @@ pub struct WebMap {
     renderer_start_ms: f64,
     upload_ms: f64,
     instance_bytes: f64,
+    quality: RenderQuality,
 }
 
 #[wasm_bindgen]
@@ -46,7 +49,9 @@ impl WebMap {
         buildings: u32,
         seed: &str,
         frames: u32,
+        quality: &str,
     ) -> Result<WebMap, JsError> {
+        let quality = crate::quality::parse(quality).map_err(|e| JsError::new(&e))?;
         let seed = parse_seed(seed).map_err(|e| JsError::new(&e))?;
         if frames == 0 {
             return Err(JsError::new("frames must be at least 1"));
@@ -63,6 +68,7 @@ impl WebMap {
         let t = now_ms();
         let options = RendererOptions {
             gpu_timing: true,
+            quality,
             ..RendererOptions::default()
         };
         let renderer = Renderer::new(
@@ -94,6 +100,7 @@ impl WebMap {
             renderer_start_ms,
             upload_ms,
             instance_bytes,
+            quality,
         })
     }
 
@@ -208,6 +215,22 @@ impl WebMap {
         set(&out, "renderer_start_ms", self.renderer_start_ms);
         set(&out, "upload_ms", self.upload_ms);
         set(&out, "instance_bytes", self.instance_bytes);
+        let q = crate::quality::facts(self.map.renderer(), self.quality);
+        let render = Object::new();
+        set(&render, "aa", q.aa);
+        set(&render, "samples", q.samples);
+        set(&render, "hdr", q.hdr);
+        let caps = Object::new();
+        set(&caps, "hdr", q.caps_hdr);
+        set(&caps, "msaa4", q.caps_msaa4);
+        set(&caps, "msaa4_ldr", q.caps_msaa4_ldr);
+        set(&render, "caps", caps);
+        // A u64 would arrive as a BigInt; the byte count is far below 2^53.
+        set(&render, "target_bytes", q.target_bytes as f64);
+        if let Some((aa, hdr)) = q.reduced_from {
+            set(&render, "reduced_from", crate::quality::label(&aa, hdr));
+        }
+        set(&out, "render", render);
         out
     }
 }

@@ -105,6 +105,8 @@ pub struct ModeRun {
     pub borderless: bool,
     /// Timestamp queries were available and used.
     pub timestamps: bool,
+    /// Quality in force, caps and target memory (#228).
+    pub render: Option<crate::RenderInfo>,
     /// Facts about this run for the report notes.
     pub notes: Vec<String>,
     pub outcome: Outcome,
@@ -118,6 +120,7 @@ impl ModeRun {
             surface: None,
             borderless: false,
             timestamps: false,
+            render: None,
             notes: Vec::new(),
             outcome: Outcome::Aborted(reason.into()),
         }
@@ -290,6 +293,18 @@ pub fn build_report(ctx: &Context, run: &FrameRun) -> Report {
         .filter(|o| primary.and_then(|p| p.adapter.as_ref()) != Some(*o))
         .map(|o| format!("{} ({}, {})", o.name, o.backend, o.device_type));
 
+    r.render = primary.and_then(|p| p.render.clone());
+    if let (Some(w), Some(o)) = (
+        window.and_then(|m| m.render.as_ref()),
+        offscreen.and_then(|m| m.render.as_ref()),
+    ) && (w.aa != o.aa || w.hdr != o.hdr)
+    {
+        r.notes.push(format!(
+            "The window and offscreen runs drew at different quality: window {}, offscreen {}.",
+            w.label(),
+            o.label()
+        ));
+    }
     r.params = serde_json::json!({
         "buildings": run.buildings,
         "seed": format!("{:#018x}", run.seed),
@@ -512,6 +527,7 @@ mod tests {
             surface: Some(GATE_SIZE),
             borderless: false,
             timestamps: false,
+            render: None,
             notes: Vec::new(),
             outcome: Outcome::Measured(samples(frame_ms)),
         }
@@ -700,6 +716,7 @@ mod tests {
             surface: Some(GATE_SIZE),
             borderless: false,
             timestamps: true,
+            render: None,
             notes: Vec::new(),
             outcome: Outcome::Measured(samples(set(8.0, 0, 0.0))),
         };
