@@ -11,7 +11,7 @@ mod common;
 
 use atlas_render::{
     BuildingBatch, BuildingInstance, MapCamera, MapRenderer, PhysicalSize, RenderError,
-    RenderTarget, Renderer, RendererOptions, Shape, pack_rgba,
+    RenderTarget, Renderer, RendererOptions, Shape, Theme, pack_rgba,
 };
 use atlas_scene::floors::{CLASS_BREAK, LIT, MAX_FLOORS, pack};
 use atlas_scene::{DiffBatch, SceneDiff};
@@ -77,6 +77,16 @@ fn strip_ref(offset: u32, count: usize) -> u32 {
 /// One grey tower with `strip`, a camera looking north at its south wall
 /// from `distance`.
 fn tower(renderer: &mut Renderer, strip: u32, distance: f64) -> (MapCamera, Vec<BuildingBatch>) {
+    building(renderer, Shape::Tower, strip, distance)
+}
+
+/// One grey building of `shape`, otherwise as [`tower`].
+fn building(
+    renderer: &mut Renderer,
+    shape: Shape,
+    strip: u32,
+    distance: f64,
+) -> (MapCamera, Vec<BuildingBatch>) {
     let grey = pack_rgba(120, 130, 150, 255);
     let buffer = renderer.upload_instances(&[BuildingInstance {
         local_xy: [0.0, 0.0],
@@ -85,7 +95,7 @@ fn tower(renderer: &mut Renderer, strip: u32, distance: f64) -> (MapCamera, Vec<
         height_b: HEIGHT,
         color_a: grey,
         color_b: grey,
-        flags: BuildingInstance::flags_for(Shape::Tower, 0),
+        flags: BuildingInstance::flags_for(shape, 0),
         strip,
         id: 1,
     }]);
@@ -93,7 +103,7 @@ fn tower(renderer: &mut Renderer, strip: u32, distance: f64) -> (MapCamera, Vec<
         buffer,
         origin: DVec3::ZERO,
         instances: 0..1,
-        shape: Shape::Tower,
+        shape,
     }];
     let mut camera = MapCamera {
         target: DVec2::new(WALL_X, 12.0 * distance / 60.0),
@@ -122,7 +132,12 @@ fn luma(pixels: &[u8], x: usize, y: usize) -> f64 {
 /// Screen row of the wall's centre line at share `v` of the height from the
 /// top.
 fn row_at(camera: &MapCamera, v: f64) -> f64 {
-    let z = f64::from(HEIGHT) * (1.0 - v);
+    row_at_eave(camera, f64::from(HEIGHT), v)
+}
+
+/// [`row_at`] for a facade `eave` cells high.
+fn row_at_eave(camera: &MapCamera, eave: f64, v: f64) -> f64 {
+    let z = eave * (1.0 - v);
     camera
         .project(DVec3::new(WALL_X, WALL_Y, z))
         .expect("wall in front of the camera")
@@ -137,24 +152,48 @@ fn wall_column(camera: &MapCamera) -> usize {
     p.x as usize
 }
 
+/// Eave height of the test building: a hall's walls stop below its roof
+/// rise (a quarter of the inset side).
+fn eave(shape: Shape) -> f64 {
+    let h = f64::from(HEIGHT);
+    if shape == Shape::Hall {
+        h - (0.25 * 0.76 * f64::from(FOOTPRINT)).min(0.5 * h)
+    } else {
+        h
+    }
+}
+
 #[test]
 fn four_floors_show_boundaries_at_their_rows_top_first() {
     let _gpu = common::gpu_lock();
     let Some(mut renderer) = renderer_or_skip() else {
         return;
     };
+    for shape in [Shape::Tower, Shape::Hall] {
+        for theme in [Theme::night(), Theme::blueprint()] {
+            println!("{shape:?}, {:?}", theme.style);
+            renderer.set_theme(&theme);
+            check_boundaries(&mut renderer, shape);
+        }
+    }
+}
+
+fn check_boundaries(renderer: &mut Renderer, shape: Shape) {
     let words = strip_words(&[0.1, 0.2, 0.3, 0.4], &[]);
     renderer.write_floors(OFFSET, &words);
-    let (camera, batches) = tower(&mut renderer, strip_ref(OFFSET, 4), 60.0);
+    let (camera, batches) = building(renderer, shape, strip_ref(OFFSET, 4), 60.0);
     renderer.set_floors_factor(1.0);
-    let px = draw(&mut renderer, &camera, &batches);
+    let px = draw(renderer, &camera, &batches);
     let x = wall_column(&camera);
-    let (top, bottom) = (row_at(&camera, 0.0), row_at(&camera, 1.0));
+    let (top, bottom) = (
+        row_at_eave(&camera, eave(shape), 0.0),
+        row_at_eave(&camera, eave(shape), 1.0),
+    );
     println!("wall rows {top:.1} to {bottom:.1} at column {x}");
     assert!(bottom - top > 100.0, "the wall should be tall on screen");
 
     for v in [0.1, 0.3, 0.6] {
-        let y = row_at(&camera, v);
+        let y = row_at_eave(&camera, eave(shape), v);
         // The darkest row near the boundary is the line, just below it.
         let rows = (y as usize - 4)..=(y as usize + 4);
         let darkest = rows
@@ -177,7 +216,7 @@ fn four_floors_show_boundaries_at_their_rows_top_first() {
     }
     // Bottom-first would put boundaries at 0.4, 0.7 and 0.9: none there.
     for v in [0.4, 0.7, 0.9] {
-        let y = row_at(&camera, v) as usize;
+        let y = row_at_eave(&camera, eave(shape), v) as usize;
         let around: Vec<f64> = (y - 2..=y + 2).map(|r| luma(&px, x, r)).collect();
         let (lo, hi) = around
             .iter()
@@ -220,6 +259,22 @@ fn lit_floor_is_brighter_and_a_table_write_clears_it() {
         after == before,
         "clearing the lit flag should restore the image"
     );
+
+    // Blueprint tints a lit band towards its accent: clearly different.
+    renderer.set_theme(&Theme::blueprint());
+    let ink_plain = draw(&mut renderer, &camera, &batches);
+    renderer.write_floors(OFFSET, &lit);
+    let ink_lit = draw(&mut renderer, &camera, &batches);
+    let (p, l) = (
+        luma(&ink_plain, x, mid(0.375)),
+        luma(&ink_lit, x, mid(0.375)),
+    );
+    println!("blueprint band {p:.1}, lit {l:.1}");
+    assert!((p - l).abs() > 15.0);
+    assert_eq!(
+        luma(&ink_plain, x, mid(0.625)),
+        luma(&ink_lit, x, mid(0.625))
+    );
 }
 
 #[test]
@@ -230,18 +285,25 @@ fn floors_off_draws_the_plain_image_exactly() {
     };
     let words = strip_words(&[0.1, 0.2, 0.3, 0.4], &[CLASS_BREAK, LIT, 0, LIT]);
     renderer.write_floors(OFFSET, &words);
-    // The plain image: no strip, as before #107.
-    let (camera, plain_batches) = tower(&mut renderer, 0, 60.0);
-    renderer.set_floors_factor(1.0);
-    let plain = draw(&mut renderer, &camera, &plain_batches);
+    for theme in [Theme::night(), Theme::blueprint()] {
+        renderer.set_theme(&theme);
+        check_off_is_plain(&mut renderer);
+    }
+}
 
-    let (camera, batches) = tower(&mut renderer, strip_ref(OFFSET, 4), 60.0);
+fn check_off_is_plain(renderer: &mut Renderer) {
+    // The plain image: no strip, as before #107.
+    let (camera, plain_batches) = tower(renderer, 0, 60.0);
+    renderer.set_floors_factor(1.0);
+    let plain = draw(renderer, &camera, &plain_batches);
+
+    let (camera, batches) = tower(renderer, strip_ref(OFFSET, 4), 60.0);
     renderer.set_floors_factor(0.0);
-    let off = draw(&mut renderer, &camera, &batches);
+    let off = draw(renderer, &camera, &batches);
     assert!(off == plain, "floors off must not change a pixel");
 
     renderer.set_floors_factor(1.0);
-    let on = draw(&mut renderer, &camera, &batches);
+    let on = draw(renderer, &camera, &batches);
     assert!(on != plain, "floors on should draw bands");
 }
 

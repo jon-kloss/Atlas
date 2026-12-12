@@ -135,20 +135,6 @@ impl Stopwatch {
     }
 }
 
-pub(super) fn srgb_to_linear(c: u8) -> f64 {
-    let c = f64::from(c) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-pub(super) fn ground_linear() -> [f64; 3] {
-    let [r, g, b] = crate::NIGHT_GROUND_SRGB;
-    [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)]
-}
-
 impl Renderer {
     /// Frames drawn so far by [`Renderer::render`]; skipped frames are not
     /// counted. The frame just drawn has number `frames_drawn() - 1`, which
@@ -247,6 +233,7 @@ impl Renderer {
             self.lens_blend,
             self.floors_factor,
             self.encode_srgb,
+            &self.theme,
         );
 
         let drawn: Vec<Drawn<'_>> = batches
@@ -277,10 +264,11 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        let ground = self.theme.ground;
         let [gr, gg, gb] = if self.encode_srgb {
-            crate::NIGHT_GROUND_SRGB.map(|c| f64::from(c) / 255.0)
+            ground.map(|c| f64::from(c) / 255.0)
         } else {
-            ground_linear()
+            crate::theme::linear(ground)
         };
         let mut stats = FrameStats::default();
         {
@@ -378,7 +366,7 @@ impl Renderer {
         let [r, g, b] = if self.encode_srgb {
             srgb.map(|c| f64::from(c) / 255.0)
         } else {
-            srgb.map(srgb_to_linear)
+            crate::theme::linear(srgb)
         };
         let mut encoder = self
             .device

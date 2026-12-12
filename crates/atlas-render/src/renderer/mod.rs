@@ -202,6 +202,8 @@ pub struct Renderer {
     lens_blend: f32,
     /// Facade floors, 0 off to 1 fully drawn (#107).
     floors_factor: f32,
+    /// The look every frame is drawn in (#108).
+    theme: crate::Theme,
     gpu_timer: Option<GpuTimer>,
     /// Frames drawn so far (skipped frames are not counted).
     frames_drawn: u64,
@@ -309,6 +311,22 @@ impl Renderer {
         self.scene
             .read_floors(&self.device, &self.queue)
             .map_err(RenderError::ReadBack)
+    }
+
+    /// Switches the look from the next frame on. Only the shared uniforms
+    /// change, which every frame rewrites anyway: no buffer is uploaded
+    /// again. Sequential lens colours depend on the theme, so the caller
+    /// also hands [`Theme::ramps`](crate::Theme::ramps) to the scene worker
+    /// and applies the lens set it sends back. Mark the view dirty so the
+    /// next frame is drawn.
+    pub fn set_theme(&mut self, theme: &crate::Theme) {
+        self.theme = *theme;
+    }
+
+    /// The theme frames are drawn in.
+    #[must_use]
+    pub fn theme(&self) -> &crate::Theme {
+        &self.theme
     }
 
     /// Whether the loop should draw a frame at `now_ms`: something changed

@@ -10,9 +10,10 @@ use crate::camera::{MapCamera, camera_relative};
 use crate::instance::{BlockInstance, BlockRole, BuildingInstance, PLOT_INSET};
 use crate::renderer::buffers::{BufferId, BufferKind, InstanceBuffer};
 use crate::renderer::floors::FloorTexture;
-use crate::renderer::frame::{BuildingBatch, FrameStats, ground_linear};
+use crate::renderer::frame::{BuildingBatch, FrameStats};
 use crate::renderer::mesh::{MeshKind, MeshVertex, Meshes};
 use crate::renderer::target::DEPTH_FORMAT;
+use crate::theme::{Theme, linear};
 use atlas_scene::{SHAPE_COUNT, Shape};
 
 /// Uniforms shared by every draw. Layout matches `Globals` in the shader.
@@ -23,11 +24,20 @@ struct Globals {
     light_dir: [f32; 4],
     params: [f32; 4],
     ground: [f32; 4],
-    /// x: facade floors factor, 0 off to 1 fully drawn (#107).
+    /// x: map style (0 Night glass, 1 Blueprint ink), y: outline width in
+    /// physical pixels, z: glass, w: rim.
+    style: [f32; 4],
+    /// x: ambient, y: fill lift; zw unused.
+    look: [f32; 4],
+    /// Linear ink colour of Blueprint outlines.
+    ink: [f32; 4],
+    /// x: facade floors factor, 0 off to 1 fully drawn; yzw: linear accent
+    /// colour of lit floors (#107).
     floors: [f32; 4],
 }
 
-/// Per-draw uniform: batch origin minus camera eye.
+/// Per-draw uniform: batch origin minus camera eye in xyz; w is 1 for a
+/// plate draw, else 0.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct DrawUniform {
@@ -303,6 +313,7 @@ impl ScenePass {
     }
 
     /// Writes the shared uniforms for one frame.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::renderer) fn write_globals(
         &self,
         queue: &wgpu::Queue,
@@ -311,8 +322,11 @@ impl ScenePass {
         lens_blend: f32,
         floors_factor: f32,
         encode_srgb: bool,
+        theme: &Theme,
     ) {
-        let [gr, gg, gb] = ground_linear();
+        let [gr, gg, gb] = linear(theme.ground);
+        let [ir, ig, ib] = linear(theme.ink());
+        let [ar, ag, ab] = linear(theme.accent);
         let light = glam::Vec3::new(0.35, 0.55, 0.76).normalize();
         let globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
@@ -324,7 +338,15 @@ impl ScenePass {
                 if encode_srgb { 1.0 } else { 0.0 },
             ],
             ground: [gr as f32, gg as f32, gb as f32, 1.0],
-            floors: [floors_factor, 0.0, 0.0, 0.0],
+            style: [
+                theme.style.shader_value(),
+                theme.outline_px,
+                theme.glass,
+                theme.rim,
+            ],
+            look: [theme.ambient, theme.fill_lift, 0.0, 0.0],
+            ink: [ir as f32, ig as f32, ib as f32, 1.0],
+            floors: [floors_factor, ar as f32, ag as f32, ab as f32],
         };
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
@@ -384,10 +406,17 @@ impl ScenePass {
         self.draw_scratch.clear();
         self.draw_scratch.resize(slots as usize * stride, 0);
         let ground_rel = camera_relative(camera.target.extend(0.0), eye);
-        write_slot(&mut self.draw_scratch, 0, stride, ground_rel.to_array());
-        for (i, (batch, _)) in drawn.iter().enumerate() {
+        write_slot(
+            &mut self.draw_scratch,
+            0,
+            stride,
+            ground_rel.to_array(),
+            0.0,
+        );
+        for (i, (batch, entry)) in drawn.iter().enumerate() {
             let rel = camera_relative(batch.origin, eye);
-            write_slot(&mut self.draw_scratch, i + 1, stride, rel.to_array());
+            let plate = f32::from(u8::from(entry.kind == BufferKind::Blocks(BlockRole::Plate)));
+            write_slot(&mut self.draw_scratch, i + 1, stride, rel.to_array(), plate);
         }
         queue.write_buffer(&self.draw_buffer, 0, &self.draw_scratch);
     }
@@ -453,9 +482,9 @@ impl ScenePass {
     }
 }
 
-fn write_slot(scratch: &mut [u8], slot: usize, stride: usize, offset: [f32; 3]) {
+fn write_slot(scratch: &mut [u8], slot: usize, stride: usize, offset: [f32; 3], plate: f32) {
     let uniform = DrawUniform {
-        offset: [offset[0], offset[1], offset[2], 0.0],
+        offset: [offset[0], offset[1], offset[2], plate],
     };
     let start = slot * stride;
     scratch[start..start + size_of::<DrawUniform>()].copy_from_slice(bytemuck::bytes_of(&uniform));
@@ -516,7 +545,14 @@ mod tests {
 
     #[test]
     fn uniform_layouts_match_shader() {
-        assert_eq!(size_of::<Globals>(), 128);
+        assert_eq!(size_of::<Globals>(), 176);
+        assert_eq!(std::mem::offset_of!(Globals, ground), 96);
+        assert_eq!(std::mem::offset_of!(Globals, style), 112);
+        assert_eq!(std::mem::offset_of!(Globals, look), 128);
+        assert_eq!(std::mem::offset_of!(Globals, ink), 144);
+        assert_eq!(std::mem::offset_of!(Globals, floors), 160);
+        // One uniform buffer, well under WebGL2's 16 KiB binding limit.
+        assert!(size_of::<Globals>() <= 16 * 1024);
         assert_eq!(size_of::<DrawUniform>(), 16);
     }
 }

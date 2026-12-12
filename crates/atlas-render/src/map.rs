@@ -272,7 +272,7 @@ impl MapRenderer {
     #[must_use]
     pub fn floors_factor(&self) -> f32 {
         match self.zoom_level() {
-            Some(l) if l >= ZoomLevel::Symbols => 1.0,
+            Some(l) if l.content().floors => 1.0,
             _ => 0.0,
         }
     }
@@ -455,7 +455,10 @@ impl MapRenderer {
     /// (SDD 18.5 "Idle").
     #[must_use]
     pub fn needs_frame(&self, now_ms: f64, dirty: bool) -> bool {
+        // The zoom level is updated after a frame is drawn: when that turned
+        // floors on or off, one more frame shows it (#107).
         self.renderer.needs_frame(&self.animations, now_ms, dirty)
+            || self.floors_factor() != self.renderer.floors_factor()
     }
 
     /// Selects what `camera` sees and turns it into renderer batches, ready
