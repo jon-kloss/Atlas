@@ -35,6 +35,7 @@
 pub mod camera_path;
 mod data;
 pub mod diff;
+pub mod floors;
 mod input;
 pub mod lens;
 pub mod record;
@@ -54,6 +55,7 @@ pub use diff::{
     ARRAY_COUNT, ApplyError, ArrayId, DiffBatch, DiffReceiver, DiffSender, SceneDiff, SceneModel,
     SceneSnapshot, SceneStage, Slot, diff_channel,
 };
+pub use floors::{FloorError, FloorTable, SymbolIn, TableDiff};
 pub use input::{
     BuildingFlags, FileIn, SHAPE_COUNT, SYNTHETIC_MIX, SceneInput, Shape, synthetic_input,
     synthetic_unit_count,

@@ -85,6 +85,9 @@ pub struct MapRenderer {
     pending: Option<Selection>,
     /// Version `pending` and `batches` were made for.
     prepared: Option<u64>,
+    /// Text draws the prepared selection left room for: a text change made
+    /// through [`MapRenderer::renderer_mut`] selects again.
+    prepared_text_draws: u32,
     select_ms: f64,
     batches: Vec<BuildingBatch>,
     caps: Caps,
@@ -154,6 +157,7 @@ impl MapRenderer {
             previous: None,
             pending: None,
             prepared: None,
+            prepared_text_draws: 0,
             select_ms: 0.0,
             batches: Vec::new(),
             caps: Caps::default(),
@@ -174,6 +178,15 @@ impl MapRenderer {
     /// instance buffers belong to the map: do not remove them.
     pub fn renderer_mut(&mut self) -> &mut Renderer {
         &mut self.renderer
+    }
+
+    /// Sets the text drawn over the map from the next frame on
+    /// ([`Renderer::draw_text`]). Text draws count in the frame's draw calls
+    /// (at most one per font) but not in its building instances.
+    /// Selection leaves room for those draws.
+    pub fn draw_text(&mut self, items: &[crate::TextItem]) {
+        self.renderer.draw_text(items);
+        self.prepared = None;
     }
 
     /// Gives the renderer back, with the map's buffers freed.
@@ -441,7 +454,16 @@ impl MapRenderer {
         let selection = match &self.snapshot {
             Some(s) => {
                 let view = view_of(camera);
-                let sel = select(&s.data, &view, self.caps, &self.lod, self.previous.as_ref());
+                // Text draws come out of the same 200 (decision 0004):
+                // selection gets what the text pass leaves.
+                let caps = Caps {
+                    draw_calls: self
+                        .caps
+                        .draw_calls
+                        .saturating_sub(self.renderer.text_draw_calls()),
+                    ..self.caps
+                };
+                let sel = select(&s.data, &view, caps, &self.lod, self.previous.as_ref());
                 if self.zoom.is_some() {
                     let slot = if self.animations.lens_target() >= 0.5 {
                         Slot::B
@@ -482,6 +504,7 @@ impl MapRenderer {
         };
         self.pending = selection;
         self.prepared = Some(self.version);
+        self.prepared_text_draws = self.renderer.text_draw_calls();
         self.select_ms = clock.ms();
         self.select_ms
     }
@@ -493,7 +516,9 @@ impl MapRenderer {
     }
 
     fn ensure_prepared(&mut self, camera: &MapCamera) {
-        if self.prepared != Some(self.version) {
+        if self.prepared != Some(self.version)
+            || self.prepared_text_draws != self.renderer.text_draw_calls()
+        {
             self.prepare(camera);
         }
     }

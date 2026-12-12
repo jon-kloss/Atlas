@@ -9,6 +9,7 @@
 //! - `timing`: GPU timestamp queries.
 //! - `mesh`: the shape meshes in one vertex and index buffer.
 //! - `passes::scene`: the map pass, its pipelines and uniforms.
+//! - `passes::text`: the text pass over the scene (#110).
 
 mod buffers;
 mod device;
@@ -29,6 +30,7 @@ pub use target::{AcquiredSurface, PresentFrame, RenderTarget, SurfaceLink};
 
 use buffers::InstanceBuffer;
 use passes::scene::ScenePass;
+use passes::text::TextPass;
 use target::Target;
 use timing::GpuTimer;
 
@@ -186,6 +188,11 @@ pub struct Renderer {
     depth_view: wgpu::TextureView,
     /// The map pass: pipelines, uniforms, mesh.
     scene: ScenePass,
+    /// The text pass, created with the first text to draw.
+    text: Option<TextPass>,
+    /// The text set by [`Renderer::draw_text`], laid out.
+    placed_text: crate::text::PlacedText,
+    text_scale: f32,
     encode_srgb: bool,
     buffers: Vec<Option<InstanceBuffer>>,
     /// Bumped on every upload so a stale [`BufferId`] never names a reused slot.
