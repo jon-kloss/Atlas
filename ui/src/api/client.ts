@@ -47,7 +47,15 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
 
 let chosen: Promise<ApiBackend> | undefined;
 
+// A failed chunk load is not cached: the next call tries again.
+function backend(): Promise<ApiBackend> {
+  return (chosen ??= load().catch((e: unknown) => {
+    chosen = undefined;
+    throw e;
+  }));
+}
+
 export const api: Api = createApi({
-  getSnapshot: async () => (await (chosen ??= load())).getSnapshot(),
-  subscribe: async (cb) => (await (chosen ??= load())).subscribe(cb),
+  getSnapshot: async () => (await backend()).getSnapshot(),
+  subscribe: async (cb) => (await backend()).subscribe(cb),
 });
