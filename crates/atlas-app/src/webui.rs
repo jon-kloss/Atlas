@@ -56,6 +56,10 @@ pub struct PageConfig {
     pub opaque_page: bool,
     /// `--bench shell-frame`: one panel animates continuously (#14).
     pub bench_busy: bool,
+    /// Show the M0 sample panels ("Translucent panel", "Opaque panel") over
+    /// the map: `--overlay-check` and `--bench shell-frame` rely on them
+    /// (#127). A normal start shows the real regions only.
+    pub sample_panels: bool,
     /// The colour theme the first paint uses (#126); later changes arrive as
     /// `ThemeChanged` events.
     pub theme: Theme,
@@ -73,6 +77,7 @@ impl PageConfig {
             self_test: true,
             opaque_page,
             bench_busy: false,
+            sample_panels: false,
             theme: Theme::Night,
             choice: None,
         }
@@ -87,6 +92,7 @@ impl PageConfig {
             self_test: false,
             opaque_page,
             bench_busy: false,
+            sample_panels: false,
             theme: Theme::Night,
             choice: Some(choice.clone()),
         }
@@ -96,6 +102,13 @@ impl PageConfig {
     #[must_use]
     pub const fn with_theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
+        self
+    }
+
+    /// The same page with the M0 sample panels on or off.
+    #[must_use]
+    pub const fn with_sample_panels(mut self, on: bool) -> Self {
+        self.sample_panels = on;
         self
     }
 
@@ -119,6 +132,7 @@ impl PageConfig {
             "selfTest": self.self_test,
             "opaquePage": self.opaque_page,
             "benchBusy": self.bench_busy,
+            "samplePanels": self.sample_panels,
             "theme": match self.theme {
                 Theme::Night => "night",
                 Theme::Blueprint => "blueprint",
@@ -231,6 +245,23 @@ mod tests {
         let busy = page.with_bench_busy(true).update_script();
         assert_eq!(parse(&busy)["benchBusy"], true);
         assert_eq!(parse(&busy)["layout"], "overlay");
+    }
+
+    #[test]
+    fn sample_panels_are_off_unless_asked() {
+        let choice = LayoutChoice {
+            mode: LayoutMode::Overlay,
+            reason: LayoutReason::Forced("--overlay-check".into()),
+        };
+        let page = PageConfig::decided(&choice, Region::Full, false);
+        assert_eq!(parse(&page.init_script())["samplePanels"], false);
+        assert_eq!(
+            parse(&PageConfig::self_test(false).init_script())["samplePanels"],
+            false
+        );
+        let on = page.with_sample_panels(true);
+        assert_eq!(parse(&on.init_script())["samplePanels"], true);
+        assert_eq!(parse(&on.update_script())["samplePanels"], true);
     }
 
     #[test]

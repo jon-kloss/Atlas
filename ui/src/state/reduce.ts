@@ -49,6 +49,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, theme: e.theme };
     case "lowPowerChanged":
       return { ...s, lowPower: e.lowPower };
+    case "insetsChanged":
+      return { ...s, insets: e.insets };
     case "filesChanged":
       return { ...s, changedFiles: e.changedFiles };
     case "layoutChanged":
@@ -87,6 +89,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   mode: "3d",
   theme: "night",
   lowPower: false,
+  insets: { left: 0, top: 0, right: 0, bottom: 0 },
   changedFiles: { generation: 0, nodes: [], more: false },
   layoutGeneration: 0,
   liveUpdates: { on: false, reason: null },

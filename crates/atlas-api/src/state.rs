@@ -42,6 +42,22 @@ pub struct Snapshot {
     pub live_updates: LiveUpdates,
     /// The last change on disk to a file open in the code panel (#142).
     pub disk_change: DiskChange,
+    /// The part of the window the panels cover, in CSS pixels (#127). The
+    /// camera frames the rest.
+    pub insets: MapInsets,
+}
+
+/// How far the panels reach into the map from each window edge, in CSS
+/// pixels (#127, SDD 17.6). The camera treats the rectangle left over as
+/// the view. Whole pixels: the page sends rounded values, and a fraction
+/// would only make the camera chase sub-pixel noise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MapInsets {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
 }
 
 /// The nodes one change on disk touched (#141). `generation` counts the
@@ -86,6 +102,7 @@ impl Snapshot {
             ApiEvent::ModeChanged { mode } => self.mode = *mode,
             ApiEvent::ThemeChanged { theme } => self.theme = *theme,
             ApiEvent::LowPowerChanged { low_power } => self.low_power = *low_power,
+            ApiEvent::InsetsChanged { insets } => self.insets = *insets,
             ApiEvent::FilesChanged { changed_files } => self.changed_files = changed_files.clone(),
             ApiEvent::LayoutChanged { layout_generation } => {
                 self.layout_generation = *layout_generation;
@@ -279,7 +296,8 @@ mod tests {
                 "changedFiles": {"generation": 0, "nodes": [], "more": false},
                 "layoutGeneration": 0,
                 "liveUpdates": {"on": false, "reason": null},
-                "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false}
+                "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false},
+                "insets": {"left": 0, "top": 0, "right": 0, "bottom": 0}
             })
         );
         assert_eq!(

@@ -14,14 +14,23 @@ import { createStore } from "zustand/vanilla";
 import type { Api, Envelope, Snapshot } from "../api/client.ts";
 import { DEFAULT_CONFIG, SHELL_EVENT, parseShellConfig, type ShellConfig } from "../shell.ts";
 import { ApiFailure } from "../api/backend.ts";
+import { DEFAULT_WIDTH } from "../regions/inspectorSize.ts";
 import { applyEvent } from "./reduce.ts";
 
 /** How the store stands with Rust. */
 export type Connection = "idle" | "connecting" | "live" | "failed";
 
+/** The window layout's own state (#127). Not remembered between runs (M6). */
+export interface LayoutState {
+  /** The inspector's width as dragged, in CSS pixels; clamped when shown. */
+  inspectorWidth: number;
+  inspectorCollapsed: boolean;
+}
+
 export interface LocalState {
   /** What the native shell told this webview (shell.ts). */
   shell: ShellConfig;
+  layout: LayoutState;
 }
 
 export interface AtlasState {
@@ -38,7 +47,10 @@ export type AtlasStore = ReturnType<typeof createAtlasStore>;
 export function createAtlasStore() {
   return createStore<AtlasState>()(() => ({
     mirror: null,
-    local: { shell: { ...DEFAULT_CONFIG } },
+    local: {
+      shell: { ...DEFAULT_CONFIG },
+      layout: { inspectorWidth: DEFAULT_WIDTH, inspectorCollapsed: false },
+    },
     connection: "idle",
     error: null,
   }));
@@ -50,6 +62,11 @@ export const atlasStore: AtlasStore = createAtlasStore();
 /** Sets interface-only state. Never touches `mirror`. */
 export function setLocal(update: Partial<LocalState>, store: AtlasStore = atlasStore): void {
   store.setState((s) => ({ local: { ...s.local, ...update } }));
+}
+
+/** Sets the window layout's state (#127). */
+export function setLayout(update: Partial<LayoutState>, store: AtlasStore = atlasStore): void {
+  store.setState((s) => ({ local: { ...s.local, layout: { ...s.local.layout, ...update } } }));
 }
 
 export interface ConnectOptions {

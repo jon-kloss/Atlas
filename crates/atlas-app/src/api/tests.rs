@@ -225,6 +225,10 @@ fn state_commands_round_trip_through_the_main_thread() {
         ("set_lens", json!({"lens": "size"})),
         ("set_mode", json!({"mode": "2d"})),
         ("set_theme", json!({"theme": "blueprint"})),
+        (
+            "set_map_insets",
+            json!({"insets": {"left": 0, "top": 0, "right": 420, "bottom": 0}}),
+        ),
         ("clear_selection", json!({})),
     ] {
         assert_eq!(invoke(&w, cmd, body).unwrap(), Value::Null, "{cmd}");
@@ -238,6 +242,7 @@ fn state_commands_round_trip_through_the_main_thread() {
     assert_eq!(after.lens, atlas_api::LensId::Size);
     assert_eq!(after.mode, atlas_api::MapMode::TwoD);
     assert_eq!(after.theme, atlas_api::Theme::Blueprint);
+    assert_eq!(after.insets.right, 420);
     hub_of(&app).flush();
     let events: Vec<ApiEvent> = seen
         .lock()
@@ -259,6 +264,12 @@ fn state_commands_round_trip_through_the_main_thread() {
             },
             ApiEvent::ThemeChanged {
                 theme: atlas_api::Theme::Blueprint
+            },
+            ApiEvent::InsetsChanged {
+                insets: atlas_api::MapInsets {
+                    right: 420,
+                    ..Default::default()
+                }
             },
         ]
     );
