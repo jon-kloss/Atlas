@@ -91,9 +91,9 @@ jobs:
           targets: wasm32-unknown-unknown
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --locked --target wasm32-unknown-unknown -p atlas-core -p atlas-graph -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web
+      - run: cargo build --locked --target wasm32-unknown-unknown -p atlas-core -p atlas-api -p atlas-graph -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web
       - run: cargo build --locked --release --target wasm32-unknown-unknown -p atlas-web
-      - run: cargo clippy --locked --target wasm32-unknown-unknown -p atlas-core -p atlas-graph -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web -- -D warnings
+      - run: cargo clippy --locked --target wasm32-unknown-unknown -p atlas-core -p atlas-api -p atlas-graph -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web -- -D warnings
       - name: Size of the WebAssembly module (release, before wasm-bindgen)
         run: ls -l target/wasm32-unknown-unknown/release/atlas_web.wasm
 

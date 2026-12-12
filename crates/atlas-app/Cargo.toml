@@ -29,7 +29,11 @@ raw-window-handle = "0.6.2"
 serde_json = "1.0.157"
 # `unstable` enables the multiwebview API (`Window::add_child`) used by the
 # default "child" layering mode; see src/shell.rs.
-tauri = { version = "2.13.0", features = ["unstable"] }
+tauri = { version = "2.13.0", features = ["unstable", "specta"] }
+atlas-api = { path = "../atlas-api" }
+specta = { version = "=2.0.0-rc.29" }
+specta-typescript = "=0.0.16"
+tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
 # The opt-in WebSocket input transport (#12): a blocking server on one thread.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 # Raw tao window events (pointer, wheel, keys) for the map in docked layout,
@@ -80,3 +84,7 @@ workspace = true
 # own GTK widget tree. Same version tao and wry use, so no new crate.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gtk = "0.19.0"
+
+[dev-dependencies]
+# The mock runtime for the API command tests (#121).
+tauri = { version = "2.13.0", features = ["unstable", "specta", "test"] }
