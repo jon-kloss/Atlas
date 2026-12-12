@@ -387,6 +387,13 @@ fn hover_and_selection_draw_in_the_accent_colour() {
     let Some(mut renderer) = renderer_or_skip(W, H) else {
         return;
     };
+    // Pixels away from the highlighted buildings must not change: without
+    // Night's bloom (#114), which glows the accent onto the ground around a
+    // highlighted roof by a level or so.
+    renderer.set_quality(atlas_render::RenderQuality {
+        bloom: atlas_render::Bloom::Off,
+        ..renderer.requested_quality()
+    });
     let s = three(&mut renderer);
     for theme in [Theme::night(), Theme::blueprint()] {
         renderer.set_theme(&theme);

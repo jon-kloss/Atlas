@@ -280,9 +280,11 @@ fn text_draws_are_reserved_only_with_labels_on() {
     for b in &built.batches {
         map.apply(b, 0.0).unwrap();
     }
-    // The draws a pick may take (#109) are always kept back on top.
+    // The draws a pick may take (#109) and the post passes (tone map and
+    // bloom, #114) are always kept back on top.
+    let post = map.renderer().post_draw_calls();
     let tight = Caps {
-        draw_calls: 8 + atlas_render::PICK_MAX_DRAWS,
+        draw_calls: 7 + post + atlas_render::PICK_MAX_DRAWS,
         ..Caps::default()
     };
     map.set_caps(tight);
@@ -296,7 +298,9 @@ fn text_draws_are_reserved_only_with_labels_on() {
         off_max = off_max.max(off.selection.draw_calls);
         map.set_label_source(Some(Box::new(SyntheticLabels)));
         let on = map.frame(&cam, 0.0);
-        assert!(on.selection.draw_calls <= tight.draw_calls - 2 - atlas_render::PICK_MAX_DRAWS);
+        assert!(
+            on.selection.draw_calls <= tight.draw_calls - 2 - post - atlas_render::PICK_MAX_DRAWS
+        );
         assert!(on.render.draw_calls <= tight.draw_calls);
         on_max = on_max.max(on.selection.draw_calls);
     }

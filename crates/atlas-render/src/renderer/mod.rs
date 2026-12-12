@@ -12,7 +12,9 @@
 //! - `quality`: [`RenderCaps`], [`RenderQuality`] and the tone-map curve
 //!   (#113).
 //! - `passes::scene`: the map pass, its pipelines and uniforms.
-//! - `passes::post`: the tone map from the HDR scene target (#113).
+//! - `passes::bloom`: Night's bloom on the HDR scene target (#114).
+//! - `passes::post`: the tone map from the HDR scene target (#113), adding
+//!   the bloom.
 //! - `passes::text`: the text pass over the output (#110).
 //! - `passes::pick`: the pick pass and its read-back (#109).
 
@@ -33,20 +35,26 @@ use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 pub use buffers::BufferId;
 pub(crate) use frame::Stopwatch;
 pub use frame::{BuildingBatch, FrameSkip, FrameStats};
+pub use passes::bloom::{BLOOM_INTENSITY, BLOOM_KNEE, BLOOM_THRESHOLD, bloom_bytes, level_sizes};
 pub use passes::pick::{PICK_MAX_DRAWS, PICK_SLOTS, PickMode, RawPick, pick_matrix};
 pub use quality::{
-    AntiAliasing, HDR_FORMAT, KNEE, MSAA_SAMPLES, RenderCaps, RenderQuality, ToneMap, target_bytes,
-    tone_map,
+    AntiAliasing, Bloom, HDR_FORMAT, KNEE, MSAA_SAMPLES, RenderCaps, RenderQuality, ToneMap,
+    target_bytes, tone_map,
 };
 pub use target::{AcquiredSurface, PresentFrame, RenderTarget, SurfaceLink};
 
+use crate::governor::{Governor, GovernorEvent, QualityLevel};
 use buffers::InstanceBuffer;
+use passes::bloom::BloomPass;
 use passes::pick::PickPass;
 use passes::post::PostPass;
 use passes::scene::ScenePass;
 use passes::text::TextPass;
 use target::{SceneTargets, Target};
 use timing::GpuTimer;
+
+/// Called with the rung the governor moved to.
+pub type QualityListener = Box<dyn FnMut(QualityLevel) + Send>;
 
 /// Anything the renderer can draw into: a Tauri window, a winit window, or
 /// any other type that hands out raw window and display handles.
@@ -117,7 +125,8 @@ pub struct RendererOptions {
     /// [`Renderer::gpu_timing_supported`]). Read with
     /// [`Renderer::finish_frame`]. Off by default.
     pub gpu_timing: bool,
-    /// HDR and anti-aliasing (#113), reduced to what the adapter offers.
+    /// HDR, anti-aliasing (#113) and bloom (#114), reduced to what the
+    /// adapter offers; the governor steps down from it, never above it.
     /// Default [`RenderQuality::HIGH`].
     pub quality: RenderQuality,
 }
@@ -205,14 +214,25 @@ pub struct Renderer {
     color_format: wgpu::TextureFormat,
     /// What the adapter offers (#113).
     caps: RenderCaps,
-    /// The quality drawn: the requested one reduced to `caps`.
+    /// The quality asked for ([`Renderer::set_quality`]): the ceiling of
+    /// the governor's ladder.
+    requested: RenderQuality,
+    /// The quality drawn: the requested one at the governor's rung,
+    /// reduced to `caps`.
     quality: RenderQuality,
+    /// Steps the quality down and up from frame times (#114).
+    governor: Governor,
+    /// Told of every rung the governor moves to (the status area).
+    on_quality: Option<QualityListener>,
     /// Depth, multisampled colour and the HDR texture, as `quality` needs.
     scene_targets: SceneTargets,
     /// The map pass: pipelines, uniforms, mesh.
     scene: ScenePass,
     /// The tone map, with HDR only.
     post: Option<PostPass>,
+    /// The bloom chain (#114). Made with the device; built with HDR and
+    /// bloom on.
+    bloom: BloomPass,
     /// The text pass, created with the first text to draw.
     text: Option<TextPass>,
     /// The text set by [`Renderer::draw_text`], laid out.
@@ -302,26 +322,110 @@ impl Renderer {
         self.caps
     }
 
-    /// The quality frames are drawn at: the requested one reduced to
-    /// [`Renderer::caps`].
+    /// The quality frames are drawn at: the requested one at the
+    /// governor's rung, reduced to [`Renderer::caps`], without bloom in
+    /// Blueprint.
     #[must_use]
     pub fn quality(&self) -> RenderQuality {
         self.quality
     }
 
+    /// The quality last asked for with [`Renderer::set_quality`] (or the
+    /// options): the governor never draws above it.
+    #[must_use]
+    pub fn requested_quality(&self) -> RenderQuality {
+        self.requested
+    }
+
+    /// The governor's rung (#114), for the status area and reports.
+    #[must_use]
+    pub fn quality_level(&self) -> QualityLevel {
+        self.governor.level()
+    }
+
+    /// The governor, read only.
+    #[must_use]
+    pub fn governor(&self) -> &Governor {
+        &self.governor
+    }
+
     /// Asks for another quality from the next frame on and returns the one
-    /// actually used (reduced to [`Renderer::caps`]). A change rebuilds the
-    /// scene targets and pipelines, so it is for settings, not per frame.
-    /// Mark the view dirty so the next frame is drawn.
+    /// actually drawn (reduced to [`Renderer::caps`]). It is also the
+    /// ceiling of the governor's ladder, which starts again at its top: the
+    /// user's bloom setting (SDD 17.5) is `requested.bloom`. A change
+    /// rebuilds the scene targets and pipelines, so it is for settings, not
+    /// per frame. Mark the view dirty so the next frame is drawn.
     pub fn set_quality(&mut self, requested: RenderQuality) -> RenderQuality {
-        let quality = requested.clamp(self.caps);
+        self.requested = requested;
+        let (ceiling, floor) = self.ladder_range();
+        self.governor = Governor::new(ceiling, floor);
+        self.apply_quality()
+    }
+
+    /// The quality drawn at `level`: the request capped by the rung,
+    /// reduced to the adapter, and without bloom in Blueprint (SDD 4.4).
+    fn drawn_at(&self, level: QualityLevel) -> RenderQuality {
+        let mut q = level.limit(self.requested).clamp(self.caps);
+        if self.theme.style != crate::MapStyle::Glass {
+            q.bloom = quality::Bloom::Off;
+        }
+        q
+    }
+
+    /// The rungs the governor moves between for the requested quality on
+    /// this adapter in this theme: only rungs that change what is drawn.
+    fn ladder_range(&self) -> (QualityLevel, QualityLevel) {
+        QualityLevel::range(|l| self.drawn_at(l))
+    }
+
+    /// Draws at the governor's rung from the next frame: rebuilds what the
+    /// new quality needs. Returns the quality drawn.
+    fn apply_quality(&mut self) -> RenderQuality {
+        let quality = self.drawn_at(self.governor.level());
         if quality != self.quality {
+            let rebuild =
+                quality.samples() != self.quality.samples() || quality.hdr != self.quality.hdr;
             self.quality = quality;
-            self.scene
-                .rebuild(&self.device, self.scene_format(), quality.samples());
+            if rebuild {
+                self.scene
+                    .rebuild(&self.device, self.scene_format(), quality.samples());
+            }
             self.recreate_scene_targets();
         }
         quality
+    }
+
+    /// Calls `listener` with every rung the governor moves to (the status
+    /// area's quality readout). Replaces any earlier listener.
+    pub fn on_quality_change(&mut self, listener: QualityListener) {
+        self.on_quality = Some(listener);
+    }
+
+    /// Feeds the governor one frame drawn at clock time `now_ms`,
+    /// `frame_ms` after the previous one while the loop drew continuously
+    /// (the CPU frame interval, as the frame benchmark records it). On a
+    /// step the quality changes from the next frame and the listener is
+    /// called; on [`GovernorEvent::ProposeLowPower`] nothing changes here,
+    /// the caller proposes low-power mode (#116). Mark the view dirty after
+    /// a step so the change is drawn. Under a frame-rate cap below 45 (SDD
+    /// 17.5's 30) the cap sets the interval, not the GPU: call
+    /// [`Renderer::note_idle`] instead.
+    pub fn note_frame(&mut self, now_ms: f64, frame_ms: f64) -> Option<GovernorEvent> {
+        let event = self.governor.on_frame(now_ms, frame_ms)?;
+        if let GovernorEvent::StepDown(level) | GovernorEvent::StepUp(level) = event {
+            self.apply_quality();
+            if let Some(listener) = self.on_quality.as_mut() {
+                listener(level);
+            }
+        }
+        Some(event)
+    }
+
+    /// The loop stopped drawing: idle time does not count towards the
+    /// governor, so call this whenever a loop turn draws nothing, and do not
+    /// pass the interval across it to [`Renderer::note_frame`].
+    pub fn note_idle(&mut self) {
+        self.governor.idle();
     }
 
     /// The colour format the scene pass draws into: the HDR format, or the
@@ -410,8 +514,18 @@ impl Renderer {
     /// also hands [`Theme::ramps`](crate::Theme::ramps) to the scene worker
     /// and applies the lens set it sends back. Mark the view dirty so the
     /// next frame is drawn.
+    ///
+    /// Blueprint has no bloom: its bloom chain is dropped and the
+    /// governor's ladder starts below the bloom rungs; back in Night both
+    /// return (#114).
     pub fn set_theme(&mut self, theme: &crate::Theme) {
+        let style_changed = theme.style != self.theme.style;
         self.theme = *theme;
+        if style_changed {
+            let (ceiling, floor) = self.ladder_range();
+            self.governor.set_range(ceiling, floor);
+            self.apply_quality();
+        }
     }
 
     /// Draws the instances carrying pick word `hover` towards the theme's
