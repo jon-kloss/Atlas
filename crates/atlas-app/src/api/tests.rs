@@ -189,3 +189,136 @@ fn a_reload_replaces_the_webviews_channel() {
     assert_eq!(count(1), 1, "the old channel got only its hello");
     assert_eq!(count(2), 2);
 }
+
+/// Calls `cmd` with a raw body and returns the raw response bytes.
+fn invoke_raw(
+    webview: &WebviewWindow<MockRuntime>,
+    cmd: &str,
+    body: InvokeBody,
+    headers: &[(&str, &str)],
+) -> Result<Vec<u8>, Value> {
+    let mut map = tauri::http::HeaderMap::new();
+    for (k, v) in headers {
+        map.insert(
+            tauri::http::header::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+            v.parse().unwrap(),
+        );
+    }
+    let request = InvokeRequest {
+        cmd: cmd.into(),
+        callback: CallbackFn(0),
+        error: CallbackFn(1),
+        url: if cfg!(any(windows, target_os = "android")) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        }
+        .parse()
+        .unwrap(),
+        body,
+        headers: map,
+        invoke_key: INVOKE_KEY.to_string(),
+    };
+    match get_ipc_response(webview, request)? {
+        InvokeResponseBody::Raw(bytes) => Ok(bytes),
+        InvokeResponseBody::Json(j) => panic!("expected raw bytes, got JSON {j}"),
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn echo_frame_proves_both_carriers() {
+    use atlas_api::frame::{BytesMeta, Frame};
+    let (app, _) = app(true);
+    let w = webview(&app, "main");
+    for len in [0usize, 1024, 5 * 1024 * 1024] {
+        let bytes: Vec<u8> = (0..len).map(|i| (i % 253) as u8).collect();
+        let out = invoke_raw(
+            &w,
+            "debug_echo_frame",
+            InvokeBody::Raw(bytes.clone()),
+            &[("x-atlas-media-type", "text/utf-8")],
+        )
+        .unwrap();
+        let frame = Frame::<BytesMeta>::decode(&out).unwrap();
+        assert_eq!(frame.meta.media_type, "text/utf-8");
+        assert!(frame.payload == bytes, "{len} bytes differ");
+    }
+    // The postMessage fallback delivers the same bytes as a JSON array.
+    let out = invoke_raw(
+        &w,
+        "debug_echo_frame",
+        InvokeBody::Json(json!([1, 2, 255])),
+        &[],
+    )
+    .unwrap();
+    let frame = Frame::<BytesMeta>::decode(&out).unwrap();
+    assert_eq!(frame.payload, [1, 2, 255]);
+    assert_eq!(frame.meta.media_type, "application/octet-stream");
+    // Not bytes: an API error, not a panic.
+    assert!(
+        invoke_raw(
+            &w,
+            "debug_echo_frame",
+            InvokeBody::Json(json!({"a": 1})),
+            &[]
+        )
+        .is_err()
+    );
+    assert!(
+        invoke_raw(
+            &w,
+            "debug_echo_frame",
+            InvokeBody::Json(json!([1, 256])),
+            &[]
+        )
+        .is_err()
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn node_list_frame_reaches_the_page_as_raw_bytes() {
+    let (app, _) = app(true);
+    let w = webview(&app, "main");
+    let out = {
+        let request = InvokeRequest {
+            cmd: "debug_node_list_frame".into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: if cfg!(any(windows, target_os = "android")) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
+            body: InvokeBody::Json(json!({"count": 100_000})),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        match get_ipc_response(&w, request).unwrap() {
+            InvokeResponseBody::Raw(b) => b,
+            InvokeResponseBody::Json(_) => panic!("expected raw bytes"),
+        }
+    };
+    let (meta, rows) = atlas_api::frame::decode_node_list(&out).unwrap();
+    assert_eq!((meta.total, rows.len()), (100_000, 100_000));
+    assert!(rows.iter().any(|r| r.id > (1 << 53)));
+}
+
+#[test]
+fn binary_commands_list_is_routed() {
+    // Every listed raw-byte command is reachable; the list and the handler
+    // cannot drift apart silently.
+    let (app, _) = app(true);
+    let w = webview(&app, "main");
+    for cmd in BINARY_COMMANDS {
+        let err = invoke_raw(&w, cmd, InvokeBody::Raw(vec![]), &[]);
+        // Reaching the command means its error is an ApiError or it answers;
+        // an unrouted name would say "not found".
+        if let Err(e) = err {
+            assert!(!e.to_string().contains("not found"), "{cmd}: {e}");
+        }
+    }
+}

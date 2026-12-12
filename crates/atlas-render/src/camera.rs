@@ -16,6 +16,28 @@ pub const MIN_DISTANCE: f64 = 1.0;
 pub const MAX_DISTANCE: f64 = 1.0e7;
 /// Steepest tilt away from looking straight down, in radians (70 degrees).
 pub const MAX_TILT: f64 = 70.0 * std::f64::consts::PI / 180.0;
+/// In [`Projection::TopDown`] the eye sits this many cells above the target
+/// whatever the zoom (an orthographic view does not depend on it), and the
+/// depth range covers world heights from minus to plus this, well past the
+/// 40-cell tallest building (SDD 4.3), so a city caught mid-transition is
+/// never clipped. A fixed height keeps camera-relative heights small in
+/// `f32`, so the small depth steps between plates, blocks and buildings
+/// survive at any zoom.
+pub const TOP_DOWN_DEPTH: f64 = 256.0;
+
+/// How the camera projects the world (SDD 17.4 "2D mode").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Projection {
+    /// The 3D view: a perspective camera at `tilt` from straight down.
+    #[default]
+    Perspective,
+    /// The 2D map: an orthographic camera looking straight down. Tilt is
+    /// treated as 0 (the stored value is kept for the way back); heading
+    /// still turns the map. The ground scale at the target equals the
+    /// perspective scale at the same `distance` and `fov_y`, so switching
+    /// does not jump in zoom.
+    TopDown,
+}
 
 /// An orbiting map camera looking at a point on the ground.
 ///
@@ -26,6 +48,7 @@ pub const MAX_TILT: f64 = 70.0 * std::f64::consts::PI / 180.0;
 /// - `tilt`: radians away from looking straight down (0 is a plan view).
 /// - `fov_y`: vertical field of view, radians.
 /// - `viewport`: surface size in physical pixels.
+/// - `projection`: perspective (3D) or orthographic top-down (2D).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MapCamera {
     pub target: DVec2,
@@ -34,6 +57,7 @@ pub struct MapCamera {
     pub tilt: f64,
     pub fov_y: f64,
     pub viewport: DVec2,
+    pub projection: Projection,
 }
 
 impl Default for MapCamera {
@@ -45,6 +69,7 @@ impl Default for MapCamera {
             tilt: 45f64.to_radians(),
             fov_y: 45f64.to_radians(),
             viewport: DVec2::new(1280.0, 720.0),
+            projection: Projection::Perspective,
         }
     }
 }
@@ -85,13 +110,43 @@ impl MapCamera {
         DVec2::new(self.heading.sin(), self.heading.cos())
     }
 
+    /// The tilt the view uses: the stored one, or 0 in [`Projection::TopDown`].
+    #[must_use]
+    pub fn effective_tilt(&self) -> f64 {
+        match self.projection {
+            Projection::Perspective => self.tilt,
+            Projection::TopDown => 0.0,
+        }
+    }
+
+    fn is_top_down(&self) -> bool {
+        self.projection == Projection::TopDown
+    }
+
+    /// Half the height of the orthographic view volume, in cells: the
+    /// perspective half-height at the target.
+    fn ortho_half_height(&self) -> f64 {
+        self.distance * (self.fov_y * 0.5).tan()
+    }
+
+    /// Orthographic depth planes, eye to plane, as (near, far): world
+    /// heights from `TOP_DOWN_DEPTH` down to `-TOP_DOWN_DEPTH`.
+    fn ortho_depths(&self) -> (f64, f64) {
+        (0.0, 2.0 * TOP_DOWN_DEPTH)
+    }
+
     fn frame(&self) -> Frame {
         let h = self.heading_dir().extend(0.0);
-        let (sin_t, cos_t) = self.tilt.sin_cos();
+        let (sin_t, cos_t) = self.effective_tilt().sin_cos();
         let forward = h * sin_t - DVec3::Z * cos_t;
         let up = h * cos_t + DVec3::Z * sin_t;
         let right = forward.cross(up);
-        let eye = self.target.extend(0.0) - forward * self.distance;
+        let eye_distance = if self.is_top_down() {
+            TOP_DOWN_DEPTH
+        } else {
+            self.distance
+        };
+        let eye = self.target.extend(0.0) - forward * eye_distance;
         Frame {
             eye,
             forward,
@@ -100,7 +155,8 @@ impl MapCamera {
         }
     }
 
-    /// The eye position in world space.
+    /// The eye position in world space: `distance` from the target in
+    /// perspective, [`TOP_DOWN_DEPTH`] above it in [`Projection::TopDown`].
     #[must_use]
     pub fn eye(&self) -> DVec3 {
         self.frame().eye
@@ -117,11 +173,27 @@ impl MapCamera {
         let f = self.frame();
         // wgpu clip space: y up, depth 0..1, which is glam's DirectX convention.
         let view = view32::look_to_mat4(Vec3::ZERO, f.forward.as_vec3(), f.up.as_vec3());
-        let proj = proj32::perspective_infinite_reverse(
-            self.fov_y as f32,
-            self.aspect() as f32,
-            self.near() as f32,
-        );
+        let proj = if self.is_top_down() {
+            let hh = self.ortho_half_height();
+            let hw = hh * self.aspect();
+            let (near, far) = self.ortho_depths();
+            // Reversed Z: the far plane is passed as near and the other way
+            // round, so depth 1 is nearest, as in the perspective view.
+            proj32::orthographic(
+                -hw as f32,
+                hw as f32,
+                -hh as f32,
+                hh as f32,
+                far as f32,
+                near as f32,
+            )
+        } else {
+            proj32::perspective_infinite_reverse(
+                self.fov_y as f32,
+                self.aspect() as f32,
+                self.near() as f32,
+            )
+        };
         (proj * view, f.eye)
     }
 
@@ -131,7 +203,14 @@ impl MapCamera {
     pub fn view_proj_f64(&self) -> DMat4 {
         let f = self.frame();
         let view = view64::look_to_mat4(f.eye, f.forward, f.up);
-        let proj = proj64::perspective_infinite_reverse(self.fov_y, self.aspect(), self.near());
+        let proj = if self.is_top_down() {
+            let hh = self.ortho_half_height();
+            let hw = hh * self.aspect();
+            let (near, far) = self.ortho_depths();
+            proj64::orthographic(-hw, hw, -hh, hh, far, near)
+        } else {
+            proj64::perspective_infinite_reverse(self.fov_y, self.aspect(), self.near())
+        };
         proj * view
     }
 
@@ -151,33 +230,50 @@ impl MapCamera {
         ))
     }
 
-    /// World-space direction of the ray from the eye through a screen point
-    /// in physical pixels. Not normalised.
+    /// World-space direction of the ray through a screen point in physical
+    /// pixels, from the eye in perspective. Not normalised. In
+    /// [`Projection::TopDown`] every ray points straight down; use
+    /// [`MapCamera::screen_ray_from`] for where it starts.
     #[must_use]
     pub fn screen_ray(&self, screen: DVec2) -> DVec3 {
+        self.screen_ray_from(screen).1
+    }
+
+    /// The ray through a screen point in physical pixels: its origin and
+    /// its (not normalised) direction. In perspective the origin is the eye;
+    /// in [`Projection::TopDown`] it is the point at the eye's height above
+    /// the screen point and the direction is the view direction.
+    #[must_use]
+    pub fn screen_ray_from(&self, screen: DVec2) -> (DVec3, DVec3) {
         let f = self.frame();
         let vp = self.vp();
         let ndc_x = 2.0 * screen.x / vp.x - 1.0;
         let ndc_y = 1.0 - 2.0 * screen.y / vp.y;
         let tan_half = (self.fov_y * 0.5).tan();
-        f.forward + f.right * (ndc_x * tan_half * self.aspect()) + f.up * (ndc_y * tan_half)
+        let across = f.right * (ndc_x * tan_half * self.aspect()) + f.up * (ndc_y * tan_half);
+        if self.is_top_down() {
+            (f.eye + across * self.distance, f.forward)
+        } else {
+            (f.eye, f.forward + across)
+        }
     }
 
     /// The ground point (z = 0) under a screen point, or `None` when the ray
     /// does not reach the ground (at or above the horizon).
     #[must_use]
     pub fn ground_point(&self, screen: DVec2) -> Option<DVec2> {
-        let eye = self.eye();
-        let dir = self.screen_ray(screen);
+        let (origin, dir) = self.screen_ray_from(screen);
         if dir.z >= -1e-9 {
             return None;
         }
-        let s = -eye.z / dir.z;
-        Some((eye + dir * s).truncate())
+        let s = -origin.z / dir.z;
+        Some((origin + dir * s).truncate())
     }
 
-    /// World cells per physical pixel at the target.
-    fn cells_per_pixel(&self) -> f64 {
+    /// World cells per physical pixel at the target, the same in both
+    /// projections.
+    #[must_use]
+    pub fn cells_per_pixel(&self) -> f64 {
         2.0 * self.distance * (self.fov_y * 0.5).tan() / self.vp().y
     }
 
@@ -241,7 +337,9 @@ impl MapCamera {
     }
 
     /// Frames the ground rectangle `min..max` (cells) in the view, keeping
-    /// heading and tilt.
+    /// heading and tilt. The distance is the same in both projections, and
+    /// the orthographic view, which sees at least as much ground as the
+    /// perspective one at tilt 0, contains the rectangle too.
     pub fn fit(&mut self, min: DVec2, max: DVec2) {
         if !(min.is_finite() && max.is_finite()) {
             return;
@@ -282,18 +380,28 @@ mod tests {
 
     fn cameras() -> Vec<MapCamera> {
         let mut out = Vec::new();
-        for &heading in &[0.0, 0.7, 2.5, 4.0] {
-            for &tilt in &[0.0, 0.4, 1.0, MAX_TILT] {
-                out.push(MapCamera {
-                    target: DVec2::new(123.0, -45.5),
-                    distance: 250.0,
-                    heading,
-                    tilt,
-                    ..MapCamera::default()
-                });
+        for projection in [Projection::Perspective, Projection::TopDown] {
+            for &heading in &[0.0, 0.7, 2.5, 4.0] {
+                for &tilt in &[0.0, 0.4, 1.0, MAX_TILT] {
+                    out.push(MapCamera {
+                        target: DVec2::new(123.0, -45.5),
+                        distance: 250.0,
+                        heading,
+                        tilt,
+                        projection,
+                        ..MapCamera::default()
+                    });
+                }
             }
         }
         out
+    }
+
+    fn top_down() -> Vec<MapCamera> {
+        cameras()
+            .into_iter()
+            .filter(|c| c.projection == Projection::TopDown)
+            .collect()
     }
 
     #[test]
@@ -453,6 +561,127 @@ mod tests {
             worst_naive > 2.0,
             "naive f32 path unexpectedly precise ({worst_naive} px)"
         );
+    }
+
+    /// In 2D every screen point has ground under it, and a ground point
+    /// round-trips through `project` and `ground_point` within 1e-6 cells,
+    /// at any heading, distance and stored tilt.
+    #[test]
+    fn top_down_ground_point_round_trips() {
+        for base in top_down() {
+            for &distance in &[MIN_DISTANCE, 37.0, 250.0, 1.0e5] {
+                let cam = MapCamera { distance, ..base };
+                for p in [
+                    DVec2::new(123.0, -45.5),
+                    DVec2::new(130.25, -40.0),
+                    DVec2::new(100.0, -60.75),
+                ] {
+                    let p = p - DVec2::new(123.0, -45.5) + cam.target;
+                    let p = cam.target + (p - cam.target) * (distance / 250.0);
+                    let screen = cam.project(p.extend(0.0)).unwrap();
+                    let back = cam.ground_point(screen).unwrap();
+                    assert!((back - p).length() < 1e-6, "{cam:?} {p}: {back}");
+                }
+                for corner in [DVec2::ZERO, cam.viewport, DVec2::new(cam.viewport.x, 0.0)] {
+                    assert!(cam.ground_point(corner).is_some(), "{cam:?} {corner}");
+                }
+            }
+        }
+    }
+
+    /// 2D looks straight down whatever tilt is stored, with north up at
+    /// heading 0, and a raised point projects where its footprint does.
+    #[test]
+    fn top_down_ignores_tilt_and_height() {
+        for cam in top_down() {
+            assert_eq!(cam.effective_tilt(), 0.0);
+            let eye = cam.eye();
+            assert!((eye.truncate() - cam.target).length() < 1e-9, "{cam:?}");
+            assert!((eye.z - TOP_DOWN_DEPTH).abs() < 1e-9);
+            let p = DVec3::new(130.0, -40.0, 0.0);
+            let a = cam.project(p).unwrap();
+            let b = cam.project(p + DVec3::Z * 40.0).unwrap();
+            assert!((a - b).length() < 1e-9, "{cam:?}: {a} {b}");
+        }
+        let c = MapCamera {
+            projection: Projection::TopDown,
+            tilt: 1.0,
+            ..MapCamera::default()
+        };
+        let centre = c.viewport * 0.5;
+        let east = c.project(DVec3::new(10.0, 0.0, 0.0)).unwrap();
+        let north = c.project(DVec3::new(0.0, 10.0, 0.0)).unwrap();
+        assert!(east.x > centre.x && (east.y - centre.y).abs() < 1e-6);
+        assert!(north.y < centre.y && (north.x - centre.x).abs() < 1e-6);
+    }
+
+    /// Heights from the ground to 40 cells and the transition's depth
+    /// offsets land inside the depth range at every distance, nearer is
+    /// deeper (reversed Z), and the GPU matrix agrees.
+    #[test]
+    fn top_down_depth_covers_city_heights() {
+        for &distance in &[MIN_DISTANCE, 10.0, 1.0e4, MAX_DISTANCE] {
+            let cam = MapCamera {
+                projection: Projection::TopDown,
+                distance,
+                ..MapCamera::default()
+            };
+            let m = cam.view_proj_f64();
+            let depth = |z: f64| {
+                let c = m * cam.target.extend(z).extend(1.0);
+                c.z / c.w
+            };
+            let mut last = -1.0;
+            for z in [-1.0, 0.0, 0.01, 0.5, 40.0, 200.0] {
+                let d = depth(z);
+                assert!((0.0..=1.0).contains(&d), "distance {distance} z {z}: {d}");
+                assert!(d > last, "distance {distance} z {z}: {d} <= {last}");
+                last = d;
+            }
+            let (vp, eye) = cam.view_proj_relative();
+            let gpu = |z: f64| {
+                let rel = camera_relative(cam.target.extend(z), eye);
+                let c = vp * rel.extend(1.0);
+                c.z / c.w
+            };
+            assert!((f64::from(gpu(40.0)) - depth(40.0)).abs() < 1e-4);
+            // The class depth steps of the flat map stay apart in f32.
+            assert!(gpu(0.02) > gpu(0.01) && gpu(0.01) > gpu(0.0), "{distance}");
+        }
+    }
+
+    /// Switching projection keeps the target and the on-screen scale at the
+    /// target within 1%, at tilt 0 where the transition switches.
+    #[test]
+    fn switching_projection_keeps_target_and_scale() {
+        for cam in cameras().into_iter().filter(|c| c.tilt == 0.0) {
+            for &distance in &[MIN_DISTANCE, 250.0, 1.0e6] {
+                let a = MapCamera {
+                    distance,
+                    projection: Projection::Perspective,
+                    ..cam
+                };
+                let b = MapCamera {
+                    projection: Projection::TopDown,
+                    ..a
+                };
+                let centre = a.viewport * 0.5;
+                for c in [a, b] {
+                    let t = c.project(c.target.extend(0.0)).unwrap();
+                    assert!((t - centre).length() < 1e-6, "{c:?}");
+                }
+                // One cell east of the target, and one cell north.
+                for step in [DVec2::X, DVec2::Y] {
+                    let pa = a.project((a.target + step).extend(0.0)).unwrap() - centre;
+                    let pb = b.project((b.target + step).extend(0.0)).unwrap() - centre;
+                    let ratio = pb.length() / pa.length();
+                    assert!((ratio - 1.0).abs() < 0.01, "{cam:?} {distance}: {ratio}");
+                }
+                let px = 1.0 / a.cells_per_pixel();
+                let pb = b.project((b.target + DVec2::X).extend(0.0)).unwrap() - centre;
+                assert!((pb.length() / px - 1.0).abs() < 1e-9);
+            }
+        }
     }
 
     #[test]
