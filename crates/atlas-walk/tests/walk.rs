@@ -223,22 +223,22 @@ fn unreadable_file_is_an_error_not_a_panic() {
 
 #[cfg(unix)]
 #[test]
-fn symlinks_are_listed_not_followed() {
+fn symlinks_outside_the_root_are_listed_not_followed() {
     let d = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     put(outside.path(), "secret.rs", b"s");
     put(d.path(), "real/a.rs", b"a");
     std::os::unix::fs::symlink(outside.path(), d.path().join("out")).unwrap();
-    std::os::unix::fs::symlink(d.path().join("real"), d.path().join("in")).unwrap();
-    std::os::unix::fs::symlink(d.path().join("real/a.rs"), d.path().join("lnk.rs")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("secret.rs"), d.path().join("lnk.rs")).unwrap();
+    std::os::unix::fs::symlink(d.path().join("nowhere"), d.path().join("dangling")).unwrap();
     let r = walk(&WalkOptions::new(d.path()));
-    assert_eq!(names(&r), ["in", "lnk.rs", "out", "real/a.rs"]);
+    assert_eq!(names(&r), ["dangling", "lnk.rs", "out", "real/a.rs"]);
     assert_eq!(r.stats.symlinks, 3);
     assert!(
         r.files
             .iter()
             .filter(|f| f.is_symlink)
-            .all(|f| f.size == 0 && !f.parse)
+            .all(|f| f.size == 0 && !f.parse && f.hash.is_none() && f.link_target.is_none())
     );
 }
 

@@ -2,7 +2,10 @@
 //! and peak memory.
 //!
 //! cargo run --release -p atlas-index --example index -- <folder>
-//!     [--threads N] [--store FILE] [--dump FILE]
+//!     [--threads N] [--store FILE] [--dump FILE] [--problems N]
+//!
+//! `--problems N` prints the share of parsed files with syntax errors and
+//! the first N files with a parse problem (all if N is 0).
 //!
 //! Without `--store` the index goes to a temporary folder that is removed
 //! afterwards. An existing `--store` file is indexed over (identity keeps
@@ -17,7 +20,7 @@ use atlas_graph::Store;
 use atlas_index::{IndexEvent, IndexOptions, dump_graph, index_cold};
 
 fn usage() -> ExitCode {
-    eprintln!("usage: index <folder> [--threads N] [--store FILE] [--dump FILE]");
+    eprintln!("usage: index <folder> [--threads N] [--store FILE] [--dump FILE] [--problems N]");
     ExitCode::from(2)
 }
 
@@ -45,6 +48,7 @@ fn main() -> ExitCode {
     let mut threads = 0usize;
     let mut store_path: Option<PathBuf> = None;
     let mut dump_path: Option<PathBuf> = None;
+    let mut problems: Option<usize> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--threads" => match args.next().and_then(|v| v.parse().ok()) {
@@ -57,6 +61,10 @@ fn main() -> ExitCode {
             },
             "--dump" => match args.next() {
                 Some(v) => dump_path = Some(v.into()),
+                None => return usage(),
+            },
+            "--problems" => match args.next().and_then(|v| v.parse().ok()) {
+                Some(n) => problems = Some(n),
                 None => return usage(),
             },
             _ if folder.is_none() && !a.starts_with("--") => folder = Some(PathBuf::from(a)),
@@ -126,6 +134,30 @@ fn main() -> ExitCode {
         if let Err(e) = written {
             eprintln!("dump: {e}");
             return ExitCode::FAILURE;
+        }
+    }
+    if let Some(n) = problems {
+        match store.parse_problems() {
+            Ok(rows) => {
+                let parsed = summary.files_parsed.max(1) as f64;
+                println!(
+                    "syntax errors: {} of {} parsed files ({:.1}%)",
+                    summary.files_with_errors,
+                    summary.files_parsed,
+                    summary.files_with_errors as f64 / parsed * 100.0
+                );
+                let take = if n == 0 { rows.len() } else { n };
+                for r in rows.iter().take(take) {
+                    let line = r.line.map_or(String::new(), |l| format!(":{l}"));
+                    println!(
+                        "problem {:?} {}{line} ({} error nodes)",
+                        r.problem,
+                        r.path.display(),
+                        r.count
+                    );
+                }
+            }
+            Err(e) => eprintln!("problems: {e}"),
         }
     }
     let counts = store.counts().ok();

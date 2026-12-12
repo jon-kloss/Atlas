@@ -35,7 +35,7 @@ use atlas_bench::suites::input::FrameSpan;
 use atlas_render::synthetic::{synthetic_scene, synthetic_source};
 use atlas_render::{
     AcquiredSurface, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, PhysicalSize,
-    PresentModePref, RenderTarget, Renderer, RendererOptions, SurfaceLink,
+    PresentModePref, RenderQuality, RenderTarget, Renderer, RendererOptions, SurfaceLink,
 };
 use tauri::utils::config::{Csp, WindowConfig};
 use tauri::webview::{Color, PageLoadEvent, PageLoadPayload, WebviewBuilder};
@@ -654,7 +654,7 @@ fn setup(
             }
             // The map's surface first, so its layer or swap chain exists
             // before any webview is added above it.
-            let renderer = start_renderer(&window, pace, options.no_map);
+            let renderer = start_renderer(&window, pace, options.no_map, options.quality);
             facts.renderer_ok = renderer.is_ok();
             let plan = plan(&facts);
             let overlay = match &plan {
@@ -700,7 +700,7 @@ fn setup(
             if shell_frame.is_some() {
                 ask_bench_size(&window);
             }
-            let renderer = start_renderer(&window, pace, options.no_map);
+            let renderer = start_renderer(&window, pace, options.no_map, options.quality);
             facts.renderer_ok = renderer.is_ok();
             let plan = if facts.renderer_ok {
                 initial
@@ -932,6 +932,7 @@ fn start_renderer(
     window: &Window<Wry>,
     present_mode: PresentModePref,
     no_map: bool,
+    quality: Option<RenderQuality>,
 ) -> Result<Renderer, Box<dyn std::error::Error>> {
     if no_map {
         return Err("not started (--no-map)".into());
@@ -943,6 +944,7 @@ fn start_renderer(
         PhysicalSize::new(size.width, size.height),
         RendererOptions {
             present_mode,
+            quality: quality.unwrap_or_default(),
             ..RendererOptions::default()
         },
     )?;

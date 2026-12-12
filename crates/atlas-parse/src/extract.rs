@@ -11,7 +11,8 @@ use tree_sitter::{Node, QueryCursorOptions, QueryMatch, StreamingIterator};
 
 use crate::lang::{FileState, LangSpec, Role, text};
 use crate::lines::{LineCounts, count_lines, count_lines_plain};
-use crate::{FileParse, ParseOutput, Span, Symbol, ThreadCtx, parse_file};
+use crate::problems::{outcome_problem, syntax_errors};
+use crate::{FileParse, ParseOutput, ParseProblem, Span, Symbol, ThreadCtx};
 
 /// Parse `bytes` as `lang` and return its symbols in source order.
 ///
@@ -24,9 +25,11 @@ use crate::{FileParse, ParseOutput, Span, Symbol, ThreadCtx, parse_file};
 pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FileParse {
     let queries = ctx.queries;
     let Some(ex) = queries.get(lang).and_then(|s| s.extract.as_ref()) else {
+        let (outcome, problem) = ctx.run(lang, bytes, true, |_| {});
         return FileParse {
-            outcome: parse_file(ctx, lang, bytes),
+            outcome,
             lines: count_lines_plain(bytes),
+            problem,
             ..FileParse::default()
         };
     };
@@ -36,6 +39,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
     };
     let Some((tree, deadline)) = ctx.parse_tree(lang, bytes, &mut outcome) else {
         return FileParse {
+            problem: outcome_problem(&outcome),
             outcome,
             lines: count_lines_plain(bytes),
             ..FileParse::default()
@@ -73,6 +77,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         // Halted early: the list is incomplete, so report none.
         outcome.timed_out = true;
         return FileParse {
+            problem: Some(ParseProblem::TimedOut),
             outcome,
             lines: count_lines_plain(bytes),
             ..FileParse::default()
@@ -85,6 +90,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         // Building ran past the deadline: report none, as above.
         outcome.timed_out = true;
         return FileParse {
+            problem: Some(ParseProblem::TimedOut),
             outcome,
             lines: count_lines_plain(bytes),
             ..FileParse::default()
@@ -98,8 +104,10 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         LineCounts::default()
     };
     outcome.symbols = u32::try_from(symbols.len()).unwrap_or(u32::MAX);
+    let problem = syntax_errors(&tree, deadline);
     FileParse {
         symbols,
+        problem,
         outcome,
         has_test_marker,
         lines,
