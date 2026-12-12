@@ -15,7 +15,7 @@ use atlas_scene::record::{BLOCK_RECORD_BYTES, BUILDING_RECORD_BYTES, LENS_ENTRY_
 use atlas_scene::{
     ARRAY_COUNT, ApplyError, ArrayId, BatchKind, Caps, DiffBatch, LodParams, SceneData, SceneDiff,
     SceneSnapshot, SceneStage, Selection, SelectionStats, Shape, Slot, View, ViewProjection,
-    ZoomLevel, ZoomProbe, ZoomState, opening_level, probe, select,
+    ZoomLevel, ZoomProbe, ZoomState, opening_level, probe, select_faded,
 };
 use atlas_scene::{
     BUDGET_US_LABELS, Budget, Focus, LABEL_FADE_MS, LabelFrame, LabelSource, LabelStats,
@@ -24,9 +24,19 @@ use glam::DVec3;
 
 use crate::renderer::Stopwatch;
 use crate::{
-    AcquiredSurface, Animations, BlockRole, BufferId, BuildingBatch, FrameStats, MapCamera,
-    PresentFrame, Projection, Renderer,
+    AcquiredSurface, AnimId, Animations, BlockRole, BufferId, BuildingBatch, FrameStats, MapCamera,
+    PresentFrame, Projection, Renderer, Tween,
 };
+
+/// Timed animation of the level-of-detail cross-fades (#112): registered
+/// until the last running fade ends.
+pub const FADE_ANIM: AnimId = AnimId(0xFADE);
+/// Timed animation of the floors fading in or out at the Files to Symbols
+/// switch.
+pub const FLOORS_ANIM: AnimId = AnimId(0xF100);
+/// Timed animation that keeps the loop drawing while a zoom-level switch
+/// waits for the 200 ms minimum stay (decision 0031) to end.
+pub const ZOOM_SETTLE_ANIM: AnimId = AnimId(0x200E);
 
 /// What the camera sees, for selection.
 #[must_use]
@@ -61,6 +71,9 @@ pub struct MapFrameStats {
     pub version: u64,
     /// Lens blend drawn, 0.0 (slot A) to 1.0 (slot B).
     pub lens_blend: f32,
+    /// Floors shown, 0.0 (none) to 1.0 (at Symbols and Code), fading over
+    /// 200 ms at the switch ([`MapRenderer::floors_factor`]).
+    pub floors: f32,
 }
 
 /// One scene array on the GPU and its CPU copy.
@@ -95,6 +108,8 @@ pub struct MapRenderer {
     /// Text draws the prepared selection left room for: a text change made
     /// through [`MapRenderer::renderer_mut`] selects again.
     prepared_text_draws: u32,
+    /// Clock time `pending` was selected at.
+    prepared_ms: f64,
     select_ms: f64,
     batches: Vec<BuildingBatch>,
     caps: Caps,
@@ -116,6 +131,10 @@ pub struct MapRenderer {
     /// CPU copy of the floor table (#107), so floor labels sit on the
     /// bands drawn (#111).
     floor_words: Vec<u32>,
+    /// Floors factor over time: 1.0 at a level that shows floors.
+    floors: Tween,
+    /// The latest clock time given to `apply`, `prepare_at` or a draw.
+    clock_ms: f64,
 }
 
 impl std::fmt::Debug for MapRenderer {
@@ -174,6 +193,7 @@ impl MapRenderer {
             pending: None,
             prepared: None,
             prepared_text_draws: 0,
+            prepared_ms: 0.0,
             select_ms: 0.0,
             batches: Vec::new(),
             caps: Caps::default(),
@@ -186,6 +206,13 @@ impl MapRenderer {
             label_display_scale: 1.0,
             text: Vec::new(),
             floor_words: Vec::new(),
+            floors: Tween {
+                from: 0.0,
+                to: 0.0,
+                start_ms: 0.0,
+                end_ms: 0.0,
+            },
+            clock_ms: 0.0,
         }
     }
 
@@ -346,15 +373,14 @@ impl MapRenderer {
         self.zoom.map(|z| z.level())
     }
 
-    /// How strongly facade floors are drawn this frame: 1.0 at Symbols and
-    /// Code level (SDD 4.2), 0.0 coarser or with no scene. The cross-fade at
-    /// the switch (#112) replaces this step.
+    /// How strongly facade floors are drawn, 0.0 to 1.0, at the latest
+    /// clock time the map was given: 1.0 at Symbols and Code level
+    /// (SDD 4.2), 0.0 coarser or with no scene, fading over the cross-fade
+    /// length at the switch (#112) and cutting with reduced motion. Each
+    /// draw hands it to the renderer.
     #[must_use]
     pub fn floors_factor(&self) -> f32 {
-        match self.zoom_level() {
-            Some(l) if l.content().floors => 1.0,
-            _ => 0.0,
-        }
+        self.floors.value(self.clock_ms)
     }
 
     /// The last frame's stats.
@@ -391,6 +417,15 @@ impl MapRenderer {
         self.floor_words.clear();
         if let Some(l) = &mut self.labels {
             l.labeler.reset();
+        }
+        self.floors = Tween {
+            from: 0.0,
+            to: 0.0,
+            start_ms: 0.0,
+            end_ms: 0.0,
+        };
+        for id in [FADE_ANIM, FLOORS_ANIM, ZOOM_SETTLE_ANIM] {
+            self.animations.cancel(id);
         }
     }
 
@@ -452,6 +487,7 @@ impl MapRenderer {
     /// [`ApplyError`] says why the batch was refused.
     pub fn apply(&mut self, batch: &DiffBatch, now_ms: f64) -> Result<(), ApplyError> {
         self.check(batch)?;
+        self.clock_ms = now_ms;
         let mut rewrite = [false; ARRAY_COUNT];
         for d in &batch.diffs {
             match d {
@@ -519,6 +555,7 @@ impl MapRenderer {
                             Some(z) => z.set_floor(opening),
                             None => self.zoom = Some(ZoomState::new(opening)),
                         }
+                        self.follow_floors(now_ms);
                     }
                     self.snapshot = Some(s.clone());
                     // Hysteresis from another tile tree would be wrong.
@@ -550,12 +587,34 @@ impl MapRenderer {
             || self.floors_factor() != self.renderer.floors_factor()
     }
 
-    /// Selects what `camera` sees and turns it into renderer batches, ready
-    /// for [`MapRenderer::draw`]. Returns the time it took, ms. Calling it is
-    /// optional: `draw` prepares if nothing current was.
+    /// [`MapRenderer::prepare_at`] at the latest clock time the map was
+    /// given (by `apply` or a draw). If that selection has cross-fades and
+    /// the frame is then drawn at another time, the draw selects again at
+    /// its own time.
     pub fn prepare(&mut self, camera: &MapCamera) -> f64 {
+        self.prepare_at(camera, self.clock_ms)
+    }
+
+    /// Selects what `camera` sees at clock time `now_ms` and turns it into
+    /// renderer batches, ready for [`MapRenderer::draw`]. Returns the time
+    /// it took, ms. Calling it is optional: `draw` prepares if nothing
+    /// current was.
+    ///
+    /// Changes of level of detail cross-fade over [`LodParams::fade_ms`]
+    /// within the caps ([`atlas_scene::select_faded`]); with reduced motion
+    /// they cut.
+    pub fn prepare_at(&mut self, camera: &MapCamera, now_ms: f64) -> f64 {
         let clock = Stopwatch::start();
+        self.clock_ms = now_ms;
         self.batches.clear();
+        let lod = LodParams {
+            fade_ms: if self.animations.reduced_motion() {
+                0.0
+            } else {
+                self.lod.fade_ms
+            },
+            ..self.lod
+        };
         let selection = match &self.snapshot {
             Some(s) => {
                 let view = view_of(camera);
@@ -570,7 +629,7 @@ impl MapRenderer {
                     draw_calls: self.caps.draw_calls.saturating_sub(text_draws),
                     ..self.caps
                 };
-                let sel = select(&s.data, &view, caps, &self.lod, self.previous.as_ref());
+                let sel = select_faded(&s.data, &view, caps, &lod, self.previous.as_ref(), now_ms);
                 if self.zoom.is_some() {
                     let slot = shown_slot(&self.animations);
                     let arrays = &self.arrays;
@@ -590,6 +649,7 @@ impl MapRenderer {
                             BatchKind::Buildings(shape) => shape,
                             _ => Shape::Tower,
                         },
+                        fade: b.fade,
                     });
                 }
                 Some(sel)
@@ -599,6 +659,7 @@ impl MapRenderer {
         self.pending = selection;
         self.prepared = Some(self.version);
         self.prepared_text_draws = self.renderer.text_draw_calls();
+        self.prepared_ms = now_ms;
         self.select_ms = clock.ms();
         self.select_ms
     }
@@ -609,11 +670,17 @@ impl MapRenderer {
         &self.batches
     }
 
-    fn ensure_prepared(&mut self, camera: &MapCamera) {
+    fn ensure_prepared(&mut self, camera: &MapCamera, now_ms: f64) {
+        // A selection with fades made at another clock time (`prepare`
+        // without one, after an idle spell) is made again, so fades start
+        // and progress at the time the frame is drawn.
+        let stale_fades = self.prepared_ms != now_ms
+            && self.pending.as_ref().is_some_and(|s| !s.fades.is_empty());
         if self.prepared != Some(self.version)
             || self.prepared_text_draws != self.renderer.text_draw_calls()
+            || stale_fades
         {
-            self.prepare(camera);
+            self.prepare_at(camera, now_ms);
         }
     }
 
@@ -690,6 +757,29 @@ impl MapRenderer {
         self.renderer.draw_text(&labels.items);
     }
 
+    /// Starts the floors fading toward what the zoom level in force shows.
+    fn follow_floors(&mut self, now_ms: f64) {
+        let to = match self.zoom {
+            Some(z) if z.level().content().floors => 1.0,
+            _ => 0.0,
+        };
+        if self.floors.to == to {
+            return;
+        }
+        let length = if self.animations.reduced_motion() {
+            0.0
+        } else {
+            self.lod.fade_ms.max(0.0)
+        };
+        self.floors = Tween {
+            from: self.floors.value(now_ms),
+            to,
+            start_ms: now_ms,
+            end_ms: now_ms + length,
+        };
+        self.animations.register(FLOORS_ANIM, self.floors.end_ms);
+    }
+
     /// Bookkeeping after the renderer ran.
     fn finish(&mut self, render: FrameStats, now_ms: f64) -> MapFrameStats {
         let selection = self.pending.as_ref().map(|s| s.stats).unwrap_or_default();
@@ -711,6 +801,7 @@ impl MapRenderer {
             mismatched,
             version: self.version,
             lens_blend: self.renderer.lens_blend(),
+            floors: self.floors.value(now_ms),
         };
         // A selection is drawn once: the next frame selects again, also
         // after a skipped frame (the camera may have moved meanwhile).
@@ -721,6 +812,28 @@ impl MapRenderer {
             }
             if let (Some(z), Some(p)) = (&mut self.zoom, self.zoom_probe.take()) {
                 z.update(&p, now_ms, self.lod.min_dwell_ms);
+                // A switch held back by the minimum stay: keep drawing until
+                // the stay ends, so the level settles on a still camera.
+                match z.held_until(&p, self.lod.min_dwell_ms) {
+                    Some(until) => self.animations.register(ZOOM_SETTLE_ANIM, until),
+                    None => self.animations.cancel(ZOOM_SETTLE_ANIM),
+                }
+                self.follow_floors(now_ms);
+            }
+            // Fades: keep drawing until a frame without any was drawn. The
+            // selection may have been prepared before `now_ms`
+            // ([`MapRenderer::prepare`]), so a frame drawn after the last
+            // fade's end can still show it: ask for one more.
+            let fade_ms = self.lod.fade_ms;
+            match self
+                .previous
+                .as_ref()
+                .and_then(|s| s.fades.iter().map(|f| f.end_ms(fade_ms)).reduce(f64::max))
+            {
+                Some(end) => self
+                    .animations
+                    .register(FADE_ANIM, end.max(now_ms.next_up())),
+                None => self.animations.cancel(FADE_ANIM),
             }
             self.animations.frame_drawn(now_ms);
         }
@@ -732,7 +845,8 @@ impl MapRenderer {
     /// `now_ms` samples the animations. A skipped frame keeps the previous
     /// selection and leaves the animations running.
     pub fn draw(&mut self, camera: &MapCamera, now_ms: f64) -> MapFrameStats {
-        self.ensure_prepared(camera);
+        self.clock_ms = now_ms;
+        self.ensure_prepared(camera, now_ms);
         self.update_labels(camera, now_ms);
         self.renderer.apply_animations(&self.animations, now_ms);
         self.renderer.set_floors_factor(self.floors_factor());
@@ -749,7 +863,8 @@ impl MapRenderer {
         camera: &MapCamera,
         now_ms: f64,
     ) -> (MapFrameStats, Option<PresentFrame>) {
-        self.ensure_prepared(camera);
+        self.clock_ms = now_ms;
+        self.ensure_prepared(camera, now_ms);
         self.update_labels(camera, now_ms);
         self.renderer.apply_animations(&self.animations, now_ms);
         self.renderer.set_floors_factor(self.floors_factor());
@@ -762,7 +877,7 @@ impl MapRenderer {
     /// Selects and draws one frame: [`MapRenderer::prepare`] then
     /// [`MapRenderer::draw`].
     pub fn frame(&mut self, camera: &MapCamera, now_ms: f64) -> MapFrameStats {
-        self.prepare(camera);
+        self.prepare_at(camera, now_ms);
         self.draw(camera, now_ms)
     }
 
@@ -773,7 +888,7 @@ impl MapRenderer {
         now_ms: f64,
         acquired: AcquiredSurface,
     ) -> (MapFrameStats, Option<PresentFrame>) {
-        self.prepare(camera);
+        self.prepare_at(camera, now_ms);
         self.draw_acquired(acquired, camera, now_ms)
     }
 }

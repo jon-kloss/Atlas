@@ -12,6 +12,7 @@ use atlas_scene::{
     Budget, Caps, DEFAULT_FRAMES, Floor, Focus, LabelFace, LabelFrame, LabelKind, LabelParams,
     LabelSlot, LabelSource, LabelTarget, Labeler, LodParams, PlacedLabel, SceneData, Selection,
     Shape, SyntheticLabels, TextMeasure, ZoomLevel, ZoomState, opening_level, poses, probe, select,
+    select_faded,
 };
 use common::{Cam, build, million};
 use glam::dcamera::rh::{proj::directx as proj64, view as view64};
@@ -619,4 +620,79 @@ fn floor_labels_follow_the_drawn_floors() {
             "{level}: {floors:?}"
         );
     }
+}
+
+/// During a cross-fade (#112) labels follow the incoming form: placing them
+/// with a fading selection gives exactly the labels of the target cut.
+#[test]
+fn labels_follow_the_incoming_form_during_a_fade() {
+    let city = million();
+    let scene = &city.scene;
+    let lod = LodParams::default();
+    let mut prev: Option<Selection> = None;
+    let mut zoom = ZoomState::new(opening_level(scene.building_count()));
+    let (mut a, mut b) = (
+        Labeler::new(LabelParams::default()),
+        Labeler::new(LabelParams::default()),
+    );
+    let mut fading_frames = 0;
+    for (i, p) in poses(city.extent, DEFAULT_FRAMES).into_iter().enumerate() {
+        let cam = Cam::new(DVec2::from(p.target), p.distance, p.heading, p.tilt);
+        let view = cam.view();
+        let faded = select_faded(scene, &view, Caps::default(), &lod, prev.as_ref(), ms(i));
+        let level = zoom.level();
+        let with_fades = shot(
+            &mut a,
+            scene,
+            &cam,
+            &faded,
+            level,
+            ms(i),
+            Budget::Steps(u32::MAX),
+        );
+        check_frame(&with_fades, [2560.0, 1440.0], &format!("frame {i}"));
+        if !faded.fades.is_empty() {
+            fading_frames += 1;
+            // The same target without its outgoing forms.
+            let mut target = faded.clone();
+            target.fades.clear();
+            let plain = shot(
+                &mut b,
+                scene,
+                &cam,
+                &target,
+                level,
+                ms(i),
+                Budget::Steps(u32::MAX),
+            );
+            assert_eq!(
+                with_fades
+                    .labels
+                    .iter()
+                    .map(|l| (l.key, l.slot))
+                    .collect::<Vec<_>>(),
+                plain
+                    .labels
+                    .iter()
+                    .map(|l| (l.key, l.slot))
+                    .collect::<Vec<_>>(),
+                "frame {i}"
+            );
+        } else {
+            shot(
+                &mut b,
+                scene,
+                &cam,
+                &faded,
+                level,
+                ms(i),
+                Budget::Steps(u32::MAX),
+            );
+        }
+        let pr = probe(scene, &view, &faded, own_height(scene));
+        zoom.update(&pr, ms(i), lod.min_dwell_ms);
+        prev = Some(faded);
+    }
+    eprintln!("{fading_frames} frames with cross-fades");
+    assert!(fading_frames > 0);
 }

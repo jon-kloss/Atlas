@@ -38,6 +38,7 @@
 pub mod camera_path;
 mod data;
 pub mod diff;
+mod fade;
 pub mod floors;
 mod input;
 pub mod labels;
@@ -59,6 +60,7 @@ pub use diff::{
     ARRAY_COUNT, ApplyError, ArrayId, DiffBatch, DiffReceiver, DiffSender, SceneDiff, SceneModel,
     SceneSnapshot, SceneStage, Slot, diff_channel,
 };
+pub use fade::Fade;
 pub use floors::{FloorError, FloorTable, SymbolIn, TableDiff};
 pub use input::{
     BuildingFlags, FileIn, SHAPE_COUNT, SYNTHETIC_MIX, SceneInput, Shape, synthetic_input,
@@ -74,7 +76,8 @@ pub use lens::{
     ThemeRamps, build_lens_set, height_for, legend, p99,
 };
 pub use select::{
-    BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats, select,
+    BatchFade, BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats,
+    select, select_faded,
 };
 pub use view::{Aabb, View, ViewProjection, Visibility};
 pub use worker::{

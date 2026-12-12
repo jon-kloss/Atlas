@@ -23,6 +23,10 @@
 //!   [`Slot`]s around its anchor, tested against the rectangles placed so
 //!   far through a uniform grid of [`GRID_CELL_PX`] cells. Anchors behind
 //!   the camera or off the screen are dropped before anything is measured.
+//! - **Cross-fades** (#112): labels follow the incoming form. They read
+//!   the target cut ([`Selection::cut`]), never the outgoing forms in
+//!   [`Selection::fades`]; a label of the old form fades out at its slot
+//!   while it is still a candidate, else it goes.
 //! - **Persistence** is keyed by [`LabelKey`]: the node id the
 //!   [`LabelSource`] gives, never an array index, which changes when the
 //!   scene is updated.
