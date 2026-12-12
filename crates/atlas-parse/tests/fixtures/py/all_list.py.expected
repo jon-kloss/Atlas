@@ -1,0 +1,10 @@
+4-4 Constant MAXV parent=- exported=true test=false ord=0 doc=- sig=MAXV = 1
+5-5 Constant OTHER parent=- exported=false test=false ord=0 doc=- sig=OTHER = 2
+8-9 Function a parent=- exported=true test=false ord=0 doc=- sig=def a():
+12-13 Function b parent=- exported=false test=false ord=0 doc=- sig=def b():
+16-17 Function d parent=- exported=true test=false ord=0 doc=- sig=def d():
+20-21 Function _e parent=- exported=false test=false ord=0 doc=- sig=def _e():
+24-29 Class C parent=- exported=true test=false ord=0 doc=- sig=class C:
+25-26 Method C.m parent=C exported=true test=false ord=0 doc=- sig=def m(self):
+28-29 Method C._n parent=C exported=false test=false ord=0 doc=- sig=def _n(self):
+has_test_marker=false
