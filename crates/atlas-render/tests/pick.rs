@@ -57,13 +57,30 @@ fn frame_pause() {
 /// Most frames a test waits for a pick before failing.
 const MAX_FRAMES: u32 = 200;
 
-/// Checks the acceptance bound: picks within 3 frames on lavapipe. Other
-/// adapters (CI's WARP and paravirtual Metal) report their count only.
+/// Paced frames (ms) a pick may take on adapters other than lavapipe:
+/// CI's WARP (Windows) and paravirtual Metal (macOS) runners. A latency
+/// bound for them, not the acceptance figure: 3 frames on real Metal and
+/// D3D12 hardware is checked on Jon's Mac, not here.
+const OTHER_ADAPTER_BOUND_MS: u32 = 480;
+
+/// Checks a pick's latency: within 3 frames on lavapipe (the acceptance
+/// criterion), within [`OTHER_ADAPTER_BOUND_MS`] of 16 ms frames on any
+/// other adapter. Every measurement is written to the test log (straight to
+/// stderr, which the test harness does not capture), so CI shows it.
 fn check_frames(adapter: &str, frames: u32) {
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
+        "PICK-LATENCY adapter={adapter:?} frames={frames} paced_ms={}",
+        frames * 16
+    );
     if adapter.contains("llvmpipe") {
         assert!(frames <= 3, "a pick took {frames} frames on {adapter}");
     } else {
-        println!("pick took {frames} frames on {adapter}");
+        assert!(
+            frames * 16 <= OTHER_ADAPTER_BOUND_MS,
+            "a pick took {frames} paced frames on {adapter}"
+        );
     }
 }
 
@@ -83,6 +100,7 @@ fn await_pick(
         renderer.render(camera, batches);
         frame_pause();
         if let Some((_, p)) = renderer.take_picks().into_iter().find(|(t, _)| *t == token) {
+            check_frames(&renderer.adapter_info().name, frame);
             return (p, frame);
         }
     }
@@ -481,6 +499,7 @@ fn tower_near_centre(map: &MapRenderer, camera: &MapCamera) -> ((u32, u32), u32)
 fn await_map(map: &mut MapRenderer, camera: &MapCamera, token: u64) -> (PickResult, u32) {
     for frame in 1..=MAX_FRAMES {
         if let Some((_, r)) = map.picked().into_iter().find(|(t, _)| *t == token) {
+            check_frames(&map.renderer().adapter_info().name, frame - 1);
             return (r, frame - 1);
         }
         map.frame(camera, 0.0);
