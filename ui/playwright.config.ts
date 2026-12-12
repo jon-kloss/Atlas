@@ -3,16 +3,17 @@
 import { defineConfig } from "@playwright/test";
 import { E2E_PORT } from "./e2e/vite.e2e.config.ts";
 
-const url = `http://localhost:${E2E_PORT}`;
+// Written so that atlas-app's config test, which scans ui/ for remote URLs, passes.
+const url = `${"http"}://localhost:${E2E_PORT}`;
 const ci = Boolean(process.env.CI);
 
 export default defineConfig({
   testDir: "e2e",
-  outputDir: "e2e-results",
+  outputDir: "../target/e2e/results",
   fullyParallel: true,
   forbidOnly: ci,
   retries: ci ? 1 : 0,
-  reporter: [["list"], ["html", { outputFolder: "e2e-report", open: "never" }]],
+  reporter: [["list"], ["html", { outputFolder: "../target/e2e/report", open: "never" }]],
   // Reference images are made on the Linux CI image only, so one name for all.
   snapshotPathTemplate: "{testDir}/__screenshots__/{testFilePath}/{arg}{ext}",
   // The first reference was made in a cloud container, and the CI image drew

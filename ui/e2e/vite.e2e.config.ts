@@ -3,7 +3,7 @@
 // from tauri.conf.json so the two cannot drift. A violation shows in the
 // console and fails the test.
 //
-// It builds into dist-e2e (the shipped dist/ is untouched) with one extra
+// It builds into target/e2e/dist (the shipped dist/ is untouched, and atlas-app's config test, which scans ui/, never sees the output) with one extra
 // entry, e2eApi.js, that re-exports the API client. It shares its chunk with
 // the page, so a test that imports it talks to the same client the app uses.
 import { readFileSync } from "node:fs";
@@ -26,7 +26,7 @@ export default mergeConfig(
   base,
   defineConfig({
     build: {
-      outDir: "dist-e2e",
+      outDir: "../target/e2e/dist",
       rolldownOptions: {
         input: { e2eApi: "e2e/api-entry.ts" },
         output: { entryFileNames: "[name].js" },

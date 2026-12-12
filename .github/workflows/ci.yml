@@ -124,8 +124,8 @@ jobs:
         with:
           name: e2e-report
           path: |
-            ui/e2e-report
-            ui/e2e-results
+            target/e2e/report
+            target/e2e/results
           if-no-files-found: ignore
 
   deny:

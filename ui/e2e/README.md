@@ -4,10 +4,10 @@ Playwright drives Chromium against the app built with the mock backend (no
 native shell). Decision 0033.
 
 - Run: `pnpm --dir ui e2e` (first time on a machine: `pnpm --dir ui exec playwright install chromium`).
-  It builds into `ui/dist-e2e` and serves it with the shell's content security
+  It builds into `target/e2e/dist` and serves it with the shell's content security
   policy, read from `crates/atlas-app/tauri.conf.json`.
-- Report: `ui/e2e-report/` (open `index.html`). Screenshots from `shot(name)`
-  are in `ui/e2e-results/<test>/`. Traces are kept only for failed tests.
+- Report: `target/e2e/report/` (open `index.html`). Screenshots from `shot(name)`
+  are in `target/e2e/results/<test>/`. Traces are kept only for failed tests.
 - Reference images for `toHaveScreenshot` are in `e2e/__screenshots__/`. They
   are made on the Linux CI image only. Update them with `pnpm --dir ui e2e:update`
   on Linux (or from the CI artifact of a run) and commit them.
