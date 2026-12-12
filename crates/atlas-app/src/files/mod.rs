@@ -217,20 +217,35 @@ impl Files {
                     return Err(e);
                 };
                 if o.path.exists() {
-                    // There, but the graph no longer names it here.
-                    return Err(e);
+                    // The graph does not name it (yet), as after it was
+                    // saved again: check it where it was, like any save.
+                    resolve::resolve_entry(FileEntry {
+                        path: o.path.clone(),
+                        root: o.root.clone(),
+                        ..o.entry.clone()
+                    })?
+                } else {
+                    if expected.is_some() {
+                        return Ok(SaveOutcome::Conflict { disk_hash: None });
+                    }
+                    // A file that could not be saved before is not
+                    // recreated either: its text may be lossy.
+                    if let Some(reason) = o
+                        .facts
+                        .read_only
+                        .filter(|r| *r != ReadOnlyReason::NotWritable)
+                    {
+                        return Ok(SaveOutcome::Refused { reason });
+                    }
+                    let bytes = from_editor_text(text, &o.facts);
+                    let written = recreate(&o.root, &o.path, &bytes)?;
+                    if let Some(e) = open.get_mut(&node) {
+                        e.hash = Some(written);
+                    }
+                    return Ok(SaveOutcome::Saved {
+                        disk_hash: hex(&written),
+                    });
                 }
-                if expected.is_some() {
-                    return Ok(SaveOutcome::Conflict { disk_hash: None });
-                }
-                let bytes = from_editor_text(text, &o.facts);
-                let written = recreate(&o.root, &o.path, &bytes)?;
-                if let Some(e) = open.get_mut(&node) {
-                    e.hash = Some(written);
-                }
-                return Ok(SaveOutcome::Saved {
-                    disk_hash: hex(&written),
-                });
             }
             Err(e) => return Err(e),
         };
@@ -302,7 +317,13 @@ impl Files {
                 Ok(r) => {
                     o.path = r.path;
                     o.root = r.root;
-                    hash_file(&o.path).ok()
+                    match hash_file(&o.path) {
+                        Ok(h) => Some(h),
+                        Err(e) if e.kind() == ErrorKind::NotFound => None,
+                        // Not readable for a moment (a lock, a sharing
+                        // violation): not a deletion. Check it next time.
+                        Err(_) => continue,
+                    }
                 }
                 // Gone, or resolving outside the root.
                 Err(_) => None,

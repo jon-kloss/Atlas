@@ -190,7 +190,9 @@ pub fn highlight_path(r: &Resolved, cancel: &AtomicUsize) -> Result<Vec<u8>, Api
     let read = crate::files::read_resolved(r)?;
     let h = match read.text {
         Some(text) if !matches!(read.facts.encoding(), atlas_api::Encoding::Other) => {
-            highlight_text_of(Lang::from_path(&r.path), &text, cancel)
+            // The language from the name in the repository, as `highlight_text`
+            // does, not from a link's target.
+            highlight_text_of(Lang::from_path(&r.entry.path), &text, cancel)
         }
         _ => Highlighted {
             spans: Vec::new(),

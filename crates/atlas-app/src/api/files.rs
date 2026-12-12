@@ -29,6 +29,15 @@ fn internal(e: impl std::fmt::Display) -> ApiError {
 /// repository opened. Blocks (it subscribes to the event hub): call it on
 /// the blocking pool.
 fn files<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<Files>, ApiError> {
+    // One maker at a time, so exactly one `Files` subscribes; it is kept
+    // only once it has, so a failed subscription is tried again next time.
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if let Some(f) = app.try_state::<Arc<Files>>() {
+        return Ok(f.inner().clone());
+    }
+    let _making = MAKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(f) = app.try_state::<Arc<Files>>() {
         return Ok(f.inner().clone());
     }
@@ -43,18 +52,11 @@ fn files<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<Files>, ApiError> {
             }
         }),
     ));
-    // Two commands may race here: the first one managed wins, and only it
-    // subscribes.
-    if app.manage(files.clone()) {
-        if let Some(hub) = hub {
-            hub.subscribe("atlas-files", files.change_feed().map_err(internal)?)?;
-        }
-        Ok(files)
-    } else {
-        app.try_state::<Arc<Files>>()
-            .map(|f| f.inner().clone())
-            .ok_or_else(|| internal("no file state"))
+    if let Some(hub) = hub {
+        hub.subscribe("atlas-files", files.change_feed().map_err(internal)?)?;
     }
+    app.manage(files.clone());
+    Ok(files)
 }
 
 async fn blocking<T: Send + 'static>(

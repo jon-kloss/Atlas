@@ -443,3 +443,32 @@ fn saving_a_deleted_file_never_writes_outside_the_root() {
         "nothing written outside"
     );
 }
+
+#[test]
+fn a_recreated_file_saves_again_and_a_read_only_one_is_not_recreated() {
+    let r = repo(&[(1, "a.rs", b"x\n"), (2, "latin1.txt", b"caf\xE9\n")]);
+    r.files.open(id(1)).unwrap();
+    r.files.open(id(2)).unwrap();
+    for f in ["a.rs", "latin1.txt"] {
+        std::fs::remove_file(r.root.join(f)).unwrap();
+    }
+    r.paths.files.lock().unwrap().clear();
+    let SaveOutcome::Saved { disk_hash } = r.files.save(id(1), None, "y\n").unwrap() else {
+        panic!("not saved");
+    };
+    // The graph has not caught up: the next save still works.
+    let h = parse_expected(&disk_hash).unwrap();
+    assert!(matches!(
+        r.files.save(id(1), h, "z\n").unwrap(),
+        SaveOutcome::Saved { .. }
+    ));
+    assert_eq!(std::fs::read(r.root.join("a.rs")).unwrap(), b"z\n");
+    // Lossy text of a file that was not UTF-8 never replaces it.
+    assert_eq!(
+        r.files.save(id(2), None, "caf\u{FFFD}\n").unwrap(),
+        SaveOutcome::Refused {
+            reason: ReadOnlyReason::NotUtf8
+        }
+    );
+    assert!(!r.root.join("latin1.txt").exists());
+}
