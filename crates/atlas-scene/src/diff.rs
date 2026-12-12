@@ -15,63 +15,89 @@
 use std::sync::Arc;
 use std::sync::mpsc;
 
-use crate::data::SceneData;
+use std::collections::BTreeMap;
+
+use crate::data::{SceneData, TOP_CHUNK};
 use crate::input::{SHAPE_COUNT, Shape};
 use crate::record::{BLOCK_RECORD_BYTES, BUILDING_RECORD_BYTES, LENS_ENTRY_BYTES, block, building};
 
-/// Number of arrays a scene has: [`ArrayId::ALL`].
-pub const ARRAY_COUNT: usize = SHAPE_COUNT + 6;
+/// Number of array kinds a chunk can have: [`ArrayKind::ALL`].
+pub const KIND_COUNT: usize = SHAPE_COUNT + 6;
 
-/// One instance array of the scene. Building arrays hold building records
+/// What one instance array holds. Building arrays hold building records
 /// ([`crate::record::BUILDING_RECORD_BYTES`] each), the others block records
 /// ([`crate::record::BLOCK_RECORD_BYTES`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ArrayId {
-    /// [`SceneData::buildings`] of one shape.
+pub enum ArrayKind {
+    /// [`crate::SceneChunk::buildings`] of one shape.
     Buildings(Shape),
-    /// [`SceneData::module_blocks`].
+    /// Merged module blocks of a chunk or of the top.
     ModuleBlocks,
-    /// [`SceneData::district_blocks`].
+    /// Merged district blocks of a chunk or of the top.
     DistrictBlocks,
-    /// [`SceneData::district_plates`].
+    /// [`SceneData::district_plates`]; only in [`TOP_CHUNK`].
     DistrictPlates,
-    /// [`SceneData::module_plates`].
+    /// [`SceneData::module_plates`]; only in [`TOP_CHUNK`].
     ModulePlates,
-    /// [`SceneData::region_blocks`].
+    /// Merged region blocks of a chunk or of the top.
     RegionBlocks,
-    /// [`SceneData::region_plates`].
+    /// [`SceneData::region_plates`]; only in [`TOP_CHUNK`].
     RegionPlates,
 }
 
-impl ArrayId {
-    /// Every array, in [`ArrayId::index`] order.
-    pub const ALL: [ArrayId; ARRAY_COUNT] = [
-        ArrayId::Buildings(Shape::Tower),
-        ArrayId::Buildings(Shape::TestTower),
-        ArrayId::Buildings(Shape::Hall),
-        ArrayId::Buildings(Shape::Tile),
-        ArrayId::Buildings(Shape::Drum),
-        ArrayId::Buildings(Shape::Slab),
-        ArrayId::Buildings(Shape::Ghost),
-        ArrayId::ModuleBlocks,
-        ArrayId::DistrictBlocks,
-        ArrayId::DistrictPlates,
-        ArrayId::ModulePlates,
-        ArrayId::RegionBlocks,
-        ArrayId::RegionPlates,
+impl ArrayKind {
+    /// Every kind, in [`ArrayKind::index`] order.
+    pub const ALL: [ArrayKind; KIND_COUNT] = [
+        ArrayKind::Buildings(Shape::Tower),
+        ArrayKind::Buildings(Shape::TestTower),
+        ArrayKind::Buildings(Shape::Hall),
+        ArrayKind::Buildings(Shape::Tile),
+        ArrayKind::Buildings(Shape::Drum),
+        ArrayKind::Buildings(Shape::Slab),
+        ArrayKind::Buildings(Shape::Ghost),
+        ArrayKind::ModuleBlocks,
+        ArrayKind::DistrictBlocks,
+        ArrayKind::DistrictPlates,
+        ArrayKind::ModulePlates,
+        ArrayKind::RegionBlocks,
+        ArrayKind::RegionPlates,
     ];
 
-    /// Position in [`ArrayId::ALL`].
+    /// Kinds an anchor chunk has.
+    pub const CHUNK: [ArrayKind; SHAPE_COUNT + 3] = [
+        ArrayKind::Buildings(Shape::Tower),
+        ArrayKind::Buildings(Shape::TestTower),
+        ArrayKind::Buildings(Shape::Hall),
+        ArrayKind::Buildings(Shape::Tile),
+        ArrayKind::Buildings(Shape::Drum),
+        ArrayKind::Buildings(Shape::Slab),
+        ArrayKind::Buildings(Shape::Ghost),
+        ArrayKind::ModuleBlocks,
+        ArrayKind::DistrictBlocks,
+        ArrayKind::RegionBlocks,
+    ];
+
+    /// Kinds [`TOP_CHUNK`] has.
+    pub const TOP: [ArrayKind; 6] = [
+        ArrayKind::ModuleBlocks,
+        ArrayKind::DistrictBlocks,
+        ArrayKind::DistrictPlates,
+        ArrayKind::ModulePlates,
+        ArrayKind::RegionBlocks,
+        ArrayKind::RegionPlates,
+    ];
+
+    /// Position in [`ArrayKind::ALL`].
     #[must_use]
     pub const fn index(self) -> usize {
         match self {
-            ArrayId::Buildings(s) => s as usize,
-            ArrayId::ModuleBlocks => SHAPE_COUNT,
-            ArrayId::DistrictBlocks => SHAPE_COUNT + 1,
-            ArrayId::DistrictPlates => SHAPE_COUNT + 2,
-            ArrayId::ModulePlates => SHAPE_COUNT + 3,
-            ArrayId::RegionBlocks => SHAPE_COUNT + 4,
-            ArrayId::RegionPlates => SHAPE_COUNT + 5,
+            ArrayKind::Buildings(s) => s as usize,
+            ArrayKind::ModuleBlocks => SHAPE_COUNT,
+            ArrayKind::DistrictBlocks => SHAPE_COUNT + 1,
+            ArrayKind::DistrictPlates => SHAPE_COUNT + 2,
+            ArrayKind::ModulePlates => SHAPE_COUNT + 3,
+            ArrayKind::RegionBlocks => SHAPE_COUNT + 4,
+            ArrayKind::RegionPlates => SHAPE_COUNT + 5,
         }
     }
 
@@ -79,17 +105,17 @@ impl ArrayId {
     #[must_use]
     pub const fn record_bytes(self) -> usize {
         match self {
-            ArrayId::Buildings(_) => BUILDING_RECORD_BYTES,
+            ArrayKind::Buildings(_) => BUILDING_RECORD_BYTES,
             _ => BLOCK_RECORD_BYTES,
         }
     }
 
-    /// Whether the array is a plate array: plates have no lens values.
+    /// Whether the kind is a plate kind: plates have no lens values.
     #[must_use]
     pub const fn is_plate(self) -> bool {
         matches!(
             self,
-            ArrayId::DistrictPlates | ArrayId::ModulePlates | ArrayId::RegionPlates
+            ArrayKind::DistrictPlates | ArrayKind::ModulePlates | ArrayKind::RegionPlates
         )
     }
 
@@ -97,27 +123,83 @@ impl ArrayId {
     #[must_use]
     pub const fn slot_offsets(self, slot: Slot) -> (usize, usize) {
         match (self, slot) {
-            (ArrayId::Buildings(_), Slot::A) => (building::HEIGHT_A, building::COLOR_A),
-            (ArrayId::Buildings(_), Slot::B) => (building::HEIGHT_B, building::COLOR_B),
+            (ArrayKind::Buildings(_), Slot::A) => (building::HEIGHT_A, building::COLOR_A),
+            (ArrayKind::Buildings(_), Slot::B) => (building::HEIGHT_B, building::COLOR_B),
             (_, Slot::A) => (block::HEIGHT_A, block::COLOR_A),
             (_, Slot::B) => (block::HEIGHT_B, block::COLOR_B),
         }
     }
 }
 
-impl From<crate::select::BatchKind> for ArrayId {
-    /// The array a batch of this kind draws from.
-    fn from(kind: crate::select::BatchKind) -> ArrayId {
+impl From<crate::select::BatchKind> for ArrayKind {
+    /// The kind of array a batch of this kind draws from.
+    fn from(kind: crate::select::BatchKind) -> ArrayKind {
         use crate::select::BatchKind;
         match kind {
-            BatchKind::Buildings(shape) => ArrayId::Buildings(shape),
-            BatchKind::ModuleBlocks => ArrayId::ModuleBlocks,
-            BatchKind::DistrictBlocks => ArrayId::DistrictBlocks,
-            BatchKind::RegionBlocks => ArrayId::RegionBlocks,
-            BatchKind::DistrictPlates => ArrayId::DistrictPlates,
-            BatchKind::ModulePlates => ArrayId::ModulePlates,
-            BatchKind::RegionPlates => ArrayId::RegionPlates,
+            BatchKind::Buildings(shape) => ArrayKind::Buildings(shape),
+            BatchKind::ModuleBlocks => ArrayKind::ModuleBlocks,
+            BatchKind::DistrictBlocks => ArrayKind::DistrictBlocks,
+            BatchKind::RegionBlocks => ArrayKind::RegionBlocks,
+            BatchKind::DistrictPlates => ArrayKind::DistrictPlates,
+            BatchKind::ModulePlates => ArrayKind::ModulePlates,
+            BatchKind::RegionPlates => ArrayKind::RegionPlates,
         }
+    }
+}
+
+/// One instance array of the scene: one kind in one chunk. `chunk` is a
+/// [`crate::SceneChunk::key`], or [`TOP_CHUNK`] for the plates and the
+/// merged blocks of the tiles above the anchor depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ArrayId {
+    pub chunk: u32,
+    pub kind: ArrayKind,
+}
+
+impl ArrayId {
+    #[must_use]
+    pub const fn new(chunk: u32, kind: ArrayKind) -> ArrayId {
+        ArrayId { chunk, kind }
+    }
+
+    /// An array of the top: plates, or blocks above the anchor depth.
+    #[must_use]
+    pub const fn top(kind: ArrayKind) -> ArrayId {
+        ArrayId {
+            chunk: TOP_CHUNK,
+            kind,
+        }
+    }
+
+    /// Bytes per record.
+    #[must_use]
+    pub const fn record_bytes(self) -> usize {
+        self.kind.record_bytes()
+    }
+
+    /// Whether the array is a plate array: plates have no lens values.
+    #[must_use]
+    pub const fn is_plate(self) -> bool {
+        self.kind.is_plate()
+    }
+
+    /// Byte offsets of the height and colour of `slot` in a record.
+    #[must_use]
+    pub const fn slot_offsets(self, slot: Slot) -> (usize, usize) {
+        self.kind.slot_offsets(slot)
+    }
+
+    /// Every array `data` has, sorted: each chunk's by key, then the
+    /// top's.
+    #[must_use]
+    pub fn all(data: &SceneData) -> Vec<ArrayId> {
+        let mut v: Vec<ArrayId> = Vec::with_capacity(data.chunks.len() * 10 + 6);
+        for c in &data.chunks {
+            v.extend(ArrayKind::CHUNK.iter().map(|&k| ArrayId::new(c.key, k)));
+        }
+        v.extend(ArrayKind::TOP.iter().map(|&k| ArrayId::top(k)));
+        v.sort_unstable();
+        v
     }
 }
 
@@ -167,7 +249,8 @@ pub struct SceneSnapshot {
 /// One change to the scene.
 #[derive(Clone, Debug)]
 pub enum SceneDiff {
-    /// The array's whole contents: `len` records.
+    /// The array's whole contents: `len` records. A `len` of 0 frees the
+    /// array (a chunk that is gone, or an array left empty).
     Replace {
         array: ArrayId,
         bytes: Arc<[u8]>,
@@ -238,8 +321,9 @@ impl std::error::Error for ApplyError {}
 pub struct SceneModel {
     /// Version of the last batch applied; 0 before any.
     pub version: u64,
-    /// Bytes of every array, by [`ArrayId::index`].
-    pub arrays: [Vec<u8>; ARRAY_COUNT],
+    /// Bytes of every array held; an array never replaced or replaced
+    /// with nothing is absent.
+    pub arrays: BTreeMap<ArrayId, Vec<u8>>,
     /// The floor table.
     pub floors: Vec<u32>,
     /// The slot the last [`SceneDiff::Show`] named.
@@ -252,13 +336,13 @@ impl SceneModel {
     /// Records in `array`.
     #[must_use]
     pub fn len(&self, array: ArrayId) -> usize {
-        self.arrays[array.index()].len() / array.record_bytes()
+        self.bytes(array).len() / array.record_bytes()
     }
 
     /// Bytes of `array`.
     #[must_use]
     pub fn bytes(&self, array: ArrayId) -> &[u8] {
-        &self.arrays[array.index()]
+        self.arrays.get(&array).map_or(&[], Vec::as_slice)
     }
 
     /// Checks a batch against the model without changing it.
@@ -269,14 +353,17 @@ impl SceneModel {
                 got: batch.version,
             });
         }
-        let mut lens: [usize; ARRAY_COUNT] = std::array::from_fn(|i| self.len(ArrayId::ALL[i]));
+        let mut lens: BTreeMap<ArrayId, usize> = BTreeMap::new();
+        let len = |lens: &BTreeMap<ArrayId, usize>, a: ArrayId| {
+            lens.get(&a).copied().unwrap_or_else(|| self.len(a))
+        };
         for d in &batch.diffs {
             match d {
                 SceneDiff::Replace { array, bytes, len } => {
                     if bytes.len() != *len as usize * array.record_bytes() {
                         return Err(ApplyError::BadReplace { array: *array });
                     }
-                    lens[array.index()] = *len as usize;
+                    lens.insert(*array, *len as usize);
                 }
                 SceneDiff::Write {
                     array,
@@ -285,12 +372,12 @@ impl SceneModel {
                 } => {
                     let rb = array.record_bytes();
                     let end = *offset as usize + bytes.len() / rb;
-                    if bytes.len() % rb != 0 || end > lens[array.index()] {
+                    if bytes.len() % rb != 0 || end > len(&lens, *array) {
                         return Err(ApplyError::BadWrite { array: *array });
                     }
                 }
                 SceneDiff::LensSet { array, bytes, .. } => {
-                    if array.is_plate() || bytes.len() != lens[array.index()] * LENS_ENTRY_BYTES {
+                    if array.is_plate() || bytes.len() != len(&lens, *array) * LENS_ENTRY_BYTES {
                         return Err(ApplyError::BadLensSet { array: *array });
                     }
                 }
@@ -312,9 +399,13 @@ impl SceneModel {
         for d in &batch.diffs {
             match d {
                 SceneDiff::Replace { array, bytes, .. } => {
-                    let a = &mut self.arrays[array.index()];
-                    a.clear();
-                    a.extend_from_slice(bytes);
+                    if bytes.is_empty() {
+                        self.arrays.remove(array);
+                    } else {
+                        let a = self.arrays.entry(*array).or_default();
+                        a.clear();
+                        a.extend_from_slice(bytes);
+                    }
                 }
                 SceneDiff::Write {
                     array,
@@ -322,12 +413,16 @@ impl SceneModel {
                     bytes,
                 } => {
                     let start = *offset as usize * array.record_bytes();
-                    self.arrays[array.index()][start..start + bytes.len()].copy_from_slice(bytes);
+                    if let Some(a) = self.arrays.get_mut(array) {
+                        a[start..start + bytes.len()].copy_from_slice(bytes);
+                    }
                 }
                 SceneDiff::LensSet { slot, array, bytes } => {
                     let (h, c) = array.slot_offsets(*slot);
                     let rb = array.record_bytes();
-                    let a = &mut self.arrays[array.index()];
+                    let Some(a) = self.arrays.get_mut(array) else {
+                        continue;
+                    };
                     for (rec, e) in a
                         .chunks_exact_mut(rb)
                         .zip(bytes.as_chunks::<LENS_ENTRY_BYTES>().0)
@@ -405,11 +500,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn array_ids_index_in_order() {
-        for (i, a) in ArrayId::ALL.iter().enumerate() {
+    fn array_kinds_index_in_order() {
+        for (i, a) in ArrayKind::ALL.iter().enumerate() {
             assert_eq!(a.index(), i);
         }
-        assert!(ArrayId::DistrictPlates.is_plate() && !ArrayId::ModuleBlocks.is_plate());
+        assert!(ArrayKind::DistrictPlates.is_plate() && !ArrayKind::ModuleBlocks.is_plate());
+        assert_eq!(
+            ArrayKind::CHUNK.len() + ArrayKind::TOP.len(),
+            KIND_COUNT + 3
+        );
         assert_eq!(Slot::A.other(), Slot::B);
     }
 
@@ -424,7 +523,7 @@ mod tests {
     #[test]
     fn a_bad_batch_changes_nothing() {
         let mut m = SceneModel::default();
-        let a = ArrayId::ModuleBlocks;
+        let a = ArrayId::new(7, ArrayKind::ModuleBlocks);
         m.apply(&DiffBatch {
             version: 1,
             diffs: vec![replace(a, 2, 1)],
@@ -463,7 +562,7 @@ mod tests {
             version: 3,
             diffs: vec![SceneDiff::LensSet {
                 slot: Slot::A,
-                array: ArrayId::DistrictPlates,
+                array: ArrayId::top(ArrayKind::DistrictPlates),
                 bytes: Vec::new().into(),
             }],
         };

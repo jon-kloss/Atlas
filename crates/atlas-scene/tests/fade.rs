@@ -40,12 +40,24 @@ fn check(scene: &SceneData, caps: Caps, s: &Selection, what: &str) {
         assert_eq!(b.fade, BatchFade::Solid, "{what}: plates never fade");
     }
     for b in &s.batches {
-        let len = match b.kind {
-            BatchKind::Buildings(shape) => scene.buildings[shape.index()].len(),
-            BatchKind::ModuleBlocks => scene.module_blocks.len(),
-            BatchKind::DistrictBlocks => scene.district_blocks.len(),
-            BatchKind::RegionBlocks => scene.region_blocks.len(),
+        // Ranges are chunk-local (#102).
+        let k = match b.kind {
+            BatchKind::Buildings(_) => 3,
+            BatchKind::ModuleBlocks => 0,
+            BatchKind::DistrictBlocks => 1,
+            BatchKind::RegionBlocks => 2,
             _ => panic!("{what}: plate kind among batches"),
+        };
+        let len = if b.chunk == atlas_scene::TOP_CHUNK {
+            scene.top.records(k).len()
+        } else {
+            let c = &scene.chunks[scene.chunk_index(b.chunk).unwrap()];
+            match b.kind {
+                BatchKind::Buildings(shape) => c.buildings[shape.index()].len(),
+                BatchKind::ModuleBlocks => c.module_blocks.len(),
+                BatchKind::DistrictBlocks => c.district_blocks.len(),
+                _ => c.region_blocks.len(),
+            }
         };
         assert!(!b.range.is_empty() && b.range.end as usize <= len, "{what}");
     }
@@ -154,7 +166,7 @@ fn the_target_cut_is_the_same_with_and_without_fades() {
         );
         let plain = select(scene, &view, caps, &lod, prev_p.as_ref());
         assert_eq!(f.cut, plain.cut, "frame {i}");
-        for n in 0..scene.tree.nodes.len() as u32 {
+        for n in 0..scene.tiles.len() as u32 {
             assert_eq!(f.level(n), plain.level(n), "frame {i} tile {n}");
         }
         prev_f = Some(f);
