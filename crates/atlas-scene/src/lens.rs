@@ -136,13 +136,14 @@ pub struct Legend {
 
 /// Height and colour of everything the renderer draws, in the order of
 /// [`SceneData`]: `buildings` like [`SceneData::buildings`], the block
-/// vectors like [`SceneData::module_blocks`] and
-/// [`SceneData::district_blocks`]. Colour is packed sRGB, alpha 255.
+/// vectors like [`SceneData::module_blocks`], [`SceneData::district_blocks`]
+/// and [`SceneData::region_blocks`]. Colour is packed sRGB, alpha 255.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LensSet {
     pub buildings: [Vec<(f32, u32)>; SHAPE_COUNT],
     pub module_blocks: Vec<(f32, u32)>,
     pub district_blocks: Vec<(f32, u32)>,
+    pub region_blocks: Vec<(f32, u32)>,
 }
 
 /// Smallest lens height, at value 0 (SDD 4.1).
@@ -298,6 +299,9 @@ pub struct LensPlan {
     /// (indices into [`SceneData::module_blocks`] and `district_blocks`).
     file_module_block: Vec<u32>,
     file_district_block: Vec<u32>,
+    /// Per file: its region block in the deepest tiles; empty when the city
+    /// has no regions.
+    file_region_block: Vec<u32>,
     /// Per file: its weight in a block, the area of its inset footprint;
     /// 0 for ghosts, which are left out of block height and colour.
     weight: Vec<f32>,
@@ -306,6 +310,7 @@ pub struct LensPlan {
     /// children's.
     module_parent: Vec<u32>,
     district_parent: Vec<u32>,
+    region_parent: Vec<u32>,
 }
 
 const NO_BLOCK: u32 = u32::MAX;
@@ -323,7 +328,22 @@ impl LensPlan {
             weight: vec![0.0; n_files],
             module_parent: vec![NO_BLOCK; data.module_blocks.len()],
             district_parent: vec![NO_BLOCK; data.district_blocks.len()],
+            file_region_block: Vec::new(),
+            region_parent: vec![NO_BLOCK; data.region_blocks.len()],
         };
+        let has_regions = !city.regions.is_empty();
+        if has_regions {
+            plan.file_region_block = vec![NO_BLOCK; n_files];
+        }
+        let n_region_keys = if has_regions {
+            city.regions.len() + city.districts.len()
+        } else {
+            0
+        };
+        let mut r_stamp = vec![u32::MAX; n_region_keys];
+        let mut r_slot = vec![0u32; n_region_keys];
+        let mut r_of_block: Vec<u32> = Vec::with_capacity(data.region_blocks.len());
+        let mut r_start = Vec::with_capacity(tree.nodes.len() + 1);
         // Block order is `SceneData::build`'s: node by node, a node's
         // modules (districts) in the order its buildings first name them.
         let mut m_stamp = vec![u32::MAX; city.modules.len()];
@@ -339,6 +359,7 @@ impl LensPlan {
         for (i, node) in tree.nodes.iter().enumerate() {
             m_start.push(m_of_block.len() as u32);
             d_start.push(d_of_block.len() as u32);
+            r_start.push(r_of_block.len() as u32);
             for pos in node.buildings.range() {
                 let file = tree.building_order[pos] as usize;
                 let m = city.buildings[file].module as usize;
@@ -353,6 +374,17 @@ impl LensPlan {
                     d_slot[d] = d_of_block.len() as u32;
                     d_of_block.push(d as u32);
                 }
+                if has_regions {
+                    let r = crate::data::region_key(city, d);
+                    if r_stamp[r] != i as u32 {
+                        r_stamp[r] = i as u32;
+                        r_slot[r] = r_of_block.len() as u32;
+                        r_of_block.push(r as u32);
+                    }
+                    if node.is_leaf() {
+                        plan.file_region_block[file] = r_slot[r];
+                    }
+                }
                 if node.is_leaf() {
                     plan.file_module_block[file] = m_slot[m];
                     plan.file_district_block[file] = d_slot[d];
@@ -361,6 +393,8 @@ impl LensPlan {
         }
         m_start.push(m_of_block.len() as u32);
         d_start.push(d_of_block.len() as u32);
+        r_start.push(r_of_block.len() as u32);
+        assert_eq!(r_of_block.len(), data.region_blocks.len());
         assert_eq!(m_of_block.len(), data.module_blocks.len());
         assert_eq!(d_of_block.len(), data.district_blocks.len());
 
@@ -387,6 +421,8 @@ impl LensPlan {
         // A district block's key is the district, but `link` reads `of_block`
         // as the key of the block: districts already are.
         link(&d_of_block, &d_start, &mut plan.district_parent, &mut slot);
+        let mut slot = vec![0u32; n_region_keys];
+        link(&r_of_block, &r_start, &mut plan.region_parent, &mut slot);
 
         for (f, b) in city.buildings.iter().enumerate() {
             if input.files[f].shape != Shape::Ghost {
@@ -486,6 +522,7 @@ pub fn build_lens_set(
     for (expected, got) in [
         (data.module_blocks.len(), plan.module_parent.len()),
         (data.district_blocks.len(), plan.district_parent.len()),
+        (data.region_blocks.len(), plan.region_parent.len()),
     ] {
         if expected != got {
             return Err(LensError::LengthMismatch { expected, got });
@@ -555,6 +592,13 @@ pub fn build_lens_set(
             plan,
             &plan.file_district_block,
             &plan.district_parent,
+            &heights,
+            &colours,
+        ),
+        region_blocks: aggregate(
+            plan,
+            &plan.file_region_block,
+            &plan.region_parent,
             &heights,
             &colours,
         ),

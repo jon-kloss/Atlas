@@ -20,7 +20,7 @@ use crate::input::{SHAPE_COUNT, Shape};
 use crate::record::{BLOCK_RECORD_BYTES, BUILDING_RECORD_BYTES, LENS_ENTRY_BYTES, block, building};
 
 /// Number of arrays a scene has: [`ArrayId::ALL`].
-pub const ARRAY_COUNT: usize = SHAPE_COUNT + 4;
+pub const ARRAY_COUNT: usize = SHAPE_COUNT + 6;
 
 /// One instance array of the scene. Building arrays hold building records
 /// ([`crate::record::BUILDING_RECORD_BYTES`] each), the others block records
@@ -37,6 +37,10 @@ pub enum ArrayId {
     DistrictPlates,
     /// [`SceneData::module_plates`].
     ModulePlates,
+    /// [`SceneData::region_blocks`].
+    RegionBlocks,
+    /// [`SceneData::region_plates`].
+    RegionPlates,
 }
 
 impl ArrayId {
@@ -53,6 +57,8 @@ impl ArrayId {
         ArrayId::DistrictBlocks,
         ArrayId::DistrictPlates,
         ArrayId::ModulePlates,
+        ArrayId::RegionBlocks,
+        ArrayId::RegionPlates,
     ];
 
     /// Position in [`ArrayId::ALL`].
@@ -64,6 +70,8 @@ impl ArrayId {
             ArrayId::DistrictBlocks => SHAPE_COUNT + 1,
             ArrayId::DistrictPlates => SHAPE_COUNT + 2,
             ArrayId::ModulePlates => SHAPE_COUNT + 3,
+            ArrayId::RegionBlocks => SHAPE_COUNT + 4,
+            ArrayId::RegionPlates => SHAPE_COUNT + 5,
         }
     }
 
@@ -79,7 +87,10 @@ impl ArrayId {
     /// Whether the array is a plate array: plates have no lens values.
     #[must_use]
     pub const fn is_plate(self) -> bool {
-        matches!(self, ArrayId::DistrictPlates | ArrayId::ModulePlates)
+        matches!(
+            self,
+            ArrayId::DistrictPlates | ArrayId::ModulePlates | ArrayId::RegionPlates
+        )
     }
 
     /// Byte offsets of the height and colour of `slot` in a record.
@@ -90,6 +101,22 @@ impl ArrayId {
             (ArrayId::Buildings(_), Slot::B) => (building::HEIGHT_B, building::COLOR_B),
             (_, Slot::A) => (block::HEIGHT_A, block::COLOR_A),
             (_, Slot::B) => (block::HEIGHT_B, block::COLOR_B),
+        }
+    }
+}
+
+impl From<crate::select::BatchKind> for ArrayId {
+    /// The array a batch of this kind draws from.
+    fn from(kind: crate::select::BatchKind) -> ArrayId {
+        use crate::select::BatchKind;
+        match kind {
+            BatchKind::Buildings(shape) => ArrayId::Buildings(shape),
+            BatchKind::ModuleBlocks => ArrayId::ModuleBlocks,
+            BatchKind::DistrictBlocks => ArrayId::DistrictBlocks,
+            BatchKind::RegionBlocks => ArrayId::RegionBlocks,
+            BatchKind::DistrictPlates => ArrayId::DistrictPlates,
+            BatchKind::ModulePlates => ArrayId::ModulePlates,
+            BatchKind::RegionPlates => ArrayId::RegionPlates,
         }
     }
 }
