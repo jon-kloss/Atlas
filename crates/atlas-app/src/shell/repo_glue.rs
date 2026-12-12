@@ -36,6 +36,8 @@ impl MainThreadState {
         if let Some(map) = self.map.as_mut() {
             map.clear();
         }
+        // Another city: no places, flights or layout from the last one.
+        self.session.nav_mut().clear();
         self.bounds = city_bounds((1, 1));
         self.reframe();
         let info = RepoInfo {
@@ -138,14 +140,22 @@ impl MainThreadState {
                 self.session.set_index(state);
             }
             RepoUpdate::Scene(batch) => {
+                // Navigation's level checks read the scene data, with or
+                // without a renderer (#129).
+                for d in &batch.diffs {
+                    if let atlas_scene::diff::SceneDiff::Snapshot(snap) = d {
+                        self.session.nav_mut().set_scene(snap.data.clone());
+                    }
+                }
                 if let Some(map) = self.map.as_mut()
                     && let Err(e) = map.apply(&batch, now_ms)
                 {
                     eprintln!("atlas-app: scene batch {} refused: {e}", batch.version);
                 }
             }
-            RepoUpdate::City { extent, .. } => {
+            RepoUpdate::City { extent, world, .. } => {
                 self.bounds = city_bounds(extent);
+                self.session.set_nav_world(world);
                 // Fit-all when the first plots land, unless the user has
                 // moved the camera.
                 if !self.repo.fitted_city && !self.user_camera {
@@ -160,9 +170,8 @@ impl MainThreadState {
                 }
                 // Ready: the fit-all view again, unless the user moved. A
                 // project under 30 files opens at the Files level and a
-                // single file at Symbols: the map's zoom level follows its
-                // opening level (`atlas_scene::opening_level`); framing the
-                // camera at a level is #129's.
+                // single file at Symbols: `reframe` frames it at that level
+                // (#129).
                 if !self.repo.fitted_ready && !self.user_camera {
                     self.reframe();
                 }
