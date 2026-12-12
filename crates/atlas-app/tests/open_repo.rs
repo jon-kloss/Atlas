@@ -39,8 +39,10 @@ fn fixture(root: &Path) {
     std::fs::write(root.join("README.md"), "# fixture\n").unwrap();
 }
 
-/// Every path under `root` with its size and modification time.
-fn listing(root: &Path) -> BTreeMap<PathBuf, (u64, SystemTime)> {
+/// Every path under `root`, with size and modification time for files.
+/// A folder's own time is left out: NTFS may update it lazily after the
+/// fixture is written; an entry added or removed shows up as a path.
+fn listing(root: &Path) -> BTreeMap<PathBuf, Option<(u64, SystemTime)>> {
     let mut out = BTreeMap::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -49,8 +51,10 @@ fn listing(root: &Path) -> BTreeMap<PathBuf, (u64, SystemTime)> {
             let meta = e.metadata().unwrap();
             if meta.is_dir() {
                 stack.push(e.path());
+                out.insert(e.path(), None);
+            } else {
+                out.insert(e.path(), Some((meta.len(), meta.modified().unwrap())));
             }
-            out.insert(e.path(), (meta.len(), meta.modified().unwrap()));
         }
     }
     out
@@ -139,5 +143,15 @@ fn a_folder_without_git_opens_cold_then_warm_and_is_never_written() {
     assert!(seen.floors);
     assert!(repo.session.shutdown(SHUTDOWN_LIMIT));
 
-    assert_eq!(listing(&root), before, "the opened folder was not touched");
+    let after = listing(&root);
+    let changed: Vec<_> = before
+        .iter()
+        .filter(|(p, v)| after.get(*p) != Some(v))
+        .map(|(p, _)| p.clone())
+        .chain(after.keys().filter(|p| !before.contains_key(*p)).cloned())
+        .collect();
+    assert!(
+        changed.is_empty(),
+        "the opened folder was touched: {changed:?}"
+    );
 }
