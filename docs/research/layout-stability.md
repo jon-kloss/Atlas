@@ -130,7 +130,15 @@ This is the price of hold. A held file is usually one bucket behind (the bucket 
 
 `cargo run --release -p atlas-layout --example live_change -- --growth <rule>` (1,000,000 files, 20,000 single changes, then 20 batches of 1,000). Same machine. Microseconds.
 
-TIMINGS
+| Rule 4 | single change median | p99 | max | changes that moved a container: median / max | batch of 1,000: median / max |
+| --- | --- | --- | --- | --- | --- |
+| SDD | 4.97 | 1,119 | 2,956 | 84 / 2,956 (2,338 changes) | 25,636 / 36,523 |
+| A push | 5.34 | 9,541 | 74,984 | 129 / 74,984 (2,317) | 244,400 / 352,182 |
+| B parent first | 4.92 | 1,211 | 3,777 | 106 / 3,777 (2,324) | 21,817 / 31,097 |
+| C annex | 4.60 | 119 | 254 | none moved | 15,394 / 17,597 |
+| E annex + cheap moves | 4.70 | 227 | 981 | 101 / 981 (1,460) | 22,908 / 34,319 |
+
+Rule 3 as the SDD in every row (the 1 ms single-change budget of #90 and the 50 ms batch budget of #91 refer to these). C has the best tail because nothing is carried: its p99 is about a tenth of the SDD's. A breaks both budgets (p99 9.5 ms, batches up to 352 ms). Raw output: `results/live_change.txt`.
 
 ## What each candidate would change
 
