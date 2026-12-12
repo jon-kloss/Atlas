@@ -1,0 +1,80 @@
+// The bottom-right status area (#136, SDD 17.1): index state with its stage
+// and count, the parse-problem count, and the frame rate when it is on. AI
+// state and the agent count are not here: they belong to M4 and M5.
+// The notices and the parse-problem list sit beside it.
+
+import { useState } from "react";
+import "./status.css";
+import { useChangedFiles, useFrameRate, useIndex, useLowPower, useRepo } from "../../state/selectors.ts";
+import { StatusArea as StatusFrame } from "../Regions.tsx";
+import { Notices } from "./Notices.tsx";
+import { ParseProblems } from "./ParseProblems.tsx";
+import { activeNotices, frameRateLabel, problemsLabel, statusLine } from "./status.ts";
+
+export function StatusRegion() {
+  const index = useIndex();
+  const repo = useRepo();
+  const lowPower = useLowPower();
+  const fps = useFrameRate();
+  const generation = useChangedFiles().generation;
+  const [listOpen, setListOpen] = useState(false);
+
+  const line = statusLine(index, repo);
+  const problems = problemsLabel(index.parseProblems);
+  const open = listOpen && problems != null;
+  // The list closes for good when the last problem goes, so a later one does
+  // not open it again.
+  if (listOpen && problems == null) setListOpen(false);
+
+  return (
+    <>
+      <div className="status-stack">
+        <Notices key={repo?.rootLabel ?? ""} ids={activeNotices(index, repo, lowPower)} error={index.error ?? null} />
+        {open && (
+          <ParseProblems
+            count={index.parseProblems}
+            generation={generation}
+            onClose={() => setListOpen(false)}
+          />
+        )}
+      </div>
+      <StatusFrame>
+        <div className="status-line" data-kind={line.kind}>
+          {line.kind === "updating" && <span className="status-pulse" aria-hidden="true" />}
+          {line.kind === "error" ? (
+            <button
+              type="button"
+              className="status-button is-error"
+              onClick={() => document.getElementById("index-error-notice")?.focus()}
+            >
+              {line.text}
+            </button>
+          ) : (
+            <span className="status-text" data-testid="status-text">
+              {line.text}
+            </span>
+          )}
+          {problems != null && (
+            <button
+              type="button"
+              className="status-button"
+              aria-expanded={open}
+              onClick={() => setListOpen(!open)}
+            >
+              {problems}
+            </button>
+          )}
+          {fps != null && (
+            <span className="status-fps" data-testid="status-fps">
+              {frameRateLabel(fps)}
+            </span>
+          )}
+          {/* Heard on a change of stage or phase only, not on every count. */}
+          <span className="visually-hidden" role="status" aria-live="polite">
+            {line.announce}
+          </span>
+        </div>
+      </StatusFrame>
+    </>
+  );
+}

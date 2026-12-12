@@ -1,0 +1,81 @@
+// Notices above the status area (#136): not a git repository, low-power
+// mode, and the index error with its log path and Rebuild index. They sit
+// beside the map's bottom edge, take pointer events only on themselves, and
+// leave the map where it is (SDD 17.3: "The last good index stays on
+// screen").
+
+import { useState } from "react";
+import { api } from "../../api/client.ts";
+import type { IndexError } from "../../api/client.ts";
+import { statusStrings as t } from "../../strings.ts";
+import type { NoticeId } from "./status.ts";
+
+interface Props {
+  ids: NoticeId[];
+  error: IndexError | null;
+}
+
+export function Notices({ ids, error }: Props) {
+  const [dismissed, setDismissed] = useState<ReadonlySet<NoticeId>>(new Set());
+  const shown = ids.filter((id) => id === "index-error" || !dismissed.has(id));
+  if (shown.length === 0) return null;
+  const dismiss = (id: NoticeId) => setDismissed(new Set([...dismissed, id]));
+
+  return (
+    <div className="status-notices" role="region" aria-label={t.noticesLabel}>
+      {shown.map((id) =>
+        id === "index-error" ? (
+          <ErrorNotice key={id} error={error} />
+        ) : (
+          <div key={id} className="status-notice" data-panel data-notice={id} role="status">
+            <p>{id === "not-git" ? t.notGit : t.lowPower}</p>
+            <button type="button" className="status-button" onClick={() => dismiss(id)}>
+              {t.dismiss}
+            </button>
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+
+function ErrorNotice({ error }: { error: IndexError | null }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const rebuild = () => {
+    setBusy(true);
+    setFailed(false);
+    api
+      .rebuildIndex()
+      .catch((e: unknown) => {
+        console.error("atlas: could not start a rebuild", e);
+        setFailed(true);
+      })
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div
+      id="index-error-notice"
+      className="status-notice is-error"
+      data-panel
+      data-notice="index-error"
+      role="alert"
+      tabIndex={-1}
+    >
+      <p className="status-notice-title">{t.indexErrorTitle}</p>
+      {/* Index text: the message and the path are shown as text, selectable. */}
+      {error != null && <p className="status-selectable">{error.message}</p>}
+      {error?.logPath != null && (
+        <p>
+          <span className="status-quiet">{t.logPath}: </span>
+          <span className="status-selectable status-mono">{error.logPath}</span>
+        </p>
+      )}
+      <p className="status-quiet">{t.lastGoodMap}</p>
+      {failed && <p>{t.rebuildFailed}</p>}
+      <button type="button" className="status-button" disabled={busy} onClick={rebuild}>
+        {busy ? t.rebuilding : t.rebuild}
+      </button>
+    </div>
+  );
+}

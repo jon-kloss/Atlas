@@ -16,7 +16,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[cfg(debug_assertions)]
-use atlas_api::frame::{BytesMeta, Frame, NodeListMeta, NodeRow, encode_node_list};
+use atlas_api::frame::{BytesMeta, Frame};
+use atlas_api::frame::{NodeListMeta, NodeRow, encode_node_list};
 use atlas_api::frame::{SpanRow, SpansMeta, encode_spans};
 use atlas_api::{ApiError, ErrorCode, NodeId};
 use atlas_core::Lang;
@@ -35,6 +36,7 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "debug_node_list_frame",
     "highlight_file",
     "highlight_text",
+    "list_parse_problems",
     "read_file",
     "open_file",
     "save_file",
@@ -43,6 +45,7 @@ pub const BINARY_COMMANDS: &[&str] = &[
 pub const BINARY_COMMANDS: &[&str] = &[
     "highlight_file",
     "highlight_text",
+    "list_parse_problems",
     "read_file",
     "open_file",
     "save_file",
@@ -135,6 +138,11 @@ pub struct FileEntry {
 pub trait NodePaths: Send + Sync {
     /// The file `node` names, or `None` if it is not a known file.
     fn file(&self, node: atlas_core::NodeId) -> Option<FileEntry>;
+    /// The files whose parse had errors, by path (#136); empty until an
+    /// index is ready.
+    fn parse_problems(&self) -> Vec<(atlas_core::NodeId, String)> {
+        Vec::new()
+    }
 }
 
 /// The request in flight, so that a newer request stops an older one.
@@ -260,6 +268,45 @@ pub async fn highlight_text<R: Runtime>(
     Ok(Response::new(bytes))
 }
 
+/// The most rows the parse-problem list sends: the list scrolls in the
+/// page, and the count in the status area stays the true total.
+pub const PARSE_PROBLEM_LIMIT: usize = 1_000_000;
+
+/// The files that parsed with errors as a `nodeList` frame (#136): the row's
+/// name is the repository path, `flags` bit 0 says syntax errors, and
+/// `total` is the full count.
+fn parse_problems_frame(problems: &[(atlas_core::NodeId, String)]) -> Result<Vec<u8>, ApiError> {
+    let rows: Vec<NodeRow> = problems
+        .iter()
+        .take(PARSE_PROBLEM_LIMIT)
+        .map(|(id, path)| NodeRow {
+            id: id.0,
+            kind: atlas_api::NodeKind::File,
+            flags: 1,
+            value: 0.0,
+            name: path.clone(),
+        })
+        .collect();
+    let meta = NodeListMeta {
+        total: u32::try_from(problems.len()).unwrap_or(u32::MAX),
+        value_unit: String::new(),
+    };
+    encode_node_list(&meta, &rows).map_err(internal)
+}
+
+/// Answers with a `nodeList` frame of the files whose parse had errors.
+#[tauri::command]
+pub async fn list_parse_problems<R: Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<Response, ApiError> {
+    let paths = node_paths(&app)?;
+    let bytes =
+        tauri::async_runtime::spawn_blocking(move || parse_problems_frame(&paths.parse_problems()))
+            .await
+            .map_err(internal)??;
+    Ok(Response::new(bytes))
+}
+
 /// The handler for [`BINARY_COMMANDS`].
 #[cfg(debug_assertions)]
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
@@ -268,6 +315,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         debug_node_list_frame,
         highlight_file,
         highlight_text,
+        list_parse_problems,
         super::files::read_file,
         super::files::open_file,
         super::files::save_file
@@ -279,6 +327,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     tauri::generate_handler![
         highlight_file,
         highlight_text,
+        list_parse_problems,
         super::files::read_file,
         super::files::open_file,
         super::files::save_file
@@ -288,7 +337,22 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_api::frame::decode_spans;
+    use atlas_api::frame::{decode_node_list, decode_spans};
+
+    #[test]
+    fn parse_problems_frame_lists_each_file_with_the_true_total() {
+        let problems = vec![
+            (atlas_core::NodeId(1 << 60), "a/b.rs".to_owned()),
+            (atlas_core::NodeId(7), "c.py".to_owned()),
+        ];
+        let (meta, rows) = decode_node_list(&parse_problems_frame(&problems).unwrap()).unwrap();
+        assert_eq!(meta.total, 2);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].id, rows[0].name.as_str()), (1 << 60, "a/b.rs"));
+        assert_eq!(rows[1].flags, 1);
+        let (meta, rows) = decode_node_list(&parse_problems_frame(&[]).unwrap()).unwrap();
+        assert_eq!((meta.total, rows.len()), (0, 0));
+    }
 
     fn hl(p: &std::path::Path, cancel: &AtomicUsize) -> Result<Vec<u8>, ApiError> {
         let r = crate::files::resolve::resolve_entry(FileEntry {

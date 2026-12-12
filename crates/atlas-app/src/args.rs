@@ -49,6 +49,9 @@ pub struct Options {
     /// `--no-map`: start without the renderer (#124), for testing the
     /// interface where the map would hide the webviews.
     pub no_map: bool,
+    /// `--show-frame-rate`: the status area shows the map's frame rate,
+    /// updated once a second (#136). Without it no frame-rate event is sent.
+    pub show_frame_rate: bool,
     pub help: bool,
     /// `--layout`: force a layout, or `auto` (the default when neither this
     /// nor `ATLAS_LAYOUT` is set) to decide from the self-test.
@@ -173,6 +176,7 @@ impl Default for Options {
             layering: Layering::default(),
             no_orbit: false,
             no_map: false,
+            show_frame_rate: false,
             help: false,
             layout: None,
             theme: None,
@@ -199,7 +203,7 @@ impl Default for Options {
 
 pub const USAGE: &str = "\
 usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
-                 [--no-orbit] [--no-map]
+                 [--no-orbit] [--no-map] [--show-frame-rate]
                  [--layout auto|overlay|docked] [--theme night|blueprint]
                  [--debug-opaque-page]
                  [--self-test-capture]
@@ -230,6 +234,8 @@ usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
                           commands only, in the overlay layout unless
                           --layout says otherwise (for testing the interface
                           where the map hides the webviews)
+  --show-frame-rate       show the frame rate in the status area, updated once a
+                          second
   --layout auto           decide overlay or docked layout from the compositing
                           self-test (default; ATLAS_LAYOUT sets it too, the
                           flag wins)
@@ -414,6 +420,7 @@ impl Options {
                 }
                 "--no-orbit" => options.no_orbit = true,
                 "--no-map" => options.no_map = true,
+                "--show-frame-rate" => options.show_frame_rate = true,
                 "-h" | "--help" => options.help = true,
                 "--debug-opaque-page" => options.debug_opaque_page = true,
                 "--self-test-capture" => options.self_test_capture = true,
@@ -764,6 +771,13 @@ mod tests {
         }
         // Not a bench-only flag.
         assert!(parse(&["--surface-thread", "--overlay-check"]).is_ok());
+    }
+
+    #[test]
+    fn show_frame_rate() {
+        assert!(!parse(&[]).unwrap().show_frame_rate);
+        assert!(parse(&["--show-frame-rate"]).unwrap().show_frame_rate);
+        assert!(USAGE.contains("--show-frame-rate"));
     }
 
     #[test]
