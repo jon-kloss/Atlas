@@ -20,6 +20,13 @@ pub enum SessionCommand {
     SetMode(MapMode),
     SetTheme(Theme),
     SetMapInsets(MapInsets),
+    /// Open the canonical folder `root`; `label` is the path as the user
+    /// gave it, for the interface only.
+    OpenRepository {
+        root: std::path::PathBuf,
+        label: String,
+    },
+    RebuildIndex,
 }
 
 /// A command and where its answer goes.

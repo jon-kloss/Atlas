@@ -63,6 +63,8 @@ use crate::selftest::{self, CAPTURE_DELAYS_MS, CaptureError, CapturePolicy, MAP_
 use crate::surface_thread::{Done, Job, OnAcquired, Pipeline, SurfaceThread};
 use crate::webui::{PageConfig, Region};
 
+mod repo_glue;
+
 /// Label of the one window in `tauri.conf.json`.
 const MAIN_WINDOW: &str = "main";
 /// How often the timer thread wakes the event loop. With vsync the frame
@@ -196,6 +198,10 @@ struct MainThreadState {
     shell_frame: Option<ShellFrame>,
     /// Session state and the interface's command queue (#124).
     session: crate::session::Session,
+    /// The open repository (#125).
+    repo: repo_glue::RepoView,
+    /// 2D or 3D, as the session asks.
+    mode: atlas_render::ModeSwitch,
 }
 
 /// The shell-frame capture while it runs.
@@ -246,6 +252,13 @@ struct Report {
 /// Starts the shell. Returns when the window is closed.
 pub fn run(mut options: Options) {
     let started = Instant::now();
+    // A folder that cannot be opened is refused before any window (#125).
+    if let Some(path) = &options.repo
+        && let Err(e) = crate::repo::validate_root(path)
+    {
+        eprintln!("atlas-app: cannot open {}: {}", path.display(), e.message);
+        std::process::exit(2);
+    }
     // A bad report folder must cost nothing: check it before any work (#46).
     if options.bench.is_some() {
         let out = options.out.clone().unwrap_or_else(default_out);
@@ -468,6 +481,7 @@ pub fn run(mut options: Options) {
                 ) {
                     if let Some(s) = state.as_mut() {
                         s.stop_surface_thread();
+                        s.stop_repo();
                     }
                     state = None;
                 }
@@ -741,6 +755,8 @@ fn setup(
     let bounds = match map.as_mut() {
         // The shell-frame capture loads its own city into the map.
         Some(_) if let Some((prepared, _)) = &shell_frame => city_bounds(prepared.extent()),
+        // A folder to open: its city comes from the index pipeline (#125).
+        Some(_) if options.repo.is_some() => city_bounds((1, 1)),
         // The synthetic city through the scene worker, built here before
         // the first frame as before #106. Real repositories come through
         // the index pipeline's wiring, not here.
@@ -845,7 +861,16 @@ fn setup(
         idle_logged: None,
         shell_frame,
         session: crate::session::Session::install(handle, options.theme.unwrap_or_default())?,
+        repo: repo_glue::RepoView::default(),
+        mode: atlas_render::ModeSwitch::new(),
     };
+    if let Some(path) = &options.repo {
+        // Checked in `run` already; checked again in case it went since.
+        match crate::repo::validate_root(path) {
+            Ok(root) => state.open_repo(root, path.to_string_lossy().into_owned()),
+            Err(e) => eprintln!("atlas-app: cannot open the folder: {}", e.message),
+        }
+    }
     // The swap-chain thread is the default (decision 0025). It starts here but
     // stays idle while the self-test runs: the self-test draws its solid
     // frames with the renderer's own acquire and present on the main thread
@@ -1162,12 +1187,15 @@ impl MainThreadState {
     }
 
     fn update_wake(&self) {
-        let orbit = (!self.options.no_orbit && !self.user_camera) || self.options.input_bench();
+        let orbit = (!self.options.no_orbit && !self.user_camera && !self.repo_open())
+            || self.options.input_bench();
         let unsent = self.overlay_script.is_some()
             && (self.overlay_sent_for.is_none()
                 || self.overlay_sent_for != loaded_at(&self.overlay_loaded));
-        let waiting =
-            matches!(self.phase, Phase::SelfTest(_)) || unsent || self.session.wants_frame();
+        let waiting = matches!(self.phase, Phase::SelfTest(_))
+            || unsent
+            || self.session.wants_frame()
+            || self.repo_backlog();
         let now = self.now_ms();
         // A change the frame-rate cap held back needs the timer to come
         // back for it (never with the display rate: always ready).
@@ -1209,6 +1237,7 @@ impl MainThreadState {
         if self.session.state().snapshot().insets != insets && !self.user_camera {
             self.reframe();
         }
+        self.dirty |= self.repo_frame();
         if self.shell_frame.is_some() {
             self.shell_frame_step();
             return;
@@ -1513,7 +1542,7 @@ impl MainThreadState {
         let Some(renderer) = self.renderer() else {
             return;
         };
-        if !self.options.no_orbit && !self.user_camera {
+        if !self.options.no_orbit && !self.user_camera && !self.repo_open() {
             let size = renderer.size();
             let (min, max) = self.bounds;
             self.camera = orbit_camera(

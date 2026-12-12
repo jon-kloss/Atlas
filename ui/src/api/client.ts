@@ -48,6 +48,13 @@ export interface Api {
   setTheme(theme: Theme): Promise<void>;
   /** How much of the window the panels cover, in CSS pixels (#127). */
   setMapInsets(insets: MapInsets): Promise<void>;
+  /**
+   * Repository commands (#125): open a folder (refused for anything else
+   * or while one is open) and index it again. Progress arrives as
+   * `repoChanged` and `indexChanged` events.
+   */
+  openRepository(path: string): Promise<void>;
+  rebuildIndex(): Promise<void>;
 }
 
 async function load(): Promise<ApiBackend> {
@@ -76,6 +83,8 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setMode: async (mode) => (await backend).setMode(mode),
     setTheme: async (theme) => (await backend).setTheme(theme),
     setMapInsets: async (insets) => (await backend).setMapInsets(insets),
+    openRepository: async (path) => (await backend).openRepository(path),
+    rebuildIndex: async () => (await backend).rebuildIndex(),
   };
 }
 
@@ -98,4 +107,6 @@ export const api: Api = createApi({
   setMode: async (mode) => (await backend()).setMode(mode),
   setTheme: async (theme) => (await backend()).setTheme(theme),
   setMapInsets: async (insets) => (await backend()).setMapInsets(insets),
+  openRepository: async (path) => (await backend()).openRepository(path),
+  rebuildIndex: async () => (await backend()).rebuildIndex(),
 });

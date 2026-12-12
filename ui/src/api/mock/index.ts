@@ -8,7 +8,7 @@
 import type { ApiEvent, Envelope, Snapshot } from "../bindings.ts";
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
-import { scenarios, type Scenario } from "./fixture.ts";
+import { INDEXING, scenarios, type Scenario } from "./fixture.ts";
 
 export { scenarios };
 
@@ -96,6 +96,26 @@ export function createMockBackend(
       // an event would shift the `seq` the scenarios and their specs script
       // (#127). The value is kept, so a test can read it with getSnapshot.
       state = { ...state, insets: { ...insets } };
+    },
+    // The mock indexes instantly: indexing, then ready.
+    async openRepository(path) {
+      if (current().repo != null) {
+        throw new ApiFailure({ code: "refused", message: "mock: a repository is already open" });
+      }
+      if (path === "") throw new ApiFailure({ code: "refused", message: "mock: no such folder" });
+      const name = path.split(/[\\/]/).filter((p) => p !== "").pop() ?? "repository";
+      const repo = { name, branch: null, rootLabel: path };
+      publish({ type: "repoChanged", repo });
+      publish({ type: "indexChanged", index: { ...INDEXING } });
+      publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null } });
+    },
+    async rebuildIndex() {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
+      const files = current().index.done;
+      publish({ type: "indexChanged", index: { ...INDEXING } });
+      publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null, done: files } });
     },
   };
 }

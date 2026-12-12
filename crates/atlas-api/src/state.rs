@@ -120,6 +120,10 @@ pub enum IndexStage {
 pub struct IndexError {
     /// For people, not for matching on.
     pub message: String,
+    /// The log file that holds the details, as the app names it on this
+    /// machine (SDD 17.3 "Index error": the error and the log path). Shown
+    /// to the user only; never written to reports.
+    pub log_path: Option<String>,
 }
 
 /// Index progress. Filled by the index pipeline (#125).

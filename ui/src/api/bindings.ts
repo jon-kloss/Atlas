@@ -38,6 +38,19 @@ export const commands = {
 	setTheme: (theme: Theme, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_theme", { theme }, options)),
 	/** Tells the map how much of the window the panels cover, in CSS pixels. */
 	setMapInsets: (insets: MapInsets, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_map_insets", { insets }, options)),
+	/**
+	 * Opens a folder as this window's repository: an existing folder, not a
+	 * file (a symbolic link to a folder is followed). Fails with `refused`
+	 * otherwise and while a repository is already open. Resolves when the
+	 * open has started; `repoChanged` and `indexChanged` events follow.
+	 */
+	openRepository: (path: string, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("open_repository", { path }, options)),
+	/**
+	 * Indexes the open repository again from scratch; the map keeps the last
+	 * good index until the new one is ready. Fails with `noRepository` when
+	 * none is open.
+	 */
+	rebuildIndex: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("rebuild_index", undefined, options)),
 };
 
 /** Built-in Tauri events */
@@ -158,6 +171,12 @@ export type ErrorCode =
 export type IndexError = {
 	/**  For people, not for matching on. */
 	message: string,
+	/**
+	 *  The log file that holds the details, as the app names it on this
+	 *  machine (SDD 17.3 "Index error": the error and the log path). Shown
+	 *  to the user only; never written to reports.
+	 */
+	logPath?: string | null,
 };
 
 /**  Where indexing is. */
