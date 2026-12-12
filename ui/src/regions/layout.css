@@ -311,6 +311,7 @@
 .shape-key summary {
   cursor: pointer;
   color: var(--quiet-text);
+}
 
 /* The hover readout (#131): beside the pointer, never under it, and never
    taking pointer events, so input still reaches the map. */
