@@ -42,7 +42,8 @@ pub fn label_of(q: RenderQuality) -> String {
 
 /// The facts of a started renderer: quality in force, caps and target
 /// memory at its current size. `requested` is what was asked for; it is
-/// recorded only when the device reduced it.
+/// recorded only when the device reduced it; no request means the
+/// renderer's default.
 #[must_use]
 pub fn render_info(renderer: &Renderer, requested: Option<RenderQuality>) -> RenderInfo {
     let q = renderer.quality();
@@ -59,7 +60,9 @@ pub fn render_info(renderer: &Renderer, requested: Option<RenderQuality>) -> Ren
             msaa4_ldr: caps.msaa4_ldr,
         },
         target_bytes: atlas_render::target_bytes(q, u64::from(output_bpp), size.width, size.height),
-        reduced_from: requested.filter(|r| *r != q).map(label_of),
+        reduced_from: Some(requested.unwrap_or_default())
+            .filter(|r| *r != q)
+            .map(label_of),
     }
 }
 
