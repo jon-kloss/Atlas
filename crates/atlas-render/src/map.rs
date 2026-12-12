@@ -25,6 +25,10 @@ use atlas_scene::{
 };
 use glam::DVec3;
 
+mod pick;
+
+pub use pick::{PickResult, pick_batches, scene_height};
+
 use crate::renderer::Stopwatch;
 use crate::{
     AcquiredSurface, AnimId, Animations, BlockRole, BufferId, BuildingBatch, FrameStats, MapCamera,
@@ -126,6 +130,8 @@ pub struct MapRenderer {
     /// The view measured by the last [`MapRenderer::prepare`], applied to
     /// the zoom level when that frame is drawn.
     zoom_probe: Option<ZoomProbe>,
+    /// Picks and the highlight (#109).
+    picks: pick::MapPicks,
     /// Labels (#111), once a source is set.
     labels: Option<crate::labels::MapLabels>,
     /// See [`MapRenderer::set_label_display_scale`].
@@ -212,6 +218,7 @@ impl MapRenderer {
             stats: MapFrameStats::default(),
             zoom: None,
             zoom_probe: None,
+            picks: pick::MapPicks::default(),
             labels: None,
             label_display_scale: 1.0,
             text: Vec::new(),
@@ -359,6 +366,13 @@ impl MapRenderer {
         self.arrays.get(&array).map_or(0, |a| a.len(array))
     }
 
+    /// The renderer buffer that holds `array`, once it was uploaded: which
+    /// of [`MapRenderer::batches`] draw it.
+    #[must_use]
+    pub fn array_buffer(&self, array: ArrayId) -> Option<BufferId> {
+        self.arrays.get(&array).and_then(|a| a.id)
+    }
+
     /// Bytes of `array` as the GPU holds it.
     #[must_use]
     pub fn array_bytes(&self, array: ArrayId) -> &[u8] {
@@ -428,6 +442,7 @@ impl MapRenderer {
         self.batches.clear();
         self.zoom = None;
         self.zoom_probe = None;
+        self.picks_clear();
         self.floor_words.clear();
         if let Some(l) = &mut self.labels {
             l.labeler.reset();
@@ -504,6 +519,7 @@ impl MapRenderer {
     /// [`ApplyError`] says why the batch was refused.
     pub fn apply(&mut self, batch: &DiffBatch, now_ms: f64) -> Result<(), ApplyError> {
         self.check(batch)?;
+        let old_data = self.snapshot.as_ref().map(|s| s.data.clone());
         self.clock_ms = now_ms;
         // Arrays whose CPU copy changed by lens sets: written whole once at
         // the end.
@@ -612,6 +628,7 @@ impl MapRenderer {
         }
         self.version = batch.version;
         self.prepared = None;
+        self.picks_after_apply(old_data);
         Ok(())
     }
 
@@ -622,8 +639,11 @@ impl MapRenderer {
     pub fn needs_frame(&self, now_ms: f64, dirty: bool) -> bool {
         // The zoom level is updated after a frame is drawn: when that turned
         // floors on or off, one more frame shows it (#107).
+        // A pick waiting for a frame of the current scene version (#109)
+        // asks for that frame, so it never waits on an idle loop.
         self.renderer.needs_frame(&self.animations, now_ms, dirty)
             || self.floors_factor() != self.renderer.floors_factor()
+            || self.picks_want_frame()
     }
 
     /// [`MapRenderer::prepare_at`] at the latest clock time the map was
@@ -657,12 +677,16 @@ impl MapRenderer {
         let selection = match &self.snapshot {
             Some(s) => {
                 let view = view_of(camera);
-                // Text and tone-map draws come out of the same 200
+                // Text, tone-map and pick draws come out of the same 200
                 // (decision 0004): selection gets what they leave. With
-                // labels on, text can take both font draws.
+                // labels on, text can take both font draws. A pick's draws
+                // (#109) are always kept back, so hovering never changes the
+                // selection.
                 let reserved = match self.labels {
                     Some(_) => {
-                        self.renderer.post_draw_calls() + self.renderer.text_draw_calls().max(2)
+                        self.renderer.post_draw_calls()
+                            + self.renderer.text_draw_calls().max(2)
+                            + crate::PICK_MAX_DRAWS
                     }
                     None => self.renderer.reserved_draw_calls(),
                 };
@@ -832,7 +856,7 @@ impl MapRenderer {
     }
 
     /// Bookkeeping after the renderer ran.
-    fn finish(&mut self, render: FrameStats, now_ms: f64) -> MapFrameStats {
+    fn finish(&mut self, render: FrameStats, now_ms: f64, camera: &MapCamera) -> MapFrameStats {
         let selection = self.pending.as_ref().map(|s| s.stats).unwrap_or_default();
         let mismatched = self.pending.as_ref().map_or(0, |s| {
             s.plates
@@ -888,6 +912,7 @@ impl MapRenderer {
                 None => self.animations.cancel(FADE_ANIM),
             }
             self.animations.frame_drawn(now_ms);
+            self.picks_after_frame(camera);
         }
         self.stats = stats;
         stats
@@ -903,7 +928,7 @@ impl MapRenderer {
         self.renderer.apply_animations(&self.animations, now_ms);
         self.renderer.set_floors_factor(self.floors_factor());
         let render = self.renderer.render(camera, &self.batches);
-        self.finish(render, now_ms)
+        self.finish(render, now_ms, camera)
     }
 
     /// Like [`MapRenderer::draw`], into a texture the swap-chain thread
@@ -923,7 +948,7 @@ impl MapRenderer {
         let (render, frame) = self
             .renderer
             .render_acquired(acquired, camera, &self.batches);
-        (self.finish(render, now_ms), frame)
+        (self.finish(render, now_ms, camera), frame)
     }
 
     /// Selects and draws one frame: [`MapRenderer::prepare`] then

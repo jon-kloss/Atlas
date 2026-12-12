@@ -49,6 +49,7 @@ mod input;
 pub mod labels;
 pub mod lens;
 mod paged;
+pub mod pick;
 pub mod record;
 mod select;
 mod view;
@@ -83,6 +84,7 @@ pub use lens::{
     Reuse, ThemeRamps, TopLens, build_lens_set, height_for, legend, p99, rebuild_lens_set,
 };
 pub use paged::Paged;
+pub use pick::{PickKind, PickNodes};
 pub use select::{
     BatchFade, BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats,
     select, select_faded,

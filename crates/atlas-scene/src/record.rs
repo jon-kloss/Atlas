@@ -71,8 +71,8 @@ fn put_u32(out: &mut Vec<u8>, v: u32) {
 
 /// Appends one building record. `a` and `b` are the height and colour of
 /// the two lens slots, `flags` the [`crate::BuildingFlags`] bits to carry,
-/// `strip` the floor strip reference (0 for none). The pick id is the file
-/// index plus one.
+/// `strip` the floor strip reference (0 for none). The id is the file's
+/// pick word ([`crate::pick`]).
 pub fn put_building(
     out: &mut Vec<u8>,
     r: &BuildingRecord,
@@ -90,11 +90,11 @@ pub fn put_building(
     put_u32(out, b.1);
     put_u32(out, flags_word(r.shape, flags));
     put_u32(out, strip);
-    put_u32(out, r.file + 1);
+    put_u32(out, crate::pick::word(crate::pick::PickKind::File, r.file));
 }
 
-/// Appends one block record with the two lens slots `a` and `b`. Pick ids
-/// for blocks and plates come with picking (#109): 0 for now.
+/// Appends one block record with the two lens slots `a` and `b`. The id is
+/// the record's pick word ([`BlockRecord::pick`]).
 pub fn put_block(out: &mut Vec<u8>, r: &BlockRecord, a: (f32, u32), b: (f32, u32)) {
     put_f32(out, r.local_xy[0]);
     put_f32(out, r.local_xy[1]);
@@ -104,7 +104,7 @@ pub fn put_block(out: &mut Vec<u8>, r: &BlockRecord, a: (f32, u32), b: (f32, u32
     put_f32(out, b.0);
     put_u32(out, a.1);
     put_u32(out, b.1);
-    put_u32(out, 0);
+    put_u32(out, r.pick);
 }
 
 /// FNV-1a, 64 bits, over `bytes`: how the worker tells whether an array
@@ -149,7 +149,7 @@ mod tests {
         // Shape 1, hatched, badges 0x09 (bit 8 of the flags is dropped).
         assert_eq!(u(building::FLAGS), 1 | HATCHED_ROOF | 0x09 << BADGE_SHIFT);
         assert_eq!(u(building::STRIP), 77);
-        assert_eq!(u(building::ID), 42);
+        assert_eq!(u(building::ID), 1 << 28 | 41);
     }
 
     #[test]
@@ -159,6 +159,7 @@ mod tests {
             size: [3.0, 4.0],
             height: 0.0,
             color: 0,
+            pick: 0x2000_0005,
         };
         let mut out = Vec::new();
         put_block(&mut out, &r, (5.0, 6), (7.0, 8));
@@ -170,7 +171,7 @@ mod tests {
         assert_eq!(f(block::HEIGHT_B), 7.0);
         assert_eq!(u(block::COLOR_A), 6);
         assert_eq!(u(block::COLOR_B), 8);
-        assert_eq!(u(block::ID), 0);
+        assert_eq!(u(block::ID), 0x2000_0005);
     }
 
     #[test]
