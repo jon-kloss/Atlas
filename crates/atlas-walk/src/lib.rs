@@ -2,17 +2,23 @@
 //! parallel, honour `.gitignore`, classify the language by extension and hash
 //! the content with BLAKE3 (SDD 18.4).
 //!
-//! M0 scope: no `atlas.toml` rules, no kind-of-file classification, no
-//! generated-code detection, no watching, no git.
+//! `.atlas/atlas.toml` ignore rules are applied through [`WalkRules`]. Still
+//! out: kind-of-file classification, generated-code detection, watching, git.
+
+pub mod config;
+pub mod rules;
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use ignore::{WalkBuilder, WalkState};
 
-pub use atlas_core::Lang;
+pub use atlas_core::{Lang, RepoConfig};
+pub use config::{ConfigProblem, Severity, load_config};
+pub use rules::WalkRules;
 
 #[derive(Clone, Debug)]
 pub struct WalkOptions {
@@ -25,6 +31,9 @@ pub struct WalkOptions {
     pub max_parse_bytes: u64,
     /// Directory names that are never entered, at any depth.
     pub skip_dirs: Vec<String>,
+    /// Repository settings. `None` reads `<root>/.atlas/atlas.toml`. A
+    /// `max_parse_bytes` in the config replaces the field above.
+    pub config: Option<RepoConfig>,
 }
 
 impl WalkOptions {
@@ -37,6 +46,7 @@ impl WalkOptions {
             skip_dirs: ["node_modules", "vendor", "third_party"]
                 .map(String::from)
                 .to_vec(),
+            config: None,
         }
     }
 }
@@ -91,6 +101,10 @@ pub struct WalkResult {
     pub files: Vec<FileEntry>,
     pub stats: WalkStats,
     pub errors: Vec<WalkError>,
+    /// The settings the walk used (the default when none were found).
+    pub config: RepoConfig,
+    /// Problems and notes from reading and applying `atlas.toml`.
+    pub config_problems: Vec<ConfigProblem>,
 }
 
 fn path_bytes(p: &Path) -> std::borrow::Cow<'_, [u8]> {
@@ -132,8 +146,14 @@ impl Drop for Collector {
 pub fn walk(opts: &WalkOptions) -> WalkResult {
     let started = Instant::now();
     let root = opts.root.clone();
-    let skipped = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let skip_dirs = opts.skip_dirs.clone();
+    let skipped = Arc::new(AtomicU64::new(0));
+    let (config, mut config_problems) = match &opts.config {
+        Some(c) => (c.clone(), Vec::new()),
+        None => load_config(&root),
+    };
+    let (rules, rule_problems) = WalkRules::new(&root, &opts.skip_dirs, &config);
+    config_problems.extend(rule_problems);
+    let rules = Arc::new(rules);
     let skipped_f = Arc::clone(&skipped);
 
     let mut builder = WalkBuilder::new(&root);
@@ -150,19 +170,17 @@ pub fn walk(opts: &WalkOptions) -> WalkResult {
             if e.depth() == 0 {
                 return true;
             }
-            let name = e.file_name();
             let is_dir = e.file_type().is_some_and(|t| t.is_dir());
-            let hit = name == ".git"
-                || (is_dir && skip_dirs.iter().any(|d| name == std::ffi::OsStr::new(d)));
+            let hit = rules.is_pruned_path(e.path(), is_dir);
             if hit {
-                skipped_f.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                skipped_f.fetch_add(1, AtomicOrdering::Relaxed);
             }
             !hit
         });
 
     let sink: Arc<Mutex<Vec<Local>>> = Arc::new(Mutex::new(Vec::new()));
     let hash = opts.hash;
-    let max_parse = opts.max_parse_bytes;
+    let max_parse = config.index.max_parse_bytes.unwrap_or(opts.max_parse_bytes);
     builder.build_parallel().run(|| {
         let mut c = Collector {
             local: Local::default(),
@@ -199,13 +217,15 @@ pub fn walk(opts: &WalkOptions) -> WalkResult {
     });
     stats.files = files.len() as u64;
     stats.errors = errors.len() as u64;
-    stats.skipped_ignored = skipped.load(std::sync::atomic::Ordering::Relaxed);
+    stats.skipped_ignored = skipped.load(AtomicOrdering::Relaxed);
     stats.hash_ms = hash_ns as f64 / 1e6;
     stats.walk_ms = started.elapsed().as_secs_f64() * 1e3;
     WalkResult {
         files,
         stats,
         errors,
+        config,
+        config_problems,
     }
 }
 
