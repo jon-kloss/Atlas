@@ -289,6 +289,8 @@ fn symbols_load_and_unload() {
     let diff = load_symbols(&mut g, &f.store, &out, f.units[0], &mut floors).unwrap();
     assert!(!diff.is_empty());
     assert_ne!(floors.strip_of(b), 0);
+    // Three symbol bands at least (Thing with two members, main).
+    assert!(floors.strip_of(b) & 0xFF >= 3);
     assert!(g.symbols_loaded(g.ix(lib).unwrap()));
     // Loading again changes nothing.
     let again = load_symbols(&mut g, &f.store, &out, f.units[0], &mut floors).unwrap();

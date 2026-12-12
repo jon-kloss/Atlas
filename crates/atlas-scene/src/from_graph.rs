@@ -91,7 +91,10 @@ fn shape_and_flags(graph: &Graph, ix: Ix) -> (Shape, BuildingFlags) {
         flags |= BuildingFlags::STRUCTURE_ONLY;
     }
     if nf.contains(NodeFlags::VERY_LARGE)
-        || lines_of(graph, ix).is_some_and(|l| l > f64::from(VERY_LARGE_LINES))
+        || graph
+            .metric(MetricKey::TotalLines, ix)
+            .or_else(|| lines_of(graph, ix))
+            .is_some_and(|l| l > f64::from(VERY_LARGE_LINES))
     {
         flags |= BuildingFlags::VERY_LARGE;
     }
@@ -107,6 +110,14 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
     let mut plots = Vec::with_capacity(layout.plots.len());
     let mut dropped = 0u32;
     for p in &layout.plots {
+        // Plots are sorted by node: a second plot of one file is dropped.
+        if plots
+            .last()
+            .is_some_and(|q: &atlas_layout::PlotRec| q.node == p.node)
+        {
+            dropped += 1;
+            continue;
+        }
         let is_file = graph
             .ix(p.node)
             .is_some_and(|ix| ix & SYMBOL_BIT == 0 && graph.kind(ix) == NodeKind::File);
@@ -131,16 +142,18 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
         // Every plot kept above is a file, so the lookup succeeds.
         let ix = graph.ix(node).unwrap_or(NONE);
         let (shape, flags) = shape_and_flags(graph, ix);
+        // A file whose module is unknown goes to the first district.
         let unit = city
             .modules
             .get(b.module as usize)
-            .map_or(0, |m| m.parent)
-            .min(city.districts.len().saturating_sub(1) as u32);
+            .map(|m| m.parent)
+            .filter(|&d| (d as usize) < city.districts.len())
+            .unwrap_or(0);
         files.push(FileIn {
             node,
             shape,
             flags,
-            unit: if city.districts.is_empty() { 0 } else { unit },
+            unit,
         });
         graph_ix.push(ix);
     }
@@ -227,6 +240,9 @@ pub struct NameTable {
 #[must_use]
 pub fn names(graph: &Graph, input: &OwnedSceneInput, overrides: &[(NodeId, String)]) -> NameTable {
     let city = &input.source.city;
+    let mut sorted = overrides.to_vec();
+    sorted.sort_by_key(|(n, _)| *n);
+    let overrides = &sorted[..];
     let one = |id: NodeId| -> String {
         if let Ok(p) = overrides.binary_search_by_key(&id, |(n, _)| *n) {
             return overrides[p].1.clone();
@@ -249,7 +265,15 @@ pub fn names(graph: &Graph, input: &OwnedSceneInput, overrides: &[(NodeId, Strin
         files: input
             .graph_ix
             .iter()
-            .map(|&ix| graph.name(ix).to_owned())
+            .map(|&ix| {
+                let name = graph.name(ix);
+                if name.is_empty() {
+                    let last = graph.path(ix).rsplit(|&b| b == b'/').next().unwrap_or(&[]);
+                    String::from_utf8_lossy(last).into_owned()
+                } else {
+                    name.to_owned()
+                }
+            })
             .collect(),
     }
 }
@@ -268,6 +292,10 @@ fn files_under(graph: &Graph, container: Ix) -> Vec<Ix> {
     out
 }
 
+/// Use one granularity of container per graph (districts, say): groups of
+/// overlapping containers share floors. Files whose floors are already
+/// stored are left alone.
+///
 /// Loads the symbols of every file under `district` into the graph and
 /// stores their floors in `floors`, keyed by building index. Returns the
 /// words that changed (empty if nothing did).
