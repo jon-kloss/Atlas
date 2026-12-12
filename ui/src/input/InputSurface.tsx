@@ -15,9 +15,10 @@ import { inShell, openTransport, type InputConfig } from "./transport.ts";
 
 /**
  * The mouse's back and forward side buttons step through the map's view
- * history (#131), forwarded like any button; the webview must not also go
- * back or forward through its own page history. Its own listener, apart
- * from the forwarding handlers (decision 0006).
+ * history (#131) when pressed over the map, forwarded like any button. The
+ * page is the app and never navigates its own history, wherever the pointer
+ * is, so the listener is on the window. Its own listener, apart from the
+ * forwarding handlers (decision 0006).
  */
 export function stopSideNavigation(e: MouseEvent): void {
   if (e.button === BUTTON_BACK || e.button === BUTTON_FORWARD) e.preventDefault();
@@ -42,6 +43,8 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
   const move = (e: PointerEvent) => fwd.pointer(now(), "pointermove", e);
   const up = (e: PointerEvent) => fwd.pointer(now(), "pointerup", e);
   const cancel = (e: PointerEvent) => fwd.pointer(now(), "pointercancel", e);
+  // Onto a panel or out of the window: the hover target clears (#131).
+  const leave = (e: PointerEvent) => fwd.pointer(now(), "pointerleave", e);
   const wheel = (e: WheelEvent) => {
     const t = now();
     e.preventDefault();
@@ -73,6 +76,7 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
   el.addEventListener("pointermove", move);
   el.addEventListener("pointerup", up);
   el.addEventListener("pointercancel", cancel);
+  el.addEventListener("pointerleave", leave);
   // Capture lost without a pointerup (focus moved away): end the drag.
   el.addEventListener("lostpointercapture", cancel);
   // Not passive: the page must not scroll or zoom.
@@ -89,6 +93,7 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);
     el.removeEventListener("pointercancel", cancel);
+    el.removeEventListener("pointerleave", leave);
     el.removeEventListener("lostpointercapture", cancel);
     el.removeEventListener("wheel", wheel);
     el.removeEventListener("contextmenu", menu);

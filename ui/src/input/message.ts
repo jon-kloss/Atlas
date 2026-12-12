@@ -30,6 +30,7 @@ export const Kind = {
   wheel: 5,
   keydown: 6,
   keyup: 7,
+  pointerleave: 8,
 } as const;
 export type KindName = keyof typeof Kind;
 

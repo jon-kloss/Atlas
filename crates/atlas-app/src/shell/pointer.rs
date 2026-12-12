@@ -19,24 +19,26 @@ pub(super) struct PointerGlue {
     /// Clicks and side buttons since the last frame, in order.
     clicks: Vec<Click>,
     steps: Vec<NavKey>,
-    /// The selection and hover last handed to the renderer.
+    /// The selection and hover last handed to the renderer, and the scene
+    /// version they were looked up in (a node missing from one scene may
+    /// be in the next).
     lit: (Option<NodeId>, Option<NodeId>),
+    lit_version: Option<u64>,
+    /// The camera the hover was last asked under: any move (a command, a
+    /// fit, a reframe, not only input) makes the hover stale.
+    hover_camera: Option<atlas_render::MapCamera>,
     /// The CPU picker, a test path for `--no-map` (no id buffer).
     cpu: crate::session::pick::CpuPicker,
 }
 
 impl PointerGlue {
-    /// Notes what one input did: a click or side button to act on, and a
-    /// camera move that makes the hover stale.
+    /// Notes what one input did: a click or side button to act on.
     pub fn note(&mut self, applied: &Applied) {
         if let Some(c) = applied.click {
             self.clicks.push(c);
         }
         if let Some(k) = applied.nav {
             self.steps.push(k);
-        }
-        if applied.moved || applied.fit {
-            self.pointing.camera_moved();
         }
     }
 
@@ -78,6 +80,10 @@ impl MainThreadState {
         let mut changed = false;
         for key in std::mem::take(&mut self.pointer.steps) {
             changed |= self.with_nav(|s, ctx| s.history_step(key, ctx));
+        }
+        if self.pointer.hover_camera != Some(self.camera) {
+            self.pointer.hover_camera = Some(self.camera);
+            self.pointer.pointing.camera_moved();
         }
         let clicks = std::mem::take(&mut self.pointer.clicks);
         let hovering = self.hovering();
@@ -127,29 +133,33 @@ impl MainThreadState {
     }
 
     /// Hands the session's selection and hover to the renderer's highlight
-    /// when they changed.
-    fn sync_highlight(&mut self) -> bool {
+    /// when they or the scene changed. Called after the pointer's answers
+    /// and again after the interface's commands, before drawing.
+    pub(super) fn sync_highlight(&mut self) -> bool {
         let s = self.session.state().snapshot();
         let now = (
             s.selection.as_ref().map(|n| n.id.clone()),
             s.hover.as_ref().map(|n| n.id.clone()),
         );
-        if now == self.pointer.lit {
-            return false;
-        }
         let Some(map) = self.map.as_mut() else {
             self.pointer.lit = now;
             return false;
         };
+        let version = map.snapshot().map(|snap| snap.version);
+        let rescan = version != self.pointer.lit_version;
+        if now == self.pointer.lit && !rescan {
+            return false;
+        }
+        self.pointer.lit_version = version;
         let data = map.snapshot().map(|snap| snap.data.clone());
         let pick = |id: &Option<NodeId>| {
             id.as_ref()
                 .and_then(|id| self.session.highlight_of(id, data.as_deref()))
         };
-        if now.0 != self.pointer.lit.0 {
+        if rescan || now.0 != self.pointer.lit.0 {
             MapRenderer::set_selection(map, pick(&now.0));
         }
-        if now.1 != self.pointer.lit.1 {
+        if rescan || now.1 != self.pointer.lit.1 {
             MapRenderer::set_hover(map, pick(&now.1));
         }
         self.pointer.lit = now;

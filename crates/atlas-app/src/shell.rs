@@ -1301,6 +1301,8 @@ impl MainThreadState {
         // orbit like a user move does.
         let flew = self.with_nav(|s, ctx| s.nav_frame(ctx));
         self.dirty |= flew;
+        // Commands may have changed the selection: light it in this frame.
+        self.dirty |= self.sync_highlight();
         if (flew || commanded) && !self.user_camera {
             self.user_camera = true;
         }

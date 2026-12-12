@@ -50,6 +50,9 @@ pub enum Kind {
     Wheel = 5,
     KeyDown = 6,
     KeyUp = 7,
+    /// The pointer left the map's surface (onto a panel or out of the
+    /// window, #131).
+    PointerLeave = 8,
 }
 
 impl Kind {
@@ -62,6 +65,7 @@ impl Kind {
             5 => Self::Wheel,
             6 => Self::KeyDown,
             7 => Self::KeyUp,
+            8 => Self::PointerLeave,
             _ => return None,
         })
     }
@@ -70,9 +74,11 @@ impl Kind {
     #[must_use]
     pub const fn event_kind(self) -> EventKind {
         match self {
-            Self::PointerDown | Self::PointerMove | Self::PointerUp | Self::PointerCancel => {
-                EventKind::Pointer
-            }
+            Self::PointerDown
+            | Self::PointerMove
+            | Self::PointerUp
+            | Self::PointerCancel
+            | Self::PointerLeave => EventKind::Pointer,
             Self::Wheel => EventKind::Wheel,
             Self::KeyDown | Self::KeyUp => EventKind::Key,
         }
@@ -304,6 +310,7 @@ mod tests {
             Kind::Wheel,
             Kind::KeyDown,
             Kind::KeyUp,
+            Kind::PointerLeave,
         ] {
             let mut m = fixture_message();
             m.kind = kind;

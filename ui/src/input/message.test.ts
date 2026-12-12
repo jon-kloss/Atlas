@@ -59,6 +59,7 @@ test("keys follow SDD 17.2", () => {
 
 test("report kinds", () => {
   assert.equal(eventKind("pointercancel"), "pointer");
+  assert.equal(eventKind("pointerleave"), "pointer");
   assert.equal(eventKind("wheel"), "wheel");
   assert.equal(eventKind("keyup"), "key");
 });

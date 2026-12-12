@@ -76,10 +76,8 @@ pub fn map_inputs(msg: &InputMessage) -> Vec<MapInput> {
                 (HELD_SECONDARY, Button::Right),
             ] {
                 if msg.buttons & bit == 0 {
-                    out.push(MapInput::Button {
-                        button,
-                        pressed: false,
-                    });
+                    // Never a click: the page did not see a release here.
+                    out.push(MapInput::ButtonLost(button));
                 }
             }
             if at {
@@ -87,6 +85,7 @@ pub fn map_inputs(msg: &InputMessage) -> Vec<MapInput> {
             }
         }
         Kind::PointerCancel => out.push(MapInput::FocusLost),
+        Kind::PointerLeave => out.push(MapInput::PointerLeft),
         Kind::Wheel => {
             if at {
                 out.push(MapInput::PointerMoved { x, y });
@@ -196,6 +195,40 @@ mod tests {
             &pointer(Kind::PointerMove, BUTTON_NONE, 0, 700.0, 500.0)
         ));
         assert_eq!(cam, before);
+    }
+
+    #[test]
+    fn a_missed_left_release_is_never_a_click() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let mut clicks = Vec::new();
+        for m in [
+            pointer(Kind::PointerDown, BUTTON_PRIMARY, 1, 600.0, 500.0),
+            pointer(Kind::PointerMove, BUTTON_NONE, 0, 601.0, 500.0),
+            pointer(Kind::PointerUp, BUTTON_PRIMARY, 0, 601.0, 500.0),
+        ] {
+            for i in map_inputs(&m) {
+                clicks.extend(ctl.apply(i, &mut cam, FULL, 0.0).click);
+            }
+        }
+        assert!(clicks.is_empty(), "{clicks:?}");
+        assert!(!ctl.held());
+    }
+
+    #[test]
+    fn leaving_the_surface_ends_the_hover() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        apply(
+            &mut ctl,
+            &mut cam,
+            &pointer(Kind::PointerMove, BUTTON_NONE, 0, 600.0, 500.0),
+        );
+        assert!(ctl.hover_point(FULL).is_some());
+        apply(
+            &mut ctl,
+            &mut cam,
+            &pointer(Kind::PointerLeave, BUTTON_NONE, 0, 0.0, 0.0),
+        );
+        assert_eq!(ctl.hover_point(FULL), None);
     }
 
     #[test]

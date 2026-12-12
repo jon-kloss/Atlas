@@ -50,6 +50,9 @@ pub enum MapInput {
         y: f64,
     },
     PointerLeft,
+    /// A button's release went missing (the page saw a move with it no
+    /// longer held): ends its drag, and is never a click.
+    ButtonLost(Button),
     Button {
         button: Button,
         pressed: bool,
@@ -260,6 +263,20 @@ impl MapController {
                     if ends {
                         self.drag = None;
                     }
+                }
+            }
+            MapInput::ButtonLost(button) => {
+                if button == Button::Left {
+                    self.press = None;
+                    self.last_click = None;
+                }
+                let ends = matches!(
+                    (button, self.drag),
+                    (Button::Left, Some(Drag::Pan))
+                        | (Button::Right, Some(Drag::Rotate | Drag::Tilt))
+                );
+                if ends {
+                    self.drag = None;
                 }
             }
             MapInput::WheelLines(lines) => out.moved = self.zoom(camera, map, lines),
