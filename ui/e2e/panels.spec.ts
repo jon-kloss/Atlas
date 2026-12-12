@@ -14,6 +14,16 @@ async function lines(block: Locator): Promise<number> {
   });
 }
 
+
+// The sample panels are what the shell shows for `--overlay-check` and
+// `--bench shell-frame` (#127); a plain browser page asks for them the same way.
+const SAMPLE = { samplePanels: true };
+async function withSamplePanels(page: import("@playwright/test").Page) {
+  await page.addInitScript((shell) => {
+    (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = shell;
+  }, SAMPLE);
+}
+
 const PANELS = [
   {
     name: "Translucent panel",
@@ -33,6 +43,7 @@ const PANELS = [
 
 for (const panel of PANELS) {
   test(`${panel.name}: heading, text and wrapping`, async ({ page, open, shot }) => {
+    await withSamplePanels(page);
     await open();
     const region = page.getByRole("region", { name: panel.name });
     await expect(region.getByRole("heading", { level: 2, name: panel.name, exact: true })).toBeVisible();
@@ -46,6 +57,7 @@ for (const panel of PANELS) {
 }
 
 test("the text over the scene reads as before", async ({ page, open }) => {
+  await withSamplePanels(page);
   await open();
   await expect(page.getByText("Text drawn by the webview directly over the native scene", { exact: true })).toBeVisible();
 });
