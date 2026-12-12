@@ -49,6 +49,12 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, theme: e.theme };
     case "lowPowerChanged":
       return { ...s, lowPower: e.lowPower };
+    case "filesChanged":
+      return { ...s, changedFiles: e.changedFiles };
+    case "layoutChanged":
+      return { ...s, layoutGeneration: e.layoutGeneration };
+    case "liveUpdatesChanged":
+      return { ...s, liveUpdates: e.liveUpdates };
     default:
       // An event this page does not know yet (a newer shell): ignored, so
       // an old page keeps working.
@@ -79,4 +85,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   mode: "3d",
   theme: "night",
   lowPower: false,
+  changedFiles: { generation: 0, nodes: [], more: false },
+  layoutGeneration: 0,
+  liveUpdates: { on: false, reason: null },
 };

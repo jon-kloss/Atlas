@@ -77,8 +77,8 @@ use specta::Type;
 mod state;
 
 pub use state::{
-    CameraSummary, IndexError, IndexPhase, IndexStage, IndexState, LensId, Location, MapMode,
-    RepoInfo, Snapshot, Theme, ZoomLevel,
+    CameraSummary, ChangedFiles, IndexError, IndexPhase, IndexStage, IndexState, LensId,
+    LiveUpdates, Location, MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -268,6 +268,18 @@ pub enum ApiEvent {
     },
     LowPowerChanged {
         low_power: bool,
+    },
+    /// A change on disk reached the map and touched these nodes (#141).
+    FilesChanged {
+        changed_files: ChangedFiles,
+    },
+    /// Plots were added, removed or moved (#141).
+    LayoutChanged {
+        layout_generation: u32,
+    },
+    /// Live updates started, or stopped with a reason (#141).
+    LiveUpdatesChanged {
+        live_updates: LiveUpdates,
     },
 }
 
