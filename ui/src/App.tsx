@@ -11,6 +11,7 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { ApiProbe } from "./ApiProbe";
 import { InputSurface } from "./input/InputSurface";
+import { HoverLine } from "./regions/HoverCard";
 import { Layout } from "./regions/Layout";
 import { SamplePanels } from "./regions/SamplePanels";
 import { type ShellConfig, inShell, reasonText, rootClasses } from "./shell";
@@ -47,6 +48,9 @@ function Inspector({ config }: { config: ShellConfig }) {
   const [noticeOpen, setNoticeOpen] = useState(true);
   return (
     <aside className="inspector" aria-label="Inspector">
+      {/* What is under the pointer over the map (#131); #128 moves it to
+          the docked top bar. */}
+      <HoverLine />
       {config.notice && noticeOpen && (
         <div className="notice" role="status">
           <strong>Transparent layer not available.</strong>

@@ -82,6 +82,7 @@ fn map_input(event: &WindowEvent<'_>) -> Option<MapInput> {
                 MouseButton::Left => Button::Left,
                 MouseButton::Right => Button::Right,
                 MouseButton::Middle => Button::Middle,
+                MouseButton::Other(n) => side_button(*n)?,
                 _ => return None,
             };
             Some(MapInput::Button {
@@ -103,6 +104,31 @@ fn map_input(event: &WindowEvent<'_>) -> Option<MapInput> {
             map_key(event.physical_key).map(MapInput::Key)
         }
         _ => None,
+    }
+}
+
+/// The mouse's back and forward side buttons as tao numbers them on this
+/// system: X1 and X2 on Windows (1, 2), GDK's 8 and 9 on Linux, and
+/// `buttonNumber` 3 and 4 on macOS.
+#[must_use]
+pub fn side_button(n: u16) -> Option<Button> {
+    side_button_on(std::env::consts::OS, n)
+}
+
+/// [`side_button`] for the system named `os` (`std::env::consts::OS`).
+#[must_use]
+pub fn side_button_on(os: &str, n: u16) -> Option<Button> {
+    let (back, forward) = match os {
+        "windows" => (1, 2),
+        "macos" => (3, 4),
+        _ => (8, 9),
+    };
+    if n == back {
+        Some(Button::Back)
+    } else if n == forward {
+        Some(Button::Forward)
+    } else {
+        None
     }
 }
 
@@ -129,6 +155,15 @@ pub fn map_key(code: KeyCode) -> Option<MapKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_buttons_follow_each_system() {
+        for (os, back, forward) in [("windows", 1, 2), ("macos", 3, 4), ("linux", 8, 9)] {
+            assert_eq!(side_button_on(os, back), Some(Button::Back), "{os}");
+            assert_eq!(side_button_on(os, forward), Some(Button::Forward), "{os}");
+            assert_eq!(side_button_on(os, 7), None, "{os}");
+        }
+    }
 
     #[test]
     fn sdd_keys_map_to_camera_actions() {

@@ -11,6 +11,7 @@ import { api } from "../api/client";
 import { InputSurface } from "../input/InputSurface";
 import { setLayout } from "../state/store";
 import { useLayoutState, useOpenTool } from "../state/selectors";
+import { HoverCard } from "./HoverCard";
 import { Legend } from "./legend/Legend";
 import { OpenToolPanel, RailButtons } from "./rail/ToolRail";
 import { InspectorFrame } from "./InspectorFrame";
@@ -93,6 +94,8 @@ export function Layout() {
         />
         <StatusRegion />
       </div>
+      {/* What is under the pointer (#131); takes no pointer events. */}
+      <HoverCard />
     </main>
   );
 }

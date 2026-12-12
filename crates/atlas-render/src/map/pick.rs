@@ -342,7 +342,9 @@ pub(super) struct MapPicks {
 impl MapRenderer {
     /// Asks what lies under pixel `px` of the map (physical pixels of the
     /// map's target, origin top left, y down: never logical pixels,
-    /// decision 0002; in the docked layout, relative to the map rectangle).
+    /// decision 0002). The camera covers the whole target in both layouts,
+    /// so in the docked layout too `px` is relative to the window's client
+    /// area, not to the map rectangle.
     /// The answer comes from [`MapRenderer::picked`] with `token`, one or
     /// two loop turns later, and names what the last drawn frame showed.
     /// Asked before a frame of the current scene version was drawn, it is
