@@ -42,8 +42,8 @@ impl Store {
         Ok(store)
     }
 
-    /// Open an existing database for reading and writing. Schema version
-    /// checks belong to #63.
+    /// Open an existing database for reading and writing, with no version or
+    /// integrity check and no writer lock: use `session::Session` for those.
     pub fn open(path: &Path) -> Result<Store> {
         let conn = Connection::open_with_flags(
             path,

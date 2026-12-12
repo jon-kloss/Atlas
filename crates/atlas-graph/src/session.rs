@@ -56,8 +56,10 @@ pub struct Session {
     pub state: IndexState,
     dir: PathBuf,
     /// Held for its lock; `Some` exactly for a writer.
-    _lock: Option<File>,
     current: Option<Store>,
+    /// Declared after `current` so the connection closes before the lock is
+    /// released.
+    _lock: Option<File>,
 }
 
 fn index_file(dir: &Path) -> PathBuf {
@@ -97,41 +99,71 @@ fn try_lock(dir: &Path) -> Result<Option<File>> {
     }
 }
 
-/// Look at `path` without changing it.
-fn detect(path: &Path) -> (IndexState, Option<Store>) {
+/// Only these mean the file itself is bad; anything else (busy, permissions,
+/// a sharing violation during a swap) is a failure to look, not damage.
+fn is_damage(e: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    matches!(
+        e,
+        rusqlite::Error::SqliteFailure(f, _) if matches!(f.code, DatabaseCorrupt | NotADatabase)
+    )
+}
+
+/// Look at `path` without changing it. `Err` only when the look itself failed
+/// for a reason that says nothing about the file.
+fn detect(path: &Path) -> Result<(IndexState, Option<Store>)> {
+    use rusqlite::Error as E;
+    fn judge<T>(r: rusqlite::Result<T>) -> Result<std::result::Result<T, String>> {
+        match r {
+            Ok(v) => Ok(Ok(v)),
+            Err(e) if is_damage(&e) => Ok(Err(e.to_string())),
+            Err(e) => Err(db_err(e)),
+        }
+    }
     if !path.exists() {
-        return (IndexState::Missing, None);
+        return Ok((IndexState::Missing, None));
     }
-    let store = match Store::open_read_only(path) {
-        Ok(s) => s,
-        Err(e) => return (IndexState::Damaged(e.to_string()), None),
-    };
+    // Opening is lazy, so an open error is an access problem, not damage.
+    let store = Store::open_read_only(path)?;
     let conn = store.raw_connection();
-    let check: rusqlite::Result<String> = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0));
-    match check {
-        Ok(s) if s == "ok" => {}
-        Ok(s) => return (IndexState::Damaged(s), None),
-        Err(e) => return (IndexState::Damaged(e.to_string()), None),
+    let check = match judge(conn.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)))?
+    {
+        Ok(s) => s,
+        Err(m) => return Ok((IndexState::Damaged(m), None)),
+    };
+    if check != "ok" {
+        return Ok((IndexState::Damaged(check), None));
     }
-    let has_meta: rusqlite::Result<bool> = conn.query_row(
+    let has_meta = match judge(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta')",
         [],
-        |r| r.get(0),
-    );
-    match has_meta {
-        Ok(true) => {}
-        Ok(false) => return (IndexState::WrongVersion { found: None }, Some(store)),
-        Err(e) => return (IndexState::Damaged(e.to_string()), None),
-    }
-    let found = match store.meta(meta_key::SCHEMA_VERSION) {
-        Ok(v) => v.and_then(|v| v.parse::<u32>().ok()),
-        Err(e) => return (IndexState::Damaged(e.to_string()), None),
+        |r| r.get::<_, bool>(0),
+    ))? {
+        Ok(v) => v,
+        Err(m) => return Ok((IndexState::Damaged(m), None)),
     };
-    if found == Some(SCHEMA_VERSION) {
+    if !has_meta {
+        return Ok((IndexState::WrongVersion { found: None }, Some(store)));
+    }
+    let found = match judge::<Option<String>>(
+        conn.query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            [meta_key::SCHEMA_VERSION],
+            |r| r.get(0),
+        )
+        .or_else(|e| match e {
+            E::QueryReturnedNoRows => Ok(None),
+            e => Err(e),
+        }),
+    )? {
+        Ok(v) => v.and_then(|v| v.parse::<u32>().ok()),
+        Err(m) => return Ok((IndexState::Damaged(m), None)),
+    };
+    Ok(if found == Some(SCHEMA_VERSION) {
         (IndexState::Current, Some(store))
     } else {
         (IndexState::WrongVersion { found }, Some(store))
-    }
+    })
 }
 
 impl Session {
@@ -166,10 +198,10 @@ impl Session {
 
     fn load(&mut self) -> Result<()> {
         self.current = None;
+        self.state = IndexState::Missing;
         let path = index_file(&self.dir);
-        let (state, store) = detect(&path);
-        self.state = state;
-        self.current = match (&self.state, self.role, store) {
+        let (state, store) = detect(&path)?;
+        let store = match (&state, self.role, store) {
             (IndexState::Current, Role::Writer, Some(ro)) => {
                 drop(ro);
                 Some(Store::open(&path)?)
@@ -177,6 +209,8 @@ impl Session {
             (IndexState::Current | IndexState::WrongVersion { .. }, _, ro) => ro,
             _ => None,
         };
+        self.state = state;
+        self.current = store;
         Ok(())
     }
 
@@ -198,8 +232,9 @@ impl Session {
     }
 
     /// Look at the folder again. A reader keeps reading the file it opened
-    /// until it calls this, for example after the writer swapped in a new
-    /// index.
+    /// (or nothing, if there was none) until it calls this: neither
+    /// `Store::data_version` nor anything else tells it the writer swapped in
+    /// a new index, so the app polls and reloads, at most once a second.
     pub fn reload(&mut self) -> Result<()> {
         self.load()
     }
@@ -232,6 +267,12 @@ impl Session {
         self.current = None;
         let target = index_file(&self.dir);
         let building = building_file(&self.dir);
+        // Sidecars of the old file must not meet the new one, so they go before
+        // the rename. A reader process still holding the old file keeps its own
+        // open handles; the new file is a different inode.
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let _ = std::fs::remove_file(with_suffix(&target, suffix));
+        }
         let mut last = None;
         for attempt in 0..SWAP_ATTEMPTS {
             if attempt > 0 {
@@ -239,10 +280,6 @@ impl Session {
             }
             match std::fs::rename(&building, &target) {
                 Ok(()) => {
-                    // The old file's leftovers must not meet the new file.
-                    for suffix in ["-wal", "-shm", "-journal"] {
-                        let _ = std::fs::remove_file(with_suffix(&target, suffix));
-                    }
                     remove_sqlite_files(&building);
                     return self.load();
                 }
@@ -279,6 +316,12 @@ impl Session {
 pub fn forget(repo_dir: &Path) -> Result<()> {
     if !repo_dir.exists() {
         return Ok(());
+    }
+    if !repo_dir.join(LOCK_FILE).exists() && !repo_dir.join(INDEX_FILE).exists() {
+        return Err(AtlasError::Invalid(format!(
+            "{}: not an Atlas index folder",
+            repo_dir.display()
+        )));
     }
     let Some(lock) = try_lock(repo_dir)? else {
         return Err(AtlasError::Invalid(format!(

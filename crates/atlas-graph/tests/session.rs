@@ -339,3 +339,54 @@ fn lock_is_released_when_the_holder_dies() {
     assert_eq!(Session::open(t.path()).unwrap().role, Role::Writer);
     forget(t.path()).unwrap();
 }
+
+#[test]
+fn blocked_swap_keeps_old_index_and_building_file() {
+    let t = tempfile::tempdir().unwrap();
+    make_store(&t.path().join(INDEX_FILE), "99");
+    let mut s = Session::open(t.path()).unwrap();
+    let built = s.begin_rebuild().unwrap();
+    // Make the target impossible to replace: swap the file for a non-empty folder.
+    drop(s);
+    let mut s = Session::open(t.path()).unwrap();
+    let built2 = {
+        drop(built);
+        s.begin_rebuild().unwrap()
+    };
+    // Close the old index and block the rename target.
+    let target = t.path().join(INDEX_FILE);
+    let moved = t.path().join("moved");
+    std::fs::rename(&target, &moved).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("x"), b"x").unwrap();
+    assert!(s.finish_rebuild(built2).is_err());
+    assert!(t.path().join(BUILDING_FILE).exists());
+    std::fs::remove_dir_all(&target).unwrap();
+    std::fs::rename(&moved, &target).unwrap();
+    s.reload().unwrap();
+    assert_eq!(s.state, IndexState::WrongVersion { found: Some(99) });
+    assert_eq!(marker(&s).as_deref(), Some("old"));
+}
+
+#[test]
+fn reader_with_no_index_reloads_after_first_build() {
+    let t = tempfile::tempdir().unwrap();
+    let mut w = Session::open(t.path()).unwrap();
+    let mut r = Session::open(t.path()).unwrap();
+    assert_eq!(
+        (r.role, r.state.clone()),
+        (Role::Reader, IndexState::Missing)
+    );
+    build_new(&mut w);
+    r.reload().unwrap();
+    assert_eq!(r.state, IndexState::Current);
+    assert_eq!(marker(&r).as_deref(), Some("new"));
+}
+
+#[test]
+fn forget_refuses_a_folder_that_is_not_an_index() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::write(t.path().join("precious.txt"), b"x").unwrap();
+    assert!(forget(t.path()).is_err());
+    assert!(t.path().join("precious.txt").exists());
+}
