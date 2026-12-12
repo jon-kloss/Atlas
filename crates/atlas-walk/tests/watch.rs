@@ -296,13 +296,14 @@ fn a_missing_folder_does_not_start() {
 #[test]
 fn a_linked_worktree_signals_git_changed() {
     let main = tempfile::tempdir().unwrap();
-    let main_root = fs::canonicalize(main.path()).unwrap();
+    let main_root = main.path().to_path_buf();
     git(&main_root, &["init", "-q", "-b", "main"]);
     fs::write(main_root.join("a.txt"), "1").unwrap();
     git(&main_root, &["add", "."]);
     git(&main_root, &["commit", "-q", "-m", "one"]);
     let wt_parent = tempfile::tempdir().unwrap();
-    let wt = fs::canonicalize(wt_parent.path()).unwrap().join("wt");
+    // Not canonicalised: on Windows that gives a `\\?\` path git rejects.
+    let wt = wt_parent.path().join("wt");
     git(
         &main_root,
         &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()],
