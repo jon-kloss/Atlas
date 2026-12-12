@@ -161,3 +161,34 @@ fn hidden_missing_token_is_still_reported() {
         other => panic!("{other:?}"),
     }
 }
+
+/// Known upstream limit (#254): tree-sitter-typescript 0.23.2, the newest
+/// release on crates.io, rejects an import type (`typeof import("...")` or
+/// `import("...").T`) as a type argument of a call, though it is valid
+/// TypeScript. Atlas does not patch the grammar. This test pins the current
+/// behaviour; when a fixed release is adopted it fails, and the assertions
+/// flip to `None`.
+#[test]
+fn known_limit_typeof_import_in_call_type_arguments() {
+    for src in [
+        "const t = foo<typeof import(\"./a\")>();\n",
+        "const t = foo<\n  typeof import(\"./a\")\n>();\n",
+        "const t = foo<import(\"./a\").T>();\n",
+    ] {
+        assert!(
+            matches!(
+                problem(Lang::TypeScript, src).0,
+                Some(ParseProblem::SyntaxErrors { .. })
+            ),
+            "#254: grammar now accepts it, flip this test: {src}"
+        );
+    }
+    // The same type elsewhere parses cleanly, so the limit is the call form.
+    for src in [
+        "type T = typeof import(\"./a\");\n",
+        "let v: Array<typeof import(\"./a\")>;\n",
+        "const t = foo<string>();\n",
+    ] {
+        assert_eq!(problem(Lang::TypeScript, src).0, None, "{src}");
+    }
+}
