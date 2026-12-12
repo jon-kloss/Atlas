@@ -87,6 +87,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Floor table size | `cargo test --release -p atlas-scene --test floors -- --ignored --nocapture` (floor strip table size and build time at 1,000,000 files) | yes |
 | Graph memory measurements | `cargo test --release -p atlas-graph --test memory -- --ignored --nocapture --test-threads=1` (load time and heap of the in-memory graph at 100,000 and 1,000,000 files) | yes |
 | Symbol outline | `cargo run --release -p atlas-parse --example symbols -- <file-or-folder> [--threads N]` (outline of one file, or extraction totals for a folder) | yes |
+| Line counts over test repos | `cargo test --release -p atlas-parse --test lines -- --ignored --nocapture` with `ATLAS_TEST_REPOS` set (checks total = blank + comment + code on tokio, django and excalidraw, and extraction time with and without counting) | yes |
 | Test repositories | `cargo run --release -p atlas-testrepos -- fetch [name...] [--all] [--dir <path>] [--history <N\|full>]`; also `list`, `verify-pins`. Manifest: `testdata/repos.toml`; its `history` key sets the default depth (2500 for excalidraw, django, tokio, ripgrep; linux and chromium stay at depth 1). Default folder: `$ATLAS_TEST_REPOS`, else the OS cache folder; never inside the repo | yes |
 | Web layer (`ui/`) | `pnpm --dir ui install --frozen-lockfile`, then `pnpm --dir ui build` (type-check and build into `ui/dist`) | yes |
 | Web layer tests | `pnpm --dir ui test` (Node tests, then the Vitest DOM tests; `pnpm --dir ui test:dom` runs the DOM tests alone) | yes |
