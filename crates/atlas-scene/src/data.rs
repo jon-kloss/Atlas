@@ -195,14 +195,7 @@ impl Merge {
 
     /// Adds a building whose inset footprint is `min..max` (world, relative
     /// to the anchor). `weighed` false only widens the block.
-    pub(crate) fn add(
-        &mut self,
-        min: [f32; 2],
-        max: [f32; 2],
-        height: f32,
-        rgb: [u8; 3],
-        weighed: bool,
-    ) {
+    fn add(&mut self, min: [f32; 2], max: [f32; 2], height: f32, rgb: [u8; 3], weighed: bool) {
         for i in 0..2 {
             self.min[i] = self.min[i].min(min[i]);
             self.max[i] = self.max[i].max(max[i]);

@@ -231,6 +231,12 @@ fn category_table() -> [u32; 16] {
     })
 }
 
+/// Index in [`category_table`] of unit `u`: the Okabe-Ito colour for units
+/// 0 to 7, the reduced set for every unit from 8 on.
+fn category_index(u: u32) -> usize {
+    (u % 8) as usize + if u >= 8 { 8 } else { 0 }
+}
+
 fn ramp_table(r: ThemeRamps) -> [u32; RAMP_STEPS] {
     let (lo, hi) = (r.low.map(to_linear), r.high.map(to_linear));
     std::array::from_fn(|i| {
@@ -460,6 +466,20 @@ pub fn build_lens_set(
     ramps: ThemeRamps,
 ) -> Result<LensSet, LensError> {
     check(input, values)?;
+    if plan.weight.len() != input.files.len() {
+        return Err(LensError::LengthMismatch {
+            expected: input.files.len(),
+            got: plan.weight.len(),
+        });
+    }
+    for (expected, got) in [
+        (data.module_blocks.len(), plan.module_parent.len()),
+        (data.district_blocks.len(), plan.district_parent.len()),
+    ] {
+        if expected != got {
+            return Err(LensError::LengthMismatch { expected, got });
+        }
+    }
     let p = p99(&metric_values(input, values.height));
     let denom_h = clean(p).ln_1p();
     let t_of = |v: f32, denom: f32| {
@@ -483,7 +503,7 @@ pub fn build_lens_set(
             let table = category_table();
             for (f, (&v, &u)) in input.files.iter().zip(values.height.iter().zip(units)) {
                 heights.push(height_of(t_of(v, denom_h), f.shape));
-                colours.push(table[(u as usize % 8) + if u >= 8 { 8 } else { 0 }]);
+                colours.push(table[category_index(u)]);
             }
         }
         ColourSource::Sequential(c) => {
@@ -547,6 +567,10 @@ pub fn legend(
         (lo.min(v), hi.max(v))
     });
     let min = if h.is_empty() { 0.0 } else { min };
+    // Both M1 lenses colour by a sequential value only as lines of code.
+    let colour_unit = match lens {
+        LensId::Size | LensId::Structure => "lines",
+    };
     let colour = match values.colour {
         ColourSource::Category(_) => LegendScale::Categories {
             units: input.unit_count,
@@ -557,7 +581,7 @@ pub fn legend(
                 (lo.min(x), hi.max(x))
             });
             LegendScale::Sequential {
-                unit: "lines",
+                unit: colour_unit,
                 min: if v.is_empty() { 0.0 } else { lo },
                 p99: p99(&v),
                 max: hi,
@@ -642,6 +666,13 @@ mod tests {
         assert_eq!(p99(&[1.0, f32::NAN, -4.0]), 1.0);
         // Ties at the top.
         assert_eq!(p99(&[1.0, 9.0, 9.0, 9.0]), 9.0);
+    }
+
+    #[test]
+    fn category_indices() {
+        for (u, want) in [(0, 0), (7, 7), (8, 8), (15, 15), (16, 8), (u32::MAX, 15)] {
+            assert_eq!(category_index(u), want, "unit {u}");
+        }
     }
 
     #[test]

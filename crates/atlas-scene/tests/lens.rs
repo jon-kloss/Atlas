@@ -268,3 +268,43 @@ fn million_file_set_time() {
     }
     println!("lens set for 1,000,000 files: best of 5 = {best} ms");
 }
+
+#[test]
+fn separate_equal_colour_array_matches_the_shared_path() {
+    let (city, files) = setup(20_000, 11);
+    let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
+    let data = SceneData::build(&input, TileTree::build(&city, 64));
+    let plan = LensPlan::new(&input, &data);
+    let vals = lines(files.len(), 5);
+    let copy = vals.clone();
+    let shared = LensValues {
+        height: &vals,
+        colour: ColourSource::Sequential(&vals),
+    };
+    let separate = LensValues {
+        height: &vals,
+        colour: ColourSource::Sequential(&copy),
+    };
+    let a = build_lens_set(&input, &plan, &data, &shared, ThemeRamps::NIGHT).unwrap();
+    let b = build_lens_set(&input, &plan, &data, &separate, ThemeRamps::NIGHT).unwrap();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn plan_from_another_scene_is_an_error() {
+    let (c1, f1) = setup(5000, 12);
+    let (c2, f2) = setup(8000, 13);
+    let i1 = SceneInput::new(&c1, &f1, synthetic_unit_count(&c1));
+    let i2 = SceneInput::new(&c2, &f2, synthetic_unit_count(&c2));
+    let d2 = SceneData::build(&i2, TileTree::build(&c2, 64));
+    let old = LensPlan::new(&i1, &SceneData::build(&i1, TileTree::build(&c1, 64)));
+    let vals = lines(f2.len(), 6);
+    let lens = LensValues {
+        height: &vals,
+        colour: ColourSource::Sequential(&vals),
+    };
+    assert!(matches!(
+        build_lens_set(&i2, &old, &d2, &lens, ThemeRamps::NIGHT),
+        Err(LensError::LengthMismatch { .. })
+    ));
+}
