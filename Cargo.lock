@@ -287,12 +287,16 @@ name = "atlas-bench"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "atlas-core",
+ "atlas-graph",
+ "atlas-index",
  "atlas-layout",
  "atlas-parse",
  "atlas-render",
  "atlas-scene",
  "atlas-testrepos",
  "atlas-walk",
+ "blake3",
  "clap",
  "glam 0.34.3",
  "serde",

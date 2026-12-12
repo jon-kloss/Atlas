@@ -1,0 +1,68 @@
+{
+  "schema_version": 2,
+  "atlas_commit": "3c8329fda3db596c71fcc527397c7b377164c7cc",
+  "suite": "layout-determinism",
+  "host_label": "cloud-linux",
+  "started_utc": "2026-12-12T07:17:33Z",
+  "host": {
+    "os_name": "Ubuntu",
+    "os_version": "Linux (Ubuntu 24.04)",
+    "kernel": "6.18.44-fc-v1607",
+    "arch": "x86_64",
+    "cpu_brand": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "physical_cores": 4,
+    "logical_cores": 4,
+    "memory_bytes": 16868585472
+  },
+  "gpu": null,
+  "params": {
+    "lock_blake3": "5534fb5125f3874c915be2cad5f57d0d19ce29fcf2af56b6221adc8d38fb8274",
+    "lock_blake3_b": "5534fb5125f3874c915be2cad5f57d0d19ce29fcf2af56b6221adc8d38fb8274",
+    "repo": "excalidraw",
+    "repo_head": "a2ec2889babf7d2295469c6d90ebe77fae57df84",
+    "threads_a": 1,
+    "threads_b": 3
+  },
+  "measurements": [
+    {
+      "id": "lock_identical",
+      "unit": "bool",
+      "value": 1.0,
+      "budget": {
+        "limit": 1.0,
+        "comparison": "ge",
+        "source": "SDD 23.1 and 23.3: two cold runs give a byte-identical lock"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "lock_bytes",
+      "unit": "bytes",
+      "value": 34397.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "plots",
+      "unit": "count",
+      "value": 1116.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "files",
+      "unit": "count",
+      "value": 1116.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    }
+  ],
+  "notes": [
+    "lock_blake3 (run A) = 5534fb5125f3874c915be2cad5f57d0d19ce29fcf2af56b6221adc8d38fb8274",
+    "Two cold index runs, each in its own empty cache folder, at different thread counts. Equal hashes in reports from two systems are the cross-system evidence."
+  ]
+}
