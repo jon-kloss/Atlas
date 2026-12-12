@@ -163,7 +163,7 @@ fn building_colour(unit: u32, height: f32) -> [u8; 3] {
 }
 
 /// Height a building of `shape` is drawn at, from its lens height.
-fn shape_height(shape: Shape, lens: f32) -> f32 {
+pub(crate) fn shape_height(shape: Shape, lens: f32) -> f32 {
     match shape {
         Shape::Tile | Shape::Slab => FLAT_HEIGHT,
         Shape::Ghost => GHOST_HEIGHT,
