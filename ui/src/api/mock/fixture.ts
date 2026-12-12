@@ -99,6 +99,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: { name: "small", branch: "main", rootLabel: "~/src/small", levels: SMALL_LEVELS, git: "full" },
       index: { ...INDEXING },
     },
