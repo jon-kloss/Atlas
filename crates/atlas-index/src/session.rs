@@ -387,7 +387,9 @@ fn start_watcher(shared: &Arc<Shared>) -> Result<Watcher> {
         let s = Arc::clone(shared);
         Watcher::start(&shared.root, Arc::clone(&rules), mode, move |b| {
             if let Err(e) = Shared::handle(&s, &b) {
+                // `Updated` still ends the update `Updating` started.
                 (s.events)(IndexEvent::Failed(e));
+                (s.events)(IndexEvent::Updated);
             }
         })
     };

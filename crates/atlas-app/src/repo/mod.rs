@@ -195,6 +195,9 @@ pub enum RepoUpdate {
     /// A change on disk is on the map: its scene diff went out just
     /// before (#141).
     Changed(LiveChange),
+    /// The nodes with the symbols loaded for the floors, after live runs:
+    /// the lookup to use from now on (#141).
+    Nodes(Arc<RepoNodes>),
 }
 
 /// Whether changes on disk reach the map, and why not.
@@ -207,8 +210,11 @@ pub struct LiveStatus {
 /// One live run, for the interface (#141).
 #[derive(Clone)]
 pub struct LiveChange {
-    /// The nodes of the index as it is now.
-    pub nodes: Arc<RepoNodes>,
+    /// The nodes of the index as it is now, when names, paths or symbols
+    /// changed; `None` keeps the lookup in use.
+    pub nodes: Option<Arc<RepoNodes>>,
+    /// Nodes the change removed: a selection or hover on one is cleared.
+    pub removed: Vec<atlas_api::NodeId>,
     /// Nodes the change named, at most [`live::MAX_CHANGED_NODES`].
     pub files: Vec<atlas_api::NodeId>,
     /// The change named more nodes than `files` holds.

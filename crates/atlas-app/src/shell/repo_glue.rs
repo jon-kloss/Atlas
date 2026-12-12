@@ -45,6 +45,8 @@ impl MainThreadState {
             root_label: label,
         };
         self.session.set_repo(Some(info.clone()));
+        self.session
+            .set_live_updates(atlas_api::LiveUpdates::default());
         self.repo.info = Some(info);
         self.session.set_index(IndexState {
             phase: IndexPhase::Indexing,
@@ -180,13 +182,23 @@ impl MainThreadState {
             // presents it. The timing line is printed by `OpenRepo::drain`.
             RepoUpdate::Changed(change) => {
                 self.session.files_changed(
-                    Box::new(Lookup(change.nodes.clone())),
+                    change
+                        .nodes
+                        .clone()
+                        .map(|n| Box::new(Lookup(n)) as Box<dyn crate::session::NodeLookup>),
                     change.files,
                     change.more,
                     change.layout_changed,
+                    &change.removed,
                 );
+                if let (Some(p), Some(n)) = (&self.repo.paths, change.nodes) {
+                    p.set(n);
+                }
+            }
+            RepoUpdate::Nodes(nodes) => {
+                self.session.set_nodes(Box::new(Lookup(nodes.clone())));
                 if let Some(p) = &self.repo.paths {
-                    p.set(change.nodes);
+                    p.set(nodes);
                 }
             }
         }

@@ -153,7 +153,11 @@ export type CameraSummary = {
  */
 export type ChangedFiles = {
 	generation: number,
-	/**  At most 100 nodes: files, and the units and modules they are in. */
+	/**
+	 *  At most 100 nodes, sorted: the files, units and modules the change
+	 *  named (added, removed, updated or resized). Containers of a changed
+	 *  file are named only when they changed themselves.
+	 */
 	nodes: NodeId[],
 	/**  The change touched more nodes than `nodes` lists: refresh anyway. */
 	more: boolean,

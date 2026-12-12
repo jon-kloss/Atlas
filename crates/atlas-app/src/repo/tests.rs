@@ -182,6 +182,7 @@ pub(super) struct Main {
     last_frame: Option<Instant>,
     live: Vec<LiveStatus>,
     changes: Vec<LiveChange>,
+    nodes_updates: usize,
 }
 
 fn open(root: &Path, cache: &Path, pipeline: Arc<dyn Pipeline>) -> Main {
@@ -215,6 +216,7 @@ fn open_live(
         last_frame: None,
         live: Vec::new(),
         changes: Vec::new(),
+        nodes_updates: 0,
     }
 }
 
@@ -246,6 +248,7 @@ impl Main {
                 RepoUpdate::City { .. } => {}
                 RepoUpdate::Live(l) => self.live.push(l),
                 RepoUpdate::Changed(c) => self.changes.push(c),
+                RepoUpdate::Nodes(_) => self.nodes_updates += 1,
             }
         }
     }
@@ -599,6 +602,8 @@ mod live_fake {
         pub stops: AtomicUsize,
         /// Refuse to start with this reason.
         pub refuse: Mutex<Option<String>>,
+        /// A long catch-up while opening.
+        pub open_delay: Mutex<Duration>,
     }
 
     pub struct Starter(pub Arc<Ctl>);
@@ -614,6 +619,8 @@ mod live_fake {
             cache_root: &Path,
             events: LiveEvents,
         ) -> atlas_core::Result<Box<dyn LiveIndex>> {
+            let delay = *self.0.open_delay.lock().unwrap();
+            std::thread::sleep(delay);
             if let Some(r) = self.0.refuse.lock().unwrap().clone() {
                 return Err(AtlasError::Invalid(r));
             }
@@ -813,7 +820,14 @@ fn adding_and_deleting_files_change_the_layout() {
         |m| !m.changes.is_empty(),
     );
     assert!(m.changes[0].layout_changed, "a new plot");
-    assert!(m.changes[0].nodes.file_path(new_id).is_some());
+    assert!(
+        m.changes[0]
+            .nodes
+            .as_ref()
+            .unwrap()
+            .file_path(new_id)
+            .is_some()
+    );
     let gone = row(&fake_path(2)).id;
     let c = ctl.clone();
     on_watcher(
@@ -834,7 +848,7 @@ fn adding_and_deleting_files_change_the_layout() {
     let del = &m.changes[1];
     assert!(del.layout_changed, "a plot freed");
     assert!(del.files.contains(&atlas_api::NodeId::from(gone)));
-    assert!(del.nodes.file_path(gone).is_none());
+    assert!(del.nodes.as_ref().unwrap().file_path(gone).is_none());
 }
 
 #[test]
@@ -969,4 +983,27 @@ fn shutdown_with_live_updates_running_releases_the_index() {
     let dir = place::cache_dir(&cache, &root).unwrap();
     let s = atlas_graph::session::Session::open(&dir).unwrap();
     assert_eq!(s.role, atlas_graph::session::Role::Writer);
+}
+
+#[test]
+fn shutdown_does_not_wait_for_a_live_index_still_opening() {
+    let (_tmp, root, cache) = dirs();
+    let ctl = Arc::new(Ctl::default());
+    *ctl.open_delay.lock().unwrap() = Duration::from_secs(3);
+    let mut m = open_live(
+        &root,
+        &cache,
+        Fake::new(6, 0),
+        Arc::new(Starter(ctl.clone())),
+    );
+    m.until(LIMIT, |m| !m.ready.is_empty());
+    let t = Instant::now();
+    assert!(m.repo.session.shutdown(SHUTDOWN_LIMIT));
+    assert!(t.elapsed() < SHUTDOWN_LIMIT);
+    // Once it has opened, its thread finds the session gone and lets go.
+    let end = Instant::now() + LIMIT;
+    while ctl.starts.load(Ordering::SeqCst) == 0 || ctl.running() {
+        assert!(Instant::now() < end, "the late live index was never shut");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

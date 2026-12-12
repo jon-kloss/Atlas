@@ -131,7 +131,11 @@ struct State {
     /// Paths the batches not shown yet named.
     batch_files: u64,
     /// Work left for a quiet moment after live runs.
-    floors_due: bool,
+    /// Floors to send once quiet: `Some(true)` loads them again, `Some(false)`
+    /// sends the last table again (an update resets the strips).
+    floors_due: Option<bool>,
+    /// The last floor message sent, for runs that changed no symbol.
+    last_floors: Option<SceneMsg>,
     lock_due: bool,
     /// Times the rules for change could not follow a change and the city
     /// was placed again from the lock (never silent: logged and published).
@@ -167,7 +171,8 @@ impl Driver {
             delivered: None,
             indexed: None,
             batch_files: 0,
-            floors_due: false,
+            floors_due: None,
+            last_floors: None,
             lock_due: false,
             replaced: 0,
             d: self,
@@ -271,8 +276,19 @@ impl State {
             self.settle();
             self.flush();
         }
+        // A live index still opening is not waited for (its catch-up can be
+        // long): its thread shuts it down when its message finds the
+        // channel gone. One already opened and not yet taken is shut here.
+        let starting = matches!(self.live, LiveMode::Starting);
         self.stop_live();
-        if let Some(j) = self.live_opener.take() {
+        while let Ok(m) = self.d.rx.try_recv() {
+            if let Msg::LiveOpened(_, Ok(li)) = m {
+                li.shutdown();
+            }
+        }
+        if let Some(j) = self.live_opener.take()
+            && !starting
+        {
             let _ = j.join();
         }
         if self.lock_due {
@@ -680,6 +696,7 @@ impl State {
             self.log(&e);
         }
         if let Some(m) = msg {
+            self.last_floors = Some(m.clone());
             self.scene(m);
         }
     }
@@ -694,6 +711,9 @@ impl State {
             return;
         }
         if self.index.as_ref().is_none_or(|s| s.role != Role::Writer) {
+            if !matches!(self.live, LiveMode::Off) {
+                self.live_off("another Atlas process is writing this index");
+            }
             return;
         }
         // The lock goes with the session; the live index takes it again.
@@ -781,20 +801,28 @@ impl State {
     /// Live updates are off: the reason goes to the log and the interface.
     fn live_off(&mut self, reason: &str) {
         self.log(&format!("live updates off: {reason}"));
+        let reason = format!("{} Cause: {reason}.", live::LIVE_OFF_NOTICE);
         self.live = LiveMode::Off;
         self.pending = None;
         self.outstanding = 0;
         self.progress.settled();
         self.emit(RepoUpdate::Live(LiveStatus {
             on: false,
-            reason: Some(reason.to_owned()),
+            reason: Some(reason),
         }));
     }
 
     /// Stops the live index, if one runs, and drops what it had not shown.
     fn stop_live(&mut self) {
         match std::mem::replace(&mut self.live, LiveMode::Idle) {
-            LiveMode::On(li) => li.shutdown(),
+            LiveMode::On(li) => {
+                li.shutdown();
+                // Until it starts again (after a rebuild), say it is off.
+                self.emit(RepoUpdate::Live(LiveStatus {
+                    on: false,
+                    reason: None,
+                }));
+            }
             LiveMode::Off => self.live = LiveMode::Off,
             LiveMode::Idle | LiveMode::Starting => {}
         }
@@ -844,10 +872,9 @@ impl State {
                 self.outstanding = self.outstanding.saturating_sub(1);
                 self.maybe_settled();
             }
-            IndexEvent::Failed(e) => {
-                self.outstanding = self.outstanding.saturating_sub(1);
-                self.fail(&e, "a change on disk could not be indexed");
-            }
+            // From an update (its `Updated` follows) or from the history
+            // walk after a `HEAD` move: neither ends an update here.
+            IndexEvent::Failed(e) => self.fail(&e, "the index could not follow the disk"),
             // First-commit times after a `HEAD` move: plots stay put.
             _ => {}
         }
@@ -912,7 +939,13 @@ impl State {
             .iter()
             .filter(|&&ix| graph.flags(ix).contains(NodeFlags::PARSE_ERRORS))
             .count() as u64;
-        let nodes = Arc::new(RepoNodes::new(self.d.root.clone(), graph.clone()));
+        // Names and paths change only with a structural change; symbols only
+        // when a file's symbols did. Otherwise the lookup in use stays (it
+        // knows the symbols loaded with the floors).
+        let reload = live::is_structural(&change)
+            || !change.symbols_changed.is_empty()
+            || self.last_floors.is_none();
+        let nodes = reload.then(|| Arc::new(RepoNodes::new(self.d.root.clone(), graph.clone())));
         if let Some(s) = self.shown.as_mut() {
             s.graph = graph;
             s.input = input;
@@ -930,13 +963,18 @@ impl State {
         };
         self.delivered = None;
         self.batch_files = 0;
-        self.floors_due = true;
+        self.floors_due = Some(self.floors_due.unwrap_or(false) || reload);
         self.lock_due |= moved_plots;
         if self.outstanding == 0 {
             self.progress.ready(files as u64, parse_problems);
         }
         self.emit(RepoUpdate::Changed(LiveChange {
             nodes,
+            removed: change
+                .removed
+                .iter()
+                .map(|&id| atlas_api::NodeId::from(id))
+                .collect(),
             files: named.into_iter().map(atlas_api::NodeId::from).collect(),
             more,
             layout_changed: moved_plots,
@@ -1034,31 +1072,46 @@ impl State {
         if self.pending.is_some() || self.outstanding > 0 {
             return;
         }
-        if self.floors_due {
-            self.floors_due = false;
-            let mut out = None;
-            if let (LiveMode::On(li), Some(shown)) = (&self.live, &self.shown) {
-                let mut graph = (*shown.graph).clone();
-                let r = li.with_store(&mut |store| {
-                    out = Some(floor_msg(&mut graph, store, &shown.input));
-                });
-                if let Err(e) = r {
-                    out = Some((None, Some(format!("floors not loaded: {e}"))));
-                }
-            }
-            if let Some((msg, problem)) = out {
-                if let Some(p) = problem {
-                    self.log(&p);
-                }
-                if let Some(m) = msg {
-                    self.scene(m);
-                }
+        if let Some(reload) = self.floors_due.take() {
+            if reload {
+                self.reload_floors();
+            } else if let Some(m) = self.last_floors.clone() {
+                self.scene(m);
             }
         }
         if self.lock_due {
             self.lock_due = false;
             self.save_lock();
         }
+    }
+
+    /// Loads the floors of the shown city again, from a read-only view of
+    /// the index so the live index never waits for it, and hands the
+    /// interface a lookup that knows the symbols.
+    fn reload_floors(&mut self) {
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        let path = atlas_graph::location::index_path(&self.repo_dir);
+        let store = match Store::open_read_only(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                self.log(&format!("floors not loaded: {e}"));
+                return;
+            }
+        };
+        let mut graph = (*shown.graph).clone();
+        let (msg, problem) = floor_msg(&mut graph, &store, &shown.input);
+        drop(store);
+        if let Some(p) = problem {
+            self.log(&p);
+        }
+        if let Some(m) = msg {
+            self.last_floors = Some(m.clone());
+            self.scene(m);
+        }
+        let nodes = Arc::new(RepoNodes::new(self.d.root.clone(), Arc::new(graph)));
+        self.emit(RepoUpdate::Nodes(nodes));
     }
 
     fn save_lock(&mut self) {

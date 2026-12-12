@@ -49,7 +49,9 @@ pub struct Snapshot {
 #[serde(rename_all = "camelCase")]
 pub struct ChangedFiles {
     pub generation: u32,
-    /// At most 100 nodes: files, and the units and modules they are in.
+    /// At most 100 nodes, sorted: the files, units and modules the change
+    /// named (added, removed, updated or resized). Containers of a changed
+    /// file are named only when they changed themselves.
     pub nodes: Vec<NodeId>,
     /// The change touched more nodes than `nodes` lists: refresh anyway.
     pub more: bool,

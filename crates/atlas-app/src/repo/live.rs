@@ -632,6 +632,23 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_folder_removes_its_district() {
+        let before = city();
+        let mut live = LiveLayout::from_layout(atlas_layout::survey(&before), &before).unwrap();
+        assert!(live.container(id(102)).is_some());
+        let mut after = city();
+        after.children.retain(|c| c.id != id(102));
+        let change = GraphChange {
+            removed: vec![id(7), id(8), id(9), id(102)],
+            ..GraphChange::default()
+        };
+        apply(&mut live, &after, &change);
+        assert!(live.container(id(102)).is_none(), "the emptied folder goes");
+        assert!(live.layout().containers.iter().all(|c| c.node != id(102)));
+        assert_eq!(live.plot_count(), 6);
+    }
+
+    #[test]
     fn a_rename_in_place_keeps_the_plot() {
         let before = city();
         let mut live = LiveLayout::from_layout(atlas_layout::survey(&before), &before).unwrap();

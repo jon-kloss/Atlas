@@ -138,7 +138,7 @@ fn writes_adds_renames_and_deletes_reach_the_map() {
         m.changes.iter().any(|c| names(c, added))
     });
     let last = m.changes.last().unwrap();
-    assert!(last.nodes.file_path(added).is_some());
+    assert!(last.nodes.as_ref().unwrap().file_path(added).is_some());
 
     // A rename in the same folder: the id stays and the path follows.
     m.changes.clear();
@@ -146,7 +146,8 @@ fn writes_adds_renames_and_deletes_reach_the_map() {
     m.until("the rename", |m| {
         m.changes.last().is_some_and(|c| {
             c.nodes
-                .file_path(added)
+                .as_ref()
+                .and_then(|n| n.file_path(added))
                 .is_some_and(|p| p.ends_with("renamed.rs"))
         })
     });
@@ -155,9 +156,13 @@ fn writes_adds_renames_and_deletes_reach_the_map() {
     m.changes.clear();
     std::fs::remove_file(root.join("pkg0/m1.rs")).unwrap();
     m.until("the delete", |m| {
-        m.changes
-            .iter()
-            .any(|c| names(c, edited) && c.layout_changed && c.nodes.file_path(edited).is_none())
+        m.changes.iter().any(|c| {
+            names(c, edited)
+                && c.layout_changed
+                && c.nodes
+                    .as_ref()
+                    .is_some_and(|n| n.file_path(edited).is_none())
+        })
     });
 
     // Closing with the watcher running stops cleanly and lets the index go.
