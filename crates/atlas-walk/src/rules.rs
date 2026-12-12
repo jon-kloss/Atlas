@@ -36,8 +36,9 @@ fn bad_pattern(pat: &str) -> Option<String> {
     }
 }
 
-/// True if an unescaped `[` has no closing `]` (the glob library would take
-/// it as a literal character, which is never what a pattern author meant).
+/// True if an unescaped `[` has no closing `]`. Git would take it as a literal
+/// `[`; Atlas reports it, as issue #213 asks, because it is nearly always a typo.
+/// Write `\\[` for a literal.
 fn unclosed_class(pat: &str) -> bool {
     let mut open = false;
     let mut it = pat.chars();
@@ -167,6 +168,12 @@ mod tests {
             assert_eq!(pr[0].severity, Severity::Problem);
             assert!(pr[0].message.contains(&format!("`{p}`")), "{pr:?}");
         }
+    }
+
+    #[test]
+    fn unusual_valid_patterns_are_accepted() {
+        let pr = probs_for(&["[]a]", "\\#x", "foo\\ ", "[!a]", "[a-c]*.rs", "\\[x"]);
+        assert!(pr.is_empty(), "{pr:?}");
     }
 
     #[test]
