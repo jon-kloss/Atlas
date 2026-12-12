@@ -49,6 +49,38 @@ export const commands = {
 	 * none is open.
 	 */
 	rebuildIndex: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("rebuild_index", undefined, options)),
+	/**
+	 * Flies to a node (`target.level` to arrive at a given zoom level).
+	 * Resolves once the flight started; the camera's moves arrive as
+	 * `cameraChanged` and `locationChanged` events. Fails with `notFound` for
+	 * a node the repository does not have and `noRepository` when none is open.
+	 */
+	flyTo: (target: NavTarget, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("fly_to", { target }, options)),
+	/**
+	 * Flies to the framing of a zoom level around the centre of the view. A
+	 * level the project skips gives the nearest one it has.
+	 */
+	jumpToLevel: (level: ZoomLevel, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("jump_to_level", { level }, options)),
+	/** Up one zoom level; nothing at the top. */
+	goUp: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("go_up", undefined, options)),
+	/**
+	 * Zooms into a node: a unit to Modules, a module to Files, a file to
+	 * Symbols (Code when already at Symbols), a symbol to its file at Code.
+	 */
+	zoomInto: (node: NodeId, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("zoom_into", { node }, options)),
+	/** Frames everything, at the project's opening level. */
+	fitAll: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("fit_all", undefined, options)),
+	/**
+	 * Turns the camera to `heading` (radians clockwise from north; 0 is north)
+	 * in one flight.
+	 */
+	setHeading: (heading: number | null, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_heading", { heading }, options)),
+	/** Moves the centre of the view to a ground point (cells) at once. */
+	panTo: (centre: [(number | null), (number | null)], options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("pan_to", { centre }, options)),
+	/** Back to the previous place visited; nothing when there is none. */
+	historyBack: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("history_back", undefined, options)),
+	/** Forward again after going back; nothing when there is none. */
+	historyForward: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("history_forward", undefined, options)),
 };
 
 /** Built-in Tauri events */
@@ -226,6 +258,16 @@ export type Location = {
 
 /**  The map seen in perspective or as a flat plan. */
 export type MapMode = "3d" | "2d";
+
+/**
+ *  Where `fly_to` goes: a node, and optionally the zoom level to arrive
+ *  at. Without a level, a unit arrives at Modules, a module at Files, a file
+ *  (or a symbol, by its file) at Symbols.
+ */
+export type NavTarget = {
+	node: NodeId,
+	level?: ZoomLevel | null,
+};
 
 /**
  *  A node id (SDD 5.1) as 16 lowercase hex digits.

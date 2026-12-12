@@ -410,7 +410,12 @@ impl State {
             lens: None,
             upto: SceneStage::Buildings,
         });
-        self.emit(RepoUpdate::City { extent, files });
+        let world = nav_world(&input.source.city, &placed);
+        self.emit(RepoUpdate::City {
+            extent,
+            files,
+            world,
+        });
         let t = self.d.opened.elapsed().as_secs_f64() * 1e3;
         if let Some(run) = self.run.as_mut() {
             run.first_plots = Some(t);
@@ -521,6 +526,7 @@ impl State {
         self.emit(RepoUpdate::City {
             extent: input.source.city.extent,
             files,
+            world: nav_world(&input.source.city, &placed),
         });
         let first_plots =
             first_plots.unwrap_or_else(|| self.d.opened.elapsed().as_secs_f64() * 1e3);
@@ -632,4 +638,20 @@ impl State {
 
 fn display(p: &Path) -> String {
     p.to_string_lossy().into_owned()
+}
+
+/// The laid-out city for navigation (#129): built here, on the repository
+/// thread, since it sorts every node.
+fn nav_world(city: &Arc<atlas_layout::City>, placed: &Placed) -> Arc<crate::nav::world::NavWorld> {
+    let annexes = placed
+        .layout
+        .annexes
+        .iter()
+        .map(|a| (a.annex, a.container))
+        .collect();
+    Arc::new(crate::nav::world::NavWorld::new(
+        city.clone(),
+        annexes,
+        placed.names.clone(),
+    ))
 }

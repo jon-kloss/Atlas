@@ -18,6 +18,7 @@ pub mod input;
 mod input_plugin;
 mod layout;
 mod native_input;
+pub mod nav;
 mod orbit;
 mod overlay_check;
 mod pagewatch;

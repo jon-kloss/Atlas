@@ -179,6 +179,16 @@ pub struct NodeRef {
     pub path: Option<String>,
 }
 
+/// Where `fly_to` goes: a node, and optionally the zoom level to arrive
+/// at. Without a level, a unit arrives at Modules, a module at Files, a file
+/// (or a symbol, by its file) at Symbols.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NavTarget {
+    pub node: NodeId,
+    pub level: Option<ZoomLevel>,
+}
+
 /// Why a command failed. A closed set: the interface can switch on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -311,6 +321,38 @@ pub trait Backend: Send + Sync {
     /// last good index until the new one is ready. Fails with
     /// `noRepository` when none is open.
     fn rebuild_index(&self) -> Result<(), ApiError>;
+
+    // Navigation (#129). Each resolves once the move has started; the
+    // camera then flies (at most 900 ms, SDD 4.4) and the interface sees it
+    // as `cameraChanged` and `locationChanged` events. Any camera input
+    // from the user cancels a flight.
+
+    /// Flies to a node. `notFound` for a node the open repository does not
+    /// have, `noRepository` when none is open.
+    fn fly_to(&self, target: NavTarget) -> Result<(), ApiError>;
+    /// Flies to the framing of a zoom level around the centre of the view:
+    /// the whole city, the district, the module or the file there. A level
+    /// the project skips (SDD 4.2) gives the nearest one it has.
+    fn jump_to_level(&self, level: ZoomLevel) -> Result<(), ApiError>;
+    /// Up one zoom level; nothing at the top.
+    fn go_up(&self) -> Result<(), ApiError>;
+    /// Zooms into a node: a unit to Modules, a module to Files, a file to
+    /// Symbols (to Code when already at Symbols), a symbol to its file at
+    /// Code.
+    fn zoom_into(&self, node: NodeId) -> Result<(), ApiError>;
+    /// Frames everything, at the project's opening level.
+    fn fit_all(&self) -> Result<(), ApiError>;
+    /// Turns the camera to `heading`, radians clockwise from north, in one
+    /// flight (0 is north). `refused` for a value that is not a number.
+    fn set_heading(&self, heading: f64) -> Result<(), ApiError>;
+    /// Moves the centre of the view to the ground point `centre` (cells) at
+    /// once, with no flight (the minimap drags with it).
+    fn pan_to(&self, centre: [f64; 2]) -> Result<(), ApiError>;
+    /// Back to the previous place visited, like a browser; nothing when
+    /// there is none.
+    fn history_back(&self) -> Result<(), ApiError>;
+    /// Forward again after `history_back`; nothing when there is none.
+    fn history_forward(&self) -> Result<(), ApiError>;
 }
 
 #[cfg(test)]
@@ -405,6 +447,20 @@ mod tests {
         let v = serde_json::to_value(&e).unwrap();
         assert_eq!(v, json!({"seq": 7, "event": {"type": "hello", "seq": 6}}));
         assert_eq!(serde_json::from_value::<Envelope>(v).unwrap(), e);
+    }
+
+    #[test]
+    fn nav_target_shape() {
+        let t = NavTarget {
+            node: NodeId::from(atlas_core::NodeId(1)),
+            level: Some(ZoomLevel::Code),
+        };
+        let v = serde_json::to_value(&t).unwrap();
+        assert_eq!(v, json!({"node": "0000000000000001", "level": "code"}));
+        assert_eq!(serde_json::from_value::<NavTarget>(v).unwrap(), t);
+        let none: NavTarget =
+            serde_json::from_value(json!({"node": "0000000000000001", "level": null})).unwrap();
+        assert_eq!(none.level, None);
     }
 
     #[test]

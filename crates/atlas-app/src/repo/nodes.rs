@@ -37,6 +37,23 @@ impl RepoNodes {
         })
     }
 
+    /// The file that holds the symbol `id`: the nearest file up its parent
+    /// chain. `None` for a structure node or an unknown id.
+    #[must_use]
+    pub fn file_of(&self, id: atlas_core::NodeId) -> Option<atlas_core::NodeId> {
+        let g = &self.graph;
+        let mut ix = g.ix(id).filter(|ix| ix & SYMBOL_BIT != 0)?;
+        // Bounded: a parent chain never loops, but a corrupt one must not
+        // hang the main thread.
+        for _ in 0..64 {
+            ix = g.parent(ix)?;
+            if g.kind(ix) == atlas_core::NodeKind::File {
+                return Some(g.id(ix));
+            }
+        }
+        None
+    }
+
     /// The file's path on disk, for a file node of this repository.
     #[must_use]
     pub fn file_path(&self, id: atlas_core::NodeId) -> Option<PathBuf> {
@@ -71,6 +88,10 @@ impl NodeLookup for Lookup {
         self.0
             .node_ref(core)
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "no such node in this repository"))
+    }
+
+    fn file_of(&self, id: &NodeId) -> Result<Option<atlas_core::NodeId>, ApiError> {
+        Ok(self.0.file_of(id.parse()?))
     }
 }
 

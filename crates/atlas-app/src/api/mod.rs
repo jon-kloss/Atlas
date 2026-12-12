@@ -13,7 +13,10 @@
 mod binary;
 mod hub;
 
-use atlas_api::{ApiError, Backend, Envelope, ErrorCode, LensId, MapMode, NodeId, Snapshot, Theme};
+use atlas_api::{
+    ApiError, Backend, Envelope, ErrorCode, LensId, MapMode, NavTarget, NodeId, Snapshot, Theme,
+    ZoomLevel,
+};
 use specta_typescript::Typescript;
 use std::path::Path;
 use tauri::ipc::{Channel, Invoke};
@@ -23,6 +26,7 @@ use tauri_specta::{ErrorHandlingMode, collect_commands};
 pub use binary::{BINARY_COMMANDS, NodePaths, request_bytes};
 pub use hub::{EventHub, Sink};
 
+use crate::nav::NavCommand;
 use crate::session::{SessionCommand, SessionHandle};
 
 /// The commands of the API, by the name Tauri routes them on. Every entry
@@ -37,6 +41,15 @@ pub const API_COMMANDS: &[&str] = &[
     "set_theme",
     "open_repository",
     "rebuild_index",
+    "fly_to",
+    "jump_to_level",
+    "go_up",
+    "zoom_into",
+    "fit_all",
+    "set_heading",
+    "pan_to",
+    "history_back",
+    "history_forward",
 ];
 
 /// The tauri-specta builder holding every API command, for the invoke
@@ -53,6 +66,15 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             set_theme::<R>,
             open_repository::<R>,
             rebuild_index::<R>,
+            fly_to::<R>,
+            jump_to_level::<R>,
+            go_up::<R>,
+            zoom_into::<R>,
+            fit_all::<R>,
+            set_heading::<R>,
+            pan_to::<R>,
+            history_back::<R>,
+            history_forward::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
@@ -139,6 +161,39 @@ impl Backend for AppBackend {
     }
     fn rebuild_index(&self) -> Result<(), ApiError> {
         self.session.call(SessionCommand::RebuildIndex)
+    }
+    fn fly_to(&self, target: NavTarget) -> Result<(), ApiError> {
+        self.nav(NavCommand::FlyTo(target))
+    }
+    fn jump_to_level(&self, level: ZoomLevel) -> Result<(), ApiError> {
+        self.nav(NavCommand::JumpToLevel(level))
+    }
+    fn go_up(&self) -> Result<(), ApiError> {
+        self.nav(NavCommand::GoUp)
+    }
+    fn zoom_into(&self, node: NodeId) -> Result<(), ApiError> {
+        self.nav(NavCommand::ZoomInto(node))
+    }
+    fn fit_all(&self) -> Result<(), ApiError> {
+        self.nav(NavCommand::FitAll)
+    }
+    fn set_heading(&self, heading: f64) -> Result<(), ApiError> {
+        self.nav(NavCommand::SetHeading(heading))
+    }
+    fn pan_to(&self, centre: [f64; 2]) -> Result<(), ApiError> {
+        self.nav(NavCommand::PanTo(centre))
+    }
+    fn history_back(&self) -> Result<(), ApiError> {
+        self.nav(NavCommand::HistoryBack)
+    }
+    fn history_forward(&self) -> Result<(), ApiError> {
+        self.nav(NavCommand::HistoryForward)
+    }
+}
+
+impl AppBackend {
+    fn nav(&self, command: NavCommand) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::Nav(command))
     }
 }
 
@@ -248,6 +303,69 @@ pub async fn open_repository<R: Runtime>(app: AppHandle<R>, path: String) -> Res
 #[tauri::command]
 pub async fn rebuild_index<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
     on_backend(&app, |b| b.rebuild_index()).await
+}
+
+/// Flies to a node (`target.level` to arrive at a given zoom level).
+/// Resolves once the flight started; the camera's moves arrive as
+/// `cameraChanged` and `locationChanged` events. Fails with `notFound` for
+/// a node the repository does not have and `noRepository` when none is open.
+#[tauri::command]
+pub async fn fly_to<R: Runtime>(app: AppHandle<R>, target: NavTarget) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.fly_to(target)).await
+}
+
+/// Flies to the framing of a zoom level around the centre of the view. A
+/// level the project skips gives the nearest one it has.
+#[tauri::command]
+pub async fn jump_to_level<R: Runtime>(
+    app: AppHandle<R>,
+    level: ZoomLevel,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.jump_to_level(level)).await
+}
+
+/// Up one zoom level; nothing at the top.
+#[tauri::command]
+pub async fn go_up<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
+    on_backend(&app, |b| b.go_up()).await
+}
+
+/// Zooms into a node: a unit to Modules, a module to Files, a file to
+/// Symbols (Code when already at Symbols), a symbol to its file at Code.
+#[tauri::command]
+pub async fn zoom_into<R: Runtime>(app: AppHandle<R>, node: NodeId) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.zoom_into(node)).await
+}
+
+/// Frames everything, at the project's opening level.
+#[tauri::command]
+pub async fn fit_all<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
+    on_backend(&app, |b| b.fit_all()).await
+}
+
+/// Turns the camera to `heading` (radians clockwise from north; 0 is north)
+/// in one flight.
+#[tauri::command]
+pub async fn set_heading<R: Runtime>(app: AppHandle<R>, heading: f64) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_heading(heading)).await
+}
+
+/// Moves the centre of the view to a ground point (cells) at once.
+#[tauri::command]
+pub async fn pan_to<R: Runtime>(app: AppHandle<R>, centre: [f64; 2]) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.pan_to(centre)).await
+}
+
+/// Back to the previous place visited; nothing when there is none.
+#[tauri::command]
+pub async fn history_back<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
+    on_backend(&app, |b| b.history_back()).await
+}
+
+/// Forward again after going back; nothing when there is none.
+#[tauri::command]
+pub async fn history_forward<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
+    on_backend(&app, |b| b.history_forward()).await
 }
 
 /// Starts the hub with the default session state, the one

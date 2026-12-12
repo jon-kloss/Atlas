@@ -36,5 +36,32 @@ export function createTauriBackend(): ApiBackend {
     async rebuildIndex() {
       unwrap(await commands.rebuildIndex());
     },
+    async flyTo(target) {
+      unwrap(await commands.flyTo(target));
+    },
+    async jumpToLevel(level) {
+      unwrap(await commands.jumpToLevel(level));
+    },
+    async goUp() {
+      unwrap(await commands.goUp());
+    },
+    async zoomInto(node) {
+      unwrap(await commands.zoomInto(node));
+    },
+    async fitAll() {
+      unwrap(await commands.fitAll());
+    },
+    async setHeading(heading) {
+      unwrap(await commands.setHeading(heading));
+    },
+    async panTo(centre) {
+      unwrap(await commands.panTo(centre));
+    },
+    async historyBack() {
+      unwrap(await commands.historyBack());
+    },
+    async historyForward() {
+      unwrap(await commands.historyForward());
+    },
   };
 }

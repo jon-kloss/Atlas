@@ -418,3 +418,85 @@ fn binary_commands_list_is_routed() {
         }
     }
 }
+
+/// A main thread with the navigation fixture city: it drains with the
+/// camera and flies each flight out at 60 Hz on a fake clock.
+fn with_nav_session(app: &App<MockRuntime>) -> std::thread::JoinHandle<()> {
+    use crate::nav::{NavCtx, level::fixture::levels, world::fixture::world};
+    use crate::session::Session;
+    let (wake_tx, wake_rx) = std::sync::mpsc::channel::<()>();
+    let wake_tx = Mutex::new(wake_tx);
+    let (mut session, handle) = Session::new(
+        hub_of(app),
+        Arc::new(move || {
+            let _ = wake_tx.lock().unwrap().send(());
+        }),
+    );
+    session.set_nav_world(Arc::new(world()));
+    session.nav_mut().set_scene(levels().data);
+    app.manage(handle);
+    std::thread::spawn(move || {
+        let mut camera = atlas_render::MapCamera::default();
+        camera.set_viewport(1600, 1000);
+        let mut now = 0.0;
+        while wake_rx.recv().is_ok() {
+            loop {
+                let mut ctx = NavCtx {
+                    camera: &mut camera,
+                    view: crate::layout::PxRect::default(),
+                    now_ms: now,
+                    map_level: None,
+                    bounds: (glam::DVec2::ZERO, glam::DVec2::ONE),
+                };
+                session.drain_with(Some(&mut ctx));
+                session.nav_frame(&mut ctx);
+                session.map_camera(&camera, now);
+                now += 1000.0 / 60.0;
+                if !session.wants_frame() {
+                    break;
+                }
+            }
+        }
+    })
+}
+
+#[test]
+fn navigation_commands_round_trip_through_the_main_thread() {
+    let (app, _) = app(true);
+    let _main = with_nav_session(&app);
+    let w = webview(&app, "main");
+    let file = "0000000000000096"; // 150
+    for (cmd, body) in [
+        ("fit_all", json!({})),
+        ("fly_to", json!({"target": {"node": file, "level": null}})),
+        ("jump_to_level", json!({"level": "files"})),
+        ("go_up", json!({})),
+        ("zoom_into", json!({"node": "0000000000000015"})),
+        ("set_heading", json!({"heading": 0.5})),
+        ("pan_to", json!({"centre": [30.0, -40.0]})),
+        ("history_back", json!({})),
+        ("history_forward", json!({})),
+    ] {
+        assert_eq!(invoke(&w, cmd, body).unwrap(), Value::Null, "{cmd}");
+        // The fake clock flies a flight out in well under this.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    let snap = snapshot(invoke(&w, "get_snapshot", json!({})).unwrap());
+    assert_eq!(snap.camera.centre, [30.0, -40.0]);
+    assert_eq!(
+        snap.location.unit.map(|u| u.name),
+        Some("core".to_owned()),
+        "the district's name from the layout"
+    );
+
+    let err = invoke(
+        &w,
+        "fly_to",
+        json!({"target": {"node": "00000000000fffff", "level": null}}),
+    )
+    .unwrap_err();
+    assert_eq!(err["code"], "notFound");
+    assert!(invoke(&w, "set_heading", json!({"heading": null})).is_err());
+    assert!(invoke(&w, "jump_to_level", json!({"level": "street"})).is_err());
+    assert!(invoke(&w, "pan_to", json!({"centre": [1.0]})).is_err());
+}

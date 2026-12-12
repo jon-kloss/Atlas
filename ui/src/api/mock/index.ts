@@ -5,12 +5,45 @@
 // a state command that changes a value sends one event to each, and a
 // command that changes nothing sends none.
 
-import type { ApiEvent, Envelope, Snapshot } from "../bindings.ts";
+import type { ApiEvent, CameraSummary, Envelope, Location, NodeRef, Snapshot, ZoomLevel } from "../bindings.ts";
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
-import { INDEXING, scenarios, type Scenario } from "./fixture.ts";
+import { INDEXING, SMALL_MODULE, SMALL_UNIT, scenarios, type Scenario } from "./fixture.ts";
 
 export { scenarios };
+
+/** The five zoom levels, coarse to fine. */
+const LEVELS: ZoomLevel[] = ["systems", "modules", "files", "symbols", "code"];
+/** Half the width of the ground the fake camera sees at each level, cells. */
+const SPAN = [400, 100, 30, 8, 3];
+/** Most places the mock's history keeps each way, as Rust does. */
+const HISTORY_CAP = 200;
+
+/** A visited place in the mock's history. */
+interface Place {
+  location: Location;
+  camera: CameraSummary;
+  selection: Snapshot["selection"];
+}
+
+const refused = (message: string) => new ApiFailure({ code: "refused", message: `mock: ${message}` });
+
+/** The fake camera looking down at `centre` at `level`. */
+function cameraAt(centre: [number, number], level: ZoomLevel, heading: number): CameraSummary {
+  const s = SPAN[LEVELS.indexOf(level)];
+  const [x, y] = centre;
+  return {
+    centre: [x, y],
+    heading,
+    tilt: 0,
+    frame: [
+      [x - s, y - s],
+      [x + s, y - s],
+      [x + s, y + s],
+      [x - s, y + s],
+    ],
+  };
+}
 
 export function createMockBackend(
   name: string | Scenario = "small",
@@ -35,6 +68,9 @@ export function createMockBackend(
   // One backend can serve several stores (webviews); it has no webview
   // labels, so unlike Rust it cannot replace a reloaded webview's stream.
   const subscribers = new Set<(envelope: Envelope) => void>();
+  // The mock's view history (#129).
+  const back: Place[] = [];
+  const forward: Place[] = [];
 
   const current = (): Snapshot => state;
 
@@ -111,5 +147,115 @@ export function createMockBackend(
       publish({ type: "indexChanged", index: { ...INDEXING } });
       publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null, done: files } });
     },
+    // Navigation (#129): no flight; the fake location and camera move at
+    // once, and the history works like Rust's.
+    async flyTo(target) {
+      const node = find(target.node);
+      await navigate(node, target.level ?? natural(node));
+    },
+    async jumpToLevel(level) {
+      requireRepo();
+      await navigateTo({ ...current().location, level }, current().camera.centre as [number, number], level);
+    },
+    async goUp() {
+      requireRepo();
+      const i = LEVELS.indexOf(current().location.level);
+      if (i > 0) await this.jumpToLevel(LEVELS[i - 1]);
+    },
+    async zoomInto(id) {
+      const node = find(id);
+      const deep = node.kind === "file" && LEVELS.indexOf(current().location.level) >= LEVELS.indexOf("symbols");
+      await navigate(node, deep ? "code" : natural(node));
+    },
+    async fitAll() {
+      await navigateTo({ ...current().location, level: "systems" }, [0, 0], "systems");
+    },
+    async setHeading(heading) {
+      if (!Number.isFinite(heading)) throw refused("the heading is not a number");
+      const loc = current().location;
+      record();
+      await moveTo(loc, { ...current().camera, heading });
+    },
+    async panTo(centre) {
+      if (!centre.every(Number.isFinite)) throw refused("the centre is not a number");
+      const cam = current().camera;
+      await moveTo(current().location, cameraAt(centre, current().location.level, cam.heading as number));
+    },
+    async historyBack() {
+      await step(back, forward);
+    },
+    async historyForward() {
+      await step(forward, back);
+    },
   };
+
+  // Navigation helpers.
+
+  function requireRepo() {
+    if (current().repo == null) {
+      throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+    }
+  }
+
+  function find(id: string): NodeRef {
+    requireRepo();
+    const node = [SMALL_UNIT, SMALL_MODULE, ...scenario.nodes].find((n) => n.id === id);
+    if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
+    return node;
+  }
+
+  function natural(node: NodeRef): ZoomLevel {
+    return node.kind === "unit" ? "modules" : node.kind === "module" ? "files" : "symbols";
+  }
+
+  /** A file sits at a fixed spot; its unit and module around it. */
+  function spot(node: NodeRef): [number, number] {
+    const i = scenario.nodes.indexOf(node);
+    return i < 0 ? [0, 0] : [10 * (i + 1), -10 * (i + 1)];
+  }
+
+  function navigate(node: NodeRef, level: ZoomLevel) {
+    const location: Location = {
+      level,
+      unit: SMALL_UNIT,
+      module: node.kind === "unit" ? null : SMALL_MODULE,
+      file: node.kind === "file" ? node : null,
+      symbol: null,
+    };
+    return navigateTo(location, spot(node), level);
+  }
+
+  function here(): Place {
+    const s = current();
+    return { location: s.location, camera: s.camera, selection: s.selection };
+  }
+
+  /** The place now goes on the back list; a new place clears forward. */
+  function record() {
+    back.push(here());
+    if (back.length > HISTORY_CAP) back.shift();
+    forward.length = 0;
+  }
+
+  async function navigateTo(location: Location, centre: [number, number], level: ZoomLevel) {
+    const camera = cameraAt(centre, level, current().camera.heading as number);
+    if (JSON.stringify(here()) === JSON.stringify({ ...here(), location, camera })) return;
+    record();
+    await moveTo(location, camera);
+  }
+
+  async function moveTo(location: Location, camera: CameraSummary) {
+    await change("location", location, { type: "locationChanged", location });
+    await change("camera", camera, { type: "cameraChanged", camera });
+  }
+
+  async function step(from: Place[], to: Place[]) {
+    const place = from.pop();
+    if (!place) return;
+    to.push(here());
+    if (to.length > HISTORY_CAP) to.shift();
+    await moveTo(place.location, place.camera);
+    const selection = place.selection ?? null;
+    await change("selection", selection, { type: "selectionChanged", selection });
+  }
 }

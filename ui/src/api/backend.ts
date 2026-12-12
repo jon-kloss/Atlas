@@ -6,7 +6,17 @@
 // Kept free of enums and parameter properties so Node's test runner can load
 // it (type stripping only).
 
-import type { ApiError, Envelope, LensId, MapMode, NodeId, Snapshot, Theme } from "./bindings.ts";
+import type {
+  ApiError,
+  Envelope,
+  LensId,
+  MapMode,
+  NavTarget,
+  NodeId,
+  Snapshot,
+  Theme,
+  ZoomLevel,
+} from "./bindings.ts";
 
 /** A command that came back with an `ApiError`. */
 export class ApiFailure extends Error {
@@ -41,6 +51,25 @@ export interface ApiBackend {
   openRepository(path: string): Promise<void>;
   /** Indexes the open repository again; `noRepository` when none is. */
   rebuildIndex(): Promise<void>;
+  // Navigation (#129). Each resolves once the move started; the camera
+  // flies and the change arrives as `cameraChanged` and `locationChanged`.
+  /** Flies to a node; `notFound` for an unknown one. */
+  flyTo(target: NavTarget): Promise<void>;
+  /** Flies to the framing of a zoom level around the centre of the view. */
+  jumpToLevel(level: ZoomLevel): Promise<void>;
+  /** Up one zoom level; nothing at the top. */
+  goUp(): Promise<void>;
+  /** Zooms into a node: one level deeper; a symbol to its file at Code. */
+  zoomInto(node: NodeId): Promise<void>;
+  /** Frames everything. */
+  fitAll(): Promise<void>;
+  /** Turns to `heading`, radians clockwise from north, in one flight. */
+  setHeading(heading: number): Promise<void>;
+  /** Moves the centre of the view to a ground point at once. */
+  panTo(centre: [number, number]): Promise<void>;
+  /** Back and forward through the places visited; nothing at either end. */
+  historyBack(): Promise<void>;
+  historyForward(): Promise<void>;
 }
 
 /** Unwraps a generated command result: data, or throws `ApiFailure`. */

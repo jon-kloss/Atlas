@@ -26,6 +26,8 @@ pub enum SessionCommand {
         label: String,
     },
     RebuildIndex,
+    /// Navigation (#129): applied with the camera on the main thread.
+    Nav(crate::nav::NavCommand),
 }
 
 /// A command and where its answer goes.

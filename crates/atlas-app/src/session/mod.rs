@@ -21,7 +21,14 @@ mod tests;
 
 use std::sync::mpsc::Receiver;
 
-use atlas_api::{ApiError, ApiEvent, CameraSummary, ErrorCode, NodeId, NodeRef, Theme};
+use std::sync::Arc;
+
+use atlas_api::{
+    ApiError, ApiEvent, CameraSummary, ErrorCode, Location, NodeId, NodeKind, NodeRef, Theme,
+};
+
+use crate::nav::locate::Located;
+use crate::nav::{NavCtx, Navigator};
 
 use crate::api::EventHub;
 pub use camera::{CameraThrottle, MAX_CAMERA_HZ};
@@ -34,6 +41,12 @@ pub use state::SessionState;
 /// a malformed id answers `noRepository`.
 pub trait NodeLookup: Send {
     fn node(&self, id: &NodeId) -> Result<NodeRef, ApiError>;
+
+    /// The file that holds a symbol (#129: navigation frames a symbol's
+    /// file). `Ok(None)` for an id that is not a symbol of a known file.
+    fn file_of(&self, id: &NodeId) -> Result<Option<atlas_core::NodeId>, ApiError> {
+        self.node(id).map(|_| None)
+    }
 }
 
 /// The lookup while no repository is open: every id fails.
@@ -77,6 +90,11 @@ pub struct Session {
     published: u64,
     /// Repository requests for the shell, in order.
     repo_requests: Vec<RepoRequest>,
+    /// Navigation: flights, history, the laid-out city (#129).
+    nav: Navigator,
+    /// What the last location was computed from, so a still camera costs
+    /// nothing.
+    located: Option<(Located, atlas_api::ZoomLevel)>,
 }
 
 impl Session {
@@ -100,6 +118,8 @@ impl Session {
             backlog: false,
             published: 0,
             repo_requests: Vec::new(),
+            nav: Navigator::default(),
+            located: None,
         };
         (session, handle)
     }
@@ -140,6 +160,8 @@ impl Session {
 
     pub fn set_lookup(&mut self, lookup: Box<dyn NodeLookup>) {
         self.lookup = lookup;
+        // Names may now resolve.
+        self.relocate();
     }
 
     /// Requests for the shell queued by the last drains, oldest first.
@@ -171,10 +193,116 @@ impl Session {
         }
     }
 
-    /// Applies the queued commands, at most [`MAX_COMMANDS_PER_FRAME`],
-    /// publishes their events and answers them. Returns whether any state
-    /// changed (the frame loop marks itself dirty). Never waits.
+    /// Navigation's state (#129).
+    pub fn nav(&self) -> &Navigator {
+        &self.nav
+    }
+
+    /// Navigation's state, for the shell to give it the city and the scene.
+    pub fn nav_mut(&mut self) -> &mut Navigator {
+        &mut self.nav
+    }
+
+    /// The node id of the current selection.
+    fn selected(&self) -> Option<NodeId> {
+        self.state
+            .snapshot()
+            .selection
+            .as_ref()
+            .map(|n| n.id.clone())
+    }
+
+    /// [`Session::drain_with`] without the camera: navigation commands
+    /// answer `busy`.
     pub fn drain(&mut self) -> bool {
+        self.drain_with(None)
+    }
+
+    /// The user moved the camera (`before` is the camera before that
+    /// input): any flight stops at once.
+    pub fn nav_user_moved(&mut self, before: &atlas_render::MapCamera, now_ms: f64) {
+        let sel = self.selected();
+        self.nav.user_moved(before, now_ms, sel);
+    }
+
+    /// One frame of navigation, before drawing: advances a flight into the
+    /// camera, records places, and publishes `locationChanged` when the
+    /// zoom level or what lies under the centre changed. Returns whether
+    /// the flight moved the camera.
+    pub fn nav_frame(&mut self, ctx: &mut NavCtx<'_>) -> bool {
+        let sel = self.selected();
+        let moved = self.nav.frame(ctx, sel);
+        self.update_location(ctx);
+        moved
+    }
+
+    /// Recomputes the location for the camera in `ctx` and publishes it
+    /// if it changed. Node names are looked up only when the nodes change.
+    pub fn update_location(&mut self, ctx: &NavCtx<'_>) {
+        let level = crate::nav::level::to_api(self.nav.level(ctx.camera, ctx.map_level));
+        let located = self.nav.locate(ctx.camera, ctx.view);
+        if self.located == Some((located, level)) {
+            return;
+        }
+        self.located = Some((located, level));
+        let location = self.location(located, level);
+        let event = self.state.set_location(location);
+        self.publish(event);
+    }
+
+    /// The interface's names for the located nodes: from the open graph,
+    /// else (a district or module the layout made up) from the layout.
+    fn location(&self, l: Located, level: atlas_api::ZoomLevel) -> Location {
+        let world = self.nav.world();
+        let named = |id: Option<atlas_core::NodeId>, kind: NodeKind| -> Option<NodeRef> {
+            let id = id?;
+            let api = NodeId::from(id);
+            if let Ok(node) = self.lookup.node(&api) {
+                return Some(node);
+            }
+            let name = world.and_then(|w| w.name(id))?.to_owned();
+            Some(NodeRef {
+                id: api,
+                kind,
+                name,
+                path: None,
+            })
+        };
+        let file = named(l.file, NodeKind::File);
+        let module = named(l.module, NodeKind::Module).or_else(|| {
+            // A module the layout derived from a folder: name it after the
+            // folder of its file.
+            let dir = file.as_ref()?.path.as_ref()?.rsplit_once('/')?.0.to_owned();
+            Some(NodeRef {
+                id: NodeId::from(l.module?),
+                kind: NodeKind::Module,
+                name: dir.rsplit('/').next().unwrap_or(&dir).to_owned(),
+                path: Some(dir),
+            })
+        });
+        Location {
+            level,
+            unit: named(l.unit, NodeKind::Unit),
+            module,
+            file,
+            // Needs symbol ids from picking (see the story's risks): empty
+            // in M1.
+            symbol: None,
+        }
+    }
+
+    /// Forgets the location so the next frame publishes it afresh (the
+    /// lookup or the city changed).
+    pub fn relocate(&mut self) {
+        self.located = None;
+    }
+
+    /// Applies the queued commands, at most [`MAX_COMMANDS_PER_FRAME`],
+    /// publishes their events and answers them. Navigation commands need
+    /// `nav` (the camera and the visible map area); without it they answer
+    /// `busy`. Returns whether any state changed (the frame loop marks
+    /// itself dirty). Never waits.
+    pub fn drain_with(&mut self, mut nav: Option<&mut NavCtx<'_>>) -> bool {
         let mut changed = false;
         let mut taken = 0;
         self.backlog = false;
@@ -183,7 +311,7 @@ impl Session {
                 return changed;
             };
             taken += 1;
-            let result = self.apply(command);
+            let result = self.apply(command, nav.as_deref_mut());
             changed |= matches!(result, Ok(true));
             // The caller may have timed out and gone: nothing to do then.
             let _ = reply.send(result.map(|_| ()));
@@ -192,13 +320,32 @@ impl Session {
         changed
     }
 
-    fn apply(&mut self, command: SessionCommand) -> Result<bool, ApiError> {
+    fn apply(
+        &mut self,
+        command: SessionCommand,
+        nav: Option<&mut NavCtx<'_>>,
+    ) -> Result<bool, ApiError> {
         let event = match command {
             SessionCommand::Select(id) => {
                 let node = self.lookup.node(&id)?;
-                self.state.set_selection(Some(node))
+                self.select(Some(node), nav)
             }
-            SessionCommand::ClearSelection => self.state.set_selection(None),
+            SessionCommand::ClearSelection => self.select(None, nav),
+            SessionCommand::Nav(command) => {
+                let Some(ctx) = nav else {
+                    return Err(ApiError::new(ErrorCode::Busy, "the map is not ready"));
+                };
+                let sel = self.selected();
+                let outcome = self.nav.command(&command, ctx, sel, &*self.lookup)?;
+                if let Some(restore) = outcome.restore_selection {
+                    // A history step: the place's selection comes back, if
+                    // its node still exists; it is not a new place.
+                    let node = restore.and_then(|id| self.lookup.node(&id).ok());
+                    let event = self.state.set_selection(node);
+                    self.publish(event);
+                }
+                return Ok(true);
+            }
             SessionCommand::SetLens(lens) => self.state.set_lens(lens),
             SessionCommand::SetMode(mode) => self.state.set_mode(mode),
             SessionCommand::SetTheme(theme) => self.state.set_theme(theme),
@@ -231,6 +378,25 @@ impl Session {
         Ok(self.publish(event))
     }
 
+    /// Sets the selection; a change is a new place in the view history.
+    fn select(&mut self, node: Option<NodeRef>, nav: Option<&mut NavCtx<'_>>) -> Option<ApiEvent> {
+        let before = self.selected();
+        let event = self.state.set_selection(node);
+        if event.is_some()
+            && let Some(ctx) = nav
+        {
+            let after = self.selected();
+            self.nav.selection_changed(ctx.camera, before, after);
+        }
+        event
+    }
+
+    /// The laid-out city changed: navigation uses it from now on.
+    pub fn set_nav_world(&mut self, world: Arc<crate::nav::world::NavWorld>) {
+        self.nav.set_world(world);
+        self.relocate();
+    }
+
     /// [`Session::camera`] with the summary of the map camera.
     pub fn map_camera(&mut self, camera: &atlas_render::MapCamera, now_ms: f64) {
         self.camera(camera::summary(camera), now_ms);
@@ -255,10 +421,10 @@ impl Session {
     }
 
     /// A camera change is held back by the rate limit, or commands are
-    /// still queued: the event loop must come back for them. Clears by
-    /// itself once the camera is still and the queue is empty, so it never
-    /// keeps an idle app drawing.
+    /// still queued, or a flight runs: the event loop must come back for
+    /// them. Clears by itself once the camera is still, no flight runs and
+    /// the queue is empty, so it never keeps an idle app drawing.
     pub fn wants_frame(&self) -> bool {
-        self.camera.pending() || self.backlog
+        self.camera.pending() || self.backlog || self.nav.flying()
     }
 }

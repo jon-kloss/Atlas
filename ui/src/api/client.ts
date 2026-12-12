@@ -3,7 +3,16 @@
 // on first use. The mock is loaded with a dynamic import, so it is its own
 // chunk and never loads inside the shell.
 
-import type { Envelope, LensId, MapMode, NodeId, Snapshot, Theme } from "./bindings.ts";
+import type {
+  Envelope,
+  LensId,
+  MapMode,
+  NavTarget,
+  NodeId,
+  Snapshot,
+  Theme,
+  ZoomLevel,
+} from "./bindings.ts";
 import type { ApiBackend } from "./backend.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
@@ -19,11 +28,13 @@ export type {
   LensId,
   Location,
   MapMode,
+  NavTarget,
   NodeId,
   NodeRef,
   RepoInfo,
   Snapshot,
   Theme,
+  ZoomLevel,
 } from "./bindings.ts";
 export { ApiFailure } from "./backend.ts";
 
@@ -52,6 +63,20 @@ export interface Api {
    */
   openRepository(path: string): Promise<void>;
   rebuildIndex(): Promise<void>;
+  /**
+   * Navigation (#129): the breadcrumb, zoom ladder, minimap and keys call
+   * these. Each resolves once the move started; the store follows the
+   * `cameraChanged` and `locationChanged` events.
+   */
+  flyTo(target: NavTarget): Promise<void>;
+  jumpToLevel(level: ZoomLevel): Promise<void>;
+  goUp(): Promise<void>;
+  zoomInto(node: NodeId): Promise<void>;
+  fitAll(): Promise<void>;
+  setHeading(heading: number): Promise<void>;
+  panTo(centre: [number, number]): Promise<void>;
+  historyBack(): Promise<void>;
+  historyForward(): Promise<void>;
 }
 
 async function load(): Promise<ApiBackend> {
@@ -81,6 +106,15 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setTheme: async (theme) => (await backend).setTheme(theme),
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
+    flyTo: async (target) => (await backend).flyTo(target),
+    jumpToLevel: async (level) => (await backend).jumpToLevel(level),
+    goUp: async () => (await backend).goUp(),
+    zoomInto: async (node) => (await backend).zoomInto(node),
+    fitAll: async () => (await backend).fitAll(),
+    setHeading: async (heading) => (await backend).setHeading(heading),
+    panTo: async (centre) => (await backend).panTo(centre),
+    historyBack: async () => (await backend).historyBack(),
+    historyForward: async () => (await backend).historyForward(),
   };
 }
 
@@ -104,4 +138,13 @@ export const api: Api = createApi({
   setTheme: async (theme) => (await backend()).setTheme(theme),
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
+  flyTo: async (target) => (await backend()).flyTo(target),
+  jumpToLevel: async (level) => (await backend()).jumpToLevel(level),
+  goUp: async () => (await backend()).goUp(),
+  zoomInto: async (node) => (await backend()).zoomInto(node),
+  fitAll: async () => (await backend()).fitAll(),
+  setHeading: async (heading) => (await backend()).setHeading(heading),
+  panTo: async (centre) => (await backend()).panTo(centre),
+  historyBack: async () => (await backend()).historyBack(),
+  historyForward: async () => (await backend()).historyForward(),
 });
