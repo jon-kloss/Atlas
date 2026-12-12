@@ -9,9 +9,9 @@
 mod common;
 
 use atlas_render::{
-    BatchFade, BlockInstance, BlockRole, BuildingBatch, BuildingInstance, MapCamera, MapStyle,
-    NIGHT_GROUND_SRGB, PLOT_INSET, PhysicalSize, Projection, RenderError, RenderTarget, Renderer,
-    RendererOptions, Shape, ThemeId, pack_rgba,
+    BatchFade, BlockInstance, BlockRole, Bloom, BuildingBatch, BuildingInstance, MapCamera,
+    MapStyle, NIGHT_GROUND_SRGB, PLOT_INSET, PhysicalSize, Projection, RenderError, RenderQuality,
+    RenderTarget, Renderer, RendererOptions, Shape, ThemeId, pack_rgba,
 };
 use glam::{DVec2, DVec3};
 
@@ -150,6 +150,12 @@ fn height_shows_as_shade_on_the_footprint() {
     let Some(mut r) = renderer_or_skip() else {
         return;
     };
+    // Footprint edges are found where the ground ends: without Night's
+    // bloom (#114), which glows onto the ground around the borders.
+    r.set_quality(RenderQuality {
+        bloom: Bloom::Off,
+        ..r.requested_quality()
+    });
     r.set_flat(1.0);
     let (tall, short) = (40.0f32, 4.0f32);
     let buildings = [

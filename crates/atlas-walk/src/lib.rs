@@ -208,6 +208,51 @@ struct Ctx {
     skip_dirs: Arc<[String]>,
     rules: Arc<WalkRules>,
     skipped: Arc<AtomicU64>,
+    /// For [`walk_paths`]: the only paths the walk enters or lists.
+    scope: Option<Arc<Scope>>,
+}
+
+/// The part of the tree a [`walk_paths`] call covers, relative to the root.
+struct Scope {
+    targets: HashSet<PathBuf>,
+    /// Every folder above a target, the root (empty path) included.
+    above: HashSet<PathBuf>,
+}
+
+impl Scope {
+    fn new(targets: &[PathBuf]) -> Scope {
+        let mut above = HashSet::new();
+        for t in targets {
+            let mut cur = t.parent();
+            while let Some(p) = cur {
+                if !above.insert(p.to_path_buf()) {
+                    break;
+                }
+                cur = p.parent();
+            }
+        }
+        Scope {
+            targets: targets.iter().cloned().collect(),
+            above,
+        }
+    }
+
+    /// Whether `rel` is a target or lies below one.
+    fn under_target(&self, rel: &Path) -> bool {
+        rel.ancestors().any(|a| self.targets.contains(a))
+    }
+
+    /// Whether the walk goes into or lists `rel`: a target, anything under
+    /// one, a folder above one, or the `.gitattributes` file of such a
+    /// folder (the second pass needs every file that applies to a target).
+    fn admits(&self, rel: &Path, is_dir: bool) -> bool {
+        if self.under_target(rel) || (is_dir && self.above.contains(rel)) {
+            return true;
+        }
+        !is_dir
+            && rel.file_name() == Some(std::ffi::OsStr::new(".gitattributes"))
+            && self.above.contains(rel.parent().unwrap_or(Path::new("")))
+    }
 }
 
 /// How many folder links may be followed one inside another.
@@ -233,6 +278,27 @@ impl Drop for Collector {
 /// Walk `opts.root`. Never panics on odd names or unreadable files: those are
 /// counted and listed in `errors`.
 pub fn walk(opts: &WalkOptions) -> WalkResult {
+    walk_scoped(opts, None)
+}
+
+/// The walk of `opts.root` restricted to `targets` (paths relative to the
+/// root, files or folders, existing or not): the result lists exactly the
+/// files a full [`walk`] lists at or under a target, with the same entries,
+/// plus the `.gitattributes` files of the folders above each target. Used
+/// to bring an index up to date after a watcher batch (story #82).
+///
+/// The same rules apply as in a full walk: `.gitignore` files of the folders
+/// on the way down, [`WalkRules`], classification and `.gitattributes`. Two
+/// things depend on files outside the targets and are not exact here:
+/// entries reached through symlinks (a link is settled against every file
+/// the walk lists) and `vendored_dirs` and `submodule_roots`, which only
+/// cover the folders entered. Callers walk everything when a link is
+/// involved. An empty `targets` lists nothing.
+pub fn walk_paths(opts: &WalkOptions, targets: &[PathBuf]) -> WalkResult {
+    walk_scoped(opts, Some(Arc::new(Scope::new(targets))))
+}
+
+fn walk_scoped(opts: &WalkOptions, scope: Option<Arc<Scope>>) -> WalkResult {
     let started = Instant::now();
     let root = opts.root.clone();
     let skipped = Arc::new(AtomicU64::new(0));
@@ -256,6 +322,7 @@ pub fn walk(opts: &WalkOptions) -> WalkResult {
         skip_dirs: opts.skip_dirs.clone().into(),
         rules,
         skipped: Arc::clone(&skipped),
+        scope,
     });
 
     let mut builder = walk_builder(&ctx, &root);
@@ -392,6 +459,8 @@ fn remember_vendored(local: &mut Local, root: &Path, dir: &Path, skip_dirs: &[St
 fn walk_builder(ctx: &Arc<Ctx>, root: &Path) -> WalkBuilder {
     let rules = Arc::clone(&ctx.rules);
     let skipped = Arc::clone(&ctx.skipped);
+    let scope = ctx.scope.clone();
+    let walk_root = ctx.root.clone();
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(false) // keep dotfiles
@@ -406,6 +475,12 @@ fn walk_builder(ctx: &Arc<Ctx>, root: &Path) -> WalkBuilder {
                 return true;
             }
             let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+            if let Some(sc) = &scope {
+                let rel = e.path().strip_prefix(&walk_root).unwrap_or(e.path());
+                if !sc.admits(rel, is_dir) {
+                    return false;
+                }
+            }
             let hit = rules.is_pruned_path(e.path(), is_dir);
             if hit {
                 skipped.fetch_add(1, AtomicOrdering::Relaxed);
