@@ -291,7 +291,9 @@ fn stages_land_in_order_while_frames_keep_coming() {
     let (_tmp, root, cache) = dirs();
     let fake = Fake::new(40, 150);
     let mut m = open(&root, &cache, fake.clone());
-    m.until(LIMIT, |m| !m.ready.is_empty());
+    m.until(LIMIT, |m| {
+        !m.ready.is_empty() && m.phase() == Some(IndexPhase::Ready)
+    });
     // Ground, plots and buildings before the measured city.
     let pos = |s| m.stages.iter().position(|&x| x == s);
     let (g, p, b, me) = (
@@ -343,7 +345,9 @@ fn a_second_open_is_warm_and_does_not_index() {
     assert!(m.repo.session.shutdown(SHUTDOWN_LIMIT));
 
     let mut m = open(&root, &cache, fake.clone());
-    m.until(LIMIT, |m| !m.ready.is_empty());
+    m.until(LIMIT, |m| {
+        !m.ready.is_empty() && m.phase() == Some(IndexPhase::Ready)
+    });
     let t = &m.ready[0];
     assert_eq!(t.mode, OpenMode::Warm);
     assert_eq!(t.files_parsed, 0);
@@ -392,7 +396,9 @@ fn an_error_keeps_the_scene_and_rebuild_starts_again() {
     // The index on disk is still the last good one: a warm start works.
     fake.set_fail(None);
     m.repo.session.rebuild();
-    m.until(LIMIT, |m| m.ready.len() == 2);
+    m.until(LIMIT, |m| {
+        m.ready.len() == 2 && m.phase() == Some(IndexPhase::Ready)
+    });
     assert_eq!(m.phase(), Some(IndexPhase::Ready));
     assert_eq!(fake.runs.load(Ordering::SeqCst), 3);
 }
@@ -744,7 +750,9 @@ fn open_with_live(files: usize) -> (tempfile::TempDir, PathBuf, PathBuf, Main, A
         Fake::new(files, 0),
         Arc::new(Starter(ctl.clone())),
     );
-    m.until(LIMIT, |m| m.live.iter().any(|l| l.on));
+    m.until(LIMIT, |m| {
+        m.live.iter().any(|l| l.on) && m.phase() == Some(IndexPhase::Ready)
+    });
     (tmp, root, cache, m, ctl)
 }
 
@@ -880,7 +888,11 @@ fn the_phase_goes_updating_and_back_while_frames_keep_coming() {
     assert_eq!(phases, [IndexPhase::Updating, IndexPhase::Ready]);
     // The counts of the ready index stay through the update.
     assert_eq!(m.index[0].done, 9);
-    assert!(m.frames - frames > 20, "{} frames", m.frames - frames);
+    // Frames kept coming while the 400 ms update ran: the count depends on
+    // the runner (a loaded macOS runner drew 20), so only a floor of a few
+    // frames is asserted here; the gap and drain bounds below are what show
+    // the main thread never waited on the pipeline.
+    assert!(m.frames - frames >= 3, "{} frames", m.frames - frames);
     assert!(m.max_drain_ms < 50.0, "a drain took {} ms", m.max_drain_ms);
     assert!(m.max_gap_ms < 250.0, "a frame gap of {} ms", m.max_gap_ms);
 
@@ -945,7 +957,9 @@ fn a_live_index_that_cannot_start_leaves_the_app_working() {
     *ctl.refuse.lock().unwrap() = Some("too many watched folders".into());
     let fake = Fake::new(6, 0);
     let mut m = open_live(&root, &cache, fake.clone(), Arc::new(Starter(ctl.clone())));
-    m.until(LIMIT, |m| m.live.iter().any(|l| !l.on));
+    m.until(LIMIT, |m| {
+        m.live.iter().any(|l| !l.on) && m.phase() == Some(IndexPhase::Ready)
+    });
     let off = m.live.last().unwrap();
     assert!(
         off.reason
@@ -957,7 +971,9 @@ fn a_live_index_that_cannot_start_leaves_the_app_working() {
     // Rebuild is the manual refresh, and it can start live updates again.
     *ctl.refuse.lock().unwrap() = None;
     m.repo.session.rebuild();
-    m.until(LIMIT, |m| m.live.last().is_some_and(|l| l.on));
+    m.until(LIMIT, |m| {
+        m.live.last().is_some_and(|l| l.on) && m.phase() == Some(IndexPhase::Ready)
+    });
     assert_eq!(fake.runs.load(Ordering::SeqCst), 2);
     assert_eq!(m.phase(), Some(IndexPhase::Ready));
 }
