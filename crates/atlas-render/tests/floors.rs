@@ -104,14 +104,13 @@ fn coloured(
     strip: u32,
     distance: f64,
 ) -> (MapCamera, Vec<BuildingBatch>) {
-    let grey = color;
     let buffer = renderer.upload_instances(&[BuildingInstance {
         local_xy: [0.0, 0.0],
         footprint: FOOTPRINT,
         height_a: HEIGHT,
         height_b: HEIGHT,
-        color_a: grey,
-        color_b: grey,
+        color_a: color,
+        color_b: color,
         flags: BuildingInstance::flags_for(shape, 0),
         strip,
         id: 1,
@@ -306,7 +305,8 @@ fn band_lines_keep_their_contrast_on_the_unlit_wall_in_both_themes() {
                     theme.id,
                     band - line
                 );
-                if ratio > max_ratio || band - line < MIN_STEP {
+                // Written so a NaN ratio (a black band) fails too.
+                if ratio.is_nan() || ratio > max_ratio || band - line < MIN_STEP {
                     failures.push(format!(
                         "{:?} #{r:02X}{g:02X}{b:02X} at {v}: ratio {ratio:.2} (max {max_ratio}), step {:.1} (min {MIN_STEP})",
                         theme.id,
