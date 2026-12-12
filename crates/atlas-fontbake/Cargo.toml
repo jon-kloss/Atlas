@@ -1,0 +1,32 @@
+[package]
+name = "atlas-fontbake"
+description = "Developer tool: bake the multi-channel signed distance field text atlases the renderer draws labels from."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Desktop-only developer tool, not a dependency of anything (#110). Its
+# output, `crates/atlas-render/assets/text/`, is committed; run it again only
+# when the fonts, the glyph set or the bake settings change.
+[lib]
+name = "atlas_fontbake"
+path = "src/lib.rs"
+
+[[bin]]
+name = "atlas-fontbake"
+path = "src/main.rs"
+
+# ttf-parser 0.25.1 comes through fdsm-ttf-parser and is used through its
+# re-export: it is unmaintained (RUSTSEC-2026-0192) and fdsm-ttf-parser
+# 0.2.0 needs it. Desktop developer tool only.
+[dependencies]
+fdsm = "0.8.0"
+fdsm-ttf-parser = "0.2.0"
+image = { version = "0.25.6", default-features = false }
+nalgebra = "0.34.1"
+png = "0.18.1"
+
+[lints]
+workspace = true

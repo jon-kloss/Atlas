@@ -25,3 +25,14 @@ opt-level = 3
 
 [profile.dev.package.atlas-scene]
 opt-level = 3
+
+# The text atlas bake (#110) runs twice per font in `cargo test`; optimise
+# the distance field generation so the test takes seconds, not minutes.
+[profile.dev.package.atlas-fontbake]
+opt-level = 3
+
+[profile.dev.package.fdsm]
+opt-level = 3
+
+[profile.dev.package.nalgebra]
+opt-level = 3
