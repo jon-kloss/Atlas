@@ -19,8 +19,8 @@ mod common;
 use atlas_render::synthetic::synthetic_scene;
 use atlas_render::{
     BatchFade, BlockInstance, BlockRole, BuildingBatch, BuildingInstance, MapCamera, MapRenderer,
-    NIGHT_GROUND_SRGB, PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions, Shape,
-    pack_rgba,
+    NIGHT_GROUND_SRGB, PhysicalSize, Projection, RenderError, RenderTarget, Renderer,
+    RendererOptions, Shape, pack_rgba,
 };
 use atlas_scene::{Caps, DEFAULT_FRAMES, ZoomLevel, poses};
 use glam::{DVec2, DVec3};
@@ -29,6 +29,13 @@ const W: u32 = 128;
 const H: u32 = 128;
 const SEED: u64 = 0x5EED;
 const FRAME_MS: f64 = 1000.0 / 60.0;
+
+thread_local! {
+    /// Projection of the cameras a test builds (the 2D map test sets it).
+    static PROJECTION: std::cell::Cell<Projection> = const {
+        std::cell::Cell::new(Projection::Perspective)
+    };
+}
 
 fn renderer_or_skip(w: u32, h: u32) -> Option<Renderer> {
     match Renderer::new_blocking(
@@ -54,6 +61,7 @@ fn camera(target: DVec2, distance: f64, heading: f64, tilt: f64, w: u32, h: u32)
         distance,
         heading,
         tilt,
+        projection: PROJECTION.with(|p| p.get()),
         ..MapCamera::default()
     };
     c.set_viewport(w, h);
@@ -505,4 +513,29 @@ fn fades_start_at_the_draw_time_after_an_idle_spell() {
         .any(|b| matches!(b.fade, BatchFade::In(t) if t > 0.0 && t < 0.2));
     assert!(running, "the fades did not carry on from the draw time");
     assert!(map.needs_frame(now + 100.0, false));
+}
+
+/// The same cross-fade in the 2D map (#115): fades start while zooming,
+/// both forms are drawn within the caps, and they end and go idle.
+#[test]
+fn fades_work_in_the_2d_map() {
+    let _gpu = common::gpu_lock();
+    if renderer_or_skip(8, 8).is_none() {
+        return;
+    }
+    PROJECTION.with(|p| p.set(Projection::TopDown));
+    let (mut map, centre) = loaded_map(20_000);
+    let (mut now, fading) = fly(&mut map, centre, (3_000.0, 40.0), 60, 1_000.0);
+    assert!(fading > 0, "no frame faded in 2D");
+    let cam = camera(centre, 40.0, 0.3, 0.7, 2560, 1440);
+    assert_eq!(cam.projection, Projection::TopDown);
+    let stop = now;
+    while map.needs_frame(now, false) {
+        map.frame(&cam, now);
+        now += FRAME_MS;
+        assert!(now - stop < 1_000.0, "never went idle");
+    }
+    assert!(map.batches().iter().all(|b| b.fade == BatchFade::Solid));
+    PROJECTION.with(|p| p.set(Projection::Perspective));
+    println!("2D: {fading} frames faded");
 }

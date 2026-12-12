@@ -202,6 +202,8 @@ pub struct Renderer {
     lens_blend: f32,
     /// Facade floors, 0 off to 1 fully drawn (#107).
     floors_factor: f32,
+    /// 0 draws the 3D map, 1 the flat 2D map (SDD 17.4).
+    flat: f32,
     /// The look every frame is drawn in (#108).
     theme: crate::Theme,
     gpu_timer: Option<GpuTimer>,
@@ -275,6 +277,28 @@ impl Renderer {
         self.lens_blend
     }
 
+    /// How flat the map is drawn: 0.0 is the 3D map, 1.0 the 2D map, where
+    /// every building lies at its footprint and height shows as shade (SDD
+    /// 17.4). Between, during the transition, heights shrink and the shade
+    /// fades in. Pair 1.0 with [`Projection::TopDown`](crate::Projection);
+    /// [`ModeSwitch`](crate::ModeSwitch) drives both.
+    /// [`MapRenderer`](crate::MapRenderer) sets it from its clock on every frame
+    /// ([`Renderer::apply_animations`]); with it, use
+    /// [`Animations::set_flat`](crate::Animations::set_flat) or
+    /// [`Animations::start_flat`](crate::Animations::start_flat) instead.
+    pub fn set_flat(&mut self, flat: f32) {
+        self.flat = if flat.is_finite() {
+            flat.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+
+    #[must_use]
+    pub fn flat(&self) -> f32 {
+        self.flat
+    }
+
     /// How strongly facade floors are drawn: 0.0 not at all (zoom levels 1
     /// to 3, where the shader skips the floor lookup), 1.0 fully (Symbols
     /// and Code levels, SDD 4.2). Values between fade them in.
@@ -338,9 +362,10 @@ impl Renderer {
     }
 
     /// Takes the animated values for a frame sampled at `now_ms` from the
-    /// clock (today the lens blend).
+    /// clock: the lens blend and the 2D flatness.
     pub fn apply_animations(&mut self, animations: &crate::Animations, now_ms: f64) {
         self.set_lens_blend(animations.lens_blend(now_ms));
+        self.set_flat(animations.flat(now_ms));
     }
 }
 

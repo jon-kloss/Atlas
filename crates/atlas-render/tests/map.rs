@@ -567,3 +567,135 @@ fn zoom_level_follows_the_view_and_small_projects_skip_levels() {
         println!("{n} files: {levels:?}");
     }
 }
+
+/// In 2D the zoom level follows the view too (#115): zooming down over the
+/// 4,000-file city steps from Systems to Code and never back. From straight above no facade shows, so the Symbols to Code step
+/// measures the centre building's width instead.
+#[test]
+fn zoom_level_steps_down_to_code_in_2d() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let mut map = MapRenderer::new(renderer);
+    map.animations_mut().set_flat(1.0);
+    let built = synthetic_scene(4_000, SEED);
+    let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
+    let centre = DVec2::new(w * 0.5, -h * 0.5);
+    let mut now = 0.0;
+    for b in &built.batches {
+        map.apply(b, now).unwrap();
+        now += 16.0;
+    }
+    let top_down = |d: f64| MapCamera {
+        projection: atlas_render::Projection::TopDown,
+        ..camera(centre, d, 0.7, 0.6)
+    };
+    let far = w.max(h) * 50.0;
+    map.frame(&top_down(far), now);
+    assert_eq!(map.zoom_level(), Some(ZoomLevel::Systems));
+    let mut last = ZoomLevel::Systems;
+    let mut levels = vec![last];
+    for i in 0..=300 {
+        let t = f64::from(i) / 300.0;
+        now += 16.0;
+        map.frame(&top_down(far * (1.0 / far).powf(t)), now);
+        let z = map.zoom_level().unwrap();
+        assert!(z >= last, "{last:?} to {z:?}");
+        if z != last {
+            levels.push(z);
+        }
+        last = z;
+    }
+    for _ in 0..60 {
+        now += 16.0;
+        map.frame(&top_down(1.0), now);
+    }
+    println!("2D: {levels:?}, then {:?}", map.zoom_level());
+    assert_eq!(map.zoom_level(), Some(ZoomLevel::Code), "{levels:?}");
+    // Symbols may be passed over: in 2D both the Files to Symbols and the
+    // Symbols to Code steps measure the centre building's width (240 px,
+    // then 70% of the view height), so a wide building at the centre can
+    // meet both when the Files stay ends, and the level settles at Code.
+    for z in [ZoomLevel::Modules, ZoomLevel::Files] {
+        assert!(levels.contains(&z), "{levels:?}");
+    }
+}
+
+/// One switch between 3D and 2D at the same camera, at every zoom,
+/// changes the level at most once, and it then stays put: no flipping back
+/// and forth. Switching every frame is held to one change per 200 ms
+/// (decision 0031).
+#[test]
+fn switching_2d_and_3d_does_not_flip_the_level() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let mut map = MapRenderer::new(renderer);
+    let built = synthetic_scene(4_000, SEED);
+    let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
+    let centre = DVec2::new(w * 0.5, -h * 0.5);
+    let mut now = 0.0;
+    for b in &built.batches {
+        map.apply(b, now).unwrap();
+        now += 16.0;
+    }
+    let far = w.max(h) * 50.0;
+    let (mut switched, mut toggled) = (0, 0);
+    for i in 0..=40 {
+        let d = far * (1.0 / far).powf(f64::from(i) / 40.0);
+        let three = camera(centre, d, 0.7, 0.6);
+        let two = MapCamera {
+            projection: atlas_render::Projection::TopDown,
+            ..three
+        };
+        // Hold each mode for a second, three times over.
+        let mut run = |camera: &MapCamera, now: &mut f64| {
+            let start = map.zoom_level();
+            let mut changes = 0;
+            let mut last = start;
+            for _ in 0..60 {
+                *now += 16.0;
+                map.frame(camera, *now);
+                if map.zoom_level() != last {
+                    changes += 1;
+                    last = map.zoom_level();
+                }
+            }
+            (changes, last)
+        };
+        run(&three, &mut now);
+        let mut after = Vec::new();
+        for camera in [&two, &three, &two] {
+            let (changes, level) = run(camera, &mut now);
+            assert!(changes <= 1, "distance {d:.1}: {changes} changes");
+            switched += changes;
+            after.push(level);
+        }
+        // The same camera in the same mode lands on the same level.
+        let (_, back_in_3d) = run(&three, &mut now);
+        assert_eq!(after[0], after[2], "distance {d:.1}");
+        assert_eq!(after[1], back_in_3d, "distance {d:.1}");
+
+        // Every frame: held to the minimum stay.
+        let mut changes: Vec<f64> = Vec::new();
+        let mut last = map.zoom_level();
+        for k in 0..60 {
+            now += 16.0;
+            map.frame(if k % 2 == 0 { &two } else { &three }, now);
+            if map.zoom_level() != last {
+                changes.push(now);
+                last = map.zoom_level();
+            }
+        }
+        for pair in changes.windows(2) {
+            assert!(pair[1] - pair[0] >= 200.0, "distance {d:.1}: {changes:?}");
+        }
+        toggled = toggled.max(changes.len());
+    }
+    println!(
+        "level changes from single switches over 41 zooms: {switched}; \
+         most over 960 ms of switching every frame: {toggled}"
+    );
+}

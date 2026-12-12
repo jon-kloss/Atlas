@@ -8,7 +8,7 @@ use glam::DVec3;
 
 use super::Renderer;
 use super::buffers::{BufferId, lookup};
-use super::passes::scene::Drawn;
+use super::passes::scene::{Animated, Drawn};
 use super::passes::text::TextPass;
 use super::target::{AcquiredSurface, PresentFrame};
 use crate::camera::MapCamera;
@@ -236,8 +236,12 @@ impl Renderer {
             &self.queue,
             view_proj,
             camera.distance,
-            self.lens_blend,
-            self.floors_factor,
+            Animated {
+                lens_blend: self.lens_blend,
+                floors_factor: self.floors_factor,
+                flat: self.flat,
+                lift_scale: super::passes::scene::lift_scale(camera),
+            },
             self.encode_srgb,
             &self.theme,
         );
