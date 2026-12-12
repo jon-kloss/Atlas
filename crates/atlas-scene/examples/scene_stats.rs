@@ -13,9 +13,9 @@ use atlas_core::{FileKind, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPat
 use atlas_graph::{Graph, Load, NodeRow, Store};
 use atlas_layout::districts::{Grouping, UnitRef};
 use atlas_layout::model::{FileIn, Measure};
-use atlas_layout::{TileTree, plan_tree_named, survey};
+use atlas_layout::{plan_tree_named, survey};
 use atlas_scene::from_graph::{lens_values, names, scene_input};
-use atlas_scene::{LensId, SHAPE_COUNT, SceneData, Shape};
+use atlas_scene::{LensId, SceneData, Shape};
 
 fn synthetic(n: usize) -> Store {
     let mut store = Store::in_memory().expect("store");
@@ -157,8 +157,7 @@ fn main() {
 
     let t = Instant::now();
     let input = out.input();
-    let tree = TileTree::build(input.city, 64);
-    let data = SceneData::build(&input, tree);
+    let data = SceneData::build(&input, 64);
     println!("scene data      {:>9.1} ms", ms(t));
 
     println!(
@@ -168,15 +167,15 @@ fn main() {
         out.plots_without_file
     );
     for s in Shape::ALL {
-        println!("  {:?}: {}", s, data.buildings[s.index()].len());
+        let n: usize = (0..data.chunks.len() as u32)
+            .map(|c| data.buildings(c, s).len())
+            .sum();
+        println!("  {s:?}: {n}");
     }
-    let _ = SHAPE_COUNT;
+    let (m, d, r) = data.block_counts();
     println!(
-        "levels: {} buildings, {} module blocks, {} district blocks, {} region blocks",
-        data.building_count(),
-        data.module_blocks.len(),
-        data.district_blocks.len(),
-        data.region_blocks.len()
+        "levels: {} buildings, {m} module blocks, {d} district blocks, {r} region blocks",
+        data.building_count()
     );
     let city = &out.source.city;
     println!(

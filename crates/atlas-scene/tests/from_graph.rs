@@ -308,20 +308,21 @@ fn building_twice_is_identical() {
     assert_eq!(&a.source.files[..], &b.source.files[..]);
     assert_eq!(a.graph_ix, b.graph_ix);
     let build = |o: &atlas_scene::from_graph::OwnedSceneInput| {
-        let input = o.input();
-        let tree = atlas_scene::TileTree::build(input.city, 64);
-        atlas_scene::SceneData::build(&input, tree)
+        atlas_scene::SceneData::build(&o.input(), 64)
     };
     let (da, db) = (build(&a), build(&b));
     assert!(da.building_count() > 0);
-    for s in Shape::ALL {
-        let (x, y) = (&da.buildings[s.index()], &db.buildings[s.index()]);
-        assert_eq!(x.len(), y.len());
-        for (u, v) in x.iter().zip(y) {
-            assert_eq!(u.local_xy, v.local_xy);
-            assert_eq!(u.color, v.color);
-            assert_eq!((u.file, u.flags, u.shape), (v.file, v.flags, v.shape));
-            assert!((u.height - v.height).abs() <= f32::EPSILON * u.height.abs().max(1.0));
+    assert_eq!(da.chunks.len(), db.chunks.len());
+    for c in 0..da.chunks.len() as u32 {
+        for s in Shape::ALL {
+            let (x, y) = (da.buildings(c, s), db.buildings(c, s));
+            assert_eq!(x.len(), y.len());
+            for (u, v) in x.iter().zip(y) {
+                assert_eq!(u.local_xy, v.local_xy);
+                assert_eq!(u.color, v.color);
+                assert_eq!((u.file, u.flags, u.shape), (v.file, v.flags, v.shape));
+                assert!((u.height - v.height).abs() <= f32::EPSILON * u.height.abs().max(1.0));
+            }
         }
     }
 }
