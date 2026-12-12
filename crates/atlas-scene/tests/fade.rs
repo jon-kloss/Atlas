@@ -6,8 +6,8 @@
 mod common;
 
 use atlas_scene::{
-    BatchFade, BatchKind, Caps, DEFAULT_FRAMES, LodParams, SceneData, Selection, poses, select,
-    select_faded,
+    BatchFade, BatchKind, Caps, DEFAULT_FRAMES, FADE_RESERVE, FADE_WAIT_MS, FadeReserve, LodParams,
+    SceneData, Selection, poses, select, select_faded,
 };
 use common::{Cam, centre, million};
 use glam::DVec2;
@@ -145,15 +145,23 @@ fn zooming_in_fades_and_settles_within_200_ms() {
     println!("zoom in: {started} fades started, {popped} popped");
 }
 
+/// Decision 0035: with fades on, the target cut is the one `select`
+/// chooses against the caps less the fade reserve, so the steady scene
+/// never uses the reserve and the fades get it.
 #[test]
-fn the_target_cut_is_the_same_with_and_without_fades() {
+fn the_target_cut_is_select_less_the_fade_reserve() {
     let city = million();
     let scene = &city.scene;
     let lod = LodParams::default();
     let caps = Caps::default();
+    let steady = Caps {
+        instances: caps.instances - FADE_RESERVE.instances,
+        draw_calls: caps.draw_calls - FADE_RESERVE.draw_calls,
+    };
     let path = poses(city.extent, 1200);
     let mut prev_f: Option<Selection> = None;
     let mut prev_p: Option<Selection> = None;
+    let mut peak = 0;
     for (i, p) in path.iter().enumerate() {
         let view = Cam::new(DVec2::from(p.target), p.distance, p.heading, p.tilt).view();
         let f = select_faded(
@@ -164,14 +172,52 @@ fn the_target_cut_is_the_same_with_and_without_fades() {
             prev_f.as_ref(),
             i as f64 * FRAME_MS,
         );
-        let plain = select(scene, &view, caps, &lod, prev_p.as_ref());
-        assert_eq!(f.cut, plain.cut, "frame {i}");
+        let plain = select(scene, &view, steady, &lod, prev_p.as_ref());
+        if f.held.is_empty() {
+            assert_eq!(f.cut, plain.cut, "frame {i}");
+        }
         for n in 0..scene.tiles.len() as u32 {
             assert_eq!(f.level(n), plain.level(n), "frame {i} tile {n}");
         }
+        // The target leaves the reserve free; fades and changes waiting
+        // for room (drawing their old form) may use it, within the caps.
+        let target = plain.stats.instances;
+        assert!(target <= steady.instances, "frame {i}: {target}");
+        if f.held.is_empty() {
+            assert_eq!(f.stats.instances - f.stats.fade_instances, target);
+        }
+        assert!(f.stats.instances <= caps.instances, "frame {i}");
+        peak = peak.max(target);
         prev_f = Some(f);
         prev_p = Some(plain);
     }
+    // The reserve binds: the path fills the steady share.
+    assert!(peak > steady.instances * 9 / 10, "peak {peak}");
+}
+
+/// With fades off (reduced motion) nothing is kept back: the steady scene
+/// uses the whole caps.
+#[test]
+fn without_fades_the_whole_cap_is_used() {
+    let city = million();
+    let scene = &city.scene;
+    let caps = Caps::default();
+    let lod = LodParams {
+        fade_ms: 0.0,
+        ..LodParams::default()
+    };
+    let mut prev: Option<Selection> = None;
+    let mut peak = 0;
+    for (i, p) in poses(city.extent, 600).iter().enumerate() {
+        let view = Cam::new(DVec2::from(p.target), p.distance, p.heading, p.tilt).view();
+        let s = select_faded(scene, &view, caps, &lod, prev.as_ref(), i as f64 * FRAME_MS);
+        peak = peak.max(s.stats.instances);
+        prev = Some(s);
+    }
+    assert!(
+        peak > caps.instances - FADE_RESERVE.instances,
+        "peak {peak}: the reserve was kept with fades off"
+    );
 }
 
 #[test]
@@ -321,6 +367,13 @@ fn faded_selection_is_deterministic() {
 #[test]
 fn scripted_path_with_fades_stays_within_caps() {
     scripted_path(million());
+    // The 2D map too: `path_counts` asserts the caps in every frame.
+    let c = path_counts(million(), Caps::default(), &LodParams::default(), true);
+    println!(
+        "2D scripted path with fades: {} faded, {} popped",
+        c.started, c.popped
+    );
+    assert!(c.started > 0);
     for buildings in [20_000, 200_000] {
         scripted_path(&common::build(
             buildings,
@@ -380,6 +433,148 @@ fn scripted_path(city: &common::Built) {
         total_ms / path.len() as f64,
     );
     assert!(started[0] + started[1] > 0);
+}
+
+/// What one run over the scripted path counted.
+struct PathCounts {
+    /// Changes that faded.
+    started: u64,
+    /// Changes that cut.
+    popped: u64,
+    /// For each change that faded, how long it waited for room, ms.
+    waits: Vec<f64>,
+    /// Mean and max selection time, ms.
+    mean_ms: f64,
+    max_ms: f64,
+}
+
+impl PathCounts {
+    fn share(&self) -> f64 {
+        self.popped as f64 / (self.started + self.popped).max(1) as f64
+    }
+
+    /// The `q` quantile and the max of the waits, ms.
+    fn wait(&self, q: f64) -> (f64, f64) {
+        let mut w = self.waits.clone();
+        w.sort_by(f64::total_cmp);
+        let at = |i: usize| w.get(i).copied().unwrap_or(0.0);
+        let i = ((w.len() as f64 * q).ceil() as usize).saturating_sub(1);
+        (at(i), w.last().copied().unwrap_or(0.0))
+    }
+}
+
+/// Runs the scripted path at 60 frames a second, in 3D or in the 2D map,
+/// with the caps asserted in every frame.
+fn path_counts(city: &common::Built, caps: Caps, lod: &LodParams, flat: bool) -> PathCounts {
+    let scene = &city.scene;
+    let path = poses(city.extent, DEFAULT_FRAMES);
+    let mut prev: Option<Selection> = None;
+    let mut c = PathCounts {
+        started: 0,
+        popped: 0,
+        waits: Vec::new(),
+        mean_ms: 0.0,
+        max_ms: 0.0,
+    };
+    for (i, p) in path.iter().enumerate() {
+        let cam = Cam::new(DVec2::from(p.target), p.distance, p.heading, p.tilt);
+        let view = if flat { cam.view_2d() } else { cam.view() };
+        let now = i as f64 * FRAME_MS;
+        let clock = std::time::Instant::now();
+        let s = select_faded(scene, &view, caps, lod, prev.as_ref(), now);
+        let ms = clock.elapsed().as_secs_f64() * 1e3;
+        c.mean_ms += ms;
+        c.max_ms = c.max_ms.max(ms);
+        check(scene, caps, &s, &format!("frame {i}"));
+        for h in &s.held {
+            assert!(
+                now - h.asked_ms < lod.fade_wait_ms,
+                "frame {i}: held too long"
+            );
+        }
+        c.started += u64::from(s.stats.fades_started);
+        c.popped += u64::from(s.stats.popped);
+        let new = s.fades.iter().filter(|f| f.start_ms == now);
+        c.waits.extend(new.map(|f| f.start_ms - f.asked_ms));
+        prev = Some(s);
+    }
+    c.mean_ms /= path.len() as f64;
+    c
+}
+
+fn list<T: std::str::FromStr>(var: &str, default: Vec<T>) -> Vec<T>
+where
+    T::Err: std::fmt::Debug,
+{
+    std::env::var(var)
+        .ok()
+        .map(|v| v.split(',').map(|x| x.parse().unwrap()).collect())
+        .unwrap_or(default)
+}
+
+/// Decision 0035: the popped share over the scripted path against the size
+/// of the fade reserve and the longest wait for room, 3D and 2D, at
+/// 1,000,000 buildings, with the p95 and max wait of the changes that
+/// faded and the mean and max selection time. Prints the table for the
+/// pull request. Comma-separated lists to try: `ATLAS_RESERVE_DRAW_CAPS`
+/// (default 200), `ATLAS_RESERVE_INSTANCES` (default 0 to 600 in steps of
+/// 100), `ATLAS_RESERVE_DRAWS` (default the reserve in force) and
+/// `ATLAS_RESERVE_WAITS`, ms (default 0 and the wait in force).
+#[test]
+#[ignore = "measurement: run with --release --ignored --nocapture"]
+fn fade_reserve_curve() {
+    let city = million();
+    let draw_caps: Vec<u32> = list("ATLAS_RESERVE_DRAW_CAPS", vec![200]);
+    let instances: Vec<u32> = list(
+        "ATLAS_RESERVE_INSTANCES",
+        vec![0, 100, 200, 300, 400, 500, 600],
+    );
+    let draws: Vec<u32> = list("ATLAS_RESERVE_DRAWS", vec![FADE_RESERVE.draw_calls]);
+    let waits: Vec<f64> = list("ATLAS_RESERVE_WAITS", vec![0.0, FADE_WAIT_MS]);
+    println!(
+        "| draw cap | reserve (instances, draws) | wait ms | 3D popped share | 2D popped share \
+         | 3D wait p95 / max ms | 2D wait p95 / max ms | 3D select mean / max ms \
+         | 2D select mean / max ms |"
+    );
+    println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    for &d in &draw_caps {
+        let caps = Caps {
+            instances: 4_000,
+            draw_calls: d,
+        };
+        for &ri in &instances {
+            for &rd in &draws {
+                for &w in &waits {
+                    let lod = LodParams {
+                        fade_reserve: FadeReserve {
+                            instances: ri,
+                            draw_calls: rd,
+                        },
+                        fade_wait_ms: w,
+                        ..LodParams::default()
+                    };
+                    let runs = [false, true].map(|flat| path_counts(city, caps, &lod, flat));
+                    let mut row = format!("| {d} | {ri}, {rd} | {w:.0} |");
+                    for c in &runs {
+                        row += &format!(
+                            " {:.3} ({} of {}) |",
+                            c.share(),
+                            c.popped,
+                            c.started + c.popped
+                        );
+                    }
+                    for c in &runs {
+                        let (p95, max) = c.wait(0.95);
+                        row += &format!(" {p95:.0} / {max:.0} |");
+                    }
+                    for c in &runs {
+                        row += &format!(" {:.3} / {:.3} |", c.mean_ms, c.max_ms);
+                    }
+                    println!("{row}");
+                }
+            }
+        }
+    }
 }
 
 /// `select` is `select_faded` with no fades: the same batches, plates and

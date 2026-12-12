@@ -65,6 +65,8 @@ struct Shown {
     /// The layout under the rules for change, made at the first live
     /// change that needs it.
     live: Option<LiveLayout>,
+    /// District and region names, for navigation (#129).
+    names: Vec<(atlas_core::NodeId, String)>,
     /// `live` was built ahead of a change for this layout once already:
     /// a failed build is not tried again on every pass.
     live_tried: bool,
@@ -571,7 +573,12 @@ impl State {
             lens: None,
             upto: SceneStage::Buildings,
         });
-        self.emit(RepoUpdate::City { extent, files });
+        let world = nav_world(&input.source.city, &placed.layout, &placed.names);
+        self.emit(RepoUpdate::City {
+            extent,
+            files,
+            world,
+        });
         let t = self.d.opened.elapsed().as_secs_f64() * 1e3;
         if let Some(run) = self.run.as_mut() {
             run.first_plots = Some(t);
@@ -682,6 +689,7 @@ impl State {
         self.emit(RepoUpdate::City {
             extent: input.source.city.extent,
             files,
+            world: nav_world(&input.source.city, &placed.layout, &placed.names),
         });
         self.emit(RepoUpdate::Lenses(super::lenses::lens_infos(
             &graph, &input,
@@ -708,6 +716,7 @@ impl State {
             layout: placed.layout,
             tree: placed.tree,
             live: None,
+            names: placed.names,
             live_tried: false,
         });
         self.progress.ready(files as u64, parse_problems);
@@ -985,8 +994,20 @@ impl State {
             report,
             lens: Some(lens),
         });
-        if old != Some((extent, files)) {
-            self.emit(RepoUpdate::City { extent, files });
+        // Plots that moved or a new extent: navigation gets the new layout
+        // too (#129).
+        if old != Some((extent, files)) || moved_plots {
+            let names = self
+                .shown
+                .as_ref()
+                .map(|s| s.names.as_slice())
+                .unwrap_or(&[]);
+            let world = nav_world(&input.source.city, &layout, names);
+            self.emit(RepoUpdate::City {
+                extent,
+                files,
+                world,
+            });
         }
         self.emit(RepoUpdate::Lenses(super::lenses::lens_infos(
             &graph, &input,
@@ -1240,6 +1261,25 @@ fn ms(since: Instant) -> f64 {
 
 fn display(p: &Path) -> String {
     p.to_string_lossy().into_owned()
+}
+
+/// The laid-out city for navigation (#129): built here, on the repository
+/// thread, since it sorts every node.
+fn nav_world(
+    city: &Arc<atlas_layout::City>,
+    layout: &Layout,
+    names: &[(atlas_core::NodeId, String)],
+) -> Arc<crate::nav::world::NavWorld> {
+    let annexes = layout
+        .annexes
+        .iter()
+        .map(|a| (a.annex, a.container))
+        .collect();
+    Arc::new(crate::nav::world::NavWorld::new(
+        city.clone(),
+        annexes,
+        names.to_vec(),
+    ))
 }
 
 /// The floor table of every file: the symbols of each top-level node (a

@@ -20,6 +20,7 @@ mod input_plugin;
 pub mod insets;
 mod layout;
 mod native_input;
+pub mod nav;
 mod orbit;
 mod overlay_check;
 mod pagewatch;
