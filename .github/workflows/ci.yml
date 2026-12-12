@@ -70,6 +70,8 @@ jobs:
       # Smoke test only: the cold index driver (#79) over this repository into a
       # temporary store. Prints events, summary, index size and peak memory.
       - run: cargo run --locked --release -p atlas-index --example index -- .
+      # Smoke test only: `atlas index` over this repository into a temporary cache.
+      - run: cargo run --locked --release -p atlas-cli -- index . --cache-dir target/atlas-cache --json
       # Smoke test only: a small city offscreen. Says "skipped: no adapter" where
       # there is none (Linux requires one: lavapipe). Never a gate number.
       - run: cargo run --locked --release -p atlas-bench -- frame --host-label ci --buildings 20000 --frames 60 --mode offscreen --size 640x360 --out target/reports
