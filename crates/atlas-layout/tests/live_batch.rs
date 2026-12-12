@@ -384,32 +384,42 @@ fn ancestors(l: &Layout, id: NodeId) -> Vec<NodeId> {
 fn check_batch(
     before: &Layout,
     after: &Layout,
+    held: (&BTreeSet<NodeId>, &BTreeSet<NodeId>),
     mirror: &Mirror,
     batch: &[Change],
     r: &BatchReport,
 ) {
+    let (held_before, held_after) = held;
     check_all(after);
-    // The layout holds exactly the mirror's tree.
+    // The layout holds exactly the mirror's tree, annexes read as their
+    // containers.
     let conts: Vec<(NodeId, Option<NodeId>)> = after
-        .containers
+        .tree_containers()
         .iter()
-        .map(|c| (c.node, c.parent))
+        .map(|c| (c.node, c.parent.map(|p| after.owner(p))))
         .collect();
     let want: Vec<(NodeId, Option<NodeId>)> =
         mirror.conts.iter().map(|(&k, (_, p))| (k, *p)).collect();
     assert_eq!(conts, want, "containers and parents");
-    let plots: Vec<(NodeId, NodeId)> = after.plots.iter().map(|p| (p.node, p.parent)).collect();
+    let plots: Vec<(NodeId, NodeId)> = after
+        .plots
+        .iter()
+        .map(|p| (p.node, after.owner(p.parent)))
+        .collect();
     let want: Vec<(NodeId, NodeId)> = mirror.files.iter().map(|(&k, (_, p))| (k, *p)).collect();
     assert_eq!(plots, want, "files and parents");
+    check_annexes(after);
 
-    // The report is exact.
+    // The report is exact; annexes are not containers of the tree.
     assert_eq!(r.moved, diff(before, after), "move report");
-    let b: BTreeSet<NodeId> = before.containers.iter().map(|c| c.node).collect();
-    let a: BTreeSet<NodeId> = after.containers.iter().map(|c| c.node).collect();
+    let b: BTreeSet<NodeId> = before.tree_containers().iter().map(|c| c.node).collect();
+    let a: BTreeSet<NodeId> = after.tree_containers().iter().map(|c| c.node).collect();
     assert_eq!(r.added, a.difference(&b).copied().collect::<Vec<_>>());
     assert_eq!(r.removed, b.difference(&a).copied().collect::<Vec<_>>());
     assert_eq!(r.city_grew, after.extent != before.extent);
     assert!(after.extent.0 >= before.extent.0 && after.extent.1 >= before.extent.1);
+    // Rule 4 (decision 0030): nothing already placed is carried anywhere.
+    assert!(r.relocated.is_empty(), "nothing relocates");
 
     // Containers never shrink; one that changed grew or moved by rule 4,
     // or was carried by an ancestor that moved.
@@ -464,24 +474,68 @@ fn check_batch(
         if named.contains(&m.node) {
             continue;
         }
-        let p = after.plot(m.node).unwrap();
-        let carried = std::iter::once(p.parent)
-            .chain(ancestors(after, p.parent))
-            .any(|a| relocated.contains(&a));
-        assert!(carried, "{:?} moved without a reason", m.node);
+        // Only a held file that grows in place (rule 3).
+        let (a, z) = (m.from.unwrap(), m.to.unwrap());
         assert_eq!(
-            m.from.unwrap().2,
-            m.to.unwrap().2,
-            "carried plots keep their bucket"
+            (a.0, a.1),
+            (z.0, z.1),
+            "{:?} moved without a reason",
+            m.node
         );
+        assert!(z.2 > a.2, "{:?} changed without a reason", m.node);
+        assert!(held_before.contains(&m.node), "{:?} was not held", m.node);
     }
-    // Buckets follow hysteresis.
+    // Buckets follow hysteresis, or the file is held at its old bucket.
     for c in batch {
         if let Change::Measure(id, m) = c {
             let old = before.plot(*id).unwrap().bucket;
-            assert_eq!(after.plot(*id).unwrap().bucket, Bucket::next(Some(old), *m));
+            let now = after.plot(*id).unwrap().bucket;
+            let want = Bucket::next(Some(old), *m);
+            assert!(
+                now == want || (now == old && want > old && held_after.contains(id)),
+                "{id:?}: {old:?} -> {now:?}, want {want:?}"
+            );
         }
     }
+    // Held means drawn below the bucket its size gives.
+    for p in &after.plots {
+        let want = Bucket::next(Some(p.bucket), mirror.files[&p.node].0.measure);
+        assert_eq!(
+            want > p.bucket,
+            held_after.contains(&p.node),
+            "{:?}",
+            p.node
+        );
+    }
+}
+
+/// Annex records: one container record each, of the container's kind, in
+/// the container's parent or one of its annexes, holding something.
+fn check_annexes(l: &Layout) {
+    for a in &l.annexes {
+        let rec = l
+            .container(a.annex)
+            .expect("an annex has a container record");
+        let owner = l.container(a.container).expect("its container exists");
+        assert!(l.annex(a.container).is_none(), "an annex of an annex");
+        assert_eq!(rec.rect, a.rect());
+        assert_eq!(rec.kind, owner.kind);
+        assert_eq!(
+            rec.parent.map(|p| l.owner(p)),
+            owner.parent.map(|p| l.owner(p))
+        );
+        assert!(
+            !child_rects(l, a.annex).is_empty(),
+            "an empty annex is gone: {:?}",
+            a.annex
+        );
+    }
+    let recs = l
+        .containers
+        .iter()
+        .filter(|c| l.annex(c.node).is_some())
+        .count();
+    assert_eq!(recs, l.annexes.len());
 }
 
 fn start(seed: u64) -> (LiveLayout, Mirror) {
@@ -494,11 +548,12 @@ fn start(seed: u64) -> (LiveLayout, Mirror) {
 
 /// A history of `n` batches; `reload` rebuilds the live layout from its
 /// layout and the mirror's tree (as a reloaded lock) before every batch.
-fn history(seed: u64, n: usize, reload: bool) -> (Vec<BatchReport>, Layout, usize) {
+fn history(seed: u64, n: usize, reload: bool) -> (Vec<BatchReport>, Layout, Stats) {
     let (mut live, mut mirror) = start(seed);
     let mut rng = Rng(seed ^ 0xBA7C4);
     let mut reports = Vec::new();
     let mut rule4 = 0;
+    let mut max_held = 0;
     for _ in 0..n {
         if reload {
             live = LiveLayout::from_layout(live.layout(), &mirror.tree()).expect("reload");
@@ -506,30 +561,70 @@ fn history(seed: u64, n: usize, reload: bool) -> (Vec<BatchReport>, Layout, usiz
         let size = 1 + rng.below(12) as usize;
         let batch = mirror.random_batch(&mut rng, size);
         let before = live.layout();
+        let hb = held(&live);
         let r = live.apply(&batch).expect("valid batch");
         mirror.apply(&batch);
-        check_batch(&before, &live.layout(), &mirror, &batch, &r);
+        check_batch(
+            &before,
+            &live.layout(),
+            (&hb, &held(&live)),
+            &mirror,
+            &batch,
+            &r,
+        );
         rule4 += usize::from(!r.grown.is_empty() || r.city_grew);
+        max_held = max_held.max(live.held_count());
         reports.push(r);
     }
-    (reports, live.layout(), rule4)
+    let stats = Stats {
+        rule4,
+        annexes: live.annexes().0,
+        max_held,
+    };
+    (reports, live.layout(), stats)
+}
+
+/// Held files of a live layout.
+fn held(l: &LiveLayout) -> BTreeSet<NodeId> {
+    l.layout()
+        .plots
+        .iter()
+        .map(|p| p.node)
+        .filter(|&n| l.is_held(n))
+        .collect()
+}
+
+/// What a history exercised.
+#[derive(Debug)]
+struct Stats {
+    /// Batches where a container grew or the city grew.
+    rule4: usize,
+    /// Annexes made.
+    annexes: u64,
+    /// Most held files at once.
+    max_held: usize,
 }
 
 #[test]
 fn random_histories_keep_every_invariant() {
+    // Rewritten for decision 0030: the history must make annexes and hold
+    // footprints instead of relocating containers (it relocates none).
     for seed in [1, 2, 3] {
-        let (reports, layout, rule4) = history(seed, 500, false);
-        let relocations: usize = reports.iter().map(|r| r.relocated.len()).sum();
+        let (reports, layout, st) = history(seed, 500, false);
         let city = reports.iter().filter(|r| r.city_grew).count();
         let removed: usize = reports.iter().map(|r| r.removed.len()).sum();
         let added: usize = reports.iter().map(|r| r.added.len()).sum();
         eprintln!(
-            "seed {seed}: {} plots, rule 4 in {rule4} batches, {relocations} relocations, \
-             city grew {city} times, containers +{added} -{removed}",
-            layout.plots.len()
+            "seed {seed}: {} plots, {st:?}, city grew {city} times, containers +{added} -{removed}, \
+             {} annexes at the end",
+            layout.plots.len(),
+            layout.annexes.len()
         );
         // The history must exercise every path.
-        assert!(rule4 > 50 && relocations > 10 && city > 0, "seed {seed}");
+        assert!(
+            st.rule4 > 50 && st.annexes > 10 && st.max_held > 0 && city > 0,
+            "seed {seed}"
+        );
         assert!(added > 20 && removed > 5, "seed {seed}");
     }
 }
@@ -548,6 +643,104 @@ fn reloading_between_batches_gives_the_same_result() {
     let reloaded = history(11, 300, true);
     assert_eq!(straight.0, reloaded.0);
     assert_eq!(straight.1, reloaded.1);
+    // The reloads went through layouts with annexes and held files.
+    assert!(!straight.1.annexes.is_empty(), "{:?}", straight.2);
+    assert!(straight.2.max_held > 0);
+}
+
+#[test]
+fn annex_records_alone_rebuild_the_layout() {
+    // What the lock file stores (#89): the containers of the tree and one
+    // record per annex. `Layout::with_annexes` restores the annexes'
+    // container records, and the live layout built from it continues
+    // exactly as the one that was never reloaded.
+    let (mut live, mut mirror) = start(19);
+    let mut rng = Rng(0xA22E);
+    let mut checked = 0;
+    for i in 0..400 {
+        let size = 1 + rng.below(12) as usize;
+        let batch = mirror.random_batch(&mut rng, size);
+        live.apply(&batch).expect("valid batch");
+        mirror.apply(&batch);
+        if i % 20 != 19 {
+            continue;
+        }
+        let full = live.layout();
+        let stored = Layout::new(full.extent, full.tree_containers(), full.plots.clone())
+            .with_annexes(full.annexes.clone());
+        assert_eq!(stored, full, "batch {i}");
+        let mut reloaded = LiveLayout::from_layout(stored, &mirror.tree()).expect("reload");
+        let mut other = mirror.clone();
+        let mut r2 = Rng(i);
+        for _ in 0..20 {
+            let n = 1 + r2.below(8) as usize;
+            let b = other.random_batch(&mut r2, n);
+            let mut cont = live.clone();
+            assert_eq!(cont.apply(&b), reloaded.apply(&b));
+            assert_eq!(cont.layout(), reloaded.layout());
+            other.apply(&b);
+            live = cont;
+            // Keep the main mirror in step with the main history.
+            mirror = other.clone();
+        }
+        checked += usize::from(!full.annexes.is_empty());
+    }
+    assert!(checked > 5, "{checked} reloads with annexes");
+}
+
+#[test]
+fn bad_annex_records_are_refused() {
+    use atlas_layout::BuildError;
+    let (mut live, mut mirror) = start(23);
+    let mut rng = Rng(0xBAD);
+    while live.layout().annexes.is_empty() {
+        let batch = mirror.random_batch(&mut rng, 8);
+        live.apply(&batch).unwrap();
+        mirror.apply(&batch);
+    }
+    let good = live.layout();
+    let tree = mirror.tree();
+    let a = good.annexes[0];
+    // Of an unknown container (its files then have the wrong parent).
+    let mut l = good.clone();
+    l.annexes[0].container = NodeId(u64::MAX / 2);
+    assert!(LiveLayout::from_layout(l, &tree).is_err());
+    // A rectangle that differs from its container record.
+    let mut l = good.clone();
+    l.annexes[0].w += 1;
+    assert_eq!(
+        LiveLayout::from_layout(l, &tree).unwrap_err(),
+        BuildError::Annex(a.annex)
+    );
+    // An annex container record with no annex record is not in the tree.
+    let mut l = good.clone();
+    l.annexes.remove(0);
+    assert!(LiveLayout::from_layout(l, &tree).is_err());
+    // An annex holding nothing.
+    let mut l = good;
+    l.plots.retain(|p| p.parent != a.annex);
+    l.containers.retain(|c| c.parent != Some(a.annex));
+    let mut t = tree;
+    let gone: BTreeSet<NodeId> = live
+        .layout()
+        .plots
+        .iter()
+        .filter(|p| p.parent == a.annex)
+        .map(|p| p.node)
+        .collect();
+    fn strip(c: &mut ContainerIn, gone: &BTreeSet<NodeId>) {
+        c.files.retain(|f| !gone.contains(&f.id));
+        for s in &mut c.children {
+            strip(s, gone);
+        }
+    }
+    strip(&mut t, &gone);
+    if l.containers.iter().all(|c| c.parent != Some(a.annex)) && !gone.is_empty() {
+        assert_eq!(
+            LiveLayout::from_layout(l, &t).unwrap_err(),
+            BuildError::Annex(a.annex)
+        );
+    }
 }
 
 #[test]
@@ -571,9 +764,10 @@ fn a_batch_in_any_order_gives_the_same_layout() {
 }
 
 /// Independent rule 1 by brute force: the free position for a `size`
-/// rectangle in container `parent` of `l`, closest to the previous sibling
-/// of `key` (by step 1 key in `mirror`), ties north then west. `skip` is
-/// neither obstacle nor anchor.
+/// rectangle in container `parent` of `l` or any of its annexes, closest to
+/// `anchor` (by default the previous sibling of `key` in `mirror`, by step
+/// 1 key; annexes are never anchors), ties north then west. `skip` is
+/// neither obstacle nor anchor. Returns the rectangle and the position.
 fn oracle(
     l: &Layout,
     mirror: &Mirror,
@@ -581,13 +775,8 @@ fn oracle(
     key: &Key,
     size: (u32, u32),
     skip: Option<NodeId>,
-) -> Option<(u32, u32)> {
+) -> Option<(NodeId, (u32, u32))> {
     let r = inner(l, parent);
-    let kids: Vec<Rect> = child_rects(l, parent)
-        .into_iter()
-        .filter(|(n, _)| Some(*n) != skip)
-        .map(|(_, r)| r)
-        .collect();
     let prev = mirror
         .kids(parent)
         .into_iter()
@@ -598,67 +787,98 @@ fn oracle(
                 Some(p) => plot_rect(p),
                 None => l.container(k.4).unwrap().rect,
             };
-            (
-                2 * i64::from(pr.col) + i64::from(pr.w),
-                2 * i64::from(pr.row) + i64::from(pr.h),
-            )
+            centre(pr)
         }
         None => (2 * i64::from(r.col), 2 * i64::from(r.row)),
     };
-    let mut best: Option<(i64, u32, u32)> = None;
-    if size.0 > r.w || size.1 > r.h {
-        return None;
-    }
-    for row in r.row..=r.row + r.h - size.1 {
-        for col in r.col..=r.col + r.w - size.0 {
-            let cand = Rect {
-                col,
-                row,
-                w: size.0,
-                h: size.1,
-            };
-            if kids.iter().any(|k| k.overlaps(cand)) {
-                continue;
-            }
-            let dx = 2 * i64::from(col) + i64::from(size.0) - anchor.0;
-            let dy = 2 * i64::from(row) + i64::from(size.1) - anchor.1;
-            let c = (dx * dx + dy * dy, row, col);
-            if best.is_none_or(|b| c < b) {
-                best = Some(c);
+    oracle_at(l, parent, anchor, size, skip)
+}
+
+fn centre(r: Rect) -> (i64, i64) {
+    (
+        2 * i64::from(r.col) + i64::from(r.w),
+        2 * i64::from(r.row) + i64::from(r.h),
+    )
+}
+
+/// Rule 1 by brute force from a doubled `anchor` over `parent` and its
+/// annexes.
+fn oracle_at(
+    l: &Layout,
+    parent: NodeId,
+    anchor: (i64, i64),
+    size: (u32, u32),
+    skip: Option<NodeId>,
+) -> Option<(NodeId, (u32, u32))> {
+    let group = std::iter::once(parent).chain(
+        l.annexes
+            .iter()
+            .filter(|a| a.container == parent)
+            .map(|a| a.annex),
+    );
+    let mut best: Option<(i64, u32, u32, NodeId)> = None;
+    for g in group {
+        let r = inner(l, g);
+        if size.0 > r.w || size.1 > r.h {
+            continue;
+        }
+        let kids: Vec<Rect> = child_rects(l, g)
+            .into_iter()
+            .filter(|(n, _)| Some(*n) != skip)
+            .map(|(_, r)| r)
+            .collect();
+        for row in r.row..=r.row + r.h - size.1 {
+            for col in r.col..=r.col + r.w - size.0 {
+                let cand = Rect {
+                    col,
+                    row,
+                    w: size.0,
+                    h: size.1,
+                };
+                if kids.iter().any(|k| k.overlaps(cand)) {
+                    continue;
+                }
+                let dx = 2 * i64::from(col) + i64::from(size.0) - anchor.0;
+                let dy = 2 * i64::from(row) + i64::from(size.1) - anchor.1;
+                let c = (dx * dx + dy * dy, row, col, g);
+                if best.is_none_or(|b| c < b) {
+                    best = Some(c);
+                }
             }
         }
     }
-    best.map(|(_, row, col)| (col, row))
+    best.map(|(_, row, col, g)| (g, (col, row)))
 }
 
 #[test]
 fn single_changes_follow_rule_1_after_growth() {
-    // One change per batch: a file placed by rule 1 sits where rule 1 puts
-    // it in the final container, and a container moved by rule 4 into an
-    // unchanged parent sits where rule 1 puts it with its old rectangle
-    // still taken.
+    // Rewritten for decision 0030. One change per batch: a file placed by
+    // rule 1 sits where rule 1 puts it over its container and the
+    // container's annexes, and a new annex sits where rule 1 puts it in its
+    // container's parent (and the parent's annexes), anchored on its
+    // container's centre. (It replaces the check of containers moved by
+    // rule 4, which no longer happens.)
     let (mut live, mut mirror) = start(17);
     let mut rng = Rng(0x51_6E);
-    let (mut files_checked, mut moves_checked) = (0, 0);
+    let (mut files_checked, mut annexes_checked) = (0, 0);
     for _ in 0..3_000 {
         let batch = mirror.random_batch(&mut rng, 1);
         let before = live.layout();
-        let before_mirror = mirror.clone();
+        let hb = held(&live);
         let r = live.apply(&batch).expect("valid batch");
         mirror.apply(&batch);
         let after = live.layout();
-        check_batch(&before, &after, &mirror, &batch, &r);
+        check_batch(&before, &after, (&hb, &held(&live)), &mirror, &batch, &r);
         let placed = match &batch[..] {
             [Change::Add(f, _)] => Some(f.id),
             [Change::Measure(id, _)] => {
-                // Rule 1 ran unless the file grew or shrank in place, which
-                // leaves its corner and every container as they were.
+                // Rule 1 ran unless the file grew or shrank in place or was
+                // held, which leaves its corner as it was.
                 let (o, n) = (before.plot(*id).unwrap(), after.plot(*id).unwrap());
-                let in_place = r.grown.is_empty() && (o.col, o.row) == (n.col, n.row);
-                (o.bucket != n.bucket && !in_place).then_some(*id)
+                ((o.col, o.row) != (n.col, n.row)).then_some(*id)
             }
             [Change::Rename { id, new_parent, .. }]
-                if before.plot(*id).unwrap().parent != *new_parent =>
+                if before.owner(before.plot(*id).unwrap().parent) != *new_parent =>
             {
                 Some(*id)
             }
@@ -668,38 +888,45 @@ fn single_changes_follow_rule_1_after_growth() {
             let p = after.plot(id).unwrap();
             let key = file_key(&mirror.files[&id].0);
             let side = p.bucket.side();
-            let want = oracle(&after, &mirror, p.parent, &key, (side, side), Some(id));
-            assert_eq!(Some((p.col, p.row)), want, "rule 1 for {id:?}: {batch:?}");
+            let owner = after.owner(p.parent);
+            let want = oracle(&after, &mirror, owner, &key, (side, side), Some(id));
+            assert_eq!(
+                Some((p.parent, (p.col, p.row))),
+                want,
+                "rule 1 for {id:?}: {batch:?}"
+            );
             files_checked += 1;
         }
-        for &c in &r.relocated {
-            let parent = after.container(c).unwrap().parent.unwrap();
-            // A rename with an edit is two changes: the container may move twice.
-            let city = parent == mirror.root && r.city_grew;
-            if batch.len() > 1 || city || r.grown.contains(&parent) || r.relocated.contains(&parent)
-            {
+        for a in &after.annexes {
+            // Another change of the batch may have grown it since, and a
+            // container or annex emptied at the end of the batch frees
+            // cells after the annex was placed.
+            let swept = !r.removed.is_empty()
+                || before
+                    .annexes
+                    .iter()
+                    .any(|b| after.annex(b.annex).is_none());
+            if before.annex(a.annex).is_some() || batch.len() > 1 || swept {
                 continue;
             }
-            let rect = after.container(c).unwrap().rect;
-            let key = container_key(&before_mirror.conts[&c].0);
-            let want = oracle(
-                &before,
-                &before_mirror,
+            let owner = after.container(a.container).unwrap();
+            let parent = after.owner(owner.parent.unwrap());
+            let want = oracle_at(
+                &after,
                 parent,
-                &key,
-                (rect.w, rect.h),
-                None,
+                centre(owner.rect),
+                (a.w, a.h),
+                Some(a.annex),
             );
+            let host = after.container(a.annex).unwrap().parent.unwrap();
             assert_eq!(
-                Some((rect.col, rect.row)),
+                Some((host, (a.col, a.row))),
                 want,
-                "rule 1 for container {c:?}: {batch:?} {r:?} was {:?} parent {:?}",
-                before.container(c),
-                before.container(parent)
+                "rule 4 annex {a:?}: {batch:?}"
             );
-            moves_checked += 1;
+            annexes_checked += 1;
         }
     }
-    eprintln!("checked {files_checked} file placements, {moves_checked} container moves");
-    assert!(files_checked > 500 && moves_checked > 20);
+    eprintln!("checked {files_checked} file placements, {annexes_checked} annexes");
+    assert!(files_checked > 500 && annexes_checked > 20);
 }

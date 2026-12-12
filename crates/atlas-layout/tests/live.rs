@@ -274,6 +274,12 @@ fn oracle(
 /// the state before. Returns the result for the determinism tests.
 fn step(live: &mut LiveLayout, mirror: &mut Mirror, c: &Change) -> Result<Vec<Moved>, ChangeError> {
     let before = live.layout();
+    let held_before: Vec<NodeId> = before
+        .plots
+        .iter()
+        .map(|p| p.node)
+        .filter(|&n| live.is_held(n))
+        .collect();
     let res = live.apply_file(c.clone());
     let after = live.layout();
     let Ok(report) = &res else {
@@ -315,6 +321,24 @@ fn step(live: &mut LiveLayout, mirror: &mut Mirror, c: &Change) -> Result<Vec<Mo
         let was = before.plot(m.node).map(|p| (p.col, p.row, p.bucket));
         assert_eq!((m.from, m.to), (was, now));
     }
+    // Rule 3 hold: other files in the report are held files that grew in
+    // place once the change freed the cells east and south of them.
+    let changed = match c {
+        Change::Add(f, _) => f.id,
+        Change::Remove(id) | Change::Measure(id, _) | Change::Rename { id, .. } => *id,
+        Change::AddContainer(..) => unreachable!("not generated"),
+    };
+    let (own, grew): (Vec<Moved>, Vec<Moved>) = report.iter().partition(|m| m.node == changed);
+    for m in &grew {
+        let (Some(a), Some(z)) = (m.from, m.to) else {
+            panic!("a held file only grows: {m:?}");
+        };
+        assert_eq!((a.0, a.1), (z.0, z.1), "a held file grows in place");
+        assert!(z.2 > a.2);
+        assert!(held_before.contains(&m.node), "{:?} was not held", m.node);
+        check_container(&after, after.plot(m.node).unwrap().parent);
+    }
+    let report = &own;
     match c {
         Change::Add(f, parent) => {
             assert_eq!(report.len(), 1);
@@ -332,11 +356,28 @@ fn step(live: &mut LiveLayout, mirror: &mut Mirror, c: &Change) -> Result<Vec<Mo
             let old = *before.plot(*id).unwrap();
             let nb = Bucket::next(Some(old.bucket), *m);
             let new = *after.plot(*id).unwrap();
-            assert_eq!(new.bucket, nb);
-            if nb == old.bucket {
+            let in_place = Rect {
+                col: old.col,
+                row: old.row,
+                w: nb.side(),
+                h: nb.side(),
+            };
+            let fits_now = inner(&before, old.parent).contains(in_place)
+                && child_rects(&before, old.parent)
+                    .iter()
+                    .all(|(n, r)| *n == *id || !r.overlaps(in_place));
+            if nb > old.bucket && !fits_now {
+                // Rule 3 (decision 0030): it keeps its plot and footprint.
                 assert!(report.is_empty());
                 assert_eq!(new, old);
+                assert!(live.is_held(*id));
+            } else if nb == old.bucket {
+                assert!(report.is_empty());
+                assert_eq!(new, old);
+                assert!(!live.is_held(*id));
             } else {
+                assert_eq!(new.bucket, nb);
+                assert!(!live.is_held(*id));
                 assert_eq!(report.len(), 1);
                 // In place when it fits there (always when shrinking).
                 let in_place = Rect {
@@ -369,7 +410,13 @@ fn step(live: &mut LiveLayout, mirror: &mut Mirror, c: &Change) -> Result<Vec<Mo
             let old = *before.plot(*id).unwrap();
             let new = *after.plot(*id).unwrap();
             assert_eq!(new.parent, *new_parent);
-            assert_eq!(new.bucket, old.bucket);
+            // A held file placed at its old bucket grows in place there when
+            // it can (rule 3); otherwise the bucket stays.
+            let want_bucket = Bucket::next(Some(old.bucket), mirror.file(*id).measure);
+            assert!(
+                new.bucket == old.bucket || (held_before.contains(id) && new.bucket == want_bucket),
+                "{c:?}"
+            );
             if old.parent == *new_parent {
                 assert!(report.is_empty());
                 assert_eq!(new, old, "a rename inside a container keeps the plot");
