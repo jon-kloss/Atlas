@@ -446,6 +446,7 @@ impl Pass {
             x.popped += u64::from(frame.selection.popped);
             x.picks_asked += asked;
             x.picks_answered += answered;
+            x.picks_drawn += u64::from(stats.picks);
             // The caps are asserted on every measured frame: a violation
             // fails the run after its report is written.
             let over = [

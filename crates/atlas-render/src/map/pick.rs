@@ -347,8 +347,12 @@ impl MapRenderer {
     /// two loop turns later, and names what the last drawn frame showed.
     /// Asked before a frame of the current scene version was drawn, it is
     /// drawn after the next frame, and [`MapRenderer::needs_frame`] asks
-    /// for that frame. Hover requests coalesce: only the newest
-    /// is answered. Clicks are never dropped. Never waits for the GPU.
+    /// for that frame. Hover requests coalesce: a hover still waiting for
+    /// a read-back slot is replaced by a newer one, and a hover answer is
+    /// dropped when a newer hover's answer arrives with it or before it, so
+    /// answers come in request order and keep coming while the pointer
+    /// moves every frame (each names its own token). Clicks are never
+    /// dropped. Never waits for the GPU.
     pub fn pick(&mut self, px: (u32, u32), mode: PickMode, token: u64) {
         let current = matches!(self.picks.drawn, Some((_, v)) if v == self.version)
             && self.previous.is_some();
@@ -560,10 +564,11 @@ impl MapRenderer {
                 .collect();
         let id = self.picks.next_id;
         self.picks.next_id += 1;
-        if mode == PickMode::Hover {
-            // Only the newest hover is answered.
-            self.picks.in_flight.retain(|p| p.mode != PickMode::Hover);
-        }
+        // Older hovers stay in flight: dropping them here would discard
+        // every answer while the pointer moves each frame, as a new hover
+        // is asked before the last one is read back (#276). An older hover
+        // is dropped in `picked` once a newer one is answered, and in the
+        // renderer while it still waits for a slot.
         self.picks.in_flight.push(InFlight {
             id,
             px,

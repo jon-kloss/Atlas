@@ -719,6 +719,69 @@ fn map_selection_highlights_the_picked_building() {
     assert!(!matches!(got, PickResult::File { .. }), "{got:?}");
 }
 
+/// A hover asked every loop turn, as when the pointer moves each frame
+/// (#276): answers keep coming. Before the fix each new hover dropped the
+/// one in flight, so almost none was ever answered. On lavapipe (an answer
+/// within a frame) at least half are answered; on the slower CI adapters
+/// (WARP, paravirtual Metal, up to three frames) at least one in four.
+/// Answers arrive in request order, all name the tower under the pixel,
+/// and nothing is left pending once the pointer stops.
+#[test]
+fn a_hover_every_frame_is_answered_at_a_steady_rate() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip(W, H) else {
+        return;
+    };
+    let built = synthetic_scene(3_000, 11);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    let camera = map_camera(built.extent, 15.0, W, H);
+    map.frame(&camera, 0.0);
+    let (px, id) = tower_near_centre(&map, &camera);
+    const TURNS: u64 = 120;
+    let mut got: Vec<(u64, PickResult)> = Vec::new();
+    let mut drawn = 0;
+    for t in 1..=TURNS {
+        drawn += map.frame(&camera, 0.0).render.picks;
+        map.pick(px, PickMode::Hover, t);
+        got.extend(map.picked());
+        frame_pause();
+    }
+    let in_loop = got.len() as u64;
+    for _ in 0..MAX_FRAMES {
+        if !map.picks_pending() {
+            break;
+        }
+        got.extend(map.picked());
+        frame_pause();
+    }
+    assert!(
+        !map.picks_pending(),
+        "picks left pending after the pointer stopped"
+    );
+    let adapter = map.renderer().adapter_info().name.clone();
+    println!("{adapter}: {in_loop} of {TURNS} hovers answered in the loop, {drawn} drawn");
+    let share = if adapter.contains("llvmpipe") { 2 } else { 4 };
+    assert!(
+        in_loop * share >= TURNS,
+        "{in_loop} of {TURNS} hovers answered on {adapter}, want at least 1 in {share}"
+    );
+    assert!(
+        got.windows(2).all(|w| w[0].0 < w[1].0),
+        "answers out of request order: {got:?}"
+    );
+    assert_eq!(
+        got.last().map(|g| g.0),
+        Some(TURNS),
+        "the last hover is answered"
+    );
+    for (t, r) in &got {
+        assert_eq!(r.word(), id, "hover {t}");
+    }
+}
+
 /// The draws a pick takes on the 1,000,000-building city, over a sweep of
 /// views and pixels: at most `PICK_MAX_DRAWS`, and how many the ray would
 /// need without the cap. Release build recommended.
