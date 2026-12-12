@@ -28,8 +28,11 @@ struct Globals {
     floors: vec4<f32>,
     // x: flat, 0 for the 3D map to 1 for the 2D map (SDD 17.4). y: scale of
     // the class lifts (1 in 2D; grows with distance in perspective so the
-    // classes stay apart in depth when far). zw unused.
+    // classes stay apart in depth when far). z: 1 when alpha carries how
+    // strongly the pixel emits, for bloom (#114); else alpha is 1. w unused.
     view_mode: vec4<f32>,
+    // x: pick word of the hovered item, y: of the selected item, 0 none.
+    highlight: vec4<u32>,
 };
 
 struct Draw {
@@ -58,10 +61,47 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn output(linear: vec3<f32>) -> vec4<f32> {
+    return output_emitting(linear, 0.0);
+}
+
+// `emission`, 0 to 1, is how much of the colour feeds the bloom: written to
+// alpha when the target is the HDR scene with bloom (#114).
+fn output_emitting(linear: vec3<f32>, emission: f32) -> vec4<f32> {
     if (globals.params.w > 0.5) {
         return vec4<f32>(linear_to_srgb(linear), 1.0);
     }
+    if (globals.view_mode.z > 0.5) {
+        return vec4<f32>(linear, clamp(emission, 0.0, 1.0));
+    }
     return vec4<f32>(linear, 1.0);
+}
+
+// Hover and selection (#109): an instance carrying the selected pick word
+// takes the theme's accent as its colour, a hovered one moves this far
+// towards it, so roof, rim and edges glow in the accent. Blueprint fills
+// it without the lift towards white (`MODE_HIGHLIGHT`).
+const HOVER_MIX: f32 = 0.6;
+
+// 0 plain, 1 hovered, 2 selected.
+fn highlight_level(id: u32) -> u32 {
+    if (id == 0u) {
+        return 0u;
+    }
+    if (id == globals.highlight.y) {
+        return 2u;
+    }
+    if (id == globals.highlight.x) {
+        return 1u;
+    }
+    return 0u;
+}
+
+fn highlight_mix(level: u32) -> f32 {
+    return select(select(0.0, HOVER_MIX, level == 1u), 1.0, level == 2u);
+}
+
+fn highlight(color: vec3<f32>, id: u32) -> vec3<f32> {
+    return mix(color, globals.floors.yzw, highlight_mix(highlight_level(id)));
 }
 
 // Mesh vertex (`MeshVertex`): unit-square shape, 0 to 1 high.
@@ -122,6 +162,7 @@ struct BuildingIn {
     @location(9) color_b: u32,
     @location(10) flags: u32,
     @location(11) strip: u32,
+    @location(12) id: u32,
 };
 
 // Fragment `mode` bits.
@@ -130,6 +171,8 @@ const MODE_HATCHED: u32 = 2u;
 const MODE_PLATE: u32 = 4u;
 // Bits 3 to 5: the building shape (`Shape` in atlas-scene), 0 for blocks.
 const MODE_SHAPE_SHIFT: u32 = 3u;
+// Bits 6 and 7: the highlight level (#109).
+const MODE_HIGHLIGHT_SHIFT: u32 = 6u;
 const SHAPE_HALL: u32 = 2u;
 const SHAPE_DRUM: u32 = 4u;
 
@@ -183,13 +226,13 @@ fn vs_building(v: BuildingIn) -> BuildingOut {
     out.clip = globals.view_proj * vec4<f32>(rel, 1.0);
     out.rel_pos = rel;
     out.normal = normal;
-    out.color = mix(ca, cb, blend);
+    out.color = highlight(mix(ca, cb, blend), v.id);
     out.uv = v.uv;
     var mode = (v.face & FACE_TOP) | ((v.flags & 7u) << MODE_SHAPE_SHIFT);
     if ((v.flags & FLAG_HATCHED_ROOF) != 0u) {
         mode |= MODE_HATCHED;
     }
-    out.mode = mode;
+    out.mode = mode | (highlight_level(v.id) << MODE_HIGHLIGHT_SHIFT);
     out.strip = facade_strip(v.strip, v.face, v.flags);
     // A hall's walls stop at the eaves; its gable triangles above them
     // (share over 1) belong to the top band. Shares of the drawn height,
@@ -214,6 +257,7 @@ struct BlockIn {
     @location(7) height_b: f32,
     @location(8) color_a: u32,
     @location(9) color_b: u32,
+    @location(10) id: u32,
 };
 
 // A merged block or a plate: the rectangle exactly as given, no inset.
@@ -236,13 +280,13 @@ fn vs_block(v: BlockIn) -> BuildingOut {
     out.clip = globals.view_proj * vec4<f32>(rel, 1.0);
     out.rel_pos = rel;
     out.normal = v.normal;
-    out.color = mix(ca, cb, blend);
+    out.color = highlight(mix(ca, cb, blend), v.id);
     out.uv = v.uv;
     var mode = v.face & FACE_TOP;
     if (draw.offset.w > 0.5) {
         mode |= MODE_PLATE;
     }
-    out.mode = mode;
+    out.mode = mode | (highlight_level(v.id) << MODE_HIGHLIGHT_SHIFT);
     out.strip = 0u;
     out.facade = 0.0;
     out.height = height;
@@ -290,8 +334,9 @@ fn luminance(c: vec3<f32>) -> f32 {
 // Night: dark glass in the lens colour, lit by the sun with an ambient floor,
 // a rim term towards grazing angles, and face borders glowing in the full
 // lens colour, strongest along the roof line. Plates: the unit colour at low
-// saturation, no glow.
-fn shade_glass(color: vec3<f32>, normal: vec3<f32>, rel_pos: vec3<f32>, mode: u32, edge: f32) -> vec3<f32> {
+// saturation, no glow. Alpha: how strongly the pixel emits (the rim term
+// and the glowing borders), for bloom.
+fn shade_glass(color: vec3<f32>, normal: vec3<f32>, rel_pos: vec3<f32>, mode: u32, edge: f32) -> vec4<f32> {
     let glass = globals.style.z;
     let rim_strength = globals.style.w;
     let ambient = globals.look.x;
@@ -301,7 +346,7 @@ fn shade_glass(color: vec3<f32>, normal: vec3<f32>, rel_pos: vec3<f32>, mode: u3
     let light = ambient + (1.0 - ambient) * lambert;
     if ((mode & MODE_PLATE) != 0u) {
         let grey = vec3<f32>(luminance(color));
-        return mix(grey, color, 0.4) * glass * light;
+        return vec4<f32>(mix(grey, color, 0.4) * glass * light, 0.0);
     }
     let rim = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
     let body = color * glass * light + color * rim * rim_strength;
@@ -309,7 +354,7 @@ fn shade_glass(color: vec3<f32>, normal: vec3<f32>, rel_pos: vec3<f32>, mode: u3
     if ((mode & MODE_TOP) != 0u) {
         glow = edge;
     }
-    return mix(body, color, glow);
+    return vec4<f32>(mix(body, color, glow), max(glow, rim * rim_strength));
 }
 
 // Blueprint: a flat fill, the lens colour lifted towards white, sides a
@@ -319,7 +364,8 @@ fn shade_ink(color: vec3<f32>, mode: u32, edge: f32) -> vec3<f32> {
     if ((mode & MODE_PLATE) != 0u) {
         return mix(globals.ground.rgb, color, edge);
     }
-    var fill = mix(color, vec3<f32>(1.0), globals.look.y);
+    let level = (mode >> MODE_HIGHLIGHT_SHIFT) & 3u;
+    var fill = mix(color, vec3<f32>(1.0), globals.look.y * (1.0 - highlight_mix(level)));
     if ((mode & MODE_TOP) == 0u) {
         fill *= globals.look.x;
     }
@@ -364,20 +410,30 @@ fn building_color(in: BuildingOut) -> vec4<f32> {
     }
     let ink = globals.style.x > 0.5;
     var lit: vec3<f32>;
+    // Blueprint emits nothing.
+    var emission = 0.0;
     if (ink) {
         lit = shade_ink(color, in.mode, edge);
     } else {
-        lit = shade_glass(color, in.normal, in.rel_pos, in.mode, edge);
+        let glass = shade_glass(color, in.normal, in.rel_pos, in.mode, edge);
+        lit = glass.rgb;
+        emission = glass.a;
     }
     // A uniform: far views (floors off) pay nothing for the lookup.
     if (globals.floors.x > 0.0 && in.strip != 0u) {
-        lit = facade_floors(lit, in.color, in.strip, 1.0 - clamp(in.facade, 0.0, 1.0), floor_dv, ink);
+        let floors = facade_floors(lit, in.color, in.strip, 1.0 - clamp(in.facade, 0.0, 1.0), floor_dv, ink);
+        lit = floors.rgb;
+        emission = max(emission, floors.a);
     }
     let f = flat_amount();
     if (f > 0.0 && (in.mode & MODE_PLATE) == 0u) {
         lit = mix(lit, shade_flat(color, in.height, edge), f);
+        // The 2D map's borders glow in the full colour; its fill does not.
+        if (!ink) {
+            emission = mix(emission, edge, f);
+        }
     }
-    return output(lit);
+    return output_emitting(lit, emission);
 }
 
 // The 2D map: no light, height as shade. Night: the lens colour, lighter
@@ -454,15 +510,16 @@ fn floor_line_cover(d: f32, width: f32) -> f32 {
 }
 
 // Draws the band of `strip` at `v` (height fraction from the top) over the
-// shaded colour. `dv` is how much `v` changes per pixel.
-fn facade_floors(shaded: vec3<f32>, base: vec3<f32>, strip: u32, v: f32, dv: f32, ink: bool) -> vec3<f32> {
+// shaded colour. `dv` is how much `v` changes per pixel. Alpha: how
+// strongly a lit band emits at Night, for bloom (0 on its floor line).
+fn facade_floors(shaded: vec3<f32>, base: vec3<f32>, strip: u32, v: f32, dv: f32, ink: bool) -> vec4<f32> {
     let offset = strip >> 8u;
     let count = strip & 0xFFu;
     // A strip past the table (more words than the adapter could hold) is
     // left plain rather than read out of bounds.
     let dims = textureDimensions(floor_table);
     if (offset + count > dims.x * dims.y) {
-        return shaded;
+        return vec4<f32>(shaded, 0.0);
     }
     let t = u32(v * 65535.0);
     // First band whose end is above `t`: at most 8 steps for 255 bands,
@@ -490,11 +547,13 @@ fn facade_floors(shaded: vec3<f32>, base: vec3<f32>, strip: u32, v: f32, dv: f32
     let fade = smoothstep(FLOOR_FADE_FROM_PX, FLOOR_FADE_TO_PX, band_px) * globals.floors.x;
     let accent = globals.floors.yzw;
     var out = shaded;
+    var emission = 0.0;
     if ((flags & FLOOR_LIT) != 0u) {
         if (ink) {
             out = mix(out, accent, FLOOR_LIT_TINT * fade);
         } else {
             out += accent * (FLOOR_LIT_GLOW * fade);
+            emission = fade;
         }
     } else if ((flags & FLOOR_GAP) == 0u && !ink) {
         out += base * (FLOOR_BAND_GLOW * fade);
@@ -510,8 +569,9 @@ fn facade_floors(shaded: vec3<f32>, base: vec3<f32>, strip: u32, v: f32, dv: f32
             let dark = select(FLOOR_LINE_DARK, FLOOR_CLASS_LINE_DARK, heavy);
             out = mix(out, out * dark, cover);
         }
+        emission *= 1.0 - cover;
     }
-    return out;
+    return vec4<f32>(out, emission);
 }
 
 @fragment

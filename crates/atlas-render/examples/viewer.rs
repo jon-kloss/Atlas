@@ -23,10 +23,19 @@
 //! Buildings carry seeded stand-in symbols, so their facades show floors
 //! at Symbols and Code level and fade out further away (#107).
 //!
+//! Hovering a building, block or plate draws it towards the theme's accent
+//! colour; a click (press and release without dragging) selects it, draws
+//! it in the accent and names it at the end of the title bar; a click on
+//! empty ground clears the selection (#109).
+//!
 //! The title bar shows the zoom level in force (SDD 4.2), the last frame's
-//! building instances (buildings plus merged blocks), draw calls, plates and
-//! selection time, and the labels placed and their placement time (#111:
-//! at most 60 for the level in force, made-up names). Nothing is redrawn
+//! building instances (buildings plus merged blocks), draw calls, plates,
+//! selection time, the labels placed and their placement time (#111:
+//! at most 60 for the level in force, made-up names), and the quality rung
+//! the governor draws at (#114: while frames come continuously, it steps
+//! bloom and anti-aliasing down when the rate stays below 45 frames per
+//! second for two seconds, and back up; each step is also printed). M
+//! cycles the quality asked for. Nothing is redrawn
 //! while nothing moves (SDD 18.5): a frame is drawn only when input changed
 //! the view or an animation of the clock ([`Animations`]) still runs, at most
 //! at the `--frame-cap` rate ([`FramePacer`]). The lens switch is a 400 ms
@@ -38,8 +47,9 @@ use std::time::{Duration, Instant};
 use atlas_render::synthetic::{synthetic_floors, synthetic_scene};
 use atlas_render::viewer::{USAGE, ViewerArgs, ZoomLimits, parse_args};
 use atlas_render::{
-    FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, ModeSwitch,
-    MonotonicClock, PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
+    FrameCap, FramePacer, FrameSkip, FrameStats, GovernorEvent, MapCamera, MapRenderer, ModeSwitch,
+    MonotonicClock, PhysicalSize, PickMode, PickResult, PresentModePref, RenderTarget, Renderer,
+    RendererOptions,
 };
 use atlas_scene::{LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneWorker, ZoomLevel};
 use glam::DVec2;
@@ -73,6 +83,14 @@ struct State {
     cursor: DVec2,
     left_down: bool,
     right_down: bool,
+    /// Where the left button went down: a release near it is a click.
+    press_at: Option<DVec2>,
+    /// The selected item, for the title bar.
+    selected: Option<PickResult>,
+    hovered: Option<PickResult>,
+    next_pick: u64,
+    /// Hover answers to tokens below this came before the cursor left.
+    hover_cutoff: u64,
     modifiers: ModifiersState,
     last_stats: Option<FrameStats>,
     last_zoom: Option<ZoomLevel>,
@@ -83,6 +101,13 @@ struct State {
     dirty: bool,
     /// The frame-rate cap held a frame back: draw it at this clock time.
     wake_at: Option<f64>,
+    /// Clock time of the last frame drawn, for the quality governor;
+    /// `None` after an idle turn or a skipped frame.
+    last_frame_ms: Option<f64>,
+    /// The last frame asked for the next one at once (an animation runs):
+    /// the gap to the next frame is a frame interval. Otherwise input
+    /// decides when the next frame comes.
+    continuous: bool,
 }
 
 impl State {
@@ -90,6 +115,40 @@ impl State {
         let (min, max) = self.bounds;
         self.camera.fit(min, max);
         self.limits.apply(&mut self.camera);
+    }
+
+    /// Asks what lies under the cursor (#109). Tokens: even for hovers, odd
+    /// for clicks.
+    fn pick(&mut self, mode: PickMode) {
+        // Off the window (a drag released outside it): nothing to pick.
+        if self.cursor.x < 0.0 || self.cursor.y < 0.0 {
+            return;
+        }
+        let px = (self.cursor.x as u32, self.cursor.y as u32);
+        self.next_pick += 1;
+        let token = self.next_pick * 2 + u64::from(mode == PickMode::Click);
+        self.map.pick(px, mode, token);
+    }
+
+    /// Takes pick results: a click selects (the ground clears), a hover
+    /// highlights. Never waits.
+    fn take_picks(&mut self) {
+        for (token, result) in self.map.picked() {
+            let item = (result != PickResult::Ground).then_some(result);
+            if token % 2 == 1 {
+                self.selected = item;
+                self.map.set_selection(item);
+                self.last_title = Instant::now() - TITLE_EVERY;
+            } else if token < self.hover_cutoff {
+                continue;
+            } else if self.hovered != item {
+                self.hovered = item;
+                self.map.set_hover(item);
+            } else {
+                continue;
+            }
+            self.redraw();
+        }
     }
 
     /// The view changed: draw a frame.
@@ -135,7 +194,8 @@ impl State {
                 }
                 "t" | "T" => self.toggle_theme(),
                 "m" | "M" => {
-                    // Cycle HDR and MSAA (#113): high, HDR only, MSAA only, low.
+                    // Cycle the quality asked for (#113, #114): the four
+                    // rungs of the governor's ladder, MSAA only, low.
                     let r = self.map.renderer_mut();
                     let want = r.quality().next();
                     let got = r.set_quality(want);
@@ -210,8 +270,11 @@ impl State {
 
     fn render(&mut self) {
         self.tick_worker();
+        self.take_picks();
         let now = self.clock.now_ms();
         if !self.map.needs_frame(now, self.dirty) {
+            // Idle time does not count towards the governor.
+            self.break_run();
             // A lens switch waiting for the blend to end: come back for it
             // (see `about_to_wait`).
             if let Some(d) = self.worker.next_deadline() {
@@ -231,6 +294,7 @@ impl State {
         let select_ms = self.map.prepare_at(&self.camera, now);
         self.window.pre_present_notify();
         let map_stats = self.map.draw(&self.camera, now);
+        let own_ms = self.clock.now_ms() - now;
         let stats = map_stats.render;
         match stats.skipped {
             None => {
@@ -242,7 +306,7 @@ impl State {
                     self.last_title = Instant::now();
                     self.window.set_title(&format!(
                         "Atlas viewer: {}, {} instances, {} draw calls, {} plates, {} fading, \
-                         select {:.2} ms, {} labels {:.2} ms{}",
+                         select {:.2} ms, {} labels {:.2} ms, quality {}{}{}",
                         self.last_zoom.map_or("no scene", ZoomLevel::name),
                         stats.instances,
                         stats.draw_calls,
@@ -251,31 +315,85 @@ impl State {
                         select_ms,
                         self.map.labels().len(),
                         self.map.label_stats().elapsed_us as f64 / 1000.0,
+                        self.map.renderer().quality_level().name(),
                         if map_stats.selection.capped {
                             ", capped"
                         } else {
                             ""
-                        }
+                        },
+                        self.selected
+                            .map_or(String::new(), |p| format!(", selected {p:?}"))
                     ));
                 }
                 self.last_stats = Some(stats);
                 // Only frames really drawn count against the cap.
                 self.pacer.mark_drawn(now);
                 self.dirty = false;
+                self.govern(now, own_ms);
             }
             // Draw again once the surface is usable. Occluded, zero size,
             // timeout, validation and a lost surface wait for the next
             // window event (Occluded(false), Resized, input) instead of
             // spinning.
-            Some(FrameSkip::Reconfigured | FrameSkip::Recreated) => self.window.request_redraw(),
-            Some(_) => {}
+            Some(FrameSkip::Reconfigured | FrameSkip::Recreated) => {
+                self.break_run();
+                self.window.request_redraw();
+            }
+            Some(_) => self.break_run(),
         }
         // Keep an animation running only while frames are really drawn, so a
         // hidden window does not redraw in a loop.
-        if stats.skipped.is_none()
-            && (self.map.animations().active(now) || self.worker.next_deadline().is_some())
-        {
+        let more = self.map.animations().active(now) || self.worker.next_deadline().is_some();
+        self.continuous = stats.skipped.is_none() && more;
+        if self.continuous {
             self.window.request_redraw();
+        }
+    }
+}
+
+impl State {
+    /// The run of frames broke (idle turn, skipped frame): the gap to the
+    /// next frame is not a frame time.
+    fn break_run(&mut self) {
+        self.map.renderer_mut().note_idle();
+        self.last_frame_ms = None;
+        self.continuous = false;
+    }
+
+    /// Feeds the quality governor one frame drawn at `now`: the interval
+    /// since the previous frame when that one asked for this one at once
+    /// (an animation), else this frame's own time, `own_ms` (select, draw
+    /// and present), since input paced it. A cap below the governor's 45
+    /// frames per second sets the interval itself, so the governor is not
+    /// fed then.
+    fn govern(&mut self, now: f64, own_ms: f64) {
+        let capped_low = self
+            .pacer
+            .cap()
+            .interval_ms()
+            .is_some_and(|i| i > 1000.0 / atlas_render::governor::STEP_DOWN_BELOW_FPS);
+        let previous = self.last_frame_ms.replace(now);
+        let r = self.map.renderer_mut();
+        if capped_low {
+            r.note_idle();
+            return;
+        }
+        let frame_ms = match previous {
+            Some(previous) if self.continuous => now - previous,
+            _ => own_ms,
+        };
+        match r.note_frame(now, frame_ms) {
+            Some(GovernorEvent::StepDown(l) | GovernorEvent::StepUp(l)) => {
+                println!("governor: quality {} ({:?})", l.name(), r.quality());
+                self.dirty = true;
+                self.window.request_redraw();
+            }
+            Some(GovernorEvent::ProposeLowPower) => {
+                println!(
+                    "governor: below 30 frames per second at the bottom rung; low-power mode would be proposed (#116)"
+                );
+            }
+            None => {}
         }
     }
 }
@@ -370,6 +488,11 @@ impl ApplicationHandler for App {
             cursor: DVec2::ZERO,
             left_down: false,
             right_down: false,
+            press_at: None,
+            selected: None,
+            hovered: None,
+            next_pick: 0,
+            hover_cutoff: 0,
             modifiers: ModifiersState::empty(),
             last_stats: None,
             last_zoom: None,
@@ -378,6 +501,8 @@ impl ApplicationHandler for App {
             pacer: FramePacer::new(self.frame_cap),
             dirty: true,
             wake_at: None,
+            last_frame_ms: None,
+            continuous: false,
         };
         state.fit();
         state.redraw();
@@ -415,6 +540,14 @@ impl ApplicationHandler for App {
                 state.modifiers = m.state();
                 false
             }
+            WindowEvent::CursorLeft { .. } => {
+                // Nothing is hovered once the cursor left the map.
+                state.next_pick += 1;
+                state.hover_cutoff = state.next_pick * 2;
+                state.hovered = None;
+                state.map.set_hover(None);
+                true
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 let now = DVec2::new(position.x, position.y);
                 let prev = std::mem::replace(&mut state.cursor, now);
@@ -430,6 +563,7 @@ impl ApplicationHandler for App {
                     }
                     true
                 } else {
+                    state.pick(PickMode::Hover);
                     false
                 }
             }
@@ -440,7 +574,18 @@ impl ApplicationHandler for App {
             } => {
                 let down = button_state == ElementState::Pressed;
                 match button {
-                    MouseButton::Left => state.left_down = down,
+                    MouseButton::Left => {
+                        state.left_down = down;
+                        if down {
+                            state.press_at = Some(state.cursor);
+                        } else if state
+                            .press_at
+                            .take()
+                            .is_some_and(|p| p.distance(state.cursor) < 3.0)
+                        {
+                            state.pick(PickMode::Click);
+                        }
+                    }
                     MouseButton::Right => state.right_down = down,
                     MouseButton::Middle if down => state.fit(),
                     _ => {}
@@ -473,20 +618,34 @@ impl ApplicationHandler for App {
         let Some(state) = self.state.as_mut() else {
             return;
         };
-        let Some(at) = state.wake_at else {
-            event_loop.set_control_flow(ControlFlow::Wait);
-            return;
-        };
-        let left_ms = at - state.clock.now_ms();
-        if left_ms <= 0.0 {
-            state.wake_at = None;
+        state.take_picks();
+        let now = state.clock.now_ms();
+        // A pick waiting for a frame of a new scene version asks for it.
+        if state.wake_at.is_none() && state.map.needs_frame(now, false) {
             state.window.request_redraw();
-            event_loop.set_control_flow(ControlFlow::Wait);
-        } else {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_secs_f64(left_ms / 1e3),
-            ));
         }
+        // A pick in flight needs polls, not frames: come back shortly.
+        let poll_at = state
+            .map
+            .picks_pending()
+            .then(|| Instant::now() + Duration::from_millis(2));
+        // The frame the cap held back.
+        let frame_at = state.wake_at.and_then(|at| {
+            let left_ms = at - now;
+            if left_ms <= 0.0 {
+                state.wake_at = None;
+                state.window.request_redraw();
+                None
+            } else {
+                Some(Instant::now() + Duration::from_secs_f64(left_ms / 1e3))
+            }
+        });
+        let flow = match (poll_at, frame_at) {
+            (Some(a), Some(b)) => ControlFlow::WaitUntil(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => ControlFlow::WaitUntil(a),
+            (None, None) => ControlFlow::Wait,
+        };
+        event_loop.set_control_flow(flow);
     }
 }
 

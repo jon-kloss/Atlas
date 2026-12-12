@@ -1,6 +1,7 @@
 //! Opening the renderer: instance, surface, adapter, device and limits, then
 //! the target and the passes.
 
+use super::passes::bloom::BloomPass;
 use super::passes::post::PostPass;
 use super::passes::scene::ScenePass;
 use super::quality::{HDR_FORMAT, RenderCaps, usable_features};
@@ -10,6 +11,7 @@ use super::target::{
 };
 use super::timing::GpuTimer;
 use super::{PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions};
+use crate::governor::{Governor, QualityLevel};
 
 impl Renderer {
     /// Opens a device and prepares `target` at `size` (physical pixels).
@@ -64,6 +66,12 @@ impl Renderer {
         let adapter_info = adapter.get_info();
         let timing =
             options.gpu_timing && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        // The bloom chain takes half the memory in `Rg11b10Ufloat` where
+        // the adapter can render to it (#114).
+        let mut required_features = adapter.features() & wgpu::Features::RG11B10UFLOAT_RENDERABLE;
+        if timing {
+            required_features |= wgpu::Features::TIMESTAMP_QUERY;
+        }
 
         // WebGL2 cannot meet wgpu's default limits; ask only for what WebGL2
         // guarantees, at the adapter's texture size. Native targets keep the
@@ -80,11 +88,7 @@ impl Renderer {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("atlas-render"),
-                required_features: if timing {
-                    wgpu::Features::TIMESTAMP_QUERY
-                } else {
-                    wgpu::Features::empty()
-                },
+                required_features,
                 required_limits,
                 ..Default::default()
             })
@@ -174,8 +178,18 @@ impl Renderer {
             usable_features(&adapter, features, DEPTH_FORMAT),
             encode_srgb,
         );
-        let quality = options.quality.clamp(caps);
+        let (ceiling, floor) = QualityLevel::range(|l| l.limit(options.quality).clamp(caps));
+        let governor = Governor::new(ceiling, floor);
+        let quality = governor.level().limit(options.quality).clamp(caps);
         let scene_targets = SceneTargets::new(&device, size, quality, color_format);
+        let mut bloom = BloomPass::new(&device);
+        bloom.rebuild(
+            &device,
+            &queue,
+            scene_targets.hdr.as_ref(),
+            size,
+            quality.bloom,
+        );
         let scene_format = if quality.hdr {
             HDR_FORMAT
         } else {
@@ -185,7 +199,7 @@ impl Renderer {
         let post = scene_targets
             .hdr
             .as_ref()
-            .map(|hdr| PostPass::new(&device, color_format, hdr));
+            .map(|hdr| PostPass::new(&device, color_format, hdr, bloom.output(), bloom.format()));
         let gpu_timer = timing.then(|| GpuTimer::new(&device, &queue));
 
         Ok(Self {
@@ -201,10 +215,14 @@ impl Renderer {
             alpha_mode,
             color_format,
             caps,
+            requested: options.quality,
             quality,
+            governor,
+            on_quality: None,
             scene_targets,
             scene,
             post,
+            bloom,
             text: None,
             placed_text: crate::text::PlacedText::default(),
             text_scale: 1.0,
@@ -216,6 +234,8 @@ impl Renderer {
             flat: 0.0,
             theme: crate::Theme::night(),
             gpu_timer,
+            pick: None,
+            highlight: [0, 0],
             frames_drawn: 0,
         })
     }

@@ -48,11 +48,35 @@ impl TextMeasure for FontMeasure {
     }
 }
 
+/// Label fill and halo for `theme`. Night is what the labels are authored
+/// in; Blueprint is light ground, so labels take the theme's ink (quiet ink
+/// for the dimmest kind) and a halo in the ground colour.
+fn themed(colour: [u8; 4], theme: &crate::Theme) -> ([u8; 4], [u8; 4]) {
+    if theme.id != crate::ThemeId::Blueprint {
+        return (colour, DEFAULT_HALO);
+    }
+    let ink = if colour[..3] == [0x9A, 0xA3, 0xB2] {
+        theme.quiet_text
+    } else {
+        theme.text
+    };
+    let g = theme.ground;
+    (
+        [ink[0], ink[1], ink[2], colour[3]],
+        [g[0], g[1], g[2], DEFAULT_HALO[3]],
+    )
+}
+
 /// Text items for placed labels: screen-pinned at each label's baseline,
 /// with the label's alpha applied to the fill and the halo. Labels are
 /// placed at their drawn size; `text_scale` is the renderer's, which it
 /// applies again to each item's size, so it is divided out here.
-pub fn to_text_items(labels: &[PlacedLabel], text_scale: f32, out: &mut Vec<TextItem>) {
+pub fn to_text_items(
+    labels: &[PlacedLabel],
+    text_scale: f32,
+    theme: &crate::Theme,
+    out: &mut Vec<TextItem>,
+) {
     let text_scale = if text_scale.is_finite() && text_scale > 0.0 {
         text_scale
     } else {
@@ -67,8 +91,9 @@ pub fn to_text_items(labels: &[PlacedLabel], text_scale: f32, out: &mut Vec<Text
             l.size_px / text_scale,
         );
         item.face = face(l.face);
-        item.color = fade(l.colour);
-        item.halo = Some(fade(DEFAULT_HALO));
+        let (colour, halo) = themed(l.colour, theme);
+        item.color = fade(colour);
+        item.halo = Some(fade(halo));
         out.push(item);
     }
 }
@@ -104,6 +129,34 @@ mod tests {
     }
 
     #[test]
+    fn blueprint_labels_take_the_theme_ink() {
+        let bp = crate::ThemeId::Blueprint.theme();
+        let (fill, halo) = themed([0xF2, 0xF4, 0xF8, 0xFF], &bp);
+        assert_eq!(fill[..3], bp.text);
+        assert_eq!(halo[..3], bp.ground);
+        let (quiet, _) = themed([0x9A, 0xA3, 0xB2, 0xFF], &bp);
+        assert_eq!(quiet[..3], bp.quiet_text);
+        let night = crate::ThemeId::Night.theme();
+        assert_eq!(
+            themed([1, 2, 3, 255], &night),
+            ([1, 2, 3, 255], DEFAULT_HALO)
+        );
+    }
+
+    #[test]
+    fn printable_ascii_is_baked_in_both_faces() {
+        for face in [FontFace::Sans, FontFace::Mono] {
+            let font = Font::get(face);
+            for c in '!'..='~' {
+                assert!(
+                    font.glyph(c).is_some_and(|g| g.has_outline()),
+                    "{face:?} {c:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn items_carry_alpha_and_face() {
         let l = PlacedLabel {
             key: atlas_scene::LabelKey {
@@ -121,14 +174,19 @@ mod tests {
             colour: [200, 210, 220, 255],
         };
         let mut out = Vec::new();
-        to_text_items(std::slice::from_ref(&l), 1.0, &mut out);
+        to_text_items(
+            std::slice::from_ref(&l),
+            1.0,
+            &crate::ThemeId::Night.theme(),
+            &mut out,
+        );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].face, FontFace::Mono);
         assert_eq!(out[0].color, [200, 210, 220, 128]);
         assert_eq!(out[0].anchor, TextAnchor::Screen(Vec2::new(10.0, 20.0)));
         assert_eq!(out[0].halo.unwrap()[3], 112);
         out.clear();
-        to_text_items(&[l], 2.0, &mut out);
+        to_text_items(&[l], 2.0, &crate::ThemeId::Night.theme(), &mut out);
         assert_eq!(out[0].size_px, 6.5, "the renderer scales it back to 13");
     }
 }

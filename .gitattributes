@@ -1,2 +1,6 @@
 * text=auto eol=lf
 ui/src/api/bindings.ts text eol=lf
+
+# Fixture repository for the golden index check: bytes must be exact.
+testdata/fixture-repo/** -text
+testdata/golden/** -text

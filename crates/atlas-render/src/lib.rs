@@ -16,6 +16,14 @@
 //!   and the draw (#106). [`synthetic`] builds the seeded synthetic city as
 //!   scene-worker batches for it.
 //!
+//! - Night's bloom and the [`Governor`] that steps bloom and anti-aliasing
+//!   down the [`QualityLevel`] ladder when frames are slow (#114, SDD 19).
+//! - Picking (#109): [`MapRenderer::pick`] reads what lies under a pixel
+//!   from a 1 x 1 id buffer without waiting for the GPU
+//!   ([`MapRenderer::picked`] gives [`PickResult`]s), and
+//!   [`MapRenderer::set_hover`] and [`MapRenderer::set_selection`] draw the
+//!   hovered and selected item in the theme's accent colour.
+//!
 //! - [`Theme`], the Night and Blueprint looks of SDD 4.4, switched at run
 //!   time with [`Renderer::set_theme`] (#108).
 //!
@@ -42,6 +50,7 @@
 
 mod camera;
 mod clock;
+pub mod governor;
 mod instance;
 pub mod labels;
 mod map;
@@ -63,16 +72,21 @@ pub use camera::{MapCamera, Projection};
 pub use clock::{
     AnimId, Animations, FLAT_TWEEN_MS, LENS_TWEEN_MS, MonotonicClock, Tween, ease_in_out,
 };
+pub use governor::{Governor, GovernorEvent, QualityLevel};
 pub use instance::{
     BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
 };
-pub use map::{FADE_ANIM, FLOORS_ANIM, MapFrameStats, MapRenderer, ZOOM_SETTLE_ANIM, view_of};
+pub use map::{
+    FADE_ANIM, FLOORS_ANIM, MapFrameStats, MapRenderer, PickResult, ZOOM_SETTLE_ANIM, pick_batches,
+    scene_height, view_of,
+};
 pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
-    AcquiredSurface, AntiAliasing, BufferId, BuildingBatch, FrameSkip, FrameStats, HDR_FORMAT,
-    KNEE, MSAA_SAMPLES, PhysicalSize, PresentFrame, PresentModePref, RenderCaps, RenderError,
-    RenderQuality, RenderTarget, RenderWindow, Renderer, RendererOptions, SurfaceLink, ToneMap,
-    target_bytes, tone_map,
+    AcquiredSurface, AntiAliasing, BLOOM_INTENSITY, BLOOM_KNEE, BLOOM_THRESHOLD, Bloom, BufferId,
+    BuildingBatch, FrameSkip, FrameStats, HDR_FORMAT, KNEE, MSAA_SAMPLES, PICK_MAX_DRAWS,
+    PICK_SLOTS, PhysicalSize, PickMode, PresentFrame, PresentModePref, QualityListener, RawPick,
+    RenderCaps, RenderError, RenderQuality, RenderTarget, RenderWindow, Renderer, RendererOptions,
+    SurfaceLink, ToneMap, bloom_bytes, level_sizes, pick_matrix, target_bytes, tone_map,
 };
 pub use surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 pub use text::{FontFace, TextAlign, TextAnchor, TextItem};

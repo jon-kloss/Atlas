@@ -21,6 +21,7 @@ use atlas_layout::{Building, City, Container, NO_NODE, Rect, Span, TileNode, Til
 
 use crate::input::{SHAPE_COUNT, SceneInput, Shape};
 use crate::paged::Paged;
+use crate::pick::{self, PickKind, PickNodes};
 use crate::view::Aabb;
 
 /// Buildings are drawn inset from each plot edge by this fraction of the plot
@@ -130,6 +131,9 @@ pub struct BlockRecord {
     pub size: [f32; 2],
     pub height: f32,
     pub color: u32,
+    /// The pick word of the module, district or region the block stands
+    /// for ([`crate::pick`], #109).
+    pub pick: u32,
 }
 
 /// Per-tile data, parallel to [`SceneData::tiles`].
@@ -228,7 +232,7 @@ impl Merge {
     /// Area-weighted mean height and colour over the bounding box, relative
     /// to the anchor corner `origin` (world). A block of ghosts only is a
     /// flat grey outline.
-    fn finish(&self, origin: [f64; 2]) -> BlockRecord {
+    fn finish(&self, origin: [f64; 2], pick: u32) -> BlockRecord {
         let lo = [
             (self.min[0] - origin[0]) as f32,
             (self.min[1] - origin[1]) as f32,
@@ -245,6 +249,7 @@ impl Merge {
                 size,
                 height: GHOST_HEIGHT,
                 color: pack_rgba(c[0], c[1], c[2], 255),
+                pick,
             };
         }
         let a = self.area;
@@ -256,6 +261,7 @@ impl Merge {
             size,
             height: self.height_area / a,
             color: pack_rgba(c[0], c[1], c[2], 255),
+            pick,
         }
     }
 }
@@ -591,7 +597,8 @@ fn fold_top(
             let start = top.merges[kind].len() as u32;
             starts[kind].push(start);
             for &(k, m) in list {
-                top.records_mut(kind).push(m.finish(origin));
+                top.records_mut(kind)
+                    .push(m.finish(origin, block_word(kind, k, city.regions.len())));
                 keys[kind].push(k);
                 top.merges[kind].push(m);
             }
@@ -669,8 +676,9 @@ fn refold(prev: &SceneData, chunks: &[Arc<SceneChunk>], tiles: &[TileNode]) -> T
             let m = m.expect("a top block has children");
             top.merges[kind].set(b, m);
             let r = tiles[top.tile_of(kind, b)].rect;
+            let word = block_word(kind, top.keys(kind)[b], prev.region_plates.len());
             top.records_mut(kind)
-                .set(b, m.finish(world_xy(r.col, r.row)));
+                .set(b, m.finish(world_xy(r.col, r.row), word));
         }
     }
     top
@@ -719,6 +727,9 @@ pub struct SceneData {
     pub plate_of: Vec<u32>,
     /// How many modules are split over more than one leaf tile.
     pub split_modules: u32,
+    /// The node behind every pick word the arrays carry (#109), shared
+    /// between snapshots while the city's node ids do not change.
+    pub pick_nodes: Arc<PickNodes>,
 }
 
 /// Packs 8-bit sRGB into the renderer's `u32` layout (red lowest).
@@ -751,7 +762,19 @@ pub(crate) fn shape_height(shape: Shape, lens: f32) -> f32 {
     }
 }
 
-fn plate(rect: Rect, inset: f32, z: f32, rgb: [u8; 3]) -> BlockRecord {
+/// The pick word of a merged block of `kind` (0 module, 1 district, 2
+/// region) with `key`: a module or district index, or a region key
+/// ([`region_key`]: a region, or a district that has none).
+fn block_word(kind: usize, key: u32, n_regions: usize) -> u32 {
+    match kind {
+        0 => pick::word(PickKind::Module, key),
+        1 => pick::word(PickKind::District, key),
+        _ if (key as usize) < n_regions => pick::word(PickKind::Region, key),
+        _ => pick::word(PickKind::District, key - n_regions as u32),
+    }
+}
+
+fn plate(rect: Rect, inset: f32, z: f32, rgb: [u8; 3], pick: u32) -> BlockRecord {
     let [x, y] = world_xy(rect.col, rect.row + rect.h);
     BlockRecord {
         local_xy: [x as f32 + inset, y as f32 + inset],
@@ -761,6 +784,7 @@ fn plate(rect: Rect, inset: f32, z: f32, rgb: [u8; 3]) -> BlockRecord {
         ],
         height: z,
         color: pack_rgba(rgb[0], rgb[1], rgb[2], 255),
+        pick,
     }
 }
 
@@ -899,7 +923,15 @@ fn plates(city: &City, grid: &Grid) -> Plates {
         .regions
         .iter()
         .enumerate()
-        .map(|(r, region)| plate(region.rect, 0.5, REGION_PLATE_Z, plate_rgb(r as u32, 0.07)))
+        .map(|(r, region)| {
+            plate(
+                region.rect,
+                0.5,
+                REGION_PLATE_Z,
+                plate_rgb(r as u32, 0.07),
+                pick::word(PickKind::Region, r as u32),
+            )
+        })
         .collect();
     let district_order = leaf_order(&city.districts, grid);
     let module_order = leaf_order(&city.modules, grid);
@@ -911,6 +943,7 @@ fn plates(city: &City, grid: &Grid) -> Plates {
                 0.5,
                 DISTRICT_PLATE_Z,
                 plate_rgb(d, 0.12),
+                pick::word(PickKind::District, d),
             )
         })
         .collect();
@@ -923,6 +956,7 @@ fn plates(city: &City, grid: &Grid) -> Plates {
                 0.25,
                 MODULE_PLATE_Z,
                 plate_rgb(module.parent, 0.22),
+                pick::word(PickKind::Module, m),
             )
         })
         .collect();
@@ -1154,12 +1188,25 @@ impl SceneChunk {
                 }
             }
             let m_start = module_blocks.len() as u32;
-            module_blocks.extend(m_acc.iter().map(|(_, m)| m.finish([ax, ay])));
+            let n_regions = city.regions.len();
+            module_blocks.extend(
+                m_acc
+                    .iter()
+                    .map(|&(k, m)| m.finish([ax, ay], block_word(0, k, n_regions))),
+            );
             module_block_modules.extend(m_acc.iter().map(|&(k, _)| k));
             let d_start = district_blocks.len() as u32;
-            district_blocks.extend(d_acc.iter().map(|(_, m)| m.finish([ax, ay])));
+            district_blocks.extend(
+                d_acc
+                    .iter()
+                    .map(|&(k, m)| m.finish([ax, ay], block_word(1, k, n_regions))),
+            );
             let r_start = region_blocks.len() as u32;
-            region_blocks.extend(r_acc.iter().map(|(_, m)| m.finish([ax, ay])));
+            region_blocks.extend(
+                r_acc
+                    .iter()
+                    .map(|&(k, m)| m.finish([ax, ay], block_word(2, k, n_regions))),
+            );
             if i == 0 {
                 root = RootMerges {
                     modules: m_acc.clone(),
@@ -1279,6 +1326,7 @@ impl SceneData {
             module_order: plates.module_order,
             plate_of: plates.plate_of,
             split_modules: 0,
+            pick_nodes: Arc::new(PickNodes::of(input.city)),
         }
     }
 
@@ -1603,6 +1651,10 @@ impl SceneData {
             }
         }
         let split_modules = leaves_of.iter().filter(|&&p| p > 1).count() as u32;
+        let pick_nodes = match prev {
+            Some(p) if p.pick_nodes.is_of(city) => Arc::clone(&p.pick_nodes),
+            _ => Arc::new(PickNodes::of(city)),
+        };
 
         SceneData {
             leaf_cells: grid.leaf_cells,
@@ -1621,6 +1673,7 @@ impl SceneData {
             module_order: plates.module_order,
             plate_of: plates.plate_of,
             split_modules,
+            pick_nodes,
         }
     }
 
@@ -1793,6 +1846,7 @@ impl SceneData {
                 + self.module_order.capacity()
                 + self.plate_of.capacity())
                 * size_of::<u32>()
+            + self.pick_nodes.heap_bytes()
     }
 }
 

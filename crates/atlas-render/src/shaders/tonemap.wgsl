@@ -1,16 +1,21 @@
 // Tone-map pass (#113): one full-screen triangle that reads the resolved
-// high-dynamic-range scene texel for texel, maps it to 0..1 and, when the
+// high-dynamic-range scene texel for texel, adds the bloom (#114), maps it
+// to 0..1 and, when the
 // output has no sRGB view, encodes sRGB. `tone_map` in `quality.rs` is the
 // same curve on the CPU, for tests.
 
 struct Post {
     // x: operator (0 filmic, 1 clamp), y: 1 when the output has no sRGB
-    // view and this pass must encode sRGB itself.
+    // view and this pass must encode sRGB itself, z: weight of the bloom
+    // texture (0 when none is drawn).
     params: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> post: Post;
 @group(0) @binding(1) var scene: texture_2d<f32>;
+// The top of the bloom chain (`bloom.wgsl`), or 1 x 1 black.
+@group(0) @binding(2) var bloom: texture_2d<f32>;
+@group(0) @binding(3) var bloom_sampler: sampler;
 
 const KNEE: f32 = 0.95;
 
@@ -37,8 +42,10 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_post(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let hdr = textureLoad(scene, vec2<i32>(frag.xy), 0).rgb;
+    let uv = frag.xy / vec2<f32>(textureDimensions(scene));
+    let glow = textureSampleLevel(bloom, bloom_sampler, uv, 0.0).rgb;
     // max() also turns a NaN into 0 on every backend we target.
-    let x = max(hdr, vec3<f32>(0.0));
+    let x = max(hdr + glow * post.params.z, vec3<f32>(0.0));
     var mapped: vec3<f32>;
     if (post.params.x > 0.5) {
         mapped = min(x, vec3<f32>(1.0));

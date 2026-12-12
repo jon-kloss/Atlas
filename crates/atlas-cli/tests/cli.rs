@@ -261,3 +261,48 @@ fn help_lists_only_index() {
         assert!(!text.contains(other), "{other}");
     }
 }
+
+#[test]
+fn golden_write_check_and_mismatch() {
+    let e = env();
+    let golden = e.repo.parent().unwrap().join("golden");
+    let g = golden.to_str().unwrap();
+    let w = index(
+        &e,
+        &["--write-golden", "demo", "--golden-dir", g, "--quiet"],
+    );
+    assert_eq!(w.status.code(), Some(0), "{w:?}");
+    assert!(golden.join("demo.summary.toml").exists());
+    assert!(golden.join("demo.sample.txt").exists());
+    assert!(golden.join("demo.files.txt").exists());
+    let ok = index(
+        &e,
+        &["--check-golden", "demo", "--golden-dir", g, "--quiet"],
+    );
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    assert!(String::from_utf8_lossy(&ok.stdout).contains("match"));
+
+    fs::write(
+        e.repo.join("src/lib.rs"),
+        "pub fn a() {}\npub fn renamed() {}\n",
+    )
+    .unwrap();
+    let bad = index(
+        &e,
+        &["--check-golden", "demo", "--golden-dir", g, "--quiet"],
+    );
+    assert_eq!(bad.status.code(), Some(5), "{bad:?}");
+    let out = String::from_utf8_lossy(&bad.stdout);
+    assert!(
+        out.contains("MISMATCH") && out.contains("src/lib.rs"),
+        "{out}"
+    );
+
+    let missing = index(
+        &e,
+        &["--check-golden", "nope", "--golden-dir", g, "--quiet"],
+    );
+    assert_eq!(missing.status.code(), Some(1));
+    let both = index(&e, &["--check-golden", "a", "--write-golden", "b"]);
+    assert_eq!(both.status.code(), Some(2));
+}
