@@ -60,6 +60,11 @@ pub const FADE_MS: f64 = 100.0;
 pub const GRID_CELL_PX: f32 = 64.0;
 /// Buildings whose floors are labelled at Symbols level.
 pub const NEAREST_BUILDINGS: usize = 6;
+/// The coarsest level that shows badges, and every finer one; `None` for
+/// no badges. SDD 17.3 gives badges ("Affected buildings carry a badge",
+/// "a \"structure only\" badge") but no level: Files and finer is a #111
+/// assumption, switched here.
+pub const BADGE_LEVELS: Option<ZoomLevel> = Some(ZoomLevel::Files);
 /// Candidates always tried before the time budget can stop placement, so a
 /// slow frame still has labels.
 pub const MIN_TRIES: usize = 8;
@@ -119,7 +124,10 @@ impl LabelKind {
         let content = level.content();
         match self {
             LabelKind::Signature => content.signatures,
-            LabelKind::Badge => level as u8 >= ZoomLevel::Files as u8,
+            LabelKind::Badge => match BADGE_LEVELS {
+                Some(from) => level as u8 >= from as u8,
+                None => false,
+            },
             _ => match self.class() {
                 Some(c) => content.label_classes.contains(c),
                 None => false,

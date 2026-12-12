@@ -113,11 +113,12 @@ fn placement_p99_under_half_a_millisecond() {
             prev = Some(sel);
         }
         let frames = times.len();
+        let mean = times.iter().sum::<f64>() / frames as f64;
         let p50 = pct(&mut times, 0.5);
         let p99 = pct(&mut times, 0.99);
         let max = pct(&mut times, 1.0);
         println!(
-            "{}: {frames} frames, p50 {p50:.3} ms, p99 {p99:.3} ms, max {max:.3} ms, \
+            "{}: {frames} frames, mean {mean:.3} ms, p50 {p50:.3} ms, p99 {p99:.3} ms, max {max:.3} ms, \
              {:.1} labels per frame, {cut} frames cut off ({empty_cut} of them empty)",
             if timed { "0.5 ms budget" } else { "no budget" },
             labels as f64 / frames as f64,
@@ -160,15 +161,16 @@ fn renderer_or_skip() -> Option<Renderer> {
     }
 }
 
-/// The map places labels for the level in force and draws them as text
-/// within 200 draw calls; fades keep it drawing, then it idles.
+/// The map places labels for the level in force on the 1,000,000-building
+/// city and draws them as text within 200 draw calls; fades keep it
+/// drawing, then it idles; under reduced motion it idles at once.
 #[test]
 fn map_draws_labels_within_the_caps() {
     let _gpu = common::gpu_lock();
     let Some(renderer) = renderer_or_skip() else {
         return;
     };
-    let built = synthetic_scene(100_000, 3);
+    let built = synthetic_scene(1_000_000, SyntheticParams::default().seed);
     let mut map = MapRenderer::new(renderer);
     for b in &built.batches {
         map.apply(b, 0.0).unwrap();
@@ -179,7 +181,7 @@ fn map_draws_labels_within_the_caps() {
     let mut levels = std::collections::BTreeSet::new();
     let mut with_labels = 0;
     let mut rest = 0;
-    for (i, p) in path.iter().enumerate().step_by(10) {
+    for (i, p) in path.iter().enumerate().step_by(30) {
         let cam = camera(p);
         let now = i as f64 * 1000.0 / 60.0;
         let frame = map.frame(&cam, now);
@@ -223,4 +225,53 @@ fn map_draws_labels_within_the_caps() {
     let without = map.frame(&cam, t0 + 600.0).render.glyphs;
     assert_eq!(without, 5, "only the fixed text");
     assert!(n == 0 || with > without);
+
+    // Reduced motion: labels appear at full alpha and nothing keeps the
+    // map drawing.
+    map.animations_mut().set_reduced_motion(true);
+    map.set_label_source(Some(Box::new(SyntheticLabels)));
+    map.frame(&cam, t0 + 700.0);
+    assert!(!map.labels().is_empty());
+    assert!(map.labels().iter().all(|l| l.alpha == 1.0));
+    assert!(
+        !map.needs_frame(t0 + 701.0, false),
+        "no fade under reduced motion"
+    );
+}
+
+/// Two draws are kept for text only while labels are on: with labels off
+/// and no text, selection may use the whole cap.
+#[test]
+fn text_draws_are_reserved_only_with_labels_on() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let built = synthetic_scene(100_000, 3);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    let tight = Caps {
+        draw_calls: 8,
+        ..Caps::default()
+    };
+    map.set_caps(tight);
+    let path = poses(built.extent, DEFAULT_FRAMES);
+    let (mut off_max, mut on_max) = (0, 0);
+    for p in path.iter().step_by(60) {
+        let cam = camera(p);
+        map.set_label_source(None);
+        let off = map.frame(&cam, 0.0);
+        assert_eq!(off.render.text_draw_calls, 0);
+        off_max = off_max.max(off.selection.draw_calls);
+        map.set_label_source(Some(Box::new(SyntheticLabels)));
+        let on = map.frame(&cam, 0.0);
+        assert!(on.selection.draw_calls <= tight.draw_calls - 2);
+        assert!(on.render.draw_calls <= tight.draw_calls);
+        on_max = on_max.max(on.selection.draw_calls);
+    }
+    println!("selection draws: labels off up to {off_max}, on up to {on_max}");
+    // Selection gets the two text draws back when labels are off.
+    assert_eq!(off_max, on_max + 2, "labels off: no draws kept for text");
 }
