@@ -53,6 +53,9 @@ pub struct Options {
     /// `--layout`: force a layout, or `auto` (the default when neither this
     /// nor `ATLAS_LAYOUT` is set) to decide from the self-test.
     pub layout: Option<LayoutSetting>,
+    /// `--theme`: the start-up colour theme (#126). `ATLAS_THEME` sets it
+    /// too; the shell stores the resolved choice here before it runs.
+    pub theme: Option<atlas_api::Theme>,
     /// Make the page opaque so the self-test fails on purpose (for testers).
     pub debug_opaque_page: bool,
     /// Let the self-test attempt a capture even where it may prompt for
@@ -169,6 +172,7 @@ impl Default for Options {
             no_map: false,
             help: false,
             layout: None,
+            theme: None,
             debug_opaque_page: false,
             self_test_capture: false,
             transport: TransportId::Invoke,
@@ -192,7 +196,8 @@ impl Default for Options {
 pub const USAGE: &str = "\
 usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
                  [--no-orbit] [--no-map]
-                 [--layout auto|overlay|docked] [--debug-opaque-page]
+                 [--layout auto|overlay|docked] [--theme night|blueprint]
+                 [--debug-opaque-page]
                  [--self-test-capture]
                  [--transport invoke|post-message|websocket] [--buildings N]
                  [--no-surface-thread]
@@ -225,6 +230,8 @@ usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
   --layout overlay        force panels over the map
   --layout docked         force the map into its own rectangle between opaque
                           panels
+  --theme night|blueprint start with this colour theme (default night;
+                          ATLAS_THEME sets it too, the flag wins)
   --debug-opaque-page     make the page opaque so the self-test fails (testing)
   --self-test-capture     on macOS, capture the window for the self-test even
                           without screen-recording permission (may prompt;
@@ -405,6 +412,15 @@ impl Options {
                 }
                 _ if arg.starts_with("--layout=") => {
                     options.layout = Some(LayoutSetting::parse(&arg["--layout=".len()..])?);
+                }
+                "--theme" => {
+                    let value = args
+                        .next()
+                        .ok_or_else(|| "--theme needs a value: night or blueprint".to_owned())?;
+                    options.theme = Some(crate::theme::parse_theme(value.as_ref())?);
+                }
+                _ if arg.starts_with("--theme=") => {
+                    options.theme = Some(crate::theme::parse_theme(&arg["--theme=".len()..])?);
                 }
                 "--layering" => {
                     let value = args

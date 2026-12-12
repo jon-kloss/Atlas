@@ -26,6 +26,7 @@ mod selftest;
 pub mod session;
 mod shell;
 mod surface_thread;
+mod theme;
 mod webmap;
 mod webui;
 
@@ -43,6 +44,7 @@ pub use selftest::{
     to_rgba,
 };
 pub use shell::{DEMO_BUILDINGS, run};
+pub use theme::{THEME_ENV, parse_theme, resolve_theme};
 pub use webmap::{USAGE as WEBMAP_USAGE, WebmapOptions, allow_wasm, run as run_webmap};
 
 /// The app context. `generate_context!` may expand only once per crate: on

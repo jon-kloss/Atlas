@@ -21,7 +21,7 @@ mod tests;
 
 use std::sync::mpsc::Receiver;
 
-use atlas_api::{ApiError, ApiEvent, CameraSummary, ErrorCode, NodeId, NodeRef};
+use atlas_api::{ApiError, ApiEvent, CameraSummary, ErrorCode, NodeId, NodeRef, Theme};
 
 use crate::api::EventHub;
 pub use camera::{CameraThrottle, MAX_CAMERA_HZ};
@@ -84,9 +84,15 @@ impl Session {
     /// [`crate::api::spawn_hub`] starts from. Returns the handle for
     /// Tauri's state; `wake` wakes the event loop after each command.
     pub fn new(hub: EventHub, wake: Waker) -> (Session, SessionHandle) {
+        Self::with_theme(hub, wake, Theme::default())
+    }
+
+    /// As [`Session::new`], starting with `theme` (it must be the theme the
+    /// hub's snapshot has).
+    pub fn with_theme(hub: EventHub, wake: Waker, theme: Theme) -> (Session, SessionHandle) {
         let (handle, commands) = SessionHandle::new(wake);
         let session = Session {
-            state: SessionState::default(),
+            state: SessionState::with_theme(theme),
             commands,
             hub,
             lookup: Box::new(NoRepository),
@@ -102,18 +108,22 @@ impl Session {
     /// waker that posts an empty task to the event loop (as
     /// `input::wake_main` does), and the handle put in Tauri's state for
     /// the command wrappers. Call from `setup`, on the main thread.
-    pub fn install<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<Session, ApiError> {
+    pub fn install<R: tauri::Runtime>(
+        app: &tauri::AppHandle<R>,
+        theme: Theme,
+    ) -> Result<Session, ApiError> {
         use tauri::Manager;
         let hub = app
             .try_state::<EventHub>()
             .map(|h| h.inner().clone())
             .ok_or_else(|| ApiError::new(ErrorCode::Internal, "no event hub"))?;
         let waker = app.clone();
-        let (session, handle) = Session::new(
+        let (session, handle) = Session::with_theme(
             hub,
             std::sync::Arc::new(move || {
                 let _ = waker.run_on_main_thread(|| {});
             }),
+            theme,
         );
         app.manage(handle);
         Ok(session)
