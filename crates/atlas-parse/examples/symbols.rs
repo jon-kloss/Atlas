@@ -61,11 +61,12 @@ fn file(path: &Path, queries: &Queries) {
     let mut ctx = ThreadCtx::new(queries);
     let fp = extract_file(&mut ctx, lang, &bytes);
     println!(
-        "{} ({lang:?}): {} symbols, errors {}, timed out {}, test marker {}",
+        "{} ({lang:?}): {} symbols, errors {}, timed out {}, too deep {}, test marker {}",
         path.display(),
         fp.symbols.len(),
         fp.outcome.error_nodes,
         fp.outcome.timed_out,
+        fp.outcome.too_deep,
         fp.has_test_marker
     );
     for s in &fp.symbols {
@@ -119,9 +120,14 @@ fn folder(root: &Path, threads: usize, queries: &Queries) {
         .iter()
         .filter(|(r, _)| r.as_ref().is_some_and(|r| r.has_test_marker))
         .count();
+    let too_deep = results
+        .iter()
+        .flatten()
+        .filter(|r| r.outcome.too_deep)
+        .count();
     println!(
         "{}: {} files listed, {} parsed, {} with symbol records, {symbols} symbols, \
-         {} timeouts, {} with errors, {markers} with a test marker, {} threads, {secs:.2} s",
+         {} timeouts, {too_deep} too deep, {} with errors, {markers} with a test marker, {} threads, {secs:.2} s",
         root.display(),
         listing.len(),
         stats.files_parsed,

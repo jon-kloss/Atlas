@@ -3,10 +3,13 @@
 //! the content with BLAKE3 (SDD 18.4).
 //!
 //! `.atlas/atlas.toml` ignore rules are applied through [`WalkRules`]. Still
-//! out: kind-of-file classification, generated-code detection, watching, git.
+//! out: generated-code detection, watching, git.
 
+pub mod classify;
 pub mod config;
+pub mod kinds;
 pub mod rules;
+pub mod scan;
 pub mod watch;
 
 use std::cmp::Ordering;
@@ -17,9 +20,11 @@ use std::time::Instant;
 
 use ignore::{WalkBuilder, WalkState};
 
-pub use atlas_core::{Lang, RepoConfig};
+pub use atlas_core::{FileKind, Lang, NodeFlags, RepoConfig};
+pub use classify::KindOverrides;
 pub use config::{ConfigProblem, Severity, load_config};
 pub use rules::WalkRules;
+pub use scan::ContentScan;
 pub use watch::{BATCH_WINDOW, ChangeBatch, WatchError, WatchMode, WatchProblem, Watcher};
 
 #[derive(Clone, Debug)]
@@ -65,6 +70,13 @@ pub struct FileEntry {
     /// False for files over `max_parse_bytes` and for symlinks.
     pub parse: bool,
     pub is_symlink: bool,
+    /// Kind of file (SDD 4.1).
+    pub kind: FileKind,
+    /// Flags set by classification (`TEST`, `STRUCTURE_ONLY`, ...).
+    pub flags: NodeFlags,
+    /// Content facts from the hashing read; `None` if hashing is off, or for
+    /// a symlink, or if the file could not be read.
+    pub scan: Option<Box<ContentScan>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -156,6 +168,9 @@ pub fn walk(opts: &WalkOptions) -> WalkResult {
     let (rules, rule_problems) = WalkRules::new(&root, &opts.skip_dirs, &config);
     config_problems.extend(rule_problems);
     let rules = Arc::new(rules);
+    let (overrides, kind_problems) = KindOverrides::new(&config);
+    config_problems.extend(kind_problems);
+    let overrides = Arc::new(overrides);
     let skipped_f = Arc::clone(&skipped);
 
     let mut builder = WalkBuilder::new(&root);
@@ -189,8 +204,9 @@ pub fn walk(opts: &WalkOptions) -> WalkResult {
             sink: Arc::clone(&sink),
         };
         let root = root.clone();
+        let overrides = Arc::clone(&overrides);
         Box::new(move |res| {
-            visit(&mut c.local, &root, res, hash, max_parse);
+            visit(&mut c.local, &root, res, hash, max_parse, &overrides);
             WalkState::Continue
         })
     });
@@ -237,6 +253,7 @@ fn visit(
     res: Result<ignore::DirEntry, ignore::Error>,
     hash: bool,
     max_parse: u64,
+    overrides: &KindOverrides,
 ) {
     let entry = match res {
         Ok(e) => e,
@@ -269,6 +286,10 @@ fn visit(
         // M0: a symlink is a zero-size, unparsed entry. Following links inside
         // the repository (and never outside it) is an M1 story (SDD 21).
         local.symlinks += 1;
+        // A link is never test or source by its own name: only an override
+        // changes its kind.
+        let kind = overrides.find(&rel).unwrap_or(FileKind::Source);
+        let flags = NodeFlags::EMPTY;
         local.files.push(FileEntry {
             lang: Lang::Other,
             rel_path: rel,
@@ -276,6 +297,9 @@ fn visit(
             hash: None,
             parse: false,
             is_symlink: true,
+            kind,
+            flags: flags.union(NodeFlags::SYMLINK),
+            scan: None,
         });
         return;
     }
@@ -297,13 +321,15 @@ fn visit(
         }
     }
     let mut digest = None;
+    let mut scan = None;
     if hash && !failed {
         let t = Instant::now();
         // Stream so a huge file never sits in memory whole.
-        match hash_file(path) {
-            Ok((d, n)) => {
+        match scan::hash_and_scan(path) {
+            Ok((d, n, sc)) => {
                 size = n;
                 digest = Some(d);
+                scan = Some(Box::new(sc));
             }
             Err(err) => {
                 failed = true;
@@ -320,6 +346,7 @@ fn visit(
         local.large += 1;
     }
     local.bytes += size;
+    let (kind, flags) = classify::classify(&rel, lang, scan.as_deref(), overrides);
     local.files.push(FileEntry {
         rel_path: rel,
         size,
@@ -327,11 +354,8 @@ fn visit(
         hash: digest,
         parse: !large && !failed,
         is_symlink: false,
+        kind,
+        flags,
+        scan,
     });
-}
-
-fn hash_file(path: &Path) -> std::io::Result<([u8; 32], u64)> {
-    let mut h = blake3::Hasher::new();
-    let n = h.update_reader(std::fs::File::open(path)?)?.count();
-    Ok((*h.finalize().as_bytes(), n))
 }

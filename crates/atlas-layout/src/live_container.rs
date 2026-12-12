@@ -1,7 +1,10 @@
-//! The rules for change of SDD 4.3 for containers (story #91): rule 4, new
-//! and emptied containers, and whole batches applied in a fixed order.
+//! The rules for change of SDD 4.3 for containers (story #91): new and
+//! emptied containers, whole batches applied in a fixed order, and rule 4 as
+//! it was before decision 0030 ([`crate::Growth::Sdd`], kept for the
+//! research examples; the rule in force is the annex rule of
+//! `crate::growth`).
 //!
-//! - Rule 4: a container with no room grows south by the fewest whole rows
+//! - Rule 4 before decision 0030: a container with no room grows south by the fewest whole rows
 //!   that make room, in place when the strip below it (and the strip east of
 //!   it, when it must also widen) is free in its parent. Otherwise it moves
 //!   within its parent by rule 1 at its new size, which may make the parent
@@ -18,7 +21,10 @@
 //!   batch in any order gives the same layout: (1) removals, (2) renames and
 //!   moves, (3) measure changes, shrinking before growing, (4) additions of
 //!   files and containers in step 1 order (first commit, path); within a
-//!   class by node id.
+//!   class by node id. Held files (rule 3) whose rectangle lost a plot or
+//!   gained cells grow in place after (3), after (4) and after emptied
+//!   containers and annexes are removed at the end; rectangles in node id
+//!   order, and the files of one rectangle in node id order.
 //!
 //! Assumptions where the SDD is open (decision 0028, story #91):
 //! - The city grows east (QUESTIONS item 6); it grows south only when a
@@ -57,7 +63,9 @@ pub struct BatchReport {
     /// along by a moved container), by node id.
     pub moved: Vec<Moved>,
     /// Containers that grew (in place or while moving), by node id; not the
-    /// city (see `city_grew`), not containers added in this batch.
+    /// city (see `city_grew`), not containers added in this batch. An annex
+    /// that grew in place is listed by its own id, as it appears in
+    /// [`crate::Layout::containers`].
     pub grown: Vec<NodeId>,
     /// Containers that moved within their parent by rule 4, by node id.
     /// Their sub-containers moved with them and are not listed.
@@ -82,6 +90,9 @@ pub(crate) struct Rep {
     added: BTreeSet<NodeId>,
     removed: BTreeSet<NodeId>,
     pub(crate) city_grew: bool,
+    /// Rectangles that lost a plot or gained cells: a held file there may
+    /// now grow in place.
+    pub(crate) freed: BTreeSet<NodeId>,
 }
 
 impl Rep {
@@ -185,6 +196,7 @@ impl LiveLayout {
                 emptied.insert(from);
             }
         }
+        self.retry_held(&mut rep);
         for a in plan.adds {
             match a {
                 Addition::File(f, parent) => {
@@ -195,7 +207,10 @@ impl LiveLayout {
                 }
             }
         }
+        self.retry_held(&mut rep);
         self.sweep(emptied, &mut rep);
+        // A removed container or annex frees cells in its parent.
+        self.retry_held(&mut rep);
 
         let moved = self.moved(&mut rep);
         let keep = |s: &BTreeSet<NodeId>| -> Vec<NodeId> {
@@ -233,7 +248,10 @@ impl LiveLayout {
             *u |= what;
         };
         let placed = |id: NodeId| self.plots.contains_key(&id);
-        let known = |id: NodeId| self.conts.contains_key(&id);
+        // Ids taken by a container or an annex; a parent must be a container
+        // of the tree.
+        let taken = |id: NodeId| self.conts.contains_key(&id);
+        let known = |id: NodeId| taken(id) && !self.annex_of.contains_key(&id);
         for change in batch {
             match change {
                 Change::Add(f, parent) => {
@@ -241,7 +259,7 @@ impl LiveLayout {
                     if !known(*parent) {
                         errors.push(ChangeError::UnknownContainer(*parent));
                     }
-                    if placed(f.id) || known(f.id) {
+                    if placed(f.id) || taken(f.id) {
                         errors.push(ChangeError::DuplicateFile(f.id));
                     }
                     plan.adds.push(Addition::File(f, *parent));
@@ -280,7 +298,7 @@ impl LiveLayout {
                     }
                     let mut stack = vec![c];
                     while let Some(s) = stack.pop() {
-                        if known(s.id) || placed(s.id) || !new_containers.insert(s.id) {
+                        if taken(s.id) || placed(s.id) || !new_containers.insert(s.id) {
                             errors.push(ChangeError::DuplicateContainer(s.id));
                         }
                         if !holds_a_file(s) {
@@ -288,7 +306,7 @@ impl LiveLayout {
                         }
                         for f in &s.files {
                             mark(f.id, IN_CONTAINER, &mut errors);
-                            if known(f.id) {
+                            if taken(f.id) {
                                 errors.push(ChangeError::DuplicateFile(f.id));
                             }
                             if placed(f.id) {
@@ -393,6 +411,7 @@ impl LiveLayout {
                 FileMeta {
                     first_commit: f.first_commit,
                     path: f.path.clone(),
+                    measure: f.measure,
                 },
             );
             self.plots.insert(p.node, p);
@@ -412,6 +431,7 @@ impl LiveLayout {
             let c = self.conts.remove(&id).expect("checked above");
             let parent = c.rec.parent.expect("not the city");
             self.occ_mut(parent).set(c.rec.rect, false);
+            rep.freed.insert(parent);
             self.remove_kid(parent, &c.key);
             if let Some(owner) = self.annex_of.remove(&id) {
                 // An annex is not a container of the tree: it is not reported.
@@ -470,7 +490,18 @@ impl LiveLayout {
         skip: Option<NodeId>,
         search: Search,
     ) -> Option<(u32, u32)> {
-        let anchor = self.anchor(cid, key, skip);
+        self.search_from(cid, size, self.anchor(cid, key, skip), skip, search)
+    }
+
+    /// Rule 1 in rectangle `cid` from a doubled `anchor`.
+    pub(crate) fn search_from(
+        &self,
+        cid: NodeId,
+        size: (u32, u32),
+        anchor: (i64, i64),
+        skip: Option<NodeId>,
+        search: Search,
+    ) -> Option<(u32, u32)> {
         let c = &self.conts[&cid];
         match search {
             Search::Bitmap => {
@@ -626,6 +657,7 @@ impl LiveLayout {
         cont.rec.rect = n;
         cont.occ.reshape(n.inner());
         rep.grown.insert(c);
+        rep.freed.insert(c);
         true
     }
 
@@ -669,6 +701,35 @@ impl LiveLayout {
             self.extent.1.max(n.row + n.h),
         );
         rep.city_grew = true;
+        rep.freed.insert(root);
+    }
+
+    /// Rule 3 hold: every held file in a rectangle that lost a plot or
+    /// gained cells since the last call grows in place to its bucket when
+    /// the cells east and south are now free. Rectangles in id order, files
+    /// in id order.
+    pub(crate) fn retry_held(&mut self, rep: &mut Rep) {
+        let freed = std::mem::take(&mut rep.freed);
+        for cid in freed {
+            let Some(ids) = self.held.get(&cid) else {
+                continue;
+            };
+            for id in ids.clone() {
+                let p = self.plots[&id];
+                let nb = Bucket::next(Some(p.bucket), self.meta[&id].measure);
+                let old = plot_rect(p.col, p.row, p.bucket);
+                let new = plot_rect(p.col, p.row, nb);
+                let occ = self.occ_mut(cid);
+                occ.set(old, false);
+                let fits = occ.fits(new);
+                occ.set(if fits { new } else { old }, true);
+                if fits {
+                    rep.touch(id, Some((p.col, p.row, p.bucket)));
+                    self.plots.get_mut(&id).expect("plot exists").bucket = nb;
+                    self.unhold(cid, id);
+                }
+            }
+        }
     }
 
     /// Moves container `c` to `pos` at `size` within its parent, carrying
@@ -979,6 +1040,96 @@ mod tests {
         )]
     }
 
+    const ANNEX1: NodeId = NodeId(u64::MAX - 1);
+    const ANNEX2: NodeId = NodeId(u64::MAX - 2);
+
+    #[test]
+    fn blocked_growth_adds_an_annex() {
+        // Rewritten for decision 0030 (was blocked_growth_moves_only_that_
+        // module). 21 is below 20, so 20 cannot grow south: it keeps its
+        // place and gains a 3 x 3 annex (inner side max(1, ceil(sqrt(4 /
+        // 4)))), placed in the district closest to 20's centre, ties north.
+        let mut modules = full_module();
+        modules.push((21, rect(1, 5, 4, 4), vec![(110, 2, 6, 0)]));
+        let mut l = city((20, 20), vec![(10, rect(0, 0, 12, 12), modules)]);
+        let before = l.layout();
+        let r = l.apply(&[Change::Add(file(104, 1), NodeId(20))]).unwrap();
+        for c in &before.containers {
+            assert_eq!(l.container(c.node), Some(c));
+        }
+        assert_eq!(rect_of(&l, ANNEX1.0), rect(5, 1, 3, 3));
+        assert_eq!(l.container(ANNEX1).unwrap().parent, Some(NodeId(10)));
+        assert_eq!(l.annexes_of(NodeId(20)), &[ANNEX1]);
+        let p = *l.plot(NodeId(104)).unwrap();
+        assert_eq!((p.parent, p.col, p.row), (ANNEX1, 6, 2));
+        assert_eq!(moved_ids(&r), ids(&[104]));
+        assert!(r.grown.is_empty() && r.relocated.is_empty() && r.added.is_empty());
+        let lay = l.layout();
+        assert_eq!(lay.annexes.len(), 1);
+        assert_eq!(lay.annexes[0].container, NodeId(20));
+        assert_eq!(lay.owner(ANNEX1), NodeId(20));
+        assert!(l.occupancy_matches());
+    }
+
+    #[test]
+    fn a_full_district_grows_to_hold_the_annex() {
+        // Rewritten for decision 0030 (was a_full_district_grows_and_the_
+        // module_moves_inside_it). The district has no room for 20's annex:
+        // it follows the same rule and grows south in place by three rows.
+        let mut l = city((12, 12), vec![(10, rect(0, 0, 6, 6), full_module())]);
+        let r = l.apply(&[Change::Add(file(104, 1), NodeId(20))]).unwrap();
+        assert_eq!(rect_of(&l, 10), rect(0, 0, 6, 9));
+        assert_eq!(rect_of(&l, 20), rect(1, 1, 4, 4));
+        // Columns 1 and 2 tie on distance to 20's centre: west wins.
+        assert_eq!(rect_of(&l, ANNEX1.0), rect(1, 5, 3, 3));
+        assert_eq!(l.place_of(NodeId(104)), Some((2, 6, Bucket(0))));
+        assert_eq!(r.grown, ids(&[10]));
+        assert!(r.relocated.is_empty());
+        assert_eq!(moved_ids(&r), ids(&[104]));
+        assert!(!r.city_grew);
+        assert!(l.occupancy_matches());
+    }
+
+    #[test]
+    fn a_full_district_gains_an_annex_and_the_city_grows_east() {
+        // Rewritten for decision 0030 (was the_cascade_reaches_the_city_
+        // which_grows_east). The district cannot grow either: it gains a
+        // 5 x 5 annex (inner side max(3, ceil(sqrt(16 / 4)))), for which the
+        // city grows east by five columns; 20's annex lies in it.
+        let mut l = city((6, 6), vec![(10, rect(0, 0, 6, 6), full_module())]);
+        let r = l.apply(&[Change::Add(file(104, 1), NodeId(20))]).unwrap();
+        assert!(r.city_grew);
+        assert_eq!(l.extent(), (11, 6));
+        assert_eq!(rect_of(&l, 10), rect(0, 0, 6, 6));
+        assert_eq!(rect_of(&l, 20), rect(1, 1, 4, 4));
+        // The district's annex is made first, so it has the first id.
+        assert_eq!(l.annexes_of(NodeId(10)), &[ANNEX1]);
+        assert_eq!(l.annexes_of(NodeId(20)), &[ANNEX2]);
+        assert_eq!(rect_of(&l, ANNEX1.0), rect(6, 0, 5, 5));
+        assert_eq!(rect_of(&l, ANNEX2.0), rect(7, 1, 3, 3));
+        assert_eq!(l.container(ANNEX2).unwrap().parent, Some(ANNEX1));
+        assert_eq!(l.place_of(NodeId(104)), Some((8, 2, Bucket(0))));
+        assert!(r.relocated.is_empty() && r.grown.is_empty());
+        assert_eq!(moved_ids(&r), ids(&[104]));
+        assert!(l.occupancy_matches());
+        // Deleting the file empties both annexes, and both go.
+        l.apply(&[Change::Remove(NodeId(104))]).unwrap();
+        assert!(l.layout().annexes.is_empty());
+        assert!(l.container(ANNEX1).is_none() && l.container(ANNEX2).is_none());
+        assert!(l.occupancy_matches());
+    }
+
+    #[test]
+    fn a_district_with_room_below_grows_for_the_annex() {
+        // Rewritten for decision 0030 (was a_district_with_room_below_
+        // grows_in_place): nothing relocates.
+        let mut l = city((6, 20), vec![(10, rect(0, 0, 6, 6), full_module())]);
+        let r = l.apply(&[Change::Add(file(104, 1), NodeId(20))]).unwrap();
+        assert_eq!(rect_of(&l, 10), rect(0, 0, 6, 9));
+        assert!(r.relocated.is_empty());
+        assert!(!r.city_grew);
+    }
+
     #[test]
     fn a_full_module_grows_south_in_place() {
         let mut l = city((20, 20), vec![(10, rect(0, 0, 12, 12), full_module())]);
@@ -994,11 +1145,13 @@ mod tests {
     }
 
     #[test]
-    fn blocked_growth_moves_only_that_module() {
+    fn research_blocked_growth_moves_only_that_module() {
+        // SDD rule 4 before decision 0030, kept selectable for the spike.
         let mut modules = full_module();
         modules.push((21, rect(1, 5, 4, 4), vec![(110, 2, 6, 0)]));
         let mut l = city((20, 20), vec![(10, rect(0, 0, 12, 12), modules)]);
         let before = l.layout();
+        l.set_growth(Growth::Sdd);
         let r = l.apply(&[Change::Add(file(104, 1), NodeId(20))]).unwrap();
         // 21 is below 20: 20 moves by rule 1 at its grown size (4 x 5),
         // anchored on the district's north-west corner (no earlier sibling),
@@ -1029,9 +1182,11 @@ mod tests {
     }
 
     #[test]
-    fn a_full_district_grows_and_the_module_moves_inside_it() {
+    fn research_a_full_district_grows_and_the_module_moves_inside_it() {
+        // SDD rule 4 before decision 0030, kept selectable for the spike.
         // District 10 is exactly module 20 plus its border.
         let mut l = city((12, 12), vec![(10, rect(0, 0, 6, 6), full_module())]);
+        l.set_growth(Growth::Sdd);
         let r = l.apply(&[Change::Add(file(104, 1), NodeId(20))]).unwrap();
         // 20 cannot grow past the district's edge, and the district has no
         // free position for 4 x 5 with 20's old rectangle taken: the
@@ -1047,8 +1202,10 @@ mod tests {
     }
 
     #[test]
-    fn the_cascade_reaches_the_city_which_grows_east() {
+    fn research_the_cascade_reaches_the_city_which_grows_east() {
+        // SDD rule 4 before decision 0030, kept selectable for the spike.
         let mut l = city((6, 6), vec![(10, rect(0, 0, 6, 6), full_module())]);
+        l.set_growth(Growth::Sdd);
         let r = l.apply(&[Change::Add(file(104, 1), NodeId(20))]).unwrap();
         // The district needs 6 x 11; the city is 6 rows high, so it grows
         // south to 11 rows, then east by the 6 columns that make room next
@@ -1065,10 +1222,12 @@ mod tests {
     }
 
     #[test]
-    fn a_district_with_room_below_grows_in_place() {
+    fn research_a_district_with_room_below_grows_in_place() {
+        // SDD rule 4 before decision 0030, kept selectable for the spike.
         // The city has room below the district: no plot moves except the
         // module's, which moves inside the grown district.
         let mut l = city((6, 20), vec![(10, rect(0, 0, 6, 6), full_module())]);
+        l.set_growth(Growth::Sdd);
         let r = l.apply(&[Change::Add(file(104, 1), NodeId(20))]).unwrap();
         assert_eq!(rect_of(&l, 10), rect(0, 0, 6, 11));
         assert_eq!(r.relocated, ids(&[20]));
