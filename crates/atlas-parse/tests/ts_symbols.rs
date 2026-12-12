@@ -239,7 +239,12 @@ fn hostile_inputs_finish() {
     }
     deep.push_str(";\n");
     let fp = extract_as(Lang::Tsx, deep.as_bytes());
-    assert!(fp.outcome.parsed || fp.outcome.timed_out || fp.symbols.is_empty());
+    // Either too deep (reported, no symbols) or parsed with `A` found.
+    assert!(
+        fp.outcome.too_deep || fp.outcome.timed_out || fp.symbols.iter().any(|s| s.name == "A"),
+        "{:?}",
+        fp.outcome
+    );
 
     let line = format!("export const x = [{}];\n", "1,".repeat(500_000));
     let q = Queries::new().unwrap();
@@ -248,4 +253,14 @@ fn hostile_inputs_finish() {
     let fp = extract_file(&mut ctx, Lang::TypeScript, line.as_bytes());
     assert!(fp.outcome.parsed, "{:?}", fp.outcome);
     assert_eq!(fp.symbols.len(), 1, "{:?}", fp.outcome);
+}
+
+#[test]
+fn import_require_form_and_doc_on_first_overload() {
+    let fp = extract_as(Lang::TypeScript, b"import jest = require(\"jest\");\n");
+    assert!(fp.has_test_marker);
+    let src = b"/** Parses. */\nfunction parse(a: string): X;\nfunction parse(a: number): X;\nfunction parse(a: any) {}\n/** @license */\n\n\nfunction other() {}\n";
+    let fp = extract_as(Lang::TypeScript, src);
+    assert!(fp.symbols[0].doc.is_some());
+    assert!(fp.symbols[1].doc.is_none());
 }

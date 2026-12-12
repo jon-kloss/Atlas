@@ -3,8 +3,9 @@
 //! - A symbol is a function, class, interface, enum or type alias declaration
 //!   wherever it stands (a named function inside a function body counts), a
 //!   method of a class or interface, and at module level (the program, or the
-//!   body of a `namespace` or `declare module`) a `const` or a variable whose
-//!   value is a function or a class. Callbacks, object-literal methods and
+//!   body of a `namespace` or `declare module`) every `const` (a constant, or
+//!   a function or class when that is its value) and any variable whose value
+//!   is a function or a class. Callbacks, object-literal methods and
 //!   IIFEs are not symbols.
 //! - `exported`: the definition sits under an `export` statement, or the
 //!   file exports its name elsewhere (`export { a as b }`, `export default a`,
@@ -191,23 +192,25 @@ pub(super) fn scan_file(root: Node<'_>, src: &[u8], file: &mut FileState) {
                     n.child(i)
                         .is_some_and(|c| !c.is_named() && c.kind() == "type")
                 });
-                if !type_only && let Some(s) = n.child_by_field_name("source") {
+                if type_only {
+                    continue;
+                }
+                if let Some(s) = n.child_by_field_name("source") {
                     note_module(s, src, file);
                 }
+                // `import x = require('m')`
+                let mut ic = n.walk();
+                for ch in n.named_children(&mut ic) {
+                    note_require(ch, src, file);
+                }
             }
-            // `const x = require('m')`, `import x = require('m')`
+            // `const x = require('m')`
             "lexical_declaration" | "variable_declaration" => {
                 let mut dc = n.walk();
                 for d in n.named_children(&mut dc) {
                     if let Some(v) = d.child_by_field_name("value") {
                         note_require(v, src, file);
                     }
-                }
-            }
-            "import_alias" => {
-                let mut dc = n.walk();
-                for ch in n.named_children(&mut dc) {
-                    note_require(ch, src, file);
                 }
             }
             "expression_statement" => {
@@ -241,8 +244,9 @@ fn note_module(s: Node<'_>, src: &[u8], file: &mut FileState) {
     }
 }
 
-/// `require('m')` as a call (possibly under `await` is not handled: only
-/// the plain call), or `import_require_clause`.
+/// Recognises `require('m')` as a plain call and the `require` clause of
+/// `import x = require('m')`. Not recognised: `await import('m')` and
+/// `require('m').member`.
 fn note_require(v: Node<'_>, src: &[u8], file: &mut FileState) {
     let call = match v.kind() {
         "call_expression" => v,
@@ -394,8 +398,30 @@ fn doc_span(def: Node<'_>, outer: Node<'_>, src: &[u8]) -> Option<Span> {
     {
         return None;
     }
-    let c = outer.prev_sibling()?;
-    if c.kind() != "comment" || !src[c.byte_range()].starts_with(b"/**") {
+    // Overload signatures before the implementation: the doc sits on the first.
+    let mut first = outer;
+    if matches!(def.kind(), "function_declaration" | "method_definition") {
+        while let Some(p) = first.prev_sibling() {
+            let inner = if matches!(p.kind(), "export_statement" | "ambient_declaration") {
+                p.child_by_field_name("declaration")
+                    .or_else(|| p.named_child(0))
+            } else {
+                Some(p)
+            };
+            if inner.is_some_and(|i| matches!(i.kind(), "function_signature" | "method_signature"))
+            {
+                first = p;
+            } else {
+                break;
+            }
+        }
+    }
+    let c = first.prev_sibling()?;
+    if c.kind() != "comment"
+        || c.byte_range().len() < 5
+        || !src[c.byte_range()].starts_with(b"/**")
+        || c.end_position().row + 1 < first.start_position().row
+    {
         return None;
     }
     Some(crate::extract::span(
