@@ -141,6 +141,15 @@ impl PickNodes {
         }
     }
 
+    /// Whether the tables are `city`'s.
+    #[must_use]
+    pub fn is_of(&self, city: &City) -> bool {
+        self.files == city.building_nodes
+            && self.modules == city.module_nodes
+            && self.districts == city.district_nodes
+            && self.regions == city.region_nodes
+    }
+
     /// The node `index` of `kind` names, if the tables hold it.
     #[must_use]
     pub fn node(&self, kind: PickKind, index: u32) -> Option<NodeId> {

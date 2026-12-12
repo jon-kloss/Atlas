@@ -413,7 +413,7 @@ fn with_nodes(batches: &mut [DiffBatch], base: u64) {
         for d in &mut b.diffs {
             if let SceneDiff::Snapshot(s) = d {
                 let mut data = (*s.data).clone();
-                data.pick_nodes.files = (0..data.building_count() as u64)
+                Arc::make_mut(&mut data.pick_nodes).files = (0..data.building_count() as u64)
                     .map(|i| NodeId(base + i))
                     .collect();
                 *d = SceneDiff::Snapshot(SceneSnapshot {
@@ -441,29 +441,35 @@ fn map_camera(extent: (u32, u32), distance: f64, w: u32, h: u32) -> MapCamera {
 /// The tower the map drew whose roof centre is nearest the middle of the
 /// screen: its pixel and pick word.
 fn tower_near_centre(map: &MapRenderer, camera: &MapCamera) -> ((u32, u32), u32) {
-    let towers = atlas_scene::ArrayId::Buildings(Shape::Tower);
-    let bytes = map.array_bytes(towers);
-    let buffer = map.array_buffer(towers);
-    let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
     let mid = camera.viewport * 0.5;
     let mut best: Option<(f64, (u32, u32), u32)> = None;
-    for b in map.batches().iter().filter(|b| Some(b.buffer) == buffer) {
-        for i in b.instances.clone() {
-            let r = i as usize * 40;
-            let side = f64::from(f(r + 8));
-            let centre = b.origin
-                + DVec3::new(
-                    f64::from(f(r)) + side * 0.5,
-                    f64::from(f(r + 4)) + side * 0.5,
-                    f64::from(f(r + 12)),
-                );
-            let Some(p) = camera.project(centre) else {
-                continue;
-            };
-            let d = p.distance(mid);
-            let id = u32::from_le_bytes(bytes[r + 36..r + 40].try_into().unwrap());
-            if best.is_none_or(|(bd, _, _)| d < bd) {
-                best = Some((d, px_of(p), id));
+    // Every chunk's tower array, and the batches drawn from it.
+    let towers: Vec<_> = map
+        .arrays()
+        .filter(|a| a.kind == atlas_scene::ArrayKind::Buildings(Shape::Tower))
+        .collect();
+    for array in towers {
+        let bytes = map.array_bytes(array);
+        let buffer = map.array_buffer(array);
+        let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        for b in map.batches().iter().filter(|b| Some(b.buffer) == buffer) {
+            for i in b.instances.clone() {
+                let r = i as usize * 40;
+                let side = f64::from(f(r + 8));
+                let centre = b.origin
+                    + DVec3::new(
+                        f64::from(f(r)) + side * 0.5,
+                        f64::from(f(r + 4)) + side * 0.5,
+                        f64::from(f(r + 12)),
+                    );
+                let Some(p) = camera.project(centre) else {
+                    continue;
+                };
+                let d = p.distance(mid);
+                let id = u32::from_le_bytes(bytes[r + 36..r + 40].try_into().unwrap());
+                if best.is_none_or(|(bd, _, _)| d < bd) {
+                    best = Some((d, px_of(p), id));
+                }
             }
         }
     }
@@ -726,7 +732,7 @@ fn pick_draws_on_the_million_building_city() {
             for px in (0..2560).step_by(320) {
                 let (eye, dir) =
                     camera.screen_ray_from(DVec2::new(f64::from(px) + 0.5, f64::from(py) + 0.5));
-                let h = |k, i| atlas_render::scene_height(&data, k, i);
+                let h = |k, c, i| atlas_render::scene_height(&data, k, c, i);
                 let needed =
                     atlas_render::pick_batches(&data, &sel, eye, dir, &h, usize::MAX).len();
                 let capped =
@@ -866,11 +872,12 @@ fn picks_survive_new_versions_and_stay_in_budget() {
     };
     let mut data = (*map.snapshot().unwrap().data).clone();
     let count = data.pick_nodes.files.len();
+    let nodes = Arc::make_mut(&mut data.pick_nodes);
     // Shift every file's node one place: the selected node now sits at
     // the next index.
-    data.pick_nodes.files.rotate_right(1);
+    nodes.files.rotate_right(1);
     let moved = (file as usize + 1) % count;
-    assert_eq!(data.pick_nodes.files[moved], node);
+    assert_eq!(nodes.files[moved], node);
     let version = map.version() + 1;
     map.apply(
         &DiffBatch {

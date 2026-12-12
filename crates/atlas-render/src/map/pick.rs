@@ -21,7 +21,8 @@ use std::sync::Arc;
 use atlas_scene::pick::{self, NodeId, PickKind};
 use atlas_scene::record;
 use atlas_scene::{
-    BatchFade, BatchKind, BlockRecord, Rep, SceneBatch, SceneData, Selection, Shape,
+    ArrayId, ArrayKind, BatchFade, BatchKind, BlockRecord, Rep, SceneBatch, SceneData, Selection,
+    Shape, TOP_CHUNK,
 };
 use glam::{DVec2, DVec3};
 
@@ -97,95 +98,98 @@ const BOX_MARGIN: f64 = 2.0;
 ///
 /// Every instance of the tiles whose bounds the ray crosses is tested on
 /// the CPU as a box: its plot (or block rectangle) from the ground to
-/// `height(kind, index)` (the tallest height it is drawn at, both lens
-/// slots) plus a margin. Per tile and array one batch covers the instances
-/// hit; batches are ordered by their nearest hit, neighbouring ranges of
-/// one array merged. The GPU then settles which of them is in front and
-/// where exactly. Plates are left out.
+/// `height(kind, chunk, index)` (the tallest height it is drawn at, both
+/// lens slots; `chunk` is the array's chunk key) plus a margin. Per tile
+/// and array one batch covers the instances hit; batches are ordered by
+/// their nearest hit, neighbouring ranges of one array merged. The GPU then
+/// settles which of them is in front and where exactly. Plates are left
+/// out. During a cross-fade (#112) the cut holds the incoming form of a
+/// fading tile, so that is the form picked.
 #[must_use]
 pub fn pick_batches(
     data: &SceneData,
     selection: &Selection,
     eye: DVec3,
     dir: DVec3,
-    height: &dyn Fn(BatchKind, u32) -> f32,
+    height: &dyn Fn(BatchKind, u32, u32) -> f32,
     max_draws: usize,
 ) -> Vec<SceneBatch> {
-    // (nearest hit, kind, origin, range of the instances hit)
-    let mut found: Vec<(f64, BatchKind, [f64; 3], atlas_scene::Span)> = Vec::new();
-    let mut scan = |kind: BatchKind, node: u32, span: atlas_scene::Span| {
-        if span.is_empty() {
-            return;
-        }
-        let origin = data.anchor_origin(node);
-        let mut near = f64::INFINITY;
-        let (mut lo, mut hi) = (u32::MAX, 0u32);
-        for i in span.start..span.end {
-            let (xy, size) = match kind {
-                BatchKind::Buildings(shape) => {
-                    let r = &data.buildings[shape.index()][i as usize];
-                    (r.local_xy, [r.footprint; 2])
-                }
-                BatchKind::ModuleBlocks => {
-                    let r = &data.module_blocks[i as usize];
-                    (r.local_xy, r.size)
-                }
-                BatchKind::DistrictBlocks => {
-                    let r = &data.district_blocks[i as usize];
-                    (r.local_xy, r.size)
-                }
-                BatchKind::RegionBlocks => {
-                    let r = &data.region_blocks[i as usize];
-                    (r.local_xy, r.size)
-                }
-                _ => continue,
-            };
-            let x0 = origin[0] + f64::from(xy[0]);
-            let y0 = origin[1] + f64::from(xy[1]);
-            let top = f64::from(height(kind, i).max(0.0)) + BOX_MARGIN;
-            if let Some(t) = ray_box(
-                eye,
-                dir,
-                [x0, y0, 0.0],
-                [x0 + f64::from(size[0]), y0 + f64::from(size[1]), top],
-            ) {
-                near = near.min(t);
-                lo = lo.min(i);
-                hi = hi.max(i + 1);
+    // (nearest hit, kind, chunk key, origin, range of the instances hit)
+    let mut found: Vec<(f64, BatchKind, u32, [f64; 3], atlas_scene::Span)> = Vec::new();
+    let mut scan =
+        |kind: BatchKind, node: u32, span: atlas_scene::Span, rects: &[([f32; 2], [f32; 2])]| {
+            if span.is_empty() {
+                return;
             }
-        }
-        if lo < hi {
-            found.push((near, kind, origin, atlas_scene::Span::new(lo, hi)));
-        }
-    };
+            let chunk = data.chunk_key(node);
+            let origin = data.anchor_origin(node);
+            let mut near = f64::INFINITY;
+            let (mut lo, mut hi) = (u32::MAX, 0u32);
+            for (k, (xy, size)) in rects.iter().enumerate() {
+                let i = span.start + k as u32;
+                let x0 = origin[0] + f64::from(xy[0]);
+                let y0 = origin[1] + f64::from(xy[1]);
+                let top = f64::from(height(kind, chunk, i).max(0.0)) + BOX_MARGIN;
+                if let Some(t) = ray_box(
+                    eye,
+                    dir,
+                    [x0, y0, 0.0],
+                    [x0 + f64::from(size[0]), y0 + f64::from(size[1]), top],
+                ) {
+                    near = near.min(t);
+                    lo = lo.min(i);
+                    hi = hi.max(i + 1);
+                }
+            }
+            if lo < hi {
+                found.push((near, kind, chunk, origin, atlas_scene::Span::new(lo, hi)));
+            }
+        };
     for &(node, rep) in &selection.cut {
-        let Some(b) = data.nodes.get(node as usize).map(|n| n.bounds) else {
+        let Some(n) = data.nodes.get(node as usize) else {
             continue;
         };
-        if ray_box(eye, dir, b.min, b.max).is_none() {
+        if ray_box(eye, dir, n.bounds.min, n.bounds.max).is_none() {
             continue;
         }
         match rep {
             Rep::Buildings => {
+                if n.chunk == TOP_CHUNK {
+                    continue;
+                }
                 for shape in Shape::ALL {
-                    scan(
-                        BatchKind::Buildings(shape),
-                        node,
-                        data.shape_span(node, shape),
-                    );
+                    let span = data.shape_span(node, shape);
+                    let Some(records) = data.buildings(n.chunk, shape).get(span.range()) else {
+                        continue;
+                    };
+                    let rects: Vec<_> = records
+                        .iter()
+                        .map(|r| (r.local_xy, [r.footprint; 2]))
+                        .collect();
+                    scan(BatchKind::Buildings(shape), node, span, &rects);
                 }
             }
-            Rep::Modules => scan(BatchKind::ModuleBlocks, node, data.span(node, rep)),
-            Rep::Districts => scan(BatchKind::DistrictBlocks, node, data.span(node, rep)),
-            Rep::Regions => scan(BatchKind::RegionBlocks, node, data.span(node, rep)),
+            Rep::Modules | Rep::Districts | Rep::Regions => {
+                let kind = match rep {
+                    Rep::Modules => BatchKind::ModuleBlocks,
+                    Rep::Districts => BatchKind::DistrictBlocks,
+                    _ => BatchKind::RegionBlocks,
+                };
+                let rects: Vec<_> = data
+                    .tile_blocks(node, rep)
+                    .iter()
+                    .map(|b| (b.local_xy, b.size))
+                    .collect();
+                scan(kind, node, data.span(node, rep), &rects);
+            }
         }
     }
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let mut out: Vec<SceneBatch> = Vec::new();
-    'found: for (_, kind, origin, range) in found {
+    'found: for (_, kind, chunk, origin, range) in found {
         for b in &mut out {
-            if b.kind == kind && b.origin == origin {
+            if b.kind == kind && b.chunk == chunk && b.origin == origin {
                 if b.range.end == range.start {
                     b.range.end = range.end;
                     continue 'found;
@@ -201,6 +205,7 @@ pub fn pick_batches(
         }
         out.push(SceneBatch {
             kind,
+            chunk,
             origin,
             range,
             fade: BatchFade::Solid,
@@ -209,19 +214,34 @@ pub fn pick_batches(
     out
 }
 
-/// The tallest height record `index` of `kind` is drawn at, from the
-/// scene data (the city's own heights, no lens): for callers of
-/// [`pick_batches`] without the GPU arrays at hand.
+/// The tallest height record `index` of `kind` in the array of chunk key
+/// `chunk` is drawn at, from the scene data (the city's own heights, any
+/// lens for buildings): for callers of [`pick_batches`] without the GPU
+/// arrays at hand.
 #[must_use]
-pub fn scene_height(data: &SceneData, kind: BatchKind, index: u32) -> f32 {
+pub fn scene_height(data: &SceneData, kind: BatchKind, chunk: u32, index: u32) -> f32 {
     let i = index as usize;
+    let block = |k: usize| -> f32 {
+        if chunk == TOP_CHUNK {
+            return data.top.records(k).get(i).map_or(0.0, |r| r.height);
+        }
+        data.chunk_index(chunk)
+            .map(|c| &data.chunks[c])
+            .and_then(|c| match k {
+                0 => c.module_blocks.get(i),
+                1 => c.district_blocks.get(i),
+                _ => c.region_blocks.get(i),
+            })
+            .map_or(0.0, |r| r.height)
+    };
     match kind {
-        BatchKind::Buildings(shape) => data.buildings[shape.index()]
-            .get(i)
+        BatchKind::Buildings(shape) => data
+            .chunk_index(chunk)
+            .and_then(|c| data.buildings(c as u32, shape).get(i))
             .map_or(0.0, |r| r.height.max(atlas_scene::LENS_MAX_HEIGHT)),
-        BatchKind::ModuleBlocks => data.module_blocks.get(i).map_or(0.0, |r| r.height),
-        BatchKind::DistrictBlocks => data.district_blocks.get(i).map_or(0.0, |r| r.height),
-        BatchKind::RegionBlocks => data.region_blocks.get(i).map_or(0.0, |r| r.height),
+        BatchKind::ModuleBlocks => block(0),
+        BatchKind::DistrictBlocks => block(1),
+        BatchKind::RegionBlocks => block(2),
         _ => 0.0,
     }
 }
@@ -502,14 +522,16 @@ impl MapRenderer {
         };
         // The heights the GPU arrays hold now (the lens sets), tallest slot.
         let arrays = &self.arrays;
-        let height = |kind: BatchKind, i: u32| -> f32 {
-            let array = array_of(kind);
+        let height = |kind: BatchKind, chunk: u32, i: u32| -> f32 {
+            let array = ArrayId::new(chunk, ArrayKind::from(kind));
             let (a, b) = match kind {
                 BatchKind::Buildings(_) => (record::building::HEIGHT_A, record::building::HEIGHT_B),
                 _ => (record::block::HEIGHT_A, record::block::HEIGHT_B),
             };
+            let Some(bytes) = arrays.get(&array).map(|a| a.bytes.as_slice()) else {
+                return 0.0;
+            };
             let at = i as usize * array.record_bytes();
-            let bytes = &arrays[array.index()].bytes;
             let f = |o: usize| {
                 bytes
                     .get(at + o..at + o + 4)
@@ -521,7 +543,7 @@ impl MapRenderer {
             pick_batches(&data, sel, eye, dir, &height, PICK_MAX_DRAWS as usize)
                 .into_iter()
                 .filter_map(|b| {
-                    let buffer = self.arrays[array_of(b.kind).index()].id?;
+                    let buffer = self.arrays.get(&array_of(&b)).and_then(|a| a.id)?;
                     Some(BuildingBatch {
                         buffer,
                         origin: DVec3::from_array(b.origin),
