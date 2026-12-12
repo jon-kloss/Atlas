@@ -21,6 +21,7 @@ mod native_input;
 mod orbit;
 mod overlay_check;
 mod pagewatch;
+pub mod repo;
 mod selftest;
 pub mod session;
 mod shell;

@@ -20,6 +20,9 @@ anyhow = "1.0.105"
 # `--bench webmap-frame` (#16).
 atlas-bench = { path = "../atlas-bench" }
 atlas-core = { path = "../atlas-core" }
+atlas-git = { path = "../atlas-git" }
+atlas-graph = { path = "../atlas-graph" }
+atlas-index = { path = "../atlas-index" }
 atlas-layout = { path = "../atlas-layout" }
 atlas-parse = { path = "../atlas-parse" }
 atlas-render = { path = "../atlas-render" }
