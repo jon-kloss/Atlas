@@ -9,6 +9,7 @@
 //! Both run as the shell's own scripts, so the page needs no IPC permission
 //! and the content security policy stays as it is.
 
+use atlas_api::Theme;
 use serde_json::json;
 
 use crate::layout::{LayoutChoice, LayoutMode};
@@ -55,6 +56,9 @@ pub struct PageConfig {
     pub opaque_page: bool,
     /// `--bench shell-frame`: one panel animates continuously (#14).
     pub bench_busy: bool,
+    /// The colour theme the first paint uses (#126); later changes arrive as
+    /// `ThemeChanged` events.
+    pub theme: Theme,
     /// `None` while the layout is still being decided.
     pub choice: Option<LayoutChoice>,
 }
@@ -69,6 +73,7 @@ impl PageConfig {
             self_test: true,
             opaque_page,
             bench_busy: false,
+            theme: Theme::Night,
             choice: None,
         }
     }
@@ -82,8 +87,16 @@ impl PageConfig {
             self_test: false,
             opaque_page,
             bench_busy: false,
+            theme: Theme::Night,
             choice: Some(choice.clone()),
         }
+    }
+
+    /// The same page with the start-up colour theme set.
+    #[must_use]
+    pub const fn with_theme(mut self, theme: Theme) -> Self {
+        self.theme = theme;
+        self
     }
 
     /// The same page with the bench's animated panel on or off.
@@ -106,6 +119,10 @@ impl PageConfig {
             "selfTest": self.self_test,
             "opaquePage": self.opaque_page,
             "benchBusy": self.bench_busy,
+            "theme": match self.theme {
+                Theme::Night => "night",
+                Theme::Blueprint => "blueprint",
+            },
             "reason": reason,
             "detail": detail,
             "notice": notice,
@@ -180,6 +197,23 @@ mod tests {
         let v = parse(&PageConfig::decided(&choice, Region::Inspector, false).init_script());
         assert_eq!(v["reason"], "forced");
         assert_eq!(v["notice"], false);
+    }
+
+    #[test]
+    fn theme_is_night_unless_set() {
+        let choice = LayoutChoice {
+            mode: LayoutMode::Overlay,
+            reason: LayoutReason::Forced("--layout overlay".into()),
+        };
+        let page = PageConfig::decided(&choice, Region::Full, false);
+        assert_eq!(parse(&page.init_script())["theme"], "night");
+        assert_eq!(
+            parse(&PageConfig::self_test(false).init_script())["theme"],
+            "night"
+        );
+        let blue = page.with_theme(Theme::Blueprint);
+        assert_eq!(parse(&blue.init_script())["theme"], "blueprint");
+        assert_eq!(parse(&blue.update_script())["theme"], "blueprint");
     }
 
     #[test]
