@@ -30,7 +30,8 @@ pub enum ManifestKind {
     GodotProject,
     UnityProject,
     UnrealProject,
-    /// Added by the submodule story; never produced by [`discover_units`].
+    /// A folder with its own `.git`, found by the walk (`WalkResult::submodule_roots`)
+    /// and not already a unit by a manifest. Only [`discover_units_with`] produces it.
     Submodule,
 }
 
@@ -285,6 +286,18 @@ pub fn discover_units(
     repo_name: &str,
     read: &dyn Fn(&RepoPath) -> Option<Vec<u8>>,
 ) -> Vec<Unit> {
+    discover_units_with(files, &[], repo_name, read)
+}
+
+/// [`discover_units`] plus one `Submodule` unit for each of `submodule_roots`
+/// (relative to the repository root, as in `WalkResult::submodule_roots`)
+/// that no manifest already makes a unit.
+pub fn discover_units_with(
+    files: &[FileEntry],
+    submodule_roots: &[std::path::PathBuf],
+    repo_name: &str,
+    read: &dyn Fn(&RepoPath) -> Option<Vec<u8>>,
+) -> Vec<Unit> {
     let mut folders: BTreeMap<RepoPath, Vec<Candidate>> = BTreeMap::new();
     for f in files {
         if f.is_symlink {
@@ -315,6 +328,21 @@ pub fn discover_units(
             }
         }
     }
+    for r in submodule_roots {
+        let Ok(root) = RepoPath::from_rel_os(r) else {
+            continue;
+        };
+        if root.is_root() || units.iter().any(|u| u.root == root) {
+            continue;
+        }
+        let name = folder_name(&root, repo_name);
+        units.push(Unit {
+            root,
+            manifest: ManifestKind::Submodule,
+            name,
+        });
+    }
+    units.sort_by(|a, b| a.root.cmp(&b.root));
     units
 }
 
