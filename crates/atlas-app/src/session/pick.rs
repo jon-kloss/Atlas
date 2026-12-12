@@ -3,7 +3,7 @@
 //! does with it.
 //!
 //! The main thread asks a [`Picker`] (the renderer's picking interface, or
-//! the debug-only [`CpuPicker`] with `--no-map`) what lies under a pixel. The
+//! the [`CpuPicker`] test path with `--no-map`) what lies under a pixel. The
 //! answer may arrive on a later loop turn. [`Pointing`] keeps the requests
 //! in flight and turns each answer into a [`PointerAction`]:
 //!
@@ -244,12 +244,11 @@ pub fn node_of(result: &PickResult) -> Option<atlas_core::NodeId> {
     }
 }
 
-/// A test aid, debug builds only: picks on the CPU from the laid-out city
-/// when there is no renderer and so no id buffer (`--no-map`), so selection
-/// and hover can be tried on Linux. It names the file plot under the
-/// ground point, else the module, district or region there; it never sees
-/// building heights. Never used when a renderer exists.
-#[cfg(debug_assertions)]
+/// A test path, used only with `--no-map` (no renderer, so no id buffer):
+/// picks on the CPU from the laid-out city so selection and hover can be
+/// tried on Linux, in debug and release builds alike. Its precision is
+/// file, module, district or region under the ground point: it never sees
+/// building heights or floors. Never used when a renderer exists.
 #[derive(Default)]
 pub struct CpuPicker {
     world: Option<std::sync::Arc<NavWorld>>,
@@ -257,7 +256,6 @@ pub struct CpuPicker {
     ready: Vec<(u64, PickResult)>,
 }
 
-#[cfg(debug_assertions)]
 impl CpuPicker {
     /// The city and camera the next picks are answered from.
     pub fn set_view(&mut self, world: Option<std::sync::Arc<NavWorld>>, camera: MapCamera) {
@@ -266,7 +264,6 @@ impl CpuPicker {
     }
 }
 
-#[cfg(debug_assertions)]
 impl Picker for CpuPicker {
     fn pick(&mut self, px: (u32, u32), _mode: PickMode, token: u64) {
         let at = DVec2::new(f64::from(px.0) + 0.5, f64::from(px.1) + 0.5);

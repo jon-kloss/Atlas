@@ -4,7 +4,7 @@ SDD 17.2 mouse column: click selects, double-click zooms into, double-click on e
 
 Fixed thresholds (#131, the forwarded path cannot read the system setting): a click is a press and release within 4 logical px; a double-click is two clicks within 500 ms and 5 logical px. Hover events go out at most 30 times a second and only when the target changes.
 
-What the Linux container checked: the controller, pick plumbing and session events with a fake picker (`cargo test -p atlas-app`), the hover card in Chromium against the mock backend (`pnpm --dir ui e2e`). Nothing below was checked in the container: there is no GPU and no display.
+What the Linux container checked: the controller, pick plumbing and session events with a fake picker (`cargo test -p atlas-app`), the hover card in Chromium against the mock backend (`pnpm --dir ui e2e`). With `--no-map` (no renderer, any build) a CPU pick from the laid-out city stands in for the id buffer: a test path only, with file, module, district or region precision (no heights, no floors). Nothing below was checked in the container: there is no GPU and no display.
 
 ## Steps for Jon (Mac)
 

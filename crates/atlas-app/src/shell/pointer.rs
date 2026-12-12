@@ -21,8 +21,7 @@ pub(super) struct PointerGlue {
     steps: Vec<NavKey>,
     /// The selection and hover last handed to the renderer.
     lit: (Option<NodeId>, Option<NodeId>),
-    /// The debug-only picker for `--no-map` (no id buffer).
-    #[cfg(debug_assertions)]
+    /// The CPU picker, a test path for `--no-map` (no id buffer).
     cpu: crate::session::pick::CpuPicker,
 }
 
@@ -48,13 +47,15 @@ impl PointerGlue {
 }
 
 impl MainThreadState {
-    /// The picker in force: the renderer, else (debug builds, `--no-map`
-    /// with a laid-out city) the CPU fallback, else none.
+    /// The picker in force: the renderer, else (`--no-map` with a laid-out
+    /// city) the CPU test path, else none.
     fn picker(&mut self) -> Option<&mut dyn Picker> {
         if let Some(map) = self.map.as_mut() {
             return Some(map as &mut dyn Picker);
         }
-        #[cfg(debug_assertions)]
+        if !self.options.no_map {
+            return None;
+        }
         if let Some(world) = self.session.nav().world().cloned() {
             self.pointer.cpu.set_view(Some(world), self.camera);
             return Some(&mut self.pointer.cpu as &mut dyn Picker);
@@ -62,10 +63,10 @@ impl MainThreadState {
         None
     }
 
-    /// Whether forwarded input has a use without a renderer: the CPU
-    /// fallback picks from the laid-out city (debug builds only).
+    /// Whether forwarded input has a use without a renderer: with
+    /// `--no-map` the CPU test path picks from the laid-out city.
     pub(super) fn pointer_without_map(&self) -> bool {
-        cfg!(debug_assertions) && self.map.is_none() && self.session.nav().world().is_some()
+        self.options.no_map && self.map.is_none() && self.session.nav().world().is_some()
     }
 
     /// One frame of pointer work, after the input was applied: side
