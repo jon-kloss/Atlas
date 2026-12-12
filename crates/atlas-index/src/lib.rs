@@ -6,6 +6,11 @@
 //! repository in the app both call [`index_cold`]. Project code is never
 //! executed and no process is started.
 //!
+//! [`IndexSession`] keeps an open repository current after that: it watches
+//! the folder and turns each batch of changes into an incremental update
+//! that stores what the cold index would store, then publishes a small
+//! [`GraphChange`] (story #82).
+//!
 //! What the stored rows mean:
 //!
 //! - A symbol's `node.name` is its **qualified** name (`Shape::area`,
@@ -21,15 +26,21 @@
 //!   from the bytes actually parsed.
 
 mod cache;
+mod change;
 mod cold;
 mod dump;
 mod events;
 mod nodes;
+mod session;
+mod update;
 
 pub use cache::MAX_IDLE_SECS;
+pub use change::{GraphChange, Moved};
 pub use cold::{
     BATCH_FILES, CANCELLED, IndexOptions, IndexSummary, VERY_LARGE_FILES, index_cold, is_cancelled,
 };
 pub use dump::{DUMP_HEADER, dump_graph, dump_string};
 pub use events::{IndexEvent, Stage};
 pub use nodes::should_parse;
+pub use session::{IndexSession, SessionOptions};
+pub use update::{FULL_WALK_PATHS, UpdateStats};
