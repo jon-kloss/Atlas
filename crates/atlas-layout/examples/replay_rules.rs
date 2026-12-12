@@ -30,6 +30,51 @@ fn usage(why: &str) -> ! {
     std::process::exit(2)
 }
 
+/// Flags that take a value, and flags that stand alone.
+const VALUED: [&str; 8] = [
+    "--history",
+    "--files",
+    "--commits",
+    "--seed",
+    "--rules",
+    "--slack",
+    "--rule3",
+    "--window",
+];
+const SWITCHES: [&str; 2] = ["--synthetic", "--twice"];
+
+/// Checks that every argument is a known flag, that each valued flag has a
+/// value and appears once, and that exactly one of `--history` and
+/// `--synthetic` is given.
+fn check_args(args: &[String]) -> Result<(), String> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let a = a.as_str();
+        if seen.contains(&a) {
+            return Err(format!("{a} given twice"));
+        }
+        seen.push(a);
+        if VALUED.contains(&a) {
+            match it.next() {
+                Some(v) if !v.starts_with("--") => {}
+                _ => return Err(format!("{a} needs a value")),
+            }
+        } else if !SWITCHES.contains(&a) {
+            return Err(if a.starts_with("--") {
+                format!("unknown flag {a}")
+            } else {
+                format!("unexpected argument {a}")
+            });
+        }
+    }
+    match (seen.contains(&"--history"), seen.contains(&"--synthetic")) {
+        (true, true) => Err(String::from("give --history or --synthetic, not both")),
+        (false, false) => Err(String::from("give --history FILE or --synthetic")),
+        _ => Ok(()),
+    }
+}
+
 fn value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     let i = args.iter().position(|a| a == name)?;
     Some(
@@ -471,6 +516,9 @@ fn run(h: &History, window: usize, x: Rules) -> (ReplayReport, Split, Extra, f64
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(e) = check_args(&args) {
+        usage(&e);
+    }
     let h = if let Some(path) = value(&args, "--history") {
         read_history(path)
     } else if args.iter().any(|a| a == "--synthetic") {
@@ -493,7 +541,7 @@ fn main() {
             commits: s.commits,
         }
     } else {
-        usage("give --history FILE or --synthetic")
+        unreachable!("check_args requires one of them")
     };
     let rules: Vec<Growth> = value(&args, "--rules")
         .unwrap_or("sdd,push,parent,annex,hybrid:1")
@@ -595,6 +643,56 @@ fn main() {
                     rule3.name()
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_args;
+
+    fn check(a: &[&str]) -> Result<(), String> {
+        check_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn good_arguments() {
+        assert!(check(&["--synthetic"]).is_ok());
+        assert!(check(&["--history", "h.txt", "--rules", "sdd,annex", "--twice"]).is_ok());
+        assert!(
+            check(&[
+                "--synthetic",
+                "--files",
+                "5",
+                "--commits",
+                "9",
+                "--seed",
+                "2",
+                "--slack",
+                "112",
+                "--rule3",
+                "hold",
+                "--window",
+                "3",
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn bad_arguments_are_errors() {
+        for bad in [
+            &[][..],
+            &["--bogus"],
+            &["--synthetic", "--bogus"],
+            &["--synthetic", "--commits"],
+            &["--synthetic", "--commits", "--twice"],
+            &["--history"],
+            &["--history", "a", "--synthetic"],
+            &["--synthetic", "extra"],
+            &["--synthetic", "--seed", "1", "--seed", "2"],
+        ] {
+            assert!(check(bad).is_err(), "{bad:?}");
         }
     }
 }

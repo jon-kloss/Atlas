@@ -10,37 +10,76 @@ use std::time::Instant;
 
 use atlas_layout::{GATE_WINDOW, HistoryParams, Replay, synthetic_history};
 
-fn arg(args: &[String], name: &str, default: u64) -> u64 {
-    args.iter()
-        .position(|a| a == name)
-        .and_then(|i| args.get(i + 1))
-        .map_or(default, |v| {
-            v.parse()
-                .unwrap_or_else(|_| usage(&format!("{name} needs a number")))
-        })
+/// The options.
+#[derive(Debug, PartialEq)]
+struct Opts {
+    seed: u64,
+    files: u32,
+    commits: u32,
+    window: u32,
 }
 
-fn usage(why: &str) -> ! {
-    eprintln!("{why}\nusage: replay [--files N] [--commits N] [--seed S] [--window N] (N >= 1)");
-    std::process::exit(2)
-}
-
-fn positive_u32(args: &[String], name: &str, default: u64) -> u32 {
-    match u32::try_from(arg(args, name, default)) {
-        Ok(0) | Err(_) => usage(&format!("{name} must be 1 to {}", u32::MAX)),
-        Ok(n) => n,
+/// Parses the arguments after the program name. An unknown flag, a flag
+/// given twice, a missing value, or a value that is not a number (or not 1
+/// to `u32::MAX` where it must be positive) is an error.
+fn parse_args(args: &[String]) -> Result<Opts, String> {
+    let mut o = Opts {
+        seed: 1,
+        files: 20_000,
+        commits: 500,
+        window: GATE_WINDOW as u32,
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let flag = a.as_str();
+        if !matches!(flag, "--seed" | "--files" | "--commits" | "--window") {
+            return Err(if flag.starts_with("--") {
+                format!("unknown flag {flag}")
+            } else {
+                format!("unexpected argument {flag}")
+            });
+        }
+        if seen.contains(&flag) {
+            return Err(format!("{flag} given twice"));
+        }
+        seen.push(flag);
+        let v = it.next().ok_or_else(|| format!("{flag} needs a number"))?;
+        let n: u64 = v
+            .parse()
+            .map_err(|_| format!("{flag} needs a whole number, got {v}"))?;
+        if flag == "--seed" {
+            o.seed = n;
+            continue;
+        }
+        let n = match u32::try_from(n) {
+            Ok(0) | Err(_) => return Err(format!("{flag} must be 1 to {}", u32::MAX)),
+            Ok(n) => n,
+        };
+        match flag {
+            "--files" => o.files = n,
+            "--commits" => o.commits = n,
+            _ => o.window = n,
+        }
     }
+    Ok(o)
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let o = parse_args(&args).unwrap_or_else(|e| {
+        eprintln!(
+            "replay: {e}\nusage: replay [--files N] [--commits N] [--seed S] [--window N] (N >= 1)"
+        );
+        std::process::exit(2)
+    });
     let p = HistoryParams {
-        seed: arg(&args, "--seed", 1),
-        files: positive_u32(&args, "--files", 20_000),
-        commits: positive_u32(&args, "--commits", 500),
+        seed: o.seed,
+        files: o.files,
+        commits: o.commits,
         ..HistoryParams::default()
     };
-    let window = positive_u32(&args, "--window", GATE_WINDOW as u64) as usize;
+    let window = o.window as usize;
     println!("{}", p.describe());
 
     let t0 = Instant::now();
@@ -64,4 +103,58 @@ fn main() {
         t_survey.as_secs_f64(),
         t_replay.as_secs_f64()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Opts, parse_args};
+
+    fn parse(a: &[&str]) -> Result<Opts, String> {
+        parse_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn defaults_and_good_values() {
+        assert_eq!(
+            parse(&[]).unwrap(),
+            Opts {
+                seed: 1,
+                files: 20_000,
+                commits: 500,
+                window: 100
+            }
+        );
+        let o = parse(&[
+            "--files",
+            "5",
+            "--commits",
+            "7",
+            "--seed",
+            "0",
+            "--window",
+            "3",
+        ])
+        .unwrap();
+        assert_eq!((o.files, o.commits, o.seed, o.window), (5, 7, 0, 3));
+    }
+
+    #[test]
+    fn bad_input_is_an_error_not_a_panic() {
+        for bad in [
+            &["--bogus"][..],
+            &["--commits"],
+            &["--commits", "x"],
+            &["--commits", "0"],
+            &["--files", "-1"],
+            &["--files", "4294967296"],
+            &["--window", "0"],
+            &["--seed"],
+            &["--seed", "99999999999999999999"],
+            &["--seed", "1", "--seed", "2"],
+            &["extra"],
+            &["--files", "5", "--bogus", "1"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
 }
