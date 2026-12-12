@@ -65,6 +65,9 @@ struct Shown {
     /// The layout under the rules for change, made at the first live
     /// change that needs it.
     live: Option<LiveLayout>,
+    /// `live` was built ahead of a change for this layout once already:
+    /// a failed build is not tried again on every pass.
+    live_tried: bool,
 }
 
 /// The live index (#141).
@@ -134,6 +137,9 @@ struct State {
     indexed: Option<Instant>,
     /// Paths the batches not shown yet named.
     batch_files: u64,
+    /// The changes not shown yet include the live index's catch-up with
+    /// the disk while it opened (#273): timed as a catch-up, not a save.
+    catch_up: bool,
     /// Work left for a quiet moment after live runs.
     /// Floors to send once quiet: `Some(true)` loads them again, `Some(false)`
     /// sends the last table again (an update resets the strips).
@@ -175,6 +181,7 @@ impl Driver {
             delivered: None,
             indexed: None,
             batch_files: 0,
+            catch_up: false,
             floors_due: None,
             last_floors: None,
             lock_due: false,
@@ -698,6 +705,7 @@ impl State {
             layout: placed.layout,
             tree: placed.tree,
             live: None,
+            live_tried: false,
         });
         self.progress.ready(files as u64, parse_problems);
         let timing = OpenTiming {
@@ -837,6 +845,9 @@ impl State {
         self.live = LiveMode::Off;
         self.pending = None;
         self.outstanding = 0;
+        self.delivered = None;
+        self.batch_files = 0;
+        self.catch_up = false;
         self.progress.settled();
         self.emit(RepoUpdate::Live(LiveStatus {
             on: false,
@@ -865,6 +876,7 @@ impl State {
         self.outstanding = 0;
         self.delivered = None;
         self.batch_files = 0;
+        self.catch_up = false;
         self.progress.settled();
         times
     }
@@ -890,6 +902,10 @@ impl State {
                 self.outstanding += 1;
                 self.batch_files += files;
                 self.delivered.get_or_insert_with(Instant::now);
+                // Updates before the live index is handed over are its
+                // catch-up walk while opening; a save made during that walk
+                // is merged into it and timed with it.
+                self.catch_up |= matches!(self.live, LiveMode::Starting);
                 if self.shown.is_some() {
                     self.progress.updating();
                 }
@@ -921,6 +937,7 @@ impl State {
             self.progress.settled();
             self.delivered = None;
             self.batch_files = 0;
+            self.catch_up = false;
         }
     }
 
@@ -994,9 +1011,11 @@ impl State {
             },
             index_ms: now.duration_since(started).as_secs_f64() * 1e3,
             apply_ms: None,
+            catch_up: self.catch_up,
         };
         self.delivered = None;
         self.batch_files = 0;
+        self.catch_up = false;
         self.floors_due = Some(self.floors_due.unwrap_or(false) || reload);
         self.lock_due |= moved_plots;
         if self.outstanding == 0 {
@@ -1094,6 +1113,7 @@ impl State {
                 shown.layout = p.layout.clone();
                 shown.tree = p.tree;
                 shown.live = None;
+                shown.live_tried = false;
                 (p.layout, None, true)
             }
             None => (shown.layout.clone(), None, false),
@@ -1116,6 +1136,18 @@ impl State {
         if self.lock_due {
             self.lock_due = false;
             self.save_lock();
+        }
+        // The rules for change, ready before the first save rather than
+        // built during it (#273). Tried once per layout: after a failure
+        // the next live run builds it again and, failing, places the city
+        // again as before.
+        if matches!(self.live, LiveMode::On(_))
+            && let Some(shown) = self.shown.as_mut()
+            && shown.live.is_none()
+            && !shown.live_tried
+        {
+            shown.live_tried = true;
+            shown.live = LiveLayout::from_layout(shown.layout.clone(), &shown.tree).ok();
         }
     }
 

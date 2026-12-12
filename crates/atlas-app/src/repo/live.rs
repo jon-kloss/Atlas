@@ -350,19 +350,29 @@ pub struct UpdateTiming {
     /// From the diff sent to the main thread having applied it, ms. `None`
     /// until then.
     pub apply_ms: Option<f64>,
+    /// The run shows the live index's catch-up with the disk while it
+    /// opened, not a save (#273): `watch_to_index_ms` is then the catch-up
+    /// walk and update.
+    pub catch_up: bool,
 }
 
 impl UpdateTiming {
     /// The line printed per run. No paths.
     #[must_use]
     pub fn line(&self) -> String {
+        let apply = self
+            .apply_ms
+            .map_or_else(|| "n/a".to_owned(), |a| format!("{a:.1}"));
+        if self.catch_up {
+            // Not a save: kept apart so save timings are not read from it.
+            return format!(
+                "atlas catch-up: catch_up_ms={:.1} index_ms={:.1} apply_ms={apply}",
+                self.watch_to_index_ms, self.index_ms,
+            );
+        }
         format!(
-            "atlas update: files={} watch_to_index_ms={:.1} index_ms={:.1} apply_ms={}",
-            self.files,
-            self.watch_to_index_ms,
-            self.index_ms,
-            self.apply_ms
-                .map_or_else(|| "n/a".to_owned(), |a| format!("{a:.1}"))
+            "atlas update: files={} watch_to_index_ms={:.1} index_ms={:.1} apply_ms={apply}",
+            self.files, self.watch_to_index_ms, self.index_ms,
         )
     }
 }
@@ -375,6 +385,30 @@ mod tests {
 
     fn id(n: u64) -> NodeId {
         NodeId(n)
+    }
+
+    #[test]
+    fn a_catch_up_line_is_not_an_update_line() {
+        let t = UpdateTiming {
+            files: 1,
+            watch_to_index_ms: 244.8,
+            index_ms: 14.5,
+            apply_ms: Some(0.6),
+            catch_up: false,
+        };
+        assert_eq!(
+            t.line(),
+            "atlas update: files=1 watch_to_index_ms=244.8 index_ms=14.5 apply_ms=0.6"
+        );
+        let c = UpdateTiming {
+            catch_up: true,
+            apply_ms: None,
+            ..t
+        };
+        assert_eq!(
+            c.line(),
+            "atlas catch-up: catch_up_ms=244.8 index_ms=14.5 apply_ms=n/a"
+        );
     }
 
     fn mv(n: u64, from: &str, to: &str) -> Moved {
