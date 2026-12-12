@@ -427,7 +427,13 @@ mod tests {
             [0.0, 0.0, 0.0, -1.0],
             [0.0, 0.0, 1.0, 10.0],
         ];
-        View::from_view_proj(m, [0.0, 0.0, 10.0], 100.0, std::f64::consts::FRAC_PI_2)
+        View::from_view_proj(
+            m,
+            [0.0, 0.0, 10.0],
+            100.0,
+            std::f64::consts::FRAC_PI_2,
+            crate::view::ViewProjection::Perspective,
+        )
     }
 
     const BIG: Budget = Budget {
