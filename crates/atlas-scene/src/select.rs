@@ -61,9 +61,11 @@ impl FadeReserve {
 /// The fade reserve in force (decision 0035): 600 instances, the most the
 /// decision allows (15% of the 4,000 cap), and no draw calls (on the
 /// scripted fly-over at 1,000,000 buildings no change cut for want of a
-/// draw call). Measured there, the popped share is about 0.47 in 3D and
-/// 0.63 in 2D with it, against 0.91 and 0.95 with none; the 0.25 aimed for
-/// would take about 1,000 and 1,400 instances. Curve:
+/// draw call). Measured there with [`FADE_WAIT_MS`], the popped share is
+/// about 0.24 in 3D and 0.36 in 2D, against 0.91 and 0.95 with no reserve
+/// and no wait (0.48 and 0.66 with this reserve and no wait). The 2D share
+/// stays above the 0.25 aimed for: reported to the orchestrator with the
+/// curve, which approved this reserve and the wait (#278). Curve:
 /// `cargo test --release -p atlas-scene --test fade fade_reserve_curve --
 /// --ignored --nocapture`.
 pub const FADE_RESERVE: FadeReserve = FadeReserve {

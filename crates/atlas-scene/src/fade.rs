@@ -97,8 +97,10 @@ pub(crate) struct Budget {
     /// already kept back).
     pub draws: u32,
     /// Instances the outgoing forms of all fades may take together when a
-    /// new fade starts: the fade reserve. Running fades then always find
-    /// room in the next frame, whose target leaves the reserve free.
+    /// new fade starts: the fade reserve. The next frame's target leaves the
+    /// reserve free, so running fades usually still fit; one whose outgoing
+    /// form grew (it turned back) or that needs a draw call no longer free
+    /// is cut and counted as popped.
     pub fading: u32,
 }
 
