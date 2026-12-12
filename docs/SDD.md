@@ -200,13 +200,13 @@ A file changes bucket only after passing a boundary by 15%. Buildings are drawn 
 
 1. **A new file** takes the free position that fits it and lies closest to the plot of the sibling just before it in the order. Distance is measured between centres, and ties go north-west.
 2. **A deleted file** frees its plot.
-3. **A file that changes bucket** grows in place when the cells to its east and south are free, and always shrinks in place. Otherwise it moves by rule 1.
-4. **A container with no room** grows south by whole rows. If its parent has no free cells there, the container itself moves within the parent by rule 1. The city can always grow.
+3. **A file that changes bucket** grows in place when the cells to its east and south are free, and always shrinks in place. Otherwise it keeps its plot and its old footprint until it can grow in place or the next re-survey.
+4. **A container with no room** grows south by whole rows when the cells south of it in its parent are free. Otherwise it keeps its place and gains an annex: a second rectangle, placed in its parent by rule 1 as if it were the next child after the container, with room for the new plot and at least a quarter of the container's area. A parent with no room for the annex follows the same rule. An annex is drawn as part of its container and goes when it is empty. The city can always grow.
 5. **A rename or move** inside one container keeps its plot. A move to another container is a deletion and a new file, animated as one trip.
 
-**Lock file.** Every plot is recorded as one line: node id, column, row, bucket. By default the lock lives in the personal cache. "Share layout" writes it to `.atlas/layout.lock` so the whole team sees one geography, and a lock in the repo always wins. Without a shared lock, two clones produce the same map only on the same Atlas version.
+**Lock file.** Every plot is recorded as one line: node id, column, row, bucket. Every annex is recorded as one line: annex id, container id, column, row, width, height. By default the lock lives in the personal cache. "Share layout" writes it to `.atlas/layout.lock` so the whole team sees one geography, and a lock in the repo always wins. Without a shared lock, two clones produce the same map only on the same Atlas version.
 
-**Re-survey.** Atlas offers a re-survey, with a before and after preview, when any container is more than 40% empty or when more than 10% of plots have moved since the last survey. It never re-surveys on its own.
+**Re-survey.** Atlas offers a re-survey, with a before and after preview, when any container is more than 40% empty, when more than 10% of plots have moved since the last survey, when any container has more than one annex (or annexes make up more than 10% of the city's container area), or when more than 10% of buildings are drawn smaller than their size. It never re-surveys on its own. The two annex and footprint thresholds are a first guess (decision 0030) and are tuned once annexes have been seen on screen.
 
 `.atlas/atlas.toml` can group directories into custom districts, rename them, and pin their order.
 
@@ -1368,7 +1368,7 @@ The order follows risk. The two budgets that could sink the idea are proven firs
 | Milestone | Builds | Gate |
 | --- | --- | --- |
 | M0 Proof, 2 weeks | A bare renderer with tiles and instancing. A bare indexer that walks and parses. A Tauri shell with a transparent web layer over the native scene | 1,000,000 synthetic buildings at 60 frames per second on both reference machines. A 100,000-file repo parsed inside the budget. The web layer draws over the scene and forwards input inside its budget on macOS, Windows and Linux. If a budget fails, the design changes before more is built. If only the overlay fails on a system, that system uses docked layout |
-| M1 Map, 6 weeks | Walk, parse for TypeScript, Python and Rust, stable layout and lock file, five zoom levels, labels, picking, the interface shell in overlay and docked layouts, inspector, code panel, open in VS Code, 2D mode | Two runs give a byte-identical layout. Replaying 500 commits moves fewer than 2% of plots in any stretch of 100 commits. Five developers each find three named things in an unfamiliar repo |
+| M1 Map, 6 weeks | Walk, parse for TypeScript, Python and Rust, stable layout and lock file, five zoom levels, labels, picking, the interface shell in overlay and docked layouts, inspector, code panel, open in VS Code, 2D mode | Two runs give a byte-identical layout. Replaying 500 commits moves fewer than 2% of plots in any stretch of 100 commits, not counting files the commits themselves move to another directory. Five developers each find three named things in an unfamiliar repo |
 | M2 Links, 6 weeks | Resolver, SCIP import, bundling, focus, blast radius, paths, cycles, unused code, search, the Git lenses | Accuracy targets in section 18.3 met on the test repos. Blast radius inside its budget |
 | M3 Flows, 6 weeks | Adapters, entry points, flows, sequence export, error graph, risk markers, stack traces, coverage import. Go, C#, Java, C and C++. Editor templates verified | 90% of hand-counted entry points found. Risk markers at 95% precision on a labelled sample of 500 |
 | M4 Learn, 5 weeks | Briefing, summaries, Ask with grounding, tours, glossary, notes, three depths | On 100 fixed questions per test repo, 85% of answers are fully cited and judged correct. No uncited claim reaches the screen |
@@ -1400,7 +1400,7 @@ Every test runs against the same pinned commits of public projects, chosen to co
 | --- | --- |
 | Golden index snapshots | The graph for each test repo matches a reviewed snapshot |
 | Layout determinism | Same input gives a byte-identical lock file on every system |
-| Layout stability | Replaying history moves fewer than 2% of plots per 100 commits |
+| Layout stability | Replaying history moves fewer than 2% of plots per 100 commits, not counting files the commits themselves move to another directory |
 | Resolution accuracy | Edges compared with SCIP ground truth |
 | Adapter fixtures | A small project per framework with a hand-written list of expected entry points and edges |
 | Render comparison | Images along fixed camera paths match references within a tolerance |
