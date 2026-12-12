@@ -207,8 +207,18 @@ fn map_draws_labels_within_the_caps() {
     assert!(levels.len() >= 3);
 
     // At rest, with fresh labels: once the fades end, no more frames are
-    // needed.
+    // needed. The jump to this camera starts cross-fades and level changes
+    // of its own (#112): let those settle first, so only label fades run.
     let cam = camera(&path[rest]);
+    let mut t = 90_000.0;
+    for _ in 0..200 {
+        map.frame(&cam, t);
+        t += 50.0;
+        if !map.needs_frame(t, false) {
+            break;
+        }
+    }
+    assert!(!map.needs_frame(t, false), "the map settles at rest");
     map.set_label_source(Some(Box::new(SyntheticLabels)));
     let t0 = 100_000.0;
     map.frame(&cam, t0);
