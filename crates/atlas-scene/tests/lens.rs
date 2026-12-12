@@ -125,7 +125,7 @@ fn set_matches_scene_layout_and_aggregation_is_a_brute_force_mean() {
         .map(|(_, &v)| v)
         .collect::<Vec<_>>());
     for (rec, got) in pairs(&data, &set, Shape::Tower) {
-        let want = height_for(vals[rec.file as usize], p, Shape::Tower);
+        let want = height_for(vals[rec.id as usize], p, Shape::Tower);
         assert!((got.0 - want).abs() < 1e-4);
     }
 
@@ -137,7 +137,7 @@ fn set_matches_scene_layout_and_aggregation_is_a_brute_force_mean() {
         let mut v = vec![(0.0, 0); files.len()];
         for s in Shape::ALL {
             for (rec, got) in pairs(&data, &set, s) {
-                v[rec.file as usize] = got;
+                v[rec.id as usize] = got;
             }
         }
         v
@@ -231,7 +231,7 @@ fn structure_with_zero_reach_is_flat_and_coloured_by_unit() {
         assert_eq!(b.0, 1.0);
     }
     for (rec, got) in &towers {
-        let u = units[rec.file as usize] as usize;
+        let u = units[rec.id as usize] as usize;
         if u < 8 {
             let c = DISTRICT_COLOURS[u];
             assert_eq!(got.1, pack_rgba(c[0], c[1], c[2], 255));
@@ -246,7 +246,7 @@ fn structure_with_zero_reach_is_flat_and_coloured_by_unit() {
         let i = units.iter().position(|&x| x == u).unwrap();
         towers
             .iter()
-            .find(|(r, _)| r.file as usize == i)
+            .find(|(r, _)| r.id as usize == i)
             .map(|(_, v)| v.1)
     };
     if let (Some(a), Some(b)) = (colour_of(8), colour_of(16)) {

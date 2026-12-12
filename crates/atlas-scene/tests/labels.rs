@@ -218,6 +218,61 @@ fn placement_is_deterministic_in_step_mode() {
     assert!(a.iter().any(|s| !s.labels.is_empty()));
 }
 
+/// #234: building records carry stable ids, not file indices. A scene
+/// whose ids went through a removal and an addition places exactly the
+/// labels (keys, files, text, rectangles) of a fresh build of the same
+/// files: labels still name files by index.
+#[test]
+fn labels_name_the_same_files_whatever_the_building_ids() {
+    use std::sync::Arc;
+
+    use atlas_scene::ids::FREE;
+    use atlas_scene::{BuildingIds, SceneInput, synthetic_input, synthetic_unit_count};
+    let city = atlas_layout::generate(&atlas_layout::SyntheticParams {
+        buildings: 30_000,
+        seed: 5,
+        ..atlas_layout::SyntheticParams::default()
+    });
+    let files = synthetic_input(&city, 5);
+    // File 10 removed, then a copy of file 20,000 added next to it.
+    let mut less = city.clone();
+    let mut less_files = files.clone();
+    less.buildings.remove(10);
+    less_files.remove(10);
+    less.buildings.insert(20_000, city.buildings[20_000]);
+    less_files.insert(20_000, files[20_000]);
+    let n = less.buildings.len() as u32;
+    let gone: Vec<u32> = (0..n - 1).map(|j| if j < 10 { j } else { j + 1 }).collect();
+    let ids = BuildingIds::identity(30_000).follow(&gone);
+    let mut back: Vec<u32> = (0..n - 1).collect();
+    back.insert(20_000, FREE);
+    let ids = ids.follow(&back);
+    assert!(!ids.is_identity());
+    let input = SceneInput::new(&less, &less_files, synthetic_unit_count(&less));
+    let fresh = SceneData::build(&input, 64);
+    let followed = SceneData::build_with_ids(&input, Arc::new(ids), 64);
+    assert_ne!(fresh.chunks, followed.chunks, "the ids differ");
+    let a = fly(&fresh, less.extent, Budget::Steps(u32::MAX));
+    let b = fly(&followed, less.extent, Budget::Steps(u32::MAX));
+    let files = |s: &[Shot]| {
+        s.iter()
+            .flat_map(|s| &s.labels)
+            .filter(|l| l.key.kind == LabelKind::File)
+            .count()
+    };
+    assert!(files(&a) > 0, "the path shows file labels");
+    for (x, y) in a.iter().zip(&b) {
+        let t = |s: &Shot| {
+            s.labels
+                .iter()
+                .map(|l| (l.key, l.text.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(t(x), t(y));
+    }
+    assert_eq!(hash(&a), hash(&b));
+}
+
 /// A one-pixel move of the camera changes no label's slot.
 #[test]
 fn one_pixel_moves_keep_every_slot() {

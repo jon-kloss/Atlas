@@ -19,6 +19,7 @@ use crate::data::{
     DISTRICT_COLOURS, GHOST_BLOCK_RGB, GHOST_HEIGHT, LENS_MAX_HEIGHT, NO_BLOCK, PLOT_INSET,
     SceneChunk, SceneData, TOP_CHUNK, TopLinks, pack_rgba, shape_height,
 };
+use crate::ids::BuildingIds;
 use crate::input::{SHAPE_COUNT, SceneInput, Shape};
 
 /// Lenses shipped in M1.
@@ -163,6 +164,27 @@ pub fn p99(values: &[f32]) -> f32 {
     *nth
 }
 
+/// Whether `p` is the [`p99`] of the values of `input`'s files that count
+/// for metrics (ghosts left out): one counting pass, no sort or copy, so an
+/// update that adds or removes files can keep a lens set's scale when its
+/// percentile did not move.
+pub(crate) fn p99_is(input: &SceneInput<'_>, values: &[f32], p: f32) -> bool {
+    // Counted without branches on the values: they are in no order.
+    let (mut n, mut below, mut at) = (0usize, 0usize, 0usize);
+    for (f, &x) in input.files.iter().zip(values) {
+        let counts = usize::from(f.shape != Shape::Ghost);
+        let x = clean(x);
+        n += counts;
+        below += counts & usize::from(x.total_cmp(&p).is_lt());
+        at += counts & usize::from(x.total_cmp(&p).is_eq());
+    }
+    if n == 0 {
+        return p.to_bits() == 0.0f32.to_bits();
+    }
+    let rank = (n * 99).div_ceil(100).max(1);
+    below < rank && rank <= below + at
+}
+
 /// Lens height of value `v` given the percentile `p99` (SDD 4.1):
 /// `1 + 39 ln(1+v) / ln(1+p99)`, capped at 40; 1 when `v` is 0 or `p99` is 0.
 /// Tiles and slabs are flat at half a unit under every lens, and ghosts stay
@@ -304,9 +326,10 @@ struct ChunkPlan {
 }
 
 impl ChunkPlan {
-    fn new(input: &SceneInput<'_>, chunk: &SceneChunk) -> ChunkPlan {
+    fn new(input: &SceneInput<'_>, ids: &BuildingIds, chunk: &SceneChunk) -> ChunkPlan {
         let city = input.city;
-        let n = chunk.files.len();
+        let files = chunk_files(ids, chunk);
+        let n = files.len();
         let has_regions = !city.regions.is_empty();
         let mut plan = ChunkPlan {
             key: chunk.key,
@@ -349,7 +372,7 @@ impl ChunkPlan {
             d_start.push(d_of_block.len() as u32);
             r_start.push(r_of_block.len() as u32);
             for pos in node.buildings.range() {
-                let file = chunk.files[pos] as usize;
+                let file = files[pos] as usize;
                 let m = city.buildings[file].module as usize;
                 if m_stamp[m] != i as u32 {
                     m_stamp[m] = i as u32;
@@ -410,7 +433,7 @@ impl ChunkPlan {
         let mut slot = vec![0u32; n_region_keys];
         link(&r_of_block, &r_start, &mut plan.region_parent, &mut slot);
 
-        for (pos, &f) in chunk.files.iter().enumerate() {
+        for (pos, &f) in files.iter().enumerate() {
             if input.files[f as usize].shape != Shape::Ghost {
                 let side = f32::from(city.buildings[f as usize].bucket) + 1.0;
                 plan.weight[pos] = (side * (1.0 - 2.0 * PLOT_INSET)).powi(2);
@@ -455,7 +478,7 @@ impl LensPlan {
                 let reuse = dirty.is_some_and(|d| !d.contains(&c.key));
                 match self.chunks.binary_search_by_key(&c.key, |p| p.key) {
                     Ok(i) if reuse => Arc::clone(&self.chunks[i]),
-                    _ => Arc::new(ChunkPlan::new(input, c)),
+                    _ => Arc::new(ChunkPlan::new(input, &data.ids, c)),
                 }
             })
             .collect();
@@ -673,18 +696,29 @@ impl Looks<'_> {
     }
 }
 
+/// The file indices of a chunk's buildings, in its tile order.
+fn chunk_files(ids: &BuildingIds, chunk: &SceneChunk) -> Vec<u32> {
+    chunk
+        .ids
+        .iter()
+        .map(|&id| ids.file(id).expect("a chunk's ids belong to files"))
+        .collect()
+}
+
 fn chunk_lens(
     input: &SceneInput<'_>,
+    ids: &BuildingIds,
     plan: &ChunkPlan,
     chunk: &SceneChunk,
     looks: &Looks<'_>,
 ) -> ChunkLens {
-    let n = chunk.files.len();
+    let n = chunk.ids.len();
     let mut heights = Vec::with_capacity(n);
     let mut colours = Vec::with_capacity(n);
     let mut buildings: [Vec<(f32, u32)>; SHAPE_COUNT] =
         std::array::from_fn(|s| Vec::with_capacity(chunk.buildings[s].len()));
-    for &f in &chunk.files {
+    for &id in &chunk.ids {
+        let f = ids.file(id).expect("a chunk's ids belong to files");
         let shape = input.files[f as usize].shape;
         let (h, c) = looks.of(f as usize, shape);
         heights.push(h);
@@ -860,7 +894,7 @@ pub fn rebuild_lens_set(
             .chunks
             .iter()
             .zip(&data.chunks)
-            .any(|(p, c)| p.key != c.key || p.weight.len() != c.files.len())
+            .any(|(p, c)| p.key != c.key || p.weight.len() != c.ids.len())
     {
         return Err(LensError::LengthMismatch {
             expected: data.chunks.len(),
@@ -913,7 +947,7 @@ pub fn rebuild_lens_set(
             }) {
                 Arc::clone(old)
             } else {
-                Arc::new(chunk_lens(input, p, c, &looks))
+                Arc::new(chunk_lens(input, &data.ids, p, c, &looks))
             }
         })
         .collect();
