@@ -15,6 +15,8 @@ use crate::lock::{Lock, LockError, parse_lock};
 
 /// File name of both locks.
 pub const LOCK_NAME: &str = "layout.lock";
+/// File name of the baseline: the layout straight after the last survey.
+pub const BASELINE_NAME: &str = "layout.survey";
 /// Folder in the repository root that holds the shared lock (SDD 15.1).
 pub const SHARED_DIR: &str = ".atlas";
 
@@ -107,12 +109,12 @@ pub fn load(repo_root: &Path, cache_dir: &Path) -> Loaded {
     }
 }
 
-fn write_atomic(dir: &Path, text: &str) -> io::Result<PathBuf> {
+fn write_atomic(dir: &Path, name: &str, text: &str) -> io::Result<PathBuf> {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
-    let target = dir.join(LOCK_NAME);
+    let target = dir.join(name);
     // Unique per process and call, so two writers never share a file.
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp = dir.join(format!(".{LOCK_NAME}.{}.{n}.tmp", std::process::id()));
+    let tmp = dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()));
     let result = (|| {
         {
             // Closed at the end of the block, before the rename.
@@ -143,7 +145,7 @@ fn write_atomic(dir: &Path, text: &str) -> io::Result<PathBuf> {
 /// Writes the personal lock into `cache_dir`, creating it if needed.
 pub fn save_personal(cache_dir: &Path, lock: &Lock) -> io::Result<PathBuf> {
     fs::create_dir_all(cache_dir)?;
-    write_atomic(cache_dir, &lock.to_text())
+    write_atomic(cache_dir, LOCK_NAME, &lock.to_text())
 }
 
 /// "Share layout": writes `.atlas/layout.lock` under `repo_root`, creating
@@ -151,5 +153,18 @@ pub fn save_personal(cache_dir: &Path, lock: &Lock) -> io::Result<PathBuf> {
 pub fn share(repo_root: &Path, lock: &Lock) -> io::Result<PathBuf> {
     let dir = repo_root.join(SHARED_DIR);
     fs::create_dir_all(&dir)?;
-    write_atomic(&dir, &lock.to_text())
+    write_atomic(&dir, LOCK_NAME, &lock.to_text())
+}
+
+/// Writes the baseline, `layout.survey`, into `cache_dir` beside the
+/// personal lock (story #92). Never written into the repository.
+pub fn save_baseline(cache_dir: &Path, lock: &Lock) -> io::Result<PathBuf> {
+    fs::create_dir_all(cache_dir)?;
+    write_atomic(cache_dir, BASELINE_NAME, &lock.to_text())
+}
+
+/// The baseline in `cache_dir`: `Ok(None)` when there is none (a clone with
+/// only a shared lock), an error when the file is unreadable or refused.
+pub fn load_baseline(cache_dir: &Path) -> Result<Option<Lock>, Fault> {
+    read(&cache_dir.join(BASELINE_NAME))
 }
