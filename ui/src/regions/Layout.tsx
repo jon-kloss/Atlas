@@ -13,7 +13,8 @@ import { setLayout } from "../state/store";
 import { useLayoutState } from "../state/selectors";
 import { InspectorFrame } from "./InspectorFrame";
 import { Minimap } from "./minimap/Minimap";
-import { IdentityBar, MapCorner, StatusArea, ToolRail } from "./Regions";
+import { IdentityBar, MapCorner, ToolRail } from "./Regions";
+import { StatusRegion } from "./status/StatusArea";
 import {
   clampWidth,
   createFrameSender,
@@ -86,7 +87,7 @@ export function Layout() {
           onWidth={(px) => setLayout({ inspectorWidth: px })}
           onCollapsed={(collapsed) => setLayout({ inspectorCollapsed: collapsed })}
         />
-        <StatusArea />
+        <StatusRegion />
       </div>
     </main>
   );

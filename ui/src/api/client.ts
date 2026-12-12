@@ -16,7 +16,7 @@ import type {
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
-import type { FileFrame, RectsFrame } from "./frame.ts";
+import type { FileFrame, NodeListFrame, RectsFrame } from "./frame.ts";
 import type { ApiBackend } from "./backend.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
@@ -32,6 +32,7 @@ export type {
   Envelope,
   ErrorCode,
   FileMeta,
+  IndexError,
   IndexState,
   LensId,
   LineEnding,
@@ -49,7 +50,7 @@ export type {
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
-export type { FileFrame, RectsFrame } from "./frame.ts";
+export type { FileFrame, NodeListFrame, NodeRow, RectsFrame } from "./frame.ts";
 export { ApiFailure } from "./backend.ts";
 
 export interface Api {
@@ -104,6 +105,12 @@ export interface Api {
    * `fileChangedOnDisk` until `closeFile`. `saveFile` writes nothing and
    * answers `conflict` when the file on disk is not the one last read.
    */
+  /**
+   * The files that parsed with errors (#136): one row each, `name` the
+   * repository path, `flags` bit 0 syntax errors; `meta.total` is the true
+   * count. Binary, never JSON: the list can be long.
+   */
+  listParseProblems(): Promise<NodeListFrame>;
   readFile(node: NodeId): Promise<FileFrame>;
   openFile(node: NodeId): Promise<FileFrame>;
   closeFile(node: NodeId): Promise<void>;
@@ -139,6 +146,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setMapInsets: async (insets) => (await backend).setMapInsets(insets),
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
+    listParseProblems: async () => (await backend).listParseProblems(),
     flyTo: async (target) => (await backend).flyTo(target),
     jumpToLevel: async (level) => (await backend).jumpToLevel(level),
     goUp: async () => (await backend).goUp(),
@@ -178,6 +186,7 @@ export const api: Api = createApi({
   setMapInsets: async (insets) => (await backend()).setMapInsets(insets),
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
+  listParseProblems: async () => (await backend()).listParseProblems(),
   flyTo: async (target) => (await backend()).flyTo(target),
   jumpToLevel: async (level) => (await backend()).jumpToLevel(level),
   goUp: async () => (await backend()).goUp(),

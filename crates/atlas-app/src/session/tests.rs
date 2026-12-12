@@ -514,6 +514,7 @@ fn open_and_rebuild_are_queued_for_the_shell() {
         name: "r".into(),
         branch: None,
         root_label: "~/r".into(),
+        git: atlas_api::GitState::None,
     })));
     let err = call(&mut s, &h, open).unwrap_err();
     assert_eq!(err.code, ErrorCode::Refused);

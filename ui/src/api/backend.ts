@@ -20,7 +20,7 @@ import type {
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
-import type { FileFrame, RectsFrame } from "./frame.ts";
+import type { FileFrame, NodeListFrame, RectsFrame } from "./frame.ts";
 
 /** A command that came back with an `ApiError`. */
 export class ApiFailure extends Error {
@@ -79,6 +79,8 @@ export interface ApiBackend {
   getMinimap(): Promise<RectsFrame>;
   // File commands (#142), for the code panel. Files are named by node id,
   // never by path.
+  /** The files that parsed with errors, as a node list (#136). */
+  listParseProblems(): Promise<NodeListFrame>;
   /** The file's metadata and editor text (`null` for binary or huge files). */
   readFile(node: NodeId): Promise<FileFrame>;
   /** As `readFile`, and changes on disk arrive as `fileChangedOnDisk`. */

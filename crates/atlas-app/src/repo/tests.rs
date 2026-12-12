@@ -174,6 +174,7 @@ pub(super) struct Main {
     batches: usize,
     ready: Vec<OpenTiming>,
     branch_seen: bool,
+    git: Option<atlas_api::GitState>,
     frames: u64,
     /// The longest a drain took, ms.
     max_drain_ms: f64,
@@ -210,6 +211,7 @@ fn open_live(
         batches: 0,
         ready: Vec::new(),
         branch_seen: false,
+        git: None,
         frames: 0,
         max_drain_ms: 0.0,
         max_gap_ms: 0.0,
@@ -245,6 +247,7 @@ impl Main {
                 }
                 RepoUpdate::Ready { timing, .. } => self.ready.push(timing),
                 RepoUpdate::Branch(_) => self.branch_seen = true,
+                RepoUpdate::Git(g) => self.git = Some(g),
                 RepoUpdate::City { .. } => {}
                 RepoUpdate::Live(l) => self.live.push(l),
                 RepoUpdate::Changed(c) => self.changes.push(c),
@@ -314,6 +317,8 @@ fn stages_land_in_order_while_frames_keep_coming() {
     assert_eq!(last.phase, IndexPhase::Ready);
     assert_eq!((last.done, last.parse_problems), (40, 1));
     assert!(m.branch_seen);
+    // A plain folder has no Git history (#136).
+    assert_eq!(m.git, Some(atlas_api::GitState::None));
     assert_eq!(m.ready[0].mode, OpenMode::Cold);
     assert!(m.ready[0].first_plots_ms <= m.ready[0].ready_ms);
     // The pipeline slept about half a second: the main thread kept drawing
