@@ -1,16 +1,19 @@
-//! The rules for change of SDD 4.3 for files: a [`LiveLayout`] that applies
-//! one file change at a time and moves as little as possible.
+//! The rules for change of SDD 4.3: a [`LiveLayout`] that applies changes and
+//! moves as little as possible.
 //!
 //! - Rule 1, a new file: the free position that fits it and lies closest to
 //!   the previous sibling in step 1 order.
 //! - Rule 2, a deleted file frees its plot.
 //! - Rule 3, a bucket change: grow in place when the cells east and south are
 //!   free, always shrink in place, otherwise move by rule 1.
+//! - Rule 4, a container with no room: [`LiveLayout::apply`] grows it or
+//!   moves it (`crate::live_container`, story #91).
 //! - Rule 5, a rename inside one container keeps the plot; a move to another
 //!   container is a deletion and a new file, reported as one [`Moved`].
 //!
-//! Rule 4 (a container with no room) and batch ordering are #91: here a change
-//! that does not fit returns [`ChangeError::NoRoom`] and changes nothing.
+//! [`LiveLayout::apply_file`] applies one file change without rule 4: a
+//! change that does not fit returns [`ChangeError::NoRoom`] and changes
+//! nothing. [`LiveLayout::apply`] applies a whole batch with every rule.
 //!
 //! Assumptions where the SDD is open (decision 0028, story #90):
 //! - "Closest" is the Euclidean distance between plot centres, compared as
@@ -35,13 +38,14 @@ use std::fmt;
 use atlas_core::NodeId;
 
 use crate::grid::{Bucket, Rect};
+use crate::live_container::{Rep, Search};
 use crate::model::{ContainerIn, ContainerRec, FileIn, Layout, Measure, PlotRec};
 use crate::survey::{container_key, file_key};
 
 /// A position and bucket of a plot: column, row, bucket.
 pub type Place = (u32, u32, Bucket);
 
-/// One file change.
+/// One change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     /// A new file in the container `parent` (rule 1).
@@ -56,6 +60,13 @@ pub enum Change {
         new_path: Vec<u8>,
         new_parent: NodeId,
     },
+    /// A new container in the container `parent`, with everything in it
+    /// (story #91). It is sized by the first survey of its contents and
+    /// placed by rule 1 among its siblings. A file in it that is already
+    /// placed elsewhere moves into it (rule 5, one trip); its bucket follows
+    /// [`Bucket::next`] from its old bucket. Every container in it must hold
+    /// at least one file somewhere below it.
+    AddContainer(ContainerIn, NodeId),
 }
 
 /// One entry of the change report: where a file was and where it is now.
@@ -67,17 +78,42 @@ pub struct Moved {
     pub to: Option<Place>,
 }
 
-/// Why a change was not applied. The layout is unchanged.
+/// Why a change or a batch was not applied. The layout is unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeError {
-    /// The container has no free position where the file fits (rule 4, #91).
+    /// The container has no free position where the file fits. Only
+    /// [`LiveLayout::apply_file`] returns it; [`LiveLayout::apply`] makes
+    /// room by rule 4.
     NoRoom { container: NodeId },
     /// No container with this id.
     UnknownContainer(NodeId),
     /// No file with this id.
     UnknownFile(NodeId),
-    /// A file with this id is already placed.
+    /// A file with this id is already placed, or the id is taken.
     DuplicateFile(NodeId),
+    /// A new container's id is already taken.
+    DuplicateContainer(NodeId),
+    /// A new container with no file anywhere below it.
+    EmptyContainer(NodeId),
+    /// A file named by more than one change of a batch (only a measure and
+    /// a rename of the same file may go together).
+    Conflict(NodeId),
+}
+
+impl ChangeError {
+    /// The id the error is about.
+    #[must_use]
+    pub fn node(&self) -> NodeId {
+        match *self {
+            ChangeError::NoRoom { container } => container,
+            ChangeError::UnknownContainer(id)
+            | ChangeError::UnknownFile(id)
+            | ChangeError::DuplicateFile(id)
+            | ChangeError::DuplicateContainer(id)
+            | ChangeError::EmptyContainer(id)
+            | ChangeError::Conflict(id) => id,
+        }
+    }
 }
 
 impl fmt::Display for ChangeError {
@@ -87,6 +123,9 @@ impl fmt::Display for ChangeError {
             ChangeError::UnknownContainer(id) => write!(f, "unknown container {id:?}"),
             ChangeError::UnknownFile(id) => write!(f, "unknown file {id:?}"),
             ChangeError::DuplicateFile(id) => write!(f, "file {id:?} is already placed"),
+            ChangeError::DuplicateContainer(id) => write!(f, "container id {id:?} is taken"),
+            ChangeError::EmptyContainer(id) => write!(f, "new container {id:?} holds no file"),
+            ChangeError::Conflict(id) => write!(f, "file {id:?} is named by conflicting changes"),
         }
     }
 }
@@ -131,38 +170,45 @@ impl fmt::Display for BuildError {
 impl std::error::Error for BuildError {}
 
 /// Owned step 1 key: pin, role, first commit, path, id.
-type Key = ((u8, u32), u8, i64, Vec<u8>, NodeId);
+pub(crate) type Key = ((u8, u32), u8, i64, Vec<u8>, NodeId);
 
-fn owned(k: crate::survey::Key<'_>) -> Key {
+pub(crate) fn owned(k: crate::survey::Key<'_>) -> Key {
     (k.0, k.1, k.2, k.3.to_vec(), k.4)
 }
 
 /// A child of a container in step 1 order.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Kid {
-    key: Key,
-    file: bool,
+pub(crate) struct Kid {
+    pub(crate) key: Key,
+    pub(crate) file: bool,
 }
 
 /// What a file needs for its order key.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct FileMeta {
-    first_commit: i64,
-    path: Vec<u8>,
+pub(crate) struct FileMeta {
+    pub(crate) first_commit: i64,
+    pub(crate) path: Vec<u8>,
 }
 
-/// A layout that applies file changes by the rules for change.
+/// A placed container with its own step 1 key, the occupancy of its inner
+/// rectangle and its children sorted by step 1 key.
+#[derive(Clone, Debug)]
+pub(crate) struct Cont {
+    pub(crate) rec: ContainerRec,
+    pub(crate) key: Key,
+    pub(crate) occ: ContainerOcc,
+    pub(crate) kids: Vec<Kid>,
+}
+
+/// A layout that applies changes by the rules for change.
 #[derive(Clone, Debug)]
 pub struct LiveLayout {
-    extent: (u32, u32),
-    /// Sorted by node id; fixed in this story.
-    containers: Vec<ContainerRec>,
-    plots: BTreeMap<NodeId, PlotRec>,
-    meta: BTreeMap<NodeId, FileMeta>,
-    /// Per container index: occupancy of its inner rectangle.
-    occ: Vec<ContainerOcc>,
-    /// Per container index: children sorted by step 1 key.
-    kids: Vec<Vec<Kid>>,
+    pub(crate) extent: (u32, u32),
+    /// The container with no parent.
+    pub(crate) root: NodeId,
+    pub(crate) conts: BTreeMap<NodeId, Cont>,
+    pub(crate) plots: BTreeMap<NodeId, PlotRec>,
+    pub(crate) meta: BTreeMap<NodeId, FileMeta>,
 }
 
 impl LiveLayout {
@@ -174,12 +220,14 @@ impl LiveLayout {
     pub fn from_layout(layout: Layout, tree: &ContainerIn) -> Result<LiveLayout, BuildError> {
         let Layout {
             extent,
-            mut containers,
+            containers: rec_vec,
             plots: plot_vec,
         } = layout;
-        containers.sort_by_key(|c| c.node);
-        if let Some(w) = containers.windows(2).find(|w| w[0].node == w[1].node) {
-            return Err(BuildError::Duplicate(w[0].node));
+        let mut recs: BTreeMap<NodeId, ContainerRec> = BTreeMap::new();
+        for c in rec_vec {
+            if recs.insert(c.node, c).is_some() {
+                return Err(BuildError::Duplicate(c.node));
+            }
         }
         let mut plots = BTreeMap::new();
         for p in plot_vec {
@@ -188,21 +236,20 @@ impl LiveLayout {
             }
         }
 
-        let index = |id: NodeId| containers.binary_search_by_key(&id, |c| c.node).ok();
-        let mut kids: Vec<Vec<Kid>> = vec![Vec::new(); containers.len()];
-        let mut seen = vec![false; containers.len()];
+        let mut kids: BTreeMap<NodeId, (Key, Vec<Kid>)> = BTreeMap::new();
         let mut meta = BTreeMap::new();
         let mut stack: Vec<(&ContainerIn, Option<NodeId>)> = vec![(tree, None)];
         while let Some((c, parent)) = stack.pop() {
-            let ci = index(c.id).ok_or(BuildError::MissingContainer(c.id))?;
-            if std::mem::replace(&mut seen[ci], true) {
+            let rec = recs.get(&c.id).ok_or(BuildError::MissingContainer(c.id))?;
+            if kids.contains_key(&c.id) {
                 return Err(BuildError::Duplicate(c.id));
             }
-            if containers[ci].parent != parent {
+            if rec.parent != parent {
                 return Err(BuildError::WrongParent(c.id));
             }
+            let mut list = Vec::with_capacity(c.children.len() + c.files.len());
             for sub in &c.children {
-                kids[ci].push(Kid {
+                list.push(Kid {
                     key: owned(container_key(sub)),
                     file: false,
                 });
@@ -220,57 +267,67 @@ impl LiveLayout {
                 if meta.insert(f.id, m).is_some() {
                     return Err(BuildError::Duplicate(f.id));
                 }
-                kids[ci].push(Kid {
+                list.push(Kid {
                     key: owned(file_key(f.first_commit, &f.path, f.id)),
                     file: true,
                 });
             }
+            list.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+            kids.insert(c.id, (owned(container_key(c)), list));
         }
-        if let Some(i) = seen.iter().position(|&s| !s) {
-            return Err(BuildError::NotInTree(containers[i].node));
+        if let Some(id) = recs.keys().find(|id| !kids.contains_key(id)) {
+            return Err(BuildError::NotInTree(*id));
         }
-        if let Some(id) = plots.keys().find(|id| index(**id).is_some()) {
+        if let Some(id) = plots.keys().find(|id| recs.contains_key(id)) {
             return Err(BuildError::Duplicate(*id));
         }
-        if let Some(root) = containers.iter().find(|c| c.parent.is_none()) {
-            let whole = Rect {
-                col: 0,
-                row: 0,
-                w: extent.0,
-                h: extent.1,
-            };
-            if !whole.contains(root.rect) {
-                return Err(BuildError::OutOfBounds(root.node));
-            }
+        let root = recs[&tree.id];
+        let whole = Rect {
+            col: 0,
+            row: 0,
+            w: extent.0,
+            h: extent.1,
+        };
+        if !whole.contains(root.rect) {
+            return Err(BuildError::OutOfBounds(root.node));
         }
         if let Some(id) = plots.keys().find(|id| !meta.contains_key(id)) {
             return Err(BuildError::NotInTree(*id));
         }
-        for k in &mut kids {
-            k.sort_unstable_by(|a, b| a.key.cmp(&b.key));
-        }
 
-        let mut occ: Vec<ContainerOcc> = containers
-            .iter()
-            .map(|c| ContainerOcc::new(inner_of(c)))
+        let mut conts: BTreeMap<NodeId, Cont> = recs
+            .values()
+            .map(|c| {
+                let (key, list) = kids.remove(&c.node).expect("every record is in the tree");
+                let cont = Cont {
+                    rec: *c,
+                    key,
+                    occ: ContainerOcc::new(inner_of(c)),
+                    kids: list,
+                };
+                (c.node, cont)
+            })
             .collect();
-        for c in &containers {
+        for c in recs.values() {
             let Some(parent) = c.parent else { continue };
-            let pi = index(parent).ok_or(BuildError::WrongParent(c.node))?;
-            occ[pi].place(c.node, c.rect)?;
+            let pc = conts
+                .get_mut(&parent)
+                .ok_or(BuildError::WrongParent(c.node))?;
+            pc.occ.place(c.node, c.rect)?;
         }
         for p in plots.values() {
-            let pi = index(p.parent).ok_or(BuildError::WrongParent(p.node))?;
-            occ[pi].place(p.node, plot_rect(p.col, p.row, p.bucket))?;
+            let pc = conts
+                .get_mut(&p.parent)
+                .ok_or(BuildError::WrongParent(p.node))?;
+            pc.occ.place(p.node, plot_rect(p.col, p.row, p.bucket))?;
         }
 
         Ok(LiveLayout {
             extent,
-            containers,
+            root: tree.id,
+            conts,
             plots,
             meta,
-            occ,
-            kids,
         })
     }
 
@@ -279,7 +336,7 @@ impl LiveLayout {
     pub fn layout(&self) -> Layout {
         Layout {
             extent: self.extent,
-            containers: self.containers.clone(),
+            containers: self.conts.values().map(|c| c.rec).collect(),
             plots: self.plots.values().copied().collect(),
         }
     }
@@ -290,61 +347,81 @@ impl LiveLayout {
         self.plots.get(&id)
     }
 
+    /// The record of a container.
+    #[must_use]
+    pub fn container(&self, id: NodeId) -> Option<&ContainerRec> {
+        self.conts.get(&id).map(|c| &c.rec)
+    }
+
     /// Number of placed files.
     #[must_use]
     pub fn plot_count(&self) -> usize {
         self.plots.len()
     }
 
+    /// East-west and north-south size of the city in cells.
+    #[must_use]
+    pub fn extent(&self) -> (u32, u32) {
+        self.extent
+    }
+
     /// Free cells in a container's inner rectangle.
     #[must_use]
     pub fn free_cells(&self, container: NodeId) -> Option<u64> {
-        let ci = self.index(container)?;
-        Some(self.occ[ci].free.iter().map(|&f| u64::from(f)).sum())
+        let c = self.conts.get(&container)?;
+        Some(c.occ.free.iter().map(|&f| u64::from(f)).sum())
     }
 
-    /// Applies one file change and reports what moved. On error nothing has
-    /// changed.
+    /// Applies one file change by rules 1, 2, 3 and 5 and reports what
+    /// moved; a change that does not fit returns [`ChangeError::NoRoom`]
+    /// (no rule 4), and containers are never added or removed. On error
+    /// nothing has changed. A [`Change::AddContainer`] has no such form: it
+    /// is applied as a batch of one by [`LiveLayout::apply`].
     pub fn apply_file(&mut self, change: Change) -> Result<Vec<Moved>, ChangeError> {
+        let mut rep = Rep::default();
         match change {
-            Change::Add(f, parent) => self.add(f, parent),
-            Change::Remove(id) => self.remove(id),
-            Change::Measure(id, m) => self.measure(id, m),
+            Change::Add(f, parent) => self.add(f, parent, false, &mut rep)?,
+            Change::Remove(id) => self.remove(id, &mut rep).map(|_| ())?,
+            Change::Measure(id, m) => self.measure(id, m, false, &mut rep)?,
             Change::Rename {
                 id,
                 new_path,
                 new_parent,
-            } => self.rename(id, new_path, new_parent),
+            } => self.rename(id, new_path, new_parent, false, &mut rep)?,
+            c @ Change::AddContainer(..) => return self.apply(&[c]).map(|r| r.moved),
         }
+        Ok(self.moved(&mut rep))
     }
 
-    fn index(&self, id: NodeId) -> Option<usize> {
-        self.containers.binary_search_by_key(&id, |c| c.node).ok()
-    }
-
-    /// Doubled centre of the child just before `key` in container `ci`,
+    /// Doubled centre of the child just before `key` in container `cid`,
     /// skipping `skip`; the doubled north-west inner corner if none.
-    fn anchor(&self, ci: usize, key: &Key, skip: Option<NodeId>) -> (i64, i64) {
-        let kids = &self.kids[ci];
-        let end = kids.partition_point(|k| k.key < *key);
-        for k in kids[..end].iter().rev() {
+    pub(crate) fn anchor(&self, cid: NodeId, key: &Key, skip: Option<NodeId>) -> (i64, i64) {
+        let c = &self.conts[&cid];
+        let end = c.kids.partition_point(|k| k.key < *key);
+        for k in c.kids[..end].iter().rev() {
             let id = k.key.4;
             if Some(id) == skip {
                 continue;
             }
-            let r = if k.file {
-                let p = &self.plots[&id];
-                plot_rect(p.col, p.row, p.bucket)
-            } else {
-                self.containers[self.index(id).expect("kid container exists")].rect
-            };
+            let r = self.kid_rect(k);
             return (
                 2 * i64::from(r.col) + i64::from(r.w),
                 2 * i64::from(r.row) + i64::from(r.h),
             );
         }
-        let inner = self.occ[ci].inner;
+        let inner = c.occ.inner;
         (2 * i64::from(inner.col), 2 * i64::from(inner.row))
+    }
+
+    /// The rectangle a child takes in its parent.
+    pub(crate) fn kid_rect(&self, k: &Kid) -> Rect {
+        let id = k.key.4;
+        if k.file {
+            let p = &self.plots[&id];
+            plot_rect(p.col, p.row, p.bucket)
+        } else {
+            self.conts[&id].rec.rect
+        }
     }
 
     fn file_key_of(&self, id: NodeId) -> Key {
@@ -352,36 +429,62 @@ impl LiveLayout {
         owned(file_key(m.first_commit, &m.path, id))
     }
 
-    fn insert_kid(&mut self, ci: usize, key: Key) {
-        let kids = &mut self.kids[ci];
+    pub(crate) fn insert_kid(&mut self, cid: NodeId, key: Key, file: bool) {
+        let kids = &mut self.conts.get_mut(&cid).expect("container exists").kids;
         let i = kids.partition_point(|k| k.key < key);
-        kids.insert(i, Kid { key, file: true });
+        kids.insert(i, Kid { key, file });
     }
 
-    fn remove_kid(&mut self, ci: usize, key: &Key) {
-        let kids = &mut self.kids[ci];
+    pub(crate) fn remove_kid(&mut self, cid: NodeId, key: &Key) {
+        let kids = &mut self.conts.get_mut(&cid).expect("container exists").kids;
         let i = kids
             .binary_search_by(|k| k.key.cmp(key))
-            .expect("file is a kid of its parent");
+            .expect("a child is listed in its parent");
         kids.remove(i);
     }
 
-    /// Rule 1.
-    fn add(&mut self, f: FileIn, parent: NodeId) -> Result<Vec<Moved>, ChangeError> {
-        let ci = self
-            .index(parent)
-            .ok_or(ChangeError::UnknownContainer(parent))?;
-        if self.plots.contains_key(&f.id) || self.index(f.id).is_some() {
+    pub(crate) fn place_of(&self, id: NodeId) -> Option<Place> {
+        self.plots.get(&id).map(|p| (p.col, p.row, p.bucket))
+    }
+
+    pub(crate) fn touch(&self, rep: &mut Rep, id: NodeId) {
+        rep.touch(id, self.place_of(id));
+    }
+
+    /// The consolidated report: every file whose place differs from what it
+    /// was when `rep` first saw it, by node id.
+    pub(crate) fn moved(&self, rep: &mut Rep) -> Vec<Moved> {
+        rep.starts()
+            .iter()
+            .filter_map(|&(node, from)| {
+                let to = self.place_of(node);
+                (from != to).then_some(Moved { node, from, to })
+            })
+            .collect()
+    }
+
+    /// Rule 1. With `grow`, rule 4 makes room when there is none.
+    pub(crate) fn add(
+        &mut self,
+        f: FileIn,
+        parent: NodeId,
+        grow: bool,
+        rep: &mut Rep,
+    ) -> Result<(), ChangeError> {
+        if !self.conts.contains_key(&parent) {
+            return Err(ChangeError::UnknownContainer(parent));
+        }
+        if self.plots.contains_key(&f.id) || self.conts.contains_key(&f.id) {
             return Err(ChangeError::DuplicateFile(f.id));
         }
         let bucket = Bucket::next(None, f.measure);
         let key = owned(file_key(f.first_commit, &f.path, f.id));
-        let anchor = self.anchor(ci, &key, None);
-        let (col, row) = self.occ[ci]
-            .nearest(bucket.side(), anchor)
-            .ok_or(ChangeError::NoRoom { container: parent })?;
-        self.occ[ci].set(plot_rect(col, row, bucket), true);
-        self.insert_kid(ci, key);
+        let side = bucket.side();
+        let (col, row) =
+            self.find_pos(parent, (side, side), &key, None, Search::Bitmap, grow, rep)?;
+        rep.touch(f.id, None);
+        self.occ_mut(parent).set(plot_rect(col, row, bucket), true);
+        self.insert_kid(parent, key, true);
         self.plots.insert(
             f.id,
             PlotRec {
@@ -399,40 +502,40 @@ impl LiveLayout {
                 path: f.path,
             },
         );
-        Ok(vec![Moved {
-            node: f.id,
-            from: None,
-            to: Some((col, row, bucket)),
-        }])
+        Ok(())
     }
 
-    /// Rule 2.
-    fn remove(&mut self, id: NodeId) -> Result<Vec<Moved>, ChangeError> {
+    /// Rule 2. Returns the plot that was removed.
+    pub(crate) fn remove(&mut self, id: NodeId, rep: &mut Rep) -> Result<PlotRec, ChangeError> {
         let p = *self.plots.get(&id).ok_or(ChangeError::UnknownFile(id))?;
-        let ci = self.index(p.parent).expect("plot parent exists");
+        self.touch(rep, id);
         let key = self.file_key_of(id);
-        self.occ[ci].set(plot_rect(p.col, p.row, p.bucket), false);
-        self.remove_kid(ci, &key);
+        self.occ_mut(p.parent)
+            .set(plot_rect(p.col, p.row, p.bucket), false);
+        self.remove_kid(p.parent, &key);
         self.plots.remove(&id);
         self.meta.remove(&id);
-        Ok(vec![Moved {
-            node: id,
-            from: Some((p.col, p.row, p.bucket)),
-            to: None,
-        }])
+        Ok(p)
     }
 
-    /// Rule 3.
-    fn measure(&mut self, id: NodeId, m: Measure) -> Result<Vec<Moved>, ChangeError> {
+    /// Rule 3. With `grow`, rule 4 makes room when there is none.
+    pub(crate) fn measure(
+        &mut self,
+        id: NodeId,
+        m: Measure,
+        grow: bool,
+        rep: &mut Rep,
+    ) -> Result<(), ChangeError> {
         let p = *self.plots.get(&id).ok_or(ChangeError::UnknownFile(id))?;
         let nb = Bucket::next(Some(p.bucket), m);
         if nb == p.bucket {
-            return Ok(Vec::new());
+            return Ok(());
         }
-        let ci = self.index(p.parent).expect("plot parent exists");
+        let cid = p.parent;
         let old = plot_rect(p.col, p.row, p.bucket);
         let in_place = plot_rect(p.col, p.row, nb);
-        let occ = &mut self.occ[ci];
+        self.touch(rep, id);
+        let occ = self.occ_mut(cid);
         occ.set(old, false);
         // Shrinking always fits; growing fits when the strip east and south
         // is free and inside the container.
@@ -440,99 +543,111 @@ impl LiveLayout {
             (p.col, p.row)
         } else {
             let key = self.file_key_of(id);
-            let anchor = self.anchor(ci, &key, Some(id));
-            match self.occ[ci].nearest(nb.side(), anchor) {
-                Some(pos) => pos,
-                None => {
-                    self.occ[ci].set(old, true);
-                    return Err(ChangeError::NoRoom {
-                        container: p.parent,
-                    });
+            let side = nb.side();
+            match self.find_pos(cid, (side, side), &key, Some(id), Search::Bitmap, grow, rep) {
+                Ok(pos) => pos,
+                Err(e) => {
+                    // Without growth nothing else has moved.
+                    self.occ_mut(cid).set(old, true);
+                    return Err(e);
                 }
             }
         };
-        self.occ[ci].set(plot_rect(col, row, nb), true);
+        self.occ_mut(cid).set(plot_rect(col, row, nb), true);
         let rec = self.plots.get_mut(&id).expect("plot exists");
         rec.col = col;
         rec.row = row;
         rec.bucket = nb;
-        Ok(vec![Moved {
-            node: id,
-            from: Some((p.col, p.row, p.bucket)),
-            to: Some((col, row, nb)),
-        }])
+        Ok(())
     }
 
-    /// Rule 5.
-    fn rename(
+    /// Rule 5. With `grow`, rule 4 makes room when there is none.
+    pub(crate) fn rename(
         &mut self,
         id: NodeId,
         new_path: Vec<u8>,
         new_parent: NodeId,
-    ) -> Result<Vec<Moved>, ChangeError> {
-        let p = *self.plots.get(&id).ok_or(ChangeError::UnknownFile(id))?;
-        let to = self
-            .index(new_parent)
-            .ok_or(ChangeError::UnknownContainer(new_parent))?;
-        let from = self.index(p.parent).expect("plot parent exists");
+        grow: bool,
+        rep: &mut Rep,
+    ) -> Result<(), ChangeError> {
+        let from = self
+            .plots
+            .get(&id)
+            .ok_or(ChangeError::UnknownFile(id))?
+            .parent;
+        if !self.conts.contains_key(&new_parent) {
+            return Err(ChangeError::UnknownContainer(new_parent));
+        }
         let old_key = self.file_key_of(id);
         let first_commit = self.meta[&id].first_commit;
         let new_key = owned(file_key(first_commit, &new_path, id));
-        if to == from {
+        if new_parent == from {
             self.remove_kid(from, &old_key);
-            self.insert_kid(from, new_key);
+            self.insert_kid(from, new_key, true);
             self.meta.get_mut(&id).expect("meta exists").path = new_path;
-            return Ok(Vec::new());
+            return Ok(());
         }
         // A deletion and a new file, keeping the bucket. Find the new place
         // first so a failure changes nothing.
-        let anchor = self.anchor(to, &new_key, None);
-        let (col, row) =
-            self.occ[to]
-                .nearest(p.bucket.side(), anchor)
-                .ok_or(ChangeError::NoRoom {
-                    container: new_parent,
-                })?;
-        self.occ[from].set(plot_rect(p.col, p.row, p.bucket), false);
+        let side = self.plots[&id].bucket.side();
+        self.touch(rep, id);
+        let (col, row) = self.find_pos(
+            new_parent,
+            (side, side),
+            &new_key,
+            None,
+            Search::Bitmap,
+            grow,
+            rep,
+        )?;
+        // Rule 4 may have shifted the old plot: read it again.
+        let p = self.plots[&id];
+        self.occ_mut(from)
+            .set(plot_rect(p.col, p.row, p.bucket), false);
         self.remove_kid(from, &old_key);
-        self.occ[to].set(plot_rect(col, row, p.bucket), true);
-        self.insert_kid(to, new_key);
+        self.occ_mut(new_parent)
+            .set(plot_rect(col, row, p.bucket), true);
+        self.insert_kid(new_parent, new_key, true);
         let rec = self.plots.get_mut(&id).expect("plot exists");
         rec.parent = new_parent;
         rec.col = col;
         rec.row = row;
         self.meta.get_mut(&id).expect("meta exists").path = new_path;
-        Ok(vec![Moved {
-            node: id,
-            from: Some((p.col, p.row, p.bucket)),
-            to: Some((col, row, p.bucket)),
-        }])
+        Ok(())
+    }
+
+    pub(crate) fn occ_mut(&mut self, cid: NodeId) -> &mut ContainerOcc {
+        &mut self.conts.get_mut(&cid).expect("container exists").occ
     }
 
     /// Checks that the occupancy grids match the plots and containers.
     #[cfg(test)]
-    fn occupancy_matches(&self) -> bool {
-        let mut fresh: Vec<ContainerOcc> = self
-            .containers
+    pub(crate) fn occupancy_matches(&self) -> bool {
+        let mut fresh: BTreeMap<NodeId, ContainerOcc> = self
+            .conts
             .iter()
-            .map(|c| ContainerOcc::new(inner_of(c)))
+            .map(|(&id, c)| (id, ContainerOcc::new(inner_of(&c.rec))))
             .collect();
-        for c in &self.containers {
-            if let Some(pi) = c.parent.and_then(|p| self.index(p)) {
-                fresh[pi].set(c.rect, true);
+        for c in self.conts.values() {
+            if let Some(o) = c.rec.parent.and_then(|p| fresh.get_mut(&p)) {
+                o.set(c.rec.rect, true);
             }
         }
         for p in self.plots.values() {
-            let pi = self.index(p.parent).expect("parent exists");
-            fresh[pi].set(plot_rect(p.col, p.row, p.bucket), true);
+            fresh
+                .get_mut(&p.parent)
+                .expect("parent exists")
+                .set(plot_rect(p.col, p.row, p.bucket), true);
         }
-        fresh == self.occ
+        fresh
+            .iter()
+            .all(|(id, o)| o.same_cells(&self.conts[id].occ))
     }
 }
 
 /// The area children may use: the root has no border (SDD 4.3 step 4 and the
 /// survey's assumption), every other container a one-cell border.
-fn inner_of(c: &ContainerRec) -> Rect {
+pub(crate) fn inner_of(c: &ContainerRec) -> Rect {
     if c.parent.is_none() {
         c.rect
     } else {
@@ -540,7 +655,7 @@ fn inner_of(c: &ContainerRec) -> Rect {
     }
 }
 
-fn plot_rect(col: u32, row: u32, b: Bucket) -> Rect {
+pub(crate) fn plot_rect(col: u32, row: u32, b: Bucket) -> Rect {
     Rect {
         col,
         row,
@@ -549,14 +664,15 @@ fn plot_rect(col: u32, row: u32, b: Bucket) -> Rect {
     }
 }
 
-/// One bit per cell of a container's inner rectangle, in rows of `u64` words,
-/// with a free count per row.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ContainerOcc {
-    inner: Rect,
+/// One bit per cell of a container's inner rectangle, in rows of `stride`
+/// `u64` words, with a free count per row. Bits past the inner width are
+/// always clear, so a container can widen without touching them.
+#[derive(Clone, Debug)]
+pub(crate) struct ContainerOcc {
+    pub(crate) inner: Rect,
     words: usize,
     bits: Vec<u64>,
-    free: Vec<u32>,
+    pub(crate) free: Vec<u32>,
 }
 
 /// The words of a row covering columns `x..x + n`, with their masks.
@@ -582,7 +698,7 @@ fn row_parts(x: u32, n: u32) -> impl Iterator<Item = (usize, u64)> {
 }
 
 impl ContainerOcc {
-    fn new(inner: Rect) -> Self {
+    pub(crate) fn new(inner: Rect) -> Self {
         let words = (inner.w as usize).div_ceil(64);
         ContainerOcc {
             inner,
@@ -593,21 +709,35 @@ impl ContainerOcc {
     }
 
     /// Is the absolute rectangle inside and entirely free?
-    fn fits(&self, r: Rect) -> bool {
+    pub(crate) fn fits(&self, r: Rect) -> bool {
         self.inner.contains(r)
             && self.free_local(r.col - self.inner.col, r.row - self.inner.row, r.w, r.h)
     }
 
-    fn free_local(&self, x: u32, y: u32, w: u32, h: u32) -> bool {
+    pub(crate) fn free_local(&self, x: u32, y: u32, w: u32, h: u32) -> bool {
         (y..y + h).all(|row| {
             let base = row as usize * self.words;
             row_parts(x, w).all(|(i, m)| self.bits[base + i] & m == 0)
         })
     }
 
+    /// Is the local cell free?
+    pub(crate) fn is_free(&self, x: u32, y: u32) -> bool {
+        self.bits[y as usize * self.words + x as usize / 64] & (1u64 << (x % 64)) == 0
+    }
+
+    /// Same occupied cells and same inner rectangle (the stride may differ).
+    #[cfg(test)]
+    pub(crate) fn same_cells(&self, o: &ContainerOcc) -> bool {
+        self.inner == o.inner
+            && self.free == o.free
+            && (0..self.inner.h)
+                .all(|y| (0..self.inner.w).all(|x| self.is_free(x, y) == o.is_free(x, y)))
+    }
+
     /// Sets or clears an absolute rectangle that lies inside. Callers keep
     /// the grid consistent: they set only free cells and clear only set ones.
-    fn set(&mut self, r: Rect, on: bool) {
+    pub(crate) fn set(&mut self, r: Rect, on: bool) {
         debug_assert!(self.inner.contains(r));
         let (x, y) = (r.col - self.inner.col, r.row - self.inner.row);
         for row in y..y + r.h {
@@ -626,6 +756,34 @@ impl ContainerOcc {
         }
     }
 
+    /// Moves the inner rectangle to `inner`, which is at least as wide and
+    /// as tall: the cells keep their place relative to the north-west
+    /// corner, and the new cells east and south are free.
+    pub(crate) fn reshape(&mut self, inner: Rect) {
+        let old = self.inner;
+        debug_assert!(inner.w >= old.w && inner.h >= old.h);
+        let need = (inner.w as usize).div_ceil(64);
+        if need > self.words {
+            // Leave room to widen again without copying (the city grows
+            // east one step at a time).
+            let words = need.max(2 * self.words);
+            let mut bits = vec![0; words * old.h as usize];
+            for y in 0..old.h as usize {
+                bits[y * words..y * words + self.words]
+                    .copy_from_slice(&self.bits[y * self.words..(y + 1) * self.words]);
+            }
+            self.bits = bits;
+            self.words = words;
+        }
+        let dw = inner.w - old.w;
+        for f in &mut self.free {
+            *f += dw;
+        }
+        self.free.resize(inner.h as usize, inner.w);
+        self.bits.resize(self.words * inner.h as usize, 0);
+        self.inner = inner;
+    }
+
     /// Places a child while building, checking the invariants.
     fn place(&mut self, id: NodeId, r: Rect) -> Result<(), BuildError> {
         if !self.inner.contains(r) {
@@ -641,7 +799,7 @@ impl ContainerOcc {
     /// Rule 1: the free position for a `side` square whose doubled centre is
     /// closest to the doubled `anchor`, ties to the smallest row, then the
     /// smallest column. Absolute (column, row).
-    fn nearest(&self, side: u32, anchor: (i64, i64)) -> Option<(u32, u32)> {
+    pub(crate) fn nearest(&self, side: u32, anchor: (i64, i64)) -> Option<(u32, u32)> {
         let Rect { col, row, w, h } = self.inner;
         if side > w || side > h {
             return None;
@@ -763,7 +921,7 @@ mod tests {
 
     /// The module's inner grid drawn as rows of `.` (free) and `#` (taken).
     fn draw(l: &LiveLayout) -> Vec<String> {
-        let o = &l.occ[l.index(MODULE).unwrap()];
+        let o = &l.conts[&MODULE].occ;
         (0..o.inner.h)
             .map(|y| {
                 (0..o.inner.w)
@@ -791,7 +949,7 @@ mod tests {
     #[test]
     fn occupancy_fills_and_counts() {
         let l = module(70, 3, &[(10, 1, 1, 0), (11, 63, 2, 1)]);
-        let o = &l.occ[l.index(MODULE).unwrap()];
+        let o = &l.conts[&MODULE].occ;
         assert_eq!(o.free, vec![69, 68, 68]);
         assert!(!o.free_local(0, 0, 1, 1));
         assert!(!o.free_local(62, 1, 2, 2));

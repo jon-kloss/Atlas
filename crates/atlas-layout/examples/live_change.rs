@@ -1,12 +1,18 @@
-//! Times single file changes on a large live layout (story #90: one change in
-//! a 1,000,000-plot layout under 1 ms).
+//! Times changes on a large live layout (story #90: one change in a
+//! 1,000,000-plot layout under 1 ms; story #91: a batch of 1,000 changes
+//! under 50 ms).
 //!
-//! `cargo run --release -p atlas-layout --example live_change -- [--files N] [--changes N] [--seed S]`
+//! `cargo run --release -p atlas-layout --example live_change -- [--files N] [--changes N] [--batches N] [--batch-size N] [--seed S]`
 //!
 //! Builds a seeded tree of at least about `--files` files (default 1,000,000; districts
 //! of 200 modules of 1 to 39 files), surveys it, builds a `LiveLayout`, then
-//! applies `--changes` random changes (default 20,000: 30% add, 25% remove,
-//! 30% measure, 15% rename, half of those to another module), timing each.
+//! applies `--changes` random changes one per batch (default 20,000: 30% add,
+//! 25% remove, 30% measure, 15% rename, half of those to another module),
+//! timing each, and then `--batches` batches (default 20) of `--batch-size`
+//! random changes (default 1,000), each file named once per batch, timing
+//! each batch. Every change goes through `LiveLayout::apply`, so rule 4
+//! makes room and nothing is refused. Rows `relocate` and `city` time the
+//! single changes where rule 4 moved a container or the city grew.
 
 #[path = "../tests/common/tree.rs"]
 mod tree;
@@ -14,7 +20,9 @@ mod tree;
 use std::time::Instant;
 
 use atlas_core::NodeId;
-use atlas_layout::{Change, ChangeError, FileIn, LiveLayout, Measure, survey};
+use std::collections::BTreeSet;
+
+use atlas_layout::{BatchReport, Change, FileIn, LiveLayout, Measure, survey};
 use tree::{Rng, lines};
 
 fn arg(args: &[String], name: &str, default: u64) -> u64 {
@@ -29,6 +37,8 @@ fn main() {
     let files = arg(&args, "--files", 1_000_000);
     let changes = arg(&args, "--changes", 20_000) as usize;
     let seed = arg(&args, "--seed", 1);
+    let batches = arg(&args, "--batches", 20) as usize;
+    let batch_size = arg(&args, "--batch-size", 1_000) as usize;
 
     let modules_per_district = 200u32;
     let per_module = 20u32;
@@ -39,9 +49,20 @@ fn main() {
     let tree = tree::tree(districts, modules_per_district, per_module, seed);
     let layout = survey(&tree);
     let t_survey = t0.elapsed();
+    let rss0 = rss_kib();
     let t1 = Instant::now();
     let mut live = LiveLayout::from_layout(layout, &tree).expect("valid survey");
     let t_build = t1.elapsed();
+    // The layout moved into the live layout, so the difference is roughly
+    // the live layout's own state (maps, occupancy bitmaps, order keys).
+    match (rss0, rss_kib()) {
+        (Some(a), Some(b)) => println!(
+            "resident memory: {:.0} MiB before LiveLayout::from_layout, {:.0} MiB after",
+            a as f64 / 1024.0,
+            b as f64 / 1024.0
+        ),
+        _ => println!("resident memory: not available on this system"),
+    }
     println!(
         "plots {}, containers {}, survey {:.2} s, LiveLayout::from_layout {:.2} s",
         live.plot_count(),
@@ -56,75 +77,39 @@ fn main() {
         .flat_map(|d| d.children.iter())
         .map(|m| (m.id, String::from_utf8(m.path.clone()).unwrap()))
         .collect();
-    let mut ids: Vec<NodeId> = live.layout().plots.iter().map(|p| p.node).collect();
-    let mut next = ids.iter().map(|i| i.0).max().unwrap_or(0) + 1;
-    let mut rng = Rng(seed ^ 0x00C0_FFEE);
+    let mut g = Gen {
+        ids: live.layout().plots.iter().map(|p| p.node).collect(),
+        last_pick: None,
+        next: 0,
+        modules,
+        rng: Rng(seed ^ 0x00C0_FFEE),
+    };
+    g.next = g.ids.iter().map(|i| i.0).max().unwrap_or(0) + 1;
     let names = ["add", "remove", "measure", "rename"];
     let mut times: [Vec<u128>; 4] = Default::default();
-    let mut refused = 0usize;
+    // Changes where rule 4 moved a container, and those where the city grew.
+    let mut relocating: Vec<u128> = Vec::new();
+    let mut city: Vec<u128> = Vec::new();
+    let mut totals = Totals::default();
     for _ in 0..changes {
-        let roll = rng.below(100);
-        let (kind, change, idx) = if roll < 30 || ids.is_empty() {
-            let (parent, path) = &modules[rng.below(modules.len() as u64) as usize];
-            let id = NodeId(next);
-            next += 1;
-            let f = FileIn {
-                id,
-                measure: Measure::Lines(lines(&mut rng)),
-                first_commit: rng.below(60) as i64,
-                path: format!("{path}/n{}", id.0).into_bytes(),
-            };
-            (0, Change::Add(f, *parent), None)
-        } else {
-            let i = rng.below(ids.len() as u64) as usize;
-            let id = ids[i];
-            match roll {
-                30..=54 => (1, Change::Remove(id), Some(i)),
-                55..=84 => (
-                    2,
-                    Change::Measure(id, Measure::Lines(lines(&mut rng))),
-                    None,
-                ),
-                _ => {
-                    let (parent, path) = if rng.below(2) == 0 {
-                        let p = live.plot(id).unwrap().parent;
-                        (p, String::from("same"))
-                    } else {
-                        modules[rng.below(modules.len() as u64) as usize].clone()
-                    };
-                    let new_path = format!("{path}/r{}", rng.below(1_000_000)).into_bytes();
-                    let c = Change::Rename {
-                        id,
-                        new_path,
-                        new_parent: parent,
-                    };
-                    (3, c, None)
-                }
-            }
-        };
-        let added = if let Change::Add(f, _) = &change {
-            Some(f.id)
-        } else {
-            None
-        };
+        let (kind, change) = g.change(&live, &mut BTreeSet::new());
         let t = Instant::now();
-        let r = live.apply_file(change);
-        times[kind].push(t.elapsed().as_nanos());
-        match r {
-            Ok(_) => {
-                if let Some(id) = added {
-                    ids.push(id);
-                }
-                if let Some(i) = idx {
-                    ids.swap_remove(i);
-                }
-            }
-            Err(ChangeError::NoRoom { .. }) => refused += 1,
-            Err(e) => panic!("unexpected error: {e}"),
+        let r = live.apply(std::slice::from_ref(&change));
+        let ns = t.elapsed().as_nanos();
+        times[kind].push(ns);
+        let r = r.unwrap_or_else(|e| panic!("refused: {e}"));
+        if !r.relocated.is_empty() {
+            relocating.push(ns);
         }
+        if r.city_grew {
+            city.push(ns);
+        }
+        g.applied(&[change], &r);
+        totals.add(&r);
     }
 
-    println!("changes {changes}, refused (no room) {refused}");
+    println!("single changes {changes}, refused 0");
+    totals.print();
     println!("kind      count   median_us   p99_us   max_us");
     let mut all: Vec<u128> = Vec::new();
     for (k, v) in times.iter_mut().enumerate() {
@@ -132,6 +117,146 @@ fn main() {
         print_row(names[k], v);
     }
     print_row("all", &mut all);
+    print_row("relocate", &mut relocating);
+    print_row("city", &mut city);
+
+    let mut batch_times = Vec::new();
+    let mut totals = Totals::default();
+    for _ in 0..batches {
+        let mut used = BTreeSet::new();
+        let batch: Vec<Change> = (0..batch_size)
+            .map(|_| g.change(&live, &mut used).1)
+            .collect();
+        let t = Instant::now();
+        let r = live.apply(&batch);
+        batch_times.push(t.elapsed().as_nanos());
+        let r = r.unwrap_or_else(|e| panic!("refused: {e}"));
+        g.applied(&batch, &r);
+        totals.add(&r);
+    }
+    if batches > 0 {
+        println!(
+            "batches {batches} of {batch_size} changes, plots now {}",
+            live.plot_count()
+        );
+        totals.print();
+        println!("          count   median_us   p99_us   max_us");
+        print_row("batch", &mut batch_times);
+    }
+}
+
+/// Random changes over the live files and modules.
+struct Gen {
+    ids: Vec<NodeId>,
+    /// Index in `ids` of the file the last change named.
+    last_pick: Option<usize>,
+    next: u64,
+    modules: Vec<(NodeId, String)>,
+    rng: Rng,
+}
+
+impl Gen {
+    /// A random change naming no file in `used`; adds its file to `used`.
+    fn change(&mut self, live: &LiveLayout, used: &mut BTreeSet<NodeId>) -> (usize, Change) {
+        loop {
+            let roll = self.rng.below(100);
+            if roll < 30 || self.ids.is_empty() {
+                let (parent, path) =
+                    &self.modules[self.rng.below(self.modules.len() as u64) as usize];
+                let id = NodeId(self.next);
+                self.next += 1;
+                let f = FileIn {
+                    id,
+                    measure: Measure::Lines(lines(&mut self.rng)),
+                    first_commit: self.rng.below(60) as i64,
+                    path: format!("{path}/n{}", id.0).into_bytes(),
+                };
+                return (0, Change::Add(f, *parent));
+            }
+            let i = self.rng.below(self.ids.len() as u64) as usize;
+            let id = self.ids[i];
+            if !used.insert(id) {
+                continue;
+            }
+            self.last_pick = Some(i);
+            return match roll {
+                30..=54 => (1, Change::Remove(id)),
+                55..=84 => (2, Change::Measure(id, Measure::Lines(lines(&mut self.rng)))),
+                _ => {
+                    let (parent, path) = if self.rng.below(2) == 0 {
+                        (live.plot(id).unwrap().parent, String::from("same"))
+                    } else {
+                        self.modules[self.rng.below(self.modules.len() as u64) as usize].clone()
+                    };
+                    let new_path = format!("{path}/r{}", self.rng.below(1_000_000)).into_bytes();
+                    let c = Change::Rename {
+                        id,
+                        new_path,
+                        new_parent: parent,
+                    };
+                    (3, c)
+                }
+            };
+        }
+    }
+
+    /// Keeps the lists of live files and modules in step with a batch.
+    fn applied(&mut self, batch: &[Change], r: &BatchReport) {
+        let removed: BTreeSet<NodeId> = batch
+            .iter()
+            .filter_map(|c| match c {
+                Change::Remove(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        // One removal (the usual case) by position, so a single change does
+        // not scan a million ids; a batch rebuilds the list once.
+        if removed.len() == 1 {
+            let gone = removed.first().expect("one id");
+            match self.last_pick {
+                Some(i) if self.ids.get(i) == Some(gone) => {
+                    self.ids.swap_remove(i);
+                }
+                _ => self.ids.retain(|id| id != gone),
+            }
+        } else if !removed.is_empty() {
+            self.ids.retain(|id| !removed.contains(id));
+        }
+        self.ids.extend(batch.iter().filter_map(|c| match c {
+            Change::Add(f, _) => Some(f.id),
+            _ => None,
+        }));
+        if !r.removed.is_empty() {
+            self.modules.retain(|(m, _)| !r.removed.contains(m));
+        }
+    }
+}
+
+/// What rule 4 did over a run.
+#[derive(Default)]
+struct Totals {
+    moved: usize,
+    grown: usize,
+    relocated: usize,
+    removed: usize,
+    city_grew: usize,
+}
+
+impl Totals {
+    fn add(&mut self, r: &BatchReport) {
+        self.moved += r.moved.len();
+        self.grown += r.grown.len();
+        self.relocated += r.relocated.len();
+        self.removed += r.removed.len();
+        self.city_grew += usize::from(r.city_grew);
+    }
+
+    fn print(&self) {
+        println!(
+            "plots reported {}, containers grown {}, relocated {}, removed {}, city grew {} times",
+            self.moved, self.grown, self.relocated, self.removed, self.city_grew
+        );
+    }
 }
 
 fn print_row(name: &str, v: &mut [u128]) {
@@ -148,4 +273,11 @@ fn print_row(name: &str, v: &mut [u128]) {
         us(p(99)),
         us(v[v.len() - 1])
     );
+}
+
+/// Resident memory of this process in KiB, from `/proc` (Linux only).
+fn rss_kib() -> Option<u64> {
+    let s = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = s.lines().find(|l| l.starts_with("VmRSS:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
 }
