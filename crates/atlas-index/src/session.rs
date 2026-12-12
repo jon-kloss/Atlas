@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use atlas_core::{AtlasError, Result};
 use atlas_graph::session::{IndexState, Role, Session};
@@ -91,6 +92,18 @@ struct Shared {
     /// old walk's flag: its result is for a commit no longer checked out.
     walk_cancel: Mutex<Arc<AtomicBool>>,
     history: Mutex<Vec<JoinHandle<()>>>,
+}
+
+/// How long each part of [`IndexSession::shutdown`] took (#270).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StopTimes {
+    /// Stopping the watcher: its thread ends after the batch it is
+    /// applying, if any.
+    pub watcher: Duration,
+    /// Waiting for history walks: one storing its times finishes first.
+    pub history: Duration,
+    /// Closing the store and releasing the writer lock.
+    pub close: Duration,
 }
 
 /// An open repository whose index follows the files on disk.
@@ -232,26 +245,43 @@ impl IndexSession {
     }
 
     /// Stop watching, stop a running history walk and release the index.
-    pub fn shutdown(mut self) {
-        self.stop();
+    /// Returns how long each part took.
+    pub fn shutdown(mut self) -> StopTimes {
+        let mut times = self.stop();
+        let t = Instant::now();
+        // The watcher and history threads have ended, so this is the last
+        // reference to the store: dropping it closes the store and releases
+        // the lock (the second `stop` in `Drop` finds nothing to do).
+        drop(self);
+        times.close = t.elapsed();
+        times
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self) -> StopTimes {
+        // Cancel first: a history walk winds down while the watcher stops.
+        self.shared.cancel.store(true, Ordering::Relaxed);
+        lock(&self.shared.walk_cancel).store(true, Ordering::Relaxed);
+        let t = Instant::now();
         if let Some(w) = self.watcher.take() {
             w.stop();
         }
-        self.shared.cancel.store(true, Ordering::Relaxed);
-        lock(&self.shared.walk_cancel).store(true, Ordering::Relaxed);
+        let watcher = t.elapsed();
+        let t = Instant::now();
         let pending: Vec<JoinHandle<()>> = std::mem::take(&mut *lock(&self.shared.history));
         for h in pending {
             let _ = h.join();
+        }
+        StopTimes {
+            watcher,
+            history: t.elapsed(),
+            close: Duration::ZERO,
         }
     }
 }
 
 impl Drop for IndexSession {
     fn drop(&mut self) {
-        self.stop();
+        let _ = self.stop();
     }
 }
 

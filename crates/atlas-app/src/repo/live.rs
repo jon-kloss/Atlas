@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use atlas_core::{FileKind, MetricKey, NodeId, NodeKind, Result};
 use atlas_graph::{Graph, Store};
-use atlas_index::{GraphChange, IndexEvent, IndexSession, Moved, SessionOptions};
+use atlas_index::{GraphChange, IndexEvent, IndexSession, Moved, SessionOptions, StopTimes};
 use atlas_layout::model::{ContainerIn, Measure};
 use atlas_layout::{Change, LiveLayout};
 
@@ -50,8 +50,9 @@ pub trait LiveIndex: Send {
     /// Runs `f` on the store, updates held off meanwhile. Never called
     /// while the graph lock is held.
     fn with_store(&self, f: &mut dyn FnMut(&Store)) -> Result<()>;
-    /// Stops watching and releases the index.
-    fn shutdown(self: Box<Self>);
+    /// Stops watching and releases the index. Returns how long each part
+    /// took.
+    fn shutdown(self: Box<Self>) -> StopTimes;
 }
 
 /// Starts a [`LiveIndex`] for a repository whose index is current.
@@ -76,8 +77,8 @@ impl LiveIndex for IndexSession {
         IndexSession::with_store(self, |s| f(s))
     }
 
-    fn shutdown(self: Box<Self>) {
-        IndexSession::shutdown(*self);
+    fn shutdown(self: Box<Self>) -> StopTimes {
+        IndexSession::shutdown(*self)
     }
 }
 

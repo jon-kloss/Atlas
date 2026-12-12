@@ -11,7 +11,7 @@ use atlas_api::{IndexPhase, LensId};
 use atlas_app::repo::live::{LiveEvents, LiveIndex, LiveStarter, Watching};
 use atlas_app::repo::pipeline::ColdIndex;
 use atlas_app::repo::{
-    LiveChange, OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validate_root,
+    LOG_FILE, LiveChange, OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validate_root,
 };
 use atlas_core::{NodeId, NodeKind, RepoPath};
 use atlas_graph::Store;
@@ -79,12 +79,40 @@ fn file_id(cache: &Path, root: &Path, path: &str) -> Option<NodeId> {
         .map(|n| n.id)
 }
 
+/// The repository thread's last `closed:` log line, waiting up to `wait`
+/// for one to appear.
+fn closed_line(dir: &Path, wait: Duration) -> String {
+    let t = Instant::now();
+    loop {
+        let log = std::fs::read_to_string(dir.join(LOG_FILE)).unwrap_or_default();
+        if let Some(l) = log.lines().rev().find(|l| l.contains(" closed: ")) {
+            return format!("{l} (after {:?})", t.elapsed());
+        }
+        if t.elapsed() >= wait {
+            return "no close line in the log".into();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn names(c: &LiveChange, id: NodeId) -> bool {
     c.files.contains(&atlas_api::NodeId::from(id))
 }
 
 #[test]
 fn writes_adds_renames_and_deletes_reach_the_map() {
+    let (stopped, took, closed) = live_round();
+    println!("shutdown: {took:?}; {closed}");
+    assert!(
+        stopped && took < SHUTDOWN_LIMIT,
+        "shutdown took {took:?}, over {SHUTDOWN_LIMIT:?}; {closed}"
+    );
+}
+
+/// A write, an add, a rename and a delete, then a close with the watcher
+/// running. Returns whether the close ended within [`SHUTDOWN_LIMIT`], how
+/// long it took and the repository thread's account of it.
+fn live_round() -> (bool, Duration, String) {
     let tmp = tempfile::tempdir().unwrap();
     let root: PathBuf = tmp.path().join("repo");
     let cache = tmp.path().join("cache");
@@ -166,15 +194,35 @@ fn writes_adds_renames_and_deletes_reach_the_map() {
     });
 
     // Closing with the watcher running stops cleanly and lets the index go.
-    let t = Instant::now();
-    assert!(m.repo.session.shutdown(SHUTDOWN_LIMIT));
-    assert!(t.elapsed() < SHUTDOWN_LIMIT);
     let dir = atlas_graph::location::repo_dir(&cache, &root);
+    let t = Instant::now();
+    let stopped = m.repo.session.shutdown(SHUTDOWN_LIMIT);
+    let took = t.elapsed();
+    // Where the time went, from the repository thread's log (#270); on a
+    // late stop, waits for the thread to finish and write it.
+    let closed = closed_line(&dir, if stopped { Duration::ZERO } else { LIMIT });
+    if !stopped {
+        return (stopped, took, closed);
+    }
     let s = atlas_graph::session::Session::open(&dir).unwrap();
     assert_eq!(s.role, atlas_graph::session::Role::Writer);
     drop(s);
     // Nothing went into the repository but the files the test wrote.
     assert!(!root.join(".atlas").exists());
+    (stopped, took, closed)
+}
+
+// TEMPORARY probe for #270, removed before review.
+#[test]
+fn probe_270_shutdown_rounds() {
+    let mut lines = Vec::new();
+    for i in 0..20 {
+        let (stopped, took, closed) = live_round();
+        lines.push(format!(
+            "round {i}: stopped={stopped} took={took:?}; {closed}"
+        ));
+    }
+    panic!("PROBE270\n{}", lines.join("\n"));
 }
 
 /// Wraps the real live index and does `gap` between the repository
