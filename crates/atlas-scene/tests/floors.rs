@@ -313,3 +313,11 @@ fn table_size_at_a_million_files() {
     );
     assert!(w < 64_000_000);
 }
+
+#[test]
+fn node_zero_and_bad_strips_are_safe() {
+    let mut t = FloorTable::new();
+    t.insert(1, &[sym(0, 1, 10, None)], 10).unwrap();
+    assert_eq!(t.symbol_of(1, 0), Some(NodeId(0)));
+    assert_eq!(t.floor_at(0x100, 0.5), None);
+}

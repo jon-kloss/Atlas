@@ -397,18 +397,20 @@ impl FloorTable {
         symbols: &[SymbolIn],
         total_lines: u32,
     ) -> Result<u32, FloorError> {
-        self.remove(file);
         let bands = cap(bands(symbols, total_lines), MAX_FLOORS);
         if !bands.iter().any(|b| b.node.is_some()) {
+            self.remove(file);
             return Ok(0);
         }
         let ends = ends(&bands);
         let count = bands.len();
+        // Allocate first: on failure the file keeps its old strip.
         let o = self.alloc(count)?;
+        self.remove(file);
         let class = class_of(count);
         for (i, b) in bands.iter().enumerate() {
             self.words[o + i] = pack(ends[i], b.flags);
-            self.nodes[o + i] = b.node.map_or(0, |n| n.0);
+            self.nodes[o + i] = b.node.map_or(0, |n| n.0.wrapping_add(1));
         }
         for i in count..class {
             self.words[o + i] = 0;
@@ -454,10 +456,10 @@ impl FloorTable {
     /// The floor (band index) at `v`, the facade height fraction from the
     /// top (0 top, 1 bottom). `None` for no strip or `v` outside 0 to 1.
     pub fn floor_at(&self, strip: u32, v: f32) -> Option<u32> {
-        if strip == 0 || !(0.0..=1.0).contains(&v) {
+        let (o, count) = split(strip);
+        if strip == 0 || count == 0 || !(0.0..=1.0).contains(&v) {
             return None;
         }
-        let (o, count) = split(strip);
         let words = self.words.get(o..o + count)?;
         let t = (v * 65535.0) as u32;
         // First band whose end is above `t`; the last band takes the rest.
@@ -473,9 +475,10 @@ impl FloorTable {
         if count == 0 || floor as usize >= count {
             return None;
         }
+        // Stored as id + 1 so that 0 can mean a gap.
         match self.nodes[o + floor as usize] {
             0 => None,
-            n => Some(NodeId(n)),
+            n => Some(NodeId(n.wrapping_sub(1))),
         }
     }
 
