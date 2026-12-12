@@ -994,3 +994,69 @@ fn measure_save_and_branch_switch() {
         );
     }
 }
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let target = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &target);
+        } else {
+            std::fs::copy(e.path(), target).unwrap();
+        }
+    }
+}
+
+/// The committed fixture repository of the golden snapshots (#85): units
+/// nested in units, a generated file, a broken file and an `atlas.toml`.
+#[test]
+fn the_golden_fixture_repository_follows_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("fixture-repo");
+    copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/fixture-repo"),
+        &root,
+    );
+    let scratch = tmp.path().join("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let r = Repo {
+        root,
+        cache: tmp.path().join("cache"),
+        scratch,
+        _tmp: tmp,
+    };
+    let mut s = open(&r);
+    put(
+        &r.root,
+        "core/src/lib.rs",
+        "pub fn replaced() -> u8 {\n    1\n}\n",
+    );
+    step_fresh(&mut s, &r, changed(&["core/src/lib.rs"]), "edit");
+    put(&r.root, "tools/tools/broken.py", "def fixed():\n    pass\n");
+    step_fresh(
+        &mut s,
+        &r,
+        changed(&["tools/tools/broken.py"]),
+        "fix broken",
+    );
+    put(
+        &r.root,
+        "web/plugins/extra/more.js",
+        "export function more() {}\n",
+    );
+    step_fresh(&mut s, &r, changed(&["web/plugins/extra/more.js"]), "add");
+    std::fs::remove_file(r.root.join("web/src/generated/api.ts")).unwrap();
+    let gone = ChangeBatch {
+        removed: rps(&["web/src/generated/api.ts"]),
+        ..ChangeBatch::default()
+    };
+    step_fresh(&mut s, &r, gone, "delete generated");
+    std::fs::rename(r.root.join("web/plugins"), r.root.join("web/addons")).unwrap();
+    let mv = ChangeBatch {
+        removed: rps(&["web/plugins"]),
+        rescan: rps(&["web/addons"]),
+        ..ChangeBatch::default()
+    };
+    step(&mut s, &r, mv, "rename a folder holding a unit");
+}
