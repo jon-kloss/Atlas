@@ -11,15 +11,17 @@ async function run<T>(page: import("@playwright/test").Page, scenario: string, b
   })()`);
 }
 
-const collect = `
+const collect = (expected: number) => `
   const seen = [];
   const snapshot = await api.subscribe((e) => seen.push(e));
-  await new Promise((r) => setTimeout(r, 300));
+  // The script is delivered a macrotask per event; wait for the last one.
+  const want = ${expected};
+  for (let i = 0; i < 200 && seen.length < want; i++) await new Promise((r) => setTimeout(r, 20));
   return { snapshot, seen };
 `;
 
 test("small: subscribe returns the snapshot, then hello events after it, in order", async ({ page }) => {
-  const r = await run<{ snapshot: { seq: number }; seen: { seq: number }[] }>(page, "small", collect);
+  const r = await run<{ snapshot: { seq: number }; seen: { seq: number }[] }>(page, "small", collect(2));
   expect(r.snapshot).toEqual({ seq: 5 });
   // seq 4 is already in the snapshot and is dropped.
   expect(r.seen.map((e) => e.seq)).toEqual([6, 7]);
@@ -40,7 +42,7 @@ test("empty: subscribe fails with noRepository", async ({ page }) => {
 test("gap: events arrive and the jump in seq is reported once", async ({ page }) => {
   const warnings: string[] = [];
   page.on("console", (m) => m.type() === "warning" && warnings.push(m.text()));
-  const r = await run<{ seen: { seq: number }[] }>(page, "gap", collect);
+  const r = await run<{ seen: { seq: number }[] }>(page, "gap", collect(2));
   expect(r.seen.map((e) => e.seq)).toEqual([2, 9]);
   expect(warnings.filter((w) => /gap/i.test(w))).toHaveLength(1);
 });

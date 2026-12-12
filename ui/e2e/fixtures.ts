@@ -68,7 +68,25 @@ export const test = base.extend<{
   open: async ({ page }, use) => {
     await use(async (scenario = "small") => {
       await page.goto(`/?mock=${scenario}`);
-      await page.evaluate(() => document.fonts.ready);
+      await page.evaluate(async () => {
+        // The stylesheet is added at DOMContentLoaded: wait for it, then for
+        // both families to load.
+        const link = await new Promise<HTMLLinkElement>((resolve) => {
+          const find = () => document.querySelector<HTMLLinkElement>('link[href$="fonts.css"]');
+          const tick = () => {
+            const l = find();
+            if (l?.sheet) resolve(l);
+            else setTimeout(tick, 20);
+          };
+          tick();
+        });
+        void link;
+        await Promise.all([
+          document.fonts.load('14px "IBM Plex Sans"'),
+          document.fonts.load('14px "IBM Plex Mono"'),
+        ]);
+        await document.fonts.ready;
+      });
     });
   },
   shot: async ({ page }, use, info) => {

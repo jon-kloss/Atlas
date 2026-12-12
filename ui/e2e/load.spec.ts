@@ -6,7 +6,8 @@ test("the page loads against the mock backend and shows the probe", async ({ pag
   await expect(page.getByTestId("api-probe")).toHaveText("snapshot seq 5");
   await shot("small");
   // A stable view, compared with the reference made on the Linux CI image.
-  await expect(page).toHaveScreenshot("small.png");
+  // References are Linux-only (README); elsewhere the shot above is kept.
+  if (process.platform === "linux") await expect(page).toHaveScreenshot("small.png");
 });
 
 test("the content security policy of the shell is in force", async ({ page, open, problems }) => {

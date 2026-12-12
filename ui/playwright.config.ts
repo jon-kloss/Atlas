@@ -38,7 +38,7 @@ export default defineConfig({
   webServer: {
     command: "pnpm exec vite build --config e2e/vite.e2e.config.ts && pnpm exec vite preview --config e2e/vite.e2e.config.ts",
     url,
-    reuseExistingServer: !ci,
+    reuseExistingServer: false,
     timeout: 120_000,
   },
 });
