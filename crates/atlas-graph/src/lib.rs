@@ -25,7 +25,7 @@ pub mod location;
 pub mod session;
 
 pub use memory::{Graph, GraphChange, Ix, Load};
-pub use read::{Counts, KnownFile};
+pub use read::{Counts, KnownFile, ProblemRow};
 pub use store::Store;
 pub use write::{EdgeRow, NodeRow, WriteTx};
 
