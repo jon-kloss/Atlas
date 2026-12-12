@@ -22,6 +22,10 @@ pub const MODULE_PLATE_Z: f32 = 0.05;
 /// Height of tiles and slabs, which ignore lens height (SDD 4.1).
 pub const FLAT_HEIGHT: f32 = 0.5;
 
+/// Tallest lens height of a building (SDD 4.1). Tile bounds reach it, since
+/// the active lens set can raise any building to it.
+pub(crate) const LENS_MAX_HEIGHT: f32 = 40.0;
+
 /// Height of a collapsed ghost: a flat outline on its plot.
 pub const GHOST_HEIGHT: f32 = 0.1;
 
@@ -410,9 +414,12 @@ impl SceneData {
                     flags: f.flags.0,
                     shape: f.shape as u8,
                 };
+                // Bounds hold the tallest height any lens can give this
+                // building, so selection never culls what a lens raises.
+                let top = height.max(shape_height(f.shape, LENS_MAX_HEIGHT));
                 bb = bb.union(&Aabb {
                     min: [x, y, 0.0],
-                    max: [x + f64::from(side), y + f64::from(side), f64::from(height)],
+                    max: [x + f64::from(side), y + f64::from(side), f64::from(top)],
                 });
             }
             bounds[leaf as usize] = bb;

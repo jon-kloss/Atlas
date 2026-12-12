@@ -381,3 +381,97 @@ fn select_timing() {
         times[times.len() - 1],
     );
 }
+
+/// Issue #179: a tile's bounds hold the tallest height a lens can give its
+/// buildings (40, SDD 4.1), not only the heights the city was built with.
+/// The city here is built at lens height 1, so its own heights are all 1; a
+/// camera low and tilted over a tile whose footprint lies just below the
+/// bottom of the view, but whose buildings would reach into it at height 40,
+/// must still draw that tile.
+#[test]
+fn tile_bounds_cover_lens_heights() {
+    use atlas_layout::{SyntheticParams, TileTree, generate};
+    use atlas_scene::{Aabb, SceneInput, synthetic_input, synthetic_unit_count};
+
+    const LENS_MAX: f64 = 40.0;
+    let seed = 179;
+    let mut city = generate(&SyntheticParams {
+        buildings: 20_000,
+        seed,
+        ..SyntheticParams::default()
+    });
+    for b in &mut city.buildings {
+        b.height = 1.0;
+    }
+    let files = synthetic_input(&city, seed);
+    let tree = TileTree::build(&city, common::LEAF_CELLS);
+    let scene = SceneData::build(
+        &SceneInput::new(&city, &files, synthetic_unit_count(&city)),
+        tree,
+    );
+    let tree = &scene.tree;
+    let lens_shapes = [Shape::Tower, Shape::TestTower, Shape::Hall, Shape::Drum];
+    let tall = |n: u32| {
+        lens_shapes
+            .iter()
+            .any(|&s| !scene.shape_span(n, s).is_empty())
+    };
+
+    // Every tile with a building a lens can raise has bounds up to 40.
+    for n in 0..tree.nodes.len() as u32 {
+        if tall(n) {
+            let top = scene.nodes[n as usize].bounds.max[2];
+            assert!(top >= LENS_MAX, "tile {n} bounds top {top}");
+        }
+    }
+
+    // A pose that shows it: the leaf's footprint is outside the view, its
+    // buildings at full lens height are inside, and the selection draws it.
+    let leaves = tree.levels[usize::from(tree.leaf_depth)];
+    let mut found = 0;
+    for leaf in leaves.start..leaves.end {
+        if !tall(leaf) {
+            continue;
+        }
+        let b = scene.nodes[leaf as usize].bounds;
+        let footprint = Aabb {
+            min: [b.min[0], b.min[1], 0.0],
+            max: [b.max[0], b.max[1], 1.0],
+        };
+        let raised = Aabb {
+            min: footprint.min,
+            max: [b.max[0], b.max[1], LENS_MAX],
+        };
+        let mid = DVec2::new((b.min[0] + b.max[0]) * 0.5, (b.min[1] + b.max[1]) * 0.5);
+        // Looking north, 75 degrees from straight down, target ahead of the
+        // tile so the tile sits under the bottom edge of the view.
+        let Some(cam) = (1..400).map(|k| f64::from(k) * 0.5).find_map(|ahead| {
+            let cam = Cam::new(mid + DVec2::new(0.0, ahead), 30.0, 0.0, 75f64.to_radians());
+            let view = cam.view();
+            (view.classify(&footprint) == Visibility::Outside
+                && view.classify(&raised) != Visibility::Outside)
+                .then_some(cam)
+        }) else {
+            continue;
+        };
+        let view = cam.view();
+        let s = select(&scene, &view, Caps::default(), &LodParams::default(), None);
+        check(&scene, &view, Caps::default(), &s, &format!("leaf {leaf}"));
+        let mut i = leaf;
+        let drawn = loop {
+            if s.cut.iter().any(|c| c.0 == i) {
+                break true;
+            }
+            i = tree.nodes[i as usize].parent;
+            if i == atlas_layout::NO_NODE {
+                break false;
+            }
+        };
+        assert!(drawn, "leaf {leaf} culled at {cam:?}: {:?}", s.stats);
+        found += 1;
+        if found == 20 {
+            break;
+        }
+    }
+    assert!(found > 0, "no pose found that tests the tall bounds");
+}
