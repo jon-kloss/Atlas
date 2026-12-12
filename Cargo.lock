@@ -422,6 +422,7 @@ dependencies = [
  "blake3",
  "ignore",
  "memchr",
+ "serde_json",
  "tempfile",
  "toml",
 ]
