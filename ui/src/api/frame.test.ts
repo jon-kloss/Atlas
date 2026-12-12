@@ -9,18 +9,21 @@ import {
   decodeBytes,
   decodeFrame,
   decodeNodeList,
+  decodeSpans,
   encodeFrame,
+  encodeSpans,
   encodeNodeList,
   type NodeRow,
 } from "./frame.ts";
+import type { SpansMeta } from "./bindings.ts";
 
 interface Case {
   name: string;
-  kind: "bytes" | "nodeList";
-  meta: { mediaType?: string; total?: number; valueUnit?: string };
+  kind: "bytes" | "nodeList" | "spans";
+  meta: { mediaType?: string; total?: number; valueUnit?: string; count?: number; skipped?: string | null; classNames?: string[] };
   hex: string;
   payloadHex?: string;
-  rows?: NodeRow[];
+  rows?: NodeRow[] | number[][];
 }
 const fixture = JSON.parse(readFileSync(new URL("./frame.fixture.json", import.meta.url), "utf8")) as {
   cases: Case[];
@@ -37,19 +40,30 @@ for (const c of fixture.cases) {
       assert.ok(r.ok);
       assert.deepEqual(r.value.meta, c.meta);
       assert.equal(hex(r.value.payload), c.payloadHex);
+    } else if (c.kind === "spans") {
+      const r = decodeSpans(bytes);
+      assert.ok(r.ok);
+      assert.deepEqual(r.value.meta, c.meta);
+      const rows = c.rows as number[][];
+      assert.deepEqual(Array.from(r.value.starts), rows.map((x) => x[0]));
+      assert.deepEqual(Array.from(r.value.ends), rows.map((x) => x[1]));
+      assert.deepEqual(Array.from(r.value.classes), rows.map((x) => x[2]));
     } else {
       const r = decodeNodeList(bytes);
       assert.ok(r.ok);
       assert.deepEqual(r.value.meta, c.meta);
-      assert.deepEqual(r.value.rows, c.rows);
+      assert.deepEqual(r.value.rows, c.rows as NodeRow[]);
     }
   });
 
   test(`encodes: ${c.name}`, () => {
+    const rows = c.rows as number[][];
     const out =
       c.kind === "bytes"
         ? encodeFrame(FrameKind.bytes, c.meta, unhex(c.payloadHex!))
-        : encodeNodeList(c.meta as { total: number; valueUnit: string }, c.rows!);
+        : c.kind === "spans"
+          ? encodeSpans(c.meta as SpansMeta, rows.map((x) => x[0]), rows.map((x) => x[1]), rows.map((x) => x[2]))
+          : encodeNodeList(c.meta as { total: number; valueUnit: string }, c.rows as NodeRow[]);
     assert.equal(hex(out), c.hex);
   });
 }
@@ -88,7 +102,7 @@ test("bad frames return an error value and never throw", () => {
 });
 
 test("bad node list payloads return an error value", () => {
-  const rows = fixture.cases[3].rows!;
+  const rows = (fixture.cases[3].rows as NodeRow[]);
   const payloadOf = (b: Uint8Array) => {
     const r = decodeFrame(b);
     assert.ok(r.ok);
@@ -143,4 +157,14 @@ test("encodeNodeList refuses malformed rows", () => {
   const m = { total: 1, valueUnit: "" };
   assert.throws(() => encodeNodeList(m, [{ ...row, id: "xyz" }]), RangeError);
   assert.throws(() => encodeNodeList(m, [{ ...row, kind: "bogus" as never }]), RangeError);
+});
+
+test("bad spans frames return an error value and never throw", () => {
+  const good = unhex(fixture.cases.find((c) => c.kind === "spans" && c.rows!.length > 0)!.hex);
+  for (let cut = 0; cut < good.length; cut++) assert.equal(decodeSpans(good.subarray(0, cut)).ok, false, `${cut}`);
+  assert.equal(decodeSpans(Uint8Array.of(...good, 0)).ok, false);
+  assert.equal(decodeSpans(unhex(fixture.cases[0].hex)).ok, false); // wrong kind
+  const meta = { count: 2, skipped: null, classNames: ["a"] };
+  assert.equal(decodeSpans(encodeFrame(FrameKind.spans, meta, new Uint8Array(12))).ok, false); // count vs payload
+  assert.equal(decodeSpans(encodeFrame(FrameKind.spans, { ...meta, classNames: [1] }, new Uint8Array(24))).ok, false);
 });
