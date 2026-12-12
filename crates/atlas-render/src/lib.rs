@@ -11,12 +11,18 @@
 //!   with that batch's shape mesh) and rectangular blocks (merged blocks and
 //!   plates, [`BlockInstance`]) over the ground plane.
 //!
+//! - [`Animations`], the one clock every map animation runs from, and
+//!   [`FramePacer`], the frame-rate cap: with nothing moving the loop stops
+//!   drawing (SDD 18.5 "Idle"; [`Renderer::needs_frame`]).
+//!
 //! The library never names a windowing crate: the desktop shell passes a Tauri
 //! window and the viewer example passes a winit window, both through
 //! [`RenderWindow`].
 
 mod camera;
+mod clock;
 mod instance;
+mod pacer;
 mod renderer;
 mod surface_state;
 
@@ -24,9 +30,11 @@ mod surface_state;
 pub use atlas_scene::Shape;
 pub use camera::MapCamera;
 pub use camera::camera_relative;
+pub use clock::{AnimId, Animations, LENS_TWEEN_MS, MonotonicClock, Tween, ease_in_out};
 pub use instance::{
     BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
 };
+pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
     AcquiredSurface, BufferId, BuildingBatch, FrameSkip, FrameStats, PhysicalSize, PresentFrame,
     PresentModePref, RenderError, RenderTarget, RenderWindow, Renderer, RendererOptions,

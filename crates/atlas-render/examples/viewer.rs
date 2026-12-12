@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! cargo run -p atlas-render --example viewer --release -- \
-//!     [--buildings N] [--seed S] [--no-vsync]
+//!     [--buildings N] [--seed S] [--no-vsync] [--frame-cap 30|60|display] \
+//!     [--reduced-motion]
 //! ```
 //!
 //! `--buildings` defaults to 1,000,000 and `--seed` to the generator's
@@ -18,7 +19,10 @@
 //!
 //! The title bar shows the last frame's building instances (buildings plus
 //! merged blocks), draw calls, plates and selection time. Nothing is redrawn
-//! while nothing moves.
+//! while nothing moves (SDD 18.5): a frame is drawn only when input changed
+//! the view or an animation of the clock ([`Animations`]) still runs, at most
+//! at the `--frame-cap` rate ([`FramePacer`]). The lens switch is a 400 ms
+//! tween, or a cut with `--reduced-motion`.
 
 mod scene_glue;
 
@@ -26,8 +30,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use atlas_render::{
-    BuildingBatch, FrameSkip, FrameStats, MapCamera, PhysicalSize, PresentModePref, RenderTarget,
-    Renderer, RendererOptions,
+    Animations, BuildingBatch, FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera,
+    MonotonicClock, PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
 };
 use atlas_scene::{Caps, LodParams, SceneData, Selection, select};
 use glam::DVec2;
@@ -35,21 +39,13 @@ use scene_glue::{SceneGpu, USAGE, ViewerArgs, ZoomLimits, build_scene, parse_arg
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
-/// Lens transitions last 400 ms (SDD 4.4).
-const LENS_TWEEN: Duration = Duration::from_millis(400);
 /// The title is refreshed at most this often unless the counts change, so
 /// setting it never weighs on frame times.
 const TITLE_EVERY: Duration = Duration::from_millis(250);
-
-struct LensTween {
-    start: Instant,
-    from: f32,
-    to: f32,
-}
 
 struct State {
     window: Arc<Window>,
@@ -67,8 +63,13 @@ struct State {
     modifiers: ModifiersState,
     last_stats: Option<FrameStats>,
     last_title: Instant,
-    lens_to: f32,
-    lens_tween: Option<LensTween>,
+    clock: MonotonicClock,
+    animations: Animations,
+    pacer: FramePacer,
+    /// The view changed since the last frame drawn.
+    dirty: bool,
+    /// The frame-rate cap held a frame back: draw it at this clock time.
+    wake_at: Option<f64>,
 }
 
 impl State {
@@ -78,7 +79,9 @@ impl State {
         self.limits.apply(&mut self.camera);
     }
 
-    fn redraw(&self) {
+    /// The view changed: draw a frame.
+    fn redraw(&mut self) {
+        self.dirty = true;
         self.window.request_redraw();
     }
 
@@ -109,12 +112,8 @@ impl State {
                 "+" | "=" => self.limits.zoom_about(&mut self.camera, centre, 0.8),
                 "-" | "_" => self.limits.zoom_about(&mut self.camera, centre, 1.25),
                 "l" | "L" => {
-                    self.lens_to = 1.0 - self.lens_to;
-                    self.lens_tween = Some(LensTween {
-                        start: Instant::now(),
-                        from: self.renderer.lens_blend(),
-                        to: self.lens_to,
-                    });
+                    let to = 1.0 - self.animations.lens_target();
+                    self.animations.start_lens_blend(self.clock.now_ms(), to);
                 }
                 _ => return false,
             },
@@ -125,13 +124,18 @@ impl State {
     }
 
     fn render(&mut self) {
-        if let Some(t) = &self.lens_tween {
-            let k = (t.start.elapsed().as_secs_f32() / LENS_TWEEN.as_secs_f32()).min(1.0);
-            self.renderer.set_lens_blend(t.from + (t.to - t.from) * k);
-            if k >= 1.0 {
-                self.lens_tween = None;
-            }
+        let now = self.clock.now_ms();
+        if !self.renderer.needs_frame(&self.animations, now, self.dirty) {
+            return;
         }
+        // A fixed cap on a faster display: skip this refresh and come back
+        // when the next frame is due (see `about_to_wait`).
+        if !self.pacer.ready(now) {
+            self.wake_at = Some(self.pacer.next_wake());
+            return;
+        }
+        self.wake_at = None;
+        self.renderer.apply_animations(&self.animations, now);
         let t = Instant::now();
         let selection = select(
             &self.scene,
@@ -166,18 +170,22 @@ impl State {
                 }
                 self.last_stats = Some(stats);
                 self.previous = Some(selection);
+                self.animations.frame_drawn(now);
+                // Only frames really drawn count against the cap.
+                self.pacer.mark_drawn(now);
+                self.dirty = false;
             }
             // Draw again once the surface is usable. Occluded, zero size,
             // timeout, validation and a lost surface wait for the next
             // window event (Occluded(false), Resized, input) instead of
             // spinning.
-            Some(FrameSkip::Reconfigured | FrameSkip::Recreated) => self.redraw(),
+            Some(FrameSkip::Reconfigured | FrameSkip::Recreated) => self.window.request_redraw(),
             Some(_) => {}
         }
-        // Keep a lens tween running only while frames are really drawn, so a
+        // Keep an animation running only while frames are really drawn, so a
         // hidden window does not redraw in a loop.
-        if self.lens_tween.is_some() && stats.skipped.is_none() {
-            self.redraw();
+        if stats.skipped.is_none() && self.animations.active(now) {
+            self.window.request_redraw();
         }
     }
 }
@@ -186,6 +194,8 @@ struct App {
     options: RendererOptions,
     buildings: u32,
     seed: u64,
+    frame_cap: FrameCap,
+    reduced_motion: bool,
     state: Option<State>,
 }
 
@@ -258,9 +268,13 @@ impl ApplicationHandler for App {
             modifiers: ModifiersState::empty(),
             last_stats: None,
             last_title: Instant::now(),
-            lens_to: 0.0,
-            lens_tween: None,
+            clock: MonotonicClock::new(),
+            animations: Animations::new(),
+            pacer: FramePacer::new(self.frame_cap),
+            dirty: true,
+            wake_at: None,
         };
+        state.animations.set_reduced_motion(self.reduced_motion);
         state.fit();
         state.redraw();
         self.state = Some(state);
@@ -286,6 +300,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Occluded(false) => true,
             WindowEvent::RedrawRequested => {
+                // The system may ask too (expose, restore): the window needs
+                // its picture, so this always counts as a change.
+                state.dirty = true;
                 state.render();
                 false
             }
@@ -336,12 +353,34 @@ impl ApplicationHandler for App {
                 true
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                state.on_key(&event.logical_key, event_loop) || state.lens_tween.is_some()
+                state.on_key(&event.logical_key, event_loop)
             }
             _ => false,
         };
         if moved {
             state.redraw();
+        }
+    }
+
+    /// Sleeps until the frame the cap held back is due, then asks for it;
+    /// otherwise waits for the next event.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        let Some(at) = state.wake_at else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        };
+        let left_ms = at - state.clock.now_ms();
+        if left_ms <= 0.0 {
+            state.wake_at = None;
+            state.window.request_redraw();
+            event_loop.set_control_flow(ControlFlow::Wait);
+        } else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_secs_f64(left_ms / 1e3),
+            ));
         }
     }
 }
@@ -352,6 +391,8 @@ fn main() {
         buildings,
         seed,
         no_vsync,
+        frame_cap,
+        reduced_motion,
     } = parse_args(&args).unwrap_or_else(|e| {
         eprintln!("error: {e}\n{USAGE}");
         std::process::exit(2);
@@ -371,6 +412,8 @@ fn main() {
         options,
         buildings,
         seed,
+        frame_cap,
+        reduced_motion,
         state: None,
     };
     event_loop.run_app(&mut app).expect("run viewer");
