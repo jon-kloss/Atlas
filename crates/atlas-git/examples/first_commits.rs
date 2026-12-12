@@ -8,23 +8,41 @@ use std::time::Instant;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(folder) = args.first().filter(|a| !a.starts_with("--")) else {
-        eprintln!("usage: first_commits <folder> [--threads N] [--count N]");
+    const USAGE: &str = "usage: first_commits <folder> [--threads N] [--count N]";
+    let usage_error = |msg: &str| -> ! {
+        eprintln!("{msg}\n{USAGE}");
         std::process::exit(2);
     };
-    let flag = |name: &str| -> Option<usize> {
-        let i = args.iter().position(|a| a == name)?;
-        match args.get(i + 1).and_then(|v| v.parse().ok()) {
-            Some(n) => Some(n),
-            None => {
-                eprintln!("{name} needs a number");
-                std::process::exit(2);
+    let mut folder: Option<&String> = None;
+    let mut threads_arg: Option<usize> = None;
+    let mut count_arg: Option<usize> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--threads" | "--count" => {
+                let Some(n) = it.next().and_then(|v| v.parse::<usize>().ok()) else {
+                    usage_error(&format!("{a} needs a number"));
+                };
+                if a == "--threads" {
+                    if n == 0 {
+                        usage_error("--threads must be at least 1");
+                    }
+                    threads_arg = Some(n);
+                } else {
+                    count_arg = Some(n);
+                }
             }
+            f if f.starts_with("--") => usage_error(&format!("unknown flag {f}")),
+            _ if folder.is_none() => folder = Some(a),
+            _ => usage_error(&format!("unexpected argument {a}")),
         }
+    }
+    let Some(folder) = folder else {
+        usage_error("missing folder");
     };
-    let threads = flag("--threads")
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
-    let count = flag("--count").unwrap_or(10);
+    let threads =
+        threads_arg.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+    let count = count_arg.unwrap_or(10);
     let repo = match atlas_git::open(Path::new(folder)) {
         Ok(Some(r)) => r,
         Ok(None) => {

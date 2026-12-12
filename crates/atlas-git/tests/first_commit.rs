@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use atlas_core::{AtlasError, RepoPath};
 use atlas_git::{
-    CANCELLED, FirstCommits, NO_COMMIT_TIME, first_commit_times, first_commit_times_threads, open,
+    CANCELLED, FirstCommits, MAX_THREADS, NO_COMMIT_TIME, clamp_threads, first_commit_times,
+    first_commit_times_threads, open,
 };
 use common::*;
 
@@ -175,6 +176,26 @@ fn identical_for_any_thread_count_and_with_or_without_commit_graph() {
     assert!(root.join(".git/objects/info/commit-graph").exists());
     for threads in [1, 2, 8] {
         assert_eq!(at(threads), base, "{threads} threads with a commit-graph");
+    }
+}
+
+#[test]
+fn thread_count_is_clamped_and_a_huge_count_does_not_panic() {
+    need_git!();
+    assert_eq!(clamp_threads(0), 1);
+    assert_eq!(clamp_threads(1), 1);
+    assert_eq!(clamp_threads(MAX_THREADS), MAX_THREADS);
+    assert_eq!(clamp_threads(MAX_THREADS + 1), MAX_THREADS);
+    assert_eq!(clamp_threads(usize::MAX), MAX_THREADS);
+    let t = tempfile::tempdir().unwrap();
+    let root = init(&t.path().join("r"));
+    std::fs::write(root.join("a.txt"), "a").unwrap();
+    commit_all(&root, 1_000, "a");
+    let repo = open(&root).unwrap().unwrap();
+    let no = AtomicBool::new(false);
+    for threads in [0, 100_000, usize::MAX] {
+        let fc = first_commit_times_threads(&repo, threads, &|_| {}, &no).unwrap();
+        assert_eq!(time_of(&fc, "a.txt"), 1_000, "{threads} threads");
     }
 }
 
