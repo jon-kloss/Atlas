@@ -445,6 +445,7 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
     let mut shots = Vec::with_capacity(scenes.len());
     let mut sources: Vec<(City, SceneSource)> = Vec::new();
     for &scene in scenes {
+        eprintln!("atlas-shots: drawing {}", scene.name);
         let source = match sources.iter().position(|(c, _)| *c == scene.city) {
             Some(i) => sources[i].1.clone(),
             None => {

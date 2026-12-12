@@ -197,6 +197,8 @@ pub struct Report {
     /// checks decide; the comparison is shown for information.
     pub compared: bool,
     pub outcomes: Vec<Outcome>,
+    /// Scenes not drawn on this adapter (see [`run`]).
+    pub skipped: Vec<&'static str>,
 }
 
 impl Report {
@@ -233,6 +235,9 @@ impl Report {
                 s += &format!("{:<26} SANITY: {p}\n", "");
             }
         }
+        for name in &self.skipped {
+            s += &format!("{name:<26} not drawn on this adapter (1,000,000 buildings)\n");
+        }
         if self.passed() {
             s += "PASSED\n";
         } else {
@@ -248,7 +253,10 @@ impl Report {
 /// Draws every scene, compares it with `references` and writes the gallery
 /// into `out`: `<name>.png` for every scene, and for a scene that does not
 /// match, `failures/<name>.actual.png`, `.expected.png` and `.diff.png`.
-/// `Ok(None)` when there is no adapter and one is not required.
+/// Off the reference adapter the 1,000,000-building scenes are left out
+/// (`Report::skipped`): the Windows runner's software adapter runs out of
+/// memory on them. `Ok(None)` when there is no adapter and one is not
+/// required.
 ///
 /// # Errors
 /// The renderer failed, or a file could not be written.
@@ -259,7 +267,13 @@ pub fn run(scenes: &[Scene], references: &Path, out: &Path) -> Result<Option<Rep
     let info = renderer.adapter_info();
     let adapter = format!("{} ({:?}, {})", info.name, info.backend, info.driver_info);
     let compared = is_reference_adapter(info);
-    let (shots, _renderer) = scenes::shoot(renderer, scenes)?;
+    // The 1,000,000-building city runs the Windows CI runner's software
+    // adapter out of memory; off the reference adapter it is left out.
+    let (scenes, skipped): (Vec<Scene>, Vec<Scene>) = scenes
+        .iter()
+        .partition(|s| compared || s.city != scenes::City::Million);
+    let skipped = skipped.iter().map(|s| s.name).collect();
+    let (shots, _renderer) = scenes::shoot(renderer, &scenes)?;
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     // Failure images of an earlier run would sit beside a passing gallery.
     let failures = out.join("failures");
@@ -296,6 +310,7 @@ pub fn run(scenes: &[Scene], references: &Path, out: &Path) -> Result<Option<Rep
         adapter,
         compared,
         outcomes,
+        skipped,
     };
     gallery::write(&report, out)?;
     std::fs::write(out.join("summary.txt"), report.summary())
@@ -346,6 +361,7 @@ pub fn update(scenes: &[Scene], references: &Path) -> Result<Option<Report>, Str
         adapter,
         compared,
         outcomes,
+        skipped: Vec::new(),
     }))
 }
 
