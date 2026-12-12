@@ -117,6 +117,15 @@ pub(crate) struct Updater {
     /// First-commit times of the last history walk, by path; empty while a
     /// walk for a new `HEAD` runs.
     first_times: HashMap<RepoPath, i64>,
+    /// The `HEAD` the last history walk was started for: a ref change that
+    /// leaves `HEAD` where it is starts none.
+    history_for: Option<[u8; 20]>,
+    /// `containers` by kind and path, built when first asked; cleared when
+    /// `containers` changes.
+    container_ids: std::cell::OnceCell<HashMap<(NodeKind, RepoPath), NodeId>>,
+    /// An update failed after it changed this state: read it again from
+    /// the store before the next one.
+    stale: bool,
 }
 
 fn store_err(e: impl std::fmt::Display) -> AtlasError {
@@ -195,7 +204,8 @@ struct Step {
     info: Option<atlas_git::RepoInfo>,
     git_changed: bool,
     full: bool,
-    head_moved: bool,
+    /// `HEAD` after this update.
+    head: Option<[u8; 20]>,
     stats: UpdateStats,
     started: Instant,
 }
@@ -217,8 +227,8 @@ struct FileWrite {
 }
 
 impl Updater {
-    /// The state of `store` as the cold index left it. Call
-    /// [`Updater::refresh`] next to bring it up to the tree on disk.
+    /// The state of `store` as the cold index left it. An update with a root
+    /// rescan brings it up to the tree on disk.
     pub(crate) fn load(
         root: &Path,
         threads: usize,
@@ -232,24 +242,7 @@ impl Updater {
             .build()
             .map_err(|e| AtlasError::Invalid(format!("thread pool: {e}")))?;
         let git = atlas_git::open(root)?;
-        let head = store
-            .meta(meta_key::LAST_INDEXED_COMMIT)?
-            .and_then(|h| unhex20(&h));
-        let mut stored = HashMap::new();
-        let mut containers = HashMap::new();
-        let mut taken = HashSet::new();
-        store.for_each_node(&[], |n| {
-            taken.insert(n.id);
-            match n.kind {
-                NodeKind::File => {
-                    stored.insert(n.id, n);
-                }
-                NodeKind::Unit | NodeKind::Module => {
-                    containers.insert(n.id, n);
-                }
-                _ => {}
-            }
-        })?;
+        let (head, stored, containers, taken) = read_store(store)?;
         let repo_name = root
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -274,6 +267,9 @@ impl Updater {
             taken,
             links: Vec::new(),
             first_times: HashMap::new(),
+            history_for: None,
+            container_ids: std::cell::OnceCell::new(),
+            stale: false,
         })
     }
 
@@ -281,20 +277,6 @@ impl Updater {
         let mut o = WalkOptions::new(&self.root);
         o.threads = self.threads;
         o
-    }
-
-    /// A full walk diffed against the store: what opening a repository and
-    /// a large batch do.
-    pub(crate) fn refresh(&mut self, store: &mut Store, graph: &Graph) -> Result<Outcome> {
-        self.update(
-            store,
-            graph,
-            &ChangeBatch {
-                rescan: vec![RepoPath::root()],
-                git_changed: true,
-                ..ChangeBatch::default()
-            },
-        )
     }
 
     /// Apply one watcher batch.
@@ -306,6 +288,19 @@ impl Updater {
     ) -> Result<Outcome> {
         let started = Instant::now();
         let mut stats = UpdateStats::default();
+        if self.stale {
+            let (head, stored, containers, taken) = read_store(store)?;
+            self.head = head;
+            self.stored = stored;
+            self.containers = containers;
+            self.taken = taken;
+            self.files.clear();
+            self.paths.clear();
+            self.ids.clear();
+            self.units.clear();
+            self.tree = Tree::default();
+            self.stale = false;
+        }
         // The listing is taken out for the update and put back at the end.
         // On an error it stays empty, so the next update walks everything
         // and diffs against the stored rows, which the failed transaction
@@ -317,28 +312,23 @@ impl Updater {
         // Git: where HEAD is now, and the renames since the last update.
         let mut info = None;
         let mut renames: Vec<Rename> = Vec::new();
-        let mut head_moved = false;
+        // `self` changes only once the update is stored, so a failed update
+        // is retried with the same renames.
+        let mut new_head = self.head;
         if batch.git_changed {
             if self.git.is_none() {
                 self.git = atlas_git::open(&self.root)?;
             }
             info = self.git.as_ref().and_then(|g| g.info().ok());
             let head = info.as_ref().and_then(|i| i.head);
-            if head != self.head || self.first_times.is_empty() {
-                head_moved = head.is_some();
-            }
             if let (Some(repo), Some(new), Some(old)) = (&self.git, head, self.head)
                 && new != old
             {
                 // A failure only loses rename detection, as in the cold index.
                 renames = atlas_git::renames_since(repo, old, new).unwrap_or_default();
             }
-            if head != self.head && head.is_some() {
-                // Times of the old HEAD must not reach new files.
-                self.first_times.clear();
-            }
             if head.is_some() {
-                self.head = head;
+                new_head = head;
             }
         }
 
@@ -474,7 +464,7 @@ impl Updater {
             (old_files, old_paths, Some(Vec::new()), Vec::new())
         };
 
-        self.reconcile(
+        let result = self.reconcile(
             store,
             graph,
             Step {
@@ -487,11 +477,29 @@ impl Updater {
                 info,
                 git_changed: batch.git_changed,
                 full,
-                head_moved,
+                head: new_head,
                 stats,
                 started,
             },
-        )
+        );
+        match result {
+            Ok(mut o) => {
+                if new_head != self.head {
+                    // Times of the old HEAD must not reach new files.
+                    self.first_times.clear();
+                    self.head = new_head;
+                }
+                o.head_moved = new_head.is_some() && self.history_for != new_head;
+                if o.head_moved {
+                    self.history_for = new_head;
+                }
+                Ok(o)
+            }
+            Err(e) => {
+                self.stale = true;
+                Err(e)
+            }
+        }
     }
 
     /// Bring the store, and this state, to the listing in `step`.
@@ -506,7 +514,7 @@ impl Updater {
             info,
             git_changed,
             full,
-            head_moved,
+            head,
             mut stats,
             started,
         } = step;
@@ -681,11 +689,20 @@ impl Updater {
                 }
                 continue;
             }
-            if stored == Some(&row) {
-                continue;
-            }
             let mut metrics = Vec::with_capacity(6);
             walk_metrics(id, f, &mut metrics);
+            if stored == Some(&row) {
+                // A link or unread file keeps its row when what it shows
+                // changes: its sizes may still have.
+                let same = graph.ix(id).is_some_and(|x| {
+                    metrics
+                        .iter()
+                        .all(|(_, k, v)| graph.metric(*k, x).map(|g| g as f32) == Some(*v as f32))
+                });
+                if same {
+                    continue;
+                }
+            }
             let problem = skipped_problem(f, &self.queries, self.max_parse);
             problem_metrics(id, problem.as_ref(), &mut metrics);
             if stored.is_some() {
@@ -819,7 +836,7 @@ impl Updater {
             })
             .unwrap_or_default();
         let mut extra_metrics: Vec<(NodeId, MetricKey, f64)> = Vec::new();
-        if let Some(a) = &fa {
+        if let Some(a) = fa.as_ref().filter(|_| head == self.head) {
             let at: HashMap<NodeId, usize> = a
                 .added
                 .iter()
@@ -858,7 +875,7 @@ impl Updater {
                 meta.push((meta_key::REPO_ID, repo_id));
             }
         }
-        if let Some(h) = self.head {
+        if let Some(h) = head {
             let h = hex(&h);
             if store.meta(meta_key::LAST_INDEXED_COMMIT)?.as_deref() != Some(h.as_str()) {
                 meta.push((meta_key::LAST_INDEXED_COMMIT, h));
@@ -988,6 +1005,9 @@ impl Updater {
                 self.taken.remove(id);
             }
         }
+        if !container_upserts.is_empty() || !container_removed.is_empty() {
+            self.container_ids = std::cell::OnceCell::new();
+        }
         for r in container_upserts {
             self.taken.insert(r.id);
             self.containers.insert(r.id, r);
@@ -1012,7 +1032,7 @@ impl Updater {
             change,
             graph: gc,
             stats,
-            head_moved,
+            head_moved: false,
         })
     }
 
@@ -1027,11 +1047,13 @@ impl Updater {
         if let Some(r) = made.get(k) {
             return r.id;
         }
-        self.containers
-            .values()
-            .find(|r| r.kind == kind && &r.path == path)
-            .map(|r| r.id)
-            .unwrap_or(NodeId(0))
+        let map = self.container_ids.get_or_init(|| {
+            self.containers
+                .values()
+                .map(|r| ((r.kind, r.path.clone()), r.id))
+                .collect()
+        });
+        map.get(&(kind, path.clone())).copied().unwrap_or(NodeId(0))
     }
 
     fn known_files(&self) -> Vec<Known> {
@@ -1138,6 +1160,38 @@ fn to_listing(files: Vec<FileEntry>) -> (Vec<FileEntry>, Vec<RepoPath>) {
     v.into_iter().unzip()
 }
 
+/// Stored rows as the update keeps them.
+type StoreState = (
+    Option<[u8; 20]>,
+    HashMap<NodeId, NodeRow>,
+    HashMap<NodeId, NodeRow>,
+    HashSet<NodeId>,
+);
+
+/// The last indexed commit, file rows, container rows and every id of
+/// `store`.
+fn read_store(store: &Store) -> Result<StoreState> {
+    let head = store
+        .meta(meta_key::LAST_INDEXED_COMMIT)?
+        .and_then(|h| unhex20(&h));
+    let mut stored = HashMap::new();
+    let mut containers = HashMap::new();
+    let mut taken = HashSet::new();
+    store.for_each_node(&[], |n| {
+        taken.insert(n.id);
+        match n.kind {
+            NodeKind::File => {
+                stored.insert(n.id, n);
+            }
+            NodeKind::Unit | NodeKind::Module => {
+                containers.insert(n.id, n);
+            }
+            _ => {}
+        }
+    })?;
+    Ok((head, stored, containers, taken))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1208,7 +1262,7 @@ mod tests {
             info: None,
             git_changed: false,
             full: false,
-            head_moved: false,
+            head: None,
             stats: UpdateStats::default(),
             started: Instant::now(),
         }

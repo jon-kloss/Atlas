@@ -506,6 +506,51 @@ fn a_change_behind_a_symlink_walks_everything() {
     assert!(s.last_stats().full_walk);
     std::os::unix::fs::symlink("web", r.root.join("weblink")).unwrap();
     step(&mut s, &r, changed(&["weblink"]), "new folder link");
+    // A link to a file that is not parsed: its sizes follow the target.
+    put(&r.root, "notes.md", "a\n");
+    std::os::unix::fs::symlink("notes.md", r.root.join("link.md")).unwrap();
+    step(&mut s, &r, changed(&["notes.md", "link.md"]), "doc link");
+    put(&r.root, "notes.md", &"line\n".repeat(500));
+    step(&mut s, &r, changed(&["notes.md"]), "doc link target grows");
+}
+
+/// A ref that moves while `HEAD` stays (a fetch) starts no history walk.
+#[test]
+fn a_ref_change_without_a_head_move_starts_no_history_walk() {
+    if !git_available() {
+        eprintln!("git not found; skipped");
+        return;
+    }
+    let r = repo(true);
+    let (tx, rx) = mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let opts = SessionOptions {
+        threads: 2,
+        cache_root: Some(r.cache.clone()),
+        watch: false,
+        ..SessionOptions::new(&r.root)
+    };
+    let mut s = IndexSession::open(
+        &opts,
+        Box::new(move |e| {
+            if matches!(e, IndexEvent::OrderReady { .. }) {
+                let _ = tx.lock().unwrap().send(());
+            }
+        }),
+    )
+    .unwrap();
+    s.wait_for_history();
+    while rx.try_recv().is_ok() {}
+    git_at(&r.root, T0, &["branch", "side"]);
+    let c = s
+        .apply_batch(ChangeBatch {
+            git_changed: true,
+            ..ChangeBatch::default()
+        })
+        .unwrap();
+    s.wait_for_history();
+    assert!(c.is_empty());
+    assert!(rx.try_recv().is_err(), "a history walk ran");
 }
 
 /// Builds a repository of `files` small Rust files on `main`, and a branch

@@ -63,7 +63,6 @@ struct Inner {
     /// Holds the writer lock and the store.
     session: Session,
     updater: Updater,
-    last: UpdateStats,
 }
 
 impl Inner {
@@ -77,6 +76,8 @@ impl Inner {
 /// Everything the watcher callback and the history threads share.
 struct Shared {
     inner: Mutex<Inner>,
+    /// Apart from `inner`, so a reader holding the graph can ask for it.
+    last: Mutex<UpdateStats>,
     graph: Arc<RwLock<Graph>>,
     events: Events,
     threads: usize,
@@ -146,16 +147,11 @@ impl IndexSession {
         let store = session
             .current_mut()
             .ok_or_else(|| AtlasError::Store("the index could not be opened".into()))?;
-        let mut updater = Updater::load(&root, threads, opts.parse_cache, store)?;
-        let mut graph = Graph::load(store, Load::Structure)?;
-        let outcome = updater.refresh(store, &graph)?;
-        graph.apply(&outcome.graph)?;
+        let updater = Updater::load(&root, threads, opts.parse_cache, store)?;
+        let graph = Graph::load(store, Load::Structure)?;
         let shared = Arc::new(Shared {
-            inner: Mutex::new(Inner {
-                session,
-                updater,
-                last: outcome.stats,
-            }),
+            inner: Mutex::new(Inner { session, updater }),
+            last: Mutex::new(UpdateStats::default()),
             graph: Arc::new(RwLock::new(graph)),
             events,
             threads,
@@ -164,18 +160,26 @@ impl IndexSession {
             walk_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             history: Mutex::new(Vec::new()),
         });
-        if !outcome.change.is_empty() {
-            (shared.events)(IndexEvent::Changed(outcome.change));
-        }
-        if outcome.head_moved {
-            Shared::start_history(&shared);
-        }
-        let watcher = if opts.watch {
-            Some(start_watcher(&shared)?)
-        } else {
-            None
+        // Dropping `this` on an error stops the watcher and any history
+        // walk, so the writer lock is released.
+        let mut this = IndexSession {
+            shared,
+            watcher: None,
         };
-        Ok(IndexSession { shared, watcher })
+        // Watch first, then catch up: a save during the catch-up walk is
+        // a batch that waits for it, never a lost change.
+        if opts.watch {
+            this.watcher = Some(start_watcher(&this.shared)?);
+        }
+        Shared::handle(
+            &this.shared,
+            &ChangeBatch {
+                rescan: vec![atlas_core::RepoPath::root()],
+                git_changed: true,
+                ..ChangeBatch::default()
+            },
+        )?;
+        Ok(this)
     }
 
     /// The in-memory graph (structure and metrics; symbols load on demand).
@@ -192,7 +196,7 @@ impl IndexSession {
 
     /// What the last update did.
     pub fn last_stats(&self) -> UpdateStats {
-        lock(&self.shared.inner).last.clone()
+        lock(&self.shared.last).clone()
     }
 
     /// Wait until every history walk started so far has stored its times.
@@ -208,7 +212,9 @@ impl IndexSession {
         }
     }
 
-    /// Run `f` on the store, with updates held off meanwhile.
+    /// Run `f` on the store, with updates held off meanwhile. Never call it
+    /// while holding a lock on [`IndexSession::graph`]: an update holds the
+    /// store while it waits for the graph's write lock.
     pub fn with_store<T>(&self, f: impl FnOnce(&Store) -> T) -> Result<T> {
         let mut inner = lock(&self.shared.inner);
         Ok(f(inner.store()?))
@@ -255,11 +261,8 @@ impl Shared {
                 let g = this.graph.read().unwrap_or_else(|e| e.into_inner());
                 inner.updater.update(store, &g, batch)?
             };
-            this.graph
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .apply(&outcome.graph)?;
-            inner.last = outcome.stats.clone();
+            apply_or_reload(&this.graph, store, &outcome.graph)?;
+            *lock(&this.last) = outcome.stats.clone();
             outcome
         };
         if outcome.head_moved {
@@ -309,12 +312,9 @@ impl Shared {
                     let r = inner.updater.store_history(store, &g, &fc);
                     drop(g);
                     match r {
-                        Ok(Some(change)) => shared
-                            .graph
-                            .write()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .apply(&change)
-                            .map(|()| true),
+                        Ok(Some(change)) => {
+                            apply_or_reload(&shared.graph, store, &change).map(|()| true)
+                        }
                         Ok(None) => Ok(false),
                         Err(e) => Err(e),
                     }
@@ -331,6 +331,21 @@ impl Shared {
             lock(&this.history).push(h);
         }
     }
+}
+
+/// Apply `change` to the graph. The store already holds it, so if the graph
+/// refuses it the graph is loaded again from the store: the two never
+/// drift apart.
+fn apply_or_reload(
+    graph: &RwLock<Graph>,
+    store: &Store,
+    change: &atlas_graph::GraphChange,
+) -> Result<()> {
+    let mut g = graph.write().unwrap_or_else(|e| e.into_inner());
+    if g.apply(change).is_err() {
+        *g = Graph::load(store, Load::Structure)?;
+    }
+    Ok(())
 }
 
 /// Watch with the walk's own rules, `skip_dirs` included, so changes in
