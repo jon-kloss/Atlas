@@ -113,6 +113,10 @@ pub struct Options {
     pub mode: Option<suites::frame::FrameMode>,
     /// Frames per pass over the path (`frame`). Default 3,600.
     pub frames: Option<u32>,
+    /// Commits replayed (`layout-replay`). Default 500.
+    pub commits: Option<usize>,
+    /// Window in commits (`layout-replay`). Default 100.
+    pub window: Option<usize>,
 }
 
 /// Inputs every suite receives.
