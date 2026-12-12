@@ -180,31 +180,31 @@ fn scoped(repo: &GitRepo, raw: Vec<Raw>) -> Result<Vec<FileChange>> {
     for r in raw {
         match r {
             Raw::Added(p, blob) => {
-                if let Ok(path) = repo.prefixed(&p) {
+                if let Some(path) = repo.scoped(&p) {
                     out.push(FileChange::Added { path, blob });
                 }
             }
             Raw::Deleted(p) => {
-                if let Ok(path) = repo.prefixed(&p) {
+                if let Some(path) = repo.scoped(&p) {
                     out.push(FileChange::Deleted { path });
                 }
             }
             Raw::Modified(p, blob) => {
-                if let Ok(path) = repo.prefixed(&p) {
+                if let Some(path) = repo.scoped(&p) {
                     out.push(FileChange::Modified { path, blob });
                 }
             }
             Raw::Renamed(from, to, blob, modified) => {
-                match (repo.prefixed(&from), repo.prefixed(&to)) {
-                    (Ok(from), Ok(to)) => out.push(FileChange::Renamed {
+                match (repo.scoped(&from), repo.scoped(&to)) {
+                    (Some(from), Some(to)) => out.push(FileChange::Renamed {
                         from,
                         to,
                         blob,
                         modified,
                     }),
-                    (Ok(path), Err(_)) => out.push(FileChange::Deleted { path }),
-                    (Err(_), Ok(path)) => out.push(FileChange::Added { path, blob }),
-                    (Err(_), Err(_)) => {}
+                    (Some(path), None) => out.push(FileChange::Deleted { path }),
+                    (None, Some(path)) => out.push(FileChange::Added { path, blob }),
+                    (None, None) => {}
                 }
             }
         }
@@ -236,16 +236,22 @@ pub fn changes_between(
 
 /// [`changes_between`] with another similarity threshold (0.0 to 1.0), for
 /// measuring how many renames the default threshold misses. Not for
-/// identity: Atlas uses git's default everywhere else.
+/// identity: Atlas uses git's default everywhere else. A value outside
+/// 0.0 to 1.0, or not a number, is an error.
 pub fn changes_between_with_similarity(
     repo: &GitRepo,
     old: Option<[u8; 20]>,
     new: [u8; 20],
     similarity: f32,
 ) -> Result<Vec<FileChange>> {
+    if !(0.0..=1.0).contains(&similarity) {
+        return Err(AtlasError::Invalid(format!(
+            "similarity must be between 0 and 1, not {similarity}"
+        )));
+    }
     let local = local(repo);
     let rewrites = gix::diff::Rewrites {
-        percentage: Some(similarity.clamp(0.0, 1.0)),
+        percentage: Some(similarity),
         ..rename_settings()
     };
     let options = gix::diff::Options::default().with_rewrites(Some(rewrites));
@@ -326,10 +332,20 @@ pub fn renames_since(
     if last_indexed == head {
         return Ok(Vec::new());
     }
-    let (chain, found) = first_parents(&local, head, usize::MAX, |id| *id == last_indexed)?;
+    // Only an ancestor can be on the first-parent chain; checking first
+    // keeps a branch switch from walking the whole history.
+    let ancestor = local
+        .merge_base(gix::ObjectId::from(last_indexed), gix::ObjectId::from(head))
+        .map_err(|e| git_err("finding a merge base", e))?
+        .is_some_and(|base| base.detach() == gix::ObjectId::from(last_indexed));
+    let (chain, found) = if ancestor {
+        first_parents(&local, head, usize::MAX, |id| *id == last_indexed)?
+    } else {
+        (Vec::new(), false)
+    };
     let pairs: Vec<(BString, BString)> = if found {
         // Oldest first; the last entry is `last_indexed` itself.
-        let mut current_to_first: BTreeMap<BString, BString> = BTreeMap::new();
+        let mut current_to_first: BTreeMap<BString, Option<BString>> = BTreeMap::new();
         let mut previous = last_indexed;
         for &commit in chain.iter().rev().skip(1) {
             let raw = raw_changes(&local, Some(previous), commit, rename_options())?;
@@ -338,8 +354,8 @@ pub fn renames_since(
         }
         current_to_first
             .into_iter()
-            .filter(|(now, first)| now != first)
-            .map(|(now, first)| (first, now))
+            .filter_map(|(now, first)| Some((first?, now)))
+            .filter(|(first, now)| first != now)
             .collect()
     } else {
         raw_changes(&local, Some(last_indexed), head, rename_options())?
@@ -354,8 +370,8 @@ pub fn renames_since(
         .into_iter()
         .filter_map(|(from, to)| {
             Some(Rename {
-                from: repo.prefixed(&from).ok()?,
-                to: repo.prefixed(&to).ok()?,
+                from: repo.scoped(&from)?,
+                to: repo.scoped(&to)?,
             })
         })
         .collect();
@@ -364,24 +380,38 @@ pub fn renames_since(
     Ok(out)
 }
 
-/// Fold one commit's changes into "path now" to "path at the start".
-/// All renames of the commit move together, so a commit that renames A to
-/// B and C to A is handled.
-fn compose(current_to_first: &mut BTreeMap<BString, BString>, raw: Vec<Raw>) {
+/// Fold one commit's changes into "path now" to "path at the start", where
+/// `None` marks a file that did not exist at the start (added inside the
+/// range). A path missing from the map has not changed name since the
+/// start. All changes of a commit apply together, so a commit that renames
+/// A to B and C to A is handled.
+fn compose(current_to_first: &mut BTreeMap<BString, Option<BString>>, raw: Vec<Raw>) {
     let mut moved = Vec::new();
     for r in raw {
         match r {
             Raw::Deleted(p) => {
+                // Its name is free now: a later file there is a new one.
                 current_to_first.remove(&p);
+                moved.push((p, None, true));
             }
             Raw::Renamed(from, to, ..) => {
-                let first = current_to_first.remove(&from).unwrap_or(from);
-                moved.push((to, first));
+                let first = current_to_first.remove(&from).unwrap_or(Some(from.clone()));
+                moved.push((from, None, true));
+                moved.push((to, first, false));
             }
-            Raw::Added(..) | Raw::Modified(..) => {}
+            Raw::Added(p, _) => moved.push((p, None, false)),
+            Raw::Modified(..) => {}
         }
     }
-    for (to, first) in moved {
-        current_to_first.insert(to, first);
+    // Vacated names first, then the files that now hold a name.
+    for (path, first, vacated) in &moved {
+        if *vacated {
+            current_to_first.insert(path.clone(), first.clone());
+        }
+    }
+    for (path, first, vacated) in moved {
+        if !vacated {
+            current_to_first.insert(path, first);
+        }
     }
 }

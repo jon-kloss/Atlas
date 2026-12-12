@@ -57,7 +57,7 @@ pub fn list_tree(repo: &GitRepo, commit: [u8; 20]) -> Result<Vec<TreeFile>> {
             K::Commit => FileMode::Submodule,
             K::Tree => continue,
         };
-        let Ok(path) = repo.prefixed(entry.filepath.as_slice()) else {
+        let Some(path) = repo.scoped(entry.filepath.as_slice()) else {
             continue;
         };
         let size = if mode == FileMode::Submodule {

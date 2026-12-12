@@ -137,6 +137,12 @@ fn rename_with_a_rewrite_is_delete_and_add() {
     // A looser threshold does pair them: this is how the measurement
     // counts renames that fell under git's default.
     let loose = changes_between_with_similarity(&r, Some(c1), c2, 0.0).unwrap();
+    for bad in [f32::NAN, -0.1, 1.5] {
+        assert!(matches!(
+            changes_between_with_similarity(&r, Some(c1), c2, bad),
+            Err(AtlasError::Invalid(_))
+        ));
+    }
     assert!(matches!(loose.as_slice(), [FileChange::Renamed { .. }]));
 }
 
@@ -249,6 +255,32 @@ fn rename_chain_across_three_commits_composes() {
     }));
     assert!(step[2].iter().any(|ch| matches!(ch,
         FileChange::Renamed { from, to, .. } if *from == rp("c.txt") && *to == rp("d.txt"))));
+}
+
+/// A name reused inside the range belongs to a new file: its later rename
+/// must not carry the old file's id.
+#[test]
+fn reused_name_inside_the_range_is_not_the_old_file() {
+    need_git!();
+    let t = tempfile::tempdir().unwrap();
+    let root = init(&t.path().join("r"));
+    write(&root, "x.txt", &body("x"));
+    write(&root, "d.txt", &body("d"));
+    let c0 = commit(&root, "zero");
+    git(&root, &["mv", "x.txt", "z.txt"]);
+    git(&root, &["rm", "-q", "d.txt"]);
+    commit(&root, "x to z, d deleted");
+    write(&root, "x.txt", &body("new x"));
+    write(&root, "d.txt", &body("new d"));
+    commit(&root, "new x and d");
+    git(&root, &["mv", "x.txt", "y.txt"]);
+    git(&root, &["mv", "d.txt", "e.txt"]);
+    let c3 = commit(&root, "new x to y, new d to e");
+    let r = repo(&root);
+    assert_eq!(
+        renames_since(&r, c0, c3).unwrap(),
+        vec![ren("x.txt", "z.txt")]
+    );
 }
 
 #[test]

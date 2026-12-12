@@ -8,7 +8,9 @@
 //! commits on the first-parent chain from the commit against its first
 //! parent, and counts the renames git's 50% threshold misses: pairs found
 //! with the looser threshold `--loose` (default 0.3) but not at 50%, and
-//! deletions and additions in one commit that share a file name.
+//! deletions and additions in one commit that share a file name. Each
+//! timed call is the whole public call, which opens its own thread-local
+//! repository with an empty object cache, as a replay caller would see it.
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
@@ -16,7 +18,7 @@ use std::time::Instant;
 use atlas_git::{FileChange, changes_between, changes_between_with_similarity, first_parent_chain};
 
 fn parse_id(s: &str) -> Option<[u8; 20]> {
-    if s.len() != 40 {
+    if s.len() != 40 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut out = [0u8; 20];
