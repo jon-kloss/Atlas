@@ -424,6 +424,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "atlas-shots"
+version = "0.0.0"
+dependencies = [
+ "atlas-layout",
+ "atlas-render",
+ "atlas-scene",
+ "glam 0.34.3",
+ "png",
+]
+
+[[package]]
 name = "atlas-testrepos"
 version = "0.0.0"
 dependencies = [
