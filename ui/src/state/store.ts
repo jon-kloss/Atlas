@@ -13,6 +13,7 @@
 import { createStore } from "zustand/vanilla";
 import type { Api, Envelope, Snapshot } from "../api/client.ts";
 import { DEFAULT_CONFIG, SHELL_EVENT, parseShellConfig, type ShellConfig } from "../shell.ts";
+import { ApiFailure } from "../api/backend.ts";
 import { applyEvent } from "./reduce.ts";
 
 /** How the store stands with Rust. */
@@ -65,8 +66,10 @@ const connections = new WeakMap<AtlasStore, Promise<void>>();
  * each envelope as it arrives. Idempotent per store: React's StrictMode runs
  * effects twice, and a second call returns the first call's promise. A page
  * reload starts a fresh page that calls this again; Rust then replaces the
- * webview's old stream. On failure it tries again, waiting longer each time.
- * The promise resolves once the first snapshot is in.
+ * webview's old stream. A `busy` answer or a failure outside the API (a
+ * chunk that did not load) is tried again, waiting longer each time; any
+ * other API error is final and leaves the store `failed`. The promise
+ * resolves once the first snapshot is in, or on that final failure.
  */
 export function connect(
   api: Api,
@@ -109,6 +112,10 @@ async function run(api: Api, store: AtlasStore, options: ConnectOptions): Promis
     } catch (e: unknown) {
       early = null;
       store.setState({ connection: "failed", error: e instanceof Error ? e.message : String(e) });
+      if (e instanceof ApiFailure && e.error.code !== "busy") {
+        console.error("state: could not subscribe", e);
+        return;
+      }
       console.warn(`state: could not subscribe, trying again in ${wait} ms`, e);
       await sleep(wait);
       wait = Math.min(wait * 2, 8000);

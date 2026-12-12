@@ -45,7 +45,8 @@ fn mirror(snap: &Snapshot, log: &Log) -> Snapshot {
 /// Ids 1 to 99 exist; the node is named after its id.
 struct Fake;
 impl NodeLookup for Fake {
-    fn node(&self, id: atlas_core::NodeId) -> Result<NodeRef, ApiError> {
+    fn node(&self, id: &NodeId) -> Result<NodeRef, ApiError> {
+        let id = id.parse()?;
         if (1..100).contains(&id.0) {
             Ok(NodeRef {
                 id: id.into(),
@@ -104,7 +105,7 @@ fn each_command_changes_the_snapshot_once() {
         (
             SessionCommand::Select(id(7)),
             ApiEvent::SelectionChanged {
-                selection: Some(Fake.node(atlas_core::NodeId(7)).unwrap()),
+                selection: Some(Fake.node(&id(7)).unwrap()),
             },
         ),
         (
@@ -161,6 +162,12 @@ fn without_a_repository_select_fails_and_the_rest_works() {
     let (mut s, h) = Session::new(hub.clone(), Arc::new(|| {}));
     let err = call(&mut s, &h, SessionCommand::Select(id(1))).unwrap_err();
     assert_eq!(err.code, ErrorCode::NoRepository);
+    let err = call(&mut s, &h, SessionCommand::Select(NodeId("x".into()))).unwrap_err();
+    assert_eq!(
+        err.code,
+        ErrorCode::NoRepository,
+        "malformed, but no repository first"
+    );
     call(&mut s, &h, SessionCommand::SetLens(LensId::Size)).unwrap();
     assert_eq!(hub.snapshot().unwrap().lens, LensId::Size);
 }
@@ -256,6 +263,54 @@ fn camera_events_stay_under_30_a_second_and_end_on_the_last_position() {
     assert_eq!(hub.snapshot().unwrap().camera, at(frames - 1));
 }
 
+#[test]
+fn camera_events_keep_30_a_second_at_60_hz_with_jitter() {
+    let (mut s, _h, hub) = session();
+    let (_, log) = subscribe(&hub, "main");
+    // 60 Hz frames a little early or late, moving every frame, for 2 s.
+    for n in 0..120u32 {
+        let jitter = if n % 2 == 0 { -0.3 } else { 0.3 };
+        let t = f64::from(n) * 1000.0 / 60.0 + jitter;
+        s.camera(
+            CameraSummary {
+                heading: f64::from(n) * 0.01,
+                ..CameraSummary::default()
+            },
+            t,
+        );
+    }
+    let sent = events(&hub, &log).len();
+    assert!(
+        (58..=61).contains(&sent),
+        "{sent} camera events in two seconds"
+    );
+}
+
+#[test]
+fn a_non_finite_camera_is_not_published() {
+    let (mut s, _h, hub) = session();
+    let (_, log) = subscribe(&hub, "main");
+    let good = CameraSummary {
+        centre: [1.0, 1.0],
+        ..CameraSummary::default()
+    };
+    s.camera(good, 0.0);
+    s.camera(
+        CameraSummary {
+            centre: [f64::NAN, 1.0],
+            ..good
+        },
+        100.0,
+    );
+    let moved = CameraSummary {
+        centre: [2.0, 1.0],
+        ..good
+    };
+    s.camera(moved, 200.0);
+    assert_eq!(events(&hub, &log).len(), 2);
+    assert_eq!(hub.snapshot().unwrap().camera, moved);
+}
+
 /// The shared fixture: a snapshot, the envelopes that follow it, and the
 /// snapshot after them. `ui/src/state/reduce.test.ts` feeds the same file
 /// to the web reducer.
@@ -289,9 +344,7 @@ fn generate_fixture() -> Fixture {
         },
         0.0,
     );
-    let event = s
-        .state
-        .set_hover(Some(Fake.node(atlas_core::NodeId(9)).unwrap()));
+    let event = s.state.set_hover(Some(Fake.node(&id(9)).unwrap()));
     s.publish(event);
     let event = s.state.set_low_power(true);
     s.publish(event);

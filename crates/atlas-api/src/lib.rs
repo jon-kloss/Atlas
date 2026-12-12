@@ -18,6 +18,22 @@
 //! - Events stay small (well under 8 KiB of JSON): larger channel messages
 //!   take a second IPC round trip. Large payloads travel as binary (#122).
 //!
+//! # When a command must use a frame
+//!
+//! A command whose answer can exceed **200 rows or 8 KB**, or that carries
+//! file text, answers with a binary [`frame`] instead of JSON; so does a
+//! command that receives such a payload from the page. Everything else
+//! stays JSON. Pick a [`frame::FrameKind`] (`Bytes` for text and opaque
+//! data, `NodeList` for long lists of nodes; add a kind for a new shape),
+//! return the encoded frame from an `async` command as
+//! `tauri::ipc::Response`, and add a hand-written wrapper to
+//! `ui/src/api/binary.ts` (tauri-specta cannot describe raw bytes). The
+//! command is listed in `BINARY_COMMANDS` in `atlas-app/src/api/binary.rs`,
+//! not in `collect_commands!`. A frame is one message: no chunking, no
+//! compression. The page decodes it with `ui/src/api/frame.ts`; keep the
+//! decoded text only as long as it is needed, since the webview's memory
+//! counts against SDD 19.
+//!
 //! # Adding a command
 //!
 //! 1. Put its request and response types in this crate (derive `Serialize`,
@@ -37,6 +53,8 @@
 //! 2. Publish it from `atlas-app` with `EventHub::publish`; the hub stamps
 //!    the sequence number and sends it to every subscribed webview.
 //! 3. Regenerate and commit the bindings as above.
+
+pub mod frame;
 
 use std::fmt;
 

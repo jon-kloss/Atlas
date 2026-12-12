@@ -76,10 +76,14 @@ test("the gap scenario warns once through the console", async () => {
   }
 });
 
-test("the empty scenario fails with noRepository", async () => {
-  const api = createApi(createMockBackend("empty"));
-  await assert.rejects(api.getSnapshot(), (e: unknown) => e instanceof ApiFailure && e.error.code === "noRepository");
-  await assert.rejects(api.subscribe(() => {}), ApiFailure);
+test("the empty scenario: no repository, only select fails", async () => {
+  const api = createApi(createMockBackend("empty", (run) => run()));
+  const snapshot = await api.subscribe(() => {});
+  assert.equal(snapshot.index.phase, "noRepo");
+  assert.equal(snapshot.repo, null);
+  await assert.rejects(api.select("0000000000000001"), (e: unknown) => e instanceof ApiFailure && e.error.code === "noRepository");
+  await api.setLens("size");
+  assert.equal((await api.getSnapshot()).lens, "size");
 });
 
 test("an unknown scenario falls back to small", async () => {

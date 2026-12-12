@@ -30,15 +30,17 @@ pub use state::SessionState;
 
 /// Turns a node id into the node the interface names. The index pipeline
 /// (#125) installs one with [`Session::set_lookup`].
+/// It gets the id as the interface sent it, so with no repository open even
+/// a malformed id answers `noRepository`.
 pub trait NodeLookup: Send {
-    fn node(&self, id: atlas_core::NodeId) -> Result<NodeRef, ApiError>;
+    fn node(&self, id: &NodeId) -> Result<NodeRef, ApiError>;
 }
 
 /// The lookup while no repository is open: every id fails.
 pub struct NoRepository;
 
 impl NodeLookup for NoRepository {
-    fn node(&self, _id: atlas_core::NodeId) -> Result<NodeRef, ApiError> {
+    fn node(&self, _id: &NodeId) -> Result<NodeRef, ApiError> {
         Err(ApiError::new(
             ErrorCode::NoRepository,
             "no repository is open",
@@ -137,8 +139,7 @@ impl Session {
     fn apply(&mut self, command: SessionCommand) -> Result<bool, ApiError> {
         let event = match command {
             SessionCommand::Select(id) => {
-                let id = NodeId::parse(&id)?;
-                let node = self.lookup.node(id)?;
+                let node = self.lookup.node(&id)?;
                 self.state.set_selection(Some(node))
             }
             SessionCommand::ClearSelection => self.state.set_selection(None),
@@ -158,6 +159,11 @@ impl Session {
     /// `cameraChanged` at most [`MAX_CAMERA_HZ`] times a second and only
     /// when it moved.
     pub fn camera(&mut self, current: CameraSummary, now_ms: f64) {
+        // A broken camera would serialise as null and stop every later
+        // comparison: keep the last good summary instead.
+        if !camera::is_finite(&current) {
+            return;
+        }
         if self
             .camera
             .offer(&self.state.snapshot().camera, &current, now_ms)

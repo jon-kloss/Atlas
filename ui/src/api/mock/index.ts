@@ -18,22 +18,19 @@ export function createMockBackend(
   schedule: (run: () => void) => void = (run) => void setTimeout(run, 0),
 ): ApiBackend {
   const scenario = typeof name === "string" ? (scenarios[name] ?? scenarios.small) : name;
-  const noRepository = () =>
-    new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
   // The state is the scenario's snapshot with its script applied. Until a
   // command changes something, `subscribe` replays the scenario (snapshot,
   // then script) so the client's filtering is exercised; afterwards it
   // returns the current state.
   const start = scenario.snapshot;
-  let state: Snapshot | null = start === null ? null : scenario.script.reduce(applyEvent, start);
-  const scriptEnd = Math.max(start?.seq ?? 0, ...scenario.script.map((e) => e.seq));
+  let state: Snapshot = scenario.script.reduce(applyEvent, start);
+  const scriptEnd = Math.max(start.seq, ...scenario.script.map((e) => e.seq));
   let seq = scriptEnd;
+  // One backend can serve several stores (webviews); it has no webview
+  // labels, so unlike Rust it cannot replace a reloaded webview's stream.
   const subscribers = new Set<(envelope: Envelope) => void>();
 
-  const current = (): Snapshot => {
-    if (state === null) throw noRepository();
-    return state;
-  };
+  const current = (): Snapshot => state;
 
   const publish = (event: ApiEvent) => {
     seq += 1;
@@ -54,16 +51,24 @@ export function createMockBackend(
     async subscribe(onEnvelope) {
       const now = current();
       subscribers.add(onEnvelope);
-      if (seq === scriptEnd && start !== null) {
+      if (seq === scriptEnd) {
         for (const envelope of scenario.script) {
           schedule(() => onEnvelope(structuredClone(envelope)));
         }
         return structuredClone(start);
       }
-      return structuredClone(now);
+      // As Rust does: a hello with the snapshot's seq takes the next seq.
+      const snapshot = structuredClone(now);
+      seq += 1;
+      state = { ...state, seq };
+      const hello: Envelope = { seq, event: { type: "hello", seq: snapshot.seq } };
+      schedule(() => onEnvelope(hello));
+      return snapshot;
     },
     async select(id) {
-      current();
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
       const node = scenario.nodes.find((n) => n.id === id);
       if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
       await change("selection", node, { type: "selectionChanged", selection: node });

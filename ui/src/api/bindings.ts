@@ -99,6 +99,15 @@ export type ApiEvent =
 /**  At most 30 a second, and none while the camera is still. */
 { type: "cameraChanged"; camera: CameraSummary } | { type: "lensChanged"; lens: LensId } | { type: "modeChanged"; mode: MapMode } | { type: "themeChanged"; theme: Theme } | { type: "lowPowerChanged"; lowPower: boolean };
 
+/**  Metadata of a `Bytes` frame. */
+export type BytesMeta = {
+	/**
+	 *  What the bytes are, for the receiver to branch on (for example
+	 *  `"text/utf-8"`). Chosen by the command that sends the frame.
+	 */
+	mediaType: string,
+};
+
 /**
  *  The camera as the interface needs it (a minimap, a compass), not the
  *  full camera: ground positions in grid cells, angles in radians.
@@ -212,6 +221,14 @@ export type NodeId = string;
  *  match exhaustively, so a new core kind does not compile until it is here.
  */
 export type NodeKind = "region" | "unit" | "module" | "file" | "symbol" | "entry" | "external" | "resource";
+
+/**  Metadata of a `NodeList` frame. */
+export type NodeListMeta = {
+	/**  Rows the whole result has; at least the rows in this frame. */
+	total: number,
+	/**  What each row's `value` measures, for display (empty when unused). */
+	valueUnit: string,
+};
 
 /**  A node as the interface names it. */
 export type NodeRef = {

@@ -5,8 +5,8 @@ import type { Envelope, NodeRef, Snapshot } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 
 export interface Scenario {
-  /** What `getSnapshot` and `subscribe` return; null makes every command fail. */
-  snapshot: Snapshot | null;
+  /** What `getSnapshot` and `subscribe` return first. */
+  snapshot: Snapshot;
   /** Sent after `subscribe`, in order. May hold stale and gapped `seq`. */
   script: Envelope[];
   /** The nodes `select` accepts. */
@@ -43,8 +43,8 @@ export const scenarios: Record<string, Scenario> = {
     ],
     nodes: SMALL_NODES,
   },
-  // No repository is open.
-  empty: { snapshot: null, script: [], nodes: [] },
+  // No repository is open: like Rust, everything works but `select`.
+  empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [] },
   // A jump in `seq`, to see the gap report.
   gap: {
     snapshot: { ...EMPTY_SNAPSHOT, seq: 1 },

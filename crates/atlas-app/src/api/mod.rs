@@ -10,6 +10,7 @@
 //! documentation. The M0 input commands (`crate::input`) are not part of
 //! the API: they are a shell-private transport measured by decision 0006.
 
+mod binary;
 mod hub;
 
 use atlas_api::{ApiError, Backend, Envelope, ErrorCode, LensId, MapMode, NodeId, Snapshot, Theme};
@@ -19,6 +20,7 @@ use tauri::ipc::{Channel, Invoke};
 use tauri::{AppHandle, Manager, Runtime, Webview};
 use tauri_specta::{ErrorHandlingMode, collect_commands};
 
+pub use binary::{BINARY_COMMANDS, request_bytes};
 pub use hub::{EventHub, Sink};
 
 use crate::session::{SessionCommand, SessionHandle};
@@ -48,6 +50,11 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             set_mode::<R>,
             set_theme::<R>,
         ])
+        // Metadata of the binary frames (`atlas_api::frame`).
+        .typ::<atlas_api::frame::BytesMeta>()
+        .typ::<atlas_api::frame::NodeListMeta>()
+        .typ::<atlas_api::NodeId>()
+        .typ::<atlas_api::NodeKind>()
         .error_handling(ErrorHandlingMode::Result)
         // One shape per type: every API type has the same wire form in both
         // directions, so the `*_Serialize`/`*_Deserialize` split is noise.
@@ -71,15 +78,19 @@ pub fn export_bindings(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// An invoke handler that sends API commands to `api` and everything else
-/// to `other` (the M0 input commands).
+/// An invoke handler that sends API commands to `api`, raw-byte commands to
+/// the binary handler and everything else to `other` (the M0 input commands).
 pub fn merge_handlers<R: Runtime>(
     api: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static,
     other: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    let binary = binary::handler::<R>();
     move |invoke| {
-        if API_COMMANDS.contains(&invoke.message.command()) {
+        let cmd = invoke.message.command();
+        if API_COMMANDS.contains(&cmd) {
             api(invoke)
+        } else if BINARY_COMMANDS.contains(&cmd) {
+            binary(invoke)
         } else {
             other(invoke)
         }

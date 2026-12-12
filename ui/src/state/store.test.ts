@@ -124,3 +124,38 @@ test("setLocal never touches the mirror", async () => {
   assert.equal(store.getState().local.shell.notice, true);
   await tick();
 });
+
+test("a permanent API error stops retrying and leaves the store failed", async () => {
+  let calls = 0;
+  const api = createApi({
+    ...createMockBackend("small", now),
+    async subscribe() {
+      calls += 1;
+      throw new ApiFailure({ code: "internal", message: "no event hub" });
+    },
+  });
+  const store = createAtlasStore();
+  const error = console.error;
+  console.error = () => {};
+  try {
+    await connect(api, store, { sleep: async () => assert.fail("must not retry") });
+  } finally {
+    console.error = error;
+  }
+  assert.equal(calls, 1);
+  assert.equal(store.getState().connection, "failed");
+  assert.equal(store.getState().error, "internal: no event hub");
+});
+
+test("a store that subscribes after a change gets a hello and the current state", async () => {
+  const backend = createMockBackend("small", now);
+  const api = createApi(backend);
+  await api.setMode("2d");
+  const seen: Envelope[] = [];
+  const snapshot = await backend.subscribe((e) => seen.push(e));
+  assert.equal(snapshot.mode, "2d");
+  assert.deepEqual(seen, [{ seq: snapshot.seq + 1, event: { type: "hello", seq: snapshot.seq } }]);
+  const store = createAtlasStore();
+  await connect(api, store);
+  assert.deepEqual(store.getState().mirror, await api.getSnapshot());
+});

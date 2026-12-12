@@ -65,11 +65,23 @@ pub fn moved(a: &CameraSummary, b: &CameraSummary) -> bool {
         || a.frame.iter().zip(&b.frame).any(|(p, q)| cells(*p, *q))
 }
 
-/// Decides when a camera summary is published.
+/// Whether every number in `s` is finite.
+pub fn is_finite(s: &CameraSummary) -> bool {
+    s.centre
+        .iter()
+        .chain(s.frame.iter().flatten())
+        .all(|v| v.is_finite())
+        && s.heading.is_finite()
+        && s.tilt.is_finite()
+}
+
+/// Decides when a camera summary is published: on a grid of slots
+/// [`MAX_CAMERA_HZ`] a second, at most one per slot, so a frame a fraction
+/// of a millisecond early does not push the event a whole frame later.
 #[derive(Debug, Default)]
 pub struct CameraThrottle {
-    /// When the last summary was published, ms on the caller's clock.
-    last_ms: Option<f64>,
+    /// The earliest time of the next publish, ms on the caller's clock.
+    next_ms: Option<f64>,
     /// A change was held back by the rate limit: a frame is needed later.
     pending: bool,
 }
@@ -87,11 +99,14 @@ impl CameraThrottle {
             self.pending = false;
             return false;
         }
-        let due = self
-            .last_ms
-            .is_none_or(|last| now_ms - last >= MIN_INTERVAL_MS);
+        let due = self.next_ms.is_none_or(|next| now_ms >= next);
         if due {
-            self.last_ms = Some(now_ms);
+            // Stay on the grid while publishing steadily; after a pause,
+            // start a new grid from now.
+            self.next_ms = Some(match self.next_ms {
+                Some(next) if now_ms - next < MIN_INTERVAL_MS => next + MIN_INTERVAL_MS,
+                _ => now_ms + MIN_INTERVAL_MS,
+            });
         }
         self.pending = !due;
         due
