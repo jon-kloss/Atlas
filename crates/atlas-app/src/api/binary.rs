@@ -161,6 +161,13 @@ pub fn spans_frame(h: &Highlighted) -> Result<Vec<u8>, ApiError> {
 /// through its reader so the text is identical to what the editor was sent
 /// (line endings included); offsets depend on it.
 pub fn highlight_path(path: &std::path::Path, cancel: &AtomicUsize) -> Result<Vec<u8>, ApiError> {
+    // Over the limit: say so without reading a possibly huge file.
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > highlight::MAX_BYTES as u64) {
+        return spans_frame(&Highlighted {
+            spans: Vec::new(),
+            skipped: Some(format!("file is over {} bytes", highlight::MAX_BYTES)),
+        });
+    }
     let bytes = std::fs::read(path).map_err(|e| {
         let code = if e.kind() == std::io::ErrorKind::NotFound {
             ErrorCode::NotFound
@@ -181,7 +188,8 @@ pub fn highlight_path(path: &std::path::Path, cancel: &AtomicUsize) -> Result<Ve
 
 fn highlight_text_of(lang: Lang, text: &str, cancel: &AtomicUsize) -> Highlighted {
     let mut h = highlight::highlight(lang, text, Some(cancel));
-    if h.skipped.is_some() && cancel.load(Ordering::Relaxed) != 0 {
+    // Only a stop through the flag is renamed; a real limit keeps its reason.
+    if h.skipped.as_deref() == Some("Cancelled") {
         h.skipped = Some("cancelled by a newer request".into());
     }
     h
