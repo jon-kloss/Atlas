@@ -33,6 +33,24 @@ pub struct Fade {
     /// Clock time the fade started, ms. A fade that turned back has its
     /// start moved so that its progress carries on from where it was.
     pub start_ms: f64,
+    /// Clock time the change was first asked for, ms: `start_ms` unless the
+    /// change waited for room under the caps ([`Held`]).
+    pub asked_ms: f64,
+}
+
+/// A change of level of detail waiting for room under the caps to fade
+/// (decision 0035): its old form is still drawn, solid, in place of the
+/// new one, for at most [`crate::LodParams::fade_wait_ms`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held {
+    /// The largest tile the change covers.
+    pub node: u32,
+    /// The old form, drawn in place of the target under `node`.
+    pub old: Vec<(u32, Rep)>,
+    /// The target under `node`, not drawn yet.
+    pub new: Vec<(u32, Rep)>,
+    /// Clock time the change was first asked for, ms.
+    pub asked_ms: f64,
 }
 
 impl Fade {
@@ -65,6 +83,9 @@ pub(crate) struct Frame<'a> {
     pub rep_of: &'a [u8],
     pub now_ms: f64,
     pub fade_ms: f64,
+    /// How long a change may wait for room before it cuts, ms; 0 cuts at
+    /// once.
+    pub wait_ms: f64,
 }
 
 /// What the caps allow.
@@ -75,11 +96,17 @@ pub(crate) struct Budget {
     /// Draw calls for all batches, target included (plates and ground
     /// already kept back).
     pub draws: u32,
+    /// Instances the outgoing forms of all fades may take together when a
+    /// new fade starts: the fade reserve. The next frame's target leaves the
+    /// reserve free, so running fades usually still fit; one whose outgoing
+    /// form grew (it turned back) or that needs a draw call no longer free
+    /// is cut and counted as popped.
+    pub fading: u32,
 }
 
 /// Instances the outgoing form of `fade` adds to the frame.
 pub(crate) fn instance_cost(scene: &SceneData, fade: &Fade) -> u32 {
-    fade.out.iter().map(|&(n, r)| scene.span(n, r).len()).sum()
+    instance_cost_of(scene, &fade.out)
 }
 
 /// The non-empty ranges a tile draws at `rep`, with their array.
@@ -164,6 +191,26 @@ impl RunSet {
         }
     }
 
+    /// Draws the old form of `fade` solid in place of its new form.
+    fn hold(&mut self, scene: &SceneData, fade: &Fade) {
+        for &(n, r) in &fade.inc {
+            self.remove(scene, n, r, SOLID);
+        }
+        for &(n, r) in &fade.out {
+            self.add(scene, n, r, SOLID);
+        }
+    }
+
+    /// Undoes [`RunSet::hold`].
+    fn unhold(&mut self, scene: &SceneData, fade: &Fade) {
+        for &(n, r) in &fade.out {
+            self.remove(scene, n, r, SOLID);
+        }
+        for &(n, r) in &fade.inc {
+            self.add(scene, n, r, SOLID);
+        }
+    }
+
     /// Undoes [`RunSet::apply`].
     fn undo(&mut self, scene: &SceneData, fade: &Fade, t: u32) {
         for &(n, r) in &fade.out {
@@ -200,15 +247,19 @@ fn differ(old: &[(u32, Rep)], new: &[(u32, Rep)]) -> bool {
         && !(old.iter().all(|i| i.1 == Rep::Buildings) && new.iter().all(|i| i.1 == Rep::Buildings))
 }
 
-/// The fades to draw this frame, admitted within `budget`. Updates the fade
-/// counts in `stats`.
-pub(crate) fn plan(f: &Frame<'_>, mut budget: Budget, stats: &mut SelectionStats) -> Vec<Fade> {
+/// The fades to draw this frame, admitted within `budget`, and the changes
+/// held back waiting for room. Updates the fade counts in `stats`.
+pub(crate) fn plan(
+    f: &Frame<'_>,
+    mut budget: Budget,
+    stats: &mut SelectionStats,
+) -> (Vec<Fade>, Vec<Held>) {
     let scene = f.scene;
     let tree = &scene.tiles;
     let n_nodes = tree.len();
     // A previous selection over another tile tree has nothing to fade from.
     if f.prev.levels_len() != n_nodes || f.rep_of.len() != n_nodes {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut old_rep = vec![NONE; n_nodes];
     for &(m, r) in &f.prev.cut {
@@ -282,7 +333,7 @@ pub(crate) fn plan(f: &Frame<'_>, mut budget: Budget, stats: &mut SelectionStats
         }
     }
 
-    // (running, size on screen, fade)
+    // (running, distance from the screen centre, fade)
     let mut candidates: Vec<(bool, f64, Fade)> = Vec::new();
     let mut replaced = 0u32;
     for fd in &running {
@@ -307,6 +358,7 @@ pub(crate) fn plan(f: &Frame<'_>, mut budget: Budget, stats: &mut SelectionStats
                 out: fd.inc.clone(),
                 inc: cur,
                 start_ms: f.now_ms - (1.0 - t) * f.fade_ms,
+                asked_ms: fd.asked_ms,
             }
         } else {
             Fade {
@@ -314,9 +366,10 @@ pub(crate) fn plan(f: &Frame<'_>, mut budget: Budget, stats: &mut SelectionStats
                 out: fd.out.clone(),
                 inc: cur,
                 start_ms: fd.start_ms,
+                asked_ms: fd.asked_ms,
             }
         };
-        candidates.push((true, size_px(f, fd.node), fade));
+        candidates.push((true, centre_distance(f, fd.node), fade));
     }
     for &r in &moved {
         // A change inside a running fade is part of it.
@@ -327,25 +380,36 @@ pub(crate) fn plan(f: &Frame<'_>, mut budget: Budget, stats: &mut SelectionStats
         if !differ(old, new) {
             continue;
         }
+        // A change that waited keeps the time it was first asked for.
+        let asked_ms = f
+            .prev
+            .held
+            .iter()
+            .filter(|h| under(scene, h.node, r) || under(scene, r, h.node))
+            .map(|h| h.asked_ms)
+            .fold(f.now_ms, f64::min);
         candidates.push((
             false,
-            size_px(f, r),
+            centre_distance(f, r),
             Fade {
                 node: r,
                 out: old.clone(),
                 inc: new.clone(),
                 start_ms: f.now_ms,
+                asked_ms,
             },
         ));
     }
 
-    // Running fades first, then the largest on screen; node for ties.
+    // Running fades first, then those nearest the screen centre (decision
+    // 0035); node for ties.
     candidates.sort_by(|a, b| {
         b.0.cmp(&a.0)
-            .then(b.1.total_cmp(&a.1))
+            .then(a.1.total_cmp(&b.1))
             .then(a.2.node.cmp(&b.2.node))
     });
     let mut fades = Vec::with_capacity(candidates.len());
+    let mut held = Vec::new();
     let mut runs = RunSet::default();
     if !candidates.is_empty() {
         for (i, &r) in f.rep_of.iter().enumerate() {
@@ -354,34 +418,70 @@ pub(crate) fn plan(f: &Frame<'_>, mut budget: Budget, stats: &mut SelectionStats
             }
         }
     }
+    let mut fading = 0u32;
     for (running, _, fade) in candidates {
         let i = instance_cost(scene, &fade);
         let t = (fade.progress(f.now_ms, f.fade_ms) as f32).to_bits();
-        if i > budget.instances {
-            stats.popped += 1;
-            continue;
-        }
-        runs.apply(scene, &fade, t);
-        if runs.batches() <= budget.draws {
-            budget.instances -= i;
-            stats.fades_started += u32::from(!running);
-            fades.push(fade);
-        } else {
+        if i <= budget.instances && (running || fading + i <= budget.fading) {
+            runs.apply(scene, &fade, t);
+            if runs.batches() <= budget.draws {
+                budget.instances -= i;
+                fading += i;
+                stats.fades_started += u32::from(!running);
+                fades.push(fade);
+                continue;
+            }
             runs.undo(scene, &fade, t);
-            stats.popped += 1;
         }
+        // No room to fade now. A new change may wait, drawing its old form
+        // instead of the new one, while that fits too.
+        if !running && f.now_ms - fade.asked_ms < f.wait_ms {
+            let new = instance_cost_of(scene, &fade.inc);
+            let more = i.saturating_sub(new);
+            if more <= budget.instances {
+                runs.hold(scene, &fade);
+                if runs.batches() <= budget.draws {
+                    budget.instances = budget.instances - more + new.saturating_sub(i);
+                    stats.held += 1;
+                    held.push(Held {
+                        node: fade.node,
+                        old: fade.out,
+                        new: fade.inc,
+                        asked_ms: fade.asked_ms,
+                    });
+                    continue;
+                }
+                runs.unhold(scene, &fade);
+            }
+        }
+        stats.popped += 1;
     }
     stats.fades_replaced += replaced;
     fades.sort_by_key(|fd| fd.node);
-    fades
+    held.sort_by_key(|h| h.node);
+    (fades, held)
 }
 
-/// Size of a tile on screen at its nearest point, px.
-fn size_px(f: &Frame<'_>, node: u32) -> f64 {
-    let (near, _) = f.view.distance_range(&f.scene.nodes[node as usize].bounds);
-    let side = f64::from(f.scene.tiles[node as usize].rect.w);
-    let p = side * f.view.px_per_cell(near);
-    if p.is_finite() { p } else { f64::MAX }
+/// Instances a set of drawn tiles holds.
+fn instance_cost_of(scene: &SceneData, items: &[(u32, Rep)]) -> u32 {
+    items.iter().map(|&(n, r)| scene.span(n, r).len()).sum()
+}
+
+/// How far tile `node` is from the screen centre: the ground distance,
+/// cells, from the point under the centre to the tile's footprint (0 when
+/// the centre is over it). A view whose centre misses the ground (looking
+/// at the horizon) falls back to the tile's nearest distance from the eye.
+fn centre_distance(f: &Frame<'_>, node: u32) -> f64 {
+    let b = &f.scene.nodes[node as usize].bounds;
+    let d = match f.view.ground_centre() {
+        Some(c) => {
+            let dx = (b.min[0] - c[0]).max(c[0] - b.max[0]).max(0.0);
+            let dy = (b.min[1] - c[1]).max(c[1] - b.max[1]).max(0.0);
+            dx.hypot(dy)
+        }
+        None => f.view.distance_range(b).0,
+    };
+    if d.is_nan() { f64::MAX } else { d }
 }
 
 #[cfg(test)]
@@ -405,19 +505,24 @@ mod tests {
 
     /// A tile whose children all have district and module blocks.
     fn tile(scene: &SceneData) -> (u32, Vec<u32>) {
-        for (i, n) in scene.tiles.iter().enumerate() {
+        full_tiles(scene)
+            .next()
+            .expect("no tile with full children")
+    }
+
+    /// Every tile whose children all have district and module blocks.
+    fn full_tiles(scene: &SceneData) -> impl Iterator<Item = (u32, Vec<u32>)> + '_ {
+        scene.tiles.iter().enumerate().filter_map(|(i, n)| {
             if n.is_leaf() {
-                continue;
+                return None;
             }
             let kids: Vec<u32> = (n.children().start..n.children().end).collect();
             let full = |c: u32| {
                 !scene.span(c, Rep::Districts).is_empty() && !scene.span(c, Rep::Modules).is_empty()
             };
-            if kids.len() >= 2 && kids.iter().all(|&c| full(c)) && full(i as u32) {
-                return (i as u32, kids);
-            }
-        }
-        panic!("no tile with full children");
+            (kids.len() >= 2 && kids.iter().all(|&c| full(c)) && full(i as u32))
+                .then_some((i as u32, kids))
+        })
     }
 
     fn view() -> View {
@@ -436,9 +541,145 @@ mod tests {
         )
     }
 
+    /// A 2D-map view straight down, centred on world point `(cx, cy)`.
+    fn top_view(cx: f64, cy: f64) -> View {
+        let (hw, hh) = (400.0, 225.0);
+        // Column-major: m[column][row].
+        let m = [
+            [1.0 / hw, 0.0, 0.0, 0.0],
+            [0.0, 1.0 / hh, 0.0, 0.0],
+            [0.0, 0.0, 1.0 / 512.0, 0.0],
+            [-cx / hw, -cy / hh, 0.5, 1.0],
+        ];
+        View::from_view_proj(
+            m,
+            [cx, cy, 256.0],
+            1440.0,
+            std::f64::consts::FRAC_PI_4,
+            crate::view::ViewProjection::Orthographic,
+        )
+    }
+
+    /// Decision 0035: a change with no room to fade waits, drawing its old
+    /// form, then fades when room frees with the time it was asked for, or
+    /// cuts once it has waited `wait_ms`.
+    #[test]
+    fn a_change_with_no_room_waits_then_fades_or_cuts() {
+        let s = scene();
+        let n = s.tiles.len();
+        let (g, kids) = tile(&s);
+        let old = vec![(g, Rep::Districts)];
+        let new = at(&kids, Rep::Modules);
+        assert!(instance_cost_of(&s, &old) <= instance_cost_of(&s, &new));
+        let mut rep_of = vec![NONE; n];
+        for &(c, r) in &new {
+            rep_of[c as usize] = r as u8;
+        }
+        let v = view();
+        let go = |prev: &Selection, now_ms: f64, instances: u32| {
+            let mut stats = SelectionStats::default();
+            let (fades, held) = plan(
+                &Frame {
+                    scene: &s,
+                    view: &v,
+                    prev,
+                    rep_of: &rep_of,
+                    now_ms,
+                    fade_ms: 200.0,
+                    wait_ms: 200.0,
+                },
+                Budget {
+                    instances,
+                    draws: u32::MAX,
+                    fading: u32::MAX,
+                },
+                &mut stats,
+            );
+            (fades, held, stats)
+        };
+        // No room: it waits, its old form drawn.
+        let prev = Selection::for_test(old.clone(), Vec::new(), n);
+        let (fades, held, st) = go(&prev, 50.0, 0);
+        assert!(fades.is_empty());
+        assert_eq!(held.len(), 1);
+        assert_eq!((held[0].node, &held[0].old, &held[0].new), (g, &old, &new));
+        assert_eq!(held[0].asked_ms, 50.0);
+        assert_eq!((st.held, st.popped, st.fades_started), (1, 0, 0));
+        // The next frame draws the old form; the change is still asked for.
+        let mut waiting = Selection::for_test(old.clone(), Vec::new(), n);
+        waiting.held = held;
+        // Room frees: it fades, keeping the time it was asked for.
+        let (fades, held, st) = go(&waiting, 100.0, u32::MAX);
+        assert!(held.is_empty());
+        assert_eq!(fades.len(), 1);
+        assert_eq!((fades[0].start_ms, fades[0].asked_ms), (100.0, 50.0));
+        assert_eq!(
+            (fades[0].out.clone(), fades[0].inc.clone()),
+            (old.clone(), new.clone())
+        );
+        assert_eq!((st.fades_started, st.popped), (1, 0));
+        // Still no room after waiting 200 ms: it cuts.
+        let (fades, held, st) = go(&waiting, 250.0, 0);
+        assert!(fades.is_empty() && held.is_empty());
+        assert_eq!((st.held, st.popped), (0, 1));
+    }
+
+    /// Decision 0035: when more changes want to fade than the caps hold,
+    /// those nearest the screen centre fade first and the rest cut.
+    #[test]
+    fn the_change_nearest_the_centre_fades_first() {
+        let s = scene();
+        let n = s.tiles.len();
+        let all: Vec<(u32, Vec<u32>)> = full_tiles(&s).collect();
+        let ((a, ka), (b, kb)) = all
+            .iter()
+            .flat_map(|x| all.iter().map(move |y| (x, y)))
+            .find(|(x, y)| !under(&s, x.0, y.0) && !under(&s, y.0, x.0))
+            .map(|(x, y)| (x.clone(), y.clone()))
+            .expect("two separate tiles");
+        let prev = Selection::for_test(
+            vec![(a, Rep::Districts), (b, Rep::Districts)],
+            Vec::new(),
+            n,
+        );
+        let mut rep_of = vec![NONE; n];
+        for &c in ka.iter().chain(&kb) {
+            rep_of[c as usize] = Rep::Modules as u8;
+        }
+        let cost = |t: u32| s.span(t, Rep::Districts).len();
+        // Room for either fade, not both.
+        let budget = Budget {
+            instances: cost(a).max(cost(b)),
+            draws: u32::MAX,
+            fading: u32::MAX,
+        };
+        for (near, far) in [(a, b), (b, a)] {
+            let bb = &s.nodes[near as usize].bounds;
+            let v = top_view((bb.min[0] + bb.max[0]) * 0.5, (bb.min[1] + bb.max[1]) * 0.5);
+            let mut stats = SelectionStats::default();
+            let (fades, _) = plan(
+                &Frame {
+                    scene: &s,
+                    view: &v,
+                    prev: &prev,
+                    rep_of: &rep_of,
+                    now_ms: 0.0,
+                    fade_ms: 200.0,
+                    wait_ms: 0.0,
+                },
+                budget,
+                &mut stats,
+            );
+            assert_eq!(fades.len(), 1, "centre on {near}");
+            assert_eq!(fades[0].node, near, "the far change {far} faded instead");
+            assert_eq!((stats.fades_started, stats.popped), (1, 1));
+        }
+    }
+
     const BIG: Budget = Budget {
         instances: u32::MAX,
         draws: u32::MAX,
+        fading: u32::MAX,
     };
 
     fn run(
@@ -453,7 +694,7 @@ mod tests {
         }
         let mut stats = SelectionStats::default();
         let v = view();
-        let fades = plan(
+        let (fades, _) = plan(
             &Frame {
                 scene,
                 view: &v,
@@ -461,6 +702,7 @@ mod tests {
                 rep_of: &rep_of,
                 now_ms,
                 fade_ms: 200.0,
+                wait_ms: 0.0,
             },
             BIG,
             &mut stats,
@@ -501,6 +743,7 @@ mod tests {
             out: vec![(g, Rep::Districts)],
             inc: vec![(g, Rep::Modules)],
             start_ms: 0.0,
+            asked_ms: 0.0,
         };
         let prev = Selection::for_test(vec![(g, Rep::Modules)], vec![running], n);
         // The module block splits into its children while fading in.
@@ -525,6 +768,7 @@ mod tests {
             out: vec![(c, Rep::Districts)],
             inc: vec![(c, Rep::Modules)],
             start_ms: 0.0,
+            asked_ms: 0.0,
         };
         let mut old = at(&kids, Rep::Districts);
         old[0].1 = Rep::Modules;
@@ -551,6 +795,7 @@ mod tests {
             out: old.clone(),
             inc: new.clone(),
             start_ms: 0.0,
+            asked_ms: 0.0,
         };
         let prev = Selection::for_test(new.clone(), vec![running], n);
         // At 50 ms (t = 0.25) the target goes back.
@@ -586,7 +831,7 @@ mod tests {
         }
         let mut stats = SelectionStats::default();
         let v = view();
-        let fades = plan(
+        let (fades, _) = plan(
             &Frame {
                 scene: &s,
                 view: &v,
@@ -594,10 +839,12 @@ mod tests {
                 rep_of: &rep_of,
                 now_ms: 0.0,
                 fade_ms: 200.0,
+                wait_ms: 0.0,
             },
             Budget {
                 instances: 0,
                 draws: u32::MAX,
+                fading: u32::MAX,
             },
             &mut stats,
         );

@@ -4,7 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
-use crate::fade::{self, Fade};
+use crate::fade::{self, Fade, Held};
 
 use atlas_layout::Span;
 
@@ -38,6 +38,45 @@ impl Default for Caps {
 /// plates. A city with regions keeps back one more, for its region plates.
 pub const RESERVED_DRAWS: u32 = 3;
 
+/// The share of the caps the steady scene leaves free so that changes of
+/// level of detail can cross-fade (decision 0035). A fade draws the old
+/// and the new form of a tile together; with the steady scene at the caps,
+/// most changes would cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FadeReserve {
+    /// Instances (buildings plus merged blocks) kept free.
+    pub instances: u32,
+    /// Draw calls kept free.
+    pub draw_calls: u32,
+}
+
+impl FadeReserve {
+    /// Nothing kept free: the steady scene uses the whole caps.
+    pub const NONE: FadeReserve = FadeReserve {
+        instances: 0,
+        draw_calls: 0,
+    };
+}
+
+/// The fade reserve in force (decision 0035): 600 instances, the most the
+/// decision allows (15% of the 4,000 cap), and no draw calls (on the
+/// scripted fly-over at 1,000,000 buildings no change cut for want of a
+/// draw call). Measured there with [`FADE_WAIT_MS`], the popped share is
+/// about 0.24 in 3D and 0.36 in 2D, against 0.91 and 0.95 with no reserve
+/// and no wait (0.48 and 0.66 with this reserve and no wait). The 2D share
+/// stays above the 0.25 aimed for: reported to the orchestrator with the
+/// curve, which approved this reserve and the wait (#278). Curve:
+/// `cargo test --release -p atlas-scene --test fade fade_reserve_curve --
+/// --ignored --nocapture`.
+pub const FADE_RESERVE: FadeReserve = FadeReserve {
+    instances: 600,
+    draw_calls: 0,
+};
+
+/// How long a change waits for room to fade before it cuts, ms
+/// ([`LodParams::fade_wait_ms`]).
+pub const FADE_WAIT_MS: f64 = 200.0;
+
 /// When a tile asks for more detail. This is the per-tile level of detail
 /// that keeps the caps; the zoom level ([`crate::ZoomLevel`]) is separate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,6 +103,14 @@ pub struct LodParams {
     /// (SDD 4.2: 200 ms). 0 makes every change a cut (reduced motion,
     /// SDD 17.4); [`select`] ignores it.
     pub fade_ms: f64,
+    /// How long a change of level of detail that has no room to fade under
+    /// the caps may wait for room, drawing its old form, before it cuts
+    /// (decision 0035). 0 cuts at once.
+    pub fade_wait_ms: f64,
+    /// What the steady scene leaves free for cross-fades while `fade_ms`
+    /// is above 0 ([`FADE_RESERVE`], decision 0035). With fades off the
+    /// steady scene uses the whole caps.
+    pub fade_reserve: FadeReserve,
 }
 
 impl Default for LodParams {
@@ -75,6 +122,8 @@ impl Default for LodParams {
             hysteresis: 0.1,
             min_dwell_ms: 200.0,
             fade_ms: 200.0,
+            fade_wait_ms: FADE_WAIT_MS,
+            fade_reserve: FADE_RESERVE,
         }
     }
 }
@@ -179,6 +228,9 @@ pub struct SelectionStats {
     /// Running fades replaced by a change at a larger tile around them
     /// (what was still fading out is cut).
     pub fades_replaced: u32,
+    /// Changes waiting for room to fade this frame, their old form drawn
+    /// in place of the new ([`Selection::held`]).
+    pub held: u32,
 }
 
 /// No level recorded for a tile in [`Selection::levels`].
@@ -193,12 +245,17 @@ pub struct Selection {
     /// district plates, then runs of module plates. The ground is one more
     /// draw, always.
     pub plates: Vec<SceneBatch>,
-    /// The tiles drawn and their level, in tile order. This is the target
-    /// of the frame: the outgoing forms of fading tiles are in `fades`.
+    /// The tiles drawn solid or fading in, and their level, in tile order.
+    /// This is the target of the frame, except under the changes in `held`,
+    /// which still draw their old form. The outgoing forms of fading tiles
+    /// are in `fades`.
     pub cut: Vec<(u32, Rep)>,
     /// Cross-fades running in this frame, fed back through `previous`
     /// ([`select_faded`]).
     pub fades: Vec<Fade>,
+    /// Changes waiting for room to fade: their old form is in `cut` in
+    /// place of the target. Fed back through `previous`.
+    pub held: Vec<Held>,
     pub stats: SelectionStats,
     /// Per tile, the finest level drawn at or below it this frame, or
     /// [`u8::MAX`]. Fed back as `previous` for hysteresis.
@@ -419,17 +476,25 @@ pub fn select(
 /// [`select`] with cross-fades (SDD 4.2: "A switch cross-fades over
 /// 200 ms"), at clock time `now_ms`.
 ///
-/// The target cut is chosen exactly as [`select`] chooses it. Where it
+/// The target cut is chosen exactly as [`select`] chooses it, against the
+/// caps less `lod.fade_reserve` (decision 0035), so that the reserve is
+/// free for fades. Where it
 /// differs from the previous frame's target, a fade starts over the
 /// largest tile around the change ([`Fade`]): for `lod.fade_ms` both the
 /// old and the new form are drawn, as [`BatchFade::Out`] and
 /// [`BatchFade::In`] batches. Fades are admitted after the target, running
-/// ones first, then the largest on screen first, only while the target and
-/// the outgoing forms together stay within both caps; a change that does
-/// not fit cuts at once and [`SelectionStats::popped`] counts it. The caps
-/// therefore hold in every frame, fades included. A fade whose tile flips
-/// back runs backwards from where it is. Hysteresis reads the target only,
-/// so a fade never keeps a stale level alive.
+/// ones first, then those nearest the screen centre (decision 0035), only
+/// while the target and the outgoing forms together stay within both caps
+/// and the outgoing forms of all fades within the reserve, so that running
+/// fades keep their room as the target grows. A new change that does not
+/// fit waits, drawing its old form solid in place of the new one
+/// ([`Selection::held`]), for at most `lod.fade_wait_ms`, and fades as soon
+/// as there is room; one that cannot wait (its old form does not fit
+/// either, or it has waited long enough) cuts, and
+/// [`SelectionStats::popped`] counts it. The caps therefore hold in every
+/// frame, fades and waits included. A fade whose tile flips back runs
+/// backwards from where it is. Hysteresis reads the target only, so
+/// neither a fade nor a wait keeps a stale level alive.
 ///
 /// With `lod.fade_ms` 0 (reduced motion) or no `previous`, this is
 /// [`select`].
@@ -455,6 +520,16 @@ pub fn select_faded(
     let mut stats = SelectionStats::default();
     let reserved = RESERVED_DRAWS + u32::from(scene.has_regions());
     let draw_budget = caps.draw_calls.saturating_sub(reserved);
+    // The steady scene leaves the fade reserve free; fades may use it.
+    let reserve = if lod.fade_ms > 0.0 {
+        lod.fade_reserve
+    } else {
+        FadeReserve::NONE
+    };
+    let steady = Caps {
+        instances: caps.instances.saturating_sub(reserve.instances),
+        draw_calls: draw_budget.saturating_sub(reserve.draw_calls),
+    };
 
     let count = |node: u32, rep: Rep| scene.span(node, rep).len();
     let mut instances: u32 = 0;
@@ -470,7 +545,7 @@ pub fn select_faded(
     let start = scene.coarsest_rep();
     if root_vis != Visibility::Outside {
         let c = count(0, start);
-        if c <= caps.instances && draw_budget >= 1 {
+        if c <= steady.instances && steady.draw_calls >= 1 {
             rep_of[0] = start as u8;
             instances = c;
             tiles = 1;
@@ -518,7 +593,7 @@ pub fn select_faded(
             let after = instances - count(node, rep) + count(node, f);
             draws.remove(scene, node, rep);
             draws.add(scene, node, f);
-            if after <= caps.instances && draws.total() <= draw_budget {
+            if after <= steady.instances && draws.total() <= steady.draw_calls {
                 instances = after;
                 rep_of[node as usize] = f as u8;
                 queue.push((ctx.priority(node, f), Reverse(node)));
@@ -548,7 +623,7 @@ pub fn select_faded(
             for &c in &kids {
                 draws.add(scene, c, rep);
             }
-            if after <= caps.instances && draws.total() <= draw_budget {
+            if after <= steady.instances && draws.total() <= steady.draw_calls {
                 instances = after;
                 tiles = after_tiles;
                 rep_of[node as usize] = NONE;
@@ -568,7 +643,7 @@ pub fn select_faded(
 
     let planned = draws.runs.draws();
     let target_draws = draws.total();
-    let fades = match previous {
+    let (fades, held) = match previous {
         Some(prev) if lod.fade_ms > 0.0 => fade::plan(
             &fade::Frame {
                 scene,
@@ -577,54 +652,88 @@ pub fn select_faded(
                 rep_of: &rep_of,
                 now_ms,
                 fade_ms: lod.fade_ms,
+                wait_ms: lod.fade_wait_ms,
             },
             fade::Budget {
                 instances: caps.instances.saturating_sub(instances),
                 draws: draw_budget,
+                // With no reserve, fades take whatever room is left.
+                fading: match reserve.instances {
+                    0 => u32::MAX,
+                    r => r,
+                },
             },
             &mut stats,
         ),
-        _ => Vec::new(),
+        _ => (Vec::new(), Vec::new()),
     };
+    // Changes held back draw their old form in place of the new.
+    let mut drawn = None;
+    if !held.is_empty() {
+        let mut d = rep_of.clone();
+        for h in &held {
+            for &(n, r) in &h.new {
+                d[n as usize] = NONE;
+                instances -= count(n, r);
+                tiles -= 1;
+            }
+            for &(n, r) in &h.old {
+                d[n as usize] = r as u8;
+                instances += count(n, r);
+                tiles += 1;
+            }
+        }
+        drawn = Some(d);
+    }
+    let changed = !fades.is_empty() || !held.is_empty();
     let sel = finish(
         scene,
         caps,
-        rep_of,
+        (rep_of, drawn),
         instances,
         tiles,
         stats,
-        fades,
+        (fades, held),
         (now_ms, lod.fade_ms),
     );
     debug_assert!(
-        !sel.fades.is_empty() || sel.stats.draws_by_shape.iter().sum::<u32>() == planned,
+        changed || sel.stats.draws_by_shape.iter().sum::<u32>() == planned,
         "building draws counted exactly"
     );
-    debug_assert!(sel.fades.is_empty() || sel.batches.len() as u32 <= draw_budget);
+    debug_assert!(!changed || sel.batches.len() as u32 <= draw_budget);
     debug_assert!(sel.batches.len() as u32 <= target_draws.max(draw_budget));
     sel
 }
 
 /// Turns the cut and the fades into merged batches, plates and the level
-/// map. `clock` is `(now_ms, fade_ms)`.
+/// map. `levels` is the target's level per tile and, when changes are held
+/// back, the level drawn per tile; `instances` and `tiles` count what is
+/// drawn solid or fading in. `clock` is `(now_ms, fade_ms)`.
 #[allow(clippy::too_many_arguments)]
 fn finish(
     scene: &SceneData,
     caps: Caps,
-    rep_of: Vec<u8>,
+    levels: (Vec<u8>, Option<Vec<u8>>),
     instances: u32,
     tiles: u32,
     mut stats: SelectionStats,
-    fades: Vec<Fade>,
+    (fades, held): (Vec<Fade>, Vec<Held>),
     clock: (f64, f64),
 ) -> Selection {
     let grid = &scene.tiles;
-    let mut cut: Vec<(u32, Rep)> = Vec::with_capacity(tiles as usize);
-    for (i, &r) in rep_of.iter().enumerate() {
-        if r != NONE {
-            cut.push((i as u32, Rep::ALL[r as usize]));
+    let (rep_of, drawn) = levels;
+    let cut_of = |rep_of: &[u8]| {
+        let mut cut: Vec<(u32, Rep)> = Vec::with_capacity(tiles as usize);
+        for (i, &r) in rep_of.iter().enumerate() {
+            if r != NONE {
+                cut.push((i as u32, Rep::ALL[r as usize]));
+            }
         }
-    }
+        cut
+    };
+    // Hysteresis reads the target; what is drawn may hold old forms.
+    let target = cut_of(&rep_of);
+    let cut = drawn.as_deref().map_or_else(|| target.clone(), cut_of);
 
     // What is drawn: the cut, its tiles under a fade marked incoming, and
     // the outgoing forms of the fades.
@@ -764,9 +873,10 @@ fn finish(
         });
     }
 
-    // Finest level at or below each tile: walk the cut, then raise ancestors.
+    // Finest level at or below each tile: walk the target, then raise
+    // ancestors.
     let mut levels = vec![NONE; grid.len()];
-    for &(n, r) in &cut {
+    for &(n, r) in &target {
         let mut i = n;
         let r = r as u8;
         loop {
@@ -836,6 +946,7 @@ fn finish(
         plates,
         cut,
         fades,
+        held,
         stats,
         levels,
         coarsest,
