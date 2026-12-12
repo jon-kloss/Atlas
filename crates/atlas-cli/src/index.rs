@@ -16,6 +16,7 @@ use crate::output::{Progress, Report, clean, clean_path, to_json, to_text};
 const FAILED: u8 = 1;
 const USAGE: u8 = 2;
 const BUSY: u8 = 3;
+const GOLDEN_MISMATCH: u8 = 5;
 
 fn usage(msg: &str) -> ExitCode {
     eprintln!("atlas: {}", clean(msg));
@@ -131,6 +132,14 @@ pub fn run(args: &IndexArgs) -> ExitCode {
             return failed(&format!("dump {}: {e}", clean_path(path)));
         }
     }
+    let golden = if args.check_golden.is_some() || args.write_golden.is_some() {
+        let Some(store) = session.current() else {
+            return failed("the index could not be opened for the golden snapshot");
+        };
+        Some(golden(args, store, &root))
+    } else {
+        None
+    };
     drop(session);
 
     let report = Report {
@@ -150,7 +159,114 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         // Parse problems are listed once the problem list (#81) exists.
         eprintln!("atlas: --problems: the list of parse problems is not available yet");
     }
-    ExitCode::SUCCESS
+    golden.unwrap_or(ExitCode::SUCCESS)
+}
+
+/// The commit the repository is at, as 40 hex characters.
+fn head_commit(root: &Path) -> Option<String> {
+    let info = atlas_git::open(root).ok()??.info().ok()?;
+    info.head
+        .map(|h| h.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn golden_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        && !name.starts_with('.')
+}
+
+/// `--write-golden` and `--check-golden`.
+fn golden(args: &IndexArgs, store: &Store, root: &Path) -> ExitCode {
+    let writing = args.write_golden.is_some();
+    let name = args
+        .write_golden
+        .as_deref()
+        .or(args.check_golden.as_deref())
+        .unwrap_or_default();
+    if !golden_name_ok(name) {
+        return usage("a golden snapshot name is letters, digits, '-', '_' and '.'");
+    }
+    let commit = head_commit(root);
+    let fresh = match atlas_index::snapshot(store, name, commit.as_deref()) {
+        Ok(g) => g,
+        Err(e) => return failed(&e.to_string()),
+    };
+    let file = |ext: &str| args.golden_dir.join(format!("{name}.{ext}"));
+    if writing {
+        let result = std::fs::create_dir_all(&args.golden_dir)
+            .and_then(|()| std::fs::write(file("summary.toml"), &fresh.summary))
+            .and_then(|()| std::fs::write(file("sample.txt"), &fresh.sample))
+            .and_then(|()| std::fs::write(file("files.txt"), &fresh.files));
+        if let Err(e) = result {
+            return failed(&format!("write golden {name}: {e}"));
+        }
+        eprintln!(
+            "atlas: wrote golden snapshot {name} (digest blake3:{}).\n\
+             A snapshot is only worth anything after a person has read {} against the sources;\n\
+             do not commit it unreviewed.",
+            fresh.digest,
+            clean_path(&file("sample.txt"))
+        );
+        return ExitCode::SUCCESS;
+    }
+    let read = |ext: &str| {
+        std::fs::read_to_string(file(ext)).map_err(|e| format!("{}: {e}", clean_path(&file(ext))))
+    };
+    let (summary, sample, files) =
+        match (read("summary.toml"), read("sample.txt"), read("files.txt")) {
+            (Ok(a), Ok(b), Ok(c)) => (a, b, c),
+            (a, b, c) => {
+                let why = [a.err(), b.err(), c.err()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>();
+                return failed(&format!("no committed golden snapshot: {}", why.join("; ")));
+            }
+        };
+    let diff = atlas_index::compare(
+        &fresh,
+        &atlas_index::Committed {
+            summary: &summary,
+            sample: &sample,
+            files: &files,
+        },
+    );
+    if diff.is_empty() && !diff.digest_differs {
+        println!("golden {name}: match (digest blake3:{})", fresh.digest);
+        return ExitCode::SUCCESS;
+    }
+    println!("golden {name}: MISMATCH");
+    for l in diff.summary.iter().take(10) {
+        println!("{l}");
+    }
+    if diff.summary.len() > 10 {
+        println!("... {} more summary lines differ", diff.summary.len() - 10);
+    }
+    println!("{} path(s) differ:", diff.paths.len());
+    for p in diff.paths.iter().take(40) {
+        println!("  {}", clean(p));
+    }
+    if diff.paths.len() > 40 {
+        println!("  ... {} more", diff.paths.len() - 40);
+    }
+    if !diff.sample.is_empty() {
+        println!("sample diff:");
+        for l in diff.sample.iter().take(60) {
+            println!("  {}", clean(l));
+        }
+        if diff.sample.len() > 60 {
+            println!("  ... {} more", diff.sample.len() - 60);
+        }
+    }
+    let out = Path::new("target/golden").join(format!("{name}.dump.txt"));
+    match std::fs::create_dir_all("target/golden").and_then(|()| std::fs::write(&out, &fresh.dump))
+    {
+        Ok(()) => println!("full dump written to {}", clean_path(&out)),
+        Err(e) => eprintln!("atlas: could not write {}: {e}", clean_path(&out)),
+    }
+    ExitCode::from(GOLDEN_MISMATCH)
 }
 
 fn write_dump(store: &Store, path: &Path) -> Result<(), String> {

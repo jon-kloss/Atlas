@@ -1,0 +1,55 @@
+# Atlas golden index snapshot. Regenerate only after reading the sample;
+# see docs/reports/m1/golden-index.md.
+golden_format = 1
+name = "django"
+commit = "839abf0081a919cce3b73c11830df1a3482f2443"
+atlas_version = "0.0.0"
+dump_format = "atlas-graph-dump 1"
+extract_format = 3
+digest = "blake3:38a28381d17cfc67c8f2fd6eb4b26ecb64e559e338953d5bb0d4d736f0ca9d26"
+dump_lines = 62727
+dump_bytes = 12537699
+sample_files = 200
+
+[counts]
+files = 7016
+units = 1
+modules = 3264
+symbols = 45426
+generated = 2
+vendored = 0
+symlink = 4
+lfs_pointer = 0
+minified = 2
+
+[files_by_kind]
+Asset = 1300
+Config = 37
+Data = 50
+Doc = 703
+Generated = 2
+Source = 2325
+Test = 2599
+
+[files_by_language]
+JavaScript = 45
+Other = 4048
+Python = 2923
+
+[symbols_by_kind]
+Class = 11079
+Constant = 1670
+Function = 3039
+Method = 29638
+
+[problem_files_by_kind]
+NoGrammar = 1440
+SyntaxErrors = 3
+
+[extractor_fingerprints]
+C = "70c9c96738d0c6ea"
+Rust = "333829a462721f68"
+Python = "2a2d4f0b519a112f"
+TypeScript = "45f3b1deaffb0805"
+Tsx = "45f3b1deaffb0805"
+JavaScript = "bab48a80296e7c9c"

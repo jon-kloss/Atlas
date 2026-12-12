@@ -1,0 +1,58 @@
+# Atlas golden index snapshot. Regenerate only after reading the sample;
+# see docs/reports/m1/golden-index.md.
+golden_format = 1
+name = "fixture-repo"
+commit = ""
+atlas_version = "0.0.0"
+dump_format = "atlas-graph-dump 1"
+extract_format = 3
+digest = "blake3:d389e857dfdc810e716b4e4e25776153451a796c1372748d14b87f693bfbfb9f"
+dump_lines = 68
+dump_bytes = 9298
+sample_files = 16
+
+[counts]
+files = 16
+units = 4
+modules = 8
+symbols = 21
+generated = 1
+vendored = 0
+symlink = 0
+lfs_pointer = 0
+minified = 0
+
+[files_by_kind]
+Asset = 1
+Config = 4
+Doc = 1
+Generated = 1
+Source = 5
+Test = 4
+
+[files_by_language]
+JavaScript = 1
+Other = 6
+Python = 3
+Rust = 3
+TypeScript = 3
+
+[symbols_by_kind]
+Class = 2
+Enum = 1
+Function = 10
+Interface = 1
+Method = 5
+Struct = 1
+Trait = 1
+
+[problem_files_by_kind]
+SyntaxErrors = 1
+
+[extractor_fingerprints]
+C = "70c9c96738d0c6ea"
+Rust = "333829a462721f68"
+Python = "2a2d4f0b519a112f"
+TypeScript = "45f3b1deaffb0805"
+Tsx = "45f3b1deaffb0805"
+JavaScript = "bab48a80296e7c9c"
