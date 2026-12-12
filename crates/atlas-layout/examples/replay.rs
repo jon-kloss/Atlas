@@ -1,6 +1,9 @@
-//! Replays a seeded synthetic history and prints the stability report
-//! (story #94). The share it prints is an early indicator, not a gate
-//! result: the gate runs on real histories (#96).
+//! Replays a seeded synthetic history with the rules for change in force
+//! (annex and hold, decision 0030) and prints the stability report (story
+//! #94): the share of every move and the gate share, which leaves out files
+//! the history moves to another directory (SDD 20 and 23.3), judged on the
+//! gate share. It is an early indicator, not a gate result: the gate runs on
+//! real histories (#96).
 //!
 //! `cargo run --release -p atlas-layout --example replay -- [--files N] [--commits N] [--seed S] [--window N]`
 //!
@@ -96,6 +99,19 @@ fn main() {
     }
     let t_replay = t2.elapsed();
     print!("{}", r.report());
+    let (made, holding) = r.live().annexes();
+    let a = r.live().annex_report();
+    println!(
+        "annexes: {made} made, {holding} at the end, {} containers with more than one, {} of {} container cells",
+        a.containers_over_one(),
+        a.annex_area,
+        a.container_area
+    );
+    println!(
+        "files drawn smaller than their size: {} of {}",
+        r.live().held_count(),
+        r.live().plot_count()
+    );
     // Timings go to stderr so the report on stdout repeats exactly.
     eprintln!(
         "generate {:.2} s, survey {:.2} s, replay {:.2} s",
