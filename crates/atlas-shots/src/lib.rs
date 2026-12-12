@@ -21,8 +21,12 @@ pub use scenes::{SCENES, SIZE, Scene, Shot};
 /// between Mesa lavapipe versions (the README has the numbers).
 pub const TOLERANCE: Tolerance = Tolerance {
     pixel_threshold: 24,
-    max_share: 0.005,
+    max_share: 0.002,
 };
+
+/// The one command that regenerates every reference, on Linux with Mesa
+/// lavapipe and no GPU (see the README).
+pub const REGENERATE: &str = "ATLAS_REQUIRE_ADAPTER=1 cargo run --release -p atlas-shots -- update";
 
 /// The committed references, one `<name>.png` per scene.
 #[must_use]
@@ -77,8 +81,8 @@ impl Comparison {
                 reference.0, reference.1, SIZE.0, SIZE.1
             ),
             Comparison::Missing(why) => format!(
-                "MISSING REFERENCE: {why}. Regenerate with \
-                 `cargo run --release -p atlas-shots -- update` (see crates/atlas-shots/README.md)"
+                "MISSING REFERENCE: {why}. Regenerate with `{REGENERATE}` \
+                 (see crates/atlas-shots/README.md)"
             ),
         }
     }
@@ -228,11 +232,14 @@ impl Report {
                 s += &format!("{:<26} SANITY: {p}\n", "");
             }
         }
-        s += if self.passed() {
-            "PASSED\n"
+        if self.passed() {
+            s += "PASSED\n";
         } else {
-            "FAILED\n"
-        };
+            s += &format!(
+                "FAILED. If the change in look is intended, regenerate the references with \
+                 `{REGENERATE}` and say so in the pull request (crates/atlas-shots/README.md).\n"
+            );
+        }
         s
     }
 }
@@ -369,8 +376,8 @@ mod tests {
         let reference = Image::filled(100, 100, [40, 40, 40]);
         reference.write_png(&dir.join("r.png")).unwrap();
         let mut img = reference.clone();
-        // 0.5% of 10,000 pixels: 50 may differ.
-        for i in 0..50 {
+        // 0.2% of 10,000 pixels: 20 may differ.
+        for i in 0..20 {
             img.set(i, 0, [200, 40, 40]);
         }
         assert!(compare(&img, "r", &dir, TOLERANCE).passed());

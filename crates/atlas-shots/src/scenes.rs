@@ -6,15 +6,15 @@
 
 use std::sync::Arc;
 
-use atlas_layout::{Container, Rect};
-use atlas_render::synthetic::{LEAF_CELLS, synthetic_source};
+use atlas_layout::{Bucket, Container, Rect};
+use atlas_render::synthetic::{LEAF_CELLS, SyntheticScene, synthetic_floors, synthetic_source};
 use atlas_render::{
     MapCamera, MapFrameStats, MapRenderer, PhysicalSize, RenderError, RenderTarget, Renderer,
     RendererOptions, TextAlign, TextAnchor, TextItem, ThemeId,
 };
 use atlas_scene::{
-    LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage, SceneWorker, WorkerConfig,
-    ZoomLevel, synthetic_input, synthetic_unit_count,
+    LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage, SceneWorker, Shape,
+    WorkerConfig, ZoomLevel, synthetic_input, synthetic_unit_count,
 };
 use glam::{DVec2, DVec3};
 
@@ -125,6 +125,9 @@ pub enum View {
     District,
     /// Street level among buildings.
     Street,
+    /// Close to one tall tower near the middle of the city: the Symbols
+    /// zoom level, where facades show floors (#107).
+    Building,
 }
 
 /// One named, fixed picture of the map.
@@ -178,6 +181,16 @@ pub const SCENES: &[Scene] = &[
         min_cover: 0.3,
     },
     Scene {
+        name: "night-building",
+        title: "Demo city, one tower close up (Symbols level, facade floors), Night",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Building,
+        labels: false,
+        min_cover: 0.2,
+    },
+    Scene {
         name: "blueprint-whole",
         title: "Demo city, whole, Blueprint, own colours, labels",
         city: City::Demo,
@@ -208,6 +221,16 @@ pub const SCENES: &[Scene] = &[
         min_cover: 0.3,
     },
     Scene {
+        name: "blueprint-building",
+        title: "Demo city, one tower close up (Symbols level, facade floors), Blueprint",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: None,
+        view: View::Building,
+        labels: false,
+        min_cover: 0.2,
+    },
+    Scene {
         name: "night-size-district",
         title: "Demo city, district, Night, Size lens",
         city: City::Demo,
@@ -225,16 +248,6 @@ pub const SCENES: &[Scene] = &[
         lens: Some(LensId::Structure),
         view: View::District,
         labels: true,
-        min_cover: 0.3,
-    },
-    Scene {
-        name: "blueprint-size-district",
-        title: "Demo city, district, Blueprint, Size lens",
-        city: City::Demo,
-        theme: ThemeId::Blueprint,
-        lens: Some(LensId::Size),
-        view: View::District,
-        labels: false,
         min_cover: 0.3,
     },
     Scene {
@@ -295,6 +308,42 @@ pub struct Shot {
 
 const DIST_WHOLE: f64 = 0.8;
 const DIST_STREET: f64 = 40.0;
+/// Camera distance over the tower's plot side in the Building view.
+const DIST_BUILDING: f64 = 1.2;
+
+/// The widest tower within 60 cells of `near`, the lower of equals but at
+/// least 4 cells tall: its ground centre and plot side in cells.
+fn tower_near(source: &SceneSource, near: DVec2) -> (DVec2, f64) {
+    let city = &source.city;
+    let mut best: Option<((u8, std::cmp::Reverse<u32>), usize)> = None;
+    for (i, b) in city.buildings.iter().enumerate() {
+        if source.files[i].shape != Shape::Tower {
+            continue;
+        }
+        let side = f64::from(Bucket(b.bucket).side());
+        let p = DVec2::new(
+            f64::from(b.col) + side / 2.0,
+            -(f64::from(b.row) + side / 2.0),
+        );
+        if p.distance(near) > 60.0 || b.height < 4.0 {
+            continue;
+        }
+        let key = (b.bucket, std::cmp::Reverse(b.height as u32));
+        if best.is_none_or(|(k, _)| key > k) {
+            best = Some((key, i));
+        }
+    }
+    let (_, i) = best.expect("a tower near the middle of the city");
+    let b = &city.buildings[i];
+    let side = f64::from(Bucket(b.bucket).side());
+    (
+        DVec2::new(
+            f64::from(b.col) + side / 2.0,
+            -(f64::from(b.row) + side / 2.0),
+        ),
+        side,
+    )
+}
 
 impl Shot {
     /// What the last frame drew, in one line.
@@ -318,9 +367,10 @@ impl Shot {
     }
 }
 
-/// The camera for `view` over a city of `extent` cells.
+/// The camera for `view` over `source`'s city.
 #[must_use]
-pub fn camera(view: View, extent: (u32, u32)) -> MapCamera {
+pub fn camera(view: View, source: &SceneSource) -> MapCamera {
+    let extent = source.city.extent;
     let (w, h) = (f64::from(extent.0), f64::from(extent.1));
     let centre = DVec2::new(w * 0.5, -h * 0.5);
     let mut c = MapCamera::default();
@@ -343,6 +393,13 @@ pub fn camera(view: View, extent: (u32, u32)) -> MapCamera {
             c.distance = DIST_STREET;
             c.heading = 2.1;
             c.tilt = 1.15;
+        }
+        View::Building => {
+            let (centre, side) = tower_near(source, centre - DVec2::new(w * 0.1, 0.0));
+            c.target = centre;
+            c.distance = side * DIST_BUILDING;
+            c.heading = 0.6;
+            c.tilt = 1.1;
         }
     }
     c
@@ -419,6 +476,18 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
             },
             0,
         );
+        // Stand-in symbols as the viewer uses, so facades show floors at
+        // the Symbols zoom level (#107).
+        let mut built = SyntheticScene {
+            worker,
+            source: source.clone(),
+            batches,
+            extent: source.city.extent,
+            generate_ms: 0.0,
+            build_ms: 0.0,
+        };
+        let floors = synthetic_floors(&mut built, SEED);
+        let batches = built.batches.into_iter().chain(floors);
         renderer.set_theme(&theme);
         renderer.draw_text(&if scene.labels {
             labels(&source.city, 24)
@@ -427,11 +496,11 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
         });
         let mut map = MapRenderer::new(renderer);
         map.animations_mut().set_reduced_motion(true);
-        for b in &batches {
-            map.apply(b, 0.0)
+        for b in batches {
+            map.apply(&b, 0.0)
                 .map_err(|e| format!("{}: batch refused: {e}", scene.name))?;
         }
-        let cam = camera(scene.view, source.city.extent);
+        let cam = camera(scene.view, &source);
         let mut stats = MapFrameStats::default();
         for i in 0..=WARM_FRAMES {
             stats = map.frame(&cam, f64::from(i) * FRAME_STEP_MS);
@@ -484,7 +553,7 @@ mod tests {
         for t in [ThemeId::Night, ThemeId::Blueprint] {
             assert!(SCENES.iter().any(|s| s.theme == t), "{t:?}");
         }
-        for v in [View::Whole, View::District, View::Street] {
+        for v in [View::Whole, View::District, View::Street, View::Building] {
             assert!(SCENES.iter().any(|s| s.view == v), "{v:?}");
         }
         for l in LensId::ALL {

@@ -12,7 +12,7 @@ The cities:
 - a small city: 300 buildings;
 - 1,000,000 buildings, with its districts grouped into regions by where they lie, so the far view draws region blocks (the synthetic generator makes no regions).
 
-Together they show what the map draws at each level of detail (buildings, module blocks, district blocks, region blocks), both themes, every lens and labels.
+Every city carries the viewer's seeded stand-in symbols (`synthetic_floors`), so the close-up of one tower is at the Symbols zoom level and shows facade floors (#107). Together the scenes show what the map draws at each level of detail (buildings with floors, buildings, module blocks, district blocks, region blocks), both themes, every lens and labels. The gallery and `summary.txt` give each scene's zoom level and what it drew.
 
 ## Commands
 
@@ -36,8 +36,10 @@ Both skip without an adapter unless `ATLAS_REQUIRE_ADAPTER=1`.
 
 A scene passes when:
 
-- at most 0.5% of its pixels differ from the reference by more than 24 in some channel (`TOLERANCE` in `src/lib.rs`);
+- at most 0.2% of its pixels differ from the reference by more than 24 in some channel (`TOLERANCE` in `src/lib.rs`);
 - and the sanity checks hold, which need no reference: at least 16 distinct colours, the city covers at least the scene's share of the frame, building instances drawn and within 4,000, draw calls within 200 (decision 0004), no batch without its buffer, glyphs drawn when labels are on.
+
+The tolerance comes from measurement. References drawn with Mesa 25.2.8 (LLVM 20.1.2, Ubuntu 24.04 container) compared in CI with Mesa 26.2.4 (LLVM 22.1.2, ubuntu-26.04 runner), 11 scenes: at most 0.031% of pixels over the threshold (72 of 230,400), at most 738 pixels different at all, largest channel difference 166 (single edge pixels). Large city scenes differ by at most 9 in any channel. A deliberate change (a camera moved) puts 3% to 40% of pixels over the threshold.
 
 The references come from Mesa lavapipe (llvmpipe) on Linux, which is what CI uses. On any other adapter (a real GPU, macOS, Windows) only the sanity checks decide; the comparison is still shown in the gallery for information.
 
@@ -49,11 +51,16 @@ On Linux with Mesa lavapipe and no GPU (a cloud session, or a container), as CI 
 
 ```
 sudo apt-get install -y mesa-vulkan-drivers
+```
+
+```
 ATLAS_REQUIRE_ADAPTER=1 cargo run --release -p atlas-shots -- update
 ```
+
+This is the command a failing run names (`REGENERATE` in `src/lib.rs`).
 
 `update` refuses on any adapter other than lavapipe. `--only <name>` regenerates some scenes. If the local Mesa and CI's differ by more than the tolerance, take the references from the failing CI run instead: the `map-screenshots` artifact holds every scene as drawn in CI (`<name>.png`); copy those into `crates/atlas-shots/references/`.
 
 ## Adding a scene
 
-Add an entry to `SCENES` in `src/scenes.rs` (at most a dozen to start; each reference is about 100 KB), run `update --only <name>` and commit the new PNG.
+Add an entry to `SCENES` in `src/scenes.rs` (at most a dozen to start; each reference is 15 to 140 KB, 0.9 MB in all), run `update --only <name>` and commit the new PNG.

@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use atlas_shots::{SCENES, references_dir};
+use atlas_shots::{REGENERATE, SCENES, references_dir};
 
 fn out_dir() -> PathBuf {
     std::env::var_os("ATLAS_SHOTS_OUT").map_or_else(
@@ -39,8 +39,8 @@ fn scenes_match_their_references() {
     assert!(
         failed.is_empty(),
         "scenes failed: {}. Actual, expected and difference images are in {}. \
-         If the change in look is intended, regenerate the references \
-         (crates/atlas-shots/README.md).",
+         If the change in look is intended, regenerate the references with \
+         `{REGENERATE}` and say so in the pull request (crates/atlas-shots/README.md).",
         failed.join(", "),
         out.join("failures").display()
     );
