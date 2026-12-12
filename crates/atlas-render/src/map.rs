@@ -293,14 +293,14 @@ impl MapRenderer {
         self.zoom.map(|z| z.level())
     }
 
-    /// Floors shown at `now_ms`, 0.0 to 1.0: fades over the cross-fade
-    /// length when the zoom level enters or leaves the levels that show
-    /// floors (Symbols and Code, SDD 4.2), and cuts with reduced motion.
-    /// Exposed for the floor bands (#107) to draw with as their opacity;
-    /// nothing reads it yet.
+    /// How strongly facade floors are drawn, 0.0 to 1.0, at the latest
+    /// clock time the map was given: 1.0 at Symbols and Code level
+    /// (SDD 4.2), 0.0 coarser or with no scene, fading over the cross-fade
+    /// length at the switch (#112) and cutting with reduced motion. Each
+    /// draw hands it to the renderer.
     #[must_use]
-    pub fn floors_factor(&self, now_ms: f64) -> f32 {
-        self.floors.value(now_ms)
+    pub fn floors_factor(&self) -> f32 {
+        self.floors.value(self.clock_ms)
     }
 
     /// The last frame's stats.
@@ -396,8 +396,8 @@ impl MapRenderer {
     /// A `Replace` uploads a new buffer and frees the old one at once: no
     /// frame is being encoded, and wgpu keeps a dropped buffer alive until
     /// the work already submitted with it has finished. A `Show` starts the
-    /// lens blend toward its slot. Floor words wait for the floor table
-    /// (#107).
+    /// lens blend toward its slot. `Floors` writes its words into the
+    /// renderer's floor table (#107).
     ///
     /// # Errors
     /// [`ApplyError`] says why the batch was refused.
@@ -455,7 +455,9 @@ impl MapRenderer {
                         self.animations.start_lens_blend(now_ms, to);
                     }
                 }
-                SceneDiff::Floors { .. } => {}
+                SceneDiff::Floors { offset, words } => {
+                    self.renderer.write_floors(*offset, words);
+                }
                 SceneDiff::Snapshot(s) => {
                     let files = s.data.building_count();
                     if files > 0 {
@@ -490,7 +492,10 @@ impl MapRenderer {
     /// (SDD 18.5 "Idle").
     #[must_use]
     pub fn needs_frame(&self, now_ms: f64, dirty: bool) -> bool {
+        // The zoom level is updated after a frame is drawn: when that turned
+        // floors on or off, one more frame shows it (#107).
         self.renderer.needs_frame(&self.animations, now_ms, dirty)
+            || self.floors_factor() != self.renderer.floors_factor()
     }
 
     /// [`MapRenderer::prepare_at`] at the latest clock time the map was
@@ -692,6 +697,7 @@ impl MapRenderer {
         self.clock_ms = now_ms;
         self.ensure_prepared(camera, now_ms);
         self.renderer.apply_animations(&self.animations, now_ms);
+        self.renderer.set_floors_factor(self.floors_factor());
         let render = self.renderer.render(camera, &self.batches);
         self.finish(render, now_ms)
     }
@@ -708,6 +714,7 @@ impl MapRenderer {
         self.clock_ms = now_ms;
         self.ensure_prepared(camera, now_ms);
         self.renderer.apply_animations(&self.animations, now_ms);
+        self.renderer.set_floors_factor(self.floors_factor());
         let (render, frame) = self
             .renderer
             .render_acquired(acquired, camera, &self.batches);

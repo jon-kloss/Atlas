@@ -237,6 +237,7 @@ impl Renderer {
             view_proj,
             camera.distance,
             self.lens_blend,
+            self.floors_factor,
             self.encode_srgb,
             &self.theme,
         );

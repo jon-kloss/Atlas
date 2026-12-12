@@ -186,7 +186,18 @@ fn hand_worked_window_of_two() {
         })
     );
     assert_eq!(rep.windows_over_budget, 3);
-    assert_eq!(rep.pass(), Some(false));
+    // Rewritten for decision 0030 (pass was Some(false)): C's two moves are
+    // moves to another directory, which the gate share leaves out.
+    assert_eq!(
+        rep.worst_gate,
+        Some(WindowCount {
+            start: 0,
+            share: share(0, 4)
+        })
+    );
+    assert_eq!(rep.gate_windows_over_budget, 0);
+    assert_eq!(rep.directory_moves, 2);
+    assert_eq!(rep.pass(), Some(true));
     assert_eq!(
         rep.worst_cumulative,
         Some(WindowCount {
@@ -326,6 +337,33 @@ fn snapshot(live: &LiveLayout) -> BTreeMap<NodeId, (u32, u32)> {
         .collect()
 }
 
+/// Files a batch moves to another directory, read before it is applied.
+fn moved_away(live: &LiveLayout, batch: &[Change]) -> Vec<NodeId> {
+    let mut v = Vec::new();
+    for c in batch {
+        match c {
+            Change::Rename { id, new_parent, .. } => {
+                if live.owner(live.plot(*id).unwrap().parent) != *new_parent {
+                    v.push(*id);
+                }
+            }
+            Change::AddContainer(c, _) => {
+                let mut st = vec![c];
+                while let Some(s) = st.pop() {
+                    for f in &s.files {
+                        if live.plot(f.id).is_some() {
+                            v.push(f.id);
+                        }
+                    }
+                    st.extend(&s.children);
+                }
+            }
+            _ => {}
+        }
+    }
+    v
+}
+
 /// The window metric from full snapshots, the slow obvious way.
 fn naive(snaps: &[BTreeMap<NodeId, (u32, u32)>], window: usize) -> Vec<Share> {
     (0..snaps.len().saturating_sub(window))
@@ -347,11 +385,46 @@ fn incremental_count_matches_full_snapshots() {
         for window in [1, 7, 30] {
             let mut r = Replay::new(&h.tree, window).unwrap();
             let mut snaps = vec![snapshot(r.live())];
+            let mut dirs: Vec<Vec<NodeId>> = Vec::new();
             for b in &h.commits {
+                dirs.push(moved_away(r.live(), b));
                 r.step(b).unwrap();
                 snaps.push(snapshot(r.live()));
             }
             let shares = naive(&snaps, window);
+            // The gate share leaves out files moved to another directory
+            // by any commit of the window.
+            let gates: Vec<Share> = (0..shares.len())
+                .map(|i| {
+                    let (a, b) = (&snaps[i], &snaps[i + window]);
+                    let away: Vec<NodeId> = dirs[i..i + window].concat();
+                    let moved = a
+                        .iter()
+                        .filter(|(id, p)| b.get(id).is_some_and(|q| q != *p) && !away.contains(id))
+                        .count();
+                    share(moved as u64, a.len() as u64)
+                })
+                .collect();
+            let rep: &ReplayReport = r.report();
+            let mut worst = 0;
+            for (i, s) in gates.iter().enumerate() {
+                if s.exceeds(gates[worst]) {
+                    worst = i;
+                }
+            }
+            assert_eq!(
+                rep.worst_gate,
+                Some(WindowCount {
+                    start: worst,
+                    share: gates[worst]
+                }),
+                "gate, seed {seed} window {window}"
+            );
+            let over = gates
+                .iter()
+                .filter(|s| s.num * 100 >= 2 * s.den && s.den > 0)
+                .count();
+            assert_eq!(rep.gate_windows_over_budget, over);
             let rep: &ReplayReport = r.report();
             assert_eq!(rep.windows, shares.len());
             let mut worst = 0;

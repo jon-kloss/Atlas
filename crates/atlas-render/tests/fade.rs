@@ -429,14 +429,14 @@ fn floors_fade_in_at_symbols() {
         map.animations_mut().set_reduced_motion(reduced);
         let far = camera(centre, 50_000.0, 0.0, 0.0, 2560, 1440);
         map.frame(&far, 0.0);
-        assert_eq!(map.floors_factor(0.0), 0.0);
+        assert_eq!(map.floors_factor(), 0.0);
         // Straight down to street level: Symbols or finer.
         let near = camera(centre, 3.0, 0.0, 0.6, 2560, 1440);
         let mut now = 1_000.0;
         map.frame(&near, now);
         assert!(map.zoom_level().unwrap() >= ZoomLevel::Symbols);
         let start = now;
-        let mut seen = vec![map.floors_factor(now)];
+        let mut seen = vec![map.floors_factor()];
         now += FRAME_MS;
         while map.needs_frame(now, false) {
             map.frame(&near, now);

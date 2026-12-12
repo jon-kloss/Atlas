@@ -1,0 +1,19 @@
+// The backend inside the Tauri shell: the generated commands.
+
+import { Channel } from "@tauri-apps/api/core";
+import { commands, type Envelope } from "./bindings.ts";
+import { unwrap, type ApiBackend } from "./backend.ts";
+
+export function createTauriBackend(): ApiBackend {
+  return {
+    async getSnapshot() {
+      return unwrap(await commands.getSnapshot());
+    },
+    async subscribe(onEnvelope) {
+      // A channel serves one call (see the doc on `subscribe` in bindings.ts).
+      const channel = new Channel<Envelope>();
+      channel.onmessage = onEnvelope;
+      return unwrap(await commands.subscribe(channel));
+    },
+  };
+}
