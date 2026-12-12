@@ -1280,6 +1280,9 @@ impl MainThreadState {
         let insets = self.session.state().snapshot().insets;
         let before = self.camera;
         self.dirty |= self.with_nav(|s, ctx| s.drain_with(Some(ctx)));
+        // Only a navigation command counts as moving the camera here: the
+        // shell's own framing below (insets, a repository's fit) does not.
+        let commanded = self.camera != before || self.session.nav().flying();
         if self.session.state().snapshot().insets != insets && !self.user_camera {
             self.reframe();
         }
@@ -1289,7 +1292,7 @@ impl MainThreadState {
         // orbit like a user move does.
         let flew = self.with_nav(|s, ctx| s.nav_frame(ctx));
         self.dirty |= flew;
-        if (flew || self.camera != before || self.session.nav().flying()) && !self.user_camera {
+        if (flew || commanded) && !self.user_camera {
             self.user_camera = true;
         }
         if self.shell_frame.is_some() {

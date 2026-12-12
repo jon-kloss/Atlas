@@ -25,19 +25,22 @@ test("flyTo moves the location to the node and its containers", async () => {
 test("levels: jump, up, into, fit", async () => {
   const api = createMockBackend("small", (run) => run());
   const level = async () => (await api.getSnapshot()).location.level;
-  await api.jumpToLevel("files");
-  assert.equal(await level(), "files");
+  // Three files: the project opens at Files and never goes coarser (SDD 4.2).
+  await api.jumpToLevel("code");
+  assert.equal(await level(), "code");
   await api.goUp();
-  assert.equal(await level(), "modules");
+  assert.equal(await level(), "symbols");
   await api.goUp();
   await api.goUp();
-  assert.equal(await level(), "systems", "nothing above systems");
+  assert.equal(await level(), "files", "nothing above the opening level");
+  await api.jumpToLevel("systems");
+  assert.equal(await level(), "files", "the nearest level the project has");
   await api.zoomInto(SMALL_NODES[2].id);
   assert.equal(await level(), "symbols");
   await api.zoomInto(SMALL_NODES[2].id);
   assert.equal(await level(), "code");
   await api.fitAll();
-  assert.equal(await level(), "systems");
+  assert.equal(await level(), "files");
 });
 
 test("heading and pan move the camera; bad numbers are refused", async () => {
@@ -67,9 +70,9 @@ test("history goes back and forward like a browser", async () => {
   await api.historyForward();
   assert.equal(await file(), ids[1]);
   // A new place clears the forward list.
-  await api.jumpToLevel("modules");
+  await api.jumpToLevel("code");
   await api.historyForward();
-  assert.equal((await api.getSnapshot()).location.level, "modules");
+  assert.equal((await api.getSnapshot()).location.level, "code");
 });
 
 test("without a repository only fit, heading, pan and history work", async () => {

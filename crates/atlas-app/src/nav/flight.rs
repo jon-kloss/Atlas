@@ -12,8 +12,9 @@ use super::pose::{Pose, heading_delta};
 
 /// The longest flight, ms (SDD 4.4).
 pub const MAX_FLIGHT_MS: f64 = 900.0;
-/// The shortest flight that moves at all, ms. Not in the SDD; chosen so a
-/// small move still reads as motion.
+/// The shortest flight that moves at all, ms. Assumed (story #129: the SDD
+/// gives no minimum flight time or easing curve); chosen so a small move
+/// still reads as motion.
 pub const MIN_FLIGHT_MS: f64 = 250.0;
 /// Every flight's duration is multiplied by this. Reduced motion (M6,
 /// SDD 17.4) sets it to 0: the camera then jumps.

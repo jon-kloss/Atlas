@@ -555,7 +555,12 @@ fn every_command_works_through_the_session_without_a_renderer() {
             .unwrap_or_else(|e| panic!("{c:?}: {e}"));
         assert!(!s.wants_frame());
     }
-    assert_eq!(hub.snapshot().unwrap().camera.centre, [50.0, -50.0]);
+    // Camera events leave out changes under a thousandth of a cell.
+    let c = hub.snapshot().unwrap().camera.centre;
+    assert!(
+        (c[0] - 50.0).abs() < 1e-3 && (c[1] + 50.0).abs() < 1e-3,
+        "{c:?}"
+    );
     // Without the camera (no frame context) a navigation command is busy.
     let caller = {
         let h = h.clone();
@@ -605,4 +610,45 @@ fn a_navigation_cut_short_by_another_is_still_a_place() {
     rig.fly();
     rig.go(NavCommand::HistoryBack);
     assert_eq!(rig.located().file, Some(atlas_core::NodeId(100)));
+}
+
+#[test]
+fn back_during_a_flight_keeps_the_last_place_and_the_destination() {
+    let mut rig = Rig::new();
+    rig.go(fly_to(100, None)); // A
+    rig.go(fly_to(150, None)); // B
+    rig.cmd(fly_to(200, None)).unwrap(); // toward C
+    rig.now += 2.0 * FRAME_MS;
+    let mut nav = std::mem::take(&mut rig.nav);
+    nav.frame(&mut rig.ctx_ref(), None);
+    rig.nav = nav;
+    rig.go(NavCommand::HistoryBack);
+    assert_eq!(
+        rig.located().file,
+        Some(atlas_core::NodeId(150)),
+        "B, not A"
+    );
+    rig.go(NavCommand::HistoryForward);
+    assert_eq!(rig.located().file, Some(atlas_core::NodeId(200)), "C");
+}
+
+#[test]
+fn back_after_an_unrecorded_pan_returns_to_the_last_place() {
+    let mut rig = Rig::new();
+    rig.go(fly_to(100, None));
+    rig.go(fly_to(150, None));
+    let at_b = Pose::of(&rig.camera);
+    rig.cmd(NavCommand::PanTo([
+        rig.camera.target.x + 0.5,
+        rig.camera.target.y,
+    ]))
+    .unwrap();
+    rig.go(NavCommand::HistoryBack);
+    assert!(Pose::of(&rig.camera).same_place(&at_b));
+    // A second step back from a history flight in progress does not lose
+    // the forward list.
+    rig.cmd(NavCommand::HistoryBack).unwrap();
+    rig.cmd(NavCommand::HistoryBack).unwrap();
+    rig.fly();
+    assert_eq!(rig.nav.history().forward_len(), 3);
 }

@@ -493,7 +493,11 @@ fn navigation_commands_round_trip_through_the_main_thread() {
         std::thread::sleep(std::time::Duration::from_millis(30));
     }
     let snap = snapshot(invoke(&w, "get_snapshot", json!({})).unwrap());
-    assert_eq!(snap.camera.centre, [30.0, -40.0]);
+    let c = snap.camera.centre;
+    assert!(
+        (c[0] - 30.0).abs() < 1e-3 && (c[1] + 40.0).abs() < 1e-3,
+        "{c:?}"
+    );
     assert_eq!(
         snap.location.unit.map(|u| u.name),
         Some("core".to_owned()),

@@ -148,7 +148,7 @@ impl MainThreadState {
                 // without a renderer (#129).
                 for d in &batch.diffs {
                     if let atlas_scene::diff::SceneDiff::Snapshot(snap) = d {
-                        self.session.nav_mut().set_scene(snap.data.clone());
+                        self.session.set_nav_scene(snap.data.clone());
                     }
                 }
                 if let Some(map) = self.map.as_mut()

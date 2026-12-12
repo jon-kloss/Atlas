@@ -95,6 +95,18 @@ pub struct Session {
     /// What the last location was computed from, so a still camera costs
     /// nothing.
     located: Option<(Located, atlas_api::ZoomLevel)>,
+    /// The view the last location was computed for.
+    locate_key: Option<LocateKey>,
+}
+
+/// What a location depends on besides the city and the scene.
+#[derive(Clone, Copy, PartialEq)]
+struct LocateKey {
+    pose: crate::nav::pose::Pose,
+    viewport: glam::DVec2,
+    projection: atlas_render::Projection,
+    view: crate::layout::PxRect,
+    map_level: Option<atlas_scene::ZoomLevel>,
 }
 
 impl Session {
@@ -120,6 +132,7 @@ impl Session {
             repo_requests: Vec::new(),
             nav: Navigator::default(),
             located: None,
+            locate_key: None,
         };
         (session, handle)
     }
@@ -313,6 +326,19 @@ impl Session {
     /// Recomputes the location for the camera in `ctx` and publishes it
     /// if it changed. Node names are looked up only when the nodes change.
     pub fn update_location(&mut self, ctx: &NavCtx<'_>) {
+        // A still camera costs nothing: the level function and the lookup
+        // run only when the view or what it is measured against changed.
+        let key = LocateKey {
+            pose: crate::nav::pose::Pose::of(ctx.camera),
+            viewport: ctx.camera.viewport,
+            projection: ctx.camera.projection,
+            view: ctx.view,
+            map_level: ctx.map_level,
+        };
+        if self.located.is_some() && self.locate_key == Some(key) {
+            return;
+        }
+        self.locate_key = Some(key);
         let level = crate::nav::level::to_api(self.nav.level(ctx.camera, ctx.map_level));
         let located = self.nav.locate(ctx.camera, ctx.view);
         if self.located == Some((located, level)) {
@@ -369,6 +395,7 @@ impl Session {
     /// lookup or the city changed).
     pub fn relocate(&mut self) {
         self.located = None;
+        self.locate_key = None;
     }
 
     /// Applies the queued commands, at most [`MAX_COMMANDS_PER_FRAME`],
@@ -462,10 +489,19 @@ impl Session {
         if event.is_some()
             && let Some(ctx) = nav
         {
+            // A manual move that rested before the click is a place first.
+            self.nav.settle_rest(ctx.camera, ctx.now_ms, before.clone());
             let after = self.selected();
             self.nav.selection_changed(ctx.camera, before, after);
         }
         event
+    }
+
+    /// The scene data changed (a scene snapshot): navigation's level checks
+    /// use it from now on.
+    pub fn set_nav_scene(&mut self, data: Arc<atlas_scene::SceneData>) {
+        self.nav.set_scene(data);
+        self.relocate();
     }
 
     /// The laid-out city changed: navigation uses it from now on.

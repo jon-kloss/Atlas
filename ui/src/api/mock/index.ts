@@ -172,14 +172,16 @@ export function createMockBackend(
       const node = find(target.node);
       await navigate(node, target.level ?? natural(node));
     },
-    async jumpToLevel(level) {
+    async jumpToLevel(asked) {
       requireRepo();
+      // A level the project skips gives the nearest one it has, as in Rust.
+      const level = LEVELS[Math.max(LEVELS.indexOf(asked), LEVELS.indexOf(opening()))];
       await navigateTo({ ...current().location, level }, current().camera.centre as [number, number], level);
     },
     async goUp() {
       requireRepo();
       const i = LEVELS.indexOf(current().location.level);
-      if (i > 0) await this.jumpToLevel(LEVELS[i - 1]);
+      if (i > LEVELS.indexOf(opening())) await this.jumpToLevel(LEVELS[i - 1]);
     },
     async zoomInto(id) {
       const node = find(id);
@@ -187,7 +189,8 @@ export function createMockBackend(
       await navigate(node, deep ? "code" : natural(node));
     },
     async fitAll() {
-      await navigateTo({ ...current().location, level: "systems" }, [0, 0], "systems");
+      const level = current().repo == null ? "systems" : opening();
+      await navigateTo({ ...current().location, level }, [0, 0], level);
     },
     async setHeading(heading) {
       if (!Number.isFinite(heading)) throw refused("the heading is not a number");
@@ -221,6 +224,12 @@ export function createMockBackend(
     const node = [SMALL_UNIT, SMALL_MODULE, ...scenario.nodes].find((n) => n.id === id);
     if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
     return node;
+  }
+
+  /** The level the project opens at (SDD 4.2): one file at Symbols, under 30 at Files. */
+  function opening(): ZoomLevel {
+    const files = scenario.nodes.length;
+    return files === 1 ? "symbols" : files < 30 ? "files" : "systems";
   }
 
   function natural(node: NodeRef): ZoomLevel {

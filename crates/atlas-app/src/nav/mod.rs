@@ -388,9 +388,32 @@ impl Navigator {
                 ctx.camera.target = centre;
             }
             NavCommand::HistoryBack | NavCommand::HistoryForward => {
-                let here = Place {
-                    pose: Pose::of(ctx.camera),
-                    selection,
+                // Where the view is: a navigation in flight has reached its
+                // place (it is recorded, as when cut short by another); a
+                // manual move not yet recorded is a place of its own, so the
+                // last place visited is not skipped.
+                let here = match self.flight.take() {
+                    Some((cut, Purpose::Navigate)) => {
+                        let p = Place {
+                            pose: cut.to,
+                            selection,
+                        };
+                        self.history.record(p.clone());
+                        p
+                    }
+                    // A history step in flight: its place is already current.
+                    Some((cut, Purpose::History)) => Place {
+                        pose: cut.to,
+                        selection,
+                    },
+                    None => {
+                        let p = Place {
+                            pose: Pose::of(ctx.camera),
+                            selection,
+                        };
+                        self.history.record(p.clone());
+                        p
+                    }
                 };
                 let to = if *command == NavCommand::HistoryBack {
                     self.history.back(here)
