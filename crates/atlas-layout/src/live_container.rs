@@ -178,7 +178,12 @@ impl LiveLayout {
             Bucket::next(Some(b), *m) < b
         });
         for (id, m) in shrink.into_iter().chain(grow) {
+            let from = self.plots[&id].parent;
             self.measure(id, m, true, &mut rep).expect(valid);
+            // Only an annex rule moves a file to another rectangle here.
+            if self.plots[&id].parent != from {
+                emptied.insert(from);
+            }
         }
         for a in plan.adds {
             match a {

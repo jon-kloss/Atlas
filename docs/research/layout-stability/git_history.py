@@ -252,7 +252,12 @@ def main():
         # and additions in that order within a batch).
         adds = []
         for status, _, new_sha, _, new_mode, path, new_path in entries:
-            if new_mode == "160000" or (status == "D" and path not in files):
+            if new_mode == "160000":
+                # A file replaced by a submodule goes; submodules are not files.
+                if path in files and status in "MT":
+                    rec["R"].append(f"R\t{remove(path)}")
+                continue
+            if status == "D" and path not in files:
                 continue
             if status == "D":
                 rec["R"].append(f"R\t{remove(path)}")

@@ -476,8 +476,14 @@ fn main() {
     } else if args.iter().any(|a| a == "--synthetic") {
         let p = HistoryParams {
             seed: number(&args, "--seed", 1),
-            files: number(&args, "--files", 20_000) as u32,
-            commits: number(&args, "--commits", 500) as u32,
+            files: u32::try_from(number(&args, "--files", 20_000))
+                .ok()
+                .filter(|&n| n > 0)
+                .unwrap_or_else(|| usage("--files must be 1 to 4294967295")),
+            commits: u32::try_from(number(&args, "--commits", 500))
+                .ok()
+                .filter(|&n| n > 0)
+                .unwrap_or_else(|| usage("--commits must be 1 to 4294967295")),
             ..HistoryParams::default()
         };
         let s = synthetic_history(&p);

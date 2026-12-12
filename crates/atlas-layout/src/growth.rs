@@ -35,7 +35,10 @@
 //!   plots (at least one plot).
 //!
 //! An annex is held as a container of its own whose id counts down from
-//! `u64::MAX`; it is listed in [`LiveLayout::layout`] like a container. It
+//! `u64::MAX`; it is listed in [`LiveLayout::layout`] and in batch reports
+//! like a container. Such a layout cannot be rebuilt by
+//! [`LiveLayout::from_layout`], whose tree has no annexes (the lock file
+//! would need annex records). It
 //! goes when it is emptied, and its container is kept while any annex holds
 //! something. A rename between a container and its annex keeps the plot.
 //!
@@ -590,7 +593,7 @@ impl LiveLayout {
         let owner = self.owner(cid);
         let parent = self.conts[&owner].rec.parent.expect("not the city");
         let oi = self.conts[&owner].occ.inner;
-        let side = ceil_sqrt(u64::from(oi.w) * u64::from(oi.h) / 4);
+        let side = ceil_sqrt((u64::from(oi.w) * u64::from(oi.h)).div_ceil(4));
         let size = (need.0.max(side) + 2, need.1.max(side) + 2);
         self.annex_count += 1;
         let id = NodeId(u64::MAX - self.annex_count);
@@ -906,6 +909,24 @@ mod tests {
         let r = l.apply(&[Change::Remove(NodeId(14))]).unwrap();
         assert_eq!(r.removed, vec![NodeId(M1)]);
         assert_eq!(l.annexes(), (1, 0));
+        assert!(l.occupancy_matches());
+    }
+
+    #[test]
+    fn an_annex_emptied_by_a_measure_change_goes() {
+        let mut l = hand(4);
+        l.set_growth(Growth::Annex);
+        add_to_m1(&mut l);
+        let all: Vec<Change> = (10..14).map(|i| Change::Remove(NodeId(i))).collect();
+        l.apply(&all).unwrap();
+        // 14 grows to 2 x 2: it no longer fits its 1 x 1 annex and moves
+        // back into the emptied module, which empties the annex.
+        l.apply(&[Change::Measure(NodeId(14), Measure::Lines(40))])
+            .unwrap();
+        assert_eq!(l.plot(NodeId(14)).map(|p| p.parent), Some(NodeId(M1)));
+        assert_eq!(l.annexes(), (1, 0));
+        let r = l.apply(&[Change::Remove(NodeId(14))]).unwrap();
+        assert_eq!(r.removed, vec![NodeId(M1)]);
         assert!(l.occupancy_matches());
     }
 
