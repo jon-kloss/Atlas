@@ -81,6 +81,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Replay stability (synthetic) | `cargo run --release -p atlas-layout --example replay -- [--files N] [--commits N] [--seed S] [--window N]` (defaults 20,000 files, 500 commits, seed 1, window 100; report on stdout, timings on stderr) | yes |
 | Lens set timing | `cargo test --release -p atlas-scene --test lens -- --ignored --nocapture` (time to build a lens set for 1,000,000 files) | yes |
 | Scene worker update timing | `cargo test --release -p atlas-scene --test worker -- --ignored --nocapture` (full build and a one-file update on 100,000 buildings) | yes |
+| Graph memory measurements | `cargo test --release -p atlas-graph --test memory -- --ignored --nocapture --test-threads=1` (load time and heap of the in-memory graph at 100,000 and 1,000,000 files) | yes |
 | Symbol outline | `cargo run --release -p atlas-parse --example symbols -- <file-or-folder> [--threads N]` (outline of one file, or extraction totals for a folder) | yes |
 | Test repositories | `cargo run --release -p atlas-testrepos -- fetch [name...] [--all] [--dir <path>] [--history <N\|full>]`; also `list`, `verify-pins`. Manifest: `testdata/repos.toml`; its `history` key sets the default depth (2500 for excalidraw, django, tokio, ripgrep; linux and chromium stay at depth 1). Default folder: `$ATLAS_TEST_REPOS`, else the OS cache folder; never inside the repo | yes |
 | Web layer (`ui/`) | `pnpm --dir ui install --frozen-lockfile`, then `pnpm --dir ui build` (type-check and build into `ui/dist`) | yes |
