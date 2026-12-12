@@ -18,10 +18,26 @@ cargo run --release -p atlas-testrepos -- fetch ripgrep tokio excalidraw django
 cargo run --release -p atlas-testrepos -- fetch bevy --history 2500
 ```
 
-Then, once per repository (shown for ripgrep; the same for tokio, excalidraw, django and bevy):
+Then one command per repository:
 
 ```
 cargo run --release -p atlas-bench -- layout-replay --host-label m1-mac --repo "$ATLAS_TEST_REPOS/ripgrep" --out docs/reports/m1
+```
+
+```
+cargo run --release -p atlas-bench -- layout-replay --host-label m1-mac --repo "$ATLAS_TEST_REPOS/tokio" --out docs/reports/m1
+```
+
+```
+cargo run --release -p atlas-bench -- layout-replay --host-label m1-mac --repo "$ATLAS_TEST_REPOS/excalidraw" --out docs/reports/m1
+```
+
+```
+cargo run --release -p atlas-bench -- layout-replay --host-label m1-mac --repo "$ATLAS_TEST_REPOS/django" --out docs/reports/m1
+```
+
+```
+cargo run --release -p atlas-bench -- layout-replay --host-label m1-mac --repo "$ATLAS_TEST_REPOS/bevy" --out docs/reports/m1
 ```
 
 Options: `--commits N` (default 500; 2000 for the SDD 24 wasted-area check, which has no budget), `--window N` (default 100; the budget applies only at 100). A checkout with fewer than `N + 1` commits on its first-parent chain is refused with the `--history` to fetch.
@@ -41,9 +57,21 @@ Per commit, from git objects with nothing checked out (`crates/atlas-bench/src/s
 
 The metric is `atlas_layout::Replay`'s: the gate share leaves out files a commit of the window moves to another directory; the every-move share counts every move and has no budget.
 
+## Where the suite can differ from the indexer
+
+The suite has its own per-commit pipeline and does not use `atlas-index` (#79). A later story can switch it to the indexer. Until then, the two can differ here:
+
+- **Ignore handling.** The suite applies `.gitignore` and `.ignore` from git blobs with its own rule: the deepest file with an opinion decides, and a folder that is left out leaves out everything below it. The walk uses the `ignore` crate's directory walk on disk. Matching should agree but is not shared code. Non-UTF-8 paths are matched as empty here.
+- **Vendored pruning** (#67). The suite uses `WalkRules::is_pruned` with the walk's default `skip_dirs` on every ancestor folder. The walk prunes while it descends. The rules are the same, but the code paths differ.
+- **Unit discovery.** Both call `discover_units`. The suite reads manifests from blobs, the indexer from disk with `disk_reader`, which refuses symbolic links.
+- **Unit ids.** The suite uses `NodeId::derive(root, "", Unit)` and does not follow a unit folder that moves (`assign_containers` rule 2).
+- **Bytes.** The suite reads stored blob bytes, with no line-ending conversion and no filters. The indexer reads the files on disk.
+- **First-commit times.** The suite walks the first-parent chain from the starting commit. `atlas_git::first_commit_times` walks every commit reachable from `HEAD`. Files older than the fetched history get the oldest fetched commit's time.
+- **Grouping.** The suite does not apply `.atlas/atlas.toml` custom districts.
+
 ## Results, Linux cloud container
 
-Machine: Linux cloud container, 4 vCPU Intel Xeon @ 2.10 GHz, 16 GB memory, release build. Not one of Jon's machines. The numbers other than `wall_s` are deterministic: the Mac must reproduce them exactly with the same Atlas commit and the same fetched history. Reports: `linux-cloud-layout-replay-<repo>-500.json` in this folder. Each repository was replayed twice; the two reports were identical apart from the start time and `wall_s`.
+These are cloud-container results, not results from Jon's machines. Machine: Linux cloud container, 4 vCPU Intel Xeon @ 2.10 GHz, 16 GB memory, release build. Not one of Jon's machines. The numbers other than `wall_s` are deterministic: the Mac must reproduce them exactly with the same Atlas commit and the same fetched history. Reports: `linux-cloud-layout-replay-<repo>-500.json` in this folder. Each repository was replayed twice; the two reports were identical apart from the start time and `wall_s`.
 
 | Repository | Gate share, worst window | Windows at or over 2% (gate) | Every-move share, worst window | Windows at or over 2% (every move) | Plots, start to end | Files moved to another directory | Units deferred | Wasted area, start to end | Invariants | Wall time |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
