@@ -1,11 +1,12 @@
 //! Atlas layout: the ground grid, size buckets and first-survey packing from
-//! SDD 4.3, the rules for change for files, the ground tile quadtree (SDD 18.5), plus a seeded synthetic city generator for the renderer gate.
+//! SDD 4.3, the rules for change for files and containers, the ground tile quadtree (SDD 18.5), plus a seeded synthetic city generator for the renderer gate.
 //!
 //! The only dependency is the workspace crate `atlas-core`, so this crate
 //! compiles to WebAssembly unchanged.
 
 pub mod grid;
 pub mod live;
+pub mod live_container;
 pub mod model;
 pub mod pack;
 pub mod survey;
@@ -14,6 +15,7 @@ pub mod tiles;
 
 pub use grid::{Bucket, Cell, Plot, Rect};
 pub use live::{BuildError, Change, ChangeError, LiveLayout, Moved, Place};
+pub use live_container::BatchReport;
 pub use model::{Building, Container};
 pub use model::{
     City, ContainerIn, ContainerKind, ContainerRec, FileIn, Layout, Measure, NONE, PlotRec, Role,

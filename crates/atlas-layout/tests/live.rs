@@ -165,6 +165,7 @@ impl Mirror {
                 f.path = new_path;
                 self.put(f, new_parent);
             }
+            Change::AddContainer(..) => unreachable!("the file walk adds no containers"),
         }
     }
 
@@ -295,6 +296,7 @@ fn step(live: &mut LiveLayout, mirror: &mut Mirror, c: &Change) -> Result<Vec<Mo
                     (f, before.plot(*id).unwrap().bucket.side(), None)
                 }
                 Change::Remove(_) => unreachable!("remove always has room"),
+                Change::AddContainer(..) => unreachable!("not generated"),
             };
             assert_eq!(oracle(&before, mirror, container, &f, side, skip), None);
         }
@@ -382,6 +384,7 @@ fn step(live: &mut LiveLayout, mirror: &mut Mirror, c: &Change) -> Result<Vec<Mo
             }
             check_container(&after, *new_parent);
         }
+        Change::AddContainer(..) => unreachable!("not generated"),
     }
     mirror.apply(c);
     res
