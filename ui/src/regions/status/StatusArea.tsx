@@ -22,6 +22,9 @@ export function StatusRegion() {
   const line = statusLine(index, repo);
   const problems = problemsLabel(index.parseProblems);
   const open = listOpen && problems != null;
+  // The list closes for good when the last problem goes, so a later one does
+  // not open it again.
+  if (listOpen && problems == null) setListOpen(false);
 
   return (
     <>
