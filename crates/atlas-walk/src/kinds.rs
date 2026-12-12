@@ -49,7 +49,6 @@ pub const ASSET_EXT: &[&str] = &[
     // fonts
     "ttf", "otf", "woff", "woff2", "eot", // 3D models and scenes
     "obj", "fbx", "gltf", "glb", "blend", "dae", "stl", "tscn", "tres", "unity", "prefab",
-    // shaders
-    "glsl", "hlsl", "wgsl", // archives
+    // archives
     "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "jar",
 ];

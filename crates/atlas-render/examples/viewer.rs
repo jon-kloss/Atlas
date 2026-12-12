@@ -133,6 +133,13 @@ impl State {
                     self.send(SceneMsg::Lens(lens));
                 }
                 "t" | "T" => self.toggle_theme(),
+                "m" | "M" => {
+                    // Cycle HDR and MSAA (#113): high, HDR only, MSAA only, low.
+                    let r = self.map.renderer_mut();
+                    let want = r.quality().next();
+                    let got = r.set_quality(want);
+                    println!("quality: {got:?} (asked {want:?}, caps {:?})", r.caps());
+                }
                 "2" => {
                     let now = self.clock.now_ms();
                     self.mode
@@ -302,13 +309,16 @@ impl ApplicationHandler for App {
         .expect("start renderer");
         let info = renderer.adapter_info();
         println!(
-            "adapter: {} ({:?}, {:?}), present mode: {:?}, surface {}x{} physical px",
+            "adapter: {} ({:?}, {:?}), present mode: {:?}, surface {}x{} physical px, \
+             quality {:?} of {:?} (M cycles)",
             info.name,
             info.backend,
             info.device_type,
             renderer.present_mode(),
             size.width,
-            size.height
+            size.height,
+            renderer.quality(),
+            renderer.caps()
         );
 
         let mut built = synthetic_scene(self.buildings, self.seed);

@@ -9,6 +9,7 @@
 
 mod driver;
 mod extract;
+pub mod highlight;
 pub mod lang;
 mod lines;
 mod symbols;
