@@ -463,13 +463,19 @@ impl Pass {
                 ),
                 (labels > gate::LABEL_CAP, "labels", labels, gate::LABEL_CAP),
             ];
-            for (broken, what, got, cap) in over {
-                if broken {
-                    x.violations += 1;
-                    if x.violation_examples.len() < 5 {
-                        x.violation_examples
-                            .push(format!("frame {}: {got} {what}, cap {cap}", self.index));
-                    }
+            let broke: Vec<String> = over
+                .iter()
+                .filter(|(broken, ..)| *broken)
+                .map(|(_, what, got, cap)| format!("{got} {what}, cap {cap}"))
+                .collect();
+            if !broke.is_empty() {
+                x.violations += 1;
+                if x.violation_examples.len() < 5 {
+                    x.violation_examples.push(format!(
+                        "frame {}: {}",
+                        self.index,
+                        broke.join(", ")
+                    ));
                 }
             }
         } else {
@@ -671,8 +677,10 @@ fn run_offscreen(
         pick: features.pick,
         observe_governor: true,
     };
-    let flown = |map: &mut MapRenderer, cams: Vec<MapCamera>| {
-        let mut pass = Pass::with_options(cams, true, opts);
+    // One pass object for both passes: its animation clock carries on from
+    // the 3D pass into the 2D one, as in the window run.
+    let mut pass = Pass::with_options(cams.clone(), true, opts);
+    let flown = |map: &mut MapRenderer, pass: &mut Pass| {
         loop {
             match pass.step(map, || {}) {
                 Step::Drawn => {}
@@ -685,10 +693,11 @@ fn run_offscreen(
         }
     };
     let flat = features.two_d.then(|| two_d_cameras(&cams));
-    run.outcome = flown(&mut map, cams);
+    run.outcome = flown(&mut map, &mut pass);
     if let (Some(flat), Outcome::Measured(_)) = (flat, &run.outcome) {
         map.animations_mut().set_flat(1.0);
-        match flown(&mut map, flat) {
+        pass.restart(flat);
+        match flown(&mut map, &mut pass) {
             Outcome::Measured(s) => run.two_d = Some(s),
             Outcome::Aborted(why) => run.notes.push(format!("2D pass not measured: {why}")),
         }
@@ -752,6 +761,8 @@ impl Suite for Frame {
                     if shapes { "on" } else { "off" },
                     if floors { "on" } else { "off" }
                 );
+                // Free the old city before building the next.
+                drop(city.take());
                 city = Some(prepare_city(s.buildings, s.seed, shapes, floors));
             }
             let Some(built) = city.as_ref() else {
@@ -812,6 +823,12 @@ impl Suite for Frame {
                 write_csv(dir, &ctx.host_label, variant.as_deref(), &run)?;
             }
             if main {
+                // Written at once: a later variant failing must not cost
+                // the long run.
+                if let Some(dir) = out_dir {
+                    let path = report.write_variant(dir, variant.as_deref())?;
+                    println!("wrote {}", path.display());
+                }
                 main_report = Some(report);
             } else if let Some(dir) = out_dir {
                 let path = report.write_variant(dir, variant.as_deref())?;

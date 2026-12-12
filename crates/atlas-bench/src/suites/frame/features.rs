@@ -194,9 +194,17 @@ impl FeatureSet {
         if *self == Self::ALL {
             return None;
         }
-        let mut v = self.name().replace(',', "-");
-        v.truncate(32);
-        Some(v.trim_end_matches('-').to_string())
+        let full = self.name().replace(',', "-");
+        if full.len() <= 32 {
+            return Some(full);
+        }
+        // Too long for a file name: a prefix and a hash of the whole name,
+        // so different sets never share a file.
+        let hash = full.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let prefix = full[..23].trim_end_matches('-');
+        Some(format!("{prefix}-{:08x}", hash as u32))
     }
 
     /// The switches that are on, as `(name, set with that one off)`; the
@@ -297,6 +305,9 @@ mod tests {
         let long = FeatureSet::parse("shapes,floors,labels,hdr,msaa,bloom,fades,pick").unwrap();
         let v = long.file_variant().unwrap();
         assert!(v.len() <= 32 && !v.ends_with('-'), "{v}");
+        let longer =
+            FeatureSet::parse("shapes,floors,labels,hdr,msaa,bloom,fades,pick,2d").unwrap();
+        assert_ne!(longer.file_variant(), long.file_variant(), "no shared file");
         let bp = FeatureSet::parse("theme-blueprint,2d").unwrap();
         assert_eq!(bp.theme, ThemeId::Blueprint);
         assert!(bp.two_d);

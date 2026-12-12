@@ -561,6 +561,10 @@ pub fn build_report(ctx: &Context, run: &FrameRun) -> Report {
             .as_deref()
             .map_or_else(String::new, |a| format!(" (ablation {a})")),
     ));
+    for v in cap_violations(run) {
+        r.notes
+            .push(format!("NOT VALID: {v} (SDD 19, decision 0004)."));
+    }
     let would: u32 = passes(run)
         .iter()
         .map(|(_, _, s)| s.extra.governor.steps_down)
