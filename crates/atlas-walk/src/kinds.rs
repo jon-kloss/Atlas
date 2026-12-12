@@ -2,9 +2,19 @@
 //! data in one place so they are easy to correct.
 
 /// Documentation, by extension (lower case).
-pub const DOC_EXT: &[&str] = &["md", "mdx", "rst", "adoc", "txt"];
-/// Documentation, by file name with no extension (lower case).
-pub const DOC_NAMES: &[&str] = &["readme", "license", "changelog", "notice"];
+pub const DOC_EXT: &[&str] = &["md", "mdx", "markdown", "rst", "adoc", "txt"];
+/// Documentation, by file name prefix when there is no extension, such as
+/// `LICENSE-MIT` or `COPYING` (lower case).
+pub const DOC_NAMES: &[&str] = &[
+    "readme",
+    "license",
+    "licence",
+    "copying",
+    "changelog",
+    "notice",
+    "contributing",
+    "authors",
+];
 
 /// Configuration and manifests, by extension.
 pub const CONFIG_EXT: &[&str] = &[

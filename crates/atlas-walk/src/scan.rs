@@ -7,7 +7,7 @@ use std::path::Path;
 /// Bytes of the file start checked for a NUL byte.
 pub const BINARY_PROBE: usize = 8000;
 /// Bytes of the file start kept for later rules.
-pub const HEAD_LEN: usize = 512;
+pub const HEAD_LEN: usize = 128;
 const BLOCK: usize = 64 * 1024;
 
 thread_local! {
@@ -31,7 +31,7 @@ pub struct ContentScan {
 }
 
 impl ContentScan {
-    /// The first bytes of the file (at most 512).
+    /// The first bytes of the file (at most 128).
     pub fn head(&self) -> &[u8] {
         &self.head[..usize::from(self.head_len)]
     }
@@ -244,10 +244,10 @@ mod tests {
     }
 
     #[test]
-    fn head_is_first_512() {
+    fn head_is_first_128() {
         let data: Vec<u8> = (0..1000u32).map(|i| b'a' + (i % 26) as u8).collect();
         let s = scan_bytes(&data);
-        assert_eq!(s.head(), &data[..512]);
+        assert_eq!(s.head(), &data[..128]);
         assert_eq!(scan_bytes(b"hi").head(), b"hi");
     }
 }

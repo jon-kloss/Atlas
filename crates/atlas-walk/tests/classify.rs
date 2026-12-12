@@ -185,3 +185,33 @@ fn walk_sets_kind_flags_and_scan() {
     let r4 = by(4);
     assert_eq!(r.files, r4.files);
 }
+
+#[test]
+fn license_names_and_empty_patterns() {
+    for p in ["LICENSE-MIT", "COPYING", "CONTRIBUTING", "README.markdown"] {
+        assert_eq!(k(p), FileKind::Doc, "{p}");
+    }
+    let cfg = RepoConfig {
+        kinds: vec![atlas_core::KindOverride {
+            path: "!docs/**".into(),
+            kind: FileKind::Doc,
+        }],
+        ..RepoConfig::default()
+    };
+    let (ov, probs) = KindOverrides::new(&cfg);
+    assert_eq!(probs.len(), 1);
+    assert!(ov.find(Path::new("docs/a.rs")).is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_is_not_test() {
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir_all(d.path().join("tests")).unwrap();
+    std::os::unix::fs::symlink("../x", d.path().join("tests/link")).unwrap();
+    let r = walk(&WalkOptions::new(d.path()));
+    let f = &r.files[0];
+    assert!(f.is_symlink);
+    assert_eq!(f.kind, FileKind::Source);
+    assert!(!f.flags.contains(NodeFlags::TEST));
+}

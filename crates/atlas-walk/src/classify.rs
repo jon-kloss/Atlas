@@ -36,7 +36,12 @@ impl KindOverrides {
                 Err(e) => Err(e),
             };
             match built {
-                Ok(g) => list.push((g, k.kind)),
+                Ok(g) if g.num_ignores() > 0 => list.push((g, k.kind)),
+                Ok(_) => probs.push(ConfigProblem {
+                    line: None,
+                    severity: Severity::Problem,
+                    message: format!("kind pattern `{}` skipped: it matches nothing", k.path),
+                }),
                 Err(e) => probs.push(ConfigProblem {
                     line: None,
                     severity: Severity::Problem,
@@ -105,7 +110,7 @@ fn by_extension(rel: &Path) -> Option<FileKind> {
         return Some(FileKind::Config);
     }
     if ext.is_none() {
-        if DOC_NAMES.contains(&name.as_str()) {
+        if DOC_NAMES.iter().any(|d| name.starts_with(d)) {
             return Some(FileKind::Doc);
         }
         // Dotfiles such as `.gitignore` and `.editorconfig`: Path sees no
@@ -126,7 +131,9 @@ fn by_extension(rel: &Path) -> Option<FileKind> {
     None
 }
 
-/// Decide the kind of file and the flags it sets. `rel` is relative to the
+/// Decide the kind of file and the flags it sets. With `scan == None` (hashing
+/// off or unreadable) an unknown-language binary file cannot be told from text,
+/// so it is source with `STRUCTURE_ONLY`. `rel` is relative to the
 /// repository root. `scan` is `None` when the file could not be read.
 pub fn classify(
     rel: &Path,

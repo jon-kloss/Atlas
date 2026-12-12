@@ -284,8 +284,10 @@ fn visit(
         // M0: a symlink is a zero-size, unparsed entry. Following links inside
         // the repository (and never outside it) is an M1 story (SDD 21).
         local.symlinks += 1;
-        let (kind, mut flags) = classify::classify(&rel, Lang::Other, None, overrides);
-        flags.remove(NodeFlags::STRUCTURE_ONLY);
+        // A link is never test or source by its own name: only an override
+        // changes its kind.
+        let kind = overrides.find(&rel).unwrap_or(FileKind::Source);
+        let flags = NodeFlags::EMPTY;
         local.files.push(FileEntry {
             lang: Lang::Other,
             rel_path: rel,
