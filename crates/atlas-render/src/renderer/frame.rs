@@ -161,10 +161,25 @@ impl Renderer {
     /// Sets the text drawn from the next frame on, replacing the previous
     /// set: laid out now, drawn over the scene in every frame until the next
     /// call (an empty slice clears it). World anchors follow the camera.
-    /// The text pass and its font pages are created on the first call with
-    /// any glyph.
+    /// The text pass is created, and its two font pages decoded and
+    /// uploaded, on the first call with any glyph, here rather than in the
+    /// frame, so the first frame with text does not stall.
     pub fn draw_text(&mut self, items: &[crate::TextItem]) {
         self.placed_text = crate::text::place(items);
+        if self.text.is_none() && self.placed_text.glyphs() > 0 {
+            self.text = Some(TextPass::new(&self.device, &self.queue, self.color_format));
+        }
+    }
+
+    /// Draw calls the current text set takes per frame: one per font page
+    /// with glyphs, so at most 2 (one page per font, two fonts).
+    #[must_use]
+    pub fn text_draw_calls(&self) -> u32 {
+        self.placed_text
+            .faces
+            .iter()
+            .filter(|f| !f.is_empty())
+            .count() as u32
     }
 
     /// Glyph quads the current text set draws.
@@ -243,9 +258,6 @@ impl Renderer {
             .collect();
         self.scene
             .write_draws(&self.device, &self.queue, camera, eye, &drawn);
-        if self.text.is_none() && self.placed_text.glyphs() > 0 {
-            self.text = Some(TextPass::new(&self.device, &self.queue, self.color_format));
-        }
         if let Some(text) = self.text.as_mut() {
             text.prepare(
                 &self.device,

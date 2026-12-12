@@ -111,14 +111,17 @@ fn pack(c: [u8; 4]) -> u32 {
 }
 
 /// Lays out every item: one list of glyphs per face. Items with a
-/// non-finite anchor or offset are dropped.
+/// non-finite anchor or offset, or a size that is not a positive finite
+/// number, are dropped (they would draw nothing but still cost a draw).
 pub(crate) fn place(items: &[TextItem]) -> PlacedText {
     let mut placed = PlacedText::default();
     for item in items {
         let finite = match item.anchor {
             TextAnchor::World(p) => p.is_finite(),
             TextAnchor::Screen(p) => p.is_finite(),
-        } && item.offset_px.is_finite();
+        } && item.offset_px.is_finite()
+            && item.size_px.is_finite()
+            && item.size_px > 0.0;
         if !finite {
             continue;
         }
@@ -178,6 +181,10 @@ mod tests {
         let bad = TextItem::new("x", TextAnchor::World(DVec3::new(f64::NAN, 0.0, 0.0)), 12.0);
         let mut bad2 = TextItem::new("x", TextAnchor::Screen(Vec2::ZERO), 12.0);
         bad2.offset_px = Vec2::new(f32::INFINITY, 0.0);
-        assert_eq!(place(&[bad, bad2]).glyphs(), 0);
+        let mut bad3 = TextItem::new("x", TextAnchor::Screen(Vec2::ZERO), 0.0);
+        let mut bad4 = bad3.clone();
+        bad4.size_px = f32::NAN;
+        bad3.face = FontFace::Mono;
+        assert_eq!(place(&[bad, bad2, bad3, bad4]).glyphs(), 0);
     }
 }

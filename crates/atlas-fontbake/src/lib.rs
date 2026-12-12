@@ -344,8 +344,10 @@ pub fn pack_shelves(
 
 /// Pair kerning between baked glyphs, in em, from the GPOS `kern` feature
 /// (pair adjustment lookups, formats 1 and 2, first advance only). Within a
-/// lookup the first subtable that covers a pair wins; lookups add up. The
-/// legacy `kern` table is read too when present. Zero adjustments are left
+/// lookup the first subtable that covers a pair wins; distinct lookups add
+/// up (the `kern` features of every script are taken together, lookups
+/// counted once: the baked set is Latin and symbols only). The legacy `kern`
+/// table is read only when GPOS gives no pair. Zero adjustments are left
 /// out. Sorted by (left, right) code point.
 fn kern_pairs(face: &Face, glyphs: &[Glyph], upem: f64) -> Vec<(u32, u32, f32)> {
     let mut pairs: BTreeMap<(u32, u32), i32> = BTreeMap::new();
@@ -385,7 +387,11 @@ fn kern_pairs(face: &Face, glyphs: &[Glyph], upem: f64) -> Vec<(u32, u32, f32)> 
             }
         }
     }
-    if let Some(kern) = face.tables().kern {
+    // The legacy table only when GPOS kerns nothing, as shapers do: never
+    // both, which would close pairs up twice.
+    if pairs.is_empty()
+        && let Some(kern) = face.tables().kern
+    {
         for sub in kern.subtables {
             if !sub.horizontal || sub.variable {
                 continue;

@@ -465,9 +465,9 @@ fn main() {
     event_loop.run_app(&mut app).expect("run viewer");
 }
 
-/// Text for the tester to look at (#110): a test string pinned to the
-/// screen and the names of the 60 largest districts pinned to their
-/// centres (SDD 19: at most 60 labels). Which labels to show is #111's.
+/// Text for the tester to look at (#110): two test strings pinned to the
+/// screen and the names of the 58 largest districts pinned to their
+/// centres, 60 items in all (SDD 19: at most 60 labels). Which labels to show is #111's.
 fn labels(city: &atlas_layout::City) -> Vec<atlas_render::TextItem> {
     use atlas_render::{FontFace, TextAlign, TextAnchor, TextItem};
     let mut items = vec![

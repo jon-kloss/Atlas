@@ -117,9 +117,12 @@ fn fs_text(in: VsOut) -> @location(0) vec4<f32> {
         let uv = in.uv + offsets[i].x * dx + offsets[i].y * dy;
         let s = textureSampleGrad(page, page_sampler, uv, dx, dy);
         let field = mix(s.a, median3(s.rgb), sharp);
-        let dist = 2.0 * px_range * (field - 0.5);
-        fill += clamp(dist + 0.5, 0.0, 1.0);
-        halo += clamp(dist + halo_px + 0.5, 0.0, 1.0);
+        // Signed distance to the outline in screen pixels. Each of the four
+        // samples stands for about half a pixel, so its coverage ramps over
+        // half a pixel (hence 2.0); the four together ramp over one.
+        let dist = px_range * (field - 0.5);
+        fill += clamp(2.0 * dist + 0.5, 0.0, 1.0);
+        halo += clamp(2.0 * (dist + halo_px) + 0.5, 0.0, 1.0);
     }
     let fill_a = 0.25 * fill * in.color.a;
     let halo_a = 0.25 * halo * in.halo.a;
