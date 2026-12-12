@@ -43,6 +43,10 @@
 //! given; the line endings the editor holds are defined by the file-reading
 //! command.
 //!
+//! Spans come from their own request and may arrive after the file text: the
+//! editor shows the text first and colours it when the spans land. A newer
+//! highlight request stops an older one (its frame then has `skipped` set).
+//!
 //! # Adding a command
 //!
 //! 1. Put its request and response types in this crate (derive `Serialize`,
