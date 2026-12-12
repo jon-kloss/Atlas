@@ -52,7 +52,7 @@ fn touch_and_prune() {
     let mut s = Store::in_memory().unwrap();
     s.write(|tx| {
         tx.cache_put_many(&[row(1, Lang::C, 1, b"a"), row(2, Lang::C, 1, b"b")], 10)?;
-        tx.cache_touch(&[([2; 32], Lang::C)], 50)
+        tx.cache_touch(&[([2; 32], Lang::C)], 200_000)
     })
     .unwrap();
     let pruned = s.write(|tx| tx.cache_prune(30)).unwrap();
