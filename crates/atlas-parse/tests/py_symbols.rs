@@ -197,7 +197,12 @@ fn deep_nesting_does_not_overflow() {
 #[test]
 fn huge_literal_constant() {
     let src = format!("BIG = [{}]\n", "1, ".repeat(20_000));
-    let fp = extract_as(Lang::Python, src.as_bytes());
+    // The test is about the result, not the speed: no machine may trip the timeout.
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    ctx.timeout = std::time::Duration::from_secs(600);
+    let fp = extract_file(&mut ctx, Lang::Python, src.as_bytes());
+    assert!(!fp.outcome.timed_out);
     assert_eq!(fp.symbols.len(), 1);
     assert_eq!(fp.symbols[0].kind, SymbolKind::Constant);
 }
