@@ -80,7 +80,9 @@ export function decodeBytes(input: ArrayBuffer | Uint8Array): Decoded<{ meta: By
   const f = decodeFrame(input);
   if (!f.ok) return f;
   if (f.value.kind !== FrameKind.bytes) return fail("expected a bytes frame");
-  return { ok: true, value: { meta: f.value.meta as BytesMeta, payload: f.value.payload } };
+  const m = f.value.meta as Partial<BytesMeta> | null;
+  if (typeof m !== "object" || m === null || typeof m.mediaType !== "string") return fail("bad frame metadata");
+  return { ok: true, value: { meta: m as BytesMeta, payload: f.value.payload } };
 }
 
 const HEX: string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
@@ -98,6 +100,10 @@ export function decodeNodeList(input: ArrayBuffer | Uint8Array): Decoded<NodeLis
   const f = decodeFrame(input);
   if (!f.ok) return f;
   if (f.value.kind !== FrameKind.nodeList) return fail("expected a nodeList frame");
+  const mt = f.value.meta as Partial<NodeListMeta> | null;
+  if (typeof mt !== "object" || mt === null || !Number.isInteger(mt.total) || typeof mt.valueUnit !== "string") {
+    return fail("bad frame metadata");
+  }
   const p = f.value.payload;
   if (p.length < 4) return fail("bad payload: no row count");
   const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
@@ -146,7 +152,11 @@ export function encodeFrame(kind: FrameKindValue, meta: unknown, payload: Uint8A
   return out;
 }
 
-/** Builds a `nodeList` frame; names over 65,535 bytes are refused by throwing. */
+/**
+ * Builds a `nodeList` frame. Throws RangeError on a bad id, an unknown kind
+ * or a name over 65,535 bytes (Rust cuts such a name instead; the page has
+ * no reason to send one).
+ */
 export function encodeNodeList(meta: NodeListMeta, rows: readonly NodeRow[]): Uint8Array {
   const enc = new TextEncoder();
   const names = rows.map((r) => enc.encode(r.name));
@@ -160,6 +170,8 @@ export function encodeNodeList(meta: NodeListMeta, rows: readonly NodeRow[]): Ui
   v.setUint32(0, rows.length, true);
   rows.forEach((r, i) => {
     const at = 4 + i * ROW_LEN;
+    if (!/^[0-9a-f]{16}$/.test(r.id)) throw new RangeError("node id is not 16 lowercase hex digits");
+    if (!NODE_KINDS.includes(r.kind)) throw new RangeError("unknown node kind");
     v.setUint32(at, parseInt(r.id.slice(8), 16), true);
     v.setUint32(at + 4, parseInt(r.id.slice(0, 8), 16), true);
     out[at + 8] = NODE_KINDS.indexOf(r.kind);

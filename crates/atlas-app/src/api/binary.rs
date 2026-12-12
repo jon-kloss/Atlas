@@ -28,10 +28,10 @@ pub const BINARY_COMMANDS: &[&str] = &["debug_echo_frame", "debug_node_list_fram
 pub const BINARY_COMMANDS: &[&str] = &[];
 
 /// The bytes a request carries, by whichever path they came.
-pub fn request_bytes(body: &InvokeBody) -> Result<Vec<u8>, ApiError> {
+pub fn request_bytes(body: &InvokeBody) -> Result<std::borrow::Cow<'_, [u8]>, ApiError> {
     let bad = || ApiError::new(ErrorCode::Refused, "expected a raw byte body");
     match body {
-        InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        InvokeBody::Raw(bytes) => Ok(bytes.as_slice().into()),
         InvokeBody::Json(Value::Array(items)) => items
             .iter()
             .map(|v| {
@@ -39,7 +39,8 @@ pub fn request_bytes(body: &InvokeBody) -> Result<Vec<u8>, ApiError> {
                     .and_then(|n| u8::try_from(n).ok())
                     .ok_or_else(bad)
             })
-            .collect(),
+            .collect::<Result<Vec<u8>, _>>()
+            .map(Into::into),
         InvokeBody::Json(_) => Err(bad()),
     }
 }
@@ -62,7 +63,7 @@ pub async fn debug_echo_frame(request: Request<'_>) -> Result<Response, ApiError
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/octet-stream")
         .to_owned();
-    let bytes = Frame::new(BytesMeta { media_type }, payload)
+    let bytes = Frame::new(BytesMeta { media_type }, payload.into_owned())
         .encode()
         .map_err(internal)?;
     Ok(Response::new(bytes))

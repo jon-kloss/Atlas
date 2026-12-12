@@ -128,3 +128,19 @@ test("100,000 rows decode quickly with exact ids", () => {
   console.log(`decode of ${n} rows: ${ms.toFixed(1)} ms`);
   assert.ok(ms < 100, `${ms} ms`);
 });
+
+test("metadata of the wrong shape is an error value", () => {
+  for (const meta of [null, [], { mediaType: 5 }, {}]) {
+    assert.equal(decodeBytes(encodeFrame(FrameKind.bytes, meta, new Uint8Array())).ok, false);
+  }
+  for (const meta of [null, { total: "1", valueUnit: "" }, { total: 1 }]) {
+    assert.equal(decodeNodeList(encodeFrame(FrameKind.nodeList, meta, new Uint8Array(4))).ok, false);
+  }
+});
+
+test("encodeNodeList refuses malformed rows", () => {
+  const row = { id: "0000000000000001", kind: "file", flags: 0, value: 0, name: "a" } as const;
+  const m = { total: 1, valueUnit: "" };
+  assert.throws(() => encodeNodeList(m, [{ ...row, id: "xyz" }]), RangeError);
+  assert.throws(() => encodeNodeList(m, [{ ...row, kind: "bogus" as never }]), RangeError);
+});
