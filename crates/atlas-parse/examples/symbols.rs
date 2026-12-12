@@ -16,14 +16,19 @@ fn main() {
     let mut threads = 0usize;
     while let Some(a) = args.next() {
         match a.as_str() {
-            "--threads" => match args.next().and_then(|t| t.parse().ok()) {
-                Some(n) => threads = n,
-                None => usage(),
+            "--threads" => match args.next().and_then(|t| t.parse::<usize>().ok()) {
+                Some(n) if n >= 1 => threads = n,
+                Some(_) => usage("--threads must be at least 1"),
+                None => usage("--threads needs a number"),
             },
-            _ => path = Some(PathBuf::from(a)),
+            f if f.starts_with("--") => usage(&format!("unknown flag {f}")),
+            _ if path.is_none() => path = Some(PathBuf::from(a)),
+            _ => usage(&format!("unexpected argument {a}")),
         }
     }
-    let Some(path) = path else { usage() };
+    let Some(path) = path else {
+        usage("missing file or folder")
+    };
     if let Err(e) = resolve_threads(threads) {
         fail(&e);
     }
@@ -44,8 +49,8 @@ fn fail(msg: &str) -> ! {
     std::process::exit(2);
 }
 
-fn usage() -> ! {
-    eprintln!("usage: symbols <file-or-folder> [--threads N]");
+fn usage(msg: &str) -> ! {
+    eprintln!("symbols: {msg}\nusage: symbols <file-or-folder> [--threads N]");
     std::process::exit(2);
 }
 
