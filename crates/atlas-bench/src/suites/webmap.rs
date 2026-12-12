@@ -82,6 +82,9 @@ pub struct WebFacts {
     pub renderer_start_ms: f64,
     pub upload_ms: f64,
     pub instance_bytes: f64,
+    /// Quality in force, caps and target memory (#228); absent from pages
+    /// built before it.
+    pub render: Option<crate::RenderInfo>,
 }
 
 /// One measured frame.
@@ -211,6 +214,7 @@ pub fn build_report(ctx: &Context, host: &WebmapHost, result: &WebmapResult) -> 
             surface_height: facts.surface_h,
         });
     }
+    r.render = facts.render.clone();
     let matches = path_matches(result, host);
     let size = |s: Option<(u32, u32)>| s.map(|(w, h)| format!("{w}x{h}"));
     r.params = serde_json::json!({

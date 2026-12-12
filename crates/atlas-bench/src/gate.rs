@@ -284,6 +284,9 @@ pub struct Row {
     pub commit: String,
     pub source: String,
     pub detail: String,
+    /// Render quality the report was measured at (#228); empty for suites
+    /// that do not draw.
+    pub quality: String,
     /// Older reports for the same row that were not used.
     pub superseded: Vec<String>,
 }
@@ -291,6 +294,8 @@ pub struct Row {
 /// The assembled gate: tables, counts and warnings.
 #[derive(Debug)]
 pub struct Gate {
+    /// Rows of more than one render quality are present (#228).
+    mixed_quality: bool,
     pub required: Vec<Row>,
     additional: Vec<Row>,
     informational: Vec<InfoRow>,
@@ -308,6 +313,8 @@ struct InfoRow {
     machine: String,
     what: String,
     value: String,
+    /// Render quality (#228); empty for suites that do not draw.
+    quality: String,
     source: String,
 }
 
@@ -674,6 +681,24 @@ fn machine_text(r: &Report) -> String {
     s
 }
 
+/// The render quality a report was measured at, for the gate tables. Empty
+/// for suites that draw nothing; `unknown (M0 path)` for a drawing suite whose
+/// report predates #228.
+fn quality_text(r: &Report) -> String {
+    if !matches!(r.suite.as_str(), "frame" | "shell-frame" | "webmap-frame") {
+        return String::new();
+    }
+    match &r.render {
+        None => UNKNOWN_QUALITY.to_owned(),
+        Some(info) => match &info.reduced_from {
+            Some(asked) => format!("{} (asked {asked}, reduced by the device)", info.label()),
+            None => info.label(),
+        },
+    }
+}
+
+const UNKNOWN_QUALITY: &str = "unknown (M0 path)";
+
 fn newest(mut c: Vec<&Loaded>) -> (Option<&Loaded>, Vec<&Loaded>) {
     c.sort_by(|a, b| {
         b.report
@@ -708,6 +733,7 @@ fn row_from(
         commit: used.map_or_else(String::new, |l| l.report.atlas_commit.clone()),
         source: used.map_or_else(String::new, |l| l.file.clone()),
         detail: o.detail,
+        quality: used.map_or_else(String::new, |l| quality_text(&l.report)),
         superseded: others
             .iter()
             .map(|l| format!("{} (started {})", l.file, l.report.started_utc))
@@ -1124,6 +1150,7 @@ pub fn build(inputs: &Inputs) -> Gate {
             informational.push(InfoRow {
                 machine: machine.clone(),
                 what: format!("{}: {}", r.suite, m.id),
+                quality: quality_text(r),
                 value: format!(
                     "{}{}",
                     fmt_value(m.value, &m.unit),
@@ -1190,6 +1217,7 @@ pub fn build(inputs: &Inputs) -> Gate {
                 })
                 .collect();
             transports.push(InfoRow {
+                quality: String::new(),
                 machine: format!("`{}`", l.report.host_label),
                 what: if t == "invoke" {
                     "invoke (gate row)".into()
@@ -1239,7 +1267,27 @@ pub fn build(inputs: &Inputs) -> Gate {
         })
         .collect();
 
+    // Rows measured at different render qualities are not comparable: say so
+    // and mark every quality cell (see `quality_cell`).
+    let mut qualities: Vec<&str> = required
+        .iter()
+        .chain(&additional)
+        .map(|r| r.quality.as_str())
+        .chain(informational.iter().map(|r| r.quality.as_str()))
+        .filter(|q| !q.is_empty())
+        .collect();
+    qualities.sort_unstable();
+    qualities.dedup();
+    if qualities.len() > 1 {
+        warnings.push(format!(
+            "Rows were measured at different render qualities ({}). Do not compare their numbers across rows; the Quality column is in bold.",
+            qualities.join(", ")
+        ));
+    }
+    let mixed = qualities.len() > 1;
+
     Gate {
+        mixed_quality: mixed,
         required,
         additional,
         informational,
@@ -1257,6 +1305,15 @@ pub fn build(inputs: &Inputs) -> Gate {
 
 fn cell(s: &str) -> String {
     s.replace('|', "\\|").replace('\n', " ")
+}
+
+/// A quality cell; bold when the gate holds more than one quality.
+fn quality_cell(q: &str, mixed: bool) -> String {
+    if mixed && !q.is_empty() {
+        format!("**{}**", cell(q))
+    } else {
+        cell(q)
+    }
 }
 
 /// The generated Markdown, without the markers.
@@ -1299,21 +1356,22 @@ pub fn render(gate: &Gate) -> String {
             let _ = writeln!(s, "\n### {group}\n");
             let _ = writeln!(
                 s,
-                "| Measurement | Machine or system | Budget | Value | Statistics | Status | Detail | Machine facts | Commit | Report |"
+                "| Measurement | Machine or system | Budget | Value | Statistics | Quality | Status | Detail | Machine facts | Commit | Report |"
             );
             let _ = writeln!(
                 s,
-                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
             );
         }
         let _ = writeln!(
             s,
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             cell(&r.what),
             cell(&r.place),
             cell(&r.budget),
             cell(&r.value),
             cell(&r.stats),
+            quality_cell(&r.quality, gate.mixed_quality),
             r.status.text(),
             cell(&r.detail),
             cell(&r.machine),
@@ -1360,17 +1418,21 @@ pub fn render(gate: &Gate) -> String {
         );
         let _ = writeln!(
             s,
-            "| Measurement | Machine | Value | Statistics | Status | Detail | Machine facts | Commit | Report |"
+            "| Measurement | Machine | Value | Statistics | Quality | Status | Detail | Machine facts | Commit | Report |"
         );
-        let _ = writeln!(s, "| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+        let _ = writeln!(
+            s,
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+        );
         for r in &gate.additional {
             let _ = writeln!(
                 s,
-                "| {} | {} | {} | {} | {} | {} | {} | `{}` | `{}` |",
+                "| {} | {} | {} | {} | {} | {} | {} | {} | `{}` | `{}` |",
                 cell(&r.what),
                 cell(&r.place),
                 cell(&r.value),
                 cell(&r.stats),
+                quality_cell(&r.quality, gate.mixed_quality),
                 r.status.text(),
                 cell(&r.detail),
                 cell(&r.machine),
@@ -1410,15 +1472,16 @@ pub fn render(gate: &Gate) -> String {
     } else {
         let _ = writeln!(
             s,
-            "| Machine | Measurement | Value | Report |\n| --- | --- | --- | --- |"
+            "| Machine | Measurement | Value | Quality | Report |\n| --- | --- | --- | --- | --- |"
         );
         for r in &gate.informational {
             let _ = writeln!(
                 s,
-                "| {} | {} | {} | `{}` |",
+                "| {} | {} | {} | {} | `{}` |",
                 r.machine,
                 cell(&r.what),
                 cell(&r.value),
+                quality_cell(&r.quality, gate.mixed_quality),
                 cell(&r.source)
             );
         }

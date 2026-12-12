@@ -36,6 +36,7 @@ interface AtlasWebModule {
       buildings: number,
       seed: string,
       frames: number,
+      quality: string,
     ): Promise<WebMapHandle>;
   };
 }
@@ -130,7 +131,13 @@ async function run(): Promise<void> {
 
   status(`Generating ${cfg.buildings.toLocaleString("en")} buildings in WebAssembly`);
   await nextFrame();
-  const map = await mod.WebMap.start(canvas, cfg.buildings, cfg.seed, cfg.frames);
+  const map = await mod.WebMap.start(
+    canvas,
+    cfg.buildings,
+    cfg.seed,
+    cfg.frames,
+    cfg.quality,
+  );
   const adapter = map.adapter_info();
   const facts = map.facts();
   const backend = backendName(adapter.backend);

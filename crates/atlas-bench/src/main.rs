@@ -56,6 +56,10 @@ struct Cli {
     /// Frames per pass over the camera path (`frame`). Default 3600.
     #[arg(long, value_parser = parse_frames)]
     frames: Option<u32>,
+    /// high, hdr, msaa or low (`frame`). Default: the renderer's (high). The
+    /// report records what the device could do of it.
+    #[arg(long, value_parser = atlas_bench::quality::parse_quality)]
+    quality: Option<atlas_render::RenderQuality>,
 }
 
 fn parse_buildings(v: &str) -> Result<u32, String> {
@@ -86,6 +90,7 @@ fn run() -> Result<()> {
         size: cli.size,
         mode: cli.mode,
         frames: cli.frames,
+        quality: cli.quality,
     };
     let Some(suite) = suites::find(&cli.suite) else {
         let names: Vec<_> = suites::all().iter().map(|s| s.name()).collect();
