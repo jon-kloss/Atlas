@@ -205,7 +205,7 @@ mod links {
     }
 
     #[test]
-    fn walk_paths_agrees_with_the_full_walk_on_link_flags() {
+    fn scoped_walk_of_real_files_matches_full_walk_and_has_no_link_flag() {
         let d = tempfile::tempdir().unwrap();
         put(d.path(), "real/a.rs", b"a");
         symlink(d.path().join("real"), d.path().join("alias")).unwrap();

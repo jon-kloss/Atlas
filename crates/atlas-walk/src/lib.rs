@@ -97,7 +97,9 @@ pub struct FileEntry {
     /// For a file symlink followed inside the repository: the file it points
     /// at, relative to the root. A followed folder link has no entry of its
     /// own: the files found through it are listed under the link's path, carry
-    /// `VIA_LINK`, and name the real file here. `None` for other entries and for
+    /// `VIA_LINK`, and name the real file here (read it with `is_symlink` or
+    /// `VIA_LINK`; it is `None` for a `VIA_LINK` file only if its real path
+    /// cannot be resolved). `None` for other entries and for
     /// links that were not followed (outside the root, missing, looping,
     /// pruned).
     pub link_target: Option<RepoPath>,
