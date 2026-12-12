@@ -34,6 +34,15 @@
 //! decoded text only as long as it is needed, since the webview's memory
 //! counts against SDD 19.
 //!
+//! # Editor offsets
+//!
+//! Every highlight span (`frame::SpansMeta`, story #140) is in *editor
+//! offsets*: UTF-16 code units counted from the start of the text exactly as
+//! the editor holds it (the unit CodeMirror 6 uses). A character outside the
+//! Basic Multilingual Plane is two units. The highlighter takes that text as
+//! given; the line endings the editor holds are defined by the file-reading
+//! command.
+//!
 //! # Adding a command
 //!
 //! 1. Put its request and response types in this crate (derive `Serialize`,

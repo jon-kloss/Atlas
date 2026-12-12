@@ -142,6 +142,35 @@ export type Snapshot = {
 	seq: number,
 };
 
+/**  Metadata of a `Spans` frame. */
+export type SpansMeta = SpansMeta_Serialize | SpansMeta_Deserialize;
+
+/**  Metadata of a `Spans` frame. */
+export type SpansMeta_Deserialize = {
+	/**  Rows in the payload. */
+	count: number,
+	/**
+	 *  Why there are no spans although the language has a grammar (a size
+	 *  limit, deep nesting, a stopped request). `None` otherwise.
+	 */
+	skipped?: string | null,
+	/**  Names of the classes, indexed by a row's `class` byte. */
+	classNames: string[],
+};
+
+/**  Metadata of a `Spans` frame. */
+export type SpansMeta_Serialize = {
+	/**  Rows in the payload. */
+	count: number,
+	/**
+	 *  Why there are no spans although the language has a grammar (a size
+	 *  limit, deep nesting, a stopped request). `None` otherwise.
+	 */
+	skipped: string | null,
+	/**  Names of the classes, indexed by a row's `class` byte. */
+	classNames: string[],
+};
+
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
     try {

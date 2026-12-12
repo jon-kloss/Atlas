@@ -4,8 +4,8 @@
 // Rust side: crates/atlas-app/src/api/binary.rs. Frame format: frame.ts.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { ApiError, BytesMeta } from "./bindings.ts";
-import { decodeBytes, decodeNodeList, type Decoded, type NodeListFrame } from "./frame.ts";
+import type { ApiError, BytesMeta, NodeId } from "./bindings.ts";
+import { decodeBytes, decodeNodeList, decodeSpans, type Decoded, type NodeListFrame, type SpansFrame } from "./frame.ts";
 
 /** What an invoke of a raw-byte command can fail with. */
 export type BinaryError = ApiError | { code: "internal"; message: string };
@@ -45,3 +45,20 @@ export const debugEchoFrame = (bytes: Uint8Array, mediaType = "application/octet
 /** Debug builds only: a `nodeList` frame of `count` made-up rows. */
 export const debugNodeListFrame = (count: number) =>
   call("debug_node_list_frame", { count }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
+
+/**
+ * Highlight spans of the file `node` names, read from disk by Rust. Offsets
+ * are editor offsets (UTF-16 units) into the text `read_file` sends. A newer
+ * highlight request stops this one (its answer then has `meta.skipped` set).
+ */
+export const highlightFile = (node: NodeId) =>
+  call("highlight_file", { node }, undefined, decodeSpans) as Promise<Result<SpansFrame>>;
+
+/**
+ * Highlight spans of `text`, exactly what the editor holds, in the language of
+ * the file `node` names. Send it again after edits (#144).
+ */
+export const highlightText = (node: NodeId, text: string) =>
+  call("highlight_text", new TextEncoder().encode(text), { "x-atlas-node": node }, decodeSpans) as Promise<
+    Result<SpansFrame>
+  >;

@@ -37,6 +37,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
         .typ::<atlas_api::frame::NodeListMeta>()
+        .typ::<atlas_api::frame::SpansMeta>()
         .typ::<atlas_api::NodeId>()
         .typ::<atlas_api::NodeKind>()
         .error_handling(ErrorHandlingMode::Result)
