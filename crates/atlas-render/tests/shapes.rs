@@ -117,7 +117,11 @@ fn shoot(r: &mut Renderer, shape: Shape, height: f32, camera: MapCamera) -> Shot
     };
     let stats = r.render(&camera, &[batch]);
     assert_eq!(stats.skipped, None);
-    assert_eq!((stats.instances, stats.draw_calls), (1, 2), "{shape:?}");
+    assert_eq!(
+        (stats.instances, stats.draw_calls - stats.post_draw_calls),
+        (1, 2),
+        "{shape:?}"
+    );
     let pixels = r.read_pixels().expect("read back");
     r.remove_instances(buffer);
     Shot { pixels, camera }

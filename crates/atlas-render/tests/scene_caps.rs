@@ -115,9 +115,15 @@ fn sweep_within_caps(projection: Projection) {
         assert_eq!(frame.mismatched, 0, "pose {i}");
         assert!(stats.instances <= caps.instances, "pose {i}: {stats:?}");
         assert!(stats.draw_calls <= caps.draw_calls, "pose {i}: {stats:?}");
-        // The renderer counts exactly what selection planned.
+        // The renderer counts exactly what selection planned, plus the
+        // tone map (#113), which selection left room for.
         assert_eq!(stats.instances, sel.instances, "pose {i}");
-        assert_eq!(stats.draw_calls, sel.draw_calls, "pose {i}");
+        assert_eq!(
+            stats.draw_calls,
+            sel.draw_calls + stats.post_draw_calls,
+            "pose {i}"
+        );
+        assert!(sel.draw_calls + map.renderer().reserved_draw_calls() <= caps.draw_calls);
         assert_eq!(stats.plate_instances, sel.plate_instances, "pose {i}");
         max_i = max_i.max(stats.instances);
         max_d = max_d.max(stats.draw_calls);
