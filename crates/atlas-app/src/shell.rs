@@ -708,7 +708,7 @@ fn setup(
         .unwrap_or(DEMO_BUILDINGS);
     let bounds = match map.as_mut() {
         // The shell-frame capture loads its own city into the map.
-        Some(_) if shell_frame.is_some() => demo_bounds(),
+        Some(_) if let Some((prepared, _)) = &shell_frame => city_bounds(prepared.extent()),
         // The synthetic city through the scene worker, built here before
         // the first frame as before #106. Real repositories come through
         // the index pipeline's wiring, not here.
@@ -717,7 +717,14 @@ fn setup(
             let built = synthetic_scene(buildings, CITY_SEED);
             for b in &built.batches {
                 if let Err(e) = m.apply(b, 0.0) {
-                    eprintln!("atlas-app: scene batch {} refused: {e}", b.version);
+                    // Half a scene would draw spans its arrays do not hold:
+                    // show the ground only and say why.
+                    eprintln!(
+                        "atlas-app: scene batch {} refused, showing no city: {e}",
+                        b.version
+                    );
+                    m.clear();
+                    break;
                 }
             }
             eprintln!(

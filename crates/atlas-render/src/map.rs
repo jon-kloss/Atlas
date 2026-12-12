@@ -470,11 +470,13 @@ impl MapRenderer {
             version: self.version,
             lens_blend: self.renderer.lens_blend(),
         };
+        // A selection is drawn once: the next frame selects again, also
+        // after a skipped frame (the camera may have moved meanwhile).
+        self.prepared = None;
         if render.skipped.is_none() {
             if let Some(sel) = self.pending.take() {
                 self.previous = Some(sel);
             }
-            self.prepared = None;
             self.animations.frame_drawn(now_ms);
         }
         self.stats = stats;

@@ -171,6 +171,11 @@ impl State {
         self.tick_worker();
         let now = self.clock.now_ms();
         if !self.map.needs_frame(now, self.dirty) {
+            // A lens switch waiting for the blend to end: come back for it
+            // (see `about_to_wait`).
+            if let Some(d) = self.worker.next_deadline() {
+                self.wake_at = Some(d as f64);
+            }
             return;
         }
         // A fixed cap on a faster display: skip this refresh and come back

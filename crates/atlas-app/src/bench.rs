@@ -92,6 +92,12 @@ impl Prepared {
         self.args.out.as_ref()
     }
 
+    /// The city's extent in cells.
+    #[must_use]
+    pub fn extent(&self) -> (u32, u32) {
+        self.extent
+    }
+
     /// Loads the city into the shell's `map`, replacing what it held, and
     /// lets go of the batches.
     ///

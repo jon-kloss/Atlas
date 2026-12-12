@@ -28,12 +28,14 @@ pub struct SyntheticScene {
     pub extent: (u32, u32),
     /// Generating the city, ms.
     pub generate_ms: f64,
-    /// The worker's build: tile tree, scene data and the staged encodes, ms.
+    /// The synthetic kind mix and the worker's build (tile tree, scene data
+    /// and the staged encodes), ms.
     pub build_ms: f64,
 }
 
 /// The source the worker builds from: the generated city and the synthetic
-/// kind mix drawn from `seed`.
+/// kind mix drawn from `seed`. The time returned is generating the city
+/// only, as the M0 reports' `city_generate_s`.
 #[must_use]
 pub fn synthetic_source(buildings: u32, seed: u64) -> (SceneSource, f64) {
     let clock = Stopwatch::start();
@@ -42,9 +44,9 @@ pub fn synthetic_source(buildings: u32, seed: u64) -> (SceneSource, f64) {
         seed,
         ..SyntheticParams::default()
     });
+    let ms = clock.ms();
     let files = synthetic_input(&city, seed);
     let unit_count = synthetic_unit_count(&city);
-    let ms = clock.ms();
     (
         SceneSource {
             city: Arc::new(city),
@@ -60,7 +62,10 @@ pub fn synthetic_source(buildings: u32, seed: u64) -> (SceneSource, f64) {
 /// colours. Deterministic for a seed.
 #[must_use]
 pub fn synthetic_scene(buildings: u32, seed: u64) -> SyntheticScene {
+    let clock = Stopwatch::start();
     let (source, generate_ms) = synthetic_source(buildings, seed);
+    // The kind mix counted with the scene build, as before #106.
+    let input_ms = clock.ms() - generate_ms;
     let extent = source.city.extent;
     let mut worker = SceneWorker::new(WorkerConfig {
         leaf_cells: LEAF_CELLS,
@@ -76,7 +81,7 @@ pub fn synthetic_scene(buildings: u32, seed: u64) -> SyntheticScene {
         },
         0,
     );
-    let build_ms = clock.ms();
+    let build_ms = clock.ms() + input_ms;
     SyntheticScene {
         worker,
         source,

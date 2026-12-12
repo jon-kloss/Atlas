@@ -78,7 +78,7 @@ Defaults are the gate run: 1,000,000 buildings, the generator's default seed, 25
 
 Pass (decision 0002): `frame_ms.window` (the 99th percentile) at most 16.6 ms **and** `frame_ms.window.max` at most 33.3 ms. These two verdicts are given only under gate conditions: 1,000,000 buildings, 3,600 frames, a verified 2560 by 1440 surface and a hardware adapter. Otherwise they say `no_budget` and a note gives the reason. **If the present mode is `Fifo`, vsync was on: the run is not valid and both are `fail`, never `pass`.** `instances.max` (4,000, decision 0004) and `draw_calls.max` (200) are checked on every run.
 
-Files: `<label>-frame.json` and `<label>-frame-times.csv` (one row per frame: window, offscreen and GPU times, selection time, instances, draw calls). The report names the adapter, backend, driver, the present mode in force, the verified surface size and whether the adapter is a software one (`params.software_adapter`; a software adapter never gets a gate verdict).
+Files: `<label>-frame.json` and `<label>-frame-times.csv` (one row per frame: window, offscreen and GPU times, selection time, instances, draw calls). The report names the adapter, backend, driver, the present mode in force, the verified surface size and whether the adapter is a software one (`params.software_adapter`; a software adapter never gets a gate verdict). Since #106 `scene_build_s` (here, in `shell-frame` and `scene_build_ms` in `webmap-frame`) times the scene worker's build: tile tree, scene data and the four staged encodes of every array. Earlier reports timed the tile tree and scene data only, so do not compare that field across the change.
 
 ### Steps for Jon
 

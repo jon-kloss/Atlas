@@ -412,3 +412,95 @@ fn a_refused_batch_changes_nothing() {
     let frame = map.frame(&cams[0], 0.0);
     check_frame(&map, &frame, "after clear");
 }
+
+/// A batch that replaces an array and then names it at its old length is
+/// refused whole: neither array it touched changes, nor the version. After
+/// a good replace, the old buffer is gone and writes sized to the old array
+/// are refused.
+#[test]
+fn a_batch_naming_a_replaced_array_is_refused_whole() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let built = synthetic_scene(4_000, SEED);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    let tower = ArrayId::Buildings(Shape::Tower);
+    let blocks = ArrayId::ModuleBlocks;
+    let n = map.array_len(tower);
+    assert!(n > 10, "{n} towers");
+    let (tower_before, blocks_before) = (
+        map.array_bytes(tower).to_vec(),
+        map.array_bytes(blocks).to_vec(),
+    );
+    let version = map.version();
+    let half = n / 2;
+    let shorter: Arc<[u8]> = map.array_bytes(tower)[..half * tower.record_bytes()].into();
+    // Replace two arrays, then a lens set for the old tower length.
+    let bad = DiffBatch {
+        version: version + 1,
+        diffs: vec![
+            SceneDiff::Replace {
+                array: blocks,
+                bytes: vec![0; blocks.record_bytes()].into(),
+                len: 1,
+            },
+            SceneDiff::Replace {
+                array: tower,
+                bytes: Arc::clone(&shorter),
+                len: half as u32,
+            },
+            SceneDiff::LensSet {
+                slot: atlas_scene::Slot::B,
+                array: tower,
+                bytes: vec![0; n * atlas_scene::record::LENS_ENTRY_BYTES].into(),
+            },
+        ],
+    };
+    assert_eq!(
+        map.apply(&bad, 0.0),
+        Err(ApplyError::BadLensSet { array: tower })
+    );
+    assert_eq!(map.version(), version);
+    assert_eq!(map.array_bytes(tower), &tower_before[..]);
+    assert_eq!(map.array_bytes(blocks), &blocks_before[..]);
+
+    // The buffer the towers were drawn from before a good replace.
+    let cams = three_cameras(built.extent);
+    let street = &cams[2];
+    map.prepare(street);
+    let old = map
+        .batches()
+        .iter()
+        .map(|b| b.buffer)
+        .find(|&id| map.renderer().instance_count(id) == Some(n as u32));
+    let good = DiffBatch {
+        version: version + 1,
+        diffs: vec![SceneDiff::Replace {
+            array: tower,
+            bytes: shorter,
+            len: half as u32,
+        }],
+    };
+    map.apply(&good, 0.0).unwrap();
+    assert_eq!(map.array_len(tower), half);
+    let old = old.expect("street level draws towers");
+    assert_eq!(map.renderer().instance_count(old), None, "old buffer kept");
+    // A write sized to the old array now reaches past its end.
+    let past = DiffBatch {
+        version: version + 2,
+        diffs: vec![SceneDiff::Write {
+            array: tower,
+            offset: half as u32,
+            bytes: vec![0; tower.record_bytes()].into(),
+        }],
+    };
+    assert_eq!(
+        map.apply(&past, 0.0),
+        Err(ApplyError::BadWrite { array: tower })
+    );
+    assert_eq!(map.version(), version + 1);
+}
