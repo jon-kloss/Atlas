@@ -6,12 +6,37 @@ mod common;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Instant;
 
-use atlas_layout::{SyntheticCity, SyntheticParams, TileTree, generate};
+use atlas_layout::{SyntheticCity, SyntheticParams, generate};
 use atlas_scene::{
-    ColourSource, DISTRICT_COLOURS, FLAT_HEIGHT, FileIn, GHOST_HEIGHT, LensError, LensId, LensPlan,
-    LensValues, PLOT_INSET, SceneData, SceneInput, Shape, ThemeRamps, build_lens_set, height_for,
-    legend, p99, pack_rgba, synthetic_input, synthetic_unit_count,
+    BuildingRecord, ColourSource, DISTRICT_COLOURS, FLAT_HEIGHT, FileIn, GHOST_HEIGHT, LensError,
+    LensId, LensPlan, LensSet, LensValues, PLOT_INSET, SceneData, SceneInput, Shape, TOP_CHUNK,
+    Reuse, ThemeRamps, build_lens_set, height_for, legend, p99, pack_rgba, rebuild_lens_set,
+    synthetic_input, synthetic_unit_count,
 };
+
+/// Every building record of `shape` with its lens values, chunk by chunk.
+fn pairs(data: &SceneData, set: &LensSet, shape: Shape) -> Vec<(BuildingRecord, (f32, u32))> {
+    data.chunks
+        .iter()
+        .zip(&set.chunks)
+        .flat_map(|(c, l)| {
+            c.buildings[shape.index()]
+                .iter()
+                .copied()
+                .zip(l.buildings[shape.index()].iter().copied())
+        })
+        .collect()
+}
+
+/// The lens values of a tile's module blocks.
+fn module_values(data: &SceneData, set: &LensSet, node: u32) -> Vec<(f32, u32)> {
+    let n = &data.nodes[node as usize];
+    if n.chunk == TOP_CHUNK {
+        set.top.module_blocks.range(n.module_blocks.range()).copied().collect()
+    } else {
+        set.chunks[n.chunk as usize].module_blocks[n.module_blocks.range()].to_vec()
+    }
+}
 
 fn setup(n: u32, seed: u64) -> (SyntheticCity, Vec<FileIn>) {
     let c = generate(&SyntheticParams {
@@ -37,11 +62,15 @@ fn lines(n: usize, seed: u64) -> Vec<f32> {
 
 fn colour_hash(set: &atlas_scene::LensSet) -> u64 {
     let mut h = DefaultHasher::new();
-    for b in &set.buildings {
-        b.iter().for_each(|x| x.1.hash(&mut h));
+    for c in &set.chunks {
+        for b in &c.buildings {
+            b.iter().for_each(|x| x.1.hash(&mut h));
+        }
+        c.module_blocks.iter().for_each(|x| x.1.hash(&mut h));
+        c.district_blocks.iter().for_each(|x| x.1.hash(&mut h));
     }
-    set.module_blocks.iter().for_each(|x| x.1.hash(&mut h));
-    set.district_blocks.iter().for_each(|x| x.1.hash(&mut h));
+    set.top.module_blocks.iter().for_each(|x| x.1.hash(&mut h));
+    set.top.district_blocks.iter().for_each(|x| x.1.hash(&mut h));
     h.finish()
 }
 
@@ -49,7 +78,7 @@ fn colour_hash(set: &atlas_scene::LensSet) -> u64 {
 fn set_matches_scene_layout_and_aggregation_is_a_brute_force_mean() {
     let (city, files) = setup(20_000, 5);
     let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
-    let data = SceneData::build(&input, TileTree::build(&city, 64));
+    let data = SceneData::build(&input, 64);
     let plan = LensPlan::new(&input, &data);
     let vals = lines(files.len(), 1);
     let lens = LensValues {
@@ -57,20 +86,26 @@ fn set_matches_scene_layout_and_aggregation_is_a_brute_force_mean() {
         colour: ColourSource::Sequential(&vals),
     };
     let set = build_lens_set(&input, &plan, &data, &lens, ThemeRamps::NIGHT).unwrap();
-    for s in 0..atlas_scene::SHAPE_COUNT {
-        assert_eq!(set.buildings[s].len(), data.buildings[s].len());
+    assert_eq!(set.chunks.len(), data.chunks.len());
+    for (c, l) in data.chunks.iter().zip(&set.chunks) {
+        assert_eq!(c.key, l.key);
+        for s in 0..atlas_scene::SHAPE_COUNT {
+            assert_eq!(l.buildings[s].len(), c.buildings[s].len());
+        }
+        assert_eq!(l.module_blocks.len(), c.module_blocks.len());
+        assert_eq!(l.district_blocks.len(), c.district_blocks.len());
     }
-    assert_eq!(set.module_blocks.len(), data.module_blocks.len());
-    assert_eq!(set.district_blocks.len(), data.district_blocks.len());
+    assert_eq!(set.top.module_blocks.len(), data.top.module_blocks.len());
+    assert_eq!(set.top.district_blocks.len(), data.top.district_blocks.len());
 
     // Flat shapes and ghosts.
     for s in [Shape::Tile, Shape::Slab] {
-        assert!(set.buildings[s.index()].iter().all(|b| b.0 == FLAT_HEIGHT));
+        assert!(pairs(&data, &set, s).iter().all(|b| b.1.0 == FLAT_HEIGHT));
     }
     assert!(
-        set.buildings[Shape::Ghost.index()]
+        pairs(&data, &set, Shape::Ghost)
             .iter()
-            .all(|b| b.0 == GHOST_HEIGHT)
+            .all(|b| b.1.0 == GHOST_HEIGHT)
     );
     // Tower heights follow the formula.
     let p = p99(&files
@@ -79,7 +114,7 @@ fn set_matches_scene_layout_and_aggregation_is_a_brute_force_mean() {
         .filter(|(f, _)| f.shape != Shape::Ghost)
         .map(|(_, &v)| v)
         .collect::<Vec<_>>());
-    for (rec, got) in data.buildings[0].iter().zip(&set.buildings[0]) {
+    for (rec, got) in pairs(&data, &set, Shape::Tower) {
         let want = height_for(vals[rec.file as usize], p, Shape::Tower);
         assert!((got.0 - want).abs() < 1e-4);
     }
@@ -90,26 +125,29 @@ fn set_matches_scene_layout_and_aggregation_is_a_brute_force_mean() {
     let area = |file: usize| (side(file) * (1.0 - 2.0 * PLOT_INSET)).powi(2);
     let by_file: Vec<(f32, u32)> = {
         let mut v = vec![(0.0, 0); files.len()];
-        for s in 0..atlas_scene::SHAPE_COUNT {
-            for (rec, got) in data.buildings[s].iter().zip(&set.buildings[s]) {
-                v[rec.file as usize] = *got;
+        for s in Shape::ALL {
+            for (rec, got) in pairs(&data, &set, s) {
+                v[rec.file as usize] = got;
             }
         }
         v
     };
     let mut k = 0;
-    for node in &data.tree.nodes {
+    for node in 0..data.tiles.len() as u32 {
+        let tile = common::tile_files(&data, node);
         let mut order: Vec<u32> = Vec::new();
-        for pos in node.buildings.range() {
-            let m = city.buildings[data.tree.building_order[pos] as usize].module;
+        for &f in &tile {
+            let m = city.buildings[f as usize].module;
             if !order.contains(&m) {
                 order.push(m);
             }
         }
-        for m in order {
+        let got = module_values(&data, &set, node);
+        assert_eq!(got.len(), order.len());
+        for (j, m) in order.into_iter().enumerate() {
             let (mut a, mut h, mut c) = (0.0f32, 0.0f32, [0.0f32; 3]);
-            for pos in node.buildings.range() {
-                let f = data.tree.building_order[pos] as usize;
+            for &f in &tile {
+                let f = f as usize;
                 if city.buildings[f].module != m || files[f].shape == Shape::Ghost {
                     continue;
                 }
@@ -120,7 +158,7 @@ fn set_matches_scene_layout_and_aggregation_is_a_brute_force_mean() {
                     c[i] += f32::from(*byte) * area(f);
                 }
             }
-            let (gh, gc) = set.module_blocks[k];
+            let (gh, gc) = got[j];
             if a > 0.0 {
                 assert!((gh - h / a).abs() < 1e-3 * (1.0 + gh), "block {k}");
                 let want = pack_rgba(
@@ -138,14 +176,16 @@ fn set_matches_scene_layout_and_aggregation_is_a_brute_force_mean() {
             k += 1;
         }
     }
-    assert_eq!(k, set.module_blocks.len());
+    let total: usize =
+        set.top.module_blocks.len() + set.chunks.iter().map(|c| c.module_blocks.len()).sum::<usize>();
+    assert_eq!(k, total);
 }
 
 #[test]
 fn builds_are_identical_in_colour() {
     let (city, files) = setup(20_000, 6);
     let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
-    let data = SceneData::build(&input, TileTree::build(&city, 64));
+    let data = SceneData::build(&input, 64);
     let plan = LensPlan::new(&input, &data);
     let vals = lines(files.len(), 2);
     let lens = LensValues {
@@ -155,16 +195,14 @@ fn builds_are_identical_in_colour() {
     let a = build_lens_set(&input, &plan, &data, &lens, ThemeRamps::BLUEPRINT).unwrap();
     let b = build_lens_set(&input, &plan, &data, &lens, ThemeRamps::BLUEPRINT).unwrap();
     assert_eq!(colour_hash(&a), colour_hash(&b));
-    for (x, y) in a.module_blocks.iter().zip(&b.module_blocks) {
-        assert!((x.0 - y.0).abs() < 1e-5);
-    }
+    assert_eq!(a, b);
 }
 
 #[test]
 fn structure_with_zero_reach_is_flat_and_coloured_by_unit() {
     let (city, files) = setup(20_000, 7);
     let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
-    let data = SceneData::build(&input, TileTree::build(&city, 64));
+    let data = SceneData::build(&input, 64);
     let plan = LensPlan::new(&input, &data);
     let reach = vec![0.0; files.len()];
     // Make unit indices run past eight so the reused colours appear.
@@ -174,13 +212,11 @@ fn structure_with_zero_reach_is_flat_and_coloured_by_unit() {
         colour: ColourSource::Category(&units),
     };
     let set = build_lens_set(&input, &plan, &data, &lens, ThemeRamps::NIGHT).unwrap();
-    for b in &set.buildings[Shape::Tower.index()] {
+    let towers = pairs(&data, &set, Shape::Tower);
+    for (_, b) in &towers {
         assert_eq!(b.0, 1.0);
     }
-    for (rec, got) in data.buildings[Shape::Tower.index()]
-        .iter()
-        .zip(&set.buildings[Shape::Tower.index()])
-    {
+    for (rec, got) in &towers {
         let u = units[rec.file as usize] as usize;
         if u < 8 {
             let c = DISTRICT_COLOURS[u];
@@ -194,8 +230,10 @@ fn structure_with_zero_reach_is_flat_and_coloured_by_unit() {
     // Unit 8 and unit 16 share a colour; 0 and 8 do not.
     let colour_of = |u: u32| {
         let i = units.iter().position(|&x| x == u).unwrap();
-        let k = data.buildings[0].iter().position(|r| r.file as usize == i);
-        k.map(|k| set.buildings[0][k].1)
+        towers
+            .iter()
+            .find(|(r, _)| r.file as usize == i)
+            .map(|(_, v)| v.1)
     };
     if let (Some(a), Some(b)) = (colour_of(8), colour_of(16)) {
         assert_eq!(a, b);
@@ -209,7 +247,7 @@ fn structure_with_zero_reach_is_flat_and_coloured_by_unit() {
 fn length_mismatch_is_an_error() {
     let (city, files) = setup(1000, 8);
     let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
-    let data = SceneData::build(&input, TileTree::build(&city, 64));
+    let data = SceneData::build(&input, 64);
     let plan = LensPlan::new(&input, &data);
     let short = vec![1.0; 3];
     let lens = LensValues {
@@ -247,7 +285,7 @@ fn size_legend_uses_real_units() {
 fn million_file_set_time() {
     let (city, files) = setup(1_000_000, SyntheticParams::default().seed);
     let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
-    let data = SceneData::build(&input, TileTree::build(&city, common::LEAF_CELLS));
+    let data = SceneData::build(&input, common::LEAF_CELLS);
     let t = Instant::now();
     let plan = LensPlan::new(&input, &data);
     println!(
@@ -264,7 +302,12 @@ fn million_file_set_time() {
         let t = Instant::now();
         let set = build_lens_set(&input, &plan, &data, &lens, ThemeRamps::NIGHT).unwrap();
         best = best.min(t.elapsed().as_millis());
-        assert_eq!(set.buildings.iter().map(Vec::len).sum::<usize>(), 1_000_000);
+        let n: usize = set
+            .chunks
+            .iter()
+            .map(|c| c.buildings.iter().map(Vec::len).sum::<usize>())
+            .sum();
+        assert_eq!(n, 1_000_000);
     }
     println!("lens set for 1,000,000 files: best of 5 = {best} ms");
 }
@@ -273,7 +316,7 @@ fn million_file_set_time() {
 fn separate_equal_colour_array_matches_the_shared_path() {
     let (city, files) = setup(20_000, 11);
     let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
-    let data = SceneData::build(&input, TileTree::build(&city, 64));
+    let data = SceneData::build(&input, 64);
     let plan = LensPlan::new(&input, &data);
     let vals = lines(files.len(), 5);
     let copy = vals.clone();
@@ -296,8 +339,8 @@ fn plan_from_another_scene_is_an_error() {
     let (c2, f2) = setup(8000, 13);
     let i1 = SceneInput::new(&c1, &f1, synthetic_unit_count(&c1));
     let i2 = SceneInput::new(&c2, &f2, synthetic_unit_count(&c2));
-    let d2 = SceneData::build(&i2, TileTree::build(&c2, 64));
-    let old = LensPlan::new(&i1, &SceneData::build(&i1, TileTree::build(&c1, 64)));
+    let d2 = SceneData::build(&i2, 64);
+    let old = LensPlan::new(&i1, &SceneData::build(&i1, 64));
     let vals = lines(f2.len(), 6);
     let lens = LensValues {
         height: &vals,
@@ -307,4 +350,86 @@ fn plan_from_another_scene_is_an_error() {
         build_lens_set(&i2, &old, &d2, &lens, ThemeRamps::NIGHT),
         Err(LensError::LengthMismatch { .. })
     ));
+}
+
+/// A lens set rebuilt for the chunks whose values changed equals one built
+/// whole; a change that moves the 99th percentile rebuilds every chunk.
+#[test]
+fn a_chunk_rebuild_of_a_lens_set_equals_a_full_build() {
+    let (city, files) = setup(120_000, 14);
+    let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
+    let data = SceneData::build(&input, 64);
+    assert!(data.chunks.len() > 4);
+    let plan = LensPlan::new(&input, &data);
+    let vals = lines(files.len(), 7);
+    let lens = |v: &[f32]| -> LensSet {
+        build_lens_set(
+            &input,
+            &plan,
+            &data,
+            &LensValues {
+                height: v,
+                colour: ColourSource::Sequential(v),
+            },
+            ThemeRamps::NIGHT,
+        )
+        .unwrap()
+    };
+    let base = lens(&vals);
+    let grid = data.grid();
+    let key = |f: usize| grid.anchor_key(city.buildings[f].col, city.buildings[f].row);
+    // One value up by a little: the percentile stays, one chunk changes.
+    let mut v2 = vals.clone();
+    v2[777] += 3.0;
+    let new = rebuild_lens_set(
+        Reuse {
+            prev: Some(&base),
+            dirty: &[key(777)],
+            percentiles: None,
+        },
+        &input,
+        &plan,
+        &data,
+        &LensValues {
+            height: &v2,
+            colour: ColourSource::Sequential(&v2),
+        },
+        ThemeRamps::NIGHT,
+    )
+    .unwrap();
+    assert_eq!(new, lens(&v2));
+    // Exactly, top sums included: what a further rebuild starts from.
+    assert_eq!(format!("{new:?}"), format!("{:?}", lens(&v2)));
+    let shared = new
+        .chunks
+        .iter()
+        .zip(&base.chunks)
+        .filter(|(a, b)| std::sync::Arc::ptr_eq(a, b))
+        .count();
+    assert_eq!(shared, data.chunks.len() - 1);
+    // Every value doubled: the percentile moves, nothing is shared.
+    let v3: Vec<f32> = vals.iter().map(|v| v * 2.0).collect();
+    let new = rebuild_lens_set(
+        Reuse {
+            prev: Some(&base),
+            dirty: &[],
+            percentiles: None,
+        },
+        &input,
+        &plan,
+        &data,
+        &LensValues {
+            height: &v3,
+            colour: ColourSource::Sequential(&v3),
+        },
+        ThemeRamps::NIGHT,
+    )
+    .unwrap();
+    assert_eq!(new, lens(&v3));
+    assert!(
+        new.chunks
+            .iter()
+            .zip(&base.chunks)
+            .all(|(a, b)| !std::sync::Arc::ptr_eq(a, b))
+    );
 }

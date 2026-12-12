@@ -4,16 +4,20 @@
 //! M1 ships [`LensId::Structure`] (colour = unit, height = reach) and
 //! [`LensId::Size`] (colour and height = lines of code). The caller gives one
 //! value per file in [`LensValues`]; [`build_lens_set`] returns a
-//! [`LensSet`] laid out like [`SceneData`], which the renderer writes into
+//! [`LensSet`] laid out like [`SceneData`] (chunk by chunk), which the renderer writes into
 //! one of the two per-instance slots and blends on the GPU.
 //!
 //! Everything here is pure and deterministic in colour. Heights use `ln`,
 //! which may differ in the last bit between platforms: they are display data
 //! and never reach the lock file, so compare them with a tolerance.
 
+use std::sync::Arc;
+
+use crate::paged::Paged;
+
 use crate::data::{
-    DISTRICT_COLOURS, GHOST_BLOCK_RGB, GHOST_HEIGHT, LENS_MAX_HEIGHT, PLOT_INSET, SceneData,
-    pack_rgba, shape_height,
+    DISTRICT_COLOURS, GHOST_BLOCK_RGB, GHOST_HEIGHT, LENS_MAX_HEIGHT, NO_BLOCK, PLOT_INSET,
+    SceneChunk, SceneData, TOP_CHUNK, TopLinks, pack_rgba, shape_height,
 };
 use crate::input::{SHAPE_COUNT, SceneInput, Shape};
 
@@ -132,18 +136,6 @@ pub struct Legend {
     /// A line the interface shows under the legend, when the lens has a
     /// caveat.
     pub note: Option<&'static str>,
-}
-
-/// Height and colour of everything the renderer draws, in the order of
-/// [`SceneData`]: `buildings` like [`SceneData::buildings`], the block
-/// vectors like [`SceneData::module_blocks`], [`SceneData::district_blocks`]
-/// and [`SceneData::region_blocks`]. Colour is packed sRGB, alpha 255.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LensSet {
-    pub buildings: [Vec<(f32, u32)>; SHAPE_COUNT],
-    pub module_blocks: Vec<(f32, u32)>,
-    pub district_blocks: Vec<(f32, u32)>,
-    pub region_blocks: Vec<(f32, u32)>,
 }
 
 /// Smallest lens height, at value 0 (SDD 4.1).
@@ -289,79 +281,75 @@ fn check(input: &SceneInput<'_>, values: &LensValues<'_>) -> Result<(), LensErro
     Ok(())
 }
 
-/// Lens-independent grouping of files into merged blocks, built once per
-/// [`SceneData`]. It lets [`build_lens_set`] aggregate in file order (no random
-/// reads) and fold leaf blocks into their parents, instead of walking every
-/// tile's buildings again for every lens.
-#[derive(Clone, Debug)]
-pub struct LensPlan {
-    /// Per file: its module block and district block in the deepest tiles
-    /// (indices into [`SceneData::module_blocks`] and `district_blocks`).
-    file_module_block: Vec<u32>,
-    file_district_block: Vec<u32>,
-    /// Per file: its region block in the deepest tiles; empty when the city
-    /// has no regions.
-    file_region_block: Vec<u32>,
-    /// Per file: its weight in a block, the area of its inset footprint;
-    /// 0 for ghosts, which are left out of block height and colour.
+/// Lens-independent grouping of one chunk's files into its merged blocks.
+#[derive(Clone, Debug, PartialEq)]
+struct ChunkPlan {
+    key: u32,
+    /// Per position in the chunk's tile order: its module, district and
+    /// region block in the deepest tiles (chunk block indices). Regions are
+    /// empty when the city has none.
+    module_block: Vec<u32>,
+    district_block: Vec<u32>,
+    region_block: Vec<u32>,
+    /// Per position: its weight in a block, the area of its inset
+    /// footprint; 0 for ghosts, which are left out of block height and
+    /// colour.
     weight: Vec<f32>,
-    /// Per block: the block of the same module (district) one level up, or
-    /// [`NO_BLOCK`] at the root. A parent's index is always below its
+    /// Per block: the block of the same key one tile up, or [`NO_BLOCK`]
+    /// at the anchor tile. A parent's index is always below its
     /// children's.
     module_parent: Vec<u32>,
     district_parent: Vec<u32>,
     region_parent: Vec<u32>,
 }
 
-const NO_BLOCK: u32 = u32::MAX;
-
-impl LensPlan {
-    /// Groups the files of `data`, which must have been built from `input`.
-    #[must_use]
-    pub fn new(input: &SceneInput<'_>, data: &SceneData) -> LensPlan {
+impl ChunkPlan {
+    fn new(input: &SceneInput<'_>, chunk: &SceneChunk) -> ChunkPlan {
         let city = input.city;
-        let tree = &data.tree;
-        let n_files = input.files.len();
-        let mut plan = LensPlan {
-            file_module_block: vec![NO_BLOCK; n_files],
-            file_district_block: vec![NO_BLOCK; n_files],
-            weight: vec![0.0; n_files],
-            module_parent: vec![NO_BLOCK; data.module_blocks.len()],
-            district_parent: vec![NO_BLOCK; data.district_blocks.len()],
-            file_region_block: Vec::new(),
-            region_parent: vec![NO_BLOCK; data.region_blocks.len()],
-        };
+        let n = chunk.files.len();
         let has_regions = !city.regions.is_empty();
-        if has_regions {
-            plan.file_region_block = vec![NO_BLOCK; n_files];
-        }
+        let mut plan = ChunkPlan {
+            key: chunk.key,
+            module_block: vec![NO_BLOCK; n],
+            district_block: vec![NO_BLOCK; n],
+            region_block: if has_regions {
+                vec![NO_BLOCK; n]
+            } else {
+                Vec::new()
+            },
+            weight: vec![0.0; n],
+            module_parent: vec![NO_BLOCK; chunk.module_blocks.len()],
+            district_parent: vec![NO_BLOCK; chunk.district_blocks.len()],
+            region_parent: vec![NO_BLOCK; chunk.region_blocks.len()],
+        };
         let n_region_keys = if has_regions {
             city.regions.len() + city.districts.len()
         } else {
             0
         };
-        let mut r_stamp = vec![u32::MAX; n_region_keys];
-        let mut r_slot = vec![0u32; n_region_keys];
-        let mut r_of_block: Vec<u32> = Vec::with_capacity(data.region_blocks.len());
-        let mut r_start = Vec::with_capacity(tree.nodes.len() + 1);
-        // Block order is `SceneData::build`'s: node by node, a node's
-        // modules (districts) in the order its buildings first name them.
+        // Block order is `SceneChunk::build`'s: tile by tile, a tile's keys
+        // in the order its buildings first name them.
         let mut m_stamp = vec![u32::MAX; city.modules.len()];
         let mut m_slot = vec![0u32; city.modules.len()];
         let mut d_stamp = vec![u32::MAX; city.districts.len()];
         let mut d_slot = vec![0u32; city.districts.len()];
-        // Per block, the module (district) it belongs to, and the first
-        // block of each node.
-        let mut m_of_block: Vec<u32> = Vec::with_capacity(data.module_blocks.len());
-        let mut d_of_block: Vec<u32> = Vec::with_capacity(data.district_blocks.len());
-        let mut m_start = Vec::with_capacity(tree.nodes.len() + 1);
-        let mut d_start = Vec::with_capacity(tree.nodes.len() + 1);
-        for (i, node) in tree.nodes.iter().enumerate() {
+        let mut r_stamp = vec![u32::MAX; n_region_keys];
+        let mut r_slot = vec![0u32; n_region_keys];
+        let mut m_of_block: Vec<u32> = Vec::with_capacity(chunk.module_blocks.len());
+        let mut d_of_block: Vec<u32> = Vec::with_capacity(chunk.district_blocks.len());
+        let mut r_of_block: Vec<u32> = Vec::with_capacity(chunk.region_blocks.len());
+        let n_tiles = chunk.tiles.len();
+        let (mut m_start, mut d_start, mut r_start) = (
+            Vec::with_capacity(n_tiles + 1),
+            Vec::with_capacity(n_tiles + 1),
+            Vec::with_capacity(n_tiles + 1),
+        );
+        for (i, node) in chunk.tiles.iter().enumerate() {
             m_start.push(m_of_block.len() as u32);
             d_start.push(d_of_block.len() as u32);
             r_start.push(r_of_block.len() as u32);
             for pos in node.buildings.range() {
-                let file = tree.building_order[pos] as usize;
+                let file = chunk.files[pos] as usize;
                 let m = city.buildings[file].module as usize;
                 if m_stamp[m] != i as u32 {
                     m_stamp[m] = i as u32;
@@ -382,26 +370,26 @@ impl LensPlan {
                         r_of_block.push(r as u32);
                     }
                     if node.is_leaf() {
-                        plan.file_region_block[file] = r_slot[r];
+                        plan.region_block[pos] = r_slot[r];
                     }
                 }
                 if node.is_leaf() {
-                    plan.file_module_block[file] = m_slot[m];
-                    plan.file_district_block[file] = d_slot[d];
+                    plan.module_block[pos] = m_slot[m];
+                    plan.district_block[pos] = d_slot[d];
                 }
             }
         }
         m_start.push(m_of_block.len() as u32);
         d_start.push(d_of_block.len() as u32);
         r_start.push(r_of_block.len() as u32);
-        assert_eq!(r_of_block.len(), data.region_blocks.len());
-        assert_eq!(m_of_block.len(), data.module_blocks.len());
-        assert_eq!(d_of_block.len(), data.district_blocks.len());
+        assert_eq!(m_of_block.len(), chunk.module_blocks.len());
+        assert_eq!(d_of_block.len(), chunk.district_blocks.len());
+        assert_eq!(r_of_block.len(), chunk.region_blocks.len());
 
-        // Parents: for each inner node, index its blocks by module, then
-        // point each child block at the one of its module.
+        // Parents: for each inner tile, index its blocks by key, then point
+        // each child block at the one of its key.
         let link = |of_block: &[u32], start: &[u32], parent: &mut [u32], slot: &mut [u32]| {
-            for (p, node) in tree.nodes.iter().enumerate() {
+            for (p, node) in chunk.tiles.iter().enumerate() {
                 if node.is_leaf() {
                     continue;
                 }
@@ -418,25 +406,66 @@ impl LensPlan {
         let mut slot = vec![0u32; city.modules.len()];
         link(&m_of_block, &m_start, &mut plan.module_parent, &mut slot);
         let mut slot = vec![0u32; city.districts.len()];
-        // A district block's key is the district, but `link` reads `of_block`
-        // as the key of the block: districts already are.
         link(&d_of_block, &d_start, &mut plan.district_parent, &mut slot);
         let mut slot = vec![0u32; n_region_keys];
         link(&r_of_block, &r_start, &mut plan.region_parent, &mut slot);
 
-        for (f, b) in city.buildings.iter().enumerate() {
-            if input.files[f].shape != Shape::Ghost {
-                let side = f32::from(b.bucket) + 1.0;
-                plan.weight[f] = (side * (1.0 - 2.0 * PLOT_INSET)).powi(2);
+        for (pos, &f) in chunk.files.iter().enumerate() {
+            if input.files[f as usize].shape != Shape::Ghost {
+                let side = f32::from(city.buildings[f as usize].bucket) + 1.0;
+                plan.weight[pos] = (side * (1.0 - 2.0 * PLOT_INSET)).powi(2);
             }
         }
         plan
     }
 }
 
+/// Lens-independent grouping of files into merged blocks, built once per
+/// [`SceneData`] (and again only for the chunks an update rebuilt). It lets
+/// [`build_lens_set`] aggregate without walking every tile's buildings
+/// again for every lens; the blocks above the anchor depth fold from the
+/// chunks through [`SceneData::links`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LensPlan {
+    /// One per chunk of the scene, in its order.
+    chunks: Vec<Arc<ChunkPlan>>,
+}
+
+impl LensPlan {
+    /// Groups the files of `data`, which must have been built from `input`.
+    #[must_use]
+    pub fn new(input: &SceneInput<'_>, data: &SceneData) -> LensPlan {
+        Self::rebuild(&LensPlan::default(), input, data, None)
+    }
+
+    /// The plan of `data` (rebuilt from `input` by [`SceneData::rebuild`]),
+    /// regrouping only the chunks in `dirty` (keys; `None` for all) and
+    /// sharing the others with `self`.
+    #[must_use]
+    pub fn rebuild(
+        &self,
+        input: &SceneInput<'_>,
+        data: &SceneData,
+        dirty: Option<&[u32]>,
+    ) -> LensPlan {
+        let chunks = data
+            .chunks
+            .iter()
+            .map(|c| {
+                let reuse = dirty.is_some_and(|d| !d.contains(&c.key));
+                match self.chunks.binary_search_by_key(&c.key, |p| p.key) {
+                    Ok(i) if reuse => Arc::clone(&self.chunks[i]),
+                    _ => Arc::new(ChunkPlan::new(input, c)),
+                }
+            })
+            .collect();
+        LensPlan { chunks }
+    }
+}
+
 /// Per-block sums, in `f64` so a root block over a million files stays exact
 /// to the last colour step.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Sums {
     area: f64,
     height: f64,
@@ -468,22 +497,117 @@ impl Sums {
     }
 }
 
-/// Aggregates per-file height and colour into the blocks of one kind.
+/// Lens values of one chunk, laid out like it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChunkLens {
+    pub key: u32,
+    pub buildings: [Vec<(f32, u32)>; SHAPE_COUNT],
+    pub module_blocks: Vec<(f32, u32)>,
+    pub district_blocks: Vec<(f32, u32)>,
+    pub region_blocks: Vec<(f32, u32)>,
+    /// Sums of every block before finishing, per kind (module, district,
+    /// region): the anchor tile's come first and feed the top.
+    sums: [Vec<Sums>; 3],
+}
+
+/// Lens values of the blocks above the anchor depth, paged like
+/// [`crate::TopBlocks`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TopLens {
+    pub module_blocks: Paged<(f32, u32)>,
+    pub district_blocks: Paged<(f32, u32)>,
+    pub region_blocks: Paged<(f32, u32)>,
+}
+
+impl TopLens {
+    /// The values of one kind (0 module, 1 district, 2 region).
+    #[must_use]
+    pub fn values(&self, kind: usize) -> &Paged<(f32, u32)> {
+        match kind {
+            0 => &self.module_blocks,
+            1 => &self.district_blocks,
+            _ => &self.region_blocks,
+        }
+    }
+}
+
+/// The scale a lens set was built with: a set can be updated chunk by chunk
+/// only while it holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Scale {
+    /// The 99th percentiles of the height values and of separate colour
+    /// values (0 when the colour is categorical or the height values).
+    p_h: f32,
+    p_c: f32,
+    /// `ln(1 + p99)` of the height values.
+    denom_h: f32,
+    /// `ln(1 + p99)` of separate colour values, or NaN-free 0 when the
+    /// colour is categorical or the height values.
+    denom_c: f32,
+    ramps: Option<ThemeRamps>,
+}
+
+/// Height and colour of everything the renderer draws, laid out like
+/// [`SceneData`]: one [`ChunkLens`] per chunk (its `buildings` like
+/// [`SceneChunk::buildings`], its blocks like the chunk's blocks), and the
+/// blocks above the anchor depth in `top`. Colour is packed sRGB, alpha
+/// 255.
+#[derive(Clone, Debug, Default)]
+pub struct LensSet {
+    pub chunks: Vec<Arc<ChunkLens>>,
+    pub top: TopLens,
+    scale: Scale,
+    /// Sums of the top's blocks before finishing, per kind.
+    top_sums: [Paged<Sums>; 3],
+    /// The links the top was folded through.
+    links: Option<Arc<TopLinks>>,
+}
+
+impl PartialEq for LensSet {
+    /// Equal values; how they were scaled does not matter.
+    fn eq(&self, o: &LensSet) -> bool {
+        self.top == o.top
+            && self.chunks.len() == o.chunks.len()
+            && self.chunks.iter().zip(&o.chunks).all(|(a, b)| a == b)
+    }
+}
+
+impl LensSet {
+    /// The 99th percentiles the set was scaled with: of the height values,
+    /// and of separate colour values (0 when the colour is categorical or
+    /// follows the height).
+    #[must_use]
+    pub fn percentiles(&self) -> (f32, f32) {
+        (self.scale.p_h, self.scale.p_c)
+    }
+
+    /// The values of the chunk with `key`.
+    #[must_use]
+    pub fn chunk(&self, key: u32) -> Option<&ChunkLens> {
+        self.chunks
+            .binary_search_by_key(&key, |c| c.key)
+            .ok()
+            .map(|i| &*self.chunks[i])
+    }
+}
+
+/// Aggregates per-position height and colour into one chunk's blocks of one
+/// kind; returns the sums before finishing.
 fn aggregate(
-    plan: &LensPlan,
-    file_block: &[u32],
+    plan: &ChunkPlan,
+    pos_block: &[u32],
     parent: &[u32],
     heights: &[f32],
     colours: &[u32],
-) -> Vec<(f32, u32)> {
+) -> Vec<Sums> {
     let mut sums = vec![Sums::default(); parent.len()];
-    for f in 0..file_block.len() {
-        let w = f64::from(plan.weight[f]);
+    for p in 0..pos_block.len() {
+        let w = f64::from(plan.weight[p]);
         if w > 0.0 {
-            let s = &mut sums[file_block[f] as usize];
-            let c = unpack(colours[f]);
+            let s = &mut sums[pos_block[p] as usize];
+            let c = unpack(colours[p]);
             s.area += w;
-            s.height += w * f64::from(heights[f]);
+            s.height += w * f64::from(heights[p]);
             for i in 0..3 {
                 s.rgb[i] += w * f64::from(c[i]);
             }
@@ -495,7 +619,183 @@ fn aggregate(
             sums[parent[b] as usize].add(&s);
         }
     }
-    sums.iter().map(Sums::finish).collect()
+    sums
+}
+
+/// How to turn a file's values into height and colour.
+struct Looks<'a> {
+    values: &'a LensValues<'a>,
+    denom_h: f32,
+    denom_c: f32,
+    category: [u32; 16],
+    ramp: [u32; RAMP_STEPS],
+    /// The colour follows the height values (the Size lens).
+    same: bool,
+}
+
+fn t_of(v: f32, denom: f32) -> f32 {
+    let v = clean(v);
+    if v <= 0.0 || denom <= 0.0 {
+        0.0
+    } else {
+        (v.ln_1p() / denom).min(1.0)
+    }
+}
+
+fn height_of(t: f32, shape: Shape) -> f32 {
+    shape_height(shape, MIN_HEIGHT + (MAX_HEIGHT - MIN_HEIGHT) * t)
+}
+
+fn lut_of(table: &[u32; RAMP_STEPS], t: f32) -> u32 {
+    table[(t * (RAMP_STEPS - 1) as f32).round() as usize]
+}
+
+impl Looks<'_> {
+    fn of(&self, file: usize, shape: Shape) -> (f32, u32) {
+        let v = self.values.height[file];
+        match self.values.colour {
+            ColourSource::Category(units) => (
+                height_of(t_of(v, self.denom_h), shape),
+                self.category[category_index(units[file])],
+            ),
+            ColourSource::Sequential(c) => {
+                if self.same {
+                    let t = t_of(v, self.denom_h);
+                    (height_of(t, shape), lut_of(&self.ramp, t))
+                } else {
+                    (
+                        height_of(t_of(v, self.denom_h), shape),
+                        lut_of(&self.ramp, t_of(c[file], self.denom_c)),
+                    )
+                }
+            }
+        }
+    }
+}
+
+fn chunk_lens(
+    input: &SceneInput<'_>,
+    plan: &ChunkPlan,
+    chunk: &SceneChunk,
+    looks: &Looks<'_>,
+) -> ChunkLens {
+    let n = chunk.files.len();
+    let mut heights = Vec::with_capacity(n);
+    let mut colours = Vec::with_capacity(n);
+    let mut buildings: [Vec<(f32, u32)>; SHAPE_COUNT] =
+        std::array::from_fn(|s| Vec::with_capacity(chunk.buildings[s].len()));
+    for &f in &chunk.files {
+        let shape = input.files[f as usize].shape;
+        let (h, c) = looks.of(f as usize, shape);
+        heights.push(h);
+        colours.push(c);
+        buildings[shape.index()].push((h, c));
+    }
+    let m = aggregate(
+        plan,
+        &plan.module_block,
+        &plan.module_parent,
+        &heights,
+        &colours,
+    );
+    let d = aggregate(
+        plan,
+        &plan.district_block,
+        &plan.district_parent,
+        &heights,
+        &colours,
+    );
+    let r = aggregate(
+        plan,
+        &plan.region_block,
+        &plan.region_parent,
+        &heights,
+        &colours,
+    );
+    ChunkLens {
+        key: chunk.key,
+        buildings,
+        module_blocks: m.iter().map(Sums::finish).collect(),
+        district_blocks: d.iter().map(Sums::finish).collect(),
+        region_blocks: r.iter().map(Sums::finish).collect(),
+        sums: [m, d, r],
+    }
+}
+
+/// Folds the top's blocks from the chunks' anchor tiles, children added in
+/// descending tile order. With `prev` built over the same links, only the
+/// blocks above an anchor-tile block whose sums changed are folded again.
+fn top_lens(
+    data: &SceneData,
+    chunks: &[Arc<ChunkLens>],
+    prev: Option<&LensSet>,
+) -> (TopLens, [Paged<Sums>; 3]) {
+    let links = &data.links;
+    let prev = prev.filter(|p| {
+        p.links.as_ref().is_some_and(|l| Arc::ptr_eq(l, links)) && p.chunks.len() == chunks.len()
+    });
+    let mut values: [Paged<(f32, u32)>; 3] = Default::default();
+    let mut all: [Paged<Sums>; 3] = Default::default();
+    for kind in 0..3 {
+        let n = links.start[kind].len().saturating_sub(1);
+        let (mut sums, mut vals, marked) = match prev {
+            Some(p) => {
+                let mut marked = vec![false; n];
+                for (ci, (new, old)) in chunks.iter().zip(&p.chunks).enumerate() {
+                    if Arc::ptr_eq(new, old) {
+                        continue;
+                    }
+                    let roots = links.root_parent[kind][ci].len();
+                    for b in 0..roots {
+                        if new.sums[kind].get(b) == old.sums[kind].get(b) {
+                            continue;
+                        }
+                        let mut q = links.root_parent[kind][ci][b];
+                        while q != NO_BLOCK && !marked[q as usize] {
+                            marked[q as usize] = true;
+                            q = links.parent[kind][q as usize];
+                        }
+                    }
+                }
+                (p.top_sums[kind].clone(), p.top.values(kind).clone(), Some(marked))
+            }
+            None => (
+                std::iter::repeat_n(Sums::default(), n).collect(),
+                std::iter::repeat_n((0.0, 0), n).collect(),
+                None,
+            ),
+        };
+        // Children have higher indices: fold deepest first.
+        for b in (0..n).rev() {
+            if marked.as_ref().is_some_and(|m| !m[b]) {
+                continue;
+            }
+            let mut s = Sums::default();
+            let kids = &links.children[kind]
+                [links.start[kind][b] as usize..links.start[kind][b + 1] as usize];
+            for &(src, i) in kids {
+                let c = if src == TOP_CHUNK {
+                    sums[i as usize]
+                } else {
+                    chunks[src as usize].sums[kind][i as usize]
+                };
+                s.add(&c);
+            }
+            sums.set(b, s);
+            vals.set(b, s.finish());
+        }
+        values[kind] = vals;
+        all[kind] = sums;
+    }
+    let [module_blocks, district_blocks, region_blocks] = values;
+    (
+        TopLens {
+            module_blocks,
+            district_blocks,
+            region_blocks,
+        },
+        all,
+    )
 }
 
 /// Builds the height and colour of every building and merged block of
@@ -504,7 +804,8 @@ fn aggregate(
 /// [`SceneData::build`] does.
 ///
 /// # Errors
-/// [`LensError::LengthMismatch`] when an input array is not one per file.
+/// [`LensError::LengthMismatch`] when an input array is not one per file,
+/// or the plan is not of `data`.
 pub fn build_lens_set(
     input: &SceneInput<'_>,
     plan: &LensPlan,
@@ -512,96 +813,111 @@ pub fn build_lens_set(
     values: &LensValues<'_>,
     ramps: ThemeRamps,
 ) -> Result<LensSet, LensError> {
+    rebuild_lens_set(Reuse::default(), input, plan, data, values, ramps)
+}
+
+/// What a lens set may take from an earlier one.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Reuse<'a> {
+    /// The earlier set: chunks not in `dirty` are taken from it when it was
+    /// built with the same scale (the same percentiles and ramps).
+    pub prev: Option<&'a LensSet>,
+    /// Keys of the chunks whose files or values changed.
+    pub dirty: &'a [u32],
+    /// The 99th percentiles (height, colour) when the caller knows they did
+    /// not change ([`LensSet::percentiles`] of `prev`): saves a pass over
+    /// every value.
+    pub percentiles: Option<(f32, f32)>,
+}
+
+/// Like [`build_lens_set`], reusing what `reuse` allows. With nothing to
+/// reuse, builds everything. The result is exactly what [`build_lens_set`]
+/// gives when `reuse.dirty` names every chunk whose files or values changed
+/// and `reuse.percentiles`, if given, are the percentiles of `values`.
+///
+/// # Errors
+/// As [`build_lens_set`].
+pub fn rebuild_lens_set(
+    reuse: Reuse<'_>,
+    input: &SceneInput<'_>,
+    plan: &LensPlan,
+    data: &SceneData,
+    values: &LensValues<'_>,
+    ramps: ThemeRamps,
+) -> Result<LensSet, LensError> {
+    let Reuse {
+        prev,
+        dirty,
+        percentiles,
+    } = reuse;
     check(input, values)?;
-    if plan.weight.len() != input.files.len() {
+    if plan.chunks.len() != data.chunks.len()
+        || plan
+            .chunks
+            .iter()
+            .zip(&data.chunks)
+            .any(|(p, c)| p.key != c.key || p.weight.len() != c.files.len())
+    {
         return Err(LensError::LengthMismatch {
-            expected: input.files.len(),
-            got: plan.weight.len(),
+            expected: data.chunks.len(),
+            got: plan.chunks.len(),
         });
     }
-    for (expected, got) in [
-        (data.module_blocks.len(), plan.module_parent.len()),
-        (data.district_blocks.len(), plan.district_parent.len()),
-        (data.region_blocks.len(), plan.region_parent.len()),
-    ] {
-        if expected != got {
-            return Err(LensError::LengthMismatch { expected, got });
-        }
-    }
-    let p = p99(&metric_values(input, values.height));
-    let denom_h = clean(p).ln_1p();
-    let t_of = |v: f32, denom: f32| {
-        let v = clean(v);
-        if v <= 0.0 || denom <= 0.0 {
-            0.0
-        } else {
-            (v.ln_1p() / denom).min(1.0)
-        }
+    let same = match values.colour {
+        ColourSource::Sequential(c) => std::ptr::eq(c, values.height),
+        ColourSource::Category(_) => false,
     };
-    let height_of =
-        |t: f32, shape: Shape| shape_height(shape, MIN_HEIGHT + (MAX_HEIGHT - MIN_HEIGHT) * t);
-    let lut_of =
-        |table: &[u32; RAMP_STEPS], t: f32| table[(t * (RAMP_STEPS - 1) as f32).round() as usize];
-
-    let n = input.files.len();
-    let mut heights = Vec::with_capacity(n);
-    let mut colours = Vec::with_capacity(n);
-    match values.colour {
-        ColourSource::Category(units) => {
-            let table = category_table();
-            for (f, (&v, &u)) in input.files.iter().zip(values.height.iter().zip(units)) {
-                heights.push(height_of(t_of(v, denom_h), f.shape));
-                colours.push(table[category_index(u)]);
-            }
-        }
-        ColourSource::Sequential(c) => {
-            let table = ramp_table(ramps);
-            if std::ptr::eq(c, values.height) {
-                // Size: one value drives both, one logarithm per file.
-                for (f, &v) in input.files.iter().zip(values.height) {
-                    let t = t_of(v, denom_h);
-                    heights.push(height_of(t, f.shape));
-                    colours.push(lut_of(&table, t));
-                }
-            } else {
-                let denom_c = p99(&metric_values(input, c)).ln_1p();
-                for (f, (&v, &cv)) in input.files.iter().zip(values.height.iter().zip(c)) {
-                    heights.push(height_of(t_of(v, denom_h), f.shape));
-                    colours.push(lut_of(&table, t_of(cv, denom_c)));
-                }
-            }
-        }
-    }
-
-    let buildings = std::array::from_fn(|s| {
-        data.buildings[s]
-            .iter()
-            .map(|r| (heights[r.file as usize], colours[r.file as usize]))
-            .collect()
+    let (p_h, p_c) = percentiles.unwrap_or_else(|| {
+        let p_h = p99(&metric_values(input, values.height));
+        let p_c = match values.colour {
+            ColourSource::Sequential(c) if !same => p99(&metric_values(input, c)),
+            _ => 0.0,
+        };
+        (p_h, p_c)
     });
+    let denom_h = clean(p_h).ln_1p();
+    let denom_c = match values.colour {
+        ColourSource::Sequential(_) if !same => p_c.ln_1p(),
+        _ => 0.0,
+    };
+    let scale = Scale {
+        p_h,
+        p_c,
+        denom_h,
+        denom_c,
+        ramps: Some(ramps),
+    };
+    let looks = Looks {
+        values,
+        denom_h,
+        denom_c,
+        category: category_table(),
+        ramp: ramp_table(ramps),
+        same,
+    };
+    let prev = prev.filter(|p| p.scale == scale);
+    let chunks: Vec<Arc<ChunkLens>> = data
+        .chunks
+        .iter()
+        .zip(&plan.chunks)
+        .map(|(c, p)| {
+            if let Some(old) = prev
+                .filter(|_| !dirty.contains(&c.key))
+                .and_then(|p| p.chunks.binary_search_by_key(&c.key, |l| l.key).ok().map(|i| &p.chunks[i]))
+            {
+                Arc::clone(old)
+            } else {
+                Arc::new(chunk_lens(input, p, c, &looks))
+            }
+        })
+        .collect();
+    let (top, top_sums) = top_lens(data, &chunks, prev);
     Ok(LensSet {
-        buildings,
-        module_blocks: aggregate(
-            plan,
-            &plan.file_module_block,
-            &plan.module_parent,
-            &heights,
-            &colours,
-        ),
-        district_blocks: aggregate(
-            plan,
-            &plan.file_district_block,
-            &plan.district_parent,
-            &heights,
-            &colours,
-        ),
-        region_blocks: aggregate(
-            plan,
-            &plan.file_region_block,
-            &plan.region_parent,
-            &heights,
-            &colours,
-        ),
+        chunks,
+        top,
+        scale,
+        top_sums,
+        links: Some(Arc::clone(&data.links)),
     })
 }
 

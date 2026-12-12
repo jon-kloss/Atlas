@@ -6,7 +6,8 @@ mod common;
 use std::time::Instant;
 
 use atlas_scene::{
-    BatchKind, Caps, LodParams, Rep, SceneData, Selection, Shape, View, Visibility, select,
+    BatchKind, Caps, LodParams, Rep, SceneData, Selection, Shape, TOP_CHUNK, View, Visibility,
+    select,
 };
 use common::{Cam, centre, million, poses};
 use glam::DVec2;
@@ -20,11 +21,15 @@ fn check(scene: &SceneData, view: &View, caps: Caps, s: &Selection, what: &str) 
     // The batches really hold what the stats say, and stay in bounds.
     let mut drawn = 0;
     for b in &s.batches {
-        let len = match b.kind {
-            BatchKind::Buildings(shape) => scene.buildings[shape.index()].len(),
-            BatchKind::ModuleBlocks => scene.module_blocks.len(),
-            BatchKind::DistrictBlocks => scene.district_blocks.len(),
-            BatchKind::RegionBlocks => scene.region_blocks.len(),
+        let chunk = (b.chunk != TOP_CHUNK).then(|| &scene.chunks[scene.chunk_index(b.chunk).unwrap()]);
+        let len = match (b.kind, chunk) {
+            (BatchKind::Buildings(shape), Some(c)) => c.buildings[shape.index()].len(),
+            (BatchKind::ModuleBlocks, Some(c)) => c.module_blocks.len(),
+            (BatchKind::DistrictBlocks, Some(c)) => c.district_blocks.len(),
+            (BatchKind::RegionBlocks, Some(c)) => c.region_blocks.len(),
+            (BatchKind::ModuleBlocks, None) => scene.top.module_blocks.len(),
+            (BatchKind::DistrictBlocks, None) => scene.top.district_blocks.len(),
+            (BatchKind::RegionBlocks, None) => scene.top.region_blocks.len(),
             _ => panic!("{what}: plate kind among batches"),
         };
         assert!(!b.range.is_empty() && b.range.end as usize <= len, "{what}");
@@ -41,20 +46,21 @@ fn check(scene: &SceneData, view: &View, caps: Caps, s: &Selection, what: &str) 
 
     // Building batches draw exactly the buildings of the tiles at building
     // level, each once.
-    let mut want: Vec<(usize, u32)> = Vec::new();
+    let mut want: Vec<(u32, usize, u32)> = Vec::new();
     for &(n, r) in &s.cut {
         if r == Rep::Buildings {
+            let key = scene.chunk_key(n);
             for shape in Shape::ALL {
                 for i in scene.shape_span(n, shape).start..scene.shape_span(n, shape).end {
-                    want.push((shape.index(), i));
+                    want.push((key, shape.index(), i));
                 }
             }
         }
     }
-    let mut got: Vec<(usize, u32)> = Vec::new();
+    let mut got: Vec<(u32, usize, u32)> = Vec::new();
     for b in &s.batches {
         if let BatchKind::Buildings(shape) = b.kind {
-            got.extend((b.range.start..b.range.end).map(|i| (shape.index(), i)));
+            got.extend((b.range.start..b.range.end).map(|i| (b.chunk, shape.index(), i)));
         }
     }
     want.sort_unstable();
@@ -69,8 +75,8 @@ fn check(scene: &SceneData, view: &View, caps: Caps, s: &Selection, what: &str) 
     // Every module with buildings drawn as buildings has its plate drawn.
     for &(n, r) in &s.cut {
         if r == Rep::Buildings {
-            let blocks = scene.nodes[n as usize].module_blocks;
-            for &p in &scene.module_block_plates[blocks.range()] {
+            for &m in scene.module_block_modules(n) {
+                let p = scene.plate_of[m as usize];
                 assert!(
                     s.plates.iter().any(|b| b.kind == BatchKind::ModulePlates
                         && b.range.start <= p
@@ -82,16 +88,16 @@ fn check(scene: &SceneData, view: &View, caps: Caps, s: &Selection, what: &str) 
     }
 
     // No tile in the cut lies under another tile in the cut.
-    let tree = &scene.tree;
-    let mut in_cut = vec![false; tree.nodes.len()];
+    let tiles = &scene.tiles;
+    let mut in_cut = vec![false; tiles.len()];
     for &(n, _) in &s.cut {
         in_cut[n as usize] = true;
     }
     for &(n, _) in &s.cut {
-        let mut p = tree.nodes[n as usize].parent;
+        let mut p = tiles[n as usize].parent;
         while p != atlas_layout::NO_NODE {
             assert!(!in_cut[p as usize], "{what}: tile {n} drawn twice");
-            p = tree.nodes[p as usize].parent;
+            p = tiles[p as usize].parent;
         }
     }
 
@@ -101,7 +107,7 @@ fn check(scene: &SceneData, view: &View, caps: Caps, s: &Selection, what: &str) 
         if in_cut[n as usize] {
             continue;
         }
-        let node = &tree.nodes[n as usize];
+        let node = &tiles[n as usize];
         if view.classify(&scene.nodes[n as usize].bounds) == Visibility::Outside {
             continue;
         }
@@ -196,13 +202,13 @@ fn tight_caps_hold_too() {
 fn street_level_draws_buildings_near_the_camera() {
     let city = million();
     let scene = &city.scene;
-    let tree = &scene.tree;
+    let tiles = &scene.tiles;
     // The densest leaf: the one with the most buildings.
-    let leaves = tree.levels[usize::from(tree.leaf_depth)];
-    let dense = (leaves.start..leaves.end)
-        .max_by_key(|&i| (tree.nodes[i as usize].buildings.len(), std::cmp::Reverse(i)))
+    let dense = (0..tiles.len() as u32)
+        .filter(|&i| tiles[i as usize].is_leaf())
+        .max_by_key(|&i| (tiles[i as usize].buildings.len(), std::cmp::Reverse(i)))
         .unwrap();
-    let r = tree.nodes[dense as usize].rect;
+    let r = tiles[dense as usize].rect;
     let target = DVec2::new(
         f64::from(r.col) + f64::from(r.w) * 0.5,
         -(f64::from(r.row) + f64::from(r.h) * 0.5),
@@ -217,7 +223,7 @@ fn street_level_draws_buildings_near_the_camera() {
             if let Some(&(_, rep)) = s.cut.iter().find(|c| c.0 == i) {
                 return Some(rep);
             }
-            i = tree.nodes[i as usize].parent;
+            i = tiles[i as usize].parent;
             if i == atlas_layout::NO_NODE {
                 return None;
             }
@@ -277,19 +283,21 @@ fn selection_is_deterministic() {
 
 /// Level covering each leaf, or `None` where the leaf is not drawn.
 fn leaf_levels(scene: &SceneData, s: &Selection) -> Vec<Option<Rep>> {
-    let tree = &scene.tree;
-    let mut rep = vec![None; tree.nodes.len()];
+    let tiles = &scene.tiles;
+    let mut rep = vec![None; tiles.len()];
     for &(n, r) in &s.cut {
         rep[n as usize] = Some(r);
     }
-    // Parents come before children in node order.
-    for i in 1..tree.nodes.len() {
+    // Parents come before children in tile order.
+    for i in 1..tiles.len() {
         if rep[i].is_none() {
-            rep[i] = rep[tree.nodes[i].parent as usize];
+            rep[i] = rep[tiles[i].parent as usize];
         }
     }
-    let leaves = tree.levels[usize::from(tree.leaf_depth)];
-    rep[leaves.range()].to_vec()
+    (0..tiles.len())
+        .filter(|&i| tiles[i].is_leaf())
+        .map(|i| rep[i])
+        .collect()
 }
 
 /// Leaves drawn in both selections whose level differs.
@@ -352,9 +360,9 @@ fn hysteresis_stops_flicker_at_level_boundaries() {
 fn select_timing() {
     let city = million();
     println!(
-        "1,000,000 buildings: tile tree {:.1} ms, scene data {:.1} ms, {:.1} MB, {} split modules of {}",
-        city.tree_time.as_secs_f64() * 1e3,
+        "1,000,000 buildings: scene data with its tile trees {:.1} ms, {} chunks, {:.1} MB, {} split modules of {}",
         city.scene_time.as_secs_f64() * 1e3,
+        city.scene.chunks.len(),
         city.scene.heap_bytes() as f64 / 1e6,
         city.scene.split_modules,
         city.scene.module_plates.len(),
@@ -391,7 +399,7 @@ fn select_timing() {
 /// must still draw that tile.
 #[test]
 fn tile_bounds_cover_lens_heights() {
-    use atlas_layout::{SyntheticParams, TileTree, generate};
+    use atlas_layout::{SyntheticParams, generate};
     use atlas_scene::{Aabb, LENS_MAX_HEIGHT, SceneInput, synthetic_input, synthetic_unit_count};
 
     const LENS_MAX: f64 = LENS_MAX_HEIGHT as f64;
@@ -405,12 +413,11 @@ fn tile_bounds_cover_lens_heights() {
         b.height = 1.0;
     }
     let files = synthetic_input(&city, seed);
-    let tree = TileTree::build(&city, common::LEAF_CELLS);
     let scene = SceneData::build(
         &SceneInput::new(&city, &files, synthetic_unit_count(&city)),
-        tree,
+        common::LEAF_CELLS,
     );
-    let tree = &scene.tree;
+    let tiles = &scene.tiles;
     let lens_shapes = [Shape::Tower, Shape::TestTower, Shape::Hall, Shape::Drum];
     let tall = |n: u32| {
         lens_shapes
@@ -419,7 +426,7 @@ fn tile_bounds_cover_lens_heights() {
     };
 
     // Every tile with a building a lens can raise has bounds up to 40.
-    for n in 0..tree.nodes.len() as u32 {
+    for n in 0..tiles.len() as u32 {
         if tall(n) {
             let top = scene.nodes[n as usize].bounds.max[2];
             assert!(top >= LENS_MAX, "tile {n} bounds top {top}");
@@ -428,9 +435,8 @@ fn tile_bounds_cover_lens_heights() {
 
     // A pose that shows it: the leaf's footprint is outside the view, its
     // buildings at full lens height are inside, and the selection draws it.
-    let leaves = tree.levels[usize::from(tree.leaf_depth)];
     let mut found = 0;
-    for leaf in leaves.start..leaves.end {
+    for leaf in (0..tiles.len() as u32).filter(|&i| tiles[i as usize].is_leaf()) {
         if !tall(leaf) {
             continue;
         }
@@ -463,7 +469,7 @@ fn tile_bounds_cover_lens_heights() {
             if s.cut.iter().any(|c| c.0 == i) {
                 break true;
             }
-            i = tree.nodes[i as usize].parent;
+            i = tiles[i as usize].parent;
             if i == atlas_layout::NO_NODE {
                 break false;
             }
