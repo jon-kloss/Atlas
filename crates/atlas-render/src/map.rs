@@ -101,6 +101,8 @@ pub struct MapRenderer {
     /// Text draws the prepared selection left room for: a text change made
     /// through [`MapRenderer::renderer_mut`] selects again.
     prepared_text_draws: u32,
+    /// Clock time `pending` was selected at.
+    prepared_ms: f64,
     select_ms: f64,
     batches: Vec<BuildingBatch>,
     caps: Caps,
@@ -175,6 +177,7 @@ impl MapRenderer {
             pending: None,
             prepared: None,
             prepared_text_draws: 0,
+            prepared_ms: 0.0,
             select_ms: 0.0,
             batches: Vec::new(),
             caps: Caps::default(),
@@ -293,7 +296,8 @@ impl MapRenderer {
     /// Floors shown at `now_ms`, 0.0 to 1.0: fades over the cross-fade
     /// length when the zoom level enters or leaves the levels that show
     /// floors (Symbols and Code, SDD 4.2), and cuts with reduced motion.
-    /// The floor bands (#107) draw with this opacity.
+    /// Exposed for the floor bands (#107) to draw with as their opacity;
+    /// nothing reads it yet.
     #[must_use]
     pub fn floors_factor(&self, now_ms: f64) -> f32 {
         self.floors.value(now_ms)
@@ -490,7 +494,9 @@ impl MapRenderer {
     }
 
     /// [`MapRenderer::prepare_at`] at the latest clock time the map was
-    /// given (by `apply` or a draw).
+    /// given (by `apply` or a draw). If that selection has cross-fades and
+    /// the frame is then drawn at another time, the draw selects again at
+    /// its own time.
     pub fn prepare(&mut self, camera: &MapCamera) -> f64 {
         self.prepare_at(camera, self.clock_ms)
     }
@@ -570,6 +576,7 @@ impl MapRenderer {
         self.pending = selection;
         self.prepared = Some(self.version);
         self.prepared_text_draws = self.renderer.text_draw_calls();
+        self.prepared_ms = now_ms;
         self.select_ms = clock.ms();
         self.select_ms
     }
@@ -581,8 +588,14 @@ impl MapRenderer {
     }
 
     fn ensure_prepared(&mut self, camera: &MapCamera, now_ms: f64) {
+        // A selection with fades made at another clock time (`prepare`
+        // without one, after an idle spell) is made again, so fades start
+        // and progress at the time the frame is drawn.
+        let stale_fades = self.prepared_ms != now_ms
+            && self.pending.as_ref().is_some_and(|s| !s.fades.is_empty());
         if self.prepared != Some(self.version)
             || self.prepared_text_draws != self.renderer.text_draw_calls()
+            || stale_fades
         {
             self.prepare_at(camera, now_ms);
         }

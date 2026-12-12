@@ -455,3 +455,54 @@ fn floors_fade_in_at_symbols() {
         }
     }
 }
+
+/// The shell's order: `prepare` without a time, then `draw` at the frame's
+/// time after an idle spell. Fades start at the draw time, not at the last
+/// frame's.
+#[test]
+fn fades_start_at_the_draw_time_after_an_idle_spell() {
+    let _gpu = common::gpu_lock();
+    if renderer_or_skip(8, 8).is_none() {
+        return;
+    }
+    let (mut map, centre) = loaded_map(20_000);
+    let mut d = 3_000.0;
+    map.frame(&camera(centre, d, 0.3, 0.7, 2560, 1440), 0.0);
+    let mut now = 5_000.0;
+    loop {
+        d *= 0.95;
+        assert!(d > 10.0, "no fade started");
+        let cam = camera(centre, d, 0.3, 0.7, 2560, 1440);
+        map.prepare(&cam);
+        let f = map.draw(&cam, now);
+        if f.selection.fades_started > 0 {
+            break;
+        }
+        now += 5_000.0;
+    }
+    // Drawn at `now`: the new fades are at their start, both forms drawn.
+    let ins = map
+        .batches()
+        .iter()
+        .filter_map(|b| match b.fade {
+            BatchFade::In(t) => Some(t),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(ins.contains(&0.0), "{ins:?}");
+    // One frame later they are still running, not over.
+    let cam = camera(centre, d, 0.3, 0.7, 2560, 1440);
+    map.prepare(&cam);
+    let f = map.draw(&cam, now + FRAME_MS);
+    assert!(
+        f.selection.fades > 0,
+        "fades ended at once: {:?}",
+        f.selection
+    );
+    let running = map
+        .batches()
+        .iter()
+        .any(|b| matches!(b.fade, BatchFade::In(t) if t > 0.0 && t < 0.2));
+    assert!(running, "the fades did not carry on from the draw time");
+    assert!(map.needs_frame(now + 100.0, false));
+}

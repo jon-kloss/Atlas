@@ -301,8 +301,10 @@ impl Pass {
         before_present();
         let stats = map.draw(camera, self.clock_ms).render;
         if let Some(skip) = stats.skipped {
-            // The frame is drawn again; its time would not be one frame.
+            // The frame is drawn again; its time would not be one frame,
+            // and the path clock does not move for it.
             self.last_start = None;
+            self.clock_ms -= FRAME_CLOCK_MS;
             return Step::Skipped(skip);
         }
         let gpu_ms = if self.wait {
