@@ -458,6 +458,12 @@ mod tests {
     use crate::Options;
 
     // DIAG #262 (temporary, removed before the fix is final).
+    #[cfg(not(target_os = "linux"))]
+    mod diag262 {
+        pub fn mark(_: &str) {}
+        pub fn install() {}
+    }
+    #[cfg(target_os = "linux")]
     #[allow(unsafe_code)]
     mod diag262 {
         use std::io::Write;
