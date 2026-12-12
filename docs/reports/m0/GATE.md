@@ -22,30 +22,30 @@ Host labels and roles come from `hosts.toml` in this folder. The labels there (`
 
 ### Renderer
 
-| Measurement | Machine or system | Budget | Value | Statistics | Status | Detail | Machine facts | Commit | Report |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Frame time, 99th percentile, 1,000,000 buildings, 2560x1440, vsync off | m1-reference machine | at most 16.6 ms (decision 0002) | 6.55 ms | n 3600, p50 1.78, p95 5.52, p99 6.55, max 12.19 | pass |  | Darwin macOS 26.2 Tahoe, Apple M1 Pro, 8 threads, 16 GiB; GPU Apple M1 Pro (Metal, driver ) | `3f0fed1aa152b9f48b3c223a61c8824da2379c70` | `m1-mac-frame.json` |
-| Frame time, slowest frame, same run | m1-reference machine | at most 33.3 ms (decision 0002) | 12.19 ms |  | pass |  | Darwin macOS 26.2 Tahoe, Apple M1 Pro, 8 threads, 16 GiB; GPU Apple M1 Pro (Metal, driver ) | `3f0fed1aa152b9f48b3c223a61c8824da2379c70` | `m1-mac-frame.json` |
-| Frame time, 99th percentile, 1,000,000 buildings, 2560x1440, vsync off | intel-reference machine | at most 16.6 ms (decision 0002) |  |  | missing (accepted for M0, decision 0017) | no integrated-Intel reference laptop |  |  |  |
-| Frame time, slowest frame, same run | intel-reference machine | at most 33.3 ms (decision 0002) |  |  | missing (accepted for M0, decision 0017) | no integrated-Intel reference laptop |  |  |  |
+| Measurement | Machine or system | Budget | Value | Statistics | Quality | Status | Detail | Machine facts | Commit | Report |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Frame time, 99th percentile, 1,000,000 buildings, 2560x1440, vsync off | m1-reference machine | at most 16.6 ms (decision 0002) | 6.55 ms | n 3600, p50 1.78, p95 5.52, p99 6.55, max 12.19 | unknown (M0 path) | pass |  | Darwin macOS 26.2 Tahoe, Apple M1 Pro, 8 threads, 16 GiB; GPU Apple M1 Pro (Metal, driver ) | `3f0fed1aa152b9f48b3c223a61c8824da2379c70` | `m1-mac-frame.json` |
+| Frame time, slowest frame, same run | m1-reference machine | at most 33.3 ms (decision 0002) | 12.19 ms |  | unknown (M0 path) | pass |  | Darwin macOS 26.2 Tahoe, Apple M1 Pro, 8 threads, 16 GiB; GPU Apple M1 Pro (Metal, driver ) | `3f0fed1aa152b9f48b3c223a61c8824da2379c70` | `m1-mac-frame.json` |
+| Frame time, 99th percentile, 1,000,000 buildings, 2560x1440, vsync off | intel-reference machine | at most 16.6 ms (decision 0002) |  |  |  | missing (accepted for M0, decision 0017) | no integrated-Intel reference laptop |  |  |  |
+| Frame time, slowest frame, same run | intel-reference machine | at most 33.3 ms (decision 0002) |  |  |  | missing (accepted for M0, decision 0017) | no integrated-Intel reference laptop |  |  |  |
 
 ### Indexer
 
-| Measurement | Machine or system | Budget | Value | Statistics | Status | Detail | Machine facts | Commit | Report |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Index the pinned linux checkout, cold | m1-reference machine | at most 45 s (SDD 19, decision 0005) | 27.91 s |  | pass |  | Darwin macOS 26.2 Tahoe, Apple M1 Pro, 8 threads, 16 GiB | `3f0fed1aa152b9f48b3c223a61c8824da2379c70` | `m1-mac-index-cold.json` |
-| Index the pinned linux checkout, cold | intel-reference machine | at most 45 s (SDD 19, decision 0005) |  |  | missing (accepted for M0, decision 0017) | no integrated-Intel reference laptop |  |  |  |
+| Measurement | Machine or system | Budget | Value | Statistics | Quality | Status | Detail | Machine facts | Commit | Report |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Index the pinned linux checkout, cold | m1-reference machine | at most 45 s (SDD 19, decision 0005) | 27.91 s |  |  | pass |  | Darwin macOS 26.2 Tahoe, Apple M1 Pro, 8 threads, 16 GiB | `3f0fed1aa152b9f48b3c223a61c8824da2379c70` | `m1-mac-index-cold.json` |
+| Index the pinned linux checkout, cold | intel-reference machine | at most 45 s (SDD 19, decision 0005) |  |  |  | missing (accepted for M0, decision 0017) | no integrated-Intel reference laptop |  |  |  |
 
 ### Overlay and input
 
-| Measurement | Machine or system | Budget | Value | Statistics | Status | Detail | Machine facts | Commit | Report |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Forwarded input latency, 99th percentile, `invoke` transport | macOS | at most 4 ms, 10,000 events per kind (SDD 19, decision 0006) | pointer 2.52 ms ± 3.02; wheel 2.49 ms ± 3.02; key 2.38 ms ± 3.02 |  | **INCONCLUSIVE** | layering child | Darwin macOS 26.2 Tahoe, Apple M1 Pro, 8 threads, 16 GiB | `5f10bb45ba8816ba74312e6ff93b82d9679248f3` | `m1-mac-input.json` |
-| Forwarded input latency, 99th percentile, `invoke` transport | Windows | at most 4 ms, 10,000 events per kind (SDD 19, decision 0006) |  |  | **MISSING** | no report |  |  |  |
-| Forwarded input latency, 99th percentile, `invoke` transport | Linux | at most 4 ms, 10,000 events per kind (SDD 19, decision 0006) |  |  | missing (accepted for M0, decision 0017) | no Linux desktop |  |  |  |
-| Web layer draws over the map and works | macOS | works (SDD 23.1) | yes, in both layering modes in the dev build (child checked in detail, content reported working). Not checked: panels in the bundled app, moving between displays. If no layering mode works, docked layout is the fallback (SDD 18.8, 24) and Jon decides with the #16 numbers (decision 0016). |  | pass | hand-filled result | host `m1-mac` | `3f0fed1aa152b9f48b3c223a61c8824da2379c70` | `overlay-macos.md` |
-| Web layer draws over the map and works | Windows | works (SDD 23.1) |  |  | **MISSING** | result file not filled in yet |  |  |  |
-| Web layer draws over the map and works | Linux | works (SDD 23.1) |  |  | missing (accepted for M0, decision 0017) | no Linux desktop; the cloud container result in `overlay-linux.md` (overlay does not composite, Xvfb, software renderer) is not the required machine |  |  |  |
+| Measurement | Machine or system | Budget | Value | Statistics | Quality | Status | Detail | Machine facts | Commit | Report |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Forwarded input latency, 99th percentile, `invoke` transport | macOS | at most 4 ms, 10,000 events per kind (SDD 19, decision 0006) | pointer 2.52 ms ± 3.02; wheel 2.49 ms ± 3.02; key 2.38 ms ± 3.02 |  |  | **INCONCLUSIVE** | layering child | Darwin macOS 26.2 Tahoe, Apple M1 Pro, 8 threads, 16 GiB | `5f10bb45ba8816ba74312e6ff93b82d9679248f3` | `m1-mac-input.json` |
+| Forwarded input latency, 99th percentile, `invoke` transport | Windows | at most 4 ms, 10,000 events per kind (SDD 19, decision 0006) |  |  |  | **MISSING** | no report |  |  |  |
+| Forwarded input latency, 99th percentile, `invoke` transport | Linux | at most 4 ms, 10,000 events per kind (SDD 19, decision 0006) |  |  |  | missing (accepted for M0, decision 0017) | no Linux desktop |  |  |  |
+| Web layer draws over the map and works | macOS | works (SDD 23.1) | yes, in both layering modes in the dev build (child checked in detail, content reported working). Not checked: panels in the bundled app, moving between displays. If no layering mode works, docked layout is the fallback (SDD 18.8, 24) and Jon decides with the #16 numbers (decision 0016). |  |  | pass | hand-filled result | host `m1-mac` | `3f0fed1aa152b9f48b3c223a61c8824da2379c70` | `overlay-macos.md` |
+| Web layer draws over the map and works | Windows | works (SDD 23.1) |  |  |  | **MISSING** | result file not filled in yet |  |  |  |
+| Web layer draws over the map and works | Linux | works (SDD 23.1) |  |  |  | missing (accepted for M0, decision 0017) | no Linux desktop; the cloud container result in `overlay-linux.md` (overlay does not composite, Xvfb, software renderer) is not the required machine |  |  |  |
 
 ## Additional machines
 
@@ -63,24 +63,24 @@ Synthetic events, 99th percentile, budget 4 ms. Only `invoke` is the gate row; t
 
 ## Informational (no verdict)
 
-| Machine | Measurement | Value | Report |
-| --- | --- | --- | --- |
-| `m1-mac` | frame: frame_ms.offscreen | 0.71 ms (max 0.93) | `m1-mac-frame.json` |
-| `m1-mac` | frame: gpu_pass_ms | 0.22 ms (max 0.43) | `m1-mac-frame.json` |
-| `m1-mac` | frame: instances.max | 4000 count | `m1-mac-frame.json` |
-| `m1-mac` | frame: draw_calls.max | 115 count | `m1-mac-frame.json` |
-| `m1-mac` | frame: select_ms | 0.34 ms (max 0.91) | `m1-mac-frame.json` |
-| `m1-mac` | index: index_total_s | 27.91 s | `m1-mac-index-cold.json` |
-| `m1-mac` | index: budget_share | 0.62 ratio | `m1-mac-index-cold.json` |
-| `m1-mac` | index: index_total_s | 27.38 s | `m1-mac-index-warm.json` |
-| `m1-mac` | index: budget_share | 0.61 ratio | `m1-mac-index-warm.json` |
-| `m1-mac` | input: latency.invoke.real.pointer | 0.91 ms (max 0.91) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.post-message.synthetic.pointer | 3.04 ms (max 14.42) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.post-message.synthetic.wheel | 2.95 ms (max 14.26) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.post-message.synthetic.key | 2.99 ms (max 14.34) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.websocket.synthetic.pointer | 4.43 ms (max 23.33) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.websocket.synthetic.wheel | 4.41 ms (max 23.33) | `m1-mac-input.json` |
-| `m1-mac` | input: latency.websocket.synthetic.key | 4.45 ms (max 23.33) | `m1-mac-input.json` |
+| Machine | Measurement | Value | Quality | Report |
+| --- | --- | --- | --- | --- |
+| `m1-mac` | frame: frame_ms.offscreen | 0.71 ms (max 0.93) | unknown (M0 path) | `m1-mac-frame.json` |
+| `m1-mac` | frame: gpu_pass_ms | 0.22 ms (max 0.43) | unknown (M0 path) | `m1-mac-frame.json` |
+| `m1-mac` | frame: instances.max | 4000 count | unknown (M0 path) | `m1-mac-frame.json` |
+| `m1-mac` | frame: draw_calls.max | 115 count | unknown (M0 path) | `m1-mac-frame.json` |
+| `m1-mac` | frame: select_ms | 0.34 ms (max 0.91) | unknown (M0 path) | `m1-mac-frame.json` |
+| `m1-mac` | index: index_total_s | 27.91 s |  | `m1-mac-index-cold.json` |
+| `m1-mac` | index: budget_share | 0.62 ratio |  | `m1-mac-index-cold.json` |
+| `m1-mac` | index: index_total_s | 27.38 s |  | `m1-mac-index-warm.json` |
+| `m1-mac` | index: budget_share | 0.61 ratio |  | `m1-mac-index-warm.json` |
+| `m1-mac` | input: latency.invoke.real.pointer | 0.91 ms (max 0.91) |  | `m1-mac-input.json` |
+| `m1-mac` | input: latency.post-message.synthetic.pointer | 3.04 ms (max 14.42) |  | `m1-mac-input.json` |
+| `m1-mac` | input: latency.post-message.synthetic.wheel | 2.95 ms (max 14.26) |  | `m1-mac-input.json` |
+| `m1-mac` | input: latency.post-message.synthetic.key | 2.99 ms (max 14.34) |  | `m1-mac-input.json` |
+| `m1-mac` | input: latency.websocket.synthetic.pointer | 4.43 ms (max 23.33) |  | `m1-mac-input.json` |
+| `m1-mac` | input: latency.websocket.synthetic.wheel | 4.41 ms (max 23.33) |  | `m1-mac-input.json` |
+| `m1-mac` | input: latency.websocket.synthetic.key | 4.45 ms (max 23.33) |  | `m1-mac-input.json` |
 
 ## Docked layout (hand-filled, not a required row)
 
