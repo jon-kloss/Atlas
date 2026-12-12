@@ -83,7 +83,9 @@ fn open_until_ready(root: &Path, cache: &Path) -> (OpenRepo, Seen) {
         ready: None,
     };
     let end = Instant::now() + Duration::from_secs(60);
-    while seen.ready.is_none() {
+    // The Ready notice and the last index state are separate updates; wait
+    // for both.
+    while seen.ready.is_none() || seen.phases.last() != Some(&IndexPhase::Ready) {
         assert!(Instant::now() < end, "not ready: {:?}", seen.phases);
         repo.drain(|u| match u {
             RepoUpdate::Index(s) => {
