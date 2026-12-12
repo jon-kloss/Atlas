@@ -43,8 +43,8 @@ use atlas_api::{ApiError, ErrorCode, IndexState, LensId};
 use atlas_scene::DiffBatch;
 use atlas_scene::diff::SceneDiff;
 
-pub use driver::LOG_FILE;
 use driver::{Driver, Msg, RunCancel};
+pub use driver::{LOG_FILE, SLOW_CLOSE};
 use live::{LiveStarter, UpdateTiming};
 use nodes::RepoNodes;
 use pipeline::Pipeline;

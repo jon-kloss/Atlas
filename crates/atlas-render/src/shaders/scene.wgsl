@@ -120,6 +120,12 @@ const HALL_ROOF_RISE: f32 = 0.25;
 // Hatched roof: stripes per roof diagonal, and how dark the dark stripes are.
 const HATCH_STRIPES: f32 = 6.0;
 const HATCH_DARK: f32 = 0.35;
+// Stripes fade to their mean colour between these widths, pixels (#272):
+// narrower, each pixel would sample a stripe at a different phase every
+// frame and the roof would flicker between dark and light as the camera
+// moves. Like the facade floor bands (`FLOOR_FADE_FROM_PX`).
+const HATCH_FADE_FROM_PX: f32 = 2.0;
+const HATCH_FADE_TO_PX: f32 = 3.0;
 
 // Ghost edges, in pixels.
 const GHOST_EDGE_PX: f32 = 1.5;
@@ -404,8 +410,10 @@ fn building_color(in: BuildingOut) -> vec4<f32> {
     let floor_dv = max(fwidth(in.facade), 1e-7);
     if ((in.mode & (MODE_TOP | MODE_HATCHED)) == (MODE_TOP | MODE_HATCHED)) {
         // Diagonal stripes: a triangle wave, edges smoothed over one pixel.
+        // Half the stripes are light: far away the roof takes that mean.
         let d = abs(fract(t) - 0.5) - 0.25;
-        let light = smoothstep(-0.5 * aa, 0.5 * aa, d);
+        let stripes = smoothstep(HATCH_FADE_FROM_PX, HATCH_FADE_TO_PX, 0.5 / aa);
+        let light = mix(0.5, smoothstep(-0.5 * aa, 0.5 * aa, d), stripes);
         color = mix(color * HATCH_DARK, color, light);
     }
     let ink = globals.style.x > 0.5;

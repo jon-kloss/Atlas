@@ -36,6 +36,8 @@ export const commands = {
 	setMode: (mode: MapMode, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_mode", { mode }, options)),
 	/** Sets the colour theme. */
 	setTheme: (theme: Theme, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_theme", { theme }, options)),
+	/** Tells the map how much of the window the panels cover, in CSS pixels. */
+	setMapInsets: (insets: MapInsets, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_map_insets", { insets }, options)),
 	/**
 	 * Opens a folder as this window's repository: an existing folder, not a
 	 * file (a symbolic link to a folder is followed). Fails with `refused`
@@ -149,7 +151,7 @@ export type ApiEvent =
 /**  Boxed: five node references would make every event that large. */
 { type: "locationChanged"; location: Location } | 
 /**  At most 30 a second, and none while the camera is still. */
-{ type: "cameraChanged"; camera: CameraSummary } | { type: "lensChanged"; lens: LensId } | { type: "modeChanged"; mode: MapMode } | { type: "themeChanged"; theme: Theme } | { type: "lowPowerChanged"; lowPower: boolean } | 
+{ type: "cameraChanged"; camera: CameraSummary } | { type: "lensChanged"; lens: LensId } | { type: "modeChanged"; mode: MapMode } | { type: "themeChanged"; theme: Theme } | { type: "lowPowerChanged"; lowPower: boolean } | { type: "insetsChanged"; insets: MapInsets } | 
 /**  A change on disk reached the map and touched these nodes (#141). */
 { type: "filesChanged"; changedFiles: ChangedFiles } | 
 /**  Plots were added, removed or moved (#141). */
@@ -368,6 +370,19 @@ export type Location = {
 	symbol?: NodeRef | null,
 };
 
+/**
+ *  How far the panels reach into the map from each window edge, in CSS
+ *  pixels (#127, SDD 17.6). The camera treats the rectangle left over as
+ *  the view. Whole pixels: the page sends rounded values, and a fraction
+ *  would only make the camera chase sub-pixel noise.
+ */
+export type MapInsets = {
+	left: number,
+	top: number,
+	right: number,
+	bottom: number,
+};
+
 /**  The map seen in perspective or as a flat plan. */
 export type MapMode = "3d" | "2d";
 
@@ -492,6 +507,11 @@ export type Snapshot = {
 	liveUpdates: LiveUpdates,
 	/**  The last change on disk to a file open in the code panel (#142). */
 	diskChange: DiskChange,
+	/**
+	 *  The part of the window the panels cover, in CSS pixels (#127). The
+	 *  camera frames the rest.
+	 */
+	insets: MapInsets,
 };
 
 /**  Metadata of a `Spans` frame. */

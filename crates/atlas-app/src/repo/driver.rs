@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use atlas_core::{AtlasError, NodeFlags, NodeKind};
 use atlas_graph::session::{BUILDING_FILE, IndexState as StoreState, Role, Session};
 use atlas_graph::{Graph, Load, Store};
-use atlas_index::{GraphChange, IndexEvent, IndexSummary, is_cancelled};
+use atlas_index::{GraphChange, IndexEvent, IndexSummary, StopTimes, is_cancelled};
 use atlas_layout::model::{ContainerIn, Layout};
 use atlas_layout::{BatchReport, LiveLayout};
 use atlas_scene::from_graph::{OwnedSceneInput, lens_values, load_symbols, scene_input};
@@ -30,6 +30,10 @@ const POLL: Duration = Duration::from_millis(50);
 
 /// The log file in the repository's cache folder.
 pub const LOG_FILE: &str = "index.log";
+
+/// A close that takes at least this long writes where its time went to
+/// the log (#270).
+pub const SLOW_CLOSE: Duration = Duration::from_millis(100);
 
 /// A message to the driver.
 pub(super) enum Msg {
@@ -63,6 +67,9 @@ struct Shown {
     live: Option<LiveLayout>,
     /// District and region names, for navigation (#129).
     names: Vec<(atlas_core::NodeId, String)>,
+    /// `live` was built ahead of a change for this layout once already:
+    /// a failed build is not tried again on every pass.
+    live_tried: bool,
 }
 
 /// The live index (#141).
@@ -132,6 +139,9 @@ struct State {
     indexed: Option<Instant>,
     /// Paths the batches not shown yet named.
     batch_files: u64,
+    /// The changes not shown yet include the live index's catch-up with
+    /// the disk while it opened (#273): timed as a catch-up, not a save.
+    catch_up: bool,
     /// Work left for a quiet moment after live runs.
     /// Floors to send once quiet: `Some(true)` loads them again, `Some(false)`
     /// sends the last table again (an update resets the strips).
@@ -173,6 +183,7 @@ impl Driver {
             delivered: None,
             indexed: None,
             batch_files: 0,
+            catch_up: false,
             floors_due: None,
             last_floors: None,
             lock_due: false,
@@ -282,29 +293,57 @@ impl State {
         // long): its thread shuts it down when its message finds the
         // channel gone. One already opened and not yet taken is shut here.
         let starting = matches!(self.live, LiveMode::Starting);
-        self.stop_live();
+        let t_close = Instant::now();
+        let t = Instant::now();
+        let mut live = self.stop_live();
         while let Ok(m) = self.d.rx.try_recv() {
             if let Msg::LiveOpened(_, Ok(li)) = m {
-                li.shutdown();
+                let s = li.shutdown();
+                live.get_or_insert(s);
             }
         }
+        let live_ms = ms(t);
+        let t = Instant::now();
         if let Some(j) = self.live_opener.take()
             && !starting
         {
             let _ = j.join();
         }
+        let opener_ms = ms(t);
+        let t = Instant::now();
         if self.lock_due {
             self.save_lock();
         }
+        let lock_ms = ms(t);
         // Stop the run and wait for its thread, which ends after the batch
         // in progress: its store must be closed before the index session's
         // lock is released (when `index` drops, after `d` and the store left
         // in its channel), or a new writer finds the building file in use
         // (Windows refuses to replace an open file).
+        let t = Instant::now();
         self.cancel_run();
         if let Some(j) = self.runner.take() {
             let _ = j.join();
         }
+        let run_ms = ms(t);
+        // Where a slow close went (#270); a quick one is not logged.
+        if t_close.elapsed() < SLOW_CLOSE {
+            return;
+        }
+        let live = live.map_or_else(
+            || "none".to_owned(),
+            |s| {
+                format!(
+                    "{live_ms:.1} (watcher {:.1}, history {:.1}, close {:.1})",
+                    s.watcher.as_secs_f64() * 1e3,
+                    s.history.as_secs_f64() * 1e3,
+                    s.close.as_secs_f64() * 1e3,
+                )
+            },
+        );
+        self.log(&format!(
+            "closed: live_ms={live} opener_ms={opener_ms:.1} lock_ms={lock_ms:.1} run_ms={run_ms:.1}"
+        ));
     }
 
     /// Handles one message; true to stop.
@@ -675,6 +714,7 @@ impl State {
             tree: placed.tree,
             live: None,
             names: placed.names,
+            live_tried: false,
         });
         self.progress.ready(files as u64, parse_problems);
         let timing = OpenTiming {
@@ -814,6 +854,9 @@ impl State {
         self.live = LiveMode::Off;
         self.pending = None;
         self.outstanding = 0;
+        self.delivered = None;
+        self.batch_files = 0;
+        self.catch_up = false;
         self.progress.settled();
         self.emit(RepoUpdate::Live(LiveStatus {
             on: false,
@@ -822,10 +865,11 @@ impl State {
     }
 
     /// Stops the live index, if one runs, and drops what it had not shown.
-    fn stop_live(&mut self) {
+    fn stop_live(&mut self) -> Option<StopTimes> {
+        let mut times = None;
         match std::mem::replace(&mut self.live, LiveMode::Idle) {
             LiveMode::On(li) => {
-                li.shutdown();
+                times = Some(li.shutdown());
                 // Until it starts again (after a rebuild), say it is off.
                 self.emit(RepoUpdate::Live(LiveStatus {
                     on: false,
@@ -841,7 +885,9 @@ impl State {
         self.outstanding = 0;
         self.delivered = None;
         self.batch_files = 0;
+        self.catch_up = false;
         self.progress.settled();
+        times
     }
 
     /// Takes the index's writer session again (after the live index let
@@ -865,6 +911,10 @@ impl State {
                 self.outstanding += 1;
                 self.batch_files += files;
                 self.delivered.get_or_insert_with(Instant::now);
+                // Updates before the live index is handed over are its
+                // catch-up walk while opening; a save made during that walk
+                // is merged into it and timed with it.
+                self.catch_up |= matches!(self.live, LiveMode::Starting);
                 if self.shown.is_some() {
                     self.progress.updating();
                 }
@@ -896,6 +946,7 @@ impl State {
             self.progress.settled();
             self.delivered = None;
             self.batch_files = 0;
+            self.catch_up = false;
         }
     }
 
@@ -981,9 +1032,11 @@ impl State {
             },
             index_ms: now.duration_since(started).as_secs_f64() * 1e3,
             apply_ms: None,
+            catch_up: self.catch_up,
         };
         self.delivered = None;
         self.batch_files = 0;
+        self.catch_up = false;
         self.floors_due = Some(self.floors_due.unwrap_or(false) || reload);
         self.lock_due |= moved_plots;
         if self.outstanding == 0 {
@@ -1081,6 +1134,7 @@ impl State {
                 shown.layout = p.layout.clone();
                 shown.tree = p.tree;
                 shown.live = None;
+                shown.live_tried = false;
                 (p.layout, None, true)
             }
             None => (shown.layout.clone(), None, false),
@@ -1103,6 +1157,18 @@ impl State {
         if self.lock_due {
             self.lock_due = false;
             self.save_lock();
+        }
+        // The rules for change, ready before the first save rather than
+        // built during it (#273). Tried once per layout: after a failure
+        // the next live run builds it again and, failing, places the city
+        // again as before.
+        if matches!(self.live, LiveMode::On(_))
+            && let Some(shown) = self.shown.as_mut()
+            && shown.live.is_none()
+            && !shown.live_tried
+        {
+            shown.live_tried = true;
+            shown.live = LiveLayout::from_layout(shown.layout.clone(), &shown.tree).ok();
         }
     }
 
@@ -1181,6 +1247,10 @@ impl State {
         });
         written.ok().map(|()| display(&path))
     }
+}
+
+fn ms(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1e3
 }
 
 fn display(p: &Path) -> String {

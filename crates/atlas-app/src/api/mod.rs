@@ -15,8 +15,8 @@ mod files;
 mod hub;
 
 use atlas_api::{
-    ApiError, Backend, Envelope, ErrorCode, LensId, MapMode, NavTarget, NodeId, Snapshot, Theme,
-    ZoomLevel,
+    ApiError, Backend, Envelope, ErrorCode, LensId, MapInsets, MapMode, NavTarget, NodeId,
+    Snapshot, Theme, ZoomLevel,
 };
 use specta_typescript::Typescript;
 use std::path::Path;
@@ -40,6 +40,7 @@ pub const API_COMMANDS: &[&str] = &[
     "set_lens",
     "set_mode",
     "set_theme",
+    "set_map_insets",
     "open_repository",
     "rebuild_index",
     "fly_to",
@@ -67,6 +68,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             set_lens::<R>,
             set_mode::<R>,
             set_theme::<R>,
+            set_map_insets::<R>,
             open_repository::<R>,
             rebuild_index::<R>,
             fly_to::<R>,
@@ -158,6 +160,9 @@ impl Backend for AppBackend {
     }
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetTheme(theme))
+    }
+    fn set_map_insets(&self, insets: MapInsets) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetMapInsets(insets))
     }
     fn open_repository(&self, path: String) -> Result<(), ApiError> {
         // Checked here, on the blocking pool: the main thread never touches
@@ -293,6 +298,15 @@ pub async fn set_mode<R: Runtime>(app: AppHandle<R>, mode: MapMode) -> Result<()
 #[tauri::command]
 pub async fn set_theme<R: Runtime>(app: AppHandle<R>, theme: Theme) -> Result<(), ApiError> {
     on_backend(&app, move |b| b.set_theme(theme)).await
+}
+
+/// Tells the map how much of the window the panels cover, in CSS pixels.
+#[tauri::command]
+pub async fn set_map_insets<R: Runtime>(
+    app: AppHandle<R>,
+    insets: MapInsets,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_map_insets(insets)).await
 }
 
 /// Opens a folder as this window's repository: an existing folder, not a

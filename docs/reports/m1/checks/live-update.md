@@ -74,3 +74,7 @@ Windows: not verified (decision 0024).
 ## When live updates are off
 
 If the watcher cannot start (for example the Linux inotify watch limit, after the polling fallback also failed), the app keeps the last index on screen, the snapshot's `liveUpdates` is `{ on: false, reason }` and the reason is written to `index.log` in the cache folder. Rebuilding the index is the manual refresh and tries live updates again.
+
+## The catch-up line (#273)
+
+The first line after opening may read `atlas catch-up: catch_up_ms= index_ms= apply_ms=`. That is the index catching up with files that changed while Atlas was closed (a walk of the whole folder). It is not a save and does not count against the 150 ms budget. Saves print as `atlas update:`.

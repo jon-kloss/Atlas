@@ -610,6 +610,9 @@ mod live_fake {
         pub refuse: Mutex<Option<String>>,
         /// A long catch-up while opening.
         pub open_delay: Mutex<Duration>,
+        /// A change the catch-up found while opening, sent as an update
+        /// before the live index is handed over (#273).
+        pub catch_up: Mutex<Option<GraphChange>>,
     }
 
     pub struct Starter(pub Arc<Ctl>);
@@ -635,6 +638,11 @@ mod live_fake {
             assert_eq!(session.role, Role::Writer, "the driver let the lock go");
             let graph = Graph::load(session.current().expect("current index"), Load::Structure)?;
             *self.0.graph.lock().unwrap() = Some(Arc::new(graph));
+            if let Some(change) = self.0.catch_up.lock().unwrap().take() {
+                events(IndexEvent::Updating { files: 1 });
+                events(IndexEvent::Changed(change));
+                events(IndexEvent::Updated);
+            }
             *self.0.inner.lock().unwrap() = Some(Inner { session, events });
             self.0.starts.fetch_add(1, Ordering::SeqCst);
             Ok(Box::new(Handle {
@@ -658,9 +666,10 @@ mod live_fake {
             Ok(())
         }
 
-        fn shutdown(self: Box<Self>) {
+        fn shutdown(self: Box<Self>) -> atlas_index::StopTimes {
             *self.ctl.inner.lock().unwrap() = None;
             self.ctl.stops.fetch_add(1, Ordering::SeqCst);
+            atlas_index::StopTimes::default()
         }
     }
 
@@ -801,6 +810,54 @@ fn a_changed_file_reaches_the_scene_and_the_interface() {
             .line()
             .starts_with("atlas update: files=1 watch_to_index_ms=")
     );
+}
+
+/// The catch-up with the disk while the live index opens is shown, but
+/// timed as a catch-up: its walk is not a save's delay (#273).
+#[test]
+fn the_catch_up_is_not_timed_as_a_save() {
+    let (_tmp, root, cache) = dirs();
+    let ctl = Arc::new(Ctl::default());
+    let id = row(&fake_path(4)).id;
+    *ctl.catch_up.lock().unwrap() = Some(GraphChange {
+        updated: vec![id],
+        ..GraphChange::default()
+    });
+    let mut m = open_live(
+        &root,
+        &cache,
+        Fake::new(9, 0),
+        Arc::new(Starter(ctl.clone())),
+    );
+    m.until(LIMIT, |m| {
+        m.live.iter().any(|l| l.on)
+            && m.phase() == Some(IndexPhase::Ready)
+            && m.repo.update_timing.is_some_and(|t| t.apply_ms.is_some())
+    });
+    let first = m.repo.update_timing.unwrap();
+    assert!(first.catch_up, "{first:?}");
+    assert!(first.line().starts_with("atlas catch-up: catch_up_ms="));
+    let changes = m.changes.len();
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.batch(
+                1,
+                Duration::ZERO,
+                |w| w.set_metrics(&[(id, MetricKey::Loc, 900.0)]),
+                GraphChange {
+                    updated: vec![id],
+                    size_changed: vec![(id, 14, 900)],
+                    ..GraphChange::default()
+                },
+            );
+        },
+        |m| m.changes.len() > changes && m.phase() == Some(IndexPhase::Ready),
+    );
+    let save = m.repo.update_timing.unwrap();
+    assert!(!save.catch_up, "{save:?}");
+    assert!(save.line().starts_with("atlas update: files=1 "));
 }
 
 #[test]

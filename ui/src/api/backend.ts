@@ -11,6 +11,7 @@ import type {
   Envelope,
   FileMeta,
   LensId,
+  MapInsets,
   MapMode,
   NavTarget,
   NodeId,
@@ -48,6 +49,7 @@ export interface ApiBackend {
   setLens(lens: LensId): Promise<void>;
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
+  setMapInsets(insets: MapInsets): Promise<void>;
   // Repository commands (#125). Progress arrives as `repoChanged` and
   // `indexChanged` events.
   /** Opens a folder; `refused` for anything else or while one is open. */

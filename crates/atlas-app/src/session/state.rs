@@ -3,8 +3,8 @@
 //! changed, and `None` when it did not.
 
 use atlas_api::{
-    ApiEvent, CameraSummary, ChangedFiles, IndexState, LensId, LiveUpdates, Location, MapMode,
-    NodeRef, RepoInfo, Snapshot, Theme,
+    ApiEvent, CameraSummary, ChangedFiles, IndexState, LensId, LiveUpdates, Location, MapInsets,
+    MapMode, NodeRef, RepoInfo, Snapshot, Theme,
 };
 
 /// The session state, owned by the main thread. Its fields are the
@@ -66,6 +66,11 @@ impl SessionState {
     setter!(set_mode, mode: MapMode, ModeChanged);
     setter!(set_theme, theme: Theme, ThemeChanged);
     setter!(set_low_power, low_power: bool, LowPowerChanged);
+    setter!(
+        /// Panels' reach in CSS pixels (#127), capped by the session
+        /// ([`crate::insets::cap`]).
+        set_insets, insets: MapInsets, InsetsChanged
+    );
     setter!(set_changed_files, changed_files: ChangedFiles, FilesChanged);
     setter!(set_layout_generation, layout_generation: u32, LayoutChanged);
     setter!(set_live_updates, live_updates: LiveUpdates, LiveUpdatesChanged);
@@ -134,6 +139,13 @@ mod tests {
         once(SessionState::set_mode, MapMode::TwoD);
         once(SessionState::set_theme, Theme::Blueprint);
         once(SessionState::set_low_power, true);
+        once(
+            SessionState::set_insets,
+            MapInsets {
+                right: 420,
+                ..MapInsets::default()
+            },
+        );
     }
 
     #[test]
@@ -144,6 +156,7 @@ mod tests {
         assert_eq!(state.set_mode(MapMode::ThreeD), None);
         assert_eq!(state.set_theme(Theme::Night), None);
         assert_eq!(state.set_low_power(false), None);
+        assert_eq!(state.set_insets(MapInsets::default()), None);
         assert_eq!(state.set_location(Location::default()), None);
         assert_eq!(state, SessionState::default());
     }

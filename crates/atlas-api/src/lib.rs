@@ -80,7 +80,7 @@ mod state;
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use state::{
     CameraSummary, ChangedFiles, IndexError, IndexPhase, IndexStage, IndexState, LensId,
-    LiveUpdates, Location, MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
+    LiveUpdates, Location, MapInsets, MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -281,6 +281,9 @@ pub enum ApiEvent {
     LowPowerChanged {
         low_power: bool,
     },
+    InsetsChanged {
+        insets: MapInsets,
+    },
     /// A change on disk reached the map and touched these nodes (#141).
     FilesChanged {
         changed_files: ChangedFiles,
@@ -329,6 +332,9 @@ pub trait Backend: Send + Sync {
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError>;
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError>;
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError>;
+    /// Tells the map how much of the window the panels cover (#127), in
+    /// CSS pixels. The camera frames the rest.
+    fn set_map_insets(&self, insets: MapInsets) -> Result<(), ApiError>;
     /// Opens the folder at `path` as the repository of this window. Fails
     /// with `refused` for anything but an existing folder, and while a
     /// repository is already open (one per window in M1). Resolves once the

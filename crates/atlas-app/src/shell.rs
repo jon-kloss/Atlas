@@ -616,6 +616,8 @@ fn setup(
     let shell_frame = forwarded.shell_frame.take();
     let watch = forwarded.watch.clone();
     let config = main_window_config(handle)?;
+    // The M0 sample panels stay for the runs that measure them (#127).
+    let sample_panels = options.overlay_check || shell_frame.is_some();
     // The shell-frame bench presents without vsync and asks for its size;
     // `--input-present-mode no-vsync` is the input bench's diagnostic (#50).
     let pace = if shell_frame.is_some()
@@ -654,6 +656,7 @@ fn setup(
         Plan::Decided(choice) => {
             PageConfig::decided(choice, Region::Full, options.debug_opaque_page)
                 .with_theme(options.theme.unwrap_or_default())
+                .with_sample_panels(sample_panels)
         }
     };
 
@@ -1044,11 +1047,13 @@ impl MainThreadState {
         self.phase = Phase::Decided;
         self.layout = choice.mode;
         let opaque = self.options.debug_opaque_page;
+        let sample = self.options.overlay_check || self.shell_frame.is_some();
         match choice.mode {
             LayoutMode::Overlay => {
                 if self.overlay.is_some() {
                     let script = PageConfig::decided(choice, Region::Full, opaque)
                         .with_theme(self.theme())
+                        .with_sample_panels(sample)
                         .update_script();
                     self.overlay_script = Some(script);
                     self.overlay_sent_for = None;
@@ -1163,12 +1168,67 @@ impl MainThreadState {
     fn reframe(&mut self) {
         let (w, h) = self.surface_size();
         let (min, max) = self.bounds;
+        let map = self.map_rect((w, h));
+        // A laid-out city: navigation's fit, at the project's opening level
+        // (SDD 4.2: under 30 files opens at Files, one file at Symbols;
+        // #129).
+        if self.session.nav().world().is_some() {
+            self.camera.set_viewport(w, h);
+            let view = self.nav_view_for((w, h));
+            let ctx = crate::nav::NavCtx {
+                camera: &mut self.camera,
+                view,
+                now_ms: self.forwarded.clock().now_ms(),
+                map_level: self.map.as_ref().and_then(MapRenderer::zoom_level),
+                bounds: (min, max),
+            };
+            let pose = self.session.nav().fit_pose(&ctx);
+            pose.apply(ctx.camera);
+            return;
+        }
         if self.layout == LayoutMode::Docked {
             frame_in_rect(&mut self.camera, min, max, (w, h), self.docked.map);
+        } else if !map.is_empty() {
+            frame_in_rect(&mut self.camera, min, max, (w, h), map);
         } else {
             self.camera.set_viewport(w, h);
             self.camera.fit(min, max);
         }
+    }
+
+    /// The visible map area navigation frames and locates in (#129): the
+    /// docked map's rectangle, else what the panels leave (empty: the whole
+    /// surface).
+    fn nav_view_for(&self, surface: (u32, u32)) -> crate::layout::PxRect {
+        if self.layout == LayoutMode::Docked {
+            self.docked.map
+        } else {
+            self.map_rect(surface)
+        }
+    }
+
+    /// Runs `f` with navigation's view of this frame: the camera, the
+    /// visible map area, the clock and the renderer's zoom level.
+    fn with_nav<T>(
+        &mut self,
+        f: impl FnOnce(&mut crate::session::Session, &mut crate::nav::NavCtx<'_>) -> T,
+    ) -> T {
+        let view = self.nav_view_for(self.surface_size());
+        let mut ctx = crate::nav::NavCtx {
+            camera: &mut self.camera,
+            view,
+            now_ms: self.forwarded.clock().now_ms(),
+            map_level: self.map.as_ref().and_then(MapRenderer::zoom_level),
+            bounds: self.bounds,
+        };
+        f(&mut self.session, &mut ctx)
+    }
+
+    /// The part of the surface the panels leave to the map in overlay layout
+    /// (#127); empty when nothing is inset.
+    fn map_rect(&self, surface: (u32, u32)) -> crate::layout::PxRect {
+        let scale = self.window.scale_factor().unwrap_or(1.0);
+        crate::insets::map_rect(self.session.state().snapshot().insets, scale, surface)
     }
 
     fn update_wake(&self) {
@@ -1217,8 +1277,21 @@ impl MainThreadState {
         self.flush_overlay_update();
         self.handle_input();
         self.handle_forwarded();
-        self.dirty |= self.session.drain();
+        let insets = self.session.state().snapshot().insets;
+        let before = self.camera;
+        self.dirty |= self.with_nav(|s, ctx| s.drain_with(Some(ctx)));
+        if self.session.state().snapshot().insets != insets && !self.user_camera {
+            self.reframe();
+        }
         self.dirty |= self.repo_frame();
+        // Navigation (#129): a flight moves the camera before drawing and
+        // publishes the location. A command that moved the camera ends the
+        // orbit like a user move does.
+        let flew = self.with_nav(|s, ctx| s.nav_frame(ctx));
+        self.dirty |= flew;
+        if (flew || self.camera != before || self.session.nav().flying()) && !self.user_camera {
+            self.user_camera = true;
+        }
         if self.shell_frame.is_some() {
             self.shell_frame_step();
             return;
@@ -1332,6 +1405,7 @@ impl MainThreadState {
         let script = PageConfig::decided(&choice, Region::Full, false)
             .with_theme(self.theme())
             .with_bench_busy(true)
+            .with_sample_panels(true)
             .update_script();
         overlay
             .eval(script)
@@ -1456,8 +1530,14 @@ impl MainThreadState {
                 continue;
             }
             let map = self.docked.map;
+            let before = self.camera;
             let applied = self.controller.apply(input, &mut self.camera, map);
             self.dirty = true;
+            if applied.moved || applied.fit {
+                // User input stops a flight at once (#129).
+                let now = self.now_ms();
+                self.session.nav_user_moved(&before, now);
+            }
             if applied.focus {
                 selftest::focus_window(&self.window);
             }
@@ -1496,14 +1576,23 @@ impl MainThreadState {
             width: w,
             height: h,
         };
+        // The area the panels leave, when the inspector covers part of it.
+        let inset = self.map_rect((w, h));
+        let full = if inset.is_empty() { full } else { inset };
         let mut moved = false;
         let mut fit = false;
+        let before = self.camera;
         for s in &self.drained {
             for input in map_inputs(&s.msg) {
                 let applied = self.controller.apply(input, &mut self.camera, full);
                 moved |= applied.moved;
                 fit |= applied.fit;
             }
+        }
+        if moved || fit {
+            // User input stops a flight at once (#129).
+            let now = self.now_ms();
+            self.session.nav_user_moved(&before, now);
         }
         if fit {
             self.reframe();
@@ -1529,14 +1618,12 @@ impl MainThreadState {
                 size.width,
                 size.height,
             );
+            let surface = (size.width, size.height);
+            let overlay_map = self.map_rect(surface);
             if self.layout == LayoutMode::Docked {
-                frame_in_rect(
-                    &mut self.camera,
-                    min,
-                    max,
-                    (size.width, size.height),
-                    self.docked.map,
-                );
+                frame_in_rect(&mut self.camera, min, max, surface, self.docked.map);
+            } else if !overlay_map.is_empty() {
+                frame_in_rect(&mut self.camera, min, max, surface, overlay_map);
             }
         }
     }

@@ -1,0 +1,160 @@
+/* The window layout's regions (#127, SDD 17.1). Positions are fixed offsets
+   from the window edges, so nothing rearranges when the window resizes: the
+   inspector only collapses or changes width.
+
+   Pointer rule: the container takes no pointer events, each region does, so
+   a point between regions lands on the input surface underneath. Nothing
+   here makes the page opaque outside the painted panels, and nothing uses
+   backdrop-filter (not known to work over a native surface). */
+
+.window-layout {
+  --region-gap: var(--space-5);
+  --identity-height: 44px;
+  --status-height: 36px;
+  --rail-width: 72px;
+  --corner-width: 240px;
+  --corner-height: 160px;
+}
+
+.regions {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.region {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+}
+
+/* Top left. */
+.region-identity {
+  top: var(--region-gap);
+  left: var(--region-gap);
+  width: 280px;
+  height: var(--identity-height);
+}
+
+/* Left edge, between the identity bar and the minimap corner. */
+.region-rail {
+  top: calc(var(--region-gap) * 2 + var(--identity-height));
+  bottom: calc(var(--region-gap) * 2 + var(--corner-height));
+  left: var(--region-gap);
+  width: var(--rail-width);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  overflow: hidden auto;
+}
+
+/* The open tool's panel, beside the rail. */
+.region-tool-panel {
+  top: calc(var(--region-gap) * 2 + var(--identity-height));
+  bottom: calc(var(--region-gap) * 2 + var(--corner-height));
+  left: calc(var(--region-gap) * 2 + var(--rail-width));
+  width: 320px;
+  overflow: auto;
+}
+
+/* Bottom left. */
+.region-corner {
+  left: var(--region-gap);
+  bottom: var(--region-gap);
+  width: var(--corner-width);
+  height: var(--corner-height);
+}
+
+/* Bottom right, under the inspector. */
+.region-status {
+  right: 0;
+  bottom: 0;
+  width: max(var(--inspector-width), 240px);
+  height: var(--status-height);
+  border-radius: var(--radius-lg) 0 0 0;
+  border-right: 0;
+  border-bottom: 0;
+}
+
+/* Right, flush with the window edge so the map inset equals its width. */
+.region-inspector {
+  top: 0;
+  right: 0;
+  bottom: var(--status-height);
+  border-right: 0;
+  border-top: 0;
+  border-radius: 0 0 0 var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.region-inspector.is-collapsed {
+  width: 36px;
+  bottom: auto;
+  height: 44px;
+}
+
+.inspector-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-6);
+}
+
+/* The drag handle on the left edge: a wide hit area, a thin visible line. */
+.inspector-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.inspector-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+}
+
+.inspector-handle:hover::after,
+.inspector-handle:focus-visible::after {
+  background: var(--accent);
+}
+
+.inspector-toggle {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.is-collapsed .inspector-toggle {
+  position: static;
+  margin: var(--space-3) auto;
+}
+
+.inspector-toggle:hover {
+  background: var(--hover);
+}

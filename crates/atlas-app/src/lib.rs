@@ -17,6 +17,7 @@ mod bench;
 pub mod files;
 pub mod input;
 mod input_plugin;
+pub mod insets;
 mod layout;
 mod native_input;
 pub mod nav;

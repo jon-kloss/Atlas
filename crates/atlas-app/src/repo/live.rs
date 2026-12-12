@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use atlas_core::{FileKind, MetricKey, NodeId, NodeKind, Result};
 use atlas_graph::{Graph, Store};
-use atlas_index::{GraphChange, IndexEvent, IndexSession, Moved, SessionOptions};
+use atlas_index::{GraphChange, IndexEvent, IndexSession, Moved, SessionOptions, StopTimes};
 use atlas_layout::model::{ContainerIn, Measure};
 use atlas_layout::{Change, LiveLayout};
 
@@ -50,8 +50,9 @@ pub trait LiveIndex: Send {
     /// Runs `f` on the store, updates held off meanwhile. Never called
     /// while the graph lock is held.
     fn with_store(&self, f: &mut dyn FnMut(&Store)) -> Result<()>;
-    /// Stops watching and releases the index.
-    fn shutdown(self: Box<Self>);
+    /// Stops watching and releases the index. Returns how long each part
+    /// took.
+    fn shutdown(self: Box<Self>) -> StopTimes;
 }
 
 /// Starts a [`LiveIndex`] for a repository whose index is current.
@@ -76,8 +77,8 @@ impl LiveIndex for IndexSession {
         IndexSession::with_store(self, |s| f(s))
     }
 
-    fn shutdown(self: Box<Self>) {
-        IndexSession::shutdown(*self);
+    fn shutdown(self: Box<Self>) -> StopTimes {
+        IndexSession::shutdown(*self)
     }
 }
 
@@ -349,19 +350,29 @@ pub struct UpdateTiming {
     /// From the diff sent to the main thread having applied it, ms. `None`
     /// until then.
     pub apply_ms: Option<f64>,
+    /// The run shows the live index's catch-up with the disk while it
+    /// opened, not a save (#273): `watch_to_index_ms` is then the catch-up
+    /// walk and update.
+    pub catch_up: bool,
 }
 
 impl UpdateTiming {
     /// The line printed per run. No paths.
     #[must_use]
     pub fn line(&self) -> String {
+        let apply = self
+            .apply_ms
+            .map_or_else(|| "n/a".to_owned(), |a| format!("{a:.1}"));
+        if self.catch_up {
+            // Not a save: kept apart so save timings are not read from it.
+            return format!(
+                "atlas catch-up: catch_up_ms={:.1} index_ms={:.1} apply_ms={apply}",
+                self.watch_to_index_ms, self.index_ms,
+            );
+        }
         format!(
-            "atlas update: files={} watch_to_index_ms={:.1} index_ms={:.1} apply_ms={}",
-            self.files,
-            self.watch_to_index_ms,
-            self.index_ms,
-            self.apply_ms
-                .map_or_else(|| "n/a".to_owned(), |a| format!("{a:.1}"))
+            "atlas update: files={} watch_to_index_ms={:.1} index_ms={:.1} apply_ms={apply}",
+            self.files, self.watch_to_index_ms, self.index_ms,
         )
     }
 }
@@ -374,6 +385,30 @@ mod tests {
 
     fn id(n: u64) -> NodeId {
         NodeId(n)
+    }
+
+    #[test]
+    fn a_catch_up_line_is_not_an_update_line() {
+        let t = UpdateTiming {
+            files: 1,
+            watch_to_index_ms: 244.8,
+            index_ms: 14.5,
+            apply_ms: Some(0.6),
+            catch_up: false,
+        };
+        assert_eq!(
+            t.line(),
+            "atlas update: files=1 watch_to_index_ms=244.8 index_ms=14.5 apply_ms=0.6"
+        );
+        let c = UpdateTiming {
+            catch_up: true,
+            apply_ms: None,
+            ..t
+        };
+        assert_eq!(
+            c.line(),
+            "atlas catch-up: catch_up_ms=244.8 index_ms=14.5 apply_ms=n/a"
+        );
     }
 
     fn mv(n: u64, from: &str, to: &str) -> Moved {

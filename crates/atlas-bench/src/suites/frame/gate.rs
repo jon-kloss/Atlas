@@ -116,6 +116,9 @@ pub struct Extra {
     /// Pick requests made and answered, over the pass.
     pub picks_asked: u64,
     pub picks_answered: u64,
+    /// Picks the renderer drew (pick pass and read-back submitted), over
+    /// the pass.
+    pub picks_drawn: u64,
     /// What the quality governor would have done, run observe-only.
     pub governor: GovernorTrace,
     /// Frames that broke a cap (instances, draw calls, labels), over the
@@ -555,7 +558,8 @@ pub fn build_report(ctx: &Context, run: &FrameRun) -> Report {
         "Features on: {}{}. The renderer's quality governor is fed nothing, so the rung is fixed; \
          an observe-only copy was fed the frame times (rows governor_would_step_down). Low-power \
          mode is never entered. Pick answers are taken between frames and hover requests \
-         coalesce, so picks_answered is below picks_asked.",
+         coalesce, so picks_answered is below picks_asked; picks_drawn counts the pick draws \
+         and read-backs submitted.",
         run.features.name(),
         run.ablation
             .as_deref()
@@ -564,6 +568,12 @@ pub fn build_report(ctx: &Context, run: &FrameRun) -> Report {
     for v in cap_violations(run) {
         r.notes
             .push(format!("NOT VALID: {v} (SDD 19, decision 0004)."));
+    }
+    for p in pick_shortfalls(run) {
+        r.notes.push(format!(
+            "PICKS NOT ANSWERED: {p}. Fewer than one in {PICK_ANSWER_SHARE_MIN_INV} hover picks \
+             came back, so the run may not pay for picking the way the app does (#276)."
+        ));
     }
     let would: u32 = passes(run)
         .iter()
@@ -633,6 +643,39 @@ pub fn cap_violations(run: &FrameRun) -> Vec<String> {
                 if two_d { " 2D" } else { "" },
                 s.extra.violations,
                 s.extra.violation_examples.join(", ")
+            )
+        })
+        .collect()
+}
+
+/// A pass with picks on answers at least one in this many hover picks;
+/// fewer is flagged ([`pick_shortfalls`]). Not a budget: the app's own
+/// loop gets an answer every one or two frames (#109), so a share this low
+/// means answers are being lost (#276).
+pub const PICK_ANSWER_SHARE_MIN_INV: u64 = 10;
+
+/// Fewest picks a pass asks before [`pick_shortfalls`] judges it: the
+/// first answers lag a frame or two, so a very short run is not flagged.
+pub const PICK_SHORTFALL_MIN_ASKED: u64 = 60;
+
+/// Passes that asked for picks but got fewer than one in
+/// [`PICK_ANSWER_SHARE_MIN_INV`] answered, described; empty when picking
+/// is off or answers came back.
+pub fn pick_shortfalls(run: &FrameRun) -> Vec<String> {
+    passes(run)
+        .into_iter()
+        .filter(|(_, _, s)| {
+            let x = &s.extra;
+            x.picks_asked >= PICK_SHORTFALL_MIN_ASKED
+                && x.picks_answered * PICK_ANSWER_SHARE_MIN_INV < x.picks_asked
+        })
+        .map(|(mode, two_d, s)| {
+            format!(
+                "{mode}{}: {} of {} picks answered, {} drawn",
+                if two_d { " 2D" } else { "" },
+                s.extra.picks_answered,
+                s.extra.picks_asked,
+                s.extra.picks_drawn
             )
         })
         .collect()
@@ -729,12 +772,14 @@ fn m1_measurements(run: &FrameRun, window_gate: bool) -> Vec<Measurement> {
             ));
             let asked: u64 = sel.iter().map(|s| s.extra.picks_asked).sum();
             let answered: u64 = sel.iter().map(|s| s.extra.picks_answered).sum();
+            let drawn: u64 = sel.iter().map(|s| s.extra.picks_drawn).sum();
             out.push(count(&format!("picks_asked{suffix}"), asked as f64, None));
             out.push(count(
                 &format!("picks_answered{suffix}"),
                 answered as f64,
                 None,
             ));
+            out.push(count(&format!("picks_drawn{suffix}"), drawn as f64, None));
         }
         let started: u64 = sel.iter().map(|s| s.extra.fades_started).sum();
         let popped: u64 = sel.iter().map(|s| s.extra.popped).sum();
@@ -1188,6 +1233,7 @@ mod tests {
             popped: 10,
             picks_asked: n as u64,
             picks_answered: n as u64 - 1,
+            picks_drawn: n as u64,
             governor: GovernorTrace {
                 steps_down: 2,
                 lowest: Some("no-bloom".into()),
@@ -1244,10 +1290,29 @@ mod tests {
         );
         assert_eq!(get(&r, "bloom_draw_calls.max").unwrap().value, 9.0);
         assert_eq!(get(&r, "pick_draw_calls.max").unwrap().value, 1.0);
+        assert_eq!(get(&r, "picks_drawn").unwrap().value, 3600.0);
+        assert!(!r.notes.iter().any(|n| n.starts_with("PICKS NOT ANSWERED")));
         assert_eq!(get(&r, "gpu_instance_bytes").unwrap().value, 1234.0);
         // 10 of the 40 changes that wanted a fade popped.
         assert!((get(&r, "popped_fade_share").unwrap().value - 0.25).abs() < 1e-12);
         assert_eq!(get(&r, "governor_would_step_down").unwrap().value, 2.0);
+        // Picks asked but hardly answered are flagged, per pass (#276).
+        let mut lost = m1_window(set(8.0, 0, 0.0));
+        if let Some(s) = &mut lost.two_d {
+            s.extra.picks_answered = s.extra.picks_asked / 10 - 1;
+        }
+        let r = build_report(&ctx, &run(Some(lost), None));
+        let flagged: Vec<_> = r
+            .notes
+            .iter()
+            .filter(|n| n.starts_with("PICKS NOT ANSWERED"))
+            .collect();
+        assert_eq!(flagged.len(), 1, "{flagged:?}");
+        assert!(
+            flagged[0].contains("window 2D: 359 of 3600"),
+            "{}",
+            flagged[0]
+        );
         // A slow label pass fails its budget.
         let mut slow = m1_window(set(8.0, 0, 0.0));
         if let Outcome::Measured(s) = &mut slow.outcome {
