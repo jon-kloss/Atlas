@@ -11,6 +11,7 @@
 //! renderer compiled to WebAssembly drawing inside the webview. It runs only
 //! with `--webmap` or `--bench webmap-frame` and changes nothing in [`run`].
 
+pub mod api;
 mod args;
 mod bench;
 pub mod input;
