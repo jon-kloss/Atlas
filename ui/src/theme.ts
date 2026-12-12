@@ -39,8 +39,8 @@ export function categoryColour(index: number): CategoryColour {
   const i = Number.isInteger(index) && index >= 0 ? index : 0;
   const slot = `var(--cat-${i % CATEGORY_COUNT})`;
   if (i < CATEGORY_COUNT) return { colour: slot, needsLabel: false };
-  // 60% of the colour's saturation: mix with its own grey (`oklab` keeps
-  // lightness, so the mix lowers chroma and nothing else).
+  // 60% of the colour's saturation: CSS relative colour syntax scales the
+  // chroma and keeps lightness and hue (Chromium 119+, WebKit 16.4+).
   return {
     colour: `oklch(from ${slot} l calc(c * 0.6) h)`,
     needsLabel: true,

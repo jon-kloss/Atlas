@@ -2,8 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { api } from "./api/client";
-import { connect } from "./state/store";
-import { atlasStore } from "./state/store";
+import { atlasStore, connect } from "./state/store";
 import { applyTheme } from "./theme";
 import "./styles.css";
 

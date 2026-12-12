@@ -158,7 +158,7 @@ html.layout-docked body {
   font: inherit;
   color: var(--text);
   background: transparent;
-  border: 1px solid var(--border);
+  border: 1px solid var(--quiet-text);
   border-radius: var(--radius-sm);
   padding: var(--space-2) 10px;
   cursor: pointer;

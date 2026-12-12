@@ -16,8 +16,8 @@ pub fn parse_theme(value: &str) -> Result<Theme, String> {
     match value.trim().to_ascii_lowercase().as_str() {
         "night" => Ok(Theme::Night),
         "blueprint" => Ok(Theme::Blueprint),
-        other => Err(format!(
-            "unknown theme \"{other}\": expected night or blueprint"
+        _ => Err(format!(
+            "unknown theme \"{value}\": expected night or blueprint"
         )),
     }
 }
