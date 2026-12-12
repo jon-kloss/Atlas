@@ -162,10 +162,9 @@ pub fn cameras(extent: (u32, u32), size: (u32, u32), frames: u32) -> Vec<MapCame
 /// record, 36 per block or plate (the report's `instance_bytes`).
 #[must_use]
 pub fn instance_bytes(scene: &SceneData) -> u64 {
-    let blocks = scene.module_blocks.len()
-        + scene.district_blocks.len()
-        + scene.district_plates.len()
-        + scene.module_plates.len();
+    let (module_blocks, district_blocks, _) = scene.block_counts();
+    let blocks =
+        module_blocks + district_blocks + scene.district_plates.len() + scene.module_plates.len();
     (scene.building_count() * atlas_scene::record::BUILDING_RECORD_BYTES
         + blocks * atlas_scene::record::BLOCK_RECORD_BYTES) as u64
 }
