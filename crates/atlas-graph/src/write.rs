@@ -48,7 +48,7 @@ pub(crate) fn path_value(p: &RepoPath) -> rusqlite::types::Value {
 
 /// The writes of one transaction. Made by [`Store::write`].
 pub struct WriteTx<'a> {
-    tx: &'a Transaction<'a>,
+    pub(crate) tx: &'a Transaction<'a>,
 }
 
 impl Store {

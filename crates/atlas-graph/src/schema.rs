@@ -1,7 +1,9 @@
-//! Schema version 1: the statements of SDD 18.4.
+//! Schema version 2: the statements of SDD 18.4 plus the parse cache table.
 
 /// The schema version written to `meta` on create.
-pub const SCHEMA_VERSION: u32 = 1;
+/// Version 2 added `parse_cache` (story #80); a version 1 store is rebuilt,
+/// not migrated.
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// `meta` keys.
 pub mod meta_key {
@@ -45,6 +47,13 @@ CREATE TABLE plot    (node INTEGER PRIMARY KEY, col INTEGER, row INTEGER, bucket
 CREATE TABLE summary (node INTEGER, depth INTEGER, content_hash BLOB, body TEXT, PRIMARY KEY (node, depth));
 CREATE TABLE note    (id INTEGER PRIMARY KEY, node INTEGER, start_line INTEGER, end_line INTEGER, body TEXT, shared INTEGER);
 CREATE TABLE visit   (node INTEGER PRIMARY KEY, first_seen INTEGER);
+-- Parse cache (SDD 18.2, story #80): opaque payloads keyed by the BLAKE3 of
+-- the file and its language; `fingerprint` says which queries and grammars
+-- produced it. Only atlas-index knows what the payload holds.
+CREATE TABLE parse_cache (
+  content_hash BLOB, lang INTEGER, fingerprint INTEGER, payload BLOB, last_used INTEGER,
+  PRIMARY KEY (content_hash, lang)
+) WITHOUT ROWID;
 CREATE INDEX node_parent ON node(parent);
 CREATE INDEX node_path ON node(path);
 CREATE INDEX node_file ON node(file);

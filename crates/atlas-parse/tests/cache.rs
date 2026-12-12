@@ -1,0 +1,129 @@
+//! The parse cache encoding and the memory cache.
+
+use atlas_core::Lang;
+use atlas_parse::{CacheKey, FileParse, MemoryCache, ParseCache, Queries, ThreadCtx, extract_file};
+
+const RUST: &str = "/// Doc.\npub struct A { x: u32 }\nimpl A {\n    pub fn f(&self) -> u32 { self.x }\n}\n#[cfg(test)]\nmod t { #[test] fn works() {} }\n";
+const PY: &str =
+    "class C:\n    def m(self):\n        pass\n\ndef f():\n    def inner():\n        pass\n";
+const TS: &str = "export class K { m(): void {} }\nexport function g(a: number) { return a }\ninterface I { x: string }\n";
+const TSX: &str = "export function V() { return <div>{1}</div>; }\n";
+
+fn fixtures() -> Vec<(Lang, FileParse)> {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    let cases: [(Lang, &str); 7] = [
+        (Lang::Rust, RUST),
+        (Lang::Python, PY),
+        (Lang::TypeScript, TS),
+        (Lang::Tsx, TSX),
+        (Lang::JavaScript, "function a() {}\nclass B {}\n"),
+        (
+            Lang::C,
+            "int main(void) { return 0; }\nstruct s { int x; };\n",
+        ),
+        (Lang::Rust, "fn broken( {\n"),
+    ];
+    let mut v: Vec<_> = cases
+        .iter()
+        .map(|(l, s)| (*l, extract_file(&mut ctx, *l, s.as_bytes())))
+        .collect();
+    v.push((Lang::Rust, FileParse::default()));
+    v
+}
+
+fn encoded(fp: &FileParse) -> Vec<u8> {
+    let mut b = Vec::new();
+    fp.encode(&mut b);
+    b
+}
+
+#[test]
+fn round_trip() {
+    for (lang, fp) in fixtures() {
+        let b = encoded(&fp);
+        assert_eq!(FileParse::decode(&b), Some(fp.clone()), "{lang:?}");
+    }
+    assert!(fixtures().iter().any(|(_, f)| f.symbols.len() > 2));
+    assert!(
+        fixtures()
+            .iter()
+            .any(|(_, f)| f.symbols.iter().any(|s| s.parent.is_some()))
+    );
+}
+
+#[test]
+fn corruption_decodes_to_none() {
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let all: Vec<Vec<u8>> = fixtures().iter().map(|(_, f)| encoded(f)).collect();
+    for n in 0..10_000 {
+        let good = &all[n % all.len()];
+        let mut b = good.clone();
+        match n % 3 {
+            0 => b.truncate(next() as usize % good.len()),
+            1 => {
+                let bit = next() as usize % (good.len() * 8);
+                b[bit / 8] ^= 1 << (bit % 8);
+            }
+            _ => {
+                let i = next() as usize % good.len();
+                b[i] = b[i].wrapping_add(1 + (next() % 255) as u8);
+            }
+        }
+        assert_eq!(FileParse::decode(&b), None, "case {n}");
+    }
+    let mut extra = all[0].clone();
+    extra.push(0);
+    assert_eq!(FileParse::decode(&extra), None);
+    assert_eq!(FileParse::decode(&[]), None);
+}
+
+fn key(fingerprint: u64) -> CacheKey {
+    CacheKey {
+        content_hash: [7; 32],
+        lang: Lang::Rust,
+        fingerprint,
+    }
+}
+
+#[test]
+fn memory_cache_keys() {
+    let (_, fp) = fixtures().remove(0);
+    let c = MemoryCache::new();
+    assert_eq!(c.get(&key(1)), None);
+    c.put(&key(1), &fp);
+    assert_eq!(c.get(&key(1)), Some(fp.clone()));
+    // Another fingerprint or language is a miss.
+    assert_eq!(c.get(&key(2)), None);
+    let mut other = key(1);
+    other.lang = Lang::Tsx;
+    assert_eq!(c.get(&other), None);
+    // A new fingerprint overwrites.
+    c.put(&key(2), &fp);
+    assert_eq!(
+        (c.len(), c.get(&key(1)), c.get(&key(2))),
+        (1, None, Some(fp))
+    );
+}
+
+#[test]
+fn timeouts_are_not_cached() {
+    let mut fp = FileParse::default();
+    fp.outcome.timed_out = true;
+    let c = MemoryCache::new();
+    c.put(&key(1), &fp);
+    assert!(c.is_empty());
+}
+
+#[test]
+fn fingerprint_depends_on_language() {
+    let q = Queries::new().unwrap();
+    assert_ne!(q.fingerprint(Lang::Rust), q.fingerprint(Lang::Python));
+    assert_eq!(q.fingerprint(Lang::Other), 0);
+}
