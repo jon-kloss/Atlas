@@ -11,7 +11,7 @@
 
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use atlas_core::{AtlasError, Result};
 
@@ -82,7 +82,19 @@ fn remove_sqlite_files(base: &Path) {
     }
 }
 
-/// Take the writer lock of `dir`. `Ok(None)` when another handle holds it.
+/// How long [`try_lock`] keeps trying while the lock looks held.
+///
+/// A process that forks between our drop and its exec holds a copy of the
+/// lock's file descriptor until the exec closes it (the descriptor is
+/// close-on-exec), so a lock we just released can look held for a moment.
+/// Fork to exec takes well under a millisecond on an idle machine; this allows
+/// a loaded one. The cost is that opening a folder a live writer really holds
+/// takes this long before it comes up as a reader. A child that stays between
+/// fork and exec for longer would still fake a held lock.
+const LOCK_GRACE: Duration = Duration::from_millis(100);
+
+/// Take the writer lock of `dir`. `Ok(None)` when another handle still holds
+/// it after [`LOCK_GRACE`].
 fn try_lock(dir: &Path) -> Result<Option<File>> {
     let path = dir.join(LOCK_FILE);
     let file = std::fs::OpenOptions::new()
@@ -92,10 +104,16 @@ fn try_lock(dir: &Path) -> Result<Option<File>> {
         .truncate(false)
         .open(&path)
         .map_err(|e| AtlasError::io_at(&path, &e))?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(e)) => Err(AtlasError::io_at(&path, &e)),
+    let deadline = Instant::now() + LOCK_GRACE;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(e)) => return Err(AtlasError::io_at(&path, &e)),
+        }
     }
 }
 
