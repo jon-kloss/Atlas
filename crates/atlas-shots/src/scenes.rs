@@ -252,7 +252,7 @@ pub const SCENES: &[Scene] = &[
     },
     Scene {
         name: "million-whole",
-        title: "1,000,000 buildings in 40 regions, whole, Night, labels: region blocks",
+        title: "1,000,000 buildings in regions, whole, Night, labels: region blocks",
         city: City::Million,
         theme: ThemeId::Night,
         lens: None,

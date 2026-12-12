@@ -39,7 +39,7 @@ A scene passes when:
 - at most 0.2% of its pixels differ from the reference by more than 24 in some channel (`TOLERANCE` in `src/lib.rs`);
 - and the sanity checks hold, which need no reference: at least 16 distinct colours, the city covers at least the scene's share of the frame, building instances drawn and within 4,000, draw calls within 200 (decision 0004), no batch without its buffer, glyphs drawn when labels are on.
 
-The tolerance comes from measurement. References drawn with Mesa 25.2.8 (LLVM 20.1.2, Ubuntu 24.04 container) compared in CI with Mesa 26.2.4 (LLVM 22.1.2, ubuntu-26.04 runner), 11 scenes: at most 0.031% of pixels over the threshold (72 of 230,400), at most 738 pixels different at all, largest channel difference 166 (single edge pixels). Large city scenes differ by at most 9 in any channel. A deliberate change (a camera moved) puts 3% to 40% of pixels over the threshold.
+The tolerance comes from measurement. References drawn with Mesa 25.2.8 (LLVM 20.1.2, Ubuntu 24.04 container) compared in CI with Mesa 26.2.4 (LLVM 22.1.2, ubuntu-26.04 runner), every one of the 12 scenes (over two CI runs): at most 0.031% of pixels over the threshold (72 of 230,400), at most 738 pixels different at all, largest channel difference 166 (single edge pixels). Large city scenes differ by at most 9 in any channel. A deliberate change (a camera moved) puts 3% to 40% of pixels over the threshold.
 
 The references come from Mesa lavapipe (llvmpipe) on Linux, which is what CI uses. On any other adapter (a real GPU, macOS, Windows) only the sanity checks decide; the comparison is still shown in the gallery for information.
 
@@ -59,7 +59,7 @@ ATLAS_REQUIRE_ADAPTER=1 cargo run --release -p atlas-shots -- update
 
 This is the command a failing run names (`REGENERATE` in `src/lib.rs`).
 
-`update` refuses on any adapter other than lavapipe. `--only <name>` regenerates some scenes. If the local Mesa and CI's differ by more than the tolerance, take the references from the failing CI run instead: the `map-screenshots` artifact holds every scene as drawn in CI (`<name>.png`); copy those into `crates/atlas-shots/references/`.
+`update` refuses on any adapter other than lavapipe on Vulkan, does not write a scene that fails the sanity checks (and then exits 1), and prints for each scene whether it changed from the reference it replaced. `--only <name>` regenerates some scenes. If the local Mesa and CI's differ by more than the tolerance, take the references from the failing CI run instead: the `map-screenshots` artifact holds every scene as drawn in CI (`<name>.png`); copy those into `crates/atlas-shots/references/`.
 
 ## Adding a scene
 

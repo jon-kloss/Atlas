@@ -35,10 +35,11 @@ pub fn references_dir() -> PathBuf {
 }
 
 /// Whether `info` is the adapter the references come from: Mesa lavapipe,
-/// which names itself llvmpipe.
+/// the Vulkan llvmpipe (Mesa's OpenGL llvmpipe draws differently).
 #[must_use]
 pub fn is_reference_adapter(info: &atlas_render::AdapterInfo) -> bool {
-    info.name.contains("llvmpipe")
+    use atlas_render::Backends;
+    info.name.contains("llvmpipe") && Backends::from(info.backend) == Backends::VULKAN
 }
 
 /// What became of one scene's comparison with its reference.
@@ -260,6 +261,11 @@ pub fn run(scenes: &[Scene], references: &Path, out: &Path) -> Result<Option<Rep
     let compared = is_reference_adapter(info);
     let (shots, _renderer) = scenes::shoot(renderer, scenes)?;
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    // Failure images of an earlier run would sit beside a passing gallery.
+    let failures = out.join("failures");
+    if failures.exists() {
+        std::fs::remove_dir_all(&failures).map_err(|e| format!("{}: {e}", failures.display()))?;
+    }
     let mut outcomes = Vec::with_capacity(shots.len());
     for shot in shots {
         let name = shot.scene.name;
@@ -297,9 +303,9 @@ pub fn run(scenes: &[Scene], references: &Path, out: &Path) -> Result<Option<Rep
     Ok(Some(report))
 }
 
-/// Draws every scene and writes it as the new reference in `references`.
-/// Returns the scenes' sanity problems (references are written anyway) and
-/// the adapter. `Ok(None)` without an adapter.
+/// Draws every scene and writes it as the new reference in `references`,
+/// except a scene that fails the sanity checks. Each outcome compares the
+/// scene with the reference it replaces. `Ok(None)` without an adapter.
 ///
 /// # Errors
 /// The adapter is not Mesa lavapipe, the renderer failed, or a file could
@@ -322,10 +328,14 @@ pub fn update(scenes: &[Scene], references: &Path) -> Result<Option<Report>, Str
     std::fs::create_dir_all(references).map_err(|e| format!("{}: {e}", references.display()))?;
     let mut outcomes = Vec::new();
     for shot in shots {
-        shot.image
-            .write_png(&references.join(format!("{}.png", shot.scene.name)))?;
+        // Compared before it is overwritten: the summary shows what changed.
         let comparison = compare(&shot.image, shot.scene.name, references, TOLERANCE);
         let problems = sanity(&shot);
+        // A scene that fails the sanity checks is never written.
+        if problems.is_empty() {
+            shot.image
+                .write_png(&references.join(format!("{}.png", shot.scene.name)))?;
+        }
         outcomes.push(Outcome {
             shot,
             comparison,

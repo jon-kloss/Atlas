@@ -86,9 +86,23 @@ fn run() -> Result<ExitCode, String> {
                 Ok(ExitCode::SUCCESS)
             }
             Some(report) => {
-                print!("{}", report.summary());
-                println!("references written to {}", references.display());
-                Ok(ExitCode::SUCCESS)
+                for o in &report.outcomes {
+                    let state = if !o.problems.is_empty() {
+                        format!("NOT WRITTEN, sanity: {}", o.problems.join("; "))
+                    } else if o.comparison.passed() {
+                        "written, within the tolerance of the old reference".into()
+                    } else {
+                        format!("written, changed: {}", o.comparison.describe())
+                    };
+                    println!("{:<26} {state}", o.shot.scene.name);
+                }
+                println!("references in {}", references.display());
+                let failed = report.outcomes.iter().any(|o| !o.problems.is_empty());
+                Ok(if failed {
+                    ExitCode::from(1)
+                } else {
+                    ExitCode::SUCCESS
+                })
             }
         },
         "-h" | "--help" => {
