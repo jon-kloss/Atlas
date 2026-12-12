@@ -12,6 +12,7 @@
 //! id) is not created here; it has its own story. Every row that describes
 //! code carries its node id and content hash so it can be filled later.
 
+pub mod memory;
 pub mod read;
 pub mod schema;
 pub mod store;
@@ -20,9 +21,10 @@ pub mod write;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod location;
 
+pub use memory::{Graph, GraphChange, Ix, Load};
 pub use read::{Counts, KnownFile};
 pub use store::Store;
-pub use write::{NodeRow, WriteTx};
+pub use write::{EdgeRow, NodeRow, WriteTx};
 
 pub(crate) fn db_err(e: rusqlite::Error) -> atlas_core::AtlasError {
     atlas_core::AtlasError::Store(e.to_string())
