@@ -293,7 +293,13 @@ fn dir_listing(root: &std::path::Path) -> Vec<String> {
     fn walk(p: &std::path::Path, root: &std::path::Path, v: &mut Vec<String>) {
         for e in fs::read_dir(p).unwrap() {
             let e = e.unwrap().path();
-            v.push(e.strip_prefix(root).unwrap().display().to_string());
+            v.push(
+                e.strip_prefix(root)
+                    .unwrap()
+                    .display()
+                    .to_string()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+            );
             if e.is_dir() {
                 walk(&e, root, v);
             }
