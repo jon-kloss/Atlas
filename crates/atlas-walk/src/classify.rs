@@ -92,9 +92,31 @@ pub fn is_test_path(rel: &Path) -> bool {
     name.starts_with("test_") && name.ends_with(".py")
 }
 
+/// pip dependency lists (decision 0034): `requirements.txt`,
+/// `requirements-*.txt`, `requirements_*.txt`, and `.txt` files directly
+/// inside a folder named `requirements`. The name rule does not look at the
+/// folder, so `docs/requirements-overview.txt` counts too.
+fn is_requirements_list(rel: &Path, name: &str) -> bool {
+    if !name.ends_with(".txt") {
+        return false;
+    }
+    if name == "requirements.txt"
+        || name.starts_with("requirements-")
+        || name.starts_with("requirements_")
+    {
+        return true;
+    }
+    rel.parent()
+        .and_then(|p| p.file_name())
+        .is_some_and(|d| lower(d) == "requirements")
+}
+
 fn by_extension(rel: &Path) -> Option<FileKind> {
     let name = rel.file_name().map(lower).unwrap_or_default();
     let ext = rel.extension().map(lower);
+    if is_requirements_list(rel, &name) {
+        return Some(FileKind::Config);
+    }
     if let Some(e) = ext.as_deref() {
         if DOC_EXT.contains(&e) && name != "cmakelists.txt" {
             return Some(FileKind::Doc);

@@ -108,7 +108,9 @@ fn extension_tables() {
         ("db/migrations/0001.py", FileKind::Data),
         ("logo.PNG", FileKind::Asset),
         ("font.woff2", FileKind::Asset),
-        ("main.wgsl", FileKind::Asset),
+        ("main.wgsl", FileKind::Source),
+        ("a/b.glsl", FileKind::Source),
+        ("b.HLSL", FileKind::Source),
         ("scene.tscn", FileKind::Asset),
         ("a.zip", FileKind::Asset),
         ("src/main.rs", FileKind::Source),
@@ -214,4 +216,52 @@ fn symlink_is_not_test() {
     assert!(f.is_symlink);
     assert_eq!(f.kind, FileKind::Source);
     assert!(!f.flags.contains(NodeFlags::TEST));
+}
+
+#[test]
+fn shaders_are_source_with_structure_only() {
+    for p in ["main.wgsl", "a.glsl", "a.hlsl"] {
+        let (kind, flags) = kind_of(p, b"void main() {}\n", &RepoConfig::default());
+        assert_eq!(kind, FileKind::Source, "{p}");
+        assert!(flags.contains(NodeFlags::STRUCTURE_ONLY), "{p}");
+    }
+}
+
+#[test]
+fn requirements_lists_are_config() {
+    for yes in [
+        "requirements.txt",
+        "sub/requirements.txt",
+        "Requirements.TXT",
+        "requirements-dev.txt",
+        "requirements_dev.txt",
+        "requirements/base.txt",
+        "src/requirements/readme.txt",
+        // The name rule ignores the folder.
+        "docs/requirements-overview.txt",
+    ] {
+        assert_eq!(k(yes), FileKind::Config, "{yes}");
+    }
+    for no in [
+        "notes.txt",
+        "requirements.md",
+        "requirementsfoo.txt",
+        "my-requirements.txt",
+        "requirements/deep/a.txt",
+        "requirements/base.md",
+        "docs/requirements.rst",
+    ] {
+        assert_ne!(k(no), FileKind::Config, "{no}");
+    }
+    assert_eq!(k("notes.txt"), FileKind::Doc);
+    let cfg: RepoConfig = {
+        let d = tempfile::tempdir().unwrap();
+        put(
+            d.path(),
+            ".atlas/atlas.toml",
+            b"[[kind]]\npath = \"requirements.txt\"\nkind = \"doc\"\n",
+        );
+        atlas_walk::load_config(d.path()).0
+    };
+    assert_eq!(kind_of("requirements.txt", b"x\n", &cfg).0, FileKind::Doc);
 }
