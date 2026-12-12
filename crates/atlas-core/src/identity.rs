@@ -137,8 +137,12 @@ impl Taken<'_> {
 ///
 /// `in_use` answers whether an id belongs to some node outside this call
 /// (a container, a symbol, a node in another table). It is asked only while
-/// picking new ids. Paths in `known` and in `seen` are expected to be
-/// unique; if one repeats, every copy gets the same id.
+/// picking new ids. Paths and ids in `known`, and paths in `seen`, are
+/// expected to be unique. If they are not, the result is still
+/// deterministic: a repeated seen path gets one id for every copy, the
+/// first known entry of a repeated path (in id order) is the one matched,
+/// an id is never given to two paths, and an id that some seen path still
+/// holds is never listed as removed.
 pub fn assign_files(
     known: &[Known],
     seen: &[Seen],
@@ -164,11 +168,15 @@ pub fn assign_files(
             .or_insert(s.content_hash);
     }
     let mut assigned: BTreeMap<&RepoPath, NodeId> = BTreeMap::new();
+    // Ids held by a seen path; guards against repeated ids in `known`.
+    let mut live: BTreeSet<NodeId> = BTreeSet::new();
     let mut moved = Vec::new();
 
     // Rule 1: same path.
     for &path in seen_hash.keys() {
-        if let Some(&k) = known_by_path.get(path) {
+        if let Some(&k) = known_by_path.get(path)
+            && live.insert(known[k].id)
+        {
             assigned.insert(path, known[k].id);
             matched[k] = true;
         }
@@ -188,7 +196,7 @@ pub fn assign_files(
         let Some(&k) = known_by_path.get(&r.from) else {
             continue;
         };
-        if matched[k] {
+        if matched[k] || !live.insert(known[k].id) {
             continue;
         }
         matched[k] = true;
@@ -207,6 +215,7 @@ pub fn assign_files(
     let mut groups: BTreeMap<[u8; 32], (Vec<usize>, Vec<&RepoPath>)> = BTreeMap::new();
     for &k in &korder {
         if !matched[k]
+            && !live.contains(&known[k].id)
             && let Some(h) = pairable(known[k].content_hash)
         {
             groups.entry(h).or_default().0.push(k);
@@ -220,7 +229,9 @@ pub fn assign_files(
         }
     }
     for (vanished, new) in groups.values() {
-        if let ([k], [path]) = (vanished.as_slice(), new.as_slice()) {
+        if let ([k], [path]) = (vanished.as_slice(), new.as_slice())
+            && live.insert(known[*k].id)
+        {
             matched[*k] = true;
             assigned.insert(path, known[*k].id);
             moved.push(Moved {
@@ -247,11 +258,13 @@ pub fn assign_files(
     }
 
     // Rule 5: the rest is removed.
-    let removed = korder
-        .iter()
-        .filter(|&&k| !matched[k])
-        .map(|&k| known[k].id)
-        .collect();
+    let removed = removed_ids(
+        korder
+            .iter()
+            .filter(|&&k| !matched[k])
+            .map(|&k| known[k].id),
+        &live,
+    );
 
     let ids = seen.iter().map(|s| assigned[&s.path]).collect();
     let added = (0..seen.len())
@@ -302,14 +315,15 @@ pub struct ContainerAssignment {
 /// path and kind together.
 ///
 /// 1. A seen container with the path and kind of a known one keeps its id.
-/// 2. A known container whose path is no longer seen (as any kind) takes
-///    its id to a new path when every known file below it, at any depth,
-///    moved (`files.moved`, rules 2 and 3 of [`assign_files`]) and all of
+/// 2. A known container other than the root whose path is no longer seen
+///    (as any kind) takes its id to a new path when every known file below
+///    it, at any depth, moved (`files.moved`, rules 2 and 3 of [`assign_files`]) and all of
 ///    them now sit at the same place below one new path: the file's path
 ///    relative to the container is unchanged. The new path must be seen
 ///    with the same kind and not yet matched. If two known containers lead
 ///    to the same new container, neither moves. A container that held no
-///    files does not move.
+///    files does not move. If a unit and a module at one old path could
+///    both move, only the unit does, so each old path gives one alias row.
 /// 3. Every remaining seen container, in (path, kind) order, gets
 ///    `NodeId::derive(path, "", kind)`, salted as in [`assign_files`] when
 ///    taken. Ids of known containers, known files and the files in `files`
@@ -346,10 +360,13 @@ pub fn assign_containers(
     let seen_keys: BTreeSet<Key> = seen.iter().map(|s| (&s.path, s.kind)).collect();
     let seen_paths: BTreeSet<&RepoPath> = seen.iter().map(|s| &s.path).collect();
     let mut assigned: BTreeMap<Key, NodeId> = BTreeMap::new();
+    let mut live: BTreeSet<NodeId> = BTreeSet::new();
 
     // Rule 1: same path and kind.
     for &key in &seen_keys {
-        if let Some(&k) = known_by_key.get(&key) {
+        if let Some(&k) = known_by_key.get(&key)
+            && live.insert(known[k].id)
+        {
             assigned.insert(key, known[k].id);
             matched[k] = true;
         }
@@ -364,28 +381,39 @@ pub fn assign_containers(
     let mut claims: BTreeMap<(RepoPath, NodeKind), Vec<usize>> = BTreeMap::new();
     for &k in &korder {
         let c = &known[k];
-        if matched[k] || seen_paths.contains(&c.path) {
+        if matched[k] || c.path.is_root() || seen_paths.contains(&c.path) {
             continue;
         }
         if let Some(target) = moved_container_path(&c.path, &kfiles, &file_moves) {
             claims.entry((target, c.kind)).or_default().push(k);
         }
     }
-    let mut moved = Vec::new();
+    // Unambiguous claims on a free target, in (old path, kind) order. Only
+    // the first per old path moves (a unit before a module), so every old
+    // path gives at most one alias row.
+    let mut wins: Vec<(usize, Key)> = Vec::new();
     for ((target, kind), ks) in &claims {
-        let [k] = ks.as_slice() else { continue };
-        let Some(&key) = seen_keys.get(&(target, *kind)) else {
-            continue;
-        };
-        if assigned.contains_key(&key) {
+        if let [k] = ks.as_slice()
+            && let Some(&key) = seen_keys.get(&(target, *kind))
+            && !assigned.contains_key(&key)
+        {
+            wins.push((*k, key));
+        }
+    }
+    wins.sort_by(|a, b| {
+        (&known[a.0].path, known[a.0].kind).cmp(&(&known[b.0].path, known[b.0].kind))
+    });
+    let mut moved: Vec<Moved> = Vec::new();
+    for (k, key) in wins {
+        if moved.last().is_some_and(|m| m.from == known[k].path) || !live.insert(known[k].id) {
             continue;
         }
-        matched[*k] = true;
-        assigned.insert(key, known[*k].id);
+        matched[k] = true;
+        assigned.insert(key, known[k].id);
         moved.push(Moved {
-            id: known[*k].id,
-            from: known[*k].path.clone(),
-            to: target.clone(),
+            id: known[k].id,
+            from: known[k].path.clone(),
+            to: key.0.clone(),
             why: MoveReason::Contents,
         });
     }
@@ -409,11 +437,13 @@ pub fn assign_containers(
     }
 
     // Rule 4: the rest is removed.
-    let removed = korder
-        .iter()
-        .filter(|&&k| !matched[k])
-        .map(|&k| known[k].id)
-        .collect();
+    let removed = removed_ids(
+        korder
+            .iter()
+            .filter(|&&k| !matched[k])
+            .map(|&k| known[k].id),
+        &live,
+    );
 
     let ids = seen.iter().map(|s| assigned[&(&s.path, s.kind)]).collect();
     let added = (0..seen.len())
@@ -431,21 +461,24 @@ pub fn assign_containers(
 
 /// The one new path every known file below `dir` moved under, keeping its
 /// path relative to `dir`; `None` if there are no such files, one did not
-/// move, or they disagree. `kfiles` is sorted.
+/// move, or they disagree. `kfiles` is sorted; `dir` is not the root.
 fn moved_container_path(
     dir: &RepoPath,
     kfiles: &[&RepoPath],
     moves: &BTreeMap<&RepoPath, &RepoPath>,
 ) -> Option<RepoPath> {
+    // Paths below `dir` all start with `dir/`, so in byte order they form
+    // one run of the sorted list.
+    let mut prefix = dir.as_bytes().to_vec();
+    prefix.push(b'/');
+    let start = kfiles.partition_point(|f| f.as_bytes() < prefix.as_slice());
+    let below = kfiles[start..]
+        .iter()
+        .take_while(|f| f.as_bytes().starts_with(&prefix));
     let mut target: Option<RepoPath> = None;
-    let below = kfiles.iter().filter(|f| f.starts_with(dir) && ***f != *dir);
     for f in below {
         let to = moves.get(f)?;
-        let rel = if dir.is_root() {
-            f.as_bytes()
-        } else {
-            &f.as_bytes()[dir.as_bytes().len() + 1..]
-        };
+        let rel = &f.as_bytes()[prefix.len()..];
         let to = to.as_bytes();
         if !to.ends_with(rel) {
             return None;
@@ -559,11 +592,11 @@ pub fn assign_symbols(
         }
     }
 
-    let removed = korder
-        .iter()
-        .filter(|&&k| !matched[k])
-        .map(|&k| known[k].0)
-        .collect();
+    let live: BTreeSet<NodeId> = assigned.values().copied().collect();
+    let removed = removed_ids(
+        korder.iter().filter(|&&k| !matched[k]).map(|&k| known[k].0),
+        &live,
+    );
     let ids = parsed.iter().map(|k| assigned[k]).collect();
     let added = (0..parsed.len())
         .filter(|&i| fresh.contains(&parsed[i]))
@@ -574,6 +607,15 @@ pub fn assign_symbols(
         added,
         removed,
     }
+}
+
+/// The ids of unmatched known entries, in their order, without repeats and
+/// without any id still held by a seen node.
+fn removed_ids(unmatched: impl Iterator<Item = NodeId>, live: &BTreeSet<NodeId>) -> Vec<NodeId> {
+    let mut out_set = BTreeSet::new();
+    unmatched
+        .filter(|id| !live.contains(id) && out_set.insert(*id))
+        .collect()
 }
 
 /// An index into an input slice as stored in the outputs. Inputs longer

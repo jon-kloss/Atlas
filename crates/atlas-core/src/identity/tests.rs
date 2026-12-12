@@ -62,8 +62,10 @@ fn moved(id: NodeId, from: &str, to: &str, why: MoveReason) -> Moved {
 }
 
 #[test]
-fn empty_content_hash_is_blake3_of_nothing() {
-    // The BLAKE3 test vector for empty input.
+fn empty_content_hash_matches_the_blake3_empty_vector() {
+    // Pinned to the published BLAKE3 test vector for empty input (checked
+    // once against the `blake3` crate 1.8.9, which this crate does not
+    // depend on). Guards the constant against edits.
     let hex: String = EMPTY_CONTENT_HASH
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -307,6 +309,22 @@ fn files_are_deterministic() {
     );
 }
 
+#[test]
+fn repeated_known_paths_or_ids_never_remove_or_share_a_live_id() {
+    let x = NodeId(5);
+    let k = [known_id(x, "a", h(1)), known_id(x, "a", h(1))];
+    let out = assign_files(&k, &[seen("a", h(1))], &[], &free);
+    assert_eq!(out.ids, vec![x]);
+    assert!(out.removed.is_empty());
+
+    // One id on two known paths: it goes to one seen path only.
+    let k = [known_id(x, "a", h(1)), known_id(x, "b", h(2))];
+    let s = [seen("a", h(1)), seen("c", h(2))];
+    let out = assign_files(&k, &s, &[rename("b", "c")], &free);
+    assert_eq!(out.ids, vec![x, d("c")]);
+    assert!(out.moved.is_empty() && out.removed.is_empty());
+}
+
 // ---- Containers ----
 
 fn kc(path: &str, kind: NodeKind) -> KnownContainer {
@@ -435,6 +453,30 @@ fn two_containers_claiming_one_target_neither_moves() {
     let out = assign_containers(&k, &[sc("c", M)], &kf, &files, &free);
     assert_eq!(out.ids, vec![cid("c", M)]);
     assert_eq!(out.removed, vec![cid("a", M), cid("b", M)]);
+}
+
+#[test]
+fn unit_and_module_at_one_old_path_give_one_alias() {
+    let kf = [known("pkg/a", h(1))];
+    let files = assign_files(&kf, &[seen("lib/pkg/a", h(1))], &[], &free);
+    let k = [kc("pkg", M), kc("pkg", U)];
+    let s = [sc("lib/pkg", M), sc("lib/pkg", U)];
+    let out = assign_containers(&k, &s, &kf, &files, &free);
+    assert_eq!(out.ids, vec![cid("lib/pkg", M), cid("pkg", U)]);
+    assert_eq!(
+        out.moved,
+        vec![moved(cid("pkg", U), "pkg", "lib/pkg", MoveReason::Contents)]
+    );
+    assert_eq!(out.removed, vec![cid("pkg", M)]);
+}
+
+#[test]
+fn root_container_never_moves() {
+    let kf = [known("a", h(1))];
+    let files = assign_files(&kf, &[seen("pkg/a", h(1))], &[], &free);
+    let out = assign_containers(&[kc("", U)], &[sc("pkg", U)], &kf, &files, &free);
+    assert_eq!(out.ids, vec![cid("pkg", U)]);
+    assert_eq!(out.removed, vec![cid("", U)]);
 }
 
 #[test]
