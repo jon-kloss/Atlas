@@ -18,6 +18,8 @@
     "e2e:update": "playwright test --update-snapshots"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "@fontsource/ibm-plex-sans": "5.3.1",
     "@tauri-apps/api": "2.13.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

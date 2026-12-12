@@ -28,6 +28,16 @@ macro_rules! setter {
 }
 
 impl SessionState {
+    /// The default state with the start-up theme (`--theme`, #126).
+    pub fn with_theme(theme: Theme) -> Self {
+        Self {
+            s: Snapshot {
+                theme,
+                ..Snapshot::default()
+            },
+        }
+    }
+
     /// The state as a snapshot with `seq` 0.
     pub fn snapshot(&self) -> &Snapshot {
         &self.s
@@ -144,5 +154,21 @@ mod tests {
             state.set_selection(None),
             Some(ApiEvent::SelectionChanged { selection: None })
         );
+    }
+
+    #[test]
+    fn starts_with_the_given_theme() {
+        let mut state = SessionState::with_theme(Theme::Blueprint);
+        assert_eq!(state.snapshot().theme, Theme::Blueprint);
+        assert_eq!(
+            state.snapshot(),
+            &Snapshot {
+                theme: Theme::Blueprint,
+                ..Snapshot::default()
+            }
+        );
+        // Setting the same theme is no change; the other one is.
+        assert_eq!(state.set_theme(Theme::Blueprint), None);
+        assert!(state.set_theme(Theme::Night).is_some());
     }
 }

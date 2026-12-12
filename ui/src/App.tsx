@@ -7,16 +7,20 @@
 //   or the inspector (#13, SDD 17.1 and 18.8).
 // The map itself is never drawn here.
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { ApiProbe } from "./ApiProbe";
 import { InputSurface } from "./input/InputSurface";
 import { type ShellConfig, inShell, reasonText, rootClasses } from "./shell";
-import { useShellConfig as useStoredShellConfig } from "./state/selectors";
+import { useActiveTheme, useShellConfig as useStoredShellConfig } from "./state/selectors";
+import { applyTheme } from "./theme";
 
 // The shell's configuration lives in the store's `local` part (#124);
 // `connect` keeps it current.
 function useShellConfig(): ShellConfig {
   const config = useStoredShellConfig();
+  // The theme: the shell's start-up choice, then every `themeChanged`.
+  const theme = useActiveTheme();
+  useLayoutEffect(() => applyTheme(theme), [theme]);
   // The page background lives on <html> and <body>, outside React's root.
   useEffect(() => {
     document.documentElement.className = rootClasses(config).join(" ");
@@ -33,13 +37,13 @@ function Overlay() {
 
       <section className="panel panel-translucent" aria-label="Translucent panel">
         <h2>Translucent panel</h2>
-        <p>Night panel colour #0F172B at 90% opacity.</p>
+        <p>Panel colour at the theme's panel opacity.</p>
         <p className="quiet">The moving city should show faintly through this panel.</p>
       </section>
 
       <section className="panel panel-opaque" aria-label="Opaque panel">
         <h2>Opaque panel</h2>
-        <p>Night panel colour #0F172B, fully opaque.</p>
+        <p>Panel colour, fully opaque.</p>
         <p className="quiet">Nothing of the city should show through this panel.</p>
       </section>
     </>

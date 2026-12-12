@@ -221,7 +221,15 @@ pub async fn set_theme<R: Runtime>(app: AppHandle<R>, theme: Theme) -> Result<()
 /// Starts the hub with the default session state, the one
 /// [`crate::session::Session::new`] starts from.
 pub fn spawn_hub() -> std::io::Result<EventHub> {
-    EventHub::spawn(Snapshot::default())
+    spawn_hub_with_theme(Theme::default())
+}
+
+/// As [`spawn_hub`], for the start-up `theme` (`--theme`, #126).
+pub fn spawn_hub_with_theme(theme: Theme) -> std::io::Result<EventHub> {
+    EventHub::spawn(Snapshot {
+        theme,
+        ..Snapshot::default()
+    })
 }
 
 #[cfg(test)]
