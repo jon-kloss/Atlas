@@ -355,6 +355,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "atlas-index"
+version = "0.0.0"
+dependencies = [
+ "atlas-core",
+ "atlas-git",
+ "atlas-graph",
+ "atlas-parse",
+ "atlas-walk",
+ "blake3",
+ "rayon",
+ "tempfile",
+]
+
+[[package]]
 name = "atlas-layout"
 version = "0.0.0"
 dependencies = [

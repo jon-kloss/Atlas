@@ -1,0 +1,52 @@
+//! What the driver reports while it runs (SDD 17.3 "Indexing": each stage is
+//! usable as it lands, a status line names the stage and a count).
+
+use atlas_core::AtlasError;
+
+use crate::IndexSummary;
+
+/// A stage of the cold index, in the order they start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Stage {
+    /// Listing, classifying and hashing files (SDD 18.2 stage 1).
+    Walk,
+    /// Writing units, modules and files to the store.
+    Write,
+    /// First-commit times from git (the data for stage 2, Place).
+    History,
+    /// Parsing files for symbols and line counts (stage 3).
+    Parse,
+}
+
+/// One event. Delivered on the thread that called [`crate::index_cold`], in
+/// order. `FilesReady` comes before any `SymbolsReady`; `OrderReady` may come
+/// before, between or after the `SymbolsReady` events; the last event is
+/// exactly one `Finished` or `Failed`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum IndexEvent {
+    StageStarted(Stage),
+    /// `done` of `total` items: files for walk, write and parse, commits for
+    /// history (whose total is not known).
+    Progress {
+        stage: Stage,
+        done: u64,
+        total: Option<u64>,
+    },
+    /// Units, modules and files are stored: enough for ground and plots.
+    FilesReady {
+        files: u64,
+        units: u64,
+    },
+    /// First-commit times are stored (`complete` false for a shallow history,
+    /// a failed walk, or no git at all, in which case nothing was stored).
+    OrderReady {
+        complete: bool,
+    },
+    /// One write batch of parse results is stored; counts are running totals.
+    SymbolsReady {
+        files: u64,
+        symbols: u64,
+    },
+    Finished(IndexSummary),
+    Failed(AtlasError),
+}
