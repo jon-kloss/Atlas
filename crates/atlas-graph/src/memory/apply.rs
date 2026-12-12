@@ -40,6 +40,13 @@ impl Graph {
         };
 
         // Validate.
+        if upserted.len() != change.upserted.len() {
+            return Err(invalid("duplicate id in upserted".into()));
+        }
+        let files: HashSet<NodeId> = change.symbols.iter().map(|(f, _)| *f).collect();
+        if files.len() != change.symbols.len() {
+            return Err(invalid("duplicate file in symbols".into()));
+        }
         for id in &change.removed {
             if self.structure_ix(*id).is_none() {
                 return Err(invalid(format!("remove of unknown node {:016x}", id.0)));
@@ -115,6 +122,13 @@ impl Graph {
         let mut structure_changed = !gone.is_empty();
         if !gone.is_empty() {
             self.remove_groups(|g| gone.binary_search(&g.file).is_ok());
+            // A block whose unit goes away is kept under its file, so a
+            // reused slot never inherits it.
+            for g in &mut self.groups {
+                if gone.binary_search(&g.unit).is_ok() {
+                    g.unit = g.file;
+                }
+            }
             let ids: HashSet<NodeId> = removed.clone();
             self.by_id.retain(|(id, _)| !ids.contains(id));
             for &ix in &gone {

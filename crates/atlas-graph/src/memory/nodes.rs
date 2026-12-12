@@ -196,7 +196,7 @@ impl Cols {
         use std::mem::size_of;
         let n = self.len();
         n * (size_of::<NodeId>()
-            + 3 * size_of::<u32>()
+            + 2 * size_of::<u32>()
             + size_of::<NodeKind>()
             + size_of::<Subkind>()
             + size_of::<Lang>()

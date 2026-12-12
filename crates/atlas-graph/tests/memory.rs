@@ -295,7 +295,7 @@ fn csr_forward_and_backward_agree() {
         for n in 0..g.structure_len() as Ix {
             let keys: Vec<_> = csr
                 .row(n)
-                .map(|i| (g.id(csr.target[i]), csr.kind[i]))
+                .map(|i| (g.id(csr.target[i]).as_i64(), csr.kind[i]))
                 .collect();
             assert!(keys.windows(2).all(|w| w[0] < w[1]), "row {n} not ordered");
         }

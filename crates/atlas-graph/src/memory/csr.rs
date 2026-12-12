@@ -83,7 +83,7 @@ impl Csr {
             if b - a > 1 {
                 order[a..b].sort_unstable_by_key(|&i| {
                     let e = &edges[i as usize];
-                    (id_of(other(e)), e.kind)
+                    (id_of(other(e)).as_i64(), e.kind)
                 });
             }
         }
