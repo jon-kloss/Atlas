@@ -112,7 +112,7 @@ impl WebMap {
     pub fn frame(&mut self, index: u32) -> Object {
         let start = now_ms();
         let camera = crate::path::camera(self.extent, self.size, index % self.frames, self.frames);
-        let select_ms = self.map.prepare(&camera);
+        let select_ms = self.map.prepare_at(&camera, start);
         let stats = self.map.draw(&camera, start).render;
         let out = Object::new();
         set(&out, "instances", stats.instances);

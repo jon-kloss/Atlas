@@ -169,6 +169,7 @@ impl M0 {
                         BatchKind::Buildings(s) => s,
                         _ => Shape::Tower,
                     },
+                    fade: b.fade,
                 }
             })
             .collect()
@@ -220,6 +221,12 @@ fn frames_match_the_m0_path_pixel_for_pixel() {
     // The same city through the worker and MapRenderer.
     let built = synthetic_scene(20_000, SEED);
     let mut map = MapRenderer::new(renderer);
+    // Without cross-fades (#112): the cameras jump, and a jump fades from
+    // the old picture.
+    map.set_lod(LodParams {
+        fade_ms: 0.0,
+        ..LodParams::default()
+    });
     for b in &built.batches {
         map.apply(b, 0.0).unwrap();
     }
@@ -706,4 +713,82 @@ fn switching_2d_and_3d_does_not_flip_the_level() {
         "level changes from single switches over 41 zooms: {switched}; \
          most over 960 ms of switching every frame: {toggled}"
     );
+}
+
+/// #102 with #112: a file saved while tiles cross-fade rebuilds one chunk;
+/// the tile tree stays the same, so the fades carry on through the update,
+/// and every frame still draws what selection planned from the new arrays.
+#[test]
+fn fades_carry_on_through_a_chunk_rebuild() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let built = synthetic_scene(120_000, SEED);
+    let mut worker = built.worker;
+    let source = built.source;
+    let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    assert!(map.snapshot().unwrap().data.chunks.len() > 1);
+    // Zoom in steadily: tiles change level and fade.
+    let mut now = 1_000.0;
+    let mut updated = false;
+    let mut faded_after = 0;
+    for i in 0..240 {
+        let t = f64::from(i) / 239.0;
+        let cam = camera(
+            DVec2::new(w * 0.5, -h * 0.5),
+            (w * 1.5) * (60.0 / (w * 1.5)).powf(t),
+            0.3,
+            0.8,
+        );
+        let frame = map.frame(&cam, now);
+        check_frame(&map, &frame, &format!("frame {i}"));
+        if updated && frame.selection.fades > 0 {
+            faded_after += 1;
+        }
+        if !updated && frame.selection.fades > 0 && i > 20 {
+            // A file saved mid-fade: one building taller.
+            let mut city = (*source.city).clone();
+            city.buildings[17].height = 39.0;
+            let new = atlas_scene::SceneSource {
+                city: Arc::new(city),
+                ..source.clone()
+            };
+            let before = map.snapshot().unwrap().data.clone();
+            for b in worker.handle(
+                SceneMsg::Update {
+                    input_version: 2,
+                    source: new,
+                    changed: vec![17],
+                    report: None,
+                    lens: None,
+                },
+                now as u64,
+            ) {
+                map.apply(&b, now).unwrap();
+            }
+            let after = &map.snapshot().unwrap().data;
+            assert_eq!(after.tiles, before.tiles, "one chunk rebuilt, same tiles");
+            assert!(
+                after
+                    .chunks
+                    .iter()
+                    .zip(&before.chunks)
+                    .any(|(a, b)| !Arc::ptr_eq(a, b)),
+                "a chunk was rebuilt"
+            );
+            // The very next frame continues the fade that was running.
+            let next = map.frame(&cam, now + 1.0);
+            check_frame(&map, &next, "right after the update");
+            assert!(next.selection.fades > 0, "the fade was cut short");
+            updated = true;
+        }
+        now += 16.0;
+    }
+    assert!(updated, "no fade to update during");
+    assert!(faded_after > 0);
 }

@@ -333,6 +333,21 @@ impl ZoomState {
     }
 }
 
+impl ZoomState {
+    /// When a switch that `probe` asks for but the minimum stay holds back
+    /// becomes possible, ms; `None` when no switch is due or none is held.
+    /// A render loop that stops drawing on a still camera keeps going until
+    /// then, so the level does not stay stale until the next input.
+    #[must_use]
+    pub fn held_until(&self, probe: &ZoomProbe, min_dwell_ms: f64) -> Option<f64> {
+        let changed = self.changed_at?;
+        if min_dwell_ms <= 0.0 || next_level(self.level, probe).max(self.floor) == self.level {
+            return None;
+        }
+        Some(changed + min_dwell_ms)
+    }
+}
+
 /// Drawn width of a building on a plot of side `footprint` cells.
 fn drawn(footprint: f32) -> f64 {
     f64::from(footprint) * (1.0 - 2.0 * f64::from(PLOT_INSET))
