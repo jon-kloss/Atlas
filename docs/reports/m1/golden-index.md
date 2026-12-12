@@ -26,14 +26,14 @@ atlas index <repo> --check-golden <name> [--golden-dir testdata/golden]
 
 ## Test repositories as checked
 
-Pinned commits are those of `testdata/repos.toml`, fetched with `atlas-testrepos fetch` at history depth 2500 (the manifest default). The dump holds first-commit times, so the digest depends on that depth: a shallower fetch gives a different digest. `atlas-testrepos` now sets `core.autocrlf=false` in each checkout, so a global setting cannot change file bytes.
+Pinned commits are those of `testdata/repos.toml`, fetched with `atlas-testrepos fetch` at history depth 2500 (the manifest default). The dump holds first-commit times, so the digest depends on that depth: a shallower fetch gives a different digest and `--check-golden` then lists many changed paths that are not extraction changes (the summary does not record the depth). `atlas-testrepos` now sets `core.autocrlf=false` in each checkout, so a global setting cannot change file bytes.
 
 | Repository | Files | Units | Symbols | Problem files | Generated / minified / symlink |
 | --- | ---: | ---: | ---: | --- | --- |
 | tokio | 886 | 12 | 9,583 | 1 no grammar | 0 / 0 / 0 |
 | django | 7,016 | 1 | 45,426 | 1,440 no grammar, 3 syntax errors | 2 / 2 / 4 |
 | excalidraw | 1,116 | 8 | 3,656 | 88 no grammar, 1 syntax errors | 28 / 0 / 0 |
-| ripgrep | 231 | 11 | 3,557 | none listed in the summary beyond the generated files | 2 / 0 / 0 |
+| ripgrep | 231 | 11 | 3,557 | 51 no grammar | 2 / 0 / 0 |
 
 Case-colliding paths: none in the four repositories (checked with `git ls-files`).
 

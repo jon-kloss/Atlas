@@ -164,6 +164,11 @@ pub fn run(args: &IndexArgs) -> ExitCode {
 
 /// The commit the repository is at, as 40 hex characters.
 fn head_commit(root: &Path) -> Option<String> {
+    // Only a repository rooted at the indexed folder: a plain folder inside
+    // some other checkout must not pin that checkout's commit.
+    if !root.join(".git").exists() {
+        return None;
+    }
     let info = atlas_git::open(root).ok()??.info().ok()?;
     info.head
         .map(|h| h.iter().map(|b| format!("{b:02x}")).collect())
