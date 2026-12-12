@@ -48,6 +48,27 @@ fn with_annexes(seed: u64) -> (ContainerIn, LiveLayout) {
         module_mut(&mut t, m).unwrap().files.push(f);
     }
     assert!(live.annexes().1 > 0, "the test needs annexes");
+    // Growth that cannot happen in place leaves held files (rule 3).
+    fn files(t: &ContainerIn, out: &mut Vec<NodeId>) {
+        out.extend(t.files.iter().map(|f| f.id));
+        t.children.iter().for_each(|c| files(c, out));
+    }
+    fn set(t: &mut ContainerIn, id: NodeId, m: Measure) {
+        t.files
+            .iter_mut()
+            .filter(|f| f.id == id)
+            .for_each(|f| f.measure = m);
+        t.children.iter_mut().for_each(|c| set(c, id, m));
+    }
+    let mut all = Vec::new();
+    files(&t, &mut all);
+    for _ in 0..600 {
+        let id = all[rng.below(all.len() as u64) as usize];
+        let m = Measure::Lines(400 + rng.below(3000) as u32);
+        live.apply(&[Change::Measure(id, m)]).expect("measured");
+        set(&mut t, id, m);
+    }
+    assert!(live.held_count() > 0, "the test needs held files");
     (t, live)
 }
 
