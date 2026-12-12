@@ -27,6 +27,10 @@ fn main() -> std::process::ExitCode {
     for e in r.errors.iter().take(10) {
         eprintln!("error: {:?}: {}", e.path, e.message);
     }
+    for p in &r.config_problems {
+        let at = p.line.map(|l| format!("line {l}: ")).unwrap_or_default();
+        eprintln!("atlas.toml {:?}: {at}{}", p.severity, p.message);
+    }
     if s.errors > 0 && s.files == 0 {
         return std::process::ExitCode::FAILURE;
     }

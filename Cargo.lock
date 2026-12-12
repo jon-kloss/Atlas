@@ -386,6 +386,7 @@ dependencies = [
  "blake3",
  "ignore",
  "tempfile",
+ "toml",
 ]
 
 [[package]]
