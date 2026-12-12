@@ -133,7 +133,7 @@ You are the only session that talks to Jon, assigns work and merges.
 **Sessions you create**
 
 - **Implementation sessions.** One story each, on the model named by the story's label. Each starts with a clean context and works in its own git worktree. Start every ready story whose blockers are merged; there is no fixed cap (decision 0032). Two stories share an area only when both are `parallel-safe` or they touch different parts of it, and each is told what the other edits; stories that rewrite the same module, or edit `crates/atlas-app/src/shell.rs`, run one at a time.
-- **One functional test session.** Tests the latest `main` after merges.
+- **One functional test session.** Tests the latest `main` after merges. A fresh one after about every three merges (decision 0033). CI also runs the automated functional suites with screenshots on every merge (#203, #204); the test session does the exploring a script cannot.
 
 Use whatever your environment provides for sub-sessions. What matters is the contract: clean context per story, isolated worktree, and messages back to you.
 
@@ -254,5 +254,6 @@ Jon's later instructions on how the work should run. Each one adds to or overrid
 | 2026-12-11 | **Quiet sessions.** Nobody reads a sub-session's working output, so sessions do not narrate. The merge keeper reports only a one-line READY or a problem that needs the orchestrator; bug-fix sessions report only a scope change, a blocker, or a six-line completion; story and test reports carry the facts needed to review and merge, without padding. What was not verified and any failure are always reported | Sections 7, 8, 9, 10 | 0022 |
 | 2026-12-11 | **No session ever asks Jon for permission.** Sessions must run without approval prompts. Found cause of the first prompts: the bug session ran on Haiku, where the call that messages the orchestrator was held for approval; Sonnet and Opus sessions sent the same call without a prompt. So: no session runs on Haiku; `model:haiku` work runs on Sonnet. The orchestrator does not rely on a session's message alone: it also reads a finished session's last report from its events, so a held message cannot stall work. If any prompt appears again, the orchestrator finds the cause and removes it | Sections 7, 11 | 0019, `docs/plan/STATUS.md` |
 | 2026-12-12 | **More work in parallel.** Jon finds implementation slow and wants as much run in parallel as is safe. The cap of three story sessions is dropped: every ready story starts, with the same-area and `shell.rs` rules kept, and bugs in different crates may be fixed at the same time | Section 7 | 0032 |
+| 2026-12-12 | **Automated functional verification.** Every merge is checked by automated functional tests in CI that keep screenshots (map screenshot suite #203, Playwright for the web layer #204); test sessions run after about every three merges (decision 0033). |
 
 The briefs in sections 8 and 9 are given to sessions with these additions: the session is told that nobody is watching it, that it must message the orchestrator instead of waiting for a person, and that the merge keeper may push a merge of `main` to its branch.
