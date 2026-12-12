@@ -113,6 +113,14 @@ impl WalkRules {
         (rules, probs)
     }
 
+    /// The rules for the same root and `skip_dirs` with `atlas.toml` read
+    /// again from disk (after it changed). Problems are dropped: the walk
+    /// reports them.
+    pub fn reloaded(&self) -> WalkRules {
+        let (config, _) = crate::config::load_config(&self.root);
+        WalkRules::new(&self.root, &self.skip_dirs, &config).0
+    }
+
     /// True if `rel` (relative to the root, not the root itself) is left out.
     pub fn is_pruned(&self, rel: &Path, is_dir: bool) -> bool {
         let name = rel.file_name().unwrap_or_default();

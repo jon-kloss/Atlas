@@ -107,6 +107,8 @@ impl Progress {
                 }
             }
             IndexEvent::Finished(_) | IndexEvent::Failed(_) => self.end_line(),
+            // Only a watching session sends these; the command does not watch.
+            IndexEvent::Updating { .. } | IndexEvent::Changed(_) => {}
         }
     }
 }

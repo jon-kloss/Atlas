@@ -3,7 +3,7 @@
 
 use atlas_core::AtlasError;
 
-use crate::IndexSummary;
+use crate::{GraphChange, IndexSummary};
 
 /// A stage of the cold index, in the order they start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,4 +51,12 @@ pub enum IndexEvent {
     },
     Finished(IndexSummary),
     Failed(AtlasError),
+    /// An [`crate::IndexSession`] started an update for a watcher batch
+    /// naming `files` paths (story #82).
+    Updating {
+        files: u64,
+    },
+    /// An update is stored and applied to the session's in-memory graph.
+    /// Only sent when something changed.
+    Changed(GraphChange),
 }
