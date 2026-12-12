@@ -39,6 +39,7 @@ crates/
   atlas-adapt         framework adapters
   atlas-git           history, blame, churn, renames
   atlas-graph         SQLite store and graph queries
+  atlas-index         cold index pipeline: walk, units, parse, store, progress events
   atlas-layout        grid packing, rules for change, lock file, ground tiles
   atlas-scene         graph + layout + lens -> instance buffers, labels, ribbons
   atlas-render        wgpu renderer
@@ -90,6 +91,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Zoom probe timing | `cargo test --release -p atlas-scene --test zoom -- --ignored --nocapture` (cost of the zoom-level probe per frame over the scripted path on 1,000,000 buildings) | yes |
 | Floor table size | `cargo test --release -p atlas-scene --test floors -- --ignored --nocapture` (floor strip table size and build time at 1,000,000 files) | yes |
 | Graph memory measurements | `cargo test --release -p atlas-graph --test memory -- --ignored --nocapture --test-threads=1` (load time and heap of the in-memory graph at 100,000 and 1,000,000 files) | yes |
+| Cold index | `cargo run --release -p atlas-index --example index -- <folder> [--threads N] [--store FILE] [--dump FILE]` (walks, finds units, counts lines, extracts symbols and writes the graph store; prints stage timings, store row counts, index size against source size and peak memory; `--dump` writes the deterministic text dump) | yes |
 | Symbol outline | `cargo run --release -p atlas-parse --example symbols -- <file-or-folder> [--threads N]` (outline of one file, or extraction totals for a folder) | yes |
 | Highlight a file | `cargo run --release -p atlas-parse --example highlight -- <file>` (highlight class counts and timing for one file; reports the skip reason for files over the limits) | yes |
 | Line counts over test repos | `cargo test --release -p atlas-parse --test lines -- --ignored --nocapture` with `ATLAS_TEST_REPOS` set (checks total = blank + comment + code on tokio, django and excalidraw, and extraction time with and without counting) | yes |
