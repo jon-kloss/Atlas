@@ -335,6 +335,8 @@ pub struct OpenRepo {
     held: Option<RepoUpdate>,
     lens: LensId,
     theme: atlas_api::Theme,
+    /// The repository thread ended on its own (a panic): reported once.
+    dead: bool,
     /// The last open's timing, for the status area.
     pub timing: Option<OpenTiming>,
 }
@@ -352,6 +354,7 @@ impl OpenRepo {
             held: None,
             lens,
             theme,
+            dead: false,
             timing: None,
         })
     }
@@ -383,7 +386,24 @@ impl OpenRepo {
                 Some(u) => u,
                 None => match self.rx.try_recv() {
                     Ok(u) => u,
-                    Err(TryRecvError::Empty | TryRecvError::Disconnected) => return any,
+                    Err(TryRecvError::Empty) => return any,
+                    Err(TryRecvError::Disconnected) => {
+                        // The session holds a sender until it is dropped, so
+                        // only a thread that died gets here.
+                        if !self.dead {
+                            self.dead = true;
+                            apply(RepoUpdate::Index(IndexState {
+                                phase: atlas_api::IndexPhase::Error,
+                                error: Some(atlas_api::IndexError {
+                                    message: "the repository thread stopped unexpectedly".into(),
+                                    log_path: None,
+                                }),
+                                ..IndexState::default()
+                            }));
+                            return true;
+                        }
+                        return any;
+                    }
                 },
             };
             let bytes = next.scene_bytes();

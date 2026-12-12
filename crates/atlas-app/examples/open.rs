@@ -24,7 +24,13 @@ fn main() {
     let mut times = 2u32;
     while let Some(a) = args.next() {
         match a.to_str() {
-            Some("--cache") => cache = args.next().map(PathBuf::from),
+            Some("--cache") => {
+                cache = Some(
+                    args.next()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| fail("--cache needs a folder")),
+                );
+            }
             Some("--times") => {
                 times = args
                     .next()

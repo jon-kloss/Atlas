@@ -510,6 +510,7 @@ fn the_frame_budget_spreads_large_scenes() {
         held: None,
         lens: LensId::Structure,
         theme: atlas_api::Theme::Night,
+        dead: false,
         timing: None,
     };
     let mut n = 0;
@@ -520,5 +521,16 @@ fn the_frame_budget_spreads_large_scenes() {
     repo.drain(|_| n += 1);
     assert_eq!(n, 3);
     assert!(!repo.backlog());
+    // The thread that sends is gone without a shutdown (a panic): the
+    // interface is told once, and is not left on "indexing".
+    drop(tx);
+    let mut got = Vec::new();
+    repo.drain(|u| got.push(u));
+    repo.drain(|u| got.push(u));
+    assert_eq!(got.len(), 1);
+    let RepoUpdate::Index(s) = &got[0] else {
+        panic!("an index state");
+    };
+    assert_eq!(s.phase, IndexPhase::Error);
     repo.session.shutdown(SHUTDOWN_LIMIT);
 }

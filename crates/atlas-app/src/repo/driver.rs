@@ -408,31 +408,33 @@ impl State {
         if self.run.as_ref().is_none_or(|r| r.id != id) {
             return;
         }
-        let run = self.run.take().expect("checked above");
-        let session = self.index.as_mut().expect("a run has a session");
+        let Some(run) = self.run.take() else {
+            return;
+        };
+        let Some(session) = self.index.as_mut() else {
+            return;
+        };
+        let wanted_again = self.rebuild_after;
         match result {
-            Ok(summary) => {
-                if let Err(e) = session.finish_rebuild(store) {
-                    return self.fail(&e, "could not store the index");
+            Ok(summary) => match session.finish_rebuild(store) {
+                Err(e) => self.fail(&e, "could not store the index"),
+                Ok(()) => {
+                    if let Err(e) = self.finish(run, &summary) {
+                        self.fail(&e, "could not show the index");
+                    }
                 }
-                if let Err(e) = self.finish(run, &summary) {
-                    self.fail(&e, "could not show the index");
-                }
-            }
+            },
             Err(e) => {
                 drop(store);
                 session.abandon_rebuild();
-                if self.rebuild_after {
-                    self.rebuild_after = false;
-                    return self.cold();
+                // A cancel for a rebuild, or for shutdown, is not an error.
+                if !(is_cancelled(&e) && (wanted_again || self.stopping())) {
+                    self.fail(&e, "indexing stopped");
                 }
-                if is_cancelled(&e) && self.stopping() {
-                    return;
-                }
-                self.fail(&e, "indexing stopped");
             }
         }
-        if self.rebuild_after {
+        // A rebuild asked for during the run starts now, whatever the run did.
+        if self.rebuild_after && !self.stopping() {
             self.rebuild_after = false;
             self.cold();
         }

@@ -56,6 +56,8 @@ impl MainThreadState {
             handle.manage(provider);
             self.repo.paths = Some(paths);
         }
+        // A failed start leaves no repository open, so the interface can
+        // open one again.
         let failed = |m: String| IndexState {
             phase: IndexPhase::Error,
             error: Some(IndexError {
@@ -68,6 +70,8 @@ impl MainThreadState {
             Ok(c) => c,
             Err(e) => {
                 self.session.set_index(failed(e.to_string()));
+                self.session.set_repo(None);
+                self.repo.info = None;
                 return;
             }
         };

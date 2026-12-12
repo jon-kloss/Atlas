@@ -281,22 +281,29 @@ impl Options {
     /// valid UTF-8 can only be the folder (SDD 21: paths are bytes), so it
     /// is taken as the folder unchanged.
     pub fn parse_os(args: Vec<std::ffi::OsString>) -> Result<Self, String> {
+        // The raw argument is parsed as a placeholder; it must land as the
+        // folder, not as some flag's value.
+        const RAW: &str = "\u{0}atlas-raw-folder";
         let mut raw = None;
         let mut text = Vec::with_capacity(args.len());
         for a in args {
             match a.into_string() {
                 Ok(s) => text.push(s),
-                Err(os) if raw.is_none() => raw = Some(PathBuf::from(os)),
+                Err(os) if raw.is_none() => {
+                    raw = Some(PathBuf::from(os));
+                    text.push(RAW.to_owned());
+                }
                 Err(_) => return Err("more than one folder given: open one at a time".into()),
             }
         }
         let mut options = Self::parse(text)?;
         if let Some(path) = raw {
-            if options.repo.is_some() {
-                return Err("more than one folder given: open one at a time".into());
+            if options.repo.as_deref() != Some(std::path::Path::new(RAW)) {
+                return Err(
+                    "an argument that is not valid UTF-8 is accepted only as the folder".into(),
+                );
             }
             options.repo = Some(path);
-            check_repo(&options)?;
         }
         Ok(options)
     }
@@ -1054,6 +1061,17 @@ mod tests {
         assert_eq!(o.repo, Some(PathBuf::from(raw.clone())));
         assert!(o.no_map);
         assert!(Options::parse_os(vec![raw.clone(), OsString::from("x")]).is_err());
+        // Never a flag's value.
+        let e = Options::parse_os(vec![
+            OsString::from("--bench"),
+            OsString::from("input"),
+            OsString::from("--host-label"),
+            OsString::from("m"),
+            OsString::from("--out"),
+            raw.clone(),
+        ])
+        .unwrap_err();
+        assert!(e.contains("only as the folder"), "{e}");
         assert!(
             Options::parse_os(vec![
                 raw,
