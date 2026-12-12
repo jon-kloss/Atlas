@@ -274,6 +274,19 @@ export type Snapshot = {
 	lowPower: boolean,
 };
 
+/**  Metadata of a `Spans` frame. */
+export type SpansMeta = {
+	/**  Rows in the payload. */
+	count: number,
+	/**
+	 *  Why there are no spans although the language has a grammar (a size
+	 *  limit, deep nesting, a stopped request). `None` otherwise.
+	 */
+	skipped?: string | null,
+	/**  Names of the classes, indexed by a row's `class` byte. */
+	classNames: string[],
+};
+
 /**  The colour theme of the map and panels. */
 export type Theme = "night" | "blueprint";
 

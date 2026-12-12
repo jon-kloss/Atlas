@@ -12,26 +12,38 @@
 //! - A lens switch writes the new lens set into the slot not shown and
 //!   tells the renderer to blend toward it. A second switch during the
 //!   400 ms blend waits for the blend to end (latest switch wins).
-//! - An update rebuilds the scene for the new input, replaces only the
-//!   arrays whose bytes changed (length and FNV-1a checksum), and marks the
-//!   changed files [`BuildingFlags::UPDATING`] for 400 ms. Both lens slots
-//!   get the new values, so changed heights snap; the pulse shows the
-//!   change.
+//! - An update finds the anchor chunks whose files changed (a per-file
+//!   compare of the old and new input), rebuilds only those chunks and the
+//!   lens values of the chunks whose files or values changed (#102),
+//!   replaces only the arrays whose bytes changed (length and FNV-1a
+//!   checksum), and marks the changed files [`BuildingFlags::UPDATING`] for
+//!   400 ms. Both lens slots get the new values, so changed heights snap;
+//!   the pulse shows the change. A city that outgrows its root square, or
+//!   whose containers change in structure, is built again whole; so is
+//!   every lens value when a change moves a lens's 99th percentile. Adding
+//!   or removing a file shifts the index (pick id) of every later file, so
+//!   every chunk holding one is rebuilt.
 //! - Inputs carry a version; an input older than the last one built is
 //!   stale and dropped, so batch versions only rise.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use atlas_layout::{BatchReport, City, TileTree};
+use atlas_layout::{BatchReport, City, Container};
 
-use crate::data::{BlockRecord, BuildingRecord, FLAT_HEIGHT, SceneData, shape_height};
-use crate::diff::{ARRAY_COUNT, ArrayId, DiffBatch, SceneDiff, SceneSnapshot, SceneStage, Slot};
+use crate::data::{
+    BlockRecord, BuildingRecord, FLAT_HEIGHT, Grid, SceneData, TOP_CHUNK, shape_height,
+};
+use crate::diff::{ArrayId, ArrayKind, DiffBatch, SceneDiff, SceneSnapshot, SceneStage, Slot};
 use crate::input::{BuildingFlags, FileIn, SceneInput, Shape};
 use crate::lens::{
-    ColourSource, LensError, LensId, LensPlan, LensSet, LensValues, ThemeRamps, build_lens_set,
-    unit_colour_index, unit_colour_table,
+    ColourSource, LensError, LensId, LensPlan, LensSet, LensValues, Reuse, ThemeRamps,
+    rebuild_lens_set, unit_colour_index, unit_colour_table,
 };
-use crate::record::{BUILDING_RECORD_BYTES, LENS_ENTRY_BYTES, fnv1a, put_block, put_building};
+use crate::paged::Paged;
+use crate::record::{
+    BLOCK_RECORD_BYTES, BUILDING_RECORD_BYTES, LENS_ENTRY_BYTES, put_block, put_building,
+};
 
 /// How long changed buildings pulse, ms (SDD 4.4: data changes over 400 ms).
 pub const PULSE_MS: u64 = 400;
@@ -164,12 +176,97 @@ pub struct SceneWorker {
     pending: Option<LensInput>,
     /// Per file: pulsing. Empty when nothing pulses.
     updating: Vec<bool>,
+    /// The files pulsing, as a list.
+    pulsing: Vec<u32>,
     pulse_end: Option<u64>,
     /// Per file: floor strip reference. Empty when none.
     strips: Vec<u32>,
-    /// Length and checksum of what the consumer holds, per array.
-    sums: [Option<(usize, u64)>; ARRAY_COUNT],
+    /// Length and checksum of every chunk array the consumer holds; `None`
+    /// when held but changed since (by writes or lens sets).
+    sums: BTreeMap<ArrayId, Option<(usize, u64)>>,
+    /// The bytes the consumer holds of every array of the top (plates and
+    /// blocks above the anchor depth), kept up to date with every batch, so
+    /// an update sends only the records that changed: the root's blocks
+    /// alone are one per module.
+    top_held: BTreeMap<ArrayKind, Vec<u8>>,
+    /// What `top_held` was last encoded from: an update then encodes only
+    /// the pages of the top that changed since.
+    top_basis: Option<TopBasis>,
+    /// Top arrays the consumer may hold from an earlier build, with
+    /// unknown bytes: the next diff replaces or frees them.
+    top_stale: BTreeSet<ArrayKind>,
     last_error: Option<LensError>,
+    /// What the last update did, for measurement.
+    last_update: UpdateStats,
+}
+
+/// The 99th percentiles (height, colour) a lens set may keep.
+type Percentiles = Option<(f32, f32)>;
+
+/// The state the consumer's top arrays were last encoded from.
+#[derive(Debug)]
+struct TopBasis {
+    data: Arc<SceneData>,
+    slots: [Option<Arc<LensSet>>; 2],
+    stage: Option<SceneStage>,
+}
+
+/// A checksum of an array's bytes: FNV-1a over 64-bit words (the tail
+/// bytes one by one). Only compared with itself, so the word form is free
+/// to differ from [`crate::record::fnv1a`]; it is eight times fewer steps.
+fn checksum(bytes: &[u8]) -> u64 {
+    const PRIME: u64 = 0x0000_0100_0000_01B3;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let (words, tail) = bytes.as_chunks::<8>();
+    for w in words {
+        h ^= u64::from_le_bytes(*w);
+        h = h.wrapping_mul(PRIME);
+    }
+    for &b in tail {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(PRIME);
+    }
+    h
+}
+
+/// Index of a top block kind in [`crate::TopBlocks::records`].
+fn top_kind(kind: ArrayKind) -> Option<usize> {
+    match kind {
+        ArrayKind::ModuleBlocks => Some(0),
+        ArrayKind::DistrictBlocks => Some(1),
+        ArrayKind::RegionBlocks => Some(2),
+        _ => None,
+    }
+}
+
+/// Sorted, joined ranges.
+fn join(mut v: Vec<std::ops::Range<usize>>) -> Vec<std::ops::Range<usize>> {
+    v.sort_unstable_by_key(|r| r.start);
+    let mut out: Vec<std::ops::Range<usize>> = Vec::with_capacity(v.len());
+    for r in v {
+        match out.last_mut() {
+            Some(l) if r.start <= l.end => l.end = l.end.max(r.end),
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
+/// What one [`SceneMsg::Update`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UpdateStats {
+    /// Chunks after the update.
+    pub chunks: u32,
+    /// Chunks whose buildings were rebuilt.
+    pub rebuilt: u32,
+    /// Chunks whose arrays were encoded again (rebuilt, new lens values,
+    /// pulse or floor strips).
+    pub encoded: u32,
+    /// The whole scene was built again: the city outgrew its root square,
+    /// or its containers changed in structure.
+    pub full: bool,
+    /// Bytes of the `Replace` and `Write` diffs emitted: what is uploaded.
+    pub replaced_bytes: u64,
 }
 
 /// How records are written at a stage.
@@ -182,13 +279,95 @@ struct Look<'a> {
     strips: &'a [u32],
 }
 
+/// A plain or a paged sequence.
+#[derive(Clone, Copy)]
+enum Seq<'a, T: Clone> {
+    Slice(&'a [T]),
+    Paged(&'a Paged<T>),
+}
+
+impl<'a, T: Clone> Seq<'a, T> {
+    fn len(self) -> usize {
+        match self {
+            Seq::Slice(s) => s.len(),
+            Seq::Paged(p) => p.len(),
+        }
+    }
+
+    fn get(self, i: usize) -> Option<&'a T> {
+        match self {
+            Seq::Slice(s) => s.get(i),
+            Seq::Paged(p) => p.get(i),
+        }
+    }
+
+    fn each(self, range: std::ops::Range<usize>, mut f: impl FnMut(usize, &T)) {
+        let start = range.start;
+        match self {
+            Seq::Slice(s) => s[range]
+                .iter()
+                .enumerate()
+                .for_each(|(i, r)| f(start + i, r)),
+            Seq::Paged(p) => p
+                .range(range)
+                .enumerate()
+                .for_each(|(i, r)| f(start + i, r)),
+        }
+    }
+}
+
+/// The lens values of one array in each slot.
+#[derive(Clone, Copy)]
+enum SlotVals<'a> {
+    /// The city's own values.
+    Own,
+    Values(Seq<'a, (f32, u32)>),
+}
+
+impl SlotVals<'_> {
+    fn get(self, i: usize, own: (f32, u32)) -> (f32, u32) {
+        match self {
+            SlotVals::Own => own,
+            SlotVals::Values(v) => v.get(i).copied().unwrap_or(own),
+        }
+    }
+}
+
+/// The lens entries of `array` in `set`, or `None` for a plate array or a
+/// chunk the set does not have.
+fn lens_entries(set: &LensSet, array: ArrayId) -> Option<Seq<'_, (f32, u32)>> {
+    if array.chunk == TOP_CHUNK {
+        return match array.kind {
+            ArrayKind::ModuleBlocks => Some(Seq::Paged(&set.top.module_blocks)),
+            ArrayKind::DistrictBlocks => Some(Seq::Paged(&set.top.district_blocks)),
+            ArrayKind::RegionBlocks => Some(Seq::Paged(&set.top.region_blocks)),
+            _ => None,
+        };
+    }
+    let c = set.chunk(array.chunk)?;
+    Some(Seq::Slice(match array.kind {
+        ArrayKind::Buildings(s) => &c.buildings[s.index()],
+        ArrayKind::ModuleBlocks => &c.module_blocks,
+        ArrayKind::DistrictBlocks => &c.district_blocks,
+        ArrayKind::RegionBlocks => &c.region_blocks,
+        _ => return None,
+    }))
+}
+
 impl Look<'_> {
     fn unit_colour(&self, file: u32) -> u32 {
         let u = self.files.get(file as usize).map_or(0, |f| f.unit);
         self.unit_colours[unit_colour_index(u)]
     }
 
-    fn building(&self, out: &mut Vec<u8>, shape: usize, i: usize, r: &BuildingRecord) {
+    fn vals(&self, array: ArrayId) -> [SlotVals<'_>; 2] {
+        self.slots.map(|s| match s {
+            None => SlotVals::Own,
+            Some(set) => lens_entries(set, array).map_or(SlotVals::Own, SlotVals::Values),
+        })
+    }
+
+    fn building(&self, out: &mut Vec<u8>, vals: [SlotVals<'_>; 2], i: usize, r: &BuildingRecord) {
         let (a, b) = match self.stage {
             SceneStage::Ground | SceneStage::Plots => {
                 let v = (r.height.min(FLAT_HEIGHT), self.unit_colour(r.file));
@@ -200,9 +379,8 @@ impl Look<'_> {
                 (v, v)
             }
             SceneStage::Measured => {
-                let of =
-                    |s: Option<&LensSet>| s.map_or((r.height, r.color), |s| s.buildings[shape][i]);
-                (of(self.slots[0]), of(self.slots[1]))
+                let own = (r.height, r.color);
+                (vals[0].get(i, own), vals[1].get(i, own))
             }
         };
         let f = r.file as usize;
@@ -214,9 +392,16 @@ impl Look<'_> {
         put_building(out, r, a, b, flags, strip);
     }
 
-    fn block(&self, out: &mut Vec<u8>, array: ArrayId, i: usize, r: &BlockRecord) {
-        let (a, b) = match (self.stage, array) {
-            (_, ArrayId::DistrictPlates | ArrayId::ModulePlates | ArrayId::RegionPlates) => {
+    fn block(
+        &self,
+        out: &mut Vec<u8>,
+        kind: ArrayKind,
+        vals: [SlotVals<'_>; 2],
+        i: usize,
+        r: &BlockRecord,
+    ) {
+        let (a, b) = match (self.stage, kind) {
+            (_, ArrayKind::DistrictPlates | ArrayKind::ModulePlates | ArrayKind::RegionPlates) => {
                 ((r.height, r.color), (r.height, r.color))
             }
             (SceneStage::Ground | SceneStage::Plots, _) => {
@@ -228,62 +413,79 @@ impl Look<'_> {
                 (v, v)
             }
             (SceneStage::Measured, _) => {
-                let of = |s: Option<&LensSet>| {
-                    s.map_or((r.height, r.color), |s| match array {
-                        ArrayId::ModuleBlocks => s.module_blocks[i],
-                        ArrayId::RegionBlocks => s.region_blocks[i],
-                        _ => s.district_blocks[i],
-                    })
-                };
-                (of(self.slots[0]), of(self.slots[1]))
+                let own = (r.height, r.color);
+                (vals[0].get(i, own), vals[1].get(i, own))
             }
         };
         put_block(out, r, a, b);
     }
 
     fn encode(&self, data: &SceneData, array: ArrayId) -> Vec<u8> {
-        let mut out = Vec::with_capacity(record_count(data, array) * array.record_bytes());
-        match array {
-            ArrayId::Buildings(s) => {
-                for (i, r) in data.buildings[s.index()].iter().enumerate() {
-                    self.building(&mut out, s.index(), i, r);
+        let vals = self.vals(array);
+        match array.kind {
+            ArrayKind::Buildings(s) => {
+                let Some(c) = data.chunk_index(array.chunk) else {
+                    return Vec::new();
+                };
+                let recs = &data.chunks[c].buildings[s.index()];
+                let mut out = Vec::with_capacity(recs.len() * BUILDING_RECORD_BYTES);
+                for (i, r) in recs.iter().enumerate() {
+                    self.building(&mut out, vals, i, r);
                 }
+                out
             }
             _ => {
-                for (i, r) in blocks_of(data, array).iter().enumerate() {
-                    self.block(&mut out, array, i, r);
-                }
+                let recs = blocks_of(data, array);
+                self.encode_blocks(array, vals, recs, 0..recs.len())
             }
         }
+    }
+
+    /// Block records `range` of a block or plate array.
+    fn encode_blocks(
+        &self,
+        array: ArrayId,
+        vals: [SlotVals<'_>; 2],
+        recs: Seq<'_, BlockRecord>,
+        range: std::ops::Range<usize>,
+    ) -> Vec<u8> {
+        let mut out = Vec::with_capacity(range.len() * BLOCK_RECORD_BYTES);
+        recs.each(range, |i, r| self.block(&mut out, array.kind, vals, i, r));
         out
     }
 }
 
-fn blocks_of(data: &SceneData, array: ArrayId) -> &[BlockRecord] {
-    match array {
-        ArrayId::ModuleBlocks => &data.module_blocks,
-        ArrayId::DistrictBlocks => &data.district_blocks,
-        ArrayId::DistrictPlates => &data.district_plates,
-        ArrayId::ModulePlates => &data.module_plates,
-        ArrayId::RegionBlocks => &data.region_blocks,
-        ArrayId::RegionPlates => &data.region_plates,
-        ArrayId::Buildings(_) => &[],
+/// The block records of a block or plate array.
+fn blocks_of(data: &SceneData, array: ArrayId) -> Seq<'_, BlockRecord> {
+    if array.chunk == TOP_CHUNK {
+        return match array.kind {
+            ArrayKind::ModuleBlocks => Seq::Paged(&data.top.module_blocks),
+            ArrayKind::DistrictBlocks => Seq::Paged(&data.top.district_blocks),
+            ArrayKind::RegionBlocks => Seq::Paged(&data.top.region_blocks),
+            ArrayKind::DistrictPlates => Seq::Slice(&data.district_plates),
+            ArrayKind::ModulePlates => Seq::Slice(&data.module_plates),
+            ArrayKind::RegionPlates => Seq::Slice(&data.region_plates),
+            ArrayKind::Buildings(_) => Seq::Slice(&[]),
+        };
     }
+    let Some(c) = data.chunk_index(array.chunk) else {
+        return Seq::Slice(&[]);
+    };
+    let c = &data.chunks[c];
+    Seq::Slice(match array.kind {
+        ArrayKind::ModuleBlocks => &c.module_blocks,
+        ArrayKind::DistrictBlocks => &c.district_blocks,
+        ArrayKind::RegionBlocks => &c.region_blocks,
+        _ => &[],
+    })
 }
 
-fn record_count(data: &SceneData, array: ArrayId) -> usize {
-    match array {
-        ArrayId::Buildings(s) => data.buildings[s.index()].len(),
-        _ => blocks_of(data, array).len(),
-    }
-}
-
-/// The bytes of every array of `data` with lens slots `slots` (`None`: the
-/// city's own values), by [`ArrayId::index`]: what a consumer holds after a
-/// build with no pulse and no floor strips. The reference the diff streams
-/// are tested against.
+/// The bytes of every non-empty array of `data` with lens slots `slots`
+/// (`None`: the city's own values): what a consumer holds after a build
+/// with no pulse and no floor strips. The reference the diff streams are
+/// tested against.
 #[must_use]
-pub fn encode_scene(data: &SceneData, slots: [Option<&LensSet>; 2]) -> [Vec<u8>; ARRAY_COUNT] {
+pub fn encode_scene(data: &SceneData, slots: [Option<&LensSet>; 2]) -> BTreeMap<ArrayId, Vec<u8>> {
     let look = Look {
         stage: SceneStage::Measured,
         slots,
@@ -292,48 +494,229 @@ pub fn encode_scene(data: &SceneData, slots: [Option<&LensSet>; 2]) -> [Vec<u8>;
         updating: &[],
         strips: &[],
     };
-    std::array::from_fn(|i| look.encode(data, ArrayId::ALL[i]))
+    ArrayId::all(data)
+        .into_iter()
+        .map(|a| (a, look.encode(data, a)))
+        .filter(|(_, b)| !b.is_empty())
+        .collect()
 }
 
-/// The lens-set entries of `array`, or `None` for a plate array.
+/// The lens-set entries of `array` as bytes, or `None` for a plate array.
 fn lens_bytes(set: &LensSet, array: ArrayId) -> Option<Vec<u8>> {
-    let entries: &[(f32, u32)] = match array {
-        ArrayId::Buildings(s) => &set.buildings[s.index()],
-        ArrayId::ModuleBlocks => &set.module_blocks,
-        ArrayId::DistrictBlocks => &set.district_blocks,
-        ArrayId::RegionBlocks => &set.region_blocks,
-        ArrayId::DistrictPlates | ArrayId::ModulePlates | ArrayId::RegionPlates => return None,
-    };
+    let entries = lens_entries(set, array)?;
     let mut out = Vec::with_capacity(entries.len() * LENS_ENTRY_BYTES);
-    for &(h, c) in entries {
+    entries.each(0..entries.len(), |_, &(h, c)| {
         out.extend_from_slice(&h.to_le_bytes());
         out.extend_from_slice(&c.to_le_bytes());
-    }
+    });
     Some(out)
 }
 
-/// Positions of `files` (a per-file mask) in each building array, as runs
-/// `(shape, start, end)`.
-fn runs_of(data: &SceneData, mask: &[bool]) -> Vec<(usize, usize, usize)> {
+/// Positions of `files` (a per-file mask) in each building array of each
+/// chunk, as runs `(chunk index, shape, start, end)`. Only chunks in
+/// `chunks` (indices) are looked at.
+fn runs_of(data: &SceneData, mask: &[bool], chunks: &[usize]) -> Vec<(usize, usize, usize, usize)> {
     let mut runs = Vec::new();
-    for (s, arr) in data.buildings.iter().enumerate() {
-        let mut open: Option<usize> = None;
-        for (i, r) in arr.iter().enumerate() {
-            let hit = mask.get(r.file as usize).copied().unwrap_or(false);
-            match (hit, open) {
-                (true, None) => open = Some(i),
-                (false, Some(st)) => {
-                    runs.push((s, st, i));
-                    open = None;
+    for &c in chunks {
+        for (s, arr) in data.chunks[c].buildings.iter().enumerate() {
+            let mut open: Option<usize> = None;
+            for (i, r) in arr.iter().enumerate() {
+                let hit = mask.get(r.file as usize).copied().unwrap_or(false);
+                match (hit, open) {
+                    (true, None) => open = Some(i),
+                    (false, Some(st)) => {
+                        runs.push((c, s, st, i));
+                        open = None;
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
-        if let Some(st) = open {
-            runs.push((s, st, arr.len()));
+            if let Some(st) = open {
+                runs.push((c, s, st, arr.len()));
+            }
         }
     }
     runs
+}
+
+/// Keys of the anchors that hold `files`, in `city`.
+fn keys_of_list(city: &City, grid: &Grid, files: &[u32], out: &mut BTreeSet<u32>) {
+    for &f in files {
+        if let Some(b) = city.buildings.get(f as usize) {
+            out.insert(grid.anchor_key(b.col, b.row));
+        }
+    }
+}
+
+/// Keys of the anchors that hold the files set in `mask`, in `city`.
+fn keys_of_mask(city: &City, grid: &Grid, mask: &[bool], out: &mut BTreeSet<u32>) {
+    for (f, &m) in mask.iter().enumerate() {
+        if m && let Some(b) = city.buildings.get(f) {
+            out.insert(grid.anchor_key(b.col, b.row));
+        }
+    }
+}
+
+/// Whether the containers of two cities have the same structure: the same
+/// counts, parents and nodes. Their rectangles may differ.
+fn same_structure(a: &City, b: &City) -> bool {
+    let same = |x: &[Container], y: &[Container]| {
+        x.len() == y.len() && x.iter().zip(y).all(|(p, q)| p.parent == q.parent)
+    };
+    same(&a.regions, &b.regions)
+        && same(&a.districts, &b.districts)
+        && same(&a.modules, &b.modules)
+        && a.region_nodes == b.region_nodes
+        && a.district_nodes == b.district_nodes
+        && a.module_nodes == b.module_nodes
+}
+
+/// Whether the containers' rectangles differ (with the same structure).
+fn rects_differ(a: &City, b: &City) -> bool {
+    let differ = |x: &[Container], y: &[Container]| x.iter().zip(y).any(|(p, q)| p.rect != q.rect);
+    differ(&a.regions, &b.regions)
+        || differ(&a.districts, &b.districts)
+        || differ(&a.modules, &b.modules)
+}
+
+/// The files that differ between `old` and `new` in anything a chunk is
+/// built from: place, size, module, height, shape, flags, unit, node or
+/// index (a file past the end of either counts). Ascending.
+fn changed_files(old: &SceneSource, new: &SceneSource) -> Vec<u32> {
+    if Arc::ptr_eq(&old.city, &new.city) && Arc::ptr_eq(&old.files, &new.files) {
+        return Vec::new();
+    }
+    let (oc, nc) = (&old.city, &new.city);
+    let n = oc.buildings.len().max(nc.buildings.len());
+    let common = oc
+        .buildings
+        .len()
+        .min(nc.buildings.len())
+        .min(old.files.len())
+        .min(new.files.len());
+    let mut mask = vec![false; n];
+    if !Arc::ptr_eq(oc, nc) {
+        for (m, (a, b)) in mask.iter_mut().zip(oc.buildings.iter().zip(&nc.buildings)) {
+            *m = a != b;
+        }
+    }
+    if !Arc::ptr_eq(&old.files, &new.files) {
+        for (m, (a, b)) in mask.iter_mut().zip(old.files.iter().zip(new.files.iter())) {
+            *m |= a != b;
+        }
+    }
+    if !Arc::ptr_eq(oc, nc) && oc.building_nodes != nc.building_nodes {
+        for (i, m) in mask.iter_mut().enumerate() {
+            *m |= oc.building_nodes.get(i) != nc.building_nodes.get(i);
+        }
+    }
+    for m in &mut mask[common..] {
+        *m = true;
+    }
+    mask.iter()
+        .enumerate()
+        .filter(|(_, m)| **m)
+        .map(|(i, _)| i as u32)
+        .collect()
+}
+
+/// Anchors that held or hold one of `files`: keys of the old place (on
+/// `old_grid`) and of the new.
+fn anchors_of(
+    files: &[u32],
+    old: &City,
+    new: &City,
+    old_grid: &Grid,
+    grid: &Grid,
+) -> BTreeSet<u32> {
+    let mut out = BTreeSet::new();
+    for &f in files {
+        if let Some(b) = old.buildings.get(f as usize) {
+            out.insert(old_grid.anchor_key(b.col, b.row));
+        }
+        if let Some(b) = new.buildings.get(f as usize) {
+            out.insert(grid.anchor_key(b.col, b.row));
+        }
+    }
+    out
+}
+
+/// Whether the 99th percentiles `p` (height, colour) of a lens still hold
+/// after the values of the files in `changed` changed from `old` to `new`
+/// (with the same files counting for metrics): every changed value stayed
+/// strictly on its side of the percentile, so the sorted values keep the
+/// same entry at its rank.
+fn percentiles_hold(
+    old: &LensInput,
+    new: &LensInput,
+    changed: &[u32],
+    files: &[FileIn],
+    p: (f32, f32),
+) -> bool {
+    let clean = |v: f32| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+    let side = |a: f32, b: f32, p: f32| {
+        let (a, b) = (clean(a), clean(b));
+        (a < p && b < p) || (a > p && b > p)
+    };
+    let get = |v: &[f32], i: usize| v.get(i).copied().unwrap_or(0.0);
+    for &i in changed {
+        let i = i as usize;
+        if files.get(i).is_none_or(|f| f.shape == Shape::Ghost) {
+            continue;
+        }
+        if !side(get(&old.height, i), get(&new.height, i), p.0) {
+            return false;
+        }
+        if let (LensColour::Sequential(a), LensColour::Sequential(b)) = (&old.colour, &new.colour)
+            && !side(get(a, i), get(b, i), p.1)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Files whose lens values differ between two lens inputs of the same lens
+/// (ascending), or `None` when they cannot be compared (another lens,
+/// another colour source).
+fn lens_changes(old: &LensInput, new: &LensInput, n: usize) -> Option<Vec<u32>> {
+    if old.id != new.id {
+        return None;
+    }
+    /// Pushes the indices where `same` fails, and every index past the
+    /// shorter of the two.
+    fn mark<T>(a: &[T], b: &[T], n: usize, same: impl Fn(&T, &T) -> bool, out: &mut Vec<u32>) {
+        for (i, (x, y)) in a.iter().zip(b).enumerate() {
+            if !same(x, y) {
+                out.push(i as u32);
+            }
+        }
+        let common = a.len().min(b.len()).min(n);
+        out.extend(common as u32..n as u32);
+    }
+    let bits = |x: &f32, y: &f32| x.to_bits() == y.to_bits();
+    let mut out = Vec::new();
+    if !Arc::ptr_eq(&old.height, &new.height) {
+        mark(&old.height, &new.height, n, bits, &mut out);
+    }
+    match (&old.colour, &new.colour) {
+        (LensColour::Height, LensColour::Height) => {}
+        (LensColour::Sequential(a), LensColour::Sequential(b)) => {
+            if !Arc::ptr_eq(a, b) {
+                mark(a, b, n, bits, &mut out);
+            }
+        }
+        (LensColour::Category(a), LensColour::Category(b)) => {
+            if !Arc::ptr_eq(a, b) {
+                mark(a, b, n, |x, y| x == y, &mut out);
+            }
+        }
+        _ => return None,
+    }
+    out.retain(|&i| (i as usize) < n);
+    out.sort_unstable();
+    out.dedup();
+    Some(out)
 }
 
 impl SceneWorker {
@@ -353,10 +736,15 @@ impl SceneWorker {
             blend_end: 0,
             pending: None,
             updating: Vec::new(),
+            pulsing: Vec::new(),
             pulse_end: None,
             strips: Vec::new(),
-            sums: [None; ARRAY_COUNT],
+            sums: BTreeMap::new(),
+            top_held: BTreeMap::new(),
+            top_basis: None,
+            top_stale: BTreeSet::new(),
             last_error: None,
+            last_update: UpdateStats::default(),
         }
     }
 
@@ -402,6 +790,12 @@ impl SceneWorker {
     #[must_use]
     pub fn last_error(&self) -> Option<LensError> {
         self.last_error
+    }
+
+    /// What the last [`SceneMsg::Update`] did.
+    #[must_use]
+    pub fn last_update(&self) -> UpdateStats {
+        self.last_update
     }
 
     /// When the worker next has something to do without a message, ms on
@@ -478,6 +872,9 @@ impl SceneWorker {
     }
 
     fn batch(&mut self, diffs: Vec<SceneDiff>) -> DiffBatch {
+        for d in &diffs {
+            self.mirror(d);
+        }
         self.version += 1;
         DiffBatch {
             version: self.version,
@@ -492,24 +889,156 @@ impl SceneWorker {
         })
     }
 
-    /// Encodes every array at the current state and returns `Replace` for
-    /// each whose length or checksum differs from what the consumer holds.
-    fn replace_changed(&mut self) -> Vec<SceneDiff> {
+    /// Keeps `top_held` equal to what the consumer holds after `d`.
+    fn mirror(&mut self, d: &SceneDiff) {
+        match d {
+            SceneDiff::Replace { array, bytes, .. } if array.chunk == TOP_CHUNK => {
+                self.top_stale.remove(&array.kind);
+                if bytes.is_empty() {
+                    self.top_held.remove(&array.kind);
+                } else {
+                    self.top_held.insert(array.kind, bytes.to_vec());
+                }
+            }
+            SceneDiff::Write {
+                array,
+                offset,
+                bytes,
+            } if array.chunk == TOP_CHUNK => {
+                if let Some(h) = self.top_held.get_mut(&array.kind) {
+                    let at = *offset as usize * array.record_bytes();
+                    h[at..at + bytes.len()].copy_from_slice(bytes);
+                }
+            }
+            SceneDiff::LensSet { slot, array, bytes } if array.chunk == TOP_CHUNK => {
+                if let Some(h) = self.top_held.get_mut(&array.kind) {
+                    let (hi, ci) = array.slot_offsets(*slot);
+                    for (rec, e) in h
+                        .chunks_exact_mut(array.record_bytes())
+                        .zip(bytes.as_chunks::<LENS_ENTRY_BYTES>().0)
+                    {
+                        rec[hi..hi + 4].copy_from_slice(&e[0..4]);
+                        rec[ci..ci + 4].copy_from_slice(&e[4..8]);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Diffs that make the consumer's copy of a top array equal `bytes`:
+    /// nothing, `Write`s of the records that differ (runs closer than a few
+    /// records joined), or a `Replace` when the length differs.
+    fn top_diffs(&self, array: ArrayId, bytes: Vec<u8>, out: &mut Vec<SceneDiff>) {
+        let rb = array.record_bytes();
+        let held = self.top_held.get(&array.kind);
+        match held {
+            None if bytes.is_empty() && !self.top_stale.contains(&array.kind) => {}
+            Some(h) if h.len() == bytes.len() => {
+                const JOIN: usize = 8;
+                let mut runs: Vec<(usize, usize)> = Vec::new();
+                for (i, (a, b)) in h.chunks_exact(rb).zip(bytes.chunks_exact(rb)).enumerate() {
+                    if a != b {
+                        match runs.last_mut() {
+                            Some((_, end)) if i <= *end + JOIN => *end = i + 1,
+                            _ => runs.push((i, i + 1)),
+                        }
+                    }
+                }
+                for (start, end) in runs {
+                    out.push(SceneDiff::Write {
+                        array,
+                        offset: start as u32,
+                        bytes: bytes[start * rb..end * rb].to_vec().into(),
+                    });
+                }
+            }
+            _ => out.push(SceneDiff::Replace {
+                array,
+                len: (bytes.len() / rb) as u32,
+                bytes: bytes.into(),
+            }),
+        }
+    }
+
+    /// Encodes the arrays in `only` (every array of the data when `None`)
+    /// at the current state and returns `Replace` for each chunk array whose
+    /// length or checksum differs from what the consumer holds, and the
+    /// writes that bring each top array up to date. Chunk arrays the
+    /// consumer holds that the data no longer has are freed (`Replace` of
+    /// nothing).
+    fn replace_changed(&mut self, only: Option<&BTreeSet<ArrayId>>) -> Vec<SceneDiff> {
         let Some(data) = self.data.clone() else {
             return Vec::new();
         };
+        let all = ArrayId::all(&data);
+        let wanted: Vec<ArrayId> = match only {
+            None => all.clone(),
+            Some(set) => all.iter().copied().filter(|a| set.contains(a)).collect(),
+        };
+        // Top blocks whose pages are all that changed since the consumer's
+        // copy was encoded: only those pages are encoded and compared.
         let mut diffs = Vec::new();
+        let mut wanted = wanted;
+        let partial: Vec<(ArrayId, Vec<std::ops::Range<usize>>)> = wanted
+            .iter()
+            .filter_map(|&a| Some((a, self.top_ranges(&data, a)?)))
+            .collect();
+        for (array, ranges) in &partial {
+            let look = self.look();
+            let vals = look.vals(*array);
+            let recs = blocks_of(&data, *array);
+            let rb = array.record_bytes();
+            let held = &self.top_held[&array.kind];
+            for r in ranges {
+                let bytes = look.encode_blocks(*array, vals, recs, r.clone());
+                let old = &held[r.start * rb..r.end * rb];
+                let mut run: Option<(usize, usize)> = None;
+                let flush = |run: (usize, usize), diffs: &mut Vec<SceneDiff>| {
+                    diffs.push(SceneDiff::Write {
+                        array: *array,
+                        offset: (r.start + run.0) as u32,
+                        bytes: bytes[run.0 * rb..run.1 * rb].to_vec().into(),
+                    });
+                };
+                for (i, (a, b)) in old.chunks_exact(rb).zip(bytes.chunks_exact(rb)).enumerate() {
+                    if a != b {
+                        run = match run {
+                            Some((st, end)) if i <= end + 8 => Some((st, i + 1)),
+                            Some(done) => {
+                                flush(done, &mut diffs);
+                                Some((i, i + 1))
+                            }
+                            None => Some((i, i + 1)),
+                        };
+                    }
+                }
+                if let Some(done) = run {
+                    flush(done, &mut diffs);
+                }
+            }
+        }
+        wanted.retain(|a| !partial.iter().any(|(p, _)| p == a));
         let encoded: Vec<Vec<u8>> = {
             let look = self.look();
-            ArrayId::ALL
-                .iter()
-                .map(|&a| look.encode(&data, a))
-                .collect()
+            wanted.iter().map(|&a| look.encode(&data, a)).collect()
         };
-        for (array, bytes) in ArrayId::ALL.into_iter().zip(encoded) {
-            let sum = (bytes.len(), fnv1a(&bytes));
-            if self.sums[array.index()] != Some(sum) {
-                self.sums[array.index()] = Some(sum);
+        for (array, bytes) in wanted.into_iter().zip(encoded) {
+            if array.chunk == TOP_CHUNK {
+                self.top_diffs(array, bytes, &mut diffs);
+                continue;
+            }
+            let sum = (bytes.len(), checksum(&bytes));
+            let held = self.sums.get(&array).copied();
+            if bytes.is_empty() && held.is_none() {
+                continue;
+            }
+            if held != Some(Some(sum)) {
+                if bytes.is_empty() {
+                    self.sums.remove(&array);
+                } else {
+                    self.sums.insert(array, Some(sum));
+                }
                 diffs.push(SceneDiff::Replace {
                     array,
                     len: (bytes.len() / array.record_bytes()) as u32,
@@ -517,15 +1046,71 @@ impl SceneWorker {
                 });
             }
         }
+        self.top_basis = Some(TopBasis {
+            data: Arc::clone(&data),
+            slots: self.slots.clone(),
+            stage: self.stage,
+        });
+        // Chunks that are gone.
+        let gone: Vec<ArrayId> = self
+            .sums
+            .keys()
+            .copied()
+            .filter(|a| all.binary_search(a).is_err())
+            .collect();
+        for array in gone {
+            self.sums.remove(&array);
+            diffs.push(SceneDiff::Replace {
+                array,
+                len: 0,
+                bytes: Vec::new().into(),
+            });
+        }
         diffs
+    }
+
+    /// The record ranges of top block array `array` that may differ from
+    /// the consumer's copy, or `None` when it must be compared whole: the
+    /// pages of its blocks and of either slot's values not shared with what
+    /// the copy was encoded from.
+    fn top_ranges(&self, data: &SceneData, array: ArrayId) -> Option<Vec<std::ops::Range<usize>>> {
+        if array.chunk != TOP_CHUNK {
+            return None;
+        }
+        let k = top_kind(array.kind)?;
+        let basis = self.top_basis.as_ref()?;
+        if basis.stage != self.stage {
+            return None;
+        }
+        let held = self.top_held.get(&array.kind)?;
+        let n = data.top.records(k).len();
+        if held.len() != n * array.record_bytes() {
+            return None;
+        }
+        let mut ranges = data
+            .top
+            .records(k)
+            .pages_unlike(basis.data.top.records(k))?;
+        for (now, then) in self.slots.iter().zip(&basis.slots) {
+            match (now, then) {
+                (None, None) => {}
+                (Some(a), Some(b)) => {
+                    ranges.extend(a.top.values(k).pages_unlike(b.top.values(k))?);
+                }
+                _ => return None,
+            }
+        }
+        Some(join(ranges))
     }
 
     /// Forgets the checksums of `arrays` after writes or lens sets, so
     /// the next update replaces them whole. Cheaper than re-encoding the
-    /// arrays to checksum them again.
+    /// arrays to checksum them again. Top arrays are mirrored instead.
     fn forget(&mut self, arrays: &[ArrayId]) {
         for a in arrays {
-            self.sums[a.index()] = None;
+            if let Some(s) = self.sums.get_mut(a) {
+                *s = None;
+            }
         }
     }
 
@@ -541,8 +1126,9 @@ impl SceneWorker {
     }
 
     /// The lens set of `lens` over the current data, or `None` (and the
-    /// error kept) when its values do not fit.
-    fn lens_set(&mut self, lens: &LensInput) -> Option<Arc<LensSet>> {
+    /// error kept) when its values do not fit. With `reuse`, chunks not in
+    /// `dirty` are taken from it when its scale still holds.
+    fn lens_set(&mut self, lens: &LensInput, reuse: Reuse<'_>) -> Option<Arc<LensSet>> {
         let (Some(source), Some(data)) = (self.source.clone(), self.data.clone()) else {
             return None;
         };
@@ -551,7 +1137,14 @@ impl SceneWorker {
             self.plan = Some(LensPlan::new(&input, &data));
         }
         let plan = self.plan.as_ref().expect("plan");
-        match build_lens_set(&input, plan, &data, &lens.values(), self.config.ramps) {
+        match rebuild_lens_set(
+            reuse,
+            &input,
+            plan,
+            &data,
+            &lens.values(),
+            self.config.ramps,
+        ) {
             Ok(set) => Some(Arc::new(set)),
             Err(e) => {
                 self.last_error = Some(e);
@@ -568,8 +1161,7 @@ impl SceneWorker {
         emit: &mut dyn FnMut(DiffBatch),
     ) {
         let input = source.input();
-        let tree = TileTree::build(&source.city, self.config.leaf_cells);
-        let ground = SceneData::ground(&input, tree.clone());
+        let ground = SceneData::ground(&input, self.config.leaf_cells);
         self.source = Some(source.clone());
         self.data = Some(Arc::new(ground));
         self.plan = None;
@@ -578,12 +1170,22 @@ impl SceneWorker {
         self.blend_end = 0;
         self.pending = None;
         self.updating.clear();
+        self.pulsing.clear();
         self.pulse_end = None;
         self.strips.clear();
-        self.sums = [None; ARRAY_COUNT];
+        // A new build replaces every array, as if the consumer were empty;
+        // chunks it no longer has are freed.
+        let held: Vec<ArrayId> = self.sums.keys().copied().collect();
+        self.forget(&held);
+        // Top arrays held become unknown: each is replaced, or freed when
+        // the new scene has none of that kind.
+        let stale: Vec<ArrayKind> = self.top_held.keys().copied().collect();
+        self.top_stale.extend(stale);
+        self.top_held.clear();
+        self.top_basis = None;
         self.lens = lens;
         self.stage = Some(SceneStage::Ground);
-        let mut diffs = self.replace_changed();
+        let mut diffs = self.replace_changed(None);
         diffs.push(self.snapshot());
         diffs.push(SceneDiff::Stage(SceneStage::Ground));
         diffs.push(SceneDiff::Show { slot: Slot::A });
@@ -593,10 +1195,10 @@ impl SceneWorker {
             return;
         }
 
-        self.data = Some(Arc::new(SceneData::build(&input, tree)));
+        self.data = Some(Arc::new(SceneData::build(&input, self.config.leaf_cells)));
         for stage in [SceneStage::Plots, SceneStage::Buildings] {
             self.stage = Some(stage);
-            let mut diffs = self.replace_changed();
+            let mut diffs = self.replace_changed(None);
             if stage == SceneStage::Plots {
                 diffs.push(self.snapshot());
             }
@@ -618,7 +1220,9 @@ impl SceneWorker {
             self.lens = lens;
             return;
         }
-        let set = lens.as_ref().and_then(|l| self.lens_set(l));
+        let set = lens
+            .as_ref()
+            .and_then(|l| self.lens_set(l, Reuse::default()));
         if lens.is_some() && set.is_none() {
             // Values that do not fit are ignored (see `last_error`).
             return;
@@ -630,7 +1234,7 @@ impl SceneWorker {
         self.slots = [set.clone(), set];
         self.lens = lens;
         self.stage = Some(SceneStage::Measured);
-        let mut diffs = self.replace_changed();
+        let mut diffs = self.replace_changed(None);
         diffs.push(SceneDiff::Stage(SceneStage::Measured));
         let b = self.batch(diffs);
         emit(b);
@@ -642,14 +1246,20 @@ impl SceneWorker {
             self.pending = Some(lens);
             return;
         }
-        let Some(set) = self.lens_set(&lens) else {
+        let Some(set) = self.lens_set(&lens, Reuse::default()) else {
+            return;
+        };
+        let Some(data) = self.data.clone() else {
             return;
         };
         let hidden = self.shown.other();
         let mut diffs = Vec::new();
         let mut arrays = Vec::new();
-        for array in ArrayId::ALL {
+        for array in ArrayId::all(&data) {
             if let Some(bytes) = lens_bytes(&set, array) {
+                if bytes.is_empty() {
+                    continue;
+                }
                 arrays.push(array);
                 diffs.push(SceneDiff::LensSet {
                     slot: hidden,
@@ -668,6 +1278,7 @@ impl SceneWorker {
         emit(b);
     }
 
+    #[allow(clippy::too_many_lines)]
     fn update(
         &mut self,
         source: SceneSource,
@@ -683,6 +1294,9 @@ impl SceneWorker {
             self.build(source, lens, SceneStage::Measured, emit);
             return;
         };
+        let (Some(old_source), Some(old_data)) = (self.source.clone(), self.data.clone()) else {
+            return;
+        };
         let n = source.files.len();
         let mut updating = vec![false; n];
         for &f in changed {
@@ -690,30 +1304,131 @@ impl SceneWorker {
                 *u = true;
             }
         }
-        if let Some(report) = report {
+        let mut moved_files: Vec<u32> = Vec::new();
+        if let Some(report) = report
+            && !report.moved.is_empty()
+        {
             let mut ids: Vec<_> = report.moved.iter().map(|m| m.node).collect();
             ids.sort_unstable();
             for (f, id) in source.city.building_nodes.iter().enumerate() {
                 if ids.binary_search(id).is_ok() {
                     updating[f] = true;
+                    moved_files.push(f as u32);
                 }
             }
         }
+
+        // Which anchors changed, and the data with only those rebuilt.
         let input = source.input();
-        let tree = TileTree::build(&source.city, self.config.leaf_cells);
-        self.data = Some(Arc::new(SceneData::build(&input, tree)));
+        let old_grid = old_data.grid();
+        let structure = same_structure(&old_source.city, &source.city);
+        // Anchors are keyed on the old grid; if the city outgrew it, the
+        // rebuild refuses and everything is built again.
+        let changed_files = if structure {
+            changed_files(&old_source, &source)
+        } else {
+            Vec::new()
+        };
+        let mut dirty: Vec<u32> = anchors_of(
+            &changed_files,
+            &old_source.city,
+            &source.city,
+            &old_grid,
+            &old_grid,
+        )
+        .into_iter()
+        .collect();
+        let containers = rects_differ(&old_source.city, &source.city);
+        let same_count = old_source.files.len() == source.files.len();
+        let rebuilt = if structure {
+            old_data.rebuild_with(
+                &input,
+                &dirty,
+                containers,
+                same_count.then_some(changed_files.as_slice()),
+            )
+        } else {
+            None
+        };
+        let full = rebuilt.is_none();
+        let data = rebuilt.unwrap_or_else(|| SceneData::build(&input, self.config.leaf_cells));
+        let grid = data.grid();
+        if full {
+            dirty = data.chunks.iter().map(|c| c.key).collect();
+        }
+        self.plan = Some(match &self.plan {
+            Some(p) if !full => p.rebuild(&input, &data, Some(&dirty)),
+            _ => LensPlan::new(&input, &data),
+        });
+        self.data = Some(Arc::new(data));
+
+        // Chunks to encode again besides the rebuilt ones: those whose old
+        // pulse or floor strips end now, and those whose new files pulse.
+        let mut encode: BTreeSet<u32> = dirty.iter().copied().collect();
+        keys_of_list(&old_source.city, &old_grid, &self.pulsing, &mut encode);
+        if !self.strips.is_empty() {
+            let strips: Vec<bool> = self.strips.iter().map(|&s| s != 0).collect();
+            keys_of_mask(&old_source.city, &old_grid, &strips, &mut encode);
+        }
+        let pulsing: Vec<u32> = changed
+            .iter()
+            .copied()
+            .chain(moved_files.iter().copied())
+            .filter(|&f| (f as usize) < n)
+            .collect();
+        keys_of_list(&source.city, &grid, &pulsing, &mut encode);
         self.source = Some(source);
-        self.plan = None;
         self.strips.clear();
+
         // A switch waiting for a blend is overtaken: its lens is the one
         // now shown, and both slots get it. Only new values (or a stage
         // already measured) measure: a lens kept for later does not.
+        let shown_set = self.slots[self.shown as usize].clone();
+        let shown_lens = if self.pending.is_none() {
+            self.lens.clone()
+        } else {
+            None
+        };
         let previous = self.pending.take().or_else(|| self.lens.take());
         let mut stage = stage;
         let mut set = None;
         let mut kept = None;
+        // The lens set is rebuilt for the rebuilt chunks and for the chunks
+        // of files whose lens values changed; the rest is shared with the
+        // set shown, when it was built from the same lens. Its percentiles
+        // are kept when no changed value crossed them.
+        let ghosts_same = old_source.files.len() == n
+            && changed_files.iter().all(|&f| {
+                let ghost = |s: &SceneSource| s.files[f as usize].shape == Shape::Ghost;
+                ghost(&old_source) == ghost(self.source.as_ref().expect("source"))
+            });
+        let reuse_for = |l: &LensInput, src: &SceneSource| -> Option<(Vec<u32>, Percentiles)> {
+            let old = shown_lens.as_ref()?;
+            let mask = lens_changes(old, l, n)?;
+            let mut keys: BTreeSet<u32> = dirty.iter().copied().collect();
+            keys_of_list(&src.city, &grid, &mask, &mut keys);
+            let held = shown_set
+                .as_ref()
+                .map(|s| s.percentiles())
+                .filter(|&p| ghosts_same && percentiles_hold(old, l, &mask, &src.files, p));
+            Some((keys.into_iter().collect(), held))
+        };
+        let source = self.source.clone().expect("source");
+        let measure = |w: &mut SceneWorker, l: &LensInput| -> Option<Arc<LensSet>> {
+            match if full { None } else { reuse_for(l, &source) } {
+                Some((keys, percentiles)) => w.lens_set(
+                    l,
+                    Reuse {
+                        prev: shown_set.as_deref(),
+                        dirty: &keys,
+                        percentiles,
+                    },
+                ),
+                None => w.lens_set(l, Reuse::default()),
+            }
+        };
         if let Some(l) = lens {
-            set = self.lens_set(&l);
+            set = measure(self, &l);
             if set.is_some() {
                 kept = Some(l);
             }
@@ -724,7 +1439,7 @@ impl SceneWorker {
             && let Some(l) = previous
         {
             if stage == SceneStage::Measured {
-                set = self.lens_set(&l);
+                set = measure(self, &l);
                 if set.is_some() {
                     kept = Some(l);
                 }
@@ -735,17 +1450,72 @@ impl SceneWorker {
         if set.is_some() {
             stage = SceneStage::Measured;
         }
+        let stage_changed = self.stage != Some(stage);
+        // Chunks whose lens values are new in either slot.
+        let data = self.data.clone().expect("data");
+        for c in &data.chunks {
+            let fresh = |slot: &Option<Arc<LensSet>>, new: &Option<Arc<LensSet>>| match (slot, new)
+            {
+                (None, None) => false,
+                (Some(a), Some(b)) => match (a.chunk(c.key), b.chunk(c.key)) {
+                    (Some(x), Some(y)) => !std::ptr::eq(x, y),
+                    _ => true,
+                },
+                _ => true,
+            };
+            if fresh(&self.slots[0], &set) || fresh(&self.slots[1], &set) {
+                encode.insert(c.key);
+            }
+        }
         self.lens = kept;
         self.slots = [set.clone(), set];
         self.stage = Some(stage);
         self.blend_end = 0;
         self.pulse_end = updating.contains(&true).then_some(now_ms + PULSE_MS);
-        self.updating = if self.pulse_end.is_some() {
-            updating
+        if self.pulse_end.is_some() {
+            self.updating = updating;
+            self.pulsing = pulsing;
         } else {
-            Vec::new()
+            self.updating = Vec::new();
+            self.pulsing = Vec::new();
+        }
+        let only: Option<BTreeSet<ArrayId>> = if full || stage_changed {
+            None
+        } else {
+            let mut arrays: BTreeSet<ArrayId> = ArrayKind::TOP
+                .iter()
+                .filter(|k| containers || !k.is_plate())
+                .map(|&k| ArrayId::top(k))
+                .collect();
+            for &key in &encode {
+                arrays.extend(ArrayKind::CHUNK.iter().map(|&k| ArrayId::new(key, k)));
+            }
+            Some(arrays)
         };
-        let mut diffs = self.replace_changed();
+        let mut diffs = self.replace_changed(only.as_ref());
+        let replaced_bytes = diffs
+            .iter()
+            .map(|d| match d {
+                SceneDiff::Replace { bytes, .. } | SceneDiff::Write { bytes, .. } => {
+                    bytes.len() as u64
+                }
+                _ => 0,
+            })
+            .sum();
+        self.last_update = UpdateStats {
+            chunks: data.chunks.len() as u32,
+            rebuilt: dirty
+                .iter()
+                .filter(|&&k| data.chunk_index(k).is_some())
+                .count() as u32,
+            encoded: if only.is_none() {
+                data.chunks.len() as u32
+            } else {
+                encode.len() as u32
+            },
+            full,
+            replaced_bytes,
+        };
         diffs.push(self.snapshot());
         diffs.push(SceneDiff::Stage(stage));
         diffs.push(SceneDiff::Show { slot: self.shown });
@@ -756,18 +1526,23 @@ impl SceneWorker {
     /// `Write` diffs re-encoding the records of the files in `mask`, and
     /// the arrays they touch.
     fn rewrite(&self, mask: &[bool]) -> (Vec<SceneDiff>, Vec<ArrayId>) {
-        let Some(data) = self.data.as_ref() else {
+        let (Some(data), Some(source)) = (self.data.as_ref(), self.source.as_ref()) else {
             return (Vec::new(), Vec::new());
         };
+        let grid = data.grid();
+        let mut keys = BTreeSet::new();
+        keys_of_mask(&source.city, &grid, mask, &mut keys);
+        let chunks: Vec<usize> = keys.iter().filter_map(|&k| data.chunk_index(k)).collect();
         let look = self.look();
         let mut diffs = Vec::new();
         let mut arrays: Vec<ArrayId> = Vec::new();
-        for (s, start, end) in runs_of(data, mask) {
+        for (c, s, start, end) in runs_of(data, mask, &chunks) {
+            let array = ArrayId::new(data.chunks[c].key, ArrayKind::Buildings(Shape::ALL[s]));
+            let vals = look.vals(array);
             let mut bytes = Vec::with_capacity((end - start) * BUILDING_RECORD_BYTES);
-            for (i, r) in data.buildings[s][start..end].iter().enumerate() {
-                look.building(&mut bytes, s, start + i, r);
+            for (i, r) in data.chunks[c].buildings[s][start..end].iter().enumerate() {
+                look.building(&mut bytes, vals, start + i, r);
             }
-            let array = ArrayId::Buildings(Shape::ALL[s]);
             if !arrays.contains(&array) {
                 arrays.push(array);
             }
@@ -788,6 +1563,7 @@ impl SceneWorker {
         if self.pulse_end.is_some_and(|end| now_ms >= end) {
             self.pulse_end = None;
             let mask = std::mem::take(&mut self.updating);
+            self.pulsing.clear();
             let (diffs, arrays) = self.rewrite(&mask);
             if !diffs.is_empty() {
                 self.forget(&arrays);

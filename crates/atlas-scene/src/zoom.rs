@@ -13,7 +13,9 @@
 //! distance of what is measured. That scale assumes a perspective view: an
 //! orthographic camera (#115) needs a constant scale from [`View`] first.
 
-use crate::data::{PLOT_INSET, SceneData};
+use atlas_layout::Span;
+
+use crate::data::{PLOT_INSET, SceneData, TOP_CHUNK};
 use crate::input::Shape;
 use crate::select::Selection;
 use crate::view::View;
@@ -371,14 +373,13 @@ fn key(d2: f64) -> u64 {
 }
 
 /// The building nearest the ground point `p`: (its leaf tile, shape, index
-/// in the shape's array). Best-first over the tile tree, so only tiles near
-/// `p` are opened. Ties go to the first found in tile order, then shape
-/// order.
+/// in the shape's array of the tile's chunk). Best-first over the tile
+/// tree, so only tiles near `p` are opened. Ties go to the first found in
+/// tile order, then shape order.
 fn nearest_building(scene: &SceneData, p: [f64; 3]) -> Option<(u32, Shape, u32)> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
-    let tree = &scene.tree;
-    if tree.nodes.is_empty() {
+    if scene.tiles.is_empty() {
         return None;
     }
     let mut best: Option<(u64, u32, Shape, u32)> = None;
@@ -396,18 +397,23 @@ fn nearest_building(scene: &SceneData, p: [f64; 3]) -> Option<(u32, Shape, u32)>
         if d == u64::MAX || best.is_some_and(|b| d > b.0) {
             break;
         }
-        let tn = &tree.nodes[i as usize];
+        let tn = &scene.tiles[i as usize];
         if !tn.is_leaf() {
             for c in tn.children().start..tn.children().end {
                 heap.push(Reverse((node_key(c), c)));
             }
             continue;
         }
+        let chunk = scene.nodes[i as usize].chunk;
+        if chunk == TOP_CHUNK {
+            continue;
+        }
         let o = scene.anchor_origin(i);
         for shape in Shape::ALL {
             let span = scene.shape_span(i, shape);
+            let arr = scene.buildings(chunk, shape);
             for idx in span.start..span.end {
-                let r = &scene.buildings[shape.index()][idx as usize];
+                let r = &arr[idx as usize];
                 let inset = f64::from(PLOT_INSET * r.footprint);
                 let x0 = o[0] + f64::from(r.local_xy[0]) + inset;
                 let y0 = o[1] + f64::from(r.local_xy[1]) + inset;
@@ -431,30 +437,25 @@ fn median(v: &mut [f64]) -> f64 {
     *v.select_nth_unstable_by(mid, f64::total_cmp).1
 }
 
-/// A tile at or below the anchor depth under `node` that holds building
-/// `idx` of `shape`: building records are relative to that tile's anchor,
-/// which a tile above the anchor depth does not share.
-fn anchor_tile(scene: &SceneData, node: u32, shape: Shape, idx: u32) -> u32 {
-    let tree = &scene.tree;
-    let mut i = node;
-    while tree.nodes[i as usize].depth < scene.anchor_depth {
-        let kids = tree.nodes[i as usize].children();
-        let Some(c) = (kids.start..kids.end).find(|&c| {
-            let s = scene.shape_span(c, shape);
-            s.start <= idx && idx < s.end
-        }) else {
-            break;
-        };
-        i = c;
+/// The ranges of `shape`'s arrays that tile `node` holds, as `(anchor tile,
+/// range)` in array order: its own range at or below the anchor depth, else
+/// the whole range of every anchor tile under it, in tile order.
+fn shape_ranges(scene: &SceneData, node: u32, shape: Shape, out: &mut Vec<(u32, Span)>) {
+    if scene.nodes[node as usize].chunk != TOP_CHUNK {
+        out.push((node, scene.shape_span(node, shape)));
+        return;
     }
-    i
+    for c in scene.tiles[node as usize].children().range() {
+        shape_ranges(scene, c as u32, shape, out);
+    }
 }
 
 /// World centre of a building's drawn square at ground level. `node` must
-/// share the anchor of the building's leaf.
+/// be a tile of the building's chunk.
 fn building_centre(scene: &SceneData, node: u32, shape: Shape, idx: u32) -> [f64; 3] {
     let o = scene.anchor_origin(node);
-    let r = &scene.buildings[shape.index()][idx as usize];
+    let chunk = scene.nodes[node as usize].chunk;
+    let r = &scene.buildings(chunk, shape)[idx as usize];
     let half = f64::from(r.footprint) * 0.5;
     [
         o[0] + f64::from(r.local_xy[0]) + half,
@@ -474,8 +475,10 @@ fn building_centre(scene: &SceneData, node: u32, shape: Shape, idx: u32) -> [f64
 ///   segment `height(shape, index)` tall, the building's current lens
 ///   height (the caller knows which lens set is shown), measured at its
 ///   middle and shortened by the sine of the angle between the line of
-///   sight and the vertical. In an orthographic (2D) view no facade shows,
-///   and the building's drawn width stands in for it.
+///   sight and the vertical. `height(chunk, shape, index)` names the
+///   building by its chunk's key and its index in the chunk's shape array.
+///   In an orthographic (2D) view no facade shows, and the building's drawn
+///   width stands in for it.
 /// - The median building in view is taken over the buildings of the tiles
 ///   in `sel`'s cut, whether drawn individually or inside merged blocks: at
 ///   most [`MEDIAN_SAMPLES`], chosen by a fixed stride, so the cost does not
@@ -488,7 +491,7 @@ pub fn probe(
     scene: &SceneData,
     view: &View,
     sel: &Selection,
-    height: impl Fn(Shape, u32) -> f32,
+    height: impl Fn(u32, Shape, u32) -> f32,
 ) -> ZoomProbe {
     let [vw, vh] = view.viewport;
     let mut out = ZoomProbe {
@@ -524,9 +527,10 @@ pub fn probe(
     if let Some((leaf, shape, idx)) = nearest_building(scene, c) {
         let at = building_centre(scene, leaf, shape, idx);
         let px = view.px_per_cell(view.distance_to(at));
-        let r = &scene.buildings[shape.index()][idx as usize];
+        let chunk = scene.nodes[leaf as usize].chunk;
+        let r = &scene.buildings(chunk, shape)[idx as usize];
         out.centre_building_px = drawn(r.footprint) * px;
-        let h = height(shape, idx);
+        let h = height(scene.chunks[chunk as usize].key, shape, idx);
         let h = if h.is_finite() {
             f64::from(h.max(0.0))
         } else {
@@ -554,19 +558,19 @@ fn median_building_px(
     scene: &SceneData,
     view: &View,
     sel: &Selection,
-    height: &impl Fn(Shape, u32) -> f32,
+    height: &impl Fn(u32, Shape, u32) -> f32,
 ) -> f64 {
-    let tiles: Vec<u32> = sel.cut.iter().map(|&(n, _)| n).collect();
-    // Their buildings as one virtual list: per tile, per shape.
-    let total: u64 = tiles
-        .iter()
-        .map(|&n| {
-            Shape::ALL
-                .iter()
-                .map(|&s| u64::from(scene.shape_span(n, s).len()))
-                .sum::<u64>()
-        })
-        .sum();
+    // Their buildings as one virtual list: per tile, per shape, per anchor.
+    let mut lists: Vec<(u32, Shape, Span)> = Vec::new();
+    let mut tmp = Vec::new();
+    for &(n, _) in &sel.cut {
+        for s in Shape::ALL {
+            tmp.clear();
+            shape_ranges(scene, n, s, &mut tmp);
+            lists.extend(tmp.iter().map(|&(a, r)| (a, s, r)));
+        }
+    }
+    let total: u64 = lists.iter().map(|(_, _, r)| u64::from(r.len())).sum();
     if total == 0 {
         return 0.0;
     }
@@ -575,33 +579,31 @@ fn median_building_px(
     let mut all: Vec<f64> = Vec::with_capacity(k as usize);
     let mut j = 0u64;
     let mut base = 0u64;
-    'tiles: for &n in &tiles {
-        for s in Shape::ALL {
-            let span = scene.shape_span(n, s);
-            let len = u64::from(span.len());
-            // Sample j sits at j * total / k.
-            while j < k {
-                let at = j * total / k;
-                if at >= base + len {
-                    break;
-                }
-                let idx = span.start + (at - base) as u32;
-                let r = &scene.buildings[s.index()][idx as usize];
-                let p = building_centre(scene, anchor_tile(scene, n, s, idx), s, idx);
-                let dist = view.distance_to(p);
-                let px = drawn(r.footprint) * view.px_per_cell(dist);
-                all.push(px);
-                let h = f64::from(height(s, idx));
-                let top = [p[0], p[1], if h.is_finite() { h * 0.5 } else { 0.0 }];
-                if view.contains_point(p) || view.contains_point(top) {
-                    in_view.push(px);
-                }
-                j += 1;
+    for &(n, s, span) in &lists {
+        let len = u64::from(span.len());
+        let chunk = scene.nodes[n as usize].chunk;
+        // Sample j sits at j * total / k.
+        while j < k {
+            let at = j * total / k;
+            if at >= base + len {
+                break;
             }
-            base += len;
-            if j >= k {
-                break 'tiles;
+            let idx = span.start + (at - base) as u32;
+            let r = &scene.buildings(chunk, s)[idx as usize];
+            let p = building_centre(scene, n, s, idx);
+            let dist = view.distance_to(p);
+            let px = drawn(r.footprint) * view.px_per_cell(dist);
+            all.push(px);
+            let h = f64::from(height(scene.chunks[chunk as usize].key, s, idx));
+            let top = [p[0], p[1], if h.is_finite() { h * 0.5 } else { 0.0 }];
+            if view.contains_point(p) || view.contains_point(top) {
+                in_view.push(px);
             }
+            j += 1;
+        }
+        base += len;
+        if j >= k {
+            break;
         }
     }
     if !in_view.is_empty() {
