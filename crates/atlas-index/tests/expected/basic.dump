@@ -1,10 +1,12 @@
 atlas-graph-dump 1
-meta last_indexed_commit "9560835a10ec132e8ff38f6dc5060faa7b5a53c6"
+meta last_indexed_commit "053dac05876ecb3861a753e69db158166e0f9456"
 meta repo_id "fixture"
 meta schema_version "1"
 node 43f1320a4407c0ea File/Doc path="README.md" name="README.md" parent=- file=- lines=0-0 lang=Other flags=- hash=07957bcd78727eaf991cc84f707be00a2933f1efd774e474f4d59db87ff7288c
   metrics Loc=2 Bytes=56 TotalLines=3 FirstCommitTime=1700000000 SymbolCount=0
 node 18f00abea888ae75 Unit/0 path="core" name="core" parent=- file=- lines=0-0 lang=Other flags=- hash=-
+node be72ba098391c2e0 File/Generated path="core/Cargo.lock" name="Cargo.lock" parent=18f00abea888ae75 file=- lines=0-0 lang=Other flags=GENERATED hash=ff50d6ebc6ccb0e63cf6b06db06033ed42589672919549b420fa87157d2b139f
+  metrics Loc=5 Bytes=107 TotalLines=6 FirstCommitTime=1700000000 SymbolCount=0
 node fca434d1a2f6751f File/Config path="core/Cargo.toml" name="Cargo.toml" parent=18f00abea888ae75 file=- lines=0-0 lang=Other flags=- hash=8819d8aa4c789971e3c54d0aca4c4611acb70b0c3cc3360710710f3f7dd7b24f
   metrics Loc=4 Bytes=59 TotalLines=4 FirstCommitTime=1700000000 SymbolCount=0
 node 4efd27963a872114 Module/0 path="core/src" name="src" parent=18f00abea888ae75 file=- lines=0-0 lang=Other flags=- hash=-
@@ -66,3 +68,5 @@ node 747a4b3901083f9e Symbol/Method path="web/src/app.ts" name="Counter.incremen
 node ff021749008da186 Module/0 path="web/src/generated" name="generated" parent=3d09f403bf064ee9 file=- lines=0-0 lang=Other flags=- hash=-
 node 668d2c549b436e20 File/Generated path="web/src/generated/api.ts" name="api.ts" parent=ff021749008da186 file=- lines=0-0 lang=TypeScript flags=GENERATED|NOT_PARSED hash=b310d0930b4cb523d6f32e3bac73992ed858a43dbf7edcddfd8920a9e3ef29b3
   metrics Loc=4 Bytes=108 TotalLines=4 FirstCommitTime=1700086400 SymbolCount=0
+node 180d8e07add4ab91 File/Generated path="web/src/lib.min.js" name="lib.min.js" parent=3d09f403bf064ee9 file=- lines=0-0 lang=JavaScript flags=GENERATED|MINIFIED|NOT_PARSED hash=8a69702d7caa3944a61fea7a47ef18dbe93c6fefdea77cf25963fa91d19d4289
+  metrics Loc=1 Bytes=5001 TotalLines=1 FirstCommitTime=1700086400 SymbolCount=0

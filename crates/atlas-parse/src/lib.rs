@@ -15,7 +15,8 @@ mod lines;
 mod symbols;
 
 pub use driver::{
-    LangStats, MAX_THREADS, ParseStats, default_threads, parse_all, parse_each, resolve_threads,
+    LangStats, MAX_THREADS, ParseStats, WORKER_STACK, default_threads, parse_all, parse_each,
+    resolve_threads,
 };
 pub use extract::extract_file;
 pub use lang::{EXTRACT_FORMAT, LangSpec, Queries, ScopeName, language};

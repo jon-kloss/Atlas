@@ -57,10 +57,6 @@ const PARSE_FLAGS: NodeFlags = NodeFlags(
 /// The message of the error returned when `cancel` was set.
 pub const CANCELLED: &str = "cancelled";
 
-/// Stack per parse worker, as in `atlas-parse`: tree-sitter recurses
-/// natively on nested input.
-const WORKER_STACK: usize = 8 << 20;
-
 /// How often a blocked wait looks at the cancel flag.
 const POLL: Duration = Duration::from_millis(20);
 
@@ -625,7 +621,7 @@ impl Stages<'_> {
     ) -> std::result::Result<(), String> {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(self.threads)
-            .stack_size(WORKER_STACK)
+            .stack_size(atlas_parse::WORKER_STACK)
             .build()
             .map_err(|e| format!("thread pool: {e}"))?;
         for chunk in to_parse.chunks(self.batch) {

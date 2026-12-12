@@ -103,7 +103,7 @@ impl Partial {
 
 /// Stack per worker. tree-sitter recurses natively on nested input; the
 /// nesting cap ([`crate::MAX_NESTING`]) is the guard, this is extra margin.
-const WORKER_STACK: usize = 8 << 20;
+pub const WORKER_STACK: usize = 8 << 20;
 
 /// Files per work unit (and per `ThreadCtx`).
 const CHUNK: usize = 64;
