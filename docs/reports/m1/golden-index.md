@@ -74,3 +74,7 @@ On the Linux session machine, for each of the four repositories: `--check-golden
 - **ripgrep** has a directory symlink, `HomebrewFormula -> pkg/brew`, which Atlas follows inside the root (#69), so `pkg/brew` is indexed twice. **django** has four symlinked PNG files. A Windows checkout without symlink privilege holds these as small text files, so the Windows digest of these two repositories can differ from Linux and macOS. This is the expected cause; it is not proven, because Windows is deferred (decision 0024). No per-system digest is recorded until a Windows run shows the difference. tokio and excalidraw have no symlinks.
 - macOS and Windows runs of `--check-golden` on the four repositories were not made. The CI fixture (`testdata/fixture-repo/`, no symlinks) is the only cross-system proof until Jon's Mac runs them.
 - The fixture is marked `-text` in `.gitattributes`, so its bytes are the same in every checkout.
+
+## After #80 (parse cache)
+
+Merging `main` with #80 changed the store schema version from 1 to 2, which the dump carries as `meta schema_version`. That is the only difference: the `#meta` group and the digest changed in every snapshot, no sample row changed. The snapshots were regenerated after that and a cold run, a warm run (all files from the parse cache) and a `--threads 1` run give the same digest for all four repositories.

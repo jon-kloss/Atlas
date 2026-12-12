@@ -1,6 +1,6 @@
 atlas-graph-dump 1
 meta repo_id "fixture"
-meta schema_version "1"
+meta schema_version "2"
 node 43f1320a4407c0ea File/Doc path="README.md" name="README.md" parent=- file=- lines=0-0 lang=Other flags=- hash=d45110be3c3079620e3750a1ee38106ca830d21c8b7ae9ef8e2bd5a9ad783780
   metrics Loc=4 Bytes=238 TotalLines=5 SymbolCount=0
 node 18f00abea888ae75 Unit/0 path="core" name="core" parent=- file=- lines=0-0 lang=Other flags=- hash=-
