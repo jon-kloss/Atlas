@@ -164,9 +164,10 @@ fn hidden_missing_token_is_still_reported() {
 
 /// Known upstream limit (#254): tree-sitter-typescript 0.23.2, the newest
 /// release on crates.io, rejects an import type (`typeof import("...")` or
-/// `import("...").T`) as a type argument of a call, though it is valid TypeScript. The grammar is not patched
-/// (decision 0021). This test pins the current behaviour; when a fixed
-/// release is adopted it fails, and the assertions flip to `None`.
+/// `import("...").T`) as a type argument of a call, though it is valid
+/// TypeScript. Atlas does not patch the grammar. This test pins the current
+/// behaviour; when a fixed release is adopted it fails, and the assertions
+/// flip to `None`.
 #[test]
 fn known_limit_typeof_import_in_call_type_arguments() {
     for src in [
@@ -179,7 +180,7 @@ fn known_limit_typeof_import_in_call_type_arguments() {
                 problem(Lang::TypeScript, src).0,
                 Some(ParseProblem::SyntaxErrors { .. })
             ),
-            "grammar now accepts it, flip this test: {src}"
+            "#254: grammar now accepts it, flip this test: {src}"
         );
     }
     // The same type elsewhere parses cleanly, so the limit is the call form.
