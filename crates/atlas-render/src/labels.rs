@@ -49,15 +49,22 @@ impl TextMeasure for FontMeasure {
 }
 
 /// Text items for placed labels: screen-pinned at each label's baseline,
-/// with the label's alpha applied to the fill and the halo.
-pub fn to_text_items(labels: &[PlacedLabel], out: &mut Vec<TextItem>) {
+/// with the label's alpha applied to the fill and the halo. Labels are
+/// placed at their drawn size; `text_scale` is the renderer's, which it
+/// applies again to each item's size, so it is divided out here.
+pub fn to_text_items(labels: &[PlacedLabel], text_scale: f32, out: &mut Vec<TextItem>) {
+    let text_scale = if text_scale.is_finite() && text_scale > 0.0 {
+        text_scale
+    } else {
+        1.0
+    };
     for l in labels {
         let a = l.alpha.clamp(0.0, 1.0);
         let fade = |c: [u8; 4]| [c[0], c[1], c[2], (f32::from(c[3]) * a).round() as u8];
         let mut item = TextItem::new(
             l.text.clone(),
             TextAnchor::Screen(Vec2::new(l.origin[0], l.origin[1])),
-            l.size_px,
+            l.size_px / text_scale,
         );
         item.face = face(l.face);
         item.color = fade(l.colour);
@@ -73,9 +80,6 @@ pub(crate) struct MapLabels {
     pub source: Box<dyn LabelSource + Send>,
     pub focus: Focus,
     pub stats: LabelStats,
-    /// Text the caller set with `MapRenderer::draw_text`, drawn with the
-    /// labels.
-    pub fixed: Vec<TextItem>,
     pub items: Vec<TextItem>,
 }
 
@@ -117,11 +121,14 @@ mod tests {
             colour: [200, 210, 220, 255],
         };
         let mut out = Vec::new();
-        to_text_items(&[l], &mut out);
+        to_text_items(std::slice::from_ref(&l), 1.0, &mut out);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].face, FontFace::Mono);
         assert_eq!(out[0].color, [200, 210, 220, 128]);
         assert_eq!(out[0].anchor, TextAnchor::Screen(Vec2::new(10.0, 20.0)));
         assert_eq!(out[0].halo.unwrap()[3], 112);
+        out.clear();
+        to_text_items(&[l], 2.0, &mut out);
+        assert_eq!(out[0].size_px, 6.5, "the renderer scales it back to 13");
     }
 }

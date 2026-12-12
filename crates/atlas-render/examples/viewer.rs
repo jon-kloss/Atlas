@@ -323,6 +323,7 @@ impl ApplicationHandler for App {
         );
         // Labels for the zoom level in force, with made-up names (#111).
         map.set_label_source(Some(Box::new(atlas_scene::SyntheticLabels)));
+        map.set_label_display_scale(window.scale_factor() as f32);
         let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
         let mut camera = MapCamera::default();
         camera.set_viewport(size.width, size.height);

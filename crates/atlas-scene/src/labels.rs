@@ -117,13 +117,15 @@ impl LabelKind {
     }
 
     /// Whether `level` shows this kind: its class is in the level's label
-    /// classes; signatures where the level shows them; badges wherever
+    /// classes; district and region names also at Modules (SDD 4.6:
+    /// "Always visible at levels 1 and 2"); signatures where the level shows them; badges wherever
     /// buildings are individual (Files and finer, #111 assumption).
     #[must_use]
     pub const fn shown_at(self, level: ZoomLevel) -> bool {
         let content = level.content();
         match self {
             LabelKind::Signature => content.signatures,
+            LabelKind::Region | LabelKind::District => level as u8 <= ZoomLevel::Modules as u8,
             LabelKind::Badge => match BADGE_LEVELS {
                 Some(from) => level as u8 >= from as u8,
                 None => false,
@@ -1329,7 +1331,7 @@ mod tests {
         use ZoomLevel as Z;
         let shown = |z: Z| -> Vec<K> { K::ALL.into_iter().filter(|k| k.shown_at(z)).collect() };
         assert_eq!(shown(Z::Systems), [K::Region, K::District]);
-        assert_eq!(shown(Z::Modules), [K::Module]);
+        assert_eq!(shown(Z::Modules), [K::Region, K::District, K::Module]);
         assert_eq!(shown(Z::Files), [K::File, K::Badge]);
         assert_eq!(shown(Z::Symbols), [K::Badge, K::Symbol]);
         assert_eq!(shown(Z::Code), [K::Badge, K::Signature, K::LineNumber]);

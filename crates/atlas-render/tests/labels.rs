@@ -230,13 +230,27 @@ fn map_draws_labels_within_the_caps() {
     // map drawing.
     map.animations_mut().set_reduced_motion(true);
     map.set_label_source(Some(Box::new(SyntheticLabels)));
-    map.frame(&cam, t0 + 700.0);
+    let glyphs = map.frame(&cam, t0 + 700.0).render.glyphs;
     assert!(!map.labels().is_empty());
+    assert!(
+        glyphs > 5,
+        "the caller's text stays when labels come back on"
+    );
     assert!(map.labels().iter().all(|l| l.alpha == 1.0));
     assert!(
         !map.needs_frame(t0 + 701.0, false),
         "no fade under reduced motion"
     );
+
+    // The text scale (SDD 17.4) and the display scale size the labels as
+    // placed, so placement matches what is drawn.
+    map.renderer_mut().set_text_scale(2.0);
+    map.set_label_display_scale(1.5);
+    map.frame(&cam, t0 + 800.0);
+    assert!(!map.labels().is_empty());
+    for l in map.labels() {
+        assert!((l.size_px - l.key.kind.size_px() * 3.0).abs() < 1e-3);
+    }
 }
 
 /// Two draws are kept for text only while labels are on: with labels off

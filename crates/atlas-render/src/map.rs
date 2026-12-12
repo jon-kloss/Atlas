@@ -105,6 +105,10 @@ pub struct MapRenderer {
     zoom_probe: Option<ZoomProbe>,
     /// Labels (#111), once a source is set.
     labels: Option<crate::labels::MapLabels>,
+    /// See [`MapRenderer::set_label_display_scale`].
+    label_display_scale: f32,
+    /// The caller's own text ([`MapRenderer::draw_text`]).
+    text: Vec<crate::TextItem>,
 }
 
 impl std::fmt::Debug for MapRenderer {
@@ -172,6 +176,8 @@ impl MapRenderer {
             zoom: None,
             zoom_probe: None,
             labels: None,
+            label_display_scale: 1.0,
+            text: Vec::new(),
         }
     }
 
@@ -191,10 +197,11 @@ impl MapRenderer {
     /// (at most one per font) but not in its building instances.
     /// Selection leaves room for those draws.
     pub fn draw_text(&mut self, items: &[crate::TextItem]) {
-        match &mut self.labels {
-            // Drawn with the labels each frame.
-            Some(l) => l.fixed = items.to_vec(),
-            None => self.renderer.draw_text(items),
+        // With labels on, drawn with them each frame.
+        self.text.clear();
+        self.text.extend_from_slice(items);
+        if self.labels.is_none() {
+            self.renderer.draw_text(items);
         }
         self.prepared = None;
     }
@@ -204,7 +211,7 @@ impl MapRenderer {
     /// the zoom level in force within 0.5 ms (SDD 18.5, 19), and selection
     /// keeps two draw calls for text.
     pub fn set_label_source(&mut self, source: Option<Box<dyn LabelSource + Send>>) {
-        let fixed = self.labels.take().map(|l| l.fixed).unwrap_or_default();
+        let was_on = self.labels.take().is_some();
         match source {
             Some(source) => {
                 self.labels = Some(crate::labels::MapLabels {
@@ -212,17 +219,30 @@ impl MapRenderer {
                     source,
                     focus: Focus::default(),
                     stats: LabelStats::default(),
-                    fixed,
                     items: Vec::new(),
                 });
             }
-            None => self.renderer.draw_text(&fixed),
+            // Back to the caller's own text alone.
+            None if was_on => self.renderer.draw_text(&self.text),
+            None => {}
         }
         self.prepared = None;
     }
 
+    /// Physical pixels per logical pixel of the display (2.0 on a HiDPI
+    /// panel): label sizes and gaps are multiplied by it, then by the
+    /// renderer's text scale (SDD 17.4). Default 1.0.
+    pub fn set_label_display_scale(&mut self, scale: f32) {
+        self.label_display_scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+    }
+
     /// The selected and hovered nodes, by the label source's ids: their
-    /// labels go first.
+    /// labels go first from the next frame drawn (mark the frame dirty to
+    /// draw one).
     pub fn set_label_focus(&mut self, focus: Focus) {
         if let Some(l) = &mut self.labels {
             l.focus = focus;
@@ -573,7 +593,7 @@ impl MapRenderer {
         let Some(labels) = &mut self.labels else {
             return;
         };
-        labels.items.clone_from(&labels.fixed);
+        labels.items.clone_from(&self.text);
         match (&self.snapshot, &self.pending, &self.zoom) {
             (Some(s), Some(sel), Some(zoom)) => {
                 let view = view_of(camera);
@@ -585,9 +605,14 @@ impl MapRenderer {
                 } else {
                     LABEL_FADE_MS
                 };
+                // Placement measures at the size drawn: display scale times
+                // the text scale the renderer applies (SDD 17.4).
+                let text_scale = self.renderer.text_scale();
+                let scale = self.label_display_scale * text_scale;
                 let mut params = *labels.labeler.params();
-                if params.fade_ms != fade {
+                if params.fade_ms != fade || params.scale != scale {
                     params.fade_ms = fade;
+                    params.scale = scale;
                     labels.labeler.set_params(params);
                 }
                 let frame = LabelFrame {
@@ -613,7 +638,7 @@ impl MapRenderer {
                     &crate::labels::FontMeasure,
                     budget,
                 );
-                crate::labels::to_text_items(placed, &mut labels.items);
+                crate::labels::to_text_items(placed, text_scale, &mut labels.items);
                 labels.stats = labels.labeler.stats();
                 if let Some(until) = labels.stats.fading_until {
                     self.animations.register(crate::labels::LABEL_FADE, until);
