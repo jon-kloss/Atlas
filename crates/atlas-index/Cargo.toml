@@ -1,0 +1,23 @@
+[package]
+name = "atlas-index"
+description = "The index pipeline driver: walk, identity, history and parse into the graph store (desktop only)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+atlas-core = { path = "../atlas-core" }
+atlas-git = { path = "../atlas-git" }
+atlas-graph = { path = "../atlas-graph" }
+atlas-parse = { path = "../atlas-parse" }
+atlas-walk = { path = "../atlas-walk" }
+blake3 = "1.8"
+rayon = "1.12"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

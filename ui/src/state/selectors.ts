@@ -51,6 +51,12 @@ export const useCamera = (store: AtlasStore = atlasStore): CameraSummary =>
 export const useLens = (store: AtlasStore = atlasStore): LensId => useStore(store, pick.lens);
 export const useMode = (store: AtlasStore = atlasStore): MapMode => useStore(store, pick.mode);
 export const useTheme = (store: AtlasStore = atlasStore): Theme => useStore(store, pick.theme);
+/**
+ * The theme to show: Rust's once the snapshot is in, the shell's start-up
+ * theme before that (so the page never falls back to Night first).
+ */
+export const useActiveTheme = (store: AtlasStore = atlasStore): Theme =>
+  useStore(store, (s) => s.mirror?.theme ?? s.local.shell.theme);
 export const useIndex = (store: AtlasStore = atlasStore): IndexState =>
   useStore(store, pick.index);
 export const useRepo = (store: AtlasStore = atlasStore): RepoInfo | null =>

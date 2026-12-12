@@ -1,31 +1,6 @@
-/* Night theme tokens, SDD 4.4. */
-:root {
-  --ground: #070b18;
-  --panel: rgba(15, 23, 43, 0.9); /* #0F172B at 90% */
-  --panel-opaque: #0f172b;
-  --text: #e9effb;
-  --quiet-text: #93a3c4;
-  --accent: #ffb84d;
-  /* System fonts in M0; IBM Plex is bundled in a later story. */
-  --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
-}
-
-/* The page must be transparent so the native map shows through. */
-html,
-body,
-#root {
-  margin: 0;
-  width: 100%;
-  height: 100%;
-  background: transparent;
-}
-
-body {
-  color: var(--text);
-  font-family: var(--font-ui);
-  font-size: 14px;
-  overflow: hidden;
-}
+@import "./styles/fonts.css";
+@import "./styles/tokens.css";
+@import "./styles/base.css";
 
 .overlay {
   position: relative;
@@ -46,12 +21,12 @@ body {
 .over-scene {
   pointer-events: none;
   position: absolute;
-  top: 16px;
+  top: var(--space-6);
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
   color: var(--accent);
-  font-size: 16px;
+  font-size: var(--text-xl);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -60,21 +35,21 @@ body {
   position: absolute;
   top: 64px;
   width: 280px;
-  padding: 16px;
-  border-radius: 10px;
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
 }
 
 .panel h2 {
-  margin: 0 0 8px;
-  font-size: 15px;
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-lg);
 }
 
 .panel p {
-  margin: 4px 0;
+  margin: var(--space-2) 0;
 }
 
 .panel-translucent {
-  left: 16px;
+  left: var(--space-6);
   background: var(--panel);
 }
 
@@ -89,16 +64,16 @@ html.bench-busy .panel-translucent {
 @keyframes bench-busy {
   from {
     width: 280px;
-    box-shadow: 0 0 0 0 rgba(255, 184, 77, 0.6);
+    box-shadow: 0 0 0 0 var(--accent-glow);
   }
   to {
     width: 420px;
-    box-shadow: 0 0 24px 8px rgba(255, 184, 77, 0.6);
+    box-shadow: 0 0 24px 8px var(--accent-glow);
   }
 }
 
 .panel-opaque {
-  right: 16px;
+  right: var(--space-6);
   background: var(--panel-opaque);
 }
 
@@ -122,7 +97,7 @@ html.bench-busy .panel-translucent {
 /* --debug-opaque-page: an opaque page, so the self-test fails on purpose. */
 html.opaque-page,
 html.opaque-page body {
-  background: #ffffff;
+  background: var(--ground);
 }
 
 /* Docked layout: each webview is one opaque region beside the map. */
@@ -134,17 +109,17 @@ html.layout-docked body {
 .rail {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px 6px;
+  gap: var(--space-2);
+  padding: var(--space-5) var(--space-3);
 }
 
 .rail-item {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 6px 0;
-  font-size: 11px;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+  font-size: var(--text-xs);
   color: var(--quiet-text);
 }
 
@@ -153,30 +128,30 @@ html.layout-docked body {
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 6px;
-  background: rgba(233, 239, 251, 0.08);
+  border-radius: var(--radius-sm);
+  background: var(--hover);
   color: var(--text);
   font-weight: 600;
 }
 
 .inspector {
-  padding: 16px;
+  padding: var(--space-6);
 }
 
 .inspector h2 {
-  margin: 0 0 8px;
-  font-size: 15px;
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-lg);
 }
 
 .notice {
-  margin-bottom: 16px;
-  padding: 12px;
+  margin-bottom: var(--space-6);
+  padding: var(--space-5);
   border: 1px solid var(--accent);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 .notice p {
-  margin: 6px 0;
+  margin: var(--space-3) 0;
 }
 
 .notice button {
@@ -184,15 +159,15 @@ html.layout-docked body {
   color: var(--text);
   background: transparent;
   border: 1px solid var(--quiet-text);
-  border-radius: 6px;
-  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) 10px;
   cursor: pointer;
 }
 
 .bench-status {
   left: 50%;
   top: auto;
-  bottom: 16px;
+  bottom: var(--space-6);
   transform: translateX(-50%);
   width: min(640px, calc(100% - 64px));
   background: var(--panel-opaque);
