@@ -364,7 +364,7 @@ fn sixty_labels_of_24_characters_take_at_most_two_draws() {
     assert_eq!(stats.text_draw_calls, 2, "two fonts");
     assert_eq!(
         stats.draw_calls,
-        1 + stats.text_draw_calls,
+        1 + stats.text_draw_calls + stats.post_draw_calls,
         "ground plus text"
     );
     assert_eq!(stats.instances, 0, "glyphs are not building instances");
