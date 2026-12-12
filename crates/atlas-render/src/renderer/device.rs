@@ -175,6 +175,7 @@ impl Renderer {
             buffers: Vec::new(),
             next_generation: 0,
             lens_blend: 0.0,
+            floors_factor: 0.0,
             gpu_timer,
             frames_drawn: 0,
         })

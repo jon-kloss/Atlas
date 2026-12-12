@@ -18,6 +18,8 @@
 //! unit colours; and back), Esc to quit. The city is built by the scene
 //! worker and drawn through [`MapRenderer`]; a lens switch is a worker
 //! message whose diffs the map applies between frames (#106).
+//! Buildings carry seeded stand-in symbols, so their facades show floors
+//! at Symbols and Code level and fade out further away (#107).
 //!
 //! The title bar shows the zoom level in force (SDD 4.2), the last frame's
 //! building instances (buildings plus merged blocks), draw calls, plates and
@@ -30,7 +32,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atlas_render::synthetic::synthetic_scene;
+use atlas_render::synthetic::{synthetic_floors, synthetic_scene};
 use atlas_render::viewer::{USAGE, ViewerArgs, ZoomLimits, parse_args};
 use atlas_render::{
     FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, MonotonicClock,
@@ -277,12 +279,14 @@ impl ApplicationHandler for App {
             size.height
         );
 
-        let built = synthetic_scene(self.buildings, self.seed);
+        let mut built = synthetic_scene(self.buildings, self.seed);
+        // Stand-in symbols, so facade floors show at Symbols level (#107).
+        let floors = synthetic_floors(&mut built, self.seed);
         let clock = MonotonicClock::new();
         let t = std::time::Instant::now();
         let mut map = MapRenderer::new(renderer);
         map.animations_mut().set_reduced_motion(self.reduced_motion);
-        for batch in &built.batches {
+        for batch in built.batches.iter().chain(&floors) {
             map.apply(batch, clock.now_ms())
                 .expect("worker batches apply");
         }
