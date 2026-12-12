@@ -123,6 +123,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("small"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "updating", done: 120 },
     },
@@ -133,6 +134,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("small"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120, parseProblems: 5 },
     },
@@ -145,6 +147,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("big"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 80_000, parseProblems: 50_000 },
     },
@@ -156,6 +159,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("small"),
       index: {
         ...EMPTY_SNAPSHOT.index,
@@ -173,6 +177,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("plain", "none"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 12 },
     },
@@ -183,6 +188,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("small"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
       lowPower: true,
