@@ -59,6 +59,9 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         // A match is only valid until the next `next()`: copy the nodes out.
         while let Some(m) = matches.next() {
             if let Some(r) = Raw::from_match(m, &ex.roles) {
+                if r.kind.is_some_and(|k| (ex.spec.skip)(r.node, k, bytes)) {
+                    continue;
+                }
                 raws.push(r);
             }
         }
@@ -73,6 +76,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
     }
 
     let mut file = FileState::default();
+    (ex.spec.scan_file)(tree.root_node(), bytes, &mut file);
     let Some(symbols) = build(ex.spec, raws, bytes, &mut file, deadline) else {
         // Building ran past the deadline: report none, as above.
         outcome.timed_out = true;

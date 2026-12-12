@@ -1,0 +1,50 @@
+4-6 Function add parent=- exported=true test=false ord=0 doc=3-3 sig=function add(a: number, b: number): number
+11-13 Function f parent=- exported=true test=false ord=0 doc=- sig=function f(a: any): any
+15-17 Function gen parent=- exported=false test=false ord=0 doc=- sig=function* gen(): Generator<number>
+19-19 Function local parent=- exported=true test=false ord=0 doc=- sig=function local()
+22-24 Class default parent=- exported=true test=false ord=0 doc=- sig=class
+23-23 Method default.run parent=default exported=false test=false ord=0 doc=- sig=run()
+26-44 Class Shape parent=- exported=true test=false ord=0 doc=- sig=abstract class Shape
+29-29 Method Shape.make parent=Shape exported=false test=false ord=0 doc=- sig=static make = () =>
+30-30 Method Shape.handler parent=Shape exported=false test=false ord=0 doc=- sig=handler = function ()
+31-31 Method Shape.area parent=Shape exported=false test=false ord=0 doc=- sig=abstract area(): number
+32-32 Method Shape.constructor parent=Shape exported=false test=false ord=0 doc=- sig=constructor(readonly name: string)
+33-35 Method Shape.size parent=Shape exported=false test=false ord=0 doc=- sig=get size(): number
+36-36 Method Shape.size parent=Shape exported=false test=false ord=1 doc=- sig=set size(v: number)
+37-39 Method Shape.create parent=Shape exported=false test=false ord=0 doc=- sig=static create(): Shape
+40-40 Method Shape.#hidden parent=Shape exported=false test=false ord=0 doc=- sig=#hidden(): void
+43-43 Method Shape.over parent=Shape exported=false test=false ord=0 doc=- sig=over(a: any): void
+46-52 Class Circle parent=- exported=false test=false ord=0 doc=- sig=class Circle extends Shape
+47-51 Method Circle.area parent=Circle exported=false test=false ord=0 doc=- sig=area()
+49-49 Function Circle.area.nested parent=Circle.area exported=false test=false ord=0 doc=- sig=function nested()
+54-59 Interface Store parent=- exported=true test=false ord=0 doc=- sig=interface Store<T>
+55-55 Method Store.get parent=Store exported=false test=false ord=0 doc=- sig=get(key: string): T
+56-56 Method Store.set parent=Store exported=false test=false ord=0 doc=- sig=set(key: string, value: T): void
+57-57 Method Store.set parent=Store exported=false test=false ord=1 doc=- sig=set(key: string, value: T, ttl: number): void
+61-64 Enum Color parent=- exported=true test=false ord=0 doc=- sig=enum Color
+66-66 Type Id parent=- exported=true test=false ord=0 doc=- sig=type Id = string | number;
+67-67 Type Hidden parent=- exported=false test=false ord=0 doc=- sig=type Hidden = { a: number };
+69-69 Constant LIMIT parent=- exported=true test=false ord=0 doc=- sig=LIMIT = 10
+70-70 Constant names parent=- exported=false test=false ord=0 doc=- sig=names = ["a", "b"]
+72-72 Function legacy parent=- exported=false test=false ord=0 doc=- sig=legacy = function ()
+73-73 Function arrow parent=- exported=false test=false ord=0 doc=- sig=arrow = (x: number) =>
+74-74 Function asyncArrow parent=- exported=true test=false ord=0 doc=- sig=asyncArrow = async () =>
+75-77 Class Klass parent=- exported=false test=false ord=0 doc=- sig=Klass = class
+76-76 Method Klass.m parent=Klass exported=false test=false ord=0 doc=- sig=m()
+81-81 Function Outer.Inner.deep parent=- exported=true test=false ord=0 doc=- sig=function deep()
+82-82 Constant Outer.Inner.K parent=- exported=true test=false ord=0 doc=- sig=K = 1
+83-83 Function Outer.Inner.local parent=- exported=false test=false ord=0 doc=- sig=local = () =>
+87-87 Function "ext".ext parent=- exported=true test=false ord=0 doc=- sig=function ext(): void;
+88-90 Interface "ext".Ext parent=- exported=false test=false ord=0 doc=- sig=interface Ext
+89-89 Method "ext".Ext.x parent="ext".Ext exported=false test=false ord=0 doc=- sig=x(): void
+93-93 Function ambient parent=- exported=false test=false ord=0 doc=- sig=function ambient(x: number): string;
+94-97 Class AmbientClass parent=- exported=false test=false ord=0 doc=- sig=class AmbientClass
+95-95 Method AmbientClass.m parent=AmbientClass exported=false test=false ord=0 doc=- sig=m(): void
+96-96 Method AmbientClass.s parent=AmbientClass exported=false test=false ord=0 doc=- sig=static s(): void
+98-98 Constant AMB parent=- exported=false test=false ord=0 doc=- sig=AMB: number
+100-111 Function outer parent=- exported=false test=false ord=0 doc=- sig=function outer()
+106-106 Class outer.InFn parent=outer exported=false test=false ord=0 doc=- sig=class InFn
+107-107 Function outer.inFn parent=outer exported=false test=false ord=0 doc=- sig=function inFn()
+113-116 Constant obj parent=- exported=false test=false ord=0 doc=- sig=obj = {
+118-118 Function default parent=- exported=true test=false ord=0 doc=- sig=function ()
+has_test_marker=false

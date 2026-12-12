@@ -15,6 +15,8 @@ pub static SPEC: LangSpec = LangSpec {
     separator: ".",
     scope_name: plain_scope_name,
     decorate,
+    skip: |_, _, _| false,
+    scan_file: |_, _, _| {},
 };
 
 fn decorate(def: Node<'_>, _src: &[u8], sym: &mut Symbol, _file: &mut FileState) {
