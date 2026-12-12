@@ -12,7 +12,7 @@ use crate::renderer::buffers::{BufferId, BufferKind, InstanceBuffer};
 use crate::renderer::frame::{BuildingBatch, FrameStats, ground_linear};
 use crate::renderer::mesh::{MeshKind, MeshVertex, Meshes};
 use crate::renderer::target::DEPTH_FORMAT;
-use atlas_scene::{SHAPE_COUNT, Shape};
+use atlas_scene::{BatchFade, SHAPE_COUNT, Shape};
 
 /// Uniforms shared by every draw. Layout matches `Globals` in the shader.
 #[repr(C)]
@@ -24,11 +24,28 @@ struct Globals {
     ground: [f32; 4],
 }
 
-/// Per-draw uniform: batch origin minus camera eye.
+/// Per-draw uniform: batch origin minus camera eye, and the cross-fade.
+/// Layout matches `Draw` in the shader.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct DrawUniform {
     offset: [f32; 4],
+    /// x: fade progress, y: side (0 solid, 1 incoming, 2 outgoing).
+    fade: [f32; 4],
+}
+
+impl DrawUniform {
+    fn new(offset: [f32; 3], fade: BatchFade) -> Self {
+        let (t, side) = match fade {
+            BatchFade::Solid => (1.0, 0.0),
+            BatchFade::In(t) => (t, 1.0),
+            BatchFade::Out(t) => (t, 2.0),
+        };
+        DrawUniform {
+            offset: [offset[0], offset[1], offset[2], 0.0],
+            fade: [t, side, 0.0, 0.0],
+        }
+    }
 }
 
 /// Room for at least this many draws before the per-draw buffer grows.
@@ -40,9 +57,15 @@ pub(in crate::renderer) type Drawn<'a> = (&'a BuildingBatch, &'a InstanceBuffer)
 pub(in crate::renderer) struct ScenePass {
     building_pipeline: wgpu::RenderPipeline,
     /// Ghosts: edges only, with `discard`, so kept apart from the solid
-    /// buildings, which keep early depth testing.
+    /// buildings, which keep early depth testing. A fading ghost dithers in
+    /// the same pipeline.
     ghost_pipeline: wgpu::RenderPipeline,
     block_pipeline: wgpu::RenderPipeline,
+    /// Fading buildings and blocks (#112): the same, with an ordered-dither
+    /// `discard`, used only for batches that fade so the rest keep early
+    /// depth testing.
+    building_fade_pipeline: wgpu::RenderPipeline,
+    block_fade_pipeline: wgpu::RenderPipeline,
     ground_pipeline: wgpu::RenderPipeline,
     globals_buffer: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
@@ -66,6 +89,8 @@ enum Pipe {
     Building,
     Ghost,
     Block,
+    BuildingFade,
+    BlockFade,
 }
 
 impl ScenePass {
@@ -96,7 +121,7 @@ impl ScenePass {
             label: Some("per-draw layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
@@ -204,8 +229,28 @@ impl ScenePass {
             instance_layout.clone(),
         );
         // A wireframe shows its far edges too: no culling.
+        let building_fade_pipeline = meshes(
+            "fading buildings",
+            "vs_building",
+            "fs_building_fade",
+            back,
+            instance_layout.clone(),
+        );
         let ghost_pipeline = meshes("ghosts", "vs_building", "fs_ghost", None, instance_layout);
-        let block_pipeline = meshes("blocks", "vs_block", "fs_building", back, block_layout);
+        let block_pipeline = meshes(
+            "blocks",
+            "vs_block",
+            "fs_building",
+            back,
+            block_layout.clone(),
+        );
+        let block_fade_pipeline = meshes(
+            "fading blocks",
+            "vs_block",
+            "fs_building_fade",
+            back,
+            block_layout,
+        );
 
         let ground_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ground"),
@@ -269,6 +314,8 @@ impl ScenePass {
             building_pipeline,
             ghost_pipeline,
             block_pipeline,
+            building_fade_pipeline,
+            block_fade_pipeline,
             ground_pipeline,
             globals_buffer,
             globals_bind_group,
@@ -331,10 +378,20 @@ impl ScenePass {
         self.draw_scratch.clear();
         self.draw_scratch.resize(slots as usize * stride, 0);
         let ground_rel = camera_relative(camera.target.extend(0.0), eye);
-        write_slot(&mut self.draw_scratch, 0, stride, ground_rel.to_array());
+        write_slot(
+            &mut self.draw_scratch,
+            0,
+            stride,
+            DrawUniform::new(ground_rel.to_array(), BatchFade::Solid),
+        );
         for (i, (batch, _)) in drawn.iter().enumerate() {
             let rel = camera_relative(batch.origin, eye);
-            write_slot(&mut self.draw_scratch, i + 1, stride, rel.to_array());
+            write_slot(
+                &mut self.draw_scratch,
+                i + 1,
+                stride,
+                DrawUniform::new(rel.to_array(), batch.fade),
+            );
         }
         queue.write_buffer(&self.draw_buffer, 0, &self.draw_scratch);
     }
@@ -364,11 +421,15 @@ impl ScenePass {
         let mut bound: Option<BufferId> = None;
         let mut pipe_bound: Option<Pipe> = None;
         for (i, (batch, entry)) in drawn.iter().enumerate() {
+            let fading = batch.fade != BatchFade::Solid;
             let (pipe, range) = match entry.kind {
+                BufferKind::Blocks(_) if fading => (Pipe::BlockFade, self.box_range.clone()),
                 BufferKind::Blocks(_) => (Pipe::Block, self.box_range.clone()),
                 BufferKind::Buildings => (
                     if batch.shape == Shape::Ghost {
                         Pipe::Ghost
+                    } else if fading {
+                        Pipe::BuildingFade
                     } else {
                         Pipe::Building
                     },
@@ -380,6 +441,8 @@ impl ScenePass {
                     Pipe::Building => &self.building_pipeline,
                     Pipe::Ghost => &self.ghost_pipeline,
                     Pipe::Block => &self.block_pipeline,
+                    Pipe::BuildingFade => &self.building_fade_pipeline,
+                    Pipe::BlockFade => &self.block_fade_pipeline,
                 });
                 pipe_bound = Some(pipe);
             }
@@ -400,10 +463,7 @@ impl ScenePass {
     }
 }
 
-fn write_slot(scratch: &mut [u8], slot: usize, stride: usize, offset: [f32; 3]) {
-    let uniform = DrawUniform {
-        offset: [offset[0], offset[1], offset[2], 0.0],
-    };
+fn write_slot(scratch: &mut [u8], slot: usize, stride: usize, uniform: DrawUniform) {
     let start = slot * stride;
     scratch[start..start + size_of::<DrawUniform>()].copy_from_slice(bytemuck::bytes_of(&uniform));
 }
@@ -442,6 +502,6 @@ mod tests {
     #[test]
     fn uniform_layouts_match_shader() {
         assert_eq!(size_of::<Globals>(), 112);
-        assert_eq!(size_of::<DrawUniform>(), 16);
+        assert_eq!(size_of::<DrawUniform>(), 32);
     }
 }

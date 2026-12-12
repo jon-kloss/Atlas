@@ -6,7 +6,7 @@
 //! CI can prove the test really ran.
 
 use atlas_render::{
-    BlockInstance, BlockRole, BuildingBatch, BuildingInstance, FrameSkip, MapCamera,
+    BatchFade, BlockInstance, BlockRole, BuildingBatch, BuildingInstance, FrameSkip, MapCamera,
     NIGHT_GROUND_SRGB, PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions, Shape,
     pack_rgba,
 };
@@ -121,12 +121,14 @@ fn scene(renderer: &mut Renderer) -> Scene {
             origin: red_origin,
             instances: 0..1,
             shape: Shape::Tower,
+            fade: BatchFade::Solid,
         },
         BuildingBatch {
             buffer,
             origin: blue_origin,
             instances: 1..2,
             shape: Shape::Tower,
+            fade: BatchFade::Solid,
         },
     ];
     let mut camera = MapCamera {
@@ -219,12 +221,14 @@ fn stats_count_only_valid_batches() {
         origin: DVec3::ZERO,
         instances: 1..1,
         shape: Shape::Tower,
+        fade: BatchFade::Solid,
     });
     batches.push(BuildingBatch {
         buffer,
         origin: DVec3::ZERO,
         instances: 0..3,
         shape: Shape::Tower,
+        fade: BatchFade::Solid,
     });
     let gone = renderer.upload_instances(&[BuildingInstance::default()]);
     renderer.remove_instances(gone);
@@ -236,6 +240,7 @@ fn stats_count_only_valid_batches() {
         origin: DVec3::ZERO,
         instances: 0..1,
         shape: Shape::Tower,
+        fade: BatchFade::Solid,
     });
     let stats = renderer.render(&s.camera, &batches);
     assert_eq!((stats.instances, stats.draw_calls), (2, 3));
@@ -248,6 +253,7 @@ fn stats_count_only_valid_batches() {
             origin: DVec3::new(FAR + f64::from(i) * 5.0, FAR, 0.0),
             instances: 0..2,
             shape: Shape::Tower,
+            fade: BatchFade::Solid,
         })
         .collect();
     let stats = renderer.render(&s.camera, &many);
@@ -315,12 +321,14 @@ fn blocks_and_plates_draw_and_count_apart() {
             origin,
             instances: 0..1,
             shape: Shape::Tower,
+            fade: BatchFade::Solid,
         },
         BuildingBatch {
             buffer: block,
             origin,
             instances: 0..1,
             shape: Shape::Tower,
+            fade: BatchFade::Solid,
         },
     ];
     let mut camera = MapCamera {

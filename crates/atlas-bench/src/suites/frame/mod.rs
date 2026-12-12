@@ -218,8 +218,15 @@ pub struct Pass {
     last_start: Option<Instant>,
     /// The next frame starts without hysteresis from the previous one.
     forget: bool,
+    /// Animation clock the frames are drawn at: the path as flown at 60
+    /// frames a second, so cross-fades (#112) and the zoom level's minimum
+    /// stay run as they do in use. Never goes back.
+    clock_ms: f64,
     samples: Samples,
 }
+
+/// Clock step of one benchmark frame: 60 frames a second.
+const FRAME_CLOCK_MS: f64 = 1000.0 / 60.0;
 
 impl Pass {
     pub fn new(cameras: Vec<MapCamera>, wait: bool) -> Self {
@@ -231,6 +238,7 @@ impl Pass {
             index: 0,
             last_start: None,
             forget: true,
+            clock_ms: 0.0,
             samples: Samples {
                 frame_ms: Vec::with_capacity(n),
                 select_ms: Vec::with_capacity(n),
@@ -288,9 +296,10 @@ impl Pass {
         }
         let camera = &self.cameras[self.index];
         // Selection and batching, timed by the map.
-        let select_ms = map.prepare(camera);
+        self.clock_ms += FRAME_CLOCK_MS;
+        let select_ms = map.prepare_at(camera, self.clock_ms);
         before_present();
-        let stats = map.draw(camera, 0.0).render;
+        let stats = map.draw(camera, self.clock_ms).render;
         if let Some(skip) = stats.skipped {
             // The frame is drawn again; its time would not be one frame.
             self.last_start = None;

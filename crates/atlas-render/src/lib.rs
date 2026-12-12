@@ -34,6 +34,8 @@ mod surface_state;
 pub mod synthetic;
 pub mod viewer;
 
+/// Cross-fade side of a batch, from `atlas-scene`: [`BuildingBatch::fade`].
+pub use atlas_scene::BatchFade;
 /// The building shapes, from `atlas-scene`: [`BuildingBatch::shape`] names one.
 pub use atlas_scene::Shape;
 pub use camera::MapCamera;
@@ -42,7 +44,7 @@ pub use clock::{AnimId, Animations, LENS_TWEEN_MS, MonotonicClock, Tween, ease_i
 pub use instance::{
     BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
 };
-pub use map::{MapFrameStats, MapRenderer, view_of};
+pub use map::{FADE_ANIM, FLOORS_ANIM, MapFrameStats, MapRenderer, ZOOM_SETTLE_ANIM, view_of};
 pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
     AcquiredSurface, BufferId, BuildingBatch, FrameSkip, FrameStats, PhysicalSize, PresentFrame,

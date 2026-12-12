@@ -155,6 +155,7 @@ impl M0 {
                         BatchKind::Buildings(s) => s,
                         _ => Shape::Tower,
                     },
+                    fade: b.fade,
                 }
             })
             .collect()
@@ -209,6 +210,12 @@ fn frames_match_the_m0_path_pixel_for_pixel() {
     // The same city through the worker and MapRenderer.
     let built = synthetic_scene(20_000, SEED);
     let mut map = MapRenderer::new(renderer);
+    // Without cross-fades (#112): the cameras jump, and a jump fades from
+    // the old picture.
+    map.set_lod(LodParams {
+        fade_ms: 0.0,
+        ..LodParams::default()
+    });
     for b in &built.batches {
         map.apply(b, 0.0).unwrap();
     }
