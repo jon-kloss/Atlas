@@ -73,7 +73,7 @@ pub use paged::Paged;
 pub use select::{
     BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats, select,
 };
-pub use view::{Aabb, View, Visibility};
+pub use view::{Aabb, View, ViewProjection, Visibility};
 pub use worker::{
     BLEND_MS, LensColour, LensInput, PULSE_MS, SceneMsg, SceneSource, SceneWorker, WorkerConfig,
     encode_scene,

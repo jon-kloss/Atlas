@@ -17,15 +17,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use atlas_scene::{
     ApplyError, ArrayId, ArrayKind, BatchKind, Caps, DiffBatch, LodParams, SceneData, SceneDiff,
-    SceneSnapshot, SceneStage, Selection, SelectionStats, Shape, Slot, View, ZoomLevel, ZoomProbe,
-    ZoomState, opening_level, probe, select,
+    SceneSnapshot, SceneStage, Selection, SelectionStats, Shape, Slot, View, ViewProjection,
+    ZoomLevel, ZoomProbe, ZoomState, opening_level, probe, select,
 };
 use glam::DVec3;
 
 use crate::renderer::Stopwatch;
 use crate::{
     AcquiredSurface, Animations, BlockRole, BufferId, BuildingBatch, FrameStats, MapCamera,
-    PresentFrame, Renderer,
+    PresentFrame, Projection, Renderer,
 };
 
 /// What the camera sees, for selection.
@@ -36,6 +36,10 @@ pub fn view_of(camera: &MapCamera) -> View {
         camera.eye().to_array(),
         camera.viewport.y,
         camera.fov_y,
+        match camera.projection {
+            Projection::Perspective => ViewProjection::Perspective,
+            Projection::TopDown => ViewProjection::Orthographic,
+        },
     )
 }
 
@@ -654,3 +658,38 @@ const _: () = {
     assert!(BUILDING_RECORD_BYTES == size_of::<crate::BuildingInstance>());
     assert!(BLOCK_RECORD_BYTES == size_of::<crate::BlockInstance>());
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::DVec2;
+
+    /// Selection sees the 2D camera as orthographic, with the camera's own
+    /// scale everywhere, and the 3D camera as before.
+    #[test]
+    fn view_of_follows_the_projection() {
+        let mut c = MapCamera {
+            target: DVec2::new(5_000.0, -3_000.0),
+            distance: 420.0,
+            heading: 1.1,
+            tilt: 0.8,
+            ..MapCamera::default()
+        };
+        c.set_viewport(2560, 1440);
+        let v3 = view_of(&c);
+        assert!(!v3.is_orthographic());
+        c.projection = Projection::TopDown;
+        let v2 = view_of(&c);
+        assert!(v2.is_orthographic());
+        let px = 1.0 / c.cells_per_pixel();
+        for d in [1.0, 420.0, 1e6] {
+            assert!((v2.px_per_cell(d) / px - 1.0).abs() < 1e-9, "{d}");
+        }
+        assert!((v2.scale_distance().unwrap() / c.distance - 1.0).abs() < 1e-9);
+        let g = v2.ground_centre().unwrap();
+        assert!((g[0] - c.target.x).abs() < 1e-6 && (g[1] - c.target.y).abs() < 1e-6);
+        assert!((v2.viewport[0] - 2560.0).abs() < 1e-6);
+        // Straight down everywhere.
+        assert!((v2.sight_cos([c.target.x + 300.0, c.target.y, 10.0]) - 1.0).abs() < 1e-12);
+    }
+}
