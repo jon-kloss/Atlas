@@ -1,8 +1,8 @@
 //! Typed reads.
 
 use atlas_core::{
-    AtlasError, Confidence, EdgeKind, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath,
-    Result, Subkind,
+    AtlasError, Confidence, EdgeKind, Lang, MetricKey, NodeFlags, NodeId, NodeKind, ProblemKind,
+    RepoPath, Result, Subkind,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::{Row, params, params_from_iter};
@@ -22,6 +22,18 @@ pub struct Counts {
     pub symbols: u64,
     pub metrics: u64,
     pub aliases: u64,
+}
+
+/// One file that did not parse cleanly (SDD 17.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProblemRow {
+    pub file: NodeId,
+    pub path: RepoPath,
+    pub problem: ProblemKind,
+    /// First error line (1-based), for syntax errors.
+    pub line: Option<u32>,
+    /// Error nodes counted (capped at 1,000), for syntax errors; else 0.
+    pub count: u32,
 }
 
 const NODE_COLS: &str = "id, parent, kind, subkind, name, path, file, start_line, end_line, \
@@ -206,6 +218,73 @@ impl Store {
             Some(r) => Ok(Some(NodeId::from_i64(r.get(0).map_err(db_err)?))),
             None => Ok(None),
         }
+    }
+
+    /// The files that did not parse cleanly, sorted by path: those with
+    /// syntax errors, those not parsed for a recorded reason (timed out, too
+    /// deep, unreadable, too large) and those with no grammar. Files left
+    /// out on purpose (generated, vendored, minified, links) are not
+    /// problems.
+    pub fn parse_problems(&self) -> Result<Vec<ProblemRow>> {
+        let mut st = self
+            .conn
+            .prepare_cached(
+                "SELECT n.id, n.path, n.flags, c.value, l.value FROM node n \
+                 LEFT JOIN metric c ON c.node = n.id AND c.key = ?1 \
+                 LEFT JOIN metric l ON l.node = n.id AND l.key = ?2 \
+                 WHERE n.kind = ?3 AND (n.flags & ?4 != 0 OR n.flags & ?5 != 0 \
+                   OR (n.flags & ?6 != 0 AND c.value < 0))",
+            )
+            .map_err(db_err)?;
+        let rows = st
+            .query_map(
+                params![
+                    MetricKey::ParseErrorCount.value(),
+                    MetricKey::FirstErrorLine.value(),
+                    NodeKind::File.value(),
+                    NodeFlags::PARSE_ERRORS.bits(),
+                    NodeFlags::STRUCTURE_ONLY.bits(),
+                    NodeFlags::NOT_PARSED.bits(),
+                ],
+                |r| {
+                    let flags = NodeFlags(r.get::<_, u32>(2)?);
+                    let path = path_of(r.get_ref(1)?);
+                    Ok((
+                        NodeId::from_i64(r.get(0)?),
+                        path,
+                        flags,
+                        r.get::<_, Option<f64>>(3)?,
+                        r.get::<_, Option<f64>>(4)?,
+                    ))
+                },
+            )
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (file, path, flags, count, line) = r.map_err(db_err)?;
+            let (problem, line, count) = if flags.contains(NodeFlags::PARSE_ERRORS) {
+                (
+                    ProblemKind::SyntaxErrors,
+                    line.map(|v| v as u32),
+                    count.map_or(0, |v| v.max(0.0) as u32),
+                )
+            } else if let Some(p) = count.and_then(ProblemKind::from_metric_code) {
+                (p, None, 0)
+            } else if flags.contains(NodeFlags::STRUCTURE_ONLY) {
+                (ProblemKind::NoGrammar, None, 0)
+            } else {
+                continue;
+            };
+            out.push(ProblemRow {
+                file,
+                path: path?,
+                problem,
+                line,
+                count,
+            });
+        }
+        out.sort_by(|a, b| a.path.cmp(&b.path).then(a.file.cmp(&b.file)));
+        Ok(out)
     }
 
     pub fn counts(&self) -> Result<Counts> {

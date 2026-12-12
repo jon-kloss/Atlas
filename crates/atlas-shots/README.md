@@ -4,7 +4,7 @@ Issue #203, decision 0033. Fixed scenes of the map drawn offscreen by the real r
 
 ## What it draws
 
-`src/scenes.rs` lists the scenes (`SCENES`): a seeded synthetic city, a theme, an optional lens, a camera and whether district labels are on. Every scene is 640x360 physical pixels at a fixed quality, HDR with 4x MSAA (`QUALITY`, #113), and is drawn from a fresh map, so no scene depends on another. Five frames a second apart are drawn and the last is kept, so the zoom level's minimum stay and any cross-fade have settled; lens switches cut (reduced motion).
+`src/scenes.rs` lists the scenes (`SCENES`): a seeded synthetic city, a theme, an optional lens, a camera and whether labels are on (the label pass, #111, with made-up names). Every scene is 640x360 physical pixels at a fixed quality, HDR with 4x MSAA (`QUALITY`, #113), and is drawn from a fresh map, so no scene depends on another. Five frames a second apart are drawn and the last is kept, so the zoom level's minimum stay and any cross-fade have settled; lens switches cut (reduced motion).
 
 The cities:
 
