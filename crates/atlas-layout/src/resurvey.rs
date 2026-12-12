@@ -22,6 +22,9 @@
 //!   (rounding, design slack) is not empty, so a fresh survey never offers
 //!   another one. (Measured: fresh surveys read 350 to 500 per mille free
 //!   by the plain rule.)
+//! - Annex and held triggers (SDD 4.3, decision 0030) use
+//!   [`LiveLayout::annex_report`] and [`LiveLayout::held_count`]; the held
+//!   share is over all plots.
 //! - A container with annexes counts as one: its rectangle and all its
 //!   annexes together.
 //! - The baseline is the layout straight after the last survey, in the lock
@@ -45,6 +48,16 @@ pub const EMPTY_PER_MILLE: u32 = 400;
 /// A re-survey is offered when more than this share of the plots moved
 /// since the last survey, per mille (SDD 4.3: 10%).
 pub const MOVED_PER_MILLE: u32 = 100;
+
+/// A container is offered a re-survey when it has more annexes than this
+/// (SDD 4.3, decision 0030: more than one).
+pub const MAX_ANNEXES: usize = 1;
+/// A re-survey is offered when annexes make up more than this share of the
+/// container area, per mille (SDD 4.3, decision 0030: 10%).
+pub const ANNEX_AREA_PER_MILLE: u32 = 100;
+/// A re-survey is offered when more than this share of the buildings is
+/// drawn smaller than its size, per mille (SDD 4.3, decision 0030: 10%).
+pub const HELD_PER_MILLE: u32 = 100;
 
 thread_local! {
     static RESURVEYS: Cell<u64> = const { Cell::new(0) };
@@ -121,26 +134,61 @@ pub fn moved_since(baseline: &Lock, now: &Layout) -> (u64, u64) {
 }
 
 /// What the interface needs to decide whether to offer a re-survey.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResurveyAdvice {
-    /// The emptiest container and its empty share, per mille; the lowest id
-    /// among equals. `None` when there is no container but the city.
+    /// The emptiest container by reclaimable space and its share, per
+    /// mille; the lowest id among equals. `None` when there is no container
+    /// but the city.
     pub emptiest: Option<(NodeId, u32)>,
+    /// Plain free-cell share of every container's inner area, per mille,
+    /// sorted by id, annex rectangles counted with their container. Not used
+    /// by `offer`; here so the reading of "empty" can be changed without new
+    /// code.
+    pub raw_free: Vec<(NodeId, u32)>,
     /// Share of plots moved since the last survey, per mille; `None` when
     /// this machine has no baseline.
     pub moved_per_mille: Option<u32>,
-    /// More than [`EMPTY_PER_MILLE`] empty somewhere, or more than
-    /// [`MOVED_PER_MILLE`] moved.
+    /// The container with the most annexes and their number; `None` when
+    /// there are no annexes.
+    pub most_annexes: Option<(NodeId, usize)>,
+    /// Annex area over container area, per mille.
+    pub annex_area_per_mille: u32,
+    /// Buildings drawn smaller than their size, per mille of all buildings.
+    pub held_per_mille: u32,
+    /// Any of the five triggers of SDD 4.3 fires: more than
+    /// [`EMPTY_PER_MILLE`] reclaimable, more than [`MOVED_PER_MILLE`] moved,
+    /// more than [`MAX_ANNEXES`] annexes on one container, annexes over
+    /// [`ANNEX_AREA_PER_MILLE`], held over [`HELD_PER_MILLE`].
     pub offer: bool,
 }
 
 /// The advice for `live`, whose tree is `tree`, against the baseline of the
 /// last survey, if this machine has one. Reads only. It surveys `tree` once
 /// to know what a re-survey would need, so call it when the interface
-/// refreshes, not per change; [`advice_against`] takes that survey.
+/// refreshes (after a batch, never per frame); [`advice_against`] takes that
+/// survey.
 #[must_use]
 pub fn advice(live: &LiveLayout, tree: &ContainerIn, baseline: Option<&Lock>) -> ResurveyAdvice {
     advice_against(live, &survey(tree), baseline)
+}
+
+/// The plain free-cell share per container: see [`ResurveyAdvice::raw_free`].
+fn raw_free(live: &LiveLayout) -> Vec<(NodeId, u32)> {
+    let mut out = Vec::new();
+    for (&id, c) in &live.conts {
+        if live.annex_of.contains_key(&id) || c.rec.kind == ContainerKind::City {
+            continue;
+        }
+        let (mut free, mut area) = (0u64, 0u64);
+        let rects = std::iter::once(id).chain(live.annexes.get(&id).into_iter().flatten().copied());
+        for r in rects {
+            let o = &live.conts[&r].occ;
+            free += o.free.iter().map(|&f| u64::from(f)).sum::<u64>();
+            area += u64::from(o.inner.w) * u64::from(o.inner.h);
+        }
+        out.push((id, per_mille_up(free, area)));
+    }
+    out
 }
 
 /// [`advice`] with the survey of the current tree already made.
@@ -161,11 +209,29 @@ pub fn advice_against(
         let (moved, common) = moved_since(b, &live.layout());
         per_mille_up(moved, common)
     });
+    let report = live.annex_report();
+    let most_annexes =
+        report
+            .per_container
+            .iter()
+            .fold(None, |best: Option<(NodeId, usize)>, c| match best {
+                Some(b) if b.1 >= c.annexes => Some(b),
+                _ => Some((c.container, c.annexes)),
+            });
+    let annex_area_per_mille = per_mille_up(report.annex_area, report.container_area);
+    let held_per_mille = per_mille_up(live.held_count() as u64, live.plot_count() as u64);
     let offer = emptiest.is_some_and(|(_, e)| e > EMPTY_PER_MILLE)
-        || moved_per_mille.is_some_and(|m| m > MOVED_PER_MILLE);
+        || moved_per_mille.is_some_and(|m| m > MOVED_PER_MILLE)
+        || most_annexes.is_some_and(|(_, n)| n > MAX_ANNEXES)
+        || annex_area_per_mille > ANNEX_AREA_PER_MILLE
+        || held_per_mille > HELD_PER_MILLE;
     ResurveyAdvice {
         emptiest,
+        raw_free: raw_free(live),
         moved_per_mille,
+        most_annexes,
+        annex_area_per_mille,
+        held_per_mille,
         offer,
     }
 }
@@ -248,5 +314,17 @@ mod tests {
     fn no_area_reads_zero_and_ideal_above_now_reads_zero() {
         assert_eq!(per_mille_up(0, 0), 0);
         assert_eq!(reclaimable(10, 12), 0);
+    }
+
+    #[test]
+    fn annex_and_held_shares_are_exact_at_ten_percent() {
+        for scale in [1u64, 13, 1000] {
+            let whole = 1000 * scale;
+            assert_eq!(per_mille_up(100 * scale, whole), ANNEX_AREA_PER_MILLE);
+            assert!(per_mille_up(100 * scale + 1, whole) > ANNEX_AREA_PER_MILLE);
+            assert_eq!(per_mille_up(100 * scale, whole), HELD_PER_MILLE);
+            assert!(per_mille_up(100 * scale + 1, whole) > HELD_PER_MILLE);
+        }
+        assert_eq!(MAX_ANNEXES, 1);
     }
 }

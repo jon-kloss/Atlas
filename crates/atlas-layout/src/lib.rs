@@ -45,8 +45,9 @@ pub use replay::{
     WindowCount, replay,
 };
 pub use resurvey::{
-    EMPTY_PER_MILLE, MOVED_PER_MILLE, ResurveyAdvice, ResurveyPreview, advice, advice_against,
-    commit, emptiness, moved_since, resurvey,
+    ANNEX_AREA_PER_MILLE, EMPTY_PER_MILLE, HELD_PER_MILLE, MAX_ANNEXES, MOVED_PER_MILLE,
+    ResurveyAdvice, ResurveyPreview, advice, advice_against, commit, emptiness, moved_since,
+    resurvey,
 };
 pub use survey::{SurveyRules, survey, survey_with};
 pub use synthetic::{SyntheticCity, SyntheticParams, generate};

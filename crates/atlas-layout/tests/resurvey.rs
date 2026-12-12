@@ -270,3 +270,111 @@ fn nothing_resurveys_on_its_own() {
     assert_eq!(resurvey_count(), 0);
     let _ = base;
 }
+
+fn find_mut(c: &mut ContainerIn, id: NodeId) -> Option<&mut ContainerIn> {
+    if c.id == id {
+        return Some(c);
+    }
+    c.children.iter_mut().find_map(|s| find_mut(s, id))
+}
+
+#[test]
+fn annexes_trigger_and_a_committed_resurvey_reads_below_every_threshold() {
+    let mut t = tree(2, 3, 6, 4);
+    let mut live = LiveLayout::from_layout(survey(&t), &t).unwrap();
+    let mut mods = Vec::new();
+    modules_of(&t, &mut mods);
+    let target = mods[0].id;
+    let base = Lock::from(&live.layout());
+    let mut next = FIRST_FILE_ID + 50_000;
+    let mut rng = Rng(3);
+    // Grow one module until it has more than one annex.
+    for _ in 0..200 {
+        let batch: Vec<Change> = (0..6)
+            .map(|_| {
+                next += 1;
+                let f = FileIn {
+                    id: NodeId(next),
+                    measure: Measure::Lines(lines(&mut rng)),
+                    first_commit: 5000,
+                    path: format!("a/{next}").into_bytes(),
+                };
+                find_mut(&mut t, target).unwrap().files.push(f.clone());
+                Change::Add(f, target)
+            })
+            .collect();
+        live.apply(&batch).unwrap();
+        if live.annexes_of(target).len() > 1 {
+            break;
+        }
+    }
+    let a = advice(&live, &t, Some(&base));
+    assert!(
+        a.most_annexes.is_some_and(|(c, n)| c == target && n > 1),
+        "{a:?}"
+    );
+    assert!(a.offer);
+    assert!(!a.raw_free.is_empty());
+
+    let preview = resurvey(&t, &live.layout());
+    let (live2, baseline) = commit(preview, &t).unwrap();
+    let a2 = advice(&live2, &t, Some(&baseline));
+    assert!(!a2.offer, "{a2:?}");
+    assert_eq!(a2.most_annexes, None);
+    assert_eq!(a2.annex_area_per_mille, 0);
+    assert_eq!(a2.held_per_mille, 0);
+}
+
+#[test]
+fn held_files_trigger_and_a_committed_resurvey_clears_them() {
+    let mut t = tree(1, 2, 12, 8);
+    let mut live = LiveLayout::from_layout(survey(&t), &t).unwrap();
+    let base = Lock::from(&live.layout());
+    let mut files = Vec::new();
+    files_of(&t, &mut files);
+    // Every file grows to the largest bucket at once; most cannot grow in
+    // place and are held.
+    let batch: Vec<Change> = files
+        .iter()
+        .map(|&f| Change::Measure(f, Measure::Lines(5000)))
+        .collect();
+    live.apply(&batch).unwrap();
+    fn set(c: &mut ContainerIn) {
+        for f in &mut c.files {
+            f.measure = Measure::Lines(5000);
+        }
+        c.children.iter_mut().for_each(set);
+    }
+    set(&mut t);
+    let a = advice(&live, &t, Some(&base));
+    assert!(a.held_per_mille > 100, "{a:?}");
+    assert!(a.offer);
+    let (live2, baseline) = commit(resurvey(&t, &live.layout()), &t).unwrap();
+    let a2 = advice(&live2, &t, Some(&baseline));
+    assert!(!a2.offer, "{a2:?}");
+    assert_eq!(a2.held_per_mille, 0);
+}
+
+/// `cargo test --release -p atlas-layout --test resurvey -- --ignored --nocapture`
+#[test]
+#[ignore = "timing at 1,000,000 files"]
+fn advice_cost_at_one_million_files() {
+    use std::time::Instant;
+    let t = tree(100, 100, 100, 1);
+    let mut n = Vec::new();
+    files_of(&t, &mut n);
+    let l = survey(&t);
+    let live = LiveLayout::from_layout(l.clone(), &t).unwrap();
+    let base = Lock::from(&l);
+    let s = Instant::now();
+    let fresh = survey(&t);
+    let t_survey = s.elapsed();
+    let s = Instant::now();
+    let a = atlas_layout::advice_against(&live, &fresh, Some(&base));
+    let t_against = s.elapsed();
+    println!(
+        "files {} survey {t_survey:?} advice_against {t_against:?} offer {}",
+        n.len(),
+        a.offer
+    );
+}
