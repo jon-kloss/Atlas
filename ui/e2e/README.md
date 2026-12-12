@@ -9,8 +9,9 @@ native shell). Decision 0033.
 - Report: `target/e2e/report/` (open `index.html`). Screenshots from `shot(name)`
   are in `target/e2e/results/<test>/`. Traces are kept only for failed tests.
 - Reference images for `toHaveScreenshot` are in `e2e/__screenshots__/`. They
-  are made on the Linux CI image only. Update them with `pnpm --dir ui e2e:update`
-  on Linux (or from the CI artifact of a run) and commit them.
+  are drawn by the CI image and compared only when `CI` is set (another machine
+  draws text edges differently). To update one, take the `-actual.png` from the
+  `e2e-report` artifact of a CI run and commit it.
 - A cloud container that already has a Chromium whose version differs from the
   pinned Playwright: `ATLAS_E2E_CHROMIUM=<path to chrome> pnpm --dir ui e2e`.
 - Any console error, page error, failed request or HTTP 4xx/5xx fails the test.
