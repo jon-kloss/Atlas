@@ -60,8 +60,8 @@ fn ends_with_ci(hay: &[u8], suffix: &[u8]) -> bool {
 
 /// What a comment line starts with (after blanks). A marker counts only on a
 /// line like this, so prose, word lists and string contents never match.
-const COMMENT_LEADERS: [&[u8]; 12] = [
-    b"//", b"/*", b"*", b"#", b"--", b";", b"<!--", b"%", b"{-", b"\"\"\"", b"'''", b"'",
+const COMMENT_LEADERS: [&[u8]; 9] = [
+    b"//", b"/*", b"*", b"#", b"--", b";", b"<!--", b"{-", b"\"\"\"",
 ];
 
 fn is_comment_line(line: &[u8]) -> bool {
@@ -69,17 +69,17 @@ fn is_comment_line(line: &[u8]) -> bool {
     COMMENT_LEADERS.iter().any(|l| t.starts_with(l))
 }
 
-/// A negation before the marker on the same line (`NOT auto-generated`).
+/// A negation as the last word before the marker (`NOT auto-generated`).
 fn negated(before: &[u8]) -> bool {
-    let mut words = before
-        .split(|c| !(c.is_ascii_alphabetic() || *c == b'\''))
-        .filter(|w| !w.is_empty());
-    words.any(|w| {
-        w.eq_ignore_ascii_case(b"not")
-            || w.eq_ignore_ascii_case(b"never")
-            || w.eq_ignore_ascii_case(b"no")
-            || w.len() > 3 && ends_with_ci(w, b"n't")
-    })
+    let w = before
+        .trim_ascii_end()
+        .rsplit(|c| !(c.is_ascii_alphabetic() || *c == b'\''))
+        .next()
+        .unwrap_or_default();
+    w.eq_ignore_ascii_case(b"not")
+        || w.eq_ignore_ascii_case(b"never")
+        || w.eq_ignore_ascii_case(b"no")
+        || w.len() > 3 && ends_with_ci(w, b"n't")
 }
 
 /// A marker phrase in one comment line (case ignored, not negated).
@@ -110,6 +110,10 @@ fn marker_in_line(line: &[u8]) -> bool {
                     if ends_with_ci(lead, intro) {
                         lead = &lead[..lead.len() - intro.len()];
                     }
+                }
+                // A short label such as `WARNING:` or `NOTE:` may come first.
+                if let Some(i) = lead.iter().rposition(|c| *c == b':').filter(|i| *i <= 12) {
+                    lead = &lead[i + 1..];
                 }
                 if lead.iter().all(|c| !c.is_ascii_alphanumeric()) {
                     return true;
