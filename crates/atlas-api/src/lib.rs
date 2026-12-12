@@ -1,0 +1,336 @@
+//! Every command and event the Atlas interface can use, as typed Rust
+//! (SDD 18.1, 18.8). TypeScript bindings are generated from these types into
+//! `ui/src/api/bindings.ts`; the interface reaches Rust only through them
+//! (SDD 20).
+//!
+//! This crate has no Tauri or other desktop-only dependency, so it compiles
+//! to WebAssembly: the snapshot viewer will implement [`Backend`] there.
+//!
+//! # Rules for every API type
+//!
+//! - No 64-bit integer is ever exported as a JavaScript number: a number
+//!   cannot hold every `u64`. Ids travel as strings ([`NodeId`]); counters
+//!   that fit use `u32`. The TypeScript exporter refuses `u64`/`i64`, and
+//!   the bindings are exported without the option that would allow them.
+//! - Field names and enum values are `camelCase` on the wire.
+//! - Repository text (paths, names, code) is data; the interface inserts it
+//!   as text, never as HTML (SDD 20).
+//! - Events stay small (well under 8 KiB of JSON): larger channel messages
+//!   take a second IPC round trip. Large payloads travel as binary (#122).
+//!
+//! # Adding a command
+//!
+//! 1. Put its request and response types in this crate (derive `Serialize`,
+//!    `Deserialize` and `specta::Type`).
+//! 2. Add a method to [`Backend`] that returns `Result<T, ApiError>`.
+//! 3. Add an `async` `#[tauri::command]` wrapper, generic over
+//!    `R: tauri::Runtime`, in `crates/atlas-app/src/api/mod.rs`, and list it
+//!    in `collect_commands!` and `API_COMMANDS` there.
+//! 4. Regenerate the bindings with
+//!    `cargo run -p atlas-app --example export-bindings` and commit
+//!    `ui/src/api/bindings.ts`. The test `crates/atlas-app/tests/bindings.rs`
+//!    fails while the committed file is stale.
+//!
+//! # Adding an event
+//!
+//! 1. Add a variant to [`ApiEvent`] with named fields.
+//! 2. Publish it from `atlas-app` with `EventHub::publish`; the hub stamps
+//!    the sequence number and sends it to every subscribed webview.
+//! 3. Regenerate and commit the bindings as above.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+/// A node id (SDD 5.1) as 16 lowercase hex digits.
+///
+/// The 64-bit id cannot be a JavaScript number, so the API carries it as a
+/// string. Convert with `From<atlas_core::NodeId>` and [`NodeId::parse`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(transparent)]
+pub struct NodeId(pub String);
+
+impl NodeId {
+    /// The core id this string names. Refuses anything but exactly 16
+    /// lowercase hex digits, so each id has one spelling.
+    pub fn parse(&self) -> Result<atlas_core::NodeId, ApiError> {
+        // The core parser accepts exactly the form its `Display` writes.
+        self.0
+            .parse()
+            .map_err(|_| ApiError::new(ErrorCode::NotFound, "a node id is 16 lowercase hex digits"))
+    }
+}
+
+impl From<atlas_core::NodeId> for NodeId {
+    fn from(id: atlas_core::NodeId) -> Self {
+        NodeId(format!("{:016x}", id.0))
+    }
+}
+
+impl TryFrom<&NodeId> for atlas_core::NodeId {
+    type Error = ApiError;
+
+    fn try_from(id: &NodeId) -> Result<Self, ApiError> {
+        id.parse()
+    }
+}
+
+impl fmt::Display for NodeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// What a node is (SDD 5.1). Mirrors `atlas_core::NodeKind`; the conversions
+/// match exhaustively, so a new core kind does not compile until it is here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum NodeKind {
+    Region,
+    Unit,
+    Module,
+    File,
+    Symbol,
+    Entry,
+    External,
+    Resource,
+}
+
+impl From<atlas_core::NodeKind> for NodeKind {
+    fn from(k: atlas_core::NodeKind) -> Self {
+        use atlas_core::NodeKind as C;
+        match k {
+            C::Region => NodeKind::Region,
+            C::Unit => NodeKind::Unit,
+            C::Module => NodeKind::Module,
+            C::File => NodeKind::File,
+            C::Symbol => NodeKind::Symbol,
+            C::Entry => NodeKind::Entry,
+            C::External => NodeKind::External,
+            C::Resource => NodeKind::Resource,
+        }
+    }
+}
+
+impl From<NodeKind> for atlas_core::NodeKind {
+    fn from(k: NodeKind) -> Self {
+        use atlas_core::NodeKind as C;
+        match k {
+            NodeKind::Region => C::Region,
+            NodeKind::Unit => C::Unit,
+            NodeKind::Module => C::Module,
+            NodeKind::File => C::File,
+            NodeKind::Symbol => C::Symbol,
+            NodeKind::Entry => C::Entry,
+            NodeKind::External => C::External,
+            NodeKind::Resource => C::Resource,
+        }
+    }
+}
+
+/// A node as the interface names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeRef {
+    pub id: NodeId,
+    pub kind: NodeKind,
+    /// Display name. Repository text: insert as text, never as HTML.
+    pub name: String,
+    /// Repository-relative path, when the node has one.
+    pub path: Option<String>,
+}
+
+/// Why a command failed. A closed set: the interface can switch on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ErrorCode {
+    /// The node, file or other thing asked for does not exist.
+    NotFound,
+    /// No repository is open.
+    NoRepository,
+    /// The backend cannot take this now; try again later.
+    Busy,
+    /// The request is not allowed.
+    Refused,
+    /// A fault in Atlas itself.
+    Internal,
+}
+
+/// The error every command returns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiError {
+    pub code: ErrorCode,
+    /// For people, not for matching on.
+    pub message: String,
+}
+
+impl ApiError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        ApiError {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+/// The state the interface mirrors (SDD 18.8: Rust is the source of truth).
+/// `seq` is the sequence number of the last event already reflected in it:
+/// the page drops any event whose `seq` is at or below it. Fields arrive
+/// with #124.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub seq: u32,
+}
+
+/// Every event Rust sends to the interface. Tagged by `type` on the wire.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ApiEvent {
+    /// Sent once to a webview right after it subscribes. `seq` is the
+    /// sequence number of the snapshot `subscribe` returned.
+    Hello { seq: u32 },
+}
+
+/// One event on a webview's stream. `seq` rises by one for each event
+/// published in this run of the app and is never reused; a subscriber sees
+/// its events in `seq` order. `u32` is a safe JavaScript number and does
+/// not run out in any real session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Envelope {
+    pub seq: u32,
+    pub event: ApiEvent,
+}
+
+/// The commands, as plain Rust. The desktop app implements it behind Tauri
+/// commands; the snapshot viewer will implement it in WebAssembly. One
+/// method per command; transport-only commands (`subscribe`, which takes a
+/// Tauri channel) live in the app.
+pub trait Backend: Send + Sync {
+    /// The current state the interface mirrors.
+    fn get_snapshot(&self) -> Result<Snapshot, ApiError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn node_id_round_trips_above_2_pow_53() {
+        for raw in [0, 1, (1u64 << 53) + 1, 0x8000_0000_0000_0001, u64::MAX] {
+            let core = atlas_core::NodeId(raw);
+            let api = NodeId::from(core);
+            assert_eq!(api.0.len(), 16);
+            assert_eq!(api.parse().unwrap(), core);
+            let json = serde_json::to_string(&api).unwrap();
+            assert!(json.starts_with('"'), "{json} must be a string");
+            let back: NodeId = serde_json::from_str(&json).unwrap();
+            assert_eq!(atlas_core::NodeId::try_from(&back).unwrap(), core);
+        }
+        assert_eq!(
+            NodeId::from(atlas_core::NodeId(u64::MAX)).0,
+            "ffffffffffffffff"
+        );
+    }
+
+    #[test]
+    fn node_id_refuses_other_spellings() {
+        for bad in [
+            "",
+            "1",
+            "FFFFFFFFFFFFFFFF",
+            "0x00000000000001",
+            "00000000000000001",
+            "000000000000000g",
+            "+00000000000000f",
+        ] {
+            let err = NodeId(bad.into()).parse().unwrap_err();
+            assert_eq!(err.code, ErrorCode::NotFound, "{bad}");
+        }
+    }
+
+    #[test]
+    fn node_kind_mirrors_core() {
+        for k in atlas_core::NodeKind::ALL {
+            let api = NodeKind::from(k);
+            assert_eq!(atlas_core::NodeKind::from(api), k);
+            // Same wire name as the core type.
+            assert_eq!(
+                serde_json::to_value(api).unwrap(),
+                serde_json::to_value(k).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn api_error_serialises() {
+        let e = ApiError::new(ErrorCode::NoRepository, "no repository is open");
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(
+            v,
+            json!({"code": "noRepository", "message": "no repository is open"})
+        );
+        assert_eq!(serde_json::from_value::<ApiError>(v).unwrap(), e);
+        let codes: Vec<_> = [
+            ErrorCode::NotFound,
+            ErrorCode::NoRepository,
+            ErrorCode::Busy,
+            ErrorCode::Refused,
+            ErrorCode::Internal,
+        ]
+        .iter()
+        .map(|c| serde_json::to_value(c).unwrap())
+        .collect();
+        assert_eq!(
+            codes,
+            [
+                json!("notFound"),
+                json!("noRepository"),
+                json!("busy"),
+                json!("refused"),
+                json!("internal")
+            ]
+        );
+    }
+
+    #[test]
+    fn envelope_shape() {
+        let e = Envelope {
+            seq: 7,
+            event: ApiEvent::Hello { seq: 6 },
+        };
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v, json!({"seq": 7, "event": {"type": "hello", "seq": 6}}));
+        assert_eq!(serde_json::from_value::<Envelope>(v).unwrap(), e);
+    }
+
+    #[test]
+    fn node_ref_shape() {
+        let r = NodeRef {
+            id: NodeId::from(atlas_core::NodeId(42)),
+            kind: NodeKind::File,
+            name: "<b>main.rs</b>".into(),
+            path: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&r).unwrap(),
+            json!({"id": "000000000000002a", "kind": "file", "name": "<b>main.rs</b>", "path": null})
+        );
+    }
+}

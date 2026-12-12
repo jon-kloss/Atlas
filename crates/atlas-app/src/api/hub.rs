@@ -1,0 +1,304 @@
+//! One ordered event stream per webview (#121).
+//!
+//! A single hub thread owns the sequence counter and the subscribed
+//! channels, so every subscriber sees events in `seq` order and a snapshot
+//! is taken between two events, never in the middle of one.
+//! [`EventHub::publish`] only queues the event on an unbounded channel: it
+//! never waits, so the main thread (render and input) may call it (SDD
+//! 18.6, decision 0025).
+
+use std::io;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::thread;
+
+use atlas_api::{ApiError, ApiEvent, Backend, Envelope, ErrorCode, Snapshot};
+use tauri::ipc::Channel;
+
+/// Something an [`Envelope`] can be sent to: a Tauri channel in the app, a
+/// recorder in tests.
+pub trait Sink: Send + 'static {
+    /// Whether `envelope` was handed on. `false` means the receiver is gone.
+    fn send(&self, envelope: Envelope) -> bool;
+}
+
+impl Sink for Channel<Envelope> {
+    fn send(&self, envelope: Envelope) -> bool {
+        Channel::send(self, envelope).is_ok()
+    }
+}
+
+enum Msg {
+    Publish(ApiEvent),
+    Subscribe(Box<dyn Sink>, SyncSender<Result<Snapshot, ApiError>>),
+    Snapshot(SyncSender<Result<Snapshot, ApiError>>),
+    Flush(SyncSender<()>),
+}
+
+/// Handle to the hub thread. Cheap to clone; the thread ends when the last
+/// handle is dropped.
+#[derive(Clone)]
+pub struct EventHub {
+    tx: Sender<Msg>,
+}
+
+impl EventHub {
+    /// Starts the hub thread. `backend` answers snapshots; their `seq` is
+    /// set by the hub.
+    pub fn spawn(backend: Arc<dyn Backend>) -> io::Result<EventHub> {
+        let (tx, rx) = mpsc::channel();
+        thread::Builder::new()
+            .name("atlas-api-hub".into())
+            .spawn(move || run(backend.as_ref(), rx))?;
+        Ok(EventHub { tx })
+    }
+
+    /// Queues `event` for every subscriber. Never blocks. Events published
+    /// from one thread keep their order.
+    pub fn publish(&self, event: ApiEvent) {
+        // A send fails only when the hub thread has gone, at shutdown.
+        let _ = self.tx.send(Msg::Publish(event));
+    }
+
+    /// Registers `sink`, sends it [`ApiEvent::Hello`], and returns the
+    /// snapshot it starts from. Every event it receives afterwards has a
+    /// higher `seq` than the snapshot. Blocks until the hub thread answers:
+    /// call it from a blocking context, not from the main thread.
+    pub fn subscribe(&self, sink: impl Sink) -> Result<Snapshot, ApiError> {
+        self.ask(|reply| Msg::Subscribe(Box::new(sink), reply))
+    }
+
+    /// The current snapshot, stamped with the `seq` of the last event
+    /// published before it. Blocks like [`EventHub::subscribe`].
+    pub fn snapshot(&self) -> Result<Snapshot, ApiError> {
+        self.ask(Msg::Snapshot)
+    }
+
+    /// Waits until every event published before this call was sent.
+    pub fn flush(&self) {
+        let (reply, rx) = mpsc::sync_channel(1);
+        if self.tx.send(Msg::Flush(reply)).is_ok() {
+            let _ = rx.recv();
+        }
+    }
+
+    fn ask(
+        &self,
+        msg: impl FnOnce(SyncSender<Result<Snapshot, ApiError>>) -> Msg,
+    ) -> Result<Snapshot, ApiError> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.tx.send(msg(reply)).map_err(|_| stopped())?;
+        rx.recv().map_err(|_| stopped())?
+    }
+}
+
+fn stopped() -> ApiError {
+    ApiError::new(ErrorCode::Internal, "the event hub has stopped")
+}
+
+fn run(backend: &dyn Backend, rx: Receiver<Msg>) {
+    let mut seq: u32 = 0;
+    let mut sinks: Vec<Box<dyn Sink>> = Vec::new();
+    let snapshot = |seq: u32| {
+        backend.get_snapshot().map(|mut s| {
+            s.seq = seq;
+            s
+        })
+    };
+    for msg in rx {
+        match msg {
+            Msg::Publish(event) => {
+                seq = seq.wrapping_add(1);
+                let envelope = Envelope { seq, event };
+                sinks.retain(|s| s.send(envelope.clone()));
+            }
+            Msg::Subscribe(sink, reply) => {
+                let snap = snapshot(seq);
+                if let Ok(s) = &snap {
+                    seq = seq.wrapping_add(1);
+                    let hello = Envelope {
+                        seq,
+                        event: ApiEvent::Hello { seq: s.seq },
+                    };
+                    if sink.send(hello) {
+                        sinks.push(sink);
+                    }
+                }
+                let _ = reply.send(snap);
+            }
+            Msg::Snapshot(reply) => {
+                let _ = reply.send(snapshot(seq));
+            }
+            Msg::Flush(reply) => {
+                let _ = reply.send(());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Empty;
+    impl Backend for Empty {
+        fn get_snapshot(&self) -> Result<Snapshot, ApiError> {
+            Ok(Snapshot::default())
+        }
+    }
+
+    type Log = Arc<Mutex<Vec<Envelope>>>;
+
+    struct Recorder {
+        log: Log,
+        alive: Arc<AtomicBool>,
+    }
+    impl Sink for Recorder {
+        fn send(&self, e: Envelope) -> bool {
+            if !self.alive.load(Ordering::SeqCst) {
+                return false;
+            }
+            self.log.lock().unwrap().push(e);
+            true
+        }
+    }
+
+    fn recorder() -> (Recorder, Log, Arc<AtomicBool>) {
+        let log = Log::default();
+        let alive = Arc::new(AtomicBool::new(true));
+        (
+            Recorder {
+                log: log.clone(),
+                alive: alive.clone(),
+            },
+            log,
+            alive,
+        )
+    }
+
+    fn hub() -> EventHub {
+        EventHub::spawn(Arc::new(Empty)).unwrap()
+    }
+
+    fn hello(seq: u32, snap: u32) -> Envelope {
+        Envelope {
+            seq,
+            event: ApiEvent::Hello { seq: snap },
+        }
+    }
+
+    #[test]
+    fn subscribers_see_events_in_order_after_their_snapshot() {
+        let hub = hub();
+        let (a, log_a, _) = recorder();
+        let snap_a = hub.subscribe(a).unwrap();
+        assert_eq!(snap_a.seq, 0);
+        hub.publish(ApiEvent::Hello { seq: 100 });
+        let (b, log_b, _) = recorder();
+        let snap_b = hub.subscribe(b).unwrap();
+        assert_eq!(snap_b.seq, 2);
+        for n in 0..50 {
+            hub.publish(ApiEvent::Hello { seq: n });
+        }
+        hub.flush();
+        let a = log_a.lock().unwrap();
+        let b = log_b.lock().unwrap();
+        assert_eq!(a[0], hello(1, 0));
+        assert_eq!(a[1], hello(2, 100));
+        assert_eq!(b[0], hello(3, 2));
+        // Both get the 50 later events, with the same seq, in order.
+        assert_eq!(a.len(), 52);
+        assert_eq!(b.len(), 51);
+        assert_eq!(a[2..], b[1..]);
+        assert!(a.windows(2).all(|w| w[0].seq < w[1].seq));
+        assert!(b.iter().all(|e| e.seq > snap_b.seq));
+        assert_eq!(hub.snapshot().unwrap().seq, 53);
+    }
+
+    #[test]
+    fn a_dead_channel_is_removed() {
+        let hub = hub();
+        let (a, log_a, alive_a) = recorder();
+        let (b, log_b, _) = recorder();
+        hub.subscribe(a).unwrap();
+        hub.subscribe(b).unwrap();
+        alive_a.store(false, Ordering::SeqCst);
+        hub.publish(ApiEvent::Hello { seq: 1 });
+        // Revived, it still gets nothing: the failed send removed it.
+        hub.flush();
+        alive_a.store(true, Ordering::SeqCst);
+        hub.publish(ApiEvent::Hello { seq: 2 });
+        hub.flush();
+        assert_eq!(log_a.lock().unwrap().len(), 1, "only its hello");
+        assert_eq!(log_b.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_sink_that_fails_its_hello_is_not_kept() {
+        let hub = hub();
+        let (a, log_a, alive_a) = recorder();
+        alive_a.store(false, Ordering::SeqCst);
+        assert!(hub.subscribe(a).is_ok());
+        alive_a.store(true, Ordering::SeqCst);
+        hub.publish(ApiEvent::Hello { seq: 1 });
+        hub.flush();
+        assert!(log_a.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn backend_errors_reach_the_caller_and_register_nothing() {
+        struct Failing;
+        impl Backend for Failing {
+            fn get_snapshot(&self) -> Result<Snapshot, ApiError> {
+                Err(ApiError::new(ErrorCode::NoRepository, "none"))
+            }
+        }
+        let hub = EventHub::spawn(Arc::new(Failing)).unwrap();
+        let (a, log_a, _) = recorder();
+        assert_eq!(hub.subscribe(a).unwrap_err().code, ErrorCode::NoRepository);
+        hub.publish(ApiEvent::Hello { seq: 1 });
+        hub.flush();
+        assert!(log_a.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn publish_from_many_threads_keeps_one_order() {
+        let hub = hub();
+        let (a, log_a, _) = recorder();
+        let (b, log_b, _) = recorder();
+        hub.subscribe(a).unwrap();
+        hub.subscribe(b).unwrap();
+        let threads: Vec<_> = (0..4)
+            .map(|t| {
+                let hub = hub.clone();
+                thread::spawn(move || {
+                    for n in 0..200 {
+                        hub.publish(ApiEvent::Hello { seq: t * 1000 + n });
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        hub.flush();
+        let a = log_a.lock().unwrap();
+        let b = log_b.lock().unwrap();
+        assert_eq!(a.len(), 801);
+        assert_eq!(a[1..], b[1..]);
+        assert!(a[1..].windows(2).all(|w| w[1].seq == w[0].seq + 1));
+        // Per publisher, its own order is kept.
+        for t in 0..4u32 {
+            let mine: Vec<u32> = a
+                .iter()
+                .filter_map(|e| match e.event {
+                    ApiEvent::Hello { seq } if seq / 1000 == t && e.seq > 2 => Some(seq),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(mine, (0..200).map(|n| t * 1000 + n).collect::<Vec<_>>());
+        }
+    }
+}
