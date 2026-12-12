@@ -19,8 +19,9 @@
 //!
 //! The district plan stays as surveyed (the issue's assumption for SDD 4.1
 //! regrouping): units found later join the plan only over new folders; a
-//! unit that appears over files already placed is deferred to a re-survey
-//! and counted.
+//! unit that appears over files already placed, or whose arrival would
+//! regroup the plan (SDD 4.1: one unit, or more than 24), is deferred to a
+//! re-survey and counted.
 //!
 //! Reports hold counts, commit ids and the repository's folder name only:
 //! never file contents or paths.
@@ -126,18 +127,33 @@ fn hex(id: &Oid) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn units_of(files: &[Indexed], reader: &RefCell<&mut Reader<'_>>, repo_name: &str) -> Vec<UnitRef> {
+fn units_of(
+    files: &[Indexed],
+    reader: &RefCell<&mut Reader<'_>>,
+    repo_name: &str,
+) -> Result<Vec<UnitRef>> {
     let entries: Vec<_> = files.iter().map(source::entry).collect();
     let blob_at: HashMap<&RepoPath, Oid> = files
         .iter()
         .filter(|f| !f.symlink)
         .map(|f| (&f.path, f.blob))
         .collect();
+    let failed: RefCell<Option<anyhow::Error>> = RefCell::new(None);
     let read = |p: &RepoPath| -> Option<Vec<u8>> {
         let blob = *blob_at.get(p)?;
-        reader.borrow_mut().bytes(blob).ok()
+        match reader.borrow_mut().bytes(blob) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                failed.borrow_mut().get_or_insert(e);
+                None
+            }
+        }
     };
-    atlas_walk::discover_units(&entries, repo_name, &read)
+    let units = atlas_walk::discover_units(&entries, repo_name, &read);
+    if let Some(e) = failed.into_inner() {
+        return Err(e.context("reading a unit manifest"));
+    }
+    Ok(units
         .into_iter()
         .map(|u| UnitRef {
             id: NodeId::derive(&u.root, "", NodeKind::Unit),
@@ -145,7 +161,7 @@ fn units_of(files: &[Indexed], reader: &RefCell<&mut Reader<'_>>, repo_name: &st
             role: None,
             name: u.name,
         })
-        .collect()
+        .collect())
 }
 
 fn plan(state: &BTreeMap<NodeId, FileState>, units: &[UnitRef], repo_name: &str) -> ContainerIn {
@@ -188,8 +204,10 @@ fn containers(t: &ContainerIn, out: &mut BTreeSet<NodeId>) {
 /// First-commit times of `paths` at `chain[from]`, walking the first-parent
 /// chain back to its oldest commit. The earliest addition of the path (or
 /// of an earlier name, following renames) wins; a path present in the
-/// oldest commit's tree counts as added there. `None`: older than the
-/// history.
+/// oldest commit's tree counts as added there when that commit is a real
+/// root. When the history was cut there (a shallow fetch), such a path is
+/// older than the history: `None`, and the caller gives it the oldest
+/// commit's time.
 fn first_commits(
     reader: &mut Reader<'_>,
     chain: &[Oid],
@@ -243,9 +261,16 @@ fn first_commits(
         .into_iter()
         .map(|f| f.path)
         .collect();
+    let cut = reader.has_parents(oldest)?;
     for (p, idx) in &tracked {
         if root.contains(p) {
-            set_min(&mut times, idx, t);
+            if cut {
+                for &i in idx {
+                    times[i] = None;
+                }
+            } else {
+                set_min(&mut times, idx, t);
+            }
         }
     }
     Ok(times)
@@ -311,7 +336,7 @@ pub fn replay_repo(root: &Path, commits: usize, window: usize) -> Result<ReplayR
     let files_start = state.len();
     let mut units = {
         let cell = RefCell::new(&mut reader);
-        units_of(&files0, &cell, &repo_name)
+        units_of(&files0, &cell, &repo_name)?
     };
     let mut tree = plan(&state, &units, &repo_name);
     let mut replay = Replay::new(&tree, window)
@@ -371,7 +396,7 @@ pub fn replay_repo(root: &Path, commits: usize, window: usize) -> Result<ReplayR
         let new_paths = paths_of(&state);
         let discovered = {
             let cell = RefCell::new(&mut reader);
-            units_of(&files, &cell, &repo_name)
+            units_of(&files, &cell, &repo_name)?
         };
         // The district plan stays as surveyed (issue #96, open point 3): a
         // unit stays while files remain under its folder, even when its
@@ -396,9 +421,24 @@ pub fn replay_repo(root: &Path, commits: usize, window: usize) -> Result<ReplayR
                 new_units.push(u);
             }
         }
-        let new_tree = plan(&state, &new_units, &repo_name);
-        let d =
-            plan::diff(&tree, &new_tree).map_err(|e| anyhow!("commit {k} ({}): {e}", hex(&cur)))?;
+        let mut new_tree = plan(&state, &new_units, &repo_name);
+        let mut d = plan::diff(&tree, &new_tree);
+        if d.is_err() {
+            // New units that regroup the plan (SDD 4.1: a second unit ends
+            // the one-unit layout, a 25th starts regions) would move
+            // containers already placed: they wait for a re-survey too.
+            let had: BTreeSet<&[u8]> = units.iter().map(|u| u.root.as_slice()).collect();
+            new_units.retain(|u| {
+                let keep = had.contains(u.root.as_slice());
+                if !keep && deferred.insert(u.root.clone()) {
+                    newly_deferred += 1;
+                }
+                keep
+            });
+            new_tree = plan(&state, &new_units, &repo_name);
+            d = plan::diff(&tree, &new_tree);
+        }
+        let d = d.map_err(|e| anyhow!("commit {k} ({}): {e}", hex(&cur)))?;
         let before: BTreeSet<&[u8]> = units.iter().map(|u| u.root.as_slice()).collect();
         let after: BTreeSet<&[u8]> = new_units.iter().map(|u| u.root.as_slice()).collect();
         if before != after || newly_deferred > 0 || !d.plan_moves.is_empty() {
@@ -623,8 +663,8 @@ pub fn build_report(ctx: &Context, run: &ReplayRun) -> Report {
     r.notes.push(
         "District plan as surveyed (issue #96 assumption): a unit stays while files remain \
          under its folder; a new unit joins the plan only over a new folder. A unit that \
-         appears over files already placed is deferred to a re-survey and counted in \
-         units_deferred."
+         appears over files already placed, or would regroup the plan, is deferred to a \
+         re-survey and counted in units_deferred."
             .into(),
     );
     r.notes.push(

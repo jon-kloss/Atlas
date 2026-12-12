@@ -71,7 +71,7 @@ pub struct Reader<'q> {
     pub repo: GitRepo,
     gix: gix::Repository,
     ctx: ThreadCtx<'q>,
-    blobs: HashMap<(Oid, Lang), Blob>,
+    blobs: HashMap<(Oid, Lang, bool), Blob>,
     /// Text of the rule files (`.gitignore`, `.ignore`, `.gitattributes`,
     /// `.atlas/atlas.toml`) by blob.
     texts: HashMap<Oid, String>,
@@ -113,6 +113,16 @@ impl<'q> Reader<'q> {
             .find_commit(gix::ObjectId::from(id))
             .context("reading a commit")?;
         Ok(c.author().context("reading a commit author")?.seconds())
+    }
+
+    /// Whether a commit names a parent (in a shallow history, the oldest
+    /// fetched commit does, though the parent is not there).
+    pub fn has_parents(&self, id: Oid) -> Result<bool> {
+        let c = self
+            .gix
+            .find_commit(gix::ObjectId::from(id))
+            .context("reading a commit")?;
+        Ok(c.parent_ids().next().is_some())
     }
 
     fn text(&mut self, blob: Oid) -> Result<String> {
@@ -266,7 +276,7 @@ impl<'q> Reader<'q> {
     }
 
     fn blob(&mut self, id: Oid, lang: Lang, large: bool) -> Result<Blob> {
-        if let Some(b) = self.blobs.get(&(id, lang)) {
+        if let Some(b) = self.blobs.get(&(id, lang, large)) {
             return Ok(b.clone());
         }
         atlas_git::read_blob(&self.repo, id, &mut self.buf).map_err(|e| anyhow!("{e}"))?;
@@ -281,7 +291,7 @@ impl<'q> Reader<'q> {
             lines,
             hash: *blake3::hash(&self.buf).as_bytes(),
         };
-        self.blobs.insert((id, lang), b.clone());
+        self.blobs.insert((id, lang, large), b.clone());
         Ok(b)
     }
 }

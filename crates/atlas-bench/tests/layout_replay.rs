@@ -281,3 +281,64 @@ fn a_unit_over_placed_files_waits_for_a_re_survey() {
     assert!(r.invariants_ok);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_second_unit_that_would_regroup_the_plan_is_deferred() {
+    if !git_available() {
+        eprintln!("skipped: the git binary is not available");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("atlas-replay-regroup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut t = 1_700_000_000i64;
+    git(&dir, t, &["init", "-q"]);
+    // One unit at the root: its first-level folders are the districts.
+    write(&dir, "Cargo.toml", "[package]\nname = \"root\"\n");
+    write(&dir, "src/a.rs", &code(10));
+    write(&dir, "benches/b.rs", &code(10));
+    commit(&dir, &mut t, "c0");
+    // 1: a second unit over a new folder would end the one-unit layout.
+    write(&dir, "crates/x/Cargo.toml", "[package]\nname = \"x\"\n");
+    write(&dir, "crates/x/src/lib.rs", &code(10));
+    commit(&dir, &mut t, "c1");
+    write(&dir, "src/c.rs", &code(10));
+    commit(&dir, &mut t, "c2");
+    let r = replay_repo(&dir, 2, 1).unwrap();
+    assert_eq!(r.deferred_units, 1);
+    assert_eq!(r.report.moved, 0);
+    assert_eq!(r.report.added, 3);
+    assert!(r.invariants_ok);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn files_older_than_a_shallow_history_are_counted() {
+    let Some(dir) = fixture("shallow") else {
+        return;
+    };
+    let clone = dir.with_extension("clone");
+    let _ = std::fs::remove_dir_all(&clone);
+    let url = format!("file://{}", dir.to_string_lossy().replace('\\', "/"));
+    let st = Command::new("git")
+        .args(["clone", "-q", "--depth", "15", &url])
+        .arg(&clone)
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let r = replay_repo(&clone, 10, 10).unwrap();
+    assert_eq!(r.history, 15);
+    // The start is commit 20 of the script and the oldest fetched commit is
+    // 16, which names a parent that is not there. The 10 files at commit 20
+    // all exist at commit 16, so all are older than the history.
+    assert_eq!((r.files_start, r.boundary_files), (10, 10));
+    let full = replay_repo(&dir, 10, 10).unwrap();
+    assert_eq!(full.boundary_files, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&clone);
+}
