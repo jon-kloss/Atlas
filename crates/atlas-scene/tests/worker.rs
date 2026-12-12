@@ -14,11 +14,11 @@ use std::collections::BTreeMap;
 use atlas_layout::{BatchReport, City, Moved, SyntheticParams, generate};
 use atlas_scene::record::{BUILDING_RECORD_BYTES, building};
 use atlas_scene::{
-    ArrayId, ArrayKind, BLEND_MS, BuildingFlags, Caps, ColourSource, DiffBatch, LensColour, LensId,
-    LensInput, LensPlan, LensSet, LensValues, LodParams, PULSE_MS, SceneData, SceneDiff,
-    SceneInput, SceneModel, SceneMsg, SceneSource, SceneStage, SceneWorker, Slot, TOP_CHUNK,
-    ThemeRamps, WorkerConfig, build_lens_set, diff_channel, encode_scene, select, synthetic_input,
-    synthetic_unit_count,
+    ArrayId, ArrayKind, BLEND_MS, BuildingFlags, BuildingIds, Caps, ColourSource, DiffBatch,
+    LensColour, LensId, LensInput, LensPlan, LensSet, LensValues, LodParams, PULSE_MS, SceneData,
+    SceneDiff, SceneInput, SceneModel, SceneMsg, SceneSource, SceneStage, SceneWorker, Slot,
+    TOP_CHUNK, ThemeRamps, WorkerConfig, build_lens_set, diff_channel, encode_scene, select,
+    synthetic_input, synthetic_unit_count,
 };
 
 const LEAF: u32 = 64;
@@ -30,11 +30,43 @@ fn source(buildings: u32, seed: u64) -> SceneSource {
         ..SyntheticParams::default()
     });
     let files = synthetic_input(&city, seed);
+    let mut city = city;
+    // Node ids in (module, node) order, as a real city has them, so an
+    // update can match files across removals and additions.
+    city.building_nodes = (0..city.buildings.len() as u64)
+        .map(|i| NodeId(1_000 + i))
+        .collect();
     SceneSource {
         unit_count: synthetic_unit_count(&city),
         files: files.into(),
         city: Arc::new(city),
     }
+}
+
+/// `src` without file `f`.
+fn removed(src: &SceneSource, f: usize) -> SceneSource {
+    edited(src, |c, files| {
+        c.buildings.remove(f);
+        c.building_nodes.remove(f);
+        files.remove(f);
+    })
+}
+
+/// `src` with a new file at index `at`, a copy of file `like` with a new
+/// node id, placed in the same module.
+fn added(src: &SceneSource, at: usize, like: usize) -> SceneSource {
+    edited(src, |c, files| {
+        let node = NodeId(c.building_nodes.iter().map(|n| n.0).max().unwrap_or(0) + 1);
+        c.buildings.insert(at, c.buildings[like]);
+        c.building_nodes.insert(at, node);
+        files.insert(at, files[like]);
+    })
+}
+
+/// The direct build of a source with the building ids the worker gave it.
+fn direct_with(src: &SceneSource, ids: &Arc<BuildingIds>) -> SceneData {
+    let input = SceneInput::new(&src.city, &src.files, src.unit_count);
+    SceneData::build_with_ids(&input, Arc::clone(ids), LEAF)
 }
 
 fn worker() -> SceneWorker {
@@ -751,22 +783,8 @@ fn chunked_updates_replay_exactly() {
             edited(&src, |c, _| c.modules[3].rect.w += 1),
             0,
         ),
-        (
-            "file added",
-            edited(&src, |c, f| {
-                c.buildings.push(c.buildings[100]);
-                f.push(f[100]);
-            }),
-            1,
-        ),
-        (
-            "file removed",
-            edited(&src, |c, f| {
-                c.buildings.remove(50_000);
-                f.remove(50_000);
-            }),
-            usize::MAX,
-        ),
+        ("file added", added(&src, 101, 100), 1),
+        ("file removed", removed(&src, 50_000), 1),
         (
             "city grew",
             edited(&src, |c, _| c.extent = (c.extent.0 * 4, c.extent.1)),
@@ -792,12 +810,16 @@ fn chunked_updates_replay_exactly() {
             v += 1;
             now += 1_000;
             apply_all(&mut m, &b);
-            let data = direct(&next);
+            let snap = &m.snapshot.as_ref().unwrap().data;
+            let data = direct_with(&next, &snap.ids);
             let set = direct_set(&next, &data, &lens);
             assert_arrays(&m, &encode_scene(&data, [Some(&set), Some(&set)]));
-            let snap = &m.snapshot.as_ref().unwrap().data;
             assert_eq!(snap.chunks, data.chunks, "{what}");
             assert_eq!(snap.tiles, data.tiles, "{what}");
+            // Back at the base, every file has its first id again.
+            if next.files.len() == n {
+                assert_eq!(*snap.ids, BuildingIds::identity(n), "{what}");
+            }
         }
         let st = w.last_update();
         assert!(st.rebuilt as usize <= max_rebuilt, "{what}: {st:?}");
@@ -837,6 +859,155 @@ fn chunked_updates_replay_exactly() {
     let data = direct(&src);
     let set = direct_set(&src, &data, &new_lens);
     assert_arrays(&m, &encode_scene(&data, [Some(&set), Some(&set)]));
+}
+
+/// The node each building record of `data` names through its pick word,
+/// checked against the file its id belongs to: same node, and the record
+/// stands on that file's plot.
+fn check_picks(data: &SceneData, src: &SceneSource) {
+    use atlas_scene::PickKind;
+    let grid = data.grid();
+    for c in &data.chunks {
+        let rect = grid.anchor_rect(c.key);
+        for (s, recs) in c.buildings.iter().enumerate() {
+            for r in recs {
+                let file = data.file_of(r.id).expect("every record's id has a file") as usize;
+                assert_eq!(
+                    data.pick_nodes.node(PickKind::File, r.id),
+                    Some(src.city.building_nodes[file]),
+                    "id {} in chunk {} shape {s}",
+                    r.id,
+                    c.key
+                );
+                let b = src.city.buildings[file];
+                let side = u32::from(b.bucket) + 1;
+                assert_eq!(
+                    r.local_xy,
+                    [
+                        (b.col - rect.col) as f32,
+                        -((b.row + side) as f32) + rect.row as f32
+                    ],
+                    "id {} stands on its file's plot",
+                    r.id
+                );
+            }
+        }
+    }
+}
+
+/// The id every node has in `data`.
+fn ids_by_node(data: &SceneData) -> BTreeMap<NodeId, u32> {
+    data.pick_nodes
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(id, _)| data.file_of(*id as u32).is_some())
+        .map(|(id, &n)| (n, id as u32))
+        .collect()
+}
+
+/// One change of a source and its lens.
+type Step = dyn Fn(&SceneSource, &LensInput) -> (SceneSource, LensInput);
+
+/// #234: removals and additions keep every other file's building id, so
+/// they rebuild one chunk each; every record still picks its own file's
+/// node; freed ids are reused lowest first; and the same changes give the
+/// same ids and the same diff stream.
+#[test]
+fn files_keep_their_ids_through_removals_and_additions() {
+    let run = || {
+        let src = source(120_000, 16);
+        let lens = size_lens(src.files.len(), 8);
+        let mut w = worker();
+        let mut m = SceneModel::default();
+        let mut stream = w.handle(build_msg(1, &src, Some(lens.clone())), 0);
+        apply_all(&mut m, &stream);
+        let chunks = w.data().unwrap().chunks.len();
+        assert!(chunks > 4, "{chunks} chunks");
+        let mut ids: Vec<Arc<BuildingIds>> = Vec::new();
+        let mut cur = src.clone();
+        let mut cur_lens = lens;
+        // Remove two files far apart, add one back near the first, remove
+        // the last file, add one at the end.
+        let steps: Vec<(&str, Box<Step>)> = vec![
+            (
+                "remove 40,000",
+                Box::new(|s, l| (removed(s, 40_000), with_value(l, 40_000, None))),
+            ),
+            (
+                "remove 90,000",
+                Box::new(|s, l| (removed(s, 90_000), with_value(l, 90_000, None))),
+            ),
+            (
+                "add at 40,001",
+                Box::new(|s, l| (added(s, 40_001, 40_000), with_value(l, 40_001, Some(77.0)))),
+            ),
+            (
+                "remove the last",
+                Box::new(|s, l| {
+                    let last = s.files.len() - 1;
+                    (removed(s, last), with_value(l, last, None))
+                }),
+            ),
+            (
+                "add at the end",
+                Box::new(|s, l| {
+                    let end = s.files.len();
+                    (added(s, end, end - 1), with_value(l, end, Some(5.0)))
+                }),
+            ),
+        ];
+        for (v, (what, step)) in (2u64..).zip(&steps) {
+            let before = m.snapshot.as_ref().unwrap().data.clone();
+            let (next, next_lens) = step(&cur, &cur_lens);
+            let b = w.handle(
+                SceneMsg::Update {
+                    input_version: v,
+                    source: next.clone(),
+                    changed: Vec::new(),
+                    report: None,
+                    lens: Some(next_lens.clone()),
+                },
+                v * 1_000,
+            );
+            apply_all(&mut m, &b);
+            stream.extend(b);
+            let st = w.last_update();
+            assert!(!st.full && st.rebuilt <= 1, "{what}: {st:?}");
+            let snap = m.snapshot.as_ref().unwrap().data.clone();
+            // Exactly the direct build with the same ids, lens included.
+            let data = direct_with(&next, &snap.ids);
+            let set = direct_set(&next, &data, &next_lens);
+            assert_arrays(&m, &encode_scene(&data, [Some(&set), Some(&set)]));
+            assert_eq!(snap.chunks, data.chunks, "{what}");
+            check_picks(&snap, &next);
+            // Every file still there kept its id.
+            let (old, new) = (ids_by_node(&before), ids_by_node(&snap));
+            for (node, id) in &new {
+                if let Some(was) = old.get(node) {
+                    assert_eq!(was, id, "{what}: {node:?}");
+                }
+            }
+            assert_eq!(new.len(), next.files.len(), "{what}");
+            ids.push(Arc::clone(&snap.ids));
+            cur = next;
+            cur_lens = next_lens;
+        }
+        // Freed ids are reused lowest first: 40,000 (freed first) by the
+        // first file added, then 90,001 (the file at 90,000 after the first
+        // removal) by the file added at the end. The last file's id 119,999
+        // was freed with nothing above it, so the table shrank.
+        assert_eq!(ids[1].file(90_001), None);
+        assert_eq!(ids[2].id(40_001), 40_000);
+        let n = cur.files.len();
+        assert_eq!(ids[3].id_count(), 119_999);
+        assert_eq!(ids[4].id(n as u32 - 1), 90_001);
+        assert_eq!(ids[4].id_count(), 119_999);
+        (ids, digest(&stream))
+    };
+    let (a, b) = (run(), run());
+    assert_eq!(a.0, b.0, "the same changes give the same ids");
+    assert_eq!(a.1, b.1, "and the same diffs");
 }
 
 fn timing(buildings: u32) -> (f64, f64, f64, u64, u32, u32) {
@@ -1072,9 +1243,27 @@ fn new_ramps_reach_the_next_lens_set() {
     assert_arrays(&m, &encode_scene(&data, [Some(&night), Some(&blue)]));
 }
 
+/// A size lens with a value inserted at `at` (`Some`) or the value at `at`
+/// removed (`None`): the lens of a file added or removed there.
+fn with_value(lens: &LensInput, at: usize, v: Option<f32>) -> LensInput {
+    let mut h = lens.height.to_vec();
+    match v {
+        Some(v) => h.insert(at, v),
+        None => {
+            h.remove(at);
+        }
+    }
+    LensInput {
+        id: lens.id,
+        height: h.into(),
+        colour: LensColour::Height,
+    }
+}
+
 /// Update time and bytes written for four kinds of change at `n` buildings:
-/// one file's height, one lens value (percentile kept), one file added at
-/// the end, one file removed from the middle. Each from the same base.
+/// one file's height, one lens value (percentile kept), one file added and
+/// one file removed in the middle, with their lens values. Each from the
+/// same base.
 fn cases(n: u32) {
     let src = source(n, 21);
     let lens = size_lens(n as usize, 3);
@@ -1099,19 +1288,13 @@ fn cases(n: u32) {
         ),
         (
             "add one file",
-            edited(&src, |c, f| {
-                c.buildings.push(c.buildings[mid]);
-                f.push(f[mid]);
-            }),
-            size_lens(n as usize + 1, 3),
+            added(&src, mid + 1, mid),
+            with_value(&lens, mid + 1, Some(123.0)),
         ),
         (
             "remove one file",
-            edited(&src, |c, f| {
-                c.buildings.remove(mid);
-                f.remove(mid);
-            }),
-            size_lens(n as usize - 1, 3),
+            removed(&src, mid),
+            with_value(&lens, mid, None),
         ),
     ];
     for (what, new, l) in edits {
@@ -1144,6 +1327,11 @@ fn cases(n: u32) {
             st.chunks,
             st.full
         );
+        if what.ends_with("one file") {
+            // #234: an added or removed file rebuilds only its chunk.
+            assert!(!st.full && st.rebuilt <= 1, "{what}: {st:?}");
+            assert!(st.replaced_bytes < 4_000_000, "{what}: {st:?}");
+        }
     }
 }
 

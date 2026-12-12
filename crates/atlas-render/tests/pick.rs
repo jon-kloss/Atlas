@@ -922,6 +922,107 @@ fn picks_survive_new_versions_and_stay_in_budget() {
     assert_eq!(map.renderer().highlight(), (0, 0));
 }
 
+/// #234: building ids survive removals and additions, so a pick at the
+/// same pixel names the same file's node before and after, and the
+/// selection highlight keeps its word without a remap.
+#[test]
+fn picks_and_the_highlight_survive_removed_and_added_files() {
+    use atlas_render::synthetic::synthetic_source;
+    use atlas_scene::{SceneMsg, SceneSource, SceneStage, SceneWorker, WorkerConfig};
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip(W, H) else {
+        return;
+    };
+    let (src, _) = synthetic_source(3_000, 11);
+    let mut city = (*src.city).clone();
+    city.building_nodes = (0..city.buildings.len() as u64)
+        .map(|i| NodeId(7_000 + i))
+        .collect();
+    let src = SceneSource {
+        city: Arc::new(city),
+        ..src
+    };
+    let mut worker = SceneWorker::new(WorkerConfig {
+        leaf_cells: 64,
+        ..WorkerConfig::default()
+    });
+    let mut map = MapRenderer::new(renderer);
+    for b in worker.handle(
+        SceneMsg::Build {
+            input_version: 1,
+            source: src.clone(),
+            lens: None,
+            upto: SceneStage::Measured,
+        },
+        0,
+    ) {
+        map.apply(&b, 0.0).unwrap();
+    }
+    let camera = map_camera(src.city.extent, 15.0, W, H);
+    map.frame(&camera, 0.0);
+    let (px, id) = tower_near_centre(&map, &camera);
+    map.pick(px, PickMode::Click, 1);
+    let (before, _) = await_map(&mut map, &camera, 1);
+    let PickResult::File {
+        file,
+        node: Some(node),
+        ..
+    } = before
+    else {
+        panic!("a tower picks its file: {before:?}");
+    };
+    assert_eq!(word(PickKind::File, file), id);
+    let index = map.snapshot().unwrap().data.file_of(file).unwrap() as usize;
+    assert_eq!(node, src.city.building_nodes[index]);
+    map.set_selection(Some(before));
+    assert_eq!(map.renderer().highlight(), (0, id));
+
+    // Remove the first file (every later index shifts down), then add one
+    // at the front (every index shifts up): the tower keeps its word.
+    let mut removed = (*src.city).clone();
+    let mut files = src.files.to_vec();
+    removed.buildings.remove(0);
+    removed.building_nodes.remove(0);
+    files.remove(0);
+    let gone = SceneSource {
+        city: Arc::new(removed.clone()),
+        files: files.clone().into(),
+        unit_count: src.unit_count,
+    };
+    let mut back = removed;
+    back.buildings.insert(0, src.city.buildings[0]);
+    back.building_nodes.insert(0, NodeId(99_999));
+    files.insert(0, src.files[0]);
+    let back = SceneSource {
+        city: Arc::new(back),
+        files: files.into(),
+        unit_count: src.unit_count,
+    };
+    for (v, next) in [(2u64, gone), (3, back)] {
+        for b in worker.handle(
+            SceneMsg::Update {
+                input_version: v,
+                source: next.clone(),
+                changed: Vec::new(),
+                report: None,
+                lens: None,
+            },
+            v * 1_000,
+        ) {
+            map.apply(&b, 0.0).unwrap();
+        }
+        assert_eq!(map.renderer().highlight(), (0, id), "version {v}");
+        map.frame(&camera, 0.0);
+        map.pick(px, PickMode::Click, v);
+        let (got, _) = await_map(&mut map, &camera, v);
+        assert_eq!(got, before, "version {v}");
+        let data = &map.snapshot().unwrap().data;
+        let index = data.file_of(file).unwrap() as usize;
+        assert_eq!(next.city.building_nodes[index], node, "version {v}");
+        assert_ne!(index, 0, "the picked tower is not the file that moved");
+    }
+}
+
 #[test]
 fn during_a_cross_fade_a_pick_takes_the_incoming_form() {
     let _gpu = common::gpu_lock();

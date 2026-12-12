@@ -20,9 +20,12 @@
 //!   400 ms. Both lens slots get the new values, so changed heights snap;
 //!   the pulse shows the change. A city that outgrows its root square, or
 //!   whose containers change in structure, is built again whole; so is
-//!   every lens value when a change moves a lens's 99th percentile. Adding
-//!   or removing a file shifts the index (pick id) of every later file, so
-//!   every chunk holding one is rebuilt.
+//!   every lens value when a change moves a lens's 99th percentile.
+//! - Records carry stable building ids ([`BuildingIds`], #234), not file
+//!   indices. An update matches the new files to the old ones by node id
+//!   ([`City::building_nodes`]; by index for a city without node ids), so
+//!   adding or removing a file rebuilds only the chunk it is in, however
+//!   far the indices of the later files shift.
 //! - Inputs carry a version; an input older than the last one built is
 //!   stale and dropped, so batch versions only rise.
 
@@ -35,6 +38,7 @@ use crate::data::{
     BlockRecord, BuildingRecord, FLAT_HEIGHT, Grid, SceneData, TOP_CHUNK, shape_height,
 };
 use crate::diff::{ArrayId, ArrayKind, DiffBatch, SceneDiff, SceneSnapshot, SceneStage, Slot};
+use crate::ids::{BuildingIds, FREE};
 use crate::input::{BuildingFlags, FileIn, SceneInput, Shape};
 use crate::lens::{
     ColourSource, LensError, LensId, LensPlan, LensSet, LensValues, Reuse, ThemeRamps,
@@ -274,6 +278,8 @@ struct Look<'a> {
     stage: SceneStage,
     slots: [Option<&'a LensSet>; 2],
     files: &'a [FileIn],
+    /// The ids of the data encoded: record id to file index.
+    ids: &'a BuildingIds,
     unit_colours: [u32; 16],
     updating: &'a [bool],
     strips: &'a [u32],
@@ -368,14 +374,15 @@ impl Look<'_> {
     }
 
     fn building(&self, out: &mut Vec<u8>, vals: [SlotVals<'_>; 2], i: usize, r: &BuildingRecord) {
+        let file = self.ids.file(r.id).unwrap_or(FREE);
         let (a, b) = match self.stage {
             SceneStage::Ground | SceneStage::Plots => {
-                let v = (r.height.min(FLAT_HEIGHT), self.unit_colour(r.file));
+                let v = (r.height.min(FLAT_HEIGHT), self.unit_colour(file));
                 (v, v)
             }
             SceneStage::Buildings => {
                 let shape = Shape::from_u8(r.shape).unwrap_or(Shape::Tower);
-                let v = (shape_height(shape, 1.0), self.unit_colour(r.file));
+                let v = (shape_height(shape, 1.0), self.unit_colour(file));
                 (v, v)
             }
             SceneStage::Measured => {
@@ -383,7 +390,7 @@ impl Look<'_> {
                 (vals[0].get(i, own), vals[1].get(i, own))
             }
         };
-        let f = r.file as usize;
+        let f = file as usize;
         let mut flags = r.flags;
         if self.updating.get(f).copied().unwrap_or(false) {
             flags |= BuildingFlags::UPDATING.0;
@@ -490,6 +497,7 @@ pub fn encode_scene(data: &SceneData, slots: [Option<&LensSet>; 2]) -> BTreeMap<
         stage: SceneStage::Measured,
         slots,
         files: &[],
+        ids: &data.ids,
         unit_colours: [0; 16],
         updating: &[],
         strips: &[],
@@ -521,7 +529,9 @@ fn runs_of(data: &SceneData, mask: &[bool], chunks: &[usize]) -> Vec<(usize, usi
         for (s, arr) in data.chunks[c].buildings.iter().enumerate() {
             let mut open: Option<usize> = None;
             for (i, r) in arr.iter().enumerate() {
-                let hit = mask.get(r.file as usize).copied().unwrap_or(false);
+                let hit = data
+                    .file_of(r.id)
+                    .is_some_and(|f| mask.get(f as usize).copied().unwrap_or(false));
                 match (hit, open) {
                     (true, None) => open = Some(i),
                     (false, Some(st)) => {
@@ -579,63 +589,153 @@ fn rects_differ(a: &City, b: &City) -> bool {
         || differ(&a.modules, &b.modules)
 }
 
-/// The files that differ between `old` and `new` in anything a chunk is
-/// built from: place, size, module, height, shape, flags, unit, node or
-/// index (a file past the end of either counts). Ascending.
-fn changed_files(old: &SceneSource, new: &SceneSource) -> Vec<u32> {
-    if Arc::ptr_eq(&old.city, &new.city) && Arc::ptr_eq(&old.files, &new.files) {
-        return Vec::new();
+/// No ids: the encoder's table before any build.
+static NO_IDS: BuildingIds = BuildingIds::EMPTY;
+
+/// Per new file, its index in `old`, or [`FREE`] for a file `old` does
+/// not have; `None` when every file kept its index. With it, whether the
+/// two cities' [`City::building_nodes`] are equal. Files are matched by
+/// [`City::building_nodes`], walking both lists in their (module, node)
+/// order; a city without node ids is matched by index. A file whose module
+/// changed counts as removed and added.
+fn align(old: &City, new: &City) -> (Option<Vec<u32>>, bool) {
+    let (a, b) = (&old.building_nodes, &new.building_nodes);
+    let (n_old, n_new) = (old.buildings.len(), new.buildings.len());
+    let same = a == b;
+    if a.len() != n_old || b.len() != n_new {
+        // No node ids: by index.
+        let map = (n_old != n_new).then(|| {
+            (0..n_new as u32)
+                .map(|j| if (j as usize) < n_old { j } else { FREE })
+                .collect()
+        });
+        return (map, same);
     }
-    let (oc, nc) = (&old.city, &new.city);
-    let n = oc.buildings.len().max(nc.buildings.len());
-    let common = oc
-        .buildings
-        .len()
-        .min(nc.buildings.len())
-        .min(old.files.len())
-        .min(new.files.len());
-    let mut mask = vec![false; n];
-    if !Arc::ptr_eq(oc, nc) {
-        for (m, (a, b)) in mask.iter_mut().zip(oc.buildings.iter().zip(&nc.buildings)) {
-            *m = a != b;
+    if same {
+        return (None, true);
+    }
+    let mut out = vec![FREE; n_new];
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < n_old && j < n_new {
+        if a[i] == b[j] {
+            out[j] = i as u32;
+            i += 1;
+            j += 1;
+        } else if (old.buildings[i].module, a[i]) < (new.buildings[j].module, b[j]) {
+            i += 1;
+        } else {
+            j += 1;
         }
     }
-    if !Arc::ptr_eq(&old.files, &new.files) {
-        for (m, (a, b)) in mask.iter_mut().zip(old.files.iter().zip(new.files.iter())) {
-            *m |= a != b;
-        }
-    }
-    if !Arc::ptr_eq(oc, nc) && oc.building_nodes != nc.building_nodes {
-        for (i, m) in mask.iter_mut().enumerate() {
-            *m |= oc.building_nodes.get(i) != nc.building_nodes.get(i);
-        }
-    }
-    for m in &mut mask[common..] {
-        *m = true;
-    }
-    mask.iter()
-        .enumerate()
-        .filter(|(_, m)| **m)
-        .map(|(i, _)| i as u32)
-        .collect()
+    (Some(out), false)
 }
 
-/// Anchors that held or hold one of `files`: keys of the old place (on
-/// `old_grid`) and of the new.
+/// How the files of an update follow from the files before it.
+struct Follow {
+    /// The ids of the new files.
+    ids: Arc<BuildingIds>,
+    /// [`align`]: per new file, its old index.
+    map: Option<Vec<u32>>,
+    /// The node ids of the files did not change.
+    same_nodes: bool,
+    /// Ids (ascending) of the files added, removed or changed in anything
+    /// a chunk is built from: place, size, module, height, shape, flags or
+    /// unit.
+    changed: Vec<u32>,
+}
+
+/// The ids of `new`'s files, following `ids` (of `old`'s), and the files
+/// that changed.
+fn follow(old: &SceneSource, ids: &Arc<BuildingIds>, new: &SceneSource) -> Follow {
+    if Arc::ptr_eq(&old.city, &new.city) && Arc::ptr_eq(&old.files, &new.files) {
+        return Follow {
+            ids: Arc::clone(ids),
+            map: None,
+            same_nodes: true,
+            changed: Vec::new(),
+        };
+    }
+    let (map, same_nodes) = align(&old.city, &new.city);
+    let new_ids = match &map {
+        None => Arc::clone(ids),
+        Some(m) => Arc::new(ids.follow(m)),
+    };
+    let (oc, nc) = (&old.city, &new.city);
+    let n_old = oc.buildings.len().min(old.files.len());
+    let n_new = nc.buildings.len().min(new.files.len());
+    let mut changed = Vec::new();
+    match &map {
+        None => {
+            // Every file at its old index: compare in place, skipping what
+            // is shared.
+            let mut mask = vec![false; n_old.max(n_new)];
+            if !Arc::ptr_eq(oc, nc) {
+                for (m, (a, b)) in mask.iter_mut().zip(oc.buildings.iter().zip(&nc.buildings)) {
+                    *m = a != b;
+                }
+            }
+            if !Arc::ptr_eq(&old.files, &new.files) {
+                for (m, (a, b)) in mask.iter_mut().zip(old.files.iter().zip(new.files.iter())) {
+                    *m |= a != b;
+                }
+            }
+            for m in &mut mask[n_old.min(n_new)..] {
+                *m = true;
+            }
+            changed.extend(
+                mask.iter()
+                    .enumerate()
+                    .filter(|(_, m)| **m)
+                    .map(|(f, _)| new_ids.id(f as u32)),
+            );
+        }
+        Some(m) => {
+            let mut kept = vec![false; n_old];
+            for (j, &i) in m.iter().enumerate().take(n_new) {
+                let i = i as usize;
+                if i >= n_old {
+                    changed.push(new_ids.id(j as u32));
+                    continue;
+                }
+                kept[i] = true;
+                if oc.buildings[i] != nc.buildings[j] || old.files[i] != new.files[j] {
+                    changed.push(new_ids.id(j as u32));
+                }
+            }
+            for (i, k) in kept.iter().enumerate() {
+                if !k {
+                    changed.push(ids.id(i as u32));
+                }
+            }
+        }
+    }
+    changed.sort_unstable();
+    changed.dedup();
+    Follow {
+        ids: new_ids,
+        map,
+        same_nodes,
+        changed,
+    }
+}
+
+/// Anchors (on `grid`) that held or hold a file with an id in `changed`:
+/// the old file of the id in `old` (with `old_ids`) and the new one in
+/// `new` (with `ids`).
 fn anchors_of(
-    files: &[u32],
+    changed: &[u32],
     old: &City,
+    old_ids: &BuildingIds,
     new: &City,
-    old_grid: &Grid,
+    ids: &BuildingIds,
     grid: &Grid,
 ) -> BTreeSet<u32> {
     let mut out = BTreeSet::new();
-    for &f in files {
-        if let Some(b) = old.buildings.get(f as usize) {
-            out.insert(old_grid.anchor_key(b.col, b.row));
-        }
-        if let Some(b) = new.buildings.get(f as usize) {
-            out.insert(grid.anchor_key(b.col, b.row));
+    for &id in changed {
+        for (city, ids) in [(old, old_ids), (new, ids)] {
+            if let Some(b) = ids.file(id).and_then(|f| city.buildings.get(f as usize)) {
+                out.insert(grid.anchor_key(b.col, b.row));
+            }
         }
     }
     out
@@ -643,9 +743,9 @@ fn anchors_of(
 
 /// Whether the 99th percentiles `p` (height, colour) of a lens still hold
 /// after the values of the files in `changed` changed from `old` to `new`
-/// (with the same files counting for metrics): every changed value stayed
-/// strictly on its side of the percentile, so the sorted values keep the
-/// same entry at its rank.
+/// (the same files, at the same indices, counting for metrics): every
+/// changed value stayed strictly on its side of the percentile, so the
+/// sorted values keep the same entry at its rank.
 fn percentiles_hold(
     old: &LensInput,
     new: &LensInput,
@@ -676,44 +776,80 @@ fn percentiles_hold(
     true
 }
 
-/// Files whose lens values differ between two lens inputs of the same lens
-/// (ascending), or `None` when they cannot be compared (another lens,
-/// another colour source).
-fn lens_changes(old: &LensInput, new: &LensInput, n: usize) -> Option<Vec<u32>> {
+/// Whether `p` (height, colour) are still the 99th percentiles of `lens`
+/// over `input`'s files, counted: for a change that added or removed files
+/// or turned one into a ghost.
+fn percentiles_are(input: &SceneInput<'_>, lens: &LensInput, p: (f32, f32)) -> bool {
+    crate::lens::p99_is(input, &lens.height, p.0)
+        && match &lens.colour {
+            LensColour::Sequential(c) => crate::lens::p99_is(input, c, p.1),
+            LensColour::Category(_) | LensColour::Height => true,
+        }
+}
+
+/// New files (ascending indices) whose lens values differ between two lens
+/// inputs of the same lens, or that are new; `None` when they cannot be
+/// compared (another lens, another colour source). `map` gives the old
+/// index of each new file ([`FREE`] for an added one), `None` when every
+/// file kept its index.
+fn lens_changes(
+    old: &LensInput,
+    new: &LensInput,
+    n: usize,
+    map: Option<&[u32]>,
+) -> Option<Vec<u32>> {
     if old.id != new.id {
         return None;
     }
-    /// Pushes the indices where `same` fails, and every index past the
-    /// shorter of the two.
-    fn mark<T>(a: &[T], b: &[T], n: usize, same: impl Fn(&T, &T) -> bool, out: &mut Vec<u32>) {
-        for (i, (x, y)) in a.iter().zip(b).enumerate() {
-            if !same(x, y) {
-                out.push(i as u32);
+    /// Pushes the new indices whose value differs from the old file's,
+    /// that have no old file, or that are past the new values.
+    fn mark<T>(
+        a: &[T],
+        b: &[T],
+        n: usize,
+        map: Option<&[u32]>,
+        same: impl Fn(&T, &T) -> bool,
+        out: &mut Vec<u32>,
+    ) {
+        match map {
+            None => {
+                for (j, (x, y)) in a.iter().zip(b).enumerate().take(n) {
+                    if !same(x, y) {
+                        out.push(j as u32);
+                    }
+                }
+                out.extend(a.len().min(b.len()).min(n) as u32..n as u32);
+            }
+            Some(m) => {
+                for (j, (y, &i)) in b.iter().zip(m).enumerate().take(n) {
+                    if i == FREE || a.get(i as usize).is_none_or(|x| !same(x, y)) {
+                        out.push(j as u32);
+                    }
+                }
+                out.extend(b.len().min(m.len()).min(n) as u32..n as u32);
             }
         }
-        let common = a.len().min(b.len()).min(n);
-        out.extend(common as u32..n as u32);
     }
+    let shifted = map.is_some();
     let bits = |x: &f32, y: &f32| x.to_bits() == y.to_bits();
     let mut out = Vec::new();
-    if !Arc::ptr_eq(&old.height, &new.height) {
-        mark(&old.height, &new.height, n, bits, &mut out);
+    if shifted || !Arc::ptr_eq(&old.height, &new.height) {
+        mark(&old.height, &new.height, n, map, bits, &mut out);
     }
     match (&old.colour, &new.colour) {
         (LensColour::Height, LensColour::Height) => {}
         (LensColour::Sequential(a), LensColour::Sequential(b)) => {
-            if !Arc::ptr_eq(a, b) {
-                mark(a, b, n, bits, &mut out);
+            if shifted || !Arc::ptr_eq(a, b) {
+                mark(a, b, n, map, bits, &mut out);
             }
         }
         (LensColour::Category(a), LensColour::Category(b)) => {
-            if !Arc::ptr_eq(a, b) {
-                mark(a, b, n, |x, y| x == y, &mut out);
+            if shifted || !Arc::ptr_eq(a, b) {
+                mark(a, b, n, map, |x, y| x == y, &mut out);
             }
         }
         _ => return None,
     }
-    out.retain(|&i| (i as usize) < n);
     out.sort_unstable();
     out.dedup();
     Some(out)
@@ -1119,6 +1255,7 @@ impl SceneWorker {
             stage: self.stage.unwrap_or(SceneStage::Ground),
             slots: [self.slots[0].as_deref(), self.slots[1].as_deref()],
             files: self.source.as_ref().map_or(&[], |s| &s.files),
+            ids: self.data.as_ref().map_or(&NO_IDS, |d| &d.ids),
             unit_colours: unit_colour_table(),
             updating: &self.updating,
             strips: &self.strips,
@@ -1322,36 +1459,42 @@ impl SceneWorker {
         let input = source.input();
         let old_grid = old_data.grid();
         let structure = same_structure(&old_source.city, &source.city);
-        // Anchors are keyed on the old grid; if the city outgrew it, the
-        // rebuild refuses and everything is built again.
-        let changed_files = if structure {
-            changed_files(&old_source, &source)
+        // The files keep their building ids across the change; the ones
+        // added, removed or changed dirty their anchors. Anchors are keyed
+        // on the old grid; if the city outgrew it, the rebuild refuses and
+        // everything is built again.
+        let follow = follow(&old_source, &old_data.ids, &source);
+        let mut dirty: Vec<u32> = if structure {
+            anchors_of(
+                &follow.changed,
+                &old_source.city,
+                &old_data.ids,
+                &source.city,
+                &follow.ids,
+                &old_grid,
+            )
+            .into_iter()
+            .collect()
         } else {
             Vec::new()
         };
-        let mut dirty: Vec<u32> = anchors_of(
-            &changed_files,
-            &old_source.city,
-            &source.city,
-            &old_grid,
-            &old_grid,
-        )
-        .into_iter()
-        .collect();
         let containers = rects_differ(&old_source.city, &source.city);
-        let same_count = old_source.files.len() == source.files.len();
         let rebuilt = if structure {
-            old_data.rebuild_with(
+            old_data.rebuild_known(
                 &input,
+                &follow.ids,
                 &dirty,
                 containers,
-                same_count.then_some(changed_files.as_slice()),
+                Some(&follow.changed),
+                follow.same_nodes,
             )
         } else {
             None
         };
         let full = rebuilt.is_none();
-        let data = rebuilt.unwrap_or_else(|| SceneData::build(&input, self.config.leaf_cells));
+        let data = rebuilt.unwrap_or_else(|| {
+            SceneData::build_with_ids(&input, Arc::clone(&follow.ids), self.config.leaf_cells)
+        });
         let grid = data.grid();
         if full {
             dirty = data.chunks.iter().map(|c| c.key).collect();
@@ -1397,20 +1540,36 @@ impl SceneWorker {
         // of files whose lens values changed; the rest is shared with the
         // set shown, when it was built from the same lens. Its percentiles
         // are kept when no changed value crossed them.
-        let ghosts_same = old_source.files.len() == n
-            && changed_files.iter().all(|&f| {
-                let ghost = |s: &SceneSource| s.files[f as usize].shape == Shape::Ghost;
-                ghost(&old_source) == ghost(self.source.as_ref().expect("source"))
+        // The quick percentile test needs every file at its old index with
+        // the same kind; otherwise the percentiles are counted again.
+        let ghosts_same = follow.map.is_none()
+            && old_source.files.len() == n
+            && follow.changed.iter().all(|&id| {
+                let new = self.source.as_ref().expect("source");
+                follow.ids.file(id).is_none_or(|f| {
+                    let ghost = |s: &SceneSource| s.files[f as usize].shape == Shape::Ghost;
+                    ghost(&old_source) == ghost(new)
+                })
             });
         let reuse_for = |l: &LensInput, src: &SceneSource| -> Option<(Vec<u32>, Percentiles)> {
             let old = shown_lens.as_ref()?;
-            let mask = lens_changes(old, l, n)?;
+            let mask = lens_changes(old, l, n, follow.map.as_deref())?;
             let mut keys: BTreeSet<u32> = dirty.iter().copied().collect();
             keys_of_list(&src.city, &grid, &mask, &mut keys);
-            let held = shown_set
-                .as_ref()
-                .map(|s| s.percentiles())
-                .filter(|&p| ghosts_same && percentiles_hold(old, l, &mask, &src.files, p));
+            let held = shown_set.as_ref().map(|s| s.percentiles()).filter(|&p| {
+                (ghosts_same && percentiles_hold(old, l, &mask, &src.files, p))
+                    || l.height.len() == n
+                        && percentiles_are(
+                            // Checked when the update began.
+                            &SceneInput {
+                                city: &src.city,
+                                files: &src.files,
+                                unit_count: src.unit_count,
+                            },
+                            l,
+                            p,
+                        )
+            });
             Some((keys.into_iter().collect(), held))
         };
         let source = self.source.clone().expect("source");

@@ -45,6 +45,7 @@ mod fade;
 pub mod floors;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod from_graph;
+pub mod ids;
 mod input;
 pub mod labels;
 pub mod lens;
@@ -70,6 +71,7 @@ pub use diff::{
 };
 pub use fade::Fade;
 pub use floors::{FloorError, FloorTable, SymbolIn, TableDiff};
+pub use ids::BuildingIds;
 pub use input::{
     BuildingFlags, FileIn, SHAPE_COUNT, SYNTHETIC_MIX, SceneInput, Shape, synthetic_input,
     synthetic_unit_count,

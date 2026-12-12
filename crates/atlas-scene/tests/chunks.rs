@@ -216,7 +216,7 @@ fn new_drawn(s: &SceneData, sel: &Selection) -> Vec<(u8, [u64; 4])> {
                         o[0] + f64::from(r.local_xy[0]),
                         o[1] + f64::from(r.local_xy[1]),
                         r.footprint,
-                        f32::from_bits(r.file),
+                        f32::from_bits(r.id),
                     )]
                 }
                 BatchKind::RegionPlates => vec![blk(&s.region_plates[i as usize])],
@@ -261,7 +261,7 @@ fn old_drawn(s: &m0::data::SceneData, sel: &m0::select::Selection) -> Vec<(u8, [
                     o[0] + f64::from(r.local_xy[0]),
                     o[1] + f64::from(r.local_xy[1]),
                     r.footprint,
-                    f32::from_bits(r.file),
+                    f32::from_bits(r.id),
                 )]
             }
             BatchKind::RegionPlates => vec![blk(&s.region_plates[i as usize])],

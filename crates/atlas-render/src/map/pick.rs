@@ -35,7 +35,9 @@ pub enum PickResult {
     /// A building. `node` is `None` when the scene was built from a city
     /// without node ids (the synthetic city).
     File {
-        /// Index of the file in the city.
+        /// The file's stable building id ([`atlas_scene::BuildingIds`],
+        /// #234): what its pick word carries. Its index in the city is
+        /// [`SceneData::file_of`] of the snapshot it was resolved with.
         file: u32,
         node: Option<NodeId>,
         /// The facade floor band under the pixel, top band 0, when floors

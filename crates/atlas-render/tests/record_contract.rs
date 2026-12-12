@@ -45,7 +45,7 @@ fn encoded_records_are_the_instance_bytes() {
                 footprint: 4.0,
                 height: 9.0,
                 color: 0x11_22_33_44,
-                file: 1_000 + k as u32,
+                id: 1_000 + k as u32,
                 flags: flags.0,
                 shape: shape as u8,
             };
@@ -67,7 +67,7 @@ fn encoded_records_are_the_instance_bytes() {
                 color_b: 0xFF12_3456,
                 flags: BuildingInstance::flags_for(shape, (r.flags & 0xFF) as u8),
                 strip: 99,
-                id: atlas_scene::pick::word(atlas_scene::PickKind::File, r.file),
+                id: atlas_scene::pick::word(atlas_scene::PickKind::File, r.id),
             };
             assert_eq!(flags_word(shape as u8, r.flags), theirs.flags);
             assert_eq!(ours, bytemuck::bytes_of(&theirs), "{shape:?} {flags:?}");
