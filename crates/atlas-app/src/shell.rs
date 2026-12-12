@@ -97,9 +97,15 @@ const SELF_TEST_DEADLINE: Duration = Duration::from_secs(5);
 const SOLID_FRAMES_BEFORE_CAPTURE: u32 = 2;
 /// Longest wait for the surface thread at shutdown (#50).
 const SURFACE_SHUTDOWN_LIMIT: Duration = Duration::from_millis(500);
-/// Background of the docked webviews before their page paints: the Night
-/// panel colour, so no white flash shows beside the map.
-const DOCKED_BACKGROUND: Color = Color(0x0F, 0x17, 0x2B, 0xFF);
+/// Background of the docked webviews before their page paints: the theme's
+/// opaque panel colour (SDD 4.4; `--panel-opaque` in `ui/src/styles/
+/// tokens.css`), so no flash of another colour shows beside the map.
+fn docked_background(theme: atlas_api::Theme) -> Color {
+    match theme {
+        atlas_api::Theme::Night => Color(0x0F, 0x17, 0x2B, 0xFF),
+        atlas_api::Theme::Blueprint => Color(0xFF, 0xFF, 0xFF, 0xFF),
+    }
+}
 
 /// The shell-frame bench waits this long after the page loaded before its
 /// first frame.
@@ -263,6 +269,14 @@ pub fn run(mut options: Options) {
     if let Some(warning) = &resolved.warning {
         eprintln!("atlas-app: {warning}");
     }
+    let (theme, warning) = crate::theme::resolve_theme(
+        options.theme,
+        std::env::var(crate::theme::THEME_ENV).ok().as_deref(),
+    );
+    if let Some(warning) = warning {
+        eprintln!("atlas-app: {warning}");
+    }
+    options.theme = Some(theme);
     // Built here, on the main thread, so the queue knows which thread that is.
     let queue = Arc::new(InputQueue::new(Clock::new()));
     let frames = Arc::new(AtomicU64::new(0));
@@ -358,7 +372,7 @@ pub fn run(mut options: Options) {
         watch: page_watch.clone(),
     };
     // The API event stream (#121). Its thread only ends with the process.
-    let api_hub = crate::api::spawn_hub().unwrap_or_else(|e| {
+    let api_hub = crate::api::spawn_hub_with_theme(theme).unwrap_or_else(|e| {
         eprintln!("atlas-app: could not start the API event hub: {e}");
         std::process::exit(1);
     });
@@ -621,9 +635,11 @@ fn setup(
     };
     let overlay_loaded: LoadedAt = Arc::new(Mutex::new(None));
     let page_for = |plan: &Plan| match plan {
-        Plan::SelfTest(_) => PageConfig::self_test(options.debug_opaque_page),
+        Plan::SelfTest(_) => PageConfig::self_test(options.debug_opaque_page)
+            .with_theme(options.theme.unwrap_or_default()),
         Plan::Decided(choice) => {
             PageConfig::decided(choice, Region::Full, options.debug_opaque_page)
+                .with_theme(options.theme.unwrap_or_default())
         }
     };
 
@@ -825,7 +841,7 @@ fn setup(
         sampled_ms: 0.0,
         idle_logged: None,
         shell_frame,
-        session: crate::session::Session::install(handle)?,
+        session: crate::session::Session::install(handle, options.theme.unwrap_or_default())?,
     };
     // The swap-chain thread is the default (decision 0025). It starts here but
     // stays idle while the self-test runs: the self-test draws its solid
@@ -990,6 +1006,11 @@ fn ms(d: Duration) -> f64 {
 }
 
 impl MainThreadState {
+    /// The start-up theme (`--theme`, #126); `run` always sets it.
+    fn theme(&self) -> atlas_api::Theme {
+        self.options.theme.unwrap_or_default()
+    }
+
     /// Applies a decided layout: logs it, tells the page, and in docked
     /// layout swaps the full-window webview for the two docked ones.
     fn apply_choice(&mut self, choice: &LayoutChoice) {
@@ -1001,7 +1022,9 @@ impl MainThreadState {
         match choice.mode {
             LayoutMode::Overlay => {
                 if self.overlay.is_some() {
-                    let script = PageConfig::decided(choice, Region::Full, opaque).update_script();
+                    let script = PageConfig::decided(choice, Region::Full, opaque)
+                        .with_theme(self.theme())
+                        .update_script();
                     self.overlay_script = Some(script);
                     self.overlay_sent_for = None;
                     self.flush_overlay_update();
@@ -1016,7 +1039,7 @@ impl MainThreadState {
                 self.overlay_script = None;
                 self.refresh_docked_rects();
                 for region in [Region::Rail, Region::Inspector] {
-                    let page = PageConfig::decided(choice, region, opaque);
+                    let page = PageConfig::decided(choice, region, opaque).with_theme(self.theme());
                     match self.add_docked(region, &page) {
                         Ok(webview) => match region {
                             Region::Rail => self.rail = Some(webview),
@@ -1066,7 +1089,7 @@ impl MainThreadState {
         let rect = self.region_rect(region);
         let builder = WebviewBuilder::new(region.label(), self.config.url.clone())
             .initialization_script(page.init_script())
-            .background_color(DOCKED_BACKGROUND);
+            .background_color(docked_background(self.theme()));
         self.window.add_child(
             builder,
             tauri::PhysicalPosition::new(rect.x, rect.y),
@@ -1278,6 +1301,7 @@ impl MainThreadState {
             reason: crate::layout::LayoutReason::Forced("--bench shell-frame".into()),
         };
         let script = PageConfig::decided(&choice, Region::Full, false)
+            .with_theme(self.theme())
             .with_bench_busy(true)
             .update_script();
         overlay

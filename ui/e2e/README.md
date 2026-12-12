@@ -14,8 +14,8 @@ native shell). Decision 0033.
 - A cloud container that already has a Chromium whose version differs from the
   pinned Playwright: `ATLAS_E2E_CHROMIUM=<path to chrome> pnpm --dir ui e2e`.
 - Any console error, page error, failed request or HTTP 4xx/5xx fails the test.
-  Text is set in the bundled IBM Plex files so screenshots do not depend on
-  the machine's fonts.
+  Text is set in the app's own bundled IBM Plex files, so screenshots do not
+  depend on the machine's fonts.
 
 ## Adding a test
 

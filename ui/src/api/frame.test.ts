@@ -131,16 +131,32 @@ test("100,000 rows decode quickly with exact ids", () => {
     name: `src/dir${i % 97}/file-${i}.rs`,
   }));
   const bytes = encodeNodeList({ total: n, valueUnit: "lines" }, rows);
-  const t0 = performance.now();
+  const best = (data: Uint8Array, runs: number) => {
+    let min = Infinity;
+    for (let k = 0; k < runs; k++) {
+      const t0 = performance.now();
+      const out = decodeNodeList(data);
+      min = Math.min(min, performance.now() - t0);
+      assert.ok(out.ok);
+    }
+    return min;
+  };
   const r = decodeNodeList(bytes);
-  const ms = performance.now() - t0;
   assert.ok(r.ok);
   assert.equal(r.value.rows.length, n);
   assert.deepEqual(r.value.rows[n - 1], rows[n - 1]);
   assert.deepEqual(r.value.rows[54321], rows[54321]);
   assert.ok(rows.every((x, i) => r.value.rows[i].id === x.id));
-  console.log(`decode of ${n} rows: ${ms.toFixed(1)} ms`);
-  assert.ok(ms < 100, `${ms} ms`);
+  // Wall-clock bounds must survive a loaded machine: take the best of several
+  // runs, check scaling against a 10,000-row decode (a quadratic decode shows
+  // as 100x or more, linear as 10 to 20x), and keep a wide absolute ceiling
+  // (idle runs take about 40 ms).
+  const small = encodeNodeList({ total: n / 10, valueUnit: "lines" }, rows.slice(0, n / 10));
+  const msSmall = best(small, 7);
+  const ms = best(bytes, 5);
+  console.log(`decode of ${n} rows: ${ms.toFixed(1)} ms (10,000 rows: ${msSmall.toFixed(2)} ms)`);
+  assert.ok(ms < 500, `${ms} ms`);
+  assert.ok(ms < Math.max(msSmall, 0.5) * 80, `${ms} ms for ${n} rows against ${msSmall} ms for ${n / 10}`);
 });
 
 test("metadata of the wrong shape is an error value", () => {

@@ -22,7 +22,13 @@ export function createMockBackend(
   // command changes something, `subscribe` replays the scenario (snapshot,
   // then script) so the client's filtering is exercised; afterwards it
   // returns the current state.
-  const start = scenario.snapshot;
+  // As Rust starts with `--theme` (#126), the mock starts with the theme the
+  // page was given on `window.__ATLAS_SHELL__`, if any.
+  const shellTheme = (globalThis as { __ATLAS_SHELL__?: { theme?: unknown } }).__ATLAS_SHELL__?.theme;
+  const start: Snapshot =
+    shellTheme === "night" || shellTheme === "blueprint"
+      ? { ...scenario.snapshot, theme: shellTheme }
+      : scenario.snapshot;
   let state: Snapshot = scenario.script.reduce(applyEvent, start);
   const scriptEnd = Math.max(start.seq, ...scenario.script.map((e) => e.seq));
   let seq = scriptEnd;

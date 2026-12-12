@@ -6,6 +6,10 @@ fn main() -> std::process::ExitCode {
         eprintln!("usage: walk <path>");
         return std::process::ExitCode::from(2);
     };
+    if !std::path::Path::new(&path).is_dir() {
+        eprintln!("error: {}: not a folder", path.to_string_lossy());
+        return std::process::ExitCode::FAILURE;
+    }
     let r = walk(&WalkOptions::new(path));
     let s = &r.stats;
     println!(
