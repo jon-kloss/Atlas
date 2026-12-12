@@ -1,7 +1,8 @@
 //! Kind of file (SDD 4.1), decided in the SDD's order:
 //!
 //! 1. an override in `atlas.toml`;
-//! 2. generated or vendored (not here yet: story #67 slots in before rule 3);
+//! 2. generated, minified or vendored: `.gitattributes`, then lock files,
+//!    header markers and line length (see `detect`);
 //! 3. test, by path;
 //! 4. documentation, configuration, data definition or asset, by extension
 //!    and file name;
@@ -15,6 +16,8 @@ use atlas_core::{FileKind, Lang, NodeFlags, RepoConfig};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use crate::config::{ConfigProblem, Severity};
+use crate::detect;
+use crate::gitattributes::Attrs;
 use crate::kinds::{ASSET_EXT, CONFIG_EXT, CONFIG_NAMES, DATA_DIRS, DATA_EXT, DOC_EXT, DOC_NAMES};
 use crate::scan::ContentScan;
 
@@ -89,9 +92,31 @@ pub fn is_test_path(rel: &Path) -> bool {
     name.starts_with("test_") && name.ends_with(".py")
 }
 
+/// pip dependency lists (decision 0034): `requirements.txt`,
+/// `requirements-*.txt`, `requirements_*.txt`, and `.txt` files directly
+/// inside a folder named `requirements`. The name rule does not look at the
+/// folder, so `docs/requirements-overview.txt` counts too.
+fn is_requirements_list(rel: &Path, name: &str) -> bool {
+    if !name.ends_with(".txt") {
+        return false;
+    }
+    if name == "requirements.txt"
+        || name.starts_with("requirements-")
+        || name.starts_with("requirements_")
+    {
+        return true;
+    }
+    rel.parent()
+        .and_then(|p| p.file_name())
+        .is_some_and(|d| lower(d) == "requirements")
+}
+
 fn by_extension(rel: &Path) -> Option<FileKind> {
     let name = rel.file_name().map(lower).unwrap_or_default();
     let ext = rel.extension().map(lower);
+    if is_requirements_list(rel, &name) {
+        return Some(FileKind::Config);
+    }
     if let Some(e) = ext.as_deref() {
         if DOC_EXT.contains(&e) && name != "cmakelists.txt" {
             return Some(FileKind::Doc);
@@ -131,6 +156,27 @@ fn by_extension(rel: &Path) -> Option<FileKind> {
     None
 }
 
+/// Rule 2: `Some((kind, minified))` when the file is vendored or generated.
+/// An explicit `linguist-generated` off switches content detection off.
+fn rule2(
+    rel: &Path,
+    scan: Option<&ContentScan>,
+    attrs: Attrs,
+    header: bool,
+) -> Option<(FileKind, bool)> {
+    if attrs.vendored == Some(true) {
+        return Some((FileKind::Vendored, false));
+    }
+    match attrs.generated {
+        Some(true) => Some((FileKind::Generated, detect::minified(rel, scan))),
+        Some(false) => None,
+        None => {
+            let d = detect::detect(rel, scan, header);
+            d.generated.then_some((FileKind::Generated, d.minified))
+        }
+    }
+}
+
 /// Decide the kind of file and the flags it sets. With `scan == None` (hashing
 /// off or unreadable) an unknown-language binary file cannot be told from text,
 /// so it is source with `STRUCTURE_ONLY`. `rel` is relative to the
@@ -141,7 +187,22 @@ pub fn classify(
     scan: Option<&ContentScan>,
     overrides: &KindOverrides,
 ) -> (FileKind, NodeFlags) {
+    classify_with(rel, lang, scan, overrides, Attrs::default())
+}
+
+/// [`classify`] with the `.gitattributes` of the file.
+pub fn classify_with(
+    rel: &Path,
+    lang: Lang,
+    scan: Option<&ContentScan>,
+    overrides: &KindOverrides,
+    attrs: Attrs,
+) -> (FileKind, NodeFlags) {
+    let mut minified = false;
     let kind = if let Some(k) = overrides.find(rel) {
+        k
+    } else if let Some((k, m)) = rule2(rel, scan, attrs, by_extension(rel) != Some(FileKind::Doc)) {
+        minified = m;
         k
     } else if is_test_path(rel) {
         FileKind::Test
@@ -156,7 +217,12 @@ pub fn classify(
     let mut flags = NodeFlags::EMPTY;
     match kind {
         FileKind::Test => flags.insert(NodeFlags::TEST),
-        FileKind::Generated => flags.insert(NodeFlags::GENERATED),
+        FileKind::Generated => {
+            flags.insert(NodeFlags::GENERATED);
+            if minified {
+                flags.insert(NodeFlags::MINIFIED);
+            }
+        }
         FileKind::Vendored => flags.insert(NodeFlags::VENDORED),
         FileKind::Source if lang == Lang::Other => flags.insert(NodeFlags::STRUCTURE_ONLY),
         _ => {}

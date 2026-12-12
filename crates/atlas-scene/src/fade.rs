@@ -8,7 +8,7 @@
 //! the new cut draws under it fades in. Pure bookkeeping: no GPU, no clock
 //! of its own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use atlas_layout::NO_NODE;
 
@@ -104,12 +104,13 @@ fn tile_ranges(scene: &SceneData, node: u32, rep: Rep) -> impl Iterator<Item = (
 
 /// The batches a set of drawn ranges makes, counted exactly as
 /// `select::finish` merges them: per array and fade side, a range joins
-/// the one that ends where it starts if both share an anchor.
+/// the one that ends where it starts if both share an anchor. Ranges are
+/// chunk-local (#102), so ranges are keyed by their anchor too.
 #[derive(Default)]
 pub(crate) struct RunSet {
-    /// (array, fade key, start) to anchor, and the same by end.
-    by_start: BTreeMap<(usize, (u8, u32), u32), u32>,
-    by_end: BTreeMap<(usize, (u8, u32), u32), u32>,
+    /// (array, fade key, anchor, start) of each range, and the same by end.
+    by_start: BTreeSet<(usize, (u8, u32), u32, u32)>,
+    by_end: BTreeSet<(usize, (u8, u32), u32, u32)>,
     ranges: u32,
     joins: u32,
 }
@@ -121,18 +122,18 @@ impl RunSet {
 
     fn add_range(&mut self, array: usize, key: (u8, u32), r: Span, anchor: u32) {
         self.ranges += 1;
-        self.joins += u32::from(self.by_end.get(&(array, key, r.start)) == Some(&anchor));
-        self.joins += u32::from(self.by_start.get(&(array, key, r.end)) == Some(&anchor));
-        self.by_start.insert((array, key, r.start), anchor);
-        self.by_end.insert((array, key, r.end), anchor);
+        self.joins += u32::from(self.by_end.contains(&(array, key, anchor, r.start)));
+        self.joins += u32::from(self.by_start.contains(&(array, key, anchor, r.end)));
+        self.by_start.insert((array, key, anchor, r.start));
+        self.by_end.insert((array, key, anchor, r.end));
     }
 
     fn remove_range(&mut self, array: usize, key: (u8, u32), r: Span, anchor: u32) {
-        self.by_start.remove(&(array, key, r.start));
-        self.by_end.remove(&(array, key, r.end));
+        self.by_start.remove(&(array, key, anchor, r.start));
+        self.by_end.remove(&(array, key, anchor, r.end));
         self.ranges -= 1;
-        self.joins -= u32::from(self.by_end.get(&(array, key, r.start)) == Some(&anchor));
-        self.joins -= u32::from(self.by_start.get(&(array, key, r.end)) == Some(&anchor));
+        self.joins -= u32::from(self.by_end.contains(&(array, key, anchor, r.start)));
+        self.joins -= u32::from(self.by_start.contains(&(array, key, anchor, r.end)));
     }
 
     /// Adds every range tile `node` draws at `rep` on fade side `key`.
@@ -184,7 +185,7 @@ fn under(scene: &SceneData, mut node: u32, ancestor: u32) -> bool {
         if node == ancestor {
             return true;
         }
-        node = scene.tree.nodes[node as usize].parent;
+        node = scene.tiles[node as usize].parent;
         if node == NO_NODE {
             return false;
         }
@@ -203,8 +204,8 @@ fn differ(old: &[(u32, Rep)], new: &[(u32, Rep)]) -> bool {
 /// counts in `stats`.
 pub(crate) fn plan(f: &Frame<'_>, mut budget: Budget, stats: &mut SelectionStats) -> Vec<Fade> {
     let scene = f.scene;
-    let tree = &scene.tree;
-    let n_nodes = tree.nodes.len();
+    let tree = &scene.tiles;
+    let n_nodes = tree.len();
     // A previous selection over another tile tree has nothing to fade from.
     if f.prev.levels_len() != n_nodes || f.rep_of.len() != n_nodes {
         return Vec::new();
@@ -219,7 +220,7 @@ pub(crate) fn plan(f: &Frame<'_>, mut budget: Budget, stats: &mut SelectionStats
         let mut i = x;
         let mut t = x;
         loop {
-            let p = tree.nodes[i as usize].parent;
+            let p = tree[i as usize].parent;
             if p == NO_NODE {
                 return t;
             }
@@ -273,7 +274,7 @@ pub(crate) fn plan(f: &Frame<'_>, mut budget: Budget, stats: &mut SelectionStats
                     c.push((i as u32, Rep::ALL[usize::from(r)]));
                     break;
                 }
-                a = tree.nodes[a as usize].parent;
+                a = tree[a as usize].parent;
                 if a == NO_NODE {
                     break;
                 }
@@ -378,7 +379,7 @@ pub(crate) fn plan(f: &Frame<'_>, mut budget: Budget, stats: &mut SelectionStats
 /// Size of a tile on screen at its nearest point, px.
 fn size_px(f: &Frame<'_>, node: u32) -> f64 {
     let (near, _) = f.view.distance_range(&f.scene.nodes[node as usize].bounds);
-    let side = f64::from(f.scene.tree.nodes[node as usize].rect.w);
+    let side = f64::from(f.scene.tiles[node as usize].rect.w);
     let p = side * f.view.px_per_cell(near);
     if p.is_finite() { p } else { f64::MAX }
 }
@@ -387,7 +388,7 @@ fn size_px(f: &Frame<'_>, node: u32) -> f64 {
 mod tests {
     use super::*;
     use crate::input::{SceneInput, synthetic_input, synthetic_unit_count};
-    use atlas_layout::{SyntheticParams, TileTree, generate};
+    use atlas_layout::{SyntheticParams, generate};
 
     fn scene() -> SceneData {
         let city = generate(&SyntheticParams {
@@ -396,16 +397,15 @@ mod tests {
             ..SyntheticParams::default()
         });
         let files = synthetic_input(&city, 7);
-        let tree = TileTree::build(&city, 64);
         SceneData::build(
             &SceneInput::new(&city, &files, synthetic_unit_count(&city)),
-            tree,
+            64,
         )
     }
 
     /// A tile whose children all have district and module blocks.
     fn tile(scene: &SceneData) -> (u32, Vec<u32>) {
-        for (i, n) in scene.tree.nodes.iter().enumerate() {
+        for (i, n) in scene.tiles.iter().enumerate() {
             if n.is_leaf() {
                 continue;
             }
@@ -447,7 +447,7 @@ mod tests {
         new: &[(u32, Rep)],
         now_ms: f64,
     ) -> (Vec<Fade>, SelectionStats) {
-        let mut rep_of = vec![NONE; scene.tree.nodes.len()];
+        let mut rep_of = vec![NONE; scene.tiles.len()];
         for &(n, r) in new {
             rep_of[n as usize] = r as u8;
         }
@@ -475,7 +475,7 @@ mod tests {
     #[test]
     fn a_change_starts_one_fade_over_the_largest_tile() {
         let s = scene();
-        let n = s.tree.nodes.len();
+        let n = s.tiles.len();
         let (g, kids) = tile(&s);
         // A district block splitting into its children's module blocks.
         let prev = Selection::for_test(vec![(g, Rep::Districts)], Vec::new(), n);
@@ -494,7 +494,7 @@ mod tests {
     #[test]
     fn a_change_inside_a_running_fade_is_absorbed() {
         let s = scene();
-        let n = s.tree.nodes.len();
+        let n = s.tiles.len();
         let (g, kids) = tile(&s);
         let running = Fade {
             node: g,
@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn a_change_above_a_running_fade_replaces_it() {
         let s = scene();
-        let n = s.tree.nodes.len();
+        let n = s.tiles.len();
         let (g, kids) = tile(&s);
         let c = kids[0];
         let running = Fade {
@@ -542,7 +542,7 @@ mod tests {
     #[test]
     fn a_fade_that_turns_back_runs_backwards_from_its_progress() {
         let s = scene();
-        let n = s.tree.nodes.len();
+        let n = s.tiles.len();
         let (g, kids) = tile(&s);
         let old = vec![(g, Rep::Districts)];
         let new = at(&kids, Rep::Modules);
@@ -564,15 +564,15 @@ mod tests {
     #[test]
     fn buildings_regrouped_are_not_a_change_and_caps_pop() {
         let s = scene();
-        let n = s.tree.nodes.len();
+        let n = s.tiles.len();
         // A building-level tile split into its children: same buildings.
         let g = (0..n as u32)
             .find(|&i| {
-                let t = &s.tree.nodes[i as usize];
+                let t = &s.tiles[i as usize];
                 !t.is_leaf() && s.allows(i, Rep::Buildings) && !s.span(i, Rep::Buildings).is_empty()
             })
             .unwrap();
-        let t = &s.tree.nodes[g as usize];
+        let t = &s.tiles[g as usize];
         let kids: Vec<u32> = (t.children().start..t.children().end).collect();
         let prev = Selection::for_test(vec![(g, Rep::Buildings)], Vec::new(), n);
         let (fades, _) = run(&s, &prev, &at(&kids, Rep::Buildings), 0.0);
