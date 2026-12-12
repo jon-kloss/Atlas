@@ -75,3 +75,12 @@ test("bench busy flag animates the overlay page only", () => {
     false,
   );
 });
+
+test("the start-up theme reaches the page, night by default", () => {
+  assert.equal(DEFAULT_CONFIG.theme, "night");
+  assert.equal(parseShellConfig({ layout: "overlay", theme: "blueprint" }).theme, "blueprint");
+  assert.equal(parseShellConfig({ layout: "docked", theme: "blueprint" }).theme, "blueprint");
+  for (const theme of ["dark", "", 1, null]) {
+    assert.equal(parseShellConfig({ layout: "overlay", theme }).theme, "night");
+  }
+});
