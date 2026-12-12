@@ -34,7 +34,7 @@ use crate::Symbol;
 /// Version of what [`crate::extract_file`] produces from the same tree. Bump
 /// it whenever extraction changes its output for the same query, so cached
 /// parses ([`Queries::fingerprint`]) are thrown away.
-pub const EXTRACT_FORMAT: u32 = 1;
+pub const EXTRACT_FORMAT: u32 = 2;
 
 /// The tree-sitter and grammar crate versions compiled in, as pinned in
 /// `Cargo.toml` (a test keeps the two in step). Part of every fingerprint, so
@@ -197,6 +197,8 @@ pub(crate) struct Support {
     pub query: Query,
     pub name_capture: u32,
     pub extract: Option<Extract>,
+    /// Node kind ids of comments in this grammar (see [`crate::lines`]).
+    pub comment_ids: Vec<u16>,
     fingerprint: u64,
 }
 
@@ -224,9 +226,15 @@ impl Queries {
             };
             let text = extract.as_ref().map_or(src, |e| e.spec.symbols_query);
             let fingerprint = fingerprint_of(text, language.abi_version());
+            let comment_ids = crate::lines::comment_kinds(lang)
+                .iter()
+                .map(|k| language.id_for_node_kind(k, true))
+                .filter(|&id| id != 0)
+                .collect();
             by_lang.push((
                 lang,
                 Support {
+                    comment_ids,
                     language,
                     query,
                     name_capture,
