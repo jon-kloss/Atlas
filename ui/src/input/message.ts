@@ -14,6 +14,12 @@ export const Flag = {
   synthetic: 32,
 } as const;
 
+/** `MouseEvent.button` values the map uses. */
+export const BUTTON_PRIMARY = 0;
+export const BUTTON_MIDDLE = 1;
+export const BUTTON_SECONDARY = 2;
+export const BUTTON_BACK = 3;
+export const BUTTON_FORWARD = 4;
 export const BUTTON_NONE = 255;
 
 export const Kind = {
@@ -24,6 +30,7 @@ export const Kind = {
   wheel: 5,
   keydown: 6,
   keyup: 7,
+  pointerleave: 8,
 } as const;
 export type KindName = keyof typeof Kind;
 

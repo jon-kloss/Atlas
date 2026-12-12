@@ -32,10 +32,13 @@ pub const META: u8 = 8;
 pub const REPEAT: u8 = 16;
 pub const SYNTHETIC: u8 = 32;
 
-/// Primary, auxiliary (middle) and secondary (right) as in `MouseEvent.button`.
+/// Primary, auxiliary (middle), secondary (right), back and forward as in
+/// `MouseEvent.button`.
 pub const BUTTON_PRIMARY: u8 = 0;
 pub const BUTTON_MIDDLE: u8 = 1;
 pub const BUTTON_SECONDARY: u8 = 2;
+pub const BUTTON_BACK: u8 = 3;
+pub const BUTTON_FORWARD: u8 = 4;
 pub const BUTTON_NONE: u8 = 255;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +50,9 @@ pub enum Kind {
     Wheel = 5,
     KeyDown = 6,
     KeyUp = 7,
+    /// The pointer left the map's surface (onto a panel or out of the
+    /// window, #131).
+    PointerLeave = 8,
 }
 
 impl Kind {
@@ -59,6 +65,7 @@ impl Kind {
             5 => Self::Wheel,
             6 => Self::KeyDown,
             7 => Self::KeyUp,
+            8 => Self::PointerLeave,
             _ => return None,
         })
     }
@@ -67,9 +74,11 @@ impl Kind {
     #[must_use]
     pub const fn event_kind(self) -> EventKind {
         match self {
-            Self::PointerDown | Self::PointerMove | Self::PointerUp | Self::PointerCancel => {
-                EventKind::Pointer
-            }
+            Self::PointerDown
+            | Self::PointerMove
+            | Self::PointerUp
+            | Self::PointerCancel
+            | Self::PointerLeave => EventKind::Pointer,
             Self::Wheel => EventKind::Wheel,
             Self::KeyDown | Self::KeyUp => EventKind::Key,
         }
@@ -271,6 +280,7 @@ mod tests {
     #[derive(serde::Deserialize)]
     struct Fixture {
         bytes: Vec<u8>,
+        buttons: std::collections::BTreeMap<String, u8>,
     }
 
     fn fixture_message() -> InputMessage {
@@ -300,6 +310,7 @@ mod tests {
             Kind::Wheel,
             Kind::KeyDown,
             Kind::KeyUp,
+            Kind::PointerLeave,
         ] {
             let mut m = fixture_message();
             m.kind = kind;
@@ -321,6 +332,19 @@ mod tests {
             InputMessage::decode(&fixture.bytes).unwrap(),
             fixture_message()
         );
+        // The button numbers both sides use.
+        let ours = [
+            ("primary", BUTTON_PRIMARY),
+            ("middle", BUTTON_MIDDLE),
+            ("secondary", BUTTON_SECONDARY),
+            ("back", BUTTON_BACK),
+            ("forward", BUTTON_FORWARD),
+            ("none", BUTTON_NONE),
+        ];
+        assert_eq!(fixture.buttons.len(), ours.len());
+        for (name, value) in ours {
+            assert_eq!(fixture.buttons.get(name), Some(&value), "{name}");
+        }
     }
 
     #[test]
