@@ -9,6 +9,7 @@ use glam::DVec3;
 use super::Renderer;
 use super::buffers::{BufferId, lookup};
 use super::passes::scene::Drawn;
+use super::passes::text::TextPass;
 use super::target::{AcquiredSurface, PresentFrame};
 use crate::camera::MapCamera;
 
@@ -70,8 +71,14 @@ pub struct FrameStats {
     /// Plate instances drawn ([`BlockRole::Plate`](crate::BlockRole::Plate)).
     /// Not building instances; their draws count in `draw_calls`.
     pub plate_instances: u32,
-    /// Every draw call issued, ground included.
+    /// Every draw call issued, ground and text included (the 200 cap,
+    /// decision 0004).
     pub draw_calls: u32,
+    /// Of `draw_calls`, the text pass's: one per font page with glyphs.
+    pub text_draw_calls: u32,
+    /// Glyph quads drawn. Not building instances: they do not count against
+    /// the 4,000-instance cap.
+    pub glyphs: u32,
     /// CPU time to write the uniforms, encode the pass and submit it, in
     /// milliseconds. Acquiring and presenting the surface texture are not
     /// included. Measured with
@@ -157,8 +164,53 @@ impl Renderer {
         self.frames_drawn
     }
 
+    /// Sets the text drawn from the next frame on, replacing the previous
+    /// set: laid out now, drawn over the scene in every frame until the next
+    /// call (an empty slice clears it). World anchors follow the camera.
+    /// The text pass is created, and its two font pages decoded and
+    /// uploaded, on the first call with any glyph, here rather than in the
+    /// frame, so the first frame with text does not stall.
+    pub fn draw_text(&mut self, items: &[crate::TextItem]) {
+        self.placed_text = crate::text::place(items);
+        if self.text.is_none() && self.placed_text.glyphs() > 0 {
+            self.text = Some(TextPass::new(&self.device, &self.queue, self.color_format));
+        }
+    }
+
+    /// Draw calls the current text set takes per frame: one per font page
+    /// with glyphs, so at most 2 (one page per font, two fonts).
+    #[must_use]
+    pub fn text_draw_calls(&self) -> u32 {
+        self.placed_text
+            .faces
+            .iter()
+            .filter(|f| !f.is_empty())
+            .count() as u32
+    }
+
+    /// Glyph quads the current text set draws.
+    #[must_use]
+    pub fn text_glyphs(&self) -> usize {
+        self.placed_text.glyphs()
+    }
+
+    /// Scales every text item's size and offset (SDD 17.4 text scale),
+    /// clamped to 0.8 to 2.0. Default 1.0.
+    pub fn set_text_scale(&mut self, scale: f32) {
+        self.text_scale = if scale.is_finite() {
+            scale.clamp(crate::text::TEXT_SCALE_MIN, crate::text::TEXT_SCALE_MAX)
+        } else {
+            1.0
+        };
+    }
+
+    #[must_use]
+    pub fn text_scale(&self) -> f32 {
+        self.text_scale
+    }
+
     /// Draws one frame: the ground, then each batch as one instanced draw,
-    /// in order. Put plate batches first so blocks and buildings draw over
+    /// in order, then the text set by [`Renderer::draw_text`]. Put plate batches first so blocks and buildings draw over
     /// them.
     ///
     /// Batches with an unknown buffer, an empty range, or a range past the
@@ -212,6 +264,18 @@ impl Renderer {
             .collect();
         self.scene
             .write_draws(&self.device, &self.queue, camera, eye, &drawn);
+        if let Some(text) = self.text.as_mut() {
+            text.prepare(
+                &self.device,
+                &self.queue,
+                &self.placed_text,
+                view_proj,
+                eye,
+                [self.size.width, self.size.height],
+                self.text_scale,
+                self.encode_srgb,
+            );
+        }
 
         let mut encoder = self
             .device
@@ -254,6 +318,9 @@ impl Renderer {
                 multiview_mask: None,
             });
             self.scene.draw(&mut pass, &drawn, &mut stats);
+            if let Some(text) = &self.text {
+                text.draw(&mut pass, &mut stats);
+            }
         }
         let frame = self.frames_drawn;
         self.frames_drawn += 1;

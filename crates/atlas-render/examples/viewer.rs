@@ -298,6 +298,7 @@ impl ApplicationHandler for App {
             map.instance_bytes() as f64 / 1e6,
             t.elapsed().as_secs_f64() * 1e3,
         );
+        map.draw_text(&labels(&built.source.city));
         let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
         let mut camera = MapCamera::default();
         camera.set_viewport(size.width, size.height);
@@ -468,4 +469,42 @@ fn main() {
         state: None,
     };
     event_loop.run_app(&mut app).expect("run viewer");
+}
+
+/// Text for the tester to look at (#110): two test strings pinned to the
+/// screen and the names of the 58 largest districts pinned to their
+/// centres, 60 items in all (SDD 19: at most 60 labels). Which labels to show is #111's.
+fn labels(city: &atlas_layout::City) -> Vec<atlas_render::TextItem> {
+    use atlas_render::{FontFace, TextAlign, TextAnchor, TextItem};
+    let mut items = vec![
+        TextItem::new(
+            "Atlas 0123 \u{2014} MSDF text (#110) \u{2192} \u{FFFD}\u{4E2D}",
+            TextAnchor::Screen(glam::Vec2::new(24.0, 48.0)),
+            28.0,
+        ),
+        TextItem {
+            face: FontFace::Mono,
+            ..TextItem::new(
+                "crates/atlas-render/src/text/layout.rs",
+                TextAnchor::Screen(glam::Vec2::new(24.0, 80.0)),
+                16.0,
+            )
+        },
+    ];
+    let mut districts: Vec<(usize, &atlas_layout::Container)> =
+        city.districts.iter().enumerate().collect();
+    districts.sort_by_key(|(i, d)| (std::cmp::Reverse(d.rect.area()), *i));
+    items.extend(districts.iter().take(58).map(|(i, d)| {
+        let r = d.rect;
+        let centre = glam::DVec3::new(
+            f64::from(r.col) + f64::from(r.w) / 2.0,
+            -(f64::from(r.row) + f64::from(r.h) / 2.0),
+            0.0,
+        );
+        TextItem {
+            align: TextAlign::Center,
+            ..TextItem::new(format!("district {i}"), TextAnchor::World(centre), 18.0)
+        }
+    }));
+    items
 }

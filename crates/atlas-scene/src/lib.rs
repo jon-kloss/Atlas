@@ -36,6 +36,7 @@ pub mod camera_path;
 mod data;
 pub mod diff;
 mod fade;
+pub mod floors;
 mod input;
 pub mod lens;
 pub mod record;
@@ -56,6 +57,7 @@ pub use diff::{
     SceneSnapshot, SceneStage, Slot, diff_channel,
 };
 pub use fade::Fade;
+pub use floors::{FloorError, FloorTable, SymbolIn, TableDiff};
 pub use input::{
     BuildingFlags, FileIn, SHAPE_COUNT, SYNTHETIC_MIX, SceneInput, Shape, synthetic_input,
     synthetic_unit_count,
