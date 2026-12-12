@@ -71,9 +71,10 @@ pub use map::{
 };
 pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
-    AcquiredSurface, BufferId, BuildingBatch, FrameSkip, FrameStats, PICK_MAX_DRAWS, PICK_SLOTS,
-    PhysicalSize, PickMode, PresentFrame, PresentModePref, RawPick, RenderError, RenderTarget,
-    RenderWindow, Renderer, RendererOptions, SurfaceLink, pick_matrix,
+    AcquiredSurface, AntiAliasing, BufferId, BuildingBatch, FrameSkip, FrameStats, HDR_FORMAT,
+    KNEE, MSAA_SAMPLES, PICK_MAX_DRAWS, PICK_SLOTS, PhysicalSize, PickMode, PresentFrame,
+    PresentModePref, RawPick, RenderCaps, RenderError, RenderQuality, RenderTarget, RenderWindow,
+    Renderer, RendererOptions, SurfaceLink, ToneMap, pick_matrix, target_bytes, tone_map,
 };
 pub use surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 pub use text::{FontFace, TextAlign, TextAnchor, TextItem};

@@ -1,14 +1,14 @@
 //! The text pass (#110): glyph quads from the baked distance field pages,
 //! one instanced draw per font page, over the scene with no depth test and
-//! premultiplied alpha blending. Recorded into the map render pass after
-//! the scene.
+//! premultiplied alpha blending. Recorded after the scene (and the tone
+//! map, #113) into a single-sample pass on the output with no depth
+//! attachment, so glyph edges are never tone mapped or multisampled.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4};
 
 use crate::camera::camera_relative;
 use crate::renderer::frame::FrameStats;
-use crate::renderer::target::DEPTH_FORMAT;
 use crate::text::{Font, FontFace, PlacedText, TextAnchor, page_rgba};
 
 /// Uniforms. Layout matches `TextGlobals` in `text.wgsl`.
@@ -123,15 +123,9 @@ impl TextPass {
                 cull_mode: None,
                 ..Default::default()
             },
-            // The map pass has a depth attachment: declare it, but never
-            // test or write it, so labels draw over the buildings.
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
+            // Drawn in a pass of its own with no depth: labels draw over
+            // the buildings.
+            depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &shader,

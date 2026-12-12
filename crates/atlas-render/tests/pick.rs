@@ -164,7 +164,11 @@ fn picking_returns_each_building_and_ground_within_three_frames() {
     renderer.request_pick(&s.camera, (0, 0), 101, PickMode::Click, &s.batches);
     let stats = renderer.render(&s.camera, &s.batches);
     assert_eq!(stats.pick_draw_calls, 1);
-    assert_eq!(stats.draw_calls, 2 + 1, "ground, batch, pick");
+    assert_eq!(
+        stats.draw_calls,
+        2 + stats.post_draw_calls + 1,
+        "ground, batch, tone map, pick"
+    );
     while renderer.picks_pending() {
         renderer.take_picks();
         renderer.render(&s.camera, &s.batches);
@@ -914,4 +918,49 @@ fn during_a_cross_fade_a_pick_takes_the_incoming_form() {
         id,
         "the incoming building, not the outgoing block"
     );
+}
+
+#[test]
+fn picking_works_at_high_and_low_quality_and_after_a_resize() {
+    let _gpu = common::gpu_lock();
+    let Some(mut renderer) = renderer_or_skip(W, H) else {
+        return;
+    };
+    let s = three(&mut renderer);
+    for quality in [
+        atlas_render::RenderQuality::HIGH,
+        atlas_render::RenderQuality::LOW,
+    ] {
+        let got_quality = renderer.set_quality(quality);
+        println!("asked {quality:?}, got {got_quality:?}");
+        assert_eq!(got_quality, quality, "lavapipe offers both");
+        for size in [(W, H), (W * 2, H * 2)] {
+            renderer.resize(PhysicalSize::new(size.0, size.1));
+            let mut camera = s.camera;
+            camera.set_viewport(size.0, size.1);
+            let stats = renderer.render(&camera, &s.batches);
+            assert_eq!(stats.skipped, None);
+            for (i, roof) in s.roofs.iter().enumerate() {
+                let px = px_of(camera.project(*roof).unwrap());
+                let token = 1_000 + i as u64;
+                renderer.request_pick(&camera, px, token, PickMode::Click, &s.batches);
+                let (got, frames) = await_pick(&mut renderer, &camera, &s.batches, token);
+                assert_eq!(got.word, s.words[i], "{quality:?} {size:?} building {i}");
+                assert!(frames <= 3);
+            }
+            // Pick, post and scene draws together stay within the 200.
+            renderer.request_pick(&camera, (0, 0), 9, PickMode::Click, &s.batches);
+            let stats = renderer.render(&camera, &s.batches);
+            assert!(stats.draw_calls <= 200);
+            assert_eq!(
+                stats.draw_calls,
+                1 + 1 + stats.post_draw_calls + stats.pick_draw_calls,
+                "ground, batch, post, pick: {stats:?}"
+            );
+            while renderer.picks_pending() {
+                renderer.take_picks();
+                renderer.render(&camera, &s.batches);
+            }
+        }
+    }
 }

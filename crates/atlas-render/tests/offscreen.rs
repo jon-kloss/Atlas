@@ -6,9 +6,9 @@
 //! CI can prove the test really ran.
 
 use atlas_render::{
-    BatchFade, BlockInstance, BlockRole, BuildingBatch, BuildingInstance, FrameSkip, MapCamera,
-    NIGHT_GROUND_SRGB, PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions, Shape,
-    pack_rgba,
+    AntiAliasing, BatchFade, BlockInstance, BlockRole, BuildingBatch, BuildingInstance, FrameSkip,
+    MapCamera, NIGHT_GROUND_SRGB, PhysicalSize, RenderError, RenderQuality, RenderTarget, Renderer,
+    RendererOptions, Shape, pack_rgba,
 };
 mod common;
 
@@ -155,11 +155,24 @@ fn offscreen_scene_has_buildings_and_ground_where_expected() {
         return;
     };
     let s = scene(&mut renderer);
+    // Both paths (#113): HDR with MSAA, and the M0 path.
+    for quality in [RenderQuality::HIGH, RenderQuality::LOW] {
+        assert_eq!(renderer.set_quality(quality), quality, "lavapipe has both");
+        check_scene(&mut renderer, &s);
+    }
+}
 
+fn check_scene(renderer: &mut Renderer, s: &Scene) {
     let stats = renderer.render(&s.camera, &s.batches);
     assert_eq!(stats.skipped, None);
     assert_eq!(stats.instances, 2, "true instance count");
-    assert_eq!(stats.draw_calls, 3, "ground plus two batches");
+    // Plus the tone map with HDR (#113): exactly one draw.
+    assert_eq!(stats.post_draw_calls, renderer.post_draw_calls());
+    assert_eq!(
+        stats.draw_calls,
+        3 + stats.post_draw_calls,
+        "ground plus two batches"
+    );
     assert!(stats.cpu_encode_ms >= 0.0);
 
     let pixels = renderer.read_pixels().expect("read back");
@@ -189,7 +202,13 @@ fn offscreen_scene_has_buildings_and_ground_where_expected() {
         .project(s.red_top - DVec3::new(1.95, 1.95, 3.0))
         .unwrap();
     let st = pixel(&pixels, street);
-    assert!(is_ground(st), "expected street at {street}, got {st:?}");
+    if renderer.quality().aa == AntiAliasing::Off {
+        assert!(is_ground(st), "expected street at {street}, got {st:?}");
+    } else {
+        // The street is about a pixel wide here: with MSAA its pixel mixes
+        // ground and wall, but it is no longer the lit roof.
+        assert!(st[0] < r[0], "expected street at {street}, got {st:?}");
+    }
 }
 
 #[test]
@@ -243,7 +262,10 @@ fn stats_count_only_valid_batches() {
         fade: BatchFade::Solid,
     });
     let stats = renderer.render(&s.camera, &batches);
-    assert_eq!((stats.instances, stats.draw_calls), (2, 3));
+    assert_eq!(
+        (stats.instances, stats.draw_calls),
+        (2, 3 + renderer.post_draw_calls())
+    );
 
     // More batches than the initial per-draw slots: the buffer grows and
     // every draw is counted.
@@ -257,7 +279,10 @@ fn stats_count_only_valid_batches() {
         })
         .collect();
     let stats = renderer.render(&s.camera, &many);
-    assert_eq!((stats.instances, stats.draw_calls), (600, 301));
+    assert_eq!(
+        (stats.instances, stats.draw_calls),
+        (600, 301 + renderer.post_draw_calls())
+    );
 }
 
 #[test]
@@ -341,7 +366,11 @@ fn blocks_and_plates_draw_and_count_apart() {
     let stats = renderer.render(&camera, &batches);
     assert_eq!(stats.instances, 1, "merged block counts, plate does not");
     assert_eq!(stats.plate_instances, 1);
-    assert_eq!(stats.draw_calls, 3, "ground, plate, block");
+    assert_eq!(
+        stats.draw_calls,
+        3 + renderer.post_draw_calls(),
+        "ground, plate, block"
+    );
     let pixels = renderer.read_pixels().expect("read back");
     // Near the block's corner, inside it: no inset for blocks.
     let corner = camera.project(origin + DVec3::new(-5.7, 0.3, 2.0)).unwrap();
@@ -451,7 +480,7 @@ fn render_solid_fills_the_target_with_one_colour() {
     // The normal scene still draws afterwards.
     let stats = r.render(&MapCamera::default(), &[]);
     assert_eq!(stats.skipped, None);
-    assert_eq!(stats.draw_calls, 1);
+    assert_eq!(stats.draw_calls, 1 + r.post_draw_calls());
 }
 
 /// An offscreen renderer has no window surface, so nothing can acquire or

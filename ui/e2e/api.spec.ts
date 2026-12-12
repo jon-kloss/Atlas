@@ -20,12 +20,17 @@ const collect = (expected: number) => `
   return { snapshot, seen };
 `;
 
-test("small: subscribe returns the snapshot, then hello events after it, in order", async ({ page }) => {
-  const r = await run<{ snapshot: { seq: number }; seen: { seq: number }[] }>(page, "small", collect(2));
-  expect(r.snapshot).toEqual({ seq: 5 });
+test("small: subscribe returns the snapshot, then the events after it, in order", async ({ page }) => {
+  const r = await run<{ snapshot: { seq: number; lens: string }; seen: { seq: number; event: { type: string } }[] }>(
+    page,
+    "small",
+    collect(2),
+  );
+  expect(r.snapshot.seq).toBe(5);
+  expect(r.snapshot.lens).toBe("structure");
   // seq 4 is already in the snapshot and is dropped.
   expect(r.seen.map((e) => e.seq)).toEqual([6, 7]);
-  expect(r.seen.every((e) => (e as { event?: { type: string } }).event?.type === "hello")).toBe(true);
+  expect(r.seen.map((e) => e.event.type)).toEqual(["hello", "lensChanged"]);
 });
 
 test("empty: no repository is open, and the page says so", async ({ page, open, shot }) => {
@@ -34,15 +39,22 @@ test("empty: no repository is open, and the page says so", async ({ page, open, 
   await shot("empty");
 });
 
-test("empty: subscribe fails with noRepository", async ({ page }) => {
-  const r = await run<string>(page, "empty", `try { await api.subscribe(() => {}); return "ok"; } catch (e) { return String(e); }`);
+test("empty: subscribe works and only select fails with noRepository", async ({ page }) => {
+  const r = await run<string>(
+    page,
+    "empty",
+    `const s = await api.subscribe(() => {});
+     try { await api.select("0000000000000001"); return "selected"; } catch (e) { return s.index.phase + " " + String(e); }`,
+  );
+  expect(r).toContain("noRepo");
   expect(r).toContain("noRepository");
 });
 
-test("gap: events arrive and the jump in seq is reported once", async ({ page }) => {
+test("gap: events arrive and the jump in seq is reported once per subscription", async ({ page }) => {
   const warnings: string[] = [];
   page.on("console", (m) => m.type() === "warning" && warnings.push(m.text()));
   const r = await run<{ seen: { seq: number }[] }>(page, "gap", collect(2));
   expect(r.seen.map((e) => e.seq)).toEqual([2, 9]);
-  expect(warnings.filter((w) => /gap/i.test(w))).toHaveLength(1);
+  // Once per subscription: the page's own store (#124) subscribes too.
+  expect(warnings.filter((w) => /gap/i.test(w))).toHaveLength(2);
 });

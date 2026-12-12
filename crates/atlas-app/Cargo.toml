@@ -19,6 +19,7 @@ anyhow = "1.0.105"
 # atlas-bench: the report types for `--bench input` (#12) and
 # `--bench webmap-frame` (#16).
 atlas-bench = { path = "../atlas-bench" }
+atlas-core = { path = "../atlas-core" }
 atlas-layout = { path = "../atlas-layout" }
 atlas-render = { path = "../atlas-render" }
 atlas-scene = { path = "../atlas-scene" }
