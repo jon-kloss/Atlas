@@ -46,6 +46,19 @@ impl ModeSwitch {
         }
     }
 
+    /// A map that opens in 2D (SDD 17.5 "Start in 2D", 17.3 low-power
+    /// mode): the camera turns orthographic and the clock flat at once, and
+    /// leaving 2D tilts the camera to `tilt_3d`.
+    pub fn start_in_2d(camera: &mut MapCamera, animations: &mut Animations, tilt_3d: f64) -> Self {
+        camera.projection = Projection::TopDown;
+        animations.set_flat(1.0);
+        Self {
+            two_d: true,
+            tilt_3d: if tilt_3d.is_finite() { tilt_3d } else { 0.0 },
+            settled: true,
+        }
+    }
+
     /// Whether the 2D map is asked for (it may still be on its way).
     #[must_use]
     pub fn is_2d(&self) -> bool {
@@ -174,6 +187,23 @@ mod tests {
         c.set_tilt(0.2);
         frame(&mut s, &mut c, &mut a, 3000.0);
         assert!((c.tilt - 0.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_map_can_open_in_2d() {
+        let mut c = camera();
+        let mut a = Animations::new();
+        let mut s = ModeSwitch::start_in_2d(&mut c, &mut a, 0.9);
+        assert!(s.is_2d());
+        assert_eq!(c.projection, Projection::TopDown);
+        assert_eq!(a.flat(0.0), 1.0);
+        assert!(!a.active(0.0));
+        frame(&mut s, &mut c, &mut a, 10.0);
+        assert_eq!(c.projection, Projection::TopDown);
+        s.toggle(&mut c, &mut a, 100.0);
+        frame(&mut s, &mut c, &mut a, 100.0 + FLAT_TWEEN_MS);
+        assert_eq!(c.projection, Projection::Perspective);
+        assert!((c.tilt - 0.9).abs() < 1e-12);
     }
 
     #[test]

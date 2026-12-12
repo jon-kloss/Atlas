@@ -23,7 +23,9 @@ struct Globals {
     look: vec4<f32>,
     // Linear ink colour of Blueprint outlines.
     ink: vec4<f32>,
-    // x: flat, 0 for the 3D map to 1 for the 2D map (SDD 17.4); yzw unused.
+    // x: flat, 0 for the 3D map to 1 for the 2D map (SDD 17.4). y: scale of
+    // the class lifts (1 in 2D; grows with distance in perspective so the
+    // classes stay apart in depth when far). zw unused.
     view_mode: vec4<f32>,
 };
 
@@ -91,7 +93,7 @@ fn flat_amount() -> f32 {
 // `flat`: the full height at 0, the class lift at 1.
 fn flatten(z: f32, lift: f32) -> f32 {
     let f = flat_amount();
-    return z * (1.0 - f) + lift * f;
+    return z * (1.0 - f) + lift * globals.view_mode.y * f;
 }
 
 // Height as shade, 0.35 at the ground to 1 at 40 cells and above.
@@ -150,7 +152,7 @@ fn vs_building(v: BuildingIn) -> BuildingOut {
     if ((v.face & FACE_EAVE) != 0u) {
         z -= rise;
     }
-    z += FLAT_LIFT_BUILDING * flat_amount();
+    z += FLAT_LIFT_BUILDING * globals.view_mode.y * flat_amount();
     // A hall's roof slope: the mesh normal assumes the full rise; recompute
     // it for the rise used, which is less on a hall lower than half its side.
     var normal = v.normal;

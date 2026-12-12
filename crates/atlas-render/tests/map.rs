@@ -571,7 +571,7 @@ fn zoom_level_steps_down_to_symbols_in_2d() {
         return;
     };
     let mut map = MapRenderer::new(renderer);
-    map.renderer_mut().set_flat(1.0);
+    map.animations_mut().set_flat(1.0);
     let built = synthetic_scene(4_000, SEED);
     let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
     let centre = DVec2::new(w * 0.5, -h * 0.5);

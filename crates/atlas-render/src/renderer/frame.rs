@@ -233,6 +233,7 @@ impl Renderer {
             Animated {
                 lens_blend: self.lens_blend,
                 flat: self.flat,
+                lift_scale: super::passes::scene::lift_scale(camera),
             },
             self.encode_srgb,
             &self.theme,

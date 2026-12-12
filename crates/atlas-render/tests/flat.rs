@@ -278,11 +278,29 @@ fn classes_never_share_a_depth() {
     let Some(mut r) = renderer_or_skip() else {
         return;
     };
+    classes_apart(&mut r, 1.0);
+}
+
+/// The same city 100,000 times larger, seen from about 2,000,000 cells:
+/// the lifts still keep the classes apart, in perspective too.
+#[test]
+fn classes_never_share_a_depth_from_far() {
+    let _gpu = common::gpu_lock();
+    let Some(mut r) = renderer_or_skip() else {
+        return;
+    };
+    classes_apart(&mut r, 1.0e5);
+}
+
+/// Plate, block and building over the local rectangle `0..20 x 0..10`
+/// times `k`.
+fn classes_apart(r: &mut Renderer, k: f64) {
+    let kf = k as f32;
     let (blue, green) = (pack_rgba(40, 60, 230, 255), pack_rgba(40, 220, 60, 255));
     let plate = r.upload_blocks(
         &[BlockInstance {
-            local_xy: [-4.0, -4.0],
-            size: [28.0, 18.0],
+            local_xy: [-4.0 * kf, -4.0 * kf],
+            size: [28.0 * kf, 18.0 * kf],
             height_a: 0.05,
             height_b: 0.05,
             color_a: blue,
@@ -293,8 +311,8 @@ fn classes_never_share_a_depth() {
     );
     let block = r.upload_blocks(
         &[BlockInstance {
-            local_xy: [-2.0, -2.0],
-            size: [24.0, 10.0],
+            local_xy: [-2.0 * kf, -2.0 * kf],
+            size: [24.0 * kf, 10.0 * kf],
             height_a: 2.0,
             height_b: 2.0,
             color_a: green,
@@ -303,7 +321,9 @@ fn classes_never_share_a_depth() {
         }],
         BlockRole::Merged,
     );
-    let tower = r.upload_instances(&[building(0.0, 0.0, 30.0, RED, Shape::Tower)]);
+    let mut b = building(0.0, 0.0, 30.0, RED, Shape::Tower);
+    b.footprint = PLOT * kf;
+    let tower = r.upload_instances(&[b]);
     let batch = |buffer, shape| BuildingBatch {
         buffer,
         origin: world(0.0, 0.0),
@@ -318,11 +338,15 @@ fn classes_never_share_a_depth() {
         batch(tower, Shape::Tower),
     ];
     let down = [up[2].clone(), up[1].clone(), up[0].clone()];
-    let base = camera_2d(DVec2::new(20.0, 10.0), 0.4);
+    let base = camera_2d(DVec2::new(20.0 * k, 10.0 * k), 0.4);
     let perspective = MapCamera {
         projection: Projection::Perspective,
         tilt: 0.0,
         ..base
+    };
+    let leaning = MapCamera {
+        tilt: 0.05,
+        ..perspective
     };
     for (camera, flat, batches) in [
         (base, 1.0, &up),
@@ -331,6 +355,8 @@ fn classes_never_share_a_depth() {
         (perspective, 1.0, &down),
         (perspective, 0.999, &up),
         (perspective, 0.999, &down),
+        (leaning, 0.99, &up),
+        (leaning, 0.99, &down),
     ] {
         r.set_flat(flat);
         r.render(&camera, batches);
@@ -339,7 +365,8 @@ fn classes_never_share_a_depth() {
             camera,
         };
         let what = format!(
-            "{:?} flat {flat}, building drawn {}",
+            "scale {k}, distance {:.0}, {:?} flat {flat}, building drawn {}",
+            camera.distance,
             camera.projection,
             if batches[0].buffer == tower {
                 "first"
@@ -348,13 +375,16 @@ fn classes_never_share_a_depth() {
             }
         );
         // The building's roof middle: red wins over the block and plate.
-        let c = shot.at(5.0, 5.0);
+        let c = shot.at(5.0 * k, 5.0 * k);
         assert!(c[0] > c[1] && c[0] > c[2], "{what}: building {c:?}");
         // The block outside the building: green over the plate.
-        let c = shot.at(16.0, 1.0);
+        let c = shot.at(16.0 * k, 1.0 * k);
         assert!(c[1] > c[0] && c[1] > c[2], "{what}: block {c:?}");
         // The plate alone: not ground.
-        assert!(!is_ground(shot.at(16.0, 10.0)), "{what}: plate");
+        assert!(!is_ground(shot.at(16.0 * k, 10.0 * k)), "{what}: plate");
+    }
+    for id in [plate, block, tower] {
+        r.remove_instances(id);
     }
 }
 

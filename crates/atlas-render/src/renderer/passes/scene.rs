@@ -49,6 +49,26 @@ pub(in crate::renderer) struct Animated {
     pub lens_blend: f32,
     /// 0 the 3D map, 1 the flat 2D map.
     pub flat: f32,
+    /// Scale of the 2D map's class lifts.
+    pub lift_scale: f32,
+}
+
+/// Up to this distance in cells the 2D class lifts are drawn as they are.
+/// Beyond it, in perspective, they grow with the distance: the depth step
+/// between two lifts is about `near * lift / distance²` with the near plane
+/// at a hundredth of the distance, and the camera-relative height of a lift
+/// loses `distance * 2^-24` cells in `f32`, so fixed lifts would merge far
+/// away. Scaled, they stay a fixed share of the distance: still far under a
+/// pixel, and apart in depth at any distance.
+const LIFT_FULL_DISTANCE: f64 = 1.0e4;
+
+/// The lift scale for `camera`: 1 in the orthographic 2D view, whose depth
+/// does not depend on distance (`TOP_DOWN_DEPTH`).
+pub(in crate::renderer) fn lift_scale(camera: &MapCamera) -> f32 {
+    match camera.projection {
+        crate::Projection::TopDown => 1.0,
+        crate::Projection::Perspective => (camera.distance / LIFT_FULL_DISTANCE).max(1.0) as f32,
+    }
 }
 
 /// Room for at least this many draws before the per-draw buffer grows.
@@ -336,7 +356,7 @@ impl ScenePass {
             ],
             look: [theme.ambient, theme.fill_lift, 0.0, 0.0],
             ink: [ir as f32, ig as f32, ib as f32, 1.0],
-            view_mode: [animated.flat, 0.0, 0.0, 0.0],
+            view_mode: [animated.flat, animated.lift_scale, 0.0, 0.0],
         };
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
     }

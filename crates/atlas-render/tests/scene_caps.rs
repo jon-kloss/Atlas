@@ -97,7 +97,7 @@ fn sweep_within_caps(projection: Projection) {
     let built = synthetic_scene(1_000_000, atlas_layout::SyntheticParams::default().seed);
     let mut map = MapRenderer::new(renderer);
     if projection == Projection::TopDown {
-        map.renderer_mut().set_flat(1.0);
+        map.animations_mut().set_flat(1.0);
     }
     for b in &built.batches {
         map.apply(b, 0.0).unwrap();

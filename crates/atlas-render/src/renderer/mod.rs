@@ -278,6 +278,10 @@ impl Renderer {
     /// 17.4). Between, during the transition, heights shrink and the shade
     /// fades in. Pair 1.0 with [`Projection::TopDown`](crate::Projection);
     /// [`ModeSwitch`](crate::ModeSwitch) drives both.
+    /// [`MapRenderer`](crate::MapRenderer) sets it from its clock on every frame
+    /// ([`Renderer::apply_animations`]); with it, use
+    /// [`Animations::set_flat`](crate::Animations::set_flat) or
+    /// [`Animations::start_flat`](crate::Animations::start_flat) instead.
     pub fn set_flat(&mut self, flat: f32) {
         self.flat = if flat.is_finite() {
             flat.clamp(0.0, 1.0)

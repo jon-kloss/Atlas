@@ -128,8 +128,9 @@ impl Animations {
 
     /// Starts the move from the flatness shown at `now_ms` to `to` (0.0 the
     /// 3D map, 1.0 the 2D map) over [`FLAT_TWEEN_MS`]. A switch during the
-    /// move starts from where it is, taking the same share of the time.
-    /// With reduced motion it cuts: one frame shows the end value.
+    /// move starts from where it is (eased in again from rest) and takes the
+    /// share of the time the distance back needs. With reduced motion it
+    /// cuts: one frame shows the end value.
     pub fn start_flat(&mut self, now_ms: f64, to: f32) {
         let to = to.clamp(0.0, 1.0);
         let from = self.flat(now_ms);
@@ -144,6 +145,14 @@ impl Animations {
             start_ms: now_ms,
             end_ms: now_ms + length,
         });
+    }
+
+    /// Sets the flatness at once, without a move: for a map that opens in
+    /// 2D (SDD 17.5 "Start in 2D", 17.3 low-power mode). Stops a running
+    /// move.
+    pub fn set_flat(&mut self, flat: f32) {
+        self.flat = None;
+        self.flat_rest = flat.clamp(0.0, 1.0);
     }
 
     /// The flatness to draw at `now_ms`.
