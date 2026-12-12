@@ -179,6 +179,17 @@ mod links {
         );
         assert_eq!(find(&r, "alias/a.rs").hash, find(&r, "real/a.rs").hash);
         assert!(!find(&r, "alias/a.rs").is_symlink);
+        // Files reached through the link say so and name the real file; the
+        // originals carry neither.
+        let via = find(&r, "alias/sub/b.rs");
+        assert!(via.flags.contains(NodeFlags::VIA_LINK));
+        assert!(!via.flags.contains(NodeFlags::SYMLINK));
+        assert_eq!(
+            via.link_target.as_ref().unwrap().display().to_string(),
+            "real/sub/b.rs"
+        );
+        let orig = find(&r, "real/sub/b.rs");
+        assert!(!orig.flags.contains(NodeFlags::VIA_LINK) && orig.link_target.is_none());
         // No file entry shares a path with a folder of the tree.
         let tree = atlas_walk::build_tree(&r.files, &[]);
         for m in &tree.modules {
