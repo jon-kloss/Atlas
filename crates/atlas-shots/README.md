@@ -12,7 +12,7 @@ The cities:
 - a small city: 300 buildings;
 - 1,000,000 buildings, with its districts grouped into regions by where they lie, so the far view draws region blocks (the synthetic generator makes no regions).
 
-Every city carries the viewer's seeded stand-in symbols (`synthetic_floors`), so the close-up of one tower is at the Symbols zoom level and shows facade floors (#107). Together the scenes show what the map draws at each level of detail (buildings with floors, buildings, module blocks, district blocks, region blocks), both themes, every lens and labels. The gallery and `summary.txt` give each scene's zoom level and what it drew.
+Every city carries the viewer's seeded stand-in symbols (`synthetic_floors`), so the close-up of one tower is at the Symbols zoom level and shows facade floors (#107). Together the scenes show what the map draws at each level of detail (buildings with floors, buildings, module blocks, district blocks, region blocks), the flat 2D map (#115, `ModeSwitch::start_in_2d`), both themes, every lens and labels. The gallery and `summary.txt` give each scene's zoom level and what it drew.
 
 ## Commands
 

@@ -89,6 +89,8 @@ fn run() -> Result<ExitCode, String> {
                 for o in &report.outcomes {
                     let state = if !o.problems.is_empty() {
                         format!("NOT WRITTEN, sanity: {}", o.problems.join("; "))
+                    } else if matches!(o.comparison, atlas_shots::Comparison::Missing(_)) {
+                        "written, new".into()
                     } else if o.comparison.passed() {
                         "written, within the tolerance of the old reference".into()
                     } else {

@@ -9,8 +9,8 @@ use std::sync::Arc;
 use atlas_layout::{Bucket, Container, Rect};
 use atlas_render::synthetic::{LEAF_CELLS, SyntheticScene, synthetic_floors, synthetic_source};
 use atlas_render::{
-    MapCamera, MapFrameStats, MapRenderer, PhysicalSize, RenderError, RenderTarget, Renderer,
-    RendererOptions, TextAlign, TextAnchor, TextItem, ThemeId,
+    MapCamera, MapFrameStats, MapRenderer, ModeSwitch, PhysicalSize, RenderError, RenderTarget,
+    Renderer, RendererOptions, TextAlign, TextAnchor, TextItem, ThemeId,
 };
 use atlas_scene::{
     LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage, SceneWorker, Shape,
@@ -125,6 +125,9 @@ pub enum View {
     District,
     /// Street level among buildings.
     Street,
+    /// The whole city as the flat 2D map (#115): orthographic, straight
+    /// down, buildings flattened.
+    Flat,
     /// Close to one tall tower near the middle of the city: the Symbols
     /// zoom level, where facades show floors (#107).
     Building,
@@ -191,12 +194,12 @@ pub const SCENES: &[Scene] = &[
         min_cover: 0.2,
     },
     Scene {
-        name: "blueprint-whole",
-        title: "Demo city, whole, Blueprint, own colours, labels",
+        name: "blueprint-2d-whole",
+        title: "Demo city, whole, the flat 2D map, Blueprint, labels",
         city: City::Demo,
         theme: ThemeId::Blueprint,
         lens: None,
-        view: View::Whole,
+        view: View::Flat,
         labels: true,
         min_cover: 0.15,
     },
@@ -376,7 +379,7 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
     let mut c = MapCamera::default();
     c.set_viewport(SIZE.0, SIZE.1);
     match view {
-        View::Whole => {
+        View::Whole | View::Flat => {
             c.tilt = 0.5;
             c.fit(DVec2::new(0.0, -h), DVec2::new(w, 0.0));
             // `fit` leaves room for any heading; this one is fixed.
@@ -500,7 +503,11 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
             map.apply(&b, 0.0)
                 .map_err(|e| format!("{}: batch refused: {e}", scene.name))?;
         }
-        let cam = camera(scene.view, &source);
+        let mut cam = camera(scene.view, &source);
+        if scene.view == View::Flat {
+            let tilt = cam.tilt;
+            ModeSwitch::start_in_2d(&mut cam, map.animations_mut(), tilt);
+        }
         let mut stats = MapFrameStats::default();
         for i in 0..=WARM_FRAMES {
             stats = map.frame(&cam, f64::from(i) * FRAME_STEP_MS);
@@ -553,7 +560,13 @@ mod tests {
         for t in [ThemeId::Night, ThemeId::Blueprint] {
             assert!(SCENES.iter().any(|s| s.theme == t), "{t:?}");
         }
-        for v in [View::Whole, View::District, View::Street, View::Building] {
+        for v in [
+            View::Whole,
+            View::Flat,
+            View::District,
+            View::Street,
+            View::Building,
+        ] {
             assert!(SCENES.iter().any(|s| s.view == v), "{v:?}");
         }
         for l in LensId::ALL {
