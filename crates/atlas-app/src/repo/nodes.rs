@@ -49,6 +49,24 @@ impl RepoNodes {
         Some(join(&self.root, g.path(ix)))
     }
 
+    /// The files that parsed with errors, as (id, path) sorted by path
+    /// (#136).
+    #[must_use]
+    pub fn parse_problems(&self) -> Vec<(atlas_core::NodeId, String)> {
+        let g = &self.graph;
+        let mut out: Vec<(atlas_core::NodeId, String)> = g
+            .nodes()
+            .filter(|&ix| {
+                ix & SYMBOL_BIT == 0
+                    && g.kind(ix) == atlas_core::NodeKind::File
+                    && g.flags(ix).contains(atlas_core::NodeFlags::PARSE_ERRORS)
+            })
+            .map(|ix| (g.id(ix), String::from_utf8_lossy(g.path(ix)).into_owned()))
+            .collect();
+        out.sort_by(|a, b| a.1.cmp(&b.1));
+        out
+    }
+
     /// The file entry for a file node of this repository (#142).
     #[must_use]
     pub fn file(&self, id: atlas_core::NodeId) -> Option<FileEntry> {
@@ -113,5 +131,14 @@ impl NodePaths for SharedPaths {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()?
             .file(node)
+    }
+
+    fn parse_problems(&self) -> Vec<(atlas_core::NodeId, String)> {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|n| n.parse_problems())
+            .unwrap_or_default()
     }
 }

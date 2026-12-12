@@ -8,7 +8,7 @@
 import type { ApiEvent, Envelope, Snapshot } from "../bindings.ts";
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
-import { INDEXING, scenarios, type Scenario } from "./fixture.ts";
+import { INDEXING, problemNode, problemNodeOf, scenarios, type Scenario } from "./fixture.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 
 export { scenarios };
@@ -58,6 +58,17 @@ export function createMockBackend(
   );
 
   return {
+    async listParseProblems() {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
+      const count = scenario.problems ?? 0;
+      const rows = Array.from({ length: count }, (_, i) => {
+        const n = problemNode(i);
+        return { id: n.id, kind: n.kind, flags: 1, value: 0, name: n.path ?? n.name };
+      });
+      return { meta: { total: count, valueUnit: "" }, rows };
+    },
     readFile: files.readFile,
     openFile: files.openFile,
     closeFile: files.closeFile,
@@ -88,7 +99,7 @@ export function createMockBackend(
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      const node = scenario.nodes.find((n) => n.id === id);
+      const node = scenario.nodes.find((n) => n.id === id) ?? problemNodeOf(id);
       if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
       await change("selection", node, { type: "selectionChanged", selection: node });
     },
@@ -117,7 +128,7 @@ export function createMockBackend(
       }
       if (path === "") throw new ApiFailure({ code: "refused", message: "mock: no such folder" });
       const name = path.split(/[\\/]/).filter((p) => p !== "").pop() ?? "repository";
-      const repo = { name, branch: null, rootLabel: path };
+      const repo = { name, branch: null, rootLabel: path, git: "none" as const };
       publish({ type: "repoChanged", repo });
       publish({ type: "indexChanged", index: { ...INDEXING } });
       publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null } });

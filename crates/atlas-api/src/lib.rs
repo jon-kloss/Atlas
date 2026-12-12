@@ -79,7 +79,7 @@ mod state;
 
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use state::{
-    CameraSummary, ChangedFiles, IndexError, IndexPhase, IndexStage, IndexState, LensId,
+    CameraSummary, ChangedFiles, GitState, IndexError, IndexPhase, IndexStage, IndexState, LensId,
     LiveUpdates, Location, MapInsets, MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
 };
 
@@ -289,6 +289,11 @@ pub enum ApiEvent {
     /// A file open in the code panel changed on disk, not by Atlas (#142).
     FileChangedOnDisk {
         disk_change: DiskChange,
+    },
+    /// The map's frame rate, at most once a second, and only when the app
+    /// started with `--show-frame-rate` (#136). `None` clears it.
+    FrameStats {
+        fps: Option<f32>,
     },
 }
 

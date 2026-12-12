@@ -178,6 +178,8 @@ impl OpenTiming {
 pub enum RepoUpdate {
     /// The checked-out branch, once read (`None`: detached or no git).
     Branch(Option<String>),
+    /// Whether the folder is a Git repository, and a shallow one (#136).
+    Git(atlas_api::GitState),
     Index(IndexState),
     Scene(DiffBatch),
     /// The city on screen now has this extent in cells and this many files.

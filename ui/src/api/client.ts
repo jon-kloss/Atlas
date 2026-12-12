@@ -14,7 +14,7 @@ import type {
   Snapshot,
   Theme,
 } from "./bindings.ts";
-import type { FileFrame } from "./frame.ts";
+import type { FileFrame, NodeListFrame } from "./frame.ts";
 import type { ApiBackend } from "./backend.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
@@ -30,6 +30,7 @@ export type {
   Envelope,
   ErrorCode,
   FileMeta,
+  IndexError,
   IndexState,
   LensId,
   LineEnding,
@@ -45,7 +46,7 @@ export type {
   Snapshot,
   Theme,
 } from "./bindings.ts";
-export type { FileFrame } from "./frame.ts";
+export type { FileFrame, NodeListFrame, NodeRow } from "./frame.ts";
 export { ApiFailure } from "./backend.ts";
 
 export interface Api {
@@ -81,6 +82,12 @@ export interface Api {
    * `fileChangedOnDisk` until `closeFile`. `saveFile` writes nothing and
    * answers `conflict` when the file on disk is not the one last read.
    */
+  /**
+   * The files that parsed with errors (#136): one row each, `name` the
+   * repository path, `flags` bit 0 syntax errors; `meta.total` is the true
+   * count. Binary, never JSON: the list can be long.
+   */
+  listParseProblems(): Promise<NodeListFrame>;
   readFile(node: NodeId): Promise<FileFrame>;
   openFile(node: NodeId): Promise<FileFrame>;
   closeFile(node: NodeId): Promise<void>;
@@ -116,6 +123,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setMapInsets: async (insets) => (await backend).setMapInsets(insets),
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
+    listParseProblems: async () => (await backend).listParseProblems(),
     readFile: async (node) => (await backend).readFile(node),
     openFile: async (node) => (await backend).openFile(node),
     closeFile: async (node) => (await backend).closeFile(node),
@@ -145,6 +153,7 @@ export const api: Api = createApi({
   setMapInsets: async (insets) => (await backend()).setMapInsets(insets),
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
+  listParseProblems: async () => (await backend()).listParseProblems(),
   readFile: async (node) => (await backend()).readFile(node),
   openFile: async (node) => (await backend()).openFile(node),
   closeFile: async (node) => (await backend()).closeFile(node),
