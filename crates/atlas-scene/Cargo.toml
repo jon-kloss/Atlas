@@ -10,8 +10,12 @@ publish.workspace = true
 # No desktop-only dependencies (SDD 18.1): this crate compiles to WebAssembly.
 [dependencies]
 atlas-core = { path = "../atlas-core" }
-atlas-graph = { path = "../atlas-graph" }
 atlas-layout = { path = "../atlas-layout" }
+
+# The graph store (SQLite) does not link in the wasm viewer yet (M6), so the
+# graph adapter is desktop-only for now (story #103).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+atlas-graph = { path = "../atlas-graph" }
 
 [lints]
 workspace = true
