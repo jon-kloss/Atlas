@@ -42,8 +42,8 @@ impl Store {
         Ok(store)
     }
 
-    /// Open an existing database for reading and writing. Schema version
-    /// checks belong to #63.
+    /// Open an existing database for reading and writing, with no version or
+    /// integrity check and no writer lock: use `session::Session` for those.
     pub fn open(path: &Path) -> Result<Store> {
         let conn = Connection::open_with_flags(
             path,
@@ -62,6 +62,14 @@ impl Store {
         )
         .map_err(db_err)?;
         Ok(Store { conn })
+    }
+
+    /// `PRAGMA data_version`: changes when another connection commits to the
+    /// file, so a reader can poll it cheaply to learn the writer wrote.
+    pub fn data_version(&self) -> Result<i64> {
+        self.conn
+            .query_row("PRAGMA data_version", [], |r| r.get(0))
+            .map_err(db_err)
     }
 
     /// A fresh in-memory store with the schema.
@@ -83,7 +91,7 @@ impl Store {
     }
 }
 
-fn make_private_dir(dir: &Path) -> Result<()> {
+pub(crate) fn make_private_dir(dir: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;

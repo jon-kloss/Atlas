@@ -21,6 +21,9 @@ pub mod write;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod location;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod session;
+
 pub use memory::{Graph, GraphChange, Ix, Load};
 pub use read::{Counts, KnownFile};
 pub use store::Store;
