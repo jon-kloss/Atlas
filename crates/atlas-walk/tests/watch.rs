@@ -124,6 +124,7 @@ fn write_temp_then_rename_gives_the_final_name() {
     let r = rig();
     fs::write(r.root.join("doc.txt"), "old").unwrap();
     r.until_seen("doc.txt");
+    while r.rx.recv_timeout(Duration::from_millis(300)).is_ok() {}
     fs::write(r.root.join(".doc.txt.swp"), "new").unwrap();
     fs::rename(r.root.join(".doc.txt.swp"), r.root.join("doc.txt")).unwrap();
     let got = r.until_seen("doc.txt");

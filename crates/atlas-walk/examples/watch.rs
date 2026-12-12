@@ -16,11 +16,16 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::from(2);
     };
     let poll = args.iter().any(|a| a == "--poll");
-    let measure: Option<usize> = args
-        .iter()
-        .position(|a| a == "--measure")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|n| n.parse().ok());
+    let measure: Option<usize> = match args.iter().position(|a| a == "--measure") {
+        None => None,
+        Some(i) => match args.get(i + 1).and_then(|n| n.parse().ok()) {
+            Some(n) => Some(n),
+            None => {
+                eprintln!("--measure needs a number");
+                return std::process::ExitCode::from(2);
+            }
+        },
+    };
     let root = std::path::PathBuf::from(root);
     let opts = WalkOptions::new(&root);
     let (config, _) = load_config(&root);
@@ -53,6 +58,10 @@ fn main() -> std::process::ExitCode {
             let _ = std::fs::remove_file(&p);
             // Drain the removal batch.
             let _ = rx.recv_timeout(Duration::from_secs(5));
+        }
+        if lat.is_empty() {
+            eprintln!("saves 0/{n}: no batch arrived");
+            return std::process::ExitCode::FAILURE;
         }
         lat.sort();
         let at = |q: f64| lat[((lat.len() as f64 * q) as usize).min(lat.len() - 1)];

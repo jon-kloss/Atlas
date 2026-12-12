@@ -191,7 +191,7 @@ impl Filter {
     /// (linked worktree, submodule), plus the common folder of a worktree.
     fn find_git_dirs(&self) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        for r in &self.roots {
+        for r in self.roots.iter().take(1) {
             let dot = r.join(".git");
             match std::fs::symlink_metadata(&dot) {
                 Ok(m) if m.is_dir() => out.push(dot),
@@ -206,6 +206,7 @@ impl Filter {
                 Err(_) => {}
             }
         }
+        out.sort();
         out.dedup();
         out
     }
@@ -229,7 +230,10 @@ impl Filter {
     }
 
     fn place(&self, abs: &Path) -> Place {
-        for g in &self.git_dirs {
+        // Deepest folder first: a worktree's own folder lies under the common one.
+        let mut gits: Vec<&PathBuf> = self.git_dirs.iter().collect();
+        gits.sort_by_key(|g| std::cmp::Reverse(g.components().count()));
+        for g in gits {
             if let Ok(rel) = abs.strip_prefix(g) {
                 return if is_git_signal(rel) {
                     Place::GitSignal
@@ -260,7 +264,7 @@ impl Filter {
 
     /// Forget the cached `.gitignore` of the folder holding `rel`.
     fn invalidate(&mut self, rel: &Path) {
-        if rel.file_name().is_some_and(|n| n == ".gitignore") {
+        if is_ignore_file(rel) {
             let dir = rel.parent().unwrap_or(Path::new(""));
             for r in &self.roots {
                 self.ignores.remove(&r.join(dir));
@@ -270,14 +274,17 @@ impl Filter {
 
     fn gitignore(&mut self, dir_abs: &Path) -> Option<&Gitignore> {
         if !self.ignores.contains_key(dir_abs) {
-            let file = dir_abs.join(".gitignore");
-            let gi = if file.is_file() {
-                let mut b = GitignoreBuilder::new(dir_abs);
-                b.add(&file);
-                b.build().ok()
-            } else {
-                None
-            };
+            // The walk honours both; `.ignore` wins where they disagree.
+            let mut b = GitignoreBuilder::new(dir_abs);
+            let mut any = false;
+            for name in [".gitignore", ".ignore"] {
+                let file = dir_abs.join(name);
+                if file.is_file() {
+                    b.add(&file);
+                    any = true;
+                }
+            }
+            let gi = if any { b.build().ok() } else { None };
             self.ignores.insert(dir_abs.to_path_buf(), gi);
         }
         self.ignores.get(dir_abs).and_then(|g| g.as_ref())
@@ -319,10 +326,17 @@ impl Filter {
     }
 }
 
+fn is_ignore_file(rel: &Path) -> bool {
+    rel.file_name()
+        .is_some_and(|n| n == ".gitignore" || n == ".ignore")
+}
+
 fn is_git_signal(rel_in_git: &Path) -> bool {
     let mut it = rel_in_git.components();
     match it.next() {
-        Some(c) if c.as_os_str() == "refs" => it.next().is_some(),
+        Some(c) if c.as_os_str() == "refs" => {
+            it.next().is_some() && !rel_in_git.to_string_lossy().ends_with(".lock")
+        }
         Some(c)
             if (c.as_os_str() == "HEAD" || c.as_os_str() == "packed-refs")
                 && it.next().is_none() =>
@@ -388,8 +402,11 @@ impl Window {
             Raw::Stop => {}
             Raw::Error(e) => {
                 self.any = true;
-                self.root_rescan = true;
                 let p = problem_of(&e);
+                // An error about one path is reported, not a reason to re-walk
+                // a whole repository every poll.
+                self.root_rescan |= p == WatchProblem::LimitReached
+                    || matches!(e.kind, notify::ErrorKind::Generic(_) if e.paths.is_empty());
                 if !self.problems.contains(&p) {
                     self.problems.push(p);
                 }
@@ -452,6 +469,15 @@ impl Window {
         let mut changed = BTreeSet::new();
         let mut removed = BTreeSet::new();
         let mut rescan = BTreeSet::new();
+        // A changed ignore file changes what the walk would list there.
+        for rel in self.touched.keys().filter(|r| is_ignore_file(r)) {
+            let dir = rel.parent().unwrap_or(Path::new(""));
+            if let Ok(rp) = RepoPath::from_rel_os(dir)
+                && (rp.is_root() || !filter.is_excluded(dir, true))
+            {
+                rescan.insert(rp);
+            }
+        }
         let mut paths: Vec<_> = self.touched.into_iter().collect();
         paths.sort_by(|a, b| a.0.cmp(&b.0));
         for (rel, t) in paths {
@@ -994,6 +1020,47 @@ mod tests {
         f.invalidate(Path::new(".gitignore"));
         assert!(!f.is_excluded(Path::new("x.tmp"), false));
         assert!(f.is_excluded(Path::new("a.rs"), false));
+    }
+
+    #[test]
+    fn worktree_head_lock_files_and_ignore_files() {
+        let mut f = filter_with(&[], &[]);
+        f.git_dirs = vec![PathBuf::from("/c"), PathBuf::from("/c/worktrees/wt")];
+        assert!(matches!(
+            f.place(Path::new("/c/worktrees/wt/HEAD")),
+            Place::GitSignal
+        ));
+        assert!(matches!(
+            f.place(Path::new("/c/refs/heads/x")),
+            Place::GitSignal
+        ));
+        assert!(matches!(
+            f.place(Path::new("/c/refs/heads/x.lock")),
+            Place::Ignored
+        ));
+        assert!(matches!(
+            f.place(Path::new("/c/worktrees/wt/index")),
+            Place::Ignored
+        ));
+
+        // A changed ignore file asks for a re-walk of its folder.
+        let mut f = filter_with(&[], &[]);
+        let p = probe(&[("sub/.gitignore", Entry::File), ("sub", Entry::Dir)]);
+        let b = run(vec![modify("sub/.gitignore")], &p, &mut f).unwrap();
+        assert_eq!(b.rescan, rps(&["sub"]));
+        assert!(b.changed.is_empty(), "covered by the rescan");
+        let b = run(
+            vec![modify(".ignore")],
+            &probe(&[(".ignore", Entry::File)]),
+            &mut f,
+        )
+        .unwrap();
+        assert_eq!(b.rescan, vec![RepoPath::root()]);
+
+        // An error about one path does not re-walk everything.
+        let e = notify::Error::generic("x").add_path(Path::new(ROOT).join("a"));
+        let b = run(vec![Raw::Error(e)], &probe(&[]), &mut f).unwrap();
+        assert!(b.rescan.is_empty() && b.problems.len() == 1);
     }
 
     // ---- the batching loop on a fake clock
