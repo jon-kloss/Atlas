@@ -21,6 +21,8 @@ export type ReasonKind =
   | "forced"
   | "assumed";
 
+export type ThemeName = "night" | "blueprint";
+
 export interface ShellConfig {
   layout: Layout;
   region: Region;
@@ -31,6 +33,9 @@ export interface ShellConfig {
   // `atlas-app --bench shell-frame`: animate one panel continuously, to test
   // that interface work cannot slow the map (SDD 18.8, #14).
   benchBusy: boolean;
+  // The theme the shell starts with (`--theme`, `ATLAS_THEME`), so the first
+  // paint has it. Later changes arrive as `themeChanged` events.
+  theme: ThemeName;
   reason: ReasonKind;
   detail: string;
   // Show the one-time "transparent layer not available" notice (SDD 17.3).
@@ -47,12 +52,14 @@ export const DEFAULT_CONFIG: ShellConfig = {
   selfTest: false,
   opaquePage: false,
   benchBusy: false,
+  theme: "night",
   reason: "pending",
   detail: "",
   notice: false,
 };
 
 const LAYOUTS: readonly string[] = ["overlay", "docked"];
+const THEME_NAMES: readonly string[] = ["night", "blueprint"];
 const REGIONS: readonly string[] = ["full", "rail", "inspector"];
 const REASONS: readonly string[] = [
   "pending",
@@ -93,6 +100,7 @@ export function parseShellConfig(raw: unknown): ShellConfig {
     selfTest,
     opaquePage: flag(r.opaquePage, false),
     benchBusy: !selfTest && layout === "overlay" && flag(r.benchBusy, false),
+    theme: pick<ThemeName>(r.theme, THEME_NAMES, DEFAULT_CONFIG.theme),
     reason: pick<ReasonKind>(r.reason, REASONS, DEFAULT_CONFIG.reason),
     detail: typeof r.detail === "string" ? r.detail : "",
     notice: !selfTest && layout === "docked" && flag(r.notice, false),

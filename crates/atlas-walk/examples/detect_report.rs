@@ -12,6 +12,10 @@ fn main() {
         (Some(_), Some(v)) => v.to_string_lossy().parse().unwrap_or(20),
         _ => 0,
     };
+    if !std::path::Path::new(&path).is_dir() {
+        eprintln!("error: {}: not a folder", path.to_string_lossy());
+        std::process::exit(1);
+    }
     let r = walk(&WalkOptions::new(path));
     let gen_: Vec<_> = r
         .files

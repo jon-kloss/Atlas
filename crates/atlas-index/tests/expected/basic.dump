@@ -25,8 +25,8 @@ node d1c0815016070780 Symbol/Function path="core/tests/smoke.rs" name="smoke" pa
 node 2808ca98607ecd1f Module/0 path="docs" name="docs" parent=- file=- lines=0-0 lang=Other flags=- hash=-
 node e917bc07ca4897a4 File/Asset path="docs/logo.svg" name="logo.svg" parent=2808ca98607ecd1f file=- lines=0-0 lang=Other flags=- hash=07ebd57aee394e535e0ba49bb3f1b80940b9c1a9a88c1825f8918910d493886e
   metrics Loc=1 Bytes=68 TotalLines=1 FirstCommitTime=1700086400 SymbolCount=0
-node df68e221e1463139 File/Source path="link.rs" name="link.rs" parent=- file=- lines=0-0 lang=Other flags=SYMLINK hash=-
-  metrics Loc=0 Bytes=0 TotalLines=0 FirstCommitTime=1700086400 SymbolCount=0
+node df68e221e1463139 File/Source path="link.rs" name="link.rs" parent=- file=- lines=0-0 lang=Rust flags=SYMLINK|NOT_PARSED hash=65745e6ae1e597d6f8f494e6d413ff1e1fdfee2950a6df2cf9cc9a629f6bf3dd
+  metrics Loc=21 Bytes=330 TotalLines=27 FirstCommitTime=1700086400 SymbolCount=0
 node 994b20dbeb824750 Unit/0 path="tools" name="tools" parent=- file=- lines=0-0 lang=Other flags=- hash=-
 node 0fb22fa826d0ea7b File/Config path="tools/pyproject.toml" name="pyproject.toml" parent=994b20dbeb824750 file=- lines=0-0 lang=Other flags=- hash=b2d8be46c67b92c8ebd0a6b5da57a993de66594ed52bbfbf23be86b18b820c82
   metrics Loc=3 Bytes=43 TotalLines=3 FirstCommitTime=1700086400 SymbolCount=0
