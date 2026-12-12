@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::Path;
 
-use atlas_core::RepoPath;
 use atlas_walk::units::{MAX_MANIFEST_BYTES, disk_reader};
 use atlas_walk::{
     FileEntry, ManifestKind, Parent, Unit, WalkOptions, build_tree, discover_units, walk,
@@ -340,6 +339,9 @@ fn manifest_symlinks_are_not_followed() {
         .unwrap();
         let (_, u) = units_of(d.path());
         assert!(u.is_empty(), "{u:?}");
-        assert!(disk_reader(d.path())(&RepoPath::try_from("p/package.json").unwrap()).is_none());
+        assert!(
+            disk_reader(d.path())(&atlas_core::RepoPath::try_from("p/package.json").unwrap())
+                .is_none()
+        );
     }
 }
