@@ -111,6 +111,28 @@ fn unity_unit_is_the_parent_of_project_settings() {
 }
 
 #[test]
+fn name_edge_cases() {
+    assert_eq!(
+        one("a/go.mod", "module example.com/acme/billing/v3\n").1,
+        "billing"
+    );
+    assert_eq!(one("a/go.mod", "module (\n)\n").1, "a");
+    assert_eq!(
+        one(
+            "a/CMakeLists.txt",
+            "project(\"Space Game\")\nadd_library(x x.c)"
+        )
+        .1,
+        "Space Game"
+    );
+    assert_eq!(
+        one("a/CMakeLists.txt", "project(${N})\nadd_library(x x.c)").1,
+        "a"
+    );
+    assert_eq!(one("a/package.json", r#"{"name":"a\n\u001b[2Jb"}"#).1, "a");
+}
+
+#[test]
 fn cmake_without_targets_is_not_a_unit() {
     let d = tempfile::tempdir().unwrap();
     put(

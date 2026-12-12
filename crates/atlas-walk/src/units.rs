@@ -82,7 +82,7 @@ fn candidate_of(path: &RepoPath) -> Option<(RepoPath, ManifestKind)> {
 
 fn clean(s: &str) -> Option<String> {
     let s = s.trim();
-    if s.is_empty() {
+    if s.is_empty() || s.chars().any(char::is_control) {
         return None;
     }
     let mut end = s.len().min(MAX_NAME_BYTES);
@@ -167,7 +167,20 @@ fn go_module_name(text: &str) -> Option<String> {
             && rest.starts_with(|c: char| c.is_whitespace() || c == '"' || c == '`')
         {
             let path = rest.trim().trim_matches(|c| c == '"' || c == '`');
-            return clean(path.rsplit('/').next().unwrap_or(path));
+            if path.starts_with('(') {
+                return None;
+            }
+            let mut segs = path.rsplit('/');
+            let last = segs.next().unwrap_or(path);
+            // A major-version suffix (`/v3`) is not a name; use the segment before it.
+            let is_major = last.len() > 1
+                && last.starts_with('v')
+                && last[1..].bytes().all(|b| b.is_ascii_digit());
+            return clean(if is_major {
+                segs.next().unwrap_or(last)
+            } else {
+                last
+            });
         }
     }
     None
@@ -251,8 +264,14 @@ fn cmake_name(text: &str) -> Option<Option<String>> {
     // Arguments are taken from `code`, so the case of the name is kept.
     let name = call("project").and_then(|p| {
         let arg = code[p..].trim_start();
-        let arg = arg.split(|c: char| c.is_whitespace() || c == ')').next()?;
-        clean(arg.trim_matches('"'))
+        let arg = match arg.strip_prefix('"') {
+            Some(q) => q.split('"').next()?,
+            None => arg.split(|c: char| c.is_whitespace() || c == ')').next()?,
+        };
+        if arg.contains('$') {
+            return None;
+        }
+        clean(arg)
     });
     Some(name)
 }
