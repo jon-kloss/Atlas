@@ -10,8 +10,19 @@ use serde_json::{Value, json};
 /// Replace control characters (escape sequences, newlines) with `?`.
 pub fn clean(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| {
+            if c.is_control() || is_format(c) {
+                '?'
+            } else {
+                c
+            }
+        })
         .collect()
+}
+
+/// Bidi controls, zero-width characters and line separators.
+fn is_format(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
 }
 
 pub fn clean_path(p: &Path) -> String {
@@ -189,6 +200,9 @@ pub fn to_text(r: &Report) -> String {
         s.parse_ms / 1e3,
         s.total_ms / 1e3
     );
+    if let Some(e) = &s.history_error {
+        o += &format!("history:     failed ({})\n", clean(e));
+    }
     if s.very_large {
         o += "note: very large repository\n";
     }

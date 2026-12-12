@@ -50,7 +50,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         Err(e) => return usage(&format!("{}: {e}", clean_path(&given))),
     };
     let threads = match atlas_parse::resolve_threads(args.threads) {
-        Ok(_) => args.threads,
+        Ok(n) => n,
         Err(e) => return usage(&e),
     };
     let cache = match args
@@ -146,7 +146,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
     } else {
         print!("{}", to_text(&report));
     }
-    if args.problems {
+    if args.problems && !args.quiet {
         // Parse problems are listed once the problem list (#81) exists.
         eprintln!("atlas: --problems: the list of parse problems is not available yet");
     }
