@@ -397,6 +397,11 @@ fn generate_fixture() -> Fixture {
     call(&mut s, &h, SessionCommand::SetLens(LensId::Structure)).unwrap();
     call(&mut s, &h, SessionCommand::ClearSelection).unwrap();
     call(&mut s, &h, SessionCommand::Select(id(43))).unwrap();
+    s.set_live_updates(atlas_api::LiveUpdates {
+        on: true,
+        reason: None,
+    });
+    s.files_changed(Some(Box::new(Fake)), vec![id(43)], false, true, &[]);
     hub.flush();
     let envelopes = log.lock().unwrap().clone();
     Fixture {
@@ -465,4 +470,112 @@ fn open_and_rebuild_are_queued_for_the_shell() {
     call(&mut s, &h, SessionCommand::RebuildIndex).unwrap();
     assert_eq!(s.take_repo_requests(), [RepoRequest::Rebuild]);
     assert!(hub.snapshot().unwrap().repo.is_some());
+}
+
+/// Ids 1 to 99 exist except `gone`; `renamed` has a new path.
+struct After {
+    gone: u64,
+    renamed: u64,
+}
+impl NodeLookup for After {
+    fn node(&self, nid: &NodeId) -> Result<NodeRef, ApiError> {
+        let n = nid.parse()?.0;
+        if n == self.gone {
+            return Err(ApiError::new(ErrorCode::NotFound, "no such node"));
+        }
+        let mut r = Fake.node(nid)?;
+        if n == self.renamed {
+            r.path = Some("src/renamed.rs".into());
+        }
+        Ok(r)
+    }
+}
+
+#[test]
+fn a_change_on_disk_clears_a_deleted_selection_and_renames_the_hover() {
+    let (mut s, h, hub) = session();
+    let (_snap, log) = subscribe(&hub, "main");
+    call(&mut s, &h, SessionCommand::Select(id(5))).unwrap();
+    let event = s.state.set_hover(Some(Fake.node(&id(6)).unwrap()));
+    s.publish(event);
+    hub.flush();
+    log.lock().unwrap().clear();
+
+    assert!(s.files_changed(
+        Some(Box::new(After {
+            gone: 5,
+            renamed: 6
+        })),
+        vec![id(5), id(6)],
+        false,
+        true,
+        &[id(5)],
+    ));
+    let got = events(&hub, &log);
+    assert_eq!(
+        got[0],
+        ApiEvent::FilesChanged {
+            changed_files: atlas_api::ChangedFiles {
+                generation: 1,
+                nodes: vec![id(5), id(6)],
+                more: false,
+            }
+        }
+    );
+    assert_eq!(
+        got[1],
+        ApiEvent::LayoutChanged {
+            layout_generation: 1
+        }
+    );
+    assert_eq!(got[2], ApiEvent::SelectionChanged { selection: None });
+    let ApiEvent::HoverChanged { hover: Some(h6) } = &got[3] else {
+        panic!("{got:?}");
+    };
+    assert_eq!(h6.path.as_deref(), Some("src/renamed.rs"));
+    assert_eq!(got.len(), 4);
+    // Selecting the deleted node now fails; the same nodes changing again
+    // is a new value, without a layout change.
+    assert!(call(&mut s, &h, SessionCommand::Select(id(5))).is_err());
+    log.lock().unwrap().clear();
+    s.files_changed(None, vec![id(5), id(6)], false, false, &[]);
+    let got = events(&hub, &log);
+    assert_eq!(got.len(), 1);
+    assert!(
+        matches!(&got[0], ApiEvent::FilesChanged { changed_files } if changed_files.generation == 2)
+    );
+}
+
+#[test]
+fn a_symbol_selection_waits_for_the_lookup_with_symbols() {
+    let (mut s, h, hub) = session();
+    let (_snap, log) = subscribe(&hub, "main");
+    call(&mut s, &h, SessionCommand::Select(id(7))).unwrap();
+    hub.flush();
+    log.lock().unwrap().clear();
+    // The structure-only lookup does not know node 7 (a symbol, say): it
+    // stays selected until the lookup with symbols says otherwise.
+    let none = After {
+        gone: 7,
+        renamed: 0,
+    };
+    s.files_changed(Some(Box::new(none)), vec![id(3)], false, false, &[]);
+    assert_eq!(
+        s.state.snapshot().selection.as_ref().map(|n| n.id.clone()),
+        Some(id(7))
+    );
+    assert!(
+        !s.set_nodes(Box::new(Fake)),
+        "still there: nothing to publish"
+    );
+    assert!(s.set_nodes(Box::new(After {
+        gone: 7,
+        renamed: 0
+    })));
+    assert!(s.state.snapshot().selection.is_none());
+    let got = events(&hub, &log);
+    assert_eq!(
+        got.last(),
+        Some(&ApiEvent::SelectionChanged { selection: None })
+    );
 }

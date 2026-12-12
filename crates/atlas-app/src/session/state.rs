@@ -3,8 +3,8 @@
 //! changed, and `None` when it did not.
 
 use atlas_api::{
-    ApiEvent, CameraSummary, IndexState, LensId, Location, MapMode, NodeRef, RepoInfo, Snapshot,
-    Theme,
+    ApiEvent, CameraSummary, ChangedFiles, IndexState, LensId, LiveUpdates, Location, MapMode,
+    NodeRef, RepoInfo, Snapshot, Theme,
 };
 
 /// The session state, owned by the main thread. Its fields are the
@@ -66,6 +66,9 @@ impl SessionState {
     setter!(set_mode, mode: MapMode, ModeChanged);
     setter!(set_theme, theme: Theme, ThemeChanged);
     setter!(set_low_power, low_power: bool, LowPowerChanged);
+    setter!(set_changed_files, changed_files: ChangedFiles, FilesChanged);
+    setter!(set_layout_generation, layout_generation: u32, LayoutChanged);
+    setter!(set_live_updates, live_updates: LiveUpdates, LiveUpdatesChanged);
 }
 
 #[cfg(test)]

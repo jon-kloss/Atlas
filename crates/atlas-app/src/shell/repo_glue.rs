@@ -11,6 +11,7 @@ use tauri::Manager;
 
 use super::{MainThreadState, city_bounds};
 use crate::api::NodePaths;
+use crate::repo::live::Watching;
 use crate::repo::nodes::{Lookup, SharedPaths};
 use crate::repo::pipeline::ColdIndex;
 use crate::repo::{OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, repo_name};
@@ -44,6 +45,8 @@ impl MainThreadState {
             root_label: label,
         };
         self.session.set_repo(Some(info.clone()));
+        self.session
+            .set_live_updates(atlas_api::LiveUpdates::default());
         self.repo.info = Some(info);
         self.session.set_index(IndexState {
             phase: IndexPhase::Indexing,
@@ -80,6 +83,7 @@ impl MainThreadState {
             pipeline: Arc::new(ColdIndex::default()),
             lens: self.session.state().snapshot().lens,
             theme: self.session.state().snapshot().theme,
+            live: Arc::new(Watching::default()),
         };
         let wake = Arc::new(move || {
             let _ = handle.run_on_main_thread(|| {});
@@ -167,6 +171,35 @@ impl MainThreadState {
                     self.reframe();
                 }
                 self.repo.fitted_ready = true;
+            }
+            RepoUpdate::Live(status) => {
+                self.session.set_live_updates(atlas_api::LiveUpdates {
+                    on: status.on,
+                    reason: status.reason,
+                });
+            }
+            // Its scene diff is applied (it came first); the next frame
+            // presents it. The timing line is printed by `OpenRepo::drain`.
+            RepoUpdate::Changed(change) => {
+                self.session.files_changed(
+                    change
+                        .nodes
+                        .clone()
+                        .map(|n| Box::new(Lookup(n)) as Box<dyn crate::session::NodeLookup>),
+                    change.files,
+                    change.more,
+                    change.layout_changed,
+                    &change.removed,
+                );
+                if let (Some(p), Some(n)) = (&self.repo.paths, change.nodes) {
+                    p.set(n);
+                }
+            }
+            RepoUpdate::Nodes(nodes) => {
+                self.session.set_nodes(Box::new(Lookup(nodes.clone())));
+                if let Some(p) = &self.repo.paths {
+                    p.set(nodes);
+                }
             }
         }
     }
