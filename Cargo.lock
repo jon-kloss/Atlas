@@ -421,6 +421,7 @@ dependencies = [
  "atlas-core",
  "blake3",
  "ignore",
+ "memchr",
  "tempfile",
  "toml",
 ]
