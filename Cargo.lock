@@ -359,6 +359,7 @@ name = "atlas-layout"
 version = "0.0.0"
 dependencies = [
  "atlas-core",
+ "tempfile",
 ]
 
 [[package]]
