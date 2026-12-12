@@ -17,6 +17,9 @@ atlas-layout = { path = "../atlas-layout" }
 atlas-scene = { path = "../atlas-scene" }
 bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = "0.34.3"
+# Decodes the committed text atlas pages once at start-up (#110). Pure Rust,
+# builds for wasm32.
+png = "0.18.1"
 wgpu = "31.0.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -29,6 +32,9 @@ wgpu = { version = "31.0.1", features = ["webgl"] }
 web-sys = { version = "0.3.107", features = ["HtmlCanvasElement", "Window", "Performance", "console"] }
 
 [dev-dependencies]
+# Reference glyph coverage from the font outlines in tests/text.rs (#110).
+# Already in the tree through winit.
+ab_glyph = "0.2.32"
 winit = "0.30.13"
 
 [lints]

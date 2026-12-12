@@ -16,6 +16,13 @@
 //!   and the draw (#106). [`synthetic`] builds the seeded synthetic city as
 //!   scene-worker batches for it.
 //!
+//! - [`Theme`], the Night and Blueprint looks of SDD 4.4, switched at run
+//!   time with [`Renderer::set_theme`] (#108).
+//!
+//! - Text in the scene (#110): [`Renderer::draw_text`] draws [`TextItem`]s
+//!   from baked multi-channel signed distance field atlases of IBM Plex Sans
+//!   and Mono over the map ([`text`]).
+//!
 //! - [`Animations`], the one clock every map animation runs from, and
 //!   [`FramePacer`], the frame-rate cap: with nothing moving the loop stops
 //!   drawing (SDD 18.5 "Idle"; [`Renderer::needs_frame`]).
@@ -32,6 +39,8 @@ mod pacer;
 mod renderer;
 mod surface_state;
 pub mod synthetic;
+pub mod text;
+mod theme;
 pub mod viewer;
 
 /// The building shapes, from `atlas-scene`: [`BuildingBatch::shape`] names one.
@@ -50,9 +59,11 @@ pub use renderer::{
     SurfaceLink,
 };
 pub use surface_state::{SurfaceAction, SurfaceStatus, surface_action};
+pub use text::{FontFace, TextAlign, TextAnchor, TextItem};
+pub use theme::{MapStyle, Theme, ThemeId, parse_hex};
 
 /// Night theme ground colour, `#070B18` (SDD 4.4), as sRGB bytes.
-pub const NIGHT_GROUND_SRGB: [u8; 3] = [0x07, 0x0B, 0x18];
+pub const NIGHT_GROUND_SRGB: [u8; 3] = Theme::night().ground;
 
 /// Re-exported so callers can name adapter details without depending on wgpu
 /// directly.

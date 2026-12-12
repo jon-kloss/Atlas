@@ -8,6 +8,7 @@
 
 mod macros;
 
+pub mod config;
 pub mod edge;
 pub mod error;
 pub mod flags;
@@ -18,6 +19,7 @@ pub mod lang;
 pub mod metric;
 pub mod path;
 
+pub use config::{IndexConfig, KindOverride, RepoConfig};
 pub use edge::{Confidence, EdgeKind};
 pub use error::{AtlasError, Result};
 pub use flags::NodeFlags;

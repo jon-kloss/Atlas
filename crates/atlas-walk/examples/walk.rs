@@ -1,5 +1,5 @@
 //! `cargo run --release -p atlas-walk --example walk -- <path>`
-use atlas_walk::{Lang, WalkOptions, walk};
+use atlas_walk::{FileKind, Lang, WalkOptions, walk};
 
 fn main() -> std::process::ExitCode {
     let Some(path) = std::env::args_os().nth(1) else {
@@ -24,8 +24,32 @@ fn main() -> std::process::ExitCode {
             .count();
         println!("{lang:?}: {n}");
     }
+    for kind in [
+        FileKind::Source,
+        FileKind::Test,
+        FileKind::Data,
+        FileKind::Config,
+        FileKind::Asset,
+        FileKind::Doc,
+        FileKind::Generated,
+        FileKind::Vendored,
+    ] {
+        let n = r.files.iter().filter(|f| f.kind == kind).count();
+        println!("kind {kind:?}: {n}");
+    }
+    let lines: u64 = r
+        .files
+        .iter()
+        .filter_map(|f| f.scan.as_ref())
+        .map(|s| u64::from(s.total_lines))
+        .sum();
+    println!("lines {lines}");
     for e in r.errors.iter().take(10) {
         eprintln!("error: {:?}: {}", e.path, e.message);
+    }
+    for p in &r.config_problems {
+        let at = p.line.map(|l| format!("line {l}: ")).unwrap_or_default();
+        eprintln!("atlas.toml {:?}: {at}{}", p.severity, p.message);
     }
     if s.errors > 0 && s.files == 0 {
         return std::process::ExitCode::FAILURE;

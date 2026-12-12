@@ -2,17 +2,28 @@
 //! parallel, honour `.gitignore`, classify the language by extension and hash
 //! the content with BLAKE3 (SDD 18.4).
 //!
-//! M0 scope: no `atlas.toml` rules, no kind-of-file classification, no
-//! generated-code detection, no watching, no git.
+//! `.atlas/atlas.toml` ignore rules are applied through [`WalkRules`]. Still
+//! out: generated-code detection, watching, git.
+
+pub mod classify;
+pub mod config;
+pub mod kinds;
+pub mod rules;
+pub mod scan;
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use ignore::{WalkBuilder, WalkState};
 
-pub use atlas_core::Lang;
+pub use atlas_core::{FileKind, Lang, NodeFlags, RepoConfig};
+pub use classify::KindOverrides;
+pub use config::{ConfigProblem, Severity, load_config};
+pub use rules::WalkRules;
+pub use scan::ContentScan;
 
 #[derive(Clone, Debug)]
 pub struct WalkOptions {
@@ -25,6 +36,9 @@ pub struct WalkOptions {
     pub max_parse_bytes: u64,
     /// Directory names that are never entered, at any depth.
     pub skip_dirs: Vec<String>,
+    /// Repository settings. `None` reads `<root>/.atlas/atlas.toml`. A
+    /// `max_parse_bytes` in the config replaces the field above.
+    pub config: Option<RepoConfig>,
 }
 
 impl WalkOptions {
@@ -37,6 +51,7 @@ impl WalkOptions {
             skip_dirs: ["node_modules", "vendor", "third_party"]
                 .map(String::from)
                 .to_vec(),
+            config: None,
         }
     }
 }
@@ -53,6 +68,13 @@ pub struct FileEntry {
     /// False for files over `max_parse_bytes` and for symlinks.
     pub parse: bool,
     pub is_symlink: bool,
+    /// Kind of file (SDD 4.1).
+    pub kind: FileKind,
+    /// Flags set by classification (`TEST`, `STRUCTURE_ONLY`, ...).
+    pub flags: NodeFlags,
+    /// Content facts from the hashing read; `None` if hashing is off, or for
+    /// a symlink, or if the file could not be read.
+    pub scan: Option<Box<ContentScan>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +113,10 @@ pub struct WalkResult {
     pub files: Vec<FileEntry>,
     pub stats: WalkStats,
     pub errors: Vec<WalkError>,
+    /// The settings the walk used (the default when none were found).
+    pub config: RepoConfig,
+    /// Problems and notes from reading and applying `atlas.toml`.
+    pub config_problems: Vec<ConfigProblem>,
 }
 
 fn path_bytes(p: &Path) -> std::borrow::Cow<'_, [u8]> {
@@ -132,8 +158,17 @@ impl Drop for Collector {
 pub fn walk(opts: &WalkOptions) -> WalkResult {
     let started = Instant::now();
     let root = opts.root.clone();
-    let skipped = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let skip_dirs = opts.skip_dirs.clone();
+    let skipped = Arc::new(AtomicU64::new(0));
+    let (config, mut config_problems) = match &opts.config {
+        Some(c) => (c.clone(), Vec::new()),
+        None => load_config(&root),
+    };
+    let (rules, rule_problems) = WalkRules::new(&root, &opts.skip_dirs, &config);
+    config_problems.extend(rule_problems);
+    let rules = Arc::new(rules);
+    let (overrides, kind_problems) = KindOverrides::new(&config);
+    config_problems.extend(kind_problems);
+    let overrides = Arc::new(overrides);
     let skipped_f = Arc::clone(&skipped);
 
     let mut builder = WalkBuilder::new(&root);
@@ -150,27 +185,26 @@ pub fn walk(opts: &WalkOptions) -> WalkResult {
             if e.depth() == 0 {
                 return true;
             }
-            let name = e.file_name();
             let is_dir = e.file_type().is_some_and(|t| t.is_dir());
-            let hit = name == ".git"
-                || (is_dir && skip_dirs.iter().any(|d| name == std::ffi::OsStr::new(d)));
+            let hit = rules.is_pruned_path(e.path(), is_dir);
             if hit {
-                skipped_f.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                skipped_f.fetch_add(1, AtomicOrdering::Relaxed);
             }
             !hit
         });
 
     let sink: Arc<Mutex<Vec<Local>>> = Arc::new(Mutex::new(Vec::new()));
     let hash = opts.hash;
-    let max_parse = opts.max_parse_bytes;
+    let max_parse = config.index.max_parse_bytes.unwrap_or(opts.max_parse_bytes);
     builder.build_parallel().run(|| {
         let mut c = Collector {
             local: Local::default(),
             sink: Arc::clone(&sink),
         };
         let root = root.clone();
+        let overrides = Arc::clone(&overrides);
         Box::new(move |res| {
-            visit(&mut c.local, &root, res, hash, max_parse);
+            visit(&mut c.local, &root, res, hash, max_parse, &overrides);
             WalkState::Continue
         })
     });
@@ -199,13 +233,15 @@ pub fn walk(opts: &WalkOptions) -> WalkResult {
     });
     stats.files = files.len() as u64;
     stats.errors = errors.len() as u64;
-    stats.skipped_ignored = skipped.load(std::sync::atomic::Ordering::Relaxed);
+    stats.skipped_ignored = skipped.load(AtomicOrdering::Relaxed);
     stats.hash_ms = hash_ns as f64 / 1e6;
     stats.walk_ms = started.elapsed().as_secs_f64() * 1e3;
     WalkResult {
         files,
         stats,
         errors,
+        config,
+        config_problems,
     }
 }
 
@@ -215,6 +251,7 @@ fn visit(
     res: Result<ignore::DirEntry, ignore::Error>,
     hash: bool,
     max_parse: u64,
+    overrides: &KindOverrides,
 ) {
     let entry = match res {
         Ok(e) => e,
@@ -247,6 +284,10 @@ fn visit(
         // M0: a symlink is a zero-size, unparsed entry. Following links inside
         // the repository (and never outside it) is an M1 story (SDD 21).
         local.symlinks += 1;
+        // A link is never test or source by its own name: only an override
+        // changes its kind.
+        let kind = overrides.find(&rel).unwrap_or(FileKind::Source);
+        let flags = NodeFlags::EMPTY;
         local.files.push(FileEntry {
             lang: Lang::Other,
             rel_path: rel,
@@ -254,6 +295,9 @@ fn visit(
             hash: None,
             parse: false,
             is_symlink: true,
+            kind,
+            flags: flags.union(NodeFlags::SYMLINK),
+            scan: None,
         });
         return;
     }
@@ -275,13 +319,15 @@ fn visit(
         }
     }
     let mut digest = None;
+    let mut scan = None;
     if hash && !failed {
         let t = Instant::now();
         // Stream so a huge file never sits in memory whole.
-        match hash_file(path) {
-            Ok((d, n)) => {
+        match scan::hash_and_scan(path) {
+            Ok((d, n, sc)) => {
                 size = n;
                 digest = Some(d);
+                scan = Some(Box::new(sc));
             }
             Err(err) => {
                 failed = true;
@@ -298,6 +344,7 @@ fn visit(
         local.large += 1;
     }
     local.bytes += size;
+    let (kind, flags) = classify::classify(&rel, lang, scan.as_deref(), overrides);
     local.files.push(FileEntry {
         rel_path: rel,
         size,
@@ -305,11 +352,8 @@ fn visit(
         hash: digest,
         parse: !large && !failed,
         is_symlink: false,
+        kind,
+        flags,
+        scan,
     });
-}
-
-fn hash_file(path: &Path) -> std::io::Result<([u8; 32], u64)> {
-    let mut h = blake3::Hasher::new();
-    let n = h.update_reader(std::fs::File::open(path)?)?.count();
-    Ok((*h.finalize().as_bytes(), n))
 }

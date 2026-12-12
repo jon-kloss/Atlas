@@ -1026,3 +1026,46 @@ fn update_values_that_do_not_fit_keep_the_lens() {
     let set = direct_set(&src, &data, &lens);
     assert_arrays(&m, &encode_scene(&data, [Some(&set), Some(&set)]));
 }
+
+/// A theme switch (#108): after `set_ramps`, sending the shown lens again
+/// writes a lens set in the new theme's ramp into the hidden slot, and
+/// nothing else.
+#[test]
+fn new_ramps_reach_the_next_lens_set() {
+    let src = source(10_000, 5);
+    let data = direct(&src);
+    let size = size_lens(10_000, 2);
+    let mut w = worker();
+    assert_eq!(w.ramps(), ThemeRamps::NIGHT);
+    let mut m = SceneModel::default();
+    apply_all(&mut m, &w.handle(build_msg(1, &src, Some(size.clone())), 0));
+
+    w.set_ramps(ThemeRamps::BLUEPRINT);
+    assert_eq!(w.ramps(), ThemeRamps::BLUEPRINT);
+    let b = w.handle(SceneMsg::Lens(size.clone()), 1_000);
+    assert_eq!(b.len(), 1);
+    for d in &b[0].diffs {
+        assert!(
+            matches!(
+                d,
+                SceneDiff::LensSet { slot: Slot::B, .. } | SceneDiff::Show { slot: Slot::B }
+            ),
+            "only the hidden slot's lens set: {d:?}"
+        );
+    }
+    apply_all(&mut m, &b);
+
+    let input = SceneInput::new(&src.city, &src.files, src.unit_count);
+    let plan = LensPlan::new(&input, &data);
+    let values = LensValues {
+        height: &size.height,
+        colour: ColourSource::Sequential(&size.height),
+    };
+    let night = build_lens_set(&input, &plan, &data, &values, ThemeRamps::NIGHT).unwrap();
+    let blue = build_lens_set(&input, &plan, &data, &values, ThemeRamps::BLUEPRINT).unwrap();
+    assert_ne!(
+        night.buildings, blue.buildings,
+        "the ramps colour differently"
+    );
+    assert_arrays(&m, &encode_scene(&data, [Some(&night), Some(&blue)]));
+}

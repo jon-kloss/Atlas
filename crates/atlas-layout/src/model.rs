@@ -87,13 +87,49 @@ pub struct ContainerRec {
     pub rect: Rect,
 }
 
-/// A laid-out city. Both vectors are sorted by [`NodeId`].
+/// An annex (SDD 4.3 rule 4): a second rectangle of `container`, at
+/// (`col`, `row`) in absolute city cells, `w` by `h` cells including its
+/// one-cell border. One lock-file line each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AnnexRec {
+    pub annex: NodeId,
+    /// The container of the tree that the annex belongs to.
+    pub container: NodeId,
+    pub col: u32,
+    pub row: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl AnnexRec {
+    /// The annex rectangle, border included.
+    #[must_use]
+    pub fn rect(&self) -> Rect {
+        Rect {
+            col: self.col,
+            row: self.row,
+            w: self.w,
+            h: self.h,
+        }
+    }
+}
+
+/// A laid-out city. Every vector is sorted by [`NodeId`].
+///
+/// An annex is listed twice: in `annexes`, which says which container it
+/// belongs to (the lock-file record), and in `containers` as an ordinary
+/// container rectangle of its container's kind, whose parent is the
+/// rectangle it lies in (its container's parent, or an annex of that
+/// parent). Consumers that do not know annexes see a container with no
+/// counterpart in the tree. A file in an annex has the annex as its
+/// `parent`; [`Layout::owner`] gives the container of the tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layout {
     /// East-west and north-south size in cells.
     pub extent: (u32, u32),
     pub containers: Vec<ContainerRec>,
     pub plots: Vec<PlotRec>,
+    pub annexes: Vec<AnnexRec>,
 }
 
 impl Layout {
@@ -111,7 +147,84 @@ impl Layout {
             extent,
             containers,
             plots,
+            annexes: Vec::new(),
         }
+    }
+
+    /// Adds annex records, as read from a lock file, and the container
+    /// record of every annex that has none: kind of its container, parent
+    /// the rectangle of its container's parent (or of an annex of that
+    /// parent) that holds it. Records whose container is unknown, or that
+    /// no such rectangle holds, get no container record; building a
+    /// [`crate::LiveLayout`] from the result reports them.
+    #[must_use]
+    pub fn with_annexes(mut self, mut annexes: Vec<AnnexRec>) -> Layout {
+        annexes.sort_by_key(|a| a.annex);
+        self.annexes = annexes;
+        // An annex can lie in an annex of its parent: repeat until no
+        // record is added.
+        loop {
+            let mut added = None;
+            for a in &self.annexes {
+                if self.container(a.annex).is_some() {
+                    continue;
+                }
+                let Some(owner) = self.container(a.container) else {
+                    continue;
+                };
+                // The container may itself lie in an annex of its parent.
+                let Some(parent) = owner.parent.map(|p| self.owner(p)) else {
+                    continue;
+                };
+                let rect = a.rect();
+                let host = std::iter::once(parent)
+                    .chain(
+                        self.annexes
+                            .iter()
+                            .filter(|p| p.container == parent)
+                            .map(|p| p.annex),
+                    )
+                    .find(|&h| self.container(h).is_some_and(|c| inner(c).contains(rect)));
+                if let Some(host) = host {
+                    added = Some(ContainerRec {
+                        node: a.annex,
+                        kind: owner.kind,
+                        parent: Some(host),
+                        rect,
+                    });
+                    break;
+                }
+            }
+            let Some(rec) = added else { break };
+            let i = self.containers.partition_point(|c| c.node < rec.node);
+            self.containers.insert(i, rec);
+        }
+        self
+    }
+
+    /// The annex record with this id, by binary search.
+    #[must_use]
+    pub fn annex(&self, id: NodeId) -> Option<&AnnexRec> {
+        let i = self.annexes.binary_search_by_key(&id, |a| a.annex).ok()?;
+        Some(&self.annexes[i])
+    }
+
+    /// The container of the tree that rectangle `id` belongs to: the
+    /// container an annex extends, or `id` itself.
+    #[must_use]
+    pub fn owner(&self, id: NodeId) -> NodeId {
+        self.annex(id).map_or(id, |a| a.container)
+    }
+
+    /// Annex records without their container rectangles: `containers` holds
+    /// only containers of the tree. What a lock file stores.
+    #[must_use]
+    pub fn tree_containers(&self) -> Vec<ContainerRec> {
+        self.containers
+            .iter()
+            .filter(|c| self.annex(c.node).is_none())
+            .copied()
+            .collect()
     }
 
     /// The container with this id, by binary search.
@@ -126,6 +239,16 @@ impl Layout {
     pub fn plot(&self, id: NodeId) -> Option<&PlotRec> {
         let i = self.plots.binary_search_by_key(&id, |p| p.node).ok()?;
         Some(&self.plots[i])
+    }
+}
+
+/// The area children may use: the root has no border, every other container
+/// a one-cell border.
+fn inner(c: &ContainerRec) -> Rect {
+    if c.parent.is_none() {
+        c.rect
+    } else {
+        c.rect.inner()
     }
 }
 

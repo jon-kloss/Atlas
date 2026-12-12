@@ -743,6 +743,19 @@ impl SceneWorker {
         }
     }
 
+    /// Sets the sequential lens ramp of later lens sets: the theme changed
+    /// (#108). Lens sets already sent keep their colours; send the shown lens
+    /// again (`SceneMsg::Lens`) to recolour the map.
+    pub fn set_ramps(&mut self, ramps: ThemeRamps) {
+        self.config.ramps = ramps;
+    }
+
+    /// The sequential lens ramp lens sets are built with.
+    #[must_use]
+    pub fn ramps(&self) -> ThemeRamps {
+        self.config.ramps
+    }
+
     /// Version of the last batch emitted; 0 before any.
     #[must_use]
     pub fn version(&self) -> u64 {

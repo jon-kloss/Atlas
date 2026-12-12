@@ -1,0 +1,35 @@
+5-5 Constant MAX_RETRIES parent=- exported=true test=false ord=0 doc=- sig=MAX_RETRIES = 3
+6-6 Constant _CACHE parent=- exported=false test=false ord=0 doc=- sig=_CACHE: dict = {}
+7-7 Constant DEFAULT_NAME parent=- exported=true test=false ord=0 doc=- sig=DEFAULT_NAME: str = "x"
+10-10 Constant A parent=- exported=true test=false ord=0 doc=- sig=A = B = 5
+11-11 Constant NO_VALUE parent=- exported=true test=false ord=0 doc=- sig=NO_VALUE: int
+14-15 Function public parent=- exported=true test=false ord=0 doc=- sig=def public(a, b=1):
+18-21 Function _private parent=- exported=false test=false ord=0 doc=- sig=def _private():
+19-20 Function _private.inner parent=_private exported=false test=false ord=0 doc=- sig=def inner():
+24-25 Function fetch parent=- exported=true test=false ord=0 doc=- sig=async def fetch(url):
+28-31 Function decorated parent=- exported=true test=false ord=0 doc=- sig=def decorated(x):
+34-64 Class Point parent=- exported=true test=false ord=0 doc=- sig=class Point:
+39-40 Method Point.__init__ parent=Point exported=true test=false ord=0 doc=- sig=def __init__(self, x):
+42-45 Method Point.method parent=Point exported=true test=false ord=0 doc=- sig=def method(self):
+43-44 Function Point.method.helper parent=Point.method exported=false test=false ord=0 doc=- sig=def helper():
+47-48 Method Point._hidden parent=Point exported=false test=false ord=0 doc=- sig=def _hidden(self):
+50-52 Method Point.prop parent=Point exported=true test=false ord=0 doc=- sig=def prop(self):
+54-56 Method Point.make parent=Point exported=true test=false ord=0 doc=- sig=async def make():
+58-60 Class Point.Nested parent=Point exported=true test=false ord=0 doc=- sig=class Nested:
+59-60 Method Point.Nested.deep parent=Point.Nested exported=true test=false ord=0 doc=- sig=def deep(self):
+63-64 Method Point.conditional parent=Point exported=true test=false ord=0 doc=- sig=def conditional(self):
+68-68 Function maybe parent=- exported=true test=false ord=0 doc=- sig=def maybe(x):
+70-71 Function maybe parent=- exported=true test=false ord=1 doc=- sig=def maybe(x):
+76-77 Function impl parent=- exported=true test=false ord=0 doc=- sig=def impl():
+80-81 Function test_top parent=- exported=true test=true ord=0 doc=- sig=def test_top():
+84-87 Function test_in_function parent=- exported=true test=true ord=0 doc=- sig=def test_in_function():
+85-86 Function test_in_function.test_nested parent=test_in_function exported=false test=false ord=0 doc=- sig=def test_nested():
+90-99 Class TestThings parent=- exported=true test=true ord=0 doc=- sig=class TestThings:
+91-92 Method TestThings.test_one parent=TestThings exported=true test=true ord=0 doc=- sig=def test_one(self):
+94-95 Method TestThings.helper parent=TestThings exported=true test=true ord=0 doc=- sig=def helper(self):
+97-99 Class TestThings.Inner parent=TestThings exported=true test=true ord=0 doc=- sig=class Inner:
+98-99 Method TestThings.Inner.test_two parent=TestThings.Inner exported=true test=true ord=0 doc=- sig=def test_two(self):
+102-107 Class Plain parent=- exported=true test=false ord=0 doc=- sig=class Plain(unittest.TestCase):
+103-104 Method Plain.test_case parent=Plain exported=true test=true ord=0 doc=- sig=def test_case(self):
+106-107 Method Plain.setUp parent=Plain exported=true test=false ord=0 doc=- sig=def setUp(self):
+has_test_marker=false

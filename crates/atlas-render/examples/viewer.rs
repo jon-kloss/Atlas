@@ -15,9 +15,12 @@
 //! move, Q and E to rotate, R and F to tilt, + and - to zoom, Home or middle
 //! click to fit everything (zoom stays between street level and twice the
 //! fit distance), L to switch lens (Size: a height ramp; then Structure:
-//! unit colours; and back), Esc to quit. The city is built by the scene
+//! unit colours; and back), T to switch theme (Night, then Blueprint, and
+//! back; #108), Esc to quit. The city is built by the scene
 //! worker and drawn through [`MapRenderer`]; a lens switch is a worker
 //! message whose diffs the map applies between frames (#106).
+//! Buildings carry seeded stand-in symbols, so their facades show floors
+//! at Symbols and Code level and fade out further away (#107).
 //!
 //! The title bar shows the zoom level in force (SDD 4.2), the last frame's
 //! building instances (buildings plus merged blocks), draw calls, plates and
@@ -30,7 +33,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atlas_render::synthetic::synthetic_scene;
+use atlas_render::synthetic::{synthetic_floors, synthetic_scene};
 use atlas_render::viewer::{USAGE, ViewerArgs, ZoomLimits, parse_args};
 use atlas_render::{
     FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, MonotonicClock,
@@ -58,6 +61,8 @@ struct State {
     source: SceneSource,
     /// The lens the next L switches to.
     next_lens: LensId,
+    /// The lens shown, `None` for the city's own heights and unit colours.
+    shown_lens: Option<LensId>,
     camera: MapCamera,
     bounds: (DVec2, DVec2),
     limits: ZoomLimits,
@@ -117,18 +122,35 @@ impl State {
                 "-" | "_" => self.limits.zoom_about(&mut self.camera, centre, 1.25),
                 "l" | "L" => {
                     let lens = self.lens(self.next_lens);
+                    self.shown_lens = Some(self.next_lens);
                     self.next_lens = match self.next_lens {
                         LensId::Size => LensId::Structure,
                         LensId::Structure => LensId::Size,
                     };
                     self.send(SceneMsg::Lens(lens));
                 }
+                "t" | "T" => self.toggle_theme(),
                 _ => return false,
             },
             _ => return false,
         }
         self.limits.apply(&mut self.camera);
         true
+    }
+
+    /// Switches between Night and Blueprint. The renderer only rewrites its
+    /// uniforms; the Size lens (sequential colours) is recoloured by asking
+    /// the worker for a lens set in the new theme's ramp. Unit colours are
+    /// the same in both themes.
+    fn toggle_theme(&mut self) {
+        let theme = self.map.renderer().theme().id.toggled().theme();
+        self.map.renderer_mut().set_theme(&theme);
+        self.worker.set_ramps(theme.ramps());
+        if self.shown_lens == Some(LensId::Size) {
+            let lens = self.lens(LensId::Size);
+            self.send(SceneMsg::Lens(lens));
+        }
+        println!("theme: {}", theme.id.name());
     }
 
     /// The lens `id` over the city's own heights: Size colours by height,
@@ -277,12 +299,14 @@ impl ApplicationHandler for App {
             size.height
         );
 
-        let built = synthetic_scene(self.buildings, self.seed);
+        let mut built = synthetic_scene(self.buildings, self.seed);
+        // Stand-in symbols, so facade floors show at Symbols level (#107).
+        let floors = synthetic_floors(&mut built, self.seed);
         let clock = MonotonicClock::new();
         let t = std::time::Instant::now();
         let mut map = MapRenderer::new(renderer);
         map.animations_mut().set_reduced_motion(self.reduced_motion);
-        for batch in &built.batches {
+        for batch in built.batches.iter().chain(&floors) {
             map.apply(batch, clock.now_ms())
                 .expect("worker batches apply");
         }
@@ -297,6 +321,7 @@ impl ApplicationHandler for App {
             map.instance_bytes() as f64 / 1e6,
             t.elapsed().as_secs_f64() * 1e3,
         );
+        map.draw_text(&labels(&built.source.city));
         let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
         let mut camera = MapCamera::default();
         camera.set_viewport(size.width, size.height);
@@ -309,6 +334,7 @@ impl ApplicationHandler for App {
             worker: built.worker,
             source: built.source,
             next_lens: LensId::Size,
+            shown_lens: None,
             camera,
             bounds,
             limits,
@@ -467,4 +493,42 @@ fn main() {
         state: None,
     };
     event_loop.run_app(&mut app).expect("run viewer");
+}
+
+/// Text for the tester to look at (#110): two test strings pinned to the
+/// screen and the names of the 58 largest districts pinned to their
+/// centres, 60 items in all (SDD 19: at most 60 labels). Which labels to show is #111's.
+fn labels(city: &atlas_layout::City) -> Vec<atlas_render::TextItem> {
+    use atlas_render::{FontFace, TextAlign, TextAnchor, TextItem};
+    let mut items = vec![
+        TextItem::new(
+            "Atlas 0123 \u{2014} MSDF text (#110) \u{2192} \u{FFFD}\u{4E2D}",
+            TextAnchor::Screen(glam::Vec2::new(24.0, 48.0)),
+            28.0,
+        ),
+        TextItem {
+            face: FontFace::Mono,
+            ..TextItem::new(
+                "crates/atlas-render/src/text/layout.rs",
+                TextAnchor::Screen(glam::Vec2::new(24.0, 80.0)),
+                16.0,
+            )
+        },
+    ];
+    let mut districts: Vec<(usize, &atlas_layout::Container)> =
+        city.districts.iter().enumerate().collect();
+    districts.sort_by_key(|(i, d)| (std::cmp::Reverse(d.rect.area()), *i));
+    items.extend(districts.iter().take(58).map(|(i, d)| {
+        let r = d.rect;
+        let centre = glam::DVec3::new(
+            f64::from(r.col) + f64::from(r.w) / 2.0,
+            -(f64::from(r.row) + f64::from(r.h) / 2.0),
+            0.0,
+        );
+        TextItem {
+            align: TextAlign::Center,
+            ..TextItem::new(format!("district {i}"), TextAnchor::World(centre), 18.0)
+        }
+    }));
+    items
 }

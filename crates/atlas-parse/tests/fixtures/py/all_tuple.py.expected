@@ -1,0 +1,3 @@
+4-5 Function only parent=- exported=true test=false ord=0 doc=- sig=def only():
+8-9 Function other parent=- exported=false test=false ord=0 doc=- sig=def other():
+has_test_marker=false

@@ -89,6 +89,9 @@ pub struct MapRenderer {
     pending: Option<Selection>,
     /// Version `pending` and `batches` were made for.
     prepared: Option<u64>,
+    /// Text draws the prepared selection left room for: a text change made
+    /// through [`MapRenderer::renderer_mut`] selects again.
+    prepared_text_draws: u32,
     select_ms: f64,
     batches: Vec<BuildingBatch>,
     caps: Caps,
@@ -151,6 +154,7 @@ impl MapRenderer {
             previous: None,
             pending: None,
             prepared: None,
+            prepared_text_draws: 0,
             select_ms: 0.0,
             batches: Vec::new(),
             caps: Caps::default(),
@@ -171,6 +175,15 @@ impl MapRenderer {
     /// instance buffers belong to the map: do not remove them.
     pub fn renderer_mut(&mut self) -> &mut Renderer {
         &mut self.renderer
+    }
+
+    /// Sets the text drawn over the map from the next frame on
+    /// ([`Renderer::draw_text`]). Text draws count in the frame's draw calls
+    /// (at most one per font) but not in its building instances.
+    /// Selection leaves room for those draws.
+    pub fn draw_text(&mut self, items: &[crate::TextItem]) {
+        self.renderer.draw_text(items);
+        self.prepared = None;
     }
 
     /// Gives the renderer back, with the map's buffers freed.
@@ -253,6 +266,17 @@ impl MapRenderer {
     #[must_use]
     pub fn zoom_level(&self) -> Option<ZoomLevel> {
         self.zoom.map(|z| z.level())
+    }
+
+    /// How strongly facade floors are drawn this frame: 1.0 at Symbols and
+    /// Code level (SDD 4.2), 0.0 coarser or with no scene. The cross-fade at
+    /// the switch (#112) replaces this step.
+    #[must_use]
+    pub fn floors_factor(&self) -> f32 {
+        match self.zoom_level() {
+            Some(l) if l.content().floors => 1.0,
+            _ => 0.0,
+        }
     }
 
     /// The last frame's stats.
@@ -341,8 +365,8 @@ impl MapRenderer {
     /// A `Replace` uploads a new buffer and frees the old one at once: no
     /// frame is being encoded, and wgpu keeps a dropped buffer alive until
     /// the work already submitted with it has finished. A `Show` starts the
-    /// lens blend toward its slot. Floor words wait for the floor table
-    /// (#107).
+    /// lens blend toward its slot. `Floors` writes its words into the
+    /// renderer's floor table (#107).
     ///
     /// # Errors
     /// [`ApplyError`] says why the batch was refused.
@@ -412,7 +436,9 @@ impl MapRenderer {
                         self.animations.start_lens_blend(now_ms, to);
                     }
                 }
-                SceneDiff::Floors { .. } => {}
+                SceneDiff::Floors { offset, words } => {
+                    self.renderer.write_floors(*offset, words);
+                }
                 SceneDiff::Snapshot(s) => {
                     let files = s.data.building_count();
                     if files > 0 {
@@ -446,7 +472,10 @@ impl MapRenderer {
     /// (SDD 18.5 "Idle").
     #[must_use]
     pub fn needs_frame(&self, now_ms: f64, dirty: bool) -> bool {
+        // The zoom level is updated after a frame is drawn: when that turned
+        // floors on or off, one more frame shows it (#107).
         self.renderer.needs_frame(&self.animations, now_ms, dirty)
+            || self.floors_factor() != self.renderer.floors_factor()
     }
 
     /// Selects what `camera` sees and turns it into renderer batches, ready
@@ -458,7 +487,16 @@ impl MapRenderer {
         let selection = match &self.snapshot {
             Some(s) => {
                 let view = view_of(camera);
-                let sel = select(&s.data, &view, self.caps, &self.lod, self.previous.as_ref());
+                // Text draws come out of the same 200 (decision 0004):
+                // selection gets what the text pass leaves.
+                let caps = Caps {
+                    draw_calls: self
+                        .caps
+                        .draw_calls
+                        .saturating_sub(self.renderer.text_draw_calls()),
+                    ..self.caps
+                };
+                let sel = select(&s.data, &view, caps, &self.lod, self.previous.as_ref());
                 if self.zoom.is_some() {
                     let slot = if self.animations.lens_target() >= 0.5 {
                         Slot::B
@@ -504,6 +542,7 @@ impl MapRenderer {
         };
         self.pending = selection;
         self.prepared = Some(self.version);
+        self.prepared_text_draws = self.renderer.text_draw_calls();
         self.select_ms = clock.ms();
         self.select_ms
     }
@@ -515,7 +554,9 @@ impl MapRenderer {
     }
 
     fn ensure_prepared(&mut self, camera: &MapCamera) {
-        if self.prepared != Some(self.version) {
+        if self.prepared != Some(self.version)
+            || self.prepared_text_draws != self.renderer.text_draw_calls()
+        {
             self.prepare(camera);
         }
     }
@@ -565,6 +606,7 @@ impl MapRenderer {
     pub fn draw(&mut self, camera: &MapCamera, now_ms: f64) -> MapFrameStats {
         self.ensure_prepared(camera);
         self.renderer.apply_animations(&self.animations, now_ms);
+        self.renderer.set_floors_factor(self.floors_factor());
         let render = self.renderer.render(camera, &self.batches);
         self.finish(render, now_ms)
     }
@@ -580,6 +622,7 @@ impl MapRenderer {
     ) -> (MapFrameStats, Option<PresentFrame>) {
         self.ensure_prepared(camera);
         self.renderer.apply_animations(&self.animations, now_ms);
+        self.renderer.set_floors_factor(self.floors_factor());
         let (render, frame) = self
             .renderer
             .render_acquired(acquired, camera, &self.batches);
