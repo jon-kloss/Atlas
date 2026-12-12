@@ -947,7 +947,7 @@ impl ContainerOcc {
     }
 
     /// Places a child while building, checking the invariants.
-    fn place(&mut self, id: NodeId, r: Rect) -> Result<(), BuildError> {
+    pub(crate) fn place(&mut self, id: NodeId, r: Rect) -> Result<(), BuildError> {
         if !self.inner.contains(r) {
             return Err(BuildError::OutOfBounds(id));
         }
