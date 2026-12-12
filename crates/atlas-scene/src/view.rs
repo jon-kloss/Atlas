@@ -44,6 +44,16 @@ pub enum Visibility {
     Inside,
 }
 
+/// How the view-projection matrix given to [`View::from_view_proj`]
+/// projects: perspective (the 3D map) or orthographic (the 2D map, SDD
+/// 17.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ViewProjection {
+    #[default]
+    Perspective,
+    Orthographic,
+}
+
 /// The camera as selection needs it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
@@ -61,23 +71,41 @@ pub struct View {
     /// The ground point (z = 0) under the screen centre, if the centre ray
     /// meets the ground in front of the camera.
     centre: Option<[f64; 3]>,
+    /// Orthographic only: the pixels per cell everywhere in view, and the
+    /// unit view direction.
+    ortho: Option<Ortho>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ortho {
+    px_per_cell: f64,
+    dir: [f64; 3],
 }
 
 impl View {
     /// From a world-space view-projection matrix in column-major order
     /// (`m[column][row]`, as glam's `to_cols_array_2d` gives it), with wgpu
     /// clip conventions (depth 0 to 1), the eye, the viewport height in
-    /// physical pixels and the vertical field of view in radians.
+    /// physical pixels, the vertical field of view in radians and the kind
+    /// of projection.
     ///
     /// Works for normal and reversed depth, finite or infinite far plane.
-    /// The viewport width and the ground centre are derived for any
-    /// projection; [`View::px_per_cell`] assumes a perspective one. The
-    /// viewport width is not an argument:
+    /// In an orthographic view the scale is the same everywhere: it is read
+    /// from the matrix, and [`View::px_per_cell`] ignores the distance.
+    /// `fov_y` then only sets [`View::px_per_rad`], so that
+    /// [`View::scale_distance`] is the perspective distance with the same
+    /// scale. The viewport width is not an argument:
     /// it follows from the projection's aspect ratio (the ratio of the
     /// lengths of the matrix's clip x and clip y rows, which the view
     /// rotation leaves unchanged).
     #[must_use]
-    pub fn from_view_proj(m: [[f64; 4]; 4], eye: [f64; 3], viewport_h: f64, fov_y: f64) -> View {
+    pub fn from_view_proj(
+        m: [[f64; 4]; 4],
+        eye: [f64; 3],
+        viewport_h: f64,
+        fov_y: f64,
+        projection: ViewProjection,
+    ) -> View {
         let row = |i: usize| [m[0][i], m[1][i], m[2][i], m[3][i]];
         let (r0, r1, r2, r3) = (row(0), row(1), row(2), row(3));
         let viewport_h = viewport_h.max(1.0);
@@ -127,12 +155,65 @@ impl View {
                 }
             }
         }
+        // Orthographic: clip y changes by |row 1| per cell across the
+        // screen, and NDC spans the viewport height over 2. The view
+        // direction is across both screen rows, pointing to rising depth
+        // when depth is normal and falling depth when reversed; only its
+        // axis is used, so the sign does not matter.
+        let ortho = (projection == ViewProjection::Orthographic && n1 > 0.0).then(|| {
+            let c = [
+                r0[1] * r1[2] - r0[2] * r1[1],
+                r0[2] * r1[0] - r0[0] * r1[2],
+                r0[0] * r1[1] - r0[1] * r1[0],
+            ];
+            let len = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
+            let dir = if len > 0.0 {
+                [c[0] / len, c[1] / len, c[2] / len]
+            } else {
+                [0.0, 0.0, -1.0]
+            };
+            Ortho {
+                px_per_cell: n1 * viewport_h * 0.5,
+                dir,
+            }
+        });
         View {
             eye,
             planes,
             px_per_rad: viewport_h / (2.0 * (fov_y * 0.5).tan()),
             viewport: [viewport_w, viewport_h],
             centre,
+            ortho,
+        }
+    }
+
+    /// Whether the view is orthographic (the 2D map).
+    #[must_use]
+    pub fn is_orthographic(&self) -> bool {
+        self.ortho.is_some()
+    }
+
+    /// The perspective distance with the scale of an orthographic view, or
+    /// `None` for a perspective view.
+    #[must_use]
+    pub fn scale_distance(&self) -> Option<f64> {
+        self.ortho.map(|o| self.px_per_rad / o.px_per_cell)
+    }
+
+    /// The cosine of the angle between the line of sight to `p` and the
+    /// vertical: 1 looking straight down or up, 0 looking level. In an
+    /// orthographic view every line of sight is parallel to the view
+    /// direction.
+    #[must_use]
+    pub fn sight_cos(&self, p: [f64; 3]) -> f64 {
+        if let Some(o) = self.ortho {
+            return o.dir[2].abs().min(1.0);
+        }
+        let d = self.distance_to(p);
+        if d > 0.0 {
+            ((p[2] - self.eye[2]) / d).abs().min(1.0)
+        } else {
+            0.0
         }
     }
 
@@ -192,9 +273,14 @@ impl View {
         }
     }
 
-    /// Distance from the eye to the nearest and farthest point of `b`.
+    /// Distance from the eye to the nearest and farthest point of `b`. In
+    /// an orthographic view, where size on screen does not depend on
+    /// distance, both are [`View::scale_distance`].
     #[must_use]
     pub fn distance_range(&self, b: &Aabb) -> (f64, f64) {
+        if let Some(d) = self.scale_distance() {
+            return (d, d);
+        }
         let mut near2 = 0.0;
         let mut far2 = 0.0;
         for i in 0..3 {
@@ -214,9 +300,13 @@ impl View {
     }
 
     /// Pixels covered by one cell at distance `d` (clamped to half a cell so
-    /// a box around the eye stays finite).
+    /// a box around the eye stays finite). The same at every distance in an
+    /// orthographic view.
     #[must_use]
     pub fn px_per_cell(&self, d: f64) -> f64 {
+        if let Some(o) = self.ortho {
+            return o.px_per_cell;
+        }
         self.px_per_rad / d.max(0.5)
     }
 }
@@ -239,7 +329,13 @@ mod tests {
             [0.0, 0.0, 0.0, -1.0],
             [0.0, 0.0, near, 10.0],
         ];
-        View::from_view_proj(m, [0.0, 0.0, 10.0], 100.0, std::f64::consts::FRAC_PI_2)
+        View::from_view_proj(
+            m,
+            [0.0, 0.0, 10.0],
+            100.0,
+            std::f64::consts::FRAC_PI_2,
+            ViewProjection::Perspective,
+        )
     }
 
     fn cube(c: [f64; 3], h: f64) -> Aabb {
@@ -300,9 +396,76 @@ mod tests {
             [0.0, 0.0, 0.0, 1.0],
             [0.0, 0.0, 1.0, -10.0],
         ];
-        let v = View::from_view_proj(m, [0.0, 0.0, 10.0], 100.0, std::f64::consts::FRAC_PI_2);
+        let v = View::from_view_proj(
+            m,
+            [0.0, 0.0, 10.0],
+            100.0,
+            std::f64::consts::FRAC_PI_2,
+            ViewProjection::Perspective,
+        );
         assert_eq!(v.ground_centre(), None);
         assert!(v.contains_point([0.0, 0.0, 20.0]) && !v.contains_point([0.0, 0.0, 0.0]));
+    }
+
+    /// An orthographic camera at (0, 0, 10) looking straight down, seeing
+    /// x and y in -20..20 on a 100-pixel square viewport, reversed depth
+    /// from 0 (z = 10) to 20 (z = -10).
+    fn ortho_down_view() -> View {
+        // clip = (x / 20, y / 20, 1 - (10 - z) / 20, 1).
+        let m = [
+            [0.05, 0.0, 0.0, 0.0],
+            [0.0, 0.05, 0.0, 0.0],
+            [0.0, 0.0, 0.05, 0.0],
+            [0.0, 0.0, 0.5, 1.0],
+        ];
+        View::from_view_proj(
+            m,
+            [0.0, 0.0, 10.0],
+            100.0,
+            std::f64::consts::FRAC_PI_2,
+            ViewProjection::Orthographic,
+        )
+    }
+
+    #[test]
+    fn orthographic_scale_is_constant() {
+        let v = ortho_down_view();
+        assert!(v.is_orthographic() && !down_view().is_orthographic());
+        // 40 cells over 100 px.
+        for d in [0.1, 1.0, 10.0, 1e6] {
+            assert!((v.px_per_cell(d) - 2.5).abs() < 1e-12, "{d}");
+        }
+        // px_per_rad is 50, so the same scale in perspective is at 20.
+        assert!((v.scale_distance().unwrap() - 20.0).abs() < 1e-9);
+        assert_eq!(down_view().scale_distance(), None);
+        let (n, f) = v.distance_range(&cube([15.0, 3.0, 0.0], 1.0));
+        assert!((n - 20.0).abs() < 1e-9 && (f - 20.0).abs() < 1e-9);
+        assert_eq!(v.viewport, [100.0, 100.0]);
+        let c = v.ground_centre().unwrap();
+        assert!(c.iter().all(|x| x.abs() < 1e-12), "{c:?}");
+        // Straight down, wherever the point is.
+        assert!((v.sight_cos([15.0, -12.0, 3.0]) - 1.0).abs() < 1e-12);
+        assert!((down_view().sight_cos([10.0, 0.0, 0.0]) - 10.0 / 200f64.sqrt()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn orthographic_frustum_has_parallel_sides() {
+        let v = ortho_down_view();
+        // The same footprint at the ground and 9 cells up.
+        for z in [0.0, 9.0] {
+            assert_eq!(v.classify(&cube([0.0, 0.0, z], 0.5)), Visibility::Inside);
+            assert_eq!(v.classify(&cube([20.0, 0.0, z], 0.5)), Visibility::Partial);
+            assert_eq!(v.classify(&cube([21.0, 0.0, z], 0.4)), Visibility::Outside);
+        }
+        // Above the eye's near plane and below the far one.
+        assert_eq!(
+            v.classify(&cube([0.0, 0.0, 12.0], 1.0)),
+            Visibility::Outside
+        );
+        assert_eq!(
+            v.classify(&cube([0.0, 0.0, -12.0], 1.0)),
+            Visibility::Outside
+        );
     }
 
     #[test]
