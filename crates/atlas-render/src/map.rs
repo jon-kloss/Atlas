@@ -789,7 +789,12 @@ impl MapRenderer {
                     &crate::labels::FontMeasure,
                     budget,
                 );
-                crate::labels::to_text_items(placed, text_scale, &mut labels.items);
+                crate::labels::to_text_items(
+                    placed,
+                    text_scale,
+                    self.renderer.theme(),
+                    &mut labels.items,
+                );
                 labels.stats = labels.labeler.stats();
                 if let Some(until) = labels.stats.fading_until {
                     self.animations.register(crate::labels::LABEL_FADE, until);
