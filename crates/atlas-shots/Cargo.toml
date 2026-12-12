@@ -1,0 +1,23 @@
+[package]
+name = "atlas-shots"
+description = "Map screenshot suite (#203): fixed scenes drawn offscreen by the real renderer, compared with committed reference images, and a gallery."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "atlas-shots"
+path = "src/main.rs"
+
+# Test tooling, desktop only: never part of the WebAssembly build.
+[dependencies]
+atlas-layout = { path = "../atlas-layout" }
+atlas-render = { path = "../atlas-render" }
+atlas-scene = { path = "../atlas-scene" }
+glam = "0.34.3"
+png = "0.18.1"
+
+[lints]
+workspace = true
