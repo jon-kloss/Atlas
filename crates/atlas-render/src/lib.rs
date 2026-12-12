@@ -54,9 +54,10 @@ pub use instance::{
 pub use map::{MapFrameStats, MapRenderer, view_of};
 pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
-    AcquiredSurface, BufferId, BuildingBatch, FrameSkip, FrameStats, PhysicalSize, PresentFrame,
-    PresentModePref, RenderError, RenderTarget, RenderWindow, Renderer, RendererOptions,
-    SurfaceLink,
+    AcquiredSurface, AntiAliasing, BufferId, BuildingBatch, FrameSkip, FrameStats, HDR_FORMAT,
+    KNEE, MSAA_SAMPLES, PhysicalSize, PresentFrame, PresentModePref, RenderCaps, RenderError,
+    RenderQuality, RenderTarget, RenderWindow, Renderer, RendererOptions, SurfaceLink, ToneMap,
+    target_bytes, tone_map,
 };
 pub use surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 pub use text::{FontFace, TextAlign, TextAnchor, TextItem};

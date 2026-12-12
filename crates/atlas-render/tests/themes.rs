@@ -197,7 +197,11 @@ fn scene_of(r: &mut Renderer, shape: Shape) -> Scene {
 fn shoot(r: &mut Renderer, camera: &MapCamera, scene: &Scene) -> Shot {
     let stats = r.render(camera, &scene.batches);
     assert_eq!(stats.skipped, None);
-    assert_eq!(stats.draw_calls, 3, "ground, plate, building");
+    assert_eq!(
+        stats.draw_calls - stats.post_draw_calls,
+        3,
+        "ground, plate, building"
+    );
     Shot {
         pixels: r.read_pixels().expect("read back"),
     }

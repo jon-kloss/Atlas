@@ -95,12 +95,12 @@ fn scene_plus_text_stays_within_200_draws() {
             stats.draw_calls
         );
         assert!(
-            frame.selection.draw_calls <= caps.draw_calls - 2,
+            frame.selection.draw_calls + stats.post_draw_calls <= caps.draw_calls - 2,
             "pose {i}: selection left no room for text"
         );
         assert_eq!(
             stats.draw_calls,
-            frame.selection.draw_calls + stats.text_draw_calls,
+            frame.selection.draw_calls + stats.text_draw_calls + stats.post_draw_calls,
             "pose {i}"
         );
         assert!(stats.instances <= caps.instances, "pose {i}");

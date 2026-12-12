@@ -9,8 +9,11 @@
 //! - `timing`: GPU timestamp queries.
 //! - `floors`: the floor table texture the facade floors read (#107).
 //! - `mesh`: the shape meshes in one vertex and index buffer.
+//! - `quality`: [`RenderCaps`], [`RenderQuality`] and the tone-map curve
+//!   (#113).
 //! - `passes::scene`: the map pass, its pipelines and uniforms.
-//! - `passes::text`: the text pass over the scene (#110).
+//! - `passes::post`: the tone map from the HDR scene target (#113).
+//! - `passes::text`: the text pass over the output (#110).
 
 mod buffers;
 mod device;
@@ -18,6 +21,7 @@ mod floors;
 mod frame;
 mod mesh;
 mod passes;
+mod quality;
 mod target;
 mod timing;
 
@@ -28,12 +32,17 @@ use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 pub use buffers::BufferId;
 pub(crate) use frame::Stopwatch;
 pub use frame::{BuildingBatch, FrameSkip, FrameStats};
+pub use quality::{
+    AntiAliasing, HDR_FORMAT, KNEE, MSAA_SAMPLES, RenderCaps, RenderQuality, ToneMap, target_bytes,
+    tone_map,
+};
 pub use target::{AcquiredSurface, PresentFrame, RenderTarget, SurfaceLink};
 
 use buffers::InstanceBuffer;
+use passes::post::PostPass;
 use passes::scene::ScenePass;
 use passes::text::TextPass;
-use target::Target;
+use target::{SceneTargets, Target};
 use timing::GpuTimer;
 
 /// Anything the renderer can draw into: a Tauri window, a winit window, or
@@ -105,6 +114,9 @@ pub struct RendererOptions {
     /// [`Renderer::gpu_timing_supported`]). Read with
     /// [`Renderer::finish_frame`]. Off by default.
     pub gpu_timing: bool,
+    /// HDR and anti-aliasing (#113), reduced to what the adapter offers.
+    /// Default [`RenderQuality::HIGH`].
+    pub quality: RenderQuality,
 }
 
 impl Default for RendererOptions {
@@ -114,6 +126,7 @@ impl Default for RendererOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             backends: wgpu::Backends::all(),
             gpu_timing: false,
+            quality: RenderQuality::HIGH,
         }
     }
 }
@@ -187,14 +200,23 @@ pub struct Renderer {
     alpha_mode: Option<wgpu::CompositeAlphaMode>,
     /// The format pipelines render into (the sRGB view of the surface).
     color_format: wgpu::TextureFormat,
-    depth_view: wgpu::TextureView,
+    /// What the adapter offers (#113).
+    caps: RenderCaps,
+    /// The quality drawn: the requested one reduced to `caps`.
+    quality: RenderQuality,
+    /// Depth, multisampled colour and the HDR texture, as `quality` needs.
+    scene_targets: SceneTargets,
     /// The map pass: pipelines, uniforms, mesh.
     scene: ScenePass,
+    /// The tone map, with HDR only.
+    post: Option<PostPass>,
     /// The text pass, created with the first text to draw.
     text: Option<TextPass>,
     /// The text set by [`Renderer::draw_text`], laid out.
     placed_text: crate::text::PlacedText,
     text_scale: f32,
+    /// The output has no sRGB view: whoever writes it last (the tone-map
+    /// pass with HDR, else the scene shader) encodes sRGB, and so does text.
     encode_srgb: bool,
     buffers: Vec<Option<InstanceBuffer>>,
     /// Bumped on every upload so a stale [`BufferId`] never names a reused slot.
@@ -263,6 +285,44 @@ impl Renderer {
     #[must_use]
     pub fn color_format(&self) -> wgpu::TextureFormat {
         self.color_format
+    }
+
+    /// What the adapter offers: HDR and MSAA support, probed at start-up.
+    #[must_use]
+    pub fn caps(&self) -> RenderCaps {
+        self.caps
+    }
+
+    /// The quality frames are drawn at: the requested one reduced to
+    /// [`Renderer::caps`].
+    #[must_use]
+    pub fn quality(&self) -> RenderQuality {
+        self.quality
+    }
+
+    /// Asks for another quality from the next frame on and returns the one
+    /// actually used (reduced to [`Renderer::caps`]). A change rebuilds the
+    /// scene targets and pipelines, so it is for settings, not per frame.
+    /// Mark the view dirty so the next frame is drawn.
+    pub fn set_quality(&mut self, requested: RenderQuality) -> RenderQuality {
+        let quality = requested.clamp(self.caps);
+        if quality != self.quality {
+            self.quality = quality;
+            self.scene
+                .rebuild(&self.device, self.scene_format(), quality.samples());
+            self.recreate_scene_targets();
+        }
+        quality
+    }
+
+    /// The colour format the scene pass draws into: the HDR format, or the
+    /// output format when HDR is off.
+    fn scene_format(&self) -> wgpu::TextureFormat {
+        if self.quality.hdr {
+            HDR_FORMAT
+        } else {
+            self.color_format
+        }
     }
 
     /// Lens blend factor: 0.0 draws set `a` of every instance, 1.0 set `b`.

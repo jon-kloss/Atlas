@@ -470,13 +470,13 @@ impl MapRenderer {
         let selection = match &self.snapshot {
             Some(s) => {
                 let view = view_of(camera);
-                // Text draws come out of the same 200 (decision 0004):
-                // selection gets what the text pass leaves.
+                // Text and tone-map draws come out of the same 200
+                // (decision 0004): selection gets what they leave.
                 let caps = Caps {
                     draw_calls: self
                         .caps
                         .draw_calls
-                        .saturating_sub(self.renderer.text_draw_calls()),
+                        .saturating_sub(self.renderer.reserved_draw_calls()),
                     ..self.caps
                 };
                 let sel = select(&s.data, &view, caps, &self.lod, self.previous.as_ref());
@@ -520,7 +520,7 @@ impl MapRenderer {
         };
         self.pending = selection;
         self.prepared = Some(self.version);
-        self.prepared_text_draws = self.renderer.text_draw_calls();
+        self.prepared_text_draws = self.renderer.reserved_draw_calls();
         self.select_ms = clock.ms();
         self.select_ms
     }
@@ -533,7 +533,7 @@ impl MapRenderer {
 
     fn ensure_prepared(&mut self, camera: &MapCamera) {
         if self.prepared != Some(self.version)
-            || self.prepared_text_draws != self.renderer.text_draw_calls()
+            || self.prepared_text_draws != self.renderer.reserved_draw_calls()
         {
             self.prepare(camera);
         }
