@@ -40,8 +40,10 @@ pub mod building_flags {
 /// hatched roof bit and the badge bits ([`building_flags`], built with
 /// [`BuildingInstance::flags_for`]). The mesh is chosen per batch
 /// ([`BuildingBatch::shape`](crate::BuildingBatch::shape)), not from these
-/// bits. `strip` is the offset of the building's floor strip (#107) and `id`
-/// its pick id (#109); neither is read by the shader yet. Pick id 0
+/// bits. `strip` is the building's floor strip reference
+/// (`offset << 8 | count`, `atlas_scene::floors`; 0 for a plain facade),
+/// which the fragment shader reads facade floors from (#107), and `id`
+/// its pick id (#109, not read by the shader yet). Pick id 0
 /// means "nothing": callers store a file index plus one. The pick id is an
 /// explicit field because WebGL2 emulates a non-zero first instance, so
 /// `instance_index` is not reliable there.

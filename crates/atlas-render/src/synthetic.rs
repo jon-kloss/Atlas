@@ -91,3 +91,106 @@ pub fn synthetic_scene(buildings: u32, seed: u64) -> SyntheticScene {
         build_ms,
     }
 }
+
+/// Seeded stand-in symbols for every source-like building of `scene`
+/// (towers, test towers, halls, drums), stored in a floor table and sent
+/// through the worker, so the viewer shows facade floors (#107) before real
+/// symbols are wired in. Every seventh file with floors has one lit band.
+/// Returns the worker's batches to apply after the build's. Deterministic
+/// for a seed. Files past what the table can hold keep a plain facade.
+#[must_use]
+pub fn synthetic_floors(scene: &mut SyntheticScene, seed: u64) -> Vec<DiffBatch> {
+    use atlas_scene::{FloorTable, Shape, SymbolIn};
+    let mut table = FloorTable::new();
+    let mut strips = Vec::new();
+    let mut symbols = Vec::new();
+    for (i, f) in scene.source.files.iter().enumerate() {
+        if !matches!(
+            f.shape,
+            Shape::Tower | Shape::TestTower | Shape::Hall | Shape::Drum
+        ) {
+            continue;
+        }
+        let mut rng = Mix(seed ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        if rng.below(6) == 0 {
+            continue; // no symbols: a plain facade
+        }
+        symbols.clear();
+        let mut line = 1 + rng.below(12) as u32;
+        for _ in 0..2 + rng.below(14) {
+            let start = line;
+            if rng.below(4) == 0 {
+                // A class with a few methods.
+                let class = symbols.len() as u32;
+                let mut end = start;
+                let mut members = Vec::new();
+                for _ in 0..1 + rng.below(5) {
+                    let s = end + 1 + rng.below(2) as u32;
+                    end = s + 2 + rng.below(30) as u32;
+                    members.push((s, end));
+                }
+                end += 1;
+                symbols.push(SymbolIn {
+                    node: f.node,
+                    start_line: start,
+                    end_line: end,
+                    parent_class: None,
+                });
+                for (s, e) in members {
+                    symbols.push(SymbolIn {
+                        node: f.node,
+                        start_line: s,
+                        end_line: e,
+                        parent_class: Some(class),
+                    });
+                }
+                line = end + 1;
+            } else {
+                let end = start + 2 + rng.below(60) as u32;
+                symbols.push(SymbolIn {
+                    node: f.node,
+                    start_line: start,
+                    end_line: end,
+                    parent_class: None,
+                });
+                line = end + 1;
+            }
+            line += rng.below(8) as u32;
+        }
+        let Ok(strip) = table.insert(i as u32, &symbols, line) else {
+            break; // table full
+        };
+        if strip != 0 {
+            if strips.len() % 7 == 3 {
+                let lit = rng.below(u64::from(strip & 0xFF)) as u32;
+                let _ = table.set_lit(i as u32, &[lit]);
+            }
+            strips.push((i as u32, strip));
+        }
+    }
+    scene.worker.handle(
+        SceneMsg::Floors {
+            offset: 0,
+            words: table.words().into(),
+            strips,
+        },
+        0,
+    )
+}
+
+/// splitmix64: a small seeded generator for the stand-in symbols.
+struct Mix(u64);
+
+impl Mix {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        if n == 0 { 0 } else { self.next() % n }
+    }
+}
