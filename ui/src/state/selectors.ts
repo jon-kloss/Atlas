@@ -52,6 +52,7 @@ const pick = {
   layoutGeneration: field("layoutGeneration"),
   liveUpdates: field("liveUpdates"),
   diskChange: field("diskChange"),
+  frameRate: field("frameRate"),
   seq: field("seq"),
 };
 
@@ -95,6 +96,9 @@ export const useLiveUpdates = (store: AtlasStore = atlasStore): LiveUpdates =>
  */
 export const useDiskChange = (store: AtlasStore = atlasStore): DiskChange =>
   useStore(store, pick.diskChange);
+/** The map's frame rate, once a second, only with `--show-frame-rate` (#136). */
+export const useFrameRate = (store: AtlasStore = atlasStore): number | null =>
+  useStore(store, pick.frameRate) ?? null;
 /** The `seq` of the last event in the mirror. */
 export const useSeq = (store: AtlasStore = atlasStore): number => useStore(store, pick.seq);
 export const useConnection = (store: AtlasStore = atlasStore): Connection =>

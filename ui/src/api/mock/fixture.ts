@@ -11,7 +11,33 @@ export interface Scenario {
   script: Envelope[];
   /** The nodes `select` accepts. */
   nodes: NodeRef[];
+  /** How many files `listParseProblems` names (made up, in path order). */
+  problems?: number;
 }
+
+/** The i-th made-up file with a parse problem (ids start at 0x1000). */
+export function problemNode(i: number): NodeRef {
+  const path = `src/mod${String(i % 97).padStart(2, "0")}/file-${String(i).padStart(5, "0")}.rs`;
+  return {
+    id: (0x1000 + i).toString(16).padStart(16, "0"),
+    kind: "file",
+    name: `file-${String(i).padStart(5, "0")}.rs`,
+    path,
+  };
+}
+
+/** The made-up file a problem row's id names, if it is one. */
+export function problemNodeOf(id: string): NodeRef | undefined {
+  const i = Number.parseInt(id, 16) - 0x1000;
+  return /^[0-9a-f]{16}$/.test(id) && i >= 0 && i < 1_000_000 ? problemNode(i) : undefined;
+}
+
+const repo = (name: string, git: "none" | "shallow" | "full" = "full") => ({
+  name,
+  branch: git === "none" ? null : "main",
+  rootLabel: `~/src/${name}`,
+  git,
+});
 
 const file = (n: number, name: string, path: string): NodeRef => ({
   id: n.toString(16).padStart(16, "0"),
@@ -51,7 +77,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 5,
-      repo: { name: "small", branch: "main", rootLabel: "~/src/small" },
+      repo: { name: "small", branch: "main", rootLabel: "~/src/small", git: "full" },
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
     },
     script: [
@@ -68,7 +94,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
-      repo: { name: "small", branch: "main", rootLabel: "~/src/small" },
+      repo: { name: "small", branch: "main", rootLabel: "~/src/small", git: "full" },
       index: { ...INDEXING },
     },
     script: [
@@ -84,6 +110,78 @@ export const scenarios: Record<string, Scenario> = {
         },
       },
     ],
+    nodes: SMALL_NODES,
+  },
+  // The index states of SDD 17.3 that have a screen (#136).
+  updating: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "updating", done: 120 },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+  },
+  problems: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120, parseProblems: 5 },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    problems: 5,
+  },
+  // A list long enough to need windowing.
+  "problems-many": {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      repo: repo("big"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 80_000, parseProblems: 50_000 },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    problems: 50_000,
+  },
+  error: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      repo: repo("small"),
+      index: {
+        ...EMPTY_SNAPSHOT.index,
+        phase: "error",
+        error: {
+          message: "the index could not be written: the cache folder is read-only",
+          logPath: "~/.cache/atlas/logs/index.log",
+        },
+      },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+  },
+  nogit: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      repo: repo("plain", "none"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 12 },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+  },
+  lowpower: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      lowPower: true,
+    },
+    script: [],
     nodes: SMALL_NODES,
   },
   // No repository is open: like Rust, everything works but `select`.

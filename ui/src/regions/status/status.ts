@@ -1,0 +1,122 @@
+// What the status area says, as pure functions of the mirrored state (#136,
+// SDD 17.1 and 17.3). No React, so Node's test runner loads it directly.
+// Strings come from strings.ts; repository text is never built in here.
+
+import type { IndexStage, IndexState, RepoInfo } from "../../api/bindings.ts";
+import { statusStrings as t } from "../../strings.ts";
+
+/** A number with thousands separators, the same on every machine. */
+export function formatCount(n: number): string {
+  return Math.trunc(n).toLocaleString("en-US");
+}
+
+export type StatusKind = "none" | "indexing" | "ready" | "updating" | "error";
+
+export interface StatusLine {
+  kind: StatusKind;
+  /** The visible text. */
+  text: string;
+  /**
+   * What a screen reader hears. It changes only when the phase or the stage
+   * does, so a count that moves ten times a second says nothing new.
+   */
+  announce: string;
+}
+
+/** The on-screen name of a stage (SDD 18.2). */
+export function stageName(stage: IndexStage): string {
+  return t.stage[stage];
+}
+
+export function statusLine(index: IndexState, repo: RepoInfo | null): StatusLine {
+  switch (index.phase) {
+    case "noRepo":
+      return { kind: "none", text: repo ? t.indexing : t.noRepository, announce: "" };
+    case "indexing": {
+      const stage = index.stage;
+      if (stage == null) return { kind: "indexing", text: t.indexing, announce: t.indexing };
+      const name = stageName(stage);
+      const announce = t.indexingStage(name);
+      const done = formatCount(index.done);
+      const text =
+        index.total != null
+          ? t.indexingCount(name, done, formatCount(index.total))
+          : index.done > 0
+            ? t.indexingDone(name, done)
+            : announce;
+      return { kind: "indexing", text, announce };
+    }
+    case "ready": {
+      // Ready ends with the file count in `done`; a state with none says Ready.
+      const text = index.done > 0 ? t.ready(formatCount(index.done), index.done) : t.readyEmpty;
+      return { kind: "ready", text, announce: t.readyEmpty };
+    }
+    case "updating":
+      return { kind: "updating", text: t.updating, announce: t.updating };
+    case "error":
+      return { kind: "error", text: t.indexError, announce: t.indexError };
+  }
+}
+
+/** "12 parse problems", or `null` when there are none. */
+export function problemsLabel(count: number): string | null {
+  return count > 0 ? t.problemCount(formatCount(count), count) : null;
+}
+
+/** "60 fps", from the meter's value. */
+export function frameRateLabel(fps: number): string {
+  return t.frameRate(Math.round(fps));
+}
+
+export type NoticeId = "not-git" | "low-power" | "index-error";
+
+/**
+ * The notices to show now, in order. `not-git` waits for the index to leave
+ * its first phase: Rust says what Git found a moment after it opens the
+ * folder, and until then the default would read as "not a repository".
+ */
+export function activeNotices(
+  index: IndexState,
+  repo: RepoInfo | null,
+  lowPower: boolean,
+): NoticeId[] {
+  const out: NoticeId[] = [];
+  if (index.phase === "error") out.push("index-error");
+  if (repo != null && repo.git === "none" && index.phase !== "indexing" && index.phase !== "noRepo") {
+    out.push("not-git");
+  }
+  if (lowPower) out.push("low-power");
+  return out;
+}
+
+/** Rows to draw for a list of `total` rows of `rowHeight` pixels. */
+export interface Window {
+  /** First row to draw. */
+  first: number;
+  /** One past the last row to draw. */
+  end: number;
+  /** Pixels above the first drawn row. */
+  offset: number;
+  /** Pixels the whole list takes. */
+  height: number;
+}
+
+/**
+ * The rows visible in a viewport of `viewport` pixels scrolled by `scrollTop`,
+ * with `overscan` extra rows each side. At most `viewport / rowHeight + 2 *
+ * overscan + 1` rows, whatever `total` is.
+ */
+export function visibleWindow(
+  total: number,
+  scrollTop: number,
+  viewport: number,
+  rowHeight: number,
+  overscan = 4,
+): Window {
+  const height = total * rowHeight;
+  if (total <= 0 || rowHeight <= 0 || viewport <= 0) return { first: 0, end: 0, offset: 0, height };
+  const top = Math.min(Math.max(scrollTop, 0), Math.max(height - viewport, 0));
+  const first = Math.max(Math.floor(top / rowHeight) - overscan, 0);
+  const end = Math.min(Math.ceil((top + viewport) / rowHeight) + overscan, total);
+  return { first, end, offset: first * rowHeight, height };
+}

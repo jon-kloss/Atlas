@@ -159,7 +159,12 @@ export type ApiEvent =
 /**  Live updates started, or stopped with a reason (#141). */
 { type: "liveUpdatesChanged"; liveUpdates: LiveUpdates } | 
 /**  A file open in the code panel changed on disk, not by Atlas (#142). */
-{ type: "fileChangedOnDisk"; diskChange: DiskChange };
+{ type: "fileChangedOnDisk"; diskChange: DiskChange } | 
+/**
+ *  The map's frame rate, at most once a second, and only when the app
+ *  started with `--show-frame-rate` (#136). `None` clears it.
+ */
+{ type: "frameStats"; fps?: number | null };
 
 /**  Metadata of a `Bytes` frame. */
 export type BytesMeta = {
@@ -292,6 +297,15 @@ export type FileMeta = {
 	 */
 	diskHash: string,
 };
+
+/**  What Atlas found when it looked for Git history. */
+export type GitState = 
+/**  Not a Git repository, or Git could not be read. */
+"none" | 
+/**  A shallow clone: history is cut off. */
+"shallow" | 
+/**  A Git repository with its full history. */
+"full";
 
 /**  Why indexing stopped. */
 export type IndexError = {
@@ -455,6 +469,11 @@ export type RepoInfo = {
 	 *  Never written to logs or reports (it can hold the user's home).
 	 */
 	rootLabel: string,
+	/**
+	 *  Whether the folder is a Git repository and how much history it has
+	 *  (SDD 17.3 "Not a git repo", "Shallow clone", #136).
+	 */
+	git: GitState,
 };
 
 /**  What a save did. */
@@ -512,6 +531,11 @@ export type Snapshot = {
 	 *  camera frames the rest.
 	 */
 	insets: MapInsets,
+	/**
+	 *  Frames per second the map draws, measured over the last second.
+	 *  `None` unless the app started with `--show-frame-rate` (#136).
+	 */
+	frameRate?: number | null,
 };
 
 /**  Metadata of a `Spans` frame. */

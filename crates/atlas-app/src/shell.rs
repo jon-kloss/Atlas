@@ -1676,6 +1676,7 @@ impl MainThreadState {
             span.skipped = stats.skipped.map(|k| skip_name(k).to_owned());
         }
         if stats.skipped.is_none() {
+            self.frame_rate_tick(self.now_ms());
             self.frames.fetch_add(1, Ordering::Relaxed);
         }
         self.frame_log.note_frame(
