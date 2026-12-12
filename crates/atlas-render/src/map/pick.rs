@@ -347,15 +347,19 @@ impl MapRenderer {
     /// two loop turns later, and names what the last drawn frame showed.
     /// Asked before a frame of the current scene version was drawn, it is
     /// drawn after the next frame, and [`MapRenderer::needs_frame`] asks
-    /// for that frame. Hover requests coalesce: only the newest
-    /// is answered. Clicks are never dropped. Never waits for the GPU.
+    /// for that frame. Hover requests coalesce: a hover still waiting for
+    /// a read-back slot is replaced by a newer one, and a hover answer is
+    /// dropped when a newer hover's answer arrives with it or before it, so
+    /// answers come in request order and keep coming while the pointer
+    /// moves every frame (each names its own token). Clicks are never
+    /// dropped. Never waits for the GPU.
     pub fn pick(&mut self, px: (u32, u32), mode: PickMode, token: u64) {
         let current = matches!(self.picks.drawn, Some((_, v)) if v == self.version)
             && self.previous.is_some();
         if current {
             self.issue_pick(px, mode, token);
         } else if self.snapshot.is_none() {
-            self.picks.ready.push((token, PickResult::Ground));
+            self.answer_now(token, mode, PickResult::Ground);
         } else {
             if mode == PickMode::Hover {
                 self.picks.deferred.retain(|d| d.mode != PickMode::Hover);
@@ -376,7 +380,9 @@ impl MapRenderer {
             };
             let f = self.picks.in_flight.remove(at);
             if f.mode == PickMode::Hover {
-                // Older hovers were coalesced away in the renderer.
+                // Older hovers are superseded by this answer: their own
+                // answers, if any come, are dropped. This is also what
+                // removes hovers the renderer replaced before drawing them.
                 self.picks
                     .in_flight
                     .retain(|p| p.mode != PickMode::Hover || p.id > id);
@@ -501,16 +507,27 @@ impl MapRenderer {
             .extend(deferred.into_iter().map(|d| (d.token, PickResult::Ground)));
     }
 
+    /// Answers a pick without GPU work. A hover answered now supersedes
+    /// every older hover in flight: they are dropped, so none can be
+    /// delivered after it or stay pending with no newer answer to clear it
+    /// (#276).
+    fn answer_now(&mut self, token: u64, mode: PickMode, result: PickResult) {
+        if mode == PickMode::Hover {
+            self.picks.in_flight.retain(|p| p.mode != PickMode::Hover);
+        }
+        self.picks.ready.push((token, result));
+    }
+
     fn issue_pick(&mut self, px: (u32, u32), mode: PickMode, token: u64) {
         let (Some((camera, _)), Some(snapshot), Some(sel)) =
             (self.picks.drawn, &self.snapshot, &self.previous)
         else {
-            self.picks.ready.push((token, PickResult::Ground));
+            self.answer_now(token, mode, PickResult::Ground);
             return;
         };
         if f64::from(px.0) >= camera.viewport.x || f64::from(px.1) >= camera.viewport.y {
             // Off the map: nothing, whatever the ray would meet.
-            self.picks.ready.push((token, PickResult::Ground));
+            self.answer_now(token, mode, PickResult::Ground);
             return;
         }
         let data = snapshot.data.clone();
@@ -560,10 +577,12 @@ impl MapRenderer {
                 .collect();
         let id = self.picks.next_id;
         self.picks.next_id += 1;
-        if mode == PickMode::Hover {
-            // Only the newest hover is answered.
-            self.picks.in_flight.retain(|p| p.mode != PickMode::Hover);
-        }
+        // Older hovers stay in flight: dropping them here would discard
+        // every answer while the pointer moves each frame, as a new hover
+        // is asked before the last one is read back (#276). An older hover
+        // is dropped in `picked` once a newer one is answered by the GPU,
+        // in `answer_now` when a newer one is answered without it, and in
+        // the renderer while it still waits for a slot.
         self.picks.in_flight.push(InFlight {
             id,
             px,
