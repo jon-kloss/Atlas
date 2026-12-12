@@ -120,16 +120,22 @@ fn dump_of(root: &Path, threads: usize, batch: usize) -> String {
 /// Lines that differ by platform: the symlink exists only on Unix, and the
 /// commit id depends on the tree, which holds the symlink.
 fn portable(dump: &str) -> String {
-    dump.lines()
-        .filter(|l| {
-            cfg!(unix)
-                || (!l.contains("path=\"link.rs\"") && !l.starts_with("meta last_indexed_commit"))
-        })
-        .fold(String::new(), |mut s, l| {
-            s.push_str(l);
-            s.push('\n');
-            s
-        })
+    let mut out = String::new();
+    let mut skipping = false;
+    for l in dump.lines() {
+        if cfg!(windows) {
+            if l.starts_with("node ") {
+                skipping = l.contains("path=\"link.rs\"");
+            }
+            // A node's metrics line belongs to its node.
+            if skipping || l.starts_with("meta last_indexed_commit") {
+                continue;
+            }
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
 }
 
 macro_rules! need_git {
@@ -470,4 +476,34 @@ fn source_spawns_no_process() {
             assert!(!text.contains(needle), "{needle} in the driver source");
         }
     }
+}
+
+/// A rerun cancelled after its first batch leaves the files it did not
+/// reach as the last full run stored them.
+#[test]
+fn cancelled_rerun_keeps_previous_parse_results() {
+    need_git!();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = make_fixture(tmp.path(), true);
+    let mut store = Store::in_memory().unwrap();
+    run(&root, &mut store, 2, 100);
+    let before = dump_string(&store).unwrap();
+    let cancel = AtomicBool::new(false);
+    let opts = IndexOptions {
+        threads: 2,
+        batch_files: 1,
+        ..IndexOptions::new(&root)
+    };
+    let r = index_cold(
+        &opts,
+        &mut store,
+        &|e| {
+            if matches!(e, IndexEvent::SymbolsReady { .. }) {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        },
+        &cancel,
+    );
+    assert!(is_cancelled(&r.expect_err("cancelled")));
+    assert_eq!(before, dump_string(&store).unwrap());
 }

@@ -120,7 +120,8 @@ fn main() -> ExitCode {
             .map_err(atlas_core::AtlasError::from)
             .and_then(|f| {
                 let mut w = std::io::BufWriter::new(f);
-                dump_graph(&store, &mut w)
+                dump_graph(&store, &mut w)?;
+                std::io::Write::flush(&mut w).map_err(atlas_core::AtlasError::from)
             });
         if let Err(e) = written {
             eprintln!("dump: {e}");

@@ -14,7 +14,7 @@
 //! file order before any id is given out, so thread timing never changes
 //! the stored graph.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use atlas_core::identity::{
     Known, KnownContainer, Seen, SeenContainer, assign_containers, assign_files, assign_symbols,
 };
-use atlas_core::{AtlasError, MetricKey, NodeId, NodeKind, RepoPath, Result};
+use atlas_core::{AtlasError, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, Result, Subkind};
 use atlas_git::{FirstCommits, GitRepo, NO_COMMIT_TIME};
 use atlas_graph::schema::meta_key;
 use atlas_graph::{NodeRow, Store};
@@ -45,6 +45,14 @@ pub const BATCH_FILES: usize = 2_000;
 /// `index.on_demand_files` in `atlas.toml` says otherwise. M1 still parses
 /// everything and only reports the crossing.
 pub const VERY_LARGE_FILES: u64 = 200_000;
+
+/// Flags only the parse stage sets.
+const PARSE_FLAGS: NodeFlags = NodeFlags(
+    NodeFlags::TEST.0
+        | NodeFlags::PARSE_ERRORS.0
+        | NodeFlags::VERY_LARGE.0
+        | NodeFlags::NOT_PARSED.0,
+);
 
 /// The message of the error returned when `cancel` was set.
 pub const CANCELLED: &str = "cancelled";
@@ -292,8 +300,15 @@ fn run(
     let known_files = store.known_files()?;
     let mut taken: HashSet<NodeId> = HashSet::new();
     let mut known_containers = Vec::new();
+    // Parse-derived fields of stored files, kept by stage 1 for files the
+    // parse stage will redo, so a cancelled rerun never leaves walk-only
+    // values beside the previous run's symbols.
+    let mut stored_files: HashMap<NodeId, (Subkind, NodeFlags)> = HashMap::new();
     store.for_each_node(&[], |n| {
         taken.insert(n.id);
+        if n.kind == NodeKind::File {
+            stored_files.insert(n.id, (n.subkind, n.flags));
+        }
         if matches!(n.kind, NodeKind::Unit | NodeKind::Module) {
             known_containers.push(KnownContainer {
                 id: n.id,
@@ -382,11 +397,28 @@ fn run(
     let mut file_rows = Vec::with_capacity(files.len());
     let mut metrics = Vec::with_capacity(files.len() * 4);
     let mut stale_symbols = Vec::new();
+    let mut stage1_rows = Vec::new();
     for (i, f) in files.iter().enumerate() {
         let id = fa.ids[i];
         let parent = parent_id(tree.file_parent[i], unit_ids, module_ids);
-        file_rows.push(file_row(id, parent, &paths[i], f, parse_flags[i], &queries));
-        walk_metrics(id, f, &mut metrics);
+        let row = file_row(id, parent, &paths[i], f, parse_flags[i], &queries);
+        match stored_files.get(&id) {
+            Some(&(subkind, flags)) if parse_flags[i] => {
+                // Parsed again below: keep what the last parse learned until
+                // then, and its metrics.
+                let mut kept = row.clone();
+                kept.subkind = subkind;
+                kept.flags = row
+                    .flags
+                    .union(NodeFlags(flags.bits() & PARSE_FLAGS.bits()));
+                stage1_rows.push(kept);
+            }
+            _ => {
+                stage1_rows.push(row.clone());
+                walk_metrics(id, f, &mut metrics);
+            }
+        }
+        file_rows.push(row);
         if !parse_flags[i] && known_set.contains(&id) {
             stale_symbols.push(id);
         }
@@ -406,14 +438,21 @@ fn run(
             tx.delete_symbols_of(*id)?;
         }
         tx.upsert_nodes(&container_rows)?;
-        tx.upsert_nodes(&file_rows)?;
+        tx.upsert_nodes(&stage1_rows)?;
         tx.add_aliases(&aliases)?;
         tx.set_metrics(&metrics)?;
         tx.set_meta(meta_key::REPO_ID, &repo_id)?;
         tx.set_meta(meta_key::ROOT, &root_text)?;
         tx.set_meta(meta_key::ATLAS_VERSION, atlas_core::VERSION)
     })?;
-    drop((container_rows, metrics, stale_symbols, aliases));
+    drop((
+        container_rows,
+        metrics,
+        stale_symbols,
+        aliases,
+        stage1_rows,
+        stored_files,
+    ));
     events(IndexEvent::Progress {
         stage: Stage::Write,
         done: sum.files,
@@ -505,7 +544,10 @@ impl Stages<'_> {
                 Some(repo) if has_head => {
                     events(IndexEvent::StageStarted(Stage::History));
                     git_pending = true;
-                    let (abort, commits, threads) = (&abort, &commits, self.threads);
+                    // Parsing runs at the same time: the history walk gets
+                    // half the budget so both together stay near it (SDD 18.6).
+                    let threads = (self.threads / 2).max(1);
+                    let (abort, commits) = (&abort, &commits);
                     s.spawn(move || {
                         let r = atlas_git::first_commit_times_threads(
                             repo,
@@ -541,6 +583,9 @@ impl Stages<'_> {
                 abort.store(true, Ordering::Relaxed);
             }
             let parsed = parse.join();
+            if !matches!(parsed, Ok(Ok(()))) {
+                abort.store(true, Ordering::Relaxed);
+            }
             out?;
             match parsed {
                 Ok(r) => r.map_err(AtlasError::Parse)?,
