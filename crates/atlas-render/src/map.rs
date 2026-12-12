@@ -13,8 +13,9 @@
 
 use atlas_scene::record::{BLOCK_RECORD_BYTES, BUILDING_RECORD_BYTES, LENS_ENTRY_BYTES};
 use atlas_scene::{
-    ARRAY_COUNT, ApplyError, ArrayId, BatchKind, Caps, DiffBatch, LodParams, SceneDiff,
-    SceneSnapshot, SceneStage, Selection, SelectionStats, Shape, Slot, View, select,
+    ARRAY_COUNT, ApplyError, ArrayId, BatchKind, Caps, DiffBatch, LodParams, SceneData, SceneDiff,
+    SceneSnapshot, SceneStage, Selection, SelectionStats, Shape, Slot, View, ZoomLevel, next_level,
+    opening_level, probe, select,
 };
 use glam::DVec3;
 
@@ -40,7 +41,8 @@ pub fn view_of(camera: &MapCamera) -> View {
 pub struct MapFrameStats {
     /// The renderer's own counts and timings.
     pub render: FrameStats,
-    /// Time spent in tile selection and turning it into batches, ms.
+    /// Time spent in tile selection, turning it into batches and deciding
+    /// the zoom level, ms.
     pub select_ms: f64,
     /// What selection planned. The renderer's counts equal these unless a
     /// batch named a range its buffer does not hold, which
@@ -53,6 +55,9 @@ pub struct MapFrameStats {
     pub version: u64,
     /// Lens blend drawn, 0.0 (slot A) to 1.0 (slot B).
     pub lens_blend: f32,
+    /// Zoom level in force for this frame (SDD 4.2), once the scene has
+    /// buildings.
+    pub zoom: Option<ZoomLevel>,
 }
 
 /// One scene array on the GPU and its CPU copy.
@@ -90,6 +95,11 @@ pub struct MapRenderer {
     lod: LodParams,
     animations: Animations,
     stats: MapFrameStats,
+    /// Zoom level in force, once a snapshot with buildings arrived.
+    zoom: Option<ZoomLevel>,
+    /// The project's opening level: the level never goes coarser than this
+    /// (SDD 4.2, small projects skip levels).
+    zoom_floor: ZoomLevel,
 }
 
 impl std::fmt::Debug for MapRenderer {
@@ -105,19 +115,17 @@ impl std::fmt::Debug for MapRenderer {
 fn role(array: ArrayId) -> Option<BlockRole> {
     match array {
         ArrayId::Buildings(_) => None,
-        ArrayId::ModuleBlocks | ArrayId::DistrictBlocks => Some(BlockRole::Merged),
-        ArrayId::DistrictPlates | ArrayId::ModulePlates => Some(BlockRole::Plate),
+        ArrayId::ModuleBlocks | ArrayId::DistrictBlocks | ArrayId::RegionBlocks => {
+            Some(BlockRole::Merged)
+        }
+        ArrayId::DistrictPlates | ArrayId::ModulePlates | ArrayId::RegionPlates => {
+            Some(BlockRole::Plate)
+        }
     }
 }
 
 fn array_of(kind: BatchKind) -> ArrayId {
-    match kind {
-        BatchKind::Buildings(shape) => ArrayId::Buildings(shape),
-        BatchKind::ModuleBlocks => ArrayId::ModuleBlocks,
-        BatchKind::DistrictBlocks => ArrayId::DistrictBlocks,
-        BatchKind::DistrictPlates => ArrayId::DistrictPlates,
-        BatchKind::ModulePlates => ArrayId::ModulePlates,
-    }
+    ArrayId::from(kind)
 }
 
 const fn slot_blend(slot: Slot) -> f32 {
@@ -147,6 +155,8 @@ impl MapRenderer {
             lod: LodParams::default(),
             animations: Animations::new(),
             stats: MapFrameStats::default(),
+            zoom: None,
+            zoom_floor: ZoomLevel::Systems,
         }
     }
 
@@ -228,6 +238,15 @@ impl MapRenderer {
         self.arrays.iter().map(|a| a.bytes.len() as u64).sum()
     }
 
+    /// Zoom level in force (SDD 4.2): decided after each selection from the
+    /// view and the previous level, with 10% hysteresis; `None` until the
+    /// scene has buildings. A project opens at [`opening_level`] and never
+    /// goes coarser than it.
+    #[must_use]
+    pub fn zoom_level(&self) -> Option<ZoomLevel> {
+        self.zoom
+    }
+
     /// The last frame's stats.
     #[must_use]
     pub fn last_stats(&self) -> MapFrameStats {
@@ -257,6 +276,8 @@ impl MapRenderer {
         self.pending = None;
         self.prepared = None;
         self.batches.clear();
+        self.zoom = None;
+        self.zoom_floor = ZoomLevel::Systems;
     }
 
     /// Checks a batch against what the map holds without changing anything.
@@ -370,6 +391,14 @@ impl MapRenderer {
                 }
                 SceneDiff::Floors { .. } => {}
                 SceneDiff::Snapshot(s) => {
+                    let files = s.data.building_count();
+                    if files > 0 {
+                        self.zoom_floor = opening_level(files);
+                        self.zoom = Some(
+                            self.zoom
+                                .map_or(self.zoom_floor, |z| z.max(self.zoom_floor)),
+                        );
+                    }
                     self.snapshot = Some(s.clone());
                     // Hysteresis from another tile tree would be wrong.
                     self.previous = None;
@@ -405,13 +434,29 @@ impl MapRenderer {
         self.batches.clear();
         let selection = match &self.snapshot {
             Some(s) => {
-                let sel = select(
-                    &s.data,
-                    &view_of(camera),
-                    self.caps,
-                    &self.lod,
-                    self.previous.as_ref(),
-                );
+                let view = view_of(camera);
+                let sel = select(&s.data, &view, self.caps, &self.lod, self.previous.as_ref());
+                if let Some(z) = self.zoom {
+                    let slot = if self.animations.lens_target() >= 0.5 {
+                        Slot::B
+                    } else {
+                        Slot::A
+                    };
+                    let arrays = &self.arrays;
+                    let data: &SceneData = &s.data;
+                    let height = |shape: Shape, i: u32| {
+                        let array = ArrayId::Buildings(shape);
+                        let at = i as usize * BUILDING_RECORD_BYTES + array.slot_offsets(slot).0;
+                        arrays[array.index()]
+                            .bytes
+                            .get(at..at + 4)
+                            .map_or(data.buildings[shape.index()][i as usize].height, |b| {
+                                f32::from_le_bytes([b[0], b[1], b[2], b[3]])
+                            })
+                    };
+                    let p = probe(data, &view, &sel, height);
+                    self.zoom = Some(next_level(z, &p).max(self.zoom_floor));
+                }
                 for b in sel.plates.iter().chain(&sel.batches) {
                     let Some(buffer) = self.arrays[array_of(b.kind).index()].id else {
                         continue;
@@ -469,6 +514,7 @@ impl MapRenderer {
             mismatched,
             version: self.version,
             lens_blend: self.renderer.lens_blend(),
+            zoom: self.zoom,
         };
         // A selection is drawn once: the next frame selects again, also
         // after a skipped frame (the camera may have moved meanwhile).

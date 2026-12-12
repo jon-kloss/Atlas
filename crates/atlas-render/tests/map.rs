@@ -21,7 +21,8 @@ use atlas_render::{
 };
 use atlas_scene::{
     ApplyError, ArrayId, BatchKind, BlockRecord, Caps, DiffBatch, LensColour, LensId, LensInput,
-    LodParams, SceneData, SceneDiff, SceneInput, SceneModel, SceneMsg, Selection, select,
+    LodParams, SceneData, SceneDiff, SceneInput, SceneModel, SceneMsg, Selection, ZoomLevel,
+    select,
 };
 use glam::{DVec2, DVec3};
 
@@ -130,6 +131,12 @@ impl M0 {
             ArrayId::ModulePlates => {
                 renderer.upload_blocks(&blocks(&scene.module_plates), BlockRole::Plate)
             }
+            ArrayId::RegionBlocks => {
+                renderer.upload_blocks(&blocks(&scene.region_blocks), BlockRole::Merged)
+            }
+            ArrayId::RegionPlates => {
+                renderer.upload_blocks(&blocks(&scene.region_plates), BlockRole::Plate)
+            }
         });
         M0 { scene, buffers }
     }
@@ -139,13 +146,7 @@ impl M0 {
             .iter()
             .chain(&sel.batches)
             .map(|b| {
-                let array = match b.kind {
-                    BatchKind::Buildings(s) => ArrayId::Buildings(s),
-                    BatchKind::ModuleBlocks => ArrayId::ModuleBlocks,
-                    BatchKind::DistrictBlocks => ArrayId::DistrictBlocks,
-                    BatchKind::DistrictPlates => ArrayId::DistrictPlates,
-                    BatchKind::ModulePlates => ArrayId::ModulePlates,
-                };
+                let array = ArrayId::from(b.kind);
                 BuildingBatch {
                     buffer: self.buffers[array.index()],
                     origin: DVec3::from_array(b.origin),
@@ -167,6 +168,8 @@ fn record_count(data: &SceneData, array: ArrayId) -> usize {
         ArrayId::DistrictBlocks => data.district_blocks.len(),
         ArrayId::DistrictPlates => data.district_plates.len(),
         ArrayId::ModulePlates => data.module_plates.len(),
+        ArrayId::RegionBlocks => data.region_blocks.len(),
+        ArrayId::RegionPlates => data.region_plates.len(),
     }
 }
 
@@ -503,4 +506,60 @@ fn a_batch_naming_a_replaced_array_is_refused_whole() {
         Err(ApplyError::BadWrite { array: tower })
     );
     assert_eq!(map.version(), version + 1);
+}
+
+/// The map decides the zoom level after each selection: a project opens at
+/// its opening level and never goes coarser (SDD 4.2, small projects skip
+/// levels), and flying down from far away over a larger city goes one level
+/// at a time from Systems to at least Files.
+#[test]
+fn zoom_level_follows_the_view_and_small_projects_skip_levels() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let mut map = MapRenderer::new(renderer);
+    for (n, opening) in [
+        (1, ZoomLevel::Symbols),
+        (29, ZoomLevel::Files),
+        (4_000, ZoomLevel::Systems),
+    ] {
+        map.clear();
+        assert_eq!(map.zoom_level(), None);
+        let built = synthetic_scene(n, SEED);
+        let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
+        let centre = DVec2::new(w * 0.5, -h * 0.5);
+        let mut now = 0.0;
+        for b in &built.batches {
+            map.apply(b, now).unwrap();
+            now += 16.0;
+        }
+        assert_eq!(map.zoom_level(), Some(opening), "{n} files");
+        // Far away: no coarser than the opening level.
+        let far = camera(centre, w.max(h) * 50.0, 0.0, 0.0);
+        let frame = map.frame(&far, now);
+        assert_eq!(frame.zoom, Some(opening), "{n} files, far");
+        assert_eq!(map.zoom_level(), frame.zoom);
+        // Down to street level, slowly: one level at a time, never back.
+        let mut last = opening;
+        let mut levels = vec![opening];
+        for i in 0..=200 {
+            let t = f64::from(i) / 200.0;
+            let d = (w.max(h) * 50.0) * (8.0 / (w.max(h) * 50.0)).powf(t);
+            now += 16.0;
+            let z = map.frame(&camera(centre, d, 0.0, 0.6), now).zoom.unwrap();
+            assert!(
+                z >= last && z.number() <= last.number() + 1,
+                "{n}: {last:?} to {z:?}"
+            );
+            if z != last {
+                levels.push(z);
+            }
+            last = z;
+        }
+        if n == 4_000 {
+            assert!(last >= ZoomLevel::Files, "{levels:?}");
+        }
+        println!("{n} files: {levels:?}");
+    }
 }

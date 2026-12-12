@@ -1,12 +1,13 @@
-//! Atlas scene: instance data at three levels of detail over the ground
-//! tiles, and the per-frame choice of what to draw (SDD 18.1, 18.5, 19).
+//! Atlas scene: instance data at four levels of detail over the ground
+//! tiles, the per-frame choice of what to draw (SDD 18.1, 18.5, 19), and the
+//! zoom level in force (SDD 4.2).
 //!
 //! - [`SceneInput`] is what the scene is built from: the laid-out city and,
 //!   per file, its [`Shape`], [`BuildingFlags`] and unit.
 //! - [`SceneData::build`] turns a scene input and its [`TileTree`] into
 //!   arrays per level of detail: buildings (one array per shape, SDD 18.5
-//!   "one instanced draw per shape"), merged module blocks and merged
-//!   district blocks. Every tile owns one contiguous range of each, so
+//!   "one instanced draw per shape"), merged module blocks, merged district
+//!   blocks and, for a city with regions, merged region blocks. Every tile owns one contiguous range of each, so
 //!   drawing a tile at any level is one range per array, and neighbouring
 //!   tiles merge into one draw.
 //! - [`select`] picks the tiles to draw and their level for a camera, never
@@ -15,11 +16,16 @@
 //! - [`worker`] builds and updates the scene off the main thread and sends
 //!   it as [`diff`] batches the frame loop applies without waiting
 //!   (SDD 18.6); [`record`] is the renderer's instance byte layout.
+//! - [`probe`] measures a view and [`next_level`] decides which of the five
+//!   [`ZoomLevel`]s is in force, with 10% hysteresis; [`opening_level`] is
+//!   where a small project starts. The zoom level is about the screen
+//!   centre and drives labels and floors; the per-tile level of detail
+//!   ([`Rep`]) is separate and keeps the caps.
 //! - [`camera_path`] is the scripted fly-over for frame-time capture: a
 //!   pose is a pure function of the frame index.
 //!
-//! A merged block in tile T covers the buildings of one module (or district)
-//! whose plot origin lies in T, so every tile has three complete forms of
+//! A merged block in tile T covers the buildings of one module (or district,
+//! or region) whose plot origin lies in T, so every tile has complete forms of
 //! exactly its own buildings and drawing a set of tiles never shows a
 //! building twice or leaves a hole.
 //!
@@ -35,13 +41,14 @@ pub mod record;
 mod select;
 mod view;
 pub mod worker;
+mod zoom;
 
 pub use atlas_layout::{Span, TileTree};
 pub use camera_path::{CameraPose, DEFAULT_FRAMES, path_hash, pose, poses};
 pub use data::{
     ANCHOR_CELLS, BlockRecord, BuildingRecord, DISTRICT_COLOURS, DISTRICT_PLATE_Z, FLAT_HEIGHT,
-    GHOST_BLOCK_RGB, GHOST_HEIGHT, LENS_MAX_HEIGHT, MODULE_PLATE_Z, PLOT_INSET, Rep, SceneData,
-    SceneNode, pack_rgba,
+    GHOST_BLOCK_RGB, GHOST_HEIGHT, LENS_MAX_HEIGHT, MODULE_PLATE_Z, PLOT_INSET, REGION_PLATE_Z,
+    Rep, SceneData, SceneNode, pack_rgba,
 };
 pub use diff::{
     ARRAY_COUNT, ApplyError, ArrayId, DiffBatch, DiffReceiver, DiffSender, SceneDiff, SceneModel,
@@ -65,3 +72,8 @@ pub use worker::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use worker::{SceneHandle, spawn};
+pub use zoom::{
+    CENTRE_BUILDING_PX, DISTRICT_SHARE, FACADE_SHARE, HYSTERESIS, LabelClass, LabelClassSet,
+    LevelContent, MEDIAN_BUILDING_PX, MEDIAN_SAMPLES, ZoomLevel, ZoomProbe, next_level,
+    opening_level, probe,
+};
