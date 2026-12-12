@@ -4,16 +4,40 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { encode, eventKind, Key, keyOf, LEN, type InputRecord } from "./message.ts";
+import {
+  BUTTON_BACK,
+  BUTTON_FORWARD,
+  BUTTON_MIDDLE,
+  BUTTON_NONE,
+  BUTTON_PRIMARY,
+  BUTTON_SECONDARY,
+  encode,
+  eventKind,
+  Key,
+  keyOf,
+  LEN,
+  type InputRecord,
+} from "./message.ts";
 
 const fixture = JSON.parse(
   readFileSync(new URL("./fixture.json", import.meta.url), "utf8"),
-) as { message: InputRecord; bytes: number[] };
+) as { message: InputRecord; bytes: number[]; buttons: Record<string, number> };
 
 test("encoder matches the shared fixture", () => {
   const bytes = encode(fixture.message);
   assert.equal(bytes.length, LEN);
   assert.deepEqual(Array.from(bytes), fixture.bytes);
+});
+
+test("button numbers match the shared fixture", () => {
+  assert.deepEqual(fixture.buttons, {
+    primary: BUTTON_PRIMARY,
+    middle: BUTTON_MIDDLE,
+    secondary: BUTTON_SECONDARY,
+    back: BUTTON_BACK,
+    forward: BUTTON_FORWARD,
+    none: BUTTON_NONE,
+  });
 });
 
 test("encoder writes into an offset view", () => {
@@ -35,6 +59,7 @@ test("keys follow SDD 17.2", () => {
 
 test("report kinds", () => {
   assert.equal(eventKind("pointercancel"), "pointer");
+  assert.equal(eventKind("pointerleave"), "pointer");
   assert.equal(eventKind("wheel"), "wheel");
   assert.equal(eventKind("keyup"), "key");
 });

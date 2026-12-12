@@ -9,8 +9,8 @@
 use crate::native_input::{Button, MapInput, MapKey};
 
 use super::message::{
-    ALT, BUTTON_MIDDLE, BUTTON_PRIMARY, BUTTON_SECONDARY, CTRL, InputMessage, Key, Kind, META,
-    SHIFT,
+    ALT, BUTTON_BACK, BUTTON_FORWARD, BUTTON_MIDDLE, BUTTON_PRIMARY, BUTTON_SECONDARY, CTRL,
+    InputMessage, Key, Kind, META, SHIFT,
 };
 
 /// `MouseEvent.buttons` bits.
@@ -22,6 +22,8 @@ fn button(b: u8) -> Option<Button> {
         BUTTON_PRIMARY => Some(Button::Left),
         BUTTON_SECONDARY => Some(Button::Right),
         BUTTON_MIDDLE => Some(Button::Middle),
+        BUTTON_BACK => Some(Button::Back),
+        BUTTON_FORWARD => Some(Button::Forward),
         _ => None,
     }
 }
@@ -74,10 +76,8 @@ pub fn map_inputs(msg: &InputMessage) -> Vec<MapInput> {
                 (HELD_SECONDARY, Button::Right),
             ] {
                 if msg.buttons & bit == 0 {
-                    out.push(MapInput::Button {
-                        button,
-                        pressed: false,
-                    });
+                    // Never a click: the page did not see a release here.
+                    out.push(MapInput::ButtonLost(button));
                 }
             }
             if at {
@@ -85,6 +85,7 @@ pub fn map_inputs(msg: &InputMessage) -> Vec<MapInput> {
             }
         }
         Kind::PointerCancel => out.push(MapInput::FocusLost),
+        Kind::PointerLeave => out.push(MapInput::PointerLeft),
         Kind::Wheel => {
             if at {
                 out.push(MapInput::PointerMoved { x, y });
@@ -143,7 +144,7 @@ mod tests {
     fn apply(ctl: &mut MapController, cam: &mut MapCamera, msg: &InputMessage) -> bool {
         let mut moved = false;
         for i in map_inputs(msg) {
-            let a = ctl.apply(i, cam, FULL);
+            let a = ctl.apply(i, cam, FULL, 0.0);
             moved |= a.moved || a.fit;
         }
         moved
@@ -194,6 +195,40 @@ mod tests {
             &pointer(Kind::PointerMove, BUTTON_NONE, 0, 700.0, 500.0)
         ));
         assert_eq!(cam, before);
+    }
+
+    #[test]
+    fn a_missed_left_release_is_never_a_click() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let mut clicks = Vec::new();
+        for m in [
+            pointer(Kind::PointerDown, BUTTON_PRIMARY, 1, 600.0, 500.0),
+            pointer(Kind::PointerMove, BUTTON_NONE, 0, 601.0, 500.0),
+            pointer(Kind::PointerUp, BUTTON_PRIMARY, 0, 601.0, 500.0),
+        ] {
+            for i in map_inputs(&m) {
+                clicks.extend(ctl.apply(i, &mut cam, FULL, 0.0).click);
+            }
+        }
+        assert!(clicks.is_empty(), "{clicks:?}");
+        assert!(!ctl.held());
+    }
+
+    #[test]
+    fn leaving_the_surface_ends_the_hover() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        apply(
+            &mut ctl,
+            &mut cam,
+            &pointer(Kind::PointerMove, BUTTON_NONE, 0, 600.0, 500.0),
+        );
+        assert!(ctl.hover_point(FULL).is_some());
+        apply(
+            &mut ctl,
+            &mut cam,
+            &pointer(Kind::PointerLeave, BUTTON_NONE, 0, 0.0, 0.0),
+        );
+        assert_eq!(ctl.hover_point(FULL), None);
     }
 
     #[test]
@@ -273,5 +308,138 @@ mod tests {
         );
         q.drain(&mut out);
         assert!(out.is_empty());
+    }
+
+    /// Every click and history step the forwarded records produce, applied
+    /// at `t` ms each.
+    fn clicks(
+        ctl: &mut MapController,
+        cam: &mut MapCamera,
+        msgs: &[(InputMessage, f64)],
+    ) -> Vec<(
+        Option<crate::native_input::Click>,
+        Option<crate::native_input::NavKey>,
+    )> {
+        let mut out = Vec::new();
+        for (m, t) in msgs {
+            for i in map_inputs(m) {
+                let a = ctl.apply(i, cam, FULL, *t);
+                if a.click.is_some() || a.nav.is_some() {
+                    out.push((a.click, a.nav));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn forwarded_clicks_and_side_buttons_use_the_native_logic() {
+        use crate::native_input::{Click, NavKey};
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let down = |x| (pointer(Kind::PointerDown, BUTTON_PRIMARY, 1, x, 500.0), 0.0);
+        let up = |x, t| (pointer(Kind::PointerUp, BUTTON_PRIMARY, 0, x, 500.0), t);
+        let mut seq = vec![down(600.0), up(602.0, 10.0)];
+        let (d2, _) = down(603.0);
+        seq.push((d2, 200.0));
+        seq.push(up(603.0, 210.0));
+        seq.push((
+            pointer(Kind::PointerDown, BUTTON_BACK, 8, 603.0, 500.0),
+            300.0,
+        ));
+        seq.push((
+            pointer(Kind::PointerUp, BUTTON_BACK, 0, 603.0, 500.0),
+            310.0,
+        ));
+        seq.push((
+            pointer(Kind::PointerDown, BUTTON_FORWARD, 16, 603.0, 500.0),
+            400.0,
+        ));
+        let got = clicks(&mut ctl, &mut cam, &seq);
+
+        // The same gestures as native events give the same result.
+        let (mut native, mut cam2) = (MapController::default(), camera());
+        let mut want = Vec::new();
+        let native_seq = [
+            (MapInput::PointerMoved { x: 600.0, y: 500.0 }, 0.0),
+            (
+                MapInput::Button {
+                    button: Button::Left,
+                    pressed: true,
+                },
+                0.0,
+            ),
+            (MapInput::PointerMoved { x: 602.0, y: 500.0 }, 10.0),
+            (
+                MapInput::Button {
+                    button: Button::Left,
+                    pressed: false,
+                },
+                10.0,
+            ),
+            (MapInput::PointerMoved { x: 603.0, y: 500.0 }, 200.0),
+            (
+                MapInput::Button {
+                    button: Button::Left,
+                    pressed: true,
+                },
+                200.0,
+            ),
+            (
+                MapInput::Button {
+                    button: Button::Left,
+                    pressed: false,
+                },
+                210.0,
+            ),
+            (
+                MapInput::Button {
+                    button: Button::Back,
+                    pressed: true,
+                },
+                300.0,
+            ),
+            (
+                MapInput::Button {
+                    button: Button::Back,
+                    pressed: false,
+                },
+                310.0,
+            ),
+            (
+                MapInput::Button {
+                    button: Button::Forward,
+                    pressed: true,
+                },
+                400.0,
+            ),
+        ];
+        for (i, t) in native_seq {
+            let a = native.apply(i, &mut cam2, FULL, t);
+            if a.click.is_some() || a.nav.is_some() {
+                want.push((a.click, a.nav));
+            }
+        }
+        assert_eq!(
+            want,
+            vec![
+                (
+                    Some(Click {
+                        at: DVec2::new(600.0, 500.0),
+                        double: false
+                    }),
+                    None
+                ),
+                (
+                    Some(Click {
+                        at: DVec2::new(603.0, 500.0),
+                        double: true
+                    }),
+                    None
+                ),
+                (None, Some(NavKey::Back)),
+                (None, Some(NavKey::Forward)),
+            ]
+        );
+        assert_eq!(got, want);
     }
 }

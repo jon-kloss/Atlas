@@ -63,6 +63,7 @@ use crate::selftest::{self, CAPTURE_DELAYS_MS, CaptureError, CapturePolicy, MAP_
 use crate::surface_thread::{Done, Job, OnAcquired, Pipeline, SurfaceThread};
 use crate::webui::{PageConfig, Region};
 
+mod pointer;
 mod repo_glue;
 
 /// Label of the one window in `tauri.conf.json`.
@@ -202,6 +203,8 @@ struct MainThreadState {
     repo: repo_glue::RepoView,
     /// 2D or 3D, as the session asks.
     mode: atlas_render::ModeSwitch,
+    /// Select and hover with the pointer (#131).
+    pointer: pointer::PointerGlue,
 }
 
 /// The shell-frame capture while it runs.
@@ -863,6 +866,7 @@ fn setup(
         session: crate::session::Session::install(handle, options.theme.unwrap_or_default())?,
         repo: repo_glue::RepoView::default(),
         mode: atlas_render::ModeSwitch::new(),
+        pointer: pointer::PointerGlue::default(),
     };
     if let Some(path) = &options.repo {
         // Checked in `run` already; checked again in case it went since.
@@ -1240,6 +1244,7 @@ impl MainThreadState {
         let waiting = matches!(self.phase, Phase::SelfTest(_))
             || unsent
             || self.session.wants_frame()
+            || self.pointer.pending()
             || self.repo_backlog();
         let now = self.now_ms();
         // A change the frame-rate cap held back needs the timer to come
@@ -1275,8 +1280,12 @@ impl MainThreadState {
 
     fn frame_inner(&mut self) {
         self.flush_overlay_update();
+        // Click thresholds are in logical pixels (#131).
+        self.controller
+            .set_scale(self.window.scale_factor().unwrap_or(1.0));
         self.handle_input();
         self.handle_forwarded();
+        self.dirty |= self.pointer_frame();
         let insets = self.session.state().snapshot().insets;
         let before = self.camera;
         self.dirty |= self.with_nav(|s, ctx| s.drain_with(Some(ctx)));
@@ -1292,6 +1301,8 @@ impl MainThreadState {
         // orbit like a user move does.
         let flew = self.with_nav(|s, ctx| s.nav_frame(ctx));
         self.dirty |= flew;
+        // Commands may have changed the selection: light it in this frame.
+        self.dirty |= self.sync_highlight();
         if (flew || commanded) && !self.user_camera {
             self.user_camera = true;
         }
@@ -1534,7 +1545,9 @@ impl MainThreadState {
             }
             let map = self.docked.map;
             let before = self.camera;
-            let applied = self.controller.apply(input, &mut self.camera, map);
+            let now = self.now_ms();
+            let applied = self.controller.apply(input, &mut self.camera, map, now);
+            self.pointer.note(&applied);
             self.dirty = true;
             if applied.moved || applied.fit {
                 // User input stops a flight at once (#129).
@@ -1566,7 +1579,7 @@ impl MainThreadState {
         let usable = self.layout == LayoutMode::Overlay
             && matches!(self.phase, Phase::Decided)
             && !self.stalled
-            && self.map.is_some();
+            && (self.map.is_some() || self.pointer_without_map());
         if !usable || self.drained.is_empty() {
             return;
         }
@@ -1587,7 +1600,10 @@ impl MainThreadState {
         let before = self.camera;
         for s in &self.drained {
             for input in map_inputs(&s.msg) {
-                let applied = self.controller.apply(input, &mut self.camera, full);
+                let applied = self
+                    .controller
+                    .apply(input, &mut self.camera, full, s.t_rust);
+                self.pointer.note(&applied);
                 moved |= applied.moved;
                 fit |= applied.fit;
             }
