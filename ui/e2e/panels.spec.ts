@@ -18,14 +18,14 @@ const PANELS = [
   {
     name: "Translucent panel",
     paragraphs: [
-      ["Night panel colour #0F172B at 90% opacity.", 1],
+      ["Panel colour at the theme's panel opacity.", 1],
       ["The moving city should show faintly through this panel.", 2],
     ],
   },
   {
     name: "Opaque panel",
     paragraphs: [
-      ["Night panel colour #0F172B, fully opaque.", 1],
+      ["Panel colour, fully opaque.", 1],
       ["Nothing of the city should show through this panel.", 2],
     ],
   },
