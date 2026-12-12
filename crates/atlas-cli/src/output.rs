@@ -134,6 +134,8 @@ pub fn to_json(r: &Report) -> Value {
         "modules": s.modules,
         "symbols": s.symbols,
         "files_parsed": s.files_parsed,
+        "cache_hits": s.cache_hits,
+        "cache_misses": s.cache_misses,
         "files_not_parsed": s.files_not_parsed,
         "files_with_errors": s.files_with_errors,
         "read_errors": s.read_errors,
@@ -176,6 +178,10 @@ pub fn to_text(r: &Report) -> String {
     o += &format!(
         "parsed:      {} (not parsed {}, with syntax errors {}, unreadable {})\n",
         s.files_parsed, s.files_not_parsed, s.files_with_errors, s.read_errors
+    );
+    o += &format!(
+        "parse cache: {} hits, {} parsed again\n",
+        s.cache_hits, s.cache_misses
     );
     o += &format!(
         "identity:    {} added, {} moved, {} removed\n",

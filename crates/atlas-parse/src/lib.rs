@@ -7,6 +7,7 @@
 //! complexity or error graph yet. Project code is never executed (SDD 20):
 //! only the grammars compiled into this binary run.
 
+pub mod cache;
 mod driver;
 mod extract;
 pub mod highlight;
@@ -15,6 +16,7 @@ mod lines;
 mod problems;
 mod symbols;
 
+pub use cache::{CacheKey, MemoryCache, ParseCache};
 pub use driver::{
     LangStats, MAX_THREADS, ParseStats, default_threads, parse_all, parse_each, resolve_threads,
 };
