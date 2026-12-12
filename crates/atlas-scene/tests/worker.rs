@@ -405,24 +405,29 @@ fn an_update_replaces_what_changed_pulses_and_replays_exactly() {
     assert_eq!(flags_of(&m, f as u32) & UPDATING_BIT, 0);
     assert_arrays(&m, &encode_scene(&data, [None, None]));
 
-    // An update with nothing new replaces nothing.
-    let b = w.handle(
-        SceneMsg::Update {
-            input_version: 3,
-            source: new,
-            changed: Vec::new(),
-            report: None,
-            lens: None,
-        },
-        6_000,
-    );
-    assert!(
-        !b[0]
+    // Arrays written since the last update (the pulse end) are replaced
+    // once; after that an update with nothing new replaces nothing.
+    for (v, t) in [(3, 6_000), (4, 7_000)] {
+        let b = w.handle(
+            SceneMsg::Update {
+                input_version: v,
+                source: new.clone(),
+                changed: Vec::new(),
+                report: None,
+                lens: None,
+            },
+            t,
+        );
+        let replaced = b[0]
             .diffs
             .iter()
-            .any(|d| matches!(d, SceneDiff::Replace { .. }))
-    );
-    apply_all(&mut m, &b);
+            .filter(|d| matches!(d, SceneDiff::Replace { .. }))
+            .count();
+        if v == 4 {
+            assert_eq!(replaced, 0);
+        }
+        apply_all(&mut m, &b);
+    }
     assert_arrays(&m, &encode_scene(&data, [None, None]));
 }
 
@@ -711,4 +716,118 @@ fn update_timing_100k() {
         ms(times[times.len() - 1])
     );
     assert!(times[times.len() - 1].as_millis() < 150);
+}
+
+#[test]
+fn a_lens_before_the_buildings_exist_waits_for_them() {
+    // Review of #176: a lens at the ground stage used to panic.
+    let src = source(4_000, 15);
+    let lens = size_lens(4_000, 1);
+    let mut w = worker();
+    let mut m = SceneModel::default();
+    let ground = |v| SceneMsg::Build {
+        input_version: v,
+        source: src.clone(),
+        lens: None,
+        upto: SceneStage::Ground,
+    };
+    apply_all(&mut m, &w.handle(ground(1), 0));
+    assert!(w.handle(SceneMsg::Lens(lens.clone()), 1).is_empty());
+    assert!(
+        w.handle(SceneMsg::Measure(Some(lens.clone())), 2)
+            .is_empty()
+    );
+    // The next update builds and measures with the kept lens.
+    apply_all(
+        &mut m,
+        &w.handle(
+            SceneMsg::Update {
+                input_version: 2,
+                source: src.clone(),
+                changed: Vec::new(),
+                report: None,
+                lens: None,
+            },
+            3,
+        ),
+    );
+    let data = direct(&src);
+    let set = direct_set(&src, &data, &lens);
+    assert_eq!(m.stage, Some(SceneStage::Measured));
+    assert_arrays(&m, &encode_scene(&data, [Some(&set), Some(&set)]));
+}
+
+#[test]
+fn a_build_stopped_at_plots_can_be_measured() {
+    let src = source(4_000, 16);
+    let mut w = worker();
+    let mut m = SceneModel::default();
+    apply_all(
+        &mut m,
+        &w.handle(
+            SceneMsg::Build {
+                input_version: 1,
+                source: src.clone(),
+                lens: None,
+                upto: SceneStage::Plots,
+            },
+            0,
+        ),
+    );
+    assert_eq!(m.stage, Some(SceneStage::Plots));
+    apply_all(&mut m, &w.handle(SceneMsg::Measure(None), 1));
+    assert_eq!(m.stage, Some(SceneStage::Measured));
+    assert_arrays(&m, &encode_scene(&direct(&src), [None, None]));
+}
+
+#[test]
+fn a_measure_overtakes_a_waiting_switch() {
+    let src = source(4_000, 17);
+    let data = direct(&src);
+    let z = structure_lens(&src, 9);
+    let z_set = direct_set(&src, &data, &z);
+    let mut w = worker();
+    let mut m = SceneModel::default();
+    apply_all(
+        &mut m,
+        &w.handle(build_msg(1, &src, Some(size_lens(4_000, 1))), 0),
+    );
+    apply_all(
+        &mut m,
+        &w.handle(SceneMsg::Lens(structure_lens(&src, 2)), 0),
+    );
+    assert!(
+        w.handle(SceneMsg::Lens(size_lens(4_000, 3)), 100)
+            .is_empty()
+    );
+    apply_all(&mut m, &w.handle(SceneMsg::Measure(Some(z)), 200));
+    assert_eq!(w.next_deadline(), None);
+    assert!(w.handle(SceneMsg::Tick, 400).is_empty());
+    assert_arrays(&m, &encode_scene(&data, [Some(&z_set), Some(&z_set)]));
+}
+
+#[test]
+fn update_values_that_do_not_fit_keep_the_lens() {
+    let src = source(4_000, 18);
+    let lens = size_lens(4_000, 1);
+    let mut w = worker();
+    let mut m = SceneModel::default();
+    apply_all(&mut m, &w.handle(build_msg(1, &src, Some(lens.clone())), 0));
+    apply_all(
+        &mut m,
+        &w.handle(
+            SceneMsg::Update {
+                input_version: 2,
+                source: src.clone(),
+                changed: Vec::new(),
+                report: None,
+                lens: Some(size_lens(10, 2)),
+            },
+            1,
+        ),
+    );
+    assert!(w.last_error().is_some());
+    let data = direct(&src);
+    let set = direct_set(&src, &data, &lens);
+    assert_arrays(&m, &encode_scene(&data, [Some(&set), Some(&set)]));
 }

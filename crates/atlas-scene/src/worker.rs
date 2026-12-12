@@ -506,23 +506,12 @@ impl SceneWorker {
         diffs
     }
 
-    /// Recomputes the checksums of `arrays` after writes.
-    fn resum(&mut self, arrays: &[ArrayId]) {
-        let Some(data) = self.data.clone() else {
-            return;
-        };
-        let sums: Vec<(usize, u64)> = {
-            let look = self.look();
-            arrays
-                .iter()
-                .map(|&a| {
-                    let b = look.encode(&data, a);
-                    (b.len(), fnv1a(&b))
-                })
-                .collect()
-        };
-        for (a, s) in arrays.iter().zip(sums) {
-            self.sums[a.index()] = Some(s);
+    /// Forgets the checksums of `arrays` after writes or lens sets, so
+    /// the next update replaces them whole. Cheaper than re-encoding the
+    /// arrays to checksum them again.
+    fn forget(&mut self, arrays: &[ArrayId]) {
+        for a in arrays {
+            self.sums[a.index()] = None;
         }
     }
 
@@ -609,7 +598,9 @@ impl SceneWorker {
     }
 
     fn measure(&mut self, lens: Option<LensInput>, emit: &mut dyn FnMut(DiffBatch)) {
-        if self.data.is_none() {
+        if self.data.is_none() || self.stage <= Some(SceneStage::Ground) {
+            // Nothing to measure yet: the ground stage has no buildings.
+            // The lens is kept for the next build or update.
             self.lens = lens;
             return;
         }
@@ -618,11 +609,10 @@ impl SceneWorker {
             // Values that do not fit are ignored (see `last_error`).
             return;
         }
-        if self.stage < Some(SceneStage::Buildings) {
-            // Measuring the ground stage: nothing to measure yet.
-            self.lens = lens;
-            return;
-        }
+        // A measure overtakes a switch waiting for a blend: both slots get
+        // the new values, so there is nothing left to blend.
+        self.pending = None;
+        self.blend_end = 0;
         self.slots = [set.clone(), set];
         self.lens = lens;
         self.stage = Some(SceneStage::Measured);
@@ -659,7 +649,7 @@ impl SceneWorker {
         self.shown = hidden;
         self.blend_end = now_ms + BLEND_MS;
         self.lens = Some(lens);
-        self.resum(&arrays);
+        self.forget(&arrays);
         let b = self.batch(diffs);
         emit(b);
     }
@@ -704,26 +694,34 @@ impl SceneWorker {
         // A switch waiting for a blend is overtaken: its lens is the one
         // now shown, and both slots get it. Only new values (or a stage
         // already measured) measure: a lens kept for later does not.
-        let explicit = lens.is_some();
-        let lens = lens
-            .or_else(|| self.pending.take())
-            .or_else(|| self.lens.take());
-        self.pending = None;
+        let previous = self.pending.take().or_else(|| self.lens.take());
         let mut stage = stage;
-        let set = if stage == SceneStage::Measured || explicit {
-            lens.as_ref().and_then(|l| self.lens_set(l))
-        } else {
-            None
-        };
+        let mut set = None;
+        let mut kept = None;
+        if let Some(l) = lens {
+            set = self.lens_set(&l);
+            if set.is_some() {
+                kept = Some(l);
+            }
+        }
+        // New values that do not fit (see `last_error`) leave the previous
+        // lens in place, as `measure` does.
+        if set.is_none()
+            && let Some(l) = previous
+        {
+            if stage == SceneStage::Measured {
+                set = self.lens_set(&l);
+                if set.is_some() {
+                    kept = Some(l);
+                }
+            } else {
+                kept = Some(l);
+            }
+        }
         if set.is_some() {
             stage = SceneStage::Measured;
         }
-        // Values that no longer fit the files are dropped.
-        self.lens = if set.is_some() || stage != SceneStage::Measured {
-            lens
-        } else {
-            None
-        };
+        self.lens = kept;
         self.slots = [set.clone(), set];
         self.stage = Some(stage);
         self.blend_end = 0;
@@ -778,7 +776,7 @@ impl SceneWorker {
             let mask = std::mem::take(&mut self.updating);
             let (diffs, arrays) = self.rewrite(&mask);
             if !diffs.is_empty() {
-                self.resum(&arrays);
+                self.forget(&arrays);
                 let b = self.batch(diffs);
                 emit(b);
             }
@@ -809,7 +807,7 @@ impl SceneWorker {
         let mut diffs = vec![SceneDiff::Floors { offset, words }];
         let (writes, arrays) = self.rewrite(&mask);
         diffs.extend(writes);
-        self.resum(&arrays);
+        self.forget(&arrays);
         let b = self.batch(diffs);
         emit(b);
     }
