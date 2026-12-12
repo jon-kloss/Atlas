@@ -26,3 +26,7 @@ SDD 4.2 says a level switch "cross-fades over 200 ms". SDD 19 and decision 0004 
 ## Outcome (2026-12-12, #278)
 
 Measured on the scripted fly-over at 1,000,000 buildings in a Linux container (headless selection): a 600-instance reserve alone leaves 0.476 (3D) and 0.656 (2D) of changes cutting; 0.25 would need about 1,000 and 1,400. The orchestrator signed off one addition to point 2: a change with no room keeps its old form for up to 200 ms and fades when room frees, and cuts after that. With it the shares are 0.238 (3D) and 0.359 (2D). 2D misses the aim; accepted for now and put to Jon in `docs/plan/QUESTIONS.md`. Selection time rose from about 0.20 ms to 0.25 ms mean, accepted.
+
+## Mac result and Jon's answer (2026-12-12)
+
+On the M1 Mac at main a585a92 the popped share is 0.21 in 3D and 0.33 in 2D. Jon accepts 0.33 in 2D for now. It is looked at again when he sees 2D on screen.
