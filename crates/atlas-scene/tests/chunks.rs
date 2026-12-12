@@ -103,7 +103,12 @@ fn assert_same_data(b: &Both) {
                     close_block(g, w, &format!("tile {i} {rep:?} block {k}"));
                 }
             } else {
-                assert_eq!(got, want, "tile {i} {rep:?}");
+                // The frozen M0 scene has no pick words (#109): they are
+                // checked in `tests/data.rs`, everything else here.
+                let unpicked = |b: &[BlockRecord]| -> Vec<BlockRecord> {
+                    b.iter().map(|r| BlockRecord { pick: 0, ..*r }).collect()
+                };
+                assert_eq!(unpicked(got), unpicked(want), "tile {i} {rep:?}");
             }
         }
         if sn.chunk != TOP_CHUNK {
@@ -122,9 +127,12 @@ fn assert_same_data(b: &Both) {
             );
         }
     }
-    assert_eq!(new.region_plates, old.region_plates);
-    assert_eq!(new.district_plates, old.district_plates);
-    assert_eq!(new.module_plates, old.module_plates);
+    let unpicked = |b: &[BlockRecord]| -> Vec<BlockRecord> {
+        b.iter().map(|r| BlockRecord { pick: 0, ..*r }).collect()
+    };
+    assert_eq!(unpicked(&new.region_plates), old.region_plates);
+    assert_eq!(unpicked(&new.district_plates), old.district_plates);
+    assert_eq!(unpicked(&new.module_plates), old.module_plates);
     assert_eq!(new.split_modules, old.split_modules);
 }
 

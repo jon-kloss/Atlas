@@ -52,7 +52,7 @@ pub const BATCH_FILES: usize = 2_000;
 pub const VERY_LARGE_FILES: u64 = 200_000;
 
 /// Flags only the parse stage sets.
-const PARSE_FLAGS: NodeFlags = NodeFlags(
+pub(crate) const PARSE_FLAGS: NodeFlags = NodeFlags(
     NodeFlags::TEST.0
         | NodeFlags::PARSE_ERRORS.0
         | NodeFlags::VERY_LARGE.0
@@ -61,7 +61,8 @@ const PARSE_FLAGS: NodeFlags = NodeFlags(
 
 /// The metrics a parse problem sets; cleared before each write so a file
 /// that was fixed loses them.
-const PROBLEM_METRICS: &[MetricKey] = &[MetricKey::ParseErrorCount, MetricKey::FirstErrorLine];
+pub(crate) const PROBLEM_METRICS: &[MetricKey] =
+    &[MetricKey::ParseErrorCount, MetricKey::FirstErrorLine];
 
 /// The message of the error returned when `cancel` was set.
 pub const CANCELLED: &str = "cancelled";
@@ -200,7 +201,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex20(s: &str) -> Option<[u8; 20]> {
+pub(crate) fn unhex20(s: &str) -> Option<[u8; 20]> {
     let s = s.trim().as_bytes();
     if s.len() != 40 {
         return None;
@@ -280,6 +281,12 @@ fn run(
         .root
         .canonicalize()
         .map_err(|e| AtlasError::io_at(&opts.root, &e))?;
+    if !root.is_dir() {
+        return Err(AtlasError::Invalid(format!(
+            "not a folder: {}",
+            opts.root.display()
+        )));
+    }
     let mut sum = IndexSummary {
         threads,
         ..IndexSummary::default()
@@ -721,47 +728,12 @@ impl Stages<'_> {
         Ok(())
     }
 
-    /// Read one file (never through a link, never past the size limit) and
-    /// extract it. The hash is of the bytes parsed.
     fn parse_one(
         &self,
         ctx: &mut ThreadCtx<'_>,
         f: &FileEntry,
     ) -> std::result::Result<(FileParse, [u8; 32], u64, bool), ParseProblem> {
-        let path = self.root.join(&f.rel_path);
-        let unreadable = |_| ParseProblem::Unreadable;
-        let meta = std::fs::symlink_metadata(&path).map_err(unreadable)?;
-        if !meta.file_type().is_file() {
-            return Err(ParseProblem::Unreadable);
-        }
-        let mut bytes = Vec::new();
-        std::fs::File::open(&path)
-            .map_err(unreadable)?
-            .take(self.max_parse + 1)
-            .read_to_end(&mut bytes)
-            .map_err(unreadable)?;
-        if bytes.len() as u64 > self.max_parse {
-            return Err(ParseProblem::TooLarge {
-                bytes: bytes.len() as u64,
-            });
-        }
-        let hash = *blake3::hash(&bytes).as_bytes();
-        let len = bytes.len() as u64;
-        let key = CacheKey {
-            content_hash: hash,
-            lang: f.lang,
-            fingerprint: self.queries.fingerprint(f.lang),
-        };
-        // Fingerprint 0: no grammar, nothing worth caching.
-        let cache = self.cache.filter(|_| key.fingerprint != 0);
-        if let Some(fp) = cache.and_then(|c| c.get(&key)) {
-            return Ok((fp, hash, len, true));
-        }
-        let fp = extract_file(ctx, f.lang, &bytes);
-        if let Some(c) = cache {
-            c.put(&key, &fp);
-        }
-        Ok((fp, hash, len, false))
+        parse_one(self.root, self.max_parse, self.queries, self.cache, ctx, f)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -969,4 +941,52 @@ impl Stages<'_> {
             tx.set_metrics(&metrics)
         })
     }
+}
+
+/// Read one file (never through a link, never past the size limit) and
+/// extract it, through the parse cache when there is one. The hash is of
+/// the bytes parsed; the flag is true for a cache hit. Shared with the
+/// incremental update (#82).
+pub(crate) fn parse_one(
+    root: &Path,
+    max_parse: u64,
+    queries: &Queries,
+    cache: Option<&StoreCache>,
+    ctx: &mut ThreadCtx<'_>,
+    f: &FileEntry,
+) -> std::result::Result<(FileParse, [u8; 32], u64, bool), ParseProblem> {
+    let path = root.join(&f.rel_path);
+    let unreadable = |_| ParseProblem::Unreadable;
+    let meta = std::fs::symlink_metadata(&path).map_err(unreadable)?;
+    if !meta.file_type().is_file() {
+        return Err(ParseProblem::Unreadable);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .map_err(unreadable)?
+        .take(max_parse + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    if bytes.len() as u64 > max_parse {
+        return Err(ParseProblem::TooLarge {
+            bytes: bytes.len() as u64,
+        });
+    }
+    let hash = *blake3::hash(&bytes).as_bytes();
+    let len = bytes.len() as u64;
+    let key = CacheKey {
+        content_hash: hash,
+        lang: f.lang,
+        fingerprint: queries.fingerprint(f.lang),
+    };
+    // Fingerprint 0: no grammar, nothing worth caching.
+    let cache = cache.filter(|_| key.fingerprint != 0);
+    if let Some(fp) = cache.and_then(|c| c.get(&key)) {
+        return Ok((fp, hash, len, true));
+    }
+    let fp = extract_file(ctx, f.lang, &bytes);
+    if let Some(c) = cache {
+        c.put(&key, &fp);
+    }
+    Ok((fp, hash, len, false))
 }

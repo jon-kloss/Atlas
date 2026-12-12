@@ -277,6 +277,12 @@ fn cmake_name(text: &str) -> Option<Option<String>> {
     Some(name)
 }
 
+/// Whether `path` is a manifest by its name: a change to it can change the
+/// units [`discover_units`] finds.
+pub fn is_manifest(path: &RepoPath) -> bool {
+    candidate_of(path).is_some()
+}
+
 /// Every unit in `files`, sorted by root. `read` returns the bytes of a
 /// manifest (it is only called for manifests); `repo_name` names a unit at
 /// the repository root that has no name of its own. The result does not

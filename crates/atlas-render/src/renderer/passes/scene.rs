@@ -37,6 +37,9 @@ struct Globals {
     /// x: flat, 0 for the 3D map to 1 for the 2D map; y: scale of the
     /// class lifts; zw unused.
     view_mode: [f32; 4],
+    /// x: pick word of the hovered item, y: of the selected item, 0 for
+    /// none (#109); zw unused.
+    highlight: [u32; 4],
 }
 
 /// Per-draw uniform: batch origin minus camera eye in xyz; w is 1 for a
@@ -231,7 +234,6 @@ impl ScenePass {
         let instance_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<BuildingInstance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            // `id` (offset 36) is not read yet.
             attributes: &wgpu::vertex_attr_array![
                 4 => Float32x2,
                 5 => Float32,
@@ -240,21 +242,22 @@ impl ScenePass {
                 8 => Uint32,
                 9 => Uint32,
                 10 => Uint32,
-                11 => Uint32
+                11 => Uint32,
+                12 => Uint32
             ],
         };
 
         let block_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<BlockInstance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            // `id` (offset 32) is not read yet.
             attributes: &wgpu::vertex_attr_array![
                 4 => Float32x2,
                 5 => Float32x2,
                 6 => Float32,
                 7 => Float32,
                 8 => Uint32,
-                9 => Uint32
+                9 => Uint32,
+                10 => Uint32
             ],
         };
 
@@ -428,6 +431,7 @@ impl ScenePass {
         animated: Animated,
         encode_srgb: bool,
         theme: &Theme,
+        highlight: [u32; 2],
     ) {
         let [gr, gg, gb] = linear(theme.ground);
         let [ir, ig, ib] = linear(theme.ink());
@@ -453,6 +457,7 @@ impl ScenePass {
             ink: [ir as f32, ig as f32, ib as f32, 1.0],
             floors: [animated.floors_factor, ar as f32, ag as f32, ab as f32],
             view_mode: [animated.flat, animated.lift_scale, 0.0, 0.0],
+            highlight: [highlight[0], highlight[1], 0, 0],
         };
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
@@ -475,6 +480,11 @@ impl ScenePass {
                 &self.floors,
             );
         }
+    }
+
+    /// The floor table, which the pick pass reads too (#109).
+    pub(in crate::renderer) fn floors_view(&self) -> &wgpu::TextureView {
+        &self.floors.view
     }
 
     /// Rows the floor table texture has.
@@ -658,13 +668,14 @@ mod tests {
 
     #[test]
     fn uniform_layouts_match_shader() {
-        assert_eq!(size_of::<Globals>(), 192);
+        assert_eq!(size_of::<Globals>(), 208);
         assert_eq!(std::mem::offset_of!(Globals, ground), 96);
         assert_eq!(std::mem::offset_of!(Globals, style), 112);
         assert_eq!(std::mem::offset_of!(Globals, look), 128);
         assert_eq!(std::mem::offset_of!(Globals, ink), 144);
         assert_eq!(std::mem::offset_of!(Globals, floors), 160);
         assert_eq!(std::mem::offset_of!(Globals, view_mode), 176);
+        assert_eq!(std::mem::offset_of!(Globals, highlight), 192);
         // One uniform buffer, well under WebGL2's 16 KiB binding limit.
         assert!(size_of::<Globals>() <= 16 * 1024);
         assert_eq!(size_of::<DrawUniform>(), 32);

@@ -32,6 +32,9 @@ use notify::{Config, EventKind, PollWatcher, RecommendedWatcher, RecursiveMode, 
 
 use crate::rules::WalkRules;
 
+/// The repository's Atlas settings, relative to the root.
+const CONFIG_PATH: &str = ".atlas/atlas.toml";
+
 /// Changes are collected for this long after the first one (SDD 18.2).
 pub const BATCH_WINDOW: Duration = Duration::from_millis(50);
 
@@ -480,6 +483,14 @@ impl Window {
         }
         let mut paths: Vec<_> = self.touched.into_iter().collect();
         paths.sort_by(|a, b| a.0.cmp(&b.0));
+        // `.atlas/atlas.toml` sits in a pruned folder but decides what the
+        // walk lists everywhere: its change re-walks everything, under the
+        // new rules.
+        let mut root_rescan = self.root_rescan;
+        if paths.iter().any(|(rel, _)| rel == Path::new(CONFIG_PATH)) {
+            filter.rules = Arc::new(filter.rules.reloaded());
+            root_rescan = true;
+        }
         for (rel, t) in paths {
             let Ok(rp) = RepoPath::from_rel_os(&rel) else {
                 continue;
@@ -513,7 +524,7 @@ impl Window {
             problems: self.problems,
             ..ChangeBatch::default()
         };
-        if self.root_rescan {
+        if root_rescan {
             b.rescan = vec![RepoPath::root()];
         } else {
             // A folder to re-walk covers what is under it, and under a folder
@@ -914,6 +925,30 @@ mod tests {
         let b = run(evs, &p, &mut f).unwrap();
         assert_eq!(b.changed, rps(&["keep.rs"]));
         assert_eq!(b.removed, vec![]);
+    }
+
+    #[test]
+    fn config_change_rewalks_everything_under_new_rules() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        std::fs::create_dir_all(root.join(".atlas")).unwrap();
+        std::fs::write(root.join("gen.rs"), "x").unwrap();
+        let (rules, _) = WalkRules::new(root, &[], &RepoConfig::default());
+        let mut f = Filter::new(root, Arc::new(rules));
+        f.trust_create = true;
+        assert!(!f.is_excluded(Path::new("gen.rs"), false));
+        std::fs::write(
+            root.join(".atlas/atlas.toml"),
+            "[index]\nignore = [\"gen.rs\"]\n",
+        )
+        .unwrap();
+        let mut w = Window::default();
+        let e = notify::Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
+            .add_path(root.join(".atlas/atlas.toml"));
+        w.push(Raw::Event(e), &f);
+        let b = w.finish(&mut f, &DiskProbe).unwrap();
+        assert_eq!(b.rescan, vec![RepoPath::root()]);
+        assert!(f.is_excluded(Path::new("gen.rs"), false));
     }
 
     #[test]

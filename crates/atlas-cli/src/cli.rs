@@ -36,6 +36,16 @@ pub struct IndexArgs {
     /// Write the deterministic text dump of the graph to this file
     #[arg(long, value_name = "FILE")]
     pub dump: Option<PathBuf>,
+    /// Compare the index with the committed golden snapshot NAME; exit 5 on a
+    /// mismatch (SDD 23.3)
+    #[arg(long, value_name = "NAME", conflicts_with = "write_golden")]
+    pub check_golden: Option<String>,
+    /// Write the golden snapshot NAME from this index; read the sample first
+    #[arg(long, value_name = "NAME")]
+    pub write_golden: Option<String>,
+    /// Folder of golden snapshots
+    #[arg(long, value_name = "DIR", default_value = "testdata/golden")]
+    pub golden_dir: PathBuf,
     /// Cache folder root instead of the OS cache folder
     #[arg(long, value_name = "DIR", env = "ATLAS_CACHE_DIR")]
     pub cache_dir: Option<PathBuf>,
