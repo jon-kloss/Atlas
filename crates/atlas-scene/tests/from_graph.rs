@@ -1,0 +1,327 @@
+//! The scene input from a fixture graph written through the store's API.
+
+use atlas_core::{
+    FileKind, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, Subkind, SymbolKind,
+};
+use atlas_graph::{Graph, Load, NodeRow, Store};
+use atlas_layout::districts::{Grouping, UnitRef};
+use atlas_layout::model::{FileIn as LayoutFile, Measure};
+use atlas_layout::{Layout, PlotRec, plan_tree_named, survey};
+use atlas_scene::from_graph::{lens_values, load_symbols, names, scene_input, unload_symbols};
+use atlas_scene::{BuildingFlags, FloorTable, LensColour, LensId, Shape};
+
+fn p(s: &str) -> RepoPath {
+    RepoPath::try_from(s).unwrap()
+}
+
+struct Fixture {
+    graph: Graph,
+    store: Store,
+    layout: Layout,
+    units: [NodeId; 2],
+    files: Vec<(NodeId, &'static str, FileKind, NodeFlags, u32)>,
+    plan_names: Vec<(NodeId, String)>,
+}
+
+fn row(id: NodeId, parent: Option<NodeId>, kind: NodeKind, path: &str) -> NodeRow {
+    NodeRow {
+        id,
+        parent,
+        kind,
+        subkind: Subkind(0),
+        name: path.rsplit('/').next().unwrap().to_owned(),
+        path: p(path),
+        file: None,
+        start_line: 0,
+        end_line: 0,
+        lang: Lang::Rust,
+        flags: NodeFlags::EMPTY,
+        content_hash: None,
+    }
+}
+
+fn fixture() -> Fixture {
+    let units = [
+        NodeId::derive(&p("a"), "a", NodeKind::Unit),
+        NodeId::derive(&p("b"), "b", NodeKind::Unit),
+    ];
+    let spec: [(&str, FileKind, NodeFlags, u32); 12] = [
+        ("a/src/lib.rs", FileKind::Source, NodeFlags::EMPTY, 120),
+        (
+            "a/src/big.rs",
+            FileKind::Source,
+            NodeFlags::VERY_LARGE,
+            60_000,
+        ),
+        (
+            "a/src/bad.rs",
+            FileKind::Source,
+            NodeFlags::PARSE_ERRORS,
+            10,
+        ),
+        ("a/tests/t.rs", FileKind::Test, NodeFlags::EMPTY, 40),
+        ("a/schema.sql", FileKind::Data, NodeFlags::EMPTY, 15),
+        ("a/Cargo.toml", FileKind::Config, NodeFlags::EMPTY, 9),
+        ("a/logo.png", FileKind::Asset, NodeFlags::EMPTY, 0),
+        ("b/README.md", FileKind::Doc, NodeFlags::EMPTY, 30),
+        (
+            "b/gen/api.rs",
+            FileKind::Generated,
+            NodeFlags::GENERATED,
+            900,
+        ),
+        ("b/vendor/x.js", FileKind::Source, NodeFlags::VENDORED, 700),
+        ("b/app.zig", FileKind::Source, NodeFlags::STRUCTURE_ONLY, 55),
+        ("b/min.js", FileKind::Source, NodeFlags::MINIFIED, 3),
+    ];
+    let mut store = Store::in_memory().unwrap();
+    let mut files = Vec::new();
+    let mut lay_files = Vec::new();
+    store
+        .write(|w| {
+            w.upsert_nodes(&[
+                row(units[0], None, NodeKind::Unit, "a"),
+                row(units[1], None, NodeKind::Unit, "b"),
+            ])?;
+            let mut rows = Vec::new();
+            let mut metrics = Vec::new();
+            for &(path, kind, flags, lines) in &spec {
+                let id = NodeId::derive(&p(path), path, NodeKind::File);
+                let unit = if path.starts_with("a/") {
+                    units[0]
+                } else {
+                    units[1]
+                };
+                let mut r = row(id, Some(unit), NodeKind::File, path);
+                r.subkind = Subkind::from(kind);
+                r.flags = flags;
+                rows.push(r);
+                if lines > 0 {
+                    metrics.push((id, MetricKey::Loc, f64::from(lines)));
+                    metrics.push((id, MetricKey::TotalLines, f64::from(lines) + 5.0));
+                }
+                files.push((id, path, kind, flags, lines));
+                lay_files.push(LayoutFile {
+                    id,
+                    measure: if lines == 0 {
+                        Measure::AssetBytes(4096)
+                    } else {
+                        Measure::Lines(lines)
+                    },
+                    first_commit: 1_000,
+                    path: path.as_bytes().to_vec(),
+                });
+            }
+            w.upsert_nodes(&rows)?;
+            w.set_metrics(&metrics)
+        })
+        .unwrap();
+    let unit_refs: Vec<UnitRef> = units
+        .iter()
+        .zip(["a", "b"])
+        .map(|(&id, r)| UnitRef {
+            id,
+            root: r.as_bytes().to_vec(),
+            role: None,
+            name: r.to_owned(),
+        })
+        .collect();
+    let plan = plan_tree_named(&lay_files, &unit_refs, &Grouping::default(), "repo");
+    let layout = survey(&plan.tree);
+    let graph = Graph::load(&store, Load::Structure).unwrap();
+    Fixture {
+        graph,
+        store,
+        layout,
+        units,
+        files,
+        plan_names: plan.names,
+    }
+}
+
+#[test]
+fn every_file_appears_once_with_shape_and_flags() {
+    let f = fixture();
+    let out = scene_input(&f.graph, &f.layout);
+    assert_eq!(out.files_without_plot, 0);
+    assert_eq!(out.plots_without_file, 0);
+    let files = &out.source.files;
+    assert_eq!(files.len(), f.files.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for fi in files.iter() {
+        assert!(seen.insert(fi.node), "{:?} twice", fi.node);
+        let &(_, path, kind, nf, lines) = f.files.iter().find(|x| x.0 == fi.node).unwrap();
+        let ghost = nf.contains(NodeFlags::GENERATED)
+            || nf.contains(NodeFlags::VENDORED)
+            || nf.contains(NodeFlags::MINIFIED);
+        let want = if ghost { Shape::Ghost } else { Shape::of(kind) };
+        assert_eq!(fi.shape, want, "{path}");
+        let mut flags = BuildingFlags::EMPTY;
+        if nf.contains(NodeFlags::PARSE_ERRORS) {
+            flags |= BuildingFlags::PARSE_PROBLEM;
+        }
+        if nf.contains(NodeFlags::STRUCTURE_ONLY) {
+            flags |= BuildingFlags::STRUCTURE_ONLY;
+        }
+        if lines > 50_000 {
+            flags |= BuildingFlags::VERY_LARGE;
+        }
+        assert_eq!(fi.flags, flags, "{path}");
+        assert!(fi.unit < out.source.unit_count);
+    }
+    // The input is accepted by the scene's own constructor.
+    let input = out.input();
+    assert_eq!(input.files.len(), input.city.buildings.len());
+    // Files of unit a and b land in different districts.
+    let ua = files.iter().find(|x| x.node == f.files[0].0).unwrap().unit;
+    let ub = files.iter().find(|x| x.node == f.files[8].0).unwrap().unit;
+    assert_ne!(ua, ub);
+}
+
+#[test]
+fn very_large_comes_from_the_line_count_too() {
+    let mut f = fixture();
+    // Drop the flag, keep the 60,000 lines.
+    let id = f.files[1].0;
+    let mut r = f.store.node(id).unwrap().unwrap();
+    r.flags = NodeFlags::EMPTY;
+    f.store.write(|w| w.upsert_nodes(&[r])).unwrap();
+    let g = Graph::load(&f.store, Load::Structure).unwrap();
+    let out = scene_input(&g, &f.layout);
+    let fi = out.source.files.iter().find(|x| x.node == id).unwrap();
+    assert!(fi.flags.contains(BuildingFlags::VERY_LARGE));
+}
+
+#[test]
+fn missing_plot_and_orphan_plot_are_counted() {
+    let mut f = fixture();
+    // A file the layout does not know.
+    let extra = NodeId::derive(&p("a/new.rs"), "a/new.rs", NodeKind::File);
+    let mut r = row(extra, Some(f.units[0]), NodeKind::File, "a/new.rs");
+    r.subkind = Subkind::from(FileKind::Source);
+    f.store.write(|w| w.upsert_nodes(&[r])).unwrap();
+    // A plot whose file is not in the graph.
+    let ghost = NodeId(0xdead_beef);
+    let mut plots = f.layout.plots.clone();
+    let mut orphan: PlotRec = plots[0];
+    orphan.node = ghost;
+    plots.push(orphan);
+    let layout = Layout::new(f.layout.extent, f.layout.containers.clone(), plots);
+    let g = Graph::load(&f.store, Load::Structure).unwrap();
+    let out = scene_input(&g, &layout);
+    assert_eq!(out.files_without_plot, 1);
+    assert_eq!(out.plots_without_file, 1);
+    assert_eq!(out.source.files.len(), f.files.len());
+    assert!(
+        out.source
+            .files
+            .iter()
+            .all(|x| x.node != ghost && x.node != extra)
+    );
+    assert_eq!(out.graph_ix.len(), out.source.files.len());
+}
+
+#[test]
+fn lens_values_and_names() {
+    let f = fixture();
+    let out = scene_input(&f.graph, &f.layout);
+    let size = lens_values(&f.graph, &out, LensId::Size);
+    assert_eq!(size.height.len(), out.source.files.len());
+    assert!(matches!(size.colour, LensColour::Height));
+    for (i, fi) in out.source.files.iter().enumerate() {
+        let lines = f.files.iter().find(|x| x.0 == fi.node).unwrap().4;
+        assert_eq!(size.height[i], lines as f32);
+    }
+    let st = lens_values(&f.graph, &out, LensId::Structure);
+    assert!(st.height.iter().all(|&h| h == 0.0));
+    match &st.colour {
+        LensColour::Category(c) => {
+            let units: Vec<u32> = out.source.files.iter().map(|x| x.unit).collect();
+            assert_eq!(&c[..], &units[..]);
+        }
+        other => panic!("{other:?}"),
+    }
+    // The lens values are accepted by the lens builder's checks.
+    let v = size.values();
+    assert_eq!(v.height.len(), out.source.files.len());
+
+    let n = names(&f.graph, &out, &f.plan_names);
+    assert_eq!(n.files.len(), out.source.files.len());
+    assert_eq!(n.districts.len(), out.source.city.districts.len());
+    assert_eq!(n.modules.len(), out.source.city.modules.len());
+    assert!(n.districts.iter().any(|d| d == "a") && n.districts.iter().any(|d| d == "b"));
+    assert!(n.files.iter().any(|x| x == "lib.rs"));
+}
+
+#[test]
+fn symbols_load_and_unload() {
+    let mut f = fixture();
+    let lib = f.files[0].0;
+    let syms = [
+        (1u64, None, "Thing", SymbolKind::Struct, 10, 40),
+        (2, Some(1u64), "new", SymbolKind::Method, 12, 20),
+        (3, Some(1), "run", SymbolKind::Method, 22, 38),
+        (4, None, "main", SymbolKind::Function, 50, 70),
+    ];
+    let sid = |n: u64| NodeId::derive(&p("a/src/lib.rs"), &format!("s{n}"), NodeKind::Symbol);
+    let rows: Vec<NodeRow> = syms
+        .iter()
+        .map(|&(n, parent, name, k, s, e)| {
+            let mut r = row(
+                sid(n),
+                Some(parent.map_or(lib, sid)),
+                NodeKind::Symbol,
+                "a/src/lib.rs",
+            );
+            r.name = name.to_owned();
+            r.subkind = Subkind::from(k);
+            r.file = Some(lib);
+            r.start_line = s;
+            r.end_line = e;
+            r
+        })
+        .collect();
+    f.store.write(|w| w.upsert_nodes(&rows)).unwrap();
+    let mut g = Graph::load(&f.store, Load::Structure).unwrap();
+    let out = scene_input(&g, &f.layout);
+    let b = out.building_of(g.ix(lib).unwrap()).unwrap();
+    let mut floors = FloorTable::new();
+    let diff = load_symbols(&mut g, &f.store, &out, f.units[0], &mut floors).unwrap();
+    assert!(!diff.is_empty());
+    assert_ne!(floors.strip_of(b), 0);
+    assert!(g.symbols_loaded(g.ix(lib).unwrap()));
+    // Loading again changes nothing.
+    let again = load_symbols(&mut g, &f.store, &out, f.units[0], &mut floors).unwrap();
+    assert!(again.is_empty());
+    unload_symbols(&mut g, &out, f.units[0], &mut floors);
+    assert_eq!(floors.strip_of(b), 0);
+    assert!(!g.symbols_loaded(g.ix(lib).unwrap()));
+    // A node that is not in the graph is an error.
+    assert!(load_symbols(&mut g, &f.store, &out, NodeId(7), &mut floors).is_err());
+}
+
+#[test]
+fn building_twice_is_identical() {
+    let f = fixture();
+    let a = scene_input(&f.graph, &f.layout);
+    let b = scene_input(&f.graph, &f.layout);
+    assert_eq!(&a.source.files[..], &b.source.files[..]);
+    assert_eq!(a.graph_ix, b.graph_ix);
+    let build = |o: &atlas_scene::from_graph::OwnedSceneInput| {
+        let input = o.input();
+        let tree = atlas_scene::TileTree::build(input.city, 64);
+        atlas_scene::SceneData::build(&input, tree)
+    };
+    let (da, db) = (build(&a), build(&b));
+    assert!(da.building_count() > 0);
+    for s in Shape::ALL {
+        let (x, y) = (&da.buildings[s.index()], &db.buildings[s.index()]);
+        assert_eq!(x.len(), y.len());
+        for (u, v) in x.iter().zip(y) {
+            assert_eq!(u.local_xy, v.local_xy);
+            assert_eq!(u.color, v.color);
+            assert_eq!((u.file, u.flags, u.shape), (v.file, v.flags, v.shape));
+            assert!((u.height - v.height).abs() <= f32::EPSILON * u.height.abs().max(1.0));
+        }
+    }
+}

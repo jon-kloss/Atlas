@@ -1,0 +1,356 @@
+//! The scene's input from a real repository: the in-memory graph plus the
+//! layout (SDD 18.1, 18.4).
+//!
+//! [`scene_input`] walks the layout's plots, finds each file in the graph
+//! and gives [`FileIn`] its shape, badges and unit. Iteration follows the
+//! layout's own order (plots sorted by module, then node id), never hash
+//! order, so the same graph and layout always give the same input.
+//!
+//! Assumptions (decision 0028): the kind of a file is its `subkind`, and a
+//! subkind that is not a file kind makes a tower; the `GENERATED`,
+//! `VENDORED` and `MINIFIED` node flags make a ghost whatever the kind
+//! (SDD 21). The unit of a file is the index of its district in
+//! [`City::districts`]. A file with no line count has size 0 under the Size
+//! lens, assets included: bytes and lines are not on one scale. Reach is
+//! read from the metric column numbered [`REACH_METRIC`] when present
+//! (M2 lens metrics start at 100) and is 0 in M1.
+
+use std::sync::Arc;
+
+use atlas_core::{AtlasError, MetricKey, NodeFlags, NodeId, NodeKind, Result, SymbolKind};
+use atlas_graph::memory::{Ix, SYMBOL_BIT};
+use atlas_graph::{Graph, Store};
+use atlas_layout::model::NONE;
+use atlas_layout::{City, Layout};
+
+use crate::floors::{FloorTable, SymbolIn, TableDiff};
+use crate::input::{BuildingFlags, FileIn, Shape};
+use crate::lens::LensId;
+use crate::worker::{LensColour, LensInput, SceneSource};
+
+/// Lines over which a file is "very large" (SDD 21).
+pub const VERY_LARGE_LINES: u32 = 50_000;
+
+/// The metric value that holds a file's reach, once the Structure lens
+/// computes it (M2). Absent in M1.
+pub const REACH_METRIC: u16 = MetricKey::FIRST_LENS_VALUE;
+
+/// A scene input built from the graph, and what was left out.
+#[derive(Clone, Debug)]
+pub struct OwnedSceneInput {
+    pub source: SceneSource,
+    /// Graph index of each file, parallel to `source.files`.
+    pub graph_ix: Vec<Ix>,
+    /// File nodes in the graph with no plot in the layout (not placed yet).
+    pub files_without_plot: u32,
+    /// Plots whose node is not a file in the graph. They are not in the city.
+    pub plots_without_file: u32,
+    by_ix: Vec<(Ix, u32)>,
+}
+
+impl OwnedSceneInput {
+    /// The building index of the file at graph index `ix`.
+    #[must_use]
+    pub fn building_of(&self, ix: Ix) -> Option<u32> {
+        let p = self.by_ix.binary_search_by_key(&ix, |&(g, _)| g).ok()?;
+        Some(self.by_ix[p].1)
+    }
+
+    /// The borrowed input for the scene build.
+    #[must_use]
+    pub fn input(&self) -> crate::SceneInput<'_> {
+        self.source.input()
+    }
+}
+
+fn ghost_flags() -> NodeFlags {
+    NodeFlags::GENERATED | NodeFlags::VENDORED | NodeFlags::MINIFIED
+}
+
+/// Lines of a file for the Size lens and the very-large check.
+fn lines_of(graph: &Graph, ix: Ix) -> Option<f64> {
+    graph.metric(MetricKey::Loc, ix)
+}
+
+/// Shape and badges of the file at `ix`.
+fn shape_and_flags(graph: &Graph, ix: Ix) -> (Shape, BuildingFlags) {
+    let nf = graph.flags(ix);
+    let shape = if nf.bits() & ghost_flags().bits() != 0 {
+        Shape::Ghost
+    } else {
+        graph
+            .subkind(ix)
+            .file_kind(NodeKind::File)
+            .map_or(Shape::Tower, Shape::of)
+    };
+    let mut flags = BuildingFlags::EMPTY;
+    if nf.contains(NodeFlags::PARSE_ERRORS) {
+        flags |= BuildingFlags::PARSE_PROBLEM;
+    }
+    if nf.contains(NodeFlags::STRUCTURE_ONLY) {
+        flags |= BuildingFlags::STRUCTURE_ONLY;
+    }
+    if nf.contains(NodeFlags::VERY_LARGE)
+        || lines_of(graph, ix).is_some_and(|l| l > f64::from(VERY_LARGE_LINES))
+    {
+        flags |= BuildingFlags::VERY_LARGE;
+    }
+    (shape, flags)
+}
+
+/// Builds the scene input of `layout` over `graph`.
+///
+/// A plot whose node is not a live file in the graph is dropped from the
+/// city and counted; a live file with no plot is skipped and counted.
+#[must_use]
+pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
+    let mut plots = Vec::with_capacity(layout.plots.len());
+    let mut dropped = 0u32;
+    for p in &layout.plots {
+        let is_file = graph
+            .ix(p.node)
+            .is_some_and(|ix| ix & SYMBOL_BIT == 0 && graph.kind(ix) == NodeKind::File);
+        if is_file {
+            plots.push(*p);
+        } else {
+            dropped += 1;
+        }
+    }
+    let placed = plots.len();
+    let filtered = Layout {
+        extent: layout.extent,
+        containers: layout.containers.clone(),
+        plots,
+        annexes: layout.annexes.clone(),
+    };
+    let city = City::from(&filtered);
+
+    let mut files = Vec::with_capacity(city.buildings.len());
+    let mut graph_ix = Vec::with_capacity(city.buildings.len());
+    for (b, &node) in city.buildings.iter().zip(&city.building_nodes) {
+        // Every plot kept above is a file, so the lookup succeeds.
+        let ix = graph.ix(node).unwrap_or(NONE);
+        let (shape, flags) = shape_and_flags(graph, ix);
+        let unit = city
+            .modules
+            .get(b.module as usize)
+            .map_or(0, |m| m.parent)
+            .min(city.districts.len().saturating_sub(1) as u32);
+        files.push(FileIn {
+            node,
+            shape,
+            flags,
+            unit: if city.districts.is_empty() { 0 } else { unit },
+        });
+        graph_ix.push(ix);
+    }
+    let file_count = graph
+        .nodes()
+        .filter(|&n| graph.kind(n) == NodeKind::File)
+        .count();
+    let unit_count = (city.districts.len() as u32).max(1);
+    let mut by_ix: Vec<(Ix, u32)> = graph_ix
+        .iter()
+        .enumerate()
+        .map(|(i, &g)| (g, i as u32))
+        .collect();
+    by_ix.sort_unstable();
+    OwnedSceneInput {
+        source: SceneSource {
+            city: Arc::new(city),
+            files: files.into(),
+            unit_count,
+        },
+        graph_ix,
+        files_without_plot: file_count.saturating_sub(placed) as u32,
+        plots_without_file: dropped,
+        by_ix,
+    }
+}
+
+/// Per-file lens values of `lens`, one entry per building of `input`.
+///
+/// Structure: colour by unit, height from the reach metric if present, else
+/// 0. Size: height and colour from the line count.
+#[must_use]
+pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> LensInput {
+    let n = input.graph_ix.len();
+    match lens {
+        LensId::Size => {
+            let height: Vec<f32> = input
+                .graph_ix
+                .iter()
+                .map(|&ix| lines_of(graph, ix).unwrap_or(0.0) as f32)
+                .collect();
+            LensInput {
+                id: lens,
+                height: height.into(),
+                colour: LensColour::Height,
+            }
+        }
+        LensId::Structure => {
+            let reach = MetricKey::from_value(REACH_METRIC);
+            let height: Vec<f32> = input
+                .graph_ix
+                .iter()
+                .map(|&ix| {
+                    reach
+                        .and_then(|k| graph.metric(k, ix))
+                        .map_or(0.0, |v| v as f32)
+                })
+                .collect();
+            let unit: Vec<u32> = input.source.files.iter().map(|f| f.unit).collect();
+            debug_assert_eq!(unit.len(), n);
+            LensInput {
+                id: lens,
+                height: height.into(),
+                colour: LensColour::Category(unit.into()),
+            }
+        }
+    }
+}
+
+/// Display names, parallel to the arrays of the city (SDD 18.1, for labels).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameTable {
+    pub regions: Vec<String>,
+    pub districts: Vec<String>,
+    pub modules: Vec<String>,
+    /// One per building, in [`City::buildings`] order.
+    pub files: Vec<String>,
+}
+
+/// Names of every container and file of `input`. A district or region name
+/// in `overrides` (sorted by node id, from the district plan) wins over the
+/// graph's; a container the graph does not know gets its path's last
+/// component, or an empty name.
+#[must_use]
+pub fn names(graph: &Graph, input: &OwnedSceneInput, overrides: &[(NodeId, String)]) -> NameTable {
+    let city = &input.source.city;
+    let one = |id: NodeId| -> String {
+        if let Ok(p) = overrides.binary_search_by_key(&id, |(n, _)| *n) {
+            return overrides[p].1.clone();
+        }
+        let Some(ix) = graph.ix(id) else {
+            return String::new();
+        };
+        let name = graph.name(ix);
+        if !name.is_empty() {
+            return name.to_owned();
+        }
+        let path = graph.path(ix);
+        let last = path.rsplit(|&b| b == b'/').next().unwrap_or(&[]);
+        String::from_utf8_lossy(last).into_owned()
+    };
+    NameTable {
+        regions: city.region_nodes.iter().map(|&n| one(n)).collect(),
+        districts: city.district_nodes.iter().map(|&n| one(n)).collect(),
+        modules: city.module_nodes.iter().map(|&n| one(n)).collect(),
+        files: input
+            .graph_ix
+            .iter()
+            .map(|&ix| graph.name(ix).to_owned())
+            .collect(),
+    }
+}
+
+/// Graph indexes of the files at or under `container`.
+fn files_under(graph: &Graph, container: Ix) -> Vec<Ix> {
+    let mut out = Vec::new();
+    let mut stack = vec![container];
+    while let Some(n) = stack.pop() {
+        if graph.kind(n) == NodeKind::File {
+            out.push(n);
+        }
+        stack.extend_from_slice(graph.children(n));
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Loads the symbols of every file under `district` into the graph and
+/// stores their floors in `floors`, keyed by building index. Returns the
+/// words that changed (empty if nothing did).
+///
+/// # Errors
+/// The store failed, `district` is not in the graph, or the floor table is
+/// full.
+pub fn load_symbols(
+    graph: &mut Graph,
+    store: &Store,
+    input: &OwnedSceneInput,
+    district: NodeId,
+    floors: &mut FloorTable,
+) -> Result<TableDiff> {
+    let unit = graph
+        .ix(district)
+        .filter(|&ix| ix & SYMBOL_BIT == 0)
+        .ok_or_else(|| AtlasError::Invalid(format!("no node {:016x}", district.0)))?;
+    graph.load_symbols(store, unit)?;
+    for file in files_under(graph, unit) {
+        let Some(building) = input.building_of(file) else {
+            continue;
+        };
+        if floors.strip_of(building) != 0 {
+            continue;
+        }
+        let Some(syms) = graph.symbols_of(file) else {
+            continue;
+        };
+        let mut list: Vec<Ix> = syms.collect();
+        list.sort_by_key(|&s| (graph.start_line(s), graph.end_line(s), graph.id(s)));
+        let ins: Vec<SymbolIn> = list
+            .iter()
+            .map(|&s| SymbolIn {
+                node: graph.id(s),
+                start_line: graph.start_line(s),
+                end_line: graph.end_line(s),
+                parent_class: graph
+                    .parent(s)
+                    .filter(|p| {
+                        graph
+                            .subkind(*p)
+                            .symbol_kind(NodeKind::Symbol)
+                            .is_some_and(|k| {
+                                matches!(
+                                    k,
+                                    SymbolKind::Class
+                                        | SymbolKind::Struct
+                                        | SymbolKind::Trait
+                                        | SymbolKind::Interface
+                                )
+                            })
+                    })
+                    .and_then(|p| list.iter().position(|&x| x == p))
+                    .map(|i| i as u32),
+            })
+            .collect();
+        let total = graph
+            .metric(MetricKey::TotalLines, file)
+            .map_or(0, |v| v as u32)
+            .max(ins.iter().map(|s| s.end_line).max().unwrap_or(0));
+        floors
+            .insert(building, &ins, total)
+            .map_err(|_| AtlasError::Invalid("floor table full".into()))?;
+    }
+    Ok(floors.take_diff().unwrap_or_default())
+}
+
+/// Drops the symbols that [`load_symbols`] loaded for `district`, and the
+/// floors of its files.
+pub fn unload_symbols(
+    graph: &mut Graph,
+    input: &OwnedSceneInput,
+    district: NodeId,
+    floors: &mut FloorTable,
+) {
+    let Some(unit) = graph.ix(district).filter(|&ix| ix & SYMBOL_BIT == 0) else {
+        return;
+    };
+    floors.remove_all(
+        files_under(graph, unit)
+            .into_iter()
+            .filter_map(|f| input.building_of(f)),
+    );
+    graph.unload_symbols(unit);
+}

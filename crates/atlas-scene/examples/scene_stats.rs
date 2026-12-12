@@ -1,0 +1,201 @@
+//! Builds the scene of an index and prints counts and build times.
+//!
+//! `cargo run --release -p atlas-scene --example scene_stats -- --store <index.sqlite>`
+//! `cargo run --release -p atlas-scene --example scene_stats -- --synthetic 100000`
+//!
+//! The layout is planned and surveyed here from the graph (units from Unit
+//! nodes, files with their line counts); the app will use its lock file.
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use atlas_core::{FileKind, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, Subkind};
+use atlas_graph::{Graph, Load, NodeRow, Store};
+use atlas_layout::districts::{Grouping, UnitRef};
+use atlas_layout::model::{FileIn, Measure};
+use atlas_layout::{TileTree, plan_tree_named, survey};
+use atlas_scene::from_graph::{lens_values, names, scene_input};
+use atlas_scene::{LensId, SHAPE_COUNT, SceneData, Shape};
+
+fn synthetic(n: usize) -> Store {
+    let mut store = Store::in_memory().expect("store");
+    let kinds = [
+        (FileKind::Source, "rs", 70),
+        (FileKind::Test, "rs", 12),
+        (FileKind::Config, "toml", 6),
+        (FileKind::Doc, "md", 5),
+        (FileKind::Asset, "png", 4),
+        (FileKind::Data, "sql", 2),
+        (FileKind::Generated, "rs", 1),
+    ];
+    let mut rows = Vec::with_capacity(n);
+    let mut metrics = Vec::with_capacity(n * 2);
+    let mut state = 1u64;
+    for i in 0..n {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let r = (state >> 33) as u32;
+        let mut pick = r % 100;
+        let mut chosen = kinds[0];
+        for k in kinds {
+            if pick < k.2 {
+                chosen = k;
+                break;
+            }
+            pick -= k.2;
+        }
+        let path = format!("d{}/m{}/f{i}.{}", i % 40, (i / 40) % 25, chosen.1);
+        let p = RepoPath::try_from(path.as_str()).expect("path");
+        let id = NodeId::derive(&p, &path, NodeKind::File);
+        rows.push(NodeRow {
+            id,
+            parent: None,
+            kind: NodeKind::File,
+            subkind: Subkind::from(chosen.0),
+            name: format!("f{i}.{}", chosen.1),
+            path: p,
+            file: None,
+            start_line: 0,
+            end_line: 0,
+            lang: Lang::Rust,
+            flags: if chosen.0 == FileKind::Generated {
+                NodeFlags::GENERATED
+            } else {
+                NodeFlags::EMPTY
+            },
+            content_hash: None,
+        });
+        if chosen.0 == FileKind::Asset {
+            metrics.push((id, MetricKey::Bytes, f64::from(r % 100_000 + 1)));
+        } else {
+            metrics.push((id, MetricKey::Loc, f64::from(r % 900 + 1)));
+        }
+        metrics.push((id, MetricKey::FirstCommitTime, 1_000.0 + i as f64));
+    }
+    store
+        .write(|w| {
+            w.upsert_nodes(&rows)?;
+            w.set_metrics(&metrics)
+        })
+        .expect("write");
+    store
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let mut store_path = None;
+    let mut synth = None;
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--store" => store_path = args.next().map(PathBuf::from),
+            "--synthetic" => synth = args.next().and_then(|v| v.parse::<usize>().ok()),
+            _ => {
+                eprintln!("usage: scene_stats (--store <index.sqlite> | --synthetic <files>)");
+                std::process::exit(2);
+            }
+        }
+    }
+    let t = Instant::now();
+    let store = match (store_path, synth) {
+        (Some(p), _) => Store::open_read_only(&p).expect("open store"),
+        (None, Some(n)) => synthetic(n),
+        _ => {
+            eprintln!("usage: scene_stats (--store <index.sqlite> | --synthetic <files>)");
+            std::process::exit(2);
+        }
+    };
+    let graph = Graph::load(&store, Load::Structure).expect("load graph");
+    println!("graph load      {:>9.1} ms", ms(t));
+
+    let t = Instant::now();
+    let mut units = Vec::new();
+    let mut files = Vec::new();
+    for ix in graph.nodes() {
+        match graph.kind(ix) {
+            NodeKind::Unit => units.push(UnitRef {
+                id: graph.id(ix),
+                root: graph.path(ix).to_vec(),
+                role: None,
+                name: graph.name(ix).to_owned(),
+            }),
+            NodeKind::File => {
+                let asset = graph.subkind(ix).file_kind(NodeKind::File) == Some(FileKind::Asset);
+                let measure = if asset {
+                    Measure::AssetBytes(graph.metric(MetricKey::Bytes, ix).unwrap_or(1.0) as u64)
+                } else {
+                    Measure::Lines(graph.metric(MetricKey::Loc, ix).unwrap_or(0.0) as u32)
+                };
+                files.push(FileIn {
+                    id: graph.id(ix),
+                    measure,
+                    first_commit: graph.metric(MetricKey::FirstCommitTime, ix).unwrap_or(0.0)
+                        as i64,
+                    path: graph.path(ix).to_vec(),
+                });
+            }
+            _ => {}
+        }
+    }
+    let plan = plan_tree_named(&files, &units, &Grouping::default(), "repository");
+    let layout = survey(&plan.tree);
+    println!("layout survey   {:>9.1} ms", ms(t));
+
+    let t = Instant::now();
+    let out = scene_input(&graph, &layout);
+    let t_input = ms(t);
+    let t = Instant::now();
+    let size = lens_values(&graph, &out, LensId::Size);
+    let structure = lens_values(&graph, &out, LensId::Structure);
+    let t_lens = ms(t);
+    let t = Instant::now();
+    let table = names(&graph, &out, &plan.names);
+    let t_names = ms(t);
+    println!("scene input     {t_input:>9.1} ms");
+    println!("lens values     {t_lens:>9.1} ms (size and structure)");
+    println!("names           {t_names:>9.1} ms");
+
+    let t = Instant::now();
+    let input = out.input();
+    let tree = TileTree::build(input.city, 64);
+    let data = SceneData::build(&input, tree);
+    println!("scene data      {:>9.1} ms", ms(t));
+
+    println!(
+        "files: {} placed, {} without a plot, {} plots without a file",
+        out.source.files.len(),
+        out.files_without_plot,
+        out.plots_without_file
+    );
+    for s in Shape::ALL {
+        println!("  {:?}: {}", s, data.buildings[s.index()].len());
+    }
+    let _ = SHAPE_COUNT;
+    println!(
+        "levels: {} buildings, {} module blocks, {} district blocks, {} region blocks",
+        data.building_count(),
+        data.module_blocks.len(),
+        data.district_blocks.len(),
+        data.region_blocks.len()
+    );
+    let city = &out.source.city;
+    println!(
+        "city: {} regions, {} districts, {} modules; names: {} districts, {} modules, {} files",
+        city.regions.len(),
+        city.districts.len(),
+        city.modules.len(),
+        table.districts.len(),
+        table.modules.len(),
+        table.files.len()
+    );
+    let max = |v: &[f32]| v.iter().copied().fold(0.0f32, f32::max);
+    println!(
+        "size lens: max {} lines; structure reach max {}",
+        max(&size.height),
+        max(&structure.height)
+    );
+}
+
+fn ms(t: Instant) -> f64 {
+    t.elapsed().as_secs_f64() * 1000.0
+}

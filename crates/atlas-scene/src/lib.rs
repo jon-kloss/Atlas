@@ -37,6 +37,7 @@ mod data;
 pub mod diff;
 mod fade;
 pub mod floors;
+pub mod from_graph;
 mod input;
 pub mod lens;
 pub mod record;
