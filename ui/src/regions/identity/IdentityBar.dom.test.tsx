@@ -21,7 +21,7 @@ const SYMBOL = node("5", "symbol", "connect");
 const ALL: ZoomLevel[] = ["systems", "modules", "files", "symbols", "code"];
 
 function show(location: Location, repo: Partial<RepoInfo> | null = {}) {
-  const base = { name: "atlas", branch: "main", rootLabel: "~/atlas", levels: ALL };
+  const base = { name: "atlas", branch: "main", rootLabel: "~/atlas", levels: ALL, git: "full" as const };
   atlasStore.setState({
     mirror: { ...EMPTY_SNAPSHOT, location, repo: repo === null ? null : { ...base, ...repo } },
   });

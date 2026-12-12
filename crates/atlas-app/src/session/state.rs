@@ -74,6 +74,15 @@ impl SessionState {
     setter!(set_changed_files, changed_files: ChangedFiles, FilesChanged);
     setter!(set_layout_generation, layout_generation: u32, LayoutChanged);
     setter!(set_live_updates, live_updates: LiveUpdates, LiveUpdatesChanged);
+
+    /// The frame rate to show (#136); `None` hides it.
+    pub fn set_frame_rate(&mut self, fps: Option<f32>) -> Option<ApiEvent> {
+        if self.s.frame_rate == fps {
+            return None;
+        }
+        self.s.frame_rate = fps;
+        Some(ApiEvent::FrameStats { fps })
+    }
 }
 
 #[cfg(test)]
@@ -111,6 +120,7 @@ mod tests {
                 branch: None,
                 root_label: "r".into(),
                 levels: RepoInfo::all_levels(),
+                git: atlas_api::GitState::Full,
             }),
         );
         once(
@@ -120,6 +130,7 @@ mod tests {
                 ..IndexState::default()
             },
         );
+        once(SessionState::set_frame_rate, Some(59.5));
         once(SessionState::set_selection, Some(node(1)));
         once(SessionState::set_hover, Some(node(2)));
         once(

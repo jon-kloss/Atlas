@@ -45,6 +45,9 @@ pub struct Snapshot {
     /// The part of the window the panels cover, in CSS pixels (#127). The
     /// camera frames the rest.
     pub insets: MapInsets,
+    /// Frames per second the map draws, measured over the last second.
+    /// `None` unless the app started with `--show-frame-rate` (#136).
+    pub frame_rate: Option<f32>,
 }
 
 /// How far the panels reach into the map from each window edge, in CSS
@@ -113,6 +116,7 @@ impl Snapshot {
             ApiEvent::FileChangedOnDisk { disk_change } => {
                 self.disk_change = disk_change.clone();
             }
+            ApiEvent::FrameStats { fps } => self.frame_rate = *fps,
         }
     }
 }
@@ -131,6 +135,9 @@ pub struct RepoInfo {
     /// The zoom levels this project has, coarse to fine (SDD 4.2: small
     /// projects skip the coarse ones). All five until the city is laid out.
     pub levels: Vec<ZoomLevel>,
+    /// Whether the folder is a Git repository and how much history it has
+    /// (SDD 17.3 "Not a git repo", "Shallow clone", #136).
+    pub git: GitState,
 }
 
 impl RepoInfo {
@@ -145,6 +152,19 @@ impl RepoInfo {
             ZoomLevel::Code,
         ]
     }
+}
+
+/// What Atlas found when it looked for Git history.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GitState {
+    /// Not a Git repository, or Git could not be read.
+    #[default]
+    None,
+    /// A shallow clone: history is cut off.
+    Shallow,
+    /// A Git repository with its full history.
+    Full,
 }
 
 /// Where indexing is.
@@ -314,7 +334,8 @@ mod tests {
                 "layoutGeneration": 0,
                 "liveUpdates": {"on": false, "reason": null},
                 "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false},
-                "insets": {"left": 0, "top": 0, "right": 0, "bottom": 0}
+                "insets": {"left": 0, "top": 0, "right": 0, "bottom": 0},
+                "frameRate": null
             })
         );
         assert_eq!(
@@ -377,6 +398,10 @@ mod tests {
                                       "diskHash": null, "deleted": true}}),
             ),
             (
+                ApiEvent::FrameStats { fps: Some(60.0) },
+                json!({"type": "frameStats", "fps": 60.0}),
+            ),
+            (
                 ApiEvent::SelectionChanged { selection: None },
                 json!({"type": "selectionChanged", "selection": null}),
             ),
@@ -410,6 +435,7 @@ mod tests {
                     branch: Some("main".into()),
                     root_label: "~/atlas".into(),
                     levels: RepoInfo::all_levels(),
+                    git: GitState::Full,
                 }),
             },
             ApiEvent::IndexChanged {
@@ -461,6 +487,7 @@ mod tests {
                     reason: Some("no watch".into()),
                 },
             },
+            ApiEvent::FrameStats { fps: Some(59.5) },
         ];
         let base = serde_json::to_value(Snapshot::default()).unwrap();
         for event in &events {

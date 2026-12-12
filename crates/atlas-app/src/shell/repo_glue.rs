@@ -27,6 +27,9 @@ pub(super) struct RepoView {
     /// The fit-all view was set for a city, and for the ready one.
     fitted_city: bool,
     fitted_ready: bool,
+    /// The frame-rate meter, made at the first frame from `--show-frame-rate`
+    /// (#136).
+    meter: Option<crate::session::frame_rate::FrameMeter>,
 }
 
 impl MainThreadState {
@@ -46,6 +49,7 @@ impl MainThreadState {
             branch: None,
             root_label: label,
             levels: RepoInfo::all_levels(),
+            git: atlas_api::GitState::None,
         };
         self.session.set_repo(Some(info.clone()));
         self.session
@@ -102,6 +106,20 @@ impl MainThreadState {
         self.update_wake();
     }
 
+    /// One frame was drawn at `now_ms` (#136). With `--show-frame-rate` the
+    /// frame rate reaches the status area once a second; without it nothing
+    /// is sent, and the meter does no work.
+    pub(super) fn frame_rate_tick(&mut self, now_ms: f64) {
+        let show = self.options.show_frame_rate;
+        let meter = self
+            .repo
+            .meter
+            .get_or_insert_with(|| crate::session::frame_rate::FrameMeter::new(show));
+        if let Some(fps) = meter.frame(now_ms) {
+            self.session.set_frame_rate(Some(fps));
+        }
+    }
+
     /// Takes the session's repository requests, then applies what the
     /// repository thread built since the last frame, within the frame
     /// budget. Returns whether anything changed.
@@ -141,6 +159,13 @@ impl MainThreadState {
                     if let Some(now) = self.session.state().snapshot().repo.as_ref() {
                         info.levels.clone_from(&now.levels);
                     }
+                    let info = info.clone();
+                    self.session.set_repo(Some(info));
+                }
+            }
+            RepoUpdate::Git(git) => {
+                if let Some(info) = self.repo.info.as_mut() {
+                    info.git = git;
                     let info = info.clone();
                     self.session.set_repo(Some(info));
                 }

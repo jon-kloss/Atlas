@@ -1,9 +1,9 @@
 {
   "schema_version": 3,
-  "atlas_commit": "b802ce16f19c4a2b67ee2fa38c842042efb8bb6d",
+  "atlas_commit": "a585a92e6b1a550303dbe8cb7b5b94e20d1e28c5",
   "suite": "frame",
   "host_label": "m1-mac",
-  "started_utc": "2026-12-12T18:11:13Z",
+  "started_utc": "2026-12-12T22:24:56Z",
   "host": {
     "os_name": "Darwin",
     "os_version": "macOS 26.2 Tahoe",
@@ -101,7 +101,7 @@
     {
       "id": "frame_ms.window",
       "unit": "ms",
-      "value": 7.590541999999999,
+      "value": 6.598916,
       "budget": {
         "limit": 16.6,
         "comparison": "le",
@@ -109,19 +109,19 @@
       },
       "stats": {
         "count": 3600,
-        "mean": 2.1615525924999988,
-        "p50": 1.357667,
-        "p95": 4.9573339999999995,
-        "p99": 7.590541999999999,
-        "max": 19.261375,
-        "min": 0.44775000000000004
+        "mean": 2.531808043888898,
+        "p50": 1.6689999999999998,
+        "p95": 5.388541999999999,
+        "p99": 6.598916,
+        "max": 16.984625,
+        "min": 0.5676249999999999
       },
       "verdict": "pass"
     },
     {
       "id": "frame_ms.window.max",
       "unit": "ms",
-      "value": 19.261375,
+      "value": 16.984625,
       "budget": {
         "limit": 33.3,
         "comparison": "le",
@@ -133,7 +133,7 @@
     {
       "id": "frame_ms.window.2d",
       "unit": "ms",
-      "value": 7.021999999999999,
+      "value": 7.047124999999999,
       "budget": {
         "limit": 16.6,
         "comparison": "le",
@@ -141,19 +141,19 @@
       },
       "stats": {
         "count": 3600,
-        "mean": 2.4388684955555564,
-        "p50": 1.425917,
-        "p95": 5.774375,
-        "p99": 7.021999999999999,
-        "max": 25.604625,
-        "min": 0.417
+        "mean": 2.6022793286111083,
+        "p50": 1.895417,
+        "p95": 5.924833,
+        "p99": 7.047124999999999,
+        "max": 16.069875,
+        "min": 0.38125000000000003
       },
       "verdict": "pass"
     },
     {
       "id": "frame_ms.window.2d.max",
       "unit": "ms",
-      "value": 25.604625,
+      "value": 16.069875,
       "budget": {
         "limit": 33.3,
         "comparison": "le",
@@ -165,48 +165,48 @@
     {
       "id": "frame_ms.offscreen",
       "unit": "ms",
-      "value": 3.161708,
+      "value": 2.391625,
       "budget": null,
       "stats": {
         "count": 3600,
-        "mean": 1.9915280208333337,
-        "p50": 2.017042,
-        "p95": 2.585333,
-        "p99": 3.161708,
-        "max": 7.8960420000000004,
-        "min": 1.276583
+        "mean": 1.8863520719444404,
+        "p50": 2.003458,
+        "p95": 2.2139159999999998,
+        "p99": 2.391625,
+        "max": 2.5683339999999997,
+        "min": 1.270375
       },
       "verdict": "no_budget"
     },
     {
       "id": "frame_ms.offscreen.2d",
       "unit": "ms",
-      "value": 2.183167,
+      "value": 2.338625,
       "budget": null,
       "stats": {
         "count": 3600,
-        "mean": 1.5990041202777747,
-        "p50": 1.574417,
-        "p95": 2.019542,
-        "p99": 2.183167,
-        "max": 2.49075,
-        "min": 1.118708
+        "mean": 1.6108847336111083,
+        "p50": 1.553,
+        "p95": 2.186792,
+        "p99": 2.338625,
+        "max": 2.6563749999999997,
+        "min": 1.119375
       },
       "verdict": "no_budget"
     },
     {
       "id": "gpu_pass_ms",
       "unit": "ms",
-      "value": 1.583584,
+      "value": 1.393916,
       "budget": null,
       "stats": {
         "count": 3600,
-        "mean": 0.9534574658333327,
-        "p50": 0.964125,
-        "p95": 1.330084,
-        "p99": 1.583584,
-        "max": 3.4645,
-        "min": 0.6765
+        "mean": 0.9563999199999995,
+        "p50": 0.986375,
+        "p95": 1.191667,
+        "p99": 1.393916,
+        "max": 1.590167,
+        "min": 0.680833
       },
       "verdict": "no_budget"
     },
@@ -225,7 +225,7 @@
     {
       "id": "draw_calls.max",
       "unit": "count",
-      "value": 163.0,
+      "value": 196.0,
       "budget": {
         "limit": 200.0,
         "comparison": "le",
@@ -237,23 +237,23 @@
     {
       "id": "select_ms",
       "unit": "ms",
-      "value": 0.373833,
+      "value": 0.463583,
       "budget": null,
       "stats": {
         "count": 7200,
-        "mean": 0.204365865833333,
-        "p50": 0.227209,
-        "p95": 0.33349999999999996,
-        "p99": 0.373833,
-        "max": 0.511834,
-        "min": 0.053459
+        "mean": 0.23202536180555533,
+        "p50": 0.24741599999999997,
+        "p95": 0.402834,
+        "p99": 0.463583,
+        "max": 0.645709,
+        "min": 0.054
       },
       "verdict": "no_budget"
     },
     {
       "id": "label_place_ms",
       "unit": "ms",
-      "value": 0.265,
+      "value": 0.268,
       "budget": {
         "limit": 0.5,
         "comparison": "le",
@@ -261,11 +261,11 @@
       },
       "stats": {
         "count": 7200,
-        "mean": 0.10952902777777761,
-        "p50": 0.135,
-        "p95": 0.19,
-        "p99": 0.265,
-        "max": 0.999,
+        "mean": 0.10523013888888834,
+        "p50": 0.119,
+        "p95": 0.184,
+        "p99": 0.268,
+        "max": 0.504,
         "min": 0.006
       },
       "verdict": "pass"
@@ -325,7 +325,15 @@
     {
       "id": "picks_answered",
       "unit": "count",
-      "value": 0.0,
+      "value": 5575.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "picks_drawn",
+      "unit": "count",
+      "value": 7200.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -333,7 +341,7 @@
     {
       "id": "fades.max",
       "unit": "count",
-      "value": 42.0,
+      "value": 49.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -341,7 +349,7 @@
     {
       "id": "fades_started",
       "unit": "count",
-      "value": 3850.0,
+      "value": 12720.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -349,7 +357,7 @@
     {
       "id": "fades_popped",
       "unit": "count",
-      "value": 29704.0,
+      "value": 3390.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -357,7 +365,7 @@
     {
       "id": "popped_fade_share",
       "unit": "ratio",
-      "value": 0.8852595815700065,
+      "value": 0.21042830540037244,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -385,7 +393,7 @@
     {
       "id": "draw_calls.max.2d",
       "unit": "count",
-      "value": 160.0,
+      "value": 192.0,
       "budget": {
         "limit": 200.0,
         "comparison": "le",
@@ -397,7 +405,7 @@
     {
       "id": "label_place_ms.2d",
       "unit": "ms",
-      "value": 0.2,
+      "value": 0.174,
       "budget": {
         "limit": 0.5,
         "comparison": "le",
@@ -405,11 +413,11 @@
       },
       "stats": {
         "count": 7200,
-        "mean": 0.052343750000000244,
+        "mean": 0.05118763888888901,
         "p50": 0.029,
-        "p95": 0.158,
-        "p99": 0.2,
-        "max": 0.339,
+        "p95": 0.142,
+        "p99": 0.174,
+        "max": 0.282,
         "min": 0.0
       },
       "verdict": "pass"
@@ -469,7 +477,15 @@
     {
       "id": "picks_answered.2d",
       "unit": "count",
-      "value": 0.0,
+      "value": 5525.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "picks_drawn.2d",
+      "unit": "count",
+      "value": 7200.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -477,7 +493,7 @@
     {
       "id": "fades.max.2d",
       "unit": "count",
-      "value": 27.0,
+      "value": 60.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -485,7 +501,7 @@
     {
       "id": "fades_started.2d",
       "unit": "count",
-      "value": 1220.0,
+      "value": 5032.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -493,7 +509,7 @@
     {
       "id": "fades_popped.2d",
       "unit": "count",
-      "value": 22574.0,
+      "value": 2464.0,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -501,7 +517,7 @@
     {
       "id": "popped_fade_share.2d",
       "unit": "ratio",
-      "value": 0.9487265697234597,
+      "value": 0.3287086446104589,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -525,7 +541,7 @@
     {
       "id": "city_generate_s",
       "unit": "s",
-      "value": 2.890744209,
+      "value": 2.823403208,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -533,7 +549,7 @@
     {
       "id": "scene_build_s",
       "unit": "s",
-      "value": 0.25321491599999985,
+      "value": 0.2584954159999998,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -549,7 +565,7 @@
   ],
   "notes": [
     "Gate conditions met: decision 0002 budgets applied to the window (present mode Immediate).",
-    "Features on: all. The renderer's quality governor is fed nothing, so the rung is fixed; an observe-only copy was fed the frame times (rows governor_would_step_down). Low-power mode is never entered. Pick answers are taken between frames and hover requests coalesce, so picks_answered is below picks_asked.",
+    "Features on: all. The renderer's quality governor is fed nothing, so the rung is fixed; an observe-only copy was fed the frame times (rows governor_would_step_down). Low-power mode is never entered. Pick answers are taken between frames and hover requests coalesce, so picks_answered is below picks_asked; picks_drawn counts the pick draws and read-backs submitted.",
     "Frame time: wall clock from the start of selection for one frame to the start for the next. Window mode presents without waiting for the GPU; offscreen mode waits for the GPU every frame, so it includes GPU time and cannot be paced by a compositor. City generation and scene building are not in frame times. Percentiles are nearest-rank."
   ]
 }

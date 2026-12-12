@@ -661,6 +661,7 @@ fn laying_out_a_city_publishes_the_levels_it_has() {
         branch: None,
         root_label: "r".into(),
         levels: Vec::new(),
+        git: atlas_api::GitState::None,
     }));
     s.set_nav_world(Arc::new(world()));
     let levels = s.state().snapshot().repo.clone().unwrap().levels;
