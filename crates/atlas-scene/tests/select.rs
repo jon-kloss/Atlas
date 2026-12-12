@@ -24,6 +24,7 @@ fn check(scene: &SceneData, view: &View, caps: Caps, s: &Selection, what: &str) 
             BatchKind::Buildings(shape) => scene.buildings[shape.index()].len(),
             BatchKind::ModuleBlocks => scene.module_blocks.len(),
             BatchKind::DistrictBlocks => scene.district_blocks.len(),
+            BatchKind::RegionBlocks => scene.region_blocks.len(),
             _ => panic!("{what}: plate kind among batches"),
         };
         assert!(!b.range.is_empty() && b.range.end as usize <= len, "{what}");

@@ -56,6 +56,11 @@ pub struct View {
     /// Pixels per radian at the centre of the view: a length `l` seen at
     /// distance `r` covers about `l / r * px_per_rad` pixels.
     pub px_per_rad: f64,
+    /// Viewport size in physical pixels (decision 0002), width then height.
+    pub viewport: [f64; 2],
+    /// The ground point (z = 0) under the screen centre, if the centre ray
+    /// meets the ground in front of the camera.
+    centre: Option<[f64; 3]>,
 }
 
 impl View {
@@ -65,10 +70,36 @@ impl View {
     /// physical pixels and the vertical field of view in radians.
     ///
     /// Works for normal and reversed depth, finite or infinite far plane.
+    /// The viewport width and the ground centre are derived for any
+    /// projection; [`View::px_per_cell`] assumes a perspective one. The
+    /// viewport width is not an argument:
+    /// it follows from the projection's aspect ratio (the ratio of the
+    /// lengths of the matrix's clip x and clip y rows, which the view
+    /// rotation leaves unchanged).
     #[must_use]
     pub fn from_view_proj(m: [[f64; 4]; 4], eye: [f64; 3], viewport_h: f64, fov_y: f64) -> View {
         let row = |i: usize| [m[0][i], m[1][i], m[2][i], m[3][i]];
         let (r0, r1, r2, r3) = (row(0), row(1), row(2), row(3));
+        let viewport_h = viewport_h.max(1.0);
+        let norm3 = |r: [f64; 4]| (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+        let (n0, n1) = (norm3(r0), norm3(r1));
+        let viewport_w = if n0 > 0.0 && n1.is_finite() {
+            viewport_h * n1 / n0
+        } else {
+            viewport_h
+        };
+        // The screen centre is clip x = 0 and clip y = 0. On the ground
+        // (z = 0) that is two linear equations in x and y.
+        let det = r0[0] * r1[1] - r0[1] * r1[0];
+        let centre = if det.abs() > 1e-12 * (n0 * n1).max(f64::MIN_POSITIVE) {
+            let x = (-r0[3] * r1[1] + r0[1] * r1[3]) / det;
+            let y = (-r0[0] * r1[3] + r0[3] * r1[0]) / det;
+            // In front of the camera: clip w positive.
+            let w = r3[0] * x + r3[1] * y + r3[3];
+            (w > 0.0 && x.is_finite() && y.is_finite()).then_some([x, y, 0.0])
+        } else {
+            None
+        };
         let add = |a: [f64; 4], b: [f64; 4], s: f64| {
             [
                 a[0] + s * b[0],
@@ -99,8 +130,32 @@ impl View {
         View {
             eye,
             planes,
-            px_per_rad: viewport_h.max(1.0) / (2.0 * (fov_y * 0.5).tan()),
+            px_per_rad: viewport_h / (2.0 * (fov_y * 0.5).tan()),
+            viewport: [viewport_w, viewport_h],
+            centre,
         }
+    }
+
+    /// The ground point (z = 0) under the screen centre, or `None` when the
+    /// view's centre does not meet the ground in front of the camera.
+    #[must_use]
+    pub fn ground_centre(&self) -> Option<[f64; 3]> {
+        self.centre
+    }
+
+    /// Distance from the eye to `p`.
+    #[must_use]
+    pub fn distance_to(&self, p: [f64; 3]) -> f64 {
+        let d = [p[0] - self.eye[0], p[1] - self.eye[1], p[2] - self.eye[2]];
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+    }
+
+    /// Whether the point `p` is inside the frustum.
+    #[must_use]
+    pub fn contains_point(&self, p: [f64; 3]) -> bool {
+        self.planes
+            .iter()
+            .all(|q| q[0] * p[0] + q[1] * p[1] + q[2] * p[2] + q[3] >= 0.0)
     }
 
     /// Where `b` lies against the frustum. Empty boxes are outside.
@@ -225,7 +280,29 @@ mod tests {
         assert!((f - (11.0f64 * 11.0 + 2.0).sqrt()).abs() < 1e-12);
         // 100 px over 90 degrees: px_per_rad = 50.
         assert!((v.px_per_rad - 50.0).abs() < 1e-9);
+        assert_eq!(v.viewport, [100.0, 100.0]);
+        let c = v.ground_centre().unwrap();
+        assert!(c.iter().all(|x| x.abs() < 1e-12), "{c:?}");
+        assert!((v.distance_to(c) - 10.0).abs() < 1e-12);
+        assert!(v.contains_point([0.0, 0.0, 0.0]) && !v.contains_point([30.0, 0.0, 0.0]));
         assert!((v.px_per_cell(10.0) - 5.0).abs() < 1e-9);
+    }
+
+    /// Looking straight up from (0, 0, 10): the centre ray never meets the
+    /// ground in front of the camera.
+    #[test]
+    fn no_ground_centre_when_looking_up() {
+        // view: x, -y, -(z - 10); reversed infinite projection, near 1:
+        // clip = (x, -y, 1, z - 10).
+        let m = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0, -10.0],
+        ];
+        let v = View::from_view_proj(m, [0.0, 0.0, 10.0], 100.0, std::f64::consts::FRAC_PI_2);
+        assert_eq!(v.ground_centre(), None);
+        assert!(v.contains_point([0.0, 0.0, 20.0]) && !v.contains_point([0.0, 0.0, 0.0]));
     }
 
     #[test]
