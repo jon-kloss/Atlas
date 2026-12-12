@@ -73,6 +73,7 @@ fn open_until_ready(root: &Path, cache: &Path) -> (OpenRepo, Seen) {
         pipeline: Arc::new(ColdIndex { threads: 2 }),
         lens: LensId::Structure,
         theme: atlas_api::Theme::Night,
+        live: Arc::new(atlas_app::repo::live::NoLive),
     };
     let mut repo = OpenRepo::open(validate_root(root).unwrap(), options, Arc::new(|| {})).unwrap();
     let mut seen = Seen {

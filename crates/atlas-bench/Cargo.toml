@@ -17,6 +17,8 @@ name = "atlas-bench"
 path = "src/main.rs"
 
 [dependencies]
+atlas-core = { path = "../atlas-core" }
+atlas-git = { path = "../atlas-git" }
 atlas-layout = { path = "../atlas-layout" }
 atlas-parse = { path = "../atlas-parse" }
 atlas-render = { path = "../atlas-render" }
@@ -24,7 +26,10 @@ atlas-scene = { path = "../atlas-scene" }
 atlas-testrepos = { path = "../atlas-testrepos" }
 atlas-walk = { path = "../atlas-walk" }
 anyhow = "1.0"
+blake3 = "1.8"
 clap = { version = "4.6", features = ["derive"] }
+gix = { version = "0.91.0", default-features = false, features = ["sha1", "revision", "blob-diff", "parallel"] }
+ignore = "0.4.35"
 glam = "0.34.3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

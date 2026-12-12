@@ -2,7 +2,7 @@
 //! Everything is read from the renderer's own types, so a quality level the
 //! renderer gains later needs no change here.
 
-use atlas_render::{AntiAliasing, RenderQuality, Renderer};
+use atlas_render::{AntiAliasing, Bloom, RenderQuality, Renderer};
 
 use crate::report::{CapsInfo, RenderInfo, quality_label};
 
@@ -20,10 +20,13 @@ pub fn parse_quality(s: &str) -> Result<RenderQuality, String> {
         "hdr" => Ok(RenderQuality {
             aa: AntiAliasing::Off,
             hdr: true,
+            // Bloom (#114) is part of `high` only.
+            bloom: Bloom::Off,
         }),
         "msaa" => Ok(RenderQuality {
             aa: AntiAliasing::Msaa4,
             hdr: false,
+            bloom: Bloom::Off,
         }),
         "low" => Ok(RenderQuality::LOW),
         _ => Err(format!("invalid quality {s:?}: use {QUALITY_NAMES}")),

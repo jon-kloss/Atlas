@@ -2,7 +2,7 @@
 //! `WebMap.start` and the facts the report records. Plain Rust, so it is
 //! tested natively; `web.rs` only copies the values into a JavaScript object.
 
-use atlas_render::{AntiAliasing, RenderQuality, Renderer};
+use atlas_render::{AntiAliasing, Bloom, RenderQuality, Renderer};
 
 /// `high`, `hdr`, `msaa` or `low`; empty means the renderer's default. The
 /// names are those of `atlas-bench --quality`.
@@ -15,10 +15,13 @@ pub fn parse(s: &str) -> Result<RenderQuality, String> {
         "hdr" => Ok(RenderQuality {
             aa: AntiAliasing::Off,
             hdr: true,
+            // Bloom (#114) is part of `high` only.
+            bloom: Bloom::Off,
         }),
         "msaa" => Ok(RenderQuality {
             aa: AntiAliasing::Msaa4,
             hdr: false,
+            bloom: Bloom::Off,
         }),
         "low" => Ok(RenderQuality::LOW),
         _ => Err(format!("invalid quality {s:?}: use high, hdr, msaa or low")),

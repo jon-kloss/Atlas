@@ -78,8 +78,11 @@ pub struct FrameStats {
     /// Of `draw_calls`, the text pass's: one per font page with glyphs.
     pub text_draw_calls: u32,
     /// Of `draw_calls`, the post passes': 1 (the tone map) with HDR, 0
-    /// without (#113).
+    /// without (#113), plus the bloom draws.
     pub post_draw_calls: u32,
+    /// Of `post_draw_calls`, the bloom passes' (#114): 9 at full bloom, 5
+    /// at half, 0 without bloom or in Blueprint.
+    pub bloom_draw_calls: u32,
     /// Of `draw_calls`, the pick pass's (#109): the most draws one pick
     /// submitted since the previous frame took, at most
     /// [`PICK_MAX_DRAWS`](crate::PICK_MAX_DRAWS), the room selection keeps
@@ -187,17 +190,36 @@ impl Renderer {
     }
 
     /// Draw calls the post passes take per frame: 1 (the tone map) with
-    /// HDR, else 0 (#113).
+    /// HDR, else 0 (#113), plus [`Renderer::bloom_draw_calls`].
     #[must_use]
     pub fn post_draw_calls(&self) -> u32 {
-        u32::from(self.post.is_some())
+        u32::from(self.post.is_some()) + self.bloom_draw_calls()
+    }
+
+    /// Whether frames draw bloom: bloom is in the quality drawn, which it
+    /// never is in Blueprint (SDD 4.4).
+    #[must_use]
+    pub fn bloom_drawn(&self) -> bool {
+        self.post.is_some() && self.bloom.draw_calls() > 0
+    }
+
+    /// Draw calls the bloom passes take per frame (#114): 9 at full, 5 at
+    /// half, else 0.
+    #[must_use]
+    pub fn bloom_draw_calls(&self) -> u32 {
+        if self.bloom_drawn() {
+            self.bloom.draw_calls()
+        } else {
+            0
+        }
     }
 
     /// Draw calls every frame takes besides the scene's: text and post
-    /// passes, and the most one pick takes
+    /// passes, bloom included, and the most one pick takes
     /// ([`PICK_MAX_DRAWS`](crate::PICK_MAX_DRAWS), #109), kept back always
     /// so hovering never changes the selection. They come out of the 200
-    /// (decision 0004).
+    /// (decision 0004), so selection leaves room for them; the bloom part
+    /// follows the quality the governor draws at (#114).
     #[must_use]
     pub fn reserved_draw_calls(&self) -> u32 {
         self.text_draw_calls() + self.post_draw_calls() + super::PICK_MAX_DRAWS
@@ -225,7 +247,8 @@ impl Renderer {
     }
 
     /// Draws one frame: the ground, then each batch as one instanced draw,
-    /// in order, then (with HDR) the tone map to the output, then the text
+    /// in order, then (with HDR) the bloom passes at Night and the tone map
+    /// to the output, then the text
     /// set by [`Renderer::draw_text`]. Put plate batches first so blocks and
     /// buildings draw over them.
     ///
@@ -264,6 +287,7 @@ impl Renderer {
         let (view_proj, eye) = camera.view_proj_relative();
         // With HDR the scene writes linear values and the tone map encodes.
         let scene_encodes_srgb = self.encode_srgb && self.post.is_none();
+        let bloom = self.bloom_drawn();
         self.scene.write_globals(
             &self.queue,
             view_proj,
@@ -275,6 +299,7 @@ impl Renderer {
                 lift_scale: super::passes::scene::lift_scale(camera),
             },
             scene_encodes_srgb,
+            bloom,
             &self.theme,
             self.highlight,
         );
@@ -283,6 +308,7 @@ impl Renderer {
                 &self.queue,
                 ToneMap::for_style(self.theme.style),
                 self.encode_srgb,
+                if bloom { self.bloom.intensity() } else { 0.0 },
             );
         }
 
@@ -335,11 +361,13 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target,
                     ops: wgpu::Operations {
+                        // With bloom, alpha is emission: the ground emits
+                        // nothing.
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: gr,
                             g: gg,
                             b: gb,
-                            a: 1.0,
+                            a: if bloom { 0.0 } else { 1.0 },
                         }),
                         // The samples are only needed until the resolve.
                         store: if resolve_target.is_some() {
@@ -365,6 +393,9 @@ impl Renderer {
                 multiview_mask: None,
             });
             self.scene.draw(&mut pass, &drawn, &mut stats);
+        }
+        if bloom {
+            self.bloom.encode(&mut encoder, &mut stats);
         }
         if output_pass {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

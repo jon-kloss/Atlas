@@ -56,6 +56,7 @@ fn main() {
             pipeline: Arc::new(ColdIndex::default()),
             lens: LensId::Structure,
             theme: Theme::Night,
+            live: Arc::new(atlas_app::repo::live::NoLive),
         };
         let mut repo = OpenRepo::open(root.clone(), options, Arc::new(|| {})).unwrap_or_else(|e| {
             fail(&format!("could not start: {e}"));
