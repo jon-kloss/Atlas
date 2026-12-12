@@ -22,8 +22,9 @@
 //!   moves, (3) measure changes, shrinking before growing, (4) additions of
 //!   files and containers in step 1 order (first commit, path); within a
 //!   class by node id. Held files (rule 3) whose rectangle lost a plot or
-//!   gained cells grow in place after (3) and again after (4), in node id
-//!   order. An emptied annex goes with emptied containers, at the end.
+//!   gained cells grow in place after (3), after (4) and after emptied
+//!   containers and annexes are removed at the end; rectangles in node id
+//!   order, and the files of one rectangle in node id order.
 //!
 //! Assumptions where the SDD is open (decision 0028, story #91):
 //! - The city grows east (QUESTIONS item 6); it grows south only when a
@@ -62,7 +63,9 @@ pub struct BatchReport {
     /// along by a moved container), by node id.
     pub moved: Vec<Moved>,
     /// Containers that grew (in place or while moving), by node id; not the
-    /// city (see `city_grew`), not containers added in this batch.
+    /// city (see `city_grew`), not containers added in this batch. An annex
+    /// that grew in place is listed by its own id, as it appears in
+    /// [`crate::Layout::containers`].
     pub grown: Vec<NodeId>,
     /// Containers that moved within their parent by rule 4, by node id.
     /// Their sub-containers moved with them and are not listed.
@@ -206,6 +209,8 @@ impl LiveLayout {
         }
         self.retry_held(&mut rep);
         self.sweep(emptied, &mut rep);
+        // A removed container or annex frees cells in its parent.
+        self.retry_held(&mut rep);
 
         let moved = self.moved(&mut rep);
         let keep = |s: &BTreeSet<NodeId>| -> Vec<NodeId> {
@@ -426,6 +431,7 @@ impl LiveLayout {
             let c = self.conts.remove(&id).expect("checked above");
             let parent = c.rec.parent.expect("not the city");
             self.occ_mut(parent).set(c.rec.rect, false);
+            rep.freed.insert(parent);
             self.remove_kid(parent, &c.key);
             if let Some(owner) = self.annex_of.remove(&id) {
                 // An annex is not a container of the tree: it is not reported.

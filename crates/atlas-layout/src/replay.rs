@@ -342,7 +342,10 @@ impl Replay {
 
     /// As [`Replay::new`], with the survey rules `rules` (also used to size
     /// containers added later) and the container-growth rule `growth`
-    /// (spike #178). `with_rules(tree, window, &SurveyRules::default(),
+    /// (spike #178). Rule 3 stays [`crate::Rule3::Hold`]; set another
+    /// variant on a [`LiveLayout`] and use [`Replay::from_live`] (as the
+    /// `replay_rules` example does) to reproduce the rules before decision
+    /// 0030 in full. `with_rules(tree, window, &SurveyRules::default(),
     /// Growth::Annex)` is [`Replay::new`].
     ///
     /// # Panics

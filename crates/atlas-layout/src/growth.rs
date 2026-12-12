@@ -1281,6 +1281,74 @@ mod tests {
     }
 
     #[test]
+    fn a_held_file_moved_to_a_roomy_module_grows_there() {
+        // Review of #187: a held file renamed into another module keeps its
+        // bucket (rule 5) and then grows in place if its new place lets it.
+        let mut l = hand(0);
+        l.apply(&[Change::Measure(NodeId(10), Measure::Lines(40))])
+            .unwrap();
+        assert!(l.is_held(NodeId(10)));
+        l.apply(&[Change::Rename {
+            id: NodeId(10),
+            new_path: b"d/m3/f10".to_vec(),
+            new_parent: NodeId(M3),
+        }])
+        .unwrap();
+        let p = *l.plot(NodeId(10)).unwrap();
+        assert_eq!(
+            (p.parent, p.col, p.row, p.bucket),
+            (NodeId(M3), 2, 6, Bucket(1))
+        );
+        assert!(!l.is_held(NodeId(10)));
+        assert!(l.occupancy_matches());
+    }
+
+    #[test]
+    fn a_removed_container_lets_a_held_file_grow() {
+        // Review of #187: a district holds file 50 at (1, 1) and module M1
+        // east of it at (2, 1). 50 grows a bucket and is held; deleting M1's
+        // only file removes M1 at the end of the batch, and 50 grows then.
+        let mut m = cont(M1, ContainerKind::Module, 2, "d/m1");
+        m.files.push(file(60, "d/m1/f60"));
+        let mut d = cont(DIST, ContainerKind::District, 1, "d");
+        d.files.push(file(50, "d/f50"));
+        d.children = vec![m];
+        let mut city = cont(CITY, ContainerKind::City, 0, "");
+        city.children = vec![d];
+        let rec = |node: u64, kind, parent: Option<u64>, rect| ContainerRec {
+            node: NodeId(node),
+            kind,
+            parent: parent.map(NodeId),
+            rect,
+        };
+        let plot = |node: u64, parent: u64, col, row| PlotRec {
+            node: NodeId(node),
+            parent: NodeId(parent),
+            col,
+            row,
+            bucket: Bucket(0),
+        };
+        let layout = Layout::new(
+            (8, 8),
+            vec![
+                rec(CITY, ContainerKind::City, None, rect(0, 0, 8, 8)),
+                rec(DIST, ContainerKind::District, Some(CITY), rect(0, 0, 8, 8)),
+                rec(M1, ContainerKind::Module, Some(DIST), rect(2, 1, 3, 3)),
+            ],
+            vec![plot(50, DIST, 1, 1), plot(60, M1, 3, 2)],
+        );
+        let mut l = LiveLayout::from_layout(layout, &city).unwrap();
+        l.apply(&[Change::Measure(NodeId(50), Measure::Lines(40))])
+            .unwrap();
+        assert!(l.is_held(NodeId(50)));
+        let r = l.apply(&[Change::Remove(NodeId(60))]).unwrap();
+        assert_eq!(r.removed, vec![NodeId(M1)]);
+        assert_eq!(l.plot(NodeId(50)).map(|p| p.bucket), Some(Bucket(1)));
+        assert!(!l.is_held(NodeId(50)));
+        assert!(l.occupancy_matches());
+    }
+
+    #[test]
     fn a_full_region_gains_an_annex_too() {
         // City 10 x 10 = region (inner 8 x 8) = district (inner 6 x 6) =
         // module (inner 4 x 4) holding 16 files. A new file needs a module

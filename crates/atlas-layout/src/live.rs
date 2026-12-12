@@ -760,7 +760,9 @@ impl LiveLayout {
         self.insert_kid(new_parent, new_key, true);
         rep.freed.insert(from);
         if self.unhold(from, id) {
+            // It keeps its bucket (rule 5); it grows if its new place lets it.
             self.hold(new_parent, id);
+            rep.freed.insert(new_parent);
         }
         let rec = self.plots.get_mut(&id).expect("plot exists");
         rec.parent = new_parent;

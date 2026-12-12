@@ -410,7 +410,13 @@ fn step(live: &mut LiveLayout, mirror: &mut Mirror, c: &Change) -> Result<Vec<Mo
             let old = *before.plot(*id).unwrap();
             let new = *after.plot(*id).unwrap();
             assert_eq!(new.parent, *new_parent);
-            assert_eq!(new.bucket, old.bucket);
+            // A held file placed at its old bucket grows in place there when
+            // it can (rule 3); otherwise the bucket stays.
+            let want_bucket = Bucket::next(Some(old.bucket), mirror.file(*id).measure);
+            assert!(
+                new.bucket == old.bucket || (held_before.contains(id) && new.bucket == want_bucket),
+                "{c:?}"
+            );
             if old.parent == *new_parent {
                 assert!(report.is_empty());
                 assert_eq!(new, old, "a rename inside a container keeps the plot");
