@@ -54,33 +54,33 @@ batch        20    21817.05 27530.20 31097.40
 == annex
 growth rule annex
 resident memory: 153 MiB before LiveLayout::from_layout, 441 MiB after
-plots 1001252, containers 50452, survey 0.85 s, LiveLayout::from_layout 0.65 s
+plots 1001252, containers 50452, survey 0.86 s, LiveLayout::from_layout 0.69 s
 single changes 20000, refused 0
 plots reported 16572, containers grown 376, relocated 0, removed 6, city grew 0 times
 kind      count   median_us   p99_us   max_us
-add        5951        5.19   124.51   232.68
-remove     5039        4.52     8.98   155.55
-measure    5958        2.59   121.58   254.20
-rename     3052        6.99   118.87   162.54
-all       20000        4.60   118.57   254.20
+add        5951        5.07   122.67   162.82
+remove     5039        4.37     8.53    40.91
+measure    5958        2.84   121.17   251.09
+rename     3052        6.95   114.91   162.06
+all       20000        4.49   117.44   251.09
 batches 20 of 1000 changes, plots now 1003221
 plots reported 16575, containers grown 335, relocated 0, removed 6, city grew 1 times
           count   median_us   p99_us   max_us
-batch        20    15394.09 17028.26 17596.76
+batch        20    14912.62 17412.31 17557.78
 == hybrid:1
 growth rule hybrid:1
 resident memory: 153 MiB before LiveLayout::from_layout, 441 MiB after
-plots 1001252, containers 50452, survey 0.85 s, LiveLayout::from_layout 0.66 s
+plots 1001252, containers 50452, survey 0.88 s, LiveLayout::from_layout 0.72 s
 single changes 20000, refused 0
 plots reported 34557, containers grown 1837, relocated 1578, removed 6, city grew 0 times
 kind      count   median_us   p99_us   max_us
-add        5951        5.31   241.79   981.15
-remove     5039        4.61     9.35    34.62
-measure    5958        2.63   251.49   607.34
-rename     3052        7.04   199.93   309.59
-all       20000        4.70   227.46   981.15
-relocate   1460      100.51   262.64   981.15
+add        5951        5.32   240.75   588.22
+remove     5039        4.62     9.97    69.36
+measure    5958        2.96   243.52   726.09
+rename     3052        7.25   200.54   563.70
+all       20000        4.74   225.06   726.09
+relocate   1460      100.82   257.44   723.69
 batches 20 of 1000 changes, plots now 1003221
 plots reported 25008, containers grown 1310, relocated 1010, removed 6, city grew 6 times
           count   median_us   p99_us   max_us
-batch        20    22908.24 29407.62 34319.19
+batch        20    22805.53 27229.90 33665.02

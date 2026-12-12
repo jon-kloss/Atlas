@@ -31,7 +31,7 @@ The spike's example also splits each moved file by cause, per window: moved to a
 cargo run --release -p atlas-layout --example replay_rules -- --history tokio-500.txt --rules annex --rule3 hold --twice
 ```
 
-`--twice` replays every combination twice and stops if the reports differ; every 500-commit row below was run with it.
+`--twice` replays every combination twice and stops if the reports differ; every 500-commit row below was run with it. The annex numbers were re-measured after the code review fixed an annex that a measure change emptied but never removed, and an annex size rounded down; gate shares did not change, annex counts and wasted area moved slightly.
 
 **Reproducing #94.** With the SDD rules the example gives the #94 numbers: synthetic seed 1 11.35% (2,274 / 20,036), 401 of 401 windows, 73 containers relocated, wasted 45.3% to 54.4% (identical to #94); tokio 81.1% (#94: 78.6%), django 63.0% (63.0%), excalidraw 79.1% (79.1%). The tokio difference comes from the history script (the #94 driver was not committed); the conclusion is the same.
 
@@ -105,13 +105,13 @@ SDD 24 asks for wasted area over 2,000 commits. Start, end and maximum; city ext
 | SDD | 45% / 62% / 63%; 839x780 to 1309x780 | 40% / 86% / 87%; 148x138 to 460x308 | 47% / 70% / 71%; 517x417 to 946x417 | 37% / 79% / 86%; 100x95 to 305x343 |
 | A push | 45% / 66% / 66%; to 839x1337 | 40% / 56% / 57%; to 149x295 | 47% / 50% / 50%; to 517x465 | 37% / 78% / 80%; to 239x402 |
 | B parent first | 45% / 63% / 64%; to 862x1201 | 40% / 58% / 61%; to 149x308 | 47% / 55% / 56%; to 640x417 | 37% / 67% / 78%; to 239x276 |
-| C annex | 45% / 43% / 45%; to 872x780 | 40% / 44% / 53%; to 301x138 | 47% / 44% / 47%; unchanged | 37% / 66% / 75%; to 541x131 |
+| C annex | 45% / 43% / 45%; to 872x780 | 40% / 44% / 53%; to 301x138 | 47% / 44% / 47%; unchanged | 37% / 62% / 76%; to 478x131 |
 | E | 45% / 43% / 45%; to 882x780 | 40% / 45% / 53%; to 301x138 | 47% / 44% / 47%; unchanged | 37% / 59% / 74%; to 432x131 |
 | C + hold | 45% / 43% / 45%; to 872x780 | 40% / 42% / 52%; to 227x138 | 47% / 45% / 47%; unchanged | 37% / 62% / 71%; to 449x129 |
 
 Over 2,000 commits C + hold keeps the layout share at 0.00% on all four histories (1,901 windows each). The gate share is 0.18% synthetic, 3.41% tokio, 0.01% django and 72.3% excalidraw, all from directory moves in the histories.
 
-Annexes made (and still holding files at the end), 2,000 commits, slack 1.12: C: synthetic 268 (263), tokio 154 (147), django 102 (97), excalidraw 177 (78). C + hold: 254 (249), 70 (66), 31 (27), 118 (55). For scale, the synthetic city has about 1,700 modules.
+Annexes made (and still holding files at the end), 2,000 commits, slack 1.12: C: synthetic 268 (262), tokio 158 (140), django 102 (96), excalidraw 178 (78). C + hold: 254 (249), 70 (66), 31 (27), 118 (55). For scale, the synthetic city has about 1,700 modules.
 
 ### Held footprints (rule 3 hold)
 
@@ -135,8 +135,8 @@ This is the price of hold. A held file is usually one bucket behind (the bucket 
 | SDD | 4.97 | 1,119 | 2,956 | 84 / 2,956 (2,338 changes) | 25,636 / 36,523 |
 | A push | 5.34 | 9,541 | 74,984 | 129 / 74,984 (2,317) | 244,400 / 352,182 |
 | B parent first | 4.92 | 1,211 | 3,777 | 106 / 3,777 (2,324) | 21,817 / 31,097 |
-| C annex | 4.60 | 119 | 254 | none moved | 15,394 / 17,597 |
-| E annex + cheap moves | 4.70 | 227 | 981 | 101 / 981 (1,460) | 22,908 / 34,319 |
+| C annex | 4.49 | 117 | 251 | none moved | 14,913 / 17,558 |
+| E annex + cheap moves | 4.74 | 225 | 726 | 101 / 724 (1,460) | 22,806 / 33,665 |
 
 Rule 3 as the SDD in every row (the 1 ms single-change budget of #90 and the 50 ms batch budget of #91 refer to these). C has the best tail because nothing is carried: its p99 is about a tenth of the SDD's. A breaks both budgets (p99 9.5 ms, batches up to 352 ms). Raw output: `results/live_change.txt`.
 
