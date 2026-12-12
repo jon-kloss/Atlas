@@ -287,6 +287,70 @@ mod tests {
     }
 
     #[test]
+    fn every_snapshot_is_the_initial_state_plus_events_up_to_its_seq() {
+        use atlas_api::{CameraSummary, LensId, Theme};
+        let initial = Snapshot {
+            theme: Theme::Blueprint,
+            ..Snapshot::default()
+        };
+        let hub = EventHub::spawn(initial.clone()).unwrap();
+        let (a, log, _) = recorder();
+        hub.subscribe("a", a).unwrap();
+        // Four publishers on their own threads while a fifth takes snapshots.
+        let publishers: Vec<_> = (0..4u32)
+            .map(|t| {
+                let hub = hub.clone();
+                thread::spawn(move || {
+                    for n in 0..300u32 {
+                        hub.publish(match n % 3 {
+                            0 => ApiEvent::CameraChanged {
+                                camera: CameraSummary {
+                                    centre: [f64::from(t), f64::from(n)],
+                                    ..CameraSummary::default()
+                                },
+                            },
+                            1 => ApiEvent::LensChanged {
+                                lens: if t % 2 == 0 {
+                                    LensId::Size
+                                } else {
+                                    LensId::Structure
+                                },
+                            },
+                            _ => ApiEvent::LowPowerChanged {
+                                low_power: (n + t) % 2 == 0,
+                            },
+                        });
+                    }
+                })
+            })
+            .collect();
+        let taker = {
+            let hub = hub.clone();
+            thread::spawn(move || {
+                (0..200)
+                    .map(|_| hub.snapshot().unwrap())
+                    .collect::<Vec<_>>()
+            })
+        };
+        for p in publishers {
+            p.join().unwrap();
+        }
+        let mut snapshots = taker.join().unwrap();
+        hub.flush();
+        snapshots.push(hub.snapshot().unwrap());
+        let log = log.lock().unwrap();
+        assert_eq!(log.len(), 1 + 4 * 300);
+        for snap in &snapshots {
+            let mut replay = initial.clone();
+            for e in log.iter().filter(|e| e.seq <= snap.seq) {
+                replay.apply(&e.event);
+                replay.seq = e.seq;
+            }
+            assert_eq!(&replay, snap, "at seq {}", snap.seq);
+        }
+    }
+
+    #[test]
     fn publish_from_many_threads_keeps_one_order() {
         let hub = hub();
         let (a, log_a, _) = recorder();

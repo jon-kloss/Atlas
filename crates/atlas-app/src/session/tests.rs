@@ -192,6 +192,51 @@ fn a_command_wakes_the_main_thread_and_marks_a_change() {
 }
 
 #[test]
+fn a_flood_of_commands_is_spread_over_frames() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let hub = spawn_hub().unwrap();
+    // The waker runs once per queued command: it counts them.
+    let queued = Arc::new(AtomicUsize::new(0));
+    let q = queued.clone();
+    let (mut s, h) = Session::new(
+        hub.clone(),
+        Arc::new(move || {
+            q.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+    let n = MAX_COMMANDS_PER_FRAME * 2 + 5;
+    let callers: Vec<_> = (0..n)
+        .map(|i| {
+            let h = h.clone();
+            let lens = if i % 2 == 0 {
+                LensId::Size
+            } else {
+                LensId::Structure
+            };
+            thread::spawn(move || h.call(SessionCommand::SetLens(lens)))
+        })
+        .collect();
+    // Wait until every command is queued, then count frames.
+    while queued.load(Ordering::SeqCst) < n {
+        thread::yield_now();
+    }
+    let mut frames = 0;
+    loop {
+        s.drain();
+        frames += 1;
+        if !s.wants_frame() {
+            break;
+        }
+    }
+    assert_eq!(frames, 3);
+    for c in callers {
+        c.join().unwrap().unwrap();
+    }
+    assert!(!s.drain() && !s.wants_frame(), "idle again");
+    hub.flush();
+}
+
+#[test]
 fn two_subscribers_converge() {
     let (mut s, h, hub) = session();
     let (snap_a, log_a) = subscribe(&hub, "rail");

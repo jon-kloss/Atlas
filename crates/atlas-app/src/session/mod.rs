@@ -48,6 +48,10 @@ impl NodeLookup for NoRepository {
     }
 }
 
+/// Most commands one frame applies; the rest wait for the next frame, so a
+/// flood of commands cannot stretch a frame.
+pub const MAX_COMMANDS_PER_FRAME: usize = 64;
+
 /// The main thread's end: the state, the command queue and the hub.
 pub struct Session {
     state: SessionState,
@@ -55,6 +59,8 @@ pub struct Session {
     hub: EventHub,
     lookup: Box<dyn NodeLookup>,
     camera: CameraThrottle,
+    /// The last drain stopped at [`MAX_COMMANDS_PER_FRAME`]: more may wait.
+    backlog: bool,
     /// Events published, for tests and diagnostics.
     published: u64,
 }
@@ -71,6 +77,7 @@ impl Session {
             hub,
             lookup: Box::new(NoRepository),
             camera: CameraThrottle::default(),
+            backlog: false,
             published: 0,
         };
         (session, handle)
@@ -122,17 +129,24 @@ impl Session {
         }
     }
 
-    /// Applies every queued command, publishes their events and answers
-    /// them. Returns whether any state changed (the frame loop marks itself
-    /// dirty). Never waits.
+    /// Applies the queued commands, at most [`MAX_COMMANDS_PER_FRAME`],
+    /// publishes their events and answers them. Returns whether any state
+    /// changed (the frame loop marks itself dirty). Never waits.
     pub fn drain(&mut self) -> bool {
         let mut changed = false;
-        while let Ok((command, reply)) = self.commands.try_recv() {
+        let mut taken = 0;
+        self.backlog = false;
+        while taken < MAX_COMMANDS_PER_FRAME {
+            let Ok((command, reply)) = self.commands.try_recv() else {
+                return changed;
+            };
+            taken += 1;
             let result = self.apply(command);
             changed |= matches!(result, Ok(true));
             // The caller may have timed out and gone: nothing to do then.
             let _ = reply.send(result.map(|_| ()));
         }
+        self.backlog = true;
         changed
     }
 
@@ -173,9 +187,11 @@ impl Session {
         }
     }
 
-    /// A camera change is held back by the rate limit: the event loop must
-    /// come back for it.
+    /// A camera change is held back by the rate limit, or commands are
+    /// still queued: the event loop must come back for them. Clears by
+    /// itself once the camera is still and the queue is empty, so it never
+    /// keeps an idle app drawing.
     pub fn wants_frame(&self) -> bool {
-        self.camera.pending()
+        self.camera.pending() || self.backlog
     }
 }
