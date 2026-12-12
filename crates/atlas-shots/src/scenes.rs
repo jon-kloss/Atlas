@@ -9,8 +9,8 @@ use std::sync::Arc;
 use atlas_layout::{Bucket, Container, Rect};
 use atlas_render::synthetic::{LEAF_CELLS, SyntheticScene, synthetic_floors, synthetic_source};
 use atlas_render::{
-    MapCamera, MapFrameStats, MapRenderer, ModeSwitch, PhysicalSize, RenderError, RenderTarget,
-    Renderer, RendererOptions, TextAlign, TextAnchor, TextItem, ThemeId,
+    MapCamera, MapFrameStats, MapRenderer, ModeSwitch, PhysicalSize, RenderError, RenderQuality,
+    RenderTarget, Renderer, RendererOptions, TextAlign, TextAnchor, TextItem, ThemeId,
 };
 use atlas_scene::{
     LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage, SceneWorker, Shape,
@@ -275,7 +275,13 @@ pub const SCENES: &[Scene] = &[
     },
 ];
 
-/// Opens an offscreen renderer at [`SIZE`]. `Ok(None)` when the machine has
+/// The quality every scene is drawn at, fixed so the references do not
+/// follow the renderer's default: HDR with 4x MSAA (#113).
+pub const QUALITY: RenderQuality = RenderQuality::HIGH;
+
+/// Opens an offscreen renderer at [`SIZE`] asking for [`QUALITY`]; the
+/// renderer reduces it to what the device can do, which [`crate::run`]
+/// treats as a failure on the reference adapter. `Ok(None)` when the machine has
 /// no usable adapter and `ATLAS_REQUIRE_ADAPTER` is not `1`.
 ///
 /// # Errors
@@ -284,7 +290,10 @@ pub fn open_renderer() -> Result<Option<Renderer>, String> {
     match Renderer::new_blocking(
         RenderTarget::Offscreen,
         PhysicalSize::new(SIZE.0, SIZE.1),
-        RendererOptions::default(),
+        RendererOptions {
+            quality: QUALITY,
+            ..RendererOptions::default()
+        },
     ) {
         Ok(r) => Ok(Some(r)),
         Err(e @ (RenderError::NoAdapter(_) | RenderError::RequestDevice(_))) => {

@@ -4,7 +4,7 @@ Issue #203, decision 0033. Fixed scenes of the map drawn offscreen by the real r
 
 ## What it draws
 
-`src/scenes.rs` lists the scenes (`SCENES`): a seeded synthetic city, a theme, an optional lens, a camera and whether district labels are on. Every scene is 640x360 physical pixels and is drawn from a fresh map, so no scene depends on another. Five frames a second apart are drawn and the last is kept, so the zoom level's minimum stay and any cross-fade have settled; lens switches cut (reduced motion).
+`src/scenes.rs` lists the scenes (`SCENES`): a seeded synthetic city, a theme, an optional lens, a camera and whether district labels are on. Every scene is 640x360 physical pixels at a fixed quality, HDR with 4x MSAA (`QUALITY`, #113), and is drawn from a fresh map, so no scene depends on another. Five frames a second apart are drawn and the last is kept, so the zoom level's minimum stay and any cross-fade have settled; lens switches cut (reduced motion).
 
 The cities:
 
@@ -59,7 +59,7 @@ ATLAS_REQUIRE_ADAPTER=1 cargo run --release -p atlas-shots -- update
 
 This is the command a failing run names (`REGENERATE` in `src/lib.rs`).
 
-`update` refuses on any adapter other than lavapipe on Vulkan, does not write a scene that fails the sanity checks (and then exits 1), and prints for each scene whether it changed from the reference it replaced. `--only <name>` regenerates some scenes. If the local Mesa and CI's differ by more than the tolerance, take the references from the failing CI run instead: the `map-screenshots` artifact holds every scene as drawn in CI (`<name>.png`); copy those into `crates/atlas-shots/references/`.
+`update` refuses on any adapter other than lavapipe on Vulkan or when the device cannot draw `QUALITY` (as does `write` on lavapipe; elsewhere the reduced quality is shown in the summary), does not write a scene that fails the sanity checks (and then exits 1), and prints for each scene whether it changed from the reference it replaced. `--only <name>` regenerates some scenes. If the local Mesa and CI's differ by more than the tolerance, take the references from the failing CI run instead: the `map-screenshots` artifact holds every scene as drawn in CI (`<name>.png`); copy those into `crates/atlas-shots/references/`.
 
 ## Adding a scene
 

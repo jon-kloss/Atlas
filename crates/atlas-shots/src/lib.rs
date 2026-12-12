@@ -42,6 +42,21 @@ pub fn is_reference_adapter(info: &atlas_render::AdapterInfo) -> bool {
     info.name.contains("llvmpipe") && Backends::from(info.backend) == Backends::VULKAN
 }
 
+/// An error when the renderer drew below [`scenes::QUALITY`] on the
+/// reference adapter: the references would not apply, and a silent fall
+/// back would hide it.
+fn check_quality(renderer: &atlas_render::Renderer, compared: bool) -> Result<(), String> {
+    let got = renderer.quality();
+    if compared && got != scenes::QUALITY {
+        return Err(format!(
+            "the scenes are drawn at {:?} but this device gives only {got:?}; \
+             the references need it",
+            scenes::QUALITY
+        ));
+    }
+    Ok(())
+}
+
 /// What became of one scene's comparison with its reference.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Comparison {
@@ -196,6 +211,9 @@ pub struct Report {
     /// lavapipe (llvmpipe) on Linux, as in CI. Elsewhere only the sanity
     /// checks decide; the comparison is shown for information.
     pub compared: bool,
+    /// The quality drawn; below [`scenes::QUALITY`] only off the reference
+    /// adapter.
+    pub quality: atlas_render::RenderQuality,
     pub outcomes: Vec<Outcome>,
     /// Scenes not drawn on this adapter (see [`run`]).
     pub skipped: Vec<&'static str>,
@@ -211,13 +229,14 @@ impl Report {
     #[must_use]
     pub fn summary(&self) -> String {
         let mut s = format!(
-            "adapter: {}{}\nsize: {}x{}, tolerance: channel difference over {}, at most {:.2}% of pixels\n",
+            "adapter: {}{}\nquality: {:?}\nsize: {}x{}, tolerance: channel difference over {}, at most {:.2}% of pixels\n",
             self.adapter,
             if self.compared {
                 ""
             } else {
                 " (not the reference adapter: sanity checks only)"
             },
+            self.quality,
             SIZE.0,
             SIZE.1,
             TOLERANCE.pixel_threshold,
@@ -267,6 +286,8 @@ pub fn run(scenes: &[Scene], references: &Path, out: &Path) -> Result<Option<Rep
     let info = renderer.adapter_info();
     let adapter = format!("{} ({:?}, {})", info.name, info.backend, info.driver_info);
     let compared = is_reference_adapter(info);
+    check_quality(&renderer, compared)?;
+    let quality = renderer.quality();
     // The 1,000,000-building city runs the Windows CI runner's software
     // adapter out of memory; off the reference adapter it is left out.
     let (scenes, skipped): (Vec<Scene>, Vec<Scene>) = scenes
@@ -309,6 +330,7 @@ pub fn run(scenes: &[Scene], references: &Path, out: &Path) -> Result<Option<Rep
     let report = Report {
         adapter,
         compared,
+        quality,
         outcomes,
         skipped,
     };
@@ -339,6 +361,8 @@ pub fn update(scenes: &[Scene], references: &Path) -> Result<Option<Report>, Str
              (crates/atlas-shots/README.md)"
         ));
     }
+    check_quality(&renderer, compared)?;
+    let quality = renderer.quality();
     let (shots, _renderer) = scenes::shoot(renderer, scenes)?;
     std::fs::create_dir_all(references).map_err(|e| format!("{}: {e}", references.display()))?;
     let mut outcomes = Vec::new();
@@ -360,6 +384,7 @@ pub fn update(scenes: &[Scene], references: &Path) -> Result<Option<Report>, Str
     Ok(Some(Report {
         adapter,
         compared,
+        quality,
         outcomes,
         skipped: Vec::new(),
     }))
