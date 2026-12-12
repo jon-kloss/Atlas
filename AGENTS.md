@@ -75,6 +75,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Renderer viewer | `cargo run -p atlas-render --example viewer --release [-- --no-vsync --buildings N --seed S --frame-cap 30\|60\|display --reduced-motion]` (needs a GPU and a display; T switches theme, L switches lens, 2 switches between 3D and 2D) | yes |
 | Text atlas bake | `cargo run --release -p atlas-fontbake [-- --fonts <dir> --out <dir>]` (rewrites `crates/atlas-render/assets/text/` from `assets/fonts/`; run only when the fonts, glyph set or bake settings change) | yes |
 | File walk | `cargo run --release -p atlas-walk --example walk -- <folder>` | yes |
+| Units and containment | `cargo run --release -p atlas-walk --example units -- <folder>` (units found from manifests, then counts of units, modules and files) | yes |
 | Git info | `cargo run -p atlas-git --example info -- <folder>` (repository state as Atlas reads it; desktop only, not WebAssembly) | yes |
 | First-commit times | `cargo run --release -p atlas-git --example first_commits -- <folder> [--threads N] [--count N]` (walk totals, oldest and newest files) | yes |
 | Commit changes | `cargo run --release -p atlas-git --example changes -- <folder> [<40-hex commit>] [--replay N] [--loose F]` (one commit's changes like `git show --name-status -M`; with `--replay`, timing and renames under the 50% threshold for the newest N first-parent commits) | yes |
