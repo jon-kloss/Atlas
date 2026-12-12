@@ -18,6 +18,15 @@ fn good_arguments_parse() {
     assert_eq!(d.buildings, 1_000_000);
     let a = args(&["--buildings", "20_000", "--seed", "0x10", "--no-vsync"]).unwrap();
     assert_eq!((a.buildings, a.seed, a.no_vsync), (20_000, 16, true));
+    assert_eq!(d.frame_cap, atlas_render::FrameCap::Display);
+    assert!(!d.reduced_motion);
+    let c = args(&["--frame-cap", "30", "--reduced-motion"]).unwrap();
+    assert_eq!(c.frame_cap, atlas_render::FrameCap::Hz30);
+    assert!(c.reduced_motion);
+    assert_eq!(
+        args(&["--frame-cap", "display"]).unwrap().frame_cap,
+        atlas_render::FrameCap::Display
+    );
 }
 
 #[test]
@@ -31,6 +40,8 @@ fn bad_arguments_are_errors_not_panics() {
         &["--seed", "xyz"],
         &["--seed", "0xZZ"],
         &["--bogus"],
+        &["--frame-cap"],
+        &["--frame-cap", "90"],
     ] {
         assert!(args(bad).is_err(), "{bad:?} should be rejected");
     }

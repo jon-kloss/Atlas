@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use atlas_layout::{SyntheticParams, TileTree, generate};
 use atlas_render::{
-    BlockInstance, BlockRole, BufferId, BuildingBatch, BuildingInstance, MapCamera, Renderer,
-    pack_rgba,
+    BlockInstance, BlockRole, BufferId, BuildingBatch, BuildingInstance, FrameCap, MapCamera,
+    Renderer, pack_rgba,
 };
 use atlas_scene::{
     BatchKind, BlockRecord, BuildingRecord, SHAPE_COUNT, SceneData, SceneInput, Selection, Shape,
@@ -234,15 +234,21 @@ pub struct ViewerArgs {
     pub buildings: u32,
     pub seed: u64,
     pub no_vsync: bool,
+    /// Frame-rate cap (SDD 17.5), `--frame-cap 30|60|display`.
+    pub frame_cap: FrameCap,
+    /// Lens switches cut in one frame (SDD 17.4), `--reduced-motion`.
+    pub reduced_motion: bool,
 }
 
 /// The most buildings any bench or viewer flag accepts. A larger city would
 /// exhaust memory before the first frame (#46).
 pub const MAX_BUILDINGS: u32 = 100_000_000;
 
-pub const USAGE: &str = "usage: viewer [--buildings N] [--seed S] [--no-vsync]\n  \
+pub const USAGE: &str = "usage: viewer [--buildings N] [--seed S] [--no-vsync] \
+     [--frame-cap 30|60|display] [--reduced-motion]\n  \
      N: whole number, 1 to 100000000 (default 1000000)\n  \
-     S: whole number, decimal or 0x hex (default: the generator's seed)";
+     S: whole number, decimal or 0x hex (default: the generator's seed)\n  \
+     --frame-cap: frames per second at most (default display: the display's rate)";
 
 fn number(flag: &str, value: Option<&String>) -> Result<u64, String> {
     let v = value
@@ -262,6 +268,8 @@ pub fn parse_args(args: &[String]) -> Result<ViewerArgs, String> {
         buildings: 1_000_000,
         seed: SyntheticParams::default().seed,
         no_vsync: false,
+        frame_cap: FrameCap::Display,
+        reduced_motion: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -275,6 +283,12 @@ pub fn parse_args(args: &[String]) -> Result<ViewerArgs, String> {
             }
             "--seed" => out.seed = number(a, it.next())?,
             "--no-vsync" => out.no_vsync = true,
+            "--frame-cap" => {
+                let v = it.next().ok_or("--frame-cap needs 30, 60 or display")?;
+                out.frame_cap = FrameCap::parse(v)
+                    .ok_or_else(|| format!("--frame-cap must be 30, 60 or display, got {v:?}"))?;
+            }
+            "--reduced-motion" => out.reduced_motion = true,
             other => return Err(format!("unknown argument {other:?}")),
         }
     }

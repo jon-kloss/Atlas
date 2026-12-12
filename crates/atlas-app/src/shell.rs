@@ -33,8 +33,8 @@ use std::time::{Duration, Instant};
 
 use atlas_bench::suites::input::FrameSpan;
 use atlas_render::{
-    AcquiredSurface, BuildingBatch, FrameSkip, FrameStats, MapCamera, PhysicalSize,
-    PresentModePref, RenderTarget, Renderer, RendererOptions, Shape, SurfaceLink,
+    AcquiredSurface, Animations, BuildingBatch, FramePacer, FrameSkip, FrameStats, MapCamera,
+    PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions, Shape, SurfaceLink,
 };
 use tauri::utils::config::{Csp, WindowConfig};
 use tauri::webview::{Color, PageLoadEvent, PageLoadPayload, WebviewBuilder};
@@ -182,8 +182,17 @@ struct MainThreadState {
     /// The swap-chain thread (#50, decision 0025): acquire and present on their own thread.
     surface: Option<SurfaceThread<SurfaceLink>>,
     pipeline: Pipeline,
-    /// Something changed that needs a frame (threaded loop only).
+    /// Something changed that needs a frame: input, resize, layout (#105).
     dirty: bool,
+    /// Every running animation (#105): frames are drawn while one runs.
+    animations: Animations,
+    /// The frame-rate cap (#105). The display rate until the settings
+    /// (M6) or low-power mode (#116) set another.
+    pacer: FramePacer,
+    /// The clock time the frame being drawn took its animated values from.
+    sampled_ms: f64,
+    /// `--overlay-check`: the frame total last logged on going idle.
+    idle_logged: Option<u64>,
     /// `--bench shell-frame` (#14): the capture driving the frames.
     shell_frame: Option<ShellFrame>,
 }
@@ -806,6 +815,10 @@ fn setup(
         surface: None,
         pipeline: Pipeline::default(),
         dirty: true,
+        animations: Animations::new(),
+        pacer: FramePacer::default(),
+        sampled_ms: 0.0,
+        idle_logged: None,
         shell_frame,
     };
     // The swap-chain thread is the default (decision 0025). It starts here but
@@ -1097,10 +1110,11 @@ impl MainThreadState {
             && (self.overlay_sent_for.is_none()
                 || self.overlay_sent_for != loaded_at(&self.overlay_loaded));
         let waiting = matches!(self.phase, Phase::SelfTest(_)) || unsent;
+        let animating = self.animations.active(self.now_ms());
         // The shell-frame capture asks for its own frames; the timer would
         // add irregular ones.
         self.wake.store(
-            (orbit || waiting) && self.shell_frame.is_none(),
+            (orbit || waiting || animating) && self.shell_frame.is_none(),
             Ordering::Relaxed,
         );
     }
@@ -1137,9 +1151,12 @@ impl MainThreadState {
         } else if self.surface.is_some() {
             // Also while stalled: finished jobs must still be taken (#50).
             self.draw_threaded();
-        } else if !self.stalled {
+        } else if !self.stalled && self.frame_wanted() {
             self.draw();
         }
+        // An animation started or ended during this pass: the timer follows.
+        self.update_wake();
+        self.log_idle();
         // Report even while stalled, so a run that froze still says why.
         if let Some(report) = self.report.as_mut() {
             let secs = report.since.elapsed();
@@ -1453,6 +1470,8 @@ impl MainThreadState {
     ) -> Option<T> {
         let renderer = self.renderer.as_mut()?;
         let clock = self.forwarded.clock();
+        self.sampled_ms = clock.now_ms();
+        renderer.apply_animations(&self.animations, self.sampled_ms);
         let timing = self.span.is_some();
         let batches = match &mut self.map {
             Map::Demo(batches) => batches,
@@ -1483,7 +1502,6 @@ impl MainThreadState {
         }
         if stats.skipped.is_none() {
             self.frames.fetch_add(1, Ordering::Relaxed);
-            self.dirty = false;
         }
         self.frame_log.note_frame(
             stats.skipped.is_none(),
@@ -1511,18 +1529,46 @@ impl MainThreadState {
         self.update_orbit();
         if let Some(stats) = self.select_and_render(|r, camera, batches| r.render(camera, batches))
         {
+            if stats.skipped.is_none() {
+                self.frame_shown();
+            }
             self.after_render(&stats, 0.0);
         }
     }
 
-    /// Whether the threaded loop should ask for another texture: the scene
-    /// moves (orbit, bench, self-test), input arrived lately, or something
-    /// changed (resize, layout). Without this the thread's own wake-ups would
-    /// keep it drawing forever.
+    /// A frame was drawn: it shows the change and the animated values of
+    /// its sample time, so finished animations retire and the cap counts it.
+    fn frame_shown(&mut self) {
+        self.dirty = false;
+        self.animations.frame_drawn(self.sampled_ms);
+        self.pacer.mark_drawn(self.sampled_ms);
+    }
+
+    /// `--overlay-check`: one line each time the shell goes idle, so a
+    /// tester can see the redraw count stop rising (#105).
+    fn log_idle(&mut self) {
+        if self.report.is_none() || !matches!(self.phase, Phase::Decided) || self.frame_wanted() {
+            return;
+        }
+        let total = self.frames.load(Ordering::Relaxed);
+        if self.idle_logged != Some(total) {
+            self.idle_logged = Some(total);
+            eprintln!("atlas-app: idle, nothing moves; {total} frames drawn in total");
+        }
+    }
+
+    /// Whether to draw (or, threaded, ask for another texture): something
+    /// changed (resize, layout, input), an animation runs, the scene moves
+    /// (orbit, bench, self-test) or input arrived lately; and the frame-rate
+    /// cap allows a frame now. When false nothing is drawn (SDD 18.5
+    /// "Idle"); without this the threads' own wake-ups would keep drawing.
     fn frame_wanted(&self) -> bool {
-        self.dirty
+        let now = self.now_ms();
+        let moving = self.dirty
+            || self.animations.active(now)
             || self.wake.load(Ordering::Relaxed)
-            || self.forwarded.since_last_push_ms() < INPUT_FRAMES_FOR_MS
+            || self.forwarded.since_last_push_ms() < INPUT_FRAMES_FOR_MS;
+        moving && self.pacer.ready(now)
     }
 
     /// One pass of the threaded loop (the default, #50, decision 0025): take what the
@@ -1599,7 +1645,7 @@ impl MainThreadState {
             Some(frame) => {
                 let clock = Instant::now();
                 // This frame shows the change; ask for more only if still wanted.
-                self.dirty = false;
+                self.frame_shown();
                 let next = !frame.needs_reconfigure() && self.frame_wanted();
                 let link = self.renderer.as_ref().and_then(Renderer::surface_link);
                 let sent = match (link, self.surface.as_ref()) {

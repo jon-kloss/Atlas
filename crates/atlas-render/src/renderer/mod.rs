@@ -260,6 +260,20 @@ impl Renderer {
     pub fn lens_blend(&self) -> f32 {
         self.lens_blend
     }
+
+    /// Whether the loop should draw a frame at `now_ms`: something changed
+    /// (`dirty`: input, resize, new data) or an animation still runs. When
+    /// false the loop draws nothing (SDD 18.5 "Idle").
+    #[must_use]
+    pub fn needs_frame(&self, animations: &crate::Animations, now_ms: f64, dirty: bool) -> bool {
+        dirty || animations.active(now_ms)
+    }
+
+    /// Takes the animated values for a frame sampled at `now_ms` from the
+    /// clock (today the lens blend).
+    pub fn apply_animations(&mut self, animations: &crate::Animations, now_ms: f64) {
+        self.set_lens_blend(animations.lens_blend(now_ms));
+    }
 }
 
 pub(super) fn log_error(message: &str) {
