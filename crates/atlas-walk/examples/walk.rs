@@ -37,6 +37,12 @@ fn main() -> std::process::ExitCode {
         let n = r.files.iter().filter(|f| f.kind == kind).count();
         println!("kind {kind:?}: {n}");
     }
+    let n_min = r
+        .files
+        .iter()
+        .filter(|f| f.flags.contains(atlas_walk::NodeFlags::MINIFIED))
+        .count();
+    println!("minified {n_min}  vendored_dirs {}", r.vendored_dirs.len());
     let lines: u64 = r
         .files
         .iter()

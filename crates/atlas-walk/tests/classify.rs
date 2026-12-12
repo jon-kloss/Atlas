@@ -95,7 +95,7 @@ fn extension_tables() {
         ("LICENSE", FileKind::Doc),
         ("CHANGELOG", FileKind::Doc),
         ("Cargo.toml", FileKind::Config),
-        ("Cargo.lock", FileKind::Config),
+        ("Cargo.lock", FileKind::Generated), // story #67: lock files are generated
         ("a/b.YAML", FileKind::Config),
         (".gitignore", FileKind::Config),
         (".editorconfig", FileKind::Config),
