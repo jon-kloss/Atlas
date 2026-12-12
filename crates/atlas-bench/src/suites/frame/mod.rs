@@ -531,8 +531,9 @@ mod tests {
         }
     }
 
-    /// `--quality low` is the M0 path: no tone-map pass, so one draw call
-    /// fewer than the default on the same frames, and the report says so.
+    /// `--quality low` is the M0 path: no tone-map pass and no bloom (#114),
+    /// so 1 + 9 draw calls fewer than the default (Night, full bloom) on the
+    /// same frames, and the report says so.
     /// Skips without an adapter unless `ATLAS_REQUIRE_ADAPTER=1`.
     #[test]
     fn low_quality_is_the_m0_path_and_the_report_says_so() {
@@ -548,7 +549,11 @@ mod tests {
         };
         assert_eq!(h.draw_calls.len(), l.draw_calls.len());
         for (hi, lo) in h.draw_calls.iter().zip(&l.draw_calls) {
-            assert_eq!(*hi, lo + 1, "the tone map is the only extra draw");
+            assert_eq!(
+                *hi,
+                lo + 1 + atlas_render::Bloom::Full.draw_calls(),
+                "the tone map and the bloom passes are the only extra draws"
+            );
         }
         let (hr, lr) = (high.render.unwrap(), low.render.unwrap());
         assert_eq!((lr.hdr, lr.aa.as_str(), lr.samples), (false, "off", 1));

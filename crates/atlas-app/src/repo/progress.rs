@@ -96,6 +96,9 @@ impl Progress {
                 }
             }
             IndexEvent::OrderReady { .. } | IndexEvent::Finished(_) | IndexEvent::Failed(_) => {}
+            // Sent only by a watching `IndexSession`; the shell takes them
+            // up when it uses one (#141).
+            IndexEvent::Updating { .. } | IndexEvent::Changed(_) => {}
         }
     }
 

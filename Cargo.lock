@@ -291,6 +291,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "atlas-core",
+ "atlas-git",
  "atlas-graph",
  "atlas-index",
  "atlas-layout",
@@ -301,7 +302,9 @@ dependencies = [
  "atlas-walk",
  "blake3",
  "clap",
+ "gix",
  "glam 0.34.3",
+ "ignore",
  "serde",
  "serde_json",
  "sysinfo",

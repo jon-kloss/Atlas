@@ -118,6 +118,10 @@ pub struct Options {
     /// and the default thread count, at least 2.
     pub threads_a: Option<usize>,
     pub threads_b: Option<usize>,
+    /// Commits replayed (`layout-replay`). Default 500.
+    pub commits: Option<usize>,
+    /// Window in commits (`layout-replay`). Default 100.
+    pub window: Option<usize>,
     /// Render quality asked for (`frame`). Default: the renderer's.
     pub quality: Option<atlas_render::RenderQuality>,
 }
