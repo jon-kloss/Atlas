@@ -6,7 +6,9 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use atlas_layout::{SyntheticParams, TileTree, generate};
-use atlas_scene::{SceneData, SceneInput, View, synthetic_input, synthetic_unit_count};
+use atlas_scene::{
+    SceneData, SceneInput, View, ViewProjection, synthetic_input, synthetic_unit_count,
+};
 use glam::dcamera::rh::{proj::directx as proj64, view as view64};
 use glam::{DVec2, DVec3};
 
@@ -90,6 +92,26 @@ impl Cam {
             eye.to_array(),
             self.viewport.y,
             self.fov_y,
+            ViewProjection::Perspective,
+        )
+    }
+
+    /// The same camera as the 2D map draws it (`Projection::TopDown` in
+    /// atlas-render): straight down, orthographic, the perspective scale at
+    /// the target, the eye 256 cells up, heights -256 to 256 in view.
+    pub fn view_2d(&self) -> View {
+        let h = DVec3::new(self.heading.sin(), self.heading.cos(), 0.0);
+        let eye = self.target.extend(256.0);
+        let hh = self.distance * (self.fov_y * 0.5).tan();
+        let hw = hh * self.viewport.x / self.viewport.y;
+        let m = proj64::orthographic(-hw, hw, -hh, hh, 512.0, 0.0)
+            * view64::look_to_mat4(eye, -DVec3::Z, h);
+        View::from_view_proj(
+            m.to_cols_array_2d(),
+            eye.to_array(),
+            self.viewport.y,
+            self.fov_y,
+            ViewProjection::Orthographic,
         )
     }
 }

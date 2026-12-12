@@ -26,6 +26,10 @@ struct Globals {
     // x: facade floors factor, 0 off (levels 1 to 3) to 1 fully drawn;
     // yzw: linear accent colour of lit floors.
     floors: vec4<f32>,
+    // x: flat, 0 for the 3D map to 1 for the 2D map (SDD 17.4). y: scale of
+    // the class lifts (1 in 2D; grows with distance in perspective so the
+    // classes stay apart in depth when far). zw unused.
+    view_mode: vec4<f32>,
 };
 
 struct Draw {
@@ -77,6 +81,31 @@ const HATCH_DARK: f32 = 0.35;
 // Ghost edges, in pixels.
 const GHOST_EDGE_PX: f32 = 1.5;
 
+// 2D map (`flat` = 1): every height collapses to a small lift per class so
+// plates, merged blocks and buildings never share a depth, and height shows
+// as shade: `mix(FLAT_SHADE_LOW, 1, height / FLAT_SHADE_HEIGHT)`.
+const FLAT_LIFT_PLATE: f32 = 0.05;
+const FLAT_LIFT_BLOCK: f32 = 0.1;
+const FLAT_LIFT_BUILDING: f32 = 0.15;
+const FLAT_SHADE_LOW: f32 = 0.35;
+const FLAT_SHADE_HEIGHT: f32 = 40.0;
+
+fn flat_amount() -> f32 {
+    return globals.view_mode.x;
+}
+
+// A height `h` (lens height times the vertex's 0 to 1 position) drawn at
+// `flat`: the full height at 0, the class lift at 1.
+fn flatten(z: f32, lift: f32) -> f32 {
+    let f = flat_amount();
+    return z * (1.0 - f) + lift * globals.view_mode.y * f;
+}
+
+// Height as shade, 0.35 at the ground to 1 at 40 cells and above.
+fn height_shade(height: f32) -> f32 {
+    return mix(FLAT_SHADE_LOW, 1.0, clamp(height / FLAT_SHADE_HEIGHT, 0.0, 1.0));
+}
+
 struct BuildingIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -117,6 +146,8 @@ struct BuildingOut {
     @location(5) @interpolate(flat, either) strip: u32,
     // Height on a facade as a share of the eave height, 0 at the ground.
     @location(6) facade: f32,
+    // The lens height, cells, for the 2D map's shade.
+    @location(7) @interpolate(flat, either) height: f32,
 };
 
 @vertex
@@ -125,18 +156,21 @@ fn vs_building(v: BuildingIn) -> BuildingOut {
     let inset = v.footprint * globals.params.y;
     let side = v.footprint - 2.0 * inset;
     let height = mix(v.height_a, v.height_b, blend);
-    let rise = min(HALL_ROOF_RISE * side, 0.5 * height);
-    var z = v.position.z * height;
+    let drawn = height * (1.0 - flat_amount());
+    let rise = min(HALL_ROOF_RISE * side, 0.5 * drawn);
+    var z = v.position.z * drawn;
     if ((v.face & FACE_EAVE) != 0u) {
         z -= rise;
     }
+    // Raised to the class lift on the way to the 2D map.
+    let lift = FLAT_LIFT_BUILDING * globals.view_mode.y * flat_amount();
     // A hall's roof slope: the mesh normal assumes the full rise; recompute
     // it for the rise used, which is less on a hall lower than half its side.
     var normal = v.normal;
     if ((v.face & FACE_TOP) != 0u && v.normal.y != 0.0) {
         normal = normalize(vec3<f32>(0.0, sign(v.normal.y) * rise, 0.5 * side));
     }
-    let local = vec3<f32>(v.local_xy + vec2<f32>(inset) + v.position.xy * side, z);
+    let local = vec3<f32>(v.local_xy + vec2<f32>(inset) + v.position.xy * side, z + lift);
     let rel = local + draw.offset.xyz;
 
     let ca = srgb_to_linear(unpack4x8unorm(v.color_a).rgb);
@@ -155,12 +189,14 @@ fn vs_building(v: BuildingIn) -> BuildingOut {
     out.mode = mode;
     out.strip = facade_strip(v.strip, v.face, v.flags);
     // A hall's walls stop at the eaves; its gable triangles above them
-    // (share over 1) belong to the top band.
-    var eave = height;
+    // (share over 1) belong to the top band. Shares of the drawn height,
+    // which shrinks towards the 2D map.
+    var eave = drawn;
     if ((v.flags & 7u) == SHAPE_HALL) {
-        eave = height - rise;
+        eave = drawn - rise;
     }
     out.facade = z / max(eave, 1e-6);
+    out.height = height;
     return out;
 }
 
@@ -182,7 +218,12 @@ struct BlockIn {
 fn vs_block(v: BlockIn) -> BuildingOut {
     let blend = globals.params.x;
     let height = mix(v.height_a, v.height_b, blend);
-    let local = vec3<f32>(v.local_xy + v.position.xy * v.size, v.position.z * height);
+    var lift = FLAT_LIFT_BLOCK;
+    if (draw.offset.w > 0.5) {
+        lift = FLAT_LIFT_PLATE;
+    }
+    let z = flatten(v.position.z * height, lift);
+    let local = vec3<f32>(v.local_xy + v.position.xy * v.size, z);
     let rel = local + draw.offset.xyz;
 
     let ca = srgb_to_linear(unpack4x8unorm(v.color_a).rgb);
@@ -201,6 +242,7 @@ fn vs_block(v: BlockIn) -> BuildingOut {
     out.mode = mode;
     out.strip = 0u;
     out.facade = 0.0;
+    out.height = height;
     return out;
 }
 
@@ -309,7 +351,25 @@ fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
     if (globals.floors.x > 0.0 && in.strip != 0u) {
         lit = facade_floors(lit, in.color, in.strip, 1.0 - clamp(in.facade, 0.0, 1.0), floor_dv, ink);
     }
+    let f = flat_amount();
+    if (f > 0.0 && (in.mode & MODE_PLATE) == 0u) {
+        lit = mix(lit, shade_flat(color, in.height, edge), f);
+    }
     return output(lit);
+}
+
+// The 2D map: no light, height as shade. Night: the lens colour, lighter
+// for taller, with the face borders in the full colour. Blueprint: the
+// lifted fill, darker for taller, with ink borders. Plates keep their 3D
+// look.
+fn shade_flat(color: vec3<f32>, height: f32, edge: f32) -> vec3<f32> {
+    let s = height_shade(height);
+    if (globals.style.x > 0.5) {
+        let fill = mix(color, vec3<f32>(1.0), globals.look.y);
+        let dark = FLAT_SHADE_LOW + 1.0 - s;
+        return mix(fill * dark, globals.ink.rgb, edge);
+    }
+    return mix(color * s, color, edge);
 }
 
 // ---- Facade floors (#107, SDD 4.1 "Floors are real", 18.5) ----
