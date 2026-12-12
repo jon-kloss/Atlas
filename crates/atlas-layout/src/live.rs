@@ -32,7 +32,7 @@
 //! gives the same result on every system and however the `LiveLayout` was
 //! reached.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use atlas_core::NodeId;
@@ -40,7 +40,7 @@ use atlas_core::NodeId;
 use crate::grid::{Bucket, Rect};
 use crate::growth::{Growth, Rule3};
 use crate::live_container::{Rep, Search};
-use crate::model::{ContainerIn, ContainerRec, FileIn, Layout, Measure, PlotRec};
+use crate::model::{AnnexRec, ContainerIn, ContainerRec, FileIn, Layout, Measure, PlotRec};
 use crate::survey::{SurveyRules, container_key, file_key};
 
 /// A position and bucket of a plot: column, row, bucket.
@@ -151,6 +151,10 @@ pub enum BuildError {
     OutOfBounds(NodeId),
     /// A plot or container overlaps a sibling.
     Overlap(NodeId),
+    /// An annex record without a matching container record, of a container
+    /// not in the tree (or the city, or another annex), outside its
+    /// container's parent, or holding nothing.
+    Annex(NodeId),
 }
 
 impl fmt::Display for BuildError {
@@ -163,6 +167,7 @@ impl fmt::Display for BuildError {
             BuildError::Duplicate(id) => ("duplicate id", id),
             BuildError::OutOfBounds(id) => ("outside its parent", id),
             BuildError::Overlap(id) => ("overlaps a sibling", id),
+            BuildError::Annex(id) => ("annex does not match its container", id),
         };
         write!(f, "{what}: {id:?}")
     }
@@ -189,6 +194,9 @@ pub(crate) struct Kid {
 pub(crate) struct FileMeta {
     pub(crate) first_commit: i64,
     pub(crate) path: Vec<u8>,
+    /// The size last reported; with the drawn bucket it says whether the
+    /// footprint is held (rule 3).
+    pub(crate) measure: Measure,
 }
 
 /// A placed container with its own step 1 key, the occupancy of its inner
@@ -221,8 +229,11 @@ pub struct LiveLayout {
     pub(crate) annexes: BTreeMap<NodeId, Vec<NodeId>>,
     /// Annexes made so far; ids count down from `u64::MAX`.
     pub(crate) annex_count: u64,
-    /// Which rule 3 variant applies (spike #178); SDD rule 3 by default.
+    /// Which rule 3 variant applies; hold (SDD 4.3 rule 3) by default.
     pub(crate) rule3: Rule3,
+    /// Files whose footprint is smaller than their size says, by the
+    /// rectangle that holds them (rule 3 hold).
+    pub(crate) held: BTreeMap<NodeId, BTreeSet<NodeId>>,
 }
 
 impl LiveLayout {
@@ -236,6 +247,7 @@ impl LiveLayout {
             extent,
             containers: rec_vec,
             plots: plot_vec,
+            annexes: annex_vec,
         } = layout;
         let mut recs: BTreeMap<NodeId, ContainerRec> = BTreeMap::new();
         for c in rec_vec {
@@ -249,47 +261,91 @@ impl LiveLayout {
                 return Err(BuildError::Duplicate(p.node));
             }
         }
+        // Annex -> the container it belongs to.
+        let mut annex_of: BTreeMap<NodeId, NodeId> = BTreeMap::new();
+        for a in &annex_vec {
+            if annex_of.insert(a.annex, a.container).is_some() {
+                return Err(BuildError::Duplicate(a.annex));
+            }
+        }
+        let owner = |id: NodeId| annex_of.get(&id).copied().unwrap_or(id);
 
-        let mut kids: BTreeMap<NodeId, (Key, Vec<Kid>)> = BTreeMap::new();
+        // Children of every rectangle (container or annex), and the step 1
+        // key of every container of the tree.
+        let mut lists: BTreeMap<NodeId, Vec<Kid>> = BTreeMap::new();
+        let mut keys: BTreeMap<NodeId, Key> = BTreeMap::new();
         let mut meta = BTreeMap::new();
         let mut stack: Vec<(&ContainerIn, Option<NodeId>)> = vec![(tree, None)];
         while let Some((c, parent)) = stack.pop() {
             let rec = recs.get(&c.id).ok_or(BuildError::MissingContainer(c.id))?;
-            if kids.contains_key(&c.id) {
+            if annex_of.contains_key(&c.id) || keys.contains_key(&c.id) {
                 return Err(BuildError::Duplicate(c.id));
             }
-            if rec.parent != parent {
+            if rec.parent.map(owner) != parent {
                 return Err(BuildError::WrongParent(c.id));
             }
-            let mut list = Vec::with_capacity(c.children.len() + c.files.len());
-            for sub in &c.children {
-                list.push(Kid {
-                    key: owned(container_key(sub)),
+            if let Some(p) = rec.parent {
+                lists.entry(p).or_default().push(Kid {
+                    key: owned(container_key(c)),
                     file: false,
                 });
+            }
+            for sub in &c.children {
                 stack.push((sub, Some(c.id)));
             }
             for f in &c.files {
                 let p = plots.get(&f.id).ok_or(BuildError::MissingPlot(f.id))?;
-                if p.parent != c.id {
+                if owner(p.parent) != c.id {
                     return Err(BuildError::WrongParent(f.id));
                 }
                 let m = FileMeta {
                     first_commit: f.first_commit,
                     path: f.path.clone(),
+                    measure: f.measure,
                 };
                 if meta.insert(f.id, m).is_some() {
                     return Err(BuildError::Duplicate(f.id));
                 }
-                list.push(Kid {
+                lists.entry(p.parent).or_default().push(Kid {
                     key: owned(file_key(f.first_commit, &f.path, f.id)),
                     file: true,
                 });
             }
-            list.sort_unstable_by(|a, b| a.key.cmp(&b.key));
-            kids.insert(c.id, (owned(container_key(c)), list));
+            keys.insert(c.id, owned(container_key(c)));
         }
-        if let Some(id) = recs.keys().find(|id| !kids.contains_key(id)) {
+        // Every annex: a record that matches, its container in the tree and
+        // not the city, inside its container's parent or one of that
+        // parent's annexes, of its container's kind, holding something.
+        for a in &annex_vec {
+            let rec = recs.get(&a.annex).ok_or(BuildError::Annex(a.annex))?;
+            let ok = keys.contains_key(&a.container)
+                && !annex_of.contains_key(&a.container)
+                && rec.rect == a.rect()
+                && recs[&a.container].kind == rec.kind
+                && rec.parent.is_some_and(|p| {
+                    Some(owner(p)) == recs[&a.container].parent.map(owner)
+                });
+            if !ok {
+                return Err(BuildError::Annex(a.annex));
+            }
+            let mut key = keys[&a.container].clone();
+            key.4 = a.annex;
+            lists
+                .entry(rec.parent.expect("checked above"))
+                .or_default()
+                .push(Kid {
+                    key: key.clone(),
+                    file: false,
+                });
+            keys.insert(a.annex, key);
+        }
+        if let Some(a) = annex_vec
+            .iter()
+            .find(|a| lists.get(&a.annex).is_none_or(Vec::is_empty))
+        {
+            return Err(BuildError::Annex(a.annex));
+        }
+        if let Some(id) = recs.keys().find(|id| !keys.contains_key(id)) {
             return Err(BuildError::NotInTree(*id));
         }
         if let Some(id) = plots.keys().find(|id| recs.contains_key(id)) {
@@ -312,7 +368,9 @@ impl LiveLayout {
         let mut conts: BTreeMap<NodeId, Cont> = recs
             .values()
             .map(|c| {
-                let (key, list) = kids.remove(&c.node).expect("every record is in the tree");
+                let key = keys.remove(&c.node).expect("every record is keyed");
+                let mut list = lists.remove(&c.node).unwrap_or_default();
+                list.sort_unstable_by(|a, b| a.key.cmp(&b.key));
                 let cont = Cont {
                     rec: *c,
                     key,
@@ -329,11 +387,19 @@ impl LiveLayout {
                 .ok_or(BuildError::WrongParent(c.node))?;
             pc.occ.place(c.node, c.rect)?;
         }
+        let mut held: BTreeMap<NodeId, BTreeSet<NodeId>> = BTreeMap::new();
         for p in plots.values() {
             let pc = conts
                 .get_mut(&p.parent)
                 .ok_or(BuildError::WrongParent(p.node))?;
             pc.occ.place(p.node, plot_rect(p.col, p.row, p.bucket))?;
+            if Bucket::next(Some(p.bucket), meta[&p.node].measure) > p.bucket {
+                held.entry(p.parent).or_default().insert(p.node);
+            }
+        }
+        let mut annexes: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+        for (&a, &o) in &annex_of {
+            annexes.entry(o).or_default().push(a);
         }
 
         Ok(LiveLayout {
@@ -344,10 +410,11 @@ impl LiveLayout {
             meta,
             growth: Growth::default(),
             new_rules: SurveyRules::default(),
-            annex_of: BTreeMap::new(),
-            annexes: BTreeMap::new(),
+            annex_of,
+            annexes,
             annex_count: 0,
-            rule3: Rule3::Sdd,
+            rule3: Rule3::default(),
+            held,
         })
     }
 
@@ -358,6 +425,21 @@ impl LiveLayout {
             extent: self.extent,
             containers: self.conts.values().map(|c| c.rec).collect(),
             plots: self.plots.values().copied().collect(),
+            annexes: self
+                .annex_of
+                .iter()
+                .map(|(&annex, &container)| {
+                    let r = self.conts[&annex].rec.rect;
+                    AnnexRec {
+                        annex,
+                        container,
+                        col: r.col,
+                        row: r.row,
+                        w: r.w,
+                        h: r.h,
+                    }
+                })
+                .collect(),
         }
     }
 
@@ -410,6 +492,7 @@ impl LiveLayout {
             } => self.rename(id, new_path, new_parent, false, &mut rep)?,
             c @ Change::AddContainer(..) => return self.apply(&[c]).map(|r| r.moved),
         }
+        self.retry_held(&mut rep);
         Ok(self.moved(&mut rep))
     }
 
@@ -520,6 +603,7 @@ impl LiveLayout {
             FileMeta {
                 first_commit: f.first_commit,
                 path: f.path,
+                measure: f.measure,
             },
         );
         Ok(())
@@ -535,10 +619,31 @@ impl LiveLayout {
         self.remove_kid(p.parent, &key);
         self.plots.remove(&id);
         self.meta.remove(&id);
+        self.unhold(p.parent, id);
+        rep.freed.insert(p.parent);
         Ok(p)
     }
 
-    /// Rule 3. With `grow`, rule 4 makes room when there is none.
+    /// Marks file `id` in rectangle `cid` as held below its size.
+    pub(crate) fn hold(&mut self, cid: NodeId, id: NodeId) {
+        self.held.entry(cid).or_default().insert(id);
+    }
+
+    /// Clears the mark; returns whether the file was held.
+    pub(crate) fn unhold(&mut self, cid: NodeId, id: NodeId) -> bool {
+        let Some(set) = self.held.get_mut(&cid) else {
+            return false;
+        };
+        let was = set.remove(&id);
+        if set.is_empty() {
+            self.held.remove(&cid);
+        }
+        was
+    }
+
+    /// Rule 3. With `grow`, rule 4 makes room when there is none. Under
+    /// [`Rule3::Hold`] a file that cannot grow in place keeps its plot and
+    /// bucket and is marked held.
     pub(crate) fn measure(
         &mut self,
         id: NodeId,
@@ -548,10 +653,12 @@ impl LiveLayout {
     ) -> Result<(), ChangeError> {
         let p = *self.plots.get(&id).ok_or(ChangeError::UnknownFile(id))?;
         let nb = Bucket::next(Some(p.bucket), m);
+        let cid = p.parent;
         if nb == p.bucket {
+            self.meta.get_mut(&id).expect("meta exists").measure = m;
+            self.unhold(cid, id);
             return Ok(());
         }
-        let cid = p.parent;
         let old = plot_rect(p.col, p.row, p.bucket);
         let in_place = plot_rect(p.col, p.row, nb);
         self.touch(rep, id);
@@ -564,9 +671,11 @@ impl LiveLayout {
         } else if let Some(pos) = self.nudge_pos(cid, &p, nb) {
             (cid, pos)
         } else if self.rule3 == Rule3::Hold && nb > p.bucket {
-            // Candidate: a file that cannot grow in place keeps its plot
-            // and its bucket.
+            // Rule 3: a file that cannot grow in place keeps its plot and
+            // its footprint.
             self.occ_mut(cid).set(old, true);
+            self.meta.get_mut(&id).expect("meta exists").measure = m;
+            self.hold(cid, id);
             return Ok(());
         } else {
             let key = self.file_key_of(id);
@@ -588,6 +697,11 @@ impl LiveLayout {
             self.remove_kid(cid, &key);
             self.insert_kid(to, key, true);
         }
+        if nb < p.bucket || (to, col, row) != (cid, p.col, p.row) {
+            rep.freed.insert(cid);
+        }
+        self.unhold(cid, id);
+        self.meta.get_mut(&id).expect("meta exists").measure = m;
         let rec = self.plots.get_mut(&id).expect("plot exists");
         rec.parent = to;
         rec.col = col;
@@ -643,6 +757,10 @@ impl LiveLayout {
         self.occ_mut(new_parent)
             .set(plot_rect(col, row, p.bucket), true);
         self.insert_kid(new_parent, new_key, true);
+        rep.freed.insert(from);
+        if self.unhold(from, id) {
+            self.hold(new_parent, id);
+        }
         let rec = self.plots.get_mut(&id).expect("plot exists");
         rec.parent = new_parent;
         rec.col = col;
@@ -1103,10 +1221,49 @@ mod tests {
     }
 
     #[test]
-    fn rule3_blocked_growth_moves_only_that_file() {
-        // 10 at (1,1) cannot grow: 11 is east of it. It moves by rule 1
-        // (no earlier sibling: anchor the north-west corner).
+    fn rule3_blocked_growth_holds_the_footprint() {
+        // Rewritten for decision 0030 (was rule3_blocked_growth_moves_only_
+        // that_file): 10 at (1,1) cannot grow, 11 is east of it. It keeps
+        // its plot and its bucket, and is held.
         let mut l = module(4, 3, &[(10, 1, 1, 0), (11, 2, 1, 0)]);
+        let r = l
+            .apply_file(Change::Measure(NodeId(10), Measure::Lines(40)))
+            .unwrap();
+        assert!(r.is_empty());
+        assert_eq!(place(&l, 10), (1, 1, Bucket(0)));
+        assert!(l.is_held(NodeId(10)));
+        assert_eq!(l.held_count(), 1);
+        assert_eq!(draw(&l), ["##..", "....", "...."]);
+        // Deleting 11 frees the cells east of 10: it grows in place now.
+        let r = l.apply_file(Change::Remove(NodeId(11))).unwrap();
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].to, Some((1, 1, Bucket(1))));
+        assert_eq!(r[1].to, None);
+        assert!(!l.is_held(NodeId(10)));
+        assert_eq!(draw(&l), ["##..", "##..", "...."]);
+        assert!(l.occupancy_matches());
+    }
+
+    #[test]
+    fn rule3_growth_past_the_edge_holds() {
+        // Rewritten for decision 0030 (was rule3_growth_past_the_edge_moves).
+        let mut l = module(3, 3, &[(10, 3, 1, 0)]);
+        l.apply_file(Change::Measure(NodeId(10), Measure::Lines(40)))
+            .unwrap();
+        assert_eq!(place(&l, 10), (3, 1, Bucket(0)));
+        assert!(l.is_held(NodeId(10)));
+        // Shrinking back below the boundary clears the hold.
+        l.apply_file(Change::Measure(NodeId(10), Measure::Lines(20)))
+            .unwrap();
+        assert!(!l.is_held(NodeId(10)));
+        assert_eq!(place(&l, 10), (3, 1, Bucket(0)));
+    }
+
+    #[test]
+    fn research_rule3_blocked_growth_moves_only_that_file() {
+        // The rule before decision 0030, kept selectable for the spike.
+        let mut l = module(4, 3, &[(10, 1, 1, 0), (11, 2, 1, 0)]);
+        l.set_rule3(Rule3::Sdd);
         let r = l
             .apply_file(Change::Measure(NodeId(10), Measure::Lines(40)))
             .unwrap();
@@ -1118,8 +1275,9 @@ mod tests {
     }
 
     #[test]
-    fn rule3_growth_past_the_edge_moves() {
+    fn research_rule3_growth_past_the_edge_moves() {
         let mut l = module(3, 3, &[(10, 3, 1, 0)]);
+        l.set_rule3(Rule3::Sdd);
         l.apply_file(Change::Measure(NodeId(10), Measure::Lines(40)))
             .unwrap();
         assert_eq!(place(&l, 10), (1, 1, Bucket(1)));
@@ -1137,8 +1295,23 @@ mod tests {
     }
 
     #[test]
-    fn rule3_no_room_changes_nothing() {
+    fn rule3_hold_needs_no_room() {
+        // Rewritten for decision 0030 (was rule3_no_room_changes_nothing,
+        // now research_rule3_no_room_changes_nothing): a held file needs
+        // no room, so there is no error.
         let mut l = module(2, 2, &[(10, 1, 1, 0), (11, 2, 1, 0)]);
+        let before = l.layout();
+        let r = l.apply_file(Change::Measure(NodeId(10), Measure::Lines(40)));
+        assert_eq!(r, Ok(Vec::new()));
+        assert_eq!(l.layout(), before);
+        assert!(l.is_held(NodeId(10)));
+        assert!(l.occupancy_matches());
+    }
+
+    #[test]
+    fn research_rule3_no_room_changes_nothing() {
+        let mut l = module(2, 2, &[(10, 1, 1, 0), (11, 2, 1, 0)]);
+        l.set_rule3(Rule3::Sdd);
         let before = l.layout();
         let e = l.apply_file(Change::Measure(NodeId(10), Measure::Lines(40)));
         assert_eq!(e, Err(ChangeError::NoRoom { container: MODULE }));

@@ -18,13 +18,14 @@ pub mod synthetic;
 pub mod tiles;
 
 pub use grid::{Bucket, Cell, Plot, Rect};
-pub use growth::{Growth, Rule3};
+pub use growth::{AnnexReport, ContainerAnnexes, Growth, Rule3};
 pub use history::{HistoryParams, SyntheticHistory, synthetic_history};
 pub use live::{BuildError, Change, ChangeError, LiveLayout, Moved, Place};
 pub use live_container::BatchReport;
 pub use model::{Building, Container};
 pub use model::{
-    City, ContainerIn, ContainerKind, ContainerRec, FileIn, Layout, Measure, NONE, PlotRec, Role,
+    AnnexRec, City, ContainerIn, ContainerKind, ContainerRec, FileIn, Layout, Measure, NONE, PlotRec,
+    Role,
 };
 pub use replay::{
     GATE_PERCENT, GATE_WINDOW, Replay, ReplayError, ReplayReport, Share, StepStats, Wasted,
