@@ -1,0 +1,5 @@
+id = "fixture"
+
+[[kind]]
+path = "web/src/generated/**"
+kind = "generated"

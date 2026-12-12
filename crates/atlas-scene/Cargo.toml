@@ -12,6 +12,11 @@ publish.workspace = true
 atlas-core = { path = "../atlas-core" }
 atlas-layout = { path = "../atlas-layout" }
 
+# The graph store (SQLite) does not link in the wasm viewer yet (M6), so the
+# graph adapter is desktop-only for now (story #103).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+atlas-graph = { path = "../atlas-graph" }
+
 [lints]
 workspace = true
 
