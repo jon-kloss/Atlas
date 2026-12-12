@@ -54,42 +54,10 @@ pub struct LodParams {
     /// in the previous frame get this much extra priority when the caps
     /// bind. SDD 4.2 uses 10%.
     pub hysteresis: f64,
-    /// Zoom level ([`crate::probe`]): "the building nearest the centre" is
-    /// measured as the median of this many buildings nearest the centre.
-    /// 1 is the SDD's rule; a candidate against flicker awaits Jon.
-    pub centre_k: usize,
-    /// Zoom level: the median building in view counts only buildings no
-    /// farther from the eye than this multiple of the eye-to-centre
-    /// distance. `None` is the SDD's "in view".
-    pub median_reach: Option<f64>,
-    /// Zoom level ([`crate::ZoomState`]): no level change within this many
-    /// milliseconds of the last one. 0 is the SDD's rule.
+    /// Zoom level ([`crate::ZoomState`]): a level stays in force at least
+    /// this many milliseconds before the next switch (SDD 4.2, decision
+    /// 0031: 200 ms, the length of the cross-fade).
     pub min_dwell_ms: f64,
-}
-
-impl LodParams {
-    /// Candidate A against street-level flicker: the median of the 96
-    /// buildings nearest the centre, and the median within twice the centre
-    /// distance. Not the SDD's rule; awaiting Jon.
-    #[must_use]
-    pub fn neighbourhood() -> LodParams {
-        LodParams {
-            centre_k: 96,
-            median_reach: Some(2.0),
-            ..LodParams::default()
-        }
-    }
-
-    /// Candidate B against street-level flicker: the SDD's measures, and no
-    /// level change within 200 ms of the last one. Not the SDD's rule;
-    /// awaiting Jon.
-    #[must_use]
-    pub fn dwell() -> LodParams {
-        LodParams {
-            min_dwell_ms: 200.0,
-            ..LodParams::default()
-        }
-    }
 }
 
 impl Default for LodParams {
@@ -99,9 +67,7 @@ impl Default for LodParams {
             module_px_per_cell: 1.0,
             building_px_per_cell: 6.0,
             hysteresis: 0.1,
-            centre_k: 1,
-            median_reach: None,
-            min_dwell_ms: 0.0,
+            min_dwell_ms: 200.0,
         }
     }
 }

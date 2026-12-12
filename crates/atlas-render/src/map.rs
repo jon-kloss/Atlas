@@ -460,7 +460,7 @@ impl MapRenderer {
                                 f32::from_le_bytes([b[0], b[1], b[2], b[3]])
                             })
                     };
-                    self.zoom_probe = Some(probe(data, &view, &sel, &self.lod, height));
+                    self.zoom_probe = Some(probe(data, &view, &sel, height));
                 }
                 for b in sel.plates.iter().chain(&sel.batches) {
                     let Some(buffer) = self.arrays[array_of(b.kind).index()].id else {

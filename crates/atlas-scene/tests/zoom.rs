@@ -45,7 +45,7 @@ fn fly(scene: &SceneData, extent: (u32, u32), lod: &LodParams) -> Vec<Step> {
         let cam = Cam::new(DVec2::from(p.target), p.distance, p.heading, p.tilt);
         let view = cam.view();
         let s = select(scene, &view, Caps::default(), lod, prev.as_ref());
-        let pr = probe(scene, &view, &s, lod, own_height(scene));
+        let pr = probe(scene, &view, &s, own_height(scene));
         let before = state.level();
         let after = state.update(&pr, ms(i), lod.min_dwell_ms);
         out.push(Step {
@@ -104,13 +104,13 @@ fn sequence(steps: &[Step]) -> Vec<(usize, ZoomLevel)> {
         .collect()
 }
 
-/// The scripted path over the 1,000,000-building city with the SDD's rules
-/// (the defaults): the way in reaches Systems, Modules, Files and Symbols in
-/// order; the way out ends at Systems; every change crossed its 10% band,
-/// so no level changes back and forth while a measure stays inside a band;
+/// The scripted path over the 1,000,000-building city: the way in reaches
+/// Systems, Modules, Files and Symbols in order; the way out ends at
+/// Systems; every change crossed its 10% band, so no level changes back and
+/// forth while a measure stays inside a band; a level stays at least 200 ms;
 /// and the sequence is pinned.
 #[test]
-fn scripted_path_levels_go_in_and_back_out() {
+fn scripted_path_levels_go_in_and_back_out_without_flicker() {
     let city = million();
     let lod = LodParams::default();
     let steps = fly(&city.scene, city.extent, &lod);
@@ -147,13 +147,34 @@ fn scripted_path_levels_go_in_and_back_out() {
     assert!(arrivals[2] <= frame_at(0.42), "{arrivals:?}");
     assert_eq!(steps.last().unwrap().after, ZoomLevel::Systems);
 
+    // A level stays in force at least 200 ms (12 frames at 60 frames per
+    // second) before the next switch (decision 0031), so none comes back
+    // sooner; the street-level low pass changes level at most 9 times (as
+    // measured: different buildings pass under the centre).
+    let sum = summary(&steps);
+    assert!(sum.fastest_return.is_none_or(|f| f >= 12), "{sum:?}");
+    let mut last_change: Option<usize> = None;
+    for (i, s) in steps.iter().enumerate() {
+        if s.after != s.before {
+            if let Some(j) = last_change {
+                assert!(
+                    i - j >= 12,
+                    "frame {i}: {} frames after the last switch",
+                    i - j
+                );
+            }
+            last_change = Some(i);
+        }
+    }
+    assert!(sum.low_pass <= 9, "{sum:?}");
+
     let mut h = DefaultHasher::new();
     for s in &steps {
         s.after.number().hash(&mut h);
     }
     let hash = h.finish();
     println!(
-        "SDD rules: {:?}, sequence {:?}, hash {hash:#018x}",
+        "{:?}, sequence {:?}, hash {hash:#018x}",
         summary(&steps),
         sequence(&steps)
     );
@@ -167,75 +188,16 @@ fn scripted_path_levels_go_in_and_back_out() {
     assert_eq!(hash, PINNED, "level sequence hash is {hash:#018x}");
 }
 
-/// The level sequence of the gate path over the 1,000,000-building city
-/// with the SDD's rules. A change here means the levels a user sees on the
+/// The level sequence of the gate path over the 1,000,000-building city. A change here means the levels a user sees on the
 /// path changed: say so in the pull request.
-const PINNED: u64 = 0x1135_dd7e_c902_e99e;
+const PINNED: u64 = 0xec0c_62b6_31de_a1de;
 
-/// The candidate rules against street-level flicker (awaiting Jon), over
-/// the gate path. Both keep the way in and out, and no level comes back
-/// within 200 ms (12 frames) of being left. The neighbourhood rule also
-/// keeps the low pass to a handful of changes; the dwell rule only spaces
-/// them out (9 changes in the low pass, measured), so the handful is
-/// asserted for it at its measured count, to catch a change.
+/// A camera at rest over one large building among small ones opens
+/// Symbols: Files to Symbols looks at the building nearest the centre, not
+/// at its neighbours (decision 0031 keeps the SDD's measure).
 #[test]
-fn candidate_rules_stop_street_level_flicker() {
-    let city = million();
-    for (name, lod, max_low_pass) in [
-        ("neighbourhood", LodParams::neighbourhood(), 4),
-        ("dwell", LodParams::dwell(), 9),
-    ] {
-        let steps = fly(&city.scene, city.extent, &lod);
-        let sum = summary(&steps);
-        println!("{name}: {sum:?}, sequence {:?}", sequence(&steps));
-        assert!(sum.low_pass <= max_low_pass, "{name}: {sum:?}");
-        assert!(
-            sum.fastest_return.is_none_or(|f| f >= 12),
-            "{name}: {sum:?}"
-        );
-        let first = |l: ZoomLevel| steps.iter().position(|s| s.after == l);
-        for l in [ZoomLevel::Modules, ZoomLevel::Files] {
-            assert!(first(l).is_some(), "{name}: {l:?} never reached");
-        }
-        assert_eq!(steps.last().unwrap().after, ZoomLevel::Systems, "{name}");
-    }
-}
-
-/// The table for the report: the SDD's rules and three candidates over the
-/// whole path and the low pass. Run with `--release -- --ignored`.
-#[test]
-#[ignore = "report table: run in release"]
-fn candidate_table() {
-    let city = million();
-    let both = LodParams {
-        median_reach: Some(2.0),
-        ..LodParams::dwell()
-    };
-    for (name, lod) in [
-        ("SDD defaults", LodParams::default()),
-        ("K=96 + 2x reach", LodParams::neighbourhood()),
-        ("K=1 + 200 ms dwell", LodParams::dwell()),
-        ("K=1 + 200 ms dwell + 2x reach", both),
-    ] {
-        let steps = fly(&city.scene, city.extent, &lod);
-        let f = |l: ZoomLevel| steps.iter().any(|s| s.after == l);
-        println!(
-            "{name}: {:?}, Symbols {}, Code {}",
-            summary(&steps),
-            f(ZoomLevel::Symbols),
-            f(ZoomLevel::Code)
-        );
-    }
-}
-
-/// The semantics question: a camera at rest over one large building among
-/// small ones. With the SDD's rule the building's own width opens Symbols;
-/// with the neighbourhood median it does not, because the median is of the
-/// small neighbours. The other candidates keep the SDD's measure.
-#[test]
-fn large_building_among_small_ones() {
+fn large_building_among_small_ones_opens_symbols() {
     let (city, scene) = small_scene(20_000, 9);
-    // A building of the largest size; most buildings around it are small.
     let big = (0..city.buildings.len())
         .find(|&i| city.buildings[i].bucket == 7)
         .expect("a bucket-7 building");
@@ -246,33 +208,18 @@ fn large_building_among_small_ones() {
         -(f64::from(b.row) + side * 0.5),
     );
     let drawn = side * (1.0 - 2.0 * f64::from(PLOT_INSET));
-    let probe_view = Cam::new(target, 100.0, 0.0, 0.0).view();
     // Distance at which the building is 320 px wide, seen from above.
-    let d = drawn * probe_view.px_per_rad / 320.0;
+    let d = drawn * Cam::new(target, 100.0, 0.0, 0.0).view().px_per_rad / 320.0;
     let view = Cam::new(target, d, 0.0, 0.0).view();
-    let both = LodParams {
-        median_reach: Some(2.0),
-        ..LodParams::dwell()
-    };
-    let mut reached = Vec::new();
-    for (name, lod) in [
-        ("SDD defaults", LodParams::default()),
-        ("K=96 + 2x reach", LodParams::neighbourhood()),
-        ("K=1 + 200 ms dwell", LodParams::dwell()),
-        ("K=1 + 200 ms dwell + 2x reach", both),
-    ] {
-        let s = select(&scene, &view, Caps::default(), &lod, None);
-        let p = probe(&scene, &view, &s, &lod, own_height(&scene));
-        let mut state = ZoomState::new(ZoomLevel::Systems);
-        for i in 0..120 {
-            state.update(&p, ms(i), lod.min_dwell_ms);
-        }
-        println!("{name}: {:?} ({p:?})", state.level());
-        reached.push(state.level());
+    let lod = LodParams::default();
+    let s = select(&scene, &view, Caps::default(), &lod, None);
+    let p = probe(&scene, &view, &s, own_height(&scene));
+    assert!((p.centre_building_px - 320.0).abs() < 1e-6, "{p:?}");
+    let mut state = ZoomState::new(ZoomLevel::Systems);
+    for i in 0..120 {
+        state.update(&p, ms(i), lod.min_dwell_ms);
     }
-    assert!(reached[0] >= ZoomLevel::Symbols, "{reached:?}");
-    assert!(reached[1] < ZoomLevel::Symbols, "{reached:?}");
-    assert_eq!(reached[2], reached[0]);
+    assert_eq!(state.level(), ZoomLevel::Symbols, "{p:?}");
 }
 
 /// Cost of `probe` plus `next_level` per frame over the gate path, on the
@@ -296,7 +243,7 @@ fn probe_costs_under_a_tenth_of_a_millisecond() {
             prev.as_ref(),
         );
         let t = Instant::now();
-        let pr = probe(scene, &view, &s, &LodParams::default(), own_height(scene));
+        let pr = probe(scene, &view, &s, own_height(scene));
         level = next_level(level, &pr);
         times.push(t.elapsed().as_secs_f64() * 1e3);
         prev = Some(s);
@@ -342,39 +289,13 @@ fn probe_measures_a_known_view() {
     let cam = Cam::new(target, 200.0, 0.0, 0.0);
     let view = cam.view();
     let s = select(&scene, &view, Caps::default(), &LodParams::default(), None);
-    let p = probe(&scene, &view, &s, &LodParams::default(), own_height(&scene));
+    let p = probe(&scene, &view, &s, own_height(&scene));
     let px = view.px_per_rad / 200.0;
     // The SDD's rule: the building under the centre, at its drawn width.
     let drawn = side * (1.0 - 2.0 * f64::from(PLOT_INSET));
     assert!(
         (p.centre_building_px - drawn * px).abs() < 1e-6 * px,
         "{p:?}"
-    );
-    // The neighbourhood candidate: the median width of the 96 buildings
-    // nearest the centre, by brute force over every building.
-    let lod_k = LodParams::neighbourhood();
-    let pk = probe(&scene, &view, &s, &lod_k, own_height(&scene));
-    let inset = 1.0 - 2.0 * f64::from(PLOT_INSET);
-    let mut near: Vec<(f64, f64)> = city
-        .buildings
-        .iter()
-        .map(|o| {
-            let s = f64::from(o.bucket) + 1.0;
-            let x0 = f64::from(o.col) + s * f64::from(PLOT_INSET);
-            let y1 = -(f64::from(o.row) + s * f64::from(PLOT_INSET));
-            let (x1, y0) = (x0 + s * inset, y1 - s * inset);
-            let dx = (x0 - target.x).max(target.x - x1).max(0.0);
-            let dy = (y0 - target.y).max(target.y - y1).max(0.0);
-            (dx * dx + dy * dy, s * inset)
-        })
-        .collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut widths: Vec<f64> = near[..lod_k.centre_k].iter().map(|n| n.1).collect();
-    widths.sort_by(f64::total_cmp);
-    let want = widths[widths.len() / 2] * px;
-    assert!(
-        (pk.centre_building_px - want).abs() < 0.01 * want,
-        "{pk:?} vs {want}"
     );
     let d = &city.districts[city.modules[b.module as usize].parent as usize].rect;
     let w = f64::from(d.w.max(d.h));
@@ -389,13 +310,7 @@ fn probe_measures_a_known_view() {
     big.viewport *= 2.0;
     let view2 = big.view();
     let s2 = select(&scene, &view2, Caps::default(), &LodParams::default(), None);
-    let p2 = probe(
-        &scene,
-        &view2,
-        &s2,
-        &LodParams::default(),
-        own_height(&scene),
-    );
+    let p2 = probe(&scene, &view2, &s2, own_height(&scene));
     assert!((p2.centre_building_px - 2.0 * p.centre_building_px).abs() < 1e-6);
     assert!((p2.centre_district_px - 2.0 * p.centre_district_px).abs() < 1e-6);
     assert_eq!((p2.view_short_px, p2.view_h_px), (2880.0, 2880.0));
@@ -409,12 +324,12 @@ fn probe_measures_a_known_view() {
         &LodParams::default(),
         None,
     );
-    let low = probe(&scene, &tilted, &s3, &LodParams::default(), |_, _| 1.0);
-    let high = probe(&scene, &tilted, &s3, &LodParams::default(), |_, _| 10.0);
+    let low = probe(&scene, &tilted, &s3, |_, _| 1.0);
+    let high = probe(&scene, &tilted, &s3, |_, _| 10.0);
     assert!(low.centre_facade_px > 0.0 && high.centre_facade_px > 5.0 * low.centre_facade_px);
     assert_eq!(low.centre_building_px, high.centre_building_px);
     // Seen from straight above, facades nearly vanish.
-    let above = probe(&scene, &view, &s, &LodParams::default(), |_, _| 10.0);
+    let above = probe(&scene, &view, &s, |_, _| 10.0);
     assert!(
         above.centre_facade_px < 0.2 * high.centre_facade_px,
         "{above:?} {high:?}"
@@ -431,7 +346,7 @@ fn median_follows_the_distance() {
     for d in [4_000.0, 1_000.0, 250.0, 60.0] {
         let view = Cam::new(c, d, 0.0, 0.0).view();
         let s = select(&scene, &view, Caps::default(), &LodParams::default(), None);
-        let p = probe(&scene, &view, &s, &LodParams::default(), own_height(&scene));
+        let p = probe(&scene, &view, &s, own_height(&scene));
         assert!(p.median_building_px > last, "{d}: {p:?}");
         last = p.median_building_px;
     }
