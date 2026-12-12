@@ -1106,3 +1106,15 @@ fn a_ready_index_publishes_both_lenses_with_real_scales() {
     assert_eq!(unit, "lines");
     assert!(min <= max);
 }
+
+#[test]
+fn the_lens_list_is_the_same_for_the_same_graph() {
+    let (_tmp, root, cache) = dirs();
+    let mut first = open(&root, &cache, Fake::new(10, 0));
+    first.until(LIMIT, |m| !m.ready.is_empty() && !m.lenses.is_empty());
+    let a = first.lenses.last().unwrap().clone();
+    assert!(first.repo.session.shutdown(SHUTDOWN_LIMIT));
+    let mut second = open(&root, &cache, Fake::new(10, 0));
+    second.until(LIMIT, |m| !m.ready.is_empty() && !m.lenses.is_empty());
+    assert_eq!(&a, second.lenses.last().unwrap());
+}
