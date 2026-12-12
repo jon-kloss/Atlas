@@ -1,7 +1,7 @@
 // Fixtures for the mock backend, typed by the generated bindings: a change
 // to a Rust type breaks this file at compile time. Plain data, no behaviour.
 
-import type { Envelope, NodeRef, Snapshot } from "../bindings.ts";
+import type { Envelope, IndexStage, IndexState, NodeRef, Snapshot } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 
 export interface Scenario {
@@ -27,6 +27,21 @@ export const SMALL_NODES: NodeRef[] = [
   file(3, "<b>not bold</b>.rs", "src/<b>not bold</b>.rs"),
 ];
 
+/** Index state at the start of a run. */
+export const INDEXING: IndexState = {
+  phase: "indexing",
+  stage: "walk",
+  done: 0,
+  total: null,
+  parseProblems: 0,
+  error: null,
+};
+
+const indexing = (stage: IndexStage, done: number, total: number | null): Envelope["event"] => ({
+  type: "indexChanged",
+  index: { ...INDEXING, stage, done, total },
+});
+
 export const scenarios: Record<string, Scenario> = {
   small: {
     snapshot: {
@@ -40,6 +55,30 @@ export const scenarios: Record<string, Scenario> = {
       { seq: 4, event: { type: "hello", seq: 4 } },
       { seq: 6, event: { type: "hello", seq: 5 } },
       { seq: 7, event: { type: "lensChanged", lens: "size" } },
+    ],
+    nodes: SMALL_NODES,
+  },
+  // A repository opening (#125): the index state names each stage and a
+  // count, ends ready, and a rebuild fails with the log path.
+  indexing: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      repo: { name: "small", branch: "main", rootLabel: "~/src/small" },
+      index: { ...INDEXING },
+    },
+    script: [
+      { seq: 3, event: indexing("walk", 120, 120) },
+      { seq: 4, event: indexing("place", 0, null) },
+      { seq: 5, event: indexing("parse", 60, 120) },
+      { seq: 6, event: indexing("parse", 120, 120) },
+      {
+        seq: 7,
+        event: {
+          type: "indexChanged",
+          index: { ...INDEXING, phase: "ready", stage: null, done: 120, parseProblems: 2 },
+        },
+      },
     ],
     nodes: SMALL_NODES,
   },

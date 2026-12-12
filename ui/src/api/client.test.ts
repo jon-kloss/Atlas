@@ -86,6 +86,43 @@ test("the empty scenario: no repository, only select fails", async () => {
   assert.equal((await api.getSnapshot()).lens, "size");
 });
 
+test("the indexing scenario names each stage and ends ready", async () => {
+  const api = createApi(createMockBackend("indexing", (run) => run()));
+  const states: string[] = [];
+  const snapshot = await api.subscribe((e) => {
+    if (e.event.type === "indexChanged") {
+      const i = e.event.index;
+      states.push(`${i.phase} ${i.stage ?? "-"} ${i.done}/${i.total ?? "?"}`);
+    }
+  });
+  assert.equal(snapshot.index.phase, "indexing");
+  assert.deepEqual(states, [
+    "indexing walk 120/120",
+    "indexing place 0/?",
+    "indexing parse 60/120",
+    "indexing parse 120/120",
+    "ready - 120/?",
+  ]);
+  // One repository per window; a rebuild runs again and ends ready.
+  await assert.rejects(api.openRepository("~/other"), (e: unknown) => e instanceof ApiFailure && e.error.code === "refused");
+  await api.rebuildIndex();
+  const after = await api.getSnapshot();
+  assert.equal(after.index.phase, "ready");
+  assert.equal(after.index.done, 120);
+});
+
+test("opening a repository in the mock", async () => {
+  const api = createApi(createMockBackend("empty", (run) => run()));
+  await api.subscribe(() => {});
+  await assert.rejects(api.rebuildIndex(), (e: unknown) => e instanceof ApiFailure && e.error.code === "noRepository");
+  await assert.rejects(api.openRepository(""), (e: unknown) => e instanceof ApiFailure && e.error.code === "refused");
+  await api.openRepository("~/src/atlas/");
+  const s = await api.getSnapshot();
+  assert.equal(s.repo?.name, "atlas");
+  assert.equal(s.repo?.rootLabel, "~/src/atlas/");
+  assert.equal(s.index.phase, "ready");
+});
+
 test("an unknown scenario falls back to small", async () => {
   const api = createApi(createMockBackend("nope"));
   assert.deepEqual(await api.getSnapshot(), await createMockBackend("small").getSnapshot());

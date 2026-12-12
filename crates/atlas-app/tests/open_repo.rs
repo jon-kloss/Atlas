@@ -1,0 +1,157 @@
+//! Opening a generated repository headless with the real index pipeline
+//! (#125): no window, the main thread's side driven by hand. A folder
+//! without git reaches Ready, the second open is warm and parses nothing,
+//! and nothing inside the folder is written.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use atlas_api::{IndexPhase, LensId};
+use atlas_app::repo::pipeline::ColdIndex;
+use atlas_app::repo::{
+    OpenMode, OpenRepo, OpenTiming, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validate_root,
+};
+use atlas_scene::SceneStage;
+use atlas_scene::diff::SceneDiff;
+
+/// A small mixed repository: Rust, Python and a README, in three folders.
+fn fixture(root: &Path) {
+    for d in 0..3 {
+        let dir = root.join(format!("pkg{d}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in 0..4 {
+            std::fs::write(
+                dir.join(format!("m{f}.rs")),
+                format!(
+                    "// module {f}\npub struct S{f} {{ x: u32 }}\n\nimpl S{f} {{\n    pub fn get(&self) -> u32 {{\n        self.x\n    }}\n}}\n\npub fn f{f}() -> u32 {{\n    {f}\n}}\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join(format!("p{f}.py")),
+                format!("def g{f}():\n    return {f}\n\nclass C{f}:\n    pass\n"),
+            )
+            .unwrap();
+        }
+    }
+    std::fs::write(root.join("README.md"), "# fixture\n").unwrap();
+}
+
+/// Every path under `root`, with size and modification time for files.
+/// A folder's own time is left out: NTFS may update it lazily after the
+/// fixture is written; an entry added or removed shows up as a path.
+fn listing(root: &Path) -> BTreeMap<PathBuf, Option<(u64, SystemTime)>> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let e = e.unwrap();
+            let meta = e.metadata().unwrap();
+            if meta.is_dir() {
+                stack.push(e.path());
+                out.insert(e.path(), None);
+            } else {
+                out.insert(e.path(), Some((meta.len(), meta.modified().unwrap())));
+            }
+        }
+    }
+    out
+}
+
+struct Seen {
+    phases: Vec<IndexPhase>,
+    stages: Vec<SceneStage>,
+    floors: bool,
+    ready: Option<OpenTiming>,
+}
+
+fn open_until_ready(root: &Path, cache: &Path) -> (OpenRepo, Seen) {
+    let options = RepoOptions {
+        cache_root: cache.to_path_buf(),
+        pipeline: Arc::new(ColdIndex { threads: 2 }),
+        lens: LensId::Structure,
+        theme: atlas_api::Theme::Night,
+    };
+    let mut repo = OpenRepo::open(validate_root(root).unwrap(), options, Arc::new(|| {})).unwrap();
+    let mut seen = Seen {
+        phases: Vec::new(),
+        stages: Vec::new(),
+        floors: false,
+        ready: None,
+    };
+    let end = Instant::now() + Duration::from_secs(60);
+    while seen.ready.is_none() {
+        assert!(Instant::now() < end, "not ready: {:?}", seen.phases);
+        repo.drain(|u| match u {
+            RepoUpdate::Index(s) => {
+                assert_ne!(s.phase, IndexPhase::Error, "{:?}", s.error);
+                seen.phases.push(s.phase);
+            }
+            RepoUpdate::Scene(b) => {
+                for d in &b.diffs {
+                    match d {
+                        SceneDiff::Stage(s) => seen.stages.push(*s),
+                        SceneDiff::Floors { .. } => seen.floors = true,
+                        _ => {}
+                    }
+                }
+            }
+            RepoUpdate::Ready { timing, .. } => seen.ready = Some(timing),
+            _ => {}
+        });
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (repo, seen)
+}
+
+#[test]
+fn a_folder_without_git_opens_cold_then_warm_and_is_never_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("fixture");
+    let cache = tmp.path().join("cache");
+    fixture(&root);
+    let before = listing(&root);
+
+    let (repo, seen) = open_until_ready(&root, &cache);
+    let cold = seen.ready.unwrap();
+    eprintln!("{}", cold.line());
+    assert_eq!(cold.mode, OpenMode::Cold);
+    assert_eq!(cold.files, 25);
+    assert!(cold.files_parsed >= 24, "{} parsed", cold.files_parsed);
+    assert_eq!(seen.phases.first(), Some(&IndexPhase::Indexing));
+    assert_eq!(seen.phases.last(), Some(&IndexPhase::Ready));
+    for s in [
+        SceneStage::Ground,
+        SceneStage::Plots,
+        SceneStage::Buildings,
+        SceneStage::Measured,
+    ] {
+        assert!(seen.stages.contains(&s), "{s:?} in {:?}", seen.stages);
+    }
+    assert!(seen.floors, "symbols became floors");
+    assert!(repo.session.shutdown(SHUTDOWN_LIMIT));
+
+    let (repo, seen) = open_until_ready(&root, &cache);
+    let warm = seen.ready.unwrap();
+    eprintln!("{}", warm.line());
+    assert_eq!(warm.mode, OpenMode::Warm);
+    assert_eq!(warm.files_parsed, 0);
+    assert_eq!(warm.files, 25);
+    assert!(warm.line().contains("mode=warm"));
+    assert!(seen.floors);
+    assert!(repo.session.shutdown(SHUTDOWN_LIMIT));
+
+    let after = listing(&root);
+    let changed: Vec<_> = before
+        .iter()
+        .filter(|(p, v)| after.get(*p) != Some(v))
+        .map(|(p, _)| p.clone())
+        .chain(after.keys().filter(|p| !before.contains_key(*p)).cloned())
+        .collect();
+    assert!(
+        changed.is_empty(),
+        "the opened folder was touched: {changed:?}"
+    );
+}

@@ -35,6 +35,12 @@ export interface ApiBackend {
   setLens(lens: LensId): Promise<void>;
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
+  // Repository commands (#125). Progress arrives as `repoChanged` and
+  // `indexChanged` events.
+  /** Opens a folder; `refused` for anything else or while one is open. */
+  openRepository(path: string): Promise<void>;
+  /** Indexes the open repository again; `noRepository` when none is. */
+  rebuildIndex(): Promise<void>;
 }
 
 /** Unwraps a generated command result: data, or throws `ApiFailure`. */

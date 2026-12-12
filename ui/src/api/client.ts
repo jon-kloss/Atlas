@@ -45,6 +45,13 @@ export interface Api {
   setLens(lens: LensId): Promise<void>;
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
+  /**
+   * Repository commands (#125): open a folder (refused for anything else
+   * or while one is open) and index it again. Progress arrives as
+   * `repoChanged` and `indexChanged` events.
+   */
+  openRepository(path: string): Promise<void>;
+  rebuildIndex(): Promise<void>;
 }
 
 async function load(): Promise<ApiBackend> {
@@ -72,6 +79,8 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setLens: async (lens) => (await backend).setLens(lens),
     setMode: async (mode) => (await backend).setMode(mode),
     setTheme: async (theme) => (await backend).setTheme(theme),
+    openRepository: async (path) => (await backend).openRepository(path),
+    rebuildIndex: async () => (await backend).rebuildIndex(),
   };
 }
 
@@ -93,4 +102,6 @@ export const api: Api = createApi({
   setLens: async (lens) => (await backend()).setLens(lens),
   setMode: async (mode) => (await backend()).setMode(mode),
   setTheme: async (theme) => (await backend()).setTheme(theme),
+  openRepository: async (path) => (await backend()).openRepository(path),
+  rebuildIndex: async () => (await backend()).rebuildIndex(),
 });
