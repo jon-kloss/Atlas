@@ -42,9 +42,10 @@ use std::fmt;
 
 use atlas_core::NodeId;
 
+use crate::growth::Growth;
 use crate::live::{BuildError, Change, ChangeError, LiveLayout};
 use crate::model::ContainerIn;
-use crate::survey::survey;
+use crate::survey::{SurveyRules, survey, survey_with};
 
 /// The window of the M1 gate (SDD 23.1): 100 consecutive commits.
 pub const GATE_WINDOW: usize = 100;
@@ -304,6 +305,26 @@ impl Replay {
     /// When `window` is 0.
     pub fn new(tree: &ContainerIn, window: usize) -> Result<Replay, BuildError> {
         let live = LiveLayout::from_layout(survey(tree), tree)?;
+        Ok(Replay::from_live(live, window))
+    }
+
+    /// As [`Replay::new`], with the survey rules `rules` (also used to size
+    /// containers added later) and the container-growth rule `growth`
+    /// (spike #178). `with_rules(tree, window, &SurveyRules::default(),
+    /// Growth::Sdd)` is [`Replay::new`].
+    ///
+    /// # Panics
+    ///
+    /// When `window` is 0.
+    pub fn with_rules(
+        tree: &ContainerIn,
+        window: usize,
+        rules: &SurveyRules,
+        growth: Growth,
+    ) -> Result<Replay, BuildError> {
+        let mut live = LiveLayout::from_layout(survey_with(tree, rules), tree)?;
+        live.set_growth(growth);
+        live.set_new_container_rules(*rules);
         Ok(Replay::from_live(live, window))
     }
 

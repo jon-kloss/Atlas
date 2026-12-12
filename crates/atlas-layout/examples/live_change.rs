@@ -2,7 +2,7 @@
 //! 1,000,000-plot layout under 1 ms; story #91: a batch of 1,000 changes
 //! under 50 ms).
 //!
-//! `cargo run --release -p atlas-layout --example live_change -- [--files N] [--changes N] [--batches N] [--batch-size N] [--seed S]`
+//! `cargo run --release -p atlas-layout --example live_change -- [--files N] [--changes N] [--batches N] [--batch-size N] [--seed S] [--growth sdd|push|parent|annex|hybrid:N]`
 //!
 //! Builds a seeded tree of at least about `--files` files (default 1,000,000; districts
 //! of 200 modules of 1 to 39 files), surveys it, builds a `LiveLayout`, then
@@ -13,6 +13,8 @@
 //! each batch. Every change goes through `LiveLayout::apply`, so rule 4
 //! makes room and nothing is refused. Rows `relocate` and `city` time the
 //! single changes where rule 4 moved a container or the city grew.
+//! `--growth` picks a candidate container-growth rule of spike #178
+//! (default `sdd`, SDD rule 4).
 
 #[path = "../tests/common/tree.rs"]
 mod tree;
@@ -22,14 +24,13 @@ use std::time::Instant;
 use atlas_core::NodeId;
 use std::collections::BTreeSet;
 
-use atlas_layout::{BatchReport, Change, FileIn, LiveLayout, Measure, survey};
+use atlas_layout::{BatchReport, Change, FileIn, Growth, LiveLayout, Measure, survey};
 use tree::{Rng, lines};
 
 /// Far beyond what fits in memory; keeps the district count inside `u32`.
 const MAX_FILES: u64 = 1_000_000_000;
 
-const USAGE: &str =
-    "usage: live_change [--files N] [--changes N] [--batches N] [--batch-size N] [--seed S]";
+const USAGE: &str = "usage: live_change [--files N] [--changes N] [--batches N] [--batch-size N] [--seed S] [--growth sdd|push|parent|annex|hybrid:N]";
 
 /// The options, each a non-negative whole number.
 #[derive(Debug, PartialEq)]
@@ -39,6 +40,7 @@ struct Opts {
     seed: u64,
     batches: usize,
     batch_size: usize,
+    growth: Growth,
 }
 
 /// Parse the arguments after the program name. Any unknown flag, extra
@@ -50,19 +52,25 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         seed: 1,
         batches: 20,
         batch_size: 1_000,
+        growth: Growth::Sdd,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let flag = a.as_str();
         if !matches!(
             flag,
-            "--files" | "--changes" | "--seed" | "--batches" | "--batch-size"
+            "--files" | "--changes" | "--seed" | "--batches" | "--batch-size" | "--growth"
         ) {
             return Err(if flag.starts_with("--") {
                 format!("unknown flag {flag}")
             } else {
                 format!("unexpected argument {flag}")
             });
+        }
+        if flag == "--growth" {
+            let v = it.next().ok_or("--growth needs a rule name")?;
+            o.growth = Growth::parse(v).ok_or_else(|| format!("unknown growth rule {v}"))?;
+            continue;
         }
         let v = it.next().ok_or_else(|| format!("{flag} needs a number"))?;
         let n: u64 = v
@@ -91,6 +99,7 @@ fn main() {
         seed,
         batches,
         batch_size,
+        growth,
     } = parse_args(&args).unwrap_or_else(|e| {
         eprintln!("live_change: {e}\n{USAGE}");
         std::process::exit(2);
@@ -109,6 +118,10 @@ fn main() {
     let t1 = Instant::now();
     let mut live = LiveLayout::from_layout(layout, &tree).expect("valid survey");
     let t_build = t1.elapsed();
+    live.set_growth(growth);
+    if growth != Growth::Sdd {
+        println!("growth rule {}", growth.name());
+    }
     // The layout moved into the live layout, so the difference is roughly
     // the live layout's own state (maps, occupancy bitmaps, order keys).
     match (rss0, rss_kib()) {
@@ -365,6 +378,9 @@ mod tests {
         ])
         .unwrap();
         assert_eq!((o.files, o.batches, o.batch_size, o.seed), (5, 0, 7, 9));
+        assert_eq!(d.growth, atlas_layout::Growth::Sdd);
+        let g = parse(&["--growth", "hybrid:2"]).unwrap();
+        assert_eq!(g.growth, atlas_layout::Growth::Hybrid { per_mille: 2 });
     }
 
     #[test]
@@ -381,6 +397,9 @@ mod tests {
             &["--batch-size"],
             &["extra"],
             &["--files", "5", "--bogus", "1"],
+            &["--growth"],
+            &["--growth", "sideways"],
+            &["--growth", "hybrid:x"],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }

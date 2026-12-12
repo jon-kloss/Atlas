@@ -38,9 +38,10 @@ use std::fmt;
 use atlas_core::NodeId;
 
 use crate::grid::{Bucket, Rect};
+use crate::growth::{Growth, Rule3};
 use crate::live_container::{Rep, Search};
 use crate::model::{ContainerIn, ContainerRec, FileIn, Layout, Measure, PlotRec};
-use crate::survey::{container_key, file_key};
+use crate::survey::{SurveyRules, container_key, file_key};
 
 /// A position and bucket of a plot: column, row, bucket.
 pub type Place = (u32, u32, Bucket);
@@ -209,6 +210,19 @@ pub struct LiveLayout {
     pub(crate) conts: BTreeMap<NodeId, Cont>,
     pub(crate) plots: BTreeMap<NodeId, PlotRec>,
     pub(crate) meta: BTreeMap<NodeId, FileMeta>,
+    /// Which container-growth rule applies (spike #178); SDD rule 4 by
+    /// default.
+    pub(crate) growth: Growth,
+    /// The survey rules that size a new container.
+    pub(crate) new_rules: SurveyRules,
+    /// Annexes (candidate C, spike #178): annex -> the container it extends.
+    pub(crate) annex_of: BTreeMap<NodeId, NodeId>,
+    /// Annexes of each container, oldest first.
+    pub(crate) annexes: BTreeMap<NodeId, Vec<NodeId>>,
+    /// Annexes made so far; ids count down from `u64::MAX`.
+    pub(crate) annex_count: u64,
+    /// Which rule 3 variant applies (spike #178); SDD rule 3 by default.
+    pub(crate) rule3: Rule3,
 }
 
 impl LiveLayout {
@@ -328,6 +342,12 @@ impl LiveLayout {
             conts,
             plots,
             meta,
+            growth: Growth::default(),
+            new_rules: SurveyRules::default(),
+            annex_of: BTreeMap::new(),
+            annexes: BTreeMap::new(),
+            annex_count: 0,
+            rule3: Rule3::Sdd,
         })
     }
 
@@ -480,7 +500,7 @@ impl LiveLayout {
         let bucket = Bucket::next(None, f.measure);
         let key = owned(file_key(f.first_commit, &f.path, f.id));
         let side = bucket.side();
-        let (col, row) =
+        let (parent, (col, row)) =
             self.find_pos(parent, (side, side), &key, None, Search::Bitmap, grow, rep)?;
         rep.touch(f.id, None);
         self.occ_mut(parent).set(plot_rect(col, row, bucket), true);
@@ -539,13 +559,20 @@ impl LiveLayout {
         occ.set(old, false);
         // Shrinking always fits; growing fits when the strip east and south
         // is free and inside the container.
-        let (col, row) = if occ.fits(in_place) {
-            (p.col, p.row)
+        let (to, (col, row)) = if occ.fits(in_place) {
+            (cid, (p.col, p.row))
+        } else if let Some(pos) = self.nudge_pos(cid, &p, nb) {
+            (cid, pos)
+        } else if self.rule3 == Rule3::Hold && nb > p.bucket {
+            // Candidate: a file that cannot grow in place keeps its plot
+            // and its bucket.
+            self.occ_mut(cid).set(old, true);
+            return Ok(());
         } else {
             let key = self.file_key_of(id);
             let side = nb.side();
             match self.find_pos(cid, (side, side), &key, Some(id), Search::Bitmap, grow, rep) {
-                Ok(pos) => pos,
+                Ok(found) => found,
                 Err(e) => {
                     // Without growth nothing else has moved.
                     self.occ_mut(cid).set(old, true);
@@ -553,8 +580,16 @@ impl LiveLayout {
                 }
             }
         };
-        self.occ_mut(cid).set(plot_rect(col, row, nb), true);
+        self.occ_mut(to).set(plot_rect(col, row, nb), true);
+        if to != cid {
+            // Only an annex rule places a file in another rectangle of its
+            // container.
+            let key = self.file_key_of(id);
+            self.remove_kid(cid, &key);
+            self.insert_kid(to, key, true);
+        }
         let rec = self.plots.get_mut(&id).expect("plot exists");
+        rec.parent = to;
         rec.col = col;
         rec.row = row;
         rec.bucket = nb;
@@ -581,7 +616,7 @@ impl LiveLayout {
         let old_key = self.file_key_of(id);
         let first_commit = self.meta[&id].first_commit;
         let new_key = owned(file_key(first_commit, &new_path, id));
-        if new_parent == from {
+        if self.owner(new_parent) == self.owner(from) {
             self.remove_kid(from, &old_key);
             self.insert_kid(from, new_key, true);
             self.meta.get_mut(&id).expect("meta exists").path = new_path;
@@ -591,7 +626,7 @@ impl LiveLayout {
         // first so a failure changes nothing.
         let side = self.plots[&id].bucket.side();
         self.touch(rep, id);
-        let (col, row) = self.find_pos(
+        let (new_parent, (col, row)) = self.find_pos(
             new_parent,
             (side, side),
             &new_key,
