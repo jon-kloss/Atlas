@@ -1,0 +1,47 @@
+// Hand-written wrappers for the raw-byte commands (#122). tauri-specta cannot
+// describe a command whose answer is raw bytes, so each wrapper states its
+// signature here; the metadata types come from the generated bindings.ts.
+// Rust side: crates/atlas-app/src/api/binary.rs. Frame format: frame.ts.
+
+import { invoke } from "@tauri-apps/api/core";
+import type { ApiError, BytesMeta } from "./bindings.ts";
+import { decodeBytes, decodeNodeList, type Decoded, type NodeListFrame } from "./frame.ts";
+
+/** What an invoke of a raw-byte command can fail with. */
+export type BinaryError = ApiError | { code: "internal"; message: string };
+
+type Result<T> = { status: "ok"; data: T } | { status: "error"; error: BinaryError };
+
+const asError = (e: unknown): BinaryError =>
+  typeof e === "object" && e !== null && "code" in e && "message" in e
+    ? (e as ApiError)
+    : { code: "internal", message: String(e) };
+
+async function call<T>(
+  cmd: string,
+  args: Record<string, unknown> | Uint8Array | undefined,
+  headers: Record<string, string> | undefined,
+  decode: (buf: ArrayBuffer) => Decoded<T>,
+): Promise<Result<T>> {
+  try {
+    const answer = await invoke<ArrayBuffer | number[]>(cmd, args, headers ? { headers } : undefined);
+    // The postMessage fallback hands back a JSON array of numbers.
+    const buf = answer instanceof ArrayBuffer ? answer : Uint8Array.from(answer).buffer;
+    const d = decode(buf);
+    return d.ok
+      ? { status: "ok", data: d.value }
+      : { status: "error", error: { code: "internal", message: d.error } };
+  } catch (e) {
+    return { status: "error", error: asError(e) };
+  }
+}
+
+/** Debug builds only: sends `bytes` as a raw body; the answer is them again in a `bytes` frame. */
+export const debugEchoFrame = (bytes: Uint8Array, mediaType = "application/octet-stream") =>
+  call("debug_echo_frame", bytes, { "x-atlas-media-type": mediaType }, decodeBytes) as Promise<
+    Result<{ meta: BytesMeta; payload: Uint8Array }>
+  >;
+
+/** Debug builds only: a `nodeList` frame of `count` made-up rows. */
+export const debugNodeListFrame = (count: number) =>
+  call("debug_node_list_frame", { count }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
