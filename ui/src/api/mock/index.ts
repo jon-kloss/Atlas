@@ -232,7 +232,7 @@ export function createMockBackend(
 
   function find(id: string): NodeRef {
     requireRepo();
-    const node = [SMALL_UNIT, SMALL_MODULE, ...scenario.nodes].find((n) => n.id === id);
+    const node = [SMALL_UNIT, SMALL_MODULE, ...scenario.nodes].find((n) => n.id === id) ?? problemNodeOf(id);
     if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
     return node;
   }
