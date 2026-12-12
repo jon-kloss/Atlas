@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use atlas_core::{AtlasError, NodeFlags, NodeKind};
 use atlas_graph::session::{BUILDING_FILE, IndexState as StoreState, Role, Session};
 use atlas_graph::{Graph, Load, Store};
-use atlas_index::{GraphChange, IndexEvent, IndexSummary, is_cancelled};
+use atlas_index::{GraphChange, IndexEvent, IndexSummary, StopTimes, is_cancelled};
 use atlas_layout::model::{ContainerIn, Layout};
 use atlas_layout::{BatchReport, LiveLayout};
 use atlas_scene::from_graph::{OwnedSceneInput, lens_values, load_symbols, scene_input};
@@ -30,6 +30,10 @@ const POLL: Duration = Duration::from_millis(50);
 
 /// The log file in the repository's cache folder.
 pub const LOG_FILE: &str = "index.log";
+
+/// A close that takes at least this long writes where its time went to
+/// the log (#270).
+pub const SLOW_CLOSE: Duration = Duration::from_millis(100);
 
 /// A message to the driver.
 pub(super) enum Msg {
@@ -280,29 +284,57 @@ impl State {
         // long): its thread shuts it down when its message finds the
         // channel gone. One already opened and not yet taken is shut here.
         let starting = matches!(self.live, LiveMode::Starting);
-        self.stop_live();
+        let t_close = Instant::now();
+        let t = Instant::now();
+        let mut live = self.stop_live();
         while let Ok(m) = self.d.rx.try_recv() {
             if let Msg::LiveOpened(_, Ok(li)) = m {
-                li.shutdown();
+                let s = li.shutdown();
+                live.get_or_insert(s);
             }
         }
+        let live_ms = ms(t);
+        let t = Instant::now();
         if let Some(j) = self.live_opener.take()
             && !starting
         {
             let _ = j.join();
         }
+        let opener_ms = ms(t);
+        let t = Instant::now();
         if self.lock_due {
             self.save_lock();
         }
+        let lock_ms = ms(t);
         // Stop the run and wait for its thread, which ends after the batch
         // in progress: its store must be closed before the index session's
         // lock is released (when `index` drops, after `d` and the store left
         // in its channel), or a new writer finds the building file in use
         // (Windows refuses to replace an open file).
+        let t = Instant::now();
         self.cancel_run();
         if let Some(j) = self.runner.take() {
             let _ = j.join();
         }
+        let run_ms = ms(t);
+        // Where a slow close went (#270); a quick one is not logged.
+        if t_close.elapsed() < SLOW_CLOSE {
+            return;
+        }
+        let live = live.map_or_else(
+            || "none".to_owned(),
+            |s| {
+                format!(
+                    "{live_ms:.1} (watcher {:.1}, history {:.1}, close {:.1})",
+                    s.watcher.as_secs_f64() * 1e3,
+                    s.history.as_secs_f64() * 1e3,
+                    s.close.as_secs_f64() * 1e3,
+                )
+            },
+        );
+        self.log(&format!(
+            "closed: live_ms={live} opener_ms={opener_ms:.1} lock_ms={lock_ms:.1} run_ms={run_ms:.1}"
+        ));
     }
 
     /// Handles one message; true to stop.
@@ -813,10 +845,11 @@ impl State {
     }
 
     /// Stops the live index, if one runs, and drops what it had not shown.
-    fn stop_live(&mut self) {
+    fn stop_live(&mut self) -> Option<StopTimes> {
+        let mut times = None;
         match std::mem::replace(&mut self.live, LiveMode::Idle) {
             LiveMode::On(li) => {
-                li.shutdown();
+                times = Some(li.shutdown());
                 // Until it starts again (after a rebuild), say it is off.
                 self.emit(RepoUpdate::Live(LiveStatus {
                     on: false,
@@ -833,6 +866,7 @@ impl State {
         self.delivered = None;
         self.batch_files = 0;
         self.progress.settled();
+        times
     }
 
     /// Takes the index's writer session again (after the live index let
@@ -1160,6 +1194,10 @@ impl State {
         });
         written.ok().map(|()| display(&path))
     }
+}
+
+fn ms(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1e3
 }
 
 fn display(p: &Path) -> String {

@@ -658,9 +658,10 @@ mod live_fake {
             Ok(())
         }
 
-        fn shutdown(self: Box<Self>) {
+        fn shutdown(self: Box<Self>) -> atlas_index::StopTimes {
             *self.ctl.inner.lock().unwrap() = None;
             self.ctl.stops.fetch_add(1, Ordering::SeqCst);
+            atlas_index::StopTimes::default()
         }
     }
 
