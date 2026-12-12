@@ -126,6 +126,10 @@ pub struct Options {
     pub window: Option<usize>,
     /// Render quality asked for (`frame`). Default: the renderer's.
     pub quality: Option<atlas_render::RenderQuality>,
+    /// Feature switches (`frame`). Default: everything M1 added.
+    pub features: Option<suites::frame::features::FeatureSet>,
+    /// Also run each feature off, offscreen (`frame`).
+    pub ablate: bool,
 }
 
 /// Inputs every suite receives.

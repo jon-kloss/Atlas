@@ -788,6 +788,7 @@ fn with_quality(mut r: Report, aa: &str, hdr: bool) -> Report {
             msaa4_ldr: true,
         },
         target_bytes: 1,
+        bloom: None,
         reduced_from: None,
     });
     r
