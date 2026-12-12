@@ -224,6 +224,8 @@ impl Renderer {
         if size.width > self.max_dimension || size.height > self.max_dimension {
             return;
         }
+        // The first frames at a new size are not a measure of the GPU.
+        self.governor.restart();
         self.recreate_scene_targets();
         match &mut self.target {
             Target::Window {
@@ -245,9 +247,9 @@ impl Renderer {
         }
     }
 
-    /// Creates the depth, multisampled colour and HDR textures again for the
-    /// current size and quality, all together, and points the tone-map pass
-    /// at the new HDR texture (created with the first HDR target, dropped
+    /// Creates the depth, multisampled colour and HDR textures and the
+    /// bloom chain again for the current size and quality, all together,
+    /// and points the tone-map pass at the new HDR texture and bloom (created with the first HDR target, dropped
     /// when HDR goes off). Called on resize and on a quality change; like
     /// `resize`, never while a texture acquired through a [`SurfaceLink`]
     /// is outstanding.
@@ -259,10 +261,23 @@ impl Renderer {
             self.size
         };
         self.scene_targets = SceneTargets::new(&self.device, size, self.quality, self.color_format);
+        self.bloom.rebuild(
+            &self.device,
+            &self.queue,
+            self.scene_targets.hdr.as_ref(),
+            size,
+            self.quality.bloom,
+        );
         match (&self.scene_targets.hdr, &mut self.post) {
-            (Some(hdr), Some(post)) => post.set_input(&self.device, hdr),
+            (Some(hdr), Some(post)) => post.set_input(&self.device, hdr, self.bloom.output()),
             (Some(hdr), None) => {
-                self.post = Some(PostPass::new(&self.device, self.color_format, hdr));
+                self.post = Some(PostPass::new(
+                    &self.device,
+                    self.color_format,
+                    hdr,
+                    self.bloom.output(),
+                    self.bloom.format(),
+                ));
             }
             (None, _) => self.post = None,
         }

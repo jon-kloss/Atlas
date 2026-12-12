@@ -3,9 +3,9 @@
 //! test prints "skipped" and passes, unless `ATLAS_REQUIRE_ADAPTER=1`.
 
 use atlas_render::{
-    AntiAliasing, BatchFade, BuildingBatch, BuildingInstance, MapCamera, PhysicalSize, RenderError,
-    RenderQuality, RenderTarget, Renderer, RendererOptions, Shape, Theme, ToneMap, pack_rgba,
-    tone_map,
+    AntiAliasing, BatchFade, Bloom, BuildingBatch, BuildingInstance, MapCamera, PhysicalSize,
+    RenderError, RenderQuality, RenderTarget, Renderer, RendererOptions, Shape, Theme, ToneMap,
+    pack_rgba, tone_map,
 };
 use glam::{DVec2, DVec3};
 mod common;
@@ -15,16 +15,23 @@ const H: u32 = 64;
 const FAR: f64 = 1_000_000.0;
 const TARGETS: [RenderTarget; 2] = [RenderTarget::Offscreen, RenderTarget::OffscreenNoSrgbView];
 
-/// Every combination, high first.
+/// Every combination of HDR and MSAA, high first. Without bloom (#114),
+/// which has its own tests (`bloom.rs`), so edges are only what the tone
+/// map and the resolve make them.
 const QUALITIES: [RenderQuality; 4] = [
-    RenderQuality::HIGH,
+    RenderQuality {
+        bloom: Bloom::Off,
+        ..RenderQuality::HIGH
+    },
     RenderQuality {
         aa: AntiAliasing::Off,
         hdr: true,
+        bloom: Bloom::Off,
     },
     RenderQuality {
         aa: AntiAliasing::Msaa4,
         hdr: false,
+        bloom: Bloom::Off,
     },
     RenderQuality::LOW,
 ];
@@ -141,13 +148,15 @@ fn caps_are_probed_and_the_quality_follows_them() {
     if r.adapter_info().backend == wgpu::Backend::Vulkan {
         assert!(caps.hdr && caps.msaa4 && caps.msaa4_ldr, "{caps:?}");
     }
-    for q in QUALITIES {
+    for q in [RenderQuality::HIGH].into_iter().chain(QUALITIES) {
         assert_eq!(r.set_quality(q), q.clamp(caps));
         assert_eq!(r.quality(), q.clamp(caps));
-        assert_eq!(r.post_draw_calls(), u32::from(r.quality().hdr));
+        // The tone map, plus the bloom passes at Night (#114).
+        let post = u32::from(r.quality().hdr) + r.quality().bloom.draw_calls();
+        assert_eq!(r.post_draw_calls(), post);
         let stats = r.render(&MapCamera::default(), &[]);
         assert_eq!(stats.skipped, None);
-        assert_eq!(stats.post_draw_calls, u32::from(r.quality().hdr));
+        assert_eq!(stats.post_draw_calls, post);
         // Ground plus the tone map: the story adds exactly one draw.
         assert_eq!(stats.draw_calls, 1 + stats.post_draw_calls);
     }
@@ -168,7 +177,10 @@ fn theme_grounds_read_back_after_tone_mapping() {
             r.set_flat(flat);
             let stats = r.render(&MapCamera::default(), &[]);
             assert_eq!(stats.skipped, None);
-            assert_eq!(stats.post_draw_calls, 1);
+            // The tone map, and bloom at Night only (#114).
+            let bloom = if theme.id == Theme::night().id { 9 } else { 0 };
+            assert_eq!(stats.bloom_draw_calls, bloom);
+            assert_eq!(stats.post_draw_calls, 1 + bloom);
             let pixels = r.read_pixels().unwrap();
             for y in 0..H as usize {
                 for x in 0..W as usize {
@@ -250,10 +262,7 @@ fn msaa_smooths_diagonal_edges_and_off_leaves_none() {
 #[test]
 fn hdr_off_renders_the_same_scene() {
     let _gpu = common::gpu_lock();
-    let hdr_no_aa = RenderQuality {
-        aa: AntiAliasing::Off,
-        hdr: true,
-    };
+    let hdr_no_aa = QUALITIES[1];
     for target in TARGETS {
         let (Some(mut low), Some(mut hdr)) = (
             renderer_at(target.clone(), RenderQuality::LOW),
@@ -294,13 +303,7 @@ fn bright_colours_roll_off_as_the_cpu_curve_says() {
     let _gpu = common::gpu_lock();
     let colour = [255, 30, 30];
     let mut reds = Vec::new();
-    for quality in [
-        RenderQuality::LOW,
-        RenderQuality {
-            aa: AntiAliasing::Off,
-            hdr: true,
-        },
-    ] {
+    for quality in [RenderQuality::LOW, QUALITIES[1]] {
         let Some(mut r) = renderer_at(RenderTarget::OffscreenNoSrgbView, quality) else {
             return;
         };

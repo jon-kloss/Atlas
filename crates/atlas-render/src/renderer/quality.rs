@@ -9,14 +9,57 @@ pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Samples per pixel with [`AntiAliasing::Msaa4`].
 pub const MSAA_SAMPLES: u32 = 4;
 
-/// Edge anti-aliasing of the scene pass.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Edge anti-aliasing of the scene pass. Ordered: `Off < Msaa4`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AntiAliasing {
     /// One sample per pixel: stair-stepped edges, as in M0.
     Off,
     /// Four samples per pixel, resolved before tone mapping.
     #[default]
     Msaa4,
+}
+
+/// Night's bloom (#114, SDD 4.4 "soft bloom"). Ordered: `Off < Half < Full`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Bloom {
+    /// No bloom passes.
+    Off,
+    /// From quarter resolution, 3 levels: 5 draws.
+    Half,
+    /// From half resolution, 5 levels: 9 draws.
+    #[default]
+    Full,
+}
+
+impl Bloom {
+    /// Mip levels of the bloom chain.
+    #[must_use]
+    pub const fn levels(self) -> u32 {
+        match self {
+            Self::Off => 0,
+            Self::Half => 3,
+            Self::Full => 5,
+        }
+    }
+
+    /// How many times smaller than the target the first level is, per side.
+    #[must_use]
+    pub const fn first_divisor(self) -> u32 {
+        match self {
+            Self::Off | Self::Full => 2,
+            Self::Half => 4,
+        }
+    }
+
+    /// Draws per frame: one per level down (the first also thresholds),
+    /// one per level back up. The composite is in the tone-map draw.
+    #[must_use]
+    pub const fn draw_calls(self) -> u32 {
+        match self.levels() {
+            0 => 0,
+            n => 2 * n - 1,
+        }
+    }
 }
 
 /// Quality settings, as plain values. A setting the adapter cannot meet is
@@ -31,41 +74,46 @@ pub struct RenderQuality {
     /// output in a final pass. Off: the scene draws straight into the output
     /// format, as in M0, and nothing is tone mapped.
     pub hdr: bool,
+    /// Bloom on the HDR target, Night only (#114). Needs HDR. The user's
+    /// bloom setting (SDD 17.5) is this field: the governor never draws
+    /// more bloom than it asks for.
+    pub bloom: Bloom,
 }
 
 impl Default for RenderQuality {
     fn default() -> Self {
-        Self {
-            aa: AntiAliasing::Msaa4,
-            hdr: true,
-        }
+        Self::HIGH
     }
 }
 
 impl RenderQuality {
-    /// The best quality there is: HDR and 4x MSAA.
+    /// The best quality there is: HDR, 4x MSAA and full bloom.
     pub const HIGH: Self = Self {
         aa: AntiAliasing::Msaa4,
         hdr: true,
+        bloom: Bloom::Full,
     };
-    /// The M0 path: no HDR target, no MSAA.
+    /// The M0 path: no HDR target, no MSAA, no bloom.
     pub const LOW: Self = Self {
         aa: AntiAliasing::Off,
         hdr: false,
+        bloom: Bloom::Off,
     };
 
     /// What can be drawn of `self` with `caps`: HDR only when the adapter
     /// renders, resolves and filters `Rgba16Float`; MSAA only when the scene
-    /// colour format chosen and the depth format both take 4 samples.
+    /// colour format chosen and the depth format both take 4 samples;
+    /// bloom only with HDR.
     #[must_use]
     pub fn clamp(self, caps: RenderCaps) -> Self {
         let hdr = self.hdr && caps.hdr;
+        let bloom = if hdr { self.bloom } else { Bloom::Off };
         let msaa_ok = if hdr { caps.msaa4 } else { caps.msaa4_ldr };
         let aa = match self.aa {
             AntiAliasing::Msaa4 if msaa_ok => AntiAliasing::Msaa4,
             _ => AntiAliasing::Off,
         };
-        Self { aa, hdr }
+        Self { aa, hdr, bloom }
     }
 
     /// Samples per pixel of the scene pass.
@@ -77,19 +125,20 @@ impl RenderQuality {
         }
     }
 
-    /// The next setting in the viewer's cycle: high, HDR without MSAA, MSAA
-    /// without HDR, low, then high again.
+    /// The next setting in the viewer's cycle: the four rungs of the
+    /// governor's ladder (full, half bloom, no bloom, no MSAA), then MSAA
+    /// without HDR, then low, then high again.
     #[must_use]
     pub fn next(self) -> Self {
         use AntiAliasing::{Msaa4, Off};
-        match (self.hdr, self.aa) {
-            (true, Msaa4) => Self { aa: Off, hdr: true },
-            (true, Off) => Self {
-                aa: Msaa4,
-                hdr: false,
-            },
-            (false, Msaa4) => Self::LOW,
-            (false, Off) => Self::HIGH,
+        let q = |aa, hdr, bloom| Self { aa, hdr, bloom };
+        match (self.hdr, self.aa, self.bloom) {
+            (true, Msaa4, Bloom::Full) => q(Msaa4, true, Bloom::Half),
+            (true, Msaa4, Bloom::Half) => q(Msaa4, true, Bloom::Off),
+            (true, Msaa4, Bloom::Off) => q(Off, true, Bloom::Off),
+            (true, Off, _) => q(Msaa4, false, Bloom::Off),
+            (false, Msaa4, _) => Self::LOW,
+            (false, Off, _) => Self::HIGH,
         }
     }
 }
@@ -215,7 +264,8 @@ pub fn tone_map(op: ToneMap, x: f32) -> f32 {
 
 /// Bytes of the scene targets this quality allocates at `width` x `height`
 /// physical pixels, beyond the output itself: multisampled colour, the
-/// single-sample HDR texture, and depth (with its samples).
+/// single-sample HDR texture, depth (with its samples) and the bloom chain
+/// (counted as `Rgba16Float`, the larger of its two formats).
 #[must_use]
 pub fn target_bytes(quality: RenderQuality, output_bytes_per_pixel: u64, w: u32, h: u32) -> u64 {
     let px = u64::from(w) * u64::from(h);
@@ -228,7 +278,8 @@ pub fn target_bytes(quality: RenderQuality, output_bytes_per_pixel: u64, w: u32,
     let msaa_colour = if s > 1 { px * s * colour_bpp } else { 0 };
     let hdr = if quality.hdr { px * 8 } else { 0 };
     let depth = px * s * 4;
-    msaa_colour + hdr + depth
+    let bloom = super::passes::bloom::bloom_bytes(quality.bloom, super::PhysicalSize::new(w, h), 8);
+    msaa_colour + hdr + depth + bloom
 }
 
 #[cfg(test)]
@@ -316,7 +367,8 @@ mod tests {
             RenderQuality::HIGH.clamp(ldr_msaa),
             RenderQuality {
                 aa: AntiAliasing::Msaa4,
-                hdr: false
+                hdr: false,
+                bloom: Bloom::Off,
             }
         );
         let hdr_only = RenderCaps {
@@ -328,7 +380,8 @@ mod tests {
             RenderQuality::HIGH.clamp(hdr_only),
             RenderQuality {
                 aa: AntiAliasing::Off,
-                hdr: true
+                hdr: true,
+                bloom: Bloom::Full,
             }
         );
         let all = RenderCaps {
@@ -345,15 +398,32 @@ mod tests {
     }
 
     #[test]
-    fn quality_cycle_visits_all_four() {
+    fn quality_cycle_visits_all_six() {
         let mut q = RenderQuality::HIGH;
         let mut seen = vec![q];
-        for _ in 0..3 {
+        for _ in 0..5 {
             q = q.next();
             assert!(!seen.contains(&q));
             seen.push(q);
         }
         assert_eq!(q.next(), RenderQuality::HIGH);
+    }
+
+    #[test]
+    fn bloom_draws_and_levels() {
+        assert_eq!(Bloom::Full.draw_calls(), 9);
+        assert_eq!(Bloom::Half.draw_calls(), 5);
+        assert_eq!(Bloom::Off.draw_calls(), 0);
+        assert_eq!((Bloom::Full.first_divisor(), Bloom::Full.levels()), (2, 5));
+        assert_eq!((Bloom::Half.first_divisor(), Bloom::Half.levels()), (4, 3));
+        assert!(Bloom::Off < Bloom::Half && Bloom::Half < Bloom::Full);
+        // No bloom without HDR.
+        let ldr = RenderCaps {
+            hdr: false,
+            msaa4: false,
+            msaa4_ldr: true,
+        };
+        assert_eq!(RenderQuality::HIGH.clamp(ldr).bloom, Bloom::Off);
     }
 
     #[test]
@@ -427,11 +497,18 @@ mod tests {
     #[test]
     fn memory_at_the_gate_size() {
         // SDD 19 budget accounting: 2560 x 1440, HDR with 4x MSAA.
-        let b = target_bytes(RenderQuality::HIGH, 4, 2560, 1440);
+        let no_bloom = RenderQuality {
+            bloom: Bloom::Off,
+            ..RenderQuality::HIGH
+        };
+        let b = target_bytes(no_bloom, 4, 2560, 1440);
         let px = 2560u64 * 1440;
         assert_eq!(b, px * 4 * 8 + px * 8 + px * 4 * 4);
         // About 118 MB of samples, 29 MB resolved, 59 MB depth.
         assert_eq!(b / 1_000_000, 206);
+        // Full bloom adds about 20 MB at most.
+        let full = target_bytes(RenderQuality::HIGH, 4, 2560, 1440);
+        assert_eq!((full - b) / 1_000_000, 19);
         assert_eq!(target_bytes(RenderQuality::LOW, 4, 2560, 1440), px * 4);
     }
 }

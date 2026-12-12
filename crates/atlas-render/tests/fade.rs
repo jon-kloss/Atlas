@@ -18,9 +18,9 @@ mod common;
 
 use atlas_render::synthetic::synthetic_scene;
 use atlas_render::{
-    BatchFade, BlockInstance, BlockRole, BuildingBatch, BuildingInstance, MapCamera, MapRenderer,
-    NIGHT_GROUND_SRGB, PhysicalSize, Projection, RenderError, RenderTarget, Renderer,
-    RendererOptions, Shape, pack_rgba,
+    BatchFade, BlockInstance, BlockRole, Bloom, BuildingBatch, BuildingInstance, MapCamera,
+    MapRenderer, NIGHT_GROUND_SRGB, PhysicalSize, Projection, RenderError, RenderQuality,
+    RenderTarget, Renderer, RendererOptions, Shape, pack_rgba,
 };
 use atlas_scene::{Caps, DEFAULT_FRAMES, ZoomLevel, poses};
 use glam::{DVec2, DVec3};
@@ -157,6 +157,13 @@ fn dither_shares_the_pixels_of_a_fading_tile() {
     let Some(mut r) = renderer_or_skip(W, H) else {
         return;
     };
+    // The footprint is classified pixel by pixel; Night's bloom (#114)
+    // would tint the ground around it and blend neighbouring dither
+    // pixels, which is its job, not the dither's.
+    r.set_quality(RenderQuality {
+        bloom: Bloom::Off,
+        ..r.requested_quality()
+    });
     let red = pack_rgba(220, 30, 30, 255);
     let blue = pack_rgba(30, 30, 220, 255);
     let cam = camera(DVec2::new(5.0, 5.0), 24.0, 0.0, 0.0, W, H);

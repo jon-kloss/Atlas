@@ -16,6 +16,8 @@
 //!   and the draw (#106). [`synthetic`] builds the seeded synthetic city as
 //!   scene-worker batches for it.
 //!
+//! - Night's bloom and the [`Governor`] that steps bloom and anti-aliasing
+//!   down the [`QualityLevel`] ladder when frames are slow (#114, SDD 19).
 //! - Picking (#109): [`MapRenderer::pick`] reads what lies under a pixel
 //!   from a 1 x 1 id buffer without waiting for the GPU
 //!   ([`MapRenderer::picked`] gives [`PickResult`]s), and
@@ -38,6 +40,10 @@
 //!   flatness ([`Renderer::set_flat`]) and [`ModeSwitch`], the 300 ms
 //!   switch between the two.
 //!
+//! - Low-power mode (SDD 17.3, #116): [`detect_low_power`] reads the adapter,
+//!   [`LowPower`] holds the setting and the reason and switches the map to
+//!   2D, no bloom, no MSAA and 30 frames per second, and back.
+//!
 //! - [`Animations`], the one clock every map animation runs from, and
 //!   [`FramePacer`], the frame-rate cap: with nothing moving the loop stops
 //!   drawing (SDD 18.5 "Idle"; [`Renderer::needs_frame`]).
@@ -48,8 +54,10 @@
 
 mod camera;
 mod clock;
+pub mod governor;
 mod instance;
 pub mod labels;
+pub mod low_power;
 mod map;
 mod pacer;
 mod renderer;
@@ -69,8 +77,13 @@ pub use camera::{MapCamera, Projection};
 pub use clock::{
     AnimId, Animations, FLAT_TWEEN_MS, LENS_TWEEN_MS, MonotonicClock, Tween, ease_in_out,
 };
+pub use governor::{Governor, GovernorEvent, QualityLevel};
 pub use instance::{
     BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
+};
+pub use low_power::{
+    LowPower, LowPowerEvent, LowPowerParts, LowPowerReason, LowPowerSetting,
+    detect as detect_low_power,
 };
 pub use map::{
     FADE_ANIM, FLOORS_ANIM, MapFrameStats, MapRenderer, PickResult, ZOOM_SETTLE_ANIM, pick_batches,
@@ -78,10 +91,11 @@ pub use map::{
 };
 pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
-    AcquiredSurface, AntiAliasing, BufferId, BuildingBatch, FrameSkip, FrameStats, HDR_FORMAT,
-    KNEE, MSAA_SAMPLES, PICK_MAX_DRAWS, PICK_SLOTS, PhysicalSize, PickMode, PresentFrame,
-    PresentModePref, RawPick, RenderCaps, RenderError, RenderQuality, RenderTarget, RenderWindow,
-    Renderer, RendererOptions, SurfaceLink, ToneMap, pick_matrix, target_bytes, tone_map,
+    AcquiredSurface, AntiAliasing, BLOOM_INTENSITY, BLOOM_KNEE, BLOOM_THRESHOLD, Bloom, BufferId,
+    BuildingBatch, FrameSkip, FrameStats, HDR_FORMAT, KNEE, MSAA_SAMPLES, PICK_MAX_DRAWS,
+    PICK_SLOTS, PhysicalSize, PickMode, PresentFrame, PresentModePref, QualityListener, RawPick,
+    RenderCaps, RenderError, RenderQuality, RenderTarget, RenderWindow, Renderer, RendererOptions,
+    SurfaceLink, ToneMap, bloom_bytes, level_sizes, pick_matrix, target_bytes, tone_map,
 };
 pub use surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 pub use text::{FontFace, TextAlign, TextAnchor, TextItem};
