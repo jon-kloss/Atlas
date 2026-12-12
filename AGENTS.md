@@ -76,6 +76,7 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Renderer viewer | `cargo run -p atlas-render --example viewer --release [-- --no-vsync --buildings N --seed S --frame-cap 30\|60\|display --reduced-motion]` (needs a GPU and a display; T switches theme, L switches lens, 2 switches between 3D and 2D, M cycles quality: HDR with MSAA, HDR, MSAA, off) | yes |
 | Text atlas bake | `cargo run --release -p atlas-fontbake [-- --fonts <dir> --out <dir>]` (rewrites `crates/atlas-render/assets/text/` from `assets/fonts/`; run only when the fonts, glyph set or bake settings change) | yes |
 | File walk | `cargo run --release -p atlas-walk --example walk -- <folder>` | yes |
+| File watcher | `cargo run --release -p atlas-walk --example watch -- <folder> [--poll] [--measure N]` (prints each batch of changes; `--poll` uses the polling backend; `--measure N` times save-to-batch over N writes) | yes |
 | Units and containment | `cargo run --release -p atlas-walk --example units -- <folder>` (units found from manifests, then counts of units, modules and files) | yes |
 | Generated and vendored report | `cargo run --release -p atlas-walk --example detect_report -- <folder> [--list N]` (counts of generated, minified and vendored files, vendored folders, and sample generated paths) | yes |
 | Git info | `cargo run -p atlas-git --example info -- <folder>` (repository state as Atlas reads it; desktop only, not WebAssembly) | yes |
