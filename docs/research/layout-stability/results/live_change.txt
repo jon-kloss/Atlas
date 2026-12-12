@@ -1,0 +1,86 @@
+== sdd
+resident memory: 153 MiB before LiveLayout::from_layout, 441 MiB after
+plots 1001252, containers 50452, survey 0.92 s, LiveLayout::from_layout 0.67 s
+single changes 20000, refused 0
+plots reported 1581965, containers grown 3338, relocated 2719, removed 6, city grew 53 times
+kind      count   median_us   p99_us   max_us
+add        5951        5.52  1173.65  2956.35
+remove     5039        4.93     9.64    93.75
+measure    5958        2.82  1174.58  2786.89
+rename     3052        7.44  1048.43  2651.62
+all       20000        4.97  1119.08  2956.35
+relocate   2338       84.32  2179.36  2956.35
+city         53     2150.19  2843.28  2956.35
+batches 20 of 1000 changes, plots now 1003221
+plots reported 696652, containers grown 3081, relocated 2409, removed 6, city grew 10 times
+          count   median_us   p99_us   max_us
+batch        20    25635.74 29319.04 36523.04
+== push
+growth rule push
+resident memory: 153 MiB before LiveLayout::from_layout, 441 MiB after
+plots 1001252, containers 50452, survey 0.92 s, LiveLayout::from_layout 0.70 s
+single changes 20000, refused 0
+plots reported 29172682, containers grown 3377, relocated 39740, removed 6, city grew 68 times
+kind      count   median_us   p99_us   max_us
+add        5951        6.06 20544.05 71475.97
+remove     5039        5.28    12.29   133.94
+measure    5958        3.02 10190.94 74984.43
+rename     3052        7.80  8501.08 65778.27
+all       20000        5.34  9540.56 74984.43
+relocate   2317      129.43 42359.28 74984.43
+city         68    17008.10 71475.97 74984.43
+batches 20 of 1000 changes, plots now 1003221
+plots reported 9957726, containers grown 3102, relocated 30364, removed 6, city grew 19 times
+          count   median_us   p99_us   max_us
+batch        20   244400.25 334762.23 352182.08
+== parent
+growth rule parent
+resident memory: 153 MiB before LiveLayout::from_layout, 441 MiB after
+plots 1001252, containers 50452, survey 0.88 s, LiveLayout::from_layout 0.65 s
+single changes 20000, refused 0
+plots reported 1297106, containers grown 3180, relocated 2778, removed 6, city grew 21 times
+kind      count   median_us   p99_us   max_us
+add        5951        5.50  1245.96  3241.22
+remove     5039        4.87    18.59    55.60
+measure    5958        2.78  1301.87  3661.11
+rename     3052        7.41  1187.32  3777.14
+all       20000        4.92  1211.32  3777.14
+relocate   2324      105.65  1563.69  3777.14
+city         21     2515.37  3661.11  3777.14
+batches 20 of 1000 changes, plots now 1003221
+plots reported 429993, containers grown 2886, relocated 2445, removed 6, city grew 1 times
+          count   median_us   p99_us   max_us
+batch        20    21817.05 27530.20 31097.40
+== annex
+growth rule annex
+resident memory: 153 MiB before LiveLayout::from_layout, 441 MiB after
+plots 1001252, containers 50452, survey 0.86 s, LiveLayout::from_layout 0.69 s
+single changes 20000, refused 0
+plots reported 16572, containers grown 376, relocated 0, removed 6, city grew 0 times
+kind      count   median_us   p99_us   max_us
+add        5951        5.07   122.67   162.82
+remove     5039        4.37     8.53    40.91
+measure    5958        2.84   121.17   251.09
+rename     3052        6.95   114.91   162.06
+all       20000        4.49   117.44   251.09
+batches 20 of 1000 changes, plots now 1003221
+plots reported 16575, containers grown 335, relocated 0, removed 6, city grew 1 times
+          count   median_us   p99_us   max_us
+batch        20    14912.62 17412.31 17557.78
+== hybrid:1
+growth rule hybrid:1
+resident memory: 153 MiB before LiveLayout::from_layout, 441 MiB after
+plots 1001252, containers 50452, survey 0.88 s, LiveLayout::from_layout 0.72 s
+single changes 20000, refused 0
+plots reported 34557, containers grown 1837, relocated 1578, removed 6, city grew 0 times
+kind      count   median_us   p99_us   max_us
+add        5951        5.32   240.75   588.22
+remove     5039        4.62     9.97    69.36
+measure    5958        2.96   243.52   726.09
+rename     3052        7.25   200.54   563.70
+all       20000        4.74   225.06   726.09
+relocate   1460      100.82   257.44   723.69
+batches 20 of 1000 changes, plots now 1003221
+plots reported 25008, containers grown 1310, relocated 1010, removed 6, city grew 6 times
+          count   median_us   p99_us   max_us
+batch        20    22805.53 27229.90 33665.02

@@ -41,6 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use atlas_core::NodeId;
 
 use crate::grid::{Bucket, Rect};
+use crate::growth::Growth;
 use crate::live::{
     Change, ChangeError, Cont, ContainerOcc, FileMeta, Key, Kid, LiveLayout, Moved, Place,
     inner_of, owned, plot_rect,
@@ -76,11 +77,11 @@ pub(crate) struct Rep {
     /// touching (an id may repeat; the first entry is its place at the
     /// start).
     start: Vec<(NodeId, Option<Place>)>,
-    grown: BTreeSet<NodeId>,
-    relocated: BTreeSet<NodeId>,
+    pub(crate) grown: BTreeSet<NodeId>,
+    pub(crate) relocated: BTreeSet<NodeId>,
     added: BTreeSet<NodeId>,
     removed: BTreeSet<NodeId>,
-    city_grew: bool,
+    pub(crate) city_grew: bool,
 }
 
 impl Rep {
@@ -177,7 +178,12 @@ impl LiveLayout {
             Bucket::next(Some(b), *m) < b
         });
         for (id, m) in shrink.into_iter().chain(grow) {
+            let from = self.plots[&id].parent;
             self.measure(id, m, true, &mut rep).expect(valid);
+            // Only an annex rule moves a file to another rectangle here.
+            if self.plots[&id].parent != from {
+                emptied.insert(from);
+            }
         }
         for a in plan.adds {
             match a {
@@ -322,11 +328,15 @@ impl LiveLayout {
         rep: &mut Rep,
     ) {
         let bucket = |f: &FileIn| Bucket::next(detached.get(&f.id).copied(), f.measure);
-        let (size, recs, plots) = place_subtree(c, parent, &bucket);
+        let (size, mut recs, plots) = place_subtree(c, parent, &self.new_rules, &bucket);
         let key = owned(container_key(c));
-        let (col, row) = self
+        let (parent, (col, row)) = self
             .find_pos(parent, size, &key, None, Search::Rects, true, rep)
             .expect("rule 4 always makes room");
+        // An annex rule may place the container in an annex of `parent`.
+        for r in recs.iter_mut().filter(|r| r.node == c.id) {
+            r.parent = Some(parent);
+        }
 
         // Keys and children of every new container, from the tree.
         let mut lists: BTreeMap<NodeId, (Key, Vec<Kid>)> = BTreeMap::new();
@@ -393,14 +403,27 @@ impl LiveLayout {
     /// if that empties it, never the city.
     fn sweep(&mut self, mut candidates: BTreeSet<NodeId>, rep: &mut Rep) {
         while let Some(id) = candidates.pop_first() {
-            if id == self.root || self.conts.get(&id).is_none_or(|c| !c.kids.is_empty()) {
+            if id == self.root
+                || self.conts.get(&id).is_none_or(|c| !c.kids.is_empty())
+                || self.annexes.contains_key(&id)
+            {
                 continue;
             }
             let c = self.conts.remove(&id).expect("checked above");
             let parent = c.rec.parent.expect("not the city");
             self.occ_mut(parent).set(c.rec.rect, false);
             self.remove_kid(parent, &c.key);
-            rep.removed.insert(id);
+            if let Some(owner) = self.annex_of.remove(&id) {
+                // An annex is not a container of the tree: it is not reported.
+                let list = self.annexes.get_mut(&owner).expect("annex is listed");
+                list.retain(|&a| a != id);
+                if list.is_empty() {
+                    self.annexes.remove(&owner);
+                }
+                candidates.insert(owner);
+            } else {
+                rep.removed.insert(id);
+            }
             candidates.insert(parent);
         }
     }
@@ -418,23 +441,28 @@ impl LiveLayout {
         search: Search,
         grow: bool,
         rep: &mut Rep,
-    ) -> Result<(u32, u32), ChangeError> {
+    ) -> Result<(NodeId, (u32, u32)), ChangeError> {
+        if self.growth != Growth::Sdd {
+            return self.find_pos_candidate(cid, size, key, skip, search, grow, rep);
+        }
         // Rule 4 makes enough room in one go; the second search finds it.
         for _ in 0..2 {
             if let Some(pos) = self.search(cid, size, key, skip, search) {
-                return Ok(pos);
+                return Ok((cid, pos));
             }
             if !grow {
                 return Err(ChangeError::NoRoom { container: cid });
             }
             self.make_room(cid, size, skip, rep);
         }
-        Ok(self
-            .search(cid, size, key, skip, search)
-            .expect("rule 4 made room"))
+        Ok((
+            cid,
+            self.search(cid, size, key, skip, search)
+                .expect("rule 4 made room"),
+        ))
     }
 
-    fn search(
+    pub(crate) fn search(
         &self,
         cid: NodeId,
         size: (u32, u32),
@@ -465,7 +493,7 @@ impl LiveLayout {
     }
 
     /// Rectangles of the children of `cid`, without `skip`.
-    fn child_rects(&self, cid: NodeId, skip: Option<NodeId>) -> Vec<Rect> {
+    pub(crate) fn child_rects(&self, cid: NodeId, skip: Option<NodeId>) -> Vec<Rect> {
         self.conts[&cid]
             .kids
             .iter()
@@ -511,7 +539,12 @@ impl LiveLayout {
 
     /// Rule 1 for container `c` at `size` in `parent`; its old rectangle
     /// still counts as taken.
-    fn search_move(&self, c: NodeId, parent: NodeId, size: (u32, u32)) -> Option<(u32, u32)> {
+    pub(crate) fn search_move(
+        &self,
+        c: NodeId,
+        parent: NodeId,
+        size: (u32, u32),
+    ) -> Option<(u32, u32)> {
         let anchor = self.anchor(parent, &self.conts[&c].key, Some(c));
         let occ = &self.conts[&parent].occ;
         nearest_rect(
@@ -526,7 +559,12 @@ impl LiveLayout {
     /// The smallest outer size of non-root container `c` whose inner
     /// rectangle has room for `need`: as wide as `need` at least, and the
     /// fewest rows added south.
-    fn grown_size(&self, c: NodeId, need: (u32, u32), skip: Option<NodeId>) -> (u32, u32) {
+    pub(crate) fn grown_size(
+        &self,
+        c: NodeId,
+        need: (u32, u32),
+        skip: Option<NodeId>,
+    ) -> (u32, u32) {
         let cont = &self.conts[&c];
         let occ = &cont.occ;
         let Rect { w, h, .. } = occ.inner;
@@ -555,7 +593,7 @@ impl LiveLayout {
 
     /// Grows `c` to `size` keeping its north-west corner, when the new
     /// cells are inside its parent and free there.
-    fn grow_in_place(&mut self, c: NodeId, size: (u32, u32), rep: &mut Rep) -> bool {
+    pub(crate) fn grow_in_place(&mut self, c: NodeId, size: (u32, u32), rep: &mut Rep) -> bool {
         let r = self.conts[&c].rec.rect;
         let parent = self.conts[&c].rec.parent.expect("not the city");
         let n = Rect {
@@ -593,7 +631,7 @@ impl LiveLayout {
 
     /// The city grows: south to `need.1` if it is shorter, then east by the
     /// fewest columns that make room for `need`.
-    fn grow_city(&mut self, need: (u32, u32), skip: Option<NodeId>, rep: &mut Rep) {
+    pub(crate) fn grow_city(&mut self, need: (u32, u32), skip: Option<NodeId>, rep: &mut Rep) {
         let root = self.root;
         let inner = self.conts[&root].occ.inner;
         let h2 = inner.h.max(need.1);
@@ -635,7 +673,7 @@ impl LiveLayout {
 
     /// Moves container `c` to `pos` at `size` within its parent, carrying
     /// everything in it.
-    fn relocate(&mut self, c: NodeId, pos: (u32, u32), size: (u32, u32), rep: &mut Rep) {
+    pub(crate) fn relocate(&mut self, c: NodeId, pos: (u32, u32), size: (u32, u32), rep: &mut Rep) {
         let old = self.conts[&c].rec.rect;
         let parent = self.conts[&c].rec.parent.expect("not the city");
         let new = Rect {

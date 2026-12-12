@@ -79,16 +79,17 @@ fn raw_bucket(f: &FileIn) -> Bucket {
 }
 
 /// Lays out a new container `c` with parent `parent` by the first survey
-/// with the default rules, for the rules for change (`crate::live_container`).
+/// with `rules`, for the rules for change (`crate::live_container`).
 /// Returns its size (border included) and its records, with positions
 /// relative to its own top-left corner. `bucket` gives each file's bucket.
 pub(crate) fn place_subtree(
     c: &ContainerIn,
     parent: NodeId,
+    rules: &SurveyRules,
     bucket: &dyn Fn(&FileIn) -> Bucket,
 ) -> ((u32, u32), Vec<ContainerRec>, Vec<PlotRec>) {
     let mut out = Out::default();
-    let size = place(c, Some(parent), &SurveyRules::default(), bucket, &mut out);
+    let size = place(c, Some(parent), rules, bucket, &mut out);
     (size, out.containers, out.plots)
 }
 
