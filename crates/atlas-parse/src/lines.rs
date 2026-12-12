@@ -39,7 +39,7 @@ impl LineCounts {
 pub(crate) fn comment_kinds(lang: Lang) -> &'static [&'static str] {
     match lang {
         Lang::Rust => &["line_comment", "block_comment"],
-        Lang::Python => &["comment"],
+        Lang::Python | Lang::C => &["comment"],
         Lang::JavaScript | Lang::TypeScript | Lang::Tsx => &["comment", "html_comment"],
         _ => &[],
     }
