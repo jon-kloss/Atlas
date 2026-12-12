@@ -2,12 +2,15 @@
 //! renderer's conventions, and a seeded random stream.
 #![allow(dead_code)]
 
+pub mod m0;
+
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use atlas_layout::{SyntheticParams, TileTree, generate};
+use atlas_layout::{City, Container, Rect, SyntheticParams, generate};
 use atlas_scene::{
-    SceneData, SceneInput, View, ViewProjection, synthetic_input, synthetic_unit_count,
+    BuildingRecord, SceneData, SceneInput, Shape, TOP_CHUNK, View, ViewProjection, synthetic_input,
+    synthetic_unit_count,
 };
 use glam::dcamera::rh::{proj::directx as proj64, view as view64};
 use glam::{DVec2, DVec3};
@@ -27,14 +30,13 @@ pub fn build(buildings: u32, seed: u64) -> Built {
         seed,
         ..SyntheticParams::default()
     });
-    let t = Instant::now();
-    let tree = TileTree::build(&city, LEAF_CELLS);
-    let tree_time = t.elapsed();
+    // The tile tree is part of the scene build since #102.
+    let tree_time = Duration::ZERO;
     let files = synthetic_input(&city, seed);
     let t = Instant::now();
     let scene = SceneData::build(
         &SceneInput::new(&city, &files, synthetic_unit_count(&city)),
-        tree,
+        LEAF_CELLS,
     );
     Built {
         scene,
@@ -232,4 +234,68 @@ pub fn poses(extent: (u32, u32), count: usize, seed: u64) -> Vec<(&'static str, 
         out.push(pose);
     }
     out
+}
+
+/// Files of a tile in tile order: its own range of its chunk, or, above the
+/// anchor depth, those of every anchor tile under it in tile order.
+pub fn tile_files(s: &SceneData, node: u32) -> Vec<u32> {
+    let n = &s.nodes[node as usize];
+    if n.chunk != TOP_CHUNK {
+        let c = &s.chunks[n.chunk as usize];
+        return c.files[s.tiles[node as usize].buildings.range()].to_vec();
+    }
+    let mut out = Vec::new();
+    for c in s.tiles[node as usize].children().range() {
+        out.extend(tile_files(s, c as u32));
+    }
+    out
+}
+
+/// Every building record of every chunk, with its chunk index and shape.
+pub fn records(s: &SceneData) -> impl Iterator<Item = (usize, Shape, &BuildingRecord)> {
+    s.chunks.iter().enumerate().flat_map(|(c, ch)| {
+        Shape::ALL
+            .into_iter()
+            .flat_map(move |sh| ch.buildings[sh.index()].iter().map(move |r| (c, sh, r)))
+    })
+}
+
+/// A synthetic city of 40 units (districts), grouped into 5 regions of 8 as
+/// the survey groups more than 24 units by top-level folder.
+pub fn regions_city() -> City {
+    let mut p = SyntheticParams {
+        buildings: 4_570,
+        seed: 40,
+        ..SyntheticParams::default()
+    };
+    p.modules_per_district.median = 8;
+    p.modules_per_district.sigma = 0.5;
+    p.modules_per_district.max = 40;
+    let mut city = generate(&p);
+    assert_eq!(city.districts.len(), 40);
+    let per = 8;
+    for r in 0..city.districts.len().div_ceil(per) {
+        let ds = r * per..((r + 1) * per).min(city.districts.len());
+        let (mut c0, mut r0, mut c1, mut r1) = (u32::MAX, u32::MAX, 0, 0);
+        for d in ds.clone() {
+            let rect = city.districts[d].rect;
+            city.districts[d].parent = r as u32;
+            c0 = c0.min(rect.col);
+            r0 = r0.min(rect.row);
+            c1 = c1.max(rect.col + rect.w);
+            r1 = r1.max(rect.row + rect.h);
+        }
+        city.regions.push(Container {
+            rect: Rect {
+                col: c0,
+                row: r0,
+                w: c1 - c0,
+                h: r1 - r0,
+            },
+            parent: u32::MAX,
+            first_child: ds.start as u32,
+            child_count: ds.len() as u32,
+        });
+    }
+    city
 }

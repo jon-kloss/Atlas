@@ -1,9 +1,26 @@
 //! Prebuilt instance data for every tile at four levels of detail, with
-//! buildings in one array per shape.
+//! buildings in one array per shape, split into chunks by anchor tile
+//! (#102, SDD 18.5, 19).
+//!
+//! The tile quadtree (SDD 18.5) is cut at the anchor depth. Each anchor tile
+//! with buildings is a [`SceneChunk`]: its subtree, its building order, and
+//! its own instance arrays (seven shape arrays and three merged-block
+//! arrays). The few tiles above the anchor depth (the "top") draw merged
+//! blocks only; their blocks are folded from the chunks' anchor tiles. An
+//! update rebuilds only the chunks it touches and shares the others by
+//! `Arc` ([`SceneData::rebuild`]); one draw never spans two anchors, so it
+//! never spans two chunks.
+//!
+//! Chunk subtrees are built with [`TileTree::build`] on the anchor's own
+//! buildings, so each has the shape of the same subtree of one tree over the
+//! whole city, minus tiles that hold no building (those draw nothing).
 
-use atlas_layout::{Container, Span, TileTree};
+use std::sync::Arc;
+
+use atlas_layout::{Building, City, Container, NO_NODE, Rect, Span, TileNode, TileTree};
 
 use crate::input::{SHAPE_COUNT, SceneInput, Shape};
+use crate::paged::Paged;
 use crate::view::Aabb;
 
 /// Buildings are drawn inset from each plot edge by this fraction of the plot
@@ -12,8 +29,14 @@ pub const PLOT_INSET: f32 = 0.12;
 
 /// Instance positions are stored relative to an anchor tile at least this
 /// many cells wide, so they stay small for 32-bit floats while neighbouring
-/// tiles under one anchor can still be drawn in one call.
+/// tiles under one anchor can still be drawn in one call. Each anchor tile is
+/// one chunk.
 pub const ANCHOR_CELLS: u32 = 1024;
+
+/// The chunk id of the arrays that belong to no anchor: the merged blocks of
+/// the tiles above the anchor depth, and the plates. Also
+/// [`SceneNode::chunk`] of a tile above the anchor depth.
+pub const TOP_CHUNK: u32 = u32::MAX;
 
 /// Height of a region plate, a district plate and a module plate above the
 /// ground, cells.
@@ -79,9 +102,10 @@ impl Rep {
     }
 }
 
-/// One building, positioned relative to its batch origin. Same fields as the
-/// renderer's building instance with a single lens set: `local_xy` is the
-/// plot's south-west corner, `footprint` the plot side; the renderer insets.
+/// One building, positioned relative to its chunk's anchor. Same fields as
+/// the renderer's building instance with a single lens set: `local_xy` is
+/// the plot's south-west corner, `footprint` the plot side; the renderer
+/// insets.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BuildingRecord {
     pub local_xy: [f32; 2],
@@ -108,7 +132,7 @@ pub struct BlockRecord {
     pub color: u32,
 }
 
-/// Per-tile data, parallel to [`TileTree::nodes`].
+/// Per-tile data, parallel to [`SceneData::tiles`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneNode {
     /// Everything this tile draws at any level: plots and full height.
@@ -117,54 +141,582 @@ pub struct SceneNode {
     /// active and need no update when it changes.
     pub bounds: Aabb,
     /// The tile whose north-west corner is the origin of this tile's local
-    /// positions.
+    /// positions: itself above and at the anchor depth, else its chunk's
+    /// anchor tile.
     pub anchor: u32,
-    /// Range of [`SceneData::region_blocks`]; empty when the city has no
-    /// regions.
+    /// Index in [`SceneData::chunks`] of the chunk this tile belongs to, or
+    /// [`TOP_CHUNK`] for a tile above the anchor depth. Every range below is
+    /// in that chunk's arrays (the top's for [`TOP_CHUNK`]).
+    pub chunk: u32,
+    /// Range of the region blocks; empty when the city has no regions.
     pub region_blocks: Span,
-    /// Range of [`SceneData::district_blocks`].
+    /// Range of the district blocks.
     pub district_blocks: Span,
-    /// Range of [`SceneData::module_blocks`].
+    /// Range of the module blocks.
     pub module_blocks: Span,
-    /// Range of each shape's array in [`SceneData::buildings`]. Empty
-    /// ranges sit where the shape's next building would, so ranges of
-    /// neighbouring tiles always touch.
+    /// Range of each shape's array in [`SceneChunk::buildings`]; empty
+    /// above the anchor depth. Empty ranges sit where the shape's next
+    /// building would, so ranges of neighbouring tiles always touch.
     pub building_spans: [Span; SHAPE_COUNT],
+}
+
+/// Accumulates one merged block. Ghosts widen the block to their plot but
+/// are left out of its height and colour (SDD 21: left out of metrics).
+///
+/// The extremes are kept as exact world values (`f64`: an integer cell plus
+/// an `f32` inset), so a block is placed exactly the same whichever anchor it
+/// is finished against.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Merge {
+    min: [f64; 2],
+    max: [f64; 2],
+    area: f32,
+    height_area: f32,
+    rgb_area: [f32; 3],
+}
+
+impl Merge {
+    fn new() -> Self {
+        Merge {
+            min: [f64::INFINITY; 2],
+            max: [f64::NEG_INFINITY; 2],
+            area: 0.0,
+            height_area: 0.0,
+            rgb_area: [0.0; 3],
+        }
+    }
+
+    /// Adds a building whose inset footprint is `min..max` (world, exact)
+    /// and `local_area` (computed from its anchor-local corners).
+    fn add(
+        &mut self,
+        min: [f64; 2],
+        max: [f64; 2],
+        local_area: f32,
+        height: f32,
+        rgb: [u8; 3],
+        weighed: bool,
+    ) {
+        for i in 0..2 {
+            self.min[i] = self.min[i].min(min[i]);
+            self.max[i] = self.max[i].max(max[i]);
+        }
+        if !weighed {
+            return;
+        }
+        let a = local_area;
+        self.area += a;
+        self.height_area += height * a;
+        for i in 0..3 {
+            self.rgb_area[i] += f32::from(rgb[i]) * a;
+        }
+    }
+
+    /// Adds another block's buildings.
+    fn absorb(&mut self, o: &Merge) {
+        for i in 0..2 {
+            self.min[i] = self.min[i].min(o.min[i]);
+            self.max[i] = self.max[i].max(o.max[i]);
+        }
+        self.area += o.area;
+        self.height_area += o.height_area;
+        for i in 0..3 {
+            self.rgb_area[i] += o.rgb_area[i];
+        }
+    }
+
+    /// Area-weighted mean height and colour over the bounding box, relative
+    /// to the anchor corner `origin` (world). A block of ghosts only is a
+    /// flat grey outline.
+    fn finish(&self, origin: [f64; 2]) -> BlockRecord {
+        let lo = [
+            (self.min[0] - origin[0]) as f32,
+            (self.min[1] - origin[1]) as f32,
+        ];
+        let hi = [
+            (self.max[0] - origin[0]) as f32,
+            (self.max[1] - origin[1]) as f32,
+        ];
+        let size = [hi[0] - lo[0], hi[1] - lo[1]];
+        if self.area <= 0.0 {
+            let c = GHOST_BLOCK_RGB;
+            return BlockRecord {
+                local_xy: lo,
+                size,
+                height: GHOST_HEIGHT,
+                color: pack_rgba(c[0], c[1], c[2], 255),
+            };
+        }
+        let a = self.area;
+        let c = self
+            .rgb_area
+            .map(|v| (v / a).round().clamp(0.0, 255.0) as u8);
+        BlockRecord {
+            local_xy: lo,
+            size,
+            height: self.height_area / a,
+            color: pack_rgba(c[0], c[1], c[2], 255),
+        }
+    }
+}
+
+/// The merged blocks of a chunk's anchor tile before they are finished, by
+/// key (module, district, region key), in block order: what the tiles above
+/// fold.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RootMerges {
+    pub modules: Vec<(u32, Merge)>,
+    pub districts: Vec<(u32, Merge)>,
+    pub regions: Vec<(u32, Merge)>,
+}
+
+/// One anchor tile's subtree and its instance arrays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneChunk {
+    /// Morton code of the anchor tile among the tiles at the anchor depth:
+    /// stable while the root square and the anchor depth are. The chunk id
+    /// of its arrays ([`crate::ArrayId::chunk`]).
+    pub key: u32,
+    /// The anchor tile's square, in city cells.
+    pub rect: Rect,
+    /// The subtree, level by level, Morton order within a level; tile 0 is
+    /// the anchor. Rectangles in city cells; `parent` and `first_child` are
+    /// chunk-local; `buildings` ranges are of `files`; `modules` and
+    /// `districts` are empty.
+    pub tiles: Vec<TileNode>,
+    /// Per tile: bounds, block and shape ranges (in this chunk's arrays).
+    /// `anchor` and `chunk` are set when the chunk joins a [`SceneData`].
+    pub nodes: Vec<SceneNode>,
+    /// File indices in tile order.
+    pub files: Vec<u32>,
+    /// One array per [`Shape`] (indexed by [`Shape::index`]), each in tile
+    /// order, relative to the anchor.
+    pub buildings: [Vec<BuildingRecord>; SHAPE_COUNT],
+    /// Merged module blocks of every tile, tile by tile, relative to the
+    /// anchor.
+    pub module_blocks: Vec<BlockRecord>,
+    /// For each merged module block, its module's index.
+    pub module_block_modules: Vec<u32>,
+    pub district_blocks: Vec<BlockRecord>,
+    /// Empty when the city has no regions.
+    pub region_blocks: Vec<BlockRecord>,
+    /// The anchor tile's blocks before finishing.
+    pub root: RootMerges,
+    /// Modules with buildings in more than one leaf of this chunk, and the
+    /// leaves each has here: `(module, leaves)`.
+    pub leaf_parts: Vec<(u32, u32)>,
+}
+
+/// The merged blocks of the tiles above the anchor depth, tile by tile in
+/// tile order, each relative to its own tile. Paged, so an update that
+/// changes a few blocks copies only their pages.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TopBlocks {
+    pub module_blocks: Paged<BlockRecord>,
+    /// Per module block, its module.
+    pub module_keys: Arc<[u32]>,
+    pub district_blocks: Paged<BlockRecord>,
+    /// Per district block, its district.
+    pub district_keys: Arc<[u32]>,
+    pub region_blocks: Paged<BlockRecord>,
+    /// Per region block, its region key.
+    pub region_keys: Arc<[u32]>,
+    /// The blocks before finishing, per kind (module, district, region).
+    pub merges: [Paged<Merge>; 3],
+    /// Per kind, the first block of each tile above the anchor depth (one
+    /// more entry at the end).
+    pub tile_starts: [Arc<[u32]>; 3],
+}
+
+impl TopBlocks {
+    fn records_mut(&mut self, kind: usize) -> &mut Paged<BlockRecord> {
+        match kind {
+            0 => &mut self.module_blocks,
+            1 => &mut self.district_blocks,
+            _ => &mut self.region_blocks,
+        }
+    }
+
+    /// The blocks of one kind (0 module, 1 district, 2 region).
+    #[must_use]
+    pub fn records(&self, kind: usize) -> &Paged<BlockRecord> {
+        match kind {
+            0 => &self.module_blocks,
+            1 => &self.district_blocks,
+            _ => &self.region_blocks,
+        }
+    }
+
+    /// The top tile that holds block `b` of `kind`.
+    fn tile_of(&self, kind: usize, b: usize) -> usize {
+        self.tile_starts[kind].partition_point(|&s| s as usize <= b) - 1
+    }
+
+    fn keys(&self, kind: usize) -> &[u32] {
+        match kind {
+            0 => &self.module_keys,
+            1 => &self.district_keys,
+            _ => &self.region_keys,
+        }
+    }
+}
+
+/// Marks "no block".
+pub const NO_BLOCK: u32 = u32::MAX;
+
+/// How the blocks above the anchor depth fold from the chunks' anchor
+/// tiles, per kind (module, district, region). A top block folds the blocks
+/// of the same key in its tile's children.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TopLinks {
+    /// Per top block, the start of its children in `children`; one more
+    /// entry at the end.
+    pub start: [Vec<u32>; 3],
+    /// Child blocks as `(chunk index or TOP_CHUNK, block)`, in descending
+    /// tile order (the last child first).
+    pub children: [Vec<(u32, u32)>; 3],
+    /// Per top block, the top block it folds into, or [`NO_BLOCK`].
+    pub parent: [Vec<u32>; 3],
+    /// Per chunk index, the top block each of its anchor tile's blocks
+    /// folds into, or [`NO_BLOCK`].
+    pub root_parent: [Vec<Vec<u32>>; 3],
+}
+
+impl TopLinks {
+    fn new(
+        city: &City,
+        chunks: &[Arc<SceneChunk>],
+        tiles: &[TileNode],
+        nodes: &[SceneNode],
+        top: &TopBlocks,
+        n_top: usize,
+    ) -> TopLinks {
+        let spaces = [
+            city.modules.len(),
+            city.districts.len(),
+            if city.regions.is_empty() {
+                0
+            } else {
+                city.regions.len() + city.districts.len()
+            },
+        ];
+        let mut out = TopLinks::default();
+        for kind in 0..3 {
+            let span = |n: &SceneNode| match kind {
+                0 => n.module_blocks,
+                1 => n.district_blocks,
+                _ => n.region_blocks,
+            };
+            let keys = top.keys(kind);
+            let n_blocks = keys.len();
+            let mut slot = vec![0u32; spaces[kind]];
+            let mut stamp = vec![u32::MAX; spaces[kind]];
+            let mut lists: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n_blocks];
+            let mut parent = vec![NO_BLOCK; n_blocks];
+            let mut root_parent: Vec<Vec<u32>> = chunks
+                .iter()
+                .map(|c| vec![NO_BLOCK; root_list(&c.root, kind).len()])
+                .collect();
+            for i in 0..n_top {
+                let own = span(&nodes[i]);
+                for b in own.start..own.end {
+                    let k = keys[b as usize] as usize;
+                    slot[k] = b;
+                    stamp[k] = i as u32;
+                }
+                for c in tiles[i].children().range().rev() {
+                    let node = &nodes[c];
+                    if node.chunk == TOP_CHUNK {
+                        let cs = span(node);
+                        for b in cs.start..cs.end {
+                            let k = keys[b as usize] as usize;
+                            if stamp[k] == i as u32 {
+                                lists[slot[k] as usize].push((TOP_CHUNK, b));
+                                parent[b as usize] = slot[k];
+                            }
+                        }
+                    } else {
+                        let ci = node.chunk as usize;
+                        for (b, (k, _)) in root_list(&chunks[ci].root, kind).iter().enumerate() {
+                            let k = *k as usize;
+                            if stamp[k] == i as u32 {
+                                lists[slot[k] as usize].push((node.chunk, b as u32));
+                                root_parent[ci][b] = slot[k];
+                            }
+                        }
+                    }
+                }
+            }
+            out.start[kind].reserve(n_blocks + 1);
+            for l in lists {
+                out.start[kind].push(out.children[kind].len() as u32);
+                out.children[kind].extend(l);
+            }
+            out.start[kind].push(out.children[kind].len() as u32);
+            out.parent[kind] = parent;
+            out.root_parent[kind] = root_parent;
+        }
+        out
+    }
+}
+
+/// The anchor tile's blocks of one kind.
+fn root_list(r: &RootMerges, kind: usize) -> &[(u32, Merge)] {
+    match kind {
+        0 => &r.modules,
+        1 => &r.districts,
+        _ => &r.regions,
+    }
+}
+
+fn keys_of(list: &[(u32, Merge)]) -> impl Iterator<Item = u32> + '_ {
+    list.iter().map(|&(k, _)| k)
+}
+
+/// Where a tile sorts in one tree over the whole city: by depth, then
+/// Morton order within a level.
+fn order_of(t: &TileNode) -> u64 {
+    let side = t.rect.w.max(1);
+    (u64::from(t.depth) << 32) | u64::from(morton(t.rect.col / side, t.rect.row / side))
+}
+
+/// Puts `tiles` and `nodes` in one tree's order: by depth, then Morton
+/// order within a level, as one tree over the whole city stores them.
+/// Children stay contiguous and parents come first; tiles above the anchor
+/// depth stay first and in their order.
+fn tree_order(tiles: &mut Vec<TileNode>, nodes: &mut Vec<SceneNode>) {
+    let n = tiles.len();
+    let mut perm: Vec<u32> = (0..n as u32).collect();
+    perm.sort_unstable_by_key(|&i| order_of(&tiles[i as usize]));
+    if perm.iter().enumerate().all(|(i, &p)| i as u32 == p) {
+        return;
+    }
+    let mut new_of = vec![0u32; n];
+    for (new, &old) in perm.iter().enumerate() {
+        new_of[old as usize] = new as u32;
+    }
+    let remap = |i: u32| {
+        if i == NO_NODE {
+            NO_NODE
+        } else {
+            new_of[i as usize]
+        }
+    };
+    let t: Vec<TileNode> = perm
+        .iter()
+        .map(|&o| {
+            let t = tiles[o as usize];
+            TileNode {
+                parent: remap(t.parent),
+                first_child: if t.child_count == 0 {
+                    0
+                } else {
+                    remap(t.first_child)
+                },
+                ..t
+            }
+        })
+        .collect();
+    let s: Vec<SceneNode> = perm
+        .iter()
+        .map(|&o| {
+            let n = nodes[o as usize];
+            SceneNode {
+                anchor: remap(n.anchor),
+                ..n
+            }
+        })
+        .collect();
+    *tiles = t;
+    *nodes = s;
+}
+
+/// Tiles above the anchor depth come first in a scene's tiles.
+fn top_count(data: &SceneData) -> usize {
+    data.nodes
+        .iter()
+        .take_while(|n| n.chunk == TOP_CHUNK)
+        .count()
+}
+
+/// Folds every top tile's blocks from its children, deepest first, and
+/// records each tile's block ranges in `nodes`.
+fn fold_top(
+    city: &City,
+    chunks: &[Arc<SceneChunk>],
+    tiles: &[TileNode],
+    nodes: &mut [SceneNode],
+    n_top: usize,
+) -> TopBlocks {
+    let has_regions = !city.regions.is_empty();
+    let mut merges: Vec<RootMerges> = vec![RootMerges::default(); n_top];
+    let mut fm = Folder::new(city.modules.len());
+    let mut fd = Folder::new(city.districts.len());
+    let mut fr = Folder::new(if has_regions {
+        city.regions.len() + city.districts.len()
+    } else {
+        0
+    });
+    for i in (0..n_top).rev() {
+        let kids = tiles[i].children().range();
+        let child = |c: usize| -> &RootMerges {
+            if c < n_top {
+                &merges[c]
+            } else {
+                &chunks[c - n_top].root
+            }
+        };
+        let lists = |f: fn(&RootMerges) -> &Vec<(u32, Merge)>| -> Vec<&[(u32, Merge)]> {
+            kids.clone().map(|c| f(child(c)).as_slice()).collect()
+        };
+        let tile = i as u32;
+        let m = RootMerges {
+            modules: fm.fold(tile, &lists(|r| &r.modules)),
+            districts: fd.fold(tile, &lists(|r| &r.districts)),
+            regions: if has_regions {
+                fr.fold(tile, &lists(|r| &r.regions))
+            } else {
+                Vec::new()
+            },
+        };
+        merges[i] = m;
+    }
+    let mut top = TopBlocks::default();
+    let mut keys: [Vec<u32>; 3] = Default::default();
+    let mut starts: [Vec<u32>; 3] = Default::default();
+    for (i, m) in merges.iter().enumerate() {
+        let r = tiles[i].rect;
+        let origin = world_xy(r.col, r.row);
+        let mut put = |kind: usize, list: &[(u32, Merge)]| {
+            let start = top.merges[kind].len() as u32;
+            starts[kind].push(start);
+            for &(k, m) in list {
+                top.records_mut(kind).push(m.finish(origin));
+                keys[kind].push(k);
+                top.merges[kind].push(m);
+            }
+            Span::new(start, top.merges[kind].len() as u32)
+        };
+        nodes[i].module_blocks = put(0, &m.modules);
+        nodes[i].district_blocks = put(1, &m.districts);
+        nodes[i].region_blocks = put(2, &m.regions);
+    }
+    for kind in 0..3 {
+        starts[kind].push(top.merges[kind].len() as u32);
+    }
+    let [mk, dk, rk] = keys;
+    top.module_keys = mk.into();
+    top.district_keys = dk.into();
+    top.region_keys = rk.into();
+    top.tile_starts = starts.map(Into::into);
+    top
+}
+
+/// The top of `prev` with only the blocks above a changed anchor-tile block
+/// folded again: `chunks` are `prev`'s with some rebuilt, each anchor tile
+/// holding the same keys in the same order, so `prev.links` still hold.
+/// Gives exactly what [`fold_top`] gives.
+fn refold(prev: &SceneData, chunks: &[Arc<SceneChunk>], tiles: &[TileNode]) -> TopBlocks {
+    let mut top = prev.top.clone();
+    let links = &prev.links;
+    for kind in 0..3 {
+        let n = top.merges[kind].len();
+        if n == 0 {
+            continue;
+        }
+        let mut marked = vec![false; n];
+        let mut any = false;
+        for (ci, (new, old)) in chunks.iter().zip(&prev.chunks).enumerate() {
+            if Arc::ptr_eq(new, old) {
+                continue;
+            }
+            let (nl, ol) = (root_list(&new.root, kind), root_list(&old.root, kind));
+            for (b, ((_, nm), (_, om))) in nl.iter().zip(ol).enumerate() {
+                if nm == om {
+                    continue;
+                }
+                let mut p = links.root_parent[kind][ci][b];
+                while p != NO_BLOCK && !marked[p as usize] {
+                    marked[p as usize] = true;
+                    any = true;
+                    p = links.parent[kind][p as usize];
+                }
+            }
+        }
+        if !any {
+            continue;
+        }
+        // Children have higher indices: fold deepest first, each block's
+        // children in tile order, as `fold_top` does.
+        for b in (0..n).rev() {
+            if !marked[b] {
+                continue;
+            }
+            let kids = &links.children[kind]
+                [links.start[kind][b] as usize..links.start[kind][b + 1] as usize];
+            let mut m: Option<Merge> = None;
+            for &(src, i) in kids.iter().rev() {
+                let c = if src == TOP_CHUNK {
+                    top.merges[kind][i as usize]
+                } else {
+                    root_list(&chunks[src as usize].root, kind)[i as usize].1
+                };
+                match &mut m {
+                    None => m = Some(c),
+                    Some(x) => x.absorb(&c),
+                }
+            }
+            let m = m.expect("a top block has children");
+            top.merges[kind].set(b, m);
+            let r = tiles[top.tile_of(kind, b)].rect;
+            top.records_mut(kind)
+                .set(b, m.finish(world_xy(r.col, r.row)));
+        }
+    }
+    top
 }
 
 /// Instance data for the whole city.
 #[derive(Clone, Debug)]
 pub struct SceneData {
-    pub tree: TileTree,
-    pub nodes: Vec<SceneNode>,
+    /// Side of a leaf tile in cells, a power of two.
+    pub leaf_cells: u32,
+    /// Side of the root tile in cells, a power of two.
+    pub root_cells: u32,
+    pub leaf_depth: u8,
     /// Depth of the anchor tiles. Building ranges are only drawn from tiles
     /// at this depth or deeper, so one draw never spans two anchors.
     pub anchor_depth: u8,
-    /// One array per [`Shape`] (indexed by [`Shape::index`]), each in tile
-    /// order ([`TileTree::building_order`]), relative to the anchor of the
-    /// building's leaf. Every file is in exactly one array.
-    pub buildings: [Vec<BuildingRecord>; SHAPE_COUNT],
-    /// Merged module blocks of every tile, tile by tile in node order,
-    /// relative to the tile's anchor.
-    pub module_blocks: Vec<BlockRecord>,
-    /// For each merged module block, the index in `module_plates` of its
-    /// module's plate.
-    pub module_block_plates: Vec<u32>,
-    /// Merged district blocks, laid out like `module_blocks`.
-    pub district_blocks: Vec<BlockRecord>,
-    /// Merged region blocks, laid out like `module_blocks`; empty when the
-    /// city has no regions. A district with no region counts as a region of
-    /// its own here.
-    pub region_blocks: Vec<BlockRecord>,
+    /// Every tile, level by level and in Morton order within a level, as one
+    /// tree over the whole city stores them: tiles above the anchor depth
+    /// first, the anchor tiles in chunk order. Parents come before children
+    /// and children are contiguous. `buildings` is chunk-local at and below the
+    /// anchor depth; above it only its length (the tile's building count)
+    /// means anything. Tile 0 is the root.
+    pub tiles: Vec<TileNode>,
+    /// Per tile, parallel to `tiles`.
+    pub nodes: Vec<SceneNode>,
+    /// One per anchor tile with buildings, by key.
+    pub chunks: Vec<Arc<SceneChunk>>,
+    /// Blocks of the tiles above the anchor depth.
+    pub top: TopBlocks,
+    /// How the top's blocks fold from the chunks' anchor tiles; shared
+    /// between scenes whose top has the same shape.
+    pub links: Arc<TopLinks>,
     /// One plate per region, in region index order, relative to the world
     /// origin; empty when the city has no regions.
     pub region_plates: Vec<BlockRecord>,
-    /// One plate per district in [`TileTree::district_order`], relative to
-    /// the world origin.
+    /// One plate per district in `district_order`, relative to the world
+    /// origin.
     pub district_plates: Vec<BlockRecord>,
-    /// One plate per module in [`TileTree::module_order`], relative to the
-    /// world origin.
+    /// One plate per module in `module_order`, relative to the world origin.
     pub module_plates: Vec<BlockRecord>,
+    /// District indices in leaf Morton order of their rectangle's origin.
+    pub district_order: Vec<u32>,
+    /// Module indices in leaf Morton order of their rectangle's origin.
+    pub module_order: Vec<u32>,
+    /// Per module, its position in `module_order` (and `module_plates`).
+    pub plate_of: Vec<u32>,
     /// How many modules are split over more than one leaf tile.
     pub split_modules: u32,
 }
@@ -199,72 +751,7 @@ pub(crate) fn shape_height(shape: Shape, lens: f32) -> f32 {
     }
 }
 
-/// Accumulates one merged block. Ghosts widen the block to their plot but
-/// are left out of its height and colour (SDD 21: left out of metrics).
-#[derive(Clone, Copy)]
-struct Merge {
-    min: [f32; 2],
-    max: [f32; 2],
-    area: f32,
-    height_area: f32,
-    rgb_area: [f32; 3],
-}
-
-impl Merge {
-    fn new() -> Self {
-        Merge {
-            min: [f32::INFINITY; 2],
-            max: [f32::NEG_INFINITY; 2],
-            area: 0.0,
-            height_area: 0.0,
-            rgb_area: [0.0; 3],
-        }
-    }
-
-    /// Adds a building whose inset footprint is `min..max` (world, relative
-    /// to the anchor). `weighed` false only widens the block.
-    fn add(&mut self, min: [f32; 2], max: [f32; 2], height: f32, rgb: [u8; 3], weighed: bool) {
-        for i in 0..2 {
-            self.min[i] = self.min[i].min(min[i]);
-            self.max[i] = self.max[i].max(max[i]);
-        }
-        if !weighed {
-            return;
-        }
-        let a = (max[0] - min[0]) * (max[1] - min[1]);
-        self.area += a;
-        self.height_area += height * a;
-        for i in 0..3 {
-            self.rgb_area[i] += f32::from(rgb[i]) * a;
-        }
-    }
-
-    /// Area-weighted mean height and colour over the bounding box. A block
-    /// of ghosts only is a flat grey outline.
-    fn finish(&self) -> BlockRecord {
-        if self.area <= 0.0 {
-            let c = GHOST_BLOCK_RGB;
-            return BlockRecord {
-                local_xy: self.min,
-                size: [self.max[0] - self.min[0], self.max[1] - self.min[1]],
-                height: GHOST_HEIGHT,
-                color: pack_rgba(c[0], c[1], c[2], 255),
-            };
-        }
-        let a = self.area;
-        let c = self
-            .rgb_area
-            .map(|v| (v / a).round().clamp(0.0, 255.0) as u8);
-        BlockRecord {
-            local_xy: self.min,
-            size: [self.max[0] - self.min[0], self.max[1] - self.min[1]],
-            height: self.height_area / a,
-            color: pack_rgba(c[0], c[1], c[2], 255),
-        }
-    }
-}
-
-fn plate(rect: atlas_layout::Rect, inset: f32, z: f32, rgb: [u8; 3]) -> BlockRecord {
+fn plate(rect: Rect, inset: f32, z: f32, rgb: [u8; 3]) -> BlockRecord {
     let [x, y] = world_xy(rect.col, rect.row + rect.h);
     BlockRecord {
         local_xy: [x as f32 + inset, y as f32 + inset],
@@ -277,20 +764,10 @@ fn plate(rect: atlas_layout::Rect, inset: f32, z: f32, rgb: [u8; 3]) -> BlockRec
     }
 }
 
-/// Plates relative to the world origin.
-struct Plates {
-    /// In region index order.
-    regions: Vec<BlockRecord>,
-    /// In [`TileTree::district_order`].
-    districts: Vec<BlockRecord>,
-    /// In [`TileTree::module_order`].
-    modules: Vec<BlockRecord>,
-}
-
 /// Key of the region block a district's buildings go to: its region, or
 /// for a district without one (a missing parent), a key of its own past the
 /// regions.
-pub(crate) fn region_key(city: &atlas_layout::City, d: usize) -> usize {
+pub(crate) fn region_key(city: &City, d: usize) -> usize {
     let r = city.districts[d].parent as usize;
     if r < city.regions.len() {
         r
@@ -299,8 +776,122 @@ pub(crate) fn region_key(city: &atlas_layout::City, d: usize) -> usize {
     }
 }
 
-fn plates(input: &SceneInput<'_>, tree: &TileTree) -> Plates {
-    let city = input.city;
+/// Interleaves the low 16 bits of `x` (even bits) and `y` (odd bits), as the
+/// tile tree does.
+#[must_use]
+pub fn morton(x: u32, y: u32) -> u32 {
+    fn spread(v: u32) -> u32 {
+        let mut v = v & 0xFFFF;
+        v = (v | (v << 8)) & 0x00FF_00FF;
+        v = (v | (v << 4)) & 0x0F0F_0F0F;
+        v = (v | (v << 2)) & 0x3333_3333;
+        v = (v | (v << 1)) & 0x5555_5555;
+        v
+    }
+    spread(x) | (spread(y) << 1)
+}
+
+/// The tile grid of a city: root square, depths and anchor side, as
+/// [`TileTree::build`] would size it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grid {
+    pub leaf_cells: u32,
+    pub root_cells: u32,
+    pub leaf_depth: u8,
+    pub anchor_depth: u8,
+}
+
+impl Grid {
+    /// The grid of `city` with leaves of `leaf_cells` (rounded up to a power
+    /// of two). The root covers the extent and every plot and container
+    /// origin.
+    #[must_use]
+    pub fn of(city: &City, leaf_cells: u32) -> Grid {
+        let leaf_cells = leaf_cells.max(1).next_power_of_two();
+        let origins = city
+            .buildings
+            .iter()
+            .map(|b| b.col.max(b.row))
+            .chain(
+                city.modules
+                    .iter()
+                    .chain(city.districts.iter())
+                    .map(|c| c.rect.col.max(c.rect.row)),
+            )
+            .max()
+            .map_or(0, |m| m.saturating_add(1));
+        let longest = city.extent.0.max(city.extent.1).max(origins).max(1);
+        let root_cells = longest.next_power_of_two().max(leaf_cells);
+        let leaf_depth = (root_cells / leaf_cells).trailing_zeros() as u8;
+        assert!(leaf_depth <= 16, "tile tree deeper than 16 levels");
+        let ratio = (root_cells / ANCHOR_CELLS).max(1);
+        let anchor_depth = (ratio.trailing_zeros() as u8).min(leaf_depth);
+        Grid {
+            leaf_cells,
+            root_cells,
+            leaf_depth,
+            anchor_depth,
+        }
+    }
+
+    /// Side of an anchor tile in cells.
+    #[must_use]
+    pub fn anchor_cells(&self) -> u32 {
+        self.root_cells >> self.anchor_depth
+    }
+
+    /// Key of the anchor tile that holds cell (`col`, `row`).
+    #[must_use]
+    pub fn anchor_key(&self, col: u32, row: u32) -> u32 {
+        let s = self.anchor_cells().trailing_zeros();
+        morton(col >> s, row >> s)
+    }
+
+    /// Square of the anchor tile with `key`.
+    #[must_use]
+    pub fn anchor_rect(&self, key: u32) -> Rect {
+        let (mut x, mut y) = (0u32, 0u32);
+        for bit in 0..16 {
+            x |= ((key >> (2 * bit)) & 1) << bit;
+            y |= ((key >> (2 * bit + 1)) & 1) << bit;
+        }
+        let side = self.anchor_cells();
+        Rect {
+            col: x * side,
+            row: y * side,
+            w: side,
+            h: side,
+        }
+    }
+}
+
+/// Plates and the orders they are in.
+#[derive(Clone)]
+struct Plates {
+    regions: Vec<BlockRecord>,
+    districts: Vec<BlockRecord>,
+    modules: Vec<BlockRecord>,
+    district_order: Vec<u32>,
+    module_order: Vec<u32>,
+    plate_of: Vec<u32>,
+}
+
+/// Indices `0..rects.len()` sorted by the leaf Morton code of each origin,
+/// then by index: the order [`TileTree::build`] gives.
+fn leaf_order(rects: &[Container], grid: &Grid) -> Vec<u32> {
+    let shift = grid.leaf_cells.trailing_zeros();
+    let mut packed: Vec<u64> = rects
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            (u64::from(morton(c.rect.col >> shift, c.rect.row >> shift)) << 32) | i as u64
+        })
+        .collect();
+    packed.sort_unstable();
+    packed.iter().map(|&p| p as u32).collect()
+}
+
+fn plates(city: &City, grid: &Grid) -> Plates {
     let plate_rgb = |d: u32, k: f32| {
         DISTRICT_COLOURS[d as usize % DISTRICT_COLOURS.len()].map(|c| (f32::from(c) * k) as u8)
     };
@@ -310,8 +901,9 @@ fn plates(input: &SceneInput<'_>, tree: &TileTree) -> Plates {
         .enumerate()
         .map(|(r, region)| plate(region.rect, 0.5, REGION_PLATE_Z, plate_rgb(r as u32, 0.07)))
         .collect();
-    let district_plates = tree
-        .district_order
+    let district_order = leaf_order(&city.districts, grid);
+    let module_order = leaf_order(&city.modules, grid);
+    let districts = district_order
         .iter()
         .map(|&d| {
             plate(
@@ -322,11 +914,10 @@ fn plates(input: &SceneInput<'_>, tree: &TileTree) -> Plates {
             )
         })
         .collect();
-    let module_plates = tree
-        .module_order
+    let modules = module_order
         .iter()
         .map(|&m| {
-            let module: &Container = &city.modules[m as usize];
+            let module = &city.modules[m as usize];
             plate(
                 module.rect,
                 0.25,
@@ -335,99 +926,114 @@ fn plates(input: &SceneInput<'_>, tree: &TileTree) -> Plates {
             )
         })
         .collect();
+    let mut plate_of = vec![0u32; city.modules.len()];
+    for (pos, &m) in module_order.iter().enumerate() {
+        plate_of[m as usize] = pos as u32;
+    }
     Plates {
         regions,
-        districts: district_plates,
-        modules: module_plates,
+        districts,
+        modules,
+        district_order,
+        module_order,
+        plate_of,
     }
 }
 
-fn anchor_depth_of(tree: &TileTree) -> u8 {
-    let ratio = (tree.root_cells / ANCHOR_CELLS).max(1);
-    (ratio.trailing_zeros() as u8).min(tree.leaf_depth)
+/// Files of each anchor among `keys` (sorted), in file order. With `keys`
+/// `None`, every anchor that has files.
+fn files_by_anchor(city: &City, grid: &Grid, keys: Option<&[u32]>) -> Vec<(u32, Vec<u32>)> {
+    let wanted = |k: u32| keys.is_none_or(|ks| ks.binary_search(&k).is_ok());
+    let mut by_key: std::collections::BTreeMap<u32, Vec<u32>> = std::collections::BTreeMap::new();
+    for (f, b) in city.buildings.iter().enumerate() {
+        let k = grid.anchor_key(b.col, b.row);
+        if wanted(k) {
+            by_key.entry(k).or_default().push(f as u32);
+        }
+    }
+    by_key.into_iter().collect()
 }
 
-impl SceneData {
-    /// The ground stage of `input` over `tree`: district and module plates
-    /// only. Every tile's building and block ranges are empty and its bounds
-    /// are its square at plate height, so a selection over it draws plates
-    /// and nothing else. Built without walking the buildings: it is what the
-    /// scene worker shows first (SDD 17.3 "ground and plots first").
+/// Per-key slot table for building merged blocks tile by tile: `stamp`
+/// marks which tile a key's current block belongs to.
+struct Slots {
+    stamp: Vec<u32>,
+    slot: Vec<u32>,
+}
+
+impl Slots {
+    fn new(n: usize) -> Self {
+        Slots {
+            stamp: vec![u32::MAX; n],
+            slot: vec![0; n],
+        }
+    }
+
+    /// The block of `key` in tile `tile`, added to `acc` if new.
+    fn get(&mut self, key: usize, tile: u32, acc: &mut Vec<(u32, Merge)>) -> usize {
+        if self.stamp[key] != tile {
+            self.stamp[key] = tile;
+            self.slot[key] = acc.len() as u32;
+            acc.push((key as u32, Merge::new()));
+        }
+        self.slot[key] as usize
+    }
+}
+
+impl SceneChunk {
+    /// Builds the chunk of anchor `key` from its `files` (ascending).
     #[must_use]
-    pub fn ground(input: &SceneInput<'_>, tree: TileTree) -> SceneData {
-        let plates = plates(input, &tree);
-        let anchor_depth = anchor_depth_of(&tree);
-        let nodes = tree
+    pub fn build(input: &SceneInput<'_>, grid: &Grid, key: u32, files: Vec<u32>) -> SceneChunk {
+        let city = input.city;
+        let rect = grid.anchor_rect(key);
+        let side = rect.w;
+        let sub = City {
+            extent: (side, side),
+            buildings: files
+                .iter()
+                .map(|&f| {
+                    let b = city.buildings[f as usize];
+                    Building {
+                        col: b.col - rect.col,
+                        row: b.row - rect.row,
+                        ..b
+                    }
+                })
+                .collect(),
+            ..City::default()
+        };
+        let tree = TileTree::build(&sub, grid.leaf_cells);
+        debug_assert_eq!(tree.root_cells, side);
+        let order: Vec<u32> = tree
+            .building_order
+            .iter()
+            .map(|&l| files[l as usize])
+            .collect();
+        let tiles: Vec<TileNode> = tree
             .nodes
             .iter()
-            .enumerate()
-            .map(|(i, n)| {
-                let [x0, y1] = world_xy(n.rect.col, n.rect.row);
-                let [x1, y0] = world_xy(n.rect.col + n.rect.w, n.rect.row + n.rect.h);
-                SceneNode {
-                    bounds: Aabb {
-                        min: [x0, y0, 0.0],
-                        max: [x1, y1, f64::from(MODULE_PLATE_Z)],
-                    },
-                    anchor: i as u32,
-                    region_blocks: Span::default(),
-                    district_blocks: Span::default(),
-                    module_blocks: Span::default(),
-                    building_spans: [Span::default(); SHAPE_COUNT],
-                }
+            .map(|n| TileNode {
+                rect: Rect {
+                    col: n.rect.col + rect.col,
+                    row: n.rect.row + rect.row,
+                    ..n.rect
+                },
+                depth: n.depth + grid.anchor_depth,
+                modules: Span::default(),
+                districts: Span::default(),
+                ..*n
             })
             .collect();
-        SceneData {
-            tree,
-            nodes,
-            anchor_depth,
-            buildings: Default::default(),
-            module_blocks: Vec::new(),
-            module_block_plates: Vec::new(),
-            district_blocks: Vec::new(),
-            region_blocks: Vec::new(),
-            region_plates: plates.regions,
-            district_plates: plates.districts,
-            module_plates: plates.modules,
-            split_modules: 0,
-        }
-    }
+        let n_tiles = tiles.len();
+        let files_in = input.files;
+        let [ax, ay] = world_xy(rect.col, rect.row);
 
-    /// Builds the instance data of `input` over `tree` (which must have been
-    /// built from the same city).
-    #[must_use]
-    pub fn build(input: &SceneInput<'_>, tree: TileTree) -> SceneData {
-        let city = input.city;
-        let files = input.files;
-        let anchor_depth = anchor_depth_of(&tree);
-        let n_nodes = tree.nodes.len();
-
-        // Anchor of every node: itself down to the anchor depth, then the
-        // ancestor at that depth.
-        let mut anchors = vec![0u32; n_nodes];
-        for (i, node) in tree.nodes.iter().enumerate() {
-            anchors[i] = if node.depth <= anchor_depth {
-                i as u32
-            } else {
-                anchors[node.parent as usize]
-            };
-        }
-        let anchor_xy: Vec<[f64; 2]> = anchors
-            .iter()
-            .map(|&a| {
-                let r = tree.nodes[a as usize].rect;
-                world_xy(r.col, r.row)
-            })
-            .collect();
-
-        // Tile-order positions of each shape's buildings, ascending: a
-        // building's index in its shape array is its rank here, and a tile's
-        // range in a shape array counts the positions before its bounds.
+        // Tile-order positions of each shape's buildings, ascending.
         let mut positions: [Vec<u32>; SHAPE_COUNT] = Default::default();
-        for (pos, &b) in tree.building_order.iter().enumerate() {
-            positions[files[b as usize].shape.index()].push(pos as u32);
+        for (pos, &f) in order.iter().enumerate() {
+            positions[files_in[f as usize].shape.index()].push(pos as u32);
         }
-        let mut rank = vec![0u32; tree.building_order.len()];
+        let mut rank = vec![0u32; order.len()];
         for list in &positions {
             for (k, &pos) in list.iter().enumerate() {
                 rank[pos as usize] = k as u32;
@@ -443,26 +1049,23 @@ impl SceneData {
             })
         };
 
-        // Buildings in tile order within each shape, relative to their leaf's
-        // anchor; leaf bounds on the way.
+        // Buildings, relative to the anchor; leaf bounds on the way.
         let mut buildings: [Vec<BuildingRecord>; SHAPE_COUNT] =
             std::array::from_fn(|s| vec![BuildingRecord::default(); positions[s].len()]);
-        let mut bounds = vec![Aabb::EMPTY; n_nodes];
+        let mut bounds = vec![Aabb::EMPTY; n_tiles];
         let leaves = tree.levels[usize::from(tree.leaf_depth)];
         for leaf in leaves.start..leaves.end {
-            let node = &tree.nodes[leaf as usize];
-            let [ax, ay] = anchor_xy[leaf as usize];
+            let node = &tiles[leaf as usize];
             let mut bb = Aabb::EMPTY;
             for pos in node.buildings.range() {
-                let i = tree.building_order[pos];
+                let i = order[pos];
                 let b = &city.buildings[i as usize];
-                let f = &files[i as usize];
+                let f = &files_in[i as usize];
                 let side = b.bucket as u32 + 1;
                 let [x, y] = world_xy(b.col, b.row + side);
                 let height = shape_height(f.shape, b.height);
                 let rgb = building_colour(f.unit, b.height);
-                let s = f.shape.index();
-                buildings[s][rank[pos] as usize] = BuildingRecord {
+                buildings[f.shape.index()][rank[pos] as usize] = BuildingRecord {
                     local_xy: [(x - ax) as f32, (y - ay) as f32],
                     footprint: side as f32,
                     height,
@@ -481,126 +1084,559 @@ impl SceneData {
             }
             bounds[leaf as usize] = bb;
         }
-        // Internal bounds, deepest level first.
         for depth in (0..tree.leaf_depth).rev() {
             let level = tree.levels[usize::from(depth)];
             for i in level.start..level.end {
                 let mut bb = Aabb::EMPTY;
-                for c in tree.nodes[i as usize].children().range() {
+                for c in tiles[i as usize].children().range() {
                     bb = bb.union(&bounds[c]);
                 }
                 bounds[i as usize] = bb;
             }
         }
 
-        // Merged blocks per tile, node by node. `stamp` marks which tile a
-        // module's or district's current block belongs to.
-        let mut module_blocks = Vec::new();
-        let mut district_blocks = Vec::new();
-        let mut nodes = Vec::with_capacity(n_nodes);
-        let mut m_stamp = vec![u32::MAX; city.modules.len()];
-        let mut m_slot = vec![0u32; city.modules.len()];
-        let mut d_stamp = vec![u32::MAX; city.districts.len()];
-        let mut d_slot = vec![0u32; city.districts.len()];
-        let mut m_acc: Vec<Merge> = Vec::new();
-        let mut m_ids: Vec<u32> = Vec::new();
-        let mut module_block_plates = Vec::new();
-        let mut plate_of = vec![0u32; city.modules.len()];
-        for (pos, &m) in tree.module_order.iter().enumerate() {
-            plate_of[m as usize] = pos as u32;
-        }
-        let mut d_acc: Vec<Merge> = Vec::new();
+        // Merged blocks per tile, tile by tile.
         let has_regions = !city.regions.is_empty();
-        let mut region_blocks = Vec::new();
         let n_region_keys = if has_regions {
             city.regions.len() + city.districts.len()
         } else {
             0
         };
-        let mut r_stamp = vec![u32::MAX; n_region_keys];
-        let mut r_slot = vec![0u32; n_region_keys];
-        let mut r_acc: Vec<Merge> = Vec::new();
-        let mut leaf_parts = vec![0u32; city.modules.len()];
-        for (i, node) in tree.nodes.iter().enumerate() {
-            let [ax, ay] = anchor_xy[i];
+        let mut ms = Slots::new(city.modules.len());
+        let mut ds = Slots::new(city.districts.len());
+        let mut rs = Slots::new(n_region_keys);
+        let (mut m_acc, mut d_acc, mut r_acc) = (Vec::new(), Vec::new(), Vec::new());
+        let mut module_blocks = Vec::new();
+        let mut module_block_modules = Vec::new();
+        let mut district_blocks = Vec::new();
+        let mut region_blocks = Vec::new();
+        let mut nodes = Vec::with_capacity(n_tiles);
+        let mut root = RootMerges::default();
+        let mut parts: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
+        for (i, node) in tiles.iter().enumerate() {
             m_acc.clear();
-            m_ids.clear();
             d_acc.clear();
             r_acc.clear();
             for pos in node.buildings.range() {
-                let file = tree.building_order[pos] as usize;
+                let file = order[pos] as usize;
                 let b = &city.buildings[file];
-                let f = &files[file];
+                let f = &files_in[file];
                 let side = b.bucket as u32 + 1;
                 let inset = PLOT_INSET * side as f32;
                 let [x, y] = world_xy(b.col, b.row + side);
-                let (x, y) = ((x - ax) as f32, (y - ay) as f32);
-                let min = [x + inset, y + inset];
-                let max = [x + side as f32 - inset, y + side as f32 - inset];
+                // Anchor-local corners exactly as they are drawn, and the
+                // same corners as exact world values.
+                let (lx, ly) = ((x - ax) as f32, (y - ay) as f32);
+                let lmin = [lx + inset, ly + inset];
+                let lmax = [lx + side as f32 - inset, ly + side as f32 - inset];
+                let area = (lmax[0] - lmin[0]) * (lmax[1] - lmin[1]);
+                let inset = f64::from(inset);
+                let s = f64::from(side);
+                let wmin = [x + inset, y + inset];
+                let wmax = [x + s - inset, y + s - inset];
                 let height = shape_height(f.shape, b.height);
                 let rgb = building_colour(f.unit, b.height);
                 let weighed = f.shape != Shape::Ghost;
                 let m = b.module as usize;
-                if m_stamp[m] != i as u32 {
-                    m_stamp[m] = i as u32;
-                    m_slot[m] = m_acc.len() as u32;
-                    m_acc.push(Merge::new());
-                    m_ids.push(plate_of[m]);
-                    if node.is_leaf() {
-                        leaf_parts[m] += 1;
-                    }
+                let before = m_acc.len();
+                let k = ms.get(m, i as u32, &mut m_acc);
+                if node.is_leaf() && m_acc.len() > before {
+                    *parts.entry(m as u32).or_default() += 1;
                 }
-                m_acc[m_slot[m] as usize].add(min, max, height, rgb, weighed);
+                m_acc[k].1.add(wmin, wmax, area, height, rgb, weighed);
                 let d = city.modules[m].parent as usize;
-                if d_stamp[d] != i as u32 {
-                    d_stamp[d] = i as u32;
-                    d_slot[d] = d_acc.len() as u32;
-                    d_acc.push(Merge::new());
-                }
-                d_acc[d_slot[d] as usize].add(min, max, height, rgb, weighed);
+                let k = ds.get(d, i as u32, &mut d_acc);
+                d_acc[k].1.add(wmin, wmax, area, height, rgb, weighed);
                 if has_regions {
                     let r = region_key(city, d);
-                    if r_stamp[r] != i as u32 {
-                        r_stamp[r] = i as u32;
-                        r_slot[r] = r_acc.len() as u32;
-                        r_acc.push(Merge::new());
-                    }
-                    r_acc[r_slot[r] as usize].add(min, max, height, rgb, weighed);
+                    let k = rs.get(r, i as u32, &mut r_acc);
+                    r_acc[k].1.add(wmin, wmax, area, height, rgb, weighed);
                 }
             }
             let m_start = module_blocks.len() as u32;
-            module_blocks.extend(m_acc.iter().map(Merge::finish));
-            module_block_plates.extend_from_slice(&m_ids);
+            module_blocks.extend(m_acc.iter().map(|(_, m)| m.finish([ax, ay])));
+            module_block_modules.extend(m_acc.iter().map(|&(k, _)| k));
             let d_start = district_blocks.len() as u32;
-            district_blocks.extend(d_acc.iter().map(Merge::finish));
+            district_blocks.extend(d_acc.iter().map(|(_, m)| m.finish([ax, ay])));
             let r_start = region_blocks.len() as u32;
-            region_blocks.extend(r_acc.iter().map(Merge::finish));
+            region_blocks.extend(r_acc.iter().map(|(_, m)| m.finish([ax, ay])));
+            if i == 0 {
+                root = RootMerges {
+                    modules: m_acc.clone(),
+                    districts: d_acc.clone(),
+                    regions: r_acc.clone(),
+                };
+            }
             nodes.push(SceneNode {
                 bounds: bounds[i],
-                anchor: anchors[i],
+                anchor: 0,
+                chunk: 0,
                 region_blocks: Span::new(r_start, region_blocks.len() as u32),
                 district_blocks: Span::new(d_start, district_blocks.len() as u32),
                 module_blocks: Span::new(m_start, module_blocks.len() as u32),
                 building_spans: spans_of(node.buildings),
             });
         }
-        let split_modules = leaf_parts.iter().filter(|&&p| p > 1).count() as u32;
 
-        let plates = plates(input, &tree);
-
-        SceneData {
-            tree,
+        SceneChunk {
+            key,
+            rect,
+            tiles,
             nodes,
-            anchor_depth,
+            files: order,
             buildings,
             module_blocks,
-            module_block_plates,
+            module_block_modules,
             district_blocks,
             region_blocks,
+            root,
+            leaf_parts: parts.into_iter().collect(),
+        }
+    }
+
+    /// Buildings over all shape arrays.
+    #[must_use]
+    pub fn building_count(&self) -> usize {
+        self.files.len()
+    }
+
+    fn heap_bytes(&self) -> usize {
+        self.tiles.capacity() * size_of::<TileNode>()
+            + self.nodes.capacity() * size_of::<SceneNode>()
+            + self.files.capacity() * size_of::<u32>()
+            + self
+                .buildings
+                .iter()
+                .map(|b| b.capacity() * size_of::<BuildingRecord>())
+                .sum::<usize>()
+            + (self.module_blocks.capacity()
+                + self.district_blocks.capacity()
+                + self.region_blocks.capacity())
+                * size_of::<BlockRecord>()
+            + self.module_block_modules.capacity() * size_of::<u32>()
+            + (self.root.modules.capacity()
+                + self.root.districts.capacity()
+                + self.root.regions.capacity())
+                * size_of::<(u32, Merge)>()
+            + self.leaf_parts.capacity() * size_of::<(u32, u32)>()
+    }
+}
+
+impl SceneData {
+    /// The ground stage of `input`: district and module plates over a root
+    /// tile that draws nothing else. Built without walking the buildings: it
+    /// is what the scene worker shows first (SDD 17.3 "ground and plots
+    /// first").
+    #[must_use]
+    pub fn ground(input: &SceneInput<'_>, leaf_cells: u32) -> SceneData {
+        let grid = Grid::of(input.city, leaf_cells);
+        let plates = plates(input.city, &grid);
+        let r = grid.root_cells;
+        let root = TileNode {
+            rect: Rect {
+                col: 0,
+                row: 0,
+                w: r,
+                h: r,
+            },
+            depth: 0,
+            parent: NO_NODE,
+            first_child: 0,
+            child_count: 0,
+            quadrant: 0,
+            buildings: Span::default(),
+            modules: Span::default(),
+            districts: Span::default(),
+        };
+        let [x0, y1] = world_xy(0, 0);
+        let [x1, y0] = world_xy(r, r);
+        let node = SceneNode {
+            bounds: Aabb {
+                min: [x0, y0, 0.0],
+                max: [x1, y1, f64::from(MODULE_PLATE_Z)],
+            },
+            anchor: 0,
+            chunk: TOP_CHUNK,
+            region_blocks: Span::default(),
+            district_blocks: Span::default(),
+            module_blocks: Span::default(),
+            building_spans: [Span::default(); SHAPE_COUNT],
+        };
+        SceneData {
+            leaf_cells: grid.leaf_cells,
+            root_cells: grid.root_cells,
+            leaf_depth: grid.leaf_depth,
+            anchor_depth: grid.anchor_depth,
+            tiles: vec![root],
+            nodes: vec![node],
+            chunks: Vec::new(),
+            top: TopBlocks::default(),
+            links: Arc::default(),
             region_plates: plates.regions,
             district_plates: plates.districts,
             module_plates: plates.modules,
+            district_order: plates.district_order,
+            module_order: plates.module_order,
+            plate_of: plates.plate_of,
+            split_modules: 0,
+        }
+    }
+
+    /// Builds the instance data of `input` with leaves of `leaf_cells`.
+    #[must_use]
+    pub fn build(input: &SceneInput<'_>, leaf_cells: u32) -> SceneData {
+        let grid = Grid::of(input.city, leaf_cells);
+        let chunks = files_by_anchor(input.city, &grid, None)
+            .into_iter()
+            .map(|(k, files)| Arc::new(SceneChunk::build(input, &grid, k, files)))
+            .collect();
+        Self::assemble(input.city, grid, chunks, plates(input.city, &grid), None)
+    }
+
+    /// The grid of this scene.
+    #[must_use]
+    pub fn grid(&self) -> Grid {
+        Grid {
+            leaf_cells: self.leaf_cells,
+            root_cells: self.root_cells,
+            leaf_depth: self.leaf_depth,
+            anchor_depth: self.anchor_depth,
+        }
+    }
+
+    /// The scene of `input` (the same city after a change), rebuilding only
+    /// the chunks in `dirty` (keys, any order) and sharing the others with
+    /// `self`. With `containers` false the plates are shared too (the
+    /// containers did not change). Returns `None` when the grid changed (the
+    /// city outgrew its root square): then build from scratch.
+    ///
+    /// `dirty` must name every anchor whose files changed in place, kind,
+    /// unit, flags, height or index, before or after the change; the result
+    /// is then exactly [`SceneData::build`] of `input`.
+    #[must_use]
+    pub fn rebuild(
+        &self,
+        input: &SceneInput<'_>,
+        dirty: &[u32],
+        containers: bool,
+    ) -> Option<SceneData> {
+        self.rebuild_with(input, dirty, containers, None)
+    }
+
+    /// [`SceneData::rebuild`] with a hint: `changed`, when given, lists every
+    /// file that differs (ascending), and the file count is unchanged. The
+    /// files of the rebuilt chunks are then found from the old chunks and
+    /// `changed` instead of a walk over every file.
+    #[must_use]
+    pub fn rebuild_with(
+        &self,
+        input: &SceneInput<'_>,
+        dirty: &[u32],
+        containers: bool,
+        changed: Option<&[u32]>,
+    ) -> Option<SceneData> {
+        let grid = Grid::of(input.city, self.leaf_cells);
+        if grid != self.grid() {
+            return None;
+        }
+        let mut dirty = dirty.to_vec();
+        dirty.sort_unstable();
+        dirty.dedup();
+        let fresh = match changed {
+            Some(changed) => self.files_after(input.city, &grid, &dirty, changed),
+            None => files_by_anchor(input.city, &grid, Some(&dirty)),
+        };
+        let mut chunks: Vec<Arc<SceneChunk>> = Vec::with_capacity(self.chunks.len() + 1);
+        let mut old = self.chunks.iter().peekable();
+        let mut new = fresh.into_iter().peekable();
+        loop {
+            let ok = old.peek().map(|c| c.key);
+            let nk = new.peek().map(|(k, _)| *k);
+            match (ok, nk) {
+                (None, None) => break,
+                (Some(o), n) if n.is_none_or(|n| o < n) => {
+                    let c = old.next().expect("peeked");
+                    if dirty.binary_search(&o).is_err() {
+                        chunks.push(Arc::clone(c));
+                    }
+                }
+                (o, Some(n)) => {
+                    if o == Some(n) {
+                        old.next();
+                    }
+                    let (k, files) = new.next().expect("peeked");
+                    chunks.push(Arc::new(SceneChunk::build(input, &grid, k, files)));
+                }
+                _ => unreachable!(),
+            }
+        }
+        let plates = if containers {
+            plates(input.city, &grid)
+        } else {
+            Plates {
+                regions: self.region_plates.clone(),
+                districts: self.district_plates.clone(),
+                modules: self.module_plates.clone(),
+                district_order: self.district_order.clone(),
+                module_order: self.module_order.clone(),
+                plate_of: self.plate_of.clone(),
+            }
+        };
+        Some(Self::assemble(input.city, grid, chunks, plates, Some(self)))
+    }
+
+    /// The files of each anchor in `dirty` (sorted) after a change to the
+    /// files in `changed` (ascending, the file count unchanged): the old
+    /// chunk's files that did not change, and the changed files now there.
+    fn files_after(
+        &self,
+        city: &City,
+        grid: &Grid,
+        dirty: &[u32],
+        changed: &[u32],
+    ) -> Vec<(u32, Vec<u32>)> {
+        let mut out = Vec::new();
+        for &k in dirty {
+            let mut files: Vec<u32> = match self.chunk_index(k) {
+                Some(c) => self.chunks[c]
+                    .files
+                    .iter()
+                    .copied()
+                    .filter(|f| changed.binary_search(f).is_err())
+                    .collect(),
+                None => Vec::new(),
+            };
+            files.extend(changed.iter().copied().filter(|&f| {
+                city.buildings
+                    .get(f as usize)
+                    .is_some_and(|b| grid.anchor_key(b.col, b.row) == k)
+            }));
+            files.sort_unstable();
+            if !files.is_empty() {
+                out.push((k, files));
+            }
+        }
+        out
+    }
+
+    /// Joins chunks (sorted by key) under the tiles above the anchor depth.
+    fn assemble(
+        city: &City,
+        grid: Grid,
+        chunks: Vec<Arc<SceneChunk>>,
+        plates: Plates,
+        prev: Option<&SceneData>,
+    ) -> SceneData {
+        let anchor = grid.anchor_cells();
+        // The tiles above the anchor depth: a tree over one point per chunk
+        // with leaves the size of an anchor.
+        let pseudo = City {
+            extent: (grid.root_cells, grid.root_cells),
+            buildings: chunks
+                .iter()
+                .map(|c| Building {
+                    col: c.rect.col,
+                    row: c.rect.row,
+                    bucket: 0,
+                    module: 0,
+                    height: 1.0,
+                })
+                .collect(),
+            ..City::default()
+        };
+        let top_tree = TileTree::build(&pseudo, anchor);
+        debug_assert_eq!(top_tree.root_cells, grid.root_cells);
+        let leaves = top_tree.levels[usize::from(top_tree.leaf_depth)];
+        let n_top = leaves.start as usize;
+        let n_chunks = chunks.len();
+        // An empty city still has its root: one tile, no chunk.
+        let n_top = if n_chunks == 0 { 1 } else { n_top };
+        debug_assert!(n_chunks == 0 || (leaves.len() as usize) == n_chunks);
+
+        // Flat index of chunk `c`'s local tile `l`.
+        let mut rest_base = Vec::with_capacity(n_chunks);
+        let mut next = n_top + n_chunks;
+        for c in &chunks {
+            rest_base.push(next);
+            next += c.tiles.len() - 1;
+        }
+        let n_tiles = next;
+        let flat = |c: usize, l: u32| -> u32 {
+            if l == 0 {
+                (n_top + c) as u32
+            } else {
+                (rest_base[c] + l as usize - 1) as u32
+            }
+        };
+        let from_top = |i: u32| -> u32 {
+            if (i as usize) < n_top {
+                i
+            } else {
+                flat(i as usize - n_top, 0)
+            }
+        };
+
+        let mut tiles = Vec::with_capacity(n_tiles);
+        let mut nodes = Vec::with_capacity(n_tiles);
+        for (i, &t) in top_tree.nodes.iter().take(n_top).enumerate() {
+            tiles.push(TileNode {
+                parent: if t.parent == NO_NODE {
+                    NO_NODE
+                } else {
+                    from_top(t.parent)
+                },
+                first_child: if t.child_count == 0 {
+                    0
+                } else {
+                    from_top(t.first_child)
+                },
+                buildings: Span::default(),
+                modules: Span::default(),
+                districts: Span::default(),
+                ..t
+            });
+            nodes.push(SceneNode {
+                bounds: Aabb::EMPTY,
+                anchor: i as u32,
+                chunk: TOP_CHUNK,
+                region_blocks: Span::default(),
+                district_blocks: Span::default(),
+                module_blocks: Span::default(),
+                building_spans: [Span::default(); SHAPE_COUNT],
+            });
+        }
+        let patch = |c: usize, l: usize, chunk: &SceneChunk| -> (TileNode, SceneNode) {
+            let t = chunk.tiles[l];
+            let parent = if l > 0 {
+                flat(c, t.parent)
+            } else if n_top == 0 {
+                NO_NODE
+            } else {
+                from_top(top_tree.nodes[n_top + c].parent)
+            };
+            let tile = TileNode {
+                parent,
+                first_child: if t.child_count == 0 {
+                    0
+                } else {
+                    flat(c, t.first_child)
+                },
+                ..t
+            };
+            let node = SceneNode {
+                anchor: flat(c, 0),
+                chunk: c as u32,
+                ..chunk.nodes[l]
+            };
+            (tile, node)
+        };
+        for (c, chunk) in chunks.iter().enumerate() {
+            let (t, n) = patch(c, 0, chunk);
+            tiles.push(t);
+            nodes.push(n);
+        }
+        for (c, chunk) in chunks.iter().enumerate() {
+            for l in 1..chunk.tiles.len() {
+                let (t, n) = patch(c, l, chunk);
+                tiles.push(t);
+                nodes.push(n);
+            }
+        }
+        if n_chunks == 0 {
+            // The root of an empty city: a leaf with nothing.
+            tiles[0].child_count = 0;
+            tiles[0].first_child = 0;
+        }
+
+        tree_order(&mut tiles, &mut nodes);
+
+        // Top bounds and building counts, deepest first.
+        for i in (0..n_top).rev() {
+            let mut bb = Aabb::EMPTY;
+            let mut count = 0u32;
+            for c in tiles[i].children().range() {
+                bb = bb.union(&nodes[c].bounds);
+                count += tiles[c].buildings.len();
+            }
+            nodes[i].bounds = bb;
+            tiles[i].buildings = Span::new(0, count);
+        }
+
+        // Merged blocks of the top, folded from the chunks' anchor tiles:
+        // only those above a changed anchor block when the top keeps its
+        // shape, else all.
+        let same_shape = prev.filter(|p| {
+            p.chunks.len() == chunks.len()
+                && top_count(p) == n_top
+                && p.chunks.iter().zip(&chunks).all(|(a, b)| {
+                    Arc::ptr_eq(a, b)
+                        || (a.key == b.key
+                            && keys_of(&a.root.modules).eq(keys_of(&b.root.modules))
+                            && keys_of(&a.root.districts).eq(keys_of(&b.root.districts))
+                            && keys_of(&a.root.regions).eq(keys_of(&b.root.regions)))
+                })
+        });
+        let (top, links) = match same_shape {
+            Some(p) => {
+                for i in 0..n_top {
+                    nodes[i].module_blocks = p.nodes[i].module_blocks;
+                    nodes[i].district_blocks = p.nodes[i].district_blocks;
+                    nodes[i].region_blocks = p.nodes[i].region_blocks;
+                }
+                let top = refold(p, &chunks, &tiles);
+                (top, Arc::clone(&p.links))
+            }
+            None => {
+                let top = fold_top(city, &chunks, &tiles, &mut nodes, n_top);
+                let links = Arc::new(TopLinks::new(city, &chunks, &tiles, &nodes, &top, n_top));
+                (top, links)
+            }
+        };
+
+        // Modules over more than one leaf, over all chunks.
+        let mut leaves_of = vec![0u32; city.modules.len()];
+        for c in &chunks {
+            for &(m, n) in &c.leaf_parts {
+                if let Some(l) = leaves_of.get_mut(m as usize) {
+                    *l += n;
+                }
+            }
+        }
+        let split_modules = leaves_of.iter().filter(|&&p| p > 1).count() as u32;
+
+        SceneData {
+            leaf_cells: grid.leaf_cells,
+            root_cells: grid.root_cells,
+            leaf_depth: grid.leaf_depth,
+            anchor_depth: grid.anchor_depth,
+            tiles,
+            nodes,
+            chunks,
+            top,
+            links,
+            region_plates: plates.regions,
+            district_plates: plates.districts,
+            module_plates: plates.modules,
+            district_order: plates.district_order,
+            module_order: plates.module_order,
+            plate_of: plates.plate_of,
             split_modules,
+        }
+    }
+
+    /// Index in [`SceneData::chunks`] of the chunk with `key`.
+    #[must_use]
+    pub fn chunk_index(&self, key: u32) -> Option<usize> {
+        self.chunks.binary_search_by_key(&key, |c| c.key).ok()
+    }
+
+    /// Key of the chunk a tile's arrays are in ([`TOP_CHUNK`] above the
+    /// anchor depth): the chunk id of its [`crate::ArrayId`]s.
+    #[must_use]
+    pub fn chunk_key(&self, node: u32) -> u32 {
+        match self.nodes[node as usize].chunk {
+            TOP_CHUNK => TOP_CHUNK,
+            c => self.chunks[c as usize].key,
         }
     }
 
@@ -608,22 +1644,23 @@ impl SceneData {
     #[must_use]
     pub fn anchor_origin(&self, node: u32) -> [f64; 3] {
         let a = self.nodes[node as usize].anchor;
-        let r = self.tree.nodes[a as usize].rect;
+        let r = self.tiles[a as usize].rect;
         let [x, y] = world_xy(r.col, r.row);
         [x, y, 0.0]
     }
 
-    /// Range of `shape`'s array in [`SceneData::buildings`] that a tile
-    /// draws at building level.
+    /// Range of `shape`'s array in its chunk's [`SceneChunk::buildings`]
+    /// that a tile draws at building level; empty above the anchor depth.
     #[must_use]
     pub fn shape_span(&self, node: u32, shape: Shape) -> Span {
         self.nodes[node as usize].building_spans[shape.index()]
     }
 
-    /// Instance range a tile draws at `rep`. For [`Rep::Buildings`] it is
-    /// the tile's range in tile order over all shapes: its length is the
-    /// tile's building count; [`SceneData::shape_span`] gives the ranges of
-    /// the shape arrays.
+    /// Instance range a tile draws at `rep`, in its chunk's arrays. For
+    /// [`Rep::Buildings`] it is the tile's range in tile order over all
+    /// shapes: its length is the tile's building count (above the anchor
+    /// depth only the length means anything); [`SceneData::shape_span`]
+    /// gives the ranges of the shape arrays.
     #[must_use]
     pub fn span(&self, node: u32, rep: Rep) -> Span {
         let n = &self.nodes[node as usize];
@@ -631,7 +1668,7 @@ impl SceneData {
             Rep::Regions => n.region_blocks,
             Rep::Districts => n.district_blocks,
             Rep::Modules => n.module_blocks,
-            Rep::Buildings => self.tree.nodes[node as usize].buildings,
+            Rep::Buildings => self.tiles[node as usize].buildings,
         }
     }
 
@@ -639,7 +1676,47 @@ impl SceneData {
     /// depth would span several anchors, so those tiles split instead.
     #[must_use]
     pub fn allows(&self, node: u32, rep: Rep) -> bool {
-        rep != Rep::Buildings || self.tree.nodes[node as usize].depth >= self.anchor_depth
+        rep != Rep::Buildings || self.nodes[node as usize].chunk != TOP_CHUNK
+    }
+
+    /// The building records of `shape` in chunk index `chunk`.
+    #[must_use]
+    pub fn buildings(&self, chunk: u32, shape: Shape) -> &[BuildingRecord] {
+        &self.chunks[chunk as usize].buildings[shape.index()]
+    }
+
+    /// The module, district or region blocks a tile draws at `rep`.
+    #[must_use]
+    pub fn tile_blocks(&self, node: u32, rep: Rep) -> Vec<BlockRecord> {
+        let n = &self.nodes[node as usize];
+        let span = self.span(node, rep).range();
+        let kind = match rep {
+            Rep::Modules => 0,
+            Rep::Districts => 1,
+            Rep::Regions => 2,
+            Rep::Buildings => return Vec::new(),
+        };
+        if n.chunk == TOP_CHUNK {
+            return self.top.records(kind).range(span).copied().collect();
+        }
+        let c = &self.chunks[n.chunk as usize];
+        let list = match kind {
+            0 => &c.module_blocks,
+            1 => &c.district_blocks,
+            _ => &c.region_blocks,
+        };
+        list[span].to_vec()
+    }
+
+    /// The modules of a tile's module blocks, one per block.
+    #[must_use]
+    pub fn module_block_modules(&self, node: u32) -> &[u32] {
+        let n = &self.nodes[node as usize];
+        let list: &[u32] = match n.chunk {
+            TOP_CHUNK => &self.top.module_keys,
+            c => &self.chunks[c as usize].module_block_modules,
+        };
+        &list[n.module_blocks.range()]
     }
 
     /// Whether the city has regions: selection then starts from region
@@ -659,29 +1736,95 @@ impl SceneData {
         }
     }
 
-    /// Buildings over all shape arrays: one per file.
+    /// Buildings over all chunks: one per file.
     #[must_use]
     pub fn building_count(&self) -> usize {
-        self.buildings.iter().map(Vec::len).sum()
+        self.chunks.iter().map(|c| c.building_count()).sum()
     }
 
-    /// Approximate heap size in bytes, tree included.
+    /// Merged blocks over the top and every chunk, per kind: (module,
+    /// district, region).
+    #[must_use]
+    pub fn block_counts(&self) -> (usize, usize, usize) {
+        let mut n = (
+            self.top.module_blocks.len(),
+            self.top.district_blocks.len(),
+            self.top.region_blocks.len(),
+        );
+        for c in &self.chunks {
+            n.0 += c.module_blocks.len();
+            n.1 += c.district_blocks.len();
+            n.2 += c.region_blocks.len();
+        }
+        n
+    }
+
+    /// Approximate heap size in bytes.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
-        self.tree.heap_bytes()
+        self.tiles.capacity() * size_of::<TileNode>()
             + self.nodes.capacity() * size_of::<SceneNode>()
-            + self
-                .buildings
-                .iter()
-                .map(|b| b.capacity() * size_of::<BuildingRecord>())
+            + self.chunks.iter().map(|c| c.heap_bytes()).sum::<usize>()
+            + self.top.merges.iter().map(Paged::len).sum::<usize>() * size_of::<Merge>()
+            + (self.top.module_keys.len()
+                + self.top.district_keys.len()
+                + self.top.region_keys.len()
+                + self.top.tile_starts.iter().map(|t| t.len()).sum::<usize>())
+                * size_of::<u32>()
+            + (0..3)
+                .map(|k| {
+                    (self.links.start[k].len() + self.links.parent[k].len()) * size_of::<u32>()
+                        + self.links.children[k].len() * size_of::<(u32, u32)>()
+                        + self.links.root_parent[k]
+                            .iter()
+                            .map(Vec::len)
+                            .sum::<usize>()
+                            * size_of::<u32>()
+                })
                 .sum::<usize>()
-            + self.module_block_plates.capacity() * size_of::<u32>()
-            + (self.module_blocks.capacity()
-                + self.district_blocks.capacity()
-                + self.region_blocks.capacity()
+            + (self.top.module_blocks.len()
+                + self.top.district_blocks.len()
+                + self.top.region_blocks.len()
                 + self.region_plates.capacity()
                 + self.district_plates.capacity()
                 + self.module_plates.capacity())
                 * size_of::<BlockRecord>()
+            + (self.district_order.capacity()
+                + self.module_order.capacity()
+                + self.plate_of.capacity())
+                * size_of::<u32>()
+    }
+}
+
+/// Folds children's blocks into parents': one block per key, in order of
+/// first appearance (child by child). Keys index `slot` directly.
+struct Folder {
+    stamp: Vec<u32>,
+    slot: Vec<u32>,
+}
+
+impl Folder {
+    fn new(keys: usize) -> Folder {
+        Folder {
+            stamp: vec![u32::MAX; keys],
+            slot: vec![0; keys],
+        }
+    }
+
+    fn fold(&mut self, tile: u32, children: &[&[(u32, Merge)]]) -> Vec<(u32, Merge)> {
+        let mut out: Vec<(u32, Merge)> = Vec::new();
+        for list in children {
+            for (k, m) in *list {
+                let k = *k as usize;
+                if self.stamp[k] == tile {
+                    out[self.slot[k] as usize].1.absorb(m);
+                } else {
+                    self.stamp[k] = tile;
+                    self.slot[k] = out.len() as u32;
+                    out.push((k as u32, *m));
+                }
+            }
+        }
+        out
     }
 }

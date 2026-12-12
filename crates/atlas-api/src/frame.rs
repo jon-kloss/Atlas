@@ -22,6 +22,14 @@
 //! A `u32` row count `n`, then `n` rows of 16 bytes (`id: u64`, `kind: u8`,
 //! `flags: u8`, two zero bytes, `value: f32`), then one name per row in row
 //! order, each a `u16` byte length and that many UTF-8 bytes.
+//!
+//! # `Spans` payload
+//!
+//! `count` rows (from [`SpansMeta`]) of 12 bytes each: `start: u32`,
+//! `end: u32`, `class: u8`, three zero bytes. `start` and `end` are editor
+//! offsets: UTF-16 code units from the start of the text the editor holds.
+//! Rows are sorted and do not overlap. `class` indexes
+//! [`SpansMeta::class_names`].
 
 use std::fmt;
 
@@ -36,6 +44,8 @@ pub const VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 16;
 /// Bytes per `NodeList` row, before the names.
 pub const ROW_LEN: usize = 16;
+/// Bytes per `Spans` row.
+pub const SPAN_LEN: usize = 12;
 
 /// What a frame carries. Later stories add kinds; a number is never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -45,6 +55,8 @@ pub enum FrameKind {
     Bytes = 1,
     /// Rows of nodes, described by [`NodeListMeta`].
     NodeList = 2,
+    /// Syntax highlight spans, described by [`SpansMeta`] (#140).
+    Spans = 3,
 }
 
 impl FrameKind {
@@ -52,6 +64,7 @@ impl FrameKind {
         match v {
             1 => Some(FrameKind::Bytes),
             2 => Some(FrameKind::NodeList),
+            3 => Some(FrameKind::Spans),
             _ => None,
         }
     }
@@ -76,6 +89,19 @@ pub struct NodeListMeta {
     pub value_unit: String,
 }
 
+/// Metadata of a `Spans` frame.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SpansMeta {
+    /// Rows in the payload.
+    pub count: u32,
+    /// Why there are no spans although the language has a grammar (a size
+    /// limit, deep nesting, a stopped request). `None` otherwise.
+    pub skipped: Option<String>,
+    /// Names of the classes, indexed by a row's `class` byte.
+    pub class_names: Vec<String>,
+}
+
 /// Ties a metadata type to its frame kind.
 pub trait FrameMeta: Serialize + DeserializeOwned {
     const KIND: FrameKind;
@@ -85,6 +111,9 @@ impl FrameMeta for BytesMeta {
 }
 impl FrameMeta for NodeListMeta {
     const KIND: FrameKind = FrameKind::NodeList;
+}
+impl FrameMeta for SpansMeta {
+    const KIND: FrameKind = FrameKind::Spans;
 }
 
 /// Why a frame could not be read or written. The decoder never panics.
@@ -310,6 +339,50 @@ pub fn decode_node_list(bytes: &[u8]) -> Result<(NodeListMeta, Vec<NodeRow>), Fr
     Ok((frame.meta, rows))
 }
 
+/// One row of a `Spans` frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpanRow {
+    /// Editor offset (UTF-16 units) of the first unit.
+    pub start: u32,
+    /// Editor offset just past the last unit.
+    pub end: u32,
+    pub class: u8,
+}
+
+/// Encodes a `Spans` frame; `meta.count` is set from `rows`.
+pub fn encode_spans(meta: &SpansMeta, rows: &[SpanRow]) -> Result<Vec<u8>, FrameError> {
+    let mut meta = meta.clone();
+    meta.count = u32::try_from(rows.len()).map_err(|_| FrameError::TooLarge)?;
+    let mut payload = Vec::with_capacity(rows.len() * SPAN_LEN);
+    for r in rows {
+        payload.extend_from_slice(&r.start.to_le_bytes());
+        payload.extend_from_slice(&r.end.to_le_bytes());
+        payload.extend_from_slice(&[r.class, 0, 0, 0]);
+    }
+    Frame::new(meta, payload).encode()
+}
+
+/// Decodes a `Spans` frame.
+pub fn decode_spans(bytes: &[u8]) -> Result<(SpansMeta, Vec<SpanRow>), FrameError> {
+    let frame = Frame::<SpansMeta>::decode(bytes)?;
+    let p = &frame.payload;
+    let bad = FrameError::BadPayload;
+    if (frame.meta.count as usize).checked_mul(SPAN_LEN) != Some(p.len()) {
+        return Err(bad("payload length does not match the row count"));
+    }
+    let rows = (0..frame.meta.count as usize)
+        .map(|i| {
+            let c = &p[i * SPAN_LEN..];
+            SpanRow {
+                start: u32_at(c, 0),
+                end: u32_at(c, 4),
+                class: c[8],
+            }
+        })
+        .collect();
+    Ok((frame.meta, rows))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,5 +521,35 @@ mod tests {
         let mut extra = payload;
         extra.push(0);
         assert!(decode_node_list(&rebuild(extra)).is_err());
+    }
+
+    #[test]
+    fn spans_round_trip_and_refuse_bad_payloads() {
+        let meta = SpansMeta {
+            count: 0,
+            skipped: None,
+            class_names: vec!["keyword".into(), "string".into()],
+        };
+        let rows: Vec<SpanRow> = (0..50)
+            .map(|i| SpanRow {
+                start: i * 10,
+                end: i * 10 + 3,
+                class: (i % 2) as u8,
+            })
+            .collect();
+        let bytes = encode_spans(&meta, &rows).unwrap();
+        let (m, back) = decode_spans(&bytes).unwrap();
+        assert_eq!(back, rows);
+        assert_eq!(m.count, 50);
+        assert_eq!(m.class_names, meta.class_names);
+        // A count that disagrees with the payload.
+        let wrong = SpansMeta {
+            count: 3,
+            ..meta.clone()
+        };
+        let raw = Frame::new(wrong, vec![0; 12 * 2]).encode().unwrap();
+        assert!(decode_spans(&raw).is_err());
+        let empty = encode_spans(&meta, &[]).unwrap();
+        assert_eq!(decode_spans(&empty).unwrap().1, vec![]);
     }
 }
