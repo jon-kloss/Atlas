@@ -3,15 +3,16 @@
 // against frame.fixture.json. No dependencies, and no non-erasable
 // TypeScript, so Node's test runner loads it (the ui/src/shell.ts rule).
 
-import type { BytesMeta, NodeId, NodeKind, NodeListMeta } from "./bindings.ts";
+import type { BytesMeta, NodeId, NodeKind, NodeListMeta, SpansMeta } from "./bindings.ts";
 
 export const MAGIC = [0x41, 0x54, 0x4c, 0x46]; // "ATLF"
 export const VERSION = 1;
 export const HEADER_LEN = 16;
 export const ROW_LEN = 16;
+export const SPAN_LEN = 12;
 
 /** Frame kinds, as the numbers in the header. */
-export const FrameKind = { bytes: 1, nodeList: 2 } as const;
+export const FrameKind = { bytes: 1, nodeList: 2, spans: 3 } as const;
 export type FrameKindValue = (typeof FrameKind)[keyof typeof FrameKind];
 
 // In the order of atlas_core::NodeKind's numbers.
@@ -60,7 +61,7 @@ export function decodeFrame(input: ArrayBuffer | Uint8Array): Decoded<RawFrame> 
   const version = v.getUint16(4, true);
   if (version !== VERSION) return fail(`unsupported frame version ${version}`);
   const kind = v.getUint16(6, true);
-  if (kind !== FrameKind.bytes && kind !== FrameKind.nodeList) return fail(`unknown frame kind ${kind}`);
+  if (kind !== FrameKind.bytes && kind !== FrameKind.nodeList && kind !== FrameKind.spans) return fail(`unknown frame kind ${kind}`);
   const m = v.getUint32(8, true);
   const p = v.getUint32(12, true);
   const total = HEADER_LEN + m + p; // below 2^33: exact in a double
@@ -135,6 +136,61 @@ export function decodeNodeList(input: ArrayBuffer | Uint8Array): Decoded<NodeLis
   }
   if (at !== p.length) return fail("bad payload: bytes after the last name");
   return { ok: true, value: { meta: f.value.meta as NodeListMeta, rows } };
+}
+
+export interface SpansFrame {
+  meta: SpansMeta;
+  /** Editor offsets (UTF-16 units) of each span's first unit. */
+  starts: Uint32Array;
+  /** Editor offsets just past each span's last unit. */
+  ends: Uint32Array;
+  /** Indexes into `meta.classNames`. */
+  classes: Uint8Array;
+}
+
+/**
+ * A `spans` frame as three typed arrays, no object per span. Rows are sorted
+ * and do not overlap. Never throws.
+ */
+export function decodeSpans(input: ArrayBuffer | Uint8Array): Decoded<SpansFrame> {
+  const f = decodeFrame(input);
+  if (!f.ok) return f;
+  if (f.value.kind !== FrameKind.spans) return fail("expected a spans frame");
+  const m = f.value.meta as Partial<SpansMeta> | null;
+  if (
+    typeof m !== "object" || m === null || !Number.isInteger(m.count) ||
+    (m.skipped !== null && typeof m.skipped !== "string") ||
+    !Array.isArray(m.classNames) || !m.classNames.every((n) => typeof n === "string")
+  ) {
+    return fail("bad frame metadata");
+  }
+  const p = f.value.payload;
+  const n = m.count as number;
+  if (n < 0 || n * SPAN_LEN !== p.length) return fail("bad payload: length does not match the row count");
+  const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
+  const starts = new Uint32Array(n);
+  const ends = new Uint32Array(n);
+  const classes = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const at = i * SPAN_LEN;
+    starts[i] = v.getUint32(at, true);
+    ends[i] = v.getUint32(at + 4, true);
+    classes[i] = p[at + 8];
+  }
+  return { ok: true, value: { meta: m as SpansMeta, starts, ends, classes } };
+}
+
+/** Builds a `spans` frame (tests and mocks). */
+export function encodeSpans(meta: SpansMeta, starts: ArrayLike<number>, ends: ArrayLike<number>, classes: ArrayLike<number>): Uint8Array {
+  const n = starts.length;
+  const out = new Uint8Array(n * SPAN_LEN);
+  const v = new DataView(out.buffer);
+  for (let i = 0; i < n; i++) {
+    v.setUint32(i * SPAN_LEN, starts[i], true);
+    v.setUint32(i * SPAN_LEN + 4, ends[i], true);
+    out[i * SPAN_LEN + 8] = classes[i];
+  }
+  return encodeFrame(FrameKind.spans, { count: n, skipped: meta.skipped ?? null, classNames: meta.classNames }, out);
 }
 
 /** Builds a frame. `meta` is written with `JSON.stringify`, so key order is the caller's. */
