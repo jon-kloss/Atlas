@@ -1,37 +1,10 @@
 // The test every spec imports. On top of Playwright's:
 // - console errors, page errors and failed requests fail the test;
-// - IBM Plex is served from assets/fonts so screenshots do not depend on the
-//   machine's fonts;
+// - IBM Plex is bundled with the app (#126), so screenshots do not depend on
+//   the machine's fonts; `open` waits for them to load;
 // - `shot(name)` saves a screenshot under the test's output folder for the
 //   gallery (CI uploads it) and `stable(name)` compares against a reference.
-import { readFileSync } from "node:fs";
-import { expect, test as base, type Page } from "@playwright/test";
-
-const FONT_DIR = new URL("../../assets/fonts/", import.meta.url);
-
-const FONT_CSS = `
-@font-face { font-family: "IBM Plex Sans"; src: url(/__e2e/IBMPlexSans-Regular.ttf); }
-@font-face { font-family: "IBM Plex Mono"; src: url(/__e2e/IBMPlexMono-Regular.ttf); }
-:root, body, button, input { font-family: "IBM Plex Sans", sans-serif !important; }
-code, pre, kbd { font-family: "IBM Plex Mono", monospace !important; }
-`;
-
-async function useBundledFonts(page: Page) {
-  // Same origin, so the shell's policy (default-src 'self') allows them.
-  await page.route("**/__e2e/fonts.css", (r) =>
-    r.fulfill({ contentType: "text/css", body: FONT_CSS }),
-  );
-  await page.route("**/__e2e/*.ttf", (r) => {
-    const name = new URL(r.request().url()).pathname.split("/").pop() ?? "";
-    r.fulfill({ contentType: "font/ttf", body: readFileSync(new URL(name, FONT_DIR)) });
-  });
-  await page.addInitScript(() => {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = "/__e2e/fonts.css";
-    document.addEventListener("DOMContentLoaded", () => document.head.append(link));
-  });
-}
+import { expect, test as base } from "@playwright/test";
 
 export interface Problems {
   list: string[];
@@ -59,7 +32,6 @@ export const test = base.extend<{
       page.on("response", (r) => {
         if (r.status() >= 400) problems.list.push(`HTTP ${r.status()}: ${r.url()}`);
       });
-      await useBundledFonts(page);
       await use(problems);
       expect(problems.list, "console errors and failed requests").toEqual([]);
     },
@@ -69,18 +41,6 @@ export const test = base.extend<{
     await use(async (scenario = "small") => {
       await page.goto(`/?mock=${scenario}`);
       await page.evaluate(async () => {
-        // The stylesheet is added at DOMContentLoaded: wait for it, then for
-        // both families to load.
-        const link = await new Promise<HTMLLinkElement>((resolve) => {
-          const find = () => document.querySelector<HTMLLinkElement>('link[href$="fonts.css"]');
-          const tick = () => {
-            const l = find();
-            if (l?.sheet) resolve(l);
-            else setTimeout(tick, 20);
-          };
-          tick();
-        });
-        void link;
         await Promise.all([
           document.fonts.load('14px "IBM Plex Sans"'),
           document.fonts.load('14px "IBM Plex Mono"'),
