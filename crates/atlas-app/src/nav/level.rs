@@ -162,6 +162,49 @@ mod tests {
         );
     }
 
+    /// At distances across every level boundary, the two-sided check gives
+    /// what the renderer's `ZoomState` settles on for the same view,
+    /// arriving from Systems and from Code (no minimum stay: a still
+    /// camera).
+    #[test]
+    fn both_ways_matches_zoom_state_at_every_boundary() {
+        use atlas_scene::ZoomState;
+        let levels = fixture::levels();
+        let mut cam = MapCamera::default();
+        cam.set_viewport(1600, 1000);
+        cam.target = glam::DVec2::new(147.0, -147.0);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut d = 2000.0;
+        while d > 0.5 {
+            cam.distance = d;
+            let p = levels.probe(&cam);
+            let mut from_top = ZoomState::new(ZoomLevel::Systems);
+            // ZoomState moves at most one level per update without a stay:
+            // update until it settles, as frames on a still camera do.
+            let mut from_code = ZoomState::new(ZoomLevel::Systems);
+            for _ in 0..5 {
+                from_code.update(
+                    &ZoomProbe {
+                        centre_district_px: 1e12,
+                        median_building_px: 1e12,
+                        centre_building_px: 1e12,
+                        centre_facade_px: 1e12,
+                        ..p
+                    },
+                    0.0,
+                    0.0,
+                );
+            }
+            assert_eq!(from_code.level(), ZoomLevel::Code);
+            let up = from_top.update(&p, 0.0, 0.0);
+            let down = from_code.update(&p, 0.0, 0.0);
+            assert_eq!(levels.both_ways(&cam), (up, down), "d = {d}: {p:?}");
+            seen.insert(up);
+            d *= 0.93;
+        }
+        assert_eq!(seen.len(), 5, "every level crossed: {seen:?}");
+    }
+
     #[test]
     fn settle_respects_the_floor() {
         let p = ZoomProbe {
