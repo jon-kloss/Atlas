@@ -750,7 +750,9 @@ fn open_with_live(files: usize) -> (tempfile::TempDir, PathBuf, PathBuf, Main, A
         Fake::new(files, 0),
         Arc::new(Starter(ctl.clone())),
     );
-    m.until(LIMIT, |m| m.live.iter().any(|l| l.on));
+    m.until(LIMIT, |m| {
+        m.live.iter().any(|l| l.on) && m.phase() == Some(IndexPhase::Ready)
+    });
     (tmp, root, cache, m, ctl)
 }
 
