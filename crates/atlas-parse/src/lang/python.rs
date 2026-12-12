@@ -202,10 +202,11 @@ fn note_all(e: Node<'_>, src: &[u8], file: &mut FileState) {
         let (Some(content), None) = (parts.next(), parts.next()) else {
             continue;
         };
-        // An f-string or a string with escapes is not a plain name.
-        if s.named_children(&mut s.walk())
-            .any(|p| p.kind() == "interpolation")
-        {
+        // An f-string, a byte string or a string with escapes is not a plain name.
+        let plain = text(s, src).starts_with(['"', '\''])
+            && s.named_children(&mut s.walk())
+                .all(|p| matches!(p.kind(), "string_content" | "string_start" | "string_end"));
+        if !plain {
             continue;
         }
         file.exported_names.insert(text(content, src));
