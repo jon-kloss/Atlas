@@ -14,18 +14,33 @@ fn arg(args: &[String], name: &str, default: u64) -> u64 {
     args.iter()
         .position(|a| a == name)
         .and_then(|i| args.get(i + 1))
-        .map_or(default, |v| v.parse().expect("a number"))
+        .map_or(default, |v| {
+            v.parse()
+                .unwrap_or_else(|_| usage(&format!("{name} needs a number")))
+        })
+}
+
+fn usage(why: &str) -> ! {
+    eprintln!("{why}\nusage: replay [--files N] [--commits N] [--seed S] [--window N] (N >= 1)");
+    std::process::exit(2)
+}
+
+fn positive_u32(args: &[String], name: &str, default: u64) -> u32 {
+    match u32::try_from(arg(args, name, default)) {
+        Ok(0) | Err(_) => usage(&format!("{name} must be 1 to {}", u32::MAX)),
+        Ok(n) => n,
+    }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let p = HistoryParams {
         seed: arg(&args, "--seed", 1),
-        files: arg(&args, "--files", 20_000) as u32,
-        commits: arg(&args, "--commits", 500) as u32,
+        files: positive_u32(&args, "--files", 20_000),
+        commits: positive_u32(&args, "--commits", 500),
         ..HistoryParams::default()
     };
-    let window = arg(&args, "--window", GATE_WINDOW as u64) as usize;
+    let window = positive_u32(&args, "--window", GATE_WINDOW as u64) as usize;
     println!("{}", p.describe());
 
     let t0 = Instant::now();

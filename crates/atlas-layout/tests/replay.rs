@@ -301,6 +301,22 @@ fn synthetic_histories_replay_without_refusal() {
     }
 }
 
+#[test]
+fn long_small_histories_replay_without_refusal() {
+    // Small trees and long histories: bulk adds and directory moves meet
+    // edits, removes and moves in the same commit often.
+    for seed in 1..=40 {
+        let p = HistoryParams {
+            seed,
+            files: 300,
+            commits: 2_000,
+            ..HistoryParams::default()
+        };
+        let h = synthetic_history(&p);
+        replay(&h.tree, &h.commits, 50).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+    }
+}
+
 /// Positions of every plot.
 fn snapshot(live: &LiveLayout) -> BTreeMap<NodeId, (u32, u32)> {
     live.layout()

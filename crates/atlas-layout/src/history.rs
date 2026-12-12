@@ -265,7 +265,7 @@ impl State {
                 batch.push(c);
             }
         } else if roll < 15 {
-            batch.extend(self.bulk_add(k));
+            batch.extend(self.bulk_add(k, &mut used));
         }
 
         let edits = 1 + self.rng.below(6);
@@ -279,7 +279,7 @@ impl State {
         }
         if self.rng.chance(250) {
             let module = match near {
-                Some(m) if self.rng.chance(700) => m,
+                Some(m) if self.rng.chance(700) && !self.pending.contains(&m) => m,
                 _ => self.random_module(),
             };
             for _ in 0..1 + self.rng.below(3) {
@@ -338,7 +338,7 @@ impl State {
     }
 
     /// A new module of new files, or many new files in one module.
-    fn bulk_add(&mut self, k: i64) -> Vec<Change> {
+    fn bulk_add(&mut self, k: i64, used: &mut BTreeSet<NodeId>) -> Vec<Change> {
         if self.rng.chance(500) {
             let district = self.random_district();
             let id = self.new_module(district);
@@ -346,6 +346,7 @@ impl State {
             for _ in 0..10 + self.rng.below(51) {
                 let (fid, st) = self.new_file(id, k);
                 self.insert_file(fid, st);
+                used.insert(fid);
                 c.files.push(self.file_in(fid));
             }
             vec![Change::AddContainer(c, district)]
@@ -355,6 +356,7 @@ impl State {
                 .map(|_| {
                     let (id, st) = self.new_file(module, k);
                     self.insert_file(id, st);
+                    used.insert(id);
                     Change::Add(self.file_in(id), module)
                 })
                 .collect()
@@ -467,7 +469,7 @@ pub fn synthetic_history(p: &HistoryParams) -> SyntheticHistory {
                 break;
             }
             let mid = st.new_module(did);
-            let n = 1 + st.rng.below(u64::from(2 * p.files_per_module - 1)) as u32;
+            let n = 1 + st.rng.below(2 * u64::from(p.files_per_module) - 1) as u32;
             for _ in 0..n.min(p.files - placed) {
                 let (id, mut f) = st.new_file(mid, 0);
                 f.first_commit = -1 - st.rng.below(1000) as i64;

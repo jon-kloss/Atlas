@@ -29,11 +29,13 @@
 //! to exactly one container) over the area of the city rectangle. Borders
 //! are not free.
 //!
-//! Memory and time are proportional to the changes, not to the files: the
-//! positions at the window start are kept as a map advanced by the deltas of
-//! the commits that leave the window, and the set of files whose position
-//! differs between the window start and now is kept up to date as each
-//! delta arrives. Only the last `w` deltas are stored.
+//! The window count costs time proportional to the changes, not to the
+//! files: the positions at the window start (one entry per plot) are kept as
+//! a map advanced by the deltas of the commits that leave the window, and
+//! the set of files whose position differs between the window start and now
+//! is kept up to date as each delta arrives. Only the last `w` deltas are
+//! stored. Wasted area is recounted after every commit by scanning each
+//! container's row counts, which grows with the size of the city.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -200,6 +202,8 @@ impl fmt::Display for ReplayReport {
             None => "no full window",
         };
         let wasted = |w: Wasted| format!("{} at commit {}", w.share, w.commit);
+        let over_label = format!("windows at or over {GATE_PERCENT}%");
+        let gate_label = format!("gate (< {GATE_PERCENT}% in every window)");
         let rows: Vec<(&str, String)> = vec![
             ("commits", self.commits.to_string()),
             ("window", format!("{} commits", self.window)),
@@ -209,12 +213,9 @@ impl fmt::Display for ReplayReport {
             ),
             ("windows", self.windows.to_string()),
             ("max share moved", window(self.worst)),
+            (&over_label, self.windows_over_budget.to_string()),
             (
-                "windows at or over 2%",
-                self.windows_over_budget.to_string(),
-            ),
-            (
-                "gate (< 2% in every window)",
+                &gate_label,
                 format!("{pass} (indicator, not a gate result)"),
             ),
             (
