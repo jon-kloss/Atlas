@@ -1,0 +1,277 @@
+{
+  "default": {
+    "seq": 0,
+    "repo": null,
+    "index": {
+      "phase": "noRepo",
+      "stage": null,
+      "done": 0,
+      "total": null,
+      "parseProblems": 0,
+      "error": null
+    },
+    "selection": null,
+    "hover": null,
+    "location": {
+      "level": "systems",
+      "unit": null,
+      "module": null,
+      "file": null,
+      "symbol": null
+    },
+    "camera": {
+      "centre": [
+        0.0,
+        0.0
+      ],
+      "heading": 0.0,
+      "tilt": 0.0,
+      "frame": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ]
+    },
+    "lens": "structure",
+    "mode": "3d",
+    "theme": "night",
+    "lowPower": false
+  },
+  "snapshot": {
+    "seq": 1,
+    "repo": null,
+    "index": {
+      "phase": "noRepo",
+      "stage": null,
+      "done": 0,
+      "total": null,
+      "parseProblems": 0,
+      "error": null
+    },
+    "selection": null,
+    "hover": null,
+    "location": {
+      "level": "systems",
+      "unit": null,
+      "module": null,
+      "file": null,
+      "symbol": null
+    },
+    "camera": {
+      "centre": [
+        0.0,
+        0.0
+      ],
+      "heading": 0.0,
+      "tilt": 0.0,
+      "frame": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ]
+    },
+    "lens": "size",
+    "mode": "3d",
+    "theme": "night",
+    "lowPower": false
+  },
+  "envelopes": [
+    {
+      "seq": 2,
+      "event": {
+        "type": "hello",
+        "seq": 1
+      }
+    },
+    {
+      "seq": 3,
+      "event": {
+        "type": "selectionChanged",
+        "selection": {
+          "id": "000000000000002a",
+          "kind": "file",
+          "name": "file42.rs",
+          "path": "src/file42.rs"
+        }
+      }
+    },
+    {
+      "seq": 4,
+      "event": {
+        "type": "modeChanged",
+        "mode": "2d"
+      }
+    },
+    {
+      "seq": 5,
+      "event": {
+        "type": "cameraChanged",
+        "camera": {
+          "centre": [
+            12.5,
+            -3.0
+          ],
+          "heading": 0.5,
+          "tilt": 0.25,
+          "frame": [
+            [
+              0.0,
+              0.0
+            ],
+            [
+              25.0,
+              0.0
+            ],
+            [
+              25.0,
+              -6.0
+            ],
+            [
+              0.0,
+              -6.0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "seq": 6,
+      "event": {
+        "type": "hoverChanged",
+        "hover": {
+          "id": "0000000000000009",
+          "kind": "file",
+          "name": "file9.rs",
+          "path": "src/file9.rs"
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "event": {
+        "type": "lowPowerChanged",
+        "lowPower": true
+      }
+    },
+    {
+      "seq": 8,
+      "event": {
+        "type": "themeChanged",
+        "theme": "blueprint"
+      }
+    },
+    {
+      "seq": 9,
+      "event": {
+        "type": "lensChanged",
+        "lens": "structure"
+      }
+    },
+    {
+      "seq": 10,
+      "event": {
+        "type": "selectionChanged",
+        "selection": null
+      }
+    },
+    {
+      "seq": 11,
+      "event": {
+        "type": "selectionChanged",
+        "selection": {
+          "id": "000000000000002b",
+          "kind": "file",
+          "name": "file43.rs",
+          "path": "src/file43.rs"
+        }
+      }
+    }
+  ],
+  "final": {
+    "seq": 11,
+    "repo": null,
+    "index": {
+      "phase": "noRepo",
+      "stage": null,
+      "done": 0,
+      "total": null,
+      "parseProblems": 0,
+      "error": null
+    },
+    "selection": {
+      "id": "000000000000002b",
+      "kind": "file",
+      "name": "file43.rs",
+      "path": "src/file43.rs"
+    },
+    "hover": {
+      "id": "0000000000000009",
+      "kind": "file",
+      "name": "file9.rs",
+      "path": "src/file9.rs"
+    },
+    "location": {
+      "level": "systems",
+      "unit": null,
+      "module": null,
+      "file": null,
+      "symbol": null
+    },
+    "camera": {
+      "centre": [
+        12.5,
+        -3.0
+      ],
+      "heading": 0.5,
+      "tilt": 0.25,
+      "frame": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          25.0,
+          0.0
+        ],
+        [
+          25.0,
+          -6.0
+        ],
+        [
+          0.0,
+          -6.0
+        ]
+      ]
+    },
+    "lens": "structure",
+    "mode": "2d",
+    "theme": "blueprint",
+    "lowPower": true
+  }
+}

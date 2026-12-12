@@ -74,6 +74,13 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+mod state;
+
+pub use state::{
+    CameraSummary, IndexError, IndexPhase, IndexStage, IndexState, LensId, Location, MapMode,
+    RepoInfo, Snapshot, Theme, ZoomLevel,
+};
+
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
 ///
 /// The 64-bit id cannot be a JavaScript number, so the API carries it as a
@@ -214,18 +221,11 @@ impl fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-/// The state the interface mirrors (SDD 18.8: Rust is the source of truth).
-/// `seq` is the sequence number of the last event already reflected in it:
-/// the page drops any event whose `seq` is at or below it. Fields arrive
-/// with #124.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct Snapshot {
-    pub seq: u32,
-}
-
 /// Every event Rust sends to the interface. Tagged by `type` on the wire.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// Every variant but `hello` carries the new value of exactly one
+/// [`Snapshot`] field ([`Snapshot::apply`]) and is sent only when that value
+/// changed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -234,7 +234,41 @@ pub struct Snapshot {
 pub enum ApiEvent {
     /// Sent once to a webview right after it subscribes. `seq` is the
     /// sequence number of the snapshot `subscribe` returned.
-    Hello { seq: u32 },
+    Hello {
+        seq: u32,
+    },
+    RepoChanged {
+        repo: Option<RepoInfo>,
+    },
+    IndexChanged {
+        index: IndexState,
+    },
+    SelectionChanged {
+        selection: Option<NodeRef>,
+    },
+    HoverChanged {
+        hover: Option<NodeRef>,
+    },
+    /// Boxed: five node references would make every event that large.
+    LocationChanged {
+        location: Box<Location>,
+    },
+    /// At most 30 a second, and none while the camera is still.
+    CameraChanged {
+        camera: CameraSummary,
+    },
+    LensChanged {
+        lens: LensId,
+    },
+    ModeChanged {
+        mode: MapMode,
+    },
+    ThemeChanged {
+        theme: Theme,
+    },
+    LowPowerChanged {
+        low_power: bool,
+    },
 }
 
 /// One event on a webview's stream. `seq` comes from one counter for the
@@ -242,7 +276,7 @@ pub enum ApiEvent {
 /// rising `seq` order. It can skip numbers (another webview's `hello` takes
 /// one), so a gap is not a lost event. `u32` is a safe JavaScript number and does
 /// not run out in any real session.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Envelope {
     pub seq: u32,
@@ -253,9 +287,20 @@ pub struct Envelope {
 /// commands; the snapshot viewer will implement it in WebAssembly. One
 /// method per command; transport-only commands (`subscribe`, which takes a
 /// Tauri channel) live in the app.
+///
+/// The commands that set state return once the state has changed; the
+/// change reaches the interface as an event, never as the reply.
 pub trait Backend: Send + Sync {
     /// The current state the interface mirrors.
     fn get_snapshot(&self) -> Result<Snapshot, ApiError>;
+    /// Selects a node. Fails with `notFound` for an id the open repository
+    /// does not have, and `noRepository` when none is open.
+    fn select(&self, id: NodeId) -> Result<(), ApiError>;
+    /// Clears the selection.
+    fn clear_selection(&self) -> Result<(), ApiError>;
+    fn set_lens(&self, lens: LensId) -> Result<(), ApiError>;
+    fn set_mode(&self, mode: MapMode) -> Result<(), ApiError>;
+    fn set_theme(&self, theme: Theme) -> Result<(), ApiError>;
 }
 
 #[cfg(test)]

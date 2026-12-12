@@ -3,12 +3,12 @@
 
 use std::ops::Range;
 
-use atlas_scene::Shape;
+use atlas_scene::{BatchFade, Shape};
 use glam::DVec3;
 
 use super::Renderer;
 use super::buffers::{BufferId, lookup};
-use super::passes::scene::Drawn;
+use super::passes::scene::{Animated, Drawn};
 use super::passes::text::TextPass;
 use super::target::{AcquiredSurface, PresentFrame};
 use crate::camera::MapCamera;
@@ -24,12 +24,18 @@ use crate::camera::MapCamera;
 /// `shape` picks the mesh a building batch is drawn with (one instanced draw
 /// per shape, SDD 18.5); ghosts also take their own pipeline. Block and
 /// plate batches ignore it and draw boxes.
+///
+/// `fade` is the cross-fade side (#112): a fading batch is drawn with an
+/// ordered-dither discard so that the incoming and outgoing forms of a tile
+/// share its pixels; [`BatchFade::Solid`] draws every pixel and keeps early
+/// depth testing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuildingBatch {
     pub buffer: BufferId,
     pub origin: DVec3,
     pub instances: Range<u32>,
     pub shape: Shape,
+    pub fade: BatchFade,
 }
 
 /// Why a frame was not drawn.
@@ -230,8 +236,12 @@ impl Renderer {
             &self.queue,
             view_proj,
             camera.distance,
-            self.lens_blend,
-            self.floors_factor,
+            Animated {
+                lens_blend: self.lens_blend,
+                floors_factor: self.floors_factor,
+                flat: self.flat,
+                lift_scale: super::passes::scene::lift_scale(camera),
+            },
             self.encode_srgb,
             &self.theme,
         );

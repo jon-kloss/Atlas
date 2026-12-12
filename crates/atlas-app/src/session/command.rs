@@ -1,0 +1,69 @@
+//! Commands from the async runtime to the main thread (#124, SDD 18.6).
+//!
+//! A command wrapper runs on the blocking pool: it queues a
+//! [`SessionCommand`] with a reply slot, wakes the event loop and waits for
+//! the main thread's answer. The main thread drains the queue at the start
+//! of a frame ([`super::Session::drain`]) and never waits on it.
+
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::time::Duration;
+
+use atlas_api::{ApiError, ErrorCode, LensId, MapMode, NodeId, Theme};
+
+/// What the interface asks of the main thread.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionCommand {
+    Select(NodeId),
+    ClearSelection,
+    SetLens(LensId),
+    SetMode(MapMode),
+    SetTheme(Theme),
+}
+
+/// A command and where its answer goes.
+pub(super) type Pending = (SessionCommand, SyncSender<Result<(), ApiError>>);
+
+/// How long a command waits for the main thread before it reports `busy`.
+/// The main thread answers within a frame or two; this only bounds a hang.
+pub const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Wakes the event loop so the main thread drains the queue.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// The async runtime's end of the queue, kept in Tauri's state. Cheap to
+/// clone.
+#[derive(Clone)]
+pub struct SessionHandle {
+    tx: Sender<Pending>,
+    wake: Waker,
+}
+
+impl SessionHandle {
+    /// A handle and the receiver for the main thread. `wake` is called after
+    /// each command is queued.
+    pub fn new(wake: Waker) -> (SessionHandle, Receiver<Pending>) {
+        let (tx, rx) = mpsc::channel();
+        (SessionHandle { tx, wake }, rx)
+    }
+
+    /// Queues `command`, wakes the main thread and waits for its answer.
+    /// Blocks: call it from the blocking pool, never from the main thread.
+    pub fn call(&self, command: SessionCommand) -> Result<(), ApiError> {
+        let (reply, answer) = mpsc::sync_channel(1);
+        self.tx.send((command, reply)).map_err(|_| gone())?;
+        (self.wake)();
+        match answer.recv_timeout(REPLY_TIMEOUT) {
+            Ok(result) => result,
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(ApiError::new(
+                ErrorCode::Busy,
+                "the map did not answer in time; the command may still apply",
+            )),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(gone()),
+        }
+    }
+}
+
+fn gone() -> ApiError {
+    ApiError::new(ErrorCode::Internal, "the map has stopped")
+}

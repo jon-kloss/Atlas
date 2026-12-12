@@ -7,8 +7,8 @@
 //! `ATLAS_REQUIRE_ADAPTER=1` is set.
 
 use atlas_render::{
-    BuildingBatch, BuildingInstance, MapCamera, NIGHT_GROUND_SRGB, PhysicalSize, RenderError,
-    RenderTarget, Renderer, RendererOptions, Shape, pack_rgba,
+    BatchFade, BuildingBatch, BuildingInstance, MapCamera, NIGHT_GROUND_SRGB, PhysicalSize,
+    RenderError, RenderTarget, Renderer, RendererOptions, Shape, pack_rgba,
 };
 mod common;
 
@@ -113,6 +113,7 @@ fn shoot(r: &mut Renderer, shape: Shape, height: f32, camera: MapCamera) -> Shot
         origin: world(0.0, 0.0, 0.0),
         instances: 0..1,
         shape,
+        fade: BatchFade::Solid,
     };
     let stats = r.render(&camera, &[batch]);
     assert_eq!(stats.skipped, None);

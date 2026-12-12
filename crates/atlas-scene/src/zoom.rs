@@ -191,7 +191,8 @@ pub const MEDIAN_BUILDING_PX: f64 = 28.0;
 /// Files to Symbols: the building nearest the centre is wider than this, px.
 pub const CENTRE_BUILDING_PX: f64 = 240.0;
 /// Symbols to Code: that building's facade is taller than this share of the
-/// view's height.
+/// view's height. In an orthographic (2D) view, where no facade shows, its
+/// drawn width is measured against the same share instead.
 pub const FACADE_SHARE: f64 = 0.7;
 /// A level is left for the coarser one only below this share of the
 /// threshold that led to it (SDD 4.2: 10% hysteresis).
@@ -210,7 +211,7 @@ pub struct ZoomProbe {
     /// Drawn width of the building nearest the screen centre, px.
     pub centre_building_px: f64,
     /// Height on screen of that building's facade at its current lens
-    /// height, px.
+    /// height, px; in an orthographic view its drawn width instead.
     pub centre_facade_px: f64,
     /// The view's shorter side, px.
     pub view_short_px: f64,
@@ -327,6 +328,21 @@ impl ZoomState {
             self.changed_at = Some(now_ms);
         }
         z
+    }
+}
+
+impl ZoomState {
+    /// When a switch that `probe` asks for but the minimum stay holds back
+    /// becomes possible, ms; `None` when no switch is due or none is held.
+    /// A render loop that stops drawing on a still camera keeps going until
+    /// then, so the level does not stay stale until the next input.
+    #[must_use]
+    pub fn held_until(&self, probe: &ZoomProbe, min_dwell_ms: f64) -> Option<f64> {
+        let changed = self.changed_at?;
+        if min_dwell_ms <= 0.0 || next_level(self.level, probe).max(self.floor) == self.level {
+            return None;
+        }
+        Some(changed + min_dwell_ms)
     }
 }
 
@@ -458,7 +474,8 @@ fn building_centre(scene: &SceneData, node: u32, shape: Shape, idx: u32) -> [f64
 ///   segment `height(shape, index)` tall, the building's current lens
 ///   height (the caller knows which lens set is shown), measured at its
 ///   middle and shortened by the sine of the angle between the line of
-///   sight and the vertical.
+///   sight and the vertical. In an orthographic (2D) view no facade shows,
+///   and the building's drawn width stands in for it.
 /// - The median building in view is taken over the buildings of the tiles
 ///   in `sel`'s cut, whether drawn individually or inside merged blocks: at
 ///   most [`MEDIAN_SAMPLES`], chosen by a fixed stride, so the cost does not
@@ -519,12 +536,14 @@ pub fn probe(
         // the sine of the angle between the line of sight and the vertical.
         let mid = [at[0], at[1], h * 0.5];
         let d = view.distance_to(mid);
-        let cos = if d > 0.0 {
-            ((mid[2] - view.eye[2]) / d).abs().min(1.0)
+        let cos = view.sight_cos(mid);
+        out.centre_facade_px = if view.is_orthographic() {
+            // The 2D map (#115): facades are not seen from straight above,
+            // so the building's width on screen stands in for its facade.
+            out.centre_building_px
         } else {
-            0.0
+            h * (1.0 - cos * cos).sqrt() * view.px_per_cell(d)
         };
-        out.centre_facade_px = h * (1.0 - cos * cos).sqrt() * view.px_per_cell(d);
     }
     out
 }
