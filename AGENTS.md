@@ -97,7 +97,8 @@ Whoever adds or changes a command updates this table in the same pull request.
 | Linux layering prototype | `cargo run --release -p atlas-app --example linux_layering -- [--secs N --resize-at N --capture-at N --out DIR --docked\|--no-webview]` (Linux only; run scripts and steps in `docs/research/linux-layering.md` section 5) | yes |
 | Web map module (wasm) | `cargo install wasm-bindgen-cli --version 0.2.130 --locked` once, then `pnpm --dir ui webmap:wasm` (builds `atlas-web` for wasm32 into `ui/public/webmap/`, not committed) | yes |
 | Web map in the webview | `pnpm --dir ui dev`, then `cargo run --release -p atlas-app -- --webmap` or `-- --bench webmap-frame --host-label <label> [--out <dir>] [--buildings N --seed S --frames N --size WxH]`; steps in `docs/reports/m0/webmap.md` | yes |
-| WebAssembly build check | `cargo build --target wasm32-unknown-unknown -p atlas-core -p atlas-graph -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web` | yes |
+| WebAssembly build check | `cargo build --target wasm32-unknown-unknown -p atlas-core -p atlas-graph -p atlas-layout -p atlas-scene -p atlas-render -p atlas-web -p atlas-api` | yes |
+| Regenerate API bindings | `cargo run -p atlas-app --example export-bindings` (writes `ui/src/api/bindings.ts`; the `atlas-app` test `tests/bindings.rs` fails while it is stale) | yes |
 
 ## Conventions
 
