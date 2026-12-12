@@ -152,6 +152,12 @@ pub struct Filter {
     git_dirs: Vec<PathBuf>,
     /// Folder (absolute) to its `.gitignore`, `None` if it has none.
     ignores: HashMap<PathBuf, Option<Gitignore>>,
+    /// Whether "created, then gone" inside a window can be taken to mean a
+    /// file that never mattered. macOS FSEvents keeps old flags on later
+    /// events (a file created minutes ago and removed now reports both), so
+    /// there a gone path is always reported removed; a removal of a path the
+    /// index never had is harmless.
+    pub trust_create: bool,
 }
 
 /// Where an absolute path sits.
@@ -175,6 +181,7 @@ impl Filter {
             roots,
             git_dirs: Vec::new(),
             ignores: HashMap::new(),
+            trust_create: !cfg!(target_os = "macos"),
         };
         f.git_dirs = f.find_git_dirs();
         f
@@ -467,7 +474,9 @@ impl Window {
                 }
                 None => {
                     // Created and gone again inside the window: nothing.
-                    if !t.first_create && !filter.is_excluded(&rel, t.dir_hint) {
+                    if !(t.first_create && filter.trust_create)
+                        && !filter.is_excluded(&rel, t.dir_hint)
+                    {
                         removed.insert(rp);
                     }
                 }
@@ -704,7 +713,9 @@ mod tests {
         cfg.index.ignore = ignore.iter().map(|s| s.to_string()).collect();
         let skip: Vec<String> = skip.iter().map(|s| s.to_string()).collect();
         let (rules, _) = WalkRules::new(Path::new(ROOT), &skip, &cfg);
-        Filter::new(Path::new(ROOT), Arc::new(rules))
+        let mut f = Filter::new(Path::new(ROOT), Arc::new(rules));
+        f.trust_create = true; // the table is about exact events
+        f
     }
 
     fn ev(kind: EventKind, paths: &[&str]) -> Raw {
