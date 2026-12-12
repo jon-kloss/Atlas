@@ -57,6 +57,13 @@ struct Cli {
     /// Frames per pass over the camera path (`frame`). Default 3600.
     #[arg(long, value_parser = parse_frames)]
     frames: Option<u32>,
+    /// Worker threads of run A (`layout-determinism`). Default 1.
+    #[arg(long)]
+    threads_a: Option<usize>,
+    /// Worker threads of run B (`layout-determinism`). Default: cores minus
+    /// one, at least 2.
+    #[arg(long)]
+    threads_b: Option<usize>,
     /// Commits to replay, ending at HEAD (`layout-replay`). Default 500.
     #[arg(long)]
     commits: Option<usize>,
@@ -106,6 +113,8 @@ fn run() -> Result<()> {
         size: cli.size,
         mode: cli.mode,
         frames: cli.frames,
+        threads_a: cli.threads_a,
+        threads_b: cli.threads_b,
         commits: cli.commits,
         window: cli.window,
         quality: cli.quality,
@@ -142,6 +151,9 @@ fn run() -> Result<()> {
         }
     }
     println!("wrote {}", path.display());
+    if suite.failed(&report) {
+        bail!("{}: the check failed; see the report", suite.name());
+    }
     Ok(())
 }
 
