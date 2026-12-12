@@ -16,10 +16,17 @@ struct Globals {
     params: vec4<f32>,
     // Linear ground colour.
     ground: vec4<f32>,
+    // The theme (`Theme` in `theme.rs`). x: style (0 Night glass, 1
+    // Blueprint ink), y: outline width in physical pixels, z: glass, w: rim.
+    style: vec4<f32>,
+    // x: ambient, y: fill lift.
+    look: vec4<f32>,
+    // Linear ink colour of Blueprint outlines.
+    ink: vec4<f32>,
 };
 
 struct Draw {
-    // Batch origin minus camera eye, cells.
+    // xyz: batch origin minus camera eye, cells. w: 1 for a plate draw.
     offset: vec4<f32>,
 };
 
@@ -79,13 +86,26 @@ struct BuildingIn {
     @location(10) flags: u32,
 };
 
+// Fragment `mode` bits.
+const MODE_TOP: u32 = 1u;
+const MODE_HATCHED: u32 = 2u;
+const MODE_PLATE: u32 = 4u;
+// Bits 3 to 5: the building shape (`Shape` in atlas-scene), 0 for blocks.
+const MODE_SHAPE_SHIFT: u32 = 3u;
+const SHAPE_HALL: u32 = 2u;
+const SHAPE_DRUM: u32 = 4u;
+
+// A face border is at most this fraction of the face's size on screen, so
+// small, far buildings do not turn into solid outline.
+const EDGE_MAX_FRACTION: f32 = 0.2;
+
 struct BuildingOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) rel_pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
     @location(3) uv: vec2<f32>,
-    // Bit 0: top face. Bit 1: hatched roof.
+    // `MODE_*` bits.
     @location(4) @interpolate(flat, either) mode: u32,
 };
 
@@ -118,9 +138,9 @@ fn vs_building(v: BuildingIn) -> BuildingOut {
     out.normal = normal;
     out.color = mix(ca, cb, blend);
     out.uv = v.uv;
-    var mode = v.face & FACE_TOP;
+    var mode = (v.face & FACE_TOP) | ((v.flags & 7u) << MODE_SHAPE_SHIFT);
     if ((v.flags & FLAG_HATCHED_ROOF) != 0u) {
-        mode |= 2u;
+        mode |= MODE_HATCHED;
     }
     out.mode = mode;
     return out;
@@ -129,6 +149,8 @@ fn vs_building(v: BuildingIn) -> BuildingOut {
 struct BlockIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) face: u32,
     @location(4) local_xy: vec2<f32>,
     @location(5) size: vec2<f32>,
     @location(6) height_a: f32,
@@ -153,17 +175,90 @@ fn vs_block(v: BlockIn) -> BuildingOut {
     out.rel_pos = rel;
     out.normal = v.normal;
     out.color = mix(ca, cb, blend);
-    out.uv = vec2<f32>(0.0);
-    out.mode = 0u;
+    out.uv = v.uv;
+    var mode = v.face & FACE_TOP;
+    if (draw.offset.w > 0.5) {
+        mode |= MODE_PLATE;
+    }
+    out.mode = mode;
     return out;
 }
 
-fn shade(color: vec3<f32>, normal: vec3<f32>, rel_pos: vec3<f32>) -> vec3<f32> {
+// How much of a pixel lies on a face border, 0 inside to 1 on the border,
+// for a border `width_px` physical pixels wide at any zoom, smoothed over one
+// pixel. `px` is the uv change per pixel and `r`, `pr` the distance from the
+// uv centre and its change per pixel (derivatives are taken by the caller in
+// uniform control flow).
+//
+// Most faces span uv 0 to 1, so the border is where uv reaches 0 or 1. A
+// drum's side strip runs u once around the drum, so only its top and bottom
+// (v) are borders, and its round roof's border is the rim (r = 0.5). A hall's
+// roof slopes meet at the ridge, v = 0.5, which is a border too.
+fn edge_cover(uv: vec2<f32>, px: vec2<f32>, r: f32, pr: f32, mode: u32, width_px: f32) -> f32 {
+    let shape = (mode >> MODE_SHAPE_SHIFT) & 7u;
+    let top = (mode & MODE_TOP) != 0u;
+    let to_edge = min(uv, vec2<f32>(1.0) - uv) / px;
+    var d = min(to_edge.x, to_edge.y);
+    // The face's size on screen, pixels.
+    var size = min(1.0 / px.x, 1.0 / px.y);
+    if (shape == SHAPE_DRUM) {
+        if (top) {
+            d = (0.5 - r) / pr;
+            size = 1.0 / pr;
+        } else {
+            d = to_edge.y;
+            size = 1.0 / px.y;
+        }
+    } else if (shape == SHAPE_HALL && top) {
+        d = min(d, abs(uv.y - 0.5) / px.y);
+    }
+    let width = min(width_px, EDGE_MAX_FRACTION * size);
+    // Fades out on faces too small for a border of a pixel.
+    let fade = clamp(2.0 * width - 1.0, 0.0, 1.0);
+    return fade * (1.0 - smoothstep(width - 0.5, width + 0.5, d));
+}
+
+fn luminance(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+// Night: dark glass in the lens colour, lit by the sun with an ambient floor,
+// a rim term towards grazing angles, and face borders glowing in the full
+// lens colour, strongest along the roof line. Plates: the unit colour at low
+// saturation, no glow.
+fn shade_glass(color: vec3<f32>, normal: vec3<f32>, rel_pos: vec3<f32>, mode: u32, edge: f32) -> vec3<f32> {
+    let glass = globals.style.z;
+    let rim_strength = globals.style.w;
+    let ambient = globals.look.x;
     let n = normalize(normal);
     let to_eye = normalize(-rel_pos);
     let lambert = max(dot(n, globals.light_dir.xyz), 0.0);
+    let light = ambient + (1.0 - ambient) * lambert;
+    if ((mode & MODE_PLATE) != 0u) {
+        let grey = vec3<f32>(luminance(color));
+        return mix(grey, color, 0.4) * glass * light;
+    }
     let rim = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
-    return color * (0.3 + 0.7 * lambert) + color * rim * 0.5;
+    let body = color * glass * light + color * rim * rim_strength;
+    var glow = 0.6 * edge;
+    if ((mode & MODE_TOP) != 0u) {
+        glow = edge;
+    }
+    return mix(body, color, glow);
+}
+
+// Blueprint: a flat fill, the lens colour lifted towards white, sides a
+// shade darker than roofs, and ink outlines on every face border. Plates:
+// the ground with a thin outline in the unit colour.
+fn shade_ink(color: vec3<f32>, mode: u32, edge: f32) -> vec3<f32> {
+    if ((mode & MODE_PLATE) != 0u) {
+        return mix(globals.ground.rgb, color, edge);
+    }
+    var fill = mix(color, vec3<f32>(1.0), globals.look.y);
+    if ((mode & MODE_TOP) == 0u) {
+        fill *= globals.look.x;
+    }
+    return mix(fill, globals.ink.rgb, edge);
 }
 
 @fragment
@@ -172,13 +267,20 @@ fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
     // Derivatives are taken in uniform control flow, before any branch.
     let t = (in.uv.x + in.uv.y) * HATCH_STRIPES;
     let aa = max(fwidth(t), 1e-4);
-    if (in.mode == 3u) {
+    let px = max(fwidth(in.uv), vec2<f32>(1e-6));
+    let r = length(in.uv - vec2<f32>(0.5));
+    let pr = max(fwidth(r), 1e-6);
+    let edge = edge_cover(in.uv, px, r, pr, in.mode, globals.style.y);
+    if ((in.mode & (MODE_TOP | MODE_HATCHED)) == (MODE_TOP | MODE_HATCHED)) {
         // Diagonal stripes: a triangle wave, edges smoothed over one pixel.
         let d = abs(fract(t) - 0.5) - 0.25;
         let light = smoothstep(-0.5 * aa, 0.5 * aa, d);
         color = mix(color * HATCH_DARK, color, light);
     }
-    return output(shade(color, in.normal, in.rel_pos));
+    if (globals.style.x > 0.5) {
+        return output(shade_ink(color, in.mode, edge));
+    }
+    return output(shade_glass(color, in.normal, in.rel_pos, in.mode, edge));
 }
 
 // Ghost: only the edges of each face are drawn; the inside is discarded so

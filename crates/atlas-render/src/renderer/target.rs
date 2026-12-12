@@ -20,6 +20,10 @@ pub enum RenderTarget {
     /// A texture of the requested size, read back with
     /// [`Renderer::read_pixels`].
     Offscreen,
+    /// Like [`RenderTarget::Offscreen`], but a texture with no sRGB view, so
+    /// the shader encodes sRGB itself, as it does on window surfaces that
+    /// offer none. For tests of that path.
+    OffscreenNoSrgbView,
     /// A canvas in a web page (WebAssembly only). The renderer draws through
     /// WebGPU where the browser offers a working adapter and through WebGL2
     /// otherwise; [`Renderer::adapter_info`] says which (`backend`).
@@ -32,6 +36,7 @@ impl fmt::Debug for RenderTarget {
         match self {
             Self::Window(w) => f.debug_tuple("Window").field(w).finish(),
             Self::Offscreen => f.write_str("Offscreen"),
+            Self::OffscreenNoSrgbView => f.write_str("OffscreenNoSrgbView"),
             #[cfg(target_arch = "wasm32")]
             Self::Canvas(_) => f.write_str("Canvas"),
         }
@@ -59,6 +64,8 @@ impl SurfaceSource {
 
 pub(super) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub(super) const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// The offscreen format of [`RenderTarget::OffscreenNoSrgbView`].
+pub(super) const OFFSCREEN_UNORM_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// The surface format, the view format pipelines render into, and whether the
 /// shader must encode sRGB itself.
@@ -192,6 +199,7 @@ pub(super) enum Target {
     Offscreen {
         texture: wgpu::Texture,
         view: wgpu::TextureView,
+        format: wgpu::TextureFormat,
     },
 }
 
@@ -224,8 +232,12 @@ impl Renderer {
                     surface.configure(&self.device, config);
                 }
             }
-            Target::Offscreen { texture, view } => {
-                (*texture, *view) = create_offscreen(&self.device, size);
+            Target::Offscreen {
+                texture,
+                view,
+                format,
+            } => {
+                (*texture, *view) = create_offscreen(&self.device, size, *format);
             }
         }
     }
@@ -477,6 +489,7 @@ pub(super) fn create_depth(device: &wgpu::Device, size: PhysicalSize) -> wgpu::T
 pub(super) fn create_offscreen(
     device: &wgpu::Device,
     size: PhysicalSize,
+    format: wgpu::TextureFormat,
 ) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("offscreen colour"),
@@ -488,7 +501,7 @@ pub(super) fn create_offscreen(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: OFFSCREEN_FORMAT,
+        format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
         texture_binding_view_dimension: None,

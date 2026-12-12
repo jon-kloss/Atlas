@@ -15,7 +15,8 @@
 //! move, Q and E to rotate, R and F to tilt, + and - to zoom, Home or middle
 //! click to fit everything (zoom stays between street level and twice the
 //! fit distance), L to switch lens (Size: a height ramp; then Structure:
-//! unit colours; and back), Esc to quit. The city is built by the scene
+//! unit colours; and back), T to switch theme (Night, then Blueprint, and
+//! back; #108), Esc to quit. The city is built by the scene
 //! worker and drawn through [`MapRenderer`]; a lens switch is a worker
 //! message whose diffs the map applies between frames (#106).
 //!
@@ -58,6 +59,8 @@ struct State {
     source: SceneSource,
     /// The lens the next L switches to.
     next_lens: LensId,
+    /// The lens shown, `None` for the city's own heights and unit colours.
+    shown_lens: Option<LensId>,
     camera: MapCamera,
     bounds: (DVec2, DVec2),
     limits: ZoomLimits,
@@ -117,18 +120,35 @@ impl State {
                 "-" | "_" => self.limits.zoom_about(&mut self.camera, centre, 1.25),
                 "l" | "L" => {
                     let lens = self.lens(self.next_lens);
+                    self.shown_lens = Some(self.next_lens);
                     self.next_lens = match self.next_lens {
                         LensId::Size => LensId::Structure,
                         LensId::Structure => LensId::Size,
                     };
                     self.send(SceneMsg::Lens(lens));
                 }
+                "t" | "T" => self.toggle_theme(),
                 _ => return false,
             },
             _ => return false,
         }
         self.limits.apply(&mut self.camera);
         true
+    }
+
+    /// Switches between Night and Blueprint. The renderer only rewrites its
+    /// uniforms; the Size lens (sequential colours) is recoloured by asking
+    /// the worker for a lens set in the new theme's ramp. Unit colours are
+    /// the same in both themes.
+    fn toggle_theme(&mut self) {
+        let theme = self.map.renderer().theme().id.toggled().theme();
+        self.map.renderer_mut().set_theme(&theme);
+        self.worker.set_ramps(theme.ramps());
+        if self.shown_lens == Some(LensId::Size) {
+            let lens = self.lens(LensId::Size);
+            self.send(SceneMsg::Lens(lens));
+        }
+        println!("theme: {}", theme.id.name());
     }
 
     /// The lens `id` over the city's own heights: Size colours by height,
@@ -310,6 +330,7 @@ impl ApplicationHandler for App {
             worker: built.worker,
             source: built.source,
             next_lens: LensId::Size,
+            shown_lens: None,
             camera,
             bounds,
             limits,
