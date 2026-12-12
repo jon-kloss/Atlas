@@ -114,10 +114,12 @@ fn write_atomic(dir: &Path, text: &str) -> io::Result<PathBuf> {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp = dir.join(format!(".{LOCK_NAME}.{}.{n}.tmp", std::process::id()));
     let result = (|| {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        drop(f);
+        {
+            // Closed at the end of the block, before the rename.
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+        }
         // Renaming over a file that is open fails on Windows: a scanner or
         // watcher may hold it for a moment, so retry a few times.
         let mut last = Ok(());
