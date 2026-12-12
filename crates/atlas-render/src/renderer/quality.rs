@@ -105,18 +105,22 @@ pub struct RenderCaps {
     /// format: MSAA with HDR.
     pub msaa4: bool,
     /// 4x MSAA with a resolve works on the output format and on the depth
-    /// format: MSAA without HDR.
+    /// format, and the output has an sRGB view: MSAA without HDR. False
+    /// when the scene shader must encode sRGB itself, because the resolve
+    /// would then average encoded values and darken every edge.
     pub msaa4_ldr: bool,
 }
 
 impl RenderCaps {
     /// Caps from the format features of the HDR format, the output colour
-    /// format and the depth format.
+    /// format and the depth format, and whether the output has no sRGB view
+    /// (so the scene shader encodes sRGB on the HDR-off path).
     #[must_use]
     pub fn from_features(
         hdr: wgpu::TextureFormatFeatures,
         output: wgpu::TextureFormatFeatures,
         depth: wgpu::TextureFormatFeatures,
+        output_encodes_srgb: bool,
     ) -> Self {
         use wgpu::TextureFormatFeatureFlags as Flags;
         use wgpu::TextureUsages as U;
@@ -131,6 +135,7 @@ impl RenderCaps {
             hdr: hdr_ok,
             msaa4: hdr_ok && depth_msaa && hdr.flags.contains(msaa),
             msaa4_ldr: depth_msaa
+                && !output_encodes_srgb
                 && output.allowed_usages.contains(U::RENDER_ATTACHMENT)
                 && output.flags.contains(msaa),
         }
@@ -250,7 +255,7 @@ mod tests {
     #[test]
     fn caps_from_features() {
         let depth = feats(U::RENDER_ATTACHMENT, Flags::MULTISAMPLE_X4);
-        let all = RenderCaps::from_features(full(), full(), depth);
+        let all = RenderCaps::from_features(full(), full(), depth, false);
         assert_eq!(
             all,
             RenderCaps {
@@ -262,7 +267,7 @@ mod tests {
 
         // WebGL2 without a float colour-buffer extension: not renderable.
         let no_float = feats(U::TEXTURE_BINDING, Flags::FILTERABLE);
-        let c = RenderCaps::from_features(no_float, full(), depth);
+        let c = RenderCaps::from_features(no_float, full(), depth, false);
         assert!(!c.hdr && !c.msaa4 && c.msaa4_ldr);
 
         // Renderable but not filterable: no HDR (bloom, #114, filters it).
@@ -270,25 +275,29 @@ mod tests {
             U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
             Flags::MULTISAMPLE_X4 | Flags::MULTISAMPLE_RESOLVE,
         );
-        assert!(!RenderCaps::from_features(unfiltered, full(), depth).hdr);
+        assert!(!RenderCaps::from_features(unfiltered, full(), depth, false).hdr);
 
         // No resolve on the float format: HDR without MSAA.
         let no_resolve = feats(
             U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
             Flags::FILTERABLE | Flags::MULTISAMPLE_X4,
         );
-        let c = RenderCaps::from_features(no_resolve, full(), depth);
+        let c = RenderCaps::from_features(no_resolve, full(), depth, false);
         assert!(c.hdr && !c.msaa4);
 
         // Depth without 4 samples: no MSAA anywhere.
         let flat_depth = feats(U::RENDER_ATTACHMENT, Flags::empty());
-        let c = RenderCaps::from_features(full(), full(), flat_depth);
+        let c = RenderCaps::from_features(full(), full(), flat_depth, false);
         assert!(c.hdr && !c.msaa4 && !c.msaa4_ldr);
+
+        // An output the shader encodes sRGB into: no MSAA without HDR.
+        let c = RenderCaps::from_features(full(), full(), depth, true);
+        assert!(c.hdr && c.msaa4 && !c.msaa4_ldr);
 
         assert_eq!(
             {
                 let none = feats(U::empty(), Flags::empty());
-                RenderCaps::from_features(none, none, none)
+                RenderCaps::from_features(none, none, none, false)
             },
             RenderCaps::default()
         );

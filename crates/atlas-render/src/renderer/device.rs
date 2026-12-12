@@ -172,6 +172,7 @@ impl Renderer {
             usable_features(&adapter, features, HDR_FORMAT),
             usable_features(&adapter, features, color_format),
             usable_features(&adapter, features, DEPTH_FORMAT),
+            encode_srgb,
         );
         let quality = options.quality.clamp(caps);
         let scene_targets = SceneTargets::new(&device, size, quality, color_format);

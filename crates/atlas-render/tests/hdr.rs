@@ -157,7 +157,7 @@ fn theme_grounds_read_back_after_tone_mapping() {
     let _gpu = common::gpu_lock();
     for target in TARGETS {
         let Some(mut r) = renderer_at(target.clone(), RenderQuality::HIGH) else {
-            return;
+            continue;
         };
         for (theme, tol) in [(Theme::night(), 3), (Theme::blueprint(), 2)] {
             r.set_theme(&theme);
@@ -219,7 +219,7 @@ fn msaa_smooths_diagonal_edges_and_off_leaves_none() {
     let ground = Theme::night().ground;
     for quality in QUALITIES {
         let Some(mut r) = renderer_at(RenderTarget::Offscreen, quality) else {
-            return;
+            continue;
         };
         let batch = tower(&mut r, 10.0, [200, 120, 40]);
         let stats = r.render(&diagonal_camera(10.0, 4.0), &[batch]);
@@ -250,7 +250,7 @@ fn hdr_off_renders_the_same_scene() {
             renderer_at(target.clone(), RenderQuality::LOW),
             renderer_at(target.clone(), hdr_no_aa),
         ) else {
-            return;
+            continue;
         };
         for theme in [Theme::night(), Theme::blueprint()] {
             let mut worst = 0;

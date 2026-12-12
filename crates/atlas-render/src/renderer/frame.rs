@@ -300,6 +300,11 @@ impl Renderer {
         };
         let mut stats = FrameStats::default();
         let (scene_view, resolve_target) = self.scene_targets.colour(view);
+        // The output pass: the tone map with HDR (it covers every pixel), then
+        // text, single-sampled and never tone mapped. Without HDR the scene
+        // is already in the output; a pass is only opened for text.
+        let text = self.text.as_ref().filter(|_| self.text_draw_calls() > 0);
+        let output_pass = self.post.is_some() || text.is_some();
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("map"),
@@ -330,17 +335,16 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: self.gpu_timer.as_ref().map(|t| t.pass_writes()),
+                timestamp_writes: self
+                    .gpu_timer
+                    .as_ref()
+                    .map(|t| t.pass_writes(true, !output_pass)),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
             self.scene.draw(&mut pass, &drawn, &mut stats);
         }
-        // The output pass: the tone map with HDR (it covers every pixel), then
-        // text, single-sampled and never tone mapped. Without HDR the scene
-        // is already in the output; a pass is only opened for text.
-        let text = self.text.as_ref().filter(|_| self.text_draw_calls() > 0);
-        if self.post.is_some() || text.is_some() {
+        if output_pass {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(if self.post.is_some() {
                     "tone map and text"
@@ -361,7 +365,7 @@ impl Renderer {
                     },
                 })],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: self.gpu_timer.as_ref().map(|t| t.pass_writes(false, true)),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
