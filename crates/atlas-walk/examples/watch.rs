@@ -27,6 +27,10 @@ fn main() -> std::process::ExitCode {
         },
     };
     let root = std::path::PathBuf::from(root);
+    if !root.is_dir() {
+        eprintln!("not a folder: {}", root.display());
+        return std::process::ExitCode::from(2);
+    }
     let opts = WalkOptions::new(&root);
     let (config, _) = load_config(&root);
     let (rules, _) = WalkRules::new(&root, &opts.skip_dirs, &config);

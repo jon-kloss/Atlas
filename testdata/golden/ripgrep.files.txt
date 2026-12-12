@@ -25,7 +25,7 @@ b2a24b48 .ignore
 9884ef35 FAQ.md
 dc0498a1 GUIDE.md
 9ceb1282 HomebrewFormula
-036f2ea0 HomebrewFormula/ripgrep-bin.rb
+77b27900 HomebrewFormula/ripgrep-bin.rb
 ea6e7b98 LICENSE-MIT
 acc5b187 README.md
 ac49f8fe RELEASE-CHECKLIST.md
