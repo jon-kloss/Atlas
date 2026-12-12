@@ -471,7 +471,11 @@ fn map_camera(extent: (u32, u32), distance: f64, w: u32, h: u32) -> MapCamera {
 /// The tower the map drew whose roof centre is nearest the middle of the
 /// screen: its pixel and pick word.
 fn tower_near_centre(map: &MapRenderer, camera: &MapCamera) -> ((u32, u32), u32) {
-    let mid = camera.viewport * 0.5;
+    tower_near(map, camera, camera.viewport * 0.5)
+}
+
+/// The tower the map drew whose roof centre is nearest screen point `mid`.
+fn tower_near(map: &MapRenderer, camera: &MapCamera, mid: DVec2) -> ((u32, u32), u32) {
     let mut best: Option<(f64, (u32, u32), u32)> = None;
     // Every chunk's tower array, and the batches drawn from it.
     let towers: Vec<_> = map
@@ -495,6 +499,12 @@ fn tower_near_centre(map: &MapRenderer, camera: &MapCamera) -> ((u32, u32), u32)
                 let Some(p) = camera.project(centre) else {
                     continue;
                 };
+                // Off the surface: not what a pixel can pick.
+                if !(0.0..camera.viewport.x).contains(&p.x)
+                    || !(0.0..camera.viewport.y).contains(&p.y)
+                {
+                    continue;
+                }
                 let d = p.distance(mid);
                 let id = u32::from_le_bytes(bytes[r + 36..r + 40].try_into().unwrap());
                 if best.is_none_or(|(bd, _, _)| d < bd) {
@@ -717,6 +727,37 @@ fn map_selection_highlights_the_picked_building() {
     let (got, _) = await_map(&mut map, &far, 8);
     println!("far pick: {got:?}");
     assert!(!matches!(got, PickResult::File { .. }), "{got:?}");
+}
+
+/// The docked layout (#131): the camera covers the whole surface and is
+/// shifted so the map rectangle's centre is the target (as atlas-app's
+/// `frame_in_rect` does). A pick takes window-relative physical pixels:
+/// the pixel a building is drawn at in the surface picks it.
+#[test]
+fn a_docked_pick_takes_window_relative_pixels() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip(W, H) else {
+        return;
+    };
+    let built = synthetic_scene(3_000, 11);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    let mut camera = map_camera(built.extent, 20.0, W, H);
+    // The map rectangle: the right part of the surface, panels on the left.
+    let rect_x = f64::from(W) * 0.3;
+    let rect_centre = DVec2::new((rect_x + f64::from(W)) * 0.5, f64::from(H) * 0.5);
+    camera.pan_screen(camera.viewport * 0.5, rect_centre);
+    map.frame(&camera, 0.0);
+    let (px, id) = tower_near(&map, &camera, rect_centre);
+    assert!(
+        f64::from(px.0) > rect_x && px.0 < W && px.1 < H,
+        "inside the map rectangle: {px:?}"
+    );
+    map.pick(px, PickMode::Click, 9);
+    let (got, _) = await_map(&mut map, &camera, 9);
+    assert_eq!(got.word(), id, "{got:?}");
 }
 
 /// A hover asked every loop turn, as when the pointer moves each frame

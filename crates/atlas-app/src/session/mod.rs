@@ -15,8 +15,11 @@
 pub mod camera;
 pub mod command;
 pub mod frame_rate;
+pub mod pick;
 pub mod state;
 
+#[cfg(test)]
+mod pointer_tests;
 #[cfg(test)]
 mod tests;
 
@@ -98,7 +101,17 @@ pub struct Session {
     located: Option<(Located, atlas_api::ZoomLevel)>,
     /// The view the last location was computed for.
     locate_key: Option<LocateKey>,
+    /// Hover events: when the last went out, and a change held back by
+    /// the rate limit (#131).
+    hover_sent_ms: Option<f64>,
+    hover_held: Option<Option<NodeRef>>,
+    /// The pick results the pointer last selected and hovered, by node,
+    /// so the highlight needs no search (#131).
+    recent_picks: Vec<(NodeId, atlas_render::PickResult)>,
 }
+
+/// Most `hoverChanged` events a second (#131).
+pub const MAX_HOVER_HZ: f64 = 30.0;
 
 /// What a location depends on besides the city and the scene.
 #[derive(Clone, Copy, PartialEq)]
@@ -134,6 +147,9 @@ impl Session {
             nav: Navigator::default(),
             located: None,
             locate_key: None,
+            hover_sent_ms: None,
+            hover_held: None,
+            recent_picks: Vec::new(),
         };
         (session, handle)
     }
@@ -443,15 +459,7 @@ impl Session {
                 let Some(ctx) = nav else {
                     return Err(ApiError::new(ErrorCode::Busy, "the map is not ready"));
                 };
-                let sel = self.selected();
-                let outcome = self.nav.command(&command, ctx, sel, &*self.lookup)?;
-                if let Some(restore) = outcome.restore_selection {
-                    // A history step: the place's selection comes back, if
-                    // its node still exists; it is not a new place.
-                    let node = restore.and_then(|id| self.lookup.node(&id).ok());
-                    let event = self.state.set_selection(node);
-                    self.publish(event);
-                }
+                self.run_nav(&command, ctx)?;
                 return Ok(true);
             }
             SessionCommand::SetLens(lens) => self.state.set_lens(lens),
@@ -489,6 +497,168 @@ impl Session {
         Ok(self.publish(event))
     }
 
+    /// Runs one navigation command and restores the selection a history
+    /// step returns to.
+    fn run_nav(
+        &mut self,
+        command: &crate::nav::NavCommand,
+        ctx: &mut NavCtx<'_>,
+    ) -> Result<(), ApiError> {
+        let sel = self.selected();
+        let outcome = self.nav.command(command, ctx, sel, &*self.lookup)?;
+        if let Some(restore) = outcome.restore_selection {
+            // A history step: the place's selection comes back, if its node
+            // still exists; it is not a new place.
+            let node = restore.and_then(|id| self.lookup.node(&id).ok());
+            let event = self.state.set_selection(node);
+            self.publish(event);
+        }
+        Ok(())
+    }
+
+    /// A mouse side button (#131): back or forward through the view
+    /// history, as `history_back` and `history_forward` do.
+    pub fn history_step(&mut self, key: crate::native_input::NavKey, ctx: &mut NavCtx<'_>) -> bool {
+        use crate::native_input::NavKey;
+        let command = match key {
+            NavKey::Back => crate::nav::NavCommand::HistoryBack,
+            NavKey::Forward => crate::nav::NavCommand::HistoryForward,
+        };
+        self.run_nav(&command, ctx).is_ok()
+    }
+
+    /// The interface's node for a pick result: from the open graph, else
+    /// (a district or module the layout made up) named from the layout.
+    /// `None` for the ground and for scenes without node ids.
+    fn pick_node(&self, result: &atlas_render::PickResult) -> Option<NodeRef> {
+        use atlas_render::PickResult as P;
+        let id = pick::node_of(result)?;
+        let api = NodeId::from(id);
+        if let Ok(node) = self.lookup.node(&api) {
+            return Some(node);
+        }
+        let kind = match result {
+            P::File { .. } => NodeKind::File,
+            P::Module { .. } => NodeKind::Module,
+            P::District { .. } => NodeKind::Unit,
+            P::Region { .. } => NodeKind::Region,
+            P::Ground => return None,
+        };
+        let name = self.nav.world().and_then(|w| w.name(id))?.to_owned();
+        Some(NodeRef {
+            id: api,
+            kind,
+            name,
+            path: None,
+        })
+    }
+
+    fn remember_pick(&mut self, node: &NodeRef, result: atlas_render::PickResult) {
+        self.recent_picks.retain(|(id, _)| id != &node.id);
+        self.recent_picks.push((node.id.clone(), result));
+        if self.recent_picks.len() > 4 {
+            self.recent_picks.remove(0);
+        }
+    }
+
+    /// Applies what a pick answer asks (#131): select, clear, zoom into,
+    /// up one level, or a new hover target. Selection and navigation need
+    /// `nav` (the camera); without it they are dropped. Returns whether
+    /// any state changed.
+    pub fn pointer(
+        &mut self,
+        action: pick::PointerAction,
+        nav: Option<&mut NavCtx<'_>>,
+        now_ms: f64,
+    ) -> bool {
+        use pick::PointerAction as A;
+        match action {
+            A::Select(result) => {
+                let node = self.pick_node(&result);
+                if result != atlas_render::PickResult::Ground && node.is_none() {
+                    // Something with no node id (the synthetic city).
+                    return false;
+                }
+                if let Some(n) = &node {
+                    self.remember_pick(n, result);
+                }
+                let event = self.select(node, nav);
+                self.publish(event)
+            }
+            A::ZoomInto(result) => {
+                let (Some(node), Some(ctx)) = (self.pick_node(&result), nav) else {
+                    return false;
+                };
+                self.remember_pick(&node, result);
+                let into = crate::nav::NavCommand::ZoomInto(node.id);
+                self.run_nav(&into, ctx).is_ok()
+            }
+            A::GoUp => {
+                let Some(ctx) = nav else {
+                    return false;
+                };
+                self.run_nav(&crate::nav::NavCommand::GoUp, ctx).is_ok()
+            }
+            A::Hover(result) => {
+                let node = result.as_ref().and_then(|r| self.pick_node(r));
+                if let (Some(n), Some(r)) = (&node, result) {
+                    self.remember_pick(n, r);
+                }
+                self.offer_hover(node, now_ms)
+            }
+        }
+    }
+
+    /// A new hover target: published at once unless one went out less
+    /// than 1/[`MAX_HOVER_HZ`] s ago, then held for
+    /// [`Session::flush_hover`]. Only a change is published.
+    fn offer_hover(&mut self, node: Option<NodeRef>, now_ms: f64) -> bool {
+        if self.state.snapshot().hover == node {
+            self.hover_held = None;
+            return false;
+        }
+        let gap = 1000.0 / MAX_HOVER_HZ;
+        if self
+            .hover_sent_ms
+            .is_some_and(|t| now_ms - t < gap && now_ms >= t)
+        {
+            self.hover_held = Some(node);
+            return false;
+        }
+        self.hover_sent_ms = Some(now_ms);
+        let event = self.state.set_hover(node);
+        self.publish(event)
+    }
+
+    /// Publishes a hover change the rate limit held back, once its time
+    /// has come. Call once a frame.
+    pub fn flush_hover(&mut self, now_ms: f64) -> bool {
+        match self.hover_held.take() {
+            Some(node) => self.offer_hover(node, now_ms),
+            None => false,
+        }
+    }
+
+    /// What the renderer's highlight should show for `id` (the selection
+    /// or hover) in the scene `data`: the pick the pointer made, else the
+    /// node's own entry in the scene, else (a symbol) its file's.
+    #[must_use]
+    pub fn highlight_of(
+        &self,
+        id: &NodeId,
+        data: Option<&atlas_scene::SceneData>,
+    ) -> Option<atlas_render::PickResult> {
+        if let Some((_, r)) = self.recent_picks.iter().find(|(n, _)| n == id) {
+            return Some(*r);
+        }
+        let data = data?;
+        let core = id.parse().ok()?;
+        pick::pick_of_node(data, core).or_else(|| {
+            let file = self.lookup.file_of(id).ok().flatten()?;
+            pick::pick_of_node(data, file)
+        })
+    }
+
     /// Sets the selection; a change is a new place in the view history.
     fn select(&mut self, node: Option<NodeRef>, nav: Option<&mut NavCtx<'_>>) -> Option<ApiEvent> {
         let before = self.selected();
@@ -507,6 +677,8 @@ impl Session {
     /// The scene data changed (a scene snapshot): navigation's level checks
     /// use it from now on.
     pub fn set_nav_scene(&mut self, data: Arc<atlas_scene::SceneData>) {
+        // Pick indexes belong to the scene they were made in.
+        self.recent_picks.clear();
         self.nav.set_scene(data);
         self.relocate();
     }
@@ -545,6 +717,6 @@ impl Session {
     /// them. Clears by itself once the camera is still, no flight runs and
     /// the queue is empty, so it never keeps an idle app drawing.
     pub fn wants_frame(&self) -> bool {
-        self.camera.pending() || self.backlog || self.nav.flying()
+        self.camera.pending() || self.backlog || self.nav.flying() || self.hover_held.is_some()
     }
 }
