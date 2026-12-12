@@ -12,7 +12,8 @@
 //! and never reach the lock file, so compare them with a tolerance.
 
 use crate::data::{
-    DISTRICT_COLOURS, GHOST_BLOCK_RGB, GHOST_HEIGHT, PLOT_INSET, SceneData, pack_rgba, shape_height,
+    DISTRICT_COLOURS, GHOST_BLOCK_RGB, GHOST_HEIGHT, LENS_MAX_HEIGHT, PLOT_INSET, SceneData,
+    pack_rgba, shape_height,
 };
 use crate::input::{SHAPE_COUNT, SceneInput, Shape};
 
@@ -147,7 +148,7 @@ pub struct LensSet {
 /// Smallest lens height, at value 0 (SDD 4.1).
 const MIN_HEIGHT: f32 = 1.0;
 /// Largest lens height, at the 99th percentile and above.
-const MAX_HEIGHT: f32 = 40.0;
+const MAX_HEIGHT: f32 = LENS_MAX_HEIGHT;
 /// Saturation kept by colours from the ninth category on (SDD 4.4).
 const REUSE_SATURATION: f32 = 0.6;
 const RAMP_STEPS: usize = 256;

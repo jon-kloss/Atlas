@@ -40,8 +40,8 @@ pub use atlas_layout::{Span, TileTree};
 pub use camera_path::{CameraPose, DEFAULT_FRAMES, path_hash, pose, poses};
 pub use data::{
     ANCHOR_CELLS, BlockRecord, BuildingRecord, DISTRICT_COLOURS, DISTRICT_PLATE_Z, FLAT_HEIGHT,
-    GHOST_BLOCK_RGB, GHOST_HEIGHT, MODULE_PLATE_Z, PLOT_INSET, Rep, SceneData, SceneNode,
-    pack_rgba,
+    GHOST_BLOCK_RGB, GHOST_HEIGHT, LENS_MAX_HEIGHT, MODULE_PLATE_Z, PLOT_INSET, Rep, SceneData,
+    SceneNode, pack_rgba,
 };
 pub use diff::{
     ARRAY_COUNT, ApplyError, ArrayId, DiffBatch, DiffReceiver, DiffSender, SceneDiff, SceneModel,

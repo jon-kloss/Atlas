@@ -22,6 +22,10 @@ pub const MODULE_PLATE_Z: f32 = 0.05;
 /// Height of tiles and slabs, which ignore lens height (SDD 4.1).
 pub const FLAT_HEIGHT: f32 = 0.5;
 
+/// Tallest lens height of a building (SDD 4.1). Tile bounds reach it, since
+/// the active lens set can raise any building to it.
+pub const LENS_MAX_HEIGHT: f32 = 40.0;
+
 /// Height of a collapsed ghost: a flat outline on its plot.
 pub const GHOST_HEIGHT: f32 = 0.1;
 
@@ -97,6 +101,9 @@ pub struct BlockRecord {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneNode {
     /// Everything this tile draws at any level: plots and full height.
+    /// Heights are the worst case over every lens ([`LENS_MAX_HEIGHT`] for
+    /// shapes a lens raises), so the bounds stay valid whichever lens set is
+    /// active and need no update when it changes.
     pub bounds: Aabb,
     /// The tile whose north-west corner is the origin of this tile's local
     /// positions.
@@ -158,7 +165,7 @@ fn world_xy(col: u32, row: u32) -> [f64; 2] {
 /// their colour still follows the lens).
 fn building_colour(unit: u32, height: f32) -> [u8; 3] {
     let base = DISTRICT_COLOURS[unit as usize % DISTRICT_COLOURS.len()];
-    let k = 0.45 + 0.55 * (height / 40.0).clamp(0.0, 1.0);
+    let k = 0.45 + 0.55 * (height / LENS_MAX_HEIGHT).clamp(0.0, 1.0);
     base.map(|c| (f32::from(c) * k) as u8)
 }
 
@@ -410,9 +417,12 @@ impl SceneData {
                     flags: f.flags.0,
                     shape: f.shape as u8,
                 };
+                // Bounds hold the tallest height any lens can give this
+                // building, so selection never culls what a lens raises.
+                let top = height.max(shape_height(f.shape, LENS_MAX_HEIGHT));
                 bb = bb.union(&Aabb {
                     min: [x, y, 0.0],
-                    max: [x + f64::from(side), y + f64::from(side), f64::from(height)],
+                    max: [x + f64::from(side), y + f64::from(side), f64::from(top)],
                 });
             }
             bounds[leaf as usize] = bb;
