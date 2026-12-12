@@ -312,3 +312,81 @@ fn text_draws_are_reserved_only_with_labels_on() {
     // Selection gets the two text draws back when labels are off.
     assert_eq!(off_max, on_max + 2, "labels off: no draws kept for text");
 }
+
+/// The 2D map (#115): an orthographic top-down camera places labels on
+/// screen without overlap, plates at Systems and Modules and file names at
+/// Files. Floors have no facade to sit on in 2D, so floor labels do not
+/// show there.
+#[test]
+fn labels_place_in_the_2d_map() {
+    let built = synthetic_scene(100_000, 3);
+    let snap = built
+        .batches
+        .iter()
+        .rev()
+        .flat_map(|b| b.diffs.iter().rev())
+        .find_map(|d| match d {
+            atlas_scene::SceneDiff::Snapshot(s) => Some(s.data.clone()),
+            _ => None,
+        })
+        .expect("the last snapshot, with buildings");
+    let scene = &*snap;
+    let height = |s: Shape, i: u32| scene.buildings[s.index()][i as usize].height;
+    let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
+    for (level, distance) in [
+        (ZoomLevel::Systems, w.max(h) * 1.2),
+        (ZoomLevel::Modules, w.max(h) * 0.2),
+        (ZoomLevel::Files, 120.0),
+        (ZoomLevel::Symbols, 20.0),
+    ] {
+        let mut cam = MapCamera {
+            target: DVec2::new(w * 0.5, -h * 0.5),
+            distance,
+            heading: 0.4,
+            projection: atlas_render::Projection::TopDown,
+            ..MapCamera::default()
+        };
+        cam.set_viewport(2560, 1440);
+        let view = view_of(&cam);
+        let sel = select(scene, &view, Caps::default(), &LodParams::default(), None);
+        let frame = LabelFrame {
+            scene,
+            view: &view,
+            view_proj: cam.view_proj_f64().to_cols_array_2d(),
+            selection: &sel,
+            level,
+            height: &height,
+            focus: Focus::default(),
+            now_ms: 0.0,
+            version: 1,
+            floors: None,
+        };
+        let mut labeler = Labeler::new(LabelParams::default());
+        let labels = labeler
+            .place(
+                &frame,
+                &SyntheticLabels,
+                &FontMeasure,
+                Budget::Steps(u32::MAX),
+            )
+            .to_vec();
+        println!("2D {level}: {} labels", labels.len());
+        assert!(labels.len() <= 60);
+        for (i, a) in labels.iter().enumerate() {
+            assert!(a.key.kind.shown_at(level));
+            let r = a.rect;
+            assert!(r[0] >= 0.0 && r[1] >= 0.0 && r[2] <= 2560.0 && r[3] <= 1440.0);
+            for b in &labels[i + 1..] {
+                let o = b.rect;
+                assert!(!(r[0] < o[2] && o[0] < r[2] && r[1] < o[3] && o[1] < r[3]));
+            }
+        }
+        match level {
+            ZoomLevel::Symbols => assert!(
+                labels.iter().all(|l| l.key.kind == LabelKind::Badge),
+                "no facades in 2D"
+            ),
+            _ => assert!(!labels.is_empty(), "2D {level}: no labels"),
+        }
+    }
+}
