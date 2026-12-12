@@ -9,8 +9,8 @@ use std::sync::Arc;
 use atlas_layout::{Bucket, Container, Rect};
 use atlas_render::synthetic::{LEAF_CELLS, SyntheticScene, synthetic_floors, synthetic_source};
 use atlas_render::{
-    MapCamera, MapFrameStats, MapRenderer, ModeSwitch, PhysicalSize, RenderError, RenderQuality,
-    RenderTarget, Renderer, RendererOptions, ThemeId,
+    MapCamera, MapFrameStats, MapRenderer, ModeSwitch, PhysicalSize, PickResult, QualityLevel,
+    RenderError, RenderQuality, RenderTarget, Renderer, RendererOptions, ThemeId,
 };
 use atlas_scene::{
     LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage, SceneWorker, Shape,
@@ -131,6 +131,28 @@ pub enum View {
     /// Close to one tall tower near the middle of the city: the Symbols
     /// zoom level, where facades show floors (#107).
     Building,
+    /// Frame `n` of the scripted fly-over of 3,600 frames
+    /// ([`atlas_scene::camera_path`], #117), 3D.
+    Path(u32),
+}
+
+/// What a scene shows and when it is drawn (#117). Everything but
+/// `Settled` runs with motion on and draws at fixed clock times, so the
+/// picture is the same on every run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Moment {
+    /// Settled: every fade over, lens cut (reduced motion).
+    Settled,
+    /// The camera flies from `from` to the scene's view and the frame is
+    /// kept `ms` after the move, inside the cross-fade (#112).
+    Fade { from: View, ms: f64 },
+    /// The 2D switch (#115) asked for at the scene's view, kept `ms` later.
+    ModeSwitch { ms: f64 },
+    /// The lens switches from Size to Structure, kept `ms` later, inside
+    /// the blend.
+    LensSwitch { ms: f64 },
+    /// A tower selected and another hovered (#109).
+    Highlight,
 }
 
 /// One named, fixed picture of the map.
@@ -146,12 +168,16 @@ pub struct Scene {
     pub lens: Option<LensId>,
     pub view: View,
     pub labels: bool,
+    /// What is shown and when.
+    pub moment: Moment,
+    /// Quality rung drawn at (#114): `Full` is the suite's own quality.
+    pub rung: QualityLevel,
     /// Sanity check: at least this share of the frame is not bare ground.
     pub min_cover: f64,
 }
 
-/// Every scene, in gallery order. At most a dozen to start (#203); each
-/// reference is a committed PNG.
+/// Every scene, in gallery order. At most 28 (#203, #117); each reference
+/// is a committed PNG.
 pub const SCENES: &[Scene] = &[
     Scene {
         name: "night-whole",
@@ -161,6 +187,8 @@ pub const SCENES: &[Scene] = &[
         lens: None,
         view: View::Whole,
         labels: true,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.15,
     },
     Scene {
@@ -171,6 +199,8 @@ pub const SCENES: &[Scene] = &[
         lens: None,
         view: View::District,
         labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.3,
     },
     Scene {
@@ -181,6 +211,8 @@ pub const SCENES: &[Scene] = &[
         lens: None,
         view: View::Street,
         labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.3,
     },
     Scene {
@@ -191,6 +223,8 @@ pub const SCENES: &[Scene] = &[
         lens: None,
         view: View::Building,
         labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.2,
     },
     Scene {
@@ -201,6 +235,8 @@ pub const SCENES: &[Scene] = &[
         lens: None,
         view: View::Flat,
         labels: true,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.15,
     },
     Scene {
@@ -211,6 +247,8 @@ pub const SCENES: &[Scene] = &[
         lens: None,
         view: View::District,
         labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.3,
     },
     Scene {
@@ -221,6 +259,8 @@ pub const SCENES: &[Scene] = &[
         lens: None,
         view: View::Street,
         labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.3,
     },
     Scene {
@@ -231,6 +271,8 @@ pub const SCENES: &[Scene] = &[
         lens: None,
         view: View::Building,
         labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.2,
     },
     Scene {
@@ -241,6 +283,8 @@ pub const SCENES: &[Scene] = &[
         lens: Some(LensId::Size),
         view: View::District,
         labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.3,
     },
     Scene {
@@ -251,6 +295,8 @@ pub const SCENES: &[Scene] = &[
         lens: Some(LensId::Structure),
         view: View::District,
         labels: true,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.3,
     },
     Scene {
@@ -261,6 +307,8 @@ pub const SCENES: &[Scene] = &[
         lens: None,
         view: View::Whole,
         labels: true,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.02,
     },
     Scene {
@@ -271,7 +319,171 @@ pub const SCENES: &[Scene] = &[
         lens: None,
         view: View::Whole,
         labels: true,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
         min_cover: 0.15,
+    },
+    Scene {
+        name: "path-0000",
+        title: "Demo city, Night, frame 0 of 3,600 of the scripted fly-over",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Path(0),
+        labels: true,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
+    },
+    Scene {
+        name: "path-0600",
+        title: "Demo city, Night, frame 600 of 3,600 of the scripted fly-over",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Path(600),
+        labels: true,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
+    },
+    Scene {
+        name: "path-1200",
+        title: "Demo city, Night, frame 1200 of 3,600 of the scripted fly-over",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Path(1200),
+        labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
+        min_cover: 0.2,
+    },
+    Scene {
+        name: "path-1800",
+        title: "Demo city, Night, frame 1800 of 3,600 of the scripted fly-over",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Path(1800),
+        labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
+        min_cover: 0.2,
+    },
+    Scene {
+        name: "path-2400",
+        title: "Demo city, Night, frame 2400 of 3,600 of the scripted fly-over",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Path(2400),
+        labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
+    },
+    Scene {
+        name: "path-3000",
+        title: "Demo city, Night, frame 3000 of 3,600 of the scripted fly-over",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Path(3000),
+        labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
+    },
+    Scene {
+        name: "fade-out-early",
+        title: "Cross-fade, 40 ms in: street level to district, Night",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::District,
+        labels: false,
+        moment: Moment::Fade {
+            from: View::Street,
+            ms: 40.0,
+        },
+        rung: QualityLevel::Full,
+        min_cover: 0.2,
+    },
+    Scene {
+        name: "fade-out-mid",
+        title: "Cross-fade, 120 ms in: street level to district, Night",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::District,
+        labels: false,
+        moment: Moment::Fade {
+            from: View::Street,
+            ms: 120.0,
+        },
+        rung: QualityLevel::Full,
+        min_cover: 0.2,
+    },
+    Scene {
+        name: "mode-switch-mid",
+        title: "Switching to the 2D map, 150 ms in, Night",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Whole,
+        labels: false,
+        moment: Moment::ModeSwitch { ms: 150.0 },
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
+    },
+    Scene {
+        name: "lens-switch-mid",
+        title: "Lens blend from Size to Structure, 200 ms in, Night",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Size),
+        view: View::District,
+        labels: false,
+        moment: Moment::LensSwitch { ms: 200.0 },
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "night-highlight",
+        title: "Close-up of towers, one selected and one hovered, Night",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Building,
+        labels: false,
+        moment: Moment::Highlight,
+        rung: QualityLevel::Full,
+        min_cover: 0.2,
+    },
+    Scene {
+        name: "night-highlight-no-bloom",
+        title: "Selected tower, Night, quality rung no-bloom",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Building,
+        labels: false,
+        moment: Moment::Highlight,
+        rung: QualityLevel::NoBloom,
+        min_cover: 0.2,
+    },
+    Scene {
+        name: "night-district-no-aa",
+        title: "District, Night, quality rung no-aa",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::NoAa,
+        min_cover: 0.3,
     },
 ];
 
@@ -324,8 +536,8 @@ const DIST_STREET: f64 = 40.0;
 const DIST_BUILDING: f64 = 1.2;
 
 /// The widest tower within 60 cells of `near`, the lower of equals but at
-/// least 4 cells tall: its ground centre and plot side in cells.
-fn tower_near(source: &SceneSource, near: DVec2) -> (DVec2, f64) {
+/// least 4 cells tall: its ground centre, plot side in cells and file index.
+fn tower_near(source: &SceneSource, near: DVec2) -> (DVec2, f64, usize) {
     let city = &source.city;
     let mut best: Option<((u8, std::cmp::Reverse<u32>), usize)> = None;
     for (i, b) in city.buildings.iter().enumerate() {
@@ -354,6 +566,7 @@ fn tower_near(source: &SceneSource, near: DVec2) -> (DVec2, f64) {
             -(f64::from(b.row) + side / 2.0),
         ),
         side,
+        i,
     )
 }
 
@@ -365,7 +578,7 @@ impl Shot {
         let s = &self.stats.selection;
         format!(
             "zoom level {}; {} instances ({} buildings, {} module, {} district and {} region blocks), \
-             {} plates, {} draw calls, {} glyphs",
+             {} plates, {} draw calls, {} glyphs, {} fades",
             self.zoom.map_or("none", ZoomLevel::name),
             r.instances,
             s.buildings,
@@ -374,7 +587,8 @@ impl Shot {
             s.region_blocks,
             r.plate_instances,
             r.draw_calls,
-            r.glyphs
+            r.glyphs,
+            s.fades
         )
     }
 }
@@ -406,8 +620,15 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
             c.heading = 2.1;
             c.tilt = 1.15;
         }
+        View::Path(frame) => {
+            let p = atlas_scene::pose(extent, frame, atlas_scene::DEFAULT_FRAMES);
+            c.target = DVec2::new(p.target[0], p.target[1]);
+            c.distance = p.distance;
+            c.heading = p.heading;
+            c.tilt = p.tilt;
+        }
         View::Building => {
-            let (centre, side) = tower_near(source, centre - DVec2::new(w * 0.1, 0.0));
+            let (centre, side, _) = tower_near(source, centre - DVec2::new(w * 0.1, 0.0));
             c.target = centre;
             c.distance = side * DIST_BUILDING;
             c.heading = 0.6;
@@ -415,6 +636,111 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
         }
     }
     c
+}
+
+/// The lens `id` over `source`'s files.
+fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
+    LensInput {
+        id,
+        height: source.city.buildings.iter().map(|b| b.height).collect(),
+        colour: match id {
+            LensId::Size => LensColour::Height,
+            LensId::Structure => {
+                LensColour::Category(source.files.iter().map(|f| f.unit).collect())
+            }
+        },
+    }
+}
+
+/// The widest tower near `near` as a pick result.
+fn tower_pick(source: &SceneSource, near: DVec2) -> PickResult {
+    PickResult::File {
+        file: tower_near(source, near).2 as u32,
+        node: None,
+        floor: None,
+    }
+}
+
+/// Draws the scene's frames on `map` and returns the camera and the stats
+/// of the one kept. Settled scenes run in reduced motion with five frames a
+/// second apart; the others run with motion on at fixed clock times.
+fn draw_scene(
+    map: &mut MapRenderer,
+    worker: &mut SceneWorker,
+    source: &SceneSource,
+    scene: &Scene,
+) -> Result<(MapCamera, MapFrameStats), String> {
+    let name = scene.name;
+    let mut cam = camera(scene.view, source);
+    let mut frame = |map: &mut MapRenderer, cam: &MapCamera, ms: f64| {
+        let stats = map.frame(cam, ms);
+        match stats.render.skipped {
+            Some(skip) => Err(format!("{name}: frame skipped: {skip:?}")),
+            None => Ok(stats),
+        }
+    };
+    let settle = |map: &mut MapRenderer,
+                  cam: &MapCamera,
+                  frame: &mut dyn FnMut(
+        &mut MapRenderer,
+        &MapCamera,
+        f64,
+    ) -> Result<MapFrameStats, String>| {
+        let mut stats = MapFrameStats::default();
+        for i in 0..=WARM_FRAMES {
+            stats = frame(map, cam, f64::from(i) * FRAME_STEP_MS)?;
+        }
+        Ok::<_, String>(stats)
+    };
+    // Where time stands after the settling frames.
+    const T0: f64 = (WARM_FRAMES as f64 + 1.0) * FRAME_STEP_MS;
+    let stats = match scene.moment {
+        Moment::Settled => {
+            if scene.view == View::Flat {
+                let tilt = cam.tilt;
+                ModeSwitch::start_in_2d(&mut cam, map.animations_mut(), tilt);
+            }
+            settle(map, &cam, &mut frame)?
+        }
+        Moment::Fade { from, ms } => {
+            let first = camera(from, source);
+            settle(map, &first, &mut frame)?;
+            // The move, then the frame inside the fade it starts.
+            frame(map, &cam, T0)?;
+            frame(map, &cam, T0 + ms)?
+        }
+        Moment::ModeSwitch { ms } => {
+            settle(map, &cam, &mut frame)?;
+            let mut mode = ModeSwitch::new();
+            mode.set_2d(true, &mut cam, map.animations_mut(), T0);
+            mode.update(&mut cam, map.animations_mut(), T0);
+            frame(map, &cam, T0)?;
+            mode.update(&mut cam, map.animations_mut(), T0 + ms);
+            frame(map, &cam, T0 + ms)?
+        }
+        Moment::LensSwitch { ms } => {
+            settle(map, &cam, &mut frame)?;
+            let lens = lens_input(source, LensId::Structure);
+            for b in worker.handle(SceneMsg::Lens(lens), T0 as u64) {
+                map.apply(&b, T0)
+                    .map_err(|e| format!("{name}: batch refused: {e}"))?;
+            }
+            frame(map, &cam, T0)?;
+            frame(map, &cam, T0 + ms)?
+        }
+        Moment::Highlight => {
+            let stats = settle(map, &cam, &mut frame)?;
+            let _ = stats;
+            let (w, h) = (
+                f64::from(source.city.extent.0),
+                f64::from(source.city.extent.1),
+            );
+            let near = DVec2::new(w * 0.5, -h * 0.5) - DVec2::new(w * 0.1, 0.0);
+            map.set_selection(Some(tower_pick(source, near)));
+            frame(map, &cam, T0)?
+        }
+    };
+    Ok((cam, stats))
 }
 
 /// Frames drawn before the one kept, a second apart: long enough for the
@@ -447,16 +773,7 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
             leaf_cells: LEAF_CELLS,
             ramps: theme.ramps(),
         });
-        let lens = scene.lens.map(|id| LensInput {
-            id,
-            height: source.city.buildings.iter().map(|b| b.height).collect(),
-            colour: match id {
-                LensId::Size => LensColour::Height,
-                LensId::Structure => {
-                    LensColour::Category(source.files.iter().map(|f| f.unit).collect())
-                }
-            },
-        });
+        let lens = scene.lens.map(|id| lens_input(&source, id));
         let batches = worker.handle(
             SceneMsg::Build {
                 input_version: 1,
@@ -486,23 +803,16 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
             // The label pass (#111) with made-up names.
             map.set_label_source(Some(Box::new(atlas_scene::SyntheticLabels)));
         }
-        map.animations_mut().set_reduced_motion(true);
+        // Motion stays on only for the scenes that show a transition.
+        map.animations_mut()
+            .set_reduced_motion(matches!(scene.moment, Moment::Settled | Moment::Highlight));
         for b in batches {
             map.apply(&b, 0.0)
                 .map_err(|e| format!("{}: batch refused: {e}", scene.name))?;
         }
-        let mut cam = camera(scene.view, &source);
-        if scene.view == View::Flat {
-            let tilt = cam.tilt;
-            ModeSwitch::start_in_2d(&mut cam, map.animations_mut(), tilt);
-        }
-        let mut stats = MapFrameStats::default();
-        for i in 0..=WARM_FRAMES {
-            stats = map.frame(&cam, f64::from(i) * FRAME_STEP_MS);
-            if let Some(skip) = stats.render.skipped {
-                return Err(format!("{}: frame skipped: {skip:?}", scene.name));
-            }
-        }
+        map.renderer_mut().set_quality(scene.rung.limit(QUALITY));
+        let (cam, stats) = draw_scene(&mut map, &mut built.worker, &source, &scene)?;
+        let _ = cam;
         let zoom = map.zoom_level();
         let rgba = map
             .renderer()
@@ -525,7 +835,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_file_safe() {
-        assert!(!SCENES.is_empty() && SCENES.len() <= 12, "a dozen at most");
+        assert!(!SCENES.is_empty() && SCENES.len() <= 28, "28 at most");
         for (i, s) in SCENES.iter().enumerate() {
             assert!(
                 s.name
@@ -564,5 +874,32 @@ mod tests {
             assert!(SCENES.iter().any(|s| s.city == c), "{c:?}");
         }
         assert!(SCENES.iter().any(|s| s.labels));
+    }
+
+    #[test]
+    fn moments_rungs_and_path_frames_are_covered() {
+        let any = |f: fn(&Scene) -> bool| SCENES.iter().any(f);
+        assert!(any(|s| matches!(s.moment, Moment::Fade { .. })));
+        assert!(any(|s| matches!(s.moment, Moment::ModeSwitch { .. })));
+        assert!(any(|s| matches!(s.moment, Moment::LensSwitch { .. })));
+        assert!(any(|s| s.moment == Moment::Highlight));
+        assert!(any(|s| s.rung == QualityLevel::NoBloom));
+        assert!(any(|s| s.rung == QualityLevel::NoAa));
+        assert!(
+            SCENES
+                .iter()
+                .filter(|s| matches!(s.view, View::Path(_)))
+                .count()
+                >= 6
+        );
+    }
+
+    #[test]
+    fn path_frames_are_on_the_pinned_path() {
+        for s in SCENES {
+            if let View::Path(f) = s.view {
+                assert!(f < atlas_scene::DEFAULT_FRAMES, "{}", s.name);
+            }
+        }
     }
 }
