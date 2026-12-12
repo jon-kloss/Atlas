@@ -216,7 +216,7 @@ impl Look<'_> {
 
     fn block(&self, out: &mut Vec<u8>, array: ArrayId, i: usize, r: &BlockRecord) {
         let (a, b) = match (self.stage, array) {
-            (_, ArrayId::DistrictPlates | ArrayId::ModulePlates) => {
+            (_, ArrayId::DistrictPlates | ArrayId::ModulePlates | ArrayId::RegionPlates) => {
                 ((r.height, r.color), (r.height, r.color))
             }
             (SceneStage::Ground | SceneStage::Plots, _) => {
@@ -229,12 +229,10 @@ impl Look<'_> {
             }
             (SceneStage::Measured, _) => {
                 let of = |s: Option<&LensSet>| {
-                    s.map_or((r.height, r.color), |s| {
-                        if array == ArrayId::ModuleBlocks {
-                            s.module_blocks[i]
-                        } else {
-                            s.district_blocks[i]
-                        }
+                    s.map_or((r.height, r.color), |s| match array {
+                        ArrayId::ModuleBlocks => s.module_blocks[i],
+                        ArrayId::RegionBlocks => s.region_blocks[i],
+                        _ => s.district_blocks[i],
                     })
                 };
                 (of(self.slots[0]), of(self.slots[1]))
@@ -267,6 +265,8 @@ fn blocks_of(data: &SceneData, array: ArrayId) -> &[BlockRecord] {
         ArrayId::DistrictBlocks => &data.district_blocks,
         ArrayId::DistrictPlates => &data.district_plates,
         ArrayId::ModulePlates => &data.module_plates,
+        ArrayId::RegionBlocks => &data.region_blocks,
+        ArrayId::RegionPlates => &data.region_plates,
         ArrayId::Buildings(_) => &[],
     }
 }
@@ -301,7 +301,8 @@ fn lens_bytes(set: &LensSet, array: ArrayId) -> Option<Vec<u8>> {
         ArrayId::Buildings(s) => &set.buildings[s.index()],
         ArrayId::ModuleBlocks => &set.module_blocks,
         ArrayId::DistrictBlocks => &set.district_blocks,
-        ArrayId::DistrictPlates | ArrayId::ModulePlates => return None,
+        ArrayId::RegionBlocks => &set.region_blocks,
+        ArrayId::DistrictPlates | ArrayId::ModulePlates | ArrayId::RegionPlates => return None,
     };
     let mut out = Vec::with_capacity(entries.len() * LENS_ENTRY_BYTES);
     for &(h, c) in entries {

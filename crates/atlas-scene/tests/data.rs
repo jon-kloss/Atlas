@@ -65,6 +65,11 @@ fn every_tile_has_one_block_per_module_and_district_part() {
             "tile {i}"
         );
         for rep in Rep::ALL {
+            if rep == Rep::Regions {
+                // No regions in a synthetic city.
+                assert!(s.span(i as u32, rep).is_empty());
+                continue;
+            }
             assert_eq!(s.span(i as u32, rep).is_empty(), node.buildings.is_empty());
         }
         // A block is no bigger than its tile's bounds and no taller than a

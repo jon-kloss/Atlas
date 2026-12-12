@@ -33,12 +33,16 @@ impl Default for Caps {
 }
 
 /// Draw calls kept back for the ground, the district plates and the module
-/// plates.
+/// plates. A city with regions keeps back one more, for its region plates.
 pub const RESERVED_DRAWS: u32 = 3;
 
-/// When a tile asks for more detail.
+/// When a tile asks for more detail. This is the per-tile level of detail
+/// that keeps the caps; the zoom level ([`crate::ZoomLevel`]) is separate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LodParams {
+    /// Pixels per cell at which merged region blocks give way to district
+    /// blocks. A typical district is 100 to 300 cells wide.
+    pub district_px_per_cell: f64,
     /// Pixels per cell at which merged district blocks give way to module
     /// blocks. A typical module is 15 to 25 cells wide.
     pub module_px_per_cell: f64,
@@ -50,14 +54,20 @@ pub struct LodParams {
     /// in the previous frame get this much extra priority when the caps
     /// bind. SDD 4.2 uses 10%.
     pub hysteresis: f64,
+    /// Zoom level ([`crate::ZoomState`]): a level stays in force at least
+    /// this many milliseconds before the next switch (SDD 4.2, decision
+    /// 0031: 200 ms, the length of the cross-fade).
+    pub min_dwell_ms: f64,
 }
 
 impl Default for LodParams {
     fn default() -> Self {
         LodParams {
+            district_px_per_cell: 0.125,
             module_px_per_cell: 1.0,
             building_px_per_cell: 6.0,
             hysteresis: 0.1,
+            min_dwell_ms: 200.0,
         }
     }
 }
@@ -71,6 +81,10 @@ pub enum BatchKind {
     ModuleBlocks,
     /// A range of [`SceneData::district_blocks`].
     DistrictBlocks,
+    /// A range of [`SceneData::region_blocks`].
+    RegionBlocks,
+    /// A range of [`SceneData::region_plates`].
+    RegionPlates,
     /// A range of [`SceneData::district_plates`].
     DistrictPlates,
     /// A range of [`SceneData::module_plates`].
@@ -95,6 +109,7 @@ pub struct SelectionStats {
     pub buildings: u32,
     pub module_blocks: u32,
     pub district_blocks: u32,
+    pub region_blocks: u32,
     /// Plates drawn; not counted as instances.
     pub plate_instances: u32,
     /// Every draw this selection asks for: ground, plates, batches.
@@ -117,8 +132,9 @@ const NONE: u8 = u8::MAX;
 pub struct Selection {
     /// Building and merged-block draws.
     pub batches: Vec<SceneBatch>,
-    /// Plate draws: all district plates, then runs of module plates. The
-    /// ground is one more draw, always.
+    /// Plate draws: all region plates (when the city has regions), all
+    /// district plates, then runs of module plates. The ground is one more
+    /// draw, always.
     pub plates: Vec<SceneBatch>,
     /// The tiles drawn and their level, in node order.
     pub cut: Vec<(u32, Rep)>,
@@ -134,12 +150,8 @@ impl Selection {
     /// The finest level drawn at or below tile `node`, if any.
     #[must_use]
     pub fn level(&self, node: u32) -> Option<Rep> {
-        match self.levels.get(node as usize).copied() {
-            Some(0) => Some(Rep::Districts),
-            Some(1) => Some(Rep::Modules),
-            Some(2) => Some(Rep::Buildings),
-            _ => None,
-        }
+        let l = self.levels.get(node as usize).copied()?;
+        Rep::ALL.get(usize::from(l)).copied()
     }
 }
 
@@ -260,8 +272,10 @@ impl Ctx<'_> {
             Rep::Buildings
         } else if px >= t(Rep::Modules, self.lod.module_px_per_cell) {
             Rep::Modules
-        } else {
+        } else if px >= t(Rep::Districts, self.lod.district_px_per_cell) {
             Rep::Districts
+        } else {
+            Rep::Regions
         }
     }
 
@@ -289,7 +303,8 @@ impl Ctx<'_> {
 
 /// Picks the tiles to draw and their level of detail for one frame.
 ///
-/// Starts from merged district blocks of the whole visible city and refines
+/// Starts from merged region blocks of the whole visible city (district
+/// blocks when the city has no regions) and refines
 /// the tile that is largest on screen first: a tile that wants more detail
 /// everywhere moves one level finer, one that wants it only in part splits
 /// into its visible children, and a partly visible tile at module level or
@@ -302,10 +317,10 @@ impl Ctx<'_> {
 ///
 /// `previous` is the last frame's selection, for hysteresis.
 ///
-/// Limit (M0): the coarsest form is one merged block per district part, so
-/// if the visible city's district blocks alone exceed `caps.instances`,
+/// Limit: the coarsest form is one merged block per region part (district
+/// part without regions), so if those alone exceed `caps.instances`,
 /// nothing but the ground is drawn and `stats.capped` is set. The 1,000,000
-/// building city has 206 districts.
+/// building synthetic city has 206 districts and no regions.
 #[must_use]
 pub fn select(
     scene: &SceneData,
@@ -325,7 +340,8 @@ pub fn select(
     // Level of each tile in the cut, or NONE.
     let mut rep_of: Vec<u8> = vec![NONE; n_nodes];
     let mut stats = SelectionStats::default();
-    let draw_budget = caps.draw_calls.saturating_sub(RESERVED_DRAWS);
+    let reserved = RESERVED_DRAWS + u32::from(scene.has_regions());
+    let draw_budget = caps.draw_calls.saturating_sub(reserved);
 
     let count = |node: u32, rep: Rep| scene.span(node, rep).len();
     let mut instances: u32 = 0;
@@ -338,14 +354,15 @@ pub fn select(
 
     let root_vis = view.classify(&scene.nodes[0].bounds);
     stats.visited = 1;
+    let start = scene.coarsest_rep();
     if root_vis != Visibility::Outside {
-        let c = count(0, Rep::Districts);
+        let c = count(0, start);
         if c <= caps.instances && draw_budget >= 1 {
-            rep_of[0] = Rep::Districts as u8;
+            rep_of[0] = start as u8;
             instances = c;
             tiles = 1;
-            draws.add(scene, 0, Rep::Districts);
-            queue.push((ctx.priority(0, Rep::Districts), Reverse(0)));
+            draws.add(scene, 0, start);
+            queue.push((ctx.priority(0, start), Reverse(0)));
         } else {
             stats.capped = true;
         }
@@ -353,11 +370,7 @@ pub fn select(
 
     let mut kids: Vec<u32> = Vec::with_capacity(4);
     while let Some((_, Reverse(node))) = queue.pop() {
-        let rep = match rep_of[node as usize] {
-            0 => Rep::Districts,
-            1 => Rep::Modules,
-            _ => Rep::Buildings,
-        };
+        let rep = Rep::ALL[usize::from(rep_of[node as usize])];
         let tn = &tree.nodes[node as usize];
         let sn = &scene.nodes[node as usize];
         let (near, far) = view.distance_range(&sn.bounds);
@@ -471,14 +484,16 @@ fn finish(
     // Batches: per shape array and per block level, sort ranges by start,
     // merge touching ranges that share an anchor.
     let mut batches = Vec::new();
-    let kinds = Shape::ALL
-        .map(BatchKind::Buildings)
-        .into_iter()
-        .chain([BatchKind::ModuleBlocks, BatchKind::DistrictBlocks]);
+    let kinds = Shape::ALL.map(BatchKind::Buildings).into_iter().chain([
+        BatchKind::ModuleBlocks,
+        BatchKind::DistrictBlocks,
+        BatchKind::RegionBlocks,
+    ]);
     for kind in kinds {
         let (rep, range): (Rep, &dyn Fn(u32) -> Span) = match kind {
             BatchKind::Buildings(shape) => (Rep::Buildings, &move |n| scene.shape_span(n, shape)),
             BatchKind::ModuleBlocks => (Rep::Modules, &|n| scene.span(n, Rep::Modules)),
+            BatchKind::RegionBlocks => (Rep::Regions, &|n| scene.span(n, Rep::Regions)),
             _ => (Rep::Districts, &|n| scene.span(n, Rep::Districts)),
         };
         let mut runs: Vec<(Span, u32)> = cut
@@ -512,6 +527,13 @@ fn finish(
     // least the one reserved; when there are too many, the smallest gaps
     // between runs are filled in.
     let mut plates = Vec::new();
+    if !cut.is_empty() && !scene.region_plates.is_empty() {
+        plates.push(SceneBatch {
+            kind: BatchKind::RegionPlates,
+            origin: [0.0; 3],
+            range: Span::new(0, scene.region_plates.len() as u32),
+        });
+    }
     if !cut.is_empty() && !scene.district_plates.is_empty() {
         plates.push(SceneBatch {
             kind: BatchKind::DistrictPlates,
@@ -611,10 +633,11 @@ fn finish(
             Rep::Buildings => stats.buildings += c,
             Rep::Modules => stats.module_blocks += c,
             Rep::Districts => stats.district_blocks += c,
+            Rep::Regions => stats.region_blocks += c,
         }
     }
     debug_assert_eq!(
-        stats.buildings + stats.module_blocks + stats.district_blocks,
+        stats.buildings + stats.module_blocks + stats.district_blocks + stats.region_blocks,
         instances
     );
     for b in &batches {

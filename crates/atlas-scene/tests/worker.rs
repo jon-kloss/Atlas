@@ -12,11 +12,10 @@ use atlas_core::NodeId;
 use atlas_layout::{BatchReport, City, Moved, SyntheticParams, TileTree, generate};
 use atlas_scene::record::{BUILDING_RECORD_BYTES, building};
 use atlas_scene::{
-    ArrayId, BLEND_MS, BatchKind, BuildingFlags, Caps, ColourSource, DiffBatch, LensColour, LensId,
-    LensInput, LensPlan, LensSet, LensValues, LodParams, PULSE_MS, SceneData, SceneDiff,
-    SceneInput, SceneModel, SceneMsg, SceneSource, SceneStage, SceneWorker, Slot, ThemeRamps,
-    WorkerConfig, build_lens_set, diff_channel, encode_scene, select, synthetic_input,
-    synthetic_unit_count,
+    ArrayId, BLEND_MS, BuildingFlags, Caps, ColourSource, DiffBatch, LensColour, LensId, LensInput,
+    LensPlan, LensSet, LensValues, LodParams, PULSE_MS, SceneData, SceneDiff, SceneInput,
+    SceneModel, SceneMsg, SceneSource, SceneStage, SceneWorker, Slot, ThemeRamps, WorkerConfig,
+    build_lens_set, diff_channel, encode_scene, select, synthetic_input, synthetic_unit_count,
 };
 
 const LEAF: u32 = 64;
@@ -165,13 +164,7 @@ fn assert_drawable(m: &SceneModel, extent: (u32, u32)) {
             None,
         );
         for b in sel.batches.iter().chain(&sel.plates) {
-            let array = match b.kind {
-                BatchKind::Buildings(s) => ArrayId::Buildings(s),
-                BatchKind::ModuleBlocks => ArrayId::ModuleBlocks,
-                BatchKind::DistrictBlocks => ArrayId::DistrictBlocks,
-                BatchKind::DistrictPlates => ArrayId::DistrictPlates,
-                BatchKind::ModulePlates => ArrayId::ModulePlates,
-            };
+            let array = ArrayId::from(b.kind);
             assert!(
                 b.range.end as usize <= m.len(array),
                 "{array:?} {:?} past {} at {:?}",
