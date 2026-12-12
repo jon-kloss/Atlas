@@ -24,6 +24,7 @@ mod cache;
 mod cold;
 mod dump;
 mod events;
+mod golden;
 mod nodes;
 
 pub use cache::MAX_IDLE_SECS;
@@ -32,4 +33,5 @@ pub use cold::{
 };
 pub use dump::{DUMP_HEADER, dump_graph, dump_string};
 pub use events::{IndexEvent, Stage};
+pub use golden::{Committed, Diff, GOLDEN_FORMAT, Golden, SAMPLE_FILES, compare, snapshot};
 pub use nodes::should_parse;
