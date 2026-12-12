@@ -20,6 +20,10 @@ pub enum Button {
     Left,
     Right,
     Middle,
+    /// The mouse's back side button (SDD 17.2: back through history).
+    Back,
+    /// The mouse's forward side button.
+    Forward,
 }
 
 /// Keys the map uses (SDD 17.2).
@@ -83,6 +87,14 @@ pub const KEY_ROTATE: f64 = std::f64::consts::PI / 24.0;
 pub const KEY_TILT: f64 = 0.05;
 /// Zoom factor per zoom key press.
 pub const KEY_ZOOM: f64 = 0.8;
+/// A left press and release closer than this (logical pixels, the farthest
+/// the pointer got from the press) is a click; farther, it was a drag.
+pub const CLICK_SLOP: f64 = 4.0;
+/// Two clicks at most this far apart in time (ms) make a double-click.
+/// Fixed: the forwarded path cannot read the system setting (#131).
+pub const DOUBLE_CLICK_MS: f64 = 500.0;
+/// ... and at most this far apart on screen (logical pixels).
+pub const DOUBLE_CLICK_SLOP: f64 = 5.0;
 
 /// What a pointer drag does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,16 +106,54 @@ enum Drag {
 
 /// The pointer and button state between events, and the camera gestures it
 /// produces.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct MapController {
     pointer: Option<DVec2>,
     drag: Option<Drag>,
     shift: bool,
     shortcut: bool,
+    /// Physical pixels per logical pixel, for the click thresholds.
+    scale: f64,
+    /// The left press that may become a click: where it was, and the
+    /// farthest the pointer has got from it since (physical pixels).
+    press: Option<(DVec2, f64)>,
+    /// The last single click, `(where, when)`, that a second may pair with.
+    last_click: Option<(DVec2, f64)>,
+}
+
+impl Default for MapController {
+    fn default() -> Self {
+        MapController {
+            pointer: None,
+            drag: None,
+            shift: false,
+            shortcut: false,
+            scale: 1.0,
+            press: None,
+            last_click: None,
+        }
+    }
+}
+
+/// A click on the map (#131): a left press and release that moved less than
+/// [`CLICK_SLOP`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Click {
+    /// Where, in the controller's physical pixels.
+    pub at: DVec2,
+    /// The second click of a double-click.
+    pub double: bool,
+}
+
+/// A side button: a step through the view history (#129).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavKey {
+    Back,
+    Forward,
 }
 
 /// What applying one input did.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Applied {
     /// The camera changed.
     pub moved: bool,
@@ -111,18 +161,55 @@ pub struct Applied {
     pub fit: bool,
     /// The map should take keyboard focus (a press inside it).
     pub focus: bool,
+    /// A click or double-click to pick at.
+    pub click: Option<Click>,
+    /// A side button pressed over the map.
+    pub nav: Option<NavKey>,
 }
 
 impl MapController {
+    /// Sets the window's scale factor (physical pixels per logical pixel);
+    /// the click thresholds are in logical pixels.
+    pub fn set_scale(&mut self, scale: f64) {
+        if scale.is_finite() && scale > 0.0 {
+            self.scale = scale;
+        }
+    }
+
+    /// Where a hover pick should look: the pointer, while it is over `map`
+    /// and no button is held. `None` when it left or a gesture runs.
+    #[must_use]
+    pub fn hover_point(&self, map: PxRect) -> Option<DVec2> {
+        if self.drag.is_some() || self.press.is_some() {
+            return None;
+        }
+        self.pointer.filter(|p| map.contains(p.x, p.y))
+    }
+
+    /// Whether a button gesture (drag or press) is in progress.
+    #[must_use]
+    pub fn held(&self) -> bool {
+        self.drag.is_some() || self.press.is_some()
+    }
+
     /// Applies one input to `camera`. Presses only start gestures inside
     /// `map`; a drag that began inside keeps going when the pointer leaves.
     /// Keys always act: they only reach the native window when the map has
-    /// focus.
-    pub fn apply(&mut self, input: MapInput, camera: &mut MapCamera, map: PxRect) -> Applied {
+    /// focus. `now_ms` is when the input happened, for double-clicks.
+    pub fn apply(
+        &mut self,
+        input: MapInput,
+        camera: &mut MapCamera,
+        map: PxRect,
+        now_ms: f64,
+    ) -> Applied {
         let mut out = Applied::default();
         match input {
             MapInput::PointerMoved { x, y } => {
                 let to = DVec2::new(x, y);
+                if let Some((at, far)) = self.press.as_mut() {
+                    *far = far.max(to.distance(*at));
+                }
                 if let (Some(from), Some(drag)) = (self.pointer, self.drag) {
                     let d = to - from;
                     match drag {
@@ -146,13 +233,25 @@ impl MapController {
                 if pressed && inside {
                     out.focus = true;
                     match button {
-                        Button::Left => self.drag = Some(Drag::Pan),
+                        Button::Left => {
+                            // Pans at once; only a release within the
+                            // slop counts as a click.
+                            self.drag = Some(Drag::Pan);
+                            self.press = self.pointer.map(|p| (p, 0.0));
+                        }
                         Button::Right => {
                             self.drag = Some(if self.shift { Drag::Tilt } else { Drag::Rotate });
                         }
                         Button::Middle => out.fit = true,
+                        Button::Back => out.nav = Some(NavKey::Back),
+                        Button::Forward => out.nav = Some(NavKey::Forward),
                     }
                 } else if !pressed {
+                    if button == Button::Left
+                        && let Some((at, far)) = self.press.take()
+                    {
+                        out.click = self.click(at, far, now_ms);
+                    }
                     let ends = matches!(
                         (button, self.drag),
                         (Button::Left, Some(Drag::Pan))
@@ -191,11 +290,30 @@ impl MapController {
             }
             MapInput::FocusLost => {
                 self.drag = None;
+                self.press = None;
                 self.shift = false;
                 self.shortcut = false;
             }
         }
         out
+    }
+
+    /// A left release: a click when the pointer stayed within
+    /// [`CLICK_SLOP`] of the press, the second of a double-click when the
+    /// last click was close enough in time and place.
+    fn click(&mut self, at: DVec2, far: f64, now_ms: f64) -> Option<Click> {
+        if far >= CLICK_SLOP * self.scale {
+            self.last_click = None;
+            return None;
+        }
+        let double = self.last_click.is_some_and(|(p, t)| {
+            let dt = now_ms - t;
+            (0.0..=DOUBLE_CLICK_MS).contains(&dt)
+                && p.distance(at) <= DOUBLE_CLICK_SLOP * self.scale
+        });
+        // A double-click ends the pair: a third click starts a new one.
+        self.last_click = if double { None } else { Some((at, now_ms)) };
+        Some(Click { at, double })
     }
 
     fn zoom(&self, camera: &mut MapCamera, map: PxRect, lines: f64) -> bool {
@@ -260,7 +378,7 @@ mod tests {
     fn feed(ctl: &mut MapController, cam: &mut MapCamera, inputs: &[MapInput]) -> Applied {
         let mut last = Applied::default();
         for i in inputs {
-            last = ctl.apply(*i, cam, MAP);
+            last = ctl.apply(*i, cam, MAP, 0.0);
         }
         last
     }
@@ -491,5 +609,174 @@ mod tests {
             let p = cam.project(corner.extend(0.0)).unwrap();
             assert!(MAP.contains(p.x, p.y), "{p}");
         }
+    }
+
+    fn left(pressed: bool) -> MapInput {
+        MapInput::Button {
+            button: Button::Left,
+            pressed,
+        }
+    }
+
+    fn at(x: f64, y: f64) -> MapInput {
+        MapInput::PointerMoved { x, y }
+    }
+
+    /// Press at `from`, move to `to`, release at `t_ms`: the click, if any.
+    fn press_release(
+        ctl: &mut MapController,
+        cam: &mut MapCamera,
+        from: (f64, f64),
+        to: (f64, f64),
+        t_ms: f64,
+    ) -> Option<Click> {
+        ctl.apply(at(from.0, from.1), cam, MAP, t_ms);
+        ctl.apply(left(true), cam, MAP, t_ms);
+        ctl.apply(at(to.0, to.1), cam, MAP, t_ms);
+        ctl.apply(left(false), cam, MAP, t_ms).click
+    }
+
+    #[test]
+    fn a_short_press_is_a_click_and_a_longer_move_is_a_drag() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let c = press_release(&mut ctl, &mut cam, (500.0, 300.0), (503.0, 300.0), 0.0);
+        assert_eq!(
+            c,
+            Some(Click {
+                at: DVec2::new(500.0, 300.0),
+                double: false
+            })
+        );
+        // 4 px or more from the press is a drag, even if it comes back.
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        ctl.apply(at(500.0, 300.0), &mut cam, MAP, 0.0);
+        ctl.apply(left(true), &mut cam, MAP, 0.0);
+        ctl.apply(at(504.0, 300.0), &mut cam, MAP, 0.0);
+        ctl.apply(at(500.0, 300.0), &mut cam, MAP, 0.0);
+        assert_eq!(ctl.apply(left(false), &mut cam, MAP, 0.0).click, None);
+        let before = cam;
+        assert_eq!(
+            press_release(&mut ctl, &mut cam, (500.0, 300.0), (560.0, 300.0), 0.0),
+            None
+        );
+        assert_ne!(cam, before, "a drag pans");
+    }
+
+    #[test]
+    fn click_slop_is_in_logical_pixels() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        ctl.set_scale(2.0);
+        // 6 physical px at scale 2 is 3 logical px: still a click.
+        assert!(press_release(&mut ctl, &mut cam, (500.0, 300.0), (506.0, 300.0), 0.0).is_some());
+        // 8 physical px is 4 logical px: a drag.
+        assert!(
+            press_release(&mut ctl, &mut cam, (500.0, 300.0), (508.0, 300.0), 2000.0).is_none()
+        );
+        // Double-click distance too: 9 physical px apart is 4.5 logical.
+        press_release(&mut ctl, &mut cam, (500.0, 300.0), (500.0, 300.0), 5000.0);
+        let c = press_release(&mut ctl, &mut cam, (509.0, 300.0), (509.0, 300.0), 5100.0);
+        assert!(c.unwrap().double);
+    }
+
+    #[test]
+    fn two_clicks_close_in_time_and_place_make_a_double_click() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let p = (500.0, 300.0);
+        let first = press_release(&mut ctl, &mut cam, p, p, 1000.0).unwrap();
+        assert!(!first.double);
+        let second = press_release(&mut ctl, &mut cam, (504.0, 303.0), (504.0, 303.0), 1500.0);
+        assert!(second.unwrap().double, "500 ms and 5 px apart");
+        // A third click starts a new pair.
+        let third = press_release(&mut ctl, &mut cam, p, p, 1600.0).unwrap();
+        assert!(!third.double);
+
+        // Too late.
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        press_release(&mut ctl, &mut cam, p, p, 0.0);
+        let late = press_release(&mut ctl, &mut cam, p, p, DOUBLE_CLICK_MS + 1.0).unwrap();
+        assert!(!late.double);
+        // ... but the late one can pair with the next.
+        let next = press_release(&mut ctl, &mut cam, p, p, DOUBLE_CLICK_MS + 200.0).unwrap();
+        assert!(next.double);
+
+        // Too far apart.
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        press_release(&mut ctl, &mut cam, p, p, 0.0);
+        let far = press_release(&mut ctl, &mut cam, (506.0, 300.0), (506.0, 300.0), 100.0);
+        assert!(!far.unwrap().double);
+
+        // A drag between the two clicks breaks the pair.
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        press_release(&mut ctl, &mut cam, p, p, 0.0);
+        press_release(&mut ctl, &mut cam, p, (600.0, 300.0), 100.0);
+        let after = press_release(&mut ctl, &mut cam, p, p, 200.0).unwrap();
+        assert!(!after.double);
+    }
+
+    #[test]
+    fn presses_outside_the_map_and_other_buttons_do_not_click() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        assert_eq!(
+            press_release(&mut ctl, &mut cam, (50.0, 300.0), (50.0, 300.0), 0.0),
+            None
+        );
+        ctl.apply(at(500.0, 300.0), &mut cam, MAP, 0.0);
+        for button in [Button::Right, Button::Middle] {
+            for pressed in [true, false] {
+                let a = ctl.apply(MapInput::Button { button, pressed }, &mut cam, MAP, 0.0);
+                assert_eq!(a.click, None);
+            }
+        }
+        // Focus lost between press and release: no click.
+        ctl.apply(left(true), &mut cam, MAP, 0.0);
+        ctl.apply(MapInput::FocusLost, &mut cam, MAP, 0.0);
+        assert_eq!(ctl.apply(left(false), &mut cam, MAP, 0.0).click, None);
+    }
+
+    #[test]
+    fn side_buttons_step_through_history_over_the_map_only() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let before = cam;
+        let press = |b| MapInput::Button {
+            button: b,
+            pressed: true,
+        };
+        ctl.apply(at(500.0, 300.0), &mut cam, MAP, 0.0);
+        let a = ctl.apply(press(Button::Back), &mut cam, MAP, 0.0);
+        assert_eq!(a.nav, Some(NavKey::Back));
+        let a = ctl.apply(press(Button::Forward), &mut cam, MAP, 0.0);
+        assert_eq!(a.nav, Some(NavKey::Forward));
+        // Releases do nothing; nor do presses outside the map.
+        let a = ctl.apply(
+            MapInput::Button {
+                button: Button::Back,
+                pressed: false,
+            },
+            &mut cam,
+            MAP,
+            0.0,
+        );
+        assert_eq!(a.nav, None);
+        ctl.apply(at(50.0, 300.0), &mut cam, MAP, 0.0);
+        assert_eq!(ctl.apply(press(Button::Back), &mut cam, MAP, 0.0).nav, None);
+        assert_eq!(cam, before);
+        assert!(!ctl.held(), "side buttons start no gesture");
+    }
+
+    #[test]
+    fn hover_point_is_the_pointer_over_the_map_with_no_button_held() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        assert_eq!(ctl.hover_point(MAP), None);
+        ctl.apply(at(500.0, 300.0), &mut cam, MAP, 0.0);
+        assert_eq!(ctl.hover_point(MAP), Some(DVec2::new(500.0, 300.0)));
+        ctl.apply(left(true), &mut cam, MAP, 0.0);
+        assert_eq!(ctl.hover_point(MAP), None, "never while a button is held");
+        ctl.apply(left(false), &mut cam, MAP, 0.0);
+        assert!(ctl.hover_point(MAP).is_some());
+        ctl.apply(at(50.0, 300.0), &mut cam, MAP, 0.0);
+        assert_eq!(ctl.hover_point(MAP), None, "outside the map");
+        ctl.apply(at(500.0, 300.0), &mut cam, MAP, 0.0);
+        ctl.apply(MapInput::PointerLeft, &mut cam, MAP, 0.0);
+        assert_eq!(ctl.hover_point(MAP), None, "left the window");
     }
 }
