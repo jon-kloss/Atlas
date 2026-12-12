@@ -355,20 +355,31 @@ pub fn run(mut options: Options) {
         shell_frame: prepared.map(|p| (p, bench_waker)),
         watch: page_watch.clone(),
     };
+    // The API event stream (#121). Its thread only ends with the process.
+    let api_hub = crate::api::spawn_hub().unwrap_or_else(|e| {
+        eprintln!("atlas-app: could not start the API event hub: {e}");
+        std::process::exit(1);
+    });
     let mut app = tauri::Builder::default()
         .manage(input_state)
-        .invoke_handler(tauri::generate_handler![
-            commands::input_event,
-            commands::input_clock,
-            commands::input_config,
-            commands::input_page_info,
-            commands::input_bench_part,
-            commands::input_window_ready,
-            commands::input_bench_abort,
-            commands::input_bench_begin,
-            commands::input_measurement_clean,
-            commands::input_bench_focus,
-        ])
+        .manage(api_hub)
+        // API commands (#121) go to the tauri-specta handler; the M0 input
+        // commands keep their own handler, unchanged.
+        .invoke_handler(crate::api::merge_handlers(
+            crate::api::builder::<Wry>().invoke_handler(),
+            tauri::generate_handler![
+                commands::input_event,
+                commands::input_clock,
+                commands::input_config,
+                commands::input_page_info,
+                commands::input_bench_part,
+                commands::input_window_ready,
+                commands::input_bench_abort,
+                commands::input_bench_begin,
+                commands::input_measurement_clean,
+                commands::input_bench_focus,
+            ],
+        ))
         .setup(move |app| {
             let state = setup(
                 app.handle(),
