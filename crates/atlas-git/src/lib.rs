@@ -12,7 +12,8 @@ mod open;
 mod repo_id;
 
 pub use first_commit::{
-    CANCELLED, FirstCommits, NO_COMMIT_TIME, first_commit_times, first_commit_times_threads,
+    CANCELLED, FirstCommits, MAX_THREADS, NO_COMMIT_TIME, clamp_threads, first_commit_times,
+    first_commit_times_threads,
 };
 pub use info::RepoInfo;
 pub use open::{GitRepo, Opened, open, open_detailed};

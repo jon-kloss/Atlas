@@ -92,13 +92,21 @@ pub fn first_commit_times_threads(
     cancel: &AtomicBool,
 ) -> Result<FirstCommits> {
     let mut ctx = Walk {
-        threads: threads.max(1),
+        threads: clamp_threads(threads),
         progress,
         cancel,
         walked: 0,
         visited: Vec::new(),
     };
     walk_repo(repo, None, &mut ctx, 0)
+}
+
+/// The most diff workers a walk starts, whatever the caller asks for.
+pub const MAX_THREADS: usize = 256;
+
+/// `threads` limited to `1..=`[`MAX_THREADS`].
+pub fn clamp_threads(threads: usize) -> usize {
+    threads.clamp(1, MAX_THREADS)
 }
 
 /// Submodules inside submodules are followed this deep at most.
@@ -202,10 +210,11 @@ fn walk_repo(
     let mut all_renames = true;
     std::thread::scope(|scope| -> Result<()> {
         let job_tx = job_tx; // dropped when the walk ends, which stops the workers
+        let mut started = 0;
         for _ in 0..threads {
             let job_rx = &job_rx;
             let done_tx = done_tx.clone();
-            scope.spawn(move || {
+            let spawned = std::thread::Builder::new().spawn_scoped(scope, move || {
                 let mut r = repo.inner.to_thread_local();
                 r.object_cache_size_if_unset(4 * 1024 * 1024);
                 loop {
@@ -224,6 +233,16 @@ fn walk_repo(
                     }
                 }
             });
+            match spawned {
+                Ok(_) => started += 1,
+                // Run with the workers that did start; none is an error.
+                Err(e) if started == 0 => {
+                    return Err(AtlasError::Git(format!(
+                        "could not start a history worker: {e}"
+                    )));
+                }
+                Err(_) => break,
+            }
         }
         drop(done_tx);
 
