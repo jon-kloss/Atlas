@@ -1,8 +1,9 @@
 // The web layer of the M0 shell. What it shows depends on what the native
 // shell says (src/shell.ts):
 // - self-test: one opaque patch on a transparent page (#13);
-// - overlay: two sample panels and a line of text over the native map (#11),
-//   above a full-window input surface that forwards input to the map (#12);
+// - overlay: the window layout's regions over the native map (SDD 17.1,
+//   #127), above a full-window input surface that forwards input to the map
+//   (#12); the M0 sample panels instead when the shell asks for them;
 // - docked: this webview is one opaque region beside the map, the tool rail
 //   or the inspector (#13, SDD 17.1 and 18.8).
 // The map itself is never drawn here.
@@ -10,6 +11,8 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { ApiProbe } from "./ApiProbe";
 import { InputSurface } from "./input/InputSurface";
+import { Layout } from "./regions/Layout";
+import { SamplePanels } from "./regions/SamplePanels";
 import { type ShellConfig, inShell, reasonText, rootClasses } from "./shell";
 import { useActiveTheme, useShellConfig as useStoredShellConfig } from "./state/selectors";
 import { applyTheme } from "./theme";
@@ -26,28 +29,6 @@ function useShellConfig(): ShellConfig {
     document.documentElement.className = rootClasses(config).join(" ");
   }, [config]);
   return config;
-}
-
-function Overlay() {
-  return (
-    <>
-      <p className="over-scene">
-        Text drawn by the webview directly over the native scene
-      </p>
-
-      <section className="panel panel-translucent" aria-label="Translucent panel">
-        <h2>Translucent panel</h2>
-        <p>Panel colour at the theme's panel opacity.</p>
-        <p className="quiet">The moving city should show faintly through this panel.</p>
-      </section>
-
-      <section className="panel panel-opaque" aria-label="Opaque panel">
-        <h2>Opaque panel</h2>
-        <p>Panel colour, fully opaque.</p>
-        <p className="quiet">Nothing of the city should show through this panel.</p>
-      </section>
-    </>
-  );
 }
 
 const TOOLS = ["Lenses", "Flows", "Failure", "History", "Tours", "Agents"];
@@ -102,13 +83,21 @@ export function App() {
   if (config.layout === "docked") {
     return config.region === "rail" ? <Rail /> : <Inspector config={config} />;
   }
+  // `--overlay-check` and `--bench shell-frame` measure the M0 page: the
+  // two sample panels over the input surface, nothing else (#127).
+  if (config.samplePanels) {
+    return (
+      <main className="overlay">
+        <InputSurface />
+        <SamplePanels />
+      </main>
+    );
+  }
   return (
-    <main className="overlay">
-      {/* Input outside the panels goes to the map (#12). */}
-      <InputSurface />
-      <Overlay />
+    <>
+      <Layout />
       {/* A plain browser with ?mock=...: show that the mock backend answers. */}
       {!inShell() && new URLSearchParams(window.location.search).has("mock") && <ApiProbe />}
-    </main>
+    </>
   );
 }

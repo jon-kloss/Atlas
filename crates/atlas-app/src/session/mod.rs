@@ -170,6 +170,9 @@ impl Session {
             SessionCommand::SetLens(lens) => self.state.set_lens(lens),
             SessionCommand::SetMode(mode) => self.state.set_mode(mode),
             SessionCommand::SetTheme(theme) => self.state.set_theme(theme),
+            SessionCommand::SetMapInsets(insets) => {
+                self.state.set_insets(crate::insets::cap(insets))
+            }
         };
         Ok(self.publish(event))
     }

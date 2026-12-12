@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::time::Duration;
 
-use atlas_api::{ApiError, ErrorCode, LensId, MapMode, NodeId, Theme};
+use atlas_api::{ApiError, ErrorCode, LensId, MapInsets, MapMode, NodeId, Theme};
 
 /// What the interface asks of the main thread.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,6 +19,7 @@ pub enum SessionCommand {
     SetLens(LensId),
     SetMode(MapMode),
     SetTheme(Theme),
+    SetMapInsets(MapInsets),
 }
 
 /// A command and where its answer goes.

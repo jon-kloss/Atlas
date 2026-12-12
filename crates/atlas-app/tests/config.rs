@@ -41,6 +41,23 @@ fn one_transparent_decorated_window_created_by_the_shell() {
     );
 }
 
+/// SDD 17.6: the smallest window is 1024 by 640. `WindowBuilder::from_config`
+/// applies `minWidth` and `minHeight` (tauri-runtime-wry), and the web layer's
+/// `MIN_WINDOW` (ui/src/regions/inspectorSize.ts) names the same numbers.
+#[test]
+fn the_window_cannot_be_smaller_than_1024_by_640() {
+    let config = config();
+    let w = main_window(&config);
+    assert_eq!(w["minWidth"], 1024);
+    assert_eq!(w["minHeight"], 640);
+    let ts = std::fs::read_to_string(crate_dir().join("../../ui/src/regions/inspectorSize.ts"))
+        .expect("inspectorSize.ts");
+    assert!(
+        ts.contains("{ width: 1024, height: 640 }"),
+        "MIN_WINDOW in inspectorSize.ts must match tauri.conf.json"
+    );
+}
+
 fn csp_directives(csp: &str) -> Vec<(String, Vec<String>)> {
     csp.split(';')
         .map(str::trim)

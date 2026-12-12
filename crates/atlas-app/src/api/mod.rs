@@ -13,7 +13,9 @@
 mod binary;
 mod hub;
 
-use atlas_api::{ApiError, Backend, Envelope, ErrorCode, LensId, MapMode, NodeId, Snapshot, Theme};
+use atlas_api::{
+    ApiError, Backend, Envelope, ErrorCode, LensId, MapInsets, MapMode, NodeId, Snapshot, Theme,
+};
 use specta_typescript::Typescript;
 use std::path::Path;
 use tauri::ipc::{Channel, Invoke};
@@ -35,6 +37,7 @@ pub const API_COMMANDS: &[&str] = &[
     "set_lens",
     "set_mode",
     "set_theme",
+    "set_map_insets",
 ];
 
 /// The tauri-specta builder holding every API command, for the invoke
@@ -49,6 +52,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             set_lens::<R>,
             set_mode::<R>,
             set_theme::<R>,
+            set_map_insets::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
@@ -125,6 +129,9 @@ impl Backend for AppBackend {
     }
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetTheme(theme))
+    }
+    fn set_map_insets(&self, insets: MapInsets) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetMapInsets(insets))
     }
 }
 
@@ -217,6 +224,15 @@ pub async fn set_mode<R: Runtime>(app: AppHandle<R>, mode: MapMode) -> Result<()
 #[tauri::command]
 pub async fn set_theme<R: Runtime>(app: AppHandle<R>, theme: Theme) -> Result<(), ApiError> {
     on_backend(&app, move |b| b.set_theme(theme)).await
+}
+
+/// Tells the map how much of the window the panels cover, in CSS pixels.
+#[tauri::command]
+pub async fn set_map_insets<R: Runtime>(
+    app: AppHandle<R>,
+    insets: MapInsets,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_map_insets(insets)).await
 }
 
 /// Starts the hub with the default session state, the one

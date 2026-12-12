@@ -1,0 +1,86 @@
+// The window layout (SDD 17, 17.1): the map fills the window and every panel
+// floats over it. One arrangement that adapts by collapsing panels, never by
+// rearranging them. Overlay layout only; the docked arrangement is #128.
+//
+// The input surface comes first so every region sits above it. The regions
+// live in a container that takes no pointer events itself, so input between
+// panels reaches the surface and, through it, the map (SDD 18.8).
+
+import { useEffect, useSyncExternalStore } from "react";
+import { api } from "../api/client";
+import { InputSurface } from "../input/InputSurface";
+import { setLayout } from "../state/store";
+import { useLayoutState } from "../state/selectors";
+import { InspectorFrame } from "./InspectorFrame";
+import { IdentityBar, MapCorner, StatusArea, ToolRail } from "./Regions";
+import {
+  clampWidth,
+  createFrameSender,
+  mapInsets,
+  overlaysMap,
+  sameInsets,
+  type Insets,
+} from "./inspectorSize";
+import "./layout.css";
+
+function subscribeResize(notify: () => void): () => void {
+  window.addEventListener("resize", notify);
+  return () => window.removeEventListener("resize", notify);
+}
+const innerWidth = () => window.innerWidth;
+
+/** The window's width in CSS pixels. */
+export function useWindowWidth(): number {
+  return useSyncExternalStore(subscribeResize, innerWidth, () => 1280);
+}
+
+/**
+ * Tells Rust how much of the window the panels cover. One command per
+ * animation frame at most while the inspector is dragged, and the last value
+ * always goes out.
+ */
+export function useMapInsets(insets: Insets): void {
+  const { right, left, top, bottom } = insets;
+  useEffect(() => {
+    const send = createFrameSender<Insets>(
+      (value) => {
+        void api.setMapInsets(value).catch((e: unknown) => {
+          console.error("atlas: could not send the map insets", e);
+        });
+      },
+      sameInsets,
+      (run) => requestAnimationFrame(run),
+    );
+    send({ left, top, right, bottom });
+  }, [left, top, right, bottom]);
+}
+
+export function Layout() {
+  const windowWidth = useWindowWidth();
+  const { inspectorWidth, inspectorCollapsed } = useLayoutState();
+  const width = clampWidth(inspectorWidth, windowWidth);
+  useMapInsets(mapInsets(windowWidth, inspectorWidth, inspectorCollapsed));
+
+  return (
+    <main
+      className={`overlay window-layout${overlaysMap(windowWidth) ? " inspector-overlays" : ""}`}
+      style={{ "--inspector-width": `${inspectorCollapsed ? 0 : width}px` } as React.CSSProperties}
+    >
+      {/* Input outside the panels goes to the map (#12). */}
+      <InputSurface />
+      <div className="regions">
+        <IdentityBar />
+        <ToolRail />
+        <MapCorner />
+        <InspectorFrame
+          width={width}
+          windowWidth={windowWidth}
+          collapsed={inspectorCollapsed}
+          onWidth={(px) => setLayout({ inspectorWidth: px })}
+          onCollapsed={(collapsed) => setLayout({ inspectorCollapsed: collapsed })}
+        />
+        <StatusArea />
+      </div>
+    </main>
+  );
+}

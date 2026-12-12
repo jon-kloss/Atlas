@@ -49,6 +49,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, theme: e.theme };
     case "lowPowerChanged":
       return { ...s, lowPower: e.lowPower };
+    case "insetsChanged":
+      return { ...s, insets: e.insets };
     default:
       // An event this page does not know yet (a newer shell): ignored, so
       // an old page keeps working.
@@ -79,4 +81,5 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   mode: "3d",
   theme: "night",
   lowPower: false,
+  insets: { left: 0, top: 0, right: 0, bottom: 0 },
 };

@@ -1,0 +1,105 @@
+// The inspector frame (SDD 17.1): right side, 420 px by default, resizable
+// by its left edge, collapsible. Keyboard: the handle takes the arrow keys,
+// Home and End; Enter or Space on it, and the button, collapse and expand.
+
+import { useId, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { MIN_WIDTH, maxWidth, widthAfterKey, widthFromPointer } from "./inspectorSize";
+
+interface Props {
+  /** The width to draw, already clamped. */
+  width: number;
+  windowWidth: number;
+  collapsed: boolean;
+  onWidth: (px: number) => void;
+  onCollapsed: (collapsed: boolean) => void;
+  children?: ReactNode;
+}
+
+export function InspectorFrame({ width, windowWidth, collapsed, onWidth, onCollapsed, children }: Props) {
+  const bodyId = useId();
+  const dragging = useRef(false);
+
+  const down = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    dragging.current = true;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // The pointer is already gone.
+    }
+    e.preventDefault();
+  };
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    if (dragging.current) onWidth(widthFromPointer(e.clientX, windowWidth));
+  };
+  const end = () => {
+    dragging.current = false;
+  };
+  const key = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onCollapsed(true);
+      return;
+    }
+    const next = widthAfterKey(e.key, e.shiftKey, width, windowWidth);
+    if (next === null) return;
+    e.preventDefault();
+    onWidth(next);
+  };
+
+  if (collapsed) {
+    return (
+      <aside className="region region-inspector is-collapsed" data-region="inspector" data-panel aria-label="Inspector">
+        <button
+          type="button"
+          className="inspector-toggle"
+          aria-expanded="false"
+          aria-label="Expand inspector"
+          onClick={() => onCollapsed(false)}
+        >
+          <span aria-hidden="true">‹</span>
+        </button>
+      </aside>
+    );
+  }
+
+  return (
+    <aside
+      className="region region-inspector"
+      data-region="inspector"
+      data-panel
+      aria-label="Inspector"
+      style={{ width }}
+    >
+      <div
+        className="inspector-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize inspector"
+        aria-valuemin={MIN_WIDTH}
+        aria-valuemax={maxWidth(windowWidth)}
+        aria-valuenow={width}
+        tabIndex={0}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={end}
+        onPointerCancel={end}
+        onLostPointerCapture={end}
+        onKeyDown={key}
+      />
+      <button
+        type="button"
+        className="inspector-toggle"
+        aria-expanded="true"
+        aria-controls={bodyId}
+        aria-label="Collapse inspector"
+        onClick={() => onCollapsed(true)}
+      >
+        <span aria-hidden="true">›</span>
+      </button>
+      <div id={bodyId} className="inspector-body">
+        {children}
+      </div>
+    </aside>
+  );
+}

@@ -91,5 +91,11 @@ export function createMockBackend(
     async setTheme(theme) {
       await change("theme", theme, { type: "themeChanged", theme });
     },
+    async setMapInsets(insets) {
+      // Unlike Rust, no event: the page sends its insets on every start, and
+      // an event would shift the `seq` the scenarios and their specs script
+      // (#127). The value is kept, so a test can read it with getSnapshot.
+      state = { ...state, insets: { ...insets } };
+    },
   };
 }

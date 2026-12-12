@@ -1,18 +1,16 @@
 // The full-window input surface (SDD 18.8). It lies under the panels: a
 // panel takes its own pointer events, and everything that lands on the
-// surface, plus keys aimed at no editable element, goes to the renderer.
+// surface goes to the renderer. Keys go too, but only while focus is on the
+// surface or on nothing (the page body), never inside a panel (#127).
 
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { runBench } from "./bench.ts";
 import { now, timerStep } from "./clock.ts";
 import { Forwarder } from "./forwarder.ts";
+import { keyGoesToMap } from "./keyRule.ts";
 import { inShell, openTransport, type InputConfig } from "./transport.ts";
 
-function editable(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
 
 /** Wires the surface and the window to `fwd`; returns the undo. */
 function attach(el: HTMLElement, fwd: Forwarder): () => void {
@@ -40,7 +38,15 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
   };
   const key = (e: KeyboardEvent) => {
     const t = now();
-    if (editable(e.target)) return;
+    if (
+      !keyGoesToMap(e.target, {
+        surface: el,
+        body: document.body,
+        others: [document.documentElement, document],
+      })
+    ) {
+      return;
+    }
     fwd.key(t, e.type === "keydown" ? "keydown" : "keyup", e);
   };
   const menu = (e: Event) => e.preventDefault(); // right-drag rotates

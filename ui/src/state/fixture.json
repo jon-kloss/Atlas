@@ -48,7 +48,13 @@
     "lens": "structure",
     "mode": "3d",
     "theme": "night",
-    "lowPower": false
+    "lowPower": false,
+    "insets": {
+      "left": 0,
+      "top": 0,
+      "right": 0,
+      "bottom": 0
+    }
   },
   "snapshot": {
     "seq": 1,
@@ -99,7 +105,13 @@
     "lens": "size",
     "mode": "3d",
     "theme": "night",
-    "lowPower": false
+    "lowPower": false,
+    "insets": {
+      "left": 0,
+      "top": 0,
+      "right": 0,
+      "bottom": 0
+    }
   },
   "envelopes": [
     {
@@ -189,19 +201,31 @@
     {
       "seq": 9,
       "event": {
+        "type": "insetsChanged",
+        "insets": {
+          "left": 0,
+          "top": 0,
+          "right": 420,
+          "bottom": 0
+        }
+      }
+    },
+    {
+      "seq": 10,
+      "event": {
         "type": "lensChanged",
         "lens": "structure"
       }
     },
     {
-      "seq": 10,
+      "seq": 11,
       "event": {
         "type": "selectionChanged",
         "selection": null
       }
     },
     {
-      "seq": 11,
+      "seq": 12,
       "event": {
         "type": "selectionChanged",
         "selection": {
@@ -214,7 +238,7 @@
     }
   ],
   "final": {
-    "seq": 11,
+    "seq": 12,
     "repo": null,
     "index": {
       "phase": "noRepo",
@@ -272,6 +296,12 @@
     "lens": "structure",
     "mode": "2d",
     "theme": "blueprint",
-    "lowPower": true
+    "lowPower": true,
+    "insets": {
+      "left": 0,
+      "top": 0,
+      "right": 420,
+      "bottom": 0
+    }
   }
 }
