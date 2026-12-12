@@ -328,8 +328,7 @@ fn step(live: &mut LiveLayout, mirror: &mut Mirror, c: &Change) -> Result<Vec<Mo
         Change::Remove(id) | Change::Measure(id, _) | Change::Rename { id, .. } => *id,
         Change::AddContainer(..) => unreachable!("not generated"),
     };
-    let (own, grew): (Vec<Moved>, Vec<Moved>) =
-        report.iter().partition(|m| m.node == changed);
+    let (own, grew): (Vec<Moved>, Vec<Moved>) = report.iter().partition(|m| m.node == changed);
     for m in &grew {
         let (Some(a), Some(z)) = (m.from, m.to) else {
             panic!("a held file only grows: {m:?}");

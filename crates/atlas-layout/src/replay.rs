@@ -16,8 +16,16 @@
 //!   is a move.
 //! - `share(i) = moved(i) / plots at commit i`. A window with no plots at
 //!   its start has share 0 and is counted in `empty_start_windows`.
-//! - The history passes when every window has `share < 2%`, compared in
-//!   integers: `moved * 100 < 2 * plots`.
+//! - `gate(i)`: as `moved(i)`, leaving out every file that a commit of the
+//!   window moves to another directory (SDD 20 and 23.3 since decision
+//!   0030): a rename or move whose new container differs from the file's
+//!   container (an annex counts as its container), or a file already placed
+//!   that a new container takes in. `gate share(i) = gate(i) / plots at
+//!   commit i`.
+//! - The history passes when every window has `gate share < 2%`, compared
+//!   in integers: `gate * 100 < 2 * plots`. The share of every move is
+//!   reported beside it (the #94 number) with its own count of windows over
+//!   2%, but it is not the gate.
 //!
 //! Also reported, with no budget: the cumulative count (the sum of each
 //! commit's moves in the window, so a file that moves twice counts twice),
@@ -151,8 +159,17 @@ pub struct ReplayReport {
     /// The window with the largest share of files moved (the first if
     /// several tie); `None` with no full window.
     pub worst: Option<WindowCount>,
-    /// Windows whose share is at or over [`GATE_PERCENT`].
+    /// Windows whose share of every move is at or over [`GATE_PERCENT`].
     pub windows_over_budget: usize,
+    /// The window with the largest gate share: files moved, not counting
+    /// those a commit of the window moves to another directory (the first
+    /// if several tie); `None` with no full window.
+    pub worst_gate: Option<WindowCount>,
+    /// Windows whose gate share is at or over [`GATE_PERCENT`].
+    pub gate_windows_over_budget: usize,
+    /// Files moved to another directory by the history, summed over
+    /// commits.
+    pub directory_moves: u64,
     /// The window with the largest cumulative count of moves (a file that
     /// moves twice counts twice), over plots at its start.
     pub worst_cumulative: Option<WindowCount>,
@@ -173,11 +190,12 @@ pub struct ReplayReport {
 }
 
 impl ReplayReport {
-    /// `Some(true)` when every window moved less than [`GATE_PERCENT`] of its
-    /// plots, `None` with no full window.
+    /// `Some(true)` when every window's gate share (files the history moves
+    /// to another directory left out) is under [`GATE_PERCENT`], `None` with
+    /// no full window.
     #[must_use]
     pub fn pass(&self) -> Option<bool> {
-        self.worst.map(|_| self.windows_over_budget == 0)
+        self.worst_gate.map(|_| self.gate_windows_over_budget == 0)
     }
 }
 
@@ -203,7 +221,8 @@ impl fmt::Display for ReplayReport {
             None => "no full window",
         };
         let wasted = |w: Wasted| format!("{} at commit {}", w.share, w.commit);
-        let over_label = format!("windows at or over {GATE_PERCENT}%");
+        let over_label = format!("windows at or over {GATE_PERCENT}%, every move");
+        let gate_over_label = format!("windows at or over {GATE_PERCENT}%, gate share");
         let gate_label = format!("gate (< {GATE_PERCENT}% in every window)");
         let rows: Vec<(&str, String)> = vec![
             ("commits", self.commits.to_string()),
@@ -213,11 +232,20 @@ impl fmt::Display for ReplayReport {
                 format!("{} at start, {} at end", self.plots_start, self.plots_end),
             ),
             ("windows", self.windows.to_string()),
-            ("max share moved", window(self.worst)),
+            ("max share moved, every move", window(self.worst)),
             (&over_label, self.windows_over_budget.to_string()),
             (
+                "max share moved, gate (no directory moves)",
+                window(self.worst_gate),
+            ),
+            (&gate_over_label, self.gate_windows_over_budget.to_string()),
+            (
                 &gate_label,
-                format!("{pass} (indicator, not a gate result)"),
+                format!("{pass} on the gate share (indicator, not a gate result)"),
+            ),
+            (
+                "files moved to another directory",
+                self.directory_moves.to_string(),
             ),
             (
                 "windows with empty start",
@@ -290,6 +318,10 @@ pub struct Replay {
     deltas: VecDeque<Delta>,
     /// Files present at the window start and now, at different positions.
     differs: BTreeSet<NodeId>,
+    /// Files each commit in `deltas` moved to another directory.
+    dir_moves: VecDeque<Vec<NodeId>>,
+    /// How many commits in `deltas` moved each file to another directory.
+    dir_count: BTreeMap<NodeId, u32>,
     /// Per-commit move counts of the commits in `deltas`, and their sum.
     step_moves: VecDeque<u64>,
     step_moves_sum: u64,
@@ -311,7 +343,7 @@ impl Replay {
     /// As [`Replay::new`], with the survey rules `rules` (also used to size
     /// containers added later) and the container-growth rule `growth`
     /// (spike #178). `with_rules(tree, window, &SurveyRules::default(),
-    /// Growth::Sdd)` is [`Replay::new`].
+    /// Growth::Annex)` is [`Replay::new`].
     ///
     /// # Panics
     ///
@@ -354,6 +386,9 @@ impl Replay {
             empty_start_windows: 0,
             worst: None,
             windows_over_budget: 0,
+            worst_gate: None,
+            gate_windows_over_budget: 0,
+            directory_moves: 0,
             worst_cumulative: None,
             added: 0,
             removed: 0,
@@ -375,6 +410,8 @@ impl Replay {
             start,
             deltas: VecDeque::with_capacity(window),
             differs: BTreeSet::new(),
+            dir_moves: VecDeque::with_capacity(window),
+            dir_count: BTreeMap::new(),
             step_moves: VecDeque::with_capacity(window),
             step_moves_sum: 0,
             report,
@@ -401,7 +438,13 @@ impl Replay {
 
     /// Applies one commit's batch. A refused batch changes nothing.
     pub fn step(&mut self, batch: &[Change]) -> Result<StepStats, ChangeError> {
+        let dir = directory_moves(&self.live, batch);
         let r = self.live.apply(batch)?;
+        for &id in &dir {
+            *self.dir_count.entry(id).or_insert(0) += 1;
+        }
+        self.report.directory_moves += dir.len() as u64;
+        self.dir_moves.push_back(dir);
         self.commit += 1;
         let mut s = StepStats {
             commit: self.commit,
@@ -463,6 +506,14 @@ impl Replay {
             num: self.differs.len() as u64,
             den: plots,
         };
+        let gate = Share {
+            num: self
+                .differs
+                .iter()
+                .filter(|id| !self.dir_count.contains_key(id))
+                .count() as u64,
+            den: plots,
+        };
         let cumulative = Share {
             num: self.step_moves_sum,
             den: plots,
@@ -478,6 +529,12 @@ impl Replay {
         if rep.worst.is_none_or(|w| share.exceeds(w.share)) {
             rep.worst = Some(WindowCount { start, share });
         }
+        if !within_budget(gate) {
+            rep.gate_windows_over_budget += 1;
+        }
+        if rep.worst_gate.is_none_or(|w| gate.exceeds(w.share)) {
+            rep.worst_gate = Some(WindowCount { start, share: gate });
+        }
         if rep
             .worst_cumulative
             .is_none_or(|w| cumulative.exceeds(w.share))
@@ -488,6 +545,13 @@ impl Replay {
             });
         }
 
+        for id in self.dir_moves.pop_front().expect("a full window") {
+            let n = self.dir_count.get_mut(&id).expect("counted");
+            *n -= 1;
+            if *n == 0 {
+                self.dir_count.remove(&id);
+            }
+        }
         let oldest = self.deltas.pop_front().expect("a full window");
         self.step_moves_sum -= self.step_moves.pop_front().expect("a full window");
         for (id, pos) in oldest {
@@ -536,6 +600,41 @@ pub fn replay(
         })?;
     }
     Ok(r.report)
+}
+
+/// Files `batch` moves to another directory: a rename or move into a
+/// container other than the file's own (an annex counts as its container),
+/// or a placed file that a new container takes in. Read before the batch is
+/// applied; a refused batch is never counted.
+fn directory_moves(live: &LiveLayout, batch: &[Change]) -> Vec<NodeId> {
+    let mut v = Vec::new();
+    for c in batch {
+        match c {
+            Change::Rename { id, new_parent, .. } => {
+                if let Some(p) = live.plot(*id)
+                    && live.owner(p.parent) != *new_parent
+                {
+                    v.push(*id);
+                }
+            }
+            Change::AddContainer(c, _) => {
+                let mut st = vec![c];
+                while let Some(s) = st.pop() {
+                    v.extend(
+                        s.files
+                            .iter()
+                            .map(|f| f.id)
+                            .filter(|&id| live.plot(id).is_some()),
+                    );
+                    st.extend(&s.children);
+                }
+            }
+            _ => {}
+        }
+    }
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
 /// Free cells of every container over the city rectangle's area.

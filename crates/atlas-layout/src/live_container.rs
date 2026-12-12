@@ -1,7 +1,10 @@
-//! The rules for change of SDD 4.3 for containers (story #91): rule 4, new
-//! and emptied containers, and whole batches applied in a fixed order.
+//! The rules for change of SDD 4.3 for containers (story #91): new and
+//! emptied containers, whole batches applied in a fixed order, and rule 4 as
+//! it was before decision 0030 ([`crate::Growth::Sdd`], kept for the
+//! research examples; the rule in force is the annex rule of
+//! `crate::growth`).
 //!
-//! - Rule 4: a container with no room grows south by the fewest whole rows
+//! - Rule 4 before decision 0030: a container with no room grows south by the fewest whole rows
 //!   that make room, in place when the strip below it (and the strip east of
 //!   it, when it must also widen) is free in its parent. Otherwise it moves
 //!   within its parent by rule 1 at its new size, which may make the parent
@@ -18,7 +21,9 @@
 //!   batch in any order gives the same layout: (1) removals, (2) renames and
 //!   moves, (3) measure changes, shrinking before growing, (4) additions of
 //!   files and containers in step 1 order (first commit, path); within a
-//!   class by node id.
+//!   class by node id. Held files (rule 3) whose rectangle lost a plot or
+//!   gained cells grow in place after (3) and again after (4), in node id
+//!   order. An emptied annex goes with emptied containers, at the end.
 //!
 //! Assumptions where the SDD is open (decision 0028, story #91):
 //! - The city grows east (QUESTIONS item 6); it grows south only when a
@@ -238,7 +243,10 @@ impl LiveLayout {
             *u |= what;
         };
         let placed = |id: NodeId| self.plots.contains_key(&id);
-        let known = |id: NodeId| self.conts.contains_key(&id);
+        // Ids taken by a container or an annex; a parent must be a container
+        // of the tree.
+        let taken = |id: NodeId| self.conts.contains_key(&id);
+        let known = |id: NodeId| taken(id) && !self.annex_of.contains_key(&id);
         for change in batch {
             match change {
                 Change::Add(f, parent) => {
@@ -246,7 +254,7 @@ impl LiveLayout {
                     if !known(*parent) {
                         errors.push(ChangeError::UnknownContainer(*parent));
                     }
-                    if placed(f.id) || known(f.id) {
+                    if placed(f.id) || taken(f.id) {
                         errors.push(ChangeError::DuplicateFile(f.id));
                     }
                     plan.adds.push(Addition::File(f, *parent));
@@ -285,7 +293,7 @@ impl LiveLayout {
                     }
                     let mut stack = vec![c];
                     while let Some(s) = stack.pop() {
-                        if known(s.id) || placed(s.id) || !new_containers.insert(s.id) {
+                        if taken(s.id) || placed(s.id) || !new_containers.insert(s.id) {
                             errors.push(ChangeError::DuplicateContainer(s.id));
                         }
                         if !holds_a_file(s) {
@@ -293,7 +301,7 @@ impl LiveLayout {
                         }
                         for f in &s.files {
                             mark(f.id, IN_CONTAINER, &mut errors);
-                            if known(f.id) {
+                            if taken(f.id) {
                                 errors.push(ChangeError::DuplicateFile(f.id));
                             }
                             if placed(f.id) {

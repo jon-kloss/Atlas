@@ -5,9 +5,10 @@
 //!   the previous sibling in step 1 order.
 //! - Rule 2, a deleted file frees its plot.
 //! - Rule 3, a bucket change: grow in place when the cells east and south are
-//!   free, always shrink in place, otherwise move by rule 1.
-//! - Rule 4, a container with no room: [`LiveLayout::apply`] grows it or
-//!   moves it (`crate::live_container`, story #91).
+//!   free, always shrink in place, otherwise keep the plot and the old
+//!   footprint until it can grow in place (decision 0030, `crate::growth`).
+//! - Rule 4, a container with no room: [`LiveLayout::apply`] grows it in
+//!   place or gives it an annex (decision 0030, `crate::growth`).
 //! - Rule 5, a rename inside one container keeps the plot; a move to another
 //!   container is a deletion and a new file, reported as one [`Moved`].
 //!
@@ -322,9 +323,9 @@ impl LiveLayout {
                 && !annex_of.contains_key(&a.container)
                 && rec.rect == a.rect()
                 && recs[&a.container].kind == rec.kind
-                && rec.parent.is_some_and(|p| {
-                    Some(owner(p)) == recs[&a.container].parent.map(owner)
-                });
+                && rec
+                    .parent
+                    .is_some_and(|p| Some(owner(p)) == recs[&a.container].parent.map(owner));
             if !ok {
                 return Err(BuildError::Annex(a.annex));
             }
@@ -574,7 +575,7 @@ impl LiveLayout {
         grow: bool,
         rep: &mut Rep,
     ) -> Result<(), ChangeError> {
-        if !self.conts.contains_key(&parent) {
+        if !self.is_tree_container(parent) {
             return Err(ChangeError::UnknownContainer(parent));
         }
         if self.plots.contains_key(&f.id) || self.conts.contains_key(&f.id) {
@@ -724,7 +725,7 @@ impl LiveLayout {
             .get(&id)
             .ok_or(ChangeError::UnknownFile(id))?
             .parent;
-        if !self.conts.contains_key(&new_parent) {
+        if !self.is_tree_container(new_parent) {
             return Err(ChangeError::UnknownContainer(new_parent));
         }
         let old_key = self.file_key_of(id);
@@ -767,6 +768,12 @@ impl LiveLayout {
         rec.row = row;
         self.meta.get_mut(&id).expect("meta exists").path = new_path;
         Ok(())
+    }
+
+    /// A container of the tree (not an annex): what a change may name as a
+    /// parent.
+    pub(crate) fn is_tree_container(&self, id: NodeId) -> bool {
+        self.conts.contains_key(&id) && !self.annex_of.contains_key(&id)
     }
 
     pub(crate) fn occ_mut(&mut self, cid: NodeId) -> &mut ContainerOcc {

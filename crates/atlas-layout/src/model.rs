@@ -172,7 +172,10 @@ impl Layout {
                 let Some(owner) = self.container(a.container) else {
                     continue;
                 };
-                let Some(parent) = owner.parent else { continue };
+                // The container may itself lie in an annex of its parent.
+                let Some(parent) = owner.parent.map(|p| self.owner(p)) else {
+                    continue;
+                };
                 let rect = a.rect();
                 let host = std::iter::once(parent)
                     .chain(
@@ -242,7 +245,11 @@ impl Layout {
 /// The area children may use: the root has no border, every other container
 /// a one-cell border.
 fn inner(c: &ContainerRec) -> Rect {
-    if c.parent.is_none() { c.rect } else { c.rect.inner() }
+    if c.parent.is_none() {
+        c.rect
+    } else {
+        c.rect.inner()
+    }
 }
 
 /// A region, district or module. `rect` includes the one-cell border (SDD 4.3

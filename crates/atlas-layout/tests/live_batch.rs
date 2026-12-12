@@ -476,7 +476,12 @@ fn check_batch(
         }
         // Only a held file that grows in place (rule 3).
         let (a, z) = (m.from.unwrap(), m.to.unwrap());
-        assert_eq!((a.0, a.1), (z.0, z.1), "{:?} moved without a reason", m.node);
+        assert_eq!(
+            (a.0, a.1),
+            (z.0, z.1),
+            "{:?} moved without a reason",
+            m.node
+        );
         assert!(z.2 > a.2, "{:?} changed without a reason", m.node);
         assert!(held_before.contains(&m.node), "{:?} was not held", m.node);
     }
@@ -495,7 +500,12 @@ fn check_batch(
     // Held means drawn below the bucket its size gives.
     for p in &after.plots {
         let want = Bucket::next(Some(p.bucket), mirror.files[&p.node].0.measure);
-        assert_eq!(want > p.bucket, held_after.contains(&p.node), "{:?}", p.node);
+        assert_eq!(
+            want > p.bucket,
+            held_after.contains(&p.node),
+            "{:?}",
+            p.node
+        );
     }
 }
 
@@ -503,12 +513,17 @@ fn check_batch(
 /// the container's parent or one of its annexes, holding something.
 fn check_annexes(l: &Layout) {
     for a in &l.annexes {
-        let rec = l.container(a.annex).expect("an annex has a container record");
+        let rec = l
+            .container(a.annex)
+            .expect("an annex has a container record");
         let owner = l.container(a.container).expect("its container exists");
         assert!(l.annex(a.container).is_none(), "an annex of an annex");
         assert_eq!(rec.rect, a.rect());
         assert_eq!(rec.kind, owner.kind);
-        assert_eq!(rec.parent.map(|p| l.owner(p)), owner.parent.map(|p| l.owner(p)));
+        assert_eq!(
+            rec.parent.map(|p| l.owner(p)),
+            owner.parent.map(|p| l.owner(p))
+        );
         assert!(
             !child_rects(l, a.annex).is_empty(),
             "an empty annex is gone: {:?}",
@@ -549,7 +564,14 @@ fn history(seed: u64, n: usize, reload: bool) -> (Vec<BatchReport>, Layout, Stat
         let hb = held(&live);
         let r = live.apply(&batch).expect("valid batch");
         mirror.apply(&batch);
-        check_batch(&before, &live.layout(), (&hb, &held(&live)), &mirror, &batch, &r);
+        check_batch(
+            &before,
+            &live.layout(),
+            (&hb, &held(&live)),
+            &mirror,
+            &batch,
+            &r,
+        );
         rule4 += usize::from(!r.grown.is_empty() || r.city_grew);
         max_held = max_held.max(live.held_count());
         reports.push(r);
@@ -599,7 +621,10 @@ fn random_histories_keep_every_invariant() {
             layout.annexes.len()
         );
         // The history must exercise every path.
-        assert!(st.rule4 > 50 && st.annexes > 10 && st.max_held > 0 && city > 0, "seed {seed}");
+        assert!(
+            st.rule4 > 50 && st.annexes > 10 && st.max_held > 0 && city > 0,
+            "seed {seed}"
+        );
         assert!(added > 20 && removed > 5, "seed {seed}");
     }
 }
@@ -618,6 +643,104 @@ fn reloading_between_batches_gives_the_same_result() {
     let reloaded = history(11, 300, true);
     assert_eq!(straight.0, reloaded.0);
     assert_eq!(straight.1, reloaded.1);
+    // The reloads went through layouts with annexes and held files.
+    assert!(!straight.1.annexes.is_empty(), "{:?}", straight.2);
+    assert!(straight.2.max_held > 0);
+}
+
+#[test]
+fn annex_records_alone_rebuild_the_layout() {
+    // What the lock file stores (#89): the containers of the tree and one
+    // record per annex. `Layout::with_annexes` restores the annexes'
+    // container records, and the live layout built from it continues
+    // exactly as the one that was never reloaded.
+    let (mut live, mut mirror) = start(19);
+    let mut rng = Rng(0xA22E);
+    let mut checked = 0;
+    for i in 0..400 {
+        let size = 1 + rng.below(12) as usize;
+        let batch = mirror.random_batch(&mut rng, size);
+        live.apply(&batch).expect("valid batch");
+        mirror.apply(&batch);
+        if i % 20 != 19 {
+            continue;
+        }
+        let full = live.layout();
+        let stored = Layout::new(full.extent, full.tree_containers(), full.plots.clone())
+            .with_annexes(full.annexes.clone());
+        assert_eq!(stored, full, "batch {i}");
+        let mut reloaded = LiveLayout::from_layout(stored, &mirror.tree()).expect("reload");
+        let mut other = mirror.clone();
+        let mut r2 = Rng(i);
+        for _ in 0..20 {
+            let n = 1 + r2.below(8) as usize;
+            let b = other.random_batch(&mut r2, n);
+            let mut cont = live.clone();
+            assert_eq!(cont.apply(&b), reloaded.apply(&b));
+            assert_eq!(cont.layout(), reloaded.layout());
+            other.apply(&b);
+            live = cont;
+            // Keep the main mirror in step with the main history.
+            mirror = other.clone();
+        }
+        checked += usize::from(!full.annexes.is_empty());
+    }
+    assert!(checked > 5, "{checked} reloads with annexes");
+}
+
+#[test]
+fn bad_annex_records_are_refused() {
+    use atlas_layout::BuildError;
+    let (mut live, mut mirror) = start(23);
+    let mut rng = Rng(0xBAD);
+    while live.layout().annexes.is_empty() {
+        let batch = mirror.random_batch(&mut rng, 8);
+        live.apply(&batch).unwrap();
+        mirror.apply(&batch);
+    }
+    let good = live.layout();
+    let tree = mirror.tree();
+    let a = good.annexes[0];
+    // Of an unknown container (its files then have the wrong parent).
+    let mut l = good.clone();
+    l.annexes[0].container = NodeId(u64::MAX / 2);
+    assert!(LiveLayout::from_layout(l, &tree).is_err());
+    // A rectangle that differs from its container record.
+    let mut l = good.clone();
+    l.annexes[0].w += 1;
+    assert_eq!(
+        LiveLayout::from_layout(l, &tree).unwrap_err(),
+        BuildError::Annex(a.annex)
+    );
+    // An annex container record with no annex record is not in the tree.
+    let mut l = good.clone();
+    l.annexes.remove(0);
+    assert!(LiveLayout::from_layout(l, &tree).is_err());
+    // An annex holding nothing.
+    let mut l = good;
+    l.plots.retain(|p| p.parent != a.annex);
+    l.containers.retain(|c| c.parent != Some(a.annex));
+    let mut t = tree;
+    let gone: BTreeSet<NodeId> = live
+        .layout()
+        .plots
+        .iter()
+        .filter(|p| p.parent == a.annex)
+        .map(|p| p.node)
+        .collect();
+    fn strip(c: &mut ContainerIn, gone: &BTreeSet<NodeId>) {
+        c.files.retain(|f| !gone.contains(&f.id));
+        for s in &mut c.children {
+            strip(s, gone);
+        }
+    }
+    strip(&mut t, &gone);
+    if l.containers.iter().all(|c| c.parent != Some(a.annex)) && !gone.is_empty() {
+        assert_eq!(
+            LiveLayout::from_layout(l, &t).unwrap_err(),
+            BuildError::Annex(a.annex)
+        );
+    }
 }
 
 #[test]
@@ -779,7 +902,10 @@ fn single_changes_follow_rule_1_after_growth() {
             // container or annex emptied at the end of the batch frees
             // cells after the annex was placed.
             let swept = !r.removed.is_empty()
-                || before.annexes.iter().any(|b| after.annex(b.annex).is_none());
+                || before
+                    .annexes
+                    .iter()
+                    .any(|b| after.annex(b.annex).is_none());
             if before.annex(a.annex).is_some() || batch.len() > 1 || swept {
                 continue;
             }
