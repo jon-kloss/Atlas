@@ -99,7 +99,8 @@ Issues #60 to #148, written 2026-12-11 after the M0 go (decision 0027). Each iss
 | #86 layout model, city arrays and size buckets with 15% hyster… | Layout | sonnet | m | #60 | #87, #88, #89, #97 |
 | #87 districts, regions and modules from units and atlas.toml g… | Layout | sonnet | m | #65, #68, #86 | #103, #125 |
 | #88 first survey over the real container tree | Layout | opus | m | #86 | #90, #93, #94, #125, #129 |
-| #89 lock file format, personal and shared locks, share layout | Layout | sonnet | m | #86 | #92, #93, #95, #96, #125 |
+| #187 annex and hold as the rules for change, and the gate metric that leaves out history moves | Layout | opus | m | #91, #94, #178 | #89 |
+| #89 lock file format, personal and shared locks, share layout | Layout | sonnet | m | #86, #187 | #92, #93, #95, #96, #125 |
 | #90 rules for change for files: new, deleted, bucket change, r… | Layout | opus | m | #88 | #91 |
 | #91 rules for change for containers: growth, moves, new and em… | Layout | opus | m | #90 | #92, #93, #94, #101, #141 |
 | #92 re-survey advice and explicit re-survey with before and af… | Layout | sonnet | s | #89, #91 | nothing |
@@ -191,6 +192,7 @@ graph LR
   N86["#86 layout model, city arrays and size bucke"]
   N87["#87 districts, regions and modules from unit"]
   N88["#88 first survey over the real container tre"]
+  N187["#187 annex and hold as the rules for change"]
   N89["#89 lock file format, personal and shared lo"]
   N90["#90 rules for change for files: new, deleted"]
   N91["#91 rules for change for containers: growth,"]
@@ -306,6 +308,7 @@ graph LR
   N86 --> N87
   N86 --> N88
   N86 --> N89
+  N187 --> N89
   N88 --> N90
   N90 --> N91
   N89 --> N92
