@@ -188,6 +188,10 @@ impl Session {
 
     /// Sets and publishes the open repository.
     pub fn set_repo(&mut self, repo: Option<atlas_api::RepoInfo>) -> bool {
+        if repo.is_none() {
+            // No repository: no city for the minimap (#134).
+            self.minimap.set(None);
+        }
         let event = self.state.set_repo(repo);
         self.publish(event)
     }

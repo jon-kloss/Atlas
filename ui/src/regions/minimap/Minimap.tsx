@@ -166,7 +166,7 @@ export function Minimap() {
   };
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current;
-    if (!d || d.pointer !== e.pointerId) return;
+    if (!rects || !d || d.pointer !== e.pointerId) return;
     send(dragCentre(bounds, world(e), d.grab));
   };
   const endDrag = (e: React.PointerEvent<HTMLCanvasElement>) => {

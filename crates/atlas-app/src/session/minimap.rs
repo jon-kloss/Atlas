@@ -35,9 +35,7 @@ impl MinimapSlot {
 }
 
 /// The rows for `city`. Regions when it has any, else districts; over
-/// [`MAX_ROWS`] districts, those of a region are replaced by the region
-/// (merged into their parent), and failing that the smallest are left out
-/// (`simplified`). Positions are cells east and north of the south-west
+/// [`MAX_ROWS`] rows, the smallest by area are left out (`simplified`). Positions are cells east and north of the south-west
 /// corner of the bounds.
 #[must_use]
 pub fn build(city: &City, generation: u32) -> (MinimapMeta, Vec<RectRow>) {
