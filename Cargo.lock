@@ -255,6 +255,7 @@ dependencies = [
  "anyhow",
  "atlas-api",
  "atlas-bench",
+ "atlas-core",
  "atlas-layout",
  "atlas-render",
  "atlas-scene",
@@ -421,7 +422,10 @@ version = "0.0.0"
 dependencies = [
  "atlas-core",
  "blake3",
+ "globset",
  "ignore",
+ "memchr",
+ "serde_json",
  "tempfile",
  "toml",
 ]

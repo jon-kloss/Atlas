@@ -1,0 +1,7 @@
+3-3 Constant VERSION parent=- exported=true test=false ord=0 doc=- sig=VERSION: str
+5-5 Function f parent=- exported=true test=false ord=0 doc=- sig=def f(a: int) -> int:
+7-12 Class K parent=- exported=true test=false ord=0 doc=- sig=class K:
+8-8 Method K.m parent=K exported=true test=false ord=0 doc=- sig=def m(self) -> None:
+9-10 Method K.o parent=K exported=true test=false ord=0 doc=- sig=def o(self, a: int) -> int:
+11-12 Method K.o parent=K exported=true test=false ord=1 doc=- sig=def o(self, a: str) -> str:
+has_test_marker=false

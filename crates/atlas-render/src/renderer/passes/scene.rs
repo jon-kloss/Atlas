@@ -9,11 +9,12 @@ use wgpu::util::DeviceExt;
 use crate::camera::{MapCamera, camera_relative};
 use crate::instance::{BlockInstance, BlockRole, BuildingInstance, PLOT_INSET};
 use crate::renderer::buffers::{BufferId, BufferKind, InstanceBuffer};
+use crate::renderer::floors::FloorTexture;
 use crate::renderer::frame::{BuildingBatch, FrameStats};
 use crate::renderer::mesh::{MeshKind, MeshVertex, Meshes};
 use crate::renderer::target::DEPTH_FORMAT;
 use crate::theme::{Theme, linear};
-use atlas_scene::{SHAPE_COUNT, Shape};
+use atlas_scene::{BatchFade, SHAPE_COUNT, Shape};
 
 /// Uniforms shared by every draw. Layout matches `Globals` in the shader.
 #[repr(C)]
@@ -30,14 +31,68 @@ struct Globals {
     look: [f32; 4],
     /// Linear ink colour of Blueprint outlines.
     ink: [f32; 4],
+    /// x: facade floors factor, 0 off to 1 fully drawn; yzw: linear accent
+    /// colour of lit floors (#107).
+    floors: [f32; 4],
+    /// x: flat, 0 for the 3D map to 1 for the 2D map; y: scale of the
+    /// class lifts; zw unused.
+    view_mode: [f32; 4],
 }
 
 /// Per-draw uniform: batch origin minus camera eye in xyz; w is 1 for a
-/// plate draw, else 0.
+/// plate draw, else 0; and the cross-fade. Layout matches `Draw` in the
+/// shader.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct DrawUniform {
     offset: [f32; 4],
+    /// x: fade progress, y: side (0 solid, 1 incoming, 2 outgoing).
+    fade: [f32; 4],
+}
+
+impl DrawUniform {
+    fn new(offset: [f32; 3], plate: f32, fade: BatchFade) -> Self {
+        let (t, side) = match fade {
+            BatchFade::Solid => (1.0, 0.0),
+            BatchFade::In(t) => (t, 1.0),
+            BatchFade::Out(t) => (t, 2.0),
+        };
+        DrawUniform {
+            offset: [offset[0], offset[1], offset[2], plate],
+            fade: [t, side, 0.0, 0.0],
+        }
+    }
+}
+
+/// The animated values of one frame.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::renderer) struct Animated {
+    /// 0 draws lens set `a`, 1 set `b`.
+    pub lens_blend: f32,
+    /// Facade floors, 0 off to 1 fully drawn.
+    pub floors_factor: f32,
+    /// 0 the 3D map, 1 the flat 2D map.
+    pub flat: f32,
+    /// Scale of the 2D map's class lifts.
+    pub lift_scale: f32,
+}
+
+/// Up to this distance in cells the 2D class lifts are drawn as they are.
+/// Beyond it, in perspective, they grow with the distance: the depth step
+/// between two lifts is about `near * lift / distance²` with the near plane
+/// at a hundredth of the distance, and the camera-relative height of a lift
+/// loses `distance * 2^-24` cells in `f32`, so fixed lifts would merge far
+/// away. Scaled, they stay a fixed share of the distance: still far under a
+/// pixel, and apart in depth at any distance.
+const LIFT_FULL_DISTANCE: f64 = 1.0e4;
+
+/// The lift scale for `camera`: 1 in the orthographic 2D view, whose depth
+/// does not depend on distance (`TOP_DOWN_DEPTH`).
+pub(in crate::renderer) fn lift_scale(camera: &MapCamera) -> f32 {
+    match camera.projection {
+        crate::Projection::TopDown => 1.0,
+        crate::Projection::Perspective => (camera.distance / LIFT_FULL_DISTANCE).max(1.0) as f32,
+    }
 }
 
 /// Room for at least this many draws before the per-draw buffer grows.
@@ -49,12 +104,21 @@ pub(in crate::renderer) type Drawn<'a> = (&'a BuildingBatch, &'a InstanceBuffer)
 pub(in crate::renderer) struct ScenePass {
     building_pipeline: wgpu::RenderPipeline,
     /// Ghosts: edges only, with `discard`, so kept apart from the solid
-    /// buildings, which keep early depth testing.
+    /// buildings, which keep early depth testing. A fading ghost dithers in
+    /// the same pipeline.
     ghost_pipeline: wgpu::RenderPipeline,
     block_pipeline: wgpu::RenderPipeline,
+    /// Fading buildings and blocks (#112): the same, with an ordered-dither
+    /// `discard`, used only for batches that fade so the rest keep early
+    /// depth testing.
+    building_fade_pipeline: wgpu::RenderPipeline,
+    block_fade_pipeline: wgpu::RenderPipeline,
     ground_pipeline: wgpu::RenderPipeline,
     globals_buffer: wgpu::Buffer,
+    globals_layout: wgpu::BindGroupLayout,
     globals_bind_group: wgpu::BindGroup,
+    /// The floor table the building fragment shader reads (#107).
+    floors: FloorTexture,
     draw_layout: wgpu::BindGroupLayout,
     draw_buffer: wgpu::Buffer,
     draw_bind_group: wgpu::BindGroup,
@@ -75,14 +139,22 @@ enum Pipe {
     Building,
     Ghost,
     Block,
+    BuildingFade,
+    BlockFade,
 }
 
 impl ScenePass {
-    /// Builds the pipelines for `color_format`, the uniforms and the mesh.
+    /// Builds the pipelines for `color_format` at `samples` per pixel, the
+    /// uniforms and the mesh.
     pub(in crate::renderer) fn new(
         device: &wgpu::Device,
         color_format: wgpu::TextureFormat,
+        samples: u32,
     ) -> Self {
+        let multisample = wgpu::MultisampleState {
+            count: samples,
+            ..Default::default()
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("atlas-render shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/scene.wgsl").into()),
@@ -90,22 +162,35 @@ impl ScenePass {
 
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(size_of::<Globals>() as u64),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(size_of::<Globals>() as u64),
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                // The floor table: integer texels, read with `textureLoad`.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
         });
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("per-draw layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
@@ -146,7 +231,7 @@ impl ScenePass {
         let instance_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<BuildingInstance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            // `strip` (offset 32) and `id` (offset 36) are not read yet.
+            // `id` (offset 36) is not read yet.
             attributes: &wgpu::vertex_attr_array![
                 4 => Float32x2,
                 5 => Float32,
@@ -154,7 +239,8 @@ impl ScenePass {
                 7 => Float32,
                 8 => Uint32,
                 9 => Uint32,
-                10 => Uint32
+                10 => Uint32,
+                11 => Uint32
             ],
         };
 
@@ -193,7 +279,7 @@ impl ScenePass {
                     ..Default::default()
                 },
                 depth_stencil: Some(depth_stencil.clone()),
-                multisample: wgpu::MultisampleState::default(),
+                multisample,
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(fragment),
@@ -213,8 +299,28 @@ impl ScenePass {
             instance_layout.clone(),
         );
         // A wireframe shows its far edges too: no culling.
+        let building_fade_pipeline = meshes(
+            "fading buildings",
+            "vs_building",
+            "fs_building_fade",
+            back,
+            instance_layout.clone(),
+        );
         let ghost_pipeline = meshes("ghosts", "vs_building", "fs_ghost", None, instance_layout);
-        let block_pipeline = meshes("blocks", "vs_block", "fs_building", back, block_layout);
+        let block_pipeline = meshes(
+            "blocks",
+            "vs_block",
+            "fs_building",
+            back,
+            block_layout.clone(),
+        );
+        let block_fade_pipeline = meshes(
+            "fading blocks",
+            "vs_block",
+            "fs_building_fade",
+            back,
+            block_layout,
+        );
 
         let ground_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ground"),
@@ -231,7 +337,7 @@ impl ScenePass {
                 ..Default::default()
             },
             depth_stencil: Some(depth_stencil),
-            multisample: wgpu::MultisampleState::default(),
+            multisample,
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_ground"),
@@ -248,14 +354,9 @@ impl ScenePass {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("globals"),
-            layout: &globals_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals_buffer.as_entire_binding(),
-            }],
-        });
+        let floors = FloorTexture::new(device);
+        let globals_bind_group =
+            create_globals_bind_group(device, &globals_layout, &globals_buffer, &floors);
 
         let align = u64::from(device.limits().min_uniform_buffer_offset_alignment);
         let draw_stride = (size_of::<DrawUniform>() as u64).next_multiple_of(align.max(1));
@@ -278,9 +379,13 @@ impl ScenePass {
             building_pipeline,
             ghost_pipeline,
             block_pipeline,
+            building_fade_pipeline,
+            block_fade_pipeline,
             ground_pipeline,
             globals_buffer,
+            globals_layout,
             globals_bind_group,
+            floors,
             draw_layout,
             draw_buffer,
             draw_bind_group,
@@ -294,24 +399,45 @@ impl ScenePass {
         }
     }
 
+    /// Builds the pipelines again for a new colour format or sample count
+    /// (a quality change, #113), keeping the floor table.
+    pub(in crate::renderer) fn rebuild(
+        &mut self,
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        samples: u32,
+    ) {
+        let mut next = Self::new(device, color_format, samples);
+        std::mem::swap(&mut next.floors, &mut self.floors);
+        next.globals_bind_group = create_globals_bind_group(
+            device,
+            &next.globals_layout,
+            &next.globals_buffer,
+            &next.floors,
+        );
+        *self = next;
+    }
+
     /// Writes the shared uniforms for one frame.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::renderer) fn write_globals(
         &self,
         queue: &wgpu::Queue,
         view_proj: Mat4,
         distance: f64,
-        lens_blend: f32,
+        animated: Animated,
         encode_srgb: bool,
         theme: &Theme,
     ) {
         let [gr, gg, gb] = linear(theme.ground);
         let [ir, ig, ib] = linear(theme.ink());
+        let [ar, ag, ab] = linear(theme.accent);
         let light = glam::Vec3::new(0.35, 0.55, 0.76).normalize();
         let globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             light_dir: [light.x, light.y, light.z, 0.0],
             params: [
-                lens_blend,
+                animated.lens_blend,
                 PLOT_INSET,
                 (distance * 1000.0).max(10_000.0) as f32,
                 if encode_srgb { 1.0 } else { 0.0 },
@@ -325,8 +451,44 @@ impl ScenePass {
             ],
             look: [theme.ambient, theme.fill_lift, 0.0, 0.0],
             ink: [ir as f32, ig as f32, ib as f32, 1.0],
+            floors: [animated.floors_factor, ar as f32, ag as f32, ab as f32],
+            view_mode: [animated.flat, animated.lift_scale, 0.0, 0.0],
         };
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
+    }
+
+    /// Writes floor table words at word `offset` (#107), growing the table
+    /// up to `max_rows` rows.
+    pub(in crate::renderer) fn write_floors(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        max_rows: u32,
+        offset: u32,
+        words: &[u32],
+    ) {
+        if self.floors.write(device, queue, max_rows, offset, words) {
+            self.globals_bind_group = create_globals_bind_group(
+                device,
+                &self.globals_layout,
+                &self.globals_buffer,
+                &self.floors,
+            );
+        }
+    }
+
+    /// Rows the floor table texture has.
+    pub(in crate::renderer) fn floor_rows(&self) -> u32 {
+        self.floors.rows()
+    }
+
+    /// Reads the floor table back (tests).
+    pub(in crate::renderer) fn read_floors(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Vec<u32>, String> {
+        self.floors.read(device, queue)
     }
 
     /// Writes the per-draw offsets: slot 0 is the ground, then one per drawn
@@ -354,13 +516,17 @@ impl ScenePass {
             &mut self.draw_scratch,
             0,
             stride,
-            ground_rel.to_array(),
-            0.0,
+            DrawUniform::new(ground_rel.to_array(), 0.0, BatchFade::Solid),
         );
         for (i, (batch, entry)) in drawn.iter().enumerate() {
             let rel = camera_relative(batch.origin, eye);
             let plate = f32::from(u8::from(entry.kind == BufferKind::Blocks(BlockRole::Plate)));
-            write_slot(&mut self.draw_scratch, i + 1, stride, rel.to_array(), plate);
+            write_slot(
+                &mut self.draw_scratch,
+                i + 1,
+                stride,
+                DrawUniform::new(rel.to_array(), plate, batch.fade),
+            );
         }
         queue.write_buffer(&self.draw_buffer, 0, &self.draw_scratch);
     }
@@ -390,11 +556,15 @@ impl ScenePass {
         let mut bound: Option<BufferId> = None;
         let mut pipe_bound: Option<Pipe> = None;
         for (i, (batch, entry)) in drawn.iter().enumerate() {
+            let fading = batch.fade != BatchFade::Solid;
             let (pipe, range) = match entry.kind {
+                BufferKind::Blocks(_) if fading => (Pipe::BlockFade, self.box_range.clone()),
                 BufferKind::Blocks(_) => (Pipe::Block, self.box_range.clone()),
                 BufferKind::Buildings => (
                     if batch.shape == Shape::Ghost {
                         Pipe::Ghost
+                    } else if fading {
+                        Pipe::BuildingFade
                     } else {
                         Pipe::Building
                     },
@@ -406,6 +576,8 @@ impl ScenePass {
                     Pipe::Building => &self.building_pipeline,
                     Pipe::Ghost => &self.ghost_pipeline,
                     Pipe::Block => &self.block_pipeline,
+                    Pipe::BuildingFade => &self.building_fade_pipeline,
+                    Pipe::BlockFade => &self.block_fade_pipeline,
                 });
                 pipe_bound = Some(pipe);
             }
@@ -426,12 +598,31 @@ impl ScenePass {
     }
 }
 
-fn write_slot(scratch: &mut [u8], slot: usize, stride: usize, offset: [f32; 3], plate: f32) {
-    let uniform = DrawUniform {
-        offset: [offset[0], offset[1], offset[2], plate],
-    };
+fn write_slot(scratch: &mut [u8], slot: usize, stride: usize, uniform: DrawUniform) {
     let start = slot * stride;
     scratch[start..start + size_of::<DrawUniform>()].copy_from_slice(bytemuck::bytes_of(&uniform));
+}
+
+fn create_globals_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+    floors: &FloorTexture,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("globals"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&floors.view),
+            },
+        ],
+    })
 }
 
 fn create_draw_buffer(
@@ -467,13 +658,15 @@ mod tests {
 
     #[test]
     fn uniform_layouts_match_shader() {
-        assert_eq!(size_of::<Globals>(), 160);
+        assert_eq!(size_of::<Globals>(), 192);
         assert_eq!(std::mem::offset_of!(Globals, ground), 96);
         assert_eq!(std::mem::offset_of!(Globals, style), 112);
         assert_eq!(std::mem::offset_of!(Globals, look), 128);
         assert_eq!(std::mem::offset_of!(Globals, ink), 144);
+        assert_eq!(std::mem::offset_of!(Globals, floors), 160);
+        assert_eq!(std::mem::offset_of!(Globals, view_mode), 176);
         // One uniform buffer, well under WebGL2's 16 KiB binding limit.
         assert!(size_of::<Globals>() <= 16 * 1024);
-        assert_eq!(size_of::<DrawUniform>(), 16);
+        assert_eq!(size_of::<DrawUniform>(), 32);
     }
 }

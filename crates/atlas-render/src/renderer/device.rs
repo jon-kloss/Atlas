@@ -1,10 +1,12 @@
 //! Opening the renderer: instance, surface, adapter, device and limits, then
 //! the target and the passes.
 
+use super::passes::post::PostPass;
 use super::passes::scene::ScenePass;
+use super::quality::{HDR_FORMAT, RenderCaps, usable_features};
 use super::target::{
-    OFFSCREEN_FORMAT, OFFSCREEN_UNORM_FORMAT, SurfaceSource, Target, choose_alpha_mode,
-    choose_surface_format, create_depth, create_offscreen, shared_surface,
+    DEPTH_FORMAT, OFFSCREEN_FORMAT, OFFSCREEN_UNORM_FORMAT, SceneTargets, SurfaceSource, Target,
+    choose_alpha_mode, choose_surface_format, create_offscreen, shared_surface,
 };
 use super::timing::GpuTimer;
 use super::{PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions};
@@ -164,8 +166,26 @@ impl Renderer {
             }
         };
 
-        let depth_view = create_depth(&device, size);
-        let scene = ScenePass::new(&device, color_format);
+        // Probe once what HDR and MSAA the device allows (#113).
+        let features = device.features();
+        let caps = RenderCaps::from_features(
+            usable_features(&adapter, features, HDR_FORMAT),
+            usable_features(&adapter, features, color_format),
+            usable_features(&adapter, features, DEPTH_FORMAT),
+            encode_srgb,
+        );
+        let quality = options.quality.clamp(caps);
+        let scene_targets = SceneTargets::new(&device, size, quality, color_format);
+        let scene_format = if quality.hdr {
+            HDR_FORMAT
+        } else {
+            color_format
+        };
+        let scene = ScenePass::new(&device, scene_format, quality.samples());
+        let post = scene_targets
+            .hdr
+            .as_ref()
+            .map(|hdr| PostPass::new(&device, color_format, hdr));
         let gpu_timer = timing.then(|| GpuTimer::new(&device, &queue));
 
         Ok(Self {
@@ -180,8 +200,11 @@ impl Renderer {
             surface_format,
             alpha_mode,
             color_format,
-            depth_view,
+            caps,
+            quality,
+            scene_targets,
             scene,
+            post,
             text: None,
             placed_text: crate::text::PlacedText::default(),
             text_scale: 1.0,
@@ -189,6 +212,8 @@ impl Renderer {
             buffers: Vec::new(),
             next_generation: 0,
             lens_blend: 0.0,
+            floors_factor: 0.0,
+            flat: 0.0,
             theme: crate::Theme::night(),
             gpu_timer,
             frames_drawn: 0,

@@ -1,0 +1,65 @@
+// One hook per mirrored field (#124). Each selects a single field, so a
+// component re-renders only when that field changes: an event replaces only
+// its own field (reduce.ts), and every other field keeps its object.
+//
+// Zustand 5 compares selector results with Object.is: a selector that builds
+// a new object or array on every call loops. Select one field as here, or
+// wrap a selector that builds one in `useShallow` from `zustand/react/shallow`.
+
+import { useStore } from "zustand";
+import type {
+  CameraSummary,
+  IndexState,
+  LensId,
+  Location,
+  MapMode,
+  NodeRef,
+  RepoInfo,
+  Snapshot,
+  Theme,
+} from "../api/client.ts";
+import type { ShellConfig } from "../shell.ts";
+import { EMPTY_SNAPSHOT } from "./reduce.ts";
+import { atlasStore, type AtlasState, type AtlasStore, type Connection } from "./store.ts";
+
+function field<K extends keyof Snapshot>(key: K) {
+  return (s: AtlasState): Snapshot[K] => (s.mirror ?? EMPTY_SNAPSHOT)[key];
+}
+
+const pick = {
+  selection: field("selection"),
+  hover: field("hover"),
+  location: field("location"),
+  camera: field("camera"),
+  lens: field("lens"),
+  mode: field("mode"),
+  theme: field("theme"),
+  index: field("index"),
+  repo: field("repo"),
+  lowPower: field("lowPower"),
+  seq: field("seq"),
+};
+
+export const useSelection = (store: AtlasStore = atlasStore): NodeRef | null =>
+  useStore(store, pick.selection) ?? null;
+export const useHover = (store: AtlasStore = atlasStore): NodeRef | null =>
+  useStore(store, pick.hover) ?? null;
+export const useLocation = (store: AtlasStore = atlasStore): Location =>
+  useStore(store, pick.location);
+export const useCamera = (store: AtlasStore = atlasStore): CameraSummary =>
+  useStore(store, pick.camera);
+export const useLens = (store: AtlasStore = atlasStore): LensId => useStore(store, pick.lens);
+export const useMode = (store: AtlasStore = atlasStore): MapMode => useStore(store, pick.mode);
+export const useTheme = (store: AtlasStore = atlasStore): Theme => useStore(store, pick.theme);
+export const useIndex = (store: AtlasStore = atlasStore): IndexState =>
+  useStore(store, pick.index);
+export const useRepo = (store: AtlasStore = atlasStore): RepoInfo | null =>
+  useStore(store, pick.repo) ?? null;
+export const useLowPower = (store: AtlasStore = atlasStore): boolean =>
+  useStore(store, pick.lowPower);
+/** The `seq` of the last event in the mirror. */
+export const useSeq = (store: AtlasStore = atlasStore): number => useStore(store, pick.seq);
+export const useConnection = (store: AtlasStore = atlasStore): Connection =>
+  useStore(store, (s) => s.connection);
+export const useShellConfig = (store: AtlasStore = atlasStore): ShellConfig =>
+  useStore(store, (s) => s.local.shell);

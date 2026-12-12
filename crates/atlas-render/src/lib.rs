@@ -23,6 +23,9 @@
 //!   from baked multi-channel signed distance field atlases of IBM Plex Sans
 //!   and Mono over the map ([`text`]).
 //!
+//! - The 2D map (SDD 17.4, #115): [`Projection::TopDown`], the renderer's
+//!   flatness ([`Renderer::set_flat`]) and [`ModeSwitch`], the 300 ms
+//!   switch between the two.
 //! - [`Animations`], the one clock every map animation runs from, and
 //!   [`FramePacer`], the frame-rate cap: with nothing moving the loop stops
 //!   drawing (SDD 18.5 "Idle"; [`Renderer::needs_frame`]).
@@ -41,26 +44,33 @@ mod surface_state;
 pub mod synthetic;
 pub mod text;
 mod theme;
+mod view_mode;
 pub mod viewer;
 
+/// Cross-fade side of a batch, from `atlas-scene`: [`BuildingBatch::fade`].
+pub use atlas_scene::BatchFade;
 /// The building shapes, from `atlas-scene`: [`BuildingBatch::shape`] names one.
 pub use atlas_scene::Shape;
-pub use camera::MapCamera;
 pub use camera::camera_relative;
-pub use clock::{AnimId, Animations, LENS_TWEEN_MS, MonotonicClock, Tween, ease_in_out};
+pub use camera::{MapCamera, Projection};
+pub use clock::{
+    AnimId, Animations, FLAT_TWEEN_MS, LENS_TWEEN_MS, MonotonicClock, Tween, ease_in_out,
+};
 pub use instance::{
     BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
 };
-pub use map::{MapFrameStats, MapRenderer, view_of};
+pub use map::{FADE_ANIM, FLOORS_ANIM, MapFrameStats, MapRenderer, ZOOM_SETTLE_ANIM, view_of};
 pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
-    AcquiredSurface, BufferId, BuildingBatch, FrameSkip, FrameStats, PhysicalSize, PresentFrame,
-    PresentModePref, RenderError, RenderTarget, RenderWindow, Renderer, RendererOptions,
-    SurfaceLink,
+    AcquiredSurface, AntiAliasing, BufferId, BuildingBatch, FrameSkip, FrameStats, HDR_FORMAT,
+    KNEE, MSAA_SAMPLES, PhysicalSize, PresentFrame, PresentModePref, RenderCaps, RenderError,
+    RenderQuality, RenderTarget, RenderWindow, Renderer, RendererOptions, SurfaceLink, ToneMap,
+    target_bytes, tone_map,
 };
 pub use surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 pub use text::{FontFace, TextAlign, TextAnchor, TextItem};
 pub use theme::{MapStyle, Theme, ThemeId, parse_hex};
+pub use view_mode::ModeSwitch;
 
 /// Night theme ground colour, `#070B18` (SDD 4.4), as sRGB bytes.
 pub const NIGHT_GROUND_SRGB: [u8; 3] = Theme::night().ground;

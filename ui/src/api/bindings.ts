@@ -22,6 +22,20 @@ export const commands = {
 	 * this webview's earlier one.
 	 */
 	subscribe: (channel: Channel<Envelope>, options?: InvokeOptions) => typedError<Snapshot, ApiError>(__TAURI_INVOKE("subscribe", { channel }, options)),
+	/**
+	 * Selects a node. Resolves once the selection changed; the change
+	 * arrives as a `selectionChanged` event. Fails with `noRepository` while no
+	 * repository is open and `notFound` for an id the repository does not have.
+	 */
+	select: (id: NodeId, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("select", { id }, options)),
+	/** Clears the selection. */
+	clearSelection: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("clear_selection", undefined, options)),
+	/** Sets the lens. */
+	setLens: (lens: LensId, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_lens", { lens }, options)),
+	/** Switches between the 3D map and the flat 2D plan. */
+	setMode: (mode: MapMode, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_mode", { mode }, options)),
+	/** Sets the colour theme. */
+	setTheme: (theme: Theme, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_theme", { theme }, options)),
 };
 
 /** Built-in Tauri events */
@@ -68,13 +82,50 @@ export type ApiError = {
 	message: string,
 };
 
-/**  Every event Rust sends to the interface. Tagged by `type` on the wire. */
+/**
+ *  Every event Rust sends to the interface. Tagged by `type` on the wire.
+ *  Every variant but `hello` carries the new value of exactly one
+ *  [`Snapshot`] field ([`Snapshot::apply`]) and is sent only when that value
+ *  changed.
+ */
 export type ApiEvent = 
 /**
  *  Sent once to a webview right after it subscribes. `seq` is the
  *  sequence number of the snapshot `subscribe` returned.
  */
-{ type: "hello"; seq: number };
+{ type: "hello"; seq: number } | { type: "repoChanged"; repo?: RepoInfo | null } | { type: "indexChanged"; index: IndexState } | { type: "selectionChanged"; selection?: NodeRef | null } | { type: "hoverChanged"; hover?: NodeRef | null } | 
+/**  Boxed: five node references would make every event that large. */
+{ type: "locationChanged"; location: Location } | 
+/**  At most 30 a second, and none while the camera is still. */
+{ type: "cameraChanged"; camera: CameraSummary } | { type: "lensChanged"; lens: LensId } | { type: "modeChanged"; mode: MapMode } | { type: "themeChanged"; theme: Theme } | { type: "lowPowerChanged"; lowPower: boolean };
+
+/**  Metadata of a `Bytes` frame. */
+export type BytesMeta = {
+	/**
+	 *  What the bytes are, for the receiver to branch on (for example
+	 *  `"text/utf-8"`). Chosen by the command that sends the frame.
+	 */
+	mediaType: string,
+};
+
+/**
+ *  The camera as the interface needs it (a minimap, a compass), not the
+ *  full camera: ground positions in grid cells, angles in radians.
+ */
+export type CameraSummary = {
+	/**  The ground point at the centre of the view. */
+	centre: [(number | null), (number | null)],
+	/**  Compass direction the camera faces, clockwise from north. */
+	heading: number | null,
+	/**  Away from looking straight down (0 is a plan view). */
+	tilt: number | null,
+	/**
+	 *  The view's footprint on the ground, for the minimap: the ground under
+	 *  the bottom-left, bottom-right, top-right and top-left screen corners.
+	 *  A corner above the horizon is cut off at a finite distance.
+	 */
+	frame: [([(number | null), (number | null)]), ([(number | null), (number | null)]), ([(number | null), (number | null)]), ([(number | null), (number | null)])],
+};
 
 /**
  *  One event on a webview's stream. `seq` comes from one counter for the
@@ -101,15 +152,133 @@ export type ErrorCode =
 /**  A fault in Atlas itself. */
 "internal";
 
+/**  Why indexing stopped. */
+export type IndexError = {
+	/**  For people, not for matching on. */
+	message: string,
+};
+
+/**  Where indexing is. */
+export type IndexPhase = 
+/**  No repository is open. */
+"noRepo" | 
+/**  The first index of the open repository is running. */
+"indexing" | 
+/**  The index is complete and current. */
+"ready" | 
+/**  A change on disk is being indexed; the map stays usable. */
+"updating" | 
+/**  Indexing stopped; see [`IndexState::error`]. */
+"error";
+
+/**  The stage of an index run, as SDD 18.2 numbers them. */
+export type IndexStage = "walk" | "place" | "parse" | "resolve" | "adapt" | "history" | "measure" | "import";
+
+/**  Index progress. Filled by the index pipeline (#125). */
+export type IndexState = {
+	phase: IndexPhase,
+	stage?: IndexStage | null,
+	/**  Items done in the current stage. */
+	done: number,
+	/**  Items in the current stage, when known. */
+	total?: number | null,
+	/**  Files that parsed with errors so far. */
+	parseProblems: number,
+	error?: IndexError | null,
+};
+
+/**
+ *  A lens: what the map's colour shows. M1 has two; others arrive in M2
+ *  and M3.
+ */
+export type LensId = "structure" | "size";
+
+/**
+ *  Where the camera is, as the breadcrumb names it: the zoom level and the
+ *  containers at the centre of the view, outermost first.
+ */
+export type Location = {
+	level: ZoomLevel,
+	unit?: NodeRef | null,
+	module?: NodeRef | null,
+	file?: NodeRef | null,
+	symbol?: NodeRef | null,
+};
+
+/**  The map seen in perspective or as a flat plan. */
+export type MapMode = "3d" | "2d";
+
+/**
+ *  A node id (SDD 5.1) as 16 lowercase hex digits.
+ * 
+ *  The 64-bit id cannot be a JavaScript number, so the API carries it as a
+ *  string. Convert with `From<atlas_core::NodeId>` and [`NodeId::parse`].
+ */
+export type NodeId = string;
+
+/**
+ *  What a node is (SDD 5.1). Mirrors `atlas_core::NodeKind`; the conversions
+ *  match exhaustively, so a new core kind does not compile until it is here.
+ */
+export type NodeKind = "region" | "unit" | "module" | "file" | "symbol" | "entry" | "external" | "resource";
+
+/**  Metadata of a `NodeList` frame. */
+export type NodeListMeta = {
+	/**  Rows the whole result has; at least the rows in this frame. */
+	total: number,
+	/**  What each row's `value` measures, for display (empty when unused). */
+	valueUnit: string,
+};
+
+/**  A node as the interface names it. */
+export type NodeRef = {
+	id: NodeId,
+	kind: NodeKind,
+	/**  Display name. Repository text: insert as text, never as HTML. */
+	name: string,
+	/**  Repository-relative path, when the node has one. */
+	path?: string | null,
+};
+
+/**  The open repository as the interface names it. */
+export type RepoInfo = {
+	/**  The repository's folder name. Repository text: insert as text. */
+	name: string,
+	/**  The checked-out branch; `None` for a detached head or no Git. */
+	branch?: string | null,
+	/**
+	 *  How the page names where the repository is, as the user opened it.
+	 *  Never written to logs or reports (it can hold the user's home).
+	 */
+	rootLabel: string,
+};
+
 /**
  *  The state the interface mirrors (SDD 18.8: Rust is the source of truth).
  *  `seq` is the sequence number of the last event already reflected in it:
- *  the page drops any event whose `seq` is at or below it. Fields arrive
- *  with #124.
+ *  the page drops any event whose `seq` is at or below it.
  */
 export type Snapshot = {
 	seq: number,
+	/**  The open repository; `None` before one is opened. */
+	repo?: RepoInfo | null,
+	index: IndexState,
+	selection?: NodeRef | null,
+	hover?: NodeRef | null,
+	location: Location,
+	camera: CameraSummary,
+	lens: LensId,
+	mode: MapMode,
+	theme: Theme,
+	/**  Low-power mode is on (#116): lower frame-rate cap, fewer effects. */
+	lowPower: boolean,
 };
+
+/**  The colour theme of the map and panels. */
+export type Theme = "night" | "blueprint";
+
+/**  The five zoom levels of the map (SDD 4.2). */
+export type ZoomLevel = "systems" | "modules" | "files" | "symbols" | "code";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
