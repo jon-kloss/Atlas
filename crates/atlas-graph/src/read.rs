@@ -1,14 +1,15 @@
 //! Typed reads.
 
 use atlas_core::{
-    AtlasError, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, Result, Subkind,
+    AtlasError, Confidence, EdgeKind, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath,
+    Result, Subkind,
 };
 use rusqlite::types::ValueRef;
 use rusqlite::{Row, params, params_from_iter};
 
 use crate::db_err;
 use crate::store::Store;
-use crate::write::{NodeRow, path_value};
+use crate::write::{EdgeRow, NodeRow, path_value};
 
 /// A file the store knows: id, path and content hash.
 pub type KnownFile = (NodeId, RepoPath, Option<[u8; 32]>);
@@ -134,6 +135,28 @@ impl Store {
             .map_err(db_err)?;
         while let Some(r) = rows.next().map_err(db_err)? {
             f(node_from(r).map_err(db_err)??);
+        }
+        Ok(())
+    }
+
+    /// Call `f` for every edge, in (src, dst, kind) order of the primary key
+    /// (signed ids).
+    pub fn for_each_edge(&self, mut f: impl FnMut(EdgeRow)) -> Result<()> {
+        let mut st = self
+            .conn
+            .prepare("SELECT src, dst, kind, confidence, count FROM edge ORDER BY src, dst, kind")
+            .map_err(db_err)?;
+        let mut rows = st.query([]).map_err(db_err)?;
+        while let Some(r) = rows.next().map_err(db_err)? {
+            let kind: u8 = r.get(2).map_err(db_err)?;
+            let conf: u8 = r.get(3).map_err(db_err)?;
+            f(EdgeRow {
+                src: NodeId::from_i64(r.get(0).map_err(db_err)?),
+                dst: NodeId::from_i64(r.get(1).map_err(db_err)?),
+                kind: EdgeKind::from_value(kind).ok_or_else(|| bad("edge kind", kind))?,
+                confidence: Confidence::from_value(conf).ok_or_else(|| bad("confidence", conf))?,
+                count: r.get(4).map_err(db_err)?,
+            });
         }
         Ok(())
     }

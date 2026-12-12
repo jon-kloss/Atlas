@@ -1,7 +1,8 @@
 //! Batched writes in one transaction.
 
 use atlas_core::{
-    AtlasError, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, Result, Subkind,
+    AtlasError, Confidence, EdgeKind, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath,
+    Result, Subkind,
 };
 use rusqlite::{Transaction, params};
 
@@ -25,6 +26,16 @@ pub struct NodeRow {
     pub flags: NodeFlags,
     /// BLAKE3 of the file.
     pub content_hash: Option<[u8; 32]>,
+}
+
+/// One row of `edge`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdgeRow {
+    pub src: NodeId,
+    pub dst: NodeId,
+    pub kind: EdgeKind,
+    pub confidence: Confidence,
+    pub count: u32,
 }
 
 /// A paths binds as text when it is valid UTF-8 and as a blob otherwise.
@@ -154,6 +165,28 @@ impl WriteTx<'_> {
         for (p, n) in rows {
             st.execute(params![path_value(p), n.as_i64()])
                 .map_err(db_err)?;
+        }
+        Ok(())
+    }
+
+    /// Insert or replace edges by (src, dst, kind).
+    pub fn upsert_edges(&mut self, rows: &[EdgeRow]) -> Result<()> {
+        let mut st = self
+            .tx
+            .prepare_cached(
+                "INSERT OR REPLACE INTO edge (src, dst, kind, confidence, count) \
+                 VALUES (?1,?2,?3,?4,?5)",
+            )
+            .map_err(db_err)?;
+        for e in rows {
+            st.execute(params![
+                e.src.as_i64(),
+                e.dst.as_i64(),
+                e.kind.value(),
+                e.confidence.value(),
+                e.count
+            ])
+            .map_err(db_err)?;
         }
         Ok(())
     }
