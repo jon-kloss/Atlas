@@ -35,7 +35,7 @@ Per commit, from git objects with nothing checked out (`crates/atlas-bench/src/s
 - **Files**: the files the walk would index. Left out as the walk leaves them out: `.git`, `.atlas`, vendored folders (`skip_dirs`), `[index] ignore` of `.atlas/atlas.toml`, and paths matched by the tree's `.gitignore` and `.ignore` files; submodules. At `HEAD` the replay's file count equals `atlas-walk`'s on the checkout for django (7,016), bevy (3,093) and excalidraw (1,116).
 - **Kind and measure**: `atlas-walk` classification with `.gitattributes`; assets by bytes, every other file by code lines from `atlas-parse` (non-blank lines for files over 2 MB and languages without a grammar); symbolic links measure 0.
 - **Identity**: `atlas_core::identity::assign_files` with git's renames (50% similarity) and BLAKE3 content hashes.
-- **District plan**: `atlas_walk::discover_units` and `atlas_layout::plan_tree` each commit. The plan stays as surveyed (the issue's assumption): a unit stays while files remain under its folder; a new unit joins only over a new folder; a unit that appears over files already placed is deferred to a re-survey (`units_deferred`).
+- **District plan**: `atlas_walk::discover_units` and `atlas_layout::plan_tree` each commit. The plan stays as surveyed (the issue's assumption): a unit stays while files remain under its folder; a new unit joins only over a new folder; a unit that appears over files already placed, or whose arrival would regroup the plan (SDD 4.1: one unit, or more than 24), is deferred to a re-survey (`units_deferred`).
 - **Changes**: the two plans are compared and the difference applied with `Replay::step` (annex and hold, decision 0030).
 - **First-commit times** of the starting tree: a first-parent walk back through the fetched history (earliest addition of the path, following renames). Files added later get their commit's author time.
 
@@ -58,10 +58,11 @@ All five pass the gate on this machine. The layout itself moved no plot in any w
 - **excalidraw**: worst every-move window commits 106 to 206; commit 114 (`d6cd8b78`) moves 496 files to other directories. Commit 112 (`f14ad61b`) adds `excalidraw-app/package.json` over files already placed: that unit is deferred.
 - **bevy**: worst every-move window commits 251 to 351; commit 337 (`cdffa0dd`) moves 53 files, commit 305 (`5ccb729f`) 18.
 
-History fetched (first-parent commits at `HEAD`): ripgrep 2,307 and tokio 4,194 (whole history: a depth-2,500 fetch reaches every commit), excalidraw, django and bevy 2,500. No starting file is older than the fetched history.
+History fetched (first-parent commits at `HEAD`): ripgrep 2,307 and tokio 4,194 (whole history: a depth-2,500 fetch reaches every commit), excalidraw, django and bevy 2,500 (shallow). Starting files older than the fetched history, which share the oldest fetched commit's time and are ordered by path (the issue's assumption): excalidraw 235 of 658, django 6,692 of 6,954, bevy 2,521 of 2,931, ripgrep and tokio 0. A fetch of another depth gives other first-commit times and can give other numbers.
 
 ## Not verified here
 
 - Jon's Mac: not run. Reports for the gate come from `--host-label m1-mac`.
 - Measures match the indexer's for every file only in so far as both use the same `atlas-walk` and `atlas-parse` functions; the index pipeline (#79) is not merged and was not compared.
 - `--commits 2000` (SDD 24 wasted area) was not run for this report.
+- Custom districts and renames from `.atlas/atlas.toml` are not applied to the plan (the replay plans with the default grouping); none of the five repositories has that file.

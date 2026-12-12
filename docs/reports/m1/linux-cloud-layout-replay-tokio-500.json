@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "atlas_commit": "33af623815ccae88fd94b346180463f80c947c74",
+  "atlas_commit": "9b2a7a1e233157005b92155a0e9c16086a2d6373",
   "suite": "layout-replay",
   "host_label": "linux-cloud",
-  "started_utc": "2026-12-12T05:33:40Z",
+  "started_utc": "2026-12-12T05:54:01Z",
   "host": {
     "os_name": "Ubuntu",
     "os_version": "Linux (Ubuntu 24.04)",
@@ -270,7 +270,7 @@
     {
       "id": "wall_s",
       "unit": "s",
-      "value": 11.57740834,
+      "value": 10.967808282,
       "budget": null,
       "stats": null,
       "verdict": "no_budget"
@@ -279,7 +279,7 @@
   "notes": [
     "Gate share: files present at both ends of a 100-commit window whose plot moved, leaving out files a commit of the window moved to another directory (decision 0030), over plots at the window start. Budget: under 2% in every window; `gate_windows_over_budget` must be 0. The every-move share counts every move.",
     "Deterministic: the same checkout, history depth and Atlas commit give the same numbers on every machine; only wall_s depends on the machine. First-commit times depend on how much history was fetched (history_commits).",
-    "District plan as surveyed (issue #96 assumption): a unit stays while files remain under its folder; a new unit joins the plan only over a new folder. A unit that appears over files already placed is deferred to a re-survey and counted in units_deferred.",
+    "District plan as surveyed (issue #96 assumption): a unit stays while files remain under its folder; a new unit joins the plan only over a new folder. A unit that appears over files already placed, or would regroup the plan, is deferred to a re-survey and counted in units_deferred.",
     "Plan moves: files whose container changed because a unit appeared or went while their folder did not. The engine counts them as moves to another directory, so they are left out of the gate share; they are counted and listed here."
   ]
 }
