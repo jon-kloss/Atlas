@@ -103,8 +103,6 @@ pub(crate) fn file_row(
     }
 }
 
-/// The metrics of a file known from the walk alone: bytes, all lines and
-/// non-blank lines. Binary and unread files count zero lines.
 /// The problem of a file the parse stage will not read: over the size limit,
 /// or one the walk could not read. Files left out on purpose (generated,
 /// vendored, minified, links) and languages without a grammar (their flag
@@ -147,6 +145,8 @@ pub(crate) fn problem_metrics(
     }
 }
 
+/// The metrics of a file known from the walk alone: bytes, all lines and
+/// non-blank lines. Binary and unread files count zero lines.
 pub(crate) fn walk_metrics(id: NodeId, f: &FileEntry, out: &mut Vec<(NodeId, MetricKey, f64)>) {
     let (total, non_blank) = match f.scan.as_deref() {
         Some(s) if !s.binary => (s.total_lines, s.non_blank_lines),

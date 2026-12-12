@@ -40,13 +40,9 @@ impl ProblemKind {
 
     /// The kind a negative `ParseErrorCount` value stands for.
     pub fn from_metric_code(v: f64) -> Option<ProblemKind> {
-        match v as i64 {
-            -1 => Some(ProblemKind::TimedOut),
-            -2 => Some(ProblemKind::TooDeep),
-            -3 => Some(ProblemKind::Unreadable),
-            -4 => Some(ProblemKind::TooLarge),
-            _ => None,
-        }
+        ProblemKind::ALL
+            .into_iter()
+            .find(|k| k.metric_code() == Some(v))
     }
 }
 
@@ -83,6 +79,8 @@ mod tests {
         }
         assert_eq!(ProblemKind::from_metric_code(3.0), None);
         assert_eq!(ProblemKind::from_metric_code(0.0), None);
+        assert_eq!(ProblemKind::from_metric_code(-1.5), None);
+        assert_eq!(ProblemKind::from_metric_code(f64::NAN), None);
         assert_eq!(ProblemKind::from_metric_code(-5.0), None);
     }
 }
