@@ -382,3 +382,220 @@ fn size_px(f: &Frame<'_>, node: u32) -> f64 {
     let p = side * f.view.px_per_cell(near);
     if p.is_finite() { p } else { f64::MAX }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{SceneInput, synthetic_input, synthetic_unit_count};
+    use atlas_layout::{SyntheticParams, TileTree, generate};
+
+    fn scene() -> SceneData {
+        let city = generate(&SyntheticParams {
+            buildings: 20_000,
+            seed: 7,
+            ..SyntheticParams::default()
+        });
+        let files = synthetic_input(&city, 7);
+        let tree = TileTree::build(&city, 64);
+        SceneData::build(
+            &SceneInput::new(&city, &files, synthetic_unit_count(&city)),
+            tree,
+        )
+    }
+
+    /// A tile whose children all have district and module blocks.
+    fn tile(scene: &SceneData) -> (u32, Vec<u32>) {
+        for (i, n) in scene.tree.nodes.iter().enumerate() {
+            if n.is_leaf() {
+                continue;
+            }
+            let kids: Vec<u32> = (n.children().start..n.children().end).collect();
+            let full = |c: u32| {
+                !scene.span(c, Rep::Districts).is_empty() && !scene.span(c, Rep::Modules).is_empty()
+            };
+            if kids.len() >= 2 && kids.iter().all(|&c| full(c)) && full(i as u32) {
+                return (i as u32, kids);
+            }
+        }
+        panic!("no tile with full children");
+    }
+
+    fn view() -> View {
+        let m = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0, 10.0],
+        ];
+        View::from_view_proj(m, [0.0, 0.0, 10.0], 100.0, std::f64::consts::FRAC_PI_2)
+    }
+
+    const BIG: Budget = Budget {
+        instances: u32::MAX,
+        draws: u32::MAX,
+    };
+
+    fn run(
+        scene: &SceneData,
+        prev: &Selection,
+        new: &[(u32, Rep)],
+        now_ms: f64,
+    ) -> (Vec<Fade>, SelectionStats) {
+        let mut rep_of = vec![NONE; scene.tree.nodes.len()];
+        for &(n, r) in new {
+            rep_of[n as usize] = r as u8;
+        }
+        let mut stats = SelectionStats::default();
+        let v = view();
+        let fades = plan(
+            &Frame {
+                scene,
+                view: &v,
+                prev,
+                rep_of: &rep_of,
+                now_ms,
+                fade_ms: 200.0,
+            },
+            BIG,
+            &mut stats,
+        );
+        (fades, stats)
+    }
+
+    fn at(kids: &[u32], rep: Rep) -> Vec<(u32, Rep)> {
+        kids.iter().map(|&c| (c, rep)).collect()
+    }
+
+    #[test]
+    fn a_change_starts_one_fade_over_the_largest_tile() {
+        let s = scene();
+        let n = s.tree.nodes.len();
+        let (g, kids) = tile(&s);
+        // A district block splitting into its children's module blocks.
+        let prev = Selection::for_test(vec![(g, Rep::Districts)], Vec::new(), n);
+        let new = at(&kids, Rep::Modules);
+        let (fades, stats) = run(&s, &prev, &new, 50.0);
+        assert_eq!(fades.len(), 1);
+        assert_eq!(fades[0].node, g);
+        assert_eq!(fades[0].out, vec![(g, Rep::Districts)]);
+        assert_eq!(fades[0].inc, new);
+        assert_eq!(fades[0].start_ms, 50.0);
+        assert_eq!(stats.fades_started, 1);
+        // Same inputs, same fades.
+        assert_eq!(run(&s, &prev, &new, 50.0).0, fades);
+    }
+
+    #[test]
+    fn a_change_inside_a_running_fade_is_absorbed() {
+        let s = scene();
+        let n = s.tree.nodes.len();
+        let (g, kids) = tile(&s);
+        let running = Fade {
+            node: g,
+            out: vec![(g, Rep::Districts)],
+            inc: vec![(g, Rep::Modules)],
+            start_ms: 0.0,
+        };
+        let prev = Selection::for_test(vec![(g, Rep::Modules)], vec![running], n);
+        // The module block splits into its children while fading in.
+        let new = at(&kids, Rep::Modules);
+        let (fades, stats) = run(&s, &prev, &new, 80.0);
+        assert_eq!(fades.len(), 1);
+        assert_eq!(fades[0].node, g);
+        assert_eq!(fades[0].out, vec![(g, Rep::Districts)], "old form kept");
+        assert_eq!(fades[0].inc, new, "new form follows the target");
+        assert_eq!(fades[0].start_ms, 0.0, "not restarted");
+        assert_eq!(stats.fades_started, 0);
+    }
+
+    #[test]
+    fn a_change_above_a_running_fade_replaces_it() {
+        let s = scene();
+        let n = s.tree.nodes.len();
+        let (g, kids) = tile(&s);
+        let c = kids[0];
+        let running = Fade {
+            node: c,
+            out: vec![(c, Rep::Districts)],
+            inc: vec![(c, Rep::Modules)],
+            start_ms: 0.0,
+        };
+        let mut old = at(&kids, Rep::Districts);
+        old[0].1 = Rep::Modules;
+        let prev = Selection::for_test(old.clone(), vec![running], n);
+        let new = vec![(g, Rep::Districts)];
+        let (fades, stats) = run(&s, &prev, &new, 80.0);
+        assert_eq!(fades.len(), 1);
+        assert_eq!(fades[0].node, g);
+        assert_eq!(fades[0].out, old);
+        assert_eq!(fades[0].inc, new);
+        assert_eq!(fades[0].start_ms, 80.0);
+        assert_eq!((stats.fades_started, stats.fades_replaced), (1, 1));
+    }
+
+    #[test]
+    fn a_fade_that_turns_back_runs_backwards_from_its_progress() {
+        let s = scene();
+        let n = s.tree.nodes.len();
+        let (g, kids) = tile(&s);
+        let old = vec![(g, Rep::Districts)];
+        let new = at(&kids, Rep::Modules);
+        let running = Fade {
+            node: g,
+            out: old.clone(),
+            inc: new.clone(),
+            start_ms: 0.0,
+        };
+        let prev = Selection::for_test(new.clone(), vec![running], n);
+        // At 50 ms (t = 0.25) the target goes back.
+        let (fades, stats) = run(&s, &prev, &old, 50.0);
+        assert_eq!(fades.len(), 1);
+        assert_eq!((fades[0].out.clone(), fades[0].inc.clone()), (new, old));
+        assert!((fades[0].progress(50.0, 200.0) - 0.75).abs() < 1e-12);
+        assert_eq!(stats.fades_started, 0);
+    }
+
+    #[test]
+    fn buildings_regrouped_are_not_a_change_and_caps_pop() {
+        let s = scene();
+        let n = s.tree.nodes.len();
+        // A building-level tile split into its children: same buildings.
+        let g = (0..n as u32)
+            .find(|&i| {
+                let t = &s.tree.nodes[i as usize];
+                !t.is_leaf() && s.allows(i, Rep::Buildings) && !s.span(i, Rep::Buildings).is_empty()
+            })
+            .unwrap();
+        let t = &s.tree.nodes[g as usize];
+        let kids: Vec<u32> = (t.children().start..t.children().end).collect();
+        let prev = Selection::for_test(vec![(g, Rep::Buildings)], Vec::new(), n);
+        let (fades, _) = run(&s, &prev, &at(&kids, Rep::Buildings), 0.0);
+        assert!(fades.is_empty());
+        // A real change with no room left pops.
+        let (g, kids) = tile(&s);
+        let prev = Selection::for_test(vec![(g, Rep::Districts)], Vec::new(), n);
+        let mut rep_of = vec![NONE; n];
+        for &c in &kids {
+            rep_of[c as usize] = Rep::Modules as u8;
+        }
+        let mut stats = SelectionStats::default();
+        let v = view();
+        let fades = plan(
+            &Frame {
+                scene: &s,
+                view: &v,
+                prev: &prev,
+                rep_of: &rep_of,
+                now_ms: 0.0,
+                fade_ms: 200.0,
+            },
+            Budget {
+                instances: 0,
+                draws: u32::MAX,
+            },
+            &mut stats,
+        );
+        assert!(fades.is_empty());
+        assert_eq!(stats.popped, 1);
+    }
+}

@@ -308,27 +308,24 @@ fn faded_selection_is_deterministic() {
 /// the pull request.
 #[test]
 fn scripted_path_with_fades_stays_within_caps() {
-    for reserve in [0.0, 0.1, 0.25] {
-        scripted_path(million(), reserve);
-    }
+    scripted_path(million());
     for buildings in [20_000, 200_000] {
-        let city = common::build(buildings, atlas_layout::SyntheticParams::default().seed);
-        for reserve in [0.0, 0.1, 0.25] {
-            scripted_path(&city, reserve);
-        }
+        scripted_path(&common::build(
+            buildings,
+            atlas_layout::SyntheticParams::default().seed,
+        ));
     }
 }
 
-fn scripted_path(city: &common::Built, fade_reserve: f64) {
+fn scripted_path(city: &common::Built) {
     let scene = &city.scene;
     let caps = Caps::default();
-    let lod = LodParams {
-        fade_reserve,
-        ..LodParams::default()
-    };
+    let lod = LodParams::default();
     let path = poses(city.extent, DEFAULT_FRAMES);
     let mut prev: Option<Selection> = None;
-    let (mut started, mut popped, mut replaced) = (0u64, 0u64, 0u64);
+    // By direction: [zooming in, zooming out or level].
+    let (mut started, mut popped) = ([0u64; 2], [0u64; 2]);
+    let mut replaced = 0u64;
     let (mut max_i, mut max_d, mut fading_frames) = (0, 0, 0);
     let mut buildings = 0u64;
     let (mut total_ms, mut max_ms) = (0.0f64, 0.0f64);
@@ -340,8 +337,9 @@ fn scripted_path(city: &common::Built, fade_reserve: f64) {
         total_ms += ms;
         max_ms = max_ms.max(ms);
         check(scene, caps, &s, &format!("frame {i}"));
-        started += u64::from(s.stats.fades_started);
-        popped += u64::from(s.stats.popped);
+        let dir = usize::from(i == 0 || p.distance >= path[i - 1].distance);
+        started[dir] += u64::from(s.stats.fades_started);
+        popped[dir] += u64::from(s.stats.popped);
         replaced += u64::from(s.stats.fades_replaced);
         max_i = max_i.max(s.stats.instances);
         max_d = max_d.max(s.stats.draw_calls);
@@ -349,15 +347,47 @@ fn scripted_path(city: &common::Built, fade_reserve: f64) {
         buildings += u64::from(s.stats.buildings);
         prev = Some(s);
     }
-    // A running fade cut short counts as popped too.
-    let changes = started + popped;
+    // A running fade cut short by the caps counts as popped too.
+    let share = |d: usize| 100.0 * popped[d] as f64 / (started[d] + popped[d]).max(1) as f64;
+    let all = 100.0 * (popped[0] + popped[1]) as f64
+        / (started[0] + started[1] + popped[0] + popped[1]).max(1) as f64;
     println!(
-        "scripted path with fades, {} buildings, reserve {fade_reserve}, {} frames: {started} fades started, {popped} popped by the caps ({:.1}% of {changes}), {replaced} replaced, {fading_frames} frames fading, peak {max_i} instances, peak {max_d} draw calls, mean {:.0} buildings in the target, selection mean {:.3} ms, max {max_ms:.3} ms",
+        "scripted path with fades, {} buildings, {} frames: popped by the caps {all:.1}% \
+         (zooming in {:.1}%: {} faded, {} popped; zooming out or level {:.1}%: {} faded, {} popped), \
+         {replaced} replaced, {fading_frames} frames fading, peak {max_i} instances, \
+         peak {max_d} draw calls, mean {:.0} buildings, selection mean {:.3} ms, max {max_ms:.3} ms",
         scene.building_count(),
         path.len(),
-        100.0 * popped as f64 / changes.max(1) as f64,
+        share(0),
+        started[0],
+        popped[0],
+        share(1),
+        started[1],
+        popped[1],
         buildings as f64 / path.len() as f64,
         total_ms / path.len() as f64,
     );
-    assert!(started > 0);
+    assert!(started[0] + started[1] > 0);
+}
+
+/// `select` is `select_faded` with no fades: the same batches, plates and
+/// cut over the path, with the previous frame fed back.
+#[test]
+fn select_faded_without_fades_is_select() {
+    let city = million();
+    let scene = &city.scene;
+    let caps = Caps::default();
+    let lod = LodParams {
+        fade_ms: 0.0,
+        ..LodParams::default()
+    };
+    let mut prev: Option<Selection> = None;
+    for (i, p) in poses(city.extent, 900).iter().enumerate() {
+        let view = Cam::new(DVec2::from(p.target), p.distance, p.heading, p.tilt).view();
+        let a = select(scene, &view, caps, &LodParams::default(), prev.as_ref());
+        let b = select_faded(scene, &view, caps, &lod, prev.as_ref(), i as f64 * FRAME_MS);
+        assert_eq!(a, b, "frame {i}");
+        assert!(a.fades.is_empty());
+        prev = Some(a);
+    }
 }

@@ -64,11 +64,6 @@ pub struct LodParams {
     /// (SDD 4.2: 200 ms). 0 makes every change a cut (reduced motion,
     /// SDD 17.4); [`select`] ignores it.
     pub fade_ms: f64,
-    /// Share of both caps (0.0 to 1.0) the target cut leaves free for the
-    /// old forms of fading tiles, when fades are on. 0.0, the default,
-    /// lets the caps win: the target is chosen as without fades and a
-    /// change that does not fit in what is left cuts instead of fading.
-    pub fade_reserve: f64,
 }
 
 impl Default for LodParams {
@@ -80,7 +75,6 @@ impl Default for LodParams {
             hysteresis: 0.1,
             min_dwell_ms: 200.0,
             fade_ms: 200.0,
-            fade_reserve: 0.0,
         }
     }
 }
@@ -210,6 +204,19 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// A selection with only a cut and fades, over a tree of `nodes` tiles,
+    /// for the fade bookkeeping tests.
+    #[cfg(test)]
+    pub(crate) fn for_test(cut: Vec<(u32, Rep)>, fades: Vec<Fade>, nodes: usize) -> Selection {
+        Selection {
+            cut,
+            fades,
+            levels: vec![NONE; nodes],
+            coarsest: vec![NONE; nodes],
+            ..Selection::default()
+        }
+    }
+
     /// Tiles the level map covers: the tile count of the tree selected over.
     pub(crate) fn levels_len(&self) -> usize {
         self.levels.len()
@@ -444,15 +451,6 @@ pub fn select_faded(
     let mut stats = SelectionStats::default();
     let reserved = RESERVED_DRAWS + u32::from(scene.has_regions());
     let draw_budget = caps.draw_calls.saturating_sub(reserved);
-    // The target's own limits for refining: the caps, less the fade
-    // reserve. The coarsest form is always allowed the full caps.
-    let keep = if lod.fade_ms > 0.0 {
-        1.0 - lod.fade_reserve.clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    let target_instances = (f64::from(caps.instances) * keep) as u32;
-    let target_draw_budget = (f64::from(draw_budget) * keep) as u32;
 
     let count = |node: u32, rep: Rep| scene.span(node, rep).len();
     let mut instances: u32 = 0;
@@ -516,7 +514,7 @@ pub fn select_faded(
             let after = instances - count(node, rep) + count(node, f);
             draws.remove(scene, node, rep);
             draws.add(scene, node, f);
-            if after <= target_instances && draws.total() <= target_draw_budget {
+            if after <= caps.instances && draws.total() <= draw_budget {
                 instances = after;
                 rep_of[node as usize] = f as u8;
                 queue.push((ctx.priority(node, f), Reverse(node)));
@@ -546,7 +544,7 @@ pub fn select_faded(
             for &c in &kids {
                 draws.add(scene, c, rep);
             }
-            if after <= target_instances && draws.total() <= target_draw_budget {
+            if after <= caps.instances && draws.total() <= draw_budget {
                 instances = after;
                 tiles = after_tiles;
                 rep_of[node as usize] = NONE;
