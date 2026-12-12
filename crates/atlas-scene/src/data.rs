@@ -1419,6 +1419,9 @@ impl SceneData {
     /// unit, flags, height or index, before or after the change; the result
     /// is then exactly [`SceneData::build`] of `input`. `self` must have
     /// been built with the ids of a fresh build ([`BuildingIds::identity`]).
+    ///
+    /// # Panics
+    /// When `self`'s ids are not a fresh build's.
     #[must_use]
     pub fn rebuild(
         &self,
@@ -1426,6 +1429,10 @@ impl SceneData {
         dirty: &[u32],
         containers: bool,
     ) -> Option<SceneData> {
+        assert!(
+            self.ids.is_identity(),
+            "rebuild needs a fresh build's ids; use rebuild_with"
+        );
         let ids = Arc::new(BuildingIds::identity(input.files.len()));
         self.rebuild_with(input, &ids, dirty, containers, None)
     }

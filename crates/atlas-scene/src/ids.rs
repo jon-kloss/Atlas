@@ -2,9 +2,9 @@
 //! its file's index, so removing or adding a file leaves the records of
 //! every other file as they were.
 //!
-//! A fresh build gives file `i` id `i`. An update follows the ids: a file
-//! that is still there (matched by its node id, see [`BuildingIds::follow`])
-//! keeps its id, a removed file's id is freed, and an added file takes the
+//! A fresh build gives file `i` id `i`. An update follows the ids
+//! ([`BuildingIds::follow`], given which old file each new one is; the scene
+//! worker matches them by node id): a file that is still there keeps its id, a removed file's id is freed, and an added file takes the
 //! lowest free id, or the next new one when none is free. The same sequence
 //! of changes therefore always gives the same ids.
 

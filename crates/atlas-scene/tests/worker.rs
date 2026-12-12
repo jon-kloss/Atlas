@@ -33,8 +33,10 @@ fn source(buildings: u32, seed: u64) -> SceneSource {
     let mut city = city;
     // Node ids in (module, node) order, as a real city has them, so an
     // update can match files across removals and additions.
+    // Spaced by two, so a file added after another can take the id in
+    // between and keep the order.
     city.building_nodes = (0..city.buildings.len() as u64)
-        .map(|i| NodeId(1_000 + i))
+        .map(|i| NodeId(1_000 + 2 * i))
         .collect();
     SceneSource {
         unit_count: synthetic_unit_count(&city),
@@ -52,11 +54,18 @@ fn removed(src: &SceneSource, f: usize) -> SceneSource {
     })
 }
 
-/// `src` with a new file at index `at`, a copy of file `like` with a new
-/// node id, placed in the same module.
+/// `src` with a new file right after file `like` (at index `like + 1`), a
+/// copy of it in the same module with the node id just above its own, so
+/// the files stay in (module, node) order as a real city's are.
 fn added(src: &SceneSource, at: usize, like: usize) -> SceneSource {
+    assert_eq!(
+        at,
+        like + 1,
+        "a new file goes right after the one it copies"
+    );
     edited(src, |c, files| {
-        let node = NodeId(c.building_nodes.iter().map(|n| n.0).max().unwrap_or(0) + 1);
+        let node = NodeId(c.building_nodes[like].0 + 1);
+        assert!(c.building_nodes.get(at).is_none_or(|n| n.0 > node.0));
         c.buildings.insert(at, c.buildings[like]);
         c.building_nodes.insert(at, node);
         files.insert(at, files[like]);
@@ -956,6 +965,17 @@ fn files_keep_their_ids_through_removals_and_additions() {
                     (added(s, end, end - 1), with_value(l, end, Some(5.0)))
                 }),
             ),
+            (
+                "add two in one module at once",
+                Box::new(|s, l| {
+                    let one = added(s, 70_002, 70_001);
+                    let l = with_value(l, 70_002, Some(9.0));
+                    (
+                        added(&one, 70_001, 70_000),
+                        with_value(&l, 70_001, Some(8.0)),
+                    )
+                }),
+            ),
         ];
         for (v, (what, step)) in (2u64..).zip(&steps) {
             let before = m.snapshot.as_ref().unwrap().data.clone();
@@ -999,7 +1019,7 @@ fn files_keep_their_ids_through_removals_and_additions() {
         // was freed with nothing above it, so the table shrank.
         assert_eq!(ids[1].file(90_001), None);
         assert_eq!(ids[2].id(40_001), 40_000);
-        let n = cur.files.len();
+        let n = ids[4].files();
         assert_eq!(ids[3].id_count(), 119_999);
         assert_eq!(ids[4].id(n as u32 - 1), 90_001);
         assert_eq!(ids[4].id_count(), 119_999);

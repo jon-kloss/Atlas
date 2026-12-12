@@ -596,8 +596,10 @@ static NO_IDS: BuildingIds = BuildingIds::EMPTY;
 /// not have; `None` when every file kept its index. With it, whether the
 /// two cities' [`City::building_nodes`] are equal. Files are matched by
 /// [`City::building_nodes`], walking both lists in their (module, node)
-/// order; a city without node ids is matched by index. A file whose module
-/// changed counts as removed and added.
+/// order; a city without node ids is matched by index. Only equal node ids
+/// are ever matched, so a file the walk passes over (a module that moved
+/// in the order) is counted as removed and added: more to rebuild, never a
+/// wrong match.
 fn align(old: &City, new: &City) -> (Option<Vec<u32>>, bool) {
     let (a, b) = (&old.building_nodes, &new.building_nodes);
     let (n_old, n_new) = (old.buildings.len(), new.buildings.len());

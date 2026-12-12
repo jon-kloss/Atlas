@@ -991,7 +991,8 @@ fn picks_and_the_highlight_survive_removed_and_added_files() {
     };
     let mut back = removed;
     back.buildings.insert(0, src.city.buildings[0]);
-    back.building_nodes.insert(0, NodeId(99_999));
+    // Below every other node of the first module: the order holds.
+    back.building_nodes.insert(0, NodeId(6_999));
     files.insert(0, src.files[0]);
     let back = SceneSource {
         city: Arc::new(back),
