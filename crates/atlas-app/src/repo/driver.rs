@@ -86,6 +86,8 @@ struct State {
     run: Option<Run>,
     next_run: u64,
     rebuild_after: bool,
+    /// The thread of the last run started.
+    runner: Option<std::thread::JoinHandle<()>>,
     /// The first open has reached Ready or Error (timing line printed).
     reported: bool,
     woke: bool,
@@ -109,6 +111,7 @@ impl Driver {
             run: None,
             next_run: 0,
             rebuild_after: false,
+            runner: None,
             reported: false,
             woke: false,
             d: self,
@@ -199,10 +202,15 @@ impl State {
             }
             self.flush();
         }
-        // Stop the run; its thread ends after the batch in progress and its
-        // send fails harmlessly. The index session's lock is released when
-        // `index` drops here.
+        // Stop the run and wait for its thread, which ends after the batch
+        // in progress: its store must be closed before the index session's
+        // lock is released (when `index` drops, after `d` and the store left
+        // in its channel), or a new writer finds the building file in use
+        // (Windows refuses to replace an open file).
         self.cancel_run();
+        if let Some(j) = self.runner.take() {
+            let _ = j.join();
+        }
     }
 
     fn cancel_run(&self) {
@@ -300,6 +308,12 @@ impl State {
                 });
                 let _ = tx.send(Msg::Done(id, Box::new(store), result));
             });
+        let spawned = spawned.map(|j| {
+            // The previous run has sent its `Done`; its thread is ending.
+            if let Some(old) = self.runner.replace(j) {
+                let _ = old.join();
+            }
+        });
         if let Err(e) = spawned {
             if let Some(s) = self.index.as_mut() {
                 s.abandon_rebuild();
