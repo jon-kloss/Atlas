@@ -98,3 +98,37 @@ pub fn lens_infos(graph: &Graph, input: &OwnedSceneInput) -> Vec<LensInfo> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::theme_ramps;
+
+    /// The legend bar's colour tokens are copies of the scene's ramp ends.
+    #[test]
+    fn legend_ramp_tokens_match_the_scene() {
+        let css = include_str!("../../../../ui/src/styles/tokens.css");
+        let hex = |c: [u8; 3]| format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
+        for (theme, block) in [
+            (
+                atlas_api::Theme::Night,
+                ":root,\n:root[data-theme=\"night\"] {",
+            ),
+            (
+                atlas_api::Theme::Blueprint,
+                ":root[data-theme=\"blueprint\"] {",
+            ),
+        ] {
+            let start = css.find(block).expect("theme block");
+            let body = &css[start..start + css[start..].find("}\n").unwrap()];
+            let ramps = theme_ramps(theme);
+            assert!(
+                body.contains(&format!("--ramp-low: {};", hex(ramps.low))),
+                "{theme:?}"
+            );
+            assert!(
+                body.contains(&format!("--ramp-high: {};", hex(ramps.high))),
+                "{theme:?}"
+            );
+        }
+    }
+}

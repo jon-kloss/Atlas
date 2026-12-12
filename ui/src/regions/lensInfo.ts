@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type LensInfo } from "../api/client";
-import { useIndex, useLayoutGeneration, useRepo } from "../state/selectors";
+import { useChangedFiles, useIndex, useLayoutGeneration, useRepo } from "../state/selectors";
 
 export interface LensInfos {
   lenses: LensInfo[];
@@ -17,6 +17,8 @@ export interface LensInfos {
 export function useLensInfos(): LensInfos {
   const phase = useIndex().phase;
   const generation = useLayoutGeneration();
+  // A change on disk can move the ranges without moving the layout.
+  const changed = useChangedFiles();
   const repoName = useRepo()?.name ?? null;
   const [state, setState] = useState<LensInfos>({ lenses: [], failed: false, loaded: false });
   useEffect(() => {
@@ -33,6 +35,6 @@ export function useLensInfos(): LensInfos {
     return () => {
       live = false;
     };
-  }, [phase, generation, repoName]);
+  }, [phase, generation, repoName, changed]);
   return state;
 }
