@@ -109,6 +109,9 @@ pub struct MapRenderer {
     label_display_scale: f32,
     /// The caller's own text ([`MapRenderer::draw_text`]).
     text: Vec<crate::TextItem>,
+    /// CPU copy of the floor table (#107), so floor labels sit on the
+    /// bands drawn (#111).
+    floor_words: Vec<u32>,
 }
 
 impl std::fmt::Debug for MapRenderer {
@@ -178,6 +181,7 @@ impl MapRenderer {
             labels: None,
             label_display_scale: 1.0,
             text: Vec::new(),
+            floor_words: Vec::new(),
         }
     }
 
@@ -380,6 +384,7 @@ impl MapRenderer {
         self.batches.clear();
         self.zoom = None;
         self.zoom_probe = None;
+        self.floor_words.clear();
         if let Some(l) = &mut self.labels {
             l.labeler.reset();
         }
@@ -496,6 +501,11 @@ impl MapRenderer {
                 }
                 SceneDiff::Floors { offset, words } => {
                     self.renderer.write_floors(*offset, words);
+                    let (o, end) = (*offset as usize, *offset as usize + words.len());
+                    if self.floor_words.len() < end {
+                        self.floor_words.resize(end, 0);
+                    }
+                    self.floor_words[o..end].copy_from_slice(words);
                 }
                 SceneDiff::Snapshot(s) => {
                     let files = s.data.building_count();
@@ -616,6 +626,13 @@ impl MapRenderer {
                 let slot = shown_slot(&self.animations);
                 let (arrays, data) = (&self.arrays, &*s.data);
                 let height = |shape: Shape, i: u32| lens_height(arrays, data, slot, shape, i);
+                // Floor labels follow the strips the shader draws; with no
+                // floor table yet, the source's floors.
+                let words = &self.floor_words;
+                let drawn = |shape: Shape, i: u32, out: &mut Vec<atlas_scene::Floor>| {
+                    let strip = building_strip(arrays, shape, i);
+                    atlas_scene::floors_from_strip(words, strip, out);
+                };
                 let fade = if self.animations.reduced_motion() {
                     0.0
                 } else {
@@ -641,6 +658,7 @@ impl MapRenderer {
                     focus: labels.focus,
                     now_ms,
                     version: self.version,
+                    floors: (words.len() > 1).then_some(&drawn as _),
                 };
                 let clock = Stopwatch::start();
                 let now_us = || (clock.ms() * 1000.0) as u64;
@@ -776,6 +794,17 @@ fn lens_height(arrays: &[GpuArray], data: &SceneData, slot: Slot, shape: Shape, 
         .map_or(data.buildings[shape.index()][i as usize].height, |b| {
             f32::from_le_bytes([b[0], b[1], b[2], b[3]])
         })
+}
+
+/// Floor strip reference of building `i` of `shape`, 0 for none.
+fn building_strip(arrays: &[GpuArray], shape: Shape, i: u32) -> u32 {
+    let array = ArrayId::Buildings(shape);
+    let at =
+        i as usize * BUILDING_RECORD_BYTES + std::mem::offset_of!(crate::BuildingInstance, strip);
+    arrays[array.index()]
+        .bytes
+        .get(at..at + 4)
+        .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 /// Record sizes the map relies on, checked at compile time against the

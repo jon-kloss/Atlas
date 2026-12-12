@@ -41,7 +41,7 @@ use std::fmt::Write as _;
 
 use crate::data::{BlockRecord, shape_height};
 use crate::data::{DISTRICT_PLATE_Z, MODULE_PLATE_Z, PLOT_INSET, REGION_PLATE_Z, Rep, SceneData};
-use crate::floors::{end_of, split};
+use crate::floors::{GAP, end_of, flags_of, split};
 use crate::input::{BuildingFlags, Shape};
 use crate::select::Selection;
 use crate::view::View;
@@ -246,6 +246,8 @@ pub struct LabelKey {
 pub struct Floor {
     pub top: f32,
     pub bottom: f32,
+    /// Lines outside any symbol: drawn as a band, never labelled.
+    pub gap: bool,
 }
 
 /// Text, ids and floors: what the scene does not hold.
@@ -283,7 +285,11 @@ pub fn floors_from_strip(words: &[u32], strip: u32, out: &mut Vec<Floor>) {
     let mut top = 0.0;
     for &w in words {
         let bottom = end_of(w) as f32 / 65535.0;
-        out.push(Floor { top, bottom });
+        out.push(Floor {
+            top,
+            bottom,
+            gap: flags_of(w) & GAP != 0,
+        });
         top = bottom;
     }
 }
@@ -356,6 +362,10 @@ impl Default for LabelParams {
     }
 }
 
+/// The floors the map draws for a building: shape, index in the shape's
+/// array, and the floors appended to the vector.
+pub type DrawnFloors<'a> = &'a dyn Fn(Shape, u32, &mut Vec<Floor>);
+
 /// One frame's inputs.
 pub struct LabelFrame<'a> {
     pub scene: &'a SceneData,
@@ -373,6 +383,10 @@ pub struct LabelFrame<'a> {
     /// Changes when the source's text may have changed (the scene
     /// version): cached text is fetched again.
     pub version: u64,
+    /// The floors the map draws for building `index` of `shape` (its floor
+    /// strip, through [`floors_from_strip`]), so labels sit on the bands
+    /// shown; `None` asks the [`LabelSource`] by file.
+    pub floors: Option<DrawnFloors<'a>>,
 }
 
 /// A placed label: draw `text` with its baseline's left end at `origin`.
@@ -565,6 +579,8 @@ impl Screen {
 #[derive(Clone, Copy, Debug)]
 struct Seen {
     file: u32,
+    shape: Shape,
+    idx: u32,
     flags: u16,
     centre: [f64; 2],
     width: f64,
@@ -1005,6 +1021,8 @@ impl Labeler {
                     }
                     self.seen.push(Seen {
                         file: rec.file,
+                        shape,
+                        idx,
                         flags: rec.flags,
                         centre: c,
                         width,
@@ -1088,7 +1106,10 @@ impl Labeler {
             let id = source.id(LabelKind::File, b.file);
             push_badge(&mut self.cands, b, id);
             self.floors.clear();
-            source.floors(b.file, &mut self.floors);
+            match frame.floors {
+                Some(drawn) => drawn(b.shape, b.idx, &mut self.floors),
+                None => source.floors(b.file, &mut self.floors),
+            }
             // The facade that faces the eye.
             let (dx, dy) = (eye[0] - b.centre[0], eye[1] - b.centre[1]);
             let half = b.width * 0.5;
@@ -1098,6 +1119,9 @@ impl Labeler {
                 [b.centre[0], b.centre[1] + half.copysign(dy)]
             };
             for (fi, f) in self.floors.iter().enumerate() {
+                if f.gap {
+                    continue;
+                }
                 let z = |share: f32| b.height * (1.0 - f64::from(share.clamp(0.0, 1.0)));
                 let (Some(st), Some(sb)) = (
                     screen.project([face[0], face[1], z(f.top)]),
@@ -1253,6 +1277,7 @@ impl LabelSource for SyntheticLabels {
             out.push(Floor {
                 top: i as f32 / n as f32,
                 bottom: (i + 1) as f32 / n as f32,
+                gap: false,
             });
         }
     }
@@ -1340,27 +1365,25 @@ mod tests {
     #[test]
     fn floors_come_from_a_strip() {
         let mut t = crate::FloorTable::new();
-        let syms = [
-            crate::SymbolIn {
-                node: atlas_core::NodeId(7),
-                start_line: 1,
-                end_line: 50,
-                parent_class: None,
-            },
-            crate::SymbolIn {
-                node: atlas_core::NodeId(8),
-                start_line: 51,
-                end_line: 100,
-                parent_class: None,
-            },
-        ];
-        let strip = t.insert(3, &syms, 100).unwrap();
+        let sym = |n, a, b| crate::SymbolIn {
+            node: atlas_core::NodeId(n),
+            start_line: a,
+            end_line: b,
+            parent_class: None,
+        };
+        // Lines 41 to 49 are outside any symbol: a gap band.
+        let strip = t.insert(3, &[sym(7, 1, 40), sym(8, 50, 100)], 100).unwrap();
         let mut out = Vec::new();
         floors_from_strip(t.words(), strip, &mut out);
-        assert_eq!(out.len(), 2);
+        assert_eq!(out.len(), 3);
         assert_eq!(out[0].top, 0.0);
-        assert!((out[0].bottom - 0.5).abs() < 0.01);
-        assert_eq!(out[1].bottom, 1.0);
+        assert!((out[0].bottom - 0.4).abs() < 0.01);
+        assert_eq!(
+            out.iter().map(|f| f.gap).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+        assert_eq!(out[1].top, out[0].bottom);
+        assert_eq!(out[2].bottom, 1.0);
         out.clear();
         floors_from_strip(t.words(), 0, &mut out);
         assert!(out.is_empty());

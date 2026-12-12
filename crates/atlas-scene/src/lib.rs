@@ -65,9 +65,9 @@ pub use input::{
     synthetic_unit_count,
 };
 pub use labels::{
-    BUDGET_US as BUDGET_US_LABELS, Budget, FADE_MS as LABEL_FADE_MS, Floor, Focus, LabelFace,
-    LabelFrame, LabelKey, LabelKind, LabelParams, LabelSource, LabelStats, LabelTarget, Labeler,
-    PlacedLabel, Slot as LabelSlot, SyntheticLabels, TextMeasure, floors_from_strip,
+    BUDGET_US as BUDGET_US_LABELS, Budget, DrawnFloors, FADE_MS as LABEL_FADE_MS, Floor, Focus,
+    LabelFace, LabelFrame, LabelKey, LabelKind, LabelParams, LabelSource, LabelStats, LabelTarget,
+    Labeler, PlacedLabel, Slot as LabelSlot, SyntheticLabels, TextMeasure, floors_from_strip,
 };
 pub use lens::{
     ColourSource, Legend, LegendScale, LensError, LensId, LensPlan, LensSet, LensValues,

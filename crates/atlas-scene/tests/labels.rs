@@ -83,6 +83,7 @@ fn shot(
         focus: Focus::default(),
         now_ms,
         version: 1,
+        floors: None,
     };
     let labels = labeler
         .place(&frame, &SyntheticLabels, &Measure, budget)
@@ -431,6 +432,7 @@ fn labels_left_out_fade_out_in_place() {
         focus: Focus::default(),
         now_ms: 0.0,
         version: 1,
+        floors: None,
     };
     labeler.place(&frame, &SyntheticLabels, &Measure, Budget::Steps(u32::MAX));
     frame.now_ms = 200.0;
@@ -509,6 +511,7 @@ fn persistence_is_keyed_by_node_id() {
         focus: Focus::default(),
         now_ms: 0.0,
         version: 1,
+        floors: None,
     };
     let mut labeler = Labeler::new(LabelParams::default());
     labeler.place(&frame, &Shifted(0), &Measure, Budget::Steps(u32::MAX));
@@ -556,4 +559,64 @@ fn systems_names_regions_and_districts() {
     }
     // Area labels sit centred on their plates when there is room.
     assert!(s.labels.iter().any(|l| l.slot == LabelSlot::Centre));
+}
+
+/// With the map's drawn floors given, floor labels sit on those bands
+/// (by building, not by the source), and gap bands get no label.
+#[test]
+fn floor_labels_follow_the_drawn_floors() {
+    let built = build(40_000, 2);
+    let scene = &built.scene;
+    let cam = street(built.extent, 25.0);
+    let view = cam.view();
+    let sel = select(scene, &view, Caps::default(), &LodParams::default(), None);
+    let height = own_height(scene);
+    // Three bands per building, the middle one a gap.
+    let drawn = |_: Shape, _: u32, out: &mut Vec<Floor>| {
+        out.extend([
+            Floor {
+                top: 0.0,
+                bottom: 0.3,
+                gap: false,
+            },
+            Floor {
+                top: 0.3,
+                bottom: 0.4,
+                gap: true,
+            },
+            Floor {
+                top: 0.4,
+                bottom: 1.0,
+                gap: false,
+            },
+        ]);
+    };
+    for level in [ZoomLevel::Symbols, ZoomLevel::Code] {
+        let frame = LabelFrame {
+            scene,
+            view: &view,
+            view_proj: matrix(&cam),
+            selection: &sel,
+            level,
+            height: &height,
+            focus: Focus::default(),
+            now_ms: 0.0,
+            version: 1,
+            floors: Some(&drawn),
+        };
+        let mut labeler = Labeler::new(LabelParams::default());
+        let labels = labeler
+            .place(&frame, &SyntheticLabels, &Measure, Budget::Steps(u32::MAX))
+            .to_vec();
+        let floors: Vec<u32> = labels
+            .iter()
+            .filter(|l| l.key.kind != LabelKind::Badge)
+            .map(|l| l.key.floor)
+            .collect();
+        assert!(!floors.is_empty(), "{level}: no floor labels");
+        assert!(
+            floors.iter().all(|&f| f == 0 || f == 2),
+            "{level}: {floors:?}"
+        );
+    }
 }
