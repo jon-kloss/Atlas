@@ -6,7 +6,7 @@
 // live in a container that takes no pointer events itself, so input between
 // panels reaches the surface and, through it, the map (SDD 18.8).
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { api } from "../api/client";
 import { InputSurface } from "../input/InputSurface";
 import { setLayout } from "../state/store";
@@ -41,17 +41,21 @@ export function useWindowWidth(): number {
  */
 export function useMapInsets(insets: Insets): void {
   const { right, left, top, bottom } = insets;
+  // One sender for the page's life: coalescing and the "same as last sent"
+  // check only work inside one sender. A frame still pending at unmount is
+  // harmless (it sends the last value).
+  const sender = useRef<((v: Insets) => void) | null>(null);
+  sender.current ??= createFrameSender<Insets>(
+    (value) => {
+      void api.setMapInsets(value).catch((e: unknown) => {
+        console.error("atlas: could not send the map insets", e);
+      });
+    },
+    sameInsets,
+    (run) => requestAnimationFrame(run),
+  );
   useEffect(() => {
-    const send = createFrameSender<Insets>(
-      (value) => {
-        void api.setMapInsets(value).catch((e: unknown) => {
-          console.error("atlas: could not send the map insets", e);
-        });
-      },
-      sameInsets,
-      (run) => requestAnimationFrame(run),
-    );
-    send({ left, top, right, bottom });
+    sender.current?.({ left, top, right, bottom });
   }, [left, top, right, bottom]);
 }
 

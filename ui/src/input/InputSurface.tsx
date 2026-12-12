@@ -36,8 +36,15 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
     e.preventDefault();
     fwd.wheel(t, e);
   };
+  // Keys whose keydown went to the map: their keyup must too, even when focus
+  // moved to a panel in between, or the camera would keep moving.
+  const held = new Set<string>();
   const key = (e: KeyboardEvent) => {
     const t = now();
+    if (e.type === "keyup") {
+      if (held.delete(e.code)) fwd.key(t, "keyup", e);
+      return;
+    }
     if (
       !keyGoesToMap(e.target, {
         surface: el,
@@ -47,7 +54,8 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
     ) {
       return;
     }
-    fwd.key(t, e.type === "keydown" ? "keydown" : "keyup", e);
+    held.add(e.code);
+    fwd.key(t, "keydown", e);
   };
   const menu = (e: Event) => e.preventDefault(); // right-drag rotates
   el.addEventListener("pointerdown", down);

@@ -1020,11 +1020,13 @@ impl MainThreadState {
         self.phase = Phase::Decided;
         self.layout = choice.mode;
         let opaque = self.options.debug_opaque_page;
+        let sample = self.options.overlay_check || self.shell_frame.is_some();
         match choice.mode {
             LayoutMode::Overlay => {
                 if self.overlay.is_some() {
                     let script = PageConfig::decided(choice, Region::Full, opaque)
                         .with_theme(self.theme())
+                        .with_sample_panels(sample)
                         .update_script();
                     self.overlay_script = Some(script);
                     self.overlay_sent_for = None;
@@ -1483,6 +1485,9 @@ impl MainThreadState {
             width: w,
             height: h,
         };
+        // The area the panels leave, when the inspector covers part of it.
+        let inset = self.map_rect((w, h));
+        let full = if inset.is_empty() { full } else { inset };
         let mut moved = false;
         let mut fit = false;
         for s in &self.drained {

@@ -2,7 +2,7 @@
 // by its left edge, collapsible. Keyboard: the handle takes the arrow keys,
 // Home and End; Enter or Space on it, and the button, collapse and expand.
 
-import { useId, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { MIN_WIDTH, maxWidth, widthAfterKey, widthFromPointer } from "./inspectorSize";
 
 interface Props {
@@ -18,6 +18,14 @@ interface Props {
 export function InspectorFrame({ width, windowWidth, collapsed, onWidth, onCollapsed, children }: Props) {
   const bodyId = useId();
   const dragging = useRef(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const mounted = useRef(false);
+  // Collapsing swaps the tree: keep keyboard focus on the button that now
+  // offers the opposite action instead of dropping it to the page.
+  useEffect(() => {
+    if (mounted.current) toggle.current?.focus();
+    mounted.current = true;
+  }, [collapsed]);
 
   const down = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -51,6 +59,7 @@ export function InspectorFrame({ width, windowWidth, collapsed, onWidth, onColla
     return (
       <aside className="region region-inspector is-collapsed" data-region="inspector" data-panel aria-label="Inspector">
         <button
+          ref={toggle}
           type="button"
           className="inspector-toggle"
           aria-expanded="false"
@@ -88,6 +97,7 @@ export function InspectorFrame({ width, windowWidth, collapsed, onWidth, onColla
         onKeyDown={key}
       />
       <button
+        ref={toggle}
         type="button"
         className="inspector-toggle"
         aria-expanded="true"
