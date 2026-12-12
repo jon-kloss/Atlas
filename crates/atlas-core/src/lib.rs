@@ -12,6 +12,7 @@ pub mod edge;
 pub mod error;
 pub mod flags;
 pub mod id;
+pub mod identity;
 pub mod kind;
 pub mod lang;
 pub mod metric;
