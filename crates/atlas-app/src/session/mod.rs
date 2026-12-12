@@ -159,6 +159,80 @@ impl Session {
         self.publish(event)
     }
 
+    /// Publishes that live updates are on or off, and why (#141).
+    pub fn set_live_updates(&mut self, live: atlas_api::LiveUpdates) -> bool {
+        let event = self.state.set_live_updates(live);
+        self.publish(event)
+    }
+
+    /// A change on disk reached the map (#141): `filesChanged` with the
+    /// nodes it named, `layoutChanged` when plots moved, and the new lookup
+    /// when names or paths changed (`None` keeps the one in use). A
+    /// selection or hover on a `removed` node is cleared; one the new
+    /// lookup knows is refreshed (a renamed file carries its new path); one
+    /// it does not know yet (a symbol, before the floors load) stays.
+    pub fn files_changed(
+        &mut self,
+        lookup: Option<Box<dyn NodeLookup>>,
+        nodes: Vec<atlas_api::NodeId>,
+        more: bool,
+        layout_changed: bool,
+        removed: &[atlas_api::NodeId],
+    ) -> bool {
+        if let Some(l) = lookup {
+            self.lookup = l;
+        }
+        let s = self.state.snapshot();
+        let files = atlas_api::ChangedFiles {
+            generation: s.changed_files.generation.wrapping_add(1),
+            nodes,
+            more,
+        };
+        let layout = s.layout_generation.wrapping_add(1);
+        let mut changed = false;
+        let event = self.state.set_changed_files(files);
+        changed |= self.publish(event);
+        if layout_changed {
+            let event = self.state.set_layout_generation(layout);
+            changed |= self.publish(event);
+        }
+        changed | self.refresh_targets(|id| removed.contains(id), false)
+    }
+
+    /// The lookup with every symbol loaded, after live runs (#141): the
+    /// selection and hover are looked up again and cleared if gone.
+    pub fn set_nodes(&mut self, lookup: Box<dyn NodeLookup>) -> bool {
+        self.lookup = lookup;
+        self.refresh_targets(|_| false, true)
+    }
+
+    /// Looks the selection and hover up again: cleared when `gone` says so,
+    /// or when the lookup misses them and `strict`; else refreshed.
+    fn refresh_targets(&mut self, gone: impl Fn(&atlas_api::NodeId) -> bool, strict: bool) -> bool {
+        let s = self.state.snapshot();
+        let (selection, hover) = (s.selection.clone(), s.hover.clone());
+        let mut changed = false;
+        let now = |this: &Self, r: &atlas_api::NodeRef| -> Option<Option<atlas_api::NodeRef>> {
+            if gone(&r.id) {
+                return Some(None);
+            }
+            match this.lookup.node(&r.id) {
+                Ok(n) => Some(Some(n)),
+                Err(_) if strict => Some(None),
+                Err(_) => None,
+            }
+        };
+        if let Some(next) = selection.as_ref().and_then(|r| now(self, r)) {
+            let event = self.state.set_selection(next);
+            changed |= self.publish(event);
+        }
+        if let Some(next) = hover.as_ref().and_then(|r| now(self, r)) {
+            let event = self.state.set_hover(next);
+            changed |= self.publish(event);
+        }
+        changed
+    }
+
     /// Publishes `event` if there is one. Never blocks.
     pub fn publish(&mut self, event: Option<ApiEvent>) -> bool {
         match event {

@@ -14,6 +14,16 @@ The cities:
 
 Every city carries the viewer's seeded stand-in symbols (`synthetic_floors`), so the close-up of one tower is at the Symbols zoom level and shows facade floors (#107). Together the scenes show what the map draws at each level of detail (buildings with floors, buildings, module blocks, district blocks, region blocks), the flat 2D map (#115, `ModeSwitch::start_in_2d`), both themes, every lens and labels. The gallery and `summary.txt` give each scene's zoom level and what it drew.
 
+## Frames along paths and moments (#117)
+
+Besides the settled scenes there are:
+
+- six frames of the scripted fly-over (`path-0000` to `path-3000`, frames of 3,600 of `atlas_scene::camera_path`, which carries the camera through every zoom level), settled, Night;
+- `Moment` scenes drawn with motion on at fixed clock times, from a fresh map: a cross-fade 40 ms and 120 ms in (`fade-out-early`, `fade-out-mid`: street level back out to the district view, where the near buildings merge into blocks), the switch to the 2D map 150 ms in (`mode-switch-mid`), the lens blend from Size to Structure 200 ms in (`lens-switch-mid`) and a selected tower (`night-highlight`, #109);
+- quality rungs (#114): `night-highlight-no-bloom` and `night-district-no-aa`. The half-resolution bloom rung differs from the full one by at most 9 in any channel on these scenes, under the tolerance, so it has no reference of its own.
+
+Not covered: hover highlight (only the selection is drawn), the governor's own stepping (it needs real frame times), low-power mode (#116).
+
 ## Commands
 
 Draw every scene, compare it with the references and write the gallery:
@@ -39,7 +49,7 @@ A scene passes when:
 - at most 0.2% of its pixels differ from the reference by more than 24 in some channel (`TOLERANCE` in `src/lib.rs`);
 - and the sanity checks hold, which need no reference: at least 16 distinct colours, the city covers at least the scene's share of the frame, building instances drawn and within 4,000, draw calls within 200 (decision 0004), no batch without its buffer, glyphs drawn when labels are on.
 
-The tolerance comes from measurement. References drawn with Mesa 25.2.8 (LLVM 20.1.2, Ubuntu 24.04 container) compared in CI with Mesa 26.2.4 (LLVM 22.1.2, ubuntu-26.04 runner), every one of the 12 scenes (over two CI runs): at most 0.031% of pixels over the threshold (72 of 230,400), at most 738 pixels different at all, largest channel difference 166 (single edge pixels). Large city scenes differ by at most 9 in any channel. A deliberate change (a camera moved) puts 3% to 40% of pixels over the threshold.
+The tolerance comes from measurement. References drawn with Mesa 25.2.8 (LLVM 20.1.2, Ubuntu 24.04 container) compared in CI with Mesa 26.2.4 (LLVM 22.1.2, ubuntu-26.04 runner), every one of the first 12 scenes (over two CI runs): at most 0.031% of pixels over the threshold (72 of 230,400), at most 738 pixels different at all, largest channel difference 166 (single edge pixels). Large city scenes differ by at most 9 in any channel. A deliberate change (a camera moved) puts 3% to 40% of pixels over the threshold.
 
 The references come from Mesa lavapipe (llvmpipe) on Linux, which is what CI uses. On any other adapter (a real GPU, macOS, Windows) only the sanity checks decide; the comparison is still shown in the gallery for information.
 
@@ -63,4 +73,4 @@ This is the command a failing run names (`REGENERATE` in `src/lib.rs`).
 
 ## Adding a scene
 
-Add an entry to `SCENES` in `src/scenes.rs` (at most a dozen to start; each reference is 15 to 140 KB, 0.9 MB in all), run `update --only <name>` and commit the new PNG.
+Add an entry to `SCENES` in `src/scenes.rs` (at most 28; each reference is 15 to 195 KB, 2.3 MB in all), run `update --only <name>` and commit the new PNG.
