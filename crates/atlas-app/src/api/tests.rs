@@ -500,3 +500,138 @@ fn navigation_commands_round_trip_through_the_main_thread() {
     assert!(invoke(&w, "jump_to_level", json!({"level": "street"})).is_err());
     assert!(invoke(&w, "pan_to", json!({"centre": [1.0]})).is_err());
 }
+
+/// Calls `cmd` and returns whatever body it answers with.
+fn invoke_any(
+    webview: &WebviewWindow<MockRuntime>,
+    cmd: &str,
+    body: InvokeBody,
+    headers: &[(&str, &str)],
+) -> Result<InvokeResponseBody, Value> {
+    let mut map = tauri::http::HeaderMap::new();
+    for (k, v) in headers {
+        map.insert(
+            tauri::http::header::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+            v.parse().unwrap(),
+        );
+    }
+    let request = InvokeRequest {
+        cmd: cmd.into(),
+        callback: CallbackFn(0),
+        error: CallbackFn(1),
+        url: if cfg!(any(windows, target_os = "android")) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        }
+        .parse()
+        .unwrap(),
+        body,
+        headers: map,
+        invoke_key: INVOKE_KEY.to_string(),
+    };
+    get_ipc_response(webview, request)
+}
+
+/// The file commands (#142) under the mock runtime: read, open, save with
+/// a stale and a fresh hash, stat, close, and `fileChangedOnDisk` on the
+/// event stream for a change that is not Atlas's own.
+#[test]
+fn file_commands_read_save_and_watch() {
+    use crate::files::resolve::tests::FakePaths;
+    use atlas_api::frame::{FileMeta, Frame};
+    use atlas_api::{ChangedFiles, SaveOutcome};
+    use std::sync::Arc;
+
+    let (app, seen) = app(true);
+    let w = webview(&app, "main");
+    let node = atlas_api::NodeId::from(atlas_core::NodeId(7));
+    // No repository yet.
+    let err = invoke_raw(
+        &w,
+        "read_file",
+        InvokeBody::Json(json!({"node": node})),
+        &[],
+    );
+    assert_eq!(err.unwrap_err()["code"], "noRepository");
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.rs"), "fn a() {}\r\n").unwrap();
+    let paths: Arc<dyn NodePaths> = Arc::new(FakePaths::new(dir.path(), &[(7, "a.rs")]));
+    app.manage(paths);
+    let hub = hub_of(&app);
+    invoke(&w, "subscribe", json!({"channel": "__CHANNEL__:3"})).unwrap();
+
+    let read = |cmd: &str| {
+        let out = invoke_raw(&w, cmd, InvokeBody::Json(json!({"node": node})), &[]).unwrap();
+        Frame::<FileMeta>::decode(&out).unwrap()
+    };
+    let f = read("open_file");
+    assert_eq!(f.payload, b"fn a() {}\n");
+    assert_eq!(f.meta.name, "a.rs");
+    assert_eq!(read("read_file").meta, f.meta);
+    let stat: FileMeta =
+        serde_json::from_value(invoke(&w, "stat_file", json!({"node": node})).unwrap()).unwrap();
+    assert_eq!(stat, f.meta);
+
+    let save = |hash: &str, text: &str| {
+        let body = invoke_any(
+            &w,
+            "save_file",
+            InvokeBody::Raw(text.as_bytes().to_vec()),
+            &[("x-atlas-node", &node.0), ("x-atlas-expected-hash", hash)],
+        )
+        .unwrap();
+        body.deserialize::<SaveOutcome>().unwrap()
+    };
+    let stale = "0".repeat(64);
+    assert!(matches!(save(&stale, "x"), SaveOutcome::Conflict { .. }));
+    let SaveOutcome::Saved { disk_hash } = save(&f.meta.disk_hash, "fn b() {}\n") else {
+        panic!("not saved");
+    };
+    assert_eq!(
+        std::fs::read(dir.path().join("a.rs")).unwrap(),
+        b"fn b() {}\r\n"
+    );
+    // A missing header is an API error.
+    assert!(invoke_any(&w, "save_file", InvokeBody::Raw(vec![]), &[]).is_err());
+
+    // The watcher names the file after our own save: no event. Then
+    // someone else writes it: one event.
+    let changed = |generation| ApiEvent::FilesChanged {
+        changed_files: ChangedFiles {
+            generation,
+            nodes: vec![node.clone()],
+            more: false,
+        },
+    };
+    hub.publish(changed(1));
+    // Atomically (a rename), so the check of the first change cannot see a
+    // half-written file and report it as a change of its own.
+    std::fs::write(dir.path().join("a.rs.tmp"), "theirs\n").unwrap();
+    std::fs::rename(dir.path().join("a.rs.tmp"), dir.path().join("a.rs")).unwrap();
+    hub.publish(changed(2));
+    let start = std::time::Instant::now();
+    let disk_events = || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(_, _, e)| match &e.event {
+                ApiEvent::FileChangedOnDisk { disk_change } => Some(disk_change.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    while disk_events().is_empty() {
+        assert!(start.elapsed().as_secs() < 10, "no fileChangedOnDisk");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let ev = disk_events();
+    assert_eq!(ev.len(), 1);
+    assert_eq!(ev[0].node.as_ref(), Some(&node));
+    assert_ne!(ev[0].disk_hash.as_deref(), Some(disk_hash.as_str()));
+    assert!(!ev[0].deleted);
+    assert_eq!(hub.snapshot().unwrap().disk_change, ev[0]);
+
+    invoke(&w, "close_file", json!({"node": node})).unwrap();
+}

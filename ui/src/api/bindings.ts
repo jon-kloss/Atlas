@@ -81,6 +81,13 @@ export const commands = {
 	historyBack: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("history_back", undefined, options)),
 	/** Forward again after going back; nothing when there is none. */
 	historyForward: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("history_forward", undefined, options)),
+	/** The metadata of the file `node` names, without its text. */
+	statFile: (node: NodeId, options?: InvokeOptions) => typedError<FileMeta, ApiError>(__TAURI_INVOKE("stat_file", { node }, options)),
+	/**
+	 * Stops watching the file `node` names for changes on disk. Closing a
+	 * file that is not open does nothing.
+	 */
+	closeFile: (node: NodeId, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("close_file", { node }, options)),
 };
 
 /** Built-in Tauri events */
@@ -148,7 +155,9 @@ export type ApiEvent =
 /**  Plots were added, removed or moved (#141). */
 { type: "layoutChanged"; layoutGeneration: number } | 
 /**  Live updates started, or stopped with a reason (#141). */
-{ type: "liveUpdatesChanged"; liveUpdates: LiveUpdates };
+{ type: "liveUpdatesChanged"; liveUpdates: LiveUpdates } | 
+/**  A file open in the code panel changed on disk, not by Atlas (#142). */
+{ type: "fileChangedOnDisk"; diskChange: DiskChange };
 
 /**  Metadata of a `Bytes` frame. */
 export type BytesMeta = {
@@ -196,6 +205,33 @@ export type ChangedFiles = {
 };
 
 /**
+ *  A file open in the code panel changed on disk, by something other than
+ *  Atlas's own save (#142). `generation` counts these changes since the app
+ *  started, so the same file changing twice is two values.
+ */
+export type DiskChange = {
+	generation: number,
+	/**  The file; `None` before any change. */
+	node?: NodeId | null,
+	/**  Hash of the bytes on disk now; `None` when the file is gone. */
+	diskHash?: string | null,
+	/**  The file was deleted (or moved where Atlas does not follow). */
+	deleted: boolean,
+};
+
+/**  How the bytes on disk are encoded. */
+export type Encoding = 
+/**  UTF-8 without a byte-order mark (also plain ASCII and empty files). */
+"utf8" | 
+/**  UTF-8 starting with the byte-order mark `EF BB BF`. */
+"utf8Bom" | 
+/**
+ *  Anything else: UTF-16 with a byte-order mark, or bytes that are not
+ *  valid UTF-8. Shown read-only.
+ */
+"other";
+
+/**
  *  One event on a webview's stream. `seq` comes from one counter for the
  *  whole run of the app and is never reused; a subscriber sees its events in
  *  rising `seq` order. It can skip numbers (another webview's `hello` takes
@@ -219,6 +255,41 @@ export type ErrorCode =
 "refused" | 
 /**  A fault in Atlas itself. */
 "internal";
+
+/**
+ *  Metadata of a `File` frame (#142). The payload is the editor text as
+ *  UTF-8 (see [`crate::file`]); empty for a binary file and for a file too
+ *  large to send.
+ */
+export type FileMeta = {
+	node: NodeId,
+	/**  The file name. Repository text: insert as text, never as HTML. */
+	name: string,
+	/**  Bytes on disk. A number, exact below 2^53 bytes. */
+	len: number | null,
+	/**  Lines in the file (a last line without an ending counts). */
+	lines: number,
+	encoding: Encoding,
+	lineEnding: LineEnding,
+	/**  Why the file may not be edited; `None` when it may. */
+	readOnly?: ReadOnlyReason | null,
+	binary: boolean,
+	/**
+	 *  The payload holds the text. False for binary files and files over
+	 *  `text_limit` bytes.
+	 */
+	hasText: boolean,
+	/**
+	 *  Bytes above which a file's text is not sent (64,000,000), for the
+	 *  page to show when `has_text` is false.
+	 */
+	textLimit: number | null,
+	/**
+	 *  BLAKE3 of the bytes on disk, 64 hex digits: the `expected_hash` of
+	 *  the next save.
+	 */
+	diskHash: string,
+};
 
 /**  Why indexing stopped. */
 export type IndexError = {
@@ -266,6 +337,13 @@ export type IndexState = {
  *  and M3.
  */
 export type LensId = "structure" | "size";
+
+/**  The line endings of a file. */
+export type LineEnding = "lf" | "crLf" | "cr" | 
+/**  More than one kind; the editor text keeps them as they are. */
+"mixed" | 
+/**  No line ending at all. */
+"none";
 
 /**  Whether the open repository follows the files on disk (#141). */
 export type LiveUpdates = {
@@ -335,6 +413,22 @@ export type NodeRef = {
 	path?: string | null,
 };
 
+/**  Why a file opens read-only. */
+export type ReadOnlyReason = 
+/**  Over 5 MB (SDD 13.1). Over 64 MB the text is not sent at all. */
+"tooLarge" | 
+/**  Over 100,000 lines (SDD 13.1). */
+"tooManyLines" | 
+/**
+ *  Not UTF-8: shown decoded, with replacement characters where needed,
+ *  and never saved, since saving could not give the same bytes back.
+ */
+"notUtf8" | 
+/**  A binary file: metadata only, no text. */
+"binary" | 
+/**  The file system does not let Atlas write it. */
+"notWritable";
+
 /**  The open repository as the interface names it. */
 export type RepoInfo = {
 	/**  The repository's folder name. Repository text: insert as text. */
@@ -347,6 +441,22 @@ export type RepoInfo = {
 	 */
 	rootLabel: string,
 };
+
+/**  What a save did. */
+export type SaveOutcome = 
+/**
+ *  The text was written; `disk_hash` is the hash of the bytes now on
+ *  disk, the `expected_hash` of the next save.
+ */
+{ type: "saved"; diskHash: string } | 
+/**
+ *  The file on disk is not the one the editor last saw: nothing was
+ *  written. `disk_hash` is the hash on disk now, `None` when the file
+ *  is gone.
+ */
+{ type: "conflict"; diskHash?: string | null } | 
+/**  The file may not be saved; nothing was written. */
+{ type: "refused"; reason: ReadOnlyReason };
 
 /**
  *  The state the interface mirrors (SDD 18.8: Rust is the source of truth).
@@ -380,6 +490,8 @@ export type Snapshot = {
 	layoutGeneration: number,
 	/**  Whether changes on disk reach the map (#141). */
 	liveUpdates: LiveUpdates,
+	/**  The last change on disk to a file open in the code panel (#142). */
+	diskChange: DiskChange,
 };
 
 /**  Metadata of a `Spans` frame. */

@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use atlas_layout::{Building, City, Container, NO_NODE, Rect, Span, TileNode, TileTree};
 
+use crate::ids::BuildingIds;
 use crate::input::{SHAPE_COUNT, SceneInput, Shape};
 use crate::paged::Paged;
 use crate::pick::{self, PickKind, PickNodes};
@@ -114,9 +115,10 @@ pub struct BuildingRecord {
     pub height: f32,
     /// Packed sRGB, red in the lowest byte.
     pub color: u32,
-    /// Index of the file in [`atlas_layout::City::buildings`] (and in
-    /// [`SceneInput::files`]): the pick id later.
-    pub file: u32,
+    /// The file's stable building id ([`SceneData::ids`], #234): its pick
+    /// id. [`SceneData::file_of`] gives its index in
+    /// [`atlas_layout::City::buildings`] (and in [`SceneInput::files`]).
+    pub id: u32,
     /// [`crate::BuildingFlags`] bits.
     pub flags: u16,
     /// [`Shape`] as `u8`; also given by the array the record is in.
@@ -287,14 +289,14 @@ pub struct SceneChunk {
     pub rect: Rect,
     /// The subtree, level by level, Morton order within a level; tile 0 is
     /// the anchor. Rectangles in city cells; `parent` and `first_child` are
-    /// chunk-local; `buildings` ranges are of `files`; `modules` and
+    /// chunk-local; `buildings` ranges are of `ids`; `modules` and
     /// `districts` are empty.
     pub tiles: Vec<TileNode>,
     /// Per tile: bounds, block and shape ranges (in this chunk's arrays).
     /// `anchor` and `chunk` are set when the chunk joins a [`SceneData`].
     pub nodes: Vec<SceneNode>,
-    /// File indices in tile order.
-    pub files: Vec<u32>,
+    /// Stable building ids ([`SceneData::ids`]) in tile order.
+    pub ids: Vec<u32>,
     /// One array per [`Shape`] (indexed by [`Shape::index`]), each in tile
     /// order, relative to the anchor.
     pub buildings: [Vec<BuildingRecord>; SHAPE_COUNT],
@@ -728,8 +730,11 @@ pub struct SceneData {
     /// How many modules are split over more than one leaf tile.
     pub split_modules: u32,
     /// The node behind every pick word the arrays carry (#109), shared
-    /// between snapshots while the city's node ids do not change.
+    /// between snapshots while the city's node ids and `ids` do not change.
     pub pick_nodes: Arc<PickNodes>,
+    /// The stable id of every file (#234): building records and pick words
+    /// carry it, so removing a file leaves the other chunks as they are.
+    pub ids: Arc<BuildingIds>,
 }
 
 /// Packs 8-bit sRGB into the renderer's `u32` layout (red lowest).
@@ -1015,9 +1020,16 @@ impl Slots {
 }
 
 impl SceneChunk {
-    /// Builds the chunk of anchor `key` from its `files` (ascending).
+    /// Builds the chunk of anchor `key` from its `files` (file indices,
+    /// ascending), whose building ids `ids` gives.
     #[must_use]
-    pub fn build(input: &SceneInput<'_>, grid: &Grid, key: u32, files: Vec<u32>) -> SceneChunk {
+    pub fn build(
+        input: &SceneInput<'_>,
+        ids: &BuildingIds,
+        grid: &Grid,
+        key: u32,
+        files: Vec<u32>,
+    ) -> SceneChunk {
         let city = input.city;
         let rect = grid.anchor_rect(key);
         let side = rect.w;
@@ -1104,7 +1116,7 @@ impl SceneChunk {
                     footprint: side as f32,
                     height,
                     color: pack_rgba(rgb[0], rgb[1], rgb[2], 255),
-                    file: i,
+                    id: ids.id(i),
                     flags: f.flags.0,
                     shape: f.shape as u8,
                 };
@@ -1230,7 +1242,7 @@ impl SceneChunk {
             rect,
             tiles,
             nodes,
-            files: order,
+            ids: order.iter().map(|&f| ids.id(f)).collect(),
             buildings,
             module_blocks,
             module_block_modules,
@@ -1244,13 +1256,13 @@ impl SceneChunk {
     /// Buildings over all shape arrays.
     #[must_use]
     pub fn building_count(&self) -> usize {
-        self.files.len()
+        self.ids.len()
     }
 
     fn heap_bytes(&self) -> usize {
         self.tiles.capacity() * size_of::<TileNode>()
             + self.nodes.capacity() * size_of::<SceneNode>()
-            + self.files.capacity() * size_of::<u32>()
+            + self.ids.capacity() * size_of::<u32>()
             + self
                 .buildings
                 .iter()
@@ -1276,6 +1288,24 @@ impl SceneData {
     /// first").
     #[must_use]
     pub fn ground(input: &SceneInput<'_>, leaf_cells: u32) -> SceneData {
+        Self::ground_with_ids(
+            input,
+            Arc::new(BuildingIds::identity(input.files.len())),
+            leaf_cells,
+        )
+    }
+
+    /// [`SceneData::ground`] with the files' building ids `ids`.
+    ///
+    /// # Panics
+    /// When `ids` is not one per file of `input`.
+    #[must_use]
+    pub fn ground_with_ids(
+        input: &SceneInput<'_>,
+        ids: Arc<BuildingIds>,
+        leaf_cells: u32,
+    ) -> SceneData {
+        assert_eq!(ids.files(), input.files.len(), "one building id per file");
         let grid = Grid::of(input.city, leaf_cells);
         let plates = plates(input.city, &grid);
         let r = grid.root_cells;
@@ -1326,19 +1356,46 @@ impl SceneData {
             module_order: plates.module_order,
             plate_of: plates.plate_of,
             split_modules: 0,
-            pick_nodes: Arc::new(PickNodes::of(input.city)),
+            pick_nodes: Arc::new(PickNodes::of(input.city, &ids)),
+            ids,
         }
     }
 
     /// Builds the instance data of `input` with leaves of `leaf_cells`.
     #[must_use]
     pub fn build(input: &SceneInput<'_>, leaf_cells: u32) -> SceneData {
+        Self::build_with_ids(
+            input,
+            Arc::new(BuildingIds::identity(input.files.len())),
+            leaf_cells,
+        )
+    }
+
+    /// [`SceneData::build`] with the files' building ids `ids` (#234): what
+    /// an update that followed the ids through changes rebuilds to.
+    ///
+    /// # Panics
+    /// When `ids` is not one per file of `input`.
+    #[must_use]
+    pub fn build_with_ids(
+        input: &SceneInput<'_>,
+        ids: Arc<BuildingIds>,
+        leaf_cells: u32,
+    ) -> SceneData {
+        assert_eq!(ids.files(), input.files.len(), "one building id per file");
         let grid = Grid::of(input.city, leaf_cells);
         let chunks = files_by_anchor(input.city, &grid, None)
             .into_iter()
-            .map(|(k, files)| Arc::new(SceneChunk::build(input, &grid, k, files)))
+            .map(|(k, files)| Arc::new(SceneChunk::build(input, &ids, &grid, k, files)))
             .collect();
-        Self::assemble(input.city, grid, chunks, plates(input.city, &grid), None)
+        Self::assemble(
+            input.city,
+            grid,
+            chunks,
+            plates(input.city, &grid),
+            ids,
+            None,
+        )
     }
 
     /// The grid of this scene.
@@ -1360,7 +1417,11 @@ impl SceneData {
     ///
     /// `dirty` must name every anchor whose files changed in place, kind,
     /// unit, flags, height or index, before or after the change; the result
-    /// is then exactly [`SceneData::build`] of `input`.
+    /// is then exactly [`SceneData::build`] of `input`. `self` must have
+    /// been built with the ids of a fresh build ([`BuildingIds::identity`]).
+    ///
+    /// # Panics
+    /// When `self`'s ids are not a fresh build's.
     #[must_use]
     pub fn rebuild(
         &self,
@@ -1368,21 +1429,50 @@ impl SceneData {
         dirty: &[u32],
         containers: bool,
     ) -> Option<SceneData> {
-        self.rebuild_with(input, dirty, containers, None)
+        assert!(
+            self.ids.is_identity(),
+            "rebuild needs a fresh build's ids; use rebuild_with"
+        );
+        let ids = Arc::new(BuildingIds::identity(input.files.len()));
+        self.rebuild_with(input, &ids, dirty, containers, None)
     }
 
-    /// [`SceneData::rebuild`] with a hint: `changed`, when given, lists every
-    /// file that differs (ascending), and the file count is unchanged. The
-    /// files of the rebuilt chunks are then found from the old chunks and
-    /// `changed` instead of a walk over every file.
+    /// [`SceneData::rebuild`] with the building ids `ids` of the new files
+    /// (one per file of `input`) and a hint. `dirty` must name every anchor
+    /// that holds, before or after the change, a file whose id is new or
+    /// freed, or whose place, kind, unit, flags or height changed; the
+    /// result is then exactly [`SceneData::build_with_ids`] of `input` and
+    /// `ids`. `changed`, when given, lists the ids of every such file
+    /// (ascending): the files of the rebuilt chunks are then found from the
+    /// old chunks and `changed` instead of a walk over every file.
+    ///
+    /// # Panics
+    /// When `ids` is not one per file of `input`.
     #[must_use]
     pub fn rebuild_with(
         &self,
         input: &SceneInput<'_>,
+        ids: &Arc<BuildingIds>,
         dirty: &[u32],
         containers: bool,
         changed: Option<&[u32]>,
     ) -> Option<SceneData> {
+        self.rebuild_known(input, ids, dirty, containers, changed, false)
+    }
+
+    /// [`SceneData::rebuild_with`]; `same_files` says the caller knows that
+    /// `ids` is `self`'s and the city's [`City::building_nodes`] did not
+    /// change, so the file node table is shared without a compare.
+    pub(crate) fn rebuild_known(
+        &self,
+        input: &SceneInput<'_>,
+        ids: &Arc<BuildingIds>,
+        dirty: &[u32],
+        containers: bool,
+        changed: Option<&[u32]>,
+        same_files: bool,
+    ) -> Option<SceneData> {
+        assert_eq!(ids.files(), input.files.len(), "one building id per file");
         let grid = Grid::of(input.city, self.leaf_cells);
         if grid != self.grid() {
             return None;
@@ -1391,7 +1481,7 @@ impl SceneData {
         dirty.sort_unstable();
         dirty.dedup();
         let fresh = match changed {
-            Some(changed) => self.files_after(input.city, &grid, &dirty, changed),
+            Some(changed) => self.files_after(input.city, ids, &grid, &dirty, changed),
             None => files_by_anchor(input.city, &grid, Some(&dirty)),
         };
         let mut chunks: Vec<Arc<SceneChunk>> = Vec::with_capacity(self.chunks.len() + 1);
@@ -1413,7 +1503,7 @@ impl SceneData {
                         old.next();
                     }
                     let (k, files) = new.next().expect("peeked");
-                    chunks.push(Arc::new(SceneChunk::build(input, &grid, k, files)));
+                    chunks.push(Arc::new(SceneChunk::build(input, ids, &grid, k, files)));
                 }
                 _ => unreachable!(),
             }
@@ -1430,15 +1520,25 @@ impl SceneData {
                 plate_of: self.plate_of.clone(),
             }
         };
-        Some(Self::assemble(input.city, grid, chunks, plates, Some(self)))
+        let same_files = same_files && Arc::ptr_eq(ids, &self.ids);
+        Some(Self::assemble(
+            input.city,
+            grid,
+            chunks,
+            plates,
+            Arc::clone(ids),
+            Some((self, same_files)),
+        ))
     }
 
-    /// The files of each anchor in `dirty` (sorted) after a change to the
-    /// files in `changed` (ascending, the file count unchanged): the old
-    /// chunk's files that did not change, and the changed files now there.
+    /// The files (new indices, ascending) of each anchor in `dirty`
+    /// (sorted) after a change to the files with ids `changed` (ascending):
+    /// the old chunk's files that did not change, and the changed files now
+    /// there.
     fn files_after(
         &self,
         city: &City,
+        ids: &BuildingIds,
         grid: &Grid,
         dirty: &[u32],
         changed: &[u32],
@@ -1447,17 +1547,18 @@ impl SceneData {
         for &k in dirty {
             let mut files: Vec<u32> = match self.chunk_index(k) {
                 Some(c) => self.chunks[c]
-                    .files
+                    .ids
                     .iter()
                     .copied()
-                    .filter(|f| changed.binary_search(f).is_err())
+                    .filter(|id| changed.binary_search(id).is_err())
+                    .filter_map(|id| ids.file(id))
                     .collect(),
                 None => Vec::new(),
             };
-            files.extend(changed.iter().copied().filter(|&f| {
-                city.buildings
-                    .get(f as usize)
-                    .is_some_and(|b| grid.anchor_key(b.col, b.row) == k)
+            files.extend(changed.iter().filter_map(|&id| {
+                let f = ids.file(id)?;
+                let b = city.buildings.get(f as usize)?;
+                (grid.anchor_key(b.col, b.row) == k).then_some(f)
             }));
             files.sort_unstable();
             if !files.is_empty() {
@@ -1473,8 +1574,14 @@ impl SceneData {
         grid: Grid,
         chunks: Vec<Arc<SceneChunk>>,
         plates: Plates,
-        prev: Option<&SceneData>,
+        ids: Arc<BuildingIds>,
+        prev: Option<(&SceneData, bool)>,
     ) -> SceneData {
+        // `prev`'s file node table holds when its flag is set.
+        let (prev, same_files) = match prev {
+            Some((p, same)) => (Some(p), same),
+            None => (None, false),
+        };
         let anchor = grid.anchor_cells();
         // The tiles above the anchor depth: a tree over one point per chunk
         // with leaves the size of an anchor.
@@ -1652,8 +1759,21 @@ impl SceneData {
         }
         let split_modules = leaves_of.iter().filter(|&&p| p > 1).count() as u32;
         let pick_nodes = match prev {
-            Some(p) if p.pick_nodes.is_of(city) => Arc::clone(&p.pick_nodes),
-            _ => Arc::new(PickNodes::of(city)),
+            Some(p)
+                if same_files
+                    && p.pick_nodes.modules == city.module_nodes
+                    && p.pick_nodes.districts == city.district_nodes
+                    && p.pick_nodes.regions == city.region_nodes =>
+            {
+                Arc::clone(&p.pick_nodes)
+            }
+            Some(p)
+                if (Arc::ptr_eq(&p.ids, &ids) || p.ids == ids)
+                    && p.pick_nodes.is_of(city, &ids) =>
+            {
+                Arc::clone(&p.pick_nodes)
+            }
+            _ => Arc::new(PickNodes::of(city, &ids)),
         };
 
         SceneData {
@@ -1674,7 +1794,16 @@ impl SceneData {
             plate_of: plates.plate_of,
             split_modules,
             pick_nodes,
+            ids,
         }
+    }
+
+    /// The index in [`atlas_layout::City::buildings`] of the file with
+    /// building id `id` ([`BuildingRecord::id`]), or `None` for an id no
+    /// file has.
+    #[must_use]
+    pub fn file_of(&self, id: u32) -> Option<u32> {
+        self.ids.file(id)
     }
 
     /// Index in [`SceneData::chunks`] of the chunk with `key`.
@@ -1847,6 +1976,7 @@ impl SceneData {
                 + self.plate_of.capacity())
                 * size_of::<u32>()
             + self.pick_nodes.heap_bytes()
+            + self.ids.heap_bytes()
     }
 }
 

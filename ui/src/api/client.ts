@@ -5,14 +5,17 @@
 
 import type {
   Envelope,
+  FileMeta,
   LensId,
   MapMode,
   NavTarget,
   NodeId,
+  SaveOutcome,
   Snapshot,
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
+import type { FileFrame } from "./frame.ts";
 import type { ApiBackend } from "./backend.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
@@ -23,21 +26,28 @@ export type {
   ApiEvent,
   CameraSummary,
   ChangedFiles,
+  DiskChange,
+  Encoding,
   Envelope,
   ErrorCode,
+  FileMeta,
   IndexState,
   LensId,
+  LineEnding,
   LiveUpdates,
   Location,
   MapMode,
   NavTarget,
   NodeId,
   NodeRef,
+  ReadOnlyReason,
   RepoInfo,
+  SaveOutcome,
   Snapshot,
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
+export type { FileFrame } from "./frame.ts";
 export { ApiFailure } from "./backend.ts";
 
 export interface Api {
@@ -79,6 +89,17 @@ export interface Api {
   panTo(centre: [number, number]): Promise<void>;
   historyBack(): Promise<void>;
   historyForward(): Promise<void>;
+  /**
+   * File commands (#142) for the code panel. `openFile` also asks Rust to
+   * watch the file: a change on disk not made by Atlas arrives as
+   * `fileChangedOnDisk` until `closeFile`. `saveFile` writes nothing and
+   * answers `conflict` when the file on disk is not the one last read.
+   */
+  readFile(node: NodeId): Promise<FileFrame>;
+  openFile(node: NodeId): Promise<FileFrame>;
+  closeFile(node: NodeId): Promise<void>;
+  statFile(node: NodeId): Promise<FileMeta>;
+  saveFile(node: NodeId, expectedHash: string | null, text: string): Promise<SaveOutcome>;
 }
 
 async function load(): Promise<ApiBackend> {
@@ -117,6 +138,11 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     panTo: async (centre) => (await backend).panTo(centre),
     historyBack: async () => (await backend).historyBack(),
     historyForward: async () => (await backend).historyForward(),
+    readFile: async (node) => (await backend).readFile(node),
+    openFile: async (node) => (await backend).openFile(node),
+    closeFile: async (node) => (await backend).closeFile(node),
+    statFile: async (node) => (await backend).statFile(node),
+    saveFile: async (node, hash, text) => (await backend).saveFile(node, hash, text),
   };
 }
 
@@ -149,4 +175,9 @@ export const api: Api = createApi({
   panTo: async (centre) => (await backend()).panTo(centre),
   historyBack: async () => (await backend()).historyBack(),
   historyForward: async () => (await backend()).historyForward(),
+  readFile: async (node) => (await backend()).readFile(node),
+  openFile: async (node) => (await backend()).openFile(node),
+  closeFile: async (node) => (await backend()).closeFile(node),
+  statFile: async (node) => (await backend()).statFile(node),
+  saveFile: async (node, hash, text) => (await backend()).saveFile(node, hash, text),
 });

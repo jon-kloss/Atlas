@@ -10,6 +10,7 @@ import { useStore } from "zustand";
 import type {
   CameraSummary,
   ChangedFiles,
+  DiskChange,
   IndexState,
   LensId,
   LiveUpdates,
@@ -42,6 +43,7 @@ const pick = {
   changedFiles: field("changedFiles"),
   layoutGeneration: field("layoutGeneration"),
   liveUpdates: field("liveUpdates"),
+  diskChange: field("diskChange"),
   seq: field("seq"),
 };
 
@@ -77,6 +79,12 @@ export const useLayoutGeneration = (store: AtlasStore = atlasStore): number =>
 /** Whether changes on disk reach the map, and why not. */
 export const useLiveUpdates = (store: AtlasStore = atlasStore): LiveUpdates =>
   useStore(store, pick.liveUpdates);
+/**
+ * The last change on disk to a file open in the code panel, not by Atlas
+ * (#142): the panel offers reload, keep mine, or compare.
+ */
+export const useDiskChange = (store: AtlasStore = atlasStore): DiskChange =>
+  useStore(store, pick.diskChange);
 /** The `seq` of the last event in the mirror. */
 export const useSeq = (store: AtlasStore = atlasStore): number => useStore(store, pick.seq);
 export const useConnection = (store: AtlasStore = atlasStore): Connection =>

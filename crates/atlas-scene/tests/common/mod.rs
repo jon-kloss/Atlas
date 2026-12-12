@@ -242,7 +242,10 @@ pub fn tile_files(s: &SceneData, node: u32) -> Vec<u32> {
     let n = &s.nodes[node as usize];
     if n.chunk != TOP_CHUNK {
         let c = &s.chunks[n.chunk as usize];
-        return c.files[s.tiles[node as usize].buildings.range()].to_vec();
+        return c.ids[s.tiles[node as usize].buildings.range()]
+            .iter()
+            .map(|&id| s.file_of(id).expect("a file's id"))
+            .collect();
     }
     let mut out = Vec::new();
     for c in s.tiles[node as usize].children().range() {

@@ -1,5 +1,6 @@
 //! The open repository's nodes for the interface: [`NodeLookup`] for the
-//! session (select) and [`NodePaths`] for the highlight commands (#140).
+//! session (select) and [`NodePaths`] for the highlight and file commands
+//! (#140, #142).
 //! Built from the graph once it is ready and shared read-only.
 
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use atlas_api::{ApiError, ErrorCode, NodeId, NodeRef};
 use atlas_graph::Graph;
 use atlas_graph::memory::SYMBOL_BIT;
 
-use crate::api::NodePaths;
+use crate::api::{FileEntry, NodePaths};
 use crate::session::NodeLookup;
 
 /// The graph of a ready index and the folder it describes.
@@ -64,6 +65,23 @@ impl RepoNodes {
         }
         Some(join(&self.root, g.path(ix)))
     }
+
+    /// The file entry for a file node of this repository (#142).
+    #[must_use]
+    pub fn file(&self, id: atlas_core::NodeId) -> Option<FileEntry> {
+        let g = &self.graph;
+        let ix = g.ix(id).filter(|ix| ix & SYMBOL_BIT == 0)?;
+        let kind = g.kind(ix);
+        if kind != atlas_core::NodeKind::File {
+            return None;
+        }
+        Some(FileEntry {
+            path: join(&self.root, g.path(ix)),
+            root: self.root.clone(),
+            name: g.name(ix).to_owned(),
+            asset: g.subkind(ix).file_kind(kind) == Some(atlas_core::FileKind::Asset),
+        })
+    }
 }
 
 /// `root` joined with a repository path stored as bytes.
@@ -110,11 +128,11 @@ impl SharedPaths {
 }
 
 impl NodePaths for SharedPaths {
-    fn file_path(&self, node: atlas_core::NodeId) -> Option<PathBuf> {
+    fn file(&self, node: atlas_core::NodeId) -> Option<FileEntry> {
         self.0
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()?
-            .file_path(node)
+            .file(node)
     }
 }

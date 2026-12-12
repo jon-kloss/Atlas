@@ -125,6 +125,7 @@ fn case_twins_and_non_utf8_names() {
 mod links {
     use super::*;
     use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
 
     #[test]
     fn file_link_inside_has_target_content() {
@@ -179,6 +180,17 @@ mod links {
         );
         assert_eq!(find(&r, "alias/a.rs").hash, find(&r, "real/a.rs").hash);
         assert!(!find(&r, "alias/a.rs").is_symlink);
+        // Files reached through the link say so and name the real file; the
+        // originals carry neither.
+        let via = find(&r, "alias/sub/b.rs");
+        assert!(via.flags.contains(NodeFlags::VIA_LINK));
+        assert!(!via.flags.contains(NodeFlags::SYMLINK));
+        assert_eq!(
+            via.link_target.as_ref().unwrap().display().to_string(),
+            "real/sub/b.rs"
+        );
+        let orig = find(&r, "real/sub/b.rs");
+        assert!(!orig.flags.contains(NodeFlags::VIA_LINK) && orig.link_target.is_none());
         // No file entry shares a path with a folder of the tree.
         let tree = atlas_walk::build_tree(&r.files, &[]);
         for m in &tree.modules {
@@ -190,6 +202,29 @@ mod links {
         let mut paths = names(&r);
         paths.dedup();
         assert_eq!(paths.len(), r.files.len());
+    }
+
+    #[test]
+    fn scoped_walk_of_real_files_matches_full_walk_and_has_no_link_flag() {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), "real/a.rs", b"a");
+        symlink(d.path().join("real"), d.path().join("alias")).unwrap();
+        let opts = WalkOptions::new(d.path());
+        let full = walk(&opts);
+        // Real files carry no link flag in either walk. A scoped walk does not
+        // follow links (callers walk everything then); the full walk is what
+        // `atlas-index` compares against, in its `update` tests.
+        let part = atlas_walk::walk_paths(&opts, &[PathBuf::from("real")]);
+        for f in &part.files {
+            let g = find(&full, &f.rel_path.display().to_string());
+            assert_eq!((f.flags, &f.link_target), (g.flags, &g.link_target));
+            assert!(!f.flags.contains(NodeFlags::VIA_LINK));
+        }
+        assert!(
+            find(&full, "alias/a.rs")
+                .flags
+                .contains(NodeFlags::VIA_LINK)
+        );
     }
 
     #[test]

@@ -4,13 +4,22 @@
 // Rust side: crates/atlas-app/src/api/binary.rs. Frame format: frame.ts.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { ApiError, BytesMeta, NodeId } from "./bindings.ts";
-import { decodeBytes, decodeNodeList, decodeSpans, type Decoded, type NodeListFrame, type SpansFrame } from "./frame.ts";
+import type { ApiError, BytesMeta, NodeId, SaveOutcome } from "./bindings.ts";
+import {
+  decodeBytes,
+  decodeFile,
+  decodeNodeList,
+  decodeSpans,
+  type Decoded,
+  type FileFrame,
+  type NodeListFrame,
+  type SpansFrame,
+} from "./frame.ts";
 
 /** What an invoke of a raw-byte command can fail with. */
 export type BinaryError = ApiError | { code: "internal"; message: string };
 
-type Result<T> = { status: "ok"; data: T } | { status: "error"; error: BinaryError };
+export type Result<T> = { status: "ok"; data: T } | { status: "error"; error: BinaryError };
 
 const asError = (e: unknown): BinaryError =>
   typeof e === "object" && e !== null && "code" in e && "message" in e
@@ -62,3 +71,36 @@ export const highlightText = (node: NodeId, text: string) =>
   call("highlight_text", new TextEncoder().encode(text), { "x-atlas-node": node }, decodeSpans) as Promise<
     Result<SpansFrame>
   >;
+
+/**
+ * The file `node` names, for the code panel (#142): metadata and the editor
+ * text (`null` for a binary file or one over 64 MB). The page never sends a
+ * path.
+ */
+export const readFile = (node: NodeId) =>
+  call("read_file", { node }, undefined, decodeFile) as Promise<Result<FileFrame>>;
+
+/**
+ * As `readFile`, and Rust watches the file: a change on disk by anything but
+ * Atlas's own save arrives as a `fileChangedOnDisk` event until `closeFile`.
+ */
+export const openFile = (node: NodeId) =>
+  call("open_file", { node }, undefined, decodeFile) as Promise<Result<FileFrame>>;
+
+/**
+ * Saves `text`, exactly what the editor holds, to the file `node` names, if
+ * the bytes on disk still hash to `expectedHash` (`meta.diskHash` from the
+ * last read or save; `null` when the file was deleted on disk and the user
+ * keeps theirs). Rust restores the byte-order mark and line endings. Answers
+ * `saved` with the new hash, `conflict` (nothing written), or `refused`.
+ */
+export async function saveFile(node: NodeId, expectedHash: string | null, text: string): Promise<Result<SaveOutcome>> {
+  try {
+    const data = await invoke<SaveOutcome>("save_file", new TextEncoder().encode(text), {
+      headers: { "x-atlas-node": node, "x-atlas-expected-hash": expectedHash ?? "" },
+    });
+    return { status: "ok", data };
+  } catch (e) {
+    return { status: "error", error: asError(e) };
+  }
+}

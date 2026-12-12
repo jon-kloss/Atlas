@@ -96,7 +96,10 @@ pub struct FileEntry {
     pub scan: Option<Box<ContentScan>>,
     /// For a file symlink followed inside the repository: the file it points
     /// at, relative to the root. A followed folder link has no entry of its
-    /// own: the files found through it are listed under the link's path. `None` for other entries and for
+    /// own: the files found through it are listed under the link's path, carry
+    /// `VIA_LINK`, and name the real file here (read it with `is_symlink` or
+    /// `VIA_LINK`; it is `None` for a `VIA_LINK` file only if its real path
+    /// cannot be resolved). `None` for other entries and for
     /// links that were not followed (outside the root, missing, looping,
     /// pruned).
     pub link_target: Option<RepoPath>,
@@ -647,11 +650,13 @@ fn visit(
     if !ft.is_file() {
         return; // sockets, fifos, devices
     }
-    let file = make_file(local, ctx, rel.clone(), path, entry.metadata());
+    let mut file = make_file(local, ctx, rel.clone(), path, entry.metadata());
     if !chain.is_empty() {
         let real = std::fs::canonicalize(path)
             .ok()
             .and_then(|c| c.strip_prefix(&ctx.canon_root).ok().map(Path::to_path_buf));
+        file.flags = file.flags.union(NodeFlags::VIA_LINK);
+        file.link_target = real.as_deref().and_then(|r| RepoPath::from_rel_os(r).ok());
         local.routed.push(Routed {
             rel,
             real,
@@ -690,6 +695,9 @@ fn follow_link(local: &mut Local, ctx: &Arc<Ctx>, path: &Path, rel: PathBuf, cha
         let mut f = make_file(local, ctx, rel.clone(), path, std::fs::metadata(path));
         f.is_symlink = true;
         f.flags = f.flags.union(NodeFlags::SYMLINK);
+        if !chain.is_empty() {
+            f.flags = f.flags.union(NodeFlags::VIA_LINK);
+        }
         f.link_target = link_target;
         local.routed.push(Routed {
             rel,

@@ -3,6 +3,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { commands, type Envelope } from "./bindings.ts";
 import { unwrap, type ApiBackend } from "./backend.ts";
+import { openFile, readFile, saveFile } from "./binary.ts";
 
 export function createTauriBackend(): ApiBackend {
   return {
@@ -62,6 +63,21 @@ export function createTauriBackend(): ApiBackend {
     },
     async historyForward() {
       unwrap(await commands.historyForward());
+    },
+    async readFile(node) {
+      return unwrap(await readFile(node));
+    },
+    async openFile(node) {
+      return unwrap(await openFile(node));
+    },
+    async closeFile(node) {
+      unwrap(await commands.closeFile(node));
+    },
+    async statFile(node) {
+      return unwrap(await commands.statFile(node));
+    },
+    async saveFile(node, expectedHash, text) {
+      return unwrap(await saveFile(node, expectedHash, text));
     },
   };
 }

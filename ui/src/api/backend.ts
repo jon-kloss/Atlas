@@ -9,14 +9,17 @@
 import type {
   ApiError,
   Envelope,
+  FileMeta,
   LensId,
   MapMode,
   NavTarget,
   NodeId,
+  SaveOutcome,
   Snapshot,
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
+import type { FileFrame } from "./frame.ts";
 
 /** A command that came back with an `ApiError`. */
 export class ApiFailure extends Error {
@@ -70,6 +73,21 @@ export interface ApiBackend {
   /** Back and forward through the places visited; nothing at either end. */
   historyBack(): Promise<void>;
   historyForward(): Promise<void>;
+  // File commands (#142), for the code panel. Files are named by node id,
+  // never by path.
+  /** The file's metadata and editor text (`null` for binary or huge files). */
+  readFile(node: NodeId): Promise<FileFrame>;
+  /** As `readFile`, and changes on disk arrive as `fileChangedOnDisk`. */
+  openFile(node: NodeId): Promise<FileFrame>;
+  /** Stops watching the file. */
+  closeFile(node: NodeId): Promise<void>;
+  /** The file's metadata, without its text. */
+  statFile(node: NodeId): Promise<FileMeta>;
+  /**
+   * Saves the editor text if the file on disk still hashes to
+   * `expectedHash` (`null`: the file was deleted and is saved again).
+   */
+  saveFile(node: NodeId, expectedHash: string | null, text: string): Promise<SaveOutcome>;
 }
 
 /** Unwraps a generated command result: data, or throws `ApiFailure`. */

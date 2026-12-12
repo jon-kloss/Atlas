@@ -506,6 +506,14 @@ fn a_change_behind_a_symlink_walks_everything() {
     assert!(s.last_stats().full_walk);
     std::os::unix::fs::symlink("web", r.root.join("weblink")).unwrap();
     step(&mut s, &r, changed(&["weblink"]), "new folder link");
+    // Files under the link carry the link flag, and the dump matches a cold index.
+    put(&r.root, "web/new.ts", "export const n = 1;\n");
+    step(
+        &mut s,
+        &r,
+        changed(&["web/new.ts"]),
+        "file under a folder link",
+    );
     // A link to a file that is not parsed: its sizes follow the target.
     put(&r.root, "notes.md", "a\n");
     std::os::unix::fs::symlink("notes.md", r.root.join("link.md")).unwrap();
