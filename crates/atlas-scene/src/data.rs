@@ -163,7 +163,7 @@ fn building_colour(unit: u32, height: f32) -> [u8; 3] {
 }
 
 /// Height a building of `shape` is drawn at, from its lens height.
-fn shape_height(shape: Shape, lens: f32) -> f32 {
+pub(crate) fn shape_height(shape: Shape, lens: f32) -> f32 {
     match shape {
         Shape::Tile | Shape::Slab => FLAT_HEIGHT,
         Shape::Ghost => GHOST_HEIGHT,
@@ -195,7 +195,14 @@ impl Merge {
 
     /// Adds a building whose inset footprint is `min..max` (world, relative
     /// to the anchor). `weighed` false only widens the block.
-    fn add(&mut self, min: [f32; 2], max: [f32; 2], height: f32, rgb: [u8; 3], weighed: bool) {
+    pub(crate) fn add(
+        &mut self,
+        min: [f32; 2],
+        max: [f32; 2],
+        height: f32,
+        rgb: [u8; 3],
+        weighed: bool,
+    ) {
         for i in 0..2 {
             self.min[i] = self.min[i].min(min[i]);
             self.max[i] = self.max[i].max(max[i]);

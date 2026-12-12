@@ -26,6 +26,7 @@
 pub mod camera_path;
 mod data;
 mod input;
+pub mod lens;
 mod select;
 mod view;
 
@@ -39,6 +40,10 @@ pub use data::{
 pub use input::{
     BuildingFlags, FileIn, SHAPE_COUNT, SYNTHETIC_MIX, SceneInput, Shape, synthetic_input,
     synthetic_unit_count,
+};
+pub use lens::{
+    ColourSource, Legend, LegendScale, LensError, LensId, LensPlan, LensSet, LensValues,
+    ThemeRamps, build_lens_set, height_for, legend, p99,
 };
 pub use select::{
     BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats, select,
