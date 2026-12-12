@@ -15,6 +15,7 @@ pub mod rules;
 pub mod scan;
 pub mod tree;
 pub mod units;
+pub mod watch;
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -33,6 +34,7 @@ pub use rules::WalkRules;
 pub use scan::ContentScan;
 pub use tree::{Module, Parent, Tree, build_tree};
 pub use units::{ManifestKind, Unit, discover_units, discover_units_with};
+pub use watch::{BATCH_WINDOW, ChangeBatch, WatchError, WatchMode, WatchProblem, Watcher};
 
 #[derive(Clone, Debug)]
 pub struct WalkOptions {
@@ -92,8 +94,9 @@ pub struct FileEntry {
     /// Content facts from the hashing read; `None` if hashing is off, or for
     /// a symlink, or if the file could not be read.
     pub scan: Option<Box<ContentScan>>,
-    /// For a symlink followed inside the repository: where it points (a file
-    /// or a folder), relative to the root. `None` for other entries and for
+    /// For a file symlink followed inside the repository: the file it points
+    /// at, relative to the root. A followed folder link has no entry of its
+    /// own: the files found through it are listed under the link's path. `None` for other entries and for
     /// links that were not followed (outside the root, missing, looping,
     /// pruned).
     pub link_target: Option<RepoPath>,
@@ -188,7 +191,8 @@ struct Routed {
 enum RoutedKind {
     /// A followed link to a file: demoted to an unfollowed link if absent.
     FileLink,
-    /// A followed link to a folder: loses `link_target` if nothing under it was walked.
+    /// A followed link to a folder: dropped (its contents stand for it) when
+    /// something under the target was walked, else listed as an unfollowed link.
     DirLink,
     /// A file found inside a followed folder link: dropped if absent.
     Inside,
@@ -467,7 +471,11 @@ fn resolve_routed(
                     }
                     set
                 });
-                if !r.real.as_ref().is_some_and(|p| d.contains(p)) {
+                if r.real.as_ref().is_some_and(|p| d.contains(p)) {
+                    // Its contents stand for it: a file entry at the folder's
+                    // own path would clash with the folder in the tree.
+                    drop_rel.insert(r.rel.clone());
+                } else {
                     unlink.insert(r.rel.clone());
                 }
             }

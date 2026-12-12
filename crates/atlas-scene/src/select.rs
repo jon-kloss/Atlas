@@ -2,13 +2,13 @@
 //! hard caps on instances and draw calls (SDD 18.5, 19; decision 0004).
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use crate::fade::{self, Fade};
 
 use atlas_layout::Span;
 
-use crate::data::{Rep, SceneData};
+use crate::data::{Rep, SceneData, TOP_CHUNK};
 use crate::input::{SHAPE_COUNT, Shape};
 use crate::view::{View, Visibility};
 
@@ -82,13 +82,13 @@ impl Default for LodParams {
 /// What a batch draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BatchKind {
-    /// A range of one shape's array in [`SceneData::buildings`].
+    /// A range of one shape's array of a chunk.
     Buildings(Shape),
-    /// A range of [`SceneData::module_blocks`].
+    /// A range of the merged module blocks of a chunk or of the top.
     ModuleBlocks,
-    /// A range of [`SceneData::district_blocks`].
+    /// A range of the merged district blocks of a chunk or of the top.
     DistrictBlocks,
-    /// A range of [`SceneData::region_blocks`].
+    /// A range of the merged region blocks of a chunk or of the top.
     RegionBlocks,
     /// A range of [`SceneData::region_plates`].
     RegionPlates,
@@ -131,6 +131,10 @@ impl BatchFade {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneBatch {
     pub kind: BatchKind,
+    /// The chunk whose array `range` is in: a [`crate::SceneChunk::key`],
+    /// or [`TOP_CHUNK`] for plates and blocks above the anchor depth.
+    /// With `kind` it names the [`crate::ArrayId`].
+    pub chunk: u32,
     /// World position (cells) that the instances' local positions are
     /// relative to.
     pub origin: [f64; 3],
@@ -189,7 +193,7 @@ pub struct Selection {
     /// district plates, then runs of module plates. The ground is one more
     /// draw, always.
     pub plates: Vec<SceneBatch>,
-    /// The tiles drawn and their level, in node order. This is the target
+    /// The tiles drawn and their level, in tile order. This is the target
     /// of the frame: the outgoing forms of fading tiles are in `fades`.
     pub cut: Vec<(u32, Rep)>,
     /// Cross-fades running in this frame, fed back through `previous`
@@ -230,19 +234,19 @@ impl Selection {
     }
 }
 
-/// Orders tiles by priority, then by index for determinism.
+/// Orders tiles by priority, then by index (tree order) for determinism.
 type Queue = BinaryHeap<(u64, Reverse<u32>)>;
 
 /// The building draws of the tiles drawn at building level, counted
 /// exactly: per shape, a tile's non-empty range joins the range that ends
-/// where it starts if both share an anchor, as [`finish`] merges them.
-/// Draws are ranges minus joins.
+/// where it starts if both share an anchor (and so a chunk), as [`finish`]
+/// merges them. Draws are ranges minus joins.
 #[derive(Default)]
 struct Runs {
-    /// Per shape: start of each range drawn, to its anchor.
-    by_start: [BTreeMap<u32, u32>; SHAPE_COUNT],
-    /// Per shape: end of each range drawn, to its anchor.
-    by_end: [BTreeMap<u32, u32>; SHAPE_COUNT],
+    /// Per shape: (anchor, start) of each range drawn.
+    by_start: [BTreeSet<(u32, u32)>; SHAPE_COUNT],
+    /// Per shape: (anchor, end) of each range drawn.
+    by_end: [BTreeSet<(u32, u32)>; SHAPE_COUNT],
     ranges: u32,
     joins: u32,
 }
@@ -260,10 +264,10 @@ impl Runs {
                 continue;
             }
             self.ranges += 1;
-            self.joins += u32::from(self.by_end[s].get(&r.start) == Some(&anchor));
-            self.joins += u32::from(self.by_start[s].get(&r.end) == Some(&anchor));
-            self.by_start[s].insert(r.start, anchor);
-            self.by_end[s].insert(r.end, anchor);
+            self.joins += u32::from(self.by_end[s].contains(&(anchor, r.start)));
+            self.joins += u32::from(self.by_start[s].contains(&(anchor, r.end)));
+            self.by_start[s].insert((anchor, r.start));
+            self.by_end[s].insert((anchor, r.end));
         }
     }
 
@@ -274,11 +278,11 @@ impl Runs {
             if r.is_empty() {
                 continue;
             }
-            self.by_start[s].remove(&r.start);
-            self.by_end[s].remove(&r.end);
+            self.by_start[s].remove(&(anchor, r.start));
+            self.by_end[s].remove(&(anchor, r.end));
             self.ranges -= 1;
-            self.joins -= u32::from(self.by_end[s].get(&r.start) == Some(&anchor));
-            self.joins -= u32::from(self.by_start[s].get(&r.end) == Some(&anchor));
+            self.joins -= u32::from(self.by_end[s].contains(&(anchor, r.start)));
+            self.joins -= u32::from(self.by_start[s].contains(&(anchor, r.end)));
         }
     }
 }
@@ -359,7 +363,7 @@ impl Ctx<'_> {
     fn priority(&self, node: u32, rep: Rep) -> u64 {
         let b = &self.scene.nodes[node as usize].bounds;
         let (near, _) = self.view.distance_range(b);
-        let side = f64::from(self.scene.tree.nodes[node as usize].rect.w);
+        let side = f64::from(self.scene.tiles[node as usize].rect.w);
         let mut p = side * self.view.px_per_cell(near);
         let prev = self.prev_level(node);
         if prev != NONE && prev > rep as u8 {
@@ -444,8 +448,8 @@ pub fn select_faded(
         lod,
         prev: previous,
     };
-    let tree = &scene.tree;
-    let n_nodes = tree.nodes.len();
+    let grid = &scene.tiles;
+    let n_nodes = grid.len();
     // Level of each tile in the cut, or NONE.
     let mut rep_of: Vec<u8> = vec![NONE; n_nodes];
     let mut stats = SelectionStats::default();
@@ -480,7 +484,7 @@ pub fn select_faded(
     let mut kids: Vec<u32> = Vec::with_capacity(4);
     while let Some((_, Reverse(node))) = queue.pop() {
         let rep = Rep::ALL[usize::from(rep_of[node as usize])];
-        let tn = &tree.nodes[node as usize];
+        let tn = &grid[node as usize];
         let sn = &scene.nodes[node as usize];
         let (near, far) = view.distance_range(&sn.bounds);
         let prev = ctx.prev_level(node);
@@ -614,7 +618,7 @@ fn finish(
     fades: Vec<Fade>,
     clock: (f64, f64),
 ) -> Selection {
-    let tree = &scene.tree;
+    let grid = &scene.tiles;
     let mut cut: Vec<(u32, Rep)> = Vec::with_capacity(tiles as usize);
     for (i, &r) in rep_of.iter().enumerate() {
         if r != NONE {
@@ -642,8 +646,9 @@ fn finish(
         items.push((n, r, fade));
     }
 
-    // Batches: per shape array and per block level, sort ranges by start,
-    // merge touching ranges that share an anchor.
+    // Batches: per shape array and per block level, sort ranges by fade,
+    // anchor and start, merge touching ranges that share a fade and an
+    // anchor (ranges are chunk-local, and one anchor is one chunk).
     let mut batches = Vec::new();
     let kinds = Shape::ALL.map(BatchKind::Buildings).into_iter().chain([
         BatchKind::ModuleBlocks,
@@ -663,7 +668,7 @@ fn finish(
             .map(|&(n, _, f)| (range(n), scene.nodes[n as usize].anchor, f))
             .filter(|(s, _, _)| !s.is_empty())
             .collect();
-        runs.sort_unstable_by_key(|(s, _, f)| (f.key(), s.start));
+        runs.sort_unstable_by_key(|(s, a, f)| (f.key(), *a, s.start));
         let mut current: Option<(Span, u32, BatchFade)> = None;
         for (s, anchor, fade) in runs {
             match &mut current {
@@ -693,6 +698,7 @@ fn finish(
     if !cut.is_empty() && !scene.region_plates.is_empty() {
         plates.push(SceneBatch {
             kind: BatchKind::RegionPlates,
+            chunk: TOP_CHUNK,
             origin: [0.0; 3],
             range: Span::new(0, scene.region_plates.len() as u32),
             fade: BatchFade::Solid,
@@ -701,6 +707,7 @@ fn finish(
     if !cut.is_empty() && !scene.district_plates.is_empty() {
         plates.push(SceneBatch {
             kind: BatchKind::DistrictPlates,
+            chunk: TOP_CHUNK,
             origin: [0.0; 3],
             range: Span::new(0, scene.district_plates.len() as u32),
             fade: BatchFade::Solid,
@@ -709,8 +716,12 @@ fn finish(
     let mut wanted: Vec<u32> = Vec::new();
     for &(n, r, _) in &items {
         if r == Rep::Buildings {
-            let blocks = scene.nodes[n as usize].module_blocks;
-            wanted.extend_from_slice(&scene.module_block_plates[blocks.range()]);
+            wanted.extend(
+                scene
+                    .module_block_modules(n)
+                    .iter()
+                    .map(|&m| scene.plate_of[m as usize]),
+            );
         }
     }
     wanted.sort_unstable();
@@ -746,6 +757,7 @@ fn finish(
     for range in runs {
         plates.push(SceneBatch {
             kind: BatchKind::ModulePlates,
+            chunk: TOP_CHUNK,
             origin: [0.0; 3],
             range,
             fade: BatchFade::Solid,
@@ -753,7 +765,7 @@ fn finish(
     }
 
     // Finest level at or below each tile: walk the cut, then raise ancestors.
-    let mut levels = vec![NONE; tree.nodes.len()];
+    let mut levels = vec![NONE; grid.len()];
     for &(n, r) in &cut {
         let mut i = n;
         let r = r as u8;
@@ -763,7 +775,7 @@ fn finish(
                 break;
             }
             *l = r;
-            let p = tree.nodes[i as usize].parent;
+            let p = grid[i as usize].parent;
             if p == atlas_layout::NO_NODE {
                 break;
             }
@@ -773,9 +785,9 @@ fn finish(
     // Tiles under a drawn tile take its level: they were shown at it.
     // Parents come before children in node order.
     let mut cover = rep_of.clone();
-    for i in 1..tree.nodes.len() {
+    for i in 1..grid.len() {
         if cover[i] == NONE {
-            cover[i] = cover[tree.nodes[i].parent as usize];
+            cover[i] = cover[grid[i].parent as usize];
         }
         if levels[i] == NONE {
             levels[i] = cover[i];
@@ -783,10 +795,10 @@ fn finish(
     }
     // Coarsest level at or below each tile: children before parents.
     let mut coarsest = cover;
-    for i in (1..tree.nodes.len()).rev() {
+    for i in (1..grid.len()).rev() {
         let c = coarsest[i];
         if c != NONE {
-            let p = &mut coarsest[tree.nodes[i].parent as usize];
+            let p = &mut coarsest[grid[i].parent as usize];
             if *p == NONE || c < *p {
                 *p = c;
             }
@@ -839,6 +851,7 @@ fn batch(
 ) -> SceneBatch {
     SceneBatch {
         kind,
+        chunk: scene.chunk_key(anchor),
         origin: scene.anchor_origin(anchor),
         range,
         fade,

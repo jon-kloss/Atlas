@@ -1,0 +1,68 @@
+atlas-graph-dump 1
+meta last_indexed_commit "9560835a10ec132e8ff38f6dc5060faa7b5a53c6"
+meta repo_id "fixture"
+meta schema_version "1"
+node 43f1320a4407c0ea File/Doc path="README.md" name="README.md" parent=- file=- lines=0-0 lang=Other flags=- hash=07957bcd78727eaf991cc84f707be00a2933f1efd774e474f4d59db87ff7288c
+  metrics Loc=2 Bytes=56 TotalLines=3 FirstCommitTime=1700000000 SymbolCount=0
+node 18f00abea888ae75 Unit/0 path="core" name="core" parent=- file=- lines=0-0 lang=Other flags=- hash=-
+node fca434d1a2f6751f File/Config path="core/Cargo.toml" name="Cargo.toml" parent=18f00abea888ae75 file=- lines=0-0 lang=Other flags=- hash=8819d8aa4c789971e3c54d0aca4c4611acb70b0c3cc3360710710f3f7dd7b24f
+  metrics Loc=4 Bytes=59 TotalLines=4 FirstCommitTime=1700000000 SymbolCount=0
+node 4efd27963a872114 Module/0 path="core/src" name="src" parent=18f00abea888ae75 file=- lines=0-0 lang=Other flags=- hash=-
+node d01e80355289fcc5 File/Test path="core/src/checks.rs" name="checks.rs" parent=4efd27963a872114 file=- lines=0-0 lang=Rust flags=TEST hash=d43a2ca1a3d0799c44e6693dfd73f3ad1f1947d0d9ff5f69c7ac522b429cff21
+  metrics Loc=5 Bytes=98 TotalLines=6 FirstCommitTime=1700000000 SymbolCount=1
+node 08eb51fac11872c1 Symbol/Function path="core/src/checks.rs" name="square_has_four_sides" parent=d01e80355289fcc5 file=d01e80355289fcc5 lines=4-6 lang=Rust flags=TEST hash=-
+node 319fc3fe8d32d287 File/Source path="core/src/lib.rs" name="lib.rs" parent=4efd27963a872114 file=- lines=0-0 lang=Rust flags=- hash=65745e6ae1e597d6f8f494e6d413ff1e1fdfee2950a6df2cf9cc9a629f6bf3dd
+  metrics Loc=18 Bytes=330 TotalLines=27 FirstCommitTime=1700000000 SymbolCount=5
+node b11dd8540e22817a Symbol/Struct path="core/src/lib.rs" name="Shape" parent=319fc3fe8d32d287 file=319fc3fe8d32d287 lines=6-8 lang=Rust flags=EXPORTED hash=-
+node d803d5ca3c9f058e Symbol/Method path="core/src/lib.rs" name="Shape::new" parent=b11dd8540e22817a file=319fc3fe8d32d287 lines=11-13 lang=Rust flags=EXPORTED hash=-
+node ded327bbd72aae85 Symbol/Method path="core/src/lib.rs" name="Shape::area" parent=b11dd8540e22817a file=319fc3fe8d32d287 lines=15-18 lang=Rust flags=EXPORTED hash=-
+node e9771e052096c8b1 Symbol/Function path="core/src/lib.rs" name="helper" parent=319fc3fe8d32d287 file=319fc3fe8d32d287 lines=21-23 lang=Rust flags=- hash=-
+node 9bd0fa8bc0b0ccb5 Symbol/Function path="core/src/lib.rs" name="helper" parent=319fc3fe8d32d287 file=319fc3fe8d32d287 lines=25-27 lang=Rust flags=- hash=-
+node 5ad5035ef598154e Module/0 path="core/tests" name="tests" parent=18f00abea888ae75 file=- lines=0-0 lang=Other flags=- hash=-
+node 0cb4bf817104925e File/Test path="core/tests/smoke.rs" name="smoke.rs" parent=5ad5035ef598154e file=- lines=0-0 lang=Rust flags=TEST hash=57727b43f9d42bc6e75fd53f9d6379bf8411ef145330905a46e4414ae38512f0
+  metrics Loc=4 Bytes=42 TotalLines=4 FirstCommitTime=1700000000 SymbolCount=1
+node d1c0815016070780 Symbol/Function path="core/tests/smoke.rs" name="smoke" parent=0cb4bf817104925e file=0cb4bf817104925e lines=2-4 lang=Rust flags=TEST hash=-
+node 2808ca98607ecd1f Module/0 path="docs" name="docs" parent=- file=- lines=0-0 lang=Other flags=- hash=-
+node e917bc07ca4897a4 File/Asset path="docs/logo.svg" name="logo.svg" parent=2808ca98607ecd1f file=- lines=0-0 lang=Other flags=- hash=07ebd57aee394e535e0ba49bb3f1b80940b9c1a9a88c1825f8918910d493886e
+  metrics Loc=1 Bytes=68 TotalLines=1 FirstCommitTime=1700086400 SymbolCount=0
+node df68e221e1463139 File/Source path="link.rs" name="link.rs" parent=- file=- lines=0-0 lang=Rust flags=SYMLINK|NOT_PARSED hash=65745e6ae1e597d6f8f494e6d413ff1e1fdfee2950a6df2cf9cc9a629f6bf3dd
+  metrics Loc=21 Bytes=330 TotalLines=27 FirstCommitTime=1700086400 SymbolCount=0
+node 994b20dbeb824750 Unit/0 path="tools" name="tools" parent=- file=- lines=0-0 lang=Other flags=- hash=-
+node 0fb22fa826d0ea7b File/Config path="tools/pyproject.toml" name="pyproject.toml" parent=994b20dbeb824750 file=- lines=0-0 lang=Other flags=- hash=b2d8be46c67b92c8ebd0a6b5da57a993de66594ed52bbfbf23be86b18b820c82
+  metrics Loc=3 Bytes=43 TotalLines=3 FirstCommitTime=1700086400 SymbolCount=0
+node 4a37ad64c4fb9fb4 Module/0 path="tools/tests" name="tests" parent=994b20dbeb824750 file=- lines=0-0 lang=Other flags=- hash=-
+node 93e12e1d843cd71b File/Test path="tools/tests/test_main.py" name="test_main.py" parent=4a37ad64c4fb9fb4 file=- lines=0-0 lang=Python flags=TEST hash=dd3eb9ff9f567054763d352cd9fe12f510c50896c20a2b52615a8f449f65dc78
+  metrics Loc=3 Bytes=70 TotalLines=5 FirstCommitTime=1700086400 SymbolCount=1
+node b0edc25fed8984f2 Symbol/Function path="tools/tests/test_main.py" name="test_main" parent=93e12e1d843cd71b file=93e12e1d843cd71b lines=4-5 lang=Python flags=TEST|EXPORTED hash=-
+node 19d1d4dc01651d76 Module/0 path="tools/tools" name="tools" parent=994b20dbeb824750 file=- lines=0-0 lang=Other flags=- hash=-
+node ab67150010ded3ab File/Source path="tools/tools/broken.py" name="broken.py" parent=19d1d4dc01651d76 file=- lines=0-0 lang=Python flags=PARSE_ERRORS hash=59b5e40ffa48b3aff3822c343f10579f9553b51ff6c051ec28448adf7755313f
+  metrics Loc=4 Bytes=53 TotalLines=6 FirstCommitTime=1700086400 SymbolCount=2
+node 0261a35aef597e8f Symbol/Function path="tools/tools/broken.py" name="fine" parent=ab67150010ded3ab file=ab67150010ded3ab lines=1-2 lang=Python flags=EXPORTED hash=-
+node de8fb90b75e54ef2 Symbol/Function path="tools/tools/broken.py" name="broken" parent=ab67150010ded3ab file=ab67150010ded3ab lines=5-6 lang=Python flags=EXPORTED hash=-
+node b3b0e9736f445c71 File/Source path="tools/tools/main.py" name="main.py" parent=19d1d4dc01651d76 file=- lines=0-0 lang=Python flags=- hash=b0e179b27e8279a040c21d04a3cb3f092ed15eed15038d922d95ef805d3c3acd
+  metrics Loc=6 Bytes=134 TotalLines=10 FirstCommitTime=1700086400 SymbolCount=3
+node fc58ec0e6b6e0488 Symbol/Class path="tools/tools/main.py" name="Runner" parent=b3b0e9736f445c71 file=b3b0e9736f445c71 lines=4-6 lang=Python flags=EXPORTED hash=-
+node c34c0fcac909fe1b Symbol/Method path="tools/tools/main.py" name="Runner.run" parent=fc58ec0e6b6e0488 file=b3b0e9736f445c71 lines=5-6 lang=Python flags=EXPORTED hash=-
+node 912b228670bf803e Symbol/Function path="tools/tools/main.py" name="main" parent=b3b0e9736f445c71 file=b3b0e9736f445c71 lines=9-10 lang=Python flags=EXPORTED hash=-
+node 879519322d5592cb Unit/0 path="web" name="web" parent=- file=- lines=0-0 lang=Other flags=- hash=-
+node 8ab27fa797bdc501 File/Config path="web/package.json" name="package.json" parent=879519322d5592cb file=- lines=0-0 lang=Other flags=- hash=a3a777c9b21be15b25cc5d9d0342ee16dd792412837d9d46fd270715735012d5
+  metrics Loc=1 Bytes=38 TotalLines=1 FirstCommitTime=1700086400 SymbolCount=0
+node a8d3616215199565 Module/0 path="web/plugins" name="plugins" parent=879519322d5592cb file=- lines=0-0 lang=Other flags=- hash=-
+node 1fddb39cce0a2fba Unit/0 path="web/plugins/extra" name="extra" parent=a8d3616215199565 file=- lines=0-0 lang=Other flags=- hash=-
+node 75785bfceb61d601 File/Source path="web/plugins/extra/index.js" name="index.js" parent=1fddb39cce0a2fba file=- lines=0-0 lang=JavaScript flags=- hash=b83811e239d6e8b54756f57d1d29cf5fb1e50dc209a30d71be675e96b08a11f9
+  metrics Loc=4 Bytes=92 TotalLines=5 FirstCommitTime=1700086400 SymbolCount=1
+node 4a23f75c0fa5e83b Symbol/Function path="web/plugins/extra/index.js" name="plugin" parent=75785bfceb61d601 file=75785bfceb61d601 lines=1-3 lang=JavaScript flags=EXPORTED hash=-
+node c44315a1b3e681d9 File/Config path="web/plugins/extra/package.json" name="package.json" parent=1fddb39cce0a2fba file=- lines=0-0 lang=Other flags=- hash=06c033c91b489b0b5752deece27d7b1588227a40eb2c6b126a11c308f247ad7e
+  metrics Loc=1 Bytes=20 TotalLines=1 FirstCommitTime=1700086400 SymbolCount=0
+node 3d09f403bf064ee9 Module/0 path="web/src" name="src" parent=879519322d5592cb file=- lines=0-0 lang=Other flags=- hash=-
+node 954b2b8c1da3072d File/Test path="web/src/app.test.ts" name="app.test.ts" parent=3d09f403bf064ee9 file=- lines=0-0 lang=TypeScript flags=TEST hash=04c82ae4a3ca403531208ed49b0ed764db66472c84ed6104222713258f31a6fe
+  metrics Loc=4 Bytes=113 TotalLines=5 FirstCommitTime=1700086400 SymbolCount=0
+node e3a9f73ef4674e99 File/Source path="web/src/app.ts" name="app.ts" parent=3d09f403bf064ee9 file=- lines=0-0 lang=TypeScript flags=- hash=d5773ce724304f95a37217688f8e92ac176616d47546114b7aad4df22c637533
+  metrics Loc=13 Bytes=232 TotalLines=16 FirstCommitTime=1700086400 SymbolCount=4
+node fa519b6b0f32da58 Symbol/Interface path="web/src/app.ts" name="Props" parent=e3a9f73ef4674e99 file=e3a9f73ef4674e99 lines=1-3 lang=TypeScript flags=EXPORTED hash=-
+node d1b3e255d7f60155 Symbol/Function path="web/src/app.ts" name="render" parent=e3a9f73ef4674e99 file=e3a9f73ef4674e99 lines=5-7 lang=TypeScript flags=EXPORTED hash=-
+node c489935498ad8bf0 Symbol/Class path="web/src/app.ts" name="Counter" parent=e3a9f73ef4674e99 file=e3a9f73ef4674e99 lines=9-14 lang=TypeScript flags=EXPORTED hash=-
+node 747a4b3901083f9e Symbol/Method path="web/src/app.ts" name="Counter.increment" parent=c489935498ad8bf0 file=e3a9f73ef4674e99 lines=11-13 lang=TypeScript flags=- hash=-
+node ff021749008da186 Module/0 path="web/src/generated" name="generated" parent=3d09f403bf064ee9 file=- lines=0-0 lang=Other flags=- hash=-
+node 668d2c549b436e20 File/Generated path="web/src/generated/api.ts" name="api.ts" parent=ff021749008da186 file=- lines=0-0 lang=TypeScript flags=GENERATED|NOT_PARSED hash=b310d0930b4cb523d6f32e3bac73992ed858a43dbf7edcddfd8920a9e3ef29b3
+  metrics Loc=4 Bytes=108 TotalLines=4 FirstCommitTime=1700086400 SymbolCount=0

@@ -175,25 +175,21 @@ mod links {
         let r = walk(&WalkOptions::new(d.path()));
         assert_eq!(
             names(&r),
-            [
-                "alias",
-                "alias/a.rs",
-                "alias/sub/b.rs",
-                "real/a.rs",
-                "real/sub/b.rs"
-            ]
-        );
-        assert_eq!(
-            find(&r, "alias")
-                .link_target
-                .as_ref()
-                .unwrap()
-                .display()
-                .to_string(),
-            "real"
+            ["alias/a.rs", "alias/sub/b.rs", "real/a.rs", "real/sub/b.rs"]
         );
         assert_eq!(find(&r, "alias/a.rs").hash, find(&r, "real/a.rs").hash);
         assert!(!find(&r, "alias/a.rs").is_symlink);
+        // No file entry shares a path with a folder of the tree.
+        let tree = atlas_walk::build_tree(&r.files, &[]);
+        for m in &tree.modules {
+            assert!(
+                r.files.iter().all(|f| f.rel_path.as_os_str()
+                    != std::ffi::OsStr::new(&m.path.display().to_string()))
+            );
+        }
+        let mut paths = names(&r);
+        paths.dedup();
+        assert_eq!(paths.len(), r.files.len());
     }
 
     #[test]
