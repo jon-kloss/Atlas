@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod rules;
+pub mod watch;
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ use ignore::{WalkBuilder, WalkState};
 pub use atlas_core::{Lang, RepoConfig};
 pub use config::{ConfigProblem, Severity, load_config};
 pub use rules::WalkRules;
+pub use watch::{BATCH_WINDOW, ChangeBatch, WatchError, WatchMode, WatchProblem, Watcher};
 
 #[derive(Clone, Debug)]
 pub struct WalkOptions {
