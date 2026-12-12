@@ -25,20 +25,70 @@ use std::collections::BTreeSet;
 use atlas_layout::{BatchReport, Change, FileIn, LiveLayout, Measure, survey};
 use tree::{Rng, lines};
 
-fn arg(args: &[String], name: &str, default: u64) -> u64 {
-    args.iter()
-        .position(|a| a == name)
-        .and_then(|i| args.get(i + 1))
-        .map_or(default, |v| v.parse().expect("a number"))
+const USAGE: &str =
+    "usage: live_change [--files N] [--changes N] [--batches N] [--batch-size N] [--seed S]";
+
+/// The options, each a non-negative whole number.
+#[derive(Debug, PartialEq)]
+struct Opts {
+    files: u64,
+    changes: usize,
+    seed: u64,
+    batches: usize,
+    batch_size: usize,
+}
+
+/// Parse the arguments after the program name. Any unknown flag, extra
+/// argument, missing value or value that is not a number is an error.
+fn parse_args(args: &[String]) -> Result<Opts, String> {
+    let mut o = Opts {
+        files: 1_000_000,
+        changes: 20_000,
+        seed: 1,
+        batches: 20,
+        batch_size: 1_000,
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let flag = a.as_str();
+        if !matches!(
+            flag,
+            "--files" | "--changes" | "--seed" | "--batches" | "--batch-size"
+        ) {
+            return Err(if flag.starts_with("--") {
+                format!("unknown flag {flag}")
+            } else {
+                format!("unexpected argument {flag}")
+            });
+        }
+        let v = it.next().ok_or_else(|| format!("{flag} needs a number"))?;
+        let n: u64 = v
+            .parse()
+            .map_err(|_| format!("{flag} needs a whole number, got {v}"))?;
+        let as_usize = |n: u64| usize::try_from(n).map_err(|_| format!("{flag} is too large: {n}"));
+        match flag {
+            "--files" => o.files = n,
+            "--changes" => o.changes = as_usize(n)?,
+            "--seed" => o.seed = n,
+            "--batches" => o.batches = as_usize(n)?,
+            _ => o.batch_size = as_usize(n)?,
+        }
+    }
+    Ok(o)
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let files = arg(&args, "--files", 1_000_000);
-    let changes = arg(&args, "--changes", 20_000) as usize;
-    let seed = arg(&args, "--seed", 1);
-    let batches = arg(&args, "--batches", 20) as usize;
-    let batch_size = arg(&args, "--batch-size", 1_000) as usize;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Opts {
+        files,
+        changes,
+        seed,
+        batches,
+        batch_size,
+    } = parse_args(&args).unwrap_or_else(|e| {
+        eprintln!("live_change: {e}\n{USAGE}");
+        std::process::exit(2);
+    });
 
     let modules_per_district = 200u32;
     let per_module = 20u32;
@@ -280,4 +330,52 @@ fn rss_kib() -> Option<u64> {
     let s = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = s.lines().find(|l| l.starts_with("VmRSS:"))?;
     line.split_whitespace().nth(1)?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Opts, parse_args};
+
+    fn parse(a: &[&str]) -> Result<Opts, String> {
+        parse_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn defaults_and_good_values() {
+        let d = parse(&[]).unwrap();
+        assert_eq!(
+            (d.files, d.changes, d.batches, d.batch_size),
+            (1_000_000, 20_000, 20, 1_000)
+        );
+        let o = parse(&[
+            "--files",
+            "5",
+            "--batches",
+            "0",
+            "--batch-size",
+            "7",
+            "--seed",
+            "9",
+        ])
+        .unwrap();
+        assert_eq!((o.files, o.batches, o.batch_size, o.seed), (5, 0, 7, 9));
+    }
+
+    #[test]
+    fn bad_input_is_an_error_not_a_panic() {
+        for bad in [
+            &["--files", "x"][..],
+            &["--files", "-1"],
+            &["--files", "99999999999999999999"],
+            &["--bogus"],
+            &["--seed"],
+            &["--batches", "x"],
+            &["--batch-size", "x"],
+            &["--batch-size"],
+            &["extra"],
+            &["--files", "5", "--bogus", "1"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
 }
