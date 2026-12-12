@@ -1,0 +1,218 @@
+/* The status area, its notices and the parse-problem list (#136). Colours
+   and sizes come from the tokens. Digits are fixed width so a count that
+   changes ten times a second moves nothing (SDD 17.4: state is never colour
+   alone, so every state has words). */
+
+.region-status {
+  display: flex;
+  align-items: center;
+}
+
+.status-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: 0 var(--space-5);
+  min-width: 0;
+  width: 100%;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.status-text {
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.status-fps {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet-text);
+}
+
+.status-line[data-kind="ready"] .status-text {
+  color: var(--quiet-text);
+}
+
+.status-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: status-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes status-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-pulse {
+    animation: none;
+  }
+}
+
+.status-button {
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+  padding: var(--space-2) var(--space-4);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.status-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.status-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.status-button.is-error {
+  border-color: var(--used-by);
+  color: var(--used-by);
+}
+
+/* Notices and the list: beside the inspector's column, at the bottom, so the
+   centre of the map stays clear. The container takes no pointer events. */
+.status-stack {
+  position: absolute;
+  right: calc(max(var(--inspector-width), 240px) + var(--region-gap));
+  bottom: var(--region-gap);
+  width: min(380px, calc(100% - 2 * var(--region-gap)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  pointer-events: none;
+}
+
+.status-notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.status-notice,
+.status-problems {
+  pointer-events: auto;
+  box-sizing: border-box;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  padding: var(--space-5);
+  font-size: var(--text-sm);
+}
+
+.status-notice p,
+.status-problems p {
+  margin: 0 0 var(--space-3);
+}
+
+.status-notice.is-error {
+  border-color: var(--used-by);
+}
+
+.status-notice-title {
+  font-weight: 600;
+}
+
+.status-quiet,
+.status-note {
+  color: var(--quiet-text);
+}
+
+.status-selectable {
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.status-mono {
+  font-family: var(--font-mono);
+}
+
+.status-problems-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-4);
+}
+
+.status-problems-head h2 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.status-problems-list {
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+}
+
+.status-problem-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  box-sizing: border-box;
+  padding: 0 var(--space-4);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.status-problem-row:hover {
+  background: var(--hover);
+}
+
+.status-problem-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.status-problem-path {
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.status-problem-reason {
+  color: var(--quiet-text);
+  flex: none;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

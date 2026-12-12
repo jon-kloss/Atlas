@@ -14,6 +14,7 @@
 
 pub mod camera;
 pub mod command;
+pub mod frame_rate;
 pub mod state;
 
 #[cfg(test)]
@@ -197,6 +198,12 @@ impl Session {
     /// Publishes that live updates are on or off, and why (#141).
     pub fn set_live_updates(&mut self, live: atlas_api::LiveUpdates) -> bool {
         let event = self.state.set_live_updates(live);
+        self.publish(event)
+    }
+
+    /// Publishes the frame rate, or hides it with `None` (#136).
+    pub fn set_frame_rate(&mut self, fps: Option<f32>) -> bool {
+        let event = self.state.set_frame_rate(fps);
         self.publish(event)
     }
 

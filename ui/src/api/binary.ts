@@ -51,6 +51,10 @@ export const debugEchoFrame = (bytes: Uint8Array, mediaType = "application/octet
     Result<{ meta: BytesMeta; payload: Uint8Array }>
   >;
 
+/** The files that parsed with errors, as a `nodeList` frame (#136). */
+export const listParseProblems = () =>
+  call("list_parse_problems", undefined, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
+
 /** Debug builds only: a `nodeList` frame of `count` made-up rows. */
 export const debugNodeListFrame = (count: number) =>
   call("debug_node_list_frame", { count }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;

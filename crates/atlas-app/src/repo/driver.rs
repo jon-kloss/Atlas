@@ -244,12 +244,18 @@ impl State {
     }
 
     fn main(&mut self) {
-        let branch = atlas_git::open(&self.d.root)
+        let info = atlas_git::open(&self.d.root)
             .ok()
             .flatten()
-            .and_then(|g| g.info().ok())
-            .and_then(|i| i.branch);
+            .and_then(|g| g.info().ok());
+        let git = match &info {
+            None => atlas_api::GitState::None,
+            Some(i) if i.shallow => atlas_api::GitState::Shallow,
+            Some(_) => atlas_api::GitState::Full,
+        };
+        let branch = info.and_then(|i| i.branch);
         self.emit(RepoUpdate::Branch(branch));
+        self.emit(RepoUpdate::Git(git));
         self.start();
         self.flush();
         'run: while !self.stopping() {
