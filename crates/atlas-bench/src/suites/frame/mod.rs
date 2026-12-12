@@ -24,10 +24,28 @@
 //!   timestamp queries the map pass GPU time is recorded too.
 //!
 //! Writes `<label>-frame.json` and `<label>-frame-times.csv` (one row per
-//! frame) into the output folder. Without a graphics adapter the report says
+//! frame) into the output folder.
+//!
+//! # M1 features (#118)
+//!
+//! `--features all|m0|<list>` ([`features::FeatureSet`]) says which of what
+//! M1 added the workload has on; the default `all` is shapes, floors, labels,
+//! HDR, MSAA, bloom, cross-fades, one pick per frame, and a second pass over
+//! the path in the 2D map. `m0` is the M0 workload on the same build. Labels
+//! come from [`atlas_scene::SyntheticLabels`], floors from stand-in symbols
+//! ([`atlas_render::synthetic::synthetic_floors`]). The frame loop is
+//! `MapRenderer::prepare_at` and `draw` (selection, label placement, draw)
+//! plus the pick request and its answer. The renderer's quality governor is
+//! fed nothing, so it stays at `full`; an observe-only copy of it is fed the
+//! frame times and its would-be steps are reported. Low-power mode is never
+//! entered, and the report says whether the adapter would have proposed it.
+//! `--ablate` also runs, offscreen only, the workload once per switch turned
+//! off, the other theme and the M0 workload, one report each
+//! (`<label>-frame-<variant>.json`). Without a graphics adapter the report says
 //! "skipped: no adapter", unless `ATLAS_REQUIRE_ADAPTER=1` makes that an
 //! error.
 
+pub mod features;
 pub mod gate;
 pub mod shell;
 
@@ -35,16 +53,23 @@ use std::time::Instant;
 
 use anyhow::{Context as _, Result, bail};
 use atlas_layout::SyntheticParams;
-use atlas_render::synthetic::synthetic_scene;
-use atlas_render::{
-    AdapterInfo, FrameSkip, MapCamera, MapRenderer, PhysicalSize, RenderError, RenderQuality,
-    RenderTarget, Renderer, RendererOptions,
+use atlas_render::synthetic::{
+    LEAF_CELLS, SyntheticScene, synthetic_floors, synthetic_scene, synthetic_source,
 };
-use atlas_scene::{DEFAULT_FRAMES, DiffBatch, SceneData, path_hash, poses};
+use atlas_render::{
+    AdapterInfo, FrameSkip, Governor, GovernorEvent, MapCamera, MapRenderer, PhysicalSize,
+    PickMode, Projection, QualityLevel, RenderError, RenderQuality, RenderTarget, Renderer,
+    RendererOptions,
+};
+use atlas_scene::{
+    DEFAULT_FRAMES, DiffBatch, FileIn, LodParams, SceneData, SceneMsg, SceneStage, SceneWorker,
+    Shape, WorkerConfig, path_hash, poses,
+};
 use glam::DVec2;
 
+use features::FeatureSet;
 pub use gate::FrameMode;
-use gate::{Adapter, FrameRun, ModeRun, Outcome, Samples};
+use gate::{Adapter, Extra, Facts, FrameRun, ModeRun, Outcome, Samples};
 
 use crate::quality::render_info;
 use crate::{Context, Report, Suite};
@@ -83,6 +108,10 @@ pub struct Settings {
     pub frames: u32,
     /// `--quality`; `None` is the renderer's default.
     pub quality: Option<atlas_render::RenderQuality>,
+    /// `--features`; the default is everything M1 added.
+    pub features: FeatureSet,
+    /// `--ablate`: also run each switch off, offscreen.
+    pub ablate: bool,
 }
 
 impl Settings {
@@ -95,7 +124,15 @@ impl Settings {
             mode: o.mode.unwrap_or(FrameMode::Both),
             frames: o.frames.unwrap_or(DEFAULT_FRAMES),
             quality: o.quality,
+            features: o.features.unwrap_or(FeatureSet::ALL),
+            ablate: o.ablate,
         };
+        if s.ablate && s.mode == FrameMode::Window {
+            bail!(
+                "--ablate compares offscreen runs (a window cannot be opened twice in one \
+                 process): use --mode offscreen or --mode both"
+            );
+        }
         if s.frames == 0 {
             bail!("--frames must be at least 1");
         }
@@ -177,7 +214,10 @@ pub fn instance_bytes(scene: &SceneData) -> u64 {
 ///
 /// # Errors
 /// A batch the map refused (a bug in the worker or the map).
-pub fn load_map(renderer: Renderer, batches: &[DiffBatch]) -> Result<MapRenderer, String> {
+pub fn load_map<'a>(
+    renderer: Renderer,
+    batches: impl IntoIterator<Item = &'a DiffBatch>,
+) -> Result<MapRenderer, String> {
     let mut map = MapRenderer::new(renderer);
     for b in batches {
         map.apply(b, 0.0)
@@ -190,7 +230,10 @@ pub fn load_map(renderer: Renderer, batches: &[DiffBatch]) -> Result<MapRenderer
 ///
 /// # Errors
 /// A batch the map refused.
-pub fn reload_map(map: &mut MapRenderer, batches: &[DiffBatch]) -> Result<(), String> {
+pub fn reload_map<'a>(
+    map: &mut MapRenderer,
+    batches: impl IntoIterator<Item = &'a DiffBatch>,
+) -> Result<(), String> {
     map.clear();
     for b in batches {
         map.apply(b, 0.0)
@@ -210,12 +253,24 @@ pub enum Step {
     Failed(String),
 }
 
+/// What a [`Pass`] does beyond drawing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PassOptions {
+    /// One pick request per frame at the screen centre, answered between
+    /// frames (#109).
+    pub pick: bool,
+    /// Feed an observe-only [`Governor`] the frame times and report what it
+    /// would have done. Nothing is applied.
+    pub observe_governor: bool,
+}
+
 /// Walks the path twice (warm-up, then measured) one frame per
 /// [`Pass::step`], drawing through a [`MapRenderer`] that holds the scene.
 pub struct Pass {
     cameras: Vec<MapCamera>,
     /// Wait for the GPU after every frame (offscreen).
     wait: bool,
+    options: PassOptions,
     measuring: bool,
     index: usize,
     last_start: Option<Instant>,
@@ -226,6 +281,10 @@ pub struct Pass {
     /// stay run as they do in use. Never goes back.
     clock_ms: f64,
     samples: Samples,
+    /// The observe-only governor and its clock (summed frame times), made
+    /// when measuring starts.
+    governor: Option<Governor>,
+    governor_clock_ms: f64,
 }
 
 /// Clock step of one benchmark frame: 60 frames a second.
@@ -233,10 +292,15 @@ const FRAME_CLOCK_MS: f64 = 1000.0 / 60.0;
 
 impl Pass {
     pub fn new(cameras: Vec<MapCamera>, wait: bool) -> Self {
+        Self::with_options(cameras, wait, PassOptions::default())
+    }
+
+    pub fn with_options(cameras: Vec<MapCamera>, wait: bool, options: PassOptions) -> Self {
         let n = cameras.len();
         Self {
             cameras,
             wait,
+            options,
             measuring: false,
             index: 0,
             last_start: None,
@@ -248,12 +312,15 @@ impl Pass {
                 gpu_pass_ms: Vec::with_capacity(n),
                 instances: Vec::with_capacity(n),
                 draw_calls: Vec::with_capacity(n),
+                extra: Extra::default(),
             },
+            governor: None,
+            governor_clock_ms: 0.0,
         }
     }
 
     /// Starts again from the warm-up with new cameras (the surface size
-    /// changed before measuring began).
+    /// changed before measuring began, or the 2D pass follows).
     pub fn restart(&mut self, cameras: Vec<MapCamera>) {
         self.cameras = cameras;
         self.measuring = false;
@@ -261,6 +328,8 @@ impl Pass {
         self.last_start = None;
         self.forget = true;
         self.samples = Samples::default();
+        self.governor = None;
+        self.governor_clock_ms = 0.0;
     }
 
     /// True once the warm-up pass is over and frames are being recorded.
@@ -273,15 +342,37 @@ impl Pass {
         std::mem::take(&mut self.samples)
     }
 
+    /// Feeds the observe-only governor the interval just measured.
+    fn observe(&mut self, frame_ms: f64) {
+        let Some(g) = self.governor.as_mut() else {
+            return;
+        };
+        self.governor_clock_ms += frame_ms;
+        let t = &mut self.samples.extra.governor;
+        match g.on_frame(self.governor_clock_ms, frame_ms) {
+            Some(GovernorEvent::StepDown(_)) => t.steps_down += 1,
+            Some(GovernorEvent::StepUp(_)) => t.steps_up += 1,
+            Some(GovernorEvent::ProposeLowPower) => t.proposed_low_power = true,
+            None => {}
+        }
+        let lowest = t
+            .lowest
+            .as_deref()
+            .and_then(|n| QualityLevel::LADDER.into_iter().find(|l| l.name() == n));
+        if lowest.is_none_or(|l| g.level() < l) {
+            t.lowest = Some(g.level().name().to_string());
+        }
+    }
+
     /// Draws the next frame of the path and records it once measuring.
     pub fn step(&mut self, map: &mut MapRenderer, before_present: impl FnOnce()) -> Step {
         let start = Instant::now();
         if self.measuring
             && let Some(last) = self.last_start
         {
-            self.samples
-                .frame_ms
-                .push((start - last).as_secs_f64() * 1e3);
+            let ms = (start - last).as_secs_f64() * 1e3;
+            self.samples.frame_ms.push(ms);
+            self.observe(ms);
         }
         if self.index == self.cameras.len() {
             if self.measuring {
@@ -292,17 +383,22 @@ impl Pass {
             self.index = 0;
             self.forget = true;
             self.last_start = None;
+            self.governor = self
+                .options
+                .observe_governor
+                .then(|| Governor::new(QualityLevel::Full, QualityLevel::NoAa));
             return self.step(map, before_present);
         }
         if std::mem::take(&mut self.forget) {
             map.forget_selection();
         }
-        let camera = &self.cameras[self.index];
+        let camera = self.cameras[self.index];
         // Selection and batching, timed by the map.
         self.clock_ms += FRAME_CLOCK_MS;
-        let select_ms = map.prepare_at(camera, self.clock_ms);
+        let select_ms = map.prepare_at(&camera, self.clock_ms);
         before_present();
-        let stats = map.draw(camera, self.clock_ms).render;
+        let frame = map.draw(&camera, self.clock_ms);
+        let stats = frame.render;
         if let Some(skip) = stats.skipped {
             // The frame is drawn again; its time would not be one frame,
             // and the path clock does not move for it.
@@ -310,6 +406,20 @@ impl Pass {
             self.clock_ms -= FRAME_CLOCK_MS;
             return Step::Skipped(skip);
         }
+        // One pick request per frame, asked after the frame it names was
+        // drawn, and whatever answers arrived taken (they never wait for
+        // the GPU).
+        let mut asked = 0;
+        if self.options.pick {
+            let v = camera.viewport;
+            map.pick(
+                ((v.x / 2.0) as u32, (v.y / 2.0) as u32),
+                PickMode::Hover,
+                self.index as u64,
+            );
+            asked = 1;
+        }
+        let answered = map.picked().len() as u64;
         let gpu_ms = if self.wait {
             match map.renderer_mut().finish_frame() {
                 Ok(ms) => ms,
@@ -323,6 +433,47 @@ impl Pass {
             self.samples.gpu_pass_ms.push(gpu_ms);
             self.samples.instances.push(stats.instances);
             self.samples.draw_calls.push(stats.draw_calls);
+            let labels = map.labels().len() as u32;
+            let x = &mut self.samples.extra;
+            x.label_ms.push(map.label_stats().elapsed_us as f64 / 1e3);
+            x.labels.push(labels);
+            x.text_draws.push(stats.text_draw_calls);
+            x.post_draws.push(stats.post_draw_calls);
+            x.bloom_draws.push(stats.bloom_draw_calls);
+            x.pick_draws.push(stats.pick_draw_calls);
+            x.fades.push(frame.selection.fades);
+            x.fades_started += u64::from(frame.selection.fades_started);
+            x.popped += u64::from(frame.selection.popped);
+            x.picks_asked += asked;
+            x.picks_answered += answered;
+            // The caps are asserted on every measured frame: a violation
+            // fails the run after its report is written.
+            let over = [
+                (
+                    stats.instances > INSTANCE_CAP,
+                    "instances",
+                    stats.instances,
+                    INSTANCE_CAP,
+                ),
+                (
+                    stats.draw_calls > DRAW_CALL_CAP,
+                    "draw calls",
+                    stats.draw_calls,
+                    DRAW_CALL_CAP,
+                ),
+                (labels > gate::LABEL_CAP, "labels", labels, gate::LABEL_CAP),
+            ];
+            for (broken, what, got, cap) in over {
+                if broken {
+                    x.violations += 1;
+                    if x.violation_examples.len() < 5 {
+                        x.violation_examples
+                            .push(format!("frame {}: {got} {what}, cap {cap}", self.index));
+                    }
+                }
+            }
+        } else {
+            // Warm-up answers are not counted.
         }
         self.last_start = Some(start);
         self.index += 1;
@@ -330,15 +481,157 @@ impl Pass {
     }
 }
 
+/// SDD 19 and decision 0004, as integers for the per-frame assertions.
+const INSTANCE_CAP: u32 = 4_000;
+const DRAW_CALL_CAP: u32 = 200;
+
+/// A built city and what it was built with.
+pub struct Prepared {
+    pub batches: Vec<DiffBatch>,
+    /// Facade floors, when the run plan needs them.
+    pub floors: Vec<DiffBatch>,
+    pub extent: (u32, u32),
+    pub generate_ms: f64,
+    pub build_ms: f64,
+    pub instance_bytes: u64,
+    pub shapes: bool,
+}
+
+impl Prepared {
+    /// The batches to apply, in order: the build's, then the floors'.
+    pub fn list(&self, floors: bool) -> impl Iterator<Item = &DiffBatch> {
+        self.batches
+            .iter()
+            .chain(self.floors.iter().filter(move |_| floors))
+    }
+}
+
+/// The files with every shape a tower, as M0's city had.
+fn towers_only(files: &[FileIn]) -> std::sync::Arc<[FileIn]> {
+    files
+        .iter()
+        .map(|f| FileIn {
+            shape: Shape::Tower,
+            ..*f
+        })
+        .collect()
+}
+
+/// The synthetic city with the M1 kind mix (`shapes`) or with every file a
+/// tower, as in M0, built like [`synthetic_scene`], with stand-in symbols
+/// for floors when asked.
+pub fn prepare_city(buildings: u32, seed: u64, shapes: bool, floors: bool) -> Prepared {
+    let mut built: SyntheticScene = if shapes {
+        synthetic_scene(buildings, seed)
+    } else {
+        let clock = Instant::now();
+        let (mut source, generate_ms) = synthetic_source(buildings, seed);
+        source.files = towers_only(&source.files);
+        let extent = source.city.extent;
+        let mut worker = SceneWorker::new(WorkerConfig {
+            leaf_cells: LEAF_CELLS,
+            ..WorkerConfig::default()
+        });
+        let input_ms = clock.elapsed().as_secs_f64() * 1e3 - generate_ms;
+        let build = Instant::now();
+        let batches = worker.handle(
+            SceneMsg::Build {
+                input_version: 1,
+                source: source.clone(),
+                lens: None,
+                upto: SceneStage::Measured,
+            },
+            0,
+        );
+        SyntheticScene {
+            worker,
+            source,
+            batches,
+            extent,
+            generate_ms,
+            build_ms: build.elapsed().as_secs_f64() * 1e3 + input_ms,
+        }
+    };
+    let floor_batches = if floors {
+        synthetic_floors(&mut built, seed)
+    } else {
+        Vec::new()
+    };
+    Prepared {
+        instance_bytes: built.worker.data().map_or(0, |d| instance_bytes(d)),
+        batches: built.batches,
+        floors: floor_batches,
+        extent: built.extent,
+        generate_ms: built.generate_ms,
+        build_ms: built.build_ms,
+        shapes,
+    }
+}
+
+/// Sets a loaded map up as `features` ask: the theme, labels with made-up
+/// names, and cross-fades or cuts. The quality was set when the renderer
+/// started.
+pub fn configure(map: &mut MapRenderer, features: &FeatureSet) {
+    map.renderer_mut().set_theme(&features.theme.theme());
+    map.set_label_source(
+        features
+            .labels
+            .then(|| Box::new(atlas_scene::SyntheticLabels) as Box<_>),
+    );
+    let lod = LodParams::default();
+    map.set_lod(LodParams {
+        fade_ms: if features.fades { lod.fade_ms } else { 0.0 },
+        ..lod
+    });
+}
+
+/// What the renderer was set up as, read after [`configure`].
+pub fn facts_of(map: &MapRenderer) -> Facts {
+    let r = map.renderer();
+    Facts {
+        bloom: format!("{:?}", r.quality().bloom).to_lowercase(),
+        theme: r.theme().id.name().to_string(),
+        rung_start: r.quality_level().name().to_string(),
+        rung_end: r.quality_level().name().to_string(),
+        low_power_detected: atlas_render::detect_low_power(r.adapter_info())
+            .map(|reason| reason.name().to_string()),
+        gpu_instance_bytes: map.instance_bytes(),
+    }
+}
+
+/// The path's cameras in the 2D map: straight above, orthographic.
+pub fn two_d_cameras(cams: &[MapCamera]) -> Vec<MapCamera> {
+    cams.iter()
+        .map(|c| MapCamera {
+            projection: Projection::TopDown,
+            ..*c
+        })
+        .collect()
+}
+
+/// Checks after a mode ran that nothing moved the quality: the renderer's
+/// governor is fed nothing, so it must still be at its first rung.
+pub fn close_facts(facts: &mut Facts, map: &MapRenderer, notes: &mut Vec<String>) {
+    facts.rung_end = map.renderer().quality_level().name().to_string();
+    if facts.rung_end != facts.rung_start {
+        notes.push(format!(
+            "NOT VALID: the renderer's quality rung moved from {} to {} during the run.",
+            facts.rung_start, facts.rung_end
+        ));
+    }
+}
+
 fn run_offscreen(
-    batches: &[DiffBatch],
+    prepared: &Prepared,
+    features: &FeatureSet,
     cams: Vec<MapCamera>,
     size: (u32, u32),
-    quality: Option<RenderQuality>,
+    asked: Option<RenderQuality>,
 ) -> Result<ModeRun> {
+    let quality = features.quality(asked);
     let options = RendererOptions {
         gpu_timing: true,
-        quality: quality.unwrap_or_default(),
+        quality,
         ..RendererOptions::default()
     };
     let renderer = match Renderer::new_blocking(
@@ -355,12 +648,13 @@ fn run_offscreen(
         adapter.name, adapter.backend, adapter.device_type, size.0, size.1
     );
     let timestamps = renderer.gpu_timing_supported();
-    let render = Some(render_info(&renderer, quality));
-    let mut map = match load_map(renderer, batches) {
+    let mut map = match load_map(renderer, prepared.list(features.floors)) {
         Ok(m) => m,
         Err(e) => return Ok(ModeRun::aborted(e)),
     };
-    let mut pass = Pass::new(cams, true);
+    configure(&mut map, features);
+    let render = Some(render_info(map.renderer(), Some(quality)));
+    let mut facts = facts_of(&map);
     let mut run = ModeRun {
         adapter: Some(adapter),
         present_mode: None,
@@ -369,83 +663,193 @@ fn run_offscreen(
         timestamps,
         render,
         notes: Vec::new(),
+        facts: None,
+        two_d: None,
         outcome: Outcome::Aborted(String::new()),
     };
-    run.outcome = loop {
-        match pass.step(&mut map, || {}) {
-            Step::Drawn => {}
-            Step::Done => break Outcome::Measured(pass.samples),
-            Step::Skipped(s) => break Outcome::Aborted(format!("frame skipped offscreen: {s:?}")),
-            Step::Failed(e) => break Outcome::Aborted(e),
+    let opts = PassOptions {
+        pick: features.pick,
+        observe_governor: true,
+    };
+    let flown = |map: &mut MapRenderer, cams: Vec<MapCamera>| {
+        let mut pass = Pass::with_options(cams, true, opts);
+        loop {
+            match pass.step(map, || {}) {
+                Step::Drawn => {}
+                Step::Done => break Outcome::Measured(pass.take_samples()),
+                Step::Skipped(s) => {
+                    break Outcome::Aborted(format!("frame skipped offscreen: {s:?}"));
+                }
+                Step::Failed(e) => break Outcome::Aborted(e),
+            }
         }
     };
+    let flat = features.two_d.then(|| two_d_cameras(&cams));
+    run.outcome = flown(&mut map, cams);
+    if let (Some(flat), Outcome::Measured(_)) = (flat, &run.outcome) {
+        map.animations_mut().set_flat(1.0);
+        match flown(&mut map, flat) {
+            Outcome::Measured(s) => run.two_d = Some(s),
+            Outcome::Aborted(why) => run.notes.push(format!("2D pass not measured: {why}")),
+        }
+    }
+    close_facts(&mut facts, &map, &mut run.notes);
+    run.facts = Some(facts);
     Ok(run)
 }
 
 mod window;
+
+/// The runs a command makes: the one asked for, then each ablation.
+fn plan(s: &Settings) -> Vec<(Option<String>, FeatureSet)> {
+    let mut plan = vec![(None, s.features)];
+    if s.ablate {
+        let mut variants = s.features.ablations(s.quality);
+        // Cities with shapes first: the scene is built once for each.
+        variants.sort_by_key(|(_, f)| !f.shapes);
+        plan.extend(variants.into_iter().map(|(n, f)| (Some(n), f)));
+    }
+    plan
+}
 
 impl Suite for Frame {
     fn name(&self) -> &'static str {
         "frame"
     }
 
+    fn file_variant(&self, ctx: &Context) -> Option<String> {
+        ctx.options
+            .features
+            .unwrap_or(FeatureSet::ALL)
+            .file_variant()
+    }
+
     fn run(&self, ctx: &Context) -> Result<Report> {
         let s = Settings::from_context(ctx)?;
+        let plan = plan(&s);
+        let out_dir = ctx.options.out_dir.as_deref();
+        if plan.len() > 1 && out_dir.is_none() {
+            bail!("--ablate needs an output folder");
+        }
         let params = SyntheticParams {
             buildings: s.buildings,
             seed: s.seed,
             ..SyntheticParams::default()
         };
-        eprintln!("generating {} buildings", s.buildings);
-        let built = synthetic_scene(s.buildings, s.seed);
-        let instance_bytes = built.worker.data().map_or(0, |d| instance_bytes(d));
-        let window = if s.mode.window() {
-            Some(window::run_window(
-                &built.batches,
-                built.extent,
-                s.frames,
-                s.size,
-                s.quality,
-            )?)
-        } else {
-            None
-        };
-        let offscreen = if s.mode.offscreen() {
-            let cams = cameras(built.extent, s.size, s.frames);
-            Some(run_offscreen(&built.batches, cams, s.size, s.quality)?)
-        } else {
-            None
-        };
-        let run = FrameRun {
-            buildings: s.buildings,
-            seed: s.seed,
-            size: s.size,
-            mode: s.mode,
-            frames: s.frames,
-            extent: built.extent,
-            path_hash: path_hash_of(built.extent, s.frames),
-            synthetic: params.describe(),
-            city_generate_s: built.generate_ms / 1e3,
-            // The scene worker's build: tile tree, scene data and the
-            // staged encodes of every array (#106).
-            scene_build_s: built.build_ms / 1e3,
-            instance_bytes,
-            window,
-            offscreen,
-        };
-        if let Some(dir) = &ctx.options.out_dir {
-            write_csv(dir, &ctx.host_label, &run)?;
+        let mut city: Option<Prepared> = None;
+        let mut main_report = None;
+        let mut broken: Vec<String> = Vec::new();
+        for (i, (ablation, features)) in plan.iter().enumerate() {
+            let main = i == 0;
+            let shapes = features.shapes;
+            // The first run's city is the one the plan needs most; a later
+            // run builds another only when its shapes setting differs.
+            if city.as_ref().is_none_or(|c| c.shapes != shapes) {
+                let floors = plan.iter().any(|(_, f)| f.shapes == shapes && f.floors);
+                eprintln!(
+                    "generating {} buildings (shapes {}, floors {})",
+                    s.buildings,
+                    if shapes { "on" } else { "off" },
+                    if floors { "on" } else { "off" }
+                );
+                city = Some(prepare_city(s.buildings, s.seed, shapes, floors));
+            }
+            let Some(built) = city.as_ref() else {
+                bail!("no city");
+            };
+            if let Some(name) = ablation {
+                eprintln!("ablation {name}: features {}", features.name());
+            }
+            let window = if main && s.mode.window() {
+                let batches: Vec<&DiffBatch> = built.list(features.floors).collect();
+                Some(window::run_window(
+                    &batches,
+                    built.extent,
+                    s.frames,
+                    s.size,
+                    s.quality,
+                    features,
+                )?)
+            } else {
+                None
+            };
+            let offscreen = if s.mode.offscreen() || !main {
+                let cams = cameras(built.extent, s.size, s.frames);
+                Some(run_offscreen(built, features, cams, s.size, s.quality)?)
+            } else {
+                None
+            };
+            let run = FrameRun {
+                buildings: s.buildings,
+                seed: s.seed,
+                size: s.size,
+                mode: if main { s.mode } else { FrameMode::Offscreen },
+                frames: s.frames,
+                extent: built.extent,
+                path_hash: path_hash_of(built.extent, s.frames),
+                synthetic: params.describe(),
+                city_generate_s: built.generate_ms / 1e3,
+                // The scene worker's build: tile tree, scene data and the
+                // staged encodes of every array (#106).
+                scene_build_s: built.build_ms / 1e3,
+                instance_bytes: built.instance_bytes,
+                features: *features,
+                ablation: ablation.clone(),
+                window,
+                offscreen,
+            };
+            let report = gate::build_report(ctx, &run);
+            let violations = gate::cap_violations(&run);
+            if !violations.is_empty() {
+                broken.extend(
+                    violations.into_iter().map(|v| {
+                        format!("{}: {v}", ablation.as_deref().unwrap_or(&features.name()))
+                    }),
+                );
+            }
+            let variant = ablation.clone().or_else(|| features.file_variant());
+            if let Some(dir) = out_dir {
+                write_csv(dir, &ctx.host_label, variant.as_deref(), &run)?;
+            }
+            if main {
+                main_report = Some(report);
+            } else if let Some(dir) = out_dir {
+                let path = report.write_variant(dir, variant.as_deref())?;
+                println!("wrote {}", path.display());
+            }
         }
-        Ok(gate::build_report(ctx, &run))
+        let Some(report) = main_report else {
+            bail!("no run was made");
+        };
+        if !broken.is_empty() {
+            // The counts are not timings: a frame over a cap is a bug in
+            // selection or the renderer, so the run fails, but its report
+            // is kept to look at.
+            if let Some(dir) = out_dir {
+                let path = report.write_variant(dir, Frame.file_variant(ctx).as_deref())?;
+                eprintln!("wrote {}", path.display());
+            }
+            bail!("frames over a cap (SDD 19): {}", broken.join("; "));
+        }
+        Ok(report)
     }
 }
 
-/// Writes `<label>-frame-times.csv` into `dir`.
-pub fn write_csv(dir: &std::path::Path, label: &str, run: &FrameRun) -> Result<()> {
+/// Writes `<label>-frame[-<variant>]-times.csv` into `dir`.
+pub fn write_csv(
+    dir: &std::path::Path,
+    label: &str,
+    variant: Option<&str>,
+    run: &FrameRun,
+) -> Result<()> {
     crate::validate_host_label(label)?;
     std::fs::create_dir_all(dir)
         .with_context(|| format!("creating output folder {}", dir.display()))?;
-    let path = dir.join(format!("{label}-frame-times.csv"));
+    let name = match variant {
+        Some(v) => format!("{label}-frame-{v}-times.csv"),
+        None => format!("{label}-frame-times.csv"),
+    };
+    let path = dir.join(name);
     std::fs::write(&path, gate::frame_csv(run))
         .with_context(|| format!("writing {}", path.display()))?;
     println!("wrote {}", path.display());
@@ -487,6 +891,8 @@ mod tests {
                 mode: FrameMode::Both,
                 frames: 3_600,
                 quality: None,
+                features: FeatureSet::ALL,
+                ablate: false,
             }
         );
         let mut ctx = ctx;
@@ -510,9 +916,9 @@ mod tests {
     /// `ATLAS_REQUIRE_ADAPTER=1`. Timings are not looked at.
     #[test]
     fn offscreen_smoke() {
-        let built = synthetic_scene(2_000, 7);
-        let cams = cameras(built.extent, (64, 36), 12);
-        let run = run_offscreen(&built.batches, cams, (64, 36), None).unwrap();
+        let city = prepare_city(2_000, 7, true, true);
+        let cams = cameras(city.extent, (64, 36), 12);
+        let run = run_offscreen(&city, &FeatureSet::ALL, cams, (64, 36), None).unwrap();
         match &run.outcome {
             Outcome::Measured(s) => {
                 assert_eq!(s.frame_ms.len(), 12);
@@ -524,6 +930,31 @@ mod tests {
                 if run.timestamps {
                     assert!(s.gpu_pass_ms.iter().all(Option::is_some));
                 }
+                // The M1 counters are per frame, and no cap was broken.
+                let x = &s.extra;
+                assert_eq!(x.label_ms.len(), 12);
+                assert_eq!(x.labels.len(), 12);
+                assert!(x.labels.iter().all(|&l| l <= gate::LABEL_CAP));
+                assert_eq!(x.violations, 0, "{:?}", x.violation_examples);
+                assert_eq!(x.picks_asked, 12);
+                assert!(x.picks_answered <= x.picks_asked);
+                // HDR and bloom were in force on a device that has them.
+                let r = run.render.as_ref().unwrap();
+                assert!(r.bloom.is_some());
+                if r.caps.hdr {
+                    assert!(x.post_draws.iter().all(|&p| p >= 1));
+                }
+                // The 2D pass flew the same path.
+                let flat = run.two_d.as_ref().expect("2d pass");
+                assert_eq!(flat.frame_ms.len(), 12);
+                assert_eq!(flat.extra.violations, 0);
+                // Nothing moved the renderer's quality rung.
+                let f = run.facts.as_ref().unwrap();
+                assert_eq!(
+                    (f.rung_start.as_str(), f.rung_end.as_str()),
+                    ("full", "full")
+                );
+                assert!(run.notes.iter().all(|n| !n.contains("NOT VALID")));
             }
             Outcome::Aborted(why) => {
                 assert!(why.starts_with("skipped: no adapter"), "{why}");
@@ -531,17 +962,66 @@ mod tests {
         }
     }
 
-    /// `--quality low` is the M0 path: no tone-map pass and no bloom (#114),
-    /// so 1 + 9 draw calls fewer than the default (Night, full bloom) on the
-    /// same frames, and the report says so.
+    /// `--features m0` is the M0 workload: no labels, picks or post passes,
+    /// every file a tower, no 2D pass.
+    #[test]
+    fn m0_features_draw_the_m0_workload() {
+        let city = prepare_city(2_000, 7, false, false);
+        assert!(city.floors.is_empty() && !city.shapes);
+        let cams = cameras(city.extent, (64, 36), 8);
+        let run = run_offscreen(&city, &FeatureSet::M0, cams, (64, 36), None).unwrap();
+        let Outcome::Measured(s) = &run.outcome else {
+            return; // no adapter here
+        };
+        let x = &s.extra;
+        assert!(x.labels.iter().all(|&l| l == 0));
+        assert!(x.label_ms.iter().all(|&t| t == 0.0));
+        assert!(x.post_draws.iter().all(|&p| p == 0));
+        assert!(x.pick_draws.iter().all(|&p| p == 0));
+        assert_eq!((x.picks_asked, x.picks_answered), (0, 0));
+        assert!(run.two_d.is_none());
+        let r = run.render.unwrap();
+        assert_eq!(
+            (r.hdr, r.aa.as_str(), r.bloom.as_deref()),
+            (false, "off", Some("off"))
+        );
+        assert_eq!(run.facts.unwrap().bloom, "off");
+    }
+
+    /// The shapes switch takes the kind mix away and nothing else.
+    #[test]
+    fn shapes_off_is_all_towers() {
+        let (source, _) = synthetic_source(3_000, 7);
+        assert!(
+            source.files.iter().any(|f| f.shape != Shape::Tower),
+            "the M1 mix has more than towers"
+        );
+        let boxes = towers_only(&source.files);
+        assert_eq!(boxes.len(), source.files.len());
+        for (b, f) in boxes.iter().zip(source.files.iter()) {
+            assert_eq!(b.shape, Shape::Tower);
+            assert_eq!((b.node, b.flags, b.unit), (f.node, f.flags, f.unit));
+        }
+        let mixed = prepare_city(3_000, 7, true, false);
+        let flat = prepare_city(3_000, 7, false, false);
+        assert_eq!(mixed.extent, flat.extent, "the same city");
+        assert!(mixed.floors.is_empty() && flat.floors.is_empty());
+        assert!(mixed.instance_bytes > 0 && flat.instance_bytes > 0);
+    }
+
+    /// The quality asked for and the feature set meet: the tone map and the
+    /// bloom passes are the only extra draws of the default over `low`.
     /// Skips without an adapter unless `ATLAS_REQUIRE_ADAPTER=1`.
     #[test]
     fn low_quality_is_the_m0_path_and_the_report_says_so() {
-        let built = synthetic_scene(2_000, 7);
+        let city = prepare_city(2_000, 7, true, false);
         let size = (64, 36);
+        // HDR, MSAA and bloom on, nothing else, so the draws differ only by
+        // the post passes.
+        let features = FeatureSet::parse("hdr,msaa,bloom").unwrap();
         let run_at = |q: Option<RenderQuality>| {
-            let cams = cameras(built.extent, size, 6);
-            run_offscreen(&built.batches, cams, size, q).unwrap()
+            let cams = cameras(city.extent, size, 6);
+            run_offscreen(&city, &features, cams, size, q).unwrap()
         };
         let (high, low) = (run_at(None), run_at(Some(RenderQuality::LOW)));
         let (Outcome::Measured(h), Outcome::Measured(l)) = (&high.outcome, &low.outcome) else {
@@ -558,6 +1038,7 @@ mod tests {
         let (hr, lr) = (high.render.unwrap(), low.render.unwrap());
         assert_eq!((lr.hdr, lr.aa.as_str(), lr.samples), (false, "off", 1));
         assert_eq!(lr.label(), "ldr");
+        assert_eq!(lr.bloom.as_deref(), Some("off"));
         assert!(lr.reduced_from.is_none());
         assert!(hr.target_bytes >= lr.target_bytes && lr.target_bytes > 0);
         assert_eq!(lr.caps, hr.caps, "the device is the same");

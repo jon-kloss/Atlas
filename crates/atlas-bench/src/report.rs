@@ -89,6 +89,10 @@ pub struct RenderInfo {
     pub caps: CapsInfo,
     /// Bytes of scene targets at the surface size, beyond the output.
     pub target_bytes: u64,
+    /// Bloom in force: `off`, `half` or `full` (#114). Absent in reports
+    /// written before #118.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bloom: Option<String>,
     /// The quality asked for (`--quality`), as a label like `quality_label`
     /// gives, when it differs from what is in force: the device reduced it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -644,6 +648,7 @@ mod tests {
                 msaa4_ldr: false,
             },
             target_bytes: 123_456_789,
+            bloom: Some("full".into()),
             reduced_from: None,
         });
         let back: Report = serde_json::from_str(&r.to_json().unwrap()).unwrap();

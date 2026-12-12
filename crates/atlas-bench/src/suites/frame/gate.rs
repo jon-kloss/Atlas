@@ -82,10 +82,81 @@ pub struct Samples {
     pub gpu_pass_ms: Vec<Option<f64>>,
     pub instances: Vec<u32>,
     pub draw_calls: Vec<u32>,
+    /// What the M1 features did (#118).
+    pub extra: Extra,
+}
+
+/// SDD 19 and decision 0004 caps, as the suite asserts them per frame.
+pub const LABEL_CAP: u32 = 60;
+/// SDD 18.5, 19: label placement per frame, ms.
+pub const LABEL_PLACE_LIMIT_MS: f64 = 0.5;
+
+/// Per-frame counters of the M1 features over one measured pass.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Extra {
+    /// Label placement time per frame, ms (0 with labels off).
+    pub label_ms: Vec<f64>,
+    /// Labels drawn per frame (placed and fading out).
+    pub labels: Vec<u32>,
+    /// Text draw calls per frame.
+    pub text_draws: Vec<u32>,
+    /// Post-pass draw calls per frame (tone map and bloom).
+    pub post_draws: Vec<u32>,
+    /// Bloom draw calls per frame.
+    pub bloom_draws: Vec<u32>,
+    /// Pick draw calls per frame.
+    pub pick_draws: Vec<u32>,
+    /// Cross-fades running per frame.
+    pub fades: Vec<u32>,
+    /// Cross-fades that started, over the pass.
+    pub fades_started: u64,
+    /// Changes of level that cut instead of fading because both forms did
+    /// not fit under the caps, over the pass.
+    pub popped: u64,
+    /// Pick requests made and answered, over the pass.
+    pub picks_asked: u64,
+    pub picks_answered: u64,
+    /// What the quality governor would have done, run observe-only.
+    pub governor: GovernorTrace,
+    /// Frames that broke a cap (instances, draw calls, labels), over the
+    /// pass, and the first few described.
+    pub violations: u64,
+    pub violation_examples: Vec<String>,
+}
+
+/// An observe-only governor's decisions over a pass: it was fed the frame
+/// times and nothing changed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GovernorTrace {
+    pub steps_down: u32,
+    pub steps_up: u32,
+    /// Lowest rung it would have reached, `None` when it never fed.
+    pub lowest: Option<String>,
+    pub proposed_low_power: bool,
+}
+
+/// Facts about what a mode's renderer was set up as.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Facts {
+    /// `off`, `half` or `full`, as drawn.
+    pub bloom: String,
+    /// The theme drawn in.
+    pub theme: String,
+    /// The renderer's governor rung before and after the run: the run feeds
+    /// it nothing, so both must be `full` or the run is not valid.
+    pub rung_start: String,
+    pub rung_end: String,
+    /// Why low-power mode would be proposed for this adapter; the run never
+    /// enters it either way.
+    pub low_power_detected: Option<String>,
+    /// Bytes of instance arrays on the GPU.
+    pub gpu_instance_bytes: u64,
 }
 
 /// How a mode's run ended.
 #[derive(Clone, Debug, PartialEq)]
+// One value per mode run, held briefly: the size difference costs nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum Outcome {
     Measured(Samples),
     /// Not measured, with the reason (window occluded, wrong size, ...).
@@ -109,6 +180,11 @@ pub struct ModeRun {
     pub render: Option<crate::RenderInfo>,
     /// Facts about this run for the report notes.
     pub notes: Vec<String>,
+    /// What the renderer was set up as (#118).
+    pub facts: Option<Facts>,
+    /// The second pass over the path in the 2D map, when asked for and
+    /// measured.
+    pub two_d: Option<Samples>,
     pub outcome: Outcome,
 }
 
@@ -122,6 +198,8 @@ impl ModeRun {
             timestamps: false,
             render: None,
             notes: Vec::new(),
+            facts: None,
+            two_d: None,
             outcome: Outcome::Aborted(reason.into()),
         }
     }
@@ -149,6 +227,11 @@ pub struct FrameRun {
     pub city_generate_s: f64,
     pub scene_build_s: f64,
     pub instance_bytes: u64,
+    /// The feature set the workload had on (#118).
+    pub features: super::features::FeatureSet,
+    /// Variant name when this run is an ablation (`no-bloom`...), `None` for
+    /// the run the command line asked for.
+    pub ablation: Option<String>,
     pub window: Option<ModeRun>,
     pub offscreen: Option<ModeRun>,
 }
@@ -226,6 +309,16 @@ pub fn window_measurements(
     present_mode: &str,
     gate: bool,
 ) -> Option<[Measurement; 2]> {
+    window_rows(samples, present_mode, gate, "")
+}
+
+/// [`window_measurements`] with `suffix` on both ids (`.2d`).
+pub fn window_rows(
+    samples: &[f64],
+    present_mode: &str,
+    gate: bool,
+    suffix: &str,
+) -> Option<[Measurement; 2]> {
     let st = stats_of(samples)?;
     let source = "decision 0002";
     let (p99_budget, max_budget) = if gate || is_vsync(present_mode) {
@@ -237,13 +330,19 @@ pub fn window_measurements(
         (None, None)
     };
     let mut p99 = Measurement::new(
-        "frame_ms.window",
+        &format!("frame_ms.window{suffix}"),
         "ms",
         st.p99,
         p99_budget,
         Some(st.clone()),
     );
-    let mut max = Measurement::new("frame_ms.window.max", "ms", st.max, max_budget, None);
+    let mut max = Measurement::new(
+        &format!("frame_ms.window{suffix}.max"),
+        "ms",
+        st.max,
+        max_budget,
+        None,
+    );
     if is_vsync(present_mode) {
         p99.verdict = Verdict::Fail;
         max.verdict = Verdict::Fail;
@@ -321,6 +420,7 @@ pub fn build_report(ctx: &Context, run: &FrameRun) -> Report {
         "window_borderless": window.is_some_and(|w| w.borderless),
         "timestamp_query": offscreen.is_some_and(|o| o.timestamps),
         "offscreen_adapter": offscreen_adapter,
+        "m1": m1_params(run, primary),
     });
 
     let m = |id: &str, unit: &str, v: f64| Measurement::new(id, unit, v, None, None);
@@ -335,6 +435,12 @@ pub fn build_report(ctx: &Context, run: &FrameRun) -> Report {
                 let present = w.present_mode.as_deref().unwrap_or("unknown");
                 let blockers = gate_blockers(run, w);
                 if let Some(ms) = window_measurements(&s.frame_ms, present, blockers.is_empty()) {
+                    out.extend(ms);
+                }
+                if let Some(two_d) = &w.two_d
+                    && let Some(ms) =
+                        window_rows(&two_d.frame_ms, present, blockers.is_empty(), ".2d")
+                {
                     out.extend(ms);
                 }
                 if is_vsync(present) {
@@ -365,6 +471,15 @@ pub fn build_report(ctx: &Context, run: &FrameRun) -> Report {
                 if let Some(st) = stats_of(&s.frame_ms) {
                     out.push(Measurement::new(
                         "frame_ms.offscreen",
+                        "ms",
+                        st.p99,
+                        None,
+                        Some(st),
+                    ));
+                }
+                if let Some(st) = o.two_d.as_ref().and_then(|t| stats_of(&t.frame_ms)) {
+                    out.push(Measurement::new(
+                        "frame_ms.offscreen.2d",
                         "ms",
                         st.p99,
                         None,
@@ -432,6 +547,31 @@ pub fn build_report(ctx: &Context, run: &FrameRun) -> Report {
             out.push(Measurement::new("select_ms", "ms", st.p99, None, Some(st)));
         }
     }
+    let window_gate = window.is_some_and(|w| {
+        matches!(w.outcome, Outcome::Measured(_)) && gate_blockers(run, w).is_empty()
+    });
+    out.extend(m1_measurements(run, window_gate));
+    r.notes.push(format!(
+        "Features on: {}{}. The renderer's quality governor is fed nothing, so the rung is fixed; \
+         an observe-only copy was fed the frame times (rows governor_would_step_down). Low-power \
+         mode is never entered. Pick answers are taken between frames and hover requests \
+         coalesce, so picks_answered is below picks_asked.",
+        run.features.name(),
+        run.ablation
+            .as_deref()
+            .map_or_else(String::new, |a| format!(" (ablation {a})")),
+    ));
+    let would: u32 = passes(run)
+        .iter()
+        .map(|(_, _, s)| s.extra.governor.steps_down)
+        .sum();
+    if would > 0 {
+        r.notes.push(format!(
+            "The observe-only governor would have stepped the quality down {would} time(s): \
+             frames stayed under 45 per second for 2 s at least once, which is a frame-rate \
+             finding whether or not the p99 budget holds."
+        ));
+    }
     out.push(m("city_generate_s", "s", run.city_generate_s));
     out.push(m("scene_build_s", "s", run.scene_build_s));
     out.push(m("instance_bytes", "bytes", run.instance_bytes as f64));
@@ -459,6 +599,231 @@ pub fn build_report(ctx: &Context, run: &FrameRun) -> Report {
             .into(),
     );
     r
+}
+
+/// Every measured pass of a run, 3D first, then 2D, with the mode and pass
+/// that name it.
+fn passes(run: &FrameRun) -> Vec<(&'static str, bool, &Samples)> {
+    let mut v = Vec::new();
+    for (mode, m) in [("window", &run.window), ("offscreen", &run.offscreen)] {
+        let Some(m) = m else { continue };
+        if let Some(s) = m.samples() {
+            v.push((mode, false, s));
+        }
+        if let Some(s) = &m.two_d {
+            v.push((mode, true, s));
+        }
+    }
+    v
+}
+
+/// What the per-frame assertions caught, described; empty when no frame
+/// broke a cap (SDD 19, decision 0004).
+pub fn cap_violations(run: &FrameRun) -> Vec<String> {
+    passes(run)
+        .into_iter()
+        .filter(|(_, _, s)| s.extra.violations > 0)
+        .map(|(mode, two_d, s)| {
+            format!(
+                "{mode}{}: {} frames over a cap ({})",
+                if two_d { " 2D" } else { "" },
+                s.extra.violations,
+                s.extra.violation_examples.join(", ")
+            )
+        })
+        .collect()
+}
+
+fn cap_budget(limit: f64, source: &str) -> Option<Budget> {
+    Some(budget(limit, source))
+}
+
+/// The M1 feature rows (#118). Counts and caps always carry their budget;
+/// label placement time carries its 0.5 ms only under the windowed gate
+/// conditions, like the frame times.
+fn m1_measurements(run: &FrameRun, window_gate: bool) -> Vec<Measurement> {
+    let mut out = Vec::new();
+    let f = &run.features;
+    let count = |id: &str, v: f64, b: Option<Budget>| Measurement::new(id, "count", v, b, None);
+    let max_u32 = |xs: &[u32]| f64::from(xs.iter().copied().max().unwrap_or(0));
+    for (two_d, suffix) in [(false, ""), (true, ".2d")] {
+        let sel: Vec<&Samples> = passes(run)
+            .into_iter()
+            .filter(|(_, d, _)| *d == two_d)
+            .map(|(_, _, s)| s)
+            .collect();
+        if sel.is_empty() {
+            continue;
+        }
+        let all = |g: fn(&Extra) -> &Vec<u32>| -> Vec<u32> {
+            sel.iter()
+                .flat_map(|s| g(&s.extra).iter().copied())
+                .collect()
+        };
+        if two_d {
+            // The plain rows are the 3D pass; the 2D pass's caps are
+            // asserted and reported on their own.
+            let inst: Vec<u32> = sel
+                .iter()
+                .flat_map(|s| s.instances.iter().copied())
+                .collect();
+            let draws: Vec<u32> = sel
+                .iter()
+                .flat_map(|s| s.draw_calls.iter().copied())
+                .collect();
+            out.push(count(
+                "instances.max.2d",
+                max_u32(&inst),
+                cap_budget(INSTANCE_CAP, "SDD 19, decision 0004"),
+            ));
+            out.push(count(
+                "draw_calls.max.2d",
+                max_u32(&draws),
+                cap_budget(DRAW_CALL_CAP, "SDD 19"),
+            ));
+        }
+        if f.labels {
+            let ms: Vec<f64> = sel
+                .iter()
+                .flat_map(|s| s.extra.label_ms.iter().copied())
+                .collect();
+            if let Some(st) = stats_of(&ms) {
+                out.push(Measurement::new(
+                    &format!("label_place_ms{suffix}"),
+                    "ms",
+                    st.p99,
+                    window_gate.then(|| budget(LABEL_PLACE_LIMIT_MS, "SDD 18.5, 19")),
+                    Some(st),
+                ));
+            }
+            out.push(count(
+                &format!("labels.max{suffix}"),
+                max_u32(&all(|e| &e.labels)),
+                cap_budget(f64::from(LABEL_CAP), "SDD 19"),
+            ));
+        }
+        out.push(count(
+            &format!("text_draw_calls.max{suffix}"),
+            max_u32(&all(|e| &e.text_draws)),
+            None,
+        ));
+        out.push(count(
+            &format!("post_draw_calls.max{suffix}"),
+            max_u32(&all(|e| &e.post_draws)),
+            None,
+        ));
+        out.push(count(
+            &format!("bloom_draw_calls.max{suffix}"),
+            max_u32(&all(|e| &e.bloom_draws)),
+            None,
+        ));
+        if f.pick {
+            out.push(count(
+                &format!("pick_draw_calls.max{suffix}"),
+                max_u32(&all(|e| &e.pick_draws)),
+                None,
+            ));
+            let asked: u64 = sel.iter().map(|s| s.extra.picks_asked).sum();
+            let answered: u64 = sel.iter().map(|s| s.extra.picks_answered).sum();
+            out.push(count(&format!("picks_asked{suffix}"), asked as f64, None));
+            out.push(count(
+                &format!("picks_answered{suffix}"),
+                answered as f64,
+                None,
+            ));
+        }
+        let started: u64 = sel.iter().map(|s| s.extra.fades_started).sum();
+        let popped: u64 = sel.iter().map(|s| s.extra.popped).sum();
+        out.push(count(
+            &format!("fades.max{suffix}"),
+            max_u32(&all(|e| &e.fades)),
+            None,
+        ));
+        out.push(count(
+            &format!("fades_started{suffix}"),
+            started as f64,
+            None,
+        ));
+        out.push(count(&format!("fades_popped{suffix}"), popped as f64, None));
+        // Of the changes of level that wanted a cross-fade, the share that
+        // cut instead because both forms did not fit under the caps.
+        let wanted = started + popped;
+        out.push(Measurement::new(
+            &format!("popped_fade_share{suffix}"),
+            "ratio",
+            if wanted == 0 {
+                0.0
+            } else {
+                popped as f64 / wanted as f64
+            },
+            None,
+            None,
+        ));
+        let steps: u32 = sel.iter().map(|s| s.extra.governor.steps_down).sum();
+        out.push(count(
+            &format!("governor_would_step_down{suffix}"),
+            f64::from(steps),
+            None,
+        ));
+    }
+    let facts = [&run.window, &run.offscreen]
+        .into_iter()
+        .flatten()
+        .find_map(|m| m.facts.as_ref());
+    if let Some(facts) = facts {
+        out.push(Measurement::new(
+            "gpu_instance_bytes",
+            "bytes",
+            facts.gpu_instance_bytes as f64,
+            None,
+            None,
+        ));
+    }
+    out
+}
+
+/// What the report's `params.m1` records: the features, the bloom and
+/// theme in force, the governor and low power, as the issue requires.
+fn m1_params(run: &FrameRun, primary: Option<&ModeRun>) -> serde_json::Value {
+    let f = &run.features;
+    let facts = primary.and_then(|p| p.facts.as_ref());
+    let governor = passes(run)
+        .into_iter()
+        .find(|(_, d, _)| !*d)
+        .map(|(_, _, s)| s.extra.governor.clone())
+        .unwrap_or_default();
+    let render = primary.and_then(|p| p.render.as_ref());
+    serde_json::json!({
+        "features": f.name(),
+        "ablation": run.ablation,
+        "switches": {
+            "shapes": f.shapes, "floors": f.floors, "labels": f.labels,
+            "hdr": f.hdr, "msaa": f.msaa, "bloom": f.bloom, "fades": f.fades,
+            "pick": f.pick, "two_d": f.two_d,
+        },
+        "theme": facts.map_or_else(|| f.theme.name().to_string(), |x| x.theme.clone()),
+        "bloom_in_force": facts.map(|x| x.bloom.clone()),
+        "labels_on": f.labels,
+        "label_source": "synthetic: made-up names, one to twelve floors a file",
+        "floor_source": "synthetic: stand-in symbols from the seed",
+        "pick": "one hover pick per frame at the screen centre",
+        "quality_in_force": render.map(crate::RenderInfo::label),
+        "governor": {
+            "mode": "observe-only: fed the frame times, nothing applied",
+            "renderer_rung_start": facts.map(|x| x.rung_start.clone()),
+            "renderer_rung_end": facts.map(|x| x.rung_end.clone()),
+            "renderer_rung_pinned": facts.is_some_and(|x| x.rung_start == x.rung_end),
+            "would_step_down": governor.steps_down,
+            "would_step_up": governor.steps_up,
+            "lowest_rung": governor.lowest,
+            "would_propose_low_power": governor.proposed_low_power,
+        },
+        "low_power": {
+            "in_force": false,
+            "note": "the suite never enters low-power mode and ignores ATLAS_LOW_POWER",
+            "adapter_would_propose": facts.and_then(|x| x.low_power_detected.clone()),
+        },
+    })
 }
 
 /// The per-frame CSV: one row per frame index. Empty cells where a mode was
@@ -495,6 +860,7 @@ pub fn frame_csv(run: &FrameRun) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::features::FeatureSet;
     use super::*;
 
     fn hw() -> Adapter {
@@ -517,6 +883,7 @@ mod tests {
             gpu_pass_ms: vec![Some(2.0); n],
             instances: vec![3_000; n],
             draw_calls: vec![120; n],
+            extra: Default::default(),
         }
     }
 
@@ -529,6 +896,8 @@ mod tests {
             timestamps: false,
             render: None,
             notes: Vec::new(),
+            facts: None,
+            two_d: None,
             outcome: Outcome::Measured(samples(frame_ms)),
         }
     }
@@ -546,6 +915,8 @@ mod tests {
             city_generate_s: 1.0,
             scene_build_s: 2.0,
             instance_bytes: 32,
+            features: FeatureSet::ALL,
+            ablation: None,
             window,
             offscreen,
         }
@@ -718,6 +1089,8 @@ mod tests {
             timestamps: true,
             render: None,
             notes: Vec::new(),
+            facts: None,
+            two_d: None,
             outcome: Outcome::Measured(samples(set(8.0, 0, 0.0))),
         };
         let mut fr = run(None, Some(off));
@@ -793,5 +1166,139 @@ mod tests {
             csv.lines().nth(2).unwrap(),
             "1,,2.0000,2.0000,0.5000,3000,120"
         );
+    }
+
+    /// Samples with the M1 counters filled for `n` frames.
+    fn m1_samples(frame_ms: Vec<f64>) -> Samples {
+        let n = frame_ms.len();
+        let mut s = samples(frame_ms);
+        s.extra = Extra {
+            label_ms: vec![0.2; n],
+            labels: vec![40; n],
+            text_draws: vec![2; n],
+            post_draws: vec![10; n],
+            bloom_draws: vec![9; n],
+            pick_draws: vec![1; n],
+            fades: vec![3; n],
+            fades_started: 30,
+            popped: 10,
+            picks_asked: n as u64,
+            picks_answered: n as u64 - 1,
+            governor: GovernorTrace {
+                steps_down: 2,
+                lowest: Some("no-bloom".into()),
+                ..GovernorTrace::default()
+            },
+            ..Extra::default()
+        };
+        s
+    }
+
+    fn facts() -> Facts {
+        Facts {
+            bloom: "full".into(),
+            theme: "night".into(),
+            rung_start: "full".into(),
+            rung_end: "full".into(),
+            low_power_detected: None,
+            gpu_instance_bytes: 1234,
+        }
+    }
+
+    fn m1_window(frame_ms: Vec<f64>) -> ModeRun {
+        let mut w = window(frame_ms.clone(), "Immediate");
+        w.facts = Some(facts());
+        w.outcome = Outcome::Measured(m1_samples(frame_ms.clone()));
+        w.two_d = Some(m1_samples(frame_ms));
+        w
+    }
+
+    #[test]
+    fn m1_rows_carry_their_budgets() {
+        let ctx = Context::new("test").unwrap();
+        let r = build_report(&ctx, &run(Some(m1_window(set(8.0, 0, 0.0))), None));
+        // Placement time: budget 0.5 ms under gate conditions.
+        let place = get(&r, "label_place_ms").unwrap();
+        assert_eq!(place.budget.as_ref().unwrap().limit, 0.5);
+        assert_eq!(place.verdict, Verdict::Pass);
+        let labels = get(&r, "labels.max").unwrap();
+        assert_eq!(
+            (labels.value, labels.budget.as_ref().unwrap().limit),
+            (40.0, 60.0)
+        );
+        for id in [
+            "labels.max.2d",
+            "label_place_ms.2d",
+            "frame_ms.window.2d",
+            "frame_ms.window.2d.max",
+        ] {
+            assert!(get(&r, id).is_some(), "{id}");
+        }
+        assert_eq!(
+            get(&r, "frame_ms.window.2d").unwrap().verdict,
+            Verdict::Pass
+        );
+        assert_eq!(get(&r, "bloom_draw_calls.max").unwrap().value, 9.0);
+        assert_eq!(get(&r, "pick_draw_calls.max").unwrap().value, 1.0);
+        assert_eq!(get(&r, "gpu_instance_bytes").unwrap().value, 1234.0);
+        // 10 of the 40 changes that wanted a fade popped.
+        assert!((get(&r, "popped_fade_share").unwrap().value - 0.25).abs() < 1e-12);
+        assert_eq!(get(&r, "governor_would_step_down").unwrap().value, 2.0);
+        // A slow label pass fails its budget.
+        let mut slow = m1_window(set(8.0, 0, 0.0));
+        if let Outcome::Measured(s) = &mut slow.outcome {
+            s.extra.label_ms = vec![0.9; s.frame_ms.len()];
+        }
+        let r = build_report(&ctx, &run(Some(slow), None));
+        assert_eq!(get(&r, "label_place_ms").unwrap().verdict, Verdict::Fail);
+    }
+
+    #[test]
+    fn label_time_has_no_budget_off_gate_conditions() {
+        let ctx = Context::new("test").unwrap();
+        let mut fr = run(Some(m1_window(set(8.0, 0, 0.0))), None);
+        fr.buildings = 20_000;
+        let r = build_report(&ctx, &fr);
+        let place = get(&r, "label_place_ms").unwrap();
+        assert!(place.budget.is_none());
+        assert_eq!(place.verdict, Verdict::NoBudget);
+        // The count cap holds anywhere.
+        assert!(get(&r, "labels.max").unwrap().budget.is_some());
+    }
+
+    #[test]
+    fn the_report_records_bloom_governor_labels_and_low_power() {
+        let ctx = Context::new("test").unwrap();
+        let mut w = m1_window(set(8.0, 0, 0.0));
+        w.facts.as_mut().unwrap().low_power_detected = Some("software-adapter".into());
+        let mut fr = run(Some(w), None);
+        fr.ablation = Some("no-bloom".into());
+        let r = build_report(&ctx, &fr);
+        let m1 = &r.params["m1"];
+        assert_eq!(m1["features"], "all");
+        assert_eq!(m1["ablation"], "no-bloom");
+        assert_eq!(m1["bloom_in_force"], "full");
+        assert_eq!(m1["theme"], "night");
+        assert_eq!(m1["labels_on"], true);
+        assert_eq!(m1["governor"]["renderer_rung_pinned"], true);
+        assert_eq!(m1["governor"]["would_step_down"], 2);
+        assert_eq!(m1["governor"]["lowest_rung"], "no-bloom");
+        assert_eq!(m1["low_power"]["in_force"], false);
+        assert_eq!(m1["low_power"]["adapter_would_propose"], "software-adapter");
+        assert_eq!(m1["switches"]["shapes"], true);
+    }
+
+    #[test]
+    fn a_frame_over_a_cap_is_reported_as_a_violation() {
+        let mut w = m1_window(set(8.0, 0, 0.0));
+        let fr = run(Some(w.clone()), None);
+        assert!(cap_violations(&fr).is_empty());
+        if let Outcome::Measured(s) = &mut w.outcome {
+            s.extra.violations = 2;
+            s.extra.violation_examples = vec!["frame 4: 61 labels, cap 60".into()];
+        }
+        let v = cap_violations(&run(Some(w), None));
+        assert_eq!(v.len(), 1);
+        assert!(v[0].contains("window") && v[0].contains("2 frames") && v[0].contains("61 labels"));
     }
 }

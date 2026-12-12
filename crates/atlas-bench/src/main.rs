@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Result, bail};
+use atlas_bench::suites::frame::features::FeatureSet;
 use atlas_bench::suites::frame::{FrameMode, parse_mode, parse_size};
 use atlas_bench::{Context, Verdict, suites};
 use clap::Parser;
@@ -66,6 +67,15 @@ struct Cli {
     /// report records what the device could do of it.
     #[arg(long, value_parser = atlas_bench::quality::parse_quality)]
     quality: Option<atlas_render::RenderQuality>,
+    /// all (default), m0, or a comma list of shapes, floors, labels,
+    /// theme-night, theme-blueprint, hdr, msaa, bloom, fades, pick, 2d
+    /// (`frame`). m0 is the M0 workload on this build.
+    #[arg(long, value_parser = FeatureSet::parse)]
+    features: Option<FeatureSet>,
+    /// Also run the workload once per feature switched off, once with the
+    /// other theme and once as M0, offscreen, one report each (`frame`).
+    #[arg(long)]
+    ablate: bool,
 }
 
 fn parse_buildings(v: &str) -> Result<u32, String> {
@@ -99,6 +109,8 @@ fn run() -> Result<()> {
         commits: cli.commits,
         window: cli.window,
         quality: cli.quality,
+        features: cli.features,
+        ablate: cli.ablate,
     };
     let Some(suite) = suites::find(&cli.suite) else {
         let names: Vec<_> = suites::all().iter().map(|s| s.name()).collect();
