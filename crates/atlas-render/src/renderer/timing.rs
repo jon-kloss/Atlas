@@ -88,12 +88,18 @@ impl GpuTimer {
         }
     }
 
-    /// The timestamp writes for the map pass.
-    pub(super) fn pass_writes(&self) -> wgpu::RenderPassTimestampWrites<'_> {
+    /// The timestamp writes for a pass of the frame: `begin` on the first
+    /// pass (the map), `end` on the last (the tone map and text, #113, or
+    /// the map when it is the only one), so the time spans the whole frame.
+    pub(super) fn pass_writes(
+        &self,
+        begin: bool,
+        end: bool,
+    ) -> wgpu::RenderPassTimestampWrites<'_> {
         wgpu::RenderPassTimestampWrites {
             query_set: &self.query_set,
-            beginning_of_pass_write_index: Some(0),
-            end_of_pass_write_index: Some(1),
+            beginning_of_pass_write_index: begin.then_some(0),
+            end_of_pass_write_index: end.then_some(1),
         }
     }
 

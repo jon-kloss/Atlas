@@ -3,7 +3,7 @@ import { expect, test } from "./fixtures";
 test("the page loads against the mock backend and shows the probe", async ({ page, open, shot }) => {
   await open();
   await expect(page).toHaveTitle("Atlas");
-  await expect(page.getByTestId("api-probe")).toHaveText("snapshot seq 5");
+  await expect(page.getByTestId("api-probe")).toHaveText("seq 7, lens size, repository small");
   await shot("small");
   // A stable view, compared with the reference made on the Linux CI image.
   // References are Linux-only (README); elsewhere the shot above is kept.

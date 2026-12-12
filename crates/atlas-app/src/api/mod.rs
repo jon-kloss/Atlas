@@ -13,11 +13,9 @@
 mod binary;
 mod hub;
 
-use std::path::Path;
-use std::sync::Arc;
-
-use atlas_api::{ApiError, Backend, Envelope, ErrorCode, Snapshot};
+use atlas_api::{ApiError, Backend, Envelope, ErrorCode, LensId, MapMode, NodeId, Snapshot, Theme};
 use specta_typescript::Typescript;
+use std::path::Path;
 use tauri::ipc::{Channel, Invoke};
 use tauri::{AppHandle, Manager, Runtime, Webview};
 use tauri_specta::{ErrorHandlingMode, collect_commands};
@@ -25,21 +23,42 @@ use tauri_specta::{ErrorHandlingMode, collect_commands};
 pub use binary::{BINARY_COMMANDS, request_bytes};
 pub use hub::{EventHub, Sink};
 
+use crate::session::{SessionCommand, SessionHandle};
+
 /// The commands of the API, by the name Tauri routes them on. Every entry
 /// of `collect_commands!` in [`builder`] is listed here; a test checks it.
-pub const API_COMMANDS: &[&str] = &["get_snapshot", "subscribe"];
+pub const API_COMMANDS: &[&str] = &[
+    "get_snapshot",
+    "subscribe",
+    "select",
+    "clear_selection",
+    "set_lens",
+    "set_mode",
+    "set_theme",
+];
 
 /// The tauri-specta builder holding every API command, for the invoke
 /// handler and the TypeScript export.
 pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
     tauri_specta::Builder::<R>::new()
-        .commands(collect_commands![get_snapshot::<R>, subscribe::<R>])
+        .commands(collect_commands![
+            get_snapshot::<R>,
+            subscribe::<R>,
+            select::<R>,
+            clear_selection::<R>,
+            set_lens::<R>,
+            set_mode::<R>,
+            set_theme::<R>,
+        ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
         .typ::<atlas_api::frame::NodeListMeta>()
         .typ::<atlas_api::NodeId>()
         .typ::<atlas_api::NodeKind>()
         .error_handling(ErrorHandlingMode::Result)
+        // One shape per type: every API type has the same wire form in both
+        // directions, so the `*_Serialize`/`*_Deserialize` split is noise.
+        .disable_serde_phases()
 }
 
 const BINDINGS_HEADER: &str = "// Generated from crates/atlas-api by `cargo run -p atlas-app --example export-bindings`.\n// Do not edit: crates/atlas-app/tests/bindings.rs fails when this file is stale.";
@@ -78,13 +97,33 @@ pub fn merge_handlers<R: Runtime>(
     }
 }
 
-/// The desktop backend. Its state arrives with #124; today the snapshot is
-/// only its sequence number.
-pub struct AppBackend;
+/// The desktop backend: snapshots from the event hub, which keeps the
+/// published state, and state changes through the main thread's command
+/// queue (#124). Every method may block: call it on the blocking pool.
+#[derive(Clone)]
+pub struct AppBackend {
+    pub hub: EventHub,
+    pub session: SessionHandle,
+}
 
 impl Backend for AppBackend {
     fn get_snapshot(&self) -> Result<Snapshot, ApiError> {
-        Ok(Snapshot::default())
+        self.hub.snapshot()
+    }
+    fn select(&self, id: NodeId) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::Select(id))
+    }
+    fn clear_selection(&self) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::ClearSelection)
+    }
+    fn set_lens(&self, lens: LensId) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetLens(lens))
+    }
+    fn set_mode(&self, mode: MapMode) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetMode(mode))
+    }
+    fn set_theme(&self, theme: Theme) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetTheme(theme))
     }
 }
 
@@ -100,6 +139,26 @@ fn hub<R: Runtime>(app: &AppHandle<R>) -> Result<EventHub, ApiError> {
     app.try_state::<EventHub>()
         .map(|h| h.inner().clone())
         .ok_or_else(|| ApiError::new(ErrorCode::Internal, "no event hub"))
+}
+
+fn backend<R: Runtime>(app: &AppHandle<R>) -> Result<AppBackend, ApiError> {
+    let session = app
+        .try_state::<SessionHandle>()
+        .map(|s| s.inner().clone())
+        .ok_or_else(|| ApiError::new(ErrorCode::Internal, "no session"))?;
+    Ok(AppBackend {
+        hub: hub(app)?,
+        session,
+    })
+}
+
+/// Runs `f` on the desktop backend in the blocking pool.
+async fn on_backend<R: Runtime, T: Send + 'static>(
+    app: &AppHandle<R>,
+    f: impl FnOnce(&AppBackend) -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    let backend = backend(app)?;
+    blocking(move || f(&backend)).await
 }
 
 /// The current state the interface mirrors, with the `seq` of the last
@@ -127,9 +186,42 @@ pub async fn subscribe<R: Runtime>(
     blocking(move || hub.subscribe(&label, channel)).await
 }
 
-/// Starts the hub with the desktop backend.
+/// Selects a node. Resolves once the selection changed; the change
+/// arrives as a `selectionChanged` event. Fails with `noRepository` while no
+/// repository is open and `notFound` for an id the repository does not have.
+#[tauri::command]
+pub async fn select<R: Runtime>(app: AppHandle<R>, id: NodeId) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.select(id)).await
+}
+
+/// Clears the selection.
+#[tauri::command]
+pub async fn clear_selection<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
+    on_backend(&app, |b| b.clear_selection()).await
+}
+
+/// Sets the lens.
+#[tauri::command]
+pub async fn set_lens<R: Runtime>(app: AppHandle<R>, lens: LensId) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_lens(lens)).await
+}
+
+/// Switches between the 3D map and the flat 2D plan.
+#[tauri::command]
+pub async fn set_mode<R: Runtime>(app: AppHandle<R>, mode: MapMode) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_mode(mode)).await
+}
+
+/// Sets the colour theme.
+#[tauri::command]
+pub async fn set_theme<R: Runtime>(app: AppHandle<R>, theme: Theme) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_theme(theme)).await
+}
+
+/// Starts the hub with the default session state, the one
+/// [`crate::session::Session::new`] starts from.
 pub fn spawn_hub() -> std::io::Result<EventHub> {
-    EventHub::spawn(Arc::new(AppBackend))
+    EventHub::spawn(Snapshot::default())
 }
 
 #[cfg(test)]

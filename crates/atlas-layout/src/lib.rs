@@ -6,6 +6,7 @@
 //! The only dependency is the workspace crate `atlas-core`, so this crate
 //! compiles to WebAssembly unchanged.
 
+pub mod districts;
 pub mod grid;
 pub mod growth;
 pub mod history;
@@ -18,6 +19,10 @@ pub mod survey;
 pub mod synthetic;
 pub mod tiles;
 
+pub use districts::{
+    CustomDistrict, DistrictPlan, Grouping, MAX_UNITS_WITHOUT_REGIONS, UnitRef, plan_tree,
+    plan_tree_named,
+};
 pub use grid::{Bucket, Cell, Plot, Rect};
 pub use growth::{AnnexReport, ContainerAnnexes, Growth, Rule3};
 pub use history::{HistoryParams, SyntheticHistory, synthetic_history};

@@ -533,13 +533,13 @@ impl MapRenderer {
         let selection = match &self.snapshot {
             Some(s) => {
                 let view = view_of(camera);
-                // Text draws come out of the same 200 (decision 0004):
-                // selection gets what the text pass leaves.
+                // Text and tone-map draws come out of the same 200
+                // (decision 0004): selection gets what they leave.
                 let caps = Caps {
                     draw_calls: self
                         .caps
                         .draw_calls
-                        .saturating_sub(self.renderer.text_draw_calls()),
+                        .saturating_sub(self.renderer.reserved_draw_calls()),
                     ..self.caps
                 };
                 let sel = select_faded(&s.data, &view, caps, &lod, self.previous.as_ref(), now_ms);
@@ -584,7 +584,7 @@ impl MapRenderer {
         };
         self.pending = selection;
         self.prepared = Some(self.version);
-        self.prepared_text_draws = self.renderer.text_draw_calls();
+        self.prepared_text_draws = self.renderer.reserved_draw_calls();
         self.prepared_ms = now_ms;
         self.select_ms = clock.ms();
         self.select_ms
@@ -603,7 +603,7 @@ impl MapRenderer {
         let stale_fades = self.prepared_ms != now_ms
             && self.pending.as_ref().is_some_and(|s| !s.fades.is_empty());
         if self.prepared != Some(self.version)
-            || self.prepared_text_draws != self.renderer.text_draw_calls()
+            || self.prepared_text_draws != self.renderer.reserved_draw_calls()
             || stale_fades
         {
             self.prepare_at(camera, now_ms);

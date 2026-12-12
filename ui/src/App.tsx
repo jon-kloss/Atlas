@@ -10,34 +10,13 @@
 import { useEffect, useState } from "react";
 import { ApiProbe } from "./ApiProbe";
 import { InputSurface } from "./input/InputSurface";
-import {
-  type ShellConfig,
-  SHELL_EVENT,
-  inShell,
-  parseShellConfig,
-  reasonText,
-  rootClasses,
-} from "./shell";
+import { type ShellConfig, inShell, reasonText, rootClasses } from "./shell";
+import { useShellConfig as useStoredShellConfig } from "./state/selectors";
 
-declare global {
-  interface Window {
-    __ATLAS_SHELL__?: unknown;
-  }
-}
-
-function readConfig(): ShellConfig {
-  return parseShellConfig(window.__ATLAS_SHELL__);
-}
-
+// The shell's configuration lives in the store's `local` part (#124);
+// `connect` keeps it current.
 function useShellConfig(): ShellConfig {
-  const [config, setConfig] = useState(readConfig);
-  useEffect(() => {
-    const update = () => setConfig(readConfig());
-    window.addEventListener(SHELL_EVENT, update);
-    // The shell may have updated the config before this effect ran.
-    update();
-    return () => window.removeEventListener(SHELL_EVENT, update);
-  }, []);
+  const config = useStoredShellConfig();
   // The page background lives on <html> and <body>, outside React's root.
   useEffect(() => {
     document.documentElement.className = rootClasses(config).join(" ");
