@@ -188,7 +188,34 @@ fn no_bloom_in_blueprint_or_with_the_setting_off() {
         let night = theme.id == Theme::night().id;
         assert_eq!(r.bloom_drawn(), night);
         assert_eq!(on == off, !night, "{:?}", theme.id);
+        // Blueprint keeps no bloom chain and its ladder skips the bloom
+        // rungs, which would change nothing there.
+        let (bloom, top) = if night {
+            (Bloom::Full, QualityLevel::Full)
+        } else {
+            (Bloom::Off, QualityLevel::NoBloom)
+        };
+        assert_eq!(r.quality().bloom, bloom);
+        assert_eq!(r.quality_level(), top);
+        assert_eq!(r.governor().range().0, top);
     }
+    // In Blueprint the first slow step drops MSAA at once.
+    r.set_theme(&Theme::blueprint());
+    let mut now = 0.0;
+    let mut events = Vec::new();
+    for _ in 0..80 {
+        now += 50.0;
+        events.extend(r.note_frame(now, 50.0));
+    }
+    assert_eq!(events, [GovernorEvent::StepDown(QualityLevel::NoAa)]);
+    // Back in Night the governor keeps its step: no bloom, no MSAA.
+    r.set_theme(&Theme::night());
+    assert_eq!(r.quality_level(), QualityLevel::NoAa);
+    // From the top of Blueprint's ladder, Night returns to full.
+    r.set_quality(RenderQuality::HIGH);
+    r.set_theme(&Theme::blueprint());
+    r.set_theme(&Theme::night());
+    assert_eq!(r.quality(), RenderQuality::HIGH);
 }
 
 /// Draw calls: full bloom 9, half 5, counted in `FrameStats` and in the

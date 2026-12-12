@@ -188,13 +188,11 @@ impl Renderer {
         u32::from(self.post.is_some()) + self.bloom_draw_calls()
     }
 
-    /// Whether frames draw bloom: bloom is in the quality drawn and the
-    /// theme is Night (Blueprint has none, SDD 4.4).
+    /// Whether frames draw bloom: bloom is in the quality drawn, which it
+    /// never is in Blueprint (SDD 4.4).
     #[must_use]
     pub fn bloom_drawn(&self) -> bool {
-        self.post.is_some()
-            && self.bloom.draw_calls() > 0
-            && self.theme.style == crate::MapStyle::Glass
+        self.post.is_some() && self.bloom.draw_calls() > 0
     }
 
     /// Draw calls the bloom passes take per frame (#114): 9 at full, 5 at

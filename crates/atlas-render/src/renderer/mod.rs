@@ -316,8 +316,8 @@ impl Renderer {
     }
 
     /// The quality frames are drawn at: the requested one at the
-    /// governor's rung, reduced to [`Renderer::caps`]. Bloom is skipped in
-    /// Blueprint whatever this says ([`Renderer::bloom_drawn`]).
+    /// governor's rung, reduced to [`Renderer::caps`], without bloom in
+    /// Blueprint.
     #[must_use]
     pub fn quality(&self) -> RenderQuality {
         self.quality
@@ -355,17 +355,26 @@ impl Renderer {
         self.apply_quality()
     }
 
+    /// The quality drawn at `level`: the request capped by the rung,
+    /// reduced to the adapter, and without bloom in Blueprint (SDD 4.4).
+    fn drawn_at(&self, level: QualityLevel) -> RenderQuality {
+        let mut q = level.limit(self.requested).clamp(self.caps);
+        if self.theme.style != crate::MapStyle::Glass {
+            q.bloom = quality::Bloom::Off;
+        }
+        q
+    }
+
     /// The rungs the governor moves between for the requested quality on
-    /// this adapter.
+    /// this adapter in this theme: only rungs that change what is drawn.
     fn ladder_range(&self) -> (QualityLevel, QualityLevel) {
-        let (requested, caps) = (self.requested, self.caps);
-        QualityLevel::range(|l| l.limit(requested).clamp(caps))
+        QualityLevel::range(|l| self.drawn_at(l))
     }
 
     /// Draws at the governor's rung from the next frame: rebuilds what the
     /// new quality needs. Returns the quality drawn.
     fn apply_quality(&mut self) -> RenderQuality {
-        let quality = self.governor.level().limit(self.requested).clamp(self.caps);
+        let quality = self.drawn_at(self.governor.level());
         if quality != self.quality {
             let rebuild =
                 quality.samples() != self.quality.samples() || quality.hdr != self.quality.hdr;
@@ -498,8 +507,18 @@ impl Renderer {
     /// also hands [`Theme::ramps`](crate::Theme::ramps) to the scene worker
     /// and applies the lens set it sends back. Mark the view dirty so the
     /// next frame is drawn.
+    ///
+    /// Blueprint has no bloom: its bloom chain is dropped and the
+    /// governor's ladder starts below the bloom rungs; back in Night both
+    /// return (#114).
     pub fn set_theme(&mut self, theme: &crate::Theme) {
+        let style_changed = theme.style != self.theme.style;
         self.theme = *theme;
+        if style_changed {
+            let (ceiling, floor) = self.ladder_range();
+            self.governor.set_range(ceiling, floor);
+            self.apply_quality();
+        }
     }
 
     /// The theme frames are drawn in.

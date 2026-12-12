@@ -85,9 +85,13 @@ struct State {
     dirty: bool,
     /// The frame-rate cap held a frame back: draw it at this clock time.
     wake_at: Option<f64>,
-    /// Clock time of the last frame drawn while drawing continuously, for
-    /// the quality governor; `None` after an idle turn.
+    /// Clock time of the last frame drawn, for the quality governor;
+    /// `None` after an idle turn or a skipped frame.
     last_frame_ms: Option<f64>,
+    /// The last frame asked for the next one at once (an animation runs):
+    /// the gap to the next frame is a frame interval. Otherwise input
+    /// decides when the next frame comes.
+    continuous: bool,
 }
 
 impl State {
@@ -219,8 +223,7 @@ impl State {
         let now = self.clock.now_ms();
         if !self.map.needs_frame(now, self.dirty) {
             // Idle time does not count towards the governor.
-            self.map.renderer_mut().note_idle();
-            self.last_frame_ms = None;
+            self.break_run();
             // A lens switch waiting for the blend to end: come back for it
             // (see `about_to_wait`).
             if let Some(d) = self.worker.next_deadline() {
@@ -240,6 +243,7 @@ impl State {
         let select_ms = self.map.prepare_at(&self.camera, now);
         self.window.pre_present_notify();
         let map_stats = self.map.draw(&self.camera, now);
+        let own_ms = self.clock.now_ms() - now;
         let stats = map_stats.render;
         match stats.skipped {
             None => {
@@ -269,30 +273,44 @@ impl State {
                 // Only frames really drawn count against the cap.
                 self.pacer.mark_drawn(now);
                 self.dirty = false;
-                self.govern(now);
+                self.govern(now, own_ms);
             }
             // Draw again once the surface is usable. Occluded, zero size,
             // timeout, validation and a lost surface wait for the next
             // window event (Occluded(false), Resized, input) instead of
             // spinning.
-            Some(FrameSkip::Reconfigured | FrameSkip::Recreated) => self.window.request_redraw(),
-            Some(_) => self.last_frame_ms = None,
+            Some(FrameSkip::Reconfigured | FrameSkip::Recreated) => {
+                self.break_run();
+                self.window.request_redraw();
+            }
+            Some(_) => self.break_run(),
         }
         // Keep an animation running only while frames are really drawn, so a
         // hidden window does not redraw in a loop.
-        if stats.skipped.is_none()
-            && (self.map.animations().active(now) || self.worker.next_deadline().is_some())
-        {
+        let more = self.map.animations().active(now) || self.worker.next_deadline().is_some();
+        self.continuous = stats.skipped.is_none() && more;
+        if self.continuous {
             self.window.request_redraw();
         }
     }
 }
 
 impl State {
-    /// Feeds the quality governor the interval since the last frame drawn
-    /// in this continuous run. A cap below the governor's 45 frames per
-    /// second sets the interval itself, so the governor is not fed then.
-    fn govern(&mut self, now: f64) {
+    /// The run of frames broke (idle turn, skipped frame): the gap to the
+    /// next frame is not a frame time.
+    fn break_run(&mut self) {
+        self.map.renderer_mut().note_idle();
+        self.last_frame_ms = None;
+        self.continuous = false;
+    }
+
+    /// Feeds the quality governor one frame drawn at `now`: the interval
+    /// since the previous frame when that one asked for this one at once
+    /// (an animation), else this frame's own time, `own_ms` (select, draw
+    /// and present), since input paced it. A cap below the governor's 45
+    /// frames per second sets the interval itself, so the governor is not
+    /// fed then.
+    fn govern(&mut self, now: f64, own_ms: f64) {
         let capped_low = self
             .pacer
             .cap()
@@ -304,10 +322,11 @@ impl State {
             r.note_idle();
             return;
         }
-        let Some(previous) = previous else {
-            return;
+        let frame_ms = match previous {
+            Some(previous) if self.continuous => now - previous,
+            _ => own_ms,
         };
-        match r.note_frame(now, now - previous) {
+        match r.note_frame(now, frame_ms) {
             Some(GovernorEvent::StepDown(l) | GovernorEvent::StepUp(l)) => {
                 println!("governor: quality {} ({:?})", l.name(), r.quality());
                 self.dirty = true;
@@ -420,6 +439,7 @@ impl ApplicationHandler for App {
             dirty: true,
             wake_at: None,
             last_frame_ms: None,
+            continuous: false,
         };
         state.fit();
         state.redraw();

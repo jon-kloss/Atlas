@@ -10,10 +10,13 @@
 //! 40 frames per second it is, and a single long frame (a resize, shader
 //! compilation) reads as a short dip. A rung is stepped down when that rate
 //! has been below [`STEP_DOWN_BELOW_FPS`] continuously for
-//! [`STEP_DOWN_AFTER_MS`].
+//! [`STEP_DOWN_AFTER_MS`]. A run's length counts each frame as at most
+//! [`STALL_CAP_MS`], so one stall of seconds (a sleeping laptop, a debugger)
+//! is not two seconds of slow drawing by itself.
 //!
 //! Stepping back up is not in the SDD. Assumed (issue #114): one rung after
-//! [`STEP_UP_AFTER_MS`] continuously above [`STEP_UP_ABOVE_FPS`], never
+//! [`STEP_UP_AFTER_MS`] of drawing above [`STEP_UP_ABOVE_FPS`] (idle spells
+//! pause the count, a slower frame window resets it), never
 //! within [`NO_STEP_UP_WITHIN_MS`] of the last step down, so the ladder does
 //! not oscillate. Also assumed: at the bottom rung, a rate still below
 //! [`LOW_POWER_BELOW_FPS`] for two seconds proposes low-power mode (#116),
@@ -25,6 +28,8 @@ use crate::renderer::{AntiAliasing, Bloom, RenderQuality};
 
 /// Frames the momentary frame rate is measured over.
 pub const MOMENT_FRAMES: usize = 4;
+/// The most one frame adds to a run's length, ms.
+pub const STALL_CAP_MS: f64 = 250.0;
 /// Frames ignored after start, a resize or a quality change: the first
 /// frames pay for pipeline and target creation.
 pub const GRACE_FRAMES: u32 = 30;
@@ -158,8 +163,8 @@ pub struct Governor {
     grace: u32,
     /// Clock time the current run below 45 began, ms.
     below_since: Option<f64>,
-    /// Clock time the current run above 55 began, ms.
-    above_since: Option<f64>,
+    /// Drawing time of the current run above 55, ms; idle spells pause it.
+    above_ms: f64,
     /// Clock time the current run below 30 began, ms.
     crawl_since: Option<f64>,
     last_down_ms: Option<f64>,
@@ -184,7 +189,7 @@ impl Governor {
             recent: VecDeque::with_capacity(MOMENT_FRAMES),
             grace: GRACE_FRAMES,
             below_since: None,
-            above_since: None,
+            above_ms: 0.0,
             crawl_since: None,
             last_down_ms: None,
             low_power_proposed: false,
@@ -204,12 +209,18 @@ impl Governor {
     }
 
     /// Changes the rungs the governor may use (a setting or the theme
-    /// changed what can be drawn). The level is kept within them; returns
-    /// it. A changed level starts a grace period.
+    /// changed what can be drawn). A level at the old ceiling moves to the
+    /// new one; any other is kept within the range. Returns the level. A
+    /// changed level starts a grace period.
     pub fn set_range(&mut self, ceiling: QualityLevel, floor: QualityLevel) -> QualityLevel {
+        let at_top = self.level == self.ceiling;
         self.ceiling = ceiling;
         self.floor = floor.min(ceiling);
-        let level = self.level.clamp(self.floor, self.ceiling);
+        let level = if at_top {
+            self.ceiling
+        } else {
+            self.level.clamp(self.floor, self.ceiling)
+        };
         if level != self.level {
             self.level = level;
             self.restart();
@@ -226,16 +237,16 @@ impl Governor {
     /// the next [`GRACE_FRAMES`] frames and forget the runs.
     pub fn restart(&mut self) {
         self.grace = GRACE_FRAMES;
+        self.above_ms = 0.0;
         self.idle();
     }
 
     /// The loop stopped drawing (nothing to draw, SDD 18.5 "Idle"): idle
-    /// time does not count, so the runs and the momentary window start
-    /// afresh with the next frame.
+    /// time does not count, so the slow runs and the momentary window
+    /// start afresh with the next frame, and the fast run pauses.
     pub fn idle(&mut self) {
         self.recent.clear();
         self.below_since = None;
-        self.above_since = None;
         self.crawl_since = None;
     }
 
@@ -260,11 +271,13 @@ impl Governor {
         }
         let elapsed: f64 = self.recent.iter().sum();
         let fps = MOMENT_FRAMES as f64 * 1000.0 / elapsed;
-        // A run starts where the window that first showed it starts.
-        let window_start = now_ms - elapsed;
+        // A run starts where the window that first showed it starts, each
+        // frame in it counted as at most a stall's worth.
+        let capped: f64 = self.recent.iter().map(|&f| f.min(STALL_CAP_MS)).sum();
+        let window_start = now_ms - capped;
 
         if fps < STEP_DOWN_BELOW_FPS {
-            self.above_since = None;
+            self.above_ms = 0.0;
             let since = *self.below_since.get_or_insert(window_start);
             if fps < LOW_POWER_BELOW_FPS {
                 self.crawl_since.get_or_insert(window_start);
@@ -293,15 +306,15 @@ impl Governor {
         self.below_since = None;
         self.crawl_since = None;
         if fps <= STEP_UP_ABOVE_FPS {
-            self.above_since = None;
+            self.above_ms = 0.0;
             return None;
         }
-        let since = *self.above_since.get_or_insert(window_start);
+        self.above_ms += frame_ms.min(STALL_CAP_MS);
         let settled = self
             .last_down_ms
             .is_none_or(|t| now_ms - t >= NO_STEP_UP_WITHIN_MS);
         if self.level < self.ceiling
-            && now_ms - since >= STEP_UP_AFTER_MS
+            && self.above_ms >= STEP_UP_AFTER_MS
             && settled
             && let Some(up) = self.level.up()
         {
@@ -503,19 +516,37 @@ mod tests {
         now += 60_000.0;
         assert!(run(&mut g, &mut now, 40.0, 1.5).is_empty());
         assert_eq!(g.level(), QualityLevel::Full);
-        // Idle does not count towards stepping up either.
+        // Idle does not count towards stepping up either, but it only
+        // pauses the fast run: 10 s of drawing in bursts steps up.
         let mut g = Governor::new(QualityLevel::Full, QualityLevel::NoAa);
         let mut now = 0.0;
         // 30 grace frames (1.5 s at 20), then 2 s below 45.
         run(&mut g, &mut now, 20.0, 4.0);
         assert_eq!(g.level(), QualityLevel::BloomHalf);
         now += 60_000.0;
-        run(&mut g, &mut now, 60.0, 1.0);
-        for _ in 0..5 {
-            assert!(run(&mut g, &mut now, 60.0, 5.0).is_empty());
-            g.idle();
-            now += 20_000.0;
+        run(&mut g, &mut now, 60.0, 0.5);
+        assert!(run(&mut g, &mut now, 60.0, 4.0).is_empty());
+        g.idle();
+        now += 120_000.0;
+        assert!(run(&mut g, &mut now, 60.0, 4.0).is_empty());
+        g.idle();
+        now += 120_000.0;
+        let ev = run(&mut g, &mut now, 60.0, 3.0);
+        assert_eq!(ev, vec![GovernorEvent::StepUp(QualityLevel::Full)]);
+    }
+
+    #[test]
+    fn one_long_stall_does_not_step_down() {
+        let (mut g, mut now) = settled();
+        for stall in [2100.0, 5000.0, 60_000.0] {
+            now += stall;
+            assert_eq!(g.on_frame(now, stall), None);
+            assert!(run(&mut g, &mut now, 60.0, 3.0).is_empty());
         }
+        assert_eq!(g.level(), QualityLevel::Full);
+        // Very slow frames still step down, after 2 s of them.
+        let ev = run(&mut g, &mut now, 2.0, 3.0);
+        assert_eq!(ev, vec![GovernorEvent::StepDown(QualityLevel::BloomHalf)]);
     }
 
     #[test]
@@ -537,11 +568,24 @@ mod tests {
         let ev = run(&mut g, &mut now, 20.0, 20.0);
         assert_eq!(ev.last(), Some(&GovernorEvent::ProposeLowPower));
         assert_eq!(g.level(), QualityLevel::NoBloom);
-        // Narrowing the range moves the level into it.
+        // Narrowing the range moves the level into it; at the top, it
+        // follows the ceiling back up.
         let mut g = Governor::default();
         assert_eq!(
             g.set_range(QualityLevel::NoBloom, QualityLevel::NoAa),
             QualityLevel::NoBloom
+        );
+        assert_eq!(
+            g.set_range(QualityLevel::Full, QualityLevel::NoAa),
+            QualityLevel::Full
+        );
+        // Below the top it stays where the governor put it.
+        let mut now = 0.0;
+        run(&mut g, &mut now, 20.0, 4.0);
+        assert_eq!(g.level(), QualityLevel::BloomHalf);
+        assert_eq!(
+            g.set_range(QualityLevel::Full, QualityLevel::NoBloom),
+            QualityLevel::BloomHalf
         );
     }
 
