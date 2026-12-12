@@ -24,8 +24,11 @@
 //! at Symbols and Code level and fade out further away (#107).
 //!
 //! The title bar shows the zoom level in force (SDD 4.2), the last frame's
-//! building instances (buildings plus merged blocks), draw calls, plates and
-//! selection time. Nothing is redrawn
+//! building instances (buildings plus merged blocks), draw calls, plates,
+//! selection time and the quality rung the governor draws at (#114: while
+//! frames come continuously, it steps bloom and anti-aliasing down when the
+//! rate stays below 45 frames per second for two seconds, and back up; each
+//! step is also printed). M cycles the quality asked for. Nothing is redrawn
 //! while nothing moves (SDD 18.5): a frame is drawn only when input changed
 //! the view or an animation of the clock ([`Animations`]) still runs, at most
 //! at the `--frame-cap` rate ([`FramePacer`]). The lens switch is a 400 ms
@@ -37,7 +40,7 @@ use std::time::{Duration, Instant};
 use atlas_render::synthetic::{synthetic_floors, synthetic_scene};
 use atlas_render::viewer::{USAGE, ViewerArgs, ZoomLimits, parse_args};
 use atlas_render::{
-    FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, ModeSwitch,
+    FrameCap, FramePacer, FrameSkip, FrameStats, GovernorEvent, MapCamera, MapRenderer, ModeSwitch,
     MonotonicClock, PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
 };
 use atlas_scene::{LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneWorker, ZoomLevel};
@@ -82,6 +85,9 @@ struct State {
     dirty: bool,
     /// The frame-rate cap held a frame back: draw it at this clock time.
     wake_at: Option<f64>,
+    /// Clock time of the last frame drawn while drawing continuously, for
+    /// the quality governor; `None` after an idle turn.
+    last_frame_ms: Option<f64>,
 }
 
 impl State {
@@ -134,7 +140,8 @@ impl State {
                 }
                 "t" | "T" => self.toggle_theme(),
                 "m" | "M" => {
-                    // Cycle HDR and MSAA (#113): high, HDR only, MSAA only, low.
+                    // Cycle the quality asked for (#113, #114): the four
+                    // rungs of the governor's ladder, MSAA only, low.
                     let r = self.map.renderer_mut();
                     let want = r.quality().next();
                     let got = r.set_quality(want);
@@ -211,6 +218,9 @@ impl State {
         self.tick_worker();
         let now = self.clock.now_ms();
         if !self.map.needs_frame(now, self.dirty) {
+            // Idle time does not count towards the governor.
+            self.map.renderer_mut().note_idle();
+            self.last_frame_ms = None;
             // A lens switch waiting for the blend to end: come back for it
             // (see `about_to_wait`).
             if let Some(d) = self.worker.next_deadline() {
@@ -240,13 +250,14 @@ impl State {
                 if changed || self.last_title.elapsed() >= TITLE_EVERY {
                     self.last_title = Instant::now();
                     self.window.set_title(&format!(
-                        "Atlas viewer: {}, {} instances, {} draw calls, {} plates, {} fading, select {:.2} ms{}",
+                        "Atlas viewer: {}, {} instances, {} draw calls, {} plates, {} fading, select {:.2} ms, quality {}{}",
                         self.last_zoom.map_or("no scene", ZoomLevel::name),
                         stats.instances,
                         stats.draw_calls,
                         stats.plate_instances,
                         map_stats.selection.fades,
                         select_ms,
+                        self.map.renderer().quality_level().name(),
                         if map_stats.selection.capped {
                             ", capped"
                         } else {
@@ -258,13 +269,14 @@ impl State {
                 // Only frames really drawn count against the cap.
                 self.pacer.mark_drawn(now);
                 self.dirty = false;
+                self.govern(now);
             }
             // Draw again once the surface is usable. Occluded, zero size,
             // timeout, validation and a lost surface wait for the next
             // window event (Occluded(false), Resized, input) instead of
             // spinning.
             Some(FrameSkip::Reconfigured | FrameSkip::Recreated) => self.window.request_redraw(),
-            Some(_) => {}
+            Some(_) => self.last_frame_ms = None,
         }
         // Keep an animation running only while frames are really drawn, so a
         // hidden window does not redraw in a loop.
@@ -272,6 +284,41 @@ impl State {
             && (self.map.animations().active(now) || self.worker.next_deadline().is_some())
         {
             self.window.request_redraw();
+        }
+    }
+}
+
+impl State {
+    /// Feeds the quality governor the interval since the last frame drawn
+    /// in this continuous run. A cap below the governor's 45 frames per
+    /// second sets the interval itself, so the governor is not fed then.
+    fn govern(&mut self, now: f64) {
+        let capped_low = self
+            .pacer
+            .cap()
+            .interval_ms()
+            .is_some_and(|i| i > 1000.0 / atlas_render::governor::STEP_DOWN_BELOW_FPS);
+        let previous = self.last_frame_ms.replace(now);
+        let r = self.map.renderer_mut();
+        if capped_low {
+            r.note_idle();
+            return;
+        }
+        let Some(previous) = previous else {
+            return;
+        };
+        match r.note_frame(now, now - previous) {
+            Some(GovernorEvent::StepDown(l) | GovernorEvent::StepUp(l)) => {
+                println!("governor: quality {} ({:?})", l.name(), r.quality());
+                self.dirty = true;
+                self.window.request_redraw();
+            }
+            Some(GovernorEvent::ProposeLowPower) => {
+                println!(
+                    "governor: below 30 frames per second at the bottom rung; low-power mode would be proposed (#116)"
+                );
+            }
+            None => {}
         }
     }
 }
@@ -372,6 +419,7 @@ impl ApplicationHandler for App {
             pacer: FramePacer::new(self.frame_cap),
             dirty: true,
             wake_at: None,
+            last_frame_ms: None,
         };
         state.fit();
         state.redraw();

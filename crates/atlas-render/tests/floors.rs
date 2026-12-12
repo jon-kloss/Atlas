@@ -10,8 +10,8 @@
 mod common;
 
 use atlas_render::{
-    BatchFade, BuildingBatch, BuildingInstance, MapCamera, MapRenderer, PhysicalSize, RenderError,
-    RenderTarget, Renderer, RendererOptions, Shape, Theme, pack_rgba,
+    BatchFade, Bloom, BuildingBatch, BuildingInstance, MapCamera, MapRenderer, PhysicalSize,
+    RenderError, RenderQuality, RenderTarget, Renderer, RendererOptions, Shape, Theme, pack_rgba,
 };
 use atlas_scene::floors::{CLASS_BREAK, LIT, MAX_FLOORS, pack};
 use atlas_scene::{DiffBatch, SceneDiff};
@@ -238,6 +238,13 @@ fn lit_floor_is_brighter_and_a_table_write_clears_it() {
     renderer.write_floors(OFFSET, &plain);
     let (camera, batches) = tower(&mut renderer, strip_ref(OFFSET, 4), 60.0);
     renderer.set_floors_factor(1.0);
+    // Lighting a band changes that band alone: without Night's bloom
+    // (#114), which glows onto the neighbours (checked at the end).
+    let with_bloom = renderer.requested_quality();
+    renderer.set_quality(RenderQuality {
+        bloom: Bloom::Off,
+        ..with_bloom
+    });
     let before = draw(&mut renderer, &camera, &batches);
 
     renderer.write_floors(OFFSET, &lit);
@@ -276,6 +283,28 @@ fn lit_floor_is_brighter_and_a_table_write_clears_it() {
         luma(&ink_plain, x, mid(0.625)),
         luma(&ink_lit, x, mid(0.625))
     );
+
+    // Night's bloom (#114): the lit band glows onto its neighbours, and
+    // still stands out from them as clearly as without bloom. Blueprint
+    // draws no bloom: the same image with the setting on.
+    let ink_bloom_setting = {
+        renderer.set_quality(with_bloom);
+        draw(&mut renderer, &camera, &batches)
+    };
+    assert!(ink_bloom_setting == ink_lit, "Blueprint draws no bloom");
+    renderer.set_theme(&Theme::night());
+    let bloom_px = draw(&mut renderer, &camera, &batches);
+    let (above_b, band_b, below_b) = (
+        luma(&bloom_px, x, mid(0.125)),
+        luma(&bloom_px, x, mid(0.375)),
+        luma(&bloom_px, x, mid(0.625)),
+    );
+    println!("with bloom: lit band {band_b:.1}, neighbours {above_b:.1} and {below_b:.1}");
+    assert!(
+        above_b > above && below_b > below,
+        "bloom glows onto the neighbours"
+    );
+    assert!(band_b > above_b + 20.0 && band_b > below_b + 20.0);
 }
 
 #[test]

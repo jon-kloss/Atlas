@@ -427,6 +427,7 @@ impl ScenePass {
         distance: f64,
         animated: Animated,
         encode_srgb: bool,
+        write_emission: bool,
         theme: &Theme,
     ) {
         let [gr, gg, gb] = linear(theme.ground);
@@ -452,7 +453,12 @@ impl ScenePass {
             look: [theme.ambient, theme.fill_lift, 0.0, 0.0],
             ink: [ir as f32, ig as f32, ib as f32, 1.0],
             floors: [animated.floors_factor, ar as f32, ag as f32, ab as f32],
-            view_mode: [animated.flat, animated.lift_scale, 0.0, 0.0],
+            view_mode: [
+                animated.flat,
+                animated.lift_scale,
+                if write_emission { 1.0 } else { 0.0 },
+                0.0,
+            ],
         };
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
     }

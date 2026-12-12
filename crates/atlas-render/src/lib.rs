@@ -16,6 +16,9 @@
 //!   and the draw (#106). [`synthetic`] builds the seeded synthetic city as
 //!   scene-worker batches for it.
 //!
+//! - Night's bloom and the [`Governor`] that steps bloom and anti-aliasing
+//!   down the [`QualityLevel`] ladder when frames are slow (#114, SDD 19).
+//!
 //! - [`Theme`], the Night and Blueprint looks of SDD 4.4, switched at run
 //!   time with [`Renderer::set_theme`] (#108).
 //!
@@ -36,6 +39,7 @@
 
 mod camera;
 mod clock;
+pub mod governor;
 mod instance;
 mod map;
 mod pacer;
@@ -56,16 +60,18 @@ pub use camera::{MapCamera, Projection};
 pub use clock::{
     AnimId, Animations, FLAT_TWEEN_MS, LENS_TWEEN_MS, MonotonicClock, Tween, ease_in_out,
 };
+pub use governor::{Governor, GovernorEvent, QualityLevel};
 pub use instance::{
     BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
 };
 pub use map::{FADE_ANIM, FLOORS_ANIM, MapFrameStats, MapRenderer, ZOOM_SETTLE_ANIM, view_of};
 pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
-    AcquiredSurface, AntiAliasing, BufferId, BuildingBatch, FrameSkip, FrameStats, HDR_FORMAT,
-    KNEE, MSAA_SAMPLES, PhysicalSize, PresentFrame, PresentModePref, RenderCaps, RenderError,
-    RenderQuality, RenderTarget, RenderWindow, Renderer, RendererOptions, SurfaceLink, ToneMap,
-    target_bytes, tone_map,
+    AcquiredSurface, AntiAliasing, BLOOM_INTENSITY, BLOOM_KNEE, BLOOM_THRESHOLD, Bloom, BufferId,
+    BuildingBatch, FrameSkip, FrameStats, HDR_FORMAT, KNEE, MSAA_SAMPLES, PhysicalSize,
+    PresentFrame, PresentModePref, QualityListener, RenderCaps, RenderError, RenderQuality,
+    RenderTarget, RenderWindow, Renderer, RendererOptions, SurfaceLink, ToneMap, bloom_bytes,
+    level_sizes, target_bytes, tone_map,
 };
 pub use surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 pub use text::{FontFace, TextAlign, TextAnchor, TextItem};
