@@ -40,11 +40,79 @@ impl Lang {
             _ => Lang::Other,
         }
     }
+
+    /// The separator the symbol extraction of this language joins scope
+    /// names with in a qualified name (`Foo::bar`, `K.m`); `None` for a
+    /// language without symbol extraction. Kept equal to atlas-parse's
+    /// language specs by a test in atlas-index.
+    pub fn symbol_separator(self) -> Option<&'static str> {
+        match self {
+            Lang::Rust => Some("::"),
+            Lang::Python | Lang::TypeScript | Lang::Tsx | Lang::JavaScript => Some("."),
+            _ => None,
+        }
+    }
+
+    /// The short (display) name of a symbol from its qualified name, as
+    /// stored in `node.name` (SDD 18.4): the part after the last separator
+    /// of the language that is outside angle brackets, so
+    /// `<Foo as a::Tr>::bar` gives `bar` and `Shape.area` gives `area`. A
+    /// name without a separator, or of a language without one, is returned
+    /// whole.
+    pub fn short_name(self, qualified: &str) -> &str {
+        let Some(sep) = self.symbol_separator() else {
+            return qualified;
+        };
+        let bytes = qualified.as_bytes();
+        let sep_b = sep.as_bytes();
+        let mut depth = 0i32;
+        let mut cut = None;
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'<' => depth += 1,
+                b'>' if depth > 0 => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 && bytes[i..].starts_with(sep_b) {
+                cut = Some(i + sep_b.len());
+                i += sep_b.len();
+                continue;
+            }
+            i += 1;
+        }
+        match cut {
+            Some(c) if c < qualified.len() => &qualified[c..],
+            _ => qualified,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_names() {
+        let cases = [
+            (Lang::Rust, "Shape::area", "area"),
+            (Lang::Rust, "helper", "helper"),
+            (Lang::Rust, "<Foo as a::Tr>::bar", "bar"),
+            (Lang::Rust, "<Vec<u8> as std::io::Write>::flush", "flush"),
+            (Lang::Rust, "outer::inner::f", "f"),
+            (Lang::Python, "Runner.run", "run"),
+            (Lang::Python, "main", "main"),
+            (Lang::TypeScript, "Counter.increment", "increment"),
+            (Lang::Tsx, "App.render", "render"),
+            (Lang::JavaScript, "a.b.c", "c"),
+            (Lang::C, "a::b", "a::b"),
+            (Lang::Other, "x.y", "x.y"),
+            (Lang::Python, "trailing.", "trailing."),
+        ];
+        for (lang, q, want) in cases {
+            assert_eq!(lang.short_name(q), want, "{lang:?} {q}");
+        }
+    }
 
     #[test]
     fn values_are_pinned() {

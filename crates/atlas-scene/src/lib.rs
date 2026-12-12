@@ -43,6 +43,8 @@ mod data;
 pub mod diff;
 mod fade;
 pub mod floors;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod from_graph;
 mod input;
 pub mod labels;
 pub mod lens;

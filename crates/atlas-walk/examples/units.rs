@@ -4,8 +4,16 @@ use std::path::PathBuf;
 use atlas_walk::units::disk_reader;
 use atlas_walk::{WalkOptions, build_tree, discover_units, walk};
 
-fn main() {
-    let root = PathBuf::from(std::env::args().nth(1).expect("usage: units <folder>"));
+fn main() -> std::process::ExitCode {
+    let Some(arg) = std::env::args_os().nth(1) else {
+        eprintln!("usage: units <folder>");
+        return std::process::ExitCode::from(2);
+    };
+    let root = PathBuf::from(arg);
+    if !root.is_dir() {
+        eprintln!("error: {}: not a folder", root.display());
+        return std::process::ExitCode::FAILURE;
+    }
     let res = walk(&WalkOptions::new(&root));
     let name = root
         .canonicalize()
@@ -30,4 +38,5 @@ fn main() {
         res.files.len(),
         t.file_unit.iter().filter(|u| u.is_none()).count()
     );
+    std::process::ExitCode::SUCCESS
 }
