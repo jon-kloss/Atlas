@@ -391,9 +391,9 @@ fn select_timing() {
 #[test]
 fn tile_bounds_cover_lens_heights() {
     use atlas_layout::{SyntheticParams, TileTree, generate};
-    use atlas_scene::{Aabb, SceneInput, synthetic_input, synthetic_unit_count};
+    use atlas_scene::{Aabb, LENS_MAX_HEIGHT, SceneInput, synthetic_input, synthetic_unit_count};
 
-    const LENS_MAX: f64 = 40.0;
+    const LENS_MAX: f64 = LENS_MAX_HEIGHT as f64;
     let seed = 179;
     let mut city = generate(&SyntheticParams {
         buildings: 20_000,
