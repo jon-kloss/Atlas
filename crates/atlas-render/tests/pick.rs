@@ -61,6 +61,11 @@ const MAX_FRAMES: u32 = 200;
 /// CI's WARP (Windows) and paravirtual Metal (macOS) runners. A latency
 /// bound for them, not the acceptance figure: 3 frames on real Metal and
 /// D3D12 hardware is checked on Jon's Mac, not here.
+///
+/// Measured in CI on commit de2153c (42 picks each): Microsoft Basic Render
+/// Driver (WARP, D3D12) worst 3 frames (48 ms; 38 picks in 1 frame, 1 in 2,
+/// 3 in 3), Apple Paravirtual device (Metal) worst 2 frames (32 ms; 34 in
+/// 1, 8 in 2), lavapipe 1 frame. The bound is ten times the worst.
 const OTHER_ADAPTER_BOUND_MS: u32 = 480;
 
 /// Checks a pick's latency: within 3 frames on lavapipe (the acceptance
