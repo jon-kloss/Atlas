@@ -14,12 +14,14 @@ struct PickGlobals {
     // The frame's view-projection with the pick matrix in front.
     view_proj: mat4x4<f32>,
     // x: lens blend, y: plot inset fraction, z: facade floors factor (floors
-    // are reported only while drawn).
+    // are reported only while drawn), w: flat (0 the 3D map, 1 the 2D map).
     params: vec4<f32>,
+    // x: scale of the 2D class lifts.
+    view_mode: vec4<f32>,
 };
 
 struct Draw {
-    // xyz: batch origin minus camera eye, cells.
+    // xyz: batch origin minus camera eye, cells. w: 1 for a plate draw.
     offset: vec4<f32>,
 };
 
@@ -31,6 +33,10 @@ struct Draw {
 const FACE_TOP: u32 = 1u;
 const FACE_EAVE: u32 = 2u;
 const HALL_ROOF_RISE: f32 = 0.25;
+// The 2D map's class lifts (#115), as in `scene.wgsl`.
+const FLAT_LIFT_PLATE: f32 = 0.05;
+const FLAT_LIFT_BLOCK: f32 = 0.1;
+const FLAT_LIFT_BUILDING: f32 = 0.15;
 const SHAPE_HALL: u32 = 2u;
 const SHAPE_TILE: u32 = 3u;
 const SHAPE_SLAB: u32 = 5u;
@@ -65,13 +71,15 @@ fn vs_pick_building(v: BuildingIn) -> PickOut {
     let blend = globals.params.x;
     let inset = v.footprint * globals.params.y;
     let side = v.footprint - 2.0 * inset;
-    let height = mix(v.height_a, v.height_b, blend);
-    let rise = min(HALL_ROOF_RISE * side, 0.5 * height);
-    var z = v.position.z * height;
+    let flat = globals.params.w;
+    let drawn = mix(v.height_a, v.height_b, blend) * (1.0 - flat);
+    let rise = min(HALL_ROOF_RISE * side, 0.5 * drawn);
+    var z = v.position.z * drawn;
     if ((v.face & FACE_EAVE) != 0u) {
         z -= rise;
     }
-    let local = vec3<f32>(v.local_xy + vec2<f32>(inset) + v.position.xy * side, z);
+    let lift = FLAT_LIFT_BUILDING * globals.view_mode.x * flat;
+    let local = vec3<f32>(v.local_xy + vec2<f32>(inset) + v.position.xy * side, z + lift);
     let shape = v.flags & 7u;
     var out: PickOut;
     out.clip = globals.view_proj * vec4<f32>(local + draw.offset.xyz, 1.0);
@@ -82,9 +90,9 @@ fn vs_pick_building(v: BuildingIn) -> PickOut {
         strip = 0u;
     }
     out.strip = strip;
-    var eave = height;
+    var eave = drawn;
     if (shape == SHAPE_HALL) {
-        eave = height - rise;
+        eave = drawn - rise;
     }
     out.facade = z / max(eave, 1e-6);
     return out;
@@ -104,8 +112,14 @@ struct BlockIn {
 
 @vertex
 fn vs_pick_block(v: BlockIn) -> PickOut {
+    let flat = globals.params.w;
     let height = mix(v.height_a, v.height_b, globals.params.x);
-    let local = vec3<f32>(v.local_xy + v.position.xy * v.size, v.position.z * height);
+    var lift = FLAT_LIFT_BLOCK;
+    if (draw.offset.w > 0.5) {
+        lift = FLAT_LIFT_PLATE;
+    }
+    let z = v.position.z * height * (1.0 - flat) + lift * globals.view_mode.x * flat;
+    let local = vec3<f32>(v.local_xy + v.position.xy * v.size, z);
     var out: PickOut;
     out.clip = globals.view_proj * vec4<f32>(local + draw.offset.xyz, 1.0);
     out.id = v.id;

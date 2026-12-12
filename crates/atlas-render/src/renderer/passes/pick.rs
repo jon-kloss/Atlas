@@ -99,6 +99,7 @@ pub fn pick_matrix(px: (u32, u32), viewport: DVec2) -> Mat4 {
 struct PickGlobals {
     view_proj: [[f32; 4]; 4],
     params: [f32; 4],
+    view_mode: [f32; 4],
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -134,7 +135,9 @@ impl Slot {
     }
 }
 
-/// A request waiting for a free slot.
+/// A request, with the lens blend, floors factor and flatness of the
+/// renderer when it was asked, so a request that waits for a slot is drawn
+/// as the frame it was asked over looked.
 struct Job {
     camera: MapCamera,
     px: (u32, u32),
@@ -142,6 +145,9 @@ struct Job {
     mode: PickMode,
     seq: u64,
     batches: Vec<BuildingBatch>,
+    lens_blend: f32,
+    floors_factor: f32,
+    flat: f32,
 }
 
 pub(in crate::renderer) struct PickPass {
@@ -166,8 +172,10 @@ pub(in crate::renderer) struct PickPass {
     /// Results known without the GPU (a pixel off the target).
     ready: Vec<(u64, PickMode, u64, RawPick)>,
     next_seq: u64,
-    /// Draws submitted since the last frame took the count.
-    draws_since_frame: u32,
+    /// Picks drawn since the last frame took the count, and the most draws
+    /// any of them took.
+    picks_since_frame: u32,
+    max_draws_since_frame: u32,
 }
 
 impl PickPass {
@@ -415,7 +423,8 @@ impl PickPass {
             hover: None,
             ready: Vec::new(),
             next_seq: 0,
-            draws_since_frame: 0,
+            picks_since_frame: 0,
+            max_draws_since_frame: 0,
         }
     }
 
@@ -464,6 +473,9 @@ impl Renderer {
             return;
         }
         let job = Job {
+            lens_blend: self.lens_blend,
+            floors_factor: self.floors_factor,
+            flat: self.flat,
             camera: *camera,
             px,
             token,
@@ -534,12 +546,29 @@ impl Renderer {
         self.pick.as_ref().is_some_and(PickPass::pending)
     }
 
-    /// Draws the pick pass submitted since the last frame took the count,
-    /// which [`FrameStats::pick_draw_calls`](crate::FrameStats) reports.
-    pub(in crate::renderer) fn take_pick_draws(&mut self) -> u32 {
-        self.pick
-            .as_mut()
-            .map_or(0, |p| std::mem::take(&mut p.draws_since_frame))
+    /// Picks drawn since the last frame took the count, and the most draws
+    /// one of them took ([`FrameStats::picks`](crate::FrameStats),
+    /// [`FrameStats::pick_draw_calls`](crate::FrameStats)).
+    pub(in crate::renderer) fn take_pick_draws(&mut self) -> (u32, u32) {
+        self.pick.as_mut().map_or((0, 0), |p| {
+            (
+                std::mem::take(&mut p.picks_since_frame),
+                std::mem::take(&mut p.max_draws_since_frame),
+            )
+        })
+    }
+
+    /// Drops the requests still waiting for a read-back slot and returns
+    /// their tokens; requests already drawn are kept. For a caller whose
+    /// buffers are about to change under them (a new scene version).
+    pub fn drop_queued_picks(&mut self) -> Vec<u64> {
+        let Some(pass) = self.pick.as_mut() else {
+            return Vec::new();
+        };
+        let mut jobs: Vec<Job> = pass.clicks.drain(..).collect();
+        jobs.extend(pass.hover.take());
+        jobs.sort_by_key(|j| j.seq);
+        jobs.into_iter().map(|j| j.token).collect()
     }
 
     /// Moves waiting requests into free slots: clicks first, then the hover.
@@ -568,7 +597,13 @@ impl Renderer {
         let (view_proj, eye) = job.camera.view_proj_relative();
         let globals = PickGlobals {
             view_proj: (pick_matrix(job.px, job.camera.viewport) * view_proj).to_cols_array_2d(),
-            params: [self.lens_blend, PLOT_INSET, self.floors_factor, 0.0],
+            params: [job.lens_blend, PLOT_INSET, job.floors_factor, job.flat],
+            view_mode: [
+                crate::renderer::passes::scene::lift_scale(&job.camera),
+                0.0,
+                0.0,
+                0.0,
+            ],
         };
         self.queue
             .write_buffer(&pass.globals_buffer, 0, bytemuck::bytes_of(&globals));
@@ -598,10 +633,11 @@ impl Renderer {
             .collect();
         let stride = pass.draw_stride as usize;
         let mut scratch = vec![0u8; stride * PICK_MAX_DRAWS as usize];
-        for (i, (b, _)) in drawn.iter().enumerate() {
+        for (i, (b, entry)) in drawn.iter().enumerate() {
             let rel = camera_relative(b.origin, eye);
+            let plate = entry.kind == BufferKind::Blocks(crate::BlockRole::Plate);
             let u = DrawUniform {
-                offset: [rel.x, rel.y, rel.z, 0.0],
+                offset: [rel.x, rel.y, rel.z, f32::from(u8::from(plate))],
             };
             scratch[i * stride..i * stride + size_of::<DrawUniform>()]
                 .copy_from_slice(bytemuck::bytes_of(&u));
@@ -681,7 +717,8 @@ impl Renderer {
             },
         );
         self.queue.submit([encoder.finish()]);
-        pass.draws_since_frame += drawn.len() as u32;
+        pass.picks_since_frame += 1;
+        pass.max_draws_since_frame = pass.max_draws_since_frame.max(drawn.len() as u32);
         s.token = job.token;
         s.mode = job.mode;
         s.seq = job.seq;

@@ -8,7 +8,7 @@ use glam::DVec3;
 
 use super::Renderer;
 use super::buffers::{BufferId, lookup};
-use super::passes::scene::Drawn;
+use super::passes::scene::{Animated, Drawn};
 use super::passes::text::TextPass;
 use super::target::{AcquiredSurface, PresentFrame};
 use crate::camera::MapCamera;
@@ -70,10 +70,14 @@ pub struct FrameStats {
     pub draw_calls: u32,
     /// Of `draw_calls`, the text pass's: one per font page with glyphs.
     pub text_draw_calls: u32,
-    /// Of `draw_calls`, the pick pass's (#109): draws of the picks
-    /// submitted since the previous frame, at most
-    /// [`PICK_MAX_DRAWS`](crate::PICK_MAX_DRAWS) each.
+    /// Of `draw_calls`, the pick pass's (#109): the most draws one pick
+    /// submitted since the previous frame took, at most
+    /// [`PICK_MAX_DRAWS`](crate::PICK_MAX_DRAWS), the room selection keeps
+    /// back. Every pick is its own small submission between frames, so a
+    /// frame's budget holds one pick; `picks` says how many there were.
     pub pick_draw_calls: u32,
+    /// Picks drawn since the previous frame (#109).
+    pub picks: u32,
     /// Glyph quads drawn. Not building instances: they do not count against
     /// the 4,000-instance cap.
     pub glyphs: u32,
@@ -234,8 +238,12 @@ impl Renderer {
             &self.queue,
             view_proj,
             camera.distance,
-            self.lens_blend,
-            self.floors_factor,
+            Animated {
+                lens_blend: self.lens_blend,
+                floors_factor: self.floors_factor,
+                flat: self.flat,
+                lift_scale: super::passes::scene::lift_scale(camera),
+            },
             self.encode_srgb,
             &self.theme,
             self.highlight,
@@ -310,7 +318,7 @@ impl Renderer {
                 text.draw(&mut pass, &mut stats);
             }
         }
-        stats.pick_draw_calls = self.take_pick_draws();
+        (stats.picks, stats.pick_draw_calls) = self.take_pick_draws();
         stats.draw_calls += stats.pick_draw_calls;
         let frame = self.frames_drawn;
         self.frames_drawn += 1;

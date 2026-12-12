@@ -14,6 +14,7 @@
 use std::sync::Arc;
 
 use atlas_scene::pick::{self, NodeId, PickKind};
+use atlas_scene::record;
 use atlas_scene::{BatchKind, BlockRecord, Rep, SceneBatch, SceneData, Selection, Shape};
 use glam::{DVec2, DVec3};
 
@@ -78,82 +79,143 @@ impl PickResult {
     }
 }
 
-/// The batches of `selection` a ray from `eye` along `dir` (world cells)
-/// can hit: one per array and anchor of each tile whose bounds the ray
-/// crosses, nearest tile first, neighbouring ranges of one array merged,
-/// at most `max_draws`. Plates are left out.
+/// Height added above every box the ray is tested against, cells: covers
+/// the 2D map's class lifts and float rounding, so the test only ever errs
+/// towards drawing more.
+const BOX_MARGIN: f64 = 2.0;
+
+/// The batches of `selection` a ray from `eye` along `dir` (world cells;
+/// [`MapCamera::screen_ray_from`] gives both, also for the 2D map) can hit,
+/// at most `max_draws`, nearest first.
+///
+/// Every instance of the tiles whose bounds the ray crosses is tested on
+/// the CPU as a box: its plot (or block rectangle) from the ground to
+/// `height(kind, index)` (the tallest height it is drawn at, both lens
+/// slots) plus a margin. Per tile and array one batch covers the instances
+/// hit; batches are ordered by their nearest hit, neighbouring ranges of
+/// one array merged. The GPU then settles which of them is in front and
+/// where exactly. Plates are left out.
 #[must_use]
 pub fn pick_batches(
     data: &SceneData,
     selection: &Selection,
     eye: DVec3,
     dir: DVec3,
+    height: &dyn Fn(BatchKind, u32) -> f32,
     max_draws: usize,
 ) -> Vec<SceneBatch> {
-    let mut hits: Vec<(f64, u32, Rep)> = selection
-        .cut
-        .iter()
-        .filter_map(|&(node, rep)| {
-            let b = data.nodes.get(node as usize)?.bounds;
-            ray_box(eye, dir, b.min, b.max).map(|t| (t, node, rep))
-        })
-        .collect();
-    hits.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-
-    let mut out: Vec<SceneBatch> = Vec::new();
-    let mut add = |kind: BatchKind, node: u32, range: atlas_scene::Span| -> bool {
-        if range.is_empty() {
-            return true;
+    // (nearest hit, kind, origin, range of the instances hit)
+    let mut found: Vec<(f64, BatchKind, [f64; 3], atlas_scene::Span)> = Vec::new();
+    let mut scan = |kind: BatchKind, node: u32, span: atlas_scene::Span| {
+        if span.is_empty() {
+            return;
         }
         let origin = data.anchor_origin(node);
+        let mut near = f64::INFINITY;
+        let (mut lo, mut hi) = (u32::MAX, 0u32);
+        for i in span.start..span.end {
+            let (xy, size) = match kind {
+                BatchKind::Buildings(shape) => {
+                    let r = &data.buildings[shape.index()][i as usize];
+                    (r.local_xy, [r.footprint; 2])
+                }
+                BatchKind::ModuleBlocks => {
+                    let r = &data.module_blocks[i as usize];
+                    (r.local_xy, r.size)
+                }
+                BatchKind::DistrictBlocks => {
+                    let r = &data.district_blocks[i as usize];
+                    (r.local_xy, r.size)
+                }
+                BatchKind::RegionBlocks => {
+                    let r = &data.region_blocks[i as usize];
+                    (r.local_xy, r.size)
+                }
+                _ => continue,
+            };
+            let x0 = origin[0] + f64::from(xy[0]);
+            let y0 = origin[1] + f64::from(xy[1]);
+            let top = f64::from(height(kind, i).max(0.0)) + BOX_MARGIN;
+            if let Some(t) = ray_box(
+                eye,
+                dir,
+                [x0, y0, 0.0],
+                [x0 + f64::from(size[0]), y0 + f64::from(size[1]), top],
+            ) {
+                near = near.min(t);
+                lo = lo.min(i);
+                hi = hi.max(i + 1);
+            }
+        }
+        if lo < hi {
+            found.push((near, kind, origin, atlas_scene::Span::new(lo, hi)));
+        }
+    };
+    for &(node, rep) in &selection.cut {
+        let Some(b) = data.nodes.get(node as usize).map(|n| n.bounds) else {
+            continue;
+        };
+        if ray_box(eye, dir, b.min, b.max).is_none() {
+            continue;
+        }
+        match rep {
+            Rep::Buildings => {
+                for shape in Shape::ALL {
+                    scan(
+                        BatchKind::Buildings(shape),
+                        node,
+                        data.shape_span(node, shape),
+                    );
+                }
+            }
+            Rep::Modules => scan(BatchKind::ModuleBlocks, node, data.span(node, rep)),
+            Rep::Districts => scan(BatchKind::DistrictBlocks, node, data.span(node, rep)),
+            Rep::Regions => scan(BatchKind::RegionBlocks, node, data.span(node, rep)),
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut out: Vec<SceneBatch> = Vec::new();
+    'found: for (_, kind, origin, range) in found {
         for b in &mut out {
             if b.kind == kind && b.origin == origin {
                 if b.range.end == range.start {
                     b.range.end = range.end;
-                    return true;
+                    continue 'found;
                 }
                 if range.end == b.range.start {
                     b.range.start = range.start;
-                    return true;
+                    continue 'found;
                 }
             }
         }
         if out.len() >= max_draws {
-            return false;
+            break;
         }
         out.push(SceneBatch {
             kind,
             origin,
             range,
         });
-        true
-    };
-    'tiles: for (_, node, rep) in hits {
-        match rep {
-            Rep::Buildings => {
-                for shape in Shape::ALL {
-                    if !add(
-                        BatchKind::Buildings(shape),
-                        node,
-                        data.shape_span(node, shape),
-                    ) {
-                        break 'tiles;
-                    }
-                }
-            }
-            Rep::Modules | Rep::Districts | Rep::Regions => {
-                let kind = match rep {
-                    Rep::Modules => BatchKind::ModuleBlocks,
-                    Rep::Districts => BatchKind::DistrictBlocks,
-                    _ => BatchKind::RegionBlocks,
-                };
-                if !add(kind, node, data.span(node, rep)) {
-                    break 'tiles;
-                }
-            }
-        }
     }
     out
+}
+
+/// The tallest height record `index` of `kind` is drawn at, from the
+/// scene data (the city's own heights, no lens): for callers of
+/// [`pick_batches`] without the GPU arrays at hand.
+#[must_use]
+pub fn scene_height(data: &SceneData, kind: BatchKind, index: u32) -> f32 {
+    let i = index as usize;
+    match kind {
+        BatchKind::Buildings(shape) => data.buildings[shape.index()]
+            .get(i)
+            .map_or(0.0, |r| r.height.max(atlas_scene::LENS_MAX_HEIGHT)),
+        BatchKind::ModuleBlocks => data.module_blocks.get(i).map_or(0.0, |r| r.height),
+        BatchKind::DistrictBlocks => data.district_blocks.get(i).map_or(0.0, |r| r.height),
+        BatchKind::RegionBlocks => data.region_blocks.get(i).map_or(0.0, |r| r.height),
+        _ => 0.0,
+    }
 }
 
 /// Entry distance (in units of `dir`) of the ray into the box, if it
@@ -225,6 +287,7 @@ struct Deferred {
 /// A pick in the renderer, with what resolves it.
 struct InFlight {
     id: u64,
+    px: (u32, u32),
     token: u64,
     mode: PickMode,
     data: Arc<SceneData>,
@@ -253,7 +316,8 @@ impl MapRenderer {
     /// The answer comes from [`MapRenderer::picked`] with `token`, one or
     /// two loop turns later, and names what the last drawn frame showed.
     /// Asked before a frame of the current scene version was drawn, it is
-    /// drawn after the next frame. Hover requests coalesce: only the newest
+    /// drawn after the next frame, and [`MapRenderer::needs_frame`] asks
+    /// for that frame. Hover requests coalesce: only the newest
     /// is answered. Clicks are never dropped. Never waits for the GPU.
     pub fn pick(&mut self, px: (u32, u32), mode: PickMode, token: u64) {
         let current = matches!(self.picks.drawn, Some((_, v)) if v == self.version)
@@ -293,10 +357,10 @@ impl MapRenderer {
     }
 
     /// Whether a pick waits, is in flight or has a result not taken. It
-    /// counts as activity for the idle rule but needs no visible frame:
-    /// keep calling [`MapRenderer::picked`] (a pick waiting for a frame of
-    /// a new scene version is drawn with that frame, which the new version
-    /// asks for anyway).
+    /// counts as activity for the idle rule: keep calling
+    /// [`MapRenderer::picked`]. A pick in flight needs no visible frame; a
+    /// pick waiting for a frame of a new scene version makes
+    /// [`MapRenderer::needs_frame`] true until that frame is drawn.
     #[must_use]
     pub fn picks_pending(&self) -> bool {
         !self.picks.ready.is_empty()
@@ -307,7 +371,9 @@ impl MapRenderer {
 
     /// Draws `pick` (the selected item) in the theme's accent colour from
     /// the next frame on; `None` or [`PickResult::Ground`] clears it. Mark
-    /// the view dirty so a frame is drawn.
+    /// the view dirty so a frame is drawn. A new scene snapshot keeps it on
+    /// the same node, or clears it when the node is gone or the scene has
+    /// no node ids.
     pub fn set_selection(&mut self, pick: Option<PickResult>) {
         self.picks.selected = pick.map_or(0, |p| p.word());
         self.renderer
@@ -322,6 +388,11 @@ impl MapRenderer {
             .set_highlight(self.picks.hover, self.picks.selected);
     }
 
+    /// A pick waits for the next drawn frame.
+    pub(super) fn picks_want_frame(&self) -> bool {
+        !self.picks.deferred.is_empty()
+    }
+
     /// After a frame was drawn through `camera`: remembers it and draws the
     /// picks that waited for it.
     pub(super) fn picks_after_frame(&mut self, camera: &MapCamera) {
@@ -331,9 +402,69 @@ impl MapRenderer {
         }
     }
 
-    /// Forgets the drawn frame (the scene was cleared).
+    /// After a batch was applied: picks still queued in the renderer would
+    /// be drawn from the new buffers but resolved through the old snapshot,
+    /// so they go back to wait for the next frame. A new snapshot moves the
+    /// highlight to the same nodes in it (pick indexes may have shifted),
+    /// or clears it where the node is gone or unknown.
+    pub(super) fn picks_after_apply(&mut self, old: Option<Arc<SceneData>>) {
+        for id in self.renderer.drop_queued_picks() {
+            if let Some(at) = self.picks.in_flight.iter().position(|p| p.id == id) {
+                let f = self.picks.in_flight.remove(at);
+                self.picks.deferred.push(Deferred {
+                    px: f.px,
+                    mode: f.mode,
+                    token: f.token,
+                });
+            }
+        }
+        let new = self.snapshot.as_ref().map(|s| s.data.clone());
+        let same = match (&old, &new) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.pick_nodes == b.pick_nodes,
+            (None, None) => true,
+            _ => false,
+        };
+        if same || (self.picks.hover == 0 && self.picks.selected == 0) {
+            return;
+        }
+        let remap = |word: u32| -> u32 {
+            let (Some(old), Some(new)) = (&old, &new) else {
+                return 0;
+            };
+            let Some((kind, index)) = pick::split(word) else {
+                return 0;
+            };
+            let Some(node) = old.pick_nodes.node(kind, index) else {
+                return 0;
+            };
+            let table = match kind {
+                PickKind::File => &new.pick_nodes.files,
+                PickKind::Module => &new.pick_nodes.modules,
+                PickKind::District => &new.pick_nodes.districts,
+                PickKind::Region => &new.pick_nodes.regions,
+            };
+            table
+                .iter()
+                .position(|&n| n == node)
+                .and_then(|i| pick::try_word(kind, i as u32))
+                .unwrap_or(0)
+        };
+        self.picks.hover = remap(self.picks.hover);
+        self.picks.selected = remap(self.picks.selected);
+        self.renderer
+            .set_highlight(self.picks.hover, self.picks.selected);
+    }
+
+    /// Forgets the drawn frame and the highlight (the scene was cleared).
     pub(super) fn picks_clear(&mut self) {
         self.picks.drawn = None;
+        self.picks.hover = 0;
+        self.picks.selected = 0;
+        self.renderer.set_highlight(0, 0);
+        for f in std::mem::take(&mut self.picks.in_flight) {
+            self.picks.ready.push((f.token, PickResult::Ground));
+        }
+        let _ = self.renderer.drop_queued_picks();
         let deferred = std::mem::take(&mut self.picks.deferred);
         self.picks
             .ready
@@ -347,17 +478,39 @@ impl MapRenderer {
             self.picks.ready.push((token, PickResult::Ground));
             return;
         };
+        if f64::from(px.0) >= camera.viewport.x || f64::from(px.1) >= camera.viewport.y {
+            // Off the map: nothing, whatever the ray would meet.
+            self.picks.ready.push((token, PickResult::Ground));
+            return;
+        }
         let data = snapshot.data.clone();
-        let eye = camera.eye();
-        let dir = camera.screen_ray(DVec2::new(f64::from(px.0) + 0.5, f64::from(px.1) + 0.5));
+        let (eye, dir) =
+            camera.screen_ray_from(DVec2::new(f64::from(px.0) + 0.5, f64::from(px.1) + 0.5));
         let plate = if dir.z < -1e-12 {
             let g = eye + dir * (-eye.z / dir.z);
             plate_under(&data, sel, g.truncate())
         } else {
             0
         };
+        // The heights the GPU arrays hold now (the lens sets), tallest slot.
+        let arrays = &self.arrays;
+        let height = |kind: BatchKind, i: u32| -> f32 {
+            let array = array_of(kind);
+            let (a, b) = match kind {
+                BatchKind::Buildings(_) => (record::building::HEIGHT_A, record::building::HEIGHT_B),
+                _ => (record::block::HEIGHT_A, record::block::HEIGHT_B),
+            };
+            let at = i as usize * array.record_bytes();
+            let bytes = &arrays[array.index()].bytes;
+            let f = |o: usize| {
+                bytes
+                    .get(at + o..at + o + 4)
+                    .map_or(0.0, |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            };
+            f(a).max(f(b))
+        };
         let batches: Vec<BuildingBatch> =
-            pick_batches(&data, sel, eye, dir, PICK_MAX_DRAWS as usize)
+            pick_batches(&data, sel, eye, dir, &height, PICK_MAX_DRAWS as usize)
                 .into_iter()
                 .filter_map(|b| {
                     let buffer = self.arrays[array_of(b.kind).index()].id?;
@@ -380,6 +533,7 @@ impl MapRenderer {
         }
         self.picks.in_flight.push(InFlight {
             id,
+            px,
             token,
             mode,
             data,

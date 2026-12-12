@@ -10,6 +10,8 @@ pub mod config;
 pub mod kinds;
 pub mod rules;
 pub mod scan;
+pub mod tree;
+pub mod units;
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
@@ -24,6 +26,8 @@ pub use classify::KindOverrides;
 pub use config::{ConfigProblem, Severity, load_config};
 pub use rules::WalkRules;
 pub use scan::ContentScan;
+pub use tree::{Module, Parent, Tree, build_tree};
+pub use units::{ManifestKind, Unit, discover_units};
 
 #[derive(Clone, Debug)]
 pub struct WalkOptions {

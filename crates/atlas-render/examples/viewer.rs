@@ -16,7 +16,8 @@
 //! click to fit everything (zoom stays between street level and twice the
 //! fit distance), L to switch lens (Size: a height ramp; then Structure:
 //! unit colours; and back), T to switch theme (Night, then Blueprint, and
-//! back; #108), Esc to quit. The city is built by the scene
+//! back; #108), 2 to switch between the 3D and the flat 2D map (#115), Esc
+//! to quit. The city is built by the scene
 //! worker and drawn through [`MapRenderer`]; a lens switch is a worker
 //! message whose diffs the map applies between frames (#106).
 //! Buildings carry seeded stand-in symbols, so their facades show floors
@@ -33,7 +34,7 @@
 //! while nothing moves (SDD 18.5): a frame is drawn only when input changed
 //! the view or an animation of the clock ([`Animations`]) still runs, at most
 //! at the `--frame-cap` rate ([`FramePacer`]). The lens switch is a 400 ms
-//! tween, or a cut with `--reduced-motion`.
+//! tween and the 2D switch a 300 ms one, or cuts with `--reduced-motion`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -41,8 +42,9 @@ use std::time::{Duration, Instant};
 use atlas_render::synthetic::{synthetic_floors, synthetic_scene};
 use atlas_render::viewer::{USAGE, ViewerArgs, ZoomLimits, parse_args};
 use atlas_render::{
-    FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, MonotonicClock,
-    PhysicalSize, PickMode, PickResult, PresentModePref, RenderTarget, Renderer, RendererOptions,
+    FrameCap, FramePacer, FrameSkip, FrameStats, MapCamera, MapRenderer, ModeSwitch,
+    MonotonicClock, PhysicalSize, PickMode, PickResult, PresentModePref, RenderTarget, Renderer,
+    RendererOptions,
 };
 use atlas_scene::{LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneWorker, ZoomLevel};
 use glam::DVec2;
@@ -69,6 +71,8 @@ struct State {
     /// The lens shown, `None` for the city's own heights and unit colours.
     shown_lens: Option<LensId>,
     camera: MapCamera,
+    /// 3D or 2D, and the switch between them.
+    mode: ModeSwitch,
     bounds: (DVec2, DVec2),
     limits: ZoomLimits,
     cursor: DVec2,
@@ -80,6 +84,8 @@ struct State {
     selected: Option<PickResult>,
     hovered: Option<PickResult>,
     next_pick: u64,
+    /// Hover answers to tokens below this came before the cursor left.
+    hover_cutoff: u64,
     modifiers: ModifiersState,
     last_stats: Option<FrameStats>,
     last_zoom: Option<ZoomLevel>,
@@ -102,7 +108,11 @@ impl State {
     /// Asks what lies under the cursor (#109). Tokens: even for hovers, odd
     /// for clicks.
     fn pick(&mut self, mode: PickMode) {
-        let px = (self.cursor.x.max(0.0) as u32, self.cursor.y.max(0.0) as u32);
+        // Off the window (a drag released outside it): nothing to pick.
+        if self.cursor.x < 0.0 || self.cursor.y < 0.0 {
+            return;
+        }
+        let px = (self.cursor.x as u32, self.cursor.y as u32);
         self.next_pick += 1;
         let token = self.next_pick * 2 + u64::from(mode == PickMode::Click);
         self.map.pick(px, mode, token);
@@ -117,6 +127,8 @@ impl State {
                 self.selected = item;
                 self.map.set_selection(item);
                 self.last_title = Instant::now() - TITLE_EVERY;
+            } else if token < self.hover_cutoff {
+                continue;
             } else if self.hovered != item {
                 self.hovered = item;
                 self.map.set_hover(item);
@@ -169,6 +181,12 @@ impl State {
                     self.send(SceneMsg::Lens(lens));
                 }
                 "t" | "T" => self.toggle_theme(),
+                "2" => {
+                    let now = self.clock.now_ms();
+                    self.mode
+                        .toggle(&mut self.camera, self.map.animations_mut(), now);
+                    println!("map: {}", if self.mode.is_2d() { "2D" } else { "3D" });
+                }
                 _ => return false,
             },
             _ => return false,
@@ -249,6 +267,8 @@ impl State {
             return;
         }
         self.wake_at = None;
+        self.mode
+            .update(&mut self.camera, self.map.animations(), now);
         let select_ms = self.map.prepare(&self.camera);
         self.window.pre_present_notify();
         let map_stats = self.map.draw(&self.camera, now);
@@ -378,6 +398,7 @@ impl ApplicationHandler for App {
             next_lens: LensId::Size,
             shown_lens: None,
             camera,
+            mode: ModeSwitch::new(),
             bounds,
             limits,
             cursor: DVec2::ZERO,
@@ -387,6 +408,7 @@ impl ApplicationHandler for App {
             selected: None,
             hovered: None,
             next_pick: 0,
+            hover_cutoff: 0,
             modifiers: ModifiersState::empty(),
             last_stats: None,
             last_zoom: None,
@@ -431,6 +453,14 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(m) => {
                 state.modifiers = m.state();
                 false
+            }
+            WindowEvent::CursorLeft { .. } => {
+                // Nothing is hovered once the cursor left the map.
+                state.next_pick += 1;
+                state.hover_cutoff = state.next_pick * 2;
+                state.hovered = None;
+                state.map.set_hover(None);
+                true
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let now = DVec2::new(position.x, position.y);
@@ -502,28 +532,34 @@ impl ApplicationHandler for App {
         let Some(state) = self.state.as_mut() else {
             return;
         };
-        // A pick in flight needs polls, not frames: come back shortly.
         state.take_picks();
-        if state.map.picks_pending() {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(2),
-            ));
-            return;
-        }
-        let Some(at) = state.wake_at else {
-            event_loop.set_control_flow(ControlFlow::Wait);
-            return;
-        };
-        let left_ms = at - state.clock.now_ms();
-        if left_ms <= 0.0 {
-            state.wake_at = None;
+        let now = state.clock.now_ms();
+        // A pick waiting for a frame of a new scene version asks for it.
+        if state.wake_at.is_none() && state.map.needs_frame(now, false) {
             state.window.request_redraw();
-            event_loop.set_control_flow(ControlFlow::Wait);
-        } else {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_secs_f64(left_ms / 1e3),
-            ));
         }
+        // A pick in flight needs polls, not frames: come back shortly.
+        let poll_at = state
+            .map
+            .picks_pending()
+            .then(|| Instant::now() + Duration::from_millis(2));
+        // The frame the cap held back.
+        let frame_at = state.wake_at.and_then(|at| {
+            let left_ms = at - now;
+            if left_ms <= 0.0 {
+                state.wake_at = None;
+                state.window.request_redraw();
+                None
+            } else {
+                Some(Instant::now() + Duration::from_secs_f64(left_ms / 1e3))
+            }
+        });
+        let flow = match (poll_at, frame_at) {
+            (Some(a), Some(b)) => ControlFlow::WaitUntil(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => ControlFlow::WaitUntil(a),
+            (None, None) => ControlFlow::Wait,
+        };
+        event_loop.set_control_flow(flow);
     }
 }
 
