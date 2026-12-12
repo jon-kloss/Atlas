@@ -13,16 +13,17 @@ mod common;
 
 use std::sync::Arc;
 
-use atlas_layout::TileTree;
+use std::collections::BTreeMap;
+
 use atlas_render::synthetic::{LEAF_CELLS, synthetic_scene, synthetic_source};
 use atlas_render::{
     BlockInstance, BlockRole, BuildingBatch, BuildingInstance, MapCamera, MapRenderer,
     PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions, Shape, view_of,
 };
 use atlas_scene::{
-    ApplyError, ArrayId, BatchKind, BlockRecord, Caps, DiffBatch, LensColour, LensId, LensInput,
-    LodParams, SceneData, SceneDiff, SceneInput, SceneModel, SceneMsg, Selection, ZoomLevel,
-    select,
+    ApplyError, ArrayId, ArrayKind, BatchKind, BlockRecord, Caps, DiffBatch, LensColour, LensId,
+    LensInput, LodParams, SceneData, SceneDiff, SceneInput, SceneModel, SceneMsg, Selection,
+    TOP_CHUNK, ZoomLevel, select,
 };
 use glam::{DVec2, DVec3};
 
@@ -77,7 +78,7 @@ fn three_cameras(extent: (u32, u32)) -> [MapCamera; 3] {
 /// directly and uploaded record by record, one buffer per array.
 struct M0 {
     scene: SceneData,
-    buffers: [atlas_render::BufferId; atlas_scene::ARRAY_COUNT],
+    buffers: BTreeMap<ArrayId, atlas_render::BufferId>,
 }
 
 fn blocks(records: &[BlockRecord]) -> Vec<BlockInstance> {
@@ -95,49 +96,62 @@ fn blocks(records: &[BlockRecord]) -> Vec<BlockInstance> {
         .collect()
 }
 
+/// The block records of a block or plate array of `scene`.
+fn block_records(scene: &SceneData, a: ArrayId) -> Vec<BlockRecord> {
+    let kind = match a.kind {
+        ArrayKind::ModuleBlocks => 0,
+        ArrayKind::DistrictBlocks => 1,
+        ArrayKind::RegionBlocks => 2,
+        ArrayKind::DistrictPlates => return scene.district_plates.clone(),
+        ArrayKind::ModulePlates => return scene.module_plates.clone(),
+        ArrayKind::RegionPlates => return scene.region_plates.clone(),
+        ArrayKind::Buildings(_) => return Vec::new(),
+    };
+    if a.chunk == TOP_CHUNK {
+        return scene.top.records(kind).to_vec();
+    }
+    let c = &scene.chunks[scene.chunk_index(a.chunk).unwrap()];
+    [&c.module_blocks, &c.district_blocks, &c.region_blocks][kind].clone()
+}
+
 impl M0 {
     fn upload(renderer: &mut Renderer, scene: SceneData) -> M0 {
-        let buildings = scene.buildings.each_ref().map(|records| {
-            let instances: Vec<BuildingInstance> = records
-                .iter()
-                .map(|b| BuildingInstance {
-                    local_xy: b.local_xy,
-                    footprint: b.footprint,
-                    height_a: b.height,
-                    height_b: b.height,
-                    color_a: b.color,
-                    color_b: b.color,
-                    flags: BuildingInstance::flags_for(
-                        Shape::from_u8(b.shape).unwrap(),
-                        (b.flags & 0xFF) as u8,
-                    ),
-                    strip: 0,
-                    id: b.file + 1,
-                })
-                .collect();
-            renderer.upload_instances(&instances)
-        });
-        let buffers = std::array::from_fn(|i| match ArrayId::ALL[i] {
-            ArrayId::Buildings(s) => buildings[s.index()],
-            ArrayId::ModuleBlocks => {
-                renderer.upload_blocks(&blocks(&scene.module_blocks), BlockRole::Merged)
-            }
-            ArrayId::DistrictBlocks => {
-                renderer.upload_blocks(&blocks(&scene.district_blocks), BlockRole::Merged)
-            }
-            ArrayId::DistrictPlates => {
-                renderer.upload_blocks(&blocks(&scene.district_plates), BlockRole::Plate)
-            }
-            ArrayId::ModulePlates => {
-                renderer.upload_blocks(&blocks(&scene.module_plates), BlockRole::Plate)
-            }
-            ArrayId::RegionBlocks => {
-                renderer.upload_blocks(&blocks(&scene.region_blocks), BlockRole::Merged)
-            }
-            ArrayId::RegionPlates => {
-                renderer.upload_blocks(&blocks(&scene.region_plates), BlockRole::Plate)
-            }
-        });
+        let mut buffers = BTreeMap::new();
+        for a in ArrayId::all(&scene) {
+            let id = match a.kind {
+                ArrayKind::Buildings(shape) => {
+                    let c = scene.chunk_index(a.chunk).unwrap() as u32;
+                    let instances: Vec<BuildingInstance> = scene
+                        .buildings(c, shape)
+                        .iter()
+                        .map(|b| BuildingInstance {
+                            local_xy: b.local_xy,
+                            footprint: b.footprint,
+                            height_a: b.height,
+                            height_b: b.height,
+                            color_a: b.color,
+                            color_b: b.color,
+                            flags: BuildingInstance::flags_for(
+                                Shape::from_u8(b.shape).unwrap(),
+                                (b.flags & 0xFF) as u8,
+                            ),
+                            strip: 0,
+                            id: b.file + 1,
+                        })
+                        .collect();
+                    renderer.upload_instances(&instances)
+                }
+                kind => {
+                    let role = if kind.is_plate() {
+                        BlockRole::Plate
+                    } else {
+                        BlockRole::Merged
+                    };
+                    renderer.upload_blocks(&blocks(&block_records(&scene, a)), role)
+                }
+            };
+            buffers.insert(a, id);
+        }
         M0 { scene, buffers }
     }
 
@@ -146,9 +160,9 @@ impl M0 {
             .iter()
             .chain(&sel.batches)
             .map(|b| {
-                let array = ArrayId::from(b.kind);
+                let array = ArrayId::new(b.chunk, ArrayKind::from(b.kind));
                 BuildingBatch {
-                    buffer: self.buffers[array.index()],
+                    buffer: self.buffers[&array],
                     origin: DVec3::from_array(b.origin),
                     instances: b.range.start..b.range.end,
                     shape: match b.kind {
@@ -162,14 +176,11 @@ impl M0 {
 }
 
 fn record_count(data: &SceneData, array: ArrayId) -> usize {
-    match array {
-        ArrayId::Buildings(s) => data.buildings[s.index()].len(),
-        ArrayId::ModuleBlocks => data.module_blocks.len(),
-        ArrayId::DistrictBlocks => data.district_blocks.len(),
-        ArrayId::DistrictPlates => data.district_plates.len(),
-        ArrayId::ModulePlates => data.module_plates.len(),
-        ArrayId::RegionBlocks => data.region_blocks.len(),
-        ArrayId::RegionPlates => data.region_plates.len(),
+    match array.kind {
+        ArrayKind::Buildings(s) => data
+            .chunk_index(array.chunk)
+            .map_or(0, |c| data.buildings(c as u32, s).len()),
+        _ => block_records(data, array).len(),
     }
 }
 
@@ -182,7 +193,7 @@ fn frames_match_the_m0_path_pixel_for_pixel() {
     let (source, _) = synthetic_source(20_000, SEED);
     let extent = source.city.extent;
     let input = SceneInput::new(&source.city, &source.files, source.unit_count);
-    let scene = SceneData::build(&input, TileTree::build(&source.city, LEAF_CELLS));
+    let scene = SceneData::build(&input, LEAF_CELLS);
     let cameras = three_cameras(extent);
 
     // M0: selection by hand, hysteresis carried from frame to frame.
@@ -202,7 +213,7 @@ fn frames_match_the_m0_path_pixel_for_pixel() {
         want.push((renderer.read_pixels().unwrap(), sel.stats));
         previous = Some(sel);
     }
-    for id in m0.buffers {
+    for (_, id) in m0.buffers {
         renderer.remove_instances(id);
     }
 
@@ -246,7 +257,8 @@ fn check_frame(map: &MapRenderer, frame: &atlas_render::MapFrameStats, what: &st
         "{what}"
     );
     let data = &map.snapshot().expect("snapshot").data;
-    for a in ArrayId::ALL {
+    let held: Vec<ArrayId> = map.arrays().collect();
+    for a in ArrayId::all(data).into_iter().chain(held) {
         assert_eq!(map.array_len(a), record_count(data, a), "{what}: {a:?}");
     }
 }
@@ -332,7 +344,8 @@ fn diffs_applied_while_flying_keep_buffers_and_spans_together() {
         let frame = map.draw(cam, now as f64);
         check_frame(&map, &frame, &format!("frame {i}"));
         assert_eq!(frame.version, model.version);
-        for a in ArrayId::ALL {
+        let keys: Vec<ArrayId> = map.arrays().chain(model.arrays.keys().copied()).collect();
+        for a in keys {
             assert!(
                 map.array_bytes(a) == model.bytes(a),
                 "frame {i}: {a:?} differs from the reference consumer"
@@ -358,7 +371,8 @@ fn a_refused_batch_changes_nothing() {
         map.apply(b, 0.0).unwrap();
     }
     let version = map.version();
-    let a = ArrayId::ModuleBlocks;
+    let key = map.snapshot().unwrap().data.chunks[0].key;
+    let a = ArrayId::new(key, ArrayKind::ModuleBlocks);
     let before = map.array_bytes(a).to_vec();
     let rb = a.record_bytes();
     // A replace that fits, then a write past its end: the whole batch goes.
@@ -390,7 +404,7 @@ fn a_refused_batch_changes_nothing() {
         version: version + 1,
         diffs: vec![SceneDiff::LensSet {
             slot: atlas_scene::Slot::B,
-            array: ArrayId::ModulePlates,
+            array: ArrayId::top(ArrayKind::ModulePlates),
             bytes: Arc::from(Vec::new()),
         }],
     };
@@ -431,8 +445,9 @@ fn a_batch_naming_a_replaced_array_is_refused_whole() {
     for b in &built.batches {
         map.apply(b, 0.0).unwrap();
     }
-    let tower = ArrayId::Buildings(Shape::Tower);
-    let blocks = ArrayId::ModuleBlocks;
+    let key = map.snapshot().unwrap().data.chunks[0].key;
+    let tower = ArrayId::new(key, ArrayKind::Buildings(Shape::Tower));
+    let blocks = ArrayId::new(key, ArrayKind::ModuleBlocks);
     let n = map.array_len(tower);
     assert!(n > 10, "{n} towers");
     let (tower_before, blocks_before) = (
