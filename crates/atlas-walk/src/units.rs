@@ -342,7 +342,9 @@ pub fn discover_units_with(
             name,
         });
     }
-    units.sort_by(|a, b| a.root.cmp(&b.root));
+    if !submodule_roots.is_empty() {
+        units.sort_by(|a, b| a.root.cmp(&b.root));
+    }
     units
 }
 

@@ -207,7 +207,10 @@ struct Ctx {
 }
 
 /// How many folder links may be followed one inside another.
-const MAX_LINK_DEPTH: usize = 8;
+///
+/// Kept small because every followed folder is walked and hashed again, so
+/// cross-linked folders cost one walk per ordered path of links.
+const MAX_LINK_DEPTH: usize = 3;
 
 struct Collector {
     local: Local,
@@ -286,7 +289,8 @@ pub fn walk(opts: &WalkOptions) -> WalkResult {
         submodule_roots.extend(l.submodules);
         routed.extend(l.routed);
     }
-    resolve_routed(&mut files, routed, &ctx.overrides);
+    let gone = resolve_routed(&mut files, routed, &ctx.overrides);
+    errors.retain(|e| e.path.as_ref().is_none_or(|p| !gone.contains(p)));
     files.sort_by(|a, b| cmp_path_bytes(&a.rel_path, &b.rel_path));
     apply_gitattributes(&root, &mut files, &overrides, &mut errors);
     vendored_dirs.sort_by(|a, b| cmp_path_bytes(a, b));
@@ -422,9 +426,13 @@ fn target_pruned(rules: &WalkRules, rel: &Path, is_dir: bool) -> bool {
 
 /// Settle the entries reached through links, once every direct file is known:
 /// a link stands only if what it resolves to was walked directly.
-fn resolve_routed(files: &mut Vec<FileEntry>, routed: Vec<Routed>, overrides: &KindOverrides) {
+fn resolve_routed(
+    files: &mut Vec<FileEntry>,
+    routed: Vec<Routed>,
+    overrides: &KindOverrides,
+) -> HashSet<PathBuf> {
     if routed.is_empty() {
-        return;
+        return HashSet::new();
     }
     let routed_rels: HashSet<&Path> = routed.iter().map(|r| r.rel.as_path()).collect();
     let direct: HashSet<PathBuf> = files
@@ -467,7 +475,7 @@ fn resolve_routed(files: &mut Vec<FileEntry>, routed: Vec<Routed>, overrides: &K
         }
     }
     if drop_rel.is_empty() && demote.is_empty() && unlink.is_empty() {
-        return;
+        return HashSet::new();
     }
     files.retain(|f| !drop_rel.contains(&f.rel_path));
     for f in files.iter_mut() {
@@ -478,6 +486,9 @@ fn resolve_routed(files: &mut Vec<FileEntry>, routed: Vec<Routed>, overrides: &K
             f.link_target = None;
         }
     }
+    // Read errors of entries that no longer stand are not reported.
+    drop_rel.extend(demote);
+    drop_rel
 }
 
 fn unfollowed_link(rel: PathBuf, kind: FileKind) -> FileEntry {
@@ -519,7 +530,9 @@ fn visit(
     };
     let root = ctx.root.as_path();
     if ft.is_dir() {
-        remember_vendored(local, root, entry.path(), &ctx.skip_dirs);
+        if chain.is_empty() {
+            remember_vendored(local, root, entry.path(), &ctx.skip_dirs);
+        }
         // A folder with its own `.git` (file or folder) is a submodule or a
         // nested repository. Folders reached through a link are counted at
         // their real place.
@@ -532,7 +545,7 @@ fn visit(
                 .submodules
                 .push(p.strip_prefix(root).unwrap_or(p).to_path_buf());
         }
-        if entry.depth() > 0 {
+        if entry.depth() > 0 && chain.is_empty() {
             local.dirs += 1;
         }
         return;
