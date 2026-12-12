@@ -174,3 +174,18 @@ fn api_commands_list_matches_the_builder() {
     listed.sort_unstable();
     assert_eq!(invoked, listed);
 }
+
+#[test]
+fn a_reload_replaces_the_webviews_channel() {
+    let (app, seen) = app(true);
+    let w = webview(&app, "main");
+    invoke(&w, "subscribe", json!({"channel": "__CHANNEL__:1"})).unwrap();
+    invoke(&w, "subscribe", json!({"channel": "__CHANNEL__:2"})).unwrap();
+    let hub = hub_of(&app);
+    hub.publish(ApiEvent::Hello { seq: 7 });
+    hub.flush();
+    let seen = seen.lock().unwrap();
+    let count = |id: u32| seen.iter().filter(|(c, _, _)| *c == id).count();
+    assert_eq!(count(1), 1, "the old channel got only its hello");
+    assert_eq!(count(2), 2);
+}

@@ -18,7 +18,8 @@ export const commands = {
 	 * it starts from. Events on the channel with `seq` at or below the
 	 * snapshot's are already in it. A `hello` event arrives first; it may
 	 * arrive before this call resolves. Call again with a fresh channel after
-	 * a page reload: a channel serves one call.
+	 * a page reload: a channel serves one call, and the new channel replaces
+	 * this webview's earlier one.
 	 */
 	subscribe: (channel: Channel<Envelope>, options?: InvokeOptions) => typedError<Snapshot, ApiError>(__TAURI_INVOKE("subscribe", { channel }, options)),
 };
@@ -76,9 +77,10 @@ export type ApiEvent =
 { type: "hello"; seq: number };
 
 /**
- *  One event on a webview's stream. `seq` rises by one for each event
- *  published in this run of the app and is never reused; a subscriber sees
- *  its events in `seq` order. `u32` is a safe JavaScript number and does
+ *  One event on a webview's stream. `seq` comes from one counter for the
+ *  whole run of the app and is never reused; a subscriber sees its events in
+ *  rising `seq` order. It can skip numbers (another webview's `hello` takes
+ *  one), so a gap is not a lost event. `u32` is a safe JavaScript number and does
  *  not run out in any real session.
  */
 export type Envelope = {

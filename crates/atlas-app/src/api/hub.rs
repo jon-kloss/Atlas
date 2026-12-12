@@ -30,7 +30,11 @@ impl Sink for Channel<Envelope> {
 
 enum Msg {
     Publish(ApiEvent),
-    Subscribe(Box<dyn Sink>, SyncSender<Result<Snapshot, ApiError>>),
+    Subscribe(
+        String,
+        Box<dyn Sink>,
+        SyncSender<Result<Snapshot, ApiError>>,
+    ),
     Snapshot(SyncSender<Result<Snapshot, ApiError>>),
     Flush(SyncSender<()>),
 }
@@ -60,12 +64,16 @@ impl EventHub {
         let _ = self.tx.send(Msg::Publish(event));
     }
 
-    /// Registers `sink`, sends it [`ApiEvent::Hello`], and returns the
-    /// snapshot it starts from. Every event it receives afterwards has a
-    /// higher `seq` than the snapshot. Blocks until the hub thread answers:
-    /// call it from a blocking context, not from the main thread.
-    pub fn subscribe(&self, sink: impl Sink) -> Result<Snapshot, ApiError> {
-        self.ask(|reply| Msg::Subscribe(Box::new(sink), reply))
+    /// Registers `sink` as the stream of webview `key` (its label), sends
+    /// it [`ApiEvent::Hello`], and returns the snapshot it starts from.
+    /// Every event it receives afterwards has a higher `seq` than the
+    /// snapshot. A webview has one stream: subscribing again (after a page
+    /// reload) replaces its earlier sink. Fails when the hello cannot be
+    /// sent, so the page knows to retry. Blocks until the hub thread
+    /// answers: call it from a blocking context, not from the main thread.
+    pub fn subscribe(&self, key: &str, sink: impl Sink) -> Result<Snapshot, ApiError> {
+        let key = key.to_owned();
+        self.ask(|reply| Msg::Subscribe(key, Box::new(sink), reply))
     }
 
     /// The current snapshot, stamped with the `seq` of the last event
@@ -98,7 +106,7 @@ fn stopped() -> ApiError {
 
 fn run(backend: &dyn Backend, rx: Receiver<Msg>) {
     let mut seq: u32 = 0;
-    let mut sinks: Vec<Box<dyn Sink>> = Vec::new();
+    let mut sinks: Vec<(String, Box<dyn Sink>)> = Vec::new();
     let snapshot = |seq: u32| {
         backend.get_snapshot().map(|mut s| {
             s.seq = seq;
@@ -110,21 +118,28 @@ fn run(backend: &dyn Backend, rx: Receiver<Msg>) {
             Msg::Publish(event) => {
                 seq = seq.wrapping_add(1);
                 let envelope = Envelope { seq, event };
-                sinks.retain(|s| s.send(envelope.clone()));
+                sinks.retain(|(_, s)| s.send(envelope.clone()));
             }
-            Msg::Subscribe(sink, reply) => {
-                let snap = snapshot(seq);
-                if let Ok(s) = &snap {
+            Msg::Subscribe(key, sink, reply) => {
+                // The webview's earlier stream (before a reload) ends here.
+                sinks.retain(|(k, _)| *k != key);
+                let answer = snapshot(seq).and_then(|snap| {
                     seq = seq.wrapping_add(1);
                     let hello = Envelope {
                         seq,
-                        event: ApiEvent::Hello { seq: s.seq },
+                        event: ApiEvent::Hello { seq: snap.seq },
                     };
                     if sink.send(hello) {
-                        sinks.push(sink);
+                        sinks.push((key, sink));
+                        Ok(snap)
+                    } else {
+                        Err(ApiError::new(
+                            ErrorCode::Busy,
+                            "the event channel closed during subscribe; subscribe again",
+                        ))
                     }
-                }
-                let _ = reply.send(snap);
+                });
+                let _ = reply.send(answer);
             }
             Msg::Snapshot(reply) => {
                 let _ = reply.send(snapshot(seq));
@@ -193,11 +208,11 @@ mod tests {
     fn subscribers_see_events_in_order_after_their_snapshot() {
         let hub = hub();
         let (a, log_a, _) = recorder();
-        let snap_a = hub.subscribe(a).unwrap();
+        let snap_a = hub.subscribe("a", a).unwrap();
         assert_eq!(snap_a.seq, 0);
         hub.publish(ApiEvent::Hello { seq: 100 });
         let (b, log_b, _) = recorder();
-        let snap_b = hub.subscribe(b).unwrap();
+        let snap_b = hub.subscribe("b", b).unwrap();
         assert_eq!(snap_b.seq, 2);
         for n in 0..50 {
             hub.publish(ApiEvent::Hello { seq: n });
@@ -222,8 +237,8 @@ mod tests {
         let hub = hub();
         let (a, log_a, alive_a) = recorder();
         let (b, log_b, _) = recorder();
-        hub.subscribe(a).unwrap();
-        hub.subscribe(b).unwrap();
+        hub.subscribe("a", a).unwrap();
+        hub.subscribe("b", b).unwrap();
         alive_a.store(false, Ordering::SeqCst);
         hub.publish(ApiEvent::Hello { seq: 1 });
         // Revived, it still gets nothing: the failed send removed it.
@@ -236,11 +251,11 @@ mod tests {
     }
 
     #[test]
-    fn a_sink_that_fails_its_hello_is_not_kept() {
+    fn a_sink_that_fails_its_hello_is_refused_and_not_kept() {
         let hub = hub();
         let (a, log_a, alive_a) = recorder();
         alive_a.store(false, Ordering::SeqCst);
-        assert!(hub.subscribe(a).is_ok());
+        assert_eq!(hub.subscribe("a", a).unwrap_err().code, ErrorCode::Busy);
         alive_a.store(true, Ordering::SeqCst);
         hub.publish(ApiEvent::Hello { seq: 1 });
         hub.flush();
@@ -257,7 +272,10 @@ mod tests {
         }
         let hub = EventHub::spawn(Arc::new(Failing)).unwrap();
         let (a, log_a, _) = recorder();
-        assert_eq!(hub.subscribe(a).unwrap_err().code, ErrorCode::NoRepository);
+        assert_eq!(
+            hub.subscribe("a", a).unwrap_err().code,
+            ErrorCode::NoRepository
+        );
         hub.publish(ApiEvent::Hello { seq: 1 });
         hub.flush();
         assert!(log_a.lock().unwrap().is_empty());
@@ -268,8 +286,8 @@ mod tests {
         let hub = hub();
         let (a, log_a, _) = recorder();
         let (b, log_b, _) = recorder();
-        hub.subscribe(a).unwrap();
-        hub.subscribe(b).unwrap();
+        hub.subscribe("a", a).unwrap();
+        hub.subscribe("b", b).unwrap();
         let threads: Vec<_> = (0..4)
             .map(|t| {
                 let hub = hub.clone();
@@ -300,5 +318,18 @@ mod tests {
                 .collect();
             assert_eq!(mine, (0..200).map(|n| t * 1000 + n).collect::<Vec<_>>());
         }
+    }
+
+    #[test]
+    fn subscribing_again_replaces_the_webviews_stream() {
+        let hub = hub();
+        let (old, log_old, _) = recorder();
+        let (new, log_new, _) = recorder();
+        hub.subscribe("main", old).unwrap();
+        hub.subscribe("main", new).unwrap();
+        hub.publish(ApiEvent::Hello { seq: 9 });
+        hub.flush();
+        assert_eq!(log_old.lock().unwrap().len(), 1, "only its hello");
+        assert_eq!(log_new.lock().unwrap().len(), 2);
     }
 }

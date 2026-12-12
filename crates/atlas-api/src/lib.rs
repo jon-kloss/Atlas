@@ -206,9 +206,10 @@ pub enum ApiEvent {
     Hello { seq: u32 },
 }
 
-/// One event on a webview's stream. `seq` rises by one for each event
-/// published in this run of the app and is never reused; a subscriber sees
-/// its events in `seq` order. `u32` is a safe JavaScript number and does
+/// One event on a webview's stream. `seq` comes from one counter for the
+/// whole run of the app and is never reused; a subscriber sees its events in
+/// rising `seq` order. It can skip numbers (another webview's `hello` takes
+/// one), so a gap is not a lost event. `u32` is a safe JavaScript number and does
 /// not run out in any real session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

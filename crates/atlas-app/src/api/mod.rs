@@ -18,7 +18,7 @@ use std::sync::Arc;
 use atlas_api::{ApiError, Backend, Envelope, ErrorCode, Snapshot};
 use specta_typescript::Typescript;
 use tauri::ipc::{Channel, Invoke};
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime, Webview};
 use tauri_specta::{ErrorHandlingMode, collect_commands};
 
 pub use hub::{EventHub, Sink};
@@ -103,14 +103,17 @@ pub async fn get_snapshot<R: Runtime>(app: AppHandle<R>) -> Result<Snapshot, Api
 /// it starts from. Events on the channel with `seq` at or below the
 /// snapshot's are already in it. A `hello` event arrives first; it may
 /// arrive before this call resolves. Call again with a fresh channel after
-/// a page reload: a channel serves one call.
+/// a page reload: a channel serves one call, and the new channel replaces
+/// this webview's earlier one.
 #[tauri::command]
 pub async fn subscribe<R: Runtime>(
     app: AppHandle<R>,
+    webview: Webview<R>,
     channel: Channel<Envelope>,
 ) -> Result<Snapshot, ApiError> {
     let hub = hub(&app)?;
-    blocking(move || hub.subscribe(channel)).await
+    let label = webview.label().to_owned();
+    blocking(move || hub.subscribe(&label, channel)).await
 }
 
 /// Starts the hub with the desktop backend.
