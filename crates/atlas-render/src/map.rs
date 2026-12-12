@@ -1,0 +1,535 @@
+//! [`MapRenderer`]: scene in, frame out (#106).
+//!
+//! One type holds the GPU buffer of every scene array ([`ArrayId`]),
+//! applies [`DiffBatch`]es from the scene worker between frames (SDD 18.6:
+//! the frame loop never waits for the worker), runs tile selection against
+//! the current [`SceneSnapshot`] within the caps (SDD 18.5, 19, decision
+//! 0004), and draws. The viewer, the desktop shell, the frame benchmark and
+//! the WebAssembly build all draw the map through it.
+//!
+//! A batch is applied whole or not at all, always between frames, so the
+//! spans selection reads and the instance buffers the batches name always
+//! belong to the same scene version.
+
+use atlas_scene::record::{BLOCK_RECORD_BYTES, BUILDING_RECORD_BYTES, LENS_ENTRY_BYTES};
+use atlas_scene::{
+    ARRAY_COUNT, ApplyError, ArrayId, BatchKind, Caps, DiffBatch, LodParams, SceneDiff,
+    SceneSnapshot, SceneStage, Selection, SelectionStats, Shape, Slot, View, select,
+};
+use glam::DVec3;
+
+use crate::renderer::Stopwatch;
+use crate::{
+    AcquiredSurface, Animations, BlockRole, BufferId, BuildingBatch, FrameStats, MapCamera,
+    PresentFrame, Renderer,
+};
+
+/// What the camera sees, for selection.
+#[must_use]
+pub fn view_of(camera: &MapCamera) -> View {
+    View::from_view_proj(
+        camera.view_proj_f64().to_cols_array_2d(),
+        camera.eye().to_array(),
+        camera.viewport.y,
+        camera.fov_y,
+    )
+}
+
+/// What one map frame did.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MapFrameStats {
+    /// The renderer's own counts and timings.
+    pub render: FrameStats,
+    /// Time spent in tile selection and turning it into batches, ms.
+    pub select_ms: f64,
+    /// What selection planned. The renderer's counts equal these unless a
+    /// batch named a range its buffer does not hold, which
+    /// [`MapFrameStats::mismatched`] counts.
+    pub selection: SelectionStats,
+    /// Batches selection planned that the GPU arrays could not draw: a span
+    /// past the end of its array. Always 0 while snapshot and arrays agree.
+    pub mismatched: u32,
+    /// Scene version drawn: the last batch applied, 0 before any.
+    pub version: u64,
+    /// Lens blend drawn, 0.0 (slot A) to 1.0 (slot B).
+    pub lens_blend: f32,
+}
+
+/// One scene array on the GPU and its CPU copy.
+#[derive(Default)]
+struct GpuArray {
+    /// `None` before the first `Replace` of the array.
+    id: Option<BufferId>,
+    /// The bytes the GPU buffer holds, kept so a lens set (two fields per
+    /// record) is one buffer write rather than one per record.
+    bytes: Vec<u8>,
+}
+
+impl GpuArray {
+    fn len(&self, array: ArrayId) -> usize {
+        self.bytes.len() / array.record_bytes()
+    }
+}
+
+/// Scene in, frame out: the GPU side of the map.
+pub struct MapRenderer {
+    renderer: Renderer,
+    arrays: [GpuArray; ARRAY_COUNT],
+    snapshot: Option<SceneSnapshot>,
+    version: u64,
+    stage: Option<SceneStage>,
+    /// Last frame drawn's selection, fed back for hysteresis.
+    previous: Option<Selection>,
+    /// Selection made by [`MapRenderer::prepare`], not drawn yet.
+    pending: Option<Selection>,
+    /// Version `pending` and `batches` were made for.
+    prepared: Option<u64>,
+    select_ms: f64,
+    batches: Vec<BuildingBatch>,
+    caps: Caps,
+    lod: LodParams,
+    animations: Animations,
+    stats: MapFrameStats,
+}
+
+impl std::fmt::Debug for MapRenderer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MapRenderer")
+            .field("renderer", &self.renderer)
+            .field("version", &self.version)
+            .field("stage", &self.stage)
+            .finish_non_exhaustive()
+    }
+}
+
+fn role(array: ArrayId) -> Option<BlockRole> {
+    match array {
+        ArrayId::Buildings(_) => None,
+        ArrayId::ModuleBlocks | ArrayId::DistrictBlocks => Some(BlockRole::Merged),
+        ArrayId::DistrictPlates | ArrayId::ModulePlates => Some(BlockRole::Plate),
+    }
+}
+
+fn array_of(kind: BatchKind) -> ArrayId {
+    match kind {
+        BatchKind::Buildings(shape) => ArrayId::Buildings(shape),
+        BatchKind::ModuleBlocks => ArrayId::ModuleBlocks,
+        BatchKind::DistrictBlocks => ArrayId::DistrictBlocks,
+        BatchKind::DistrictPlates => ArrayId::DistrictPlates,
+        BatchKind::ModulePlates => ArrayId::ModulePlates,
+    }
+}
+
+const fn slot_blend(slot: Slot) -> f32 {
+    match slot {
+        Slot::A => 0.0,
+        Slot::B => 1.0,
+    }
+}
+
+impl MapRenderer {
+    /// Takes over `renderer`. The map is empty (ground only) until batches
+    /// are applied.
+    #[must_use]
+    pub fn new(renderer: Renderer) -> Self {
+        Self {
+            renderer,
+            arrays: Default::default(),
+            snapshot: None,
+            version: 0,
+            stage: None,
+            previous: None,
+            pending: None,
+            prepared: None,
+            select_ms: 0.0,
+            batches: Vec::new(),
+            caps: Caps::default(),
+            lod: LodParams::default(),
+            animations: Animations::new(),
+            stats: MapFrameStats::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn renderer(&self) -> &Renderer {
+        &self.renderer
+    }
+
+    /// The renderer, for resizing, surface handling and solid frames. Its
+    /// instance buffers belong to the map: do not remove them.
+    pub fn renderer_mut(&mut self) -> &mut Renderer {
+        &mut self.renderer
+    }
+
+    /// Gives the renderer back, with the map's buffers freed.
+    #[must_use]
+    pub fn into_renderer(mut self) -> Renderer {
+        self.clear();
+        self.renderer
+    }
+
+    /// Every map animation; the lens blend is started by
+    /// [`SceneDiff::Show`].
+    #[must_use]
+    pub fn animations(&self) -> &Animations {
+        &self.animations
+    }
+
+    pub fn animations_mut(&mut self) -> &mut Animations {
+        &mut self.animations
+    }
+
+    /// Caps selection keeps to (SDD 19 by default).
+    pub fn set_caps(&mut self, caps: Caps) {
+        self.caps = caps;
+        self.prepared = None;
+    }
+
+    pub fn set_lod(&mut self, lod: LodParams) {
+        self.lod = lod;
+        self.prepared = None;
+    }
+
+    /// Version of the last batch applied; 0 before any.
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// The stage the scene has reached, once a batch named one.
+    #[must_use]
+    pub fn stage(&self) -> Option<SceneStage> {
+        self.stage
+    }
+
+    /// The scene data selection reads, once a batch carried one.
+    #[must_use]
+    pub fn snapshot(&self) -> Option<&SceneSnapshot> {
+        self.snapshot.as_ref()
+    }
+
+    /// Records in `array` as the GPU holds it.
+    #[must_use]
+    pub fn array_len(&self, array: ArrayId) -> usize {
+        self.arrays[array.index()].len(array)
+    }
+
+    /// Bytes of `array` as the GPU holds it.
+    #[must_use]
+    pub fn array_bytes(&self, array: ArrayId) -> &[u8] {
+        &self.arrays[array.index()].bytes
+    }
+
+    /// Bytes of every instance array on the GPU (40 per building record, 36
+    /// per block or plate), leaving out the one placeholder record the
+    /// renderer uploads for an empty array.
+    #[must_use]
+    pub fn instance_bytes(&self) -> u64 {
+        self.arrays.iter().map(|a| a.bytes.len() as u64).sum()
+    }
+
+    /// The last frame's stats.
+    #[must_use]
+    pub fn last_stats(&self) -> MapFrameStats {
+        self.stats
+    }
+
+    /// Forgets the last frame's selection, so the next one has no
+    /// hysteresis (the frame benchmark does this at the start of a pass).
+    pub fn forget_selection(&mut self) {
+        self.previous = None;
+        self.prepared = None;
+    }
+
+    /// Empties the map: every buffer freed, version 0, no snapshot. The
+    /// next batch may start again from version 1.
+    pub fn clear(&mut self) {
+        for a in &mut self.arrays {
+            if let Some(id) = a.id.take() {
+                self.renderer.remove_instances(id);
+            }
+            a.bytes = Vec::new();
+        }
+        self.snapshot = None;
+        self.version = 0;
+        self.stage = None;
+        self.previous = None;
+        self.pending = None;
+        self.prepared = None;
+        self.batches.clear();
+    }
+
+    /// Checks a batch against what the map holds without changing anything.
+    fn check(&self, batch: &DiffBatch) -> Result<(), ApplyError> {
+        if batch.version <= self.version {
+            return Err(ApplyError::Stale {
+                have: self.version,
+                got: batch.version,
+            });
+        }
+        let mut lens: [usize; ARRAY_COUNT] =
+            std::array::from_fn(|i| self.arrays[i].len(ArrayId::ALL[i]));
+        for d in &batch.diffs {
+            match d {
+                SceneDiff::Replace { array, bytes, len } => {
+                    if bytes.len() != *len as usize * array.record_bytes() {
+                        return Err(ApplyError::BadReplace { array: *array });
+                    }
+                    lens[array.index()] = *len as usize;
+                }
+                SceneDiff::Write {
+                    array,
+                    offset,
+                    bytes,
+                } => {
+                    let rb = array.record_bytes();
+                    let end = *offset as usize + bytes.len() / rb;
+                    if !bytes.len().is_multiple_of(rb) || end > lens[array.index()] {
+                        return Err(ApplyError::BadWrite { array: *array });
+                    }
+                }
+                SceneDiff::LensSet { array, bytes, .. } => {
+                    if array.is_plate() || bytes.len() != lens[array.index()] * LENS_ENTRY_BYTES {
+                        return Err(ApplyError::BadLensSet { array: *array });
+                    }
+                }
+                SceneDiff::Show { .. }
+                | SceneDiff::Floors { .. }
+                | SceneDiff::Snapshot(_)
+                | SceneDiff::Stage(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Applies a whole batch from the scene worker at clock time `now_ms`
+    /// (the clock the frames are drawn with), or nothing when it is stale or
+    /// malformed. Call between frames; the next frame selects against the
+    /// new snapshot and draws from the new buffers.
+    ///
+    /// A `Replace` uploads a new buffer and frees the old one at once: no
+    /// frame is being encoded, and wgpu keeps a dropped buffer alive until
+    /// the work already submitted with it has finished. A `Show` starts the
+    /// lens blend toward its slot. Floor words wait for the floor table
+    /// (#107).
+    ///
+    /// # Errors
+    /// [`ApplyError`] says why the batch was refused.
+    pub fn apply(&mut self, batch: &DiffBatch, now_ms: f64) -> Result<(), ApplyError> {
+        self.check(batch)?;
+        let mut rewrite = [false; ARRAY_COUNT];
+        for d in &batch.diffs {
+            match d {
+                SceneDiff::Replace { array, bytes, .. } => {
+                    let new = match role(*array) {
+                        None => self.renderer.upload_building_bytes(bytes),
+                        Some(r) => self.renderer.upload_block_bytes(bytes, r),
+                    }
+                    .expect("checked: whole records");
+                    let a = &mut self.arrays[array.index()];
+                    if let Some(old) = a.id.replace(new) {
+                        self.renderer.remove_instances(old);
+                    }
+                    a.bytes.clear();
+                    a.bytes.extend_from_slice(bytes);
+                    rewrite[array.index()] = false;
+                }
+                SceneDiff::Write {
+                    array,
+                    offset,
+                    bytes,
+                } => {
+                    let a = &mut self.arrays[array.index()];
+                    let start = *offset as usize * array.record_bytes();
+                    a.bytes[start..start + bytes.len()].copy_from_slice(bytes);
+                    if !rewrite[array.index()]
+                        && let Some(id) = a.id
+                    {
+                        self.renderer.write_record_bytes(id, *offset, bytes);
+                    }
+                }
+                SceneDiff::LensSet { slot, array, bytes } => {
+                    let (h, c) = array.slot_offsets(*slot);
+                    let rb = array.record_bytes();
+                    let a = &mut self.arrays[array.index()];
+                    for (rec, e) in a
+                        .bytes
+                        .chunks_exact_mut(rb)
+                        .zip(bytes.as_chunks::<LENS_ENTRY_BYTES>().0)
+                    {
+                        rec[h..h + 4].copy_from_slice(&e[0..4]);
+                        rec[c..c + 4].copy_from_slice(&e[4..8]);
+                    }
+                    rewrite[array.index()] = true;
+                }
+                SceneDiff::Show { slot } => {
+                    let to = slot_blend(*slot);
+                    if self.animations.lens_target() != to {
+                        self.animations.start_lens_blend(now_ms, to);
+                    }
+                }
+                SceneDiff::Floors { .. } => {}
+                SceneDiff::Snapshot(s) => {
+                    self.snapshot = Some(s.clone());
+                    // Hysteresis from another tile tree would be wrong.
+                    self.previous = None;
+                }
+                SceneDiff::Stage(s) => self.stage = Some(*s),
+            }
+        }
+        for (i, a) in self.arrays.iter().enumerate() {
+            if rewrite[i]
+                && let Some(id) = a.id
+            {
+                self.renderer.write_record_bytes(id, 0, &a.bytes);
+            }
+        }
+        self.version = batch.version;
+        self.prepared = None;
+        Ok(())
+    }
+
+    /// Whether the loop should draw a frame at `now_ms`: something changed
+    /// (`dirty`: input, resize, a batch applied) or an animation runs
+    /// (SDD 18.5 "Idle").
+    #[must_use]
+    pub fn needs_frame(&self, now_ms: f64, dirty: bool) -> bool {
+        self.renderer.needs_frame(&self.animations, now_ms, dirty)
+    }
+
+    /// Selects what `camera` sees and turns it into renderer batches, ready
+    /// for [`MapRenderer::draw`]. Returns the time it took, ms. Calling it is
+    /// optional: `draw` prepares if nothing current was.
+    pub fn prepare(&mut self, camera: &MapCamera) -> f64 {
+        let clock = Stopwatch::start();
+        self.batches.clear();
+        let selection = match &self.snapshot {
+            Some(s) => {
+                let sel = select(
+                    &s.data,
+                    &view_of(camera),
+                    self.caps,
+                    &self.lod,
+                    self.previous.as_ref(),
+                );
+                for b in sel.plates.iter().chain(&sel.batches) {
+                    let Some(buffer) = self.arrays[array_of(b.kind).index()].id else {
+                        continue;
+                    };
+                    self.batches.push(BuildingBatch {
+                        buffer,
+                        origin: DVec3::from_array(b.origin),
+                        instances: b.range.start..b.range.end,
+                        shape: match b.kind {
+                            BatchKind::Buildings(shape) => shape,
+                            _ => Shape::Tower,
+                        },
+                    });
+                }
+                Some(sel)
+            }
+            None => None,
+        };
+        self.pending = selection;
+        self.prepared = Some(self.version);
+        self.select_ms = clock.ms();
+        self.select_ms
+    }
+
+    /// Batches planned by the last [`MapRenderer::prepare`].
+    #[must_use]
+    pub fn batches(&self) -> &[BuildingBatch] {
+        &self.batches
+    }
+
+    fn ensure_prepared(&mut self, camera: &MapCamera) {
+        if self.prepared != Some(self.version) {
+            self.prepare(camera);
+        }
+    }
+
+    /// Bookkeeping after the renderer ran.
+    fn finish(&mut self, render: FrameStats, now_ms: f64) -> MapFrameStats {
+        let selection = self.pending.as_ref().map(|s| s.stats).unwrap_or_default();
+        let mismatched = self.pending.as_ref().map_or(0, |s| {
+            s.plates
+                .iter()
+                .chain(&s.batches)
+                .filter(|b| {
+                    let a = array_of(b.kind);
+                    b.range.end as usize > self.arrays[a.index()].len(a)
+                        || self.arrays[a.index()].id.is_none()
+                })
+                .count()
+        }) as u32;
+        let stats = MapFrameStats {
+            render,
+            select_ms: self.select_ms,
+            selection,
+            mismatched,
+            version: self.version,
+            lens_blend: self.renderer.lens_blend(),
+        };
+        if render.skipped.is_none() {
+            if let Some(sel) = self.pending.take() {
+                self.previous = Some(sel);
+            }
+            self.prepared = None;
+            self.animations.frame_drawn(now_ms);
+        }
+        self.stats = stats;
+        stats
+    }
+
+    /// Draws the prepared frame with the renderer's own acquire and present.
+    /// `now_ms` samples the animations. A skipped frame keeps the previous
+    /// selection and leaves the animations running.
+    pub fn draw(&mut self, camera: &MapCamera, now_ms: f64) -> MapFrameStats {
+        self.ensure_prepared(camera);
+        self.renderer.apply_animations(&self.animations, now_ms);
+        let render = self.renderer.render(camera, &self.batches);
+        self.finish(render, now_ms)
+    }
+
+    /// Like [`MapRenderer::draw`], into a texture the swap-chain thread
+    /// acquired (decision 0025); the frame comes back to be presented
+    /// there.
+    pub fn draw_acquired(
+        &mut self,
+        acquired: AcquiredSurface,
+        camera: &MapCamera,
+        now_ms: f64,
+    ) -> (MapFrameStats, Option<PresentFrame>) {
+        self.ensure_prepared(camera);
+        self.renderer.apply_animations(&self.animations, now_ms);
+        let (render, frame) = self
+            .renderer
+            .render_acquired(acquired, camera, &self.batches);
+        (self.finish(render, now_ms), frame)
+    }
+
+    /// Selects and draws one frame: [`MapRenderer::prepare`] then
+    /// [`MapRenderer::draw`].
+    pub fn frame(&mut self, camera: &MapCamera, now_ms: f64) -> MapFrameStats {
+        self.prepare(camera);
+        self.draw(camera, now_ms)
+    }
+
+    /// Selects and draws one frame into an acquired texture.
+    pub fn frame_acquired(
+        &mut self,
+        camera: &MapCamera,
+        now_ms: f64,
+        acquired: AcquiredSurface,
+    ) -> (MapFrameStats, Option<PresentFrame>) {
+        self.prepare(camera);
+        self.draw_acquired(acquired, camera, now_ms)
+    }
+}
+
+/// Record sizes the map relies on, checked at compile time against the
+/// renderer's instance types.
+const _: () = {
+    assert!(BUILDING_RECORD_BYTES == size_of::<crate::BuildingInstance>());
+    assert!(BLOCK_RECORD_BYTES == size_of::<crate::BlockInstance>());
+};

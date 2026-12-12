@@ -1,0 +1,414 @@
+//! `MapRenderer` (#106) on a real adapter:
+//!
+//! - frames drawn through it are pixel-identical to the M0 path (the scene
+//!   data uploaded directly, selection by hand) for the same cameras;
+//! - scene batches applied between frames, while flying, never leave a
+//!   frame whose buffers disagree with the snapshot selection reads;
+//! - a refused batch changes nothing.
+//!
+//! Skips without an adapter unless `ATLAS_REQUIRE_ADAPTER=1`. A software
+//! adapter (Mesa lavapipe) is enough; nothing is timed.
+
+mod common;
+
+use std::sync::Arc;
+
+use atlas_layout::TileTree;
+use atlas_render::synthetic::{LEAF_CELLS, synthetic_scene, synthetic_source};
+use atlas_render::{
+    BlockInstance, BlockRole, BuildingBatch, BuildingInstance, MapCamera, MapRenderer,
+    PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions, Shape, view_of,
+};
+use atlas_scene::{
+    ApplyError, ArrayId, BatchKind, BlockRecord, Caps, DiffBatch, LensColour, LensId, LensInput,
+    LodParams, SceneData, SceneDiff, SceneInput, SceneModel, SceneMsg, Selection, select,
+};
+use glam::{DVec2, DVec3};
+
+const W: u32 = 320;
+const H: u32 = 180;
+const SEED: u64 = 0x5EED;
+
+fn renderer_or_skip() -> Option<Renderer> {
+    match Renderer::new_blocking(
+        RenderTarget::Offscreen,
+        PhysicalSize::new(W, H),
+        RendererOptions::default(),
+    ) {
+        Ok(r) => Some(r),
+        Err(e @ (RenderError::NoAdapter(_) | RenderError::RequestDevice(_))) => {
+            if std::env::var("ATLAS_REQUIRE_ADAPTER").as_deref() == Ok("1") {
+                panic!("ATLAS_REQUIRE_ADAPTER=1 but no usable adapter: {e}");
+            }
+            println!("skipped: no adapter ({e})");
+            None
+        }
+        Err(e) => panic!("renderer failed to start: {e}"),
+    }
+}
+
+fn camera(target: DVec2, distance: f64, heading: f64, tilt: f64) -> MapCamera {
+    let mut c = MapCamera {
+        target,
+        distance,
+        heading,
+        tilt,
+        ..MapCamera::default()
+    };
+    c.set_viewport(W, H);
+    c
+}
+
+/// Whole city, a district from above at an angle, street level.
+fn three_cameras(extent: (u32, u32)) -> [MapCamera; 3] {
+    let (w, h) = (f64::from(extent.0), f64::from(extent.1));
+    let centre = DVec2::new(w * 0.5, -h * 0.5);
+    let mut whole = camera(centre, 1.0, 0.0, 0.5);
+    whole.fit(DVec2::new(0.0, -h), DVec2::new(w, 0.0));
+    [
+        whole,
+        camera(centre + DVec2::new(w * 0.1, h * 0.05), w * 0.25, 0.7, 0.9),
+        camera(centre - DVec2::new(w * 0.15, 0.0), 40.0, 2.1, 1.15),
+    ]
+}
+
+/// The M0 path, as the viewer's former glue did it: the scene data built
+/// directly and uploaded record by record, one buffer per array.
+struct M0 {
+    scene: SceneData,
+    buffers: [atlas_render::BufferId; atlas_scene::ARRAY_COUNT],
+}
+
+fn blocks(records: &[BlockRecord]) -> Vec<BlockInstance> {
+    records
+        .iter()
+        .map(|b| BlockInstance {
+            local_xy: b.local_xy,
+            size: b.size,
+            height_a: b.height,
+            height_b: b.height,
+            color_a: b.color,
+            color_b: b.color,
+            id: 0,
+        })
+        .collect()
+}
+
+impl M0 {
+    fn upload(renderer: &mut Renderer, scene: SceneData) -> M0 {
+        let buildings = scene.buildings.each_ref().map(|records| {
+            let instances: Vec<BuildingInstance> = records
+                .iter()
+                .map(|b| BuildingInstance {
+                    local_xy: b.local_xy,
+                    footprint: b.footprint,
+                    height_a: b.height,
+                    height_b: b.height,
+                    color_a: b.color,
+                    color_b: b.color,
+                    flags: BuildingInstance::flags_for(
+                        Shape::from_u8(b.shape).unwrap(),
+                        (b.flags & 0xFF) as u8,
+                    ),
+                    strip: 0,
+                    id: b.file + 1,
+                })
+                .collect();
+            renderer.upload_instances(&instances)
+        });
+        let buffers = std::array::from_fn(|i| match ArrayId::ALL[i] {
+            ArrayId::Buildings(s) => buildings[s.index()],
+            ArrayId::ModuleBlocks => {
+                renderer.upload_blocks(&blocks(&scene.module_blocks), BlockRole::Merged)
+            }
+            ArrayId::DistrictBlocks => {
+                renderer.upload_blocks(&blocks(&scene.district_blocks), BlockRole::Merged)
+            }
+            ArrayId::DistrictPlates => {
+                renderer.upload_blocks(&blocks(&scene.district_plates), BlockRole::Plate)
+            }
+            ArrayId::ModulePlates => {
+                renderer.upload_blocks(&blocks(&scene.module_plates), BlockRole::Plate)
+            }
+        });
+        M0 { scene, buffers }
+    }
+
+    fn batches(&self, sel: &Selection) -> Vec<BuildingBatch> {
+        sel.plates
+            .iter()
+            .chain(&sel.batches)
+            .map(|b| {
+                let array = match b.kind {
+                    BatchKind::Buildings(s) => ArrayId::Buildings(s),
+                    BatchKind::ModuleBlocks => ArrayId::ModuleBlocks,
+                    BatchKind::DistrictBlocks => ArrayId::DistrictBlocks,
+                    BatchKind::DistrictPlates => ArrayId::DistrictPlates,
+                    BatchKind::ModulePlates => ArrayId::ModulePlates,
+                };
+                BuildingBatch {
+                    buffer: self.buffers[array.index()],
+                    origin: DVec3::from_array(b.origin),
+                    instances: b.range.start..b.range.end,
+                    shape: match b.kind {
+                        BatchKind::Buildings(s) => s,
+                        _ => Shape::Tower,
+                    },
+                }
+            })
+            .collect()
+    }
+}
+
+fn record_count(data: &SceneData, array: ArrayId) -> usize {
+    match array {
+        ArrayId::Buildings(s) => data.buildings[s.index()].len(),
+        ArrayId::ModuleBlocks => data.module_blocks.len(),
+        ArrayId::DistrictBlocks => data.district_blocks.len(),
+        ArrayId::DistrictPlates => data.district_plates.len(),
+        ArrayId::ModulePlates => data.module_plates.len(),
+    }
+}
+
+#[test]
+fn frames_match_the_m0_path_pixel_for_pixel() {
+    let _gpu = common::gpu_lock();
+    let Some(mut renderer) = renderer_or_skip() else {
+        return;
+    };
+    let (source, _) = synthetic_source(20_000, SEED);
+    let extent = source.city.extent;
+    let input = SceneInput::new(&source.city, &source.files, source.unit_count);
+    let scene = SceneData::build(&input, TileTree::build(&source.city, LEAF_CELLS));
+    let cameras = three_cameras(extent);
+
+    // M0: selection by hand, hysteresis carried from frame to frame.
+    let m0 = M0::upload(&mut renderer, scene);
+    let mut previous: Option<Selection> = None;
+    let mut want = Vec::new();
+    for cam in &cameras {
+        let sel = select(
+            &m0.scene,
+            &view_of(cam),
+            Caps::default(),
+            &LodParams::default(),
+            previous.as_ref(),
+        );
+        let stats = renderer.render(cam, &m0.batches(&sel));
+        assert_eq!(stats.skipped, None);
+        want.push((renderer.read_pixels().unwrap(), sel.stats));
+        previous = Some(sel);
+    }
+    for id in m0.buffers {
+        renderer.remove_instances(id);
+    }
+
+    // The same city through the worker and MapRenderer.
+    let built = synthetic_scene(20_000, SEED);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    for (i, cam) in cameras.iter().enumerate() {
+        let frame = map.frame(cam, 0.0);
+        assert_eq!(frame.render.skipped, None);
+        assert_eq!(frame.selection, want[i].1, "camera {i}");
+        assert!(frame.render.instances > 0, "camera {i} drew nothing");
+        let got = map.renderer().read_pixels().unwrap();
+        let differ = got.iter().zip(&want[i].0).filter(|(a, b)| a != b).count();
+        assert_eq!(differ, 0, "camera {i}: {differ} bytes differ");
+    }
+}
+
+fn size_lens(n: usize) -> LensInput {
+    LensInput {
+        id: LensId::Size,
+        height: (0..n).map(|i| 1.0 + (i % 97) as f32).collect(),
+        colour: LensColour::Height,
+    }
+}
+
+/// After every frame: what was drawn is what selection planned, and every
+/// array holds exactly the records the snapshot's spans index.
+fn check_frame(map: &MapRenderer, frame: &atlas_render::MapFrameStats, what: &str) {
+    assert_eq!(frame.render.skipped, None, "{what}");
+    assert_eq!(frame.mismatched, 0, "{what}");
+    assert_eq!(frame.render.instances, frame.selection.instances, "{what}");
+    assert_eq!(
+        frame.render.draw_calls, frame.selection.draw_calls,
+        "{what}"
+    );
+    assert_eq!(
+        frame.render.plate_instances, frame.selection.plate_instances,
+        "{what}"
+    );
+    let data = &map.snapshot().expect("snapshot").data;
+    for a in ArrayId::ALL {
+        assert_eq!(map.array_len(a), record_count(data, a), "{what}: {a:?}");
+    }
+}
+
+#[test]
+fn diffs_applied_while_flying_keep_buffers_and_spans_together() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let built = synthetic_scene(20_000, SEED);
+    let mut worker = built.worker;
+    let extent = built.extent;
+    let (w, h) = (f64::from(extent.0), f64::from(extent.1));
+    let mut map = MapRenderer::new(renderer);
+    let mut model = SceneModel::default();
+
+    // A flight: zooming in across the city while the scene changes.
+    let flight: Vec<MapCamera> = (0..40)
+        .map(|i| {
+            let t = f64::from(i) / 39.0;
+            camera(
+                DVec2::new(w * (0.2 + 0.6 * t), -h * (0.3 + 0.4 * t)),
+                (w * 1.2) * (30.0 / (w * 1.2)).powf(t),
+                t * 3.0,
+                0.4 + 0.7 * t,
+            )
+        })
+        .collect();
+
+    // Inputs that change the scene, one handed to the worker every few
+    // frames: a bigger city (every array changes length), a lens switch, a
+    // pulse and its end, a smaller city.
+    let (bigger, _) = synthetic_source(23_000, SEED + 1);
+    let (smaller, _) = synthetic_source(15_000, SEED + 2);
+    let mut queue: Vec<DiffBatch> = built.batches;
+    let mut now = 0u64;
+    let mut applied = 0;
+    for (i, cam) in flight.iter().enumerate() {
+        now += 50;
+        let msg = match i {
+            6 => Some(SceneMsg::Update {
+                input_version: 2,
+                source: bigger.clone(),
+                changed: vec![1, 2, 3],
+                report: None,
+                lens: None,
+            }),
+            14 => Some(SceneMsg::Lens(size_lens(bigger.files.len()))),
+            22 => Some(SceneMsg::Tick),
+            28 => Some(SceneMsg::Update {
+                input_version: 3,
+                source: smaller.clone(),
+                changed: vec![7],
+                report: None,
+                lens: Some(size_lens(smaller.files.len())),
+            }),
+            36 => Some(SceneMsg::Tick),
+            _ => None,
+        };
+        if let Some(msg) = msg {
+            queue.extend(worker.handle(msg, now));
+        }
+        // At most one batch between two frames, as a busy loop would see.
+        if !queue.is_empty() {
+            let b = queue.remove(0);
+            map.apply(&b, now as f64).unwrap();
+            model.apply(&b).unwrap();
+            applied += 1;
+        }
+        if map.snapshot().is_none() {
+            continue;
+        }
+        // A batch arriving between selection and draw: the draw selects
+        // again rather than naming the old buffers.
+        map.prepare(cam);
+        if i % 5 == 4 && !queue.is_empty() {
+            let b = queue.remove(0);
+            map.apply(&b, now as f64).unwrap();
+            model.apply(&b).unwrap();
+            applied += 1;
+        }
+        let frame = map.draw(cam, now as f64);
+        check_frame(&map, &frame, &format!("frame {i}"));
+        assert_eq!(frame.version, model.version);
+        for a in ArrayId::ALL {
+            assert!(
+                map.array_bytes(a) == model.bytes(a),
+                "frame {i}: {a:?} differs from the reference consumer"
+            );
+        }
+    }
+    assert!(queue.is_empty(), "{} batches left", queue.len());
+    assert!(applied >= 8, "only {applied} batches applied");
+    assert_eq!(map.version(), worker.version());
+    // The size lens was shown: the blend went to slot B.
+    assert_eq!(map.animations().lens_target(), 1.0);
+}
+
+#[test]
+fn a_refused_batch_changes_nothing() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let built = synthetic_scene(2_000, SEED);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    let version = map.version();
+    let a = ArrayId::ModuleBlocks;
+    let before = map.array_bytes(a).to_vec();
+    let rb = a.record_bytes();
+    // A replace that fits, then a write past its end: the whole batch goes.
+    let bad = DiffBatch {
+        version: version + 1,
+        diffs: vec![
+            SceneDiff::Replace {
+                array: a,
+                bytes: vec![0; 2 * rb].into(),
+                len: 2,
+            },
+            SceneDiff::Write {
+                array: a,
+                offset: 2,
+                bytes: vec![0; rb].into(),
+            },
+        ],
+    };
+    assert_eq!(map.apply(&bad, 0.0), Err(ApplyError::BadWrite { array: a }));
+    let stale = DiffBatch {
+        version,
+        diffs: Vec::new(),
+    };
+    assert!(matches!(
+        map.apply(&stale, 0.0),
+        Err(ApplyError::Stale { .. })
+    ));
+    let plate_lens = DiffBatch {
+        version: version + 1,
+        diffs: vec![SceneDiff::LensSet {
+            slot: atlas_scene::Slot::B,
+            array: ArrayId::ModulePlates,
+            bytes: Arc::from(Vec::new()),
+        }],
+    };
+    assert!(matches!(
+        map.apply(&plate_lens, 0.0),
+        Err(ApplyError::BadLensSet { .. })
+    ));
+    assert_eq!(map.version(), version);
+    assert_eq!(map.array_bytes(a), &before[..]);
+    let cams = three_cameras(built.extent);
+    let frame = map.frame(&cams[0], 0.0);
+    check_frame(&map, &frame, "after refusals");
+
+    // Cleared, the map draws the ground only and takes a new build.
+    map.clear();
+    let frame = map.frame(&cams[0], 0.0);
+    assert_eq!(frame.render.instances, 0);
+    assert_eq!(frame.render.draw_calls, 1);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    let frame = map.frame(&cams[0], 0.0);
+    check_frame(&map, &frame, "after clear");
+}

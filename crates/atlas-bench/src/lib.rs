@@ -37,11 +37,11 @@ pub mod report;
 pub mod stats;
 pub mod suites;
 
+pub use atlas_render::viewer::MAX_BUILDINGS;
 pub use report::{
     Budget, Comparison, GpuInfo, HostInfo, Measurement, Report, SCHEMA_VERSION, Verdict,
     ensure_writable_dir, validate_host_label, verdict_with_error,
 };
-pub use suites::frame::scene_glue::MAX_BUILDINGS;
 
 /// The most frames per pass any bench flag accepts (#46).
 pub const MAX_FRAMES: u32 = 10_000_000;

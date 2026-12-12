@@ -5,34 +5,33 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use atlas_render::{
-    FrameSkip, PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
+    FrameSkip, MapRenderer, PhysicalSize, PresentModePref, RenderTarget, Renderer, RendererOptions,
 };
-use atlas_scene::SceneData;
+use atlas_scene::DiffBatch;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
 use super::gate::{ModeRun, Outcome};
-use super::scene_glue::SceneGpu;
-use super::{Pass, Step, adapter_of, start_failure};
+use super::{Pass, Step, adapter_of, load_map, start_failure};
 
-struct Running<'a> {
+struct Running {
     id: WindowId,
     window: Arc<Window>,
-    renderer: Renderer,
-    pass: Pass<'a>,
+    map: MapRenderer,
+    pass: Pass,
 }
 
 struct App<'a> {
-    scene: &'a SceneData,
+    batches: &'a [DiffBatch],
     extent: (u32, u32),
     frames: u32,
     /// The size asked for on the command line.
     requested: (u32, u32),
     /// Requested size, then the size the window really has.
     size: (u32, u32),
-    running: Option<Running<'a>>,
+    running: Option<Running>,
     result: Option<Result<ModeRun>>,
     run: Option<ModeRun>,
     /// An error that must fail the suite (no adapter while one is required).
@@ -102,7 +101,7 @@ impl App<'_> {
             present_mode: PresentModePref::NoVsync,
             ..RendererOptions::default()
         };
-        let mut renderer = match Renderer::new_blocking(
+        let renderer = match Renderer::new_blocking(
             RenderTarget::Window(window.clone()),
             PhysicalSize::new(want.0, want.1),
             options,
@@ -142,7 +141,7 @@ impl App<'_> {
             want.1,
             if borderless { ", borderless" } else { "" }
         );
-        let gpu = SceneGpu::upload(&mut renderer, self.scene);
+        let map = load_map(renderer, self.batches)?;
         self.run = Some(ModeRun {
             adapter: Some(adapter),
             present_mode: Some(present),
@@ -156,13 +155,8 @@ impl App<'_> {
         self.running = Some(Running {
             id: window.id(),
             window,
-            renderer,
-            pass: Pass::new(
-                self.scene,
-                gpu,
-                super::cameras(self.extent, want, self.frames),
-                false,
-            ),
+            map,
+            pass: Pass::new(super::cameras(self.extent, want, self.frames), false),
         });
         Ok(())
     }
@@ -207,8 +201,10 @@ impl ApplicationHandler for App<'_> {
                 let Some(r) = self.running.as_mut() else {
                     return;
                 };
-                r.renderer.resize(PhysicalSize::new(s.width, s.height));
-                let surface = r.renderer.size();
+                r.map
+                    .renderer_mut()
+                    .resize(PhysicalSize::new(s.width, s.height));
+                let surface = r.map.renderer().size();
                 let size = (surface.width, surface.height);
                 self.size = size;
                 r.pass
@@ -242,7 +238,7 @@ impl ApplicationHandler for App<'_> {
                     return;
                 };
                 let window = r.window.clone();
-                let step = r.pass.step(&mut r.renderer, || window.pre_present_notify());
+                let step = r.pass.step(&mut r.map, || window.pre_present_notify());
                 let measuring = r.pass.measuring();
                 match step {
                     Step::Drawn => window.request_redraw(),
@@ -280,7 +276,7 @@ impl ApplicationHandler for App<'_> {
 /// opened (no display) or the run was abandoned. Fails only when no adapter
 /// is found while `ATLAS_REQUIRE_ADAPTER=1`.
 pub fn run_window(
-    scene: &SceneData,
+    batches: &[DiffBatch],
     extent: (u32, u32),
     frames: u32,
     size: (u32, u32),
@@ -302,7 +298,7 @@ pub fn run_window(
         }
     };
     let mut app = App {
-        scene,
+        batches,
         extent,
         frames,
         requested: size,

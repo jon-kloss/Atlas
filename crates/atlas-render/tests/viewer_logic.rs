@@ -1,14 +1,12 @@
-//! The viewer's pure logic (story #39): argument parsing, zoom limits that
-//! follow the city's size, and the lens sets. No GPU is needed.
-
-#[path = "../examples/scene_glue/mod.rs"]
-mod scene_glue;
+//! The viewer's pure logic (story #39): argument parsing and zoom limits
+//! that follow the city's size. No GPU is needed.
 
 use atlas_render::MapCamera;
+use atlas_render::synthetic::synthetic_source;
+use atlas_render::viewer::{MIN_VIEW_DISTANCE, ViewerArgs, ZoomLimits, parse_args};
 use glam::DVec2;
-use scene_glue::{MIN_VIEW_DISTANCE, ZoomLimits, build_scene, heat, parse_args};
 
-fn args(a: &[&str]) -> Result<scene_glue::ViewerArgs, String> {
+fn args(a: &[&str]) -> Result<ViewerArgs, String> {
     parse_args(&a.iter().map(|s| (*s).to_string()).collect::<Vec<_>>())
 }
 
@@ -56,8 +54,9 @@ fn corners(min: DVec2, max: DVec2) -> [DVec2; 4] {
 /// at least a quarter of the screen height; the near limit is street level.
 #[test]
 fn fit_and_limits_on_the_million_building_city() {
-    let built = build_scene(1_000_000, atlas_layout::SyntheticParams::default().seed);
-    let (w, h) = (f64::from(built.extent.0), f64::from(built.extent.1));
+    let (source, _) = synthetic_source(1_000_000, atlas_layout::SyntheticParams::default().seed);
+    let extent = source.city.extent;
+    let (w, h) = (f64::from(extent.0), f64::from(extent.1));
     let (min, max) = (DVec2::new(0.0, -h), DVec2::new(w, 0.0));
     for (vw, vh) in [(1280, 800), (2560, 1440), (800, 1200)] {
         let mut cam = MapCamera::default();
@@ -130,13 +129,4 @@ fn limits_scale_with_city_size() {
     let big = ZoomLimits::for_city(&cam, DVec2::ZERO, DVec2::new(10_000.0, 10_000.0));
     assert!(big.max > small.max * 50.0);
     assert!(small.max >= small.min);
-}
-
-#[test]
-fn lens_sets_differ_for_typical_heights() {
-    // Heights of the generated city are mostly a few cells.
-    let colours: Vec<u32> = [1.0, 2.0, 4.0, 8.0, 16.0, 40.0].map(heat).to_vec();
-    for pair in colours.windows(2) {
-        assert_ne!(pair[0], pair[1]);
-    }
 }

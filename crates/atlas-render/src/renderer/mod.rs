@@ -23,6 +23,7 @@ use std::fmt;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 
 pub use buffers::BufferId;
+pub(crate) use frame::Stopwatch;
 pub use frame::{BuildingBatch, FrameSkip, FrameStats};
 pub use target::{AcquiredSurface, PresentFrame, RenderTarget, SurfaceLink};
 
