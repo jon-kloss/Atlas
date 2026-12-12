@@ -4,12 +4,15 @@
 //!
 //! - [`SceneInput`] is what the scene is built from: the laid-out city and,
 //!   per file, its [`Shape`], [`BuildingFlags`] and unit.
-//! - [`SceneData::build`] turns a scene input and its [`TileTree`] into
-//!   arrays per level of detail: buildings (one array per shape, SDD 18.5
-//!   "one instanced draw per shape"), merged module blocks, merged district
-//!   blocks and, for a city with regions, merged region blocks. Every tile owns one contiguous range of each, so
-//!   drawing a tile at any level is one range per array, and neighbouring
-//!   tiles merge into one draw.
+//! - [`SceneData::build`] turns a scene input into arrays per level of
+//!   detail: buildings (one array per shape, SDD 18.5 "one instanced draw
+//!   per shape"), merged module blocks, merged district blocks and, for a
+//!   city with regions, merged region blocks. The arrays are split into
+//!   chunks, one per anchor tile ([`SceneChunk`]), so an update rebuilds
+//!   and uploads only the chunks it touches ([`SceneData::rebuild`]). Every
+//!   tile owns one contiguous range of each array of its chunk, so drawing a
+//!   tile at any level is one range per array, and neighbouring tiles of one
+//!   anchor merge into one draw.
 //! - [`select`] picks the tiles to draw and their level for a camera, never
 //!   exceeding [`Caps`] (4,000 instances and 200 draw calls by default).
 //!   Pure, deterministic and GPU-free.
@@ -35,9 +38,11 @@
 pub mod camera_path;
 mod data;
 pub mod diff;
+mod fade;
 pub mod floors;
 mod input;
 pub mod lens;
+mod paged;
 pub mod record;
 mod select;
 mod view;
@@ -48,24 +53,28 @@ pub use atlas_layout::{Span, TileTree};
 pub use camera_path::{CameraPose, DEFAULT_FRAMES, path_hash, pose, poses};
 pub use data::{
     ANCHOR_CELLS, BlockRecord, BuildingRecord, DISTRICT_COLOURS, DISTRICT_PLATE_Z, FLAT_HEIGHT,
-    GHOST_BLOCK_RGB, GHOST_HEIGHT, LENS_MAX_HEIGHT, MODULE_PLATE_Z, PLOT_INSET, REGION_PLATE_Z,
-    Rep, SceneData, SceneNode, pack_rgba,
+    GHOST_BLOCK_RGB, GHOST_HEIGHT, Grid, LENS_MAX_HEIGHT, MODULE_PLATE_Z, Merge, NO_BLOCK,
+    PLOT_INSET, REGION_PLATE_Z, Rep, RootMerges, SceneChunk, SceneData, SceneNode, TOP_CHUNK,
+    TopBlocks, TopLinks, morton, pack_rgba,
 };
 pub use diff::{
-    ARRAY_COUNT, ApplyError, ArrayId, DiffBatch, DiffReceiver, DiffSender, SceneDiff, SceneModel,
-    SceneSnapshot, SceneStage, Slot, diff_channel,
+    ApplyError, ArrayId, ArrayKind, DiffBatch, DiffReceiver, DiffSender, KIND_COUNT, SceneDiff,
+    SceneModel, SceneSnapshot, SceneStage, Slot, diff_channel,
 };
+pub use fade::Fade;
 pub use floors::{FloorError, FloorTable, SymbolIn, TableDiff};
 pub use input::{
     BuildingFlags, FileIn, SHAPE_COUNT, SYNTHETIC_MIX, SceneInput, Shape, synthetic_input,
     synthetic_unit_count,
 };
 pub use lens::{
-    ColourSource, Legend, LegendScale, LensError, LensId, LensPlan, LensSet, LensValues,
-    ThemeRamps, build_lens_set, height_for, legend, p99,
+    ChunkLens, ColourSource, Legend, LegendScale, LensError, LensId, LensPlan, LensSet, LensValues,
+    Reuse, ThemeRamps, TopLens, build_lens_set, height_for, legend, p99, rebuild_lens_set,
 };
+pub use paged::Paged;
 pub use select::{
-    BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats, select,
+    BatchFade, BatchKind, Caps, LodParams, RESERVED_DRAWS, SceneBatch, Selection, SelectionStats,
+    select, select_faded,
 };
 pub use view::{Aabb, View, ViewProjection, Visibility};
 pub use worker::{

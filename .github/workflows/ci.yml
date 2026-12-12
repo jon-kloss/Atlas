@@ -100,6 +100,37 @@ jobs:
       - name: Size of the WebAssembly module (release, before wasm-bindgen)
         run: ls -l target/wasm32-unknown-unknown/release/atlas_web.wasm
 
+  # End-to-end tests of the web layer in Chromium against the mock backend,
+  # with screenshots (#204, decision 0033). Its own job so a browser problem
+  # does not hide the Rust results; the report and screenshots are artifacts.
+  e2e:
+    name: web layer e2e
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: ui
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: ui
+      - run: pnpm e2e
+        working-directory: ui
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-report
+          path: |
+            target/e2e/report
+            target/e2e/results
+          if-no-files-found: warn
+
   deny:
     name: licence check
     runs-on: ubuntu-26.04

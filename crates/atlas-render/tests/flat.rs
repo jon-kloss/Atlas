@@ -9,7 +9,7 @@
 mod common;
 
 use atlas_render::{
-    BlockInstance, BlockRole, BuildingBatch, BuildingInstance, MapCamera, MapStyle,
+    BatchFade, BlockInstance, BlockRole, BuildingBatch, BuildingInstance, MapCamera, MapStyle,
     NIGHT_GROUND_SRGB, PLOT_INSET, PhysicalSize, Projection, RenderError, RenderTarget, Renderer,
     RendererOptions, Shape, ThemeId, pack_rgba,
 };
@@ -122,6 +122,7 @@ fn shoot(
         origin: world(0.0, 0.0),
         instances: 0..buildings.len() as u32,
         shape,
+        fade: BatchFade::Solid,
     };
     let stats = r.render(&camera, &[batch]);
     assert_eq!(stats.skipped, None);
@@ -329,6 +330,7 @@ fn classes_apart(r: &mut Renderer, k: f64) {
         origin: world(0.0, 0.0),
         instances: 0..1,
         shape,
+        fade: BatchFade::Solid,
     };
     // Both draw orders: at an equal depth one of them would show the class
     // below, whichever way the rasteriser breaks the tie.

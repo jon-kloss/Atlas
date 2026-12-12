@@ -8,7 +8,7 @@ mod common;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Instant;
 
-use atlas_layout::{City, Container, Rect, SyntheticParams, TileTree, generate};
+use atlas_layout::{City, SyntheticParams, generate};
 use atlas_scene::{
     BatchKind, Caps, ColourSource, DEFAULT_FRAMES, HYSTERESIS, LensPlan, LensValues, LodParams,
     PLOT_INSET, Rep, SceneData, SceneInput, Selection, Shape, ThemeRamps, ZoomLevel, ZoomProbe,
@@ -19,8 +19,8 @@ use common::{Cam, centre, million};
 use glam::DVec2;
 
 /// The record's own height: what the shown lens gives before any lens set.
-fn own_height(scene: &SceneData) -> impl Fn(Shape, u32) -> f32 + '_ {
-    |s, i| scene.buildings[s.index()][i as usize].height
+fn own_height(scene: &SceneData) -> impl Fn(u32, Shape, u32) -> f32 + '_ {
+    |c, s, i| scene.buildings(scene.chunk_index(c).unwrap() as u32, s)[i as usize].height
 }
 
 /// One frame of the path: the level before, the measures, the level after.
@@ -268,7 +268,7 @@ fn small_scene(buildings: u32, seed: u64) -> (City, SceneData) {
     let files = synthetic_input(&city, seed);
     let scene = SceneData::build(
         &SceneInput::new(&city, &files, synthetic_unit_count(&city)),
-        TileTree::build(&city, 64),
+        64,
     );
     (city, scene)
 }
@@ -324,12 +324,12 @@ fn probe_measures_a_known_view() {
         &LodParams::default(),
         None,
     );
-    let low = probe(&scene, &tilted, &s3, |_, _| 1.0);
-    let high = probe(&scene, &tilted, &s3, |_, _| 10.0);
+    let low = probe(&scene, &tilted, &s3, |_, _, _| 1.0);
+    let high = probe(&scene, &tilted, &s3, |_, _, _| 10.0);
     assert!(low.centre_facade_px > 0.0 && high.centre_facade_px > 5.0 * low.centre_facade_px);
     assert_eq!(low.centre_building_px, high.centre_building_px);
     // Seen from straight above, facades nearly vanish.
-    let above = probe(&scene, &view, &s, |_, _| 10.0);
+    let above = probe(&scene, &view, &s, |_, _, _| 10.0);
     assert!(
         above.centre_facade_px < 0.2 * high.centre_facade_px,
         "{above:?} {high:?}"
@@ -365,63 +365,23 @@ fn small_projects_open_at_files_or_symbols() {
     }
 }
 
-/// A synthetic city of 40 units (districts), grouped into 5 regions of 8 as
-/// the survey groups more than 24 units by top-level folder.
-fn regions_city() -> City {
-    let mut p = SyntheticParams {
-        buildings: 4_570,
-        seed: 40,
-        ..SyntheticParams::default()
-    };
-    p.modules_per_district.median = 8;
-    p.modules_per_district.sigma = 0.5;
-    p.modules_per_district.max = 40;
-    let mut city = generate(&p);
-    assert_eq!(city.districts.len(), 40);
-    let per = 8;
-    for r in 0..city.districts.len().div_ceil(per) {
-        let ds = r * per..((r + 1) * per).min(city.districts.len());
-        let (mut c0, mut r0, mut c1, mut r1) = (u32::MAX, u32::MAX, 0, 0);
-        for d in ds.clone() {
-            let rect = city.districts[d].rect;
-            city.districts[d].parent = r as u32;
-            c0 = c0.min(rect.col);
-            r0 = r0.min(rect.row);
-            c1 = c1.max(rect.col + rect.w);
-            r1 = r1.max(rect.row + rect.h);
-        }
-        city.regions.push(Container {
-            rect: Rect {
-                col: c0,
-                row: r0,
-                w: c1 - c0,
-                h: r1 - r0,
-            },
-            parent: u32::MAX,
-            first_child: ds.start as u32,
-            child_count: ds.len() as u32,
-        });
-    }
-    city
-}
-
 /// More than 24 units: selection starts from region blocks, which give way
 /// to district blocks by the per-tile rule; the caps hold over a sweep and
 /// the gate path; region blocks are whole and lenses aggregate them.
 #[test]
 fn forty_unit_city_starts_from_region_blocks() {
-    let city = regions_city();
+    let city = common::regions_city();
     let files = synthetic_input(&city, 40);
     let input = SceneInput::new(&city, &files, synthetic_unit_count(&city));
-    let scene = SceneData::build(&input, TileTree::build(&city, 32));
+    let scene = SceneData::build(&input, 32);
     assert!(scene.has_regions());
     assert_eq!(scene.coarsest_rep(), Rep::Regions);
     assert_eq!(scene.region_plates.len(), 5);
 
     // Every tile has one region block per region part.
-    for (i, node) in scene.tree.nodes.iter().enumerate() {
+    for i in 0..scene.tiles.len() {
         let mut regions: Vec<u32> = Vec::new();
-        for &b in &scene.tree.building_order[node.buildings.range()] {
+        for b in common::tile_files(&scene, i as u32) {
             let d = city.modules[city.buildings[b as usize].module as usize].parent;
             let r = city.districts[d as usize].parent;
             if !regions.contains(&r) {
@@ -509,11 +469,16 @@ fn forty_unit_city_starts_from_region_blocks() {
         ThemeRamps::NIGHT,
     )
     .unwrap();
-    assert_eq!(set.region_blocks.len(), scene.region_blocks.len());
+    assert_eq!(set.top.region_blocks.len(), scene.top.region_blocks.len());
+    for (c, l) in scene.chunks.iter().zip(&set.chunks) {
+        assert_eq!(l.region_blocks.len(), c.region_blocks.len());
+    }
     let mut by_file = vec![0.0f32; files.len()];
-    for s in 0..atlas_scene::SHAPE_COUNT {
-        for (rec, got) in scene.buildings[s].iter().zip(&set.buildings[s]) {
-            by_file[rec.file as usize] = got.0;
+    for (c, l) in scene.chunks.iter().zip(&set.chunks) {
+        for s in 0..atlas_scene::SHAPE_COUNT {
+            for (rec, got) in c.buildings[s].iter().zip(&l.buildings[s]) {
+                by_file[rec.file as usize] = got.0;
+            }
         }
     }
     let region_of = |f: usize| {
@@ -522,7 +487,7 @@ fn forty_unit_city_starts_from_region_blocks() {
     };
     // The root's blocks are in the order its buildings first name them.
     let mut order: Vec<usize> = Vec::new();
-    for &f in &scene.tree.building_order {
+    for f in common::tile_files(&scene, 0) {
         if !order.contains(&region_of(f as usize)) {
             order.push(region_of(f as usize));
         }
@@ -537,7 +502,11 @@ fn forty_unit_city_starts_from_region_blocks() {
                 h += w * f64::from(by_file[f]);
             }
         }
-        let got = set.region_blocks[r as usize].0;
+        let got = if scene.nodes[0].chunk == atlas_scene::TOP_CHUNK {
+            set.top.region_blocks[r as usize].0
+        } else {
+            set.chunks[0].region_blocks[r as usize].0
+        };
         assert!(
             (f64::from(got) - h / a).abs() < 1e-3,
             "region {k}: {got} vs {}",

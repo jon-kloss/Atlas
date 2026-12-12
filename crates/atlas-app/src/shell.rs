@@ -188,6 +188,8 @@ struct MainThreadState {
     idle_logged: Option<u64>,
     /// `--bench shell-frame` (#14): the capture driving the frames.
     shell_frame: Option<ShellFrame>,
+    /// Session state and the interface's command queue (#124).
+    session: crate::session::Session,
 }
 
 /// The shell-frame capture while it runs.
@@ -633,7 +635,7 @@ fn setup(
             }
             // The map's surface first, so its layer or swap chain exists
             // before any webview is added above it.
-            let renderer = start_renderer(&window, pace);
+            let renderer = start_renderer(&window, pace, options.no_map);
             facts.renderer_ok = renderer.is_ok();
             let plan = plan(&facts);
             let overlay = match &plan {
@@ -679,7 +681,7 @@ fn setup(
             if shell_frame.is_some() {
                 ask_bench_size(&window);
             }
-            let renderer = start_renderer(&window, pace);
+            let renderer = start_renderer(&window, pace, options.no_map);
             facts.renderer_ok = renderer.is_ok();
             let plan = if facts.renderer_ok {
                 initial
@@ -823,6 +825,7 @@ fn setup(
         sampled_ms: 0.0,
         idle_logged: None,
         shell_frame,
+        session: crate::session::Session::install(handle)?,
     };
     // The swap-chain thread is the default (decision 0025). It starts here but
     // stays idle while the self-test runs: the self-test draws its solid
@@ -909,7 +912,11 @@ fn ask_bench_size(window: &Window<Wry>) {
 fn start_renderer(
     window: &Window<Wry>,
     present_mode: PresentModePref,
+    no_map: bool,
 ) -> Result<Renderer, Box<dyn std::error::Error>> {
+    if no_map {
+        return Err("not started (--no-map)".into());
+    }
     // Physical pixels, never logical (decision 0002).
     let size = window.inner_size()?;
     let renderer = Renderer::new_blocking(
@@ -1119,7 +1126,8 @@ impl MainThreadState {
         let unsent = self.overlay_script.is_some()
             && (self.overlay_sent_for.is_none()
                 || self.overlay_sent_for != loaded_at(&self.overlay_loaded));
-        let waiting = matches!(self.phase, Phase::SelfTest(_)) || unsent;
+        let waiting =
+            matches!(self.phase, Phase::SelfTest(_)) || unsent || self.session.wants_frame();
         let now = self.now_ms();
         // A change the frame-rate cap held back needs the timer to come
         // back for it (never with the display rate: always ready).
@@ -1156,6 +1164,7 @@ impl MainThreadState {
         self.flush_overlay_update();
         self.handle_input();
         self.handle_forwarded();
+        self.dirty |= self.session.drain();
         if self.shell_frame.is_some() {
             self.shell_frame_step();
             return;
@@ -1168,6 +1177,7 @@ impl MainThreadState {
         } else if !self.stalled && self.frame_wanted() {
             self.draw();
         }
+        self.session.map_camera(&self.camera, self.now_ms());
         // An animation started or ended during this pass: the timer follows.
         self.update_wake();
         self.log_idle();

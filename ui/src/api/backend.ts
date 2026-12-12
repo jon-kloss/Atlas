@@ -6,7 +6,7 @@
 // Kept free of enums and parameter properties so Node's test runner can load
 // it (type stripping only).
 
-import type { ApiError, Envelope, Snapshot } from "./bindings.ts";
+import type { ApiError, Envelope, LensId, MapMode, NodeId, Snapshot, Theme } from "./bindings.ts";
 
 /** A command that came back with an `ApiError`. */
 export class ApiFailure extends Error {
@@ -28,6 +28,13 @@ export interface ApiBackend {
    * them. Rejects with `ApiFailure`.
    */
   subscribe(onEnvelope: (envelope: Envelope) => void): Promise<Snapshot>;
+  // State commands (#124). Each resolves once Rust changed its state; the
+  // change itself arrives as an event, never as the reply.
+  select(id: NodeId): Promise<void>;
+  clearSelection(): Promise<void>;
+  setLens(lens: LensId): Promise<void>;
+  setMode(mode: MapMode): Promise<void>;
+  setTheme(theme: Theme): Promise<void>;
 }
 
 /** Unwraps a generated command result: data, or throws `ApiFailure`. */

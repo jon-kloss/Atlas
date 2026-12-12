@@ -46,6 +46,9 @@ pub struct Options {
     pub layering: Layering,
     /// Do not move the camera until the first input.
     pub no_orbit: bool,
+    /// `--no-map`: start without the renderer (#124), for testing the
+    /// interface where the map would hide the webviews.
+    pub no_map: bool,
     pub help: bool,
     /// `--layout`: force a layout, or `auto` (the default when neither this
     /// nor `ATLAS_LAYOUT` is set) to decide from the self-test.
@@ -160,6 +163,7 @@ impl Default for Options {
             overlay_check: false,
             layering: Layering::default(),
             no_orbit: false,
+            no_map: false,
             help: false,
             layout: None,
             debug_opaque_page: false,
@@ -183,6 +187,7 @@ impl Default for Options {
 
 pub const USAGE: &str = "\
 usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
+                 [--no-map]
                  [--layout auto|overlay|docked] [--debug-opaque-page]
                  [--self-test-capture]
                  [--transport invoke|post-message|websocket] [--buildings N]
@@ -202,6 +207,10 @@ usage: atlas-app [--overlay-check] [--layering child|content] [--no-orbit]
                           child above it (default)
   --layering content      webview as window content, map surface attached after
   --no-orbit              keep the camera still
+  --no-map                start without the map renderer: the page and its
+                          commands only, in the overlay layout unless
+                          --layout says otherwise (for testing the interface
+                          where the map hides the webviews)
   --layout auto           decide overlay or docked layout from the compositing
                           self-test (default; ATLAS_LAYOUT sets it too, the
                           flag wins)
@@ -344,6 +353,7 @@ impl Options {
                     options.synthetic_rate = Some(capped(arg, n, 10_000)?);
                 }
                 "--no-orbit" => options.no_orbit = true,
+                "--no-map" => options.no_map = true,
                 "-h" | "--help" => options.help = true,
                 "--debug-opaque-page" => options.debug_opaque_page = true,
                 "--self-test-capture" => options.self_test_capture = true,
@@ -405,6 +415,9 @@ fn check_bench(options: &Options, transport_given: bool) -> Result<(), String> {
         BenchKind::Input => "input",
         BenchKind::ShellFrame => "shell-frame",
     };
+    if options.no_map {
+        return Err(format!("--bench {name} measures the map; drop --no-map"));
+    }
     if options.host_label.is_none() {
         return Err(format!("--bench {name} needs --host-label <label>"));
     }
@@ -660,6 +673,19 @@ mod tests {
         }
         // Not a bench-only flag.
         assert!(parse(&["--surface-thread", "--overlay-check"]).is_ok());
+    }
+
+    #[test]
+    fn no_map() {
+        assert!(!parse(&[]).unwrap().no_map);
+        let o = parse(&["--no-map"]).unwrap();
+        assert!(o.no_map);
+        assert!(parse(&["--no-map", "--layout", "docked"]).unwrap().no_map);
+        assert!(USAGE.contains("--no-map"));
+        for bench in ["input", "shell-frame"] {
+            let err = parse(&["--bench", bench, "--host-label", "m", "--no-map"]).unwrap_err();
+            assert!(err.contains("--no-map"), "{err}");
+        }
     }
 
     #[test]

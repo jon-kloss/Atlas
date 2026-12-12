@@ -22,6 +22,7 @@ mod orbit;
 mod overlay_check;
 mod pagewatch;
 mod selftest;
+pub mod session;
 mod shell;
 mod surface_thread;
 mod webmap;

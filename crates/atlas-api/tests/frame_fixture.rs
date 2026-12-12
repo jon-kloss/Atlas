@@ -4,7 +4,8 @@
 
 use atlas_api::NodeKind;
 use atlas_api::frame::{
-    BytesMeta, Frame, NodeListMeta, NodeRow, decode_node_list, encode_node_list,
+    BytesMeta, Frame, NodeListMeta, NodeRow, SpanRow, SpansMeta, decode_node_list, decode_spans,
+    encode_node_list, encode_spans,
 };
 use serde_json::{Value, json};
 
@@ -79,6 +80,22 @@ fn generate() -> Value {
             "hex": hex(&encode_node_list(&meta, &rows).unwrap()),
         })
     };
+    let spans_case = |name: &str, skipped: Option<&str>, rows: Vec<SpanRow>| {
+        let names: Vec<String> = ["keyword", "string", "comment"].map(String::from).to_vec();
+        let meta = SpansMeta {
+            count: 0,
+            skipped: skipped.map(String::from),
+            class_names: names.clone(),
+        };
+        json!({
+            "name": name,
+            "kind": "spans",
+            "meta": {"count": rows.len(), "skipped": skipped, "classNames": names},
+            "rows": rows.iter().map(|r| json!([r.start, r.end, r.class])).collect::<Vec<_>>(),
+            "hex": hex(&encode_spans(&meta, &rows).unwrap()),
+        })
+    };
+    let span = |start, end, class| SpanRow { start, end, class };
     let list_meta = |total, unit: &str| NodeListMeta {
         total,
         value_unit: unit.into(),
@@ -95,6 +112,13 @@ fn generate() -> Value {
                 row((1 << 53) + 1, NodeKind::File, 1, 1.25, "main.rs"),
                 row(0x8000_0000_0000_0001, NodeKind::Symbol, 255, -0.5, "größe 日本語 😀"),
                 row(u64::MAX, NodeKind::Resource, 128, 3.0e9, "<b>x</b>"),
+            ]),
+            spans_case("spans empty and skipped", Some("file is over 400000 bytes"), vec![]),
+            spans_case("spans with large offsets", None, vec![
+                span(0, 6, 0),
+                span(7, 12, 1),
+                span(13, 40, 2),
+                span(4_294_967_000, 4_294_967_295, 1),
             ]),
         ],
     })
@@ -125,6 +149,25 @@ fn rust_and_fixture_agree() {
                     case["meta"]["mediaType"].as_str().unwrap()
                 );
                 assert_eq!(hex(&f.payload), case["payloadHex"].as_str().unwrap());
+            }
+            "spans" => {
+                let (meta, rows) = decode_spans(&bytes).unwrap();
+                assert_eq!(
+                    u64::from(meta.count),
+                    case["meta"]["count"].as_u64().unwrap()
+                );
+                assert_eq!(meta.skipped.as_deref(), case["meta"]["skipped"].as_str());
+                let expect: Vec<SpanRow> = case["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| SpanRow {
+                        start: r[0].as_u64().unwrap() as u32,
+                        end: r[1].as_u64().unwrap() as u32,
+                        class: r[2].as_u64().unwrap() as u8,
+                    })
+                    .collect();
+                assert_eq!(rows, expect);
             }
             _ => {
                 let (meta, rows) = decode_node_list(&bytes).unwrap();

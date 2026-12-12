@@ -1,5 +1,6 @@
-//! Where frames go: the window surface or the offscreen texture, the depth
-//! buffer, resizing, acquiring and presenting, the [`SurfaceLink`] that does
+//! Where frames go: the window surface or the offscreen texture, the scene
+//! targets in front of it (depth, multisampled colour and the HDR texture,
+//! #113), resizing, acquiring and presenting, the [`SurfaceLink`] that does
 //! both from another thread (#50), and reading the offscreen target back.
 
 use std::fmt;
@@ -9,6 +10,8 @@ use std::sync::Arc;
 use super::RenderError;
 use super::{PhysicalSize, RenderWindow, Renderer, log_error};
 use crate::renderer::frame::FrameSkip;
+use crate::renderer::passes::post::PostPass;
+use crate::renderer::quality::{HDR_FORMAT, RenderQuality};
 use crate::surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 
 /// Where frames go.
@@ -221,7 +224,7 @@ impl Renderer {
         if size.width > self.max_dimension || size.height > self.max_dimension {
             return;
         }
-        self.depth_view = create_depth(&self.device, size);
+        self.recreate_scene_targets();
         match &mut self.target {
             Target::Window {
                 surface, config, ..
@@ -239,6 +242,29 @@ impl Renderer {
             } => {
                 (*texture, *view) = create_offscreen(&self.device, size, *format);
             }
+        }
+    }
+
+    /// Creates the depth, multisampled colour and HDR textures again for the
+    /// current size and quality, all together, and points the tone-map pass
+    /// at the new HDR texture (created with the first HDR target, dropped
+    /// when HDR goes off). Called on resize and on a quality change; like
+    /// `resize`, never while a texture acquired through a [`SurfaceLink`]
+    /// is outstanding.
+    pub(super) fn recreate_scene_targets(&mut self) {
+        let size = if self.size.width > self.max_dimension || self.size.height > self.max_dimension
+        {
+            self.scene_targets.size
+        } else {
+            self.size
+        };
+        self.scene_targets = SceneTargets::new(&self.device, size, self.quality, self.color_format);
+        match (&self.scene_targets.hdr, &mut self.post) {
+            (Some(hdr), Some(post)) => post.set_input(&self.device, hdr),
+            (Some(hdr), None) => {
+                self.post = Some(PostPass::new(&self.device, self.color_format, hdr));
+            }
+            (None, _) => self.post = None,
         }
     }
 
@@ -466,24 +492,83 @@ impl Renderer {
     }
 }
 
-pub(super) fn create_depth(device: &wgpu::Device, size: PhysicalSize) -> wgpu::TextureView {
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("depth"),
-            size: wgpu::Extent3d {
-                width: size.width.max(1),
-                height: size.height.max(1),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        })
-        .create_view(&wgpu::TextureViewDescriptor::default())
+/// The textures the scene pass draws into before the output (#113).
+pub(super) struct SceneTargets {
+    /// The size they were made for (kept when a resize is over the limit).
+    pub(super) size: PhysicalSize,
+    /// Depth, with the scene's sample count.
+    pub(super) depth: wgpu::TextureView,
+    /// Multisampled colour, resolved at the end of the scene pass. With
+    /// MSAA only.
+    pub(super) msaa: Option<wgpu::TextureView>,
+    /// The single-sample HDR texture the scene ends in and the tone map
+    /// reads. With HDR only.
+    pub(super) hdr: Option<wgpu::TextureView>,
+}
+
+impl SceneTargets {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        size: PhysicalSize,
+        quality: RenderQuality,
+        output_format: wgpu::TextureFormat,
+    ) -> Self {
+        let samples = quality.samples();
+        let scene_format = if quality.hdr {
+            HDR_FORMAT
+        } else {
+            output_format
+        };
+        let texture = |label, format, samples, usage| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: size.width.max(1),
+                        height: size.height.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let attach = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        Self {
+            size,
+            depth: texture("depth", DEPTH_FORMAT, samples, attach),
+            msaa: (samples > 1)
+                .then(|| texture("scene colour (msaa)", scene_format, samples, attach)),
+            hdr: quality.hdr.then(|| {
+                texture(
+                    "scene colour (hdr)",
+                    HDR_FORMAT,
+                    1,
+                    attach | wgpu::TextureUsages::TEXTURE_BINDING,
+                )
+            }),
+        }
+    }
+
+    /// The colour attachment of the scene pass and its resolve target,
+    /// given the output view: MSAA resolves into the HDR texture, or into
+    /// the output without HDR; without MSAA the scene draws straight into
+    /// the HDR texture or the output.
+    pub(super) fn colour<'a>(
+        &'a self,
+        output: &'a wgpu::TextureView,
+    ) -> (&'a wgpu::TextureView, Option<&'a wgpu::TextureView>) {
+        let single = self.hdr.as_ref().unwrap_or(output);
+        match &self.msaa {
+            Some(msaa) => (msaa, Some(single)),
+            None => (single, None),
+        }
+    }
 }
 
 pub(super) fn create_offscreen(

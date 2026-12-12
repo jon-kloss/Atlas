@@ -133,6 +133,13 @@ impl State {
                     self.send(SceneMsg::Lens(lens));
                 }
                 "t" | "T" => self.toggle_theme(),
+                "m" | "M" => {
+                    // Cycle HDR and MSAA (#113): high, HDR only, MSAA only, low.
+                    let r = self.map.renderer_mut();
+                    let want = r.quality().next();
+                    let got = r.set_quality(want);
+                    println!("quality: {got:?} (asked {want:?}, caps {:?})", r.caps());
+                }
                 "2" => {
                     let now = self.clock.now_ms();
                     self.mode
@@ -220,7 +227,7 @@ impl State {
         self.wake_at = None;
         self.mode
             .update(&mut self.camera, self.map.animations(), now);
-        let select_ms = self.map.prepare(&self.camera);
+        let select_ms = self.map.prepare_at(&self.camera, now);
         self.window.pre_present_notify();
         let map_stats = self.map.draw(&self.camera, now);
         let stats = map_stats.render;
@@ -233,11 +240,12 @@ impl State {
                 if changed || self.last_title.elapsed() >= TITLE_EVERY {
                     self.last_title = Instant::now();
                     self.window.set_title(&format!(
-                        "Atlas viewer: {}, {} instances, {} draw calls, {} plates, select {:.2} ms{}",
+                        "Atlas viewer: {}, {} instances, {} draw calls, {} plates, {} fading, select {:.2} ms{}",
                         self.last_zoom.map_or("no scene", ZoomLevel::name),
                         stats.instances,
                         stats.draw_calls,
                         stats.plate_instances,
+                        map_stats.selection.fades,
                         select_ms,
                         if map_stats.selection.capped {
                             ", capped"
@@ -301,13 +309,16 @@ impl ApplicationHandler for App {
         .expect("start renderer");
         let info = renderer.adapter_info();
         println!(
-            "adapter: {} ({:?}, {:?}), present mode: {:?}, surface {}x{} physical px",
+            "adapter: {} ({:?}, {:?}), present mode: {:?}, surface {}x{} physical px, \
+             quality {:?} of {:?} (M cycles)",
             info.name,
             info.backend,
             info.device_type,
             renderer.present_mode(),
             size.width,
-            size.height
+            size.height,
+            renderer.quality(),
+            renderer.caps()
         );
 
         let mut built = synthetic_scene(self.buildings, self.seed);

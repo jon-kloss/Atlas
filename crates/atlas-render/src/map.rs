@@ -1,6 +1,7 @@
 //! [`MapRenderer`]: scene in, frame out (#106).
 //!
-//! One type holds the GPU buffer of every scene array ([`ArrayId`]),
+//! One type holds the GPU buffer of every scene array ([`ArrayId`]: one
+//! kind of one chunk, #102),
 //! applies [`DiffBatch`]es from the scene worker between frames (SDD 18.6:
 //! the frame loop never waits for the worker), runs tile selection against
 //! the current [`SceneSnapshot`] within the caps (SDD 18.5, 19, decision
@@ -12,18 +13,30 @@
 //! belong to the same scene version.
 
 use atlas_scene::record::{BLOCK_RECORD_BYTES, BUILDING_RECORD_BYTES, LENS_ENTRY_BYTES};
+use std::collections::{BTreeMap, BTreeSet};
+
 use atlas_scene::{
-    ARRAY_COUNT, ApplyError, ArrayId, BatchKind, Caps, DiffBatch, LodParams, SceneData, SceneDiff,
+    ApplyError, ArrayId, ArrayKind, BatchKind, Caps, DiffBatch, LodParams, SceneData, SceneDiff,
     SceneSnapshot, SceneStage, Selection, SelectionStats, Shape, Slot, View, ViewProjection,
-    ZoomLevel, ZoomProbe, ZoomState, opening_level, probe, select,
+    ZoomLevel, ZoomProbe, ZoomState, opening_level, probe, select_faded,
 };
 use glam::DVec3;
 
 use crate::renderer::Stopwatch;
 use crate::{
-    AcquiredSurface, Animations, BlockRole, BufferId, BuildingBatch, FrameStats, MapCamera,
-    PresentFrame, Projection, Renderer,
+    AcquiredSurface, AnimId, Animations, BlockRole, BufferId, BuildingBatch, FrameStats, MapCamera,
+    PresentFrame, Projection, Renderer, Tween,
 };
+
+/// Timed animation of the level-of-detail cross-fades (#112): registered
+/// until the last running fade ends.
+pub const FADE_ANIM: AnimId = AnimId(0xFADE);
+/// Timed animation of the floors fading in or out at the Files to Symbols
+/// switch.
+pub const FLOORS_ANIM: AnimId = AnimId(0xF100);
+/// Timed animation that keeps the loop drawing while a zoom-level switch
+/// waits for the 200 ms minimum stay (decision 0031) to end.
+pub const ZOOM_SETTLE_ANIM: AnimId = AnimId(0x200E);
 
 /// What the camera sees, for selection.
 #[must_use]
@@ -58,6 +71,9 @@ pub struct MapFrameStats {
     pub version: u64,
     /// Lens blend drawn, 0.0 (slot A) to 1.0 (slot B).
     pub lens_blend: f32,
+    /// Floors shown, 0.0 (none) to 1.0 (at Symbols and Code), fading over
+    /// 200 ms at the switch ([`MapRenderer::floors_factor`]).
+    pub floors: f32,
 }
 
 /// One scene array on the GPU and its CPU copy.
@@ -79,7 +95,8 @@ impl GpuArray {
 /// Scene in, frame out: the GPU side of the map.
 pub struct MapRenderer {
     renderer: Renderer,
-    arrays: [GpuArray; ARRAY_COUNT],
+    /// Every array held; an array replaced with nothing is freed.
+    arrays: BTreeMap<ArrayId, GpuArray>,
     snapshot: Option<SceneSnapshot>,
     version: u64,
     stage: Option<SceneStage>,
@@ -92,6 +109,8 @@ pub struct MapRenderer {
     /// Text draws the prepared selection left room for: a text change made
     /// through [`MapRenderer::renderer_mut`] selects again.
     prepared_text_draws: u32,
+    /// Clock time `pending` was selected at.
+    prepared_ms: f64,
     select_ms: f64,
     batches: Vec<BuildingBatch>,
     caps: Caps,
@@ -104,6 +123,10 @@ pub struct MapRenderer {
     /// The view measured by the last [`MapRenderer::prepare`], applied to
     /// the zoom level when that frame is drawn.
     zoom_probe: Option<ZoomProbe>,
+    /// Floors factor over time: 1.0 at a level that shows floors.
+    floors: Tween,
+    /// The latest clock time given to `apply`, `prepare_at` or a draw.
+    clock_ms: f64,
 }
 
 impl std::fmt::Debug for MapRenderer {
@@ -117,27 +140,33 @@ impl std::fmt::Debug for MapRenderer {
 }
 
 fn role(array: ArrayId) -> Option<BlockRole> {
-    match array {
-        ArrayId::Buildings(_) => None,
-        ArrayId::ModuleBlocks | ArrayId::DistrictBlocks | ArrayId::RegionBlocks => {
+    match array.kind {
+        ArrayKind::Buildings(_) => None,
+        ArrayKind::ModuleBlocks | ArrayKind::DistrictBlocks | ArrayKind::RegionBlocks => {
             Some(BlockRole::Merged)
         }
-        ArrayId::DistrictPlates | ArrayId::ModulePlates | ArrayId::RegionPlates => {
+        ArrayKind::DistrictPlates | ArrayKind::ModulePlates | ArrayKind::RegionPlates => {
             Some(BlockRole::Plate)
         }
     }
 }
 
-fn array_of(kind: BatchKind) -> ArrayId {
-    match kind {
-        BatchKind::Buildings(shape) => ArrayId::Buildings(shape),
-        BatchKind::ModuleBlocks => ArrayId::ModuleBlocks,
-        BatchKind::DistrictBlocks => ArrayId::DistrictBlocks,
-        BatchKind::DistrictPlates => ArrayId::DistrictPlates,
-        BatchKind::ModulePlates => ArrayId::ModulePlates,
-        BatchKind::RegionBlocks => ArrayId::RegionBlocks,
-        BatchKind::RegionPlates => ArrayId::RegionPlates,
-    }
+/// Whether two scenes have the same tile tree: the same tiles in the same
+/// places, so a selection over one names the same tiles in the other.
+fn same_tiles(a: &SceneData, b: &SceneData) -> bool {
+    a.tiles.len() == b.tiles.len()
+        && a.tiles.iter().zip(&b.tiles).all(|(x, y)| {
+            x.rect == y.rect
+                && x.depth == y.depth
+                && x.parent == y.parent
+                && x.first_child == y.first_child
+                && x.child_count == y.child_count
+        })
+}
+
+/// The array a batch draws from.
+fn array_of(b: &atlas_scene::SceneBatch) -> ArrayId {
+    ArrayId::new(b.chunk, ArrayKind::from(b.kind))
 }
 
 const fn slot_blend(slot: Slot) -> f32 {
@@ -154,7 +183,7 @@ impl MapRenderer {
     pub fn new(renderer: Renderer) -> Self {
         Self {
             renderer,
-            arrays: Default::default(),
+            arrays: BTreeMap::new(),
             snapshot: None,
             version: 0,
             stage: None,
@@ -162,6 +191,7 @@ impl MapRenderer {
             pending: None,
             prepared: None,
             prepared_text_draws: 0,
+            prepared_ms: 0.0,
             select_ms: 0.0,
             batches: Vec::new(),
             caps: Caps::default(),
@@ -170,6 +200,13 @@ impl MapRenderer {
             stats: MapFrameStats::default(),
             zoom: None,
             zoom_probe: None,
+            floors: Tween {
+                from: 0.0,
+                to: 0.0,
+                start_ms: 0.0,
+                end_ms: 0.0,
+            },
+            clock_ms: 0.0,
         }
     }
 
@@ -243,13 +280,18 @@ impl MapRenderer {
     /// Records in `array` as the GPU holds it.
     #[must_use]
     pub fn array_len(&self, array: ArrayId) -> usize {
-        self.arrays[array.index()].len(array)
+        self.arrays.get(&array).map_or(0, |a| a.len(array))
     }
 
     /// Bytes of `array` as the GPU holds it.
     #[must_use]
     pub fn array_bytes(&self, array: ArrayId) -> &[u8] {
-        &self.arrays[array.index()].bytes
+        self.arrays.get(&array).map_or(&[], |a| a.bytes.as_slice())
+    }
+
+    /// Every array the map holds, in order.
+    pub fn arrays(&self) -> impl Iterator<Item = ArrayId> + '_ {
+        self.arrays.keys().copied()
     }
 
     /// Bytes of every instance array on the GPU (40 per building record, 36
@@ -257,7 +299,7 @@ impl MapRenderer {
     /// renderer uploads for an empty array.
     #[must_use]
     pub fn instance_bytes(&self) -> u64 {
-        self.arrays.iter().map(|a| a.bytes.len() as u64).sum()
+        self.arrays.values().map(|a| a.bytes.len() as u64).sum()
     }
 
     /// Zoom level in force (SDD 4.2): the view is measured with each
@@ -270,15 +312,14 @@ impl MapRenderer {
         self.zoom.map(|z| z.level())
     }
 
-    /// How strongly facade floors are drawn this frame: 1.0 at Symbols and
-    /// Code level (SDD 4.2), 0.0 coarser or with no scene. The cross-fade at
-    /// the switch (#112) replaces this step.
+    /// How strongly facade floors are drawn, 0.0 to 1.0, at the latest
+    /// clock time the map was given: 1.0 at Symbols and Code level
+    /// (SDD 4.2), 0.0 coarser or with no scene, fading over the cross-fade
+    /// length at the switch (#112) and cutting with reduced motion. Each
+    /// draw hands it to the renderer.
     #[must_use]
     pub fn floors_factor(&self) -> f32 {
-        match self.zoom_level() {
-            Some(l) if l.content().floors => 1.0,
-            _ => 0.0,
-        }
+        self.floors.value(self.clock_ms)
     }
 
     /// The last frame's stats.
@@ -297,11 +338,10 @@ impl MapRenderer {
     /// Empties the map: every buffer freed, version 0, no snapshot. The
     /// next batch may start again from version 1.
     pub fn clear(&mut self) {
-        for a in &mut self.arrays {
+        for (_, mut a) in std::mem::take(&mut self.arrays) {
             if let Some(id) = a.id.take() {
                 self.renderer.remove_instances(id);
             }
-            a.bytes = Vec::new();
         }
         self.snapshot = None;
         self.version = 0;
@@ -312,6 +352,15 @@ impl MapRenderer {
         self.batches.clear();
         self.zoom = None;
         self.zoom_probe = None;
+        self.floors = Tween {
+            from: 0.0,
+            to: 0.0,
+            start_ms: 0.0,
+            end_ms: 0.0,
+        };
+        for id in [FADE_ANIM, FLOORS_ANIM, ZOOM_SETTLE_ANIM] {
+            self.animations.cancel(id);
+        }
     }
 
     /// Checks a batch against what the map holds without changing anything.
@@ -322,15 +371,18 @@ impl MapRenderer {
                 got: batch.version,
             });
         }
-        let mut lens: [usize; ARRAY_COUNT] =
-            std::array::from_fn(|i| self.arrays[i].len(ArrayId::ALL[i]));
+        // Lengths after the diffs so far, where they differ from now.
+        let mut lens: BTreeMap<ArrayId, usize> = BTreeMap::new();
+        let len = |lens: &BTreeMap<ArrayId, usize>, a: ArrayId| {
+            lens.get(&a).copied().unwrap_or_else(|| self.array_len(a))
+        };
         for d in &batch.diffs {
             match d {
                 SceneDiff::Replace { array, bytes, len } => {
                     if bytes.len() != *len as usize * array.record_bytes() {
                         return Err(ApplyError::BadReplace { array: *array });
                     }
-                    lens[array.index()] = *len as usize;
+                    lens.insert(*array, *len as usize);
                 }
                 SceneDiff::Write {
                     array,
@@ -339,12 +391,12 @@ impl MapRenderer {
                 } => {
                     let rb = array.record_bytes();
                     let end = *offset as usize + bytes.len() / rb;
-                    if !bytes.len().is_multiple_of(rb) || end > lens[array.index()] {
+                    if !bytes.len().is_multiple_of(rb) || end > len(&lens, *array) {
                         return Err(ApplyError::BadWrite { array: *array });
                     }
                 }
                 SceneDiff::LensSet { array, bytes, .. } => {
-                    if array.is_plate() || bytes.len() != lens[array.index()] * LENS_ENTRY_BYTES {
+                    if array.is_plate() || bytes.len() != len(&lens, *array) * LENS_ENTRY_BYTES {
                         return Err(ApplyError::BadLensSet { array: *array });
                     }
                 }
@@ -372,32 +424,44 @@ impl MapRenderer {
     /// [`ApplyError`] says why the batch was refused.
     pub fn apply(&mut self, batch: &DiffBatch, now_ms: f64) -> Result<(), ApplyError> {
         self.check(batch)?;
-        let mut rewrite = [false; ARRAY_COUNT];
+        self.clock_ms = now_ms;
+        // Arrays whose CPU copy changed by lens sets: written whole once at
+        // the end.
+        let mut rewrite: BTreeSet<ArrayId> = BTreeSet::new();
         for d in &batch.diffs {
             match d {
                 SceneDiff::Replace { array, bytes, .. } => {
+                    rewrite.remove(array);
+                    if bytes.is_empty() {
+                        // A chunk that is gone, or an array left empty.
+                        if let Some(old) = self.arrays.remove(array).and_then(|a| a.id) {
+                            self.renderer.remove_instances(old);
+                        }
+                        continue;
+                    }
                     let new = match role(*array) {
                         None => self.renderer.upload_building_bytes(bytes),
                         Some(r) => self.renderer.upload_block_bytes(bytes, r),
                     }
                     .expect("checked: whole records");
-                    let a = &mut self.arrays[array.index()];
+                    let a = self.arrays.entry(*array).or_default();
                     if let Some(old) = a.id.replace(new) {
                         self.renderer.remove_instances(old);
                     }
                     a.bytes.clear();
                     a.bytes.extend_from_slice(bytes);
-                    rewrite[array.index()] = false;
                 }
                 SceneDiff::Write {
                     array,
                     offset,
                     bytes,
                 } => {
-                    let a = &mut self.arrays[array.index()];
+                    let Some(a) = self.arrays.get_mut(array) else {
+                        continue;
+                    };
                     let start = *offset as usize * array.record_bytes();
                     a.bytes[start..start + bytes.len()].copy_from_slice(bytes);
-                    if !rewrite[array.index()]
+                    if !rewrite.contains(array)
                         && let Some(id) = a.id
                     {
                         self.renderer.write_record_bytes(id, *offset, bytes);
@@ -406,7 +470,9 @@ impl MapRenderer {
                 SceneDiff::LensSet { slot, array, bytes } => {
                     let (h, c) = array.slot_offsets(*slot);
                     let rb = array.record_bytes();
-                    let a = &mut self.arrays[array.index()];
+                    let Some(a) = self.arrays.get_mut(array) else {
+                        continue;
+                    };
                     for (rec, e) in a
                         .bytes
                         .chunks_exact_mut(rb)
@@ -415,7 +481,7 @@ impl MapRenderer {
                         rec[h..h + 4].copy_from_slice(&e[0..4]);
                         rec[c..c + 4].copy_from_slice(&e[4..8]);
                     }
-                    rewrite[array.index()] = true;
+                    rewrite.insert(*array);
                 }
                 SceneDiff::Show { slot } => {
                     let to = slot_blend(*slot);
@@ -434,16 +500,26 @@ impl MapRenderer {
                             Some(z) => z.set_floor(opening),
                             None => self.zoom = Some(ZoomState::new(opening)),
                         }
+                        self.follow_floors(now_ms);
+                    }
+                    // Hysteresis and fades carry over only to the same tile
+                    // tree: an update that rebuilt chunks without changing
+                    // any tile keeps them (#102); another tree would be
+                    // wrong.
+                    let same = self
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|old| same_tiles(&old.data, &s.data));
+                    if !same {
+                        self.previous = None;
                     }
                     self.snapshot = Some(s.clone());
-                    // Hysteresis from another tile tree would be wrong.
-                    self.previous = None;
                 }
                 SceneDiff::Stage(s) => self.stage = Some(*s),
             }
         }
-        for (i, a) in self.arrays.iter().enumerate() {
-            if rewrite[i]
+        for array in rewrite {
+            if let Some(a) = self.arrays.get(&array)
                 && let Some(id) = a.id
             {
                 self.renderer.write_record_bytes(id, 0, &a.bytes);
@@ -465,25 +541,47 @@ impl MapRenderer {
             || self.floors_factor() != self.renderer.floors_factor()
     }
 
-    /// Selects what `camera` sees and turns it into renderer batches, ready
-    /// for [`MapRenderer::draw`]. Returns the time it took, ms. Calling it is
-    /// optional: `draw` prepares if nothing current was.
+    /// [`MapRenderer::prepare_at`] at the latest clock time the map was
+    /// given (by `apply` or a draw). If that selection has cross-fades and
+    /// the frame is then drawn at another time, the draw selects again at
+    /// its own time.
     pub fn prepare(&mut self, camera: &MapCamera) -> f64 {
+        self.prepare_at(camera, self.clock_ms)
+    }
+
+    /// Selects what `camera` sees at clock time `now_ms` and turns it into
+    /// renderer batches, ready for [`MapRenderer::draw`]. Returns the time
+    /// it took, ms. Calling it is optional: `draw` prepares if nothing
+    /// current was.
+    ///
+    /// Changes of level of detail cross-fade over [`LodParams::fade_ms`]
+    /// within the caps ([`atlas_scene::select_faded`]); with reduced motion
+    /// they cut.
+    pub fn prepare_at(&mut self, camera: &MapCamera, now_ms: f64) -> f64 {
         let clock = Stopwatch::start();
+        self.clock_ms = now_ms;
         self.batches.clear();
+        let lod = LodParams {
+            fade_ms: if self.animations.reduced_motion() {
+                0.0
+            } else {
+                self.lod.fade_ms
+            },
+            ..self.lod
+        };
         let selection = match &self.snapshot {
             Some(s) => {
                 let view = view_of(camera);
-                // Text draws come out of the same 200 (decision 0004):
-                // selection gets what the text pass leaves.
+                // Text and tone-map draws come out of the same 200
+                // (decision 0004): selection gets what they leave.
                 let caps = Caps {
                     draw_calls: self
                         .caps
                         .draw_calls
-                        .saturating_sub(self.renderer.text_draw_calls()),
+                        .saturating_sub(self.renderer.reserved_draw_calls()),
                     ..self.caps
                 };
-                let sel = select(&s.data, &view, caps, &self.lod, self.previous.as_ref());
+                let sel = select_faded(&s.data, &view, caps, &lod, self.previous.as_ref(), now_ms);
                 if self.zoom.is_some() {
                     let slot = if self.animations.lens_target() >= 0.5 {
                         Slot::B
@@ -492,20 +590,25 @@ impl MapRenderer {
                     };
                     let arrays = &self.arrays;
                     let data: &SceneData = &s.data;
-                    let height = |shape: Shape, i: u32| {
-                        let array = ArrayId::Buildings(shape);
+                    let height = |chunk: u32, shape: Shape, i: u32| {
+                        let array = ArrayId::new(chunk, ArrayKind::Buildings(shape));
                         let at = i as usize * BUILDING_RECORD_BYTES + array.slot_offsets(slot).0;
-                        arrays[array.index()]
-                            .bytes
-                            .get(at..at + 4)
-                            .map_or(data.buildings[shape.index()][i as usize].height, |b| {
-                                f32::from_le_bytes([b[0], b[1], b[2], b[3]])
-                            })
+                        arrays
+                            .get(&array)
+                            .and_then(|a| a.bytes.get(at..at + 4))
+                            .map_or_else(
+                                || {
+                                    data.chunk_index(chunk).map_or(0.0, |c| {
+                                        data.buildings(c as u32, shape)[i as usize].height
+                                    })
+                                },
+                                |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                            )
                     };
                     self.zoom_probe = Some(probe(data, &view, &sel, height));
                 }
                 for b in sel.plates.iter().chain(&sel.batches) {
-                    let Some(buffer) = self.arrays[array_of(b.kind).index()].id else {
+                    let Some(buffer) = self.arrays.get(&array_of(b)).and_then(|a| a.id) else {
                         continue;
                     };
                     self.batches.push(BuildingBatch {
@@ -516,6 +619,7 @@ impl MapRenderer {
                             BatchKind::Buildings(shape) => shape,
                             _ => Shape::Tower,
                         },
+                        fade: b.fade,
                     });
                 }
                 Some(sel)
@@ -524,7 +628,8 @@ impl MapRenderer {
         };
         self.pending = selection;
         self.prepared = Some(self.version);
-        self.prepared_text_draws = self.renderer.text_draw_calls();
+        self.prepared_text_draws = self.renderer.reserved_draw_calls();
+        self.prepared_ms = now_ms;
         self.select_ms = clock.ms();
         self.select_ms
     }
@@ -535,12 +640,41 @@ impl MapRenderer {
         &self.batches
     }
 
-    fn ensure_prepared(&mut self, camera: &MapCamera) {
+    fn ensure_prepared(&mut self, camera: &MapCamera, now_ms: f64) {
+        // A selection with fades made at another clock time (`prepare`
+        // without one, after an idle spell) is made again, so fades start
+        // and progress at the time the frame is drawn.
+        let stale_fades = self.prepared_ms != now_ms
+            && self.pending.as_ref().is_some_and(|s| !s.fades.is_empty());
         if self.prepared != Some(self.version)
-            || self.prepared_text_draws != self.renderer.text_draw_calls()
+            || self.prepared_text_draws != self.renderer.reserved_draw_calls()
+            || stale_fades
         {
-            self.prepare(camera);
+            self.prepare_at(camera, now_ms);
         }
+    }
+
+    /// Starts the floors fading toward what the zoom level in force shows.
+    fn follow_floors(&mut self, now_ms: f64) {
+        let to = match self.zoom {
+            Some(z) if z.level().content().floors => 1.0,
+            _ => 0.0,
+        };
+        if self.floors.to == to {
+            return;
+        }
+        let length = if self.animations.reduced_motion() {
+            0.0
+        } else {
+            self.lod.fade_ms.max(0.0)
+        };
+        self.floors = Tween {
+            from: self.floors.value(now_ms),
+            to,
+            start_ms: now_ms,
+            end_ms: now_ms + length,
+        };
+        self.animations.register(FLOORS_ANIM, self.floors.end_ms);
     }
 
     /// Bookkeeping after the renderer ran.
@@ -551,9 +685,10 @@ impl MapRenderer {
                 .iter()
                 .chain(&s.batches)
                 .filter(|b| {
-                    let a = array_of(b.kind);
-                    b.range.end as usize > self.arrays[a.index()].len(a)
-                        || self.arrays[a.index()].id.is_none()
+                    let a = array_of(b);
+                    self.arrays
+                        .get(&a)
+                        .is_none_or(|g| b.range.end as usize > g.len(a) || g.id.is_none())
                 })
                 .count()
         }) as u32;
@@ -564,6 +699,7 @@ impl MapRenderer {
             mismatched,
             version: self.version,
             lens_blend: self.renderer.lens_blend(),
+            floors: self.floors.value(now_ms),
         };
         // A selection is drawn once: the next frame selects again, also
         // after a skipped frame (the camera may have moved meanwhile).
@@ -574,6 +710,28 @@ impl MapRenderer {
             }
             if let (Some(z), Some(p)) = (&mut self.zoom, self.zoom_probe.take()) {
                 z.update(&p, now_ms, self.lod.min_dwell_ms);
+                // A switch held back by the minimum stay: keep drawing until
+                // the stay ends, so the level settles on a still camera.
+                match z.held_until(&p, self.lod.min_dwell_ms) {
+                    Some(until) => self.animations.register(ZOOM_SETTLE_ANIM, until),
+                    None => self.animations.cancel(ZOOM_SETTLE_ANIM),
+                }
+                self.follow_floors(now_ms);
+            }
+            // Fades: keep drawing until a frame without any was drawn. The
+            // selection may have been prepared before `now_ms`
+            // ([`MapRenderer::prepare`]), so a frame drawn after the last
+            // fade's end can still show it: ask for one more.
+            let fade_ms = self.lod.fade_ms;
+            match self
+                .previous
+                .as_ref()
+                .and_then(|s| s.fades.iter().map(|f| f.end_ms(fade_ms)).reduce(f64::max))
+            {
+                Some(end) => self
+                    .animations
+                    .register(FADE_ANIM, end.max(now_ms.next_up())),
+                None => self.animations.cancel(FADE_ANIM),
             }
             self.animations.frame_drawn(now_ms);
         }
@@ -585,7 +743,8 @@ impl MapRenderer {
     /// `now_ms` samples the animations. A skipped frame keeps the previous
     /// selection and leaves the animations running.
     pub fn draw(&mut self, camera: &MapCamera, now_ms: f64) -> MapFrameStats {
-        self.ensure_prepared(camera);
+        self.clock_ms = now_ms;
+        self.ensure_prepared(camera, now_ms);
         self.renderer.apply_animations(&self.animations, now_ms);
         self.renderer.set_floors_factor(self.floors_factor());
         let render = self.renderer.render(camera, &self.batches);
@@ -601,7 +760,8 @@ impl MapRenderer {
         camera: &MapCamera,
         now_ms: f64,
     ) -> (MapFrameStats, Option<PresentFrame>) {
-        self.ensure_prepared(camera);
+        self.clock_ms = now_ms;
+        self.ensure_prepared(camera, now_ms);
         self.renderer.apply_animations(&self.animations, now_ms);
         self.renderer.set_floors_factor(self.floors_factor());
         let (render, frame) = self
@@ -613,7 +773,7 @@ impl MapRenderer {
     /// Selects and draws one frame: [`MapRenderer::prepare`] then
     /// [`MapRenderer::draw`].
     pub fn frame(&mut self, camera: &MapCamera, now_ms: f64) -> MapFrameStats {
-        self.prepare(camera);
+        self.prepare_at(camera, now_ms);
         self.draw(camera, now_ms)
     }
 
@@ -624,7 +784,7 @@ impl MapRenderer {
         now_ms: f64,
         acquired: AcquiredSurface,
     ) -> (MapFrameStats, Option<PresentFrame>) {
-        self.prepare(camera);
+        self.prepare_at(camera, now_ms);
         self.draw_acquired(acquired, camera, now_ms)
     }
 }

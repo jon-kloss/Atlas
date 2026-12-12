@@ -3,13 +3,14 @@
 
 use std::ops::Range;
 
-use atlas_scene::Shape;
+use atlas_scene::{BatchFade, Shape};
 use glam::DVec3;
 
 use super::Renderer;
 use super::buffers::{BufferId, lookup};
 use super::passes::scene::{Animated, Drawn};
 use super::passes::text::TextPass;
+use super::quality::ToneMap;
 use super::target::{AcquiredSurface, PresentFrame};
 use crate::camera::MapCamera;
 
@@ -24,12 +25,18 @@ use crate::camera::MapCamera;
 /// `shape` picks the mesh a building batch is drawn with (one instanced draw
 /// per shape, SDD 18.5); ghosts also take their own pipeline. Block and
 /// plate batches ignore it and draw boxes.
+///
+/// `fade` is the cross-fade side (#112): a fading batch is drawn with an
+/// ordered-dither discard so that the incoming and outgoing forms of a tile
+/// share its pixels; [`BatchFade::Solid`] draws every pixel and keeps early
+/// depth testing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuildingBatch {
     pub buffer: BufferId,
     pub origin: DVec3,
     pub instances: Range<u32>,
     pub shape: Shape,
+    pub fade: BatchFade,
 }
 
 /// Why a frame was not drawn.
@@ -70,6 +77,9 @@ pub struct FrameStats {
     pub draw_calls: u32,
     /// Of `draw_calls`, the text pass's: one per font page with glyphs.
     pub text_draw_calls: u32,
+    /// Of `draw_calls`, the post passes': 1 (the tone map) with HDR, 0
+    /// without (#113).
+    pub post_draw_calls: u32,
     /// Glyph quads drawn. Not building instances: they do not count against
     /// the 4,000-instance cap.
     pub glyphs: u32,
@@ -168,6 +178,20 @@ impl Renderer {
             .count() as u32
     }
 
+    /// Draw calls the post passes take per frame: 1 (the tone map) with
+    /// HDR, else 0 (#113).
+    #[must_use]
+    pub fn post_draw_calls(&self) -> u32 {
+        u32::from(self.post.is_some())
+    }
+
+    /// Draw calls every frame takes besides the scene's: text and post
+    /// passes. They come out of the 200 (decision 0004).
+    #[must_use]
+    pub fn reserved_draw_calls(&self) -> u32 {
+        self.text_draw_calls() + self.post_draw_calls()
+    }
+
     /// Glyph quads the current text set draws.
     #[must_use]
     pub fn text_glyphs(&self) -> usize {
@@ -190,8 +214,9 @@ impl Renderer {
     }
 
     /// Draws one frame: the ground, then each batch as one instanced draw,
-    /// in order, then the text set by [`Renderer::draw_text`]. Put plate batches first so blocks and buildings draw over
-    /// them.
+    /// in order, then (with HDR) the tone map to the output, then the text
+    /// set by [`Renderer::draw_text`]. Put plate batches first so blocks and
+    /// buildings draw over them.
     ///
     /// Batches with an unknown buffer, an empty range, or a range past the
     /// end of their buffer are skipped and not counted.
@@ -226,6 +251,8 @@ impl Renderer {
     ) -> FrameStats {
         let clock = Stopwatch::start();
         let (view_proj, eye) = camera.view_proj_relative();
+        // With HDR the scene writes linear values and the tone map encodes.
+        let scene_encodes_srgb = self.encode_srgb && self.post.is_none();
         self.scene.write_globals(
             &self.queue,
             view_proj,
@@ -236,9 +263,16 @@ impl Renderer {
                 flat: self.flat,
                 lift_scale: super::passes::scene::lift_scale(camera),
             },
-            self.encode_srgb,
+            scene_encodes_srgb,
             &self.theme,
         );
+        if let Some(post) = &self.post {
+            post.prepare(
+                &self.queue,
+                ToneMap::for_style(self.theme.style),
+                self.encode_srgb,
+            );
+        }
 
         let drawn: Vec<Drawn<'_>> = batches
             .iter()
@@ -269,19 +303,25 @@ impl Renderer {
                 label: Some("frame"),
             });
         let ground = self.theme.ground;
-        let [gr, gg, gb] = if self.encode_srgb {
+        let [gr, gg, gb] = if scene_encodes_srgb {
             ground.map(|c| f64::from(c) / 255.0)
         } else {
             crate::theme::linear(ground)
         };
         let mut stats = FrameStats::default();
+        let (scene_view, resolve_target) = self.scene_targets.colour(view);
+        // The output pass: the tone map with HDR (it covers every pixel), then
+        // text, single-sampled and never tone mapped. Without HDR the scene
+        // is already in the output; a pass is only opened for text.
+        let text = self.text.as_ref().filter(|_| self.text_draw_calls() > 0);
+        let output_pass = self.post.is_some() || text.is_some();
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("map"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
+                    view: scene_view,
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: gr,
@@ -289,23 +329,60 @@ impl Renderer {
                             b: gb,
                             a: 1.0,
                         }),
-                        store: wgpu::StoreOp::Store,
+                        // The samples are only needed until the resolve.
+                        store: if resolve_target.is_some() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
+                    view: &self.scene_targets.depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
                         store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: self.gpu_timer.as_ref().map(|t| t.pass_writes()),
+                timestamp_writes: self
+                    .gpu_timer
+                    .as_ref()
+                    .map(|t| t.pass_writes(true, !output_pass)),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
             self.scene.draw(&mut pass, &drawn, &mut stats);
-            if let Some(text) = &self.text {
+        }
+        if output_pass {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(if self.post.is_some() {
+                    "tone map and text"
+                } else {
+                    "text"
+                }),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: if self.post.is_some() {
+                            wgpu::LoadOp::Clear(wgpu::Color::BLACK)
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: self.gpu_timer.as_ref().map(|t| t.pass_writes(false, true)),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if let Some(post) = &self.post {
+                post.draw(&mut pass, &mut stats);
+            }
+            if let Some(text) = text {
                 text.draw(&mut pass, &mut stats);
             }
         }
