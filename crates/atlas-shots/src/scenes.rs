@@ -391,7 +391,7 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
         View::Street => {
             c.target = centre - DVec2::new(w * 0.15, 0.0);
             c.distance = DIST_STREET;
-            c.heading = 2.1;
+            c.heading = 2.4;
             c.tilt = 1.15;
         }
         View::Building => {
