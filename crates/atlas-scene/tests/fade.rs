@@ -179,8 +179,13 @@ fn the_target_cut_is_select_less_the_fade_reserve() {
         for n in 0..scene.tiles.len() as u32 {
             assert_eq!(f.level(n), plain.level(n), "frame {i} tile {n}");
         }
-        let target = f.stats.instances - f.stats.fade_instances;
+        // The target leaves the reserve free; fades and changes waiting
+        // for room (drawing their old form) may use it, within the caps.
+        let target = plain.stats.instances;
         assert!(target <= steady.instances, "frame {i}: {target}");
+        if f.held.is_empty() {
+            assert_eq!(f.stats.instances - f.stats.fade_instances, target);
+        }
         assert!(f.stats.instances <= caps.instances, "frame {i}");
         peak = peak.max(target);
         prev_f = Some(f);
