@@ -79,13 +79,14 @@ fn file_id(cache: &Path, root: &Path, path: &str) -> Option<NodeId> {
         .map(|n| n.id)
 }
 
-/// The repository thread's last `closed:` log line.
+/// The repository thread's last `closed:` log line (written only for a
+/// close of `SLOW_CLOSE` or more).
 fn closed_line(dir: &Path) -> String {
     let log = std::fs::read_to_string(dir.join(LOG_FILE)).unwrap_or_default();
     log.lines()
         .rev()
         .find(|l| l.contains(" closed: "))
-        .unwrap_or("no close line in the log")
+        .unwrap_or("quick close, no log line")
         .to_owned()
 }
 
@@ -106,7 +107,8 @@ fn writes_adds_renames_and_deletes_reach_the_map() {
     // past 1,500 ms. The app does not wait longer than the limit for it
     // either: the shell exits and SQLite finishes the checkpoint at the
     // next open.
-    let close = close_ms(&closed).expect("the close line has the store close time");
+    // A close under `SLOW_CLOSE` writes no line: nothing is left out then.
+    let close = close_ms(&closed).unwrap_or(0.0);
     let ours = took.saturating_sub(Duration::from_secs_f64(close / 1e3));
     assert!(
         ours < SHUTDOWN_LIMIT,

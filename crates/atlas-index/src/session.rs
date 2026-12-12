@@ -265,6 +265,9 @@ impl IndexSession {
         if let Some(w) = self.watcher.take() {
             w.stop();
         }
+        // A batch that passed the cancel check just before it was set may
+        // have swapped in a fresh walk flag: cancel that walk too.
+        lock(&self.shared.walk_cancel).store(true, Ordering::Relaxed);
         let watcher = t.elapsed();
         let t = Instant::now();
         let pending: Vec<JoinHandle<()>> = std::mem::take(&mut *lock(&self.shared.history));

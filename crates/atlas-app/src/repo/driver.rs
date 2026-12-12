@@ -31,6 +31,10 @@ const POLL: Duration = Duration::from_millis(50);
 /// The log file in the repository's cache folder.
 pub const LOG_FILE: &str = "index.log";
 
+/// A close that takes at least this long writes where its time went to
+/// the log (#270).
+pub const SLOW_CLOSE: Duration = Duration::from_millis(100);
+
 /// A message to the driver.
 pub(super) enum Msg {
     Rebuild,
@@ -280,15 +284,17 @@ impl State {
         // long): its thread shuts it down when its message finds the
         // channel gone. One already opened and not yet taken is shut here.
         let starting = matches!(self.live, LiveMode::Starting);
+        let t_close = Instant::now();
         let t = Instant::now();
-        let live = self.stop_live();
-        let live_ms = ms(t);
-        let t = Instant::now();
+        let mut live = self.stop_live();
         while let Ok(m) = self.d.rx.try_recv() {
             if let Msg::LiveOpened(_, Ok(li)) = m {
-                li.shutdown();
+                let s = li.shutdown();
+                live.get_or_insert(s);
             }
         }
+        let live_ms = ms(t);
+        let t = Instant::now();
         if let Some(j) = self.live_opener.take()
             && !starting
         {
@@ -311,7 +317,10 @@ impl State {
             let _ = j.join();
         }
         let run_ms = ms(t);
-        // Where a slow close went (#270).
+        // Where a slow close went (#270); a quick one is not logged.
+        if t_close.elapsed() < SLOW_CLOSE {
+            return;
+        }
         let live = live.map_or_else(
             || "none".to_owned(),
             |s| {
