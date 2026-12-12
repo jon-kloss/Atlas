@@ -227,7 +227,7 @@ impl State {
         self.wake_at = None;
         self.mode
             .update(&mut self.camera, self.map.animations(), now);
-        let select_ms = self.map.prepare(&self.camera);
+        let select_ms = self.map.prepare_at(&self.camera, now);
         self.window.pre_present_notify();
         let map_stats = self.map.draw(&self.camera, now);
         let stats = map_stats.render;
@@ -240,11 +240,12 @@ impl State {
                 if changed || self.last_title.elapsed() >= TITLE_EVERY {
                     self.last_title = Instant::now();
                     self.window.set_title(&format!(
-                        "Atlas viewer: {}, {} instances, {} draw calls, {} plates, select {:.2} ms{}",
+                        "Atlas viewer: {}, {} instances, {} draw calls, {} plates, {} fading, select {:.2} ms{}",
                         self.last_zoom.map_or("no scene", ZoomLevel::name),
                         stats.instances,
                         stats.draw_calls,
                         stats.plate_instances,
+                        map_stats.selection.fades,
                         select_ms,
                         if map_stats.selection.capped {
                             ", capped"

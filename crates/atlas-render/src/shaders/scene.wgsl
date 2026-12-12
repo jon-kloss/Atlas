@@ -35,6 +35,9 @@ struct Globals {
 struct Draw {
     // xyz: batch origin minus camera eye, cells. w: 1 for a plate draw.
     offset: vec4<f32>,
+    // Cross-fade (#112). x: progress t, 0 to 1. y: side, 0 solid, 1 the
+    // incoming form, 2 the outgoing form.
+    fade: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -323,8 +326,27 @@ fn shade_ink(color: vec3<f32>, mode: u32, edge: f32) -> vec3<f32> {
     return mix(fill, globals.ink.rgb, edge);
 }
 
-@fragment
-fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
+// Ordered dither for cross-fades: a 4 x 4 Bayer threshold per pixel, in
+// (0, 1). The incoming form keeps the pixels whose threshold is below t,
+// the outgoing form the others, so together they cover each pixel once.
+fn bayer4(p: vec2<u32>) -> f32 {
+    let a = (p.x ^ p.y) & 3u;
+    let b = p.y & 3u;
+    let v = ((a & 1u) << 3u) | ((b & 1u) << 2u) | (a & 2u) | ((b & 2u) >> 1u);
+    return (f32(v) + 0.5) / 16.0;
+}
+
+// Whether this draw's fade hides the pixel at `frag` (framebuffer coords).
+fn faded_out(frag: vec4<f32>) -> bool {
+    let side = draw.fade.y;
+    if (side < 0.5) {
+        return false;
+    }
+    let keep_in = bayer4(vec2<u32>(frag.xy)) < draw.fade.x;
+    return select(!keep_in, keep_in, side > 1.5);
+}
+
+fn building_color(in: BuildingOut) -> vec4<f32> {
     var color = in.color;
     // Derivatives are taken in uniform control flow, before any branch.
     let t = (in.uv.x + in.uv.y) * HATCH_STRIPES;
@@ -492,6 +514,23 @@ fn facade_floors(shaded: vec3<f32>, base: vec3<f32>, strip: u32, v: f32, dv: f32
     return out;
 }
 
+@fragment
+fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
+    return building_color(in);
+}
+
+// A fading building or block: its own pipeline, because `discard` turns
+// off early depth testing. Colour first, so derivatives stay in uniform
+// control flow.
+@fragment
+fn fs_building_fade(in: BuildingOut) -> @location(0) vec4<f32> {
+    let color = building_color(in);
+    if (faded_out(in.clip)) {
+        discard;
+    }
+    return color;
+}
+
 // Ghost: only the edges of each face are drawn; the inside is discarded so
 // the ground and whatever stands behind show through. Its own pipeline,
 // because `discard` turns off early depth testing.
@@ -499,7 +538,7 @@ fn facade_floors(shaded: vec3<f32>, base: vec3<f32>, strip: u32, v: f32, dv: f32
 fn fs_ghost(in: BuildingOut) -> @location(0) vec4<f32> {
     let px = max(fwidth(in.uv), vec2<f32>(1e-6));
     let to_edge = min(in.uv, vec2<f32>(1.0) - in.uv) / px;
-    if (min(to_edge.x, to_edge.y) > GHOST_EDGE_PX) {
+    if (min(to_edge.x, to_edge.y) > GHOST_EDGE_PX || faded_out(in.clip)) {
         discard;
     }
     return output(in.color);

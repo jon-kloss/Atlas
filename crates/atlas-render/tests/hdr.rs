@@ -3,7 +3,7 @@
 //! test prints "skipped" and passes, unless `ATLAS_REQUIRE_ADAPTER=1`.
 
 use atlas_render::{
-    AntiAliasing, BuildingBatch, BuildingInstance, MapCamera, PhysicalSize, RenderError,
+    AntiAliasing, BatchFade, BuildingBatch, BuildingInstance, MapCamera, PhysicalSize, RenderError,
     RenderQuality, RenderTarget, Renderer, RendererOptions, Shape, Theme, ToneMap, pack_rgba,
     tone_map,
 };
@@ -124,6 +124,7 @@ fn tower(r: &mut Renderer, side: f32, colour: [u8; 3]) -> BuildingBatch {
         origin: world(0.0, 0.0, 0.0),
         instances: 0..1,
         shape: Shape::Tower,
+        fade: BatchFade::Solid,
     }
 }
 
@@ -349,4 +350,44 @@ fn resize_recreates_every_scene_target() {
         r.set_quality(RenderQuality::HIGH);
         assert_eq!(q, RenderQuality::LOW);
     }
+}
+
+/// A building fading in at 0.5 (#112) keeps its 4x4 dither on every path:
+/// the discard is per pixel and MSAA keeps or drops all four samples of a
+/// pixel together, so the resolve never blends neighbouring pixels and the
+/// pattern shows about half the roof, as without MSAA.
+#[test]
+fn dithered_fade_keeps_its_pattern_with_msaa_and_hdr() {
+    let _gpu = common::gpu_lock();
+    let ground = Theme::night().ground;
+    let mut shares = Vec::new();
+    for quality in QUALITIES {
+        let Some(mut r) = renderer_at(RenderTarget::Offscreen, quality) else {
+            continue;
+        };
+        let camera = diagonal_camera(10.0, 4.0);
+        let mut batch = tower(&mut r, 10.0, [200, 120, 40]);
+        batch.fade = BatchFade::In(0.5);
+        let stats = r.render(&camera, std::slice::from_ref(&batch));
+        assert_eq!(stats.skipped, None);
+        let pixels = r.read_pixels().unwrap();
+        // The middle of the roof, well inside its edges.
+        let centre = camera.project(world(5.0, 5.0, 0.05)).unwrap();
+        let (cx, cy) = (centre.x as usize, centre.y as usize);
+        let (mut shown, mut total) = (0, 0);
+        for y in cy - 6..cy + 6 {
+            for x in cx - 6..cx + 6 {
+                total += 1;
+                if !near(px(&pixels, x, y), ground, 2) {
+                    shown += 1;
+                }
+            }
+        }
+        let share = f64::from(shown) / f64::from(total);
+        println!("{quality:?}: {shown} of {total} roof pixels drawn at fade 0.5");
+        assert!((0.4..=0.6).contains(&share), "{quality:?}: {share}");
+        shares.push(shown);
+    }
+    // The same count on every path.
+    assert!(shares.windows(2).all(|w| w[0] == w[1]), "{shares:?}");
 }

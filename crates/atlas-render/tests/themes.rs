@@ -6,7 +6,7 @@
 //! `ATLAS_REQUIRE_ADAPTER=1` is set.
 
 use atlas_render::{
-    BlockInstance, BlockRole, BuildingBatch, BuildingInstance, MapCamera, PhysicalSize,
+    BatchFade, BlockInstance, BlockRole, BuildingBatch, BuildingInstance, MapCamera, PhysicalSize,
     RenderError, RenderTarget, Renderer, RendererOptions, Shape, Theme, pack_rgba,
 };
 mod common;
@@ -183,12 +183,14 @@ fn scene_of(r: &mut Renderer, shape: Shape) -> Scene {
                 origin,
                 instances: 0..1,
                 shape: Shape::Tower,
+                fade: BatchFade::Solid,
             },
             BuildingBatch {
                 buffer: building,
                 origin,
                 instances: 0..1,
                 shape,
+                fade: BatchFade::Solid,
             },
         ],
     }
