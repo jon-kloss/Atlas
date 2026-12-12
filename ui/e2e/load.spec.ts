@@ -1,0 +1,35 @@
+import { expect, test } from "./fixtures";
+
+test("the page loads against the mock backend and shows the probe", async ({ page, open, shot }) => {
+  await open();
+  await expect(page).toHaveTitle("Atlas");
+  await expect(page.getByTestId("api-probe")).toHaveText("snapshot seq 5");
+  await shot("small");
+  // A stable view, compared with the reference made on the Linux CI image.
+  await expect(page).toHaveScreenshot("small.png");
+});
+
+test("the content security policy of the shell is in force", async ({ page, open, problems }) => {
+  const response = await page.goto("/?mock=small");
+  const csp = response?.headers()["content-security-policy"] ?? "";
+  expect(csp).toContain("default-src 'self'");
+  expect(csp).toContain("object-src 'none'");
+  await open();
+  // An inline script is refused under the policy: the violation is an error
+  // event, listened for here so it does not count as a problem.
+  const blocked = await page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        document.addEventListener("securitypolicyviolation", () => resolve(true), { once: true });
+        const s = document.createElement("script");
+        s.textContent = "window.__ran = true";
+        document.head.append(s);
+        setTimeout(() => resolve(false), 1000);
+      }),
+  );
+  expect(blocked).toBe(true);
+  // The refusal is also logged as an error: that one is expected here.
+  expect(problems.list.filter((p) => p.includes("Content Security Policy"))).toHaveLength(1);
+  problems.list.length = 0;
+  expect(await page.evaluate(() => (window as unknown as { __ran?: boolean }).__ran)).toBeUndefined();
+});

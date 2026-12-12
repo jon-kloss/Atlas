@@ -7,3 +7,6 @@ dist/
 
 # Web map WebAssembly module, built by `pnpm --dir ui webmap:wasm` (#16).
 ui/public/webmap/
+e2e-results/
+e2e-report/
+dist-e2e/

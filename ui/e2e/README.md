@@ -1,0 +1,25 @@
+# End-to-end tests of the web layer (#204)
+
+Playwright drives Chromium against the app built with the mock backend (no
+native shell). Decision 0033.
+
+- Run: `pnpm --dir ui e2e` (first time on a machine: `pnpm --dir ui exec playwright install chromium`).
+  It builds into `ui/dist-e2e` and serves it with the shell's content security
+  policy, read from `crates/atlas-app/tauri.conf.json`.
+- Report: `ui/e2e-report/` (open `index.html`). Screenshots from `shot(name)`
+  are in `ui/e2e-results/<test>/`. Traces are kept only for failed tests.
+- Reference images for `toHaveScreenshot` are in `e2e/__screenshots__/`. They
+  are made on the Linux CI image only. Update them with `pnpm --dir ui e2e:update`
+  on Linux (or from the CI artifact of a run) and commit them.
+- A cloud container that already has a Chromium whose version differs from the
+  pinned Playwright: `ATLAS_E2E_CHROMIUM=<path to chrome> pnpm --dir ui e2e`.
+- Any console error, page error, failed request or HTTP 4xx/5xx fails the test.
+  Text is set in the bundled IBM Plex files so screenshots do not depend on
+  the machine's fonts.
+
+## Adding a test
+
+A UI story adds one `e2e/<name>.spec.ts` that imports `test` and `expect` from
+`./fixtures`: `open(scenario)` opens `/?mock=<scenario>`, `shot(name)` keeps a
+screenshot for the gallery, `window.__atlasApi` (after `await
+import("/e2eApi.js")`) is the page's API client.

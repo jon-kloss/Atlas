@@ -1,0 +1,40 @@
+// End-to-end tests of the web layer in Chromium against the mock backend
+// (#204, decision 0033). `pnpm e2e` runs them; see e2e/README.md.
+import { defineConfig } from "@playwright/test";
+import { E2E_PORT } from "./e2e/vite.e2e.config.ts";
+
+const url = `http://localhost:${E2E_PORT}`;
+const ci = Boolean(process.env.CI);
+
+export default defineConfig({
+  testDir: "e2e",
+  outputDir: "e2e-results",
+  fullyParallel: true,
+  forbidOnly: ci,
+  retries: ci ? 1 : 0,
+  reporter: [["list"], ["html", { outputFolder: "e2e-report", open: "never" }]],
+  // Reference images are made on the Linux CI image only, so one name for all.
+  snapshotPathTemplate: "{testDir}/__screenshots__/{testFilePath}/{arg}{ext}",
+  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002 } },
+  use: {
+    baseURL: url,
+    viewport: { width: 1280, height: 720 },
+    deviceScaleFactor: 1,
+    colorScheme: "dark",
+    reducedMotion: "reduce",
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+    launchOptions: {
+      // A preinstalled browser whose version differs from the pinned
+      // Playwright (cloud sessions). CI leaves this unset.
+      executablePath: process.env.ATLAS_E2E_CHROMIUM || undefined,
+    },
+  },
+  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
+  webServer: {
+    command: "pnpm exec vite build --config e2e/vite.e2e.config.ts && pnpm exec vite preview --config e2e/vite.e2e.config.ts",
+    url,
+    reuseExistingServer: !ci,
+    timeout: 120_000,
+  },
+});
