@@ -12,6 +12,7 @@
 //! id) is not created here; it has its own story. Every row that describes
 //! code carries its node id and content hash so it can be filled later.
 
+pub mod blobcache;
 pub mod memory;
 pub mod read;
 pub mod schema;

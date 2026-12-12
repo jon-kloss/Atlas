@@ -2,7 +2,7 @@
 //! and peak memory.
 //!
 //! cargo run --release -p atlas-index --example index -- <folder>
-//!     [--threads N] [--store FILE] [--dump FILE] [--problems N]
+//!     [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N]
 //!
 //! `--problems N` prints the share of parsed files with syntax errors and
 //! the first N files with a parse problem (all if N is 0).
@@ -20,7 +20,9 @@ use atlas_graph::Store;
 use atlas_index::{IndexEvent, IndexOptions, dump_graph, index_cold};
 
 fn usage() -> ExitCode {
-    eprintln!("usage: index <folder> [--threads N] [--store FILE] [--dump FILE] [--problems N]");
+    eprintln!(
+        "usage: index <folder> [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N]"
+    );
     ExitCode::from(2)
 }
 
@@ -48,6 +50,7 @@ fn main() -> ExitCode {
     let mut threads = 0usize;
     let mut store_path: Option<PathBuf> = None;
     let mut dump_path: Option<PathBuf> = None;
+    let mut parse_cache = true;
     let mut problems: Option<usize> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -59,6 +62,7 @@ fn main() -> ExitCode {
                 Some(v) => store_path = Some(v.into()),
                 None => return usage(),
             },
+            "--no-cache" => parse_cache = false,
             "--dump" => match args.next() {
                 Some(v) => dump_path = Some(v.into()),
                 None => return usage(),
@@ -106,6 +110,7 @@ fn main() -> ExitCode {
     let started = Instant::now();
     let opts = IndexOptions {
         threads,
+        parse_cache,
         ..IndexOptions::new(&folder)
     };
     let events = |e: IndexEvent| {
@@ -161,6 +166,7 @@ fn main() -> ExitCode {
         }
     }
     let counts = store.counts().ok();
+    let cache = (store.cache_entries().ok(), store.cache_bytes().ok());
     drop(store);
     let size = file_size(&db);
     println!("{summary:#?}");
@@ -172,6 +178,9 @@ fn main() -> ExitCode {
     } else {
         0.0
     };
+    if let (Some(n), Some(b)) = cache {
+        println!("parse cache: {n} entries, {b} bytes");
+    }
     println!(
         "index size: {size} bytes, {share:.1}% of {} source bytes",
         summary.source_bytes

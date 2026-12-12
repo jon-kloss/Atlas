@@ -20,11 +20,13 @@
 //! - Symbol rows carry no content hash; their file row has it, computed
 //!   from the bytes actually parsed.
 
+mod cache;
 mod cold;
 mod dump;
 mod events;
 mod nodes;
 
+pub use cache::MAX_IDLE_SECS;
 pub use cold::{
     BATCH_FILES, CANCELLED, IndexOptions, IndexSummary, VERY_LARGE_FILES, index_cold, is_cancelled,
 };

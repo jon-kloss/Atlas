@@ -63,6 +63,16 @@ fn expected_schema() -> Vec<(&'static str, Vec<&'static str>)> {
             "note",
             vec!["id", "node", "start_line", "end_line", "body", "shared"],
         ),
+        (
+            "parse_cache",
+            vec![
+                "content_hash",
+                "lang",
+                "fingerprint",
+                "payload",
+                "last_used",
+            ],
+        ),
         ("plot", vec!["node", "col", "row", "bucket"]),
         ("summary", vec!["node", "depth", "content_hash", "body"]),
         ("visit", vec!["node", "first_seen"]),

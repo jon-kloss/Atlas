@@ -30,10 +30,13 @@ use atlas_core::{
 use atlas_git::{FirstCommits, GitRepo, NO_COMMIT_TIME};
 use atlas_graph::schema::meta_key;
 use atlas_graph::{NodeRow, Store};
-use atlas_parse::{FileParse, ParseProblem, Queries, ThreadCtx, extract_file};
+use atlas_parse::{
+    CacheKey, FileParse, ParseCache, ParseProblem, Queries, ThreadCtx, extract_file,
+};
 use atlas_walk::{FileEntry, WalkOptions, build_tree, discover_units, units::disk_reader, walk};
 use rayon::prelude::*;
 
+use crate::cache::{StoreCache, flush, now_secs, prune};
 use crate::events::{IndexEvent, Stage};
 use crate::nodes::{
     apply_parse, base_name, container_row, file_row, known_keys, parent_id, parse_metrics,
@@ -78,8 +81,11 @@ pub struct IndexOptions {
     /// Parse and history workers; 0 means the core count minus one
     /// (SDD 18.6).
     pub threads: usize,
-    /// Root of the parse cache (#80). Not used yet.
+    /// Unused: the parse cache lives in the graph store's own file (SDD 2).
     pub cache_root: Option<PathBuf>,
+    /// Look files up in the parse cache by content hash and store new
+    /// parses there (SDD 18.2). Off only to measure a cold parse.
+    pub parse_cache: bool,
     /// Files per parse write batch; [`BATCH_FILES`] unless a test needs
     /// small batches. 0 is taken as 1.
     pub batch_files: usize,
@@ -91,6 +97,7 @@ impl IndexOptions {
             root: root.into(),
             threads: 0,
             cache_root: None,
+            parse_cache: true,
             batch_files: BATCH_FILES,
         }
     }
@@ -105,8 +112,12 @@ pub struct IndexSummary {
     pub modules: u64,
     /// Symbols stored by this run.
     pub symbols: u64,
-    /// Files read and handed to the parser.
+    /// Files read and given a parse result: `cache_hits` plus `cache_misses`.
     pub files_parsed: u64,
+    /// Of those, files whose result came from the parse cache.
+    pub cache_hits: u64,
+    /// Of those, files run through tree-sitter.
+    pub cache_misses: u64,
     /// Files listed but not parsed (no grammar, too large, generated,
     /// vendored, minified, symlink).
     pub files_not_parsed: u64,
@@ -231,8 +242,9 @@ pub fn index_cold(
 struct Parsed {
     index: usize,
     /// The problem when the file could not be read, changed into a link or
-    /// grew past the size limit since the walk.
-    result: std::result::Result<(FileParse, [u8; 32], u64), ParseProblem>,
+    /// grew past the size limit since the walk. The flag is true when the
+    /// parse came from the cache.
+    result: std::result::Result<(FileParse, [u8; 32], u64, bool), ParseProblem>,
 }
 
 /// Everything the writer knows about the files.
@@ -531,11 +543,13 @@ fn run(
         .collect();
     sum.files_not_parsed = sum.files - to_parse.len() as u64;
 
+    let cache = opts.parse_cache.then(|| StoreCache::open(store));
     // Stages 2 (its data) and 3, side by side.
     let stages = Stages {
         root: &root,
         listing: &listing,
         queries: &queries,
+        cache: cache.as_ref(),
         threads,
         batch: opts.batch_files.max(1),
         max_parse,
@@ -555,6 +569,10 @@ fn run(
     if let Some(head) = head {
         store.write(|tx| tx.set_meta(meta_key::LAST_INDEXED_COMMIT, &hex(&head)))?;
     }
+    if opts.parse_cache {
+        // Housekeeping: a failure here must not fail a finished index.
+        let _ = prune(store, now_secs());
+    }
     sum.total_ms = ms(started);
     Ok(sum)
 }
@@ -563,6 +581,7 @@ struct Stages<'a> {
     root: &'a Path,
     listing: &'a Listing,
     queries: &'a Queries,
+    cache: Option<&'a StoreCache>,
     threads: usize,
     batch: usize,
     max_parse: u64,
@@ -708,7 +727,7 @@ impl Stages<'_> {
         &self,
         ctx: &mut ThreadCtx<'_>,
         f: &FileEntry,
-    ) -> std::result::Result<(FileParse, [u8; 32], u64), ParseProblem> {
+    ) -> std::result::Result<(FileParse, [u8; 32], u64, bool), ParseProblem> {
         let path = self.root.join(&f.rel_path);
         let unreadable = |_| ParseProblem::Unreadable;
         let meta = std::fs::symlink_metadata(&path).map_err(unreadable)?;
@@ -727,8 +746,22 @@ impl Stages<'_> {
             });
         }
         let hash = *blake3::hash(&bytes).as_bytes();
+        let len = bytes.len() as u64;
+        let key = CacheKey {
+            content_hash: hash,
+            lang: f.lang,
+            fingerprint: self.queries.fingerprint(f.lang),
+        };
+        // Fingerprint 0: no grammar, nothing worth caching.
+        let cache = self.cache.filter(|_| key.fingerprint != 0);
+        if let Some(fp) = cache.and_then(|c| c.get(&key)) {
+            return Ok((fp, hash, len, true));
+        }
         let fp = extract_file(ctx, f.lang, &bytes);
-        Ok((fp, hash, bytes.len() as u64))
+        if let Some(c) = cache {
+            c.put(&key, &fp);
+        }
+        Ok((fp, hash, len, false))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -887,7 +920,7 @@ impl Stages<'_> {
                 clear.push(id);
             }
             clear_problems.push(id);
-            let (fp, hash, len) = match p.result {
+            let (fp, hash, len, cached) = match p.result {
                 Ok(r) => r,
                 Err(problem) => {
                     sum.read_errors += 1;
@@ -899,6 +932,11 @@ impl Stages<'_> {
                 }
             };
             sum.files_parsed += 1;
+            if cached {
+                sum.cache_hits += 1;
+            } else {
+                sum.cache_misses += 1;
+            }
             if let Some(p) = &fp.problem {
                 sum.count_problem(p.kind());
             }
@@ -918,7 +956,10 @@ impl Stages<'_> {
             sum.symbols += fp.symbols.len() as u64;
             file_rows.push(row);
         }
+        let (new_entries, hit_keys) = self.cache.map(StoreCache::drain).unwrap_or_default();
+        let now = now_secs();
         store.write(|tx| {
+            flush(tx, &new_entries, &hit_keys, now)?;
             for id in &clear {
                 tx.delete_symbols_of(*id)?;
             }
