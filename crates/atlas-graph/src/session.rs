@@ -87,27 +87,15 @@ fn remove_sqlite_files(base: &Path) {
 /// A process that forks between our drop and its exec holds a copy of the
 /// lock's file descriptor until the exec closes it (the descriptor is
 /// close-on-exec), so a lock we just released can look held for a moment.
-/// Waiting this long is invisible to a caller that really loses the race.
-const LOCK_GRACE: Duration = Duration::from_millis(250);
+/// Fork to exec takes well under a millisecond on an idle machine; this allows
+/// a loaded one. The cost is that opening a folder a live writer really holds
+/// takes this long before it comes up as a reader. A child that stays between
+/// fork and exec for longer would still fake a held lock.
+const LOCK_GRACE: Duration = Duration::from_millis(100);
 
 /// Take the writer lock of `dir`. `Ok(None)` when another handle still holds
 /// it after [`LOCK_GRACE`].
 fn try_lock(dir: &Path) -> Result<Option<File>> {
-    let deadline = Instant::now() + LOCK_GRACE;
-    loop {
-        let (file, got) = try_lock_once(dir)?;
-        if got {
-            return Ok(Some(file));
-        }
-        if Instant::now() >= deadline {
-            return Ok(None);
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
-/// One attempt: the opened file and whether the lock was taken.
-fn try_lock_once(dir: &Path) -> Result<(File, bool)> {
     let path = dir.join(LOCK_FILE);
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -116,10 +104,16 @@ fn try_lock_once(dir: &Path) -> Result<(File, bool)> {
         .truncate(false)
         .open(&path)
         .map_err(|e| AtlasError::io_at(&path, &e))?;
-    match file.try_lock() {
-        Ok(()) => Ok((file, true)),
-        Err(TryLockError::WouldBlock) => Ok((file, false)),
-        Err(TryLockError::Error(e)) => Err(AtlasError::io_at(&path, &e)),
+    let deadline = Instant::now() + LOCK_GRACE;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(e)) => return Err(AtlasError::io_at(&path, &e)),
+        }
     }
 }
 

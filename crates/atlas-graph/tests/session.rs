@@ -249,12 +249,31 @@ fn lock_released_shortly_after_is_still_taken() {
     assert!(!dir.exists());
 }
 
+/// A lock that stays held is still refused, after a bounded wait.
+#[test]
+fn held_lock_is_refused_within_bounded_time() {
+    let t = tempfile::tempdir().unwrap();
+    let _w = Session::open(t.path()).unwrap();
+    let start = std::time::Instant::now();
+    let r = Session::open(t.path()).unwrap();
+    assert_eq!(r.role, Role::Reader);
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+}
+
 /// Stress for #185: processes spawned on other threads must not keep a
 /// dropped writer lock alive.
+#[cfg(unix)]
 #[test]
 fn writer_lock_survives_concurrent_spawns() {
+    struct Stop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     let t = tempfile::tempdir().unwrap();
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _guard = Stop(stop.clone());
     let spawners: Vec<_> = (0..3)
         .map(|_| {
             let stop = stop.clone();
@@ -270,7 +289,7 @@ fn writer_lock_survives_concurrent_spawns() {
         assert_eq!(s.role, Role::Writer);
         drop(s);
     }
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    drop(_guard);
     for h in spawners {
         h.join().unwrap();
     }
