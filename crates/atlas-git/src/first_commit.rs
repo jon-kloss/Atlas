@@ -405,13 +405,7 @@ fn commit_events(
         ),
         None => None,
     };
-    let rewrites = gix::diff::Rewrites {
-        copies: None,
-        percentage: Some(0.5),
-        limit: 1000,
-        track_empty: false,
-    };
-    let with_renames = gix::diff::Options::default().with_rewrites(Some(rewrites));
+    let with_renames = crate::changes::rename_options();
     let mut renames_followed = true;
     let changes = match repo.diff_tree_to_tree(parent_tree.as_ref(), &tree, with_renames) {
         Ok(c) => c,

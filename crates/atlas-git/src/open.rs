@@ -36,6 +36,26 @@ impl GitRepo {
     }
 
     /// A work-tree-relative path as a path relative to the opened root;
+    /// `None` when it is outside the opened root or not a valid path (the
+    /// latter is logged, so a file never vanishes without a trace).
+    pub(crate) fn scoped(&self, work_tree_path: &[u8]) -> Option<RepoPath> {
+        let full = match RepoPath::from_bytes(work_tree_path.to_vec()) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(path = %String::from_utf8_lossy(work_tree_path), error = %e, "path skipped");
+                return None;
+            }
+        };
+        if self.prefix.is_root() {
+            return Some(full);
+        }
+        match full.as_bytes().strip_prefix(self.prefix.as_bytes()) {
+            Some([b'/', rest @ ..]) => RepoPath::from_bytes(rest.to_vec()).ok(),
+            _ => None,
+        }
+    }
+
+    /// A work-tree-relative path as a path relative to the opened root;
     /// `Err` if it is outside the opened root.
     pub(crate) fn prefixed(&self, work_tree_path: &[u8]) -> Result<RepoPath> {
         let full = RepoPath::from_bytes(work_tree_path.to_vec())?;
