@@ -105,14 +105,18 @@ pub fn resolve_file(
             p.resolve_imports(f, &mut bindings);
             ic.outside = bindings.outside;
             ic.unresolved = bindings.unresolved;
+            let mut targets = Vec::new();
             for &(t, line) in &bindings.imports {
                 if t != file
                     && let Some(dst) = node_of(repo, Target::File(t))
                 {
                     out.push(f.file, dst, EdgeKind::Imports, line, Confidence::Resolved);
-                    ic.edges += 1;
+                    targets.push(t);
                 }
             }
+            targets.sort_unstable();
+            targets.dedup();
+            ic.edges = targets.len() as u64;
         }
         None => ic.unresolved = seen,
     }
@@ -121,13 +125,26 @@ pub fn resolve_file(
     }
 
     let scope = FileScope::new(f);
+    // Each symbol's first variant (same qualified name and kind), so a
+    // recursive call in a later `cfg` variant counts as a self reference.
+    let canon: Vec<NodeId> = {
+        let mut first: std::collections::HashMap<(&str, u8), NodeId> = Default::default();
+        f.symbols
+            .iter()
+            .map(|s| {
+                *first
+                    .entry((s.qualified.as_str(), s.kind.value()))
+                    .or_insert(s.id)
+            })
+            .collect()
+    };
     for r in &f.refs.refs {
         let c = stats.refs.entry((f.lang, r.kind)).or_default();
         c.seen += 1;
-        let src = r
-            .scope
-            .and_then(|s| f.symbols.get(s as usize))
-            .map_or(f.file, |s| s.id);
+        let (src, src_canon) = match r.scope.filter(|&s| (s as usize) < f.symbols.len()) {
+            Some(s) => (f.symbols[s as usize].id, canon[s as usize]),
+            None => (f.file, f.file),
+        };
 
         let mut answer: Option<Result<(Confidence, Vec<NodeId>), ()>> = None;
         if let Some(p) = lang {
@@ -146,6 +163,12 @@ pub fn resolve_file(
                     continue;
                 }
                 Resolution::None => {}
+            }
+            // An answer with no usable target falls through to the next step.
+            if let Some(Ok((_, ids))) = &answer
+                && ids.is_empty()
+            {
+                answer = None;
             }
         }
         if answer.is_none() {
@@ -184,7 +207,7 @@ pub fn resolve_file(
             Some(Ok((conf, ids))) => {
                 let kind = edge_kind(r.kind);
                 let mut any = false;
-                for dst in ids.into_iter().filter(|&d| d != src) {
+                for dst in ids.into_iter().filter(|&d| d != src && d != src_canon) {
                     out.push(src, dst, kind, r.line, conf);
                     any = true;
                 }

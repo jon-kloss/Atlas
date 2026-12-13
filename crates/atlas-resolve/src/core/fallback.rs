@@ -34,7 +34,7 @@ fn is_type(s: SymbolKind) -> bool {
 }
 
 /// Qualifiers that mean "the enclosing type": the walk skips the top level.
-fn is_self_qualifier(q: &str) -> bool {
+pub(crate) fn is_self_qualifier(q: &str) -> bool {
     matches!(q, "self" | "this" | "Self" | "cls")
 }
 
@@ -90,28 +90,43 @@ impl<'a> FileScope<'a> {
     }
 
     /// The same-file step. With no qualifier: the innermost scope outward,
-    /// up to the top level. With `self`, `this`, `Self` or `cls`: the same,
-    /// without the top level. With another qualifier whose last segment
-    /// names a type of this file: that type's members. The first level with
-    /// a match answers: one symbol, or several (ambiguous).
+    /// up to the top level, skipping type scopes (a method body does not
+    /// see its type's members by plain name). With `self`, `this`, `Self` or
+    /// `cls`: the members of the nearest enclosing type only. With another
+    /// qualifier whose last segment names a type of this file: that type's
+    /// members. The first level with a match answers: one symbol, or
+    /// several (ambiguous).
     pub(crate) fn resolve(&self, r: &Reference) -> Vec<u32> {
         let ok = |k| compatible(r.kind, k);
         let q = r.qualifier.as_str();
-        if q.is_empty() || is_self_qualifier(q) {
-            let top = q.is_empty();
+        let parent = |s: u32| Self::valid(self.syms, self.syms[s as usize].parent);
+        if q.is_empty() {
             let mut scope = Self::valid(self.syms, r.scope);
-            // Guard against parent cycles in bad input.
+            // Bounded: guards against parent cycles in bad input.
             for _ in 0..=self.syms.len() {
-                if scope.is_none() && !top {
-                    break;
-                }
-                let found = self.children_named(scope, &r.name, ok);
-                if !found.is_empty() {
-                    return found;
+                let member_scope = scope.is_some_and(|s| is_type(self.syms[s as usize].kind));
+                if !member_scope {
+                    let found = self.children_named(scope, &r.name, ok);
+                    if !found.is_empty() {
+                        return found;
+                    }
                 }
                 match scope {
                     None => break,
-                    Some(s) => scope = Self::valid(self.syms, self.syms[s as usize].parent),
+                    Some(s) => scope = parent(s),
+                }
+            }
+            return Vec::new();
+        }
+        if is_self_qualifier(q) {
+            let mut scope = Self::valid(self.syms, r.scope);
+            for _ in 0..=self.syms.len() {
+                match scope {
+                    None => break,
+                    Some(s) if is_type(self.syms[s as usize].kind) => {
+                        return self.children_named(Some(s), &r.name, ok);
+                    }
+                    Some(s) => scope = parent(s),
                 }
             }
             return Vec::new();
@@ -156,7 +171,8 @@ pub(crate) enum NameMatch {
     TooMany,
 }
 
-/// Unique name, then candidates. `bindings` is `None` when no language
+/// Unique name, then candidates, on the short name. With a `self`-like
+/// qualifier only members (symbols with a parent) match. `bindings` is `None` when no language
 /// resolver ran for the file: every definition of the repository is
 /// visible. Otherwise a definition is visible when it is in this file, in
 /// this file's unit, or in a file the bindings imported or saw.
@@ -168,6 +184,10 @@ pub(crate) fn by_name(
     bindings: Option<&Bindings>,
 ) -> NameMatch {
     let unit = repo.file(file).unit;
+    // `self.x()` that the same-file step did not find can only be a member
+    // defined elsewhere (a base class, another `impl` file): never a free
+    // function.
+    let member_only = is_self_qualifier(&r.qualifier);
     let visible = |d: &SymRef| match bindings {
         None => true,
         Some(b) => {
@@ -179,7 +199,8 @@ pub(crate) fn by_name(
     let mut found: Vec<SymRef> = Vec::new();
     let mut n = 0usize;
     for d in table.defs(&r.name) {
-        if compatible(r.kind, repo.symbol(*d).kind) && visible(d) {
+        let sym = repo.symbol(*d);
+        if compatible(r.kind, sym.kind) && (!member_only || sym.parent.is_some()) && visible(d) {
             n += 1;
             if n > CANDIDATE_CAP {
                 // Past the cap the exact number does not matter.

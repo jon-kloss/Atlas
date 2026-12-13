@@ -278,8 +278,8 @@ fn self_and_type_qualifiers_find_members() {
     let want = sorted(vec![
         e(run, fnew, EdgeKind::Calls, Confidence::Resolved, 1),
         e(make, fnew, EdgeKind::Calls, Confidence::Resolved, 1),
-        // `self.make()` is not found among Foo's members; unique name finds `make`.
-        e(run, make, EdgeKind::Calls, Confidence::Likely, 1),
+        // `self.make()` is not a member of Foo and `make` is a free
+        // function: no edge.
         e(
             make,
             s("a.rs", "Foo"),
@@ -288,7 +288,68 @@ fn self_and_type_qualifiers_find_members() {
             1,
         ),
     ]);
+    assert_eq!(sorted(all_edges(&out)), want);
+    assert_eq!(total_stats(&out).kind_totals(RefKind::Call).unresolved, 1);
+}
+
+#[test]
+fn plain_names_do_not_see_members_and_self_stops_at_the_nearest_type() {
+    // 0 Foo, 1 Foo::run (in Foo), 2 Foo::helper (in Foo), 3 Outer,
+    // 4 Outer::go (in Outer), 5 Outer::Inner (in Outer),
+    // 6 Outer::Inner::m (in Inner).
+    let f = F::new("a.rs")
+        .sym("Foo", SymbolKind::Struct, None)
+        .sym("Foo::run", SymbolKind::Method, Some(0))
+        .sym("Foo::helper", SymbolKind::Method, Some(0))
+        .sym("Outer", SymbolKind::Class, None)
+        .sym("Outer::go", SymbolKind::Method, Some(3))
+        .sym("Outer::Inner", SymbolKind::Class, Some(3))
+        .sym("Outer::Inner::m", SymbolKind::Method, Some(5))
+        .call("helper", Some(1), 10) // plain: not Foo::helper by scope
+        .r(RefKind::Call, "self", "go", Some(6), 20); // Inner has no go
+    let g = F::new("b.rs").sym("helper", SymbolKind::Function, None);
+    let files = [f, g];
+    let out = resolve_all(&repo(&files), &Registry::baseline(), 1);
+    // Neither is found by the same-file step, so neither is Resolved: the
+    // name steps give both `helper`s as candidates, and `self.go()` only
+    // members named `go` (Outer::go, Likely: it could be inherited).
+    let run = s("a.rs", "Foo::run");
+    let want = sorted(vec![
+        e(
+            run,
+            s("a.rs", "Foo::helper"),
+            EdgeKind::Calls,
+            Confidence::Possible,
+            1,
+        ),
+        e(
+            run,
+            s("b.rs", "helper"),
+            EdgeKind::Calls,
+            Confidence::Possible,
+            1,
+        ),
+        e(
+            s("a.rs", "Outer::Inner::m"),
+            s("a.rs", "Outer::go"),
+            EdgeKind::Calls,
+            Confidence::Likely,
+            1,
+        ),
+    ]);
     assert_eq!(all_edges(&out), want);
+}
+
+#[test]
+fn recursion_in_a_later_cfg_variant_is_a_self_reference() {
+    let files = [F::new("a.rs")
+        .sym("go", SymbolKind::Function, None)
+        .sym("go", SymbolKind::Function, None)
+        .call("go", Some(0), 2)
+        .call("go", Some(1), 12)];
+    let out = resolve_all(&repo(&files), &Registry::baseline(), 1);
+    assert!(all_edges(&out).is_empty());
+    assert_eq!(total_stats(&out).ref_totals().self_refs, 2);
 }
 
 #[test]

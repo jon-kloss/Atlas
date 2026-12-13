@@ -124,12 +124,14 @@ impl<'a> SymbolTable<'a> {
     /// most 7/8 full.
     pub fn heap_bytes(&self) -> usize {
         let entry = size_of::<(&str, (u32, u32))>() + 1;
-        self.by_name
-            .capacity()
-            .saturating_mul(8)
-            .div_ceil(7)
-            .next_power_of_two()
-            * entry
+        let buckets = match self.by_name.capacity() {
+            0 => 0,
+            c => c.saturating_mul(8).div_ceil(7).next_power_of_two(),
+        };
+        // Plus one trailing group of control bytes (16 with SSE2).
+        let ctrl_tail = if buckets == 0 { 0 } else { 16 };
+        buckets * entry
+            + ctrl_tail
             + self.defs.capacity() * size_of::<SymRef>()
             + self.export_start.capacity() * size_of::<u32>()
             + self.exported.capacity() * size_of::<u32>()
