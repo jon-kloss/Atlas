@@ -269,6 +269,16 @@ export const codeStrings = {
   cancel: "Cancel",
 } as const;
 
+/** The docked arrangement (#128). */
+export const docked = {
+  inspector: "Inspector",
+  expandInspector: "Expand inspector",
+  noticeTitle: "Transparent layer not available.",
+  noticeBody:
+    "Atlas is using the docked layout: the map has its own area and the panels sit around it.",
+  dismiss: "Dismiss",
+} as const;
+
 /** Tool rail and the Lenses panel (#135). */
 export const rail = {
   label: "Tool rail",

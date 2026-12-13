@@ -1,0 +1,11 @@
+{
+  // Shared options; packages extend this file.
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@core/*": ["packages/core/src/*"],
+      /* Two targets: the first does not exist. */
+      "@shared/*": ["gen/*", "packages/shared/*",],
+    },
+  },
+}

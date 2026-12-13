@@ -46,6 +46,7 @@ pub const API_COMMANDS: &[&str] = &[
     "set_mode",
     "set_theme",
     "set_map_insets",
+    "set_docked_sizes",
     "open_repository",
     "list_recent",
     "open_recent",
@@ -83,6 +84,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             set_mode::<R>,
             set_theme::<R>,
             set_map_insets::<R>,
+            set_docked_sizes::<R>,
             open_repository::<R>,
             list_recent::<R>,
             open_recent::<R>,
@@ -191,6 +193,10 @@ impl Backend for AppBackend {
     }
     fn set_map_insets(&self, insets: MapInsets) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetMapInsets(insets))
+    }
+    fn set_docked_sizes(&self, left: Option<u32>, right: Option<u32>) -> Result<(), ApiError> {
+        self.session
+            .call(SessionCommand::SetDockedSizes { left, right })
     }
     fn open_repository(&self, path: String) -> Result<(), ApiError> {
         // Checked here, on the blocking pool: the main thread never touches
@@ -369,6 +375,19 @@ pub async fn set_map_insets<R: Runtime>(
     insets: MapInsets,
 ) -> Result<(), ApiError> {
     on_backend(&app, move |b| b.set_map_insets(insets)).await
+}
+
+/// Sets the docked layout's column widths in CSS pixels (#128): the rail
+/// column (`left`), the inspector column (`right`, zero collapses it), or
+/// both. Clamped by the main thread, which then moves the webviews and the
+/// map; `refused` in overlay layout.
+#[tauri::command]
+pub async fn set_docked_sizes<R: Runtime>(
+    app: AppHandle<R>,
+    left: Option<u32>,
+    right: Option<u32>,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_docked_sizes(left, right)).await
 }
 
 /// Opens a folder as this window's repository: an existing folder, not a

@@ -44,6 +44,13 @@ export const commands = {
 	/** Tells the map how much of the window the panels cover, in CSS pixels. */
 	setMapInsets: (insets: MapInsets, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_map_insets", { insets }, options)),
 	/**
+	 * Sets the docked layout's column widths in CSS pixels (#128): the rail
+	 * column (`left`), the inspector column (`right`, zero collapses it), or
+	 * both. Clamped by the main thread, which then moves the webviews and the
+	 * map; `refused` in overlay layout.
+	 */
+	setDockedSizes: (left: number | null, right: number | null, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_docked_sizes", { left, right }, options)),
+	/**
 	 * Opens a folder as this window's repository: an existing folder, not a
 	 * file (a symbolic link to a folder is followed). Fails with `refused`
 	 * otherwise and while a repository is already open. Resolves when the
@@ -215,6 +222,8 @@ export type ApiEvent =
 { type: "locationChanged"; location: Location } | 
 /**  At most 30 a second, and none while the camera is still. */
 { type: "cameraChanged"; camera: CameraSummary } | { type: "lensChanged"; lens: LensId } | { type: "modeChanged"; mode: MapMode } | { type: "themeChanged"; theme: Theme } | { type: "lowPowerChanged"; lowPower: boolean } | { type: "insetsChanged"; insets: MapInsets } | 
+/**  The docked columns' wanted widths changed (#128). */
+{ type: "dockedSizesChanged"; docked: DockedSizes } | 
 /**  A change on disk reached the map and touched these nodes (#141). */
 { type: "filesChanged"; changedFiles: ChangedFiles } | 
 /**  Plots were added, removed or moved (#141). */
@@ -307,6 +316,18 @@ export type DiskChange = {
 	diskHash?: string | null,
 	/**  The file was deleted (or moved where Atlas does not follow). */
 	deleted: boolean,
+};
+
+/**
+ *  The wanted widths of the docked layout's two columns, in CSS pixels
+ *  (#128): the left one holds the tool rail and, while a tool is open, its
+ *  panel; the right one holds the inspector, zero when it is collapsed.
+ *  The window gives way when it is too narrow for them, so the columns can
+ *  be drawn narrower than this.
+ */
+export type DockedSizes = {
+	left: number,
+	right: number,
 };
 
 /**  Why a drop opened nothing (#137). */
@@ -820,6 +841,12 @@ export type Snapshot = {
 	 *  camera frames the rest.
 	 */
 	insets: MapInsets,
+	/**
+	 *  The wanted widths of the docked layout's columns (#128). Each
+	 *  docked webview has its own store, so what two of them must agree on
+	 *  lives here. Unused in overlay layout.
+	 */
+	docked: DockedSizes,
 	/**
 	 *  Frames per second the map draws, measured over the last second.
 	 *  `None` unless the app started with `--show-frame-rate` (#136).

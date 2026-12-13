@@ -11,8 +11,9 @@
 export type Layout = "overlay" | "docked";
 
 // "full": the one transparent webview over the whole window (overlay).
-// "rail" and "inspector": the two opaque webviews beside the map (docked).
-export type Region = "full" | "rail" | "inspector";
+// "top", "rail" and "inspector": the three opaque webviews around the map
+// (docked, #128): the top bar, the left column and the right column.
+export type Region = "full" | "top" | "rail" | "inspector";
 
 export type ReasonKind =
   | "pending"
@@ -64,7 +65,7 @@ export const DEFAULT_CONFIG: ShellConfig = {
 
 const LAYOUTS: readonly string[] = ["overlay", "docked"];
 const THEME_NAMES: readonly string[] = ["night", "blueprint"];
-const REGIONS: readonly string[] = ["full", "rail", "inspector"];
+const REGIONS: readonly string[] = ["full", "top", "rail", "inspector"];
 const REASONS: readonly string[] = [
   "pending",
   "self-test-passed",

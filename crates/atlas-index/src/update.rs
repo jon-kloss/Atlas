@@ -44,6 +44,7 @@ use crate::nodes::{
     apply_parse, base_name, container_row, file_row, known_keys, parent_id, parse_metrics,
     parsed_keys, problem_metrics, should_parse, skipped_problem, symbol_rows, walk_metrics,
 };
+use crate::text;
 
 /// A batch naming more paths than this is handled by a full walk diffed
 /// against the listing (story #82: a branch switch at scale).
@@ -126,6 +127,8 @@ pub(crate) struct Updater {
     /// An update failed after it changed this state: read it again from
     /// the store before the next one.
     stale: bool,
+    /// The full-text index is filled: keep it current (story #315).
+    text: bool,
 }
 
 fn store_err(e: impl std::fmt::Display) -> AtlasError {
@@ -270,6 +273,7 @@ impl Updater {
             history_for: None,
             container_ids: std::cell::OnceCell::new(),
             stale: false,
+            text: text::complete(store)?,
         })
     }
 
@@ -299,6 +303,7 @@ impl Updater {
             self.ids.clear();
             self.units.clear();
             self.tree = Tree::default();
+            self.text = text::complete(store)?;
             self.stale = false;
         }
         // The listing is taken out for the update and put back at the end.
@@ -674,6 +679,8 @@ impl Updater {
         let mut gone_symbol_ids: Vec<NodeId> = Vec::new();
         let mut symbols_changed: Vec<NodeId> = Vec::new();
         let mut to_parse: Vec<(usize, NodeRow)> = Vec::new();
+        // Words of parsed files, and the files whose old words go.
+        let mut words = text::Batch::default();
         for (k, &i) in dirty.iter().enumerate() {
             let f = &files[i];
             let id = ids[i];
@@ -706,6 +713,7 @@ impl Updater {
             let problem = skipped_problem(f, &self.queries, self.max_parse);
             problem_metrics(id, problem.as_ref(), &mut metrics);
             if stored.is_some() {
+                words.forget.push(id);
                 let old = store.symbols_of(id)?;
                 if !old.is_empty() {
                     symbols_changed.push(id);
@@ -730,11 +738,16 @@ impl Updater {
             let (root, max_parse, queries, cache) =
                 (&self.root, self.max_parse, &self.queries, cache.as_ref());
             let files = &files;
+            let text_on = self.text;
             self.pool.install(|| {
                 to_parse
                     .par_iter()
                     .map_init(
-                        || ThreadCtx::new(queries),
+                        || {
+                            let mut ctx = ThreadCtx::new(queries);
+                            ctx.text = text_on;
+                            ctx
+                        },
                         |ctx, (i, _)| parse_one(root, max_parse, queries, cache, ctx, &files[*i]),
                     )
                     .collect()
@@ -744,6 +757,9 @@ impl Updater {
             let id = ids[i];
             let known = self.stored.contains_key(&id);
             let mut metrics = Vec::with_capacity(6);
+            if known {
+                words.forget.push(id);
+            }
             match result {
                 Err(problem) => {
                     // As the cold index: the walk row, not parsed, the old
@@ -792,6 +808,7 @@ impl Updater {
                         assign_symbols(id, &paths[i], &known_k, &parsed_k, &|x| taken.contains(&x))
                     };
                     self.taken.extend(sa.ids.iter().copied());
+                    words.add(id, &fp, &sa.ids);
                     let mut rows = Vec::with_capacity(fp.symbols.len());
                     symbol_rows(&row, &fp, &sa.ids, &mut rows);
                     parse_metrics(id, &fp, len, &mut metrics);
@@ -898,9 +915,13 @@ impl Updater {
         let (new_entries, hit_keys) = cache.as_ref().map(StoreCache::drain).unwrap_or_default();
         let now = now_secs();
         let file_rows: Vec<NodeRow> = writes.iter().map(|(_, w)| w.row.clone()).collect();
+        words.forget.extend(removed_files.iter().copied());
         let before = store.raw_connection().total_changes();
         store.write(|tx| {
             flush(tx, &new_entries, &hit_keys, now)?;
+            if self.text {
+                text::write(tx, &words)?;
+            }
             tx.delete_nodes(&removed_files)?;
             tx.delete_nodes(&container_removed)?;
             for (_, w) in &writes {

@@ -1,0 +1,72 @@
+# Results of one teaching session (#365). Copy to results/P1.toml (the
+# participant's number) and fill in from the sheet. Participant numbers only:
+# no names, e-mail addresses or employers anywhere in this file, notes
+# included. Check with: cargo run --release -p atlas-bench -- teaching check
+# There is no pass rule yet (decision 0040): this is recorded, not judged.
+
+participant = "P1"
+# The machine Atlas ran on, by its label, never its hostname (decision 0015).
+host_label = "m1-mac"
+# `git rev-parse HEAD` of the Atlas build used.
+atlas_commit = ""
+date = ""
+# Task repositories the participant has worked in (screening, README step 6).
+# A pair with one of them listed is replaced by its substitute pair.
+familiar_with = []
+# Languages of the task repositories the participant knows, e.g. ["Rust"].
+knows_languages = []
+# The pair run: the sheet's ("rust" for P1), or its substitute ("apps") when
+# familiar_with names a repository of the sheet's pair.
+pair = "rust"
+
+# Two blocks, in the order run, as on the sheet. The blank values below
+# (empty commit, date, ai and tour, 0 seconds) fail the check until filled in.
+#
+# - ai: "on" or "off", whether an AI assistant was available in the block.
+# - tour: "taken", "skipped" or "not available" (the build has no tour yet)
+#   with Atlas; "none" in the control.
+# - orientation_seconds: time spent looking before task 1 (limit in tasks.toml).
+# - explain_parts, recall_parts: part ids from the set's key in tasks.toml.
+# - recall_links: lines drawn between two boxes, as pairs of part ids.
+# - recall_neighbours: with Atlas only, pairs of boxes placed next to each
+#   other on the sketch; information, not scored. Empty in the control.
+# - front_door_answer, where_to_change_answer: the path shown or named,
+#   relative to the repository root ("" when none within the limit, with
+#   seconds at the limit).
+# - predict_answer: "yes", "no", or "" when none within the limit.
+# The check scores the answers against the key; do not write a verdict.
+
+[[block]]
+set = "ripgrep"
+condition = "atlas"
+ai = ""
+tour = ""
+orientation_seconds = 0
+explain_parts = []
+front_door_answer = ""
+front_door_seconds = 0
+where_to_change_answer = ""
+where_to_change_seconds = 0
+predict_answer = ""
+predict_seconds = 0
+recall_parts = []
+recall_links = []
+recall_neighbours = []
+note = ""
+
+[[block]]
+set = "tokio"
+condition = "control"
+ai = ""
+tour = ""
+orientation_seconds = 0
+explain_parts = []
+front_door_answer = ""
+front_door_seconds = 0
+where_to_change_answer = ""
+where_to_change_seconds = 0
+predict_answer = ""
+predict_seconds = 0
+recall_parts = []
+recall_links = []
+note = ""

@@ -1,7 +1,7 @@
 atlas-graph-dump 2
 meta landmarks "d01e80355289fcc5,43f1320a4407c0ea,fca434d1a2f6751f,319fc3fe8d32d287,0cb4bf817104925e,e917bc07ca4897a4,0fb22fa826d0ea7b,93e12e1d843cd71b,ab67150010ded3ab,b3b0e9736f445c71"
 meta repo_id "fixture"
-meta schema_version "3"
+meta schema_version "4"
 node 43f1320a4407c0ea File/Doc path="README.md" name="README.md" parent=- file=- lines=0-0 lang=Other flags=- hash=d45110be3c3079620e3750a1ee38106ca830d21c8b7ae9ef8e2bd5a9ad783780
   metrics Loc=4 Bytes=238 TotalLines=5 SymbolCount=0 Reach=0
 node 18f00abea888ae75 Unit/0 path="core" name="core" parent=- file=- lines=0-0 lang=Other flags=- hash=-
@@ -75,7 +75,8 @@ edge 319fc3fe8d32d287 d01e80355289fcc5 Imports Resolved 1
 edge 912b228670bf803e c34c0fcac909fe1b Calls Likely 1
 edge 912b228670bf803e fc58ec0e6b6e0488 Calls Resolved 1
 edge 93e12e1d843cd71b b3b0e9736f445c71 Imports Resolved 1
-edge 954b2b8c1da3072d d1b3e255d7f60155 Calls Likely 1
+edge 954b2b8c1da3072d d1b3e255d7f60155 Calls Resolved 1
+edge 954b2b8c1da3072d e3a9f73ef4674e99 Imports Resolved 1
 edge b0edc25fed8984f2 912b228670bf803e Calls Resolved 1
 edge d01e80355289fcc5 319fc3fe8d32d287 Imports Resolved 1
 edge d1b3e255d7f60155 fa519b6b0f32da58 UsesType Resolved 1
@@ -85,6 +86,7 @@ site 319fc3fe8d32d287 10 319fc3fe8d32d287 UsesType b11dd8540e22817a
 site 319fc3fe8d32d287 12 d803d5ca3c9f058e UsesType b11dd8540e22817a
 site 93e12e1d843cd71b 1 93e12e1d843cd71b Imports b3b0e9736f445c71
 site 93e12e1d843cd71b 5 b0edc25fed8984f2 Calls 912b228670bf803e
+site 954b2b8c1da3072d 1 954b2b8c1da3072d Imports e3a9f73ef4674e99
 site 954b2b8c1da3072d 4 954b2b8c1da3072d Calls d1b3e255d7f60155
 site b3b0e9736f445c71 10 912b228670bf803e Calls c34c0fcac909fe1b
 site b3b0e9736f445c71 10 912b228670bf803e Calls fc58ec0e6b6e0488

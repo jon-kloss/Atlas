@@ -3,7 +3,10 @@
 //!
 //! cargo run --release -p atlas-index --example index -- <folder>
 //!     [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N]
-//!     [--links]
+//!     [--links] [--no-text]
+//!
+//! `--no-text` leaves the full-text index empty (it is filled by default,
+//! as by `atlas index`); the size of its tables is printed either way.
 //!
 //! `--links` extracts references during the parse and then runs the resolve
 //! stage (`index_links`): it prints its summary and statistics, rows and
@@ -29,7 +32,7 @@ use atlas_index::{
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: index <folder> [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N] [--links]"
+        "usage: index <folder> [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N] [--links] [--no-text]"
     );
     ExitCode::from(2)
 }
@@ -60,6 +63,7 @@ fn main() -> ExitCode {
     let mut dump_path: Option<PathBuf> = None;
     let mut parse_cache = true;
     let mut problems: Option<usize> = None;
+    let mut text = true;
     let mut links = false;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -72,6 +76,7 @@ fn main() -> ExitCode {
                 None => return usage(),
             },
             "--no-cache" => parse_cache = false,
+            "--no-text" => text = false,
             "--links" => links = true,
             "--dump" => match args.next() {
                 Some(v) => dump_path = Some(v.into()),
@@ -121,6 +126,7 @@ fn main() -> ExitCode {
     let opts = IndexOptions {
         threads,
         parse_cache,
+        text,
         refs: links,
         ..IndexOptions::new(&folder)
     };
@@ -215,6 +221,12 @@ fn main() -> ExitCode {
     }
     let counts = store.counts().ok();
     let cache = (store.cache_entries().ok(), store.cache_bytes().ok());
+    let text_bytes: Option<u64> = store.table_bytes().ok().map(|t| {
+        t.iter()
+            .filter(|(n, _)| n.starts_with("text_"))
+            .map(|(_, b)| b)
+            .sum()
+    });
     drop(store);
     let size = file_size(&db);
     println!("{summary:#?}");
@@ -233,6 +245,10 @@ fn main() -> ExitCode {
         "index size: {size} bytes, {share:.1}% of {} source bytes",
         summary.source_bytes
     );
+    if let Some(b) = text_bytes {
+        let share = b as f64 / summary.source_bytes.max(1) as f64 * 100.0;
+        println!("text index: {b} bytes, {share:.2}% of source (text_index and text_row tables)");
+    }
     let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
     let Some((l, cold_peak, links_peak)) = link_summary else {
         match peak_rss() {

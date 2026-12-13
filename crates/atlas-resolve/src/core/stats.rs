@@ -58,6 +58,9 @@ pub struct ImportCounts {
     /// Imports not followed: counted by the language resolver, or every
     /// import of a file with none.
     pub unresolved: u64,
+    /// Imports of assets (a stylesheet, an image): no edge (a `Loads` edge
+    /// in SDD 6.1, not made yet).
+    pub assets: u64,
 }
 
 impl ImportCounts {
@@ -66,6 +69,7 @@ impl ImportCounts {
         self.edges += o.edges;
         self.outside += o.outside;
         self.unresolved += o.unresolved;
+        self.assets += o.assets;
     }
 }
 
@@ -137,7 +141,7 @@ impl fmt::Display for ResolveStats {
             )?;
         }
         for (lang, c) in &self.imports {
-            writeln!(
+            write!(
                 f,
                 "imports {}: seen={} edges={} outside={} unresolved={}",
                 name(lang),
@@ -146,6 +150,11 @@ impl fmt::Display for ResolveStats {
                 c.outside,
                 c.unresolved
             )?;
+            // Only languages with asset imports print the count.
+            if c.assets > 0 {
+                write!(f, " assets={}", c.assets)?;
+            }
+            writeln!(f)?;
         }
         Ok(())
     }
