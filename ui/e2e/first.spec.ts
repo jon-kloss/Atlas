@@ -73,7 +73,7 @@ test("forget takes one row off the list and keeps the focus in it", async ({ pag
   await open("first");
   await page.getByRole("button", { name: "Forget tokio" }).click();
   await expect(page.getByRole("button", { name: "Open tokio" })).toHaveCount(0);
-  await expect(page.getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByTestId("first-launch").getByRole("listitem")).toHaveCount(2);
   await expect(page.getByTestId("first-launch").locator(":focus")).toHaveCount(1);
 });
 
