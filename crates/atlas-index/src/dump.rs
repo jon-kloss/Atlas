@@ -73,6 +73,7 @@ pub fn dump_graph(store: &Store, out: &mut dyn Write) -> Result<()> {
         if k == meta_key::ROOT
             || k == meta_key::ATLAS_VERSION
             || k == meta_key::TEXT_INDEX
+            || k == meta_key::ORPHANS
             || k == crate::measure::LINKS_VERSION
             || k == crate::measure::MEASURED_FOR
             || (k == crate::measure::LANDMARKS && v.is_empty())

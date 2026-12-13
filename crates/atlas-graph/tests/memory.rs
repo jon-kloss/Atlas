@@ -487,6 +487,12 @@ fn load_rejects_dangling_parent() {
         .execute("DELETE FROM node WHERE hash = 99", [])
         .unwrap();
     assert!(Graph::load(&st, Load::Structure).is_err());
+    // The plain read (the cold run's and the updater's, which repair the
+    // store) gives the row with no parent.
+    let mut rows = Vec::new();
+    st.for_each_node(&[], |r| rows.push(r)).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].parent, None);
 }
 
 // ---- apply ----

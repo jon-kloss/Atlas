@@ -49,6 +49,9 @@ pub mod meta_key {
     /// `1` when every blameable file has blame rows, `0` after a cancelled
     /// or partial blame.
     pub const BLAME_COMPLETE: &str = "blame_complete";
+    /// `1` once a node was deleted and rows naming it may remain, until
+    /// `WriteTx::delete_orphans` sweeps them (story #385).
+    pub const ORPHANS: &str = "orphans";
 }
 
 /// The tables of SDD 18.4, with `text_index` in the layout of decision 0029,

@@ -117,6 +117,14 @@ fn replace_and_delete() {
         .unwrap();
     assert!(ids(&s, "alpha").is_empty());
     assert_eq!(ids(&s, "gamma"), [A]);
+    // Written again without its old row listed: replaced, not doubled.
+    s.write(|tx| tx.replace_text(&[(A, "delta", "", "")], &[]))
+        .unwrap();
+    assert!(ids(&s, "gamma").is_empty());
+    assert_eq!(ids(&s, "delta"), [A]);
+    assert_eq!(s.text_rows().unwrap(), 2);
+    s.write(|tx| tx.replace_text(&[(A, "gamma", "", "")], &[A]))
+        .unwrap();
     s.write(|tx| tx.replace_text(&[], &[B, NodeId(999)]))
         .unwrap();
     assert!(ids(&s, "beta").is_empty());

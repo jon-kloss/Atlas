@@ -292,6 +292,7 @@ fn run(
     cancel: &AtomicBool,
 ) -> Result<IndexSummary> {
     let started = Instant::now();
+    let fresh = store.counts()?.nodes == 0;
     let threads = atlas_parse::resolve_threads(opts.threads).map_err(AtlasError::Invalid)?;
     let root = opts
         .root
@@ -605,9 +606,33 @@ fn run(
     // Packed: 9 to 15% of source smaller on ripgrep, tokio and django
     // (docs/research/index-size.md, story #385). Like the prune, a failure
     // (no free disk for the copy) leaves a correct, larger file.
-    let _ = store.vacuum();
+    if !cancel.load(Ordering::Relaxed) && worth_vacuum(store, fresh) {
+        let _ = store.vacuum();
+    }
     sum.total_ms = ms(started);
     Ok(sum)
+}
+
+/// Share of free pages past which a run that was not a first build packs
+/// the file (story #385): a refresh that rewrote little leaves it alone,
+/// since a vacuum rewrites the whole file.
+pub(crate) const VACUUM_FREE_SHARE: f64 = 0.10;
+
+/// Whether to `VACUUM` at the end of a run: always after a first build
+/// into an empty store (rows written in arrival order leave pages part
+/// full), else when free pages pass [`VACUUM_FREE_SHARE`].
+pub(crate) fn worth_vacuum(store: &Store, fresh: bool) -> bool {
+    if fresh {
+        return true;
+    }
+    let pragma = |name: &str| -> i64 {
+        store
+            .raw_connection()
+            .query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))
+            .unwrap_or(0)
+    };
+    let pages = pragma("page_count");
+    pages > 0 && pragma("freelist_count") as f64 > pages as f64 * VACUUM_FREE_SHARE
 }
 
 struct Stages<'a> {

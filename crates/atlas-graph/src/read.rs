@@ -5,7 +5,9 @@ use atlas_core::{
     RepoPath, Result, Subkind,
 };
 use rusqlite::types::ValueRef;
-use rusqlite::{Row, params, params_from_iter};
+use std::collections::HashMap;
+
+use rusqlite::{OptionalExtension, Row, params, params_from_iter};
 
 use crate::db_err;
 use crate::memory::FileEdge;
@@ -41,8 +43,8 @@ pub struct ProblemRow {
 /// symbol's path read from its file's row when it has none of its own
 /// (story #385). Clauses name the node `n`.
 pub(crate) const NODE_SELECT: &str = "SELECT n.hash, p.hash, n.kind, n.subkind, n.name, \
-     coalesce(n.path, f.path), f.hash, n.start_line, n.end_line, n.lang, n.flags, n.content_hash, \
-     n.parent, n.file FROM node n LEFT JOIN node p ON p.id = n.parent LEFT JOIN node f ON f.id = n.file";
+     coalesce(n.path, f.path), f.hash, n.start_line, n.end_line, n.lang, n.flags, n.content_hash \
+     FROM node n LEFT JOIN node p ON p.id = n.parent LEFT JOIN node f ON f.id = n.file";
 
 fn bad(what: &str, v: impl std::fmt::Display) -> AtlasError {
     AtlasError::Store(format!("unknown {what} {v} in database"))
@@ -56,6 +58,10 @@ fn path_of(v: ValueRef<'_>) -> Result<RepoPath> {
     RepoPath::from_bytes(bytes)
 }
 
+/// A node row of [`NODE_SELECT`]. A `parent` or `file` number whose node is
+/// gone reads as none, so the cold run and the updater, which repair the
+/// store, can still read it; [`crate::Graph::load`] refuses it
+/// ([`Store::nodes_with_numbers`]).
 fn node_from(row: &Row<'_>) -> rusqlite::Result<Result<NodeRow>> {
     let kind: u8 = row.get(2)?;
     let lang: u8 = row.get(9)?;
@@ -64,25 +70,10 @@ fn node_from(row: &Row<'_>) -> rusqlite::Result<Result<NodeRow>> {
     let id = NodeId::from_i64(row.get(0)?);
     let parent: Option<i64> = row.get(1)?;
     let file: Option<i64> = row.get(6)?;
-    // A number set whose node is gone: reported, never read as no parent.
-    let dangling =
-        [("parent", 1, 12), ("file", 6, 13)]
-            .into_iter()
-            .find_map(|(what, mapped, raw)| {
-                let raw: Option<i64> = row.get(raw).ok()?;
-                let mapped: Option<i64> = row.get(mapped).ok()?;
-                (raw.is_some() && mapped.is_none()).then_some((what, raw?))
-            });
     let name: Option<String> = row.get(4)?;
     let sub: u16 = row.get(3)?;
     let (start, end, flags): (u32, u32, u32) = (row.get(7)?, row.get(8)?, row.get(10)?);
     Ok((|| {
-        if let Some((what, num)) = dangling {
-            return Err(AtlasError::Store(format!(
-                "node {:016x}: {what} number {num} is not in the store",
-                id.0
-            )));
-        }
         Ok(NodeRow {
             id,
             parent: parent.map(NodeId::from_i64),
@@ -174,7 +165,7 @@ impl Store {
 
     /// Call `f` for every node of one of `kinds` (all kinds if empty), in
     /// the store's node number order: no order a caller can rely on
-    /// (story #385).
+    /// (story #385). A parent or file whose node is gone reads as none.
     pub fn for_each_node(&self, kinds: &[NodeKind], mut f: impl FnMut(NodeRow)) -> Result<()> {
         let clause = if kinds.is_empty() {
             String::new()
@@ -191,6 +182,92 @@ impl Store {
             .map_err(db_err)?;
         while let Some(r) = rows.next().map_err(db_err)? {
             f(node_from(r).map_err(db_err)??);
+        }
+        Ok(())
+    }
+
+    /// The nodes of `kinds` for [`crate::Graph::load`], with each one's
+    /// number: one scan of `node` with no join per row (a symbol's path,
+    /// when it has none, from its file). A `parent` or `file` number is
+    /// mapped through the rows read, else looked up; one whose node is gone
+    /// is an error.
+    pub(crate) fn nodes_with_numbers(
+        &self,
+        kinds: &[NodeKind],
+    ) -> Result<(Vec<NodeRow>, HashMap<i64, NodeId>)> {
+        let clause = if kinds.is_empty() {
+            String::new()
+        } else {
+            let marks = vec!["?"; kinds.len()].join(",");
+            format!("WHERE n.kind IN ({marks})")
+        };
+        let mut st = self
+            .conn
+            .prepare(&format!(
+                "SELECT n.hash, n.parent, n.kind, n.subkind, n.name, \
+                 coalesce(n.path, (SELECT path FROM node WHERE id = n.file)), n.file, \
+                 n.start_line, n.end_line, n.lang, n.flags, n.content_hash, n.parent, n.file, \
+                 n.id FROM node n {clause}"
+            ))
+            .map_err(db_err)?;
+        let mut rows = st
+            .query(params_from_iter(kinds.iter().map(|k| k.value())))
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        let mut raw: Vec<(Option<i64>, Option<i64>)> = Vec::new();
+        let mut by_num: HashMap<i64, NodeId> = HashMap::new();
+        while let Some(r) = rows.next().map_err(db_err)? {
+            let mut n = node_from(r).map_err(db_err)??;
+            let num: i64 = r.get(14).map_err(db_err)?;
+            raw.push((r.get(12).map_err(db_err)?, r.get(13).map_err(db_err)?));
+            n.parent = None;
+            n.file = None;
+            by_num.insert(num, n.id);
+            out.push(n);
+        }
+        drop(rows);
+        drop(st);
+        let look = |num: i64, what: &str, of: NodeId| -> Result<NodeId> {
+            if let Some(id) = by_num.get(&num) {
+                return Ok(*id);
+            }
+            self.conn
+                .prepare_cached("SELECT hash FROM node WHERE id = ?1")
+                .and_then(|mut s| s.query_row([num], |r| r.get::<_, i64>(0)).optional())
+                .map_err(db_err)?
+                .map(NodeId::from_i64)
+                .ok_or_else(|| {
+                    AtlasError::Store(format!(
+                        "node {:016x}: {what} number {num} is not in the store",
+                        of.0
+                    ))
+                })
+        };
+        for (n, (p, f)) in out.iter_mut().zip(raw) {
+            if let Some(p) = p {
+                n.parent = Some(look(p, "parent", n.id)?);
+            }
+            if let Some(f) = f {
+                n.file = Some(look(f, "file", n.id)?);
+            }
+        }
+        Ok((out, by_num))
+    }
+
+    /// Every metric value as (node number, key, value), in no order: one
+    /// scan of `metric`.
+    pub(crate) fn for_each_metric_by_number(&self, mut f: impl FnMut(i64, u16, f64)) -> Result<()> {
+        let mut st = self
+            .conn
+            .prepare("SELECT node, key, value FROM metric")
+            .map_err(db_err)?;
+        let mut rows = st.query([]).map_err(db_err)?;
+        while let Some(r) = rows.next().map_err(db_err)? {
+            f(
+                r.get(0).map_err(db_err)?,
+                r.get(1).map_err(db_err)?,
+                r.get(2).map_err(db_err)?,
+            );
         }
         Ok(())
     }

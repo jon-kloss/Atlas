@@ -255,9 +255,8 @@ fn filter(columns: Columns) -> String {
 
 impl WriteTx<'_> {
     /// Delete the rows of the nodes in `old`, then insert `rows` (node,
-    /// ident, comment, string). A node keeps one row: a node with a row
-    /// that is not in `old` would get a second one, so callers list every
-    /// node that may have a row. Every node of `rows` must be stored (write
+    /// ident, comment, string). A node keeps one row: a row given for a node
+    /// that has one replaces it. Every node of `rows` must be stored (write
     /// the nodes first); a node of `old` that is not stored has no row.
     pub fn replace_text(
         &mut self,
@@ -277,8 +276,14 @@ impl WriteTx<'_> {
                 "INSERT INTO text_index (rowid, ident, comment, string) VALUES (?1, ?2, ?3, ?4)",
             )
             .map_err(db_err)?;
-        for (id, i, c, s) in rows {
-            let row = self.num(*id, "text row node")?;
+        let mut nums = Vec::with_capacity(rows.len());
+        for (id, ..) in rows {
+            nums.push(self.num(*id, "text row node")?);
+        }
+        // A node keeps one row: one written again without its old row in
+        // `old` replaces it, rather than leaving postings no delete reaches.
+        self.delete_text_rows(&nums)?;
+        for (row, (_, i, c, s)) in nums.into_iter().zip(rows) {
             ins.execute(params![row, i, c, s]).map_err(db_err)?;
         }
         Ok(())

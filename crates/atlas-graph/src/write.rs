@@ -270,8 +270,14 @@ impl WriteTx<'_> {
                     .map_err(db_err)?;
             }
             self.forget([id.as_i64()]);
+            self.mark_orphans()?;
         }
         Ok(())
+    }
+
+    /// Note that rows naming a deleted node may remain.
+    fn mark_orphans(&mut self) -> Result<()> {
+        self.set_meta(crate::schema::meta_key::ORPHANS, "1")
     }
 
     /// Delete the symbols owned by `file` (with their metrics and plots),
@@ -346,6 +352,9 @@ impl WriteTx<'_> {
                 }
             }
         }
+        if !gone.is_empty() {
+            self.mark_orphans()?;
+        }
         self.forget(gone);
         Ok(())
     }
@@ -356,9 +365,27 @@ impl WriteTx<'_> {
     /// nodes. With 64-bit ids these rows could be named by id after the
     /// node went; a number cannot. Edges into a deleted node owned by a
     /// file still stored stay: the resolver rewrites them. Returns how many
-    /// deleted files owned edge sites or names. Scans each table once.
+    /// deleted files owned edge sites or names. Scans each table once, and
+    /// only when a node was deleted since the last sweep.
     pub fn delete_orphans(&mut self) -> Result<u64> {
         const LIVE: &str = "(SELECT id FROM node)";
+        let marked: bool = self
+            .tx
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM meta WHERE key = ?1 AND value = '1')",
+                [crate::schema::meta_key::ORPHANS],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        if !marked {
+            return Ok(0);
+        }
+        self.tx
+            .execute(
+                "DELETE FROM meta WHERE key = ?1",
+                [crate::schema::meta_key::ORPHANS],
+            )
+            .map_err(db_err)?;
         let files: i64 = self
             .tx
             .query_row(

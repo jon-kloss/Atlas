@@ -775,6 +775,13 @@ fn run(
     sum.files = files.len() as u64;
     events(LinkEvent::Started { files: sum.files });
 
+    // A first link pass packs the file at the end (story #385).
+    let had_no_links: bool = store
+        .raw_connection()
+        .query_row("SELECT NOT EXISTS (SELECT 1 FROM edge_site)", [], |r| {
+            r.get(0)
+        })
+        .map_err(db)?;
     // Rows of files that are gone, deleted (numbers no longer stored) or
     // not files any more: before anything else.
     let orphans = store.write(|tx| tx.delete_orphans())?;
@@ -1029,11 +1036,12 @@ fn run(
     sum.stats = stats;
     set_scip_meta(store, scip.as_ref().map(|p| &p.summary))?;
     sum.scip = scip.map(|p| Box::new(p.summary));
-    // Packed, as at the end of a cold index (story #385); a failure leaves
-    // a correct, larger file.
-    let t = Instant::now();
-    let _ = store.vacuum();
-    sum.write_ms += ms(t);
+    // Packed, as at the end of a cold index (story #385), when this run
+    // wrote the links of a store that had none or freed many pages; a
+    // failure leaves a correct, larger file. Counted in `total_ms` only.
+    if !cancel.load(Ordering::Relaxed) && crate::cold::worth_vacuum(store, had_no_links) {
+        let _ = store.vacuum();
+    }
     sum.total_ms = ms(started);
     Ok(sum)
 }
