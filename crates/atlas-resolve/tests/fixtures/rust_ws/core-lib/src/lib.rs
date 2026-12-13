@@ -6,6 +6,7 @@ mod cycle_b;
 pub mod receivers;
 pub mod chains;
 pub mod made;
+pub mod made_outside;
 
 macro_rules! cfg_hidden {
     ($($i:item)*) => { $($i)* };

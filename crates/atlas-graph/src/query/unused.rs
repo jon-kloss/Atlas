@@ -43,7 +43,8 @@
 //! `[clone_waker, wake]`) or a method called on a value the resolver could
 //! not type (`strategy.is_match(x)`). Mentions give no edge (SDD 6.1 has no
 //! edge kind for a value use, open question 45); matching by name errs
-//! toward not accusing used code. Only the Rust extractor fills mentions.
+//! toward not accusing used code. Only the Rust extractor fills mentions,
+//! so the rule applies to Rust symbols only.
 
 use std::collections::{HashMap, HashSet};
 
@@ -176,7 +177,7 @@ impl Store {
             .map(|k| k.value().to_string())
             .collect();
         let sql = format!(
-            "SELECT n.hash, n.subkind, n.name, MAX(CASE WHEN e.src IS NULL THEN 0 \
+            "SELECT n.hash, n.subkind, n.name, n.lang, MAX(CASE WHEN e.src IS NULL THEN 0 \
                                   WHEN e.confidence >= {likely} THEN 2 ELSE 1 END) AS best \
              FROM node n \
              JOIN node f ON f.id = n.file \
@@ -213,6 +214,7 @@ impl Store {
                     r.get::<_, i64>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
                 ))
             })
             .map_err(db_err)?;
@@ -220,16 +222,17 @@ impl Store {
             .conn
             .prepare("SELECT 1 FROM ref_name WHERE name = ?1 LIMIT 1")
             .map_err(db_err)?;
+        let rust = i64::from(Lang::Rust.value());
         let callable = [SymbolKind::Function, SymbolKind::Method].map(|k| i64::from(k.value()));
         let mut out = Vec::new();
         for r in rows {
-            let (id, subkind, name, best) = r.map_err(db_err)?;
+            let (id, subkind, name, lang, best) = r.map_err(db_err)?;
             let mut level = if best == 0 {
                 UnusedLevel::Unused
             } else {
                 UnusedLevel::PossiblyUnused
             };
-            if level == UnusedLevel::Unused && callable.contains(&subkind) {
+            if level == UnusedLevel::Unused && lang == rust && callable.contains(&subkind) {
                 let short = name.rsplit("::").next().unwrap_or(&name);
                 let key = mention_key(short) as i64;
                 if mentioned.exists([key]).map_err(db_err)? {
@@ -528,7 +531,7 @@ mod tests {
         // only a mention's prefix (75) stay unused.
         let mut s71 = row(71, Symbol, m, "Strat::is_match", none);
         s71.parent = Some(NodeId(22));
-        for r in [
+        for mut r in [
             row(70, Symbol, f, "from_parse", none),
             s71,
             row(72, Symbol, f, "maybe", none),
@@ -536,8 +539,12 @@ mod tests {
             row(74, Symbol, f, "named", none),
             row(75, Symbol, f, "is_ma", none),
         ] {
+            r.lang = Lang::Rust;
             nodes.push(r);
         }
+        // Only Rust fills mentions: a function of another language with a
+        // mentioned name stays unused (76).
+        nodes.push(row(76, Symbol, f, "from_parse", none));
         store.write(|w| w.upsert_nodes(&nodes)).unwrap();
         store
             .write(|w| {
@@ -591,6 +598,7 @@ mod tests {
             (73, UnusedLevel::Unused),
             (74, UnusedLevel::Unused),
             (75, UnusedLevel::Unused),
+            (76, UnusedLevel::Unused),
         ];
         want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
         assert_eq!(got, want);

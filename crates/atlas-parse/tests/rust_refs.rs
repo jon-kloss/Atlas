@@ -566,6 +566,12 @@ const C: fn() = in_const;
 use imp_unix::alternative;
 #[cfg(windows)]
 use imp_windows::alternative;
+#[cfg(unix)]
+use sys_unix::wake_unix as do_wake;
+#[cfg(windows)]
+use sys_win::wake_win as do_wake;
+fn uses_helper(v: V) { v.map(helper_fn); }
+fn other(helper_fn: H, Wrapped(inner): W) { consume(helper_fn, inner); }
 use one::bound_once;
 mod inner {
     use two::bound_once;
@@ -585,6 +591,7 @@ mod inner {
             "first",
             "from_parse",
             "helper",
+            "helper_fn",
             "in_const",
             "in_macro",
             "in_macro_method",
@@ -602,6 +609,8 @@ mod inner {
             "second",
             "unwrap_or_else",
             "wake",
+            "wake_unix",
+            "wake_win",
         ]
     );
     assert!(extract(src, false).refs.mentions.is_empty());

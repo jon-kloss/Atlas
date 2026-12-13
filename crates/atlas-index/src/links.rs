@@ -179,7 +179,8 @@ pub struct LinkSummary {
     /// Edges and sites the run's files own (written or already stored).
     pub edges: u64,
     pub sites: u64,
-    /// Name index rows (distinct names per file).
+    /// Name index rows (distinct names per file): referenced and imported
+    /// names, and mentions under `mention_key` (bug #395).
     pub ref_names: u64,
     /// References that gave at least one edge, by the confidence of the
     /// step that answered, indexed by [`Confidence::value`].

@@ -43,6 +43,11 @@ pub mod unix {
     pub use super::imp::*;
 }
 
+/// A type use of a symbol-less type gives no edge (only call paths reach it).
+pub fn keep(m: &Made) -> u32 {
+    m.n
+}
+
 pub fn make() -> u32 {
     let m = Made::new();
     sync::helper() + m.n + unix::from_file()

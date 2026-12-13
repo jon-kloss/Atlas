@@ -190,13 +190,13 @@
     ])
   ])
 ; Names bound in code (`let x`, parameters, closure parameters, `for x`,
-; `if let Some(x)`): a bare name above that is one of these is taken for
-; the local, not a function.
+; `if let Some(x)`): a bare name above that one of these binds in the same
+; enclosing symbol is taken for the local, not a function.
 (let_declaration pattern: (identifier) @local)
 (parameter pattern: (identifier) @local)
 (closure_parameters (identifier) @local)
 (for_expression pattern: (identifier) @local)
-(tuple_struct_pattern (identifier) @local)
+(tuple_struct_pattern "(" (identifier) @local)
 (tuple_pattern (identifier) @local)
 (field_pattern pattern: (identifier) @local)
 (shorthand_field_identifier) @local

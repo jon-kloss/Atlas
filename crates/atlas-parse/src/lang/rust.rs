@@ -423,7 +423,7 @@ fn scan_tokens<'t>(
     out: &mut Vec<(usize, Reference)>,
     nested: &mut Vec<Node<'t>>,
     mentions: &mut Vec<String>,
-    bare_mentions: &mut Vec<String>,
+    bare_mentions: &mut Vec<(usize, String)>,
 ) {
     let mut c = tree.walk();
     let toks: Vec<Node<'t>> = tree.children(&mut c).collect();
@@ -501,7 +501,7 @@ fn scan_tokens<'t>(
                 if segs.len() > 1 {
                     mentions.push(m);
                 } else {
-                    bare_mentions.push(m);
+                    bare_mentions.push((last.start_byte(), m));
                 }
             }
         }

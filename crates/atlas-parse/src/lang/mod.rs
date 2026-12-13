@@ -178,7 +178,7 @@ pub struct RefState {
     /// the caller at the end of the file: method names and path ends, then
     /// bare names (dropped when a local of that name is bound).
     pub(crate) mentions: Vec<String>,
-    pub(crate) bare_mentions: Vec<String>,
+    pub(crate) bare_mentions: Vec<(usize, String)>,
 }
 
 /// Every generic parameter list of a file: the names, and for each list the
