@@ -75,6 +75,8 @@ pub(crate) struct Tree {
     pub impls: HashMap<(String, String), Vec<SymRef>>,
     /// Files whose module was inferred from their path.
     pub inferred_files: usize,
+    /// Per declaring file, the files whose module was inferred under it.
+    pub path_mods: BTreeMap<FileIdx, Vec<FileIdx>>,
     /// Files in no tree, given a module with no parent.
     pub detached_files: usize,
 }
@@ -251,6 +253,16 @@ impl Tree {
                     if last && t.modules[cur as usize].file.is_none() {
                         t.attach(repo, cur, f);
                         t.inferred_files += 1;
+                        // The `mod` edge comes from the nearest enclosing
+                        // module with a file, at Likely.
+                        let mut up = t.modules[cur as usize].parent;
+                        while let Some(p) = up {
+                            if let Some(pf) = t.modules[p as usize].file {
+                                t.path_mods.entry(pf).or_default().push(f);
+                                break;
+                            }
+                            up = t.modules[p as usize].parent;
+                        }
                         t.walk(repo, cur);
                     }
                 }

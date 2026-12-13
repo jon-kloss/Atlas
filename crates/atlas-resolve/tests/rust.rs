@@ -260,6 +260,27 @@ fn re_export_chain_glob_cycle_and_outside() {
         ),
         Some(Confidence::Resolved)
     );
+    // A module declared inside a macro: inferred, Likely `mod` edge.
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            "core-lib/src/lib.rs",
+            "core-lib/src/hidden.rs",
+            EdgeKind::Imports
+        ),
+        Some(Confidence::Likely)
+    );
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            "core-lib/src/lib.rs#probe",
+            "core-lib/src/hidden.rs#found",
+            EdgeKind::Calls
+        ),
+        Some(Confidence::Resolved)
+    );
     // `serde` and `std` leave the workspace: counted, no edge.
     let s = total_stats(&out);
     assert_eq!(s.imports[&Lang::Rust].outside, 2, "{s}");
@@ -313,7 +334,8 @@ fn survey_of_the_fixture() {
     assert_eq!(s.packages, 2);
     // core-lib: lib; app: main, bin tool, test it.
     assert_eq!(s.crates, 4, "{s:?}");
-    assert_eq!(s.inferred_files, 0);
+    // `hidden.rs` is declared inside a macro.
+    assert_eq!(s.inferred_files, 1);
     assert_eq!(s.files_outside_tree, 0);
 }
 

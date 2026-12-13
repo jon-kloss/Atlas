@@ -106,11 +106,11 @@ pub fn resolve_file(
             ic.outside = bindings.outside;
             ic.unresolved = bindings.unresolved;
             let mut targets = Vec::new();
-            for &(t, line) in &bindings.imports {
+            for &(t, line, conf) in &bindings.imports {
                 if t != file
                     && let Some(dst) = node_of(repo, Target::File(t))
                 {
-                    out.push(f.file, dst, EdgeKind::Imports, line, Confidence::Resolved);
+                    out.push(f.file, dst, EdgeKind::Imports, line, conf);
                     targets.push(t);
                 }
             }

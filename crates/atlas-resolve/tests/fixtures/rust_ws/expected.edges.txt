@@ -12,10 +12,12 @@ Calls Resolved app/src/main.rs#main -> core-lib/src/shapes/circle.rs#Circle::new
 Calls Resolved app/tests/it.rs#it -> core-lib/src/lib.rs#version x1
 Calls Resolved core-lib/src/cycle_b.rs#in_b -> core-lib/src/cycle_a.rs#in_a x1
 Calls Resolved core-lib/src/lib.rs#probe -> core-lib/src/cycle_b.rs#in_b x1
+Calls Resolved core-lib/src/lib.rs#probe -> core-lib/src/hidden.rs#found x1
 Calls Resolved core-lib/src/lib.rs#version -> core-lib/src/util.rs#helper x1
 Calls Resolved core-lib/src/shapes/circle.rs#<Circle as Area>::area -> core-lib/src/util.rs#square x1
 Calls Resolved core-lib/src/util.rs#helper -> core-lib/src/util/inner.rs#deep x1
 Calls Resolved core-lib/src/util/inner.rs#deep -> core-lib/src/lib.rs#version x1
+Imports Likely core-lib/src/lib.rs -> core-lib/src/hidden.rs x1
 Imports Resolved app/src/bin/tool.rs -> core-lib/src/lib.rs x1
 Imports Resolved app/src/cli.rs -> core-lib/src/prelude.rs x1
 Imports Resolved app/src/main.rs -> app/src/cli.rs x1
@@ -42,7 +44,7 @@ UsesType Resolved core-lib/src/shapes/circle.rs#Circle::new -> core-lib/src/shap
 UsesType Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/mod.rs#Shape x1
 UsesType Resolved core-lib/src/shapes/mod.rs#Shape -> core-lib/src/shapes/circle.rs#Circle x1
 
-refs rust call: seen=21 resolved=15 likely=1 possible=1 unresolved=2 capped=0 outside=2 self=0
+refs rust call: seen=22 resolved=16 likely=1 possible=1 unresolved=2 capped=0 outside=2 self=0
 refs rust typeuse: seen=9 resolved=6 likely=0 possible=0 unresolved=0 capped=0 outside=3 self=0
 refs rust inherit: seen=1 resolved=1 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
-imports rust: seen=25 edges=19 outside=2 unresolved=0
+imports rust: seen=25 edges=20 outside=2 unresolved=0

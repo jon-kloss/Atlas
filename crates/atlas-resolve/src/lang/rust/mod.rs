@@ -12,7 +12,8 @@
 //!   the file. Inline `mod a { ... }` blocks are found from the qualified
 //!   names of their items. A Rust file under the library's `src` that no
 //!   visible `mod` reaches (one declared inside a macro such as tokio's
-//!   `cfg_rt!`) gets a module inferred from its path; it has no `mod` edge.
+//!   `cfg_rt!`) gets a module inferred from its path, and a Likely
+//!   `Imports` edge at line 1 from the nearest enclosing module's file.
 //! - Each `mod a;` gives an `Imports` edge to the module's file (open
 //!   question Q9). A `use` leaf is followed through `use` and `pub use`
 //!   chains and globs to its definitions: one `Imports` edge per distinct
@@ -36,7 +37,7 @@ mod tree;
 
 use std::sync::Arc;
 
-use atlas_core::{ImportForm, Lang, RefKind, Reference, SymbolKind};
+use atlas_core::{Confidence, ImportForm, Lang, RefKind, Reference, SymbolKind};
 
 use super::Manifests;
 use crate::core::{
@@ -261,6 +262,11 @@ impl<'a> RustPrepared<'a> {
 impl Prepared for RustPrepared<'_> {
     fn resolve_imports(&self, file: &FileInput, out: &mut Bindings) {
         let Some(idx) = self.idx(file) else { return };
+        // Modules inferred from their path under this file (their `mod` is
+        // inside a macro): a Likely edge at line 1.
+        for &c in self.tree.path_mods.get(&idx).into_iter().flatten() {
+            out.import_file_as(c, 1, Confidence::Likely);
+        }
         let mut stack = Vec::new();
         for imp in &file.refs.imports {
             let Some(m) = self.tree.module_of(file, idx, imp.scope, imp.line) else {
