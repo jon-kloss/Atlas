@@ -30,7 +30,7 @@ pub fn render(choice: &LayoutChoice) -> String {
 /// sees half of it.
 pub fn save_in(dir: &Path, choice: &LayoutChoice) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!("{FILE}.tmp"));
+    let tmp = dir.join(format!("{FILE}.{}.tmp", std::process::id()));
     std::fs::write(&tmp, render(choice))?;
     std::fs::rename(&tmp, dir.join(FILE))
 }

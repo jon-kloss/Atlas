@@ -104,7 +104,11 @@ pub fn run(path: Option<&Path>) -> ExitCode {
     };
     // A new window each time (SDD 17.6 allows several per repository). The
     // child keeps no pipes to this terminal and is not waited for.
-    match Command::new(app)
+    let mut cmd = Command::new(app);
+    // Its own process group, so closing the terminal does not close the map.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    match cmd
         .arg(&root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

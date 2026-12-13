@@ -26,7 +26,7 @@ pub struct Section {
 
 impl Section {
     fn unavailable(reason: &str) -> Self {
-        let reason = clean(reason);
+        let reason = redact(&clean(reason));
         Section {
             json: json!({ "available": false, "reason": reason }),
             lines: vec![format!("not available: {reason}")],
@@ -34,20 +34,21 @@ impl Section {
     }
 }
 
-/// Shows the home folder as `~`.
-fn tidy(p: &Path) -> String {
-    let text = clean_path(p);
+/// Shows the home folder as `~` in any text.
+fn redact(text: &str) -> String {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .ok()
+        .map(|h| h.trim_end_matches(['/', '\\']).to_owned())
         .filter(|h| h.len() > 1);
     match home {
-        Some(h) if text == h => "~".into(),
-        Some(h) if text.starts_with(&format!("{h}/")) || text.starts_with(&format!("{h}\\")) => {
-            format!("~{}", &text[h.len()..])
-        }
-        _ => text,
+        Some(h) => text.replace(&h, "~"),
+        None => text.to_owned(),
     }
+}
+
+fn tidy(p: &Path) -> String {
+    redact(&clean_path(p))
 }
 
 // ---- 1. GPU -------------------------------------------------------------
@@ -174,7 +175,7 @@ fn index(path: &Path, cache: Option<&Path>) -> Section {
                 None => format!("no schema version, this Atlas reads {SCHEMA_VERSION}"),
             }),
         ),
-        IndexState::Damaged(m) => ("damaged", Some(clean(m))),
+        IndexState::Damaged(m) => ("damaged", Some(redact(&clean(m)))),
     };
     let mut j = json!({
         "available": true,
