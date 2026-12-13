@@ -6,7 +6,7 @@ Every measured number here comes from one machine. It is the Linux cloud contain
 
 - **The 15% budget is missed by a factor of 7 to 12 on the small, code-dense repositories.** With links and the text index on, the store is 109 to 182% of source on ripgrep, tokio and django. Excalidraw (12.8%) and linux (7.2%) pass only because of what their "source" holds. 89% of excalidraw's bytes are not code (images, fonts, JSON, Markdown). Linux has no C symbols yet: M1 has no C symbol query, so its 66,000 C files give 17,507 symbols against M0's 950,315. Measured against bytes in parsed languages, every repository except linux is at 115 to 254%.
 - **Every measured saving combined (package G) reaches 46 to 71% of source on the dense three.** That package uses dense node numbers, two trimmed indexes, path stored once per file, VACUUM, and the parse cache moved out of the index. Package D keeps the cache in the index, compressed, and reaches 58 to 100%. Getting to 15% on those repositories would need about 4 times more than all of this. Only dropping features goes further: links, sites or the text index.
-- **Recommendation.** Adopt package D as one story. It saves 42 to 68% of the index on the dense three with no lost feature, and no query measured here got slower by more than 0.1 ms. Then Jon decides two things the SDD leaves open:
+- **Recommendation.** Adopt package D as one story. It shrinks the index by about 45% on the dense three (42 to 68 points of source) with no lost feature. Single-key lookups got slower by at most 3 µs; loading every edge or node can take a few milliseconds longer (section 5). Then Jon decides two things the SDD leaves open:
   - whether the parse cache counts. It is 23 to 48% of the store on the small repositories.
   - what "source" means and on which repository the 15% is judged. Section 8 gives the options.
 
@@ -87,7 +87,7 @@ Other repositories are within about 15% of these per-row figures. The full outpu
 2. **`edge_site`: 18 to 25%.** There are three 64-bit node ids per row: src, dst and file. Each takes 8 bytes, because the ids are xxHash3 values spread over the whole 64-bit range (`atlas_core::NodeId`).
 3. **`node` plus its three indexes: 25 to 36%.** Every symbol row repeats its file's path, and `node_path` indexes all of those copies. Ids, parents and files are 8 bytes each.
 4. **`edge` plus `edge_dst`: 18 to 28%.** These are 64-bit ids again. `edge_dst` costs almost as much as the table it indexes.
-5. **The text index: 13 to 24%.** About three quarters of it is the FTS5 postings (`text_index_data`). The rest is the `text_row` map, its index and `docsize`.
+5. **The text index: 13 to 24%.** About two thirds of it (62 to 68%; 79% on excalidraw, 93% on linux) is the FTS5 postings (`text_index_data`). The rest is the `text_row` map, its index and `docsize`.
 
 ### 4.3 History (not in the table above)
 
@@ -159,8 +159,8 @@ Low risk means no lost feature and no schema meaning changed. Medium risk means 
 | ---: | --- | ---: | --- | --- |
 | 1 | VACUUM after a cold index (or write in key order) | 9 to 15 | Low | 16 to 222 ms on these repositories |
 | 2 | Parse cache compressed with zstd level 3 | 11 to 19 | Low | A dependency; 2 to 19 ms to decode everything |
-| 3 | `node_path` partial, drop `node_parent` | 5 to 8 together (package A without VACUUM) | Low | No production caller slows down; tests would scan (3 ms) |
-| 4 | Dense node numbers, FTS rowid = node number | 22 to 37 | Medium | A schema change touching every id column, written and read in atlas-graph and atlas-index; 5 µs per id lookup; load time unchanged within noise |
+| 3 | `node_path` partial, drop `node_parent` | 7 to 10.5 together (package A against the vacuumed store) | Low | No production caller slows down; tests would scan (3 ms) |
+| 4 | Dense node numbers, FTS rowid = node number | 22 to 37 | Medium | A schema change touching every id column, written and read in atlas-graph and atlas-index; 5 µs per id lookup; whole-table loads mixed, up to 6 ms slower on linux edges and 18 ms on django edges mapped back to 64-bit ids |
 | 5 | Symbol path from its file | 6 to 9 | Low to medium | 3 µs more per symbol row |
 | 6 | Drop `edge_dst` | 7.5 to 12 | Medium | `edges_to` becomes a scan; inbound edges come from the in-memory graph only |
 | 7 | `ref_name` per file, packed | 4 to 13 | Medium | A reverse map in memory (build time not measured) |
@@ -178,7 +178,7 @@ Low risk means no lost feature and no schema meaning changed. Medium risk means 
    - A symbol's path read from its file node.
    - The parse cache compressed with zstd level 3.
 
-   Measured on scratch copies, this takes ripgrep to 63.7%, tokio to 99.8%, django to 57.6%, excalidraw to 7.4% and linux to 6.13 of source. That is 42 to 68% less index on the dense three. It loses no feature, and no lookup measured here got slower by more than 0.1 ms.
+   Measured on scratch copies, this takes ripgrep to 63.7%, tokio to 99.8%, django to 57.6%, excalidraw to 7.4% and linux to 6.13% of source. That is about 45% less index on the dense three against the store as written (42 to 68 points of source). It loses no feature; single-key lookups got slower by at most 3 µs, whole-table loads by up to 18 ms (django, edges mapped back to 64-bit ids).
 2. **Jon decides whether the parse cache counts toward the 15%.** If it does not, or it moves to its own file (package G), the numbers become 51.1, 71.5, 46.0, 5.6 and 5.60.
 3. **Jon decides what the 15% is judged on.** Even package G misses 15% by a factor of 3 to 5 on small, code-dense repositories. The bytes that remain are names, edges and postings, each a few tens of bytes per symbol or reference, and they scale with code density, not with file count. The options are:
    - (a) Judge the budget on the pinned linux checkout, the repository M0 used for the index time budget. It is 7.2% today, but **estimate** about 45% once C symbols and links exist.
@@ -200,4 +200,4 @@ Low risk means no lost feature and no schema meaning changed. Medium risk means 
 - **Linux numbers have no C symbols and no C links.** The linux projection in sections 4.1 and 8 is an estimate.
 - **History depth:** history was measured at depth 2,500 only, and blame not at all.
 - **Timing conditions:** query timings for django ran while another experiment used one of the four cores. The linux timings ran alone: the scans cost 4.6 ms (`node_by_path`), 7.8 ms (`children`) and 0.8 ms (`edges_to`, few edges) against 7 to 21 µs with the index.
-- **Linux experiments not run:** the FTS option rows and packages B, C, E and F. Each rebuild of linux's text index from its terms took too long in Python, and that run was stopped. Those cells say "not run".
+- **Linux experiments not run:** the FTS option rows and packages B, C, E and F. Rebuilding linux's text index from its terms takes several minutes in Python per experiment, so the full linux run was stopped after `fts_rebuild_control` and a reduced set was run instead: dense ids with the FTS rowid, text index off, the cache rows, and packages A, D and G (D and G include a rebuild and finished). Cells outside that set say "not run".
