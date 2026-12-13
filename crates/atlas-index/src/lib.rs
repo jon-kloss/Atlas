@@ -32,6 +32,7 @@ mod dump;
 mod events;
 mod golden;
 mod history;
+mod links;
 mod nodes;
 mod session;
 mod update;
@@ -46,6 +47,9 @@ pub use events::{IndexEvent, Stage};
 pub use golden::{Committed, Diff, GOLDEN_FORMAT, Golden, SAMPLE_FILES, compare, snapshot};
 pub use history::{
     BLAME_BATCH, BlameMode, HistoryEvent, HistoryOptions, HistoryRun, HistorySummary, index_history,
+};
+pub use links::{
+    LinkEvent, LinkOptions, LinkPass, LinkSummary, clear_links, index_links, no_resolvers,
 };
 pub use nodes::should_parse;
 pub use session::{IndexSession, SessionOptions, StopTimes};
