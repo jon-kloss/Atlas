@@ -134,6 +134,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         };
         let lopts = LinkOptions {
             threads,
+            scip: args.scip.clone(),
             ..LinkOptions::new()
         };
         let events = |e: atlas_index::LinkEvent| progress.borrow_mut().link_event(&e);

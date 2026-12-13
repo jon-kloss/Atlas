@@ -56,6 +56,11 @@ pub struct IndexArgs {
     /// edges of an earlier `--links` run are removed
     #[arg(long)]
     pub links: bool,
+    /// Read this SCIP index file and store its definitions and references
+    /// as Exact edges for the files it covers. Atlas only reads the file; it
+    /// never runs an indexer
+    #[arg(long, value_name = "FILE", requires = "links")]
+    pub scip: Option<PathBuf>,
     /// Write the deterministic text dump of the graph to this file
     #[arg(long, value_name = "FILE")]
     pub dump: Option<PathBuf>,

@@ -58,11 +58,13 @@ use atlas_resolve::core::{
     SymbolTable, UnitIn, resolve_file_with,
 };
 use atlas_resolve::lang::Manifests;
+use atlas_resolve::scip::{self, ScipIndex, import::merge_file_edges};
 use rayon::prelude::*;
 
 use crate::cache::{StoreCache, flush, now_secs};
 use crate::cold::{BATCH_FILES, CANCELLED, WORKER_STACK};
 use crate::nodes::{known_keys, parsed_keys};
+use crate::scip_import::{self, CoverFile, ScipSummary};
 
 /// A file read again on a cache miss is read up to this many bytes; a
 /// longer one cannot match its stored hash and counts as stale.
@@ -90,6 +92,9 @@ pub struct LinkOptions {
     /// Read parse results from the parse cache and store the ones parsed
     /// again. Off only to measure.
     pub parse_cache: bool,
+    /// A SCIP index file whose definitions and references become `Exact`
+    /// edges for the files it covers (story #309). The file is only read.
+    pub scip: Option<PathBuf>,
 }
 
 impl LinkOptions {
@@ -101,6 +106,7 @@ impl LinkOptions {
             resolvers: atlas_resolve::lang::all,
             batch_files: BATCH_FILES,
             parse_cache: true,
+            scip: None,
         }
     }
 }
@@ -187,6 +193,10 @@ pub struct LinkSummary {
     pub total_ms: f64,
     /// Per language and reference kind.
     pub stats: ResolveStats,
+    /// What the SCIP import did; `None` without [`LinkOptions::scip`].
+    /// `by_confidence` and `stats` count the resolver's work, including
+    /// for files whose edges SCIP then replaced.
+    pub scip: Option<Box<ScipSummary>>,
 }
 
 impl LinkSummary {
@@ -847,6 +857,10 @@ fn run(
         registry.register(r);
     }
     let prepared: PreparedSet<'_> = registry.prepare(&repo);
+    let scip = match &opts.scip {
+        Some(path) => Some(plan_scip(path, &pool, &root, &files, &held)?),
+        None => None,
+    };
 
     // Pass 2: references per batch, resolved and written in file order.
     let mut stats = ResolveStats::default();
@@ -884,7 +898,12 @@ fn run(
                     }
                     out.imports = fp.refs.imports.len() as u64;
                     out.names = ref_names(&fp.refs);
-                    let fe = resolve_file_with(&repo, &table, &prepared, idx as u32, &fp.refs);
+                    let mut fe = resolve_file_with(&repo, &table, &prepared, idx as u32, &fp.refs);
+                    if let Some(p) = &scip
+                        && let Some(sf) = &p.by_file[idx]
+                    {
+                        fe = merge_file_edges(fe, sf.edges.clone(), p.inherits);
+                    }
                     let (edges, sites, st) = rows_of(fe);
                     out.edges = edges;
                     out.sites = sites;
@@ -950,8 +969,83 @@ fn run(
     sum.by_confidence = totals.by_confidence;
     sum.unresolved = totals.unresolved;
     sum.stats = stats;
+    set_scip_meta(store, scip.as_ref().map(|p| &p.summary))?;
+    sum.scip = scip.map(|p| Box::new(p.summary));
     sum.total_ms = ms(started);
     Ok(sum)
+}
+
+/// Reads the SCIP index and plans its Exact edges over the files held.
+fn plan_scip(
+    path: &Path,
+    pool: &rayon::ThreadPool,
+    root: &Path,
+    files: &[FileRow],
+    held: &[Held],
+) -> Result<scip_import::Plan> {
+    let t = Instant::now();
+    let index = ScipIndex::read(path, scip::DEFAULT_MAX_BYTES)
+        .map_err(|e| AtlasError::Invalid(format!("{e}")))?;
+    let blake3 = scip_import::hash_file(path)?;
+    let read_ms = ms(t);
+    let cover: Vec<CoverFile<'_>> = files
+        .iter()
+        .zip(held)
+        .map(|(f, h)| CoverFile {
+            id: f.id,
+            path: String::from_utf8_lossy(f.path.as_bytes()).into_owned(),
+            lang: f.lang,
+            symbols: &h.symbols,
+            import_lines: h
+                .resolve
+                .then(|| h.refs.imports.iter().map(|i| i.line).collect()),
+            hash: f.hash,
+        })
+        .collect();
+    let mut plan = scip_import::plan(pool, &index, &cover, &|i| {
+        read_file(&files[i].path.to_os(root))
+    })?;
+    plan.summary.blake3 = blake3;
+    plan.summary.read_ms = read_ms;
+    Ok(plan)
+}
+
+/// Records the imported index in `meta`, or clears the record.
+fn set_scip_meta(store: &mut Store, s: Option<&ScipSummary>) -> Result<()> {
+    use scip_import::meta::{SCIP_BLAKE3, SCIP_DOCUMENTS, SCIP_TOOL};
+    let keys = [SCIP_BLAKE3, SCIP_TOOL, SCIP_DOCUMENTS];
+    let vals: Option<[String; 3]> = s.map(|s| {
+        [
+            s.blake3.clone(),
+            format!("{} {}", s.tool, s.tool_version),
+            s.used.to_string(),
+        ]
+    });
+    let stored: Vec<Option<String>> = keys.iter().map(|k| store.meta(k)).collect::<Result<_>>()?;
+    let same = match &vals {
+        Some(v) => stored.iter().zip(v).all(|(a, b)| a.as_deref() == Some(b)),
+        None => stored.iter().all(Option::is_none),
+    };
+    if same {
+        return Ok(());
+    }
+    match vals {
+        Some(v) => store.write(|tx| {
+            for (k, v) in keys.iter().zip(&v) {
+                tx.set_meta(k, v)?;
+            }
+            Ok(())
+        }),
+        None => {
+            for k in keys {
+                store
+                    .raw_connection()
+                    .execute("DELETE FROM meta WHERE key = ?1", [k])
+                    .map_err(db)?;
+            }
+            Ok(())
+        }
+    }
 }
 
 /// What pass 1 keeps of a file's references for the whole run: every
