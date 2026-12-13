@@ -1,7 +1,8 @@
 # Results of one teaching session (#365). Copy to results/P1.toml (the
 # participant's number) and fill in from the sheet. Participant numbers only:
 # no names, e-mail addresses or employers anywhere in this file, notes
-# included. Check with: cargo run --release -p atlas-bench -- teaching check
+# included. The check refuses anything shaped like an e-mail address in a
+# note; it cannot see names, so do not write any. Check with: cargo run --release -p atlas-bench -- teaching check
 # There is no pass rule yet (decision 0040): this is recorded, not judged.
 
 participant = "P1"
@@ -27,7 +28,8 @@ pair = "rust"
 #   with Atlas; "none" in the control.
 # - orientation_seconds: time spent looking before task 1 (limit in tasks.toml).
 # - explain_parts, recall_parts: part ids from the set's key in tasks.toml.
-# - recall_links: lines drawn between two boxes, as pairs of part ids.
+# - recall_links: lines drawn between two boxes, as pairs of part ids (exactly
+#   two ids each).
 # - recall_neighbours: with Atlas only, pairs of boxes placed next to each
 #   other on the sketch; information, not scored. Empty in the control.
 # - front_door_answer, where_to_change_answer: the path shown or named,

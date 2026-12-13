@@ -256,7 +256,7 @@ quote = "use crate::runtime::park::CachedParkThread;"
 prompt = "Without looking at the screen: name the main parts of this library and say in a few words what each one does. Write them down."
 
 [set.front-door]
-prompt = "An application built on tokio starts the runtime with one attribute on the function it runs first. Where is that attribute implemented? Show me the file."
+prompt = "A program built on tokio is started for you before its first function runs. Show me the file in this repository where that start-up is written."
 
 [[set.front-door.answer]]
 path = "tokio-macros/src/lib.rs"
@@ -384,7 +384,7 @@ quote = 'export { getCommonBounds } from "@excalidraw/excalidraw/element/bounds"
 prompt = "Without looking at the screen: name the main parts of this project and say in a few words what each one does. Write them down."
 
 [set.front-door]
-prompt = "Where does the excalidraw.com app start when it loads in the browser? Show me the file."
+prompt = "Where does the excalidraw.com website start when it loads in the browser? Show me the file."
 
 [[set.front-door.answer]]
 path = "excalidraw-app/index.tsx"
@@ -392,7 +392,7 @@ source = "excalidraw-app/index.html"
 quote = '<script type="module" src="index.tsx"></script>'
 
 [set.where-to-change]
-prompt = "You need to change the English wording of a button label in the editor. Which folder would you change first?"
+prompt = "You need to change the English wording of a button label that people see. Which folder would you change first?"
 
 [[set.where-to-change.answer]]
 path = "packages/excalidraw/locales"
@@ -499,7 +499,7 @@ quote = "from django.db.models.utils import AltersData, get_blank_choice_label"
 prompt = "Without looking at the screen: name the main parts of this framework and say in a few words what each one does. Write them down."
 
 [set.front-door]
-prompt = "When you run the django-admin command, where does Django's own code start? Show me the file."
+prompt = "When you run Django's command-line tool, where does Django's own code start? Show me the file."
 
 [[set.front-door.answer]]
 path = "django/core/management/__init__.py"
