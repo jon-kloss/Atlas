@@ -21,6 +21,7 @@
 //!   recorded with an empty type, so a rebinding hides an earlier type.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use atlas_core::{BindingKind, TypeBinding};
@@ -54,28 +55,77 @@ const MARKER_BOUNDS: &[&str] = &[
 /// A written type: (path before the last segment, last segment).
 type Ty = (String, String);
 
-pub(super) fn walk(root: Node<'_>, src: &[u8], deadline: Instant) -> Option<Vec<RawBinding>> {
-    let mut out = Vec::new();
-    visit(root, deadline, |n| match n.kind() {
-        "function_item" => function(n, src, &mut out),
-        "closure_expression" => closure(n, src, &mut out),
-        "let_declaration" => let_decl(n, src, &mut out),
-        "for_expression" | "let_condition" => {
-            if let Some(p) = n.child_by_field_name("pattern") {
-                untyped(p, src, BindingKind::Local, &mut out);
-            }
+/// Node kind ids of the grammar, looked up once.
+struct Kinds {
+    /// The kinds the walk acts on.
+    wanted: Vec<u16>,
+    /// Kinds whose children hold no binding: macro token trees, comments,
+    /// strings.
+    leaves: Vec<u16>,
+}
+
+fn kinds() -> &'static Kinds {
+    static K: OnceLock<Kinds> = OnceLock::new();
+    K.get_or_init(|| {
+        let lang: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
+        let ids = |names: &[&str]| -> Vec<u16> {
+            names
+                .iter()
+                .map(|k| lang.id_for_node_kind(k, true))
+                .filter(|&id| id != 0)
+                .collect()
+        };
+        Kinds {
+            wanted: ids(&[
+                "function_item",
+                "closure_expression",
+                "let_declaration",
+                "for_expression",
+                "let_condition",
+                "match_pattern",
+                "field_declaration",
+                "ordered_field_declaration_list",
+            ]),
+            leaves: ids(&[
+                "token_tree",
+                "line_comment",
+                "block_comment",
+                "string_literal",
+                "raw_string_literal",
+            ]),
         }
-        "match_pattern" => {
-            let mut c = n.walk();
-            for (i, ch) in n.named_children(&mut c).enumerate() {
-                if n.field_name_for_named_child(i as u32) != Some("condition") {
-                    untyped(ch, src, BindingKind::Local, &mut out);
+    })
+}
+
+pub(super) fn walk(root: Node<'_>, src: &[u8], deadline: Instant) -> Option<Vec<RawBinding>> {
+    let k = kinds();
+    let mut out = Vec::new();
+    let skip = |id: u16| k.leaves.contains(&id);
+    visit(root, deadline, skip, |n, up| {
+        if !k.wanted.contains(&n.kind_id()) {
+            return;
+        }
+        match n.kind() {
+            "function_item" => function(n, up, src, &mut out),
+            "closure_expression" => closure(n, up, src, &mut out),
+            "let_declaration" => let_decl(n, up, src, &mut out),
+            "for_expression" | "let_condition" => {
+                if let Some(p) = n.child_by_field_name("pattern") {
+                    untyped(p, src, BindingKind::Local, &mut out);
                 }
             }
+            "match_pattern" => {
+                let mut c = n.walk();
+                for (i, ch) in n.named_children(&mut c).enumerate() {
+                    if n.field_name_for_named_child(i as u32) != Some("condition") {
+                        untyped(ch, src, BindingKind::Local, &mut out);
+                    }
+                }
+            }
+            "field_declaration" => field(n, up, src, &mut out),
+            "ordered_field_declaration_list" => tuple_fields(n, up, src, &mut out),
+            _ => {}
         }
-        "field_declaration" => field(n, src, &mut out),
-        "ordered_field_declaration_list" => tuple_fields(n, src, &mut out),
-        _ => {}
     })?;
     Some(out)
 }
@@ -160,10 +210,11 @@ struct TypeCtx {
 }
 
 impl TypeCtx {
-    /// The context of code inside `n`: the nearest enclosing `impl` or
-    /// trait, and the generic parameters of `n` (a function) and of that
-    /// `impl`.
-    fn at(n: Node<'_>, src: &[u8]) -> TypeCtx {
+    /// The context of code inside `n`, whose ancestors are `up` (root
+    /// first): the nearest enclosing `impl` or trait, and the generic
+    /// parameters of `n` (a function) or the nearest enclosing function,
+    /// and of that `impl` (or of the struct, for its fields).
+    fn at(n: Node<'_>, up: &[Node<'_>], src: &[u8]) -> TypeCtx {
         let mut ctx = TypeCtx {
             self_ty: None,
             generics: HashMap::new(),
@@ -172,8 +223,7 @@ impl TypeCtx {
         if n.kind() == "function_item" {
             owners.push(n);
         }
-        let mut cur = n.parent();
-        while let Some(p) = cur {
+        for &p in up.iter().rev() {
             match p.kind() {
                 "impl_item" => {
                     owners.push(p);
@@ -203,7 +253,6 @@ impl TypeCtx {
                 }
                 _ => {}
             }
-            cur = p.parent();
         }
         // Bounds of every owner, outermost first, so the function's own
         // parameters shadow the `impl`'s.
@@ -333,11 +382,11 @@ impl TypeCtx {
     }
 }
 
-fn function(f: Node<'_>, src: &[u8], out: &mut Vec<RawBinding>) {
+fn function(f: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding>) {
     let Some(params) = f.child_by_field_name("parameters") else {
         return;
     };
-    let ctx = TypeCtx::at(f, src);
+    let ctx = TypeCtx::at(f, up, src);
     let mut c = params.walk();
     for p in params.named_children(&mut c) {
         match p.kind() {
@@ -371,11 +420,11 @@ fn param(p: Node<'_>, src: &[u8], ctx: &TypeCtx, out: &mut Vec<RawBinding>) {
     }
 }
 
-fn closure(cl: Node<'_>, src: &[u8], out: &mut Vec<RawBinding>) {
+fn closure(cl: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding>) {
     let Some(params) = cl.child_by_field_name("parameters") else {
         return;
     };
-    let ctx = TypeCtx::at(cl, src);
+    let ctx = TypeCtx::at(cl, up, src);
     let mut c = params.walk();
     for p in params.named_children(&mut c) {
         if p.kind() == "parameter" {
@@ -386,7 +435,7 @@ fn closure(cl: Node<'_>, src: &[u8], out: &mut Vec<RawBinding>) {
     }
 }
 
-fn let_decl(l: Node<'_>, src: &[u8], out: &mut Vec<RawBinding>) {
+fn let_decl(l: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding>) {
     let Some(pat) = l.child_by_field_name("pattern") else {
         return;
     };
@@ -394,7 +443,7 @@ fn let_decl(l: Node<'_>, src: &[u8], out: &mut Vec<RawBinding>) {
         untyped(pat, src, BindingKind::Local, out);
         return;
     };
-    let ctx = TypeCtx::at(l, src);
+    let ctx = TypeCtx::at(l, up, src);
     if let Some(ty) = l.child_by_field_name("type").and_then(|t| ctx.ty(t, src)) {
         push(out, name, src, Some(ty), BindingKind::Local);
         return;
@@ -439,30 +488,30 @@ fn constructed(v: Node<'_>, src: &[u8], ctx: &TypeCtx) -> Option<Ty> {
         .then_some(ty)
 }
 
-/// Whether a field list belongs to a `struct` or `union` (not an enum
-/// variant).
-fn of_struct(list: Node<'_>) -> bool {
-    list.parent()
-        .is_some_and(|p| matches!(p.kind(), "struct_item" | "union_item"))
+/// Whether the node whose ancestors are `up` is directly inside a
+/// `struct` or `union` item (`back` levels up), not an enum variant.
+fn in_struct(up: &[Node<'_>], back: usize) -> bool {
+    up.len() >= back && matches!(up[up.len() - back].kind(), "struct_item" | "union_item")
 }
 
-fn field(f: Node<'_>, src: &[u8], out: &mut Vec<RawBinding>) {
-    if !f.parent().is_some_and(of_struct) {
+fn field(f: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding>) {
+    // field_declaration < field_declaration_list < struct_item.
+    if !in_struct(up, 2) {
         return;
     }
     let Some(name) = f.child_by_field_name("name") else {
         return;
     };
-    let ctx = TypeCtx::at(f, src);
+    let ctx = TypeCtx::at(f, up, src);
     let ty = f.child_by_field_name("type").and_then(|t| ctx.ty(t, src));
     push(out, name, src, ty, BindingKind::Field);
 }
 
-fn tuple_fields(list: Node<'_>, src: &[u8], out: &mut Vec<RawBinding>) {
-    if !of_struct(list) {
+fn tuple_fields(list: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding>) {
+    if !in_struct(up, 1) {
         return;
     }
-    let ctx = TypeCtx::at(list, src);
+    let ctx = TypeCtx::at(list, up, src);
     let mut c = list.walk();
     let types: Vec<Node<'_>> = list.children_by_field_name("type", &mut c).collect();
     for (i, t) in types.into_iter().enumerate() {

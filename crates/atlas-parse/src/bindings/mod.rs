@@ -52,22 +52,29 @@ pub(crate) fn extract_bindings(
     )
 }
 
-/// Visit every node of `root` depth first, in source order, calling `f`;
-/// `None` when `deadline` passes first.
+/// Visit every node of `root` depth first, in source order, calling `f`
+/// with the node and its ancestors (root first); the children of a node
+/// for which `skip` is true are not visited. `None` when `deadline` passes
+/// first. The ancestors are kept here because [`Node::parent`] searches
+/// down from the root on every call.
 pub(crate) fn visit<'t>(
     root: Node<'t>,
     deadline: Instant,
-    mut f: impl FnMut(Node<'t>),
+    skip: impl Fn(u16) -> bool,
+    mut f: impl FnMut(Node<'t>, &[Node<'t>]),
 ) -> Option<()> {
     let mut cursor = root.walk();
+    let mut path: Vec<Node<'t>> = Vec::new();
     let mut seen = 0usize;
     loop {
-        f(cursor.node());
+        let n = cursor.node();
+        f(n, &path);
         seen += 1;
         if seen.is_multiple_of(DEADLINE_STRIDE) && Instant::now() >= deadline {
             return None;
         }
-        if cursor.goto_first_child() {
+        if !skip(n.kind_id()) && cursor.goto_first_child() {
+            path.push(n);
             continue;
         }
         loop {
@@ -77,6 +84,7 @@ pub(crate) fn visit<'t>(
             if !cursor.goto_parent() {
                 return Some(());
             }
+            path.pop();
         }
     }
 }
