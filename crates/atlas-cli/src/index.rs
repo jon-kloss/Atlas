@@ -8,7 +8,10 @@ use std::sync::atomic::AtomicBool;
 use atlas_graph::Store;
 use atlas_graph::location::{cache_root_from_env, index_path, repo_dir};
 use atlas_graph::session::{IndexState, Role, Session};
-use atlas_index::{IndexOptions, IndexSummary, dump_graph, index_cold};
+use atlas_index::{
+    BlameMode, HistoryOptions, HistorySummary, IndexOptions, IndexSummary, dump_graph, index_cold,
+    index_history,
+};
 
 use crate::cli::IndexArgs;
 use crate::output::{Progress, Report, clean, clean_path, to_json, to_text};
@@ -125,6 +128,27 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         Err(e) => return failed(&e),
     };
 
+    let git_history: Option<HistorySummary> = if args.history {
+        let Some(store) = session.current_mut() else {
+            return failed("the index could not be opened for the history");
+        };
+        let hopts = HistoryOptions {
+            threads,
+            blame: if args.blame {
+                BlameMode::All
+            } else {
+                BlameMode::Off
+            },
+        };
+        let hevents = |e: atlas_index::HistoryEvent| progress.borrow_mut().history_event(&e);
+        match index_history(&root, &hopts, store, &hevents, &cancel) {
+            Ok(h) => Some(h),
+            Err(e) => return failed(&format!("history: {e}")),
+        }
+    } else {
+        None
+    };
+
     if let Some(path) = &args.dump {
         let Some(store) = session.current() else {
             return failed("the index could not be opened for the dump");
@@ -150,6 +174,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         index_bytes: index_bytes(&index),
         rebuilt: reason.is_some(),
         rebuild_reason: reason.as_deref(),
+        git_history: git_history.as_ref(),
     };
     if args.json {
         println!("{}", to_json(&report));

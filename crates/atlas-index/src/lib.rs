@@ -31,6 +31,7 @@ mod cold;
 mod dump;
 mod events;
 mod golden;
+mod history;
 mod nodes;
 mod session;
 pub mod text;
@@ -44,6 +45,9 @@ pub use cold::{
 pub use dump::{DUMP_HEADER, dump_graph, dump_string};
 pub use events::{IndexEvent, Stage};
 pub use golden::{Committed, Diff, GOLDEN_FORMAT, Golden, SAMPLE_FILES, compare, snapshot};
+pub use history::{
+    BLAME_BATCH, BlameMode, HistoryEvent, HistoryOptions, HistoryRun, HistorySummary, index_history,
+};
 pub use nodes::should_parse;
 pub use session::{IndexSession, SessionOptions, StopTimes};
 pub use update::{FULL_WALK_PATHS, UpdateStats};

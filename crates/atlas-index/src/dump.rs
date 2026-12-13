@@ -180,6 +180,19 @@ pub fn dump_graph(store: &Store, out: &mut dyn Write) -> Result<()> {
         )
         .map_err(io)?;
     }
+    // Counts only: author names and emails and per-author lines are personal
+    // data and are never dumped (story #314, open question Q18). Changes-with
+    // edges and the history metrics above carry none.
+    let count = |sql: &str| -> Result<i64> {
+        conn.query_row(sql, [], |r| r.get(0))
+            .map_err(|e| AtlasError::Store(e.to_string()))
+    };
+    let history = count("SELECT count(*) FROM history")?;
+    if history > 0 {
+        writeln!(out, "history rows {history}").map_err(io)?;
+        writeln!(out, "authors {}", count("SELECT count(*) FROM author")?).map_err(io)?;
+        writeln!(out, "blame rows {}", count("SELECT count(*) FROM blame")?).map_err(io)?;
+    }
     Ok(())
 }
 

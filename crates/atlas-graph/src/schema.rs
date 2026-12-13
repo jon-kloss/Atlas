@@ -18,6 +18,20 @@ pub mod meta_key {
     /// `1` while `text_index` holds the words of every parsed file (story
     /// #315); absent when the last cold index ran without it.
     pub const TEXT_INDEX: &str = "text_index";
+    /// `none` when the folder has no git history to read (SDD 21), else
+    /// `walked` (story #314).
+    pub const HISTORY_STATE: &str = "history_state";
+    /// The commit (40 hex) the stored history was walked at.
+    pub const HISTORY_HEAD: &str = "history_head";
+    /// `1` for a complete history, `0` for a shallow or partial one.
+    pub const HISTORY_COMPLETE: &str = "history_complete";
+    /// The oldest committer time seen, seconds since the epoch.
+    pub const HISTORY_OLDEST_TIME: &str = "history_oldest_time";
+    /// The number of file nodes the stored history was matched against.
+    pub const HISTORY_FILES: &str = "history_files";
+    /// `1` when every blameable file has blame rows, `0` after a cancelled
+    /// or partial blame.
+    pub const BLAME_COMPLETE: &str = "blame_complete";
 }
 
 /// The tables of SDD 18.4, with `text_index` in the layout of decision 0029,
