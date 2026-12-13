@@ -200,6 +200,67 @@ fn run(err: E) {
 }
 
 #[test]
+fn macro_arguments_skip_definitions_values_and_generics() {
+    use RefKind::{Call, TypeUse};
+    let src = br#"cfg_rt! {
+    pub fn spawn(t: Task) -> Handle { run() }
+    struct Wrap { k: Kind }
+    impl Display for Wrap {}
+}
+fn f<Key: Hash>() {
+    check!(|k: &Key| x == Foo { kind: Kind::Unit, next: None }, &Kind::Unit);
+}
+"#;
+    let fp = extract(src, true);
+    let want = owned(&[
+        // `spawn` and `struct Wrap` are defined, not used; `Display` is the
+        // trait of an `impl`; the implementing type is a type use.
+        (TypeUse, "", "Task", 2, 20, "-"),
+        (TypeUse, "", "Handle", 2, 29, "-"),
+        (Call, "", "run", 2, 38, "-"),
+        (TypeUse, "", "Kind", 3, 21, "-"),
+        (TypeUse, "", "Wrap", 4, 21, "-"),
+        (TypeUse, "", "Hash", 6, 10, "f"),
+        // `Key` is the function's generic parameter; `Kind::Unit` and
+        // `None` are values.
+        (TypeUse, "", "Foo", 7, 26, "f"),
+    ]);
+    assert_eq!(refs_of(&fp), want);
+}
+
+#[test]
+fn deep_macro_nesting_and_long_chains() {
+    // Nesting just under the parser's cap is read, without recursion.
+    let depth = atlas_parse::MAX_NESTING - 10;
+    let mut src = b"fn f() { m!".to_vec();
+    src.extend(std::iter::repeat_n(b'(', depth));
+    src.extend_from_slice(b"g()");
+    src.extend(std::iter::repeat_n(b')', depth));
+    src.extend_from_slice(b"; }\n");
+    let fp = extract(&src, true);
+    assert!(
+        fp.refs.refs.iter().any(|r| r.name == "g"),
+        "{:?}",
+        fp.outcome
+    );
+    // A chain longer than the cap is cut at the end and says so.
+    let mut chain = String::from("fn f() { m!(b");
+    for i in 0..2000 {
+        chain.push_str(&format!(".a{i}()"));
+    }
+    chain.push_str("); }\n");
+    let fp = extract(chain.as_bytes(), true);
+    let last = fp.refs.refs.iter().find(|r| r.name == "a1999").unwrap();
+    assert!(last.qualifier.ends_with("..."), "{}", last.qualifier);
+    assert!(
+        last.qualifier.starts_with("b.a0().a1()"),
+        "{}",
+        last.qualifier
+    );
+    assert!(last.qualifier.len() <= atlas_core::refs::MAX_QUALIFIER_BYTES);
+}
+
+#[test]
 fn call_forms() {
     use RefKind::{Call, TypeUse};
     let src = b"fn f() {\n    g::<u8>();\n    a::b::<T>::c();\n    x.y.z::<u8>();\n    ::top();\n    self.cache\n        .get(1);\n    (h)();\n}\n";

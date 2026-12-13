@@ -141,7 +141,8 @@ pub struct LangSpec {
 }
 
 /// See [`LangSpec::macro_refs`].
-pub type MacroRefs = fn(node: Node<'_>, src: &[u8], out: &mut Vec<(usize, Reference)>);
+pub type MacroRefs =
+    fn(node: Node<'_>, src: &[u8], state: &mut RefState, out: &mut Vec<(usize, Reference)>);
 
 /// One import found by [`LangSpec::imports`], with the byte offset its scope
 /// is found from.

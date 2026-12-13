@@ -78,12 +78,12 @@ pub(crate) fn extract_refs(
                     Some(RefRole::Macro) => {
                         macro_invocations = macro_invocations.saturating_add(1);
                         if let Some(f) = ex.spec.macro_refs {
-                            f(c.node, src, &mut refs);
+                            f(c.node, src, &mut state, &mut refs);
                         }
                     }
                     Some(RefRole::MacroDef) => {
                         if let Some(f) = ex.spec.macro_refs {
-                            f(c.node, src, &mut refs);
+                            f(c.node, src, &mut state, &mut refs);
                         }
                     }
                     Some(RefRole::Other) | None => {}

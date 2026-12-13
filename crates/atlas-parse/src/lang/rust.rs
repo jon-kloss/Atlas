@@ -48,9 +48,14 @@
 //!   upper-case first letter and a lower-case letter, not `Self`) is a type
 //!   use where a type would stand: before `{...}` (a struct expression) or
 //!   `<`, or after `:`, `as`, `&`, `mut`, `dyn`, `impl`, `->`, `<`, or `,`
-//!   inside angle brackets. A name before `!` is a macro and not a
-//!   reference; metavariables (`$x`) other than `$crate` are never names.
-//!   The macro name itself is not a reference; invocations are counted.
+//!   inside angle brackets. Not type uses there: `None`, `Some`, `Ok`,
+//!   `Err`; a two-CamelCase path such as `Kind::Unit` that is not before
+//!   `{` or `<` (a value); the trait of `impl Trait for`; a generic
+//!   parameter of an enclosing item. A name right after `fn`, `struct`,
+//!   `enum`, `union`, `trait`, `type`, `mod`, `const`, `static` or `let` is
+//!   defined, not used. A name before `!` is a macro and not a reference;
+//!   metavariables (`$x`) other than `$crate` are never names. Invocations
+//!   are counted.
 
 use atlas_core::refs::cap_qualifier;
 use atlas_core::{Import, ImportForm, ImportedName, Lang, RefKind, Reference};
@@ -307,25 +312,45 @@ fn in_trait_position(n: Node<'_>) -> bool {
 /// [`LangSpec::macro_refs`] for Rust: the references a macro invocation's
 /// arguments, or a `macro_rules!` definition's bodies, hold as written (rules
 /// in the module documentation).
-fn macro_refs(node: Node<'_>, src: &[u8], out: &mut Vec<(usize, Reference)>) {
+fn macro_refs(node: Node<'_>, src: &[u8], state: &mut RefState, out: &mut Vec<(usize, Reference)>) {
     let mut c = node.walk();
+    let mut trees = Vec::new();
     match node.kind() {
         "macro_invocation" => {
-            for t in node.children(&mut c) {
-                if t.kind() == "token_tree" {
-                    scan_tokens(t, src, out);
-                }
-            }
+            trees.extend(node.children(&mut c).filter(|t| t.kind() == "token_tree"));
         }
         "macro_definition" => {
             for rule in node.children(&mut c) {
-                if let Some(body) = rule.child_by_field_name("right") {
-                    scan_tokens(body, src, out);
-                }
+                trees.extend(rule.child_by_field_name("right"));
             }
         }
         _ => {}
     }
+    let start = out.len();
+    // An explicit stack, not recursion: token trees can nest without limit.
+    while let Some(t) = trees.pop() {
+        scan_tokens(t, src, out, &mut trees);
+    }
+    // A type name that is a generic parameter of an enclosing item is not a
+    // type use, as outside macros.
+    let mut k = start;
+    while k < out.len() {
+        let (at, r) = &out[k];
+        if r.kind == RefKind::TypeUse && is_generic_at(*at, &r.name, node, src, state) {
+            out.swap_remove(k);
+        } else {
+            k += 1;
+        }
+    }
+}
+
+/// Whether `name` at byte `at` is a generic parameter of an item holding it.
+fn is_generic_at(at: usize, name: &str, n: Node<'_>, src: &[u8], state: &mut RefState) -> bool {
+    let g = state.generics.get_or_insert_with(|| generics(n, src));
+    g.names.contains(name)
+        && g.owners
+            .iter()
+            .any(|(s, e, names)| (*s..*e).contains(&at) && names.iter().any(|x| x == name))
 }
 
 /// Whether a token can be a segment of a path inside a token tree.
@@ -335,6 +360,26 @@ fn is_segment(k: &str) -> bool {
         "identifier" | "self" | "super" | "crate" | "metavariable"
     )
 }
+
+/// Keywords whose next name is being defined, not used.
+fn defines(k: &str) -> bool {
+    matches!(
+        k,
+        "fn" | "struct"
+            | "enum"
+            | "union"
+            | "trait"
+            | "type"
+            | "mod"
+            | "const"
+            | "static"
+            | "let"
+            | "macro_rules!"
+    )
+}
+
+/// Prelude values that read like type names.
+const VALUES: &[&[u8]] = &[b"None", b"Some", b"Ok", b"Err"];
 
 /// A token tree's opening delimiter: `(`, `[` or `{`.
 fn opens(t: Node<'_>) -> Option<&'static str> {
@@ -363,20 +408,26 @@ fn camel(name: &[u8]) -> bool {
         && name != b"Self"
 }
 
-/// Scan the children of a token tree or token repetition, recursing into
-/// the nested ones.
-fn scan_tokens(tree: Node<'_>, src: &[u8], out: &mut Vec<(usize, Reference)>) {
+/// Scan the children of one token tree or token repetition; the nested
+/// ones are pushed on `nested` for the caller.
+fn scan_tokens<'t>(
+    tree: Node<'t>,
+    src: &[u8],
+    out: &mut Vec<(usize, Reference)>,
+    nested: &mut Vec<Node<'t>>,
+) {
     let mut c = tree.walk();
-    let toks: Vec<Node<'_>> = tree.children(&mut c).collect();
-    // Depth of angle brackets opened after a type name or `::`, so that a
-    // `,` inside them is a type position.
+    let toks: Vec<Node<'t>> = tree.children(&mut c).collect();
+    // Depth of angle brackets opened after a type name, so that a `,`
+    // inside them is a type position.
     let mut angle = 0usize;
+    let mut starts = std::collections::HashMap::new();
     let mut i = 0usize;
     while i < toks.len() {
         let t = toks[i];
         match t.kind() {
             "token_tree" | "token_repetition" => {
-                scan_tokens(t, src, out);
+                nested.push(t);
                 i += 1;
                 continue;
             }
@@ -386,11 +437,11 @@ fn scan_tokens(tree: Node<'_>, src: &[u8], out: &mut Vec<(usize, Reference)>) {
         }
         if !is_segment(t.kind()) || (t.kind() == "metavariable" && text(t, src) != "$crate") {
             // A metavariable starts no path, but `$x.f()` still reads as a
-            // method call below, through the receiver.
+            // method call, through the receiver.
             i += 1;
             continue;
         }
-        // The path from `i`: segments joined by `::`, and a turbofish.
+        // The path from `i`: segments joined by `::`, and turbofishes.
         let start = i;
         let mut segs = vec![i];
         let mut j = i + 1;
@@ -409,35 +460,48 @@ fn scan_tokens(tree: Node<'_>, src: &[u8], out: &mut Vec<(usize, Reference)>) {
         }
         let next = toks.get(j).copied();
         let prev = start.checked_sub(1).map(|p| toks[p].kind());
+        if next.is_some_and(|n| n.kind() == "!") {
+            // A macro name.
+            i = j + 1;
+            continue;
+        }
+        if prev.is_some_and(defines) {
+            // A definition's name (`fn spawn(..)`, `struct Foo {..}`).
+            i = j;
+            continue;
+        }
         let method = prev == Some(".");
-        let last = toks[*segs.last().unwrap_or(&start)];
+        let last = toks[segs[segs.len() - 1]];
         let qualifier = |segs: &[usize]| {
             segs.iter()
                 .map(|&k| segment_text(toks[k], src))
                 .collect::<Vec<_>>()
                 .join("::")
         };
-        if next.is_some_and(|n| n.kind() == "!") {
-            // A macro name.
-            i = j + 1;
-            continue;
-        }
         let name = &src[last.byte_range()];
         if next.and_then(opens) == Some("(") && last.kind() == "identifier" {
             let q = if method {
-                receiver(&toks, start - 1, src)
+                receiver(&toks, start - 1, src, &mut starts)
             } else {
                 qualifier(&segs[..segs.len() - 1])
             };
             push_ref(out, RefKind::Call, last, src, &q);
-        } else if !method && last.kind() == "identifier" && camel(name) {
+        } else if !method && last.kind() == "identifier" && camel(name) && !VALUES.contains(&name) {
             let after = next.map(|n| (n.kind(), opens(n)));
-            let before_type = matches!(after, Some(("<", _)) | Some((_, Some("{"))));
+            let generic = matches!(after, Some(("<", _)));
+            let before_type = generic || matches!(after, Some((_, Some("{"))));
             let after_type = matches!(
                 prev,
                 Some(":" | "as" | "&" | "mutable_specifier" | "dyn" | "impl" | "->" | "<")
             ) || (prev == Some(",") && angle > 0);
-            if before_type || after_type {
+            // `Kind::Unit` after `:` or `&` is a value (an enum variant or
+            // associated constant), not a type: two CamelCase segments.
+            let variant = segs.len() >= 2
+                && camel(&src[toks[segs[segs.len() - 2]].byte_range()])
+                && !before_type;
+            // `impl Trait for T`: the trait is no type use, as outside macros.
+            let trait_of_impl = prev == Some("impl") && next.is_some_and(|n| n.kind() == "for");
+            if (before_type || after_type) && !variant && !trait_of_impl {
                 push_ref(
                     out,
                     RefKind::TypeUse,
@@ -446,7 +510,7 @@ fn scan_tokens(tree: Node<'_>, src: &[u8], out: &mut Vec<(usize, Reference)>) {
                     &qualifier(&segs[..segs.len() - 1]),
                 );
             }
-            if matches!(after, Some(("<", _))) {
+            if generic {
                 angle += 1;
                 j += 1;
             }
@@ -476,38 +540,83 @@ fn skip_angles(toks: &[Node<'_>], open: usize) -> usize {
 
 /// The receiver of a method call whose `.` is `toks[dot]`: the tokens
 /// before it back to the start of the chain, as written without spaces,
-/// with call arguments written `()`.
-fn receiver(toks: &[Node<'_>], dot: usize, src: &[u8]) -> String {
-    let mut parts: Vec<String> = Vec::new();
+/// with call arguments written `()`. Like a call qualifier outside macros,
+/// one longer than the cap is cut at the end and ends in `...`. `starts`
+/// holds the chain start found for each earlier `.`, so a long chain is
+/// walked once, not once per call.
+fn receiver(
+    toks: &[Node<'_>],
+    dot: usize,
+    src: &[u8],
+    starts: &mut std::collections::HashMap<usize, usize>,
+) -> String {
+    use atlas_core::refs::MAX_QUALIFIER_BYTES;
+    // Walk back to the start of the chain, by index only.
     let mut k = dot;
+    let mut first = dot;
     while k > 0 {
         let t = toks[k - 1];
-        let part = match t.kind() {
-            "." | "::" | "?" => t.kind().to_owned(),
+        if t.kind() == "."
+            && let Some(&s) = starts.get(&(k - 1))
+        {
+            first = s;
+            break;
+        }
+        let ok = match t.kind() {
+            "." | "::" | "?" => true,
             "token_tree" => {
                 let called = k >= 2 && is_segment(toks[k - 2].kind());
-                if called && opens(t) == Some("(") {
-                    "()".to_owned()
-                } else if parts.is_empty() || called {
-                    super::one_line_capped(&src[t.byte_range()])
-                } else {
-                    break;
-                }
+                called || first == dot
             }
-            k2 if is_segment(k2) => segment_text(t, src),
-            _ if parts.is_empty() => super::one_line_capped(&src[t.byte_range()]),
-            _ => break,
+            k2 if is_segment(k2) => true,
+            _ => first == dot,
         };
-        let joiner = matches!(t.kind(), "." | "::" | "?" | "token_tree");
-        parts.push(part);
+        if !ok {
+            break;
+        }
+        first = k - 1;
         k -= 1;
-        // Two names in a row are two expressions, not one chain.
+        let joiner = matches!(t.kind(), "." | "::" | "?" | "token_tree");
+        // A literal or other token heads the chain; two names in a row are
+        // two expressions, not one chain.
+        if !joiner && !is_segment(t.kind()) {
+            break;
+        }
         if !joiner && k > 0 && !matches!(toks[k - 1].kind(), "." | "::") {
             break;
         }
     }
-    parts.reverse();
-    parts.concat()
+    starts.insert(dot, first);
+    // Write it forward, up to the cap.
+    let mut out = String::new();
+    let mut cut = false;
+    for (n, &t) in toks[first..dot].iter().enumerate() {
+        let part = match t.kind() {
+            "token_tree"
+                if n > 0 && is_segment(toks[first + n - 1].kind()) && opens(t) == Some("(") =>
+            {
+                "()".to_owned()
+            }
+            "token_tree" => super::one_line_capped(&src[t.byte_range()]),
+            k2 if is_segment(k2) => segment_text(t, src),
+            "." | "::" | "?" => t.kind().to_owned(),
+            _ => super::one_line_capped(&src[t.byte_range()]),
+        };
+        if out.len() + part.len() > MAX_QUALIFIER_BYTES {
+            cut = true;
+            break;
+        }
+        out.push_str(&part);
+    }
+    if cut {
+        let mut end = out.len().min(MAX_QUALIFIER_BYTES - 3);
+        while !out.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.truncate(end);
+        out.push_str("...");
+    }
+    out
 }
 
 fn push_ref(out: &mut Vec<(usize, Reference)>, kind: RefKind, name: Node<'_>, src: &[u8], q: &str) {
