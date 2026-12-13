@@ -675,9 +675,10 @@ fn tower_pick(source: &SceneSource, near: DVec2) -> PickResult {
     }
 }
 
-/// Draws the scene's frames on `map` and returns the camera, the stats
-/// of the one kept, and whether label placement was cut off in any frame. Settled scenes run in reduced motion with five frames a
-/// second apart; the others run with motion on at fixed clock times.
+/// Draws the scene's frames on `map` and returns the camera, the stats of
+/// the one kept, and whether label placement was cut off in any frame.
+/// Settled scenes run in reduced motion with five frames a second apart;
+/// the others run with motion on at fixed clock times.
 fn draw_scene(
     map: &mut MapRenderer,
     worker: &mut SceneWorker,
