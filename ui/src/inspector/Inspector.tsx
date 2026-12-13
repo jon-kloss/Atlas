@@ -13,6 +13,7 @@ import { AUTO_OPEN_AT_CODE_LEVEL } from "../code/constants.ts";
 import { CodeTab } from "../code/CodeTab.tsx";
 import { useLocation, useSelection } from "../state/selectors.ts";
 import { codeStrings, inspectorStrings as t } from "../strings.ts";
+import { OpenInEditor } from "./OpenInEditor.tsx";
 import { FileOverview } from "./FileOverview.tsx";
 import { Header } from "./Header.tsx";
 import { ModuleOverview } from "./overview/ModuleOverview.tsx";
@@ -58,7 +59,15 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   const stale = shown != null && shown.id !== selection.id;
   return (
     <div className="inspector-content" data-testid="inspector-content">
-      <Header node={selection} actions={actions} />
+      <Header
+        node={selection}
+        actions={
+          <>
+            {actions}
+            <OpenInEditor node={selection} />
+          </>
+        }
+      />
       <Tabs tabs={TABS} active={tab} onSelect={setTab} idPrefix={prefix} />
       <div
         role="tabpanel"

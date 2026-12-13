@@ -139,6 +139,21 @@ export function createMockBackend(
       }
       return mockRankedFiles(scenario.nodes, node, lens);
     },
+    async openInEditor(node, line, column) {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
+      const known = scenario.nodes.find((n) => n.id === node) ?? problemNodeOf(node);
+      if (!known || (known.kind !== "file" && known.kind !== "symbol")) {
+        throw new ApiFailure({ code: "notFound", message: `mock: nothing to open for ${node}` });
+      }
+      // What a test reads back, and a switch that makes the launch fail.
+      const g = globalThis as { __atlasEditorCalls?: unknown[]; __atlasEditorFails?: boolean };
+      (g.__atlasEditorCalls ??= []).push({ node, line, column });
+      if (g.__atlasEditorFails) {
+        throw new ApiFailure({ code: "refused", message: "Could not open VS Code. Is it installed?" });
+      }
+    },
     async listSymbols(file) {
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });

@@ -127,6 +127,12 @@ export interface Api {
   listParseProblems(): Promise<NodeListFrame>;
   /** The inspector's overview of a file or symbol (#138). */
   getOverview(node: NodeId): Promise<Overview>;
+  /**
+   * Opens a file or symbol in VS Code (or the editor `--editor` names) at
+   * its line, or at the code panel's cursor (#146). Resolves once the
+   * launch was handed to the system.
+   */
+  openInEditor(node: NodeId, line: number | null, column: number | null): Promise<void>;
   /** All symbols of a file as a node list (#138); see `symbolRowsOf`. */
   listSymbols(file: NodeId): Promise<NodeListFrame>;
   /** The overview with nothing selected: the repository's Shape facts (#139). */
@@ -172,6 +178,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     rebuildIndex: async () => (await backend).rebuildIndex(),
     listParseProblems: async () => (await backend).listParseProblems(),
     getOverview: async (node) => (await backend).getOverview(node),
+    openInEditor: async (node, line, column) => (await backend).openInEditor(node, line, column),
     listSymbols: async (file) => (await backend).listSymbols(file),
     getRepoOverview: async () => (await backend).getRepoOverview(),
     listRankedFiles: async (container, lens) => (await backend).listRankedFiles(container, lens),
@@ -217,6 +224,7 @@ export const api: Api = createApi({
   rebuildIndex: async () => (await backend()).rebuildIndex(),
   listParseProblems: async () => (await backend()).listParseProblems(),
   getOverview: async (node) => (await backend()).getOverview(node),
+  openInEditor: async (node, line, column) => (await backend()).openInEditor(node, line, column),
   listSymbols: async (file) => (await backend()).listSymbols(file),
   getRepoOverview: async () => (await backend()).getRepoOverview(),
   listRankedFiles: async (container, lens) => (await backend()).listRankedFiles(container, lens),

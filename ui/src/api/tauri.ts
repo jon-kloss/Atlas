@@ -55,6 +55,9 @@ export function createTauriBackend(): ApiBackend {
     async getOverview(node) {
       return unwrap(await commands.getOverview(node));
     },
+    async openInEditor(node, line, column) {
+      unwrap(await commands.openInEditor(node, line, column));
+    },
     async listSymbols(file) {
       return unwrap(await listSymbols(file));
     },
