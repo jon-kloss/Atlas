@@ -130,9 +130,15 @@ fn fixture_references() {
 
 #[test]
 fn references_are_off_by_default() {
+    // `ThreadCtx::new` leaves references off: no records, and the macro
+    // count, which only the references query sets, stays 0 although the
+    // fixture has two invocations, so the query did not run.
+    let q0 = Queries::new().unwrap();
+    assert!(!ThreadCtx::new(&q0).refs);
     let fp = extract(FIXTURE, false);
     assert!(fp.refs.imports.is_empty() && fp.refs.refs.is_empty());
     assert_eq!(fp.macro_invocations, 0);
+    assert_eq!(extract(FIXTURE, true).macro_invocations, 2);
     let q = Queries::new().unwrap();
     assert_ne!(
         q.fingerprint(Lang::Rust),
