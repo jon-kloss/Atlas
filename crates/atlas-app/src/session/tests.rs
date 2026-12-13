@@ -404,6 +404,8 @@ fn generate_fixture() -> Fixture {
     );
     let event = s.state.set_hover(Some(Fake.node(&id(9)).unwrap()));
     s.publish(event);
+    let event = s.state.set_focus(Some(Fake.node(&id(7)).unwrap()));
+    s.publish(event);
     let event = s.state.set_low_power(true);
     s.publish(event);
     call(&mut s, &h, SessionCommand::SetTheme(Theme::Blueprint)).unwrap();
