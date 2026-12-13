@@ -137,7 +137,8 @@ pub struct LinkUpdateStats {
     pub pending: u64,
     /// Files whose edges, sites or names were written.
     pub files_written: u64,
-    /// Edges into a node that is gone, removed from files not re-resolved.
+    /// Edges into or out of a node that is gone, removed from files not
+    /// re-resolved.
     pub killed: u64,
     /// Files re-resolved as referrers whose references in the parse cache
     /// no longer match their stored symbols or imports: their stored rows
@@ -1039,11 +1040,15 @@ impl LinkState {
             gone.insert(r);
             gone.extend(store.symbols_of(r)?.into_iter().map(|s| s.id));
         }
+        // A written file that loses symbols can own edges out of them
+        // (bug #393): its rows are rewritten too.
+        let mut owners: BTreeSet<NodeId> = BTreeSet::new();
         for w in &t.written {
             if w.symbols.is_none() && !w.drop_symbols {
                 continue;
             }
             let keep: HashSet<NodeId> = w.symbols.unwrap_or(&[]).iter().map(|s| s.id).collect();
+            let before = gone.len();
             gone.extend(
                 store
                     .symbols_of(w.row.id)?
@@ -1051,8 +1056,10 @@ impl LinkState {
                     .map(|s| s.id)
                     .filter(|id| !keep.contains(id)),
             );
+            if gone.len() > before {
+                owners.insert(w.row.id);
+            }
         }
-        let mut owners: BTreeSet<NodeId> = BTreeSet::new();
         for &x in &gone {
             owners_of_edges_into(store, x, &mut owners)?;
         }
