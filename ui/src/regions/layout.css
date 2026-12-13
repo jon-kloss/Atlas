@@ -12,8 +12,8 @@
   --identity-height: 44px;
   --status-height: 36px;
   --rail-width: 72px;
-  --corner-width: 240px;
-  --corner-height: 160px;
+  --corner-width: 280px;
+  --corner-height: 296px;
 }
 
 .regions {
@@ -156,6 +156,160 @@
 
 .inspector-toggle:hover {
   background: var(--hover);
+}
+
+/* Tool rail buttons and the Lenses panel (#135). */
+.rail-tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-1);
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--quiet-text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.rail-tool:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rail-tool[aria-expanded="true"] {
+  color: var(--text);
+  border-color: var(--border);
+  background: var(--hover);
+}
+
+.rail-tool:focus-visible,
+.lens-option:focus-within,
+.shape-key summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.tool-panel-body {
+  padding: var(--space-6);
+}
+
+.tool-panel-title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-xl);
+}
+
+.lens-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+.lens-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.lens-option.is-active {
+  border-color: var(--accent);
+}
+
+.lens-option .lens-means {
+  grid-column: 2;
+  font-size: var(--text-sm);
+}
+
+.lens-name {
+  font-weight: 600;
+}
+
+/* The legend, in the bottom-left corner. */
+.region-corner {
+  overflow: auto;
+}
+
+.legend {
+  padding: var(--space-4) var(--space-5);
+  font-size: var(--text-sm);
+}
+
+.legend p {
+  margin: 0 0 var(--space-2);
+}
+
+.legend-title {
+  font-size: var(--text-md);
+}
+
+.legend-bar {
+  height: 10px;
+  border-radius: var(--radius-sm);
+  /* The renderer mixes the ramp in linear light. */
+  background: linear-gradient(to right, var(--ramp-low), var(--ramp-high));
+  background: linear-gradient(in srgb-linear to right, var(--ramp-low), var(--ramp-high));
+  border: 1px solid var(--border);
+}
+
+.legend-bar-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+}
+
+.legend-chips,
+.shape-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+}
+
+.legend-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.legend-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+}
+
+.shape-list {
+  flex-direction: column;
+}
+
+.shape-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.shape-key summary {
+  cursor: pointer;
+  color: var(--quiet-text);
 }
 
 /* The hover readout (#131): beside the pointer, never under it, and never

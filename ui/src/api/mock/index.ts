@@ -8,7 +8,17 @@
 import type { ApiEvent, CameraSummary, Envelope, Location, NodeRef, Snapshot, ZoomLevel } from "../bindings.ts";
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
-import { INDEXING, SMALL_MODULE, SMALL_UNIT, problemNode, problemNodeOf, scenarios, type Scenario } from "./fixture.ts";
+import {
+  INDEXING,
+  SMALL_MODULE,
+  SMALL_UNIT,
+  SMALL_UNITS,
+  mockLenses,
+  problemNode,
+  problemNodeOf,
+  scenarios,
+  type Scenario,
+} from "./fixture.ts";
 import { SYMBOL_KINDS } from "../../inspector/overview.ts";
 import { mockContainerOverview, mockRankedFiles, mockRepoOverview } from "./containers.ts";
 import { mockOverview, mockSymbols } from "./overview.ts";
@@ -211,6 +221,11 @@ export function createMockBackend(
     },
     async setLens(lens) {
       await change("lens", lens, { type: "lensChanged", lens });
+    },
+    async listLenses() {
+      // Values only while a ready index is open, as in Rust.
+      const ready = current().repo != null && current().index.phase === "ready";
+      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
     },
     async setMode(mode) {
       await change("mode", mode, { type: "modeChanged", mode });

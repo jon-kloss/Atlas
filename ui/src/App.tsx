@@ -18,7 +18,9 @@ import { Layout } from "./regions/Layout";
 import { Minimap } from "./regions/minimap/Minimap";
 import { SamplePanels } from "./regions/SamplePanels";
 import { type ShellConfig, inShell, reasonText, rootClasses } from "./shell";
-import { useActiveTheme, useShellConfig as useStoredShellConfig } from "./state/selectors";
+import { OpenToolPanel, RailButtons } from "./regions/rail/ToolRail";
+import { rail } from "./strings";
+import { useActiveTheme, useOpenTool, useShellConfig as useStoredShellConfig } from "./state/selectors";
 import { applyTheme } from "./theme";
 
 // The shell's configuration lives in the store's `local` part (#124);
@@ -35,19 +37,12 @@ function useShellConfig(): ShellConfig {
   return config;
 }
 
-const TOOLS = ["Lenses", "Flows", "Failure", "History", "Tours", "Agents"];
-
 function Rail() {
+  const open = useOpenTool();
   return (
-    <nav className="rail" aria-label="Tool rail">
-      {TOOLS.map((tool) => (
-        <span key={tool} className="rail-item">
-          <span className="rail-icon" aria-hidden="true">
-            {tool[0]}
-          </span>
-          {tool}
-        </span>
-      ))}
+    <nav className="rail" aria-label={rail.label}>
+      <RailButtons />
+      {open != null && <OpenToolPanel />}
     </nav>
   );
 }

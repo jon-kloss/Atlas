@@ -11,6 +11,7 @@ import type {
   Envelope,
   FileMeta,
   LensId,
+  LensInfo,
   MapInsets,
   MapMode,
   NavTarget,
@@ -48,6 +49,8 @@ export interface ApiBackend {
   select(id: NodeId): Promise<void>;
   clearSelection(): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /** The lenses with what colour and height mean and the real scale (#135). */
+  listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
   setMapInsets(insets: MapInsets): Promise<void>;

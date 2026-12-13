@@ -22,6 +22,8 @@ pub(super) struct RepoView {
     pub open: Option<OpenRepo>,
     /// Given to Tauri's state at the first open (#140's file paths).
     paths: Option<Arc<SharedPaths>>,
+    /// The lens descriptions `list_lenses` answers from (#135).
+    lenses: Option<Arc<crate::api::lenses::LensCatalog>>,
     /// The branch from the driver, kept to rebuild `RepoInfo`.
     info: Option<RepoInfo>,
     /// The fit-all view was set for a city, and for the ready one.
@@ -65,6 +67,14 @@ impl MainThreadState {
             let provider: Arc<dyn NodePaths> = paths.clone();
             handle.manage(provider);
             self.repo.paths = Some(paths);
+        }
+        match &self.repo.lenses {
+            Some(c) => c.clear(),
+            None => {
+                let catalog = Arc::new(crate::api::lenses::LensCatalog::default());
+                handle.manage(catalog.clone());
+                self.repo.lenses = Some(catalog);
+            }
         }
         // A failed start leaves no repository open, so the interface can
         // open one again.
@@ -232,6 +242,11 @@ impl MainThreadState {
                 );
                 if let (Some(p), Some(n)) = (&self.repo.paths, change.nodes) {
                     p.set(n);
+                }
+            }
+            RepoUpdate::Lenses(lenses) => {
+                if let Some(c) = &self.repo.lenses {
+                    c.set(lenses);
                 }
             }
             RepoUpdate::Nodes(nodes) => {

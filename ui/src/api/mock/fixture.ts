@@ -1,7 +1,15 @@
 // Fixtures for the mock backend, typed by the generated bindings: a change
 // to a Rust type breaks this file at compile time. Plain data, no behaviour.
 
-import type { Envelope, IndexStage, IndexState, NodeRef, Snapshot, ZoomLevel } from "../bindings.ts";
+import type {
+  Envelope,
+  IndexStage,
+  IndexState,
+  LensInfo,
+  NodeRef,
+  Snapshot,
+  ZoomLevel,
+} from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 import { INSPECTOR_NODES } from "./overview.ts";
 
@@ -12,10 +20,61 @@ export interface Scenario {
   script: Envelope[];
   /** The nodes `select` accepts. */
   nodes: NodeRef[];
+  /** Unit names for the Structure legend, and the Size range. */
+  lensUnits?: MockUnits;
   /** Units in the city the minimap shows (#134); default 3. Over 24 they are regions. */
   units?: number;
   /** How many files `listParseProblems` names (made up, in path order). */
   problems?: number;
+}
+
+export interface MockUnits {
+  names: string[];
+  minLines: number;
+  maxLines: number;
+}
+
+/** Unit names are repository text: one has markup and one is long. */
+export const SMALL_UNITS: MockUnits = {
+  names: ["core", "<i>ui</i>", "a-very-long-unit-name-from-a-monorepo"],
+  minLines: 3,
+  maxLines: 2480,
+};
+
+/** A repository with more units than the legend shows chips for. */
+export const MANY_UNITS: MockUnits = {
+  names: Array.from({ length: 12 }, (_, i) => `unit-${i + 1}`),
+  minLines: 1,
+  maxLines: 90000,
+};
+
+/**
+ * The lens descriptions as Rust words them (crates/atlas-app/src/repo/lenses.rs),
+ * with values only when `units` is given.
+ */
+export function mockLenses(units: MockUnits | null): LensInfo[] {
+  return [
+    {
+      id: "structure",
+      name: "Structure",
+      colourMeans: "Colour shows which unit a file belongs to.",
+      heightMeans: "Height shows how many files depend on a file.",
+      note: "Height needs connections between files, which arrive later: every tower is one unit tall for now.",
+      scale: units
+        ? { kind: "categorical", entries: units.names.map((name) => ({ name })), more: 0 }
+        : { kind: "none" },
+    },
+    {
+      id: "size",
+      name: "Size",
+      colourMeans: "Colour shows lines of code, from the Fewer end of the scale to the More end.",
+      heightMeans: "Height shows lines of code.",
+      note: null,
+      scale: units
+        ? { kind: "sequential", min: units.minLines, max: units.maxLines, unit: "lines" }
+        : { kind: "none" },
+    },
+  ];
 }
 
 /** The i-th made-up file with a parse problem (ids start at 0x1000). */
@@ -107,6 +166,7 @@ export const scenarios: Record<string, Scenario> = {
       { seq: 7, event: { type: "lensChanged", lens: "size" } },
     ],
     nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
   },
   // A repository opening (#125): the index state names each stage and a
   // count, ends ready, and a rebuild fails with the log path.
@@ -132,6 +192,7 @@ export const scenarios: Record<string, Scenario> = {
       },
     ],
     nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
   },
   // A project with 30 units: the minimap shows regions (#134).
   big: {
@@ -225,7 +286,7 @@ export const scenarios: Record<string, Scenario> = {
     nodes: SMALL_NODES,
   },
   // No repository is open: like Rust, everything works but `select`.
-  empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [] },
+  empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], lensUnits: SMALL_UNITS },
   // A jump in `seq`, to see the gap report.
   gap: {
     snapshot: { ...EMPTY_SNAPSHOT, seq: 1 },
@@ -234,5 +295,18 @@ export const scenarios: Record<string, Scenario> = {
       { seq: 9, event: { type: "hello", seq: 1 } },
     ],
     nodes: [],
+    lensUnits: SMALL_UNITS,
+  },
+  // More units than the legend has chips for.
+  many: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: { name: "many", branch: "main", rootLabel: "~/src/many", levels: SMALL_LEVELS, git: "full" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: MANY_UNITS,
   },
 };
