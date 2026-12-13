@@ -212,13 +212,16 @@ pub fn synth_with(p: &SynthParams) -> Graph {
         .map(|h| (h * files / hubs.min(files)).min(files - 1))
         .collect();
     let fix = |f: u64| ix_of[nu + nm + f as usize];
-    // A test file is never a target: step to the file before it.
-    let untest = |f: u64| {
-        if is_test(f) && !f.is_multiple_of(fpm) {
-            f - 1
-        } else {
-            f
+    // A test file is never a target: step back to the nearest file of its
+    // module that is not a test, or none.
+    let untest = |mut f: u64| {
+        while is_test(f) {
+            if f.is_multiple_of(fpm) {
+                return None;
+            }
+            f -= 1;
         }
+        Some(f)
     };
     let mut rng = Rng(p.seed ^ 0xa71a_5eed_0000_0001);
     let p_more = (p.avg_out_degree as u64 * 1024) / (p.avg_out_degree as u64 + 1);
@@ -233,11 +236,10 @@ pub fn synth_with(p: &SynthParams) -> Graph {
         while degree < 64 && rng.below(1024) < p_more {
             degree += 1;
         }
-        if is_test(f) {
-            let to = untest(f);
-            if to != f {
-                edges.push(edge(fix(f), fix(to), EdgeKind::Tests, Confidence::Resolved));
-            }
+        if is_test(f)
+            && let Some(to) = untest(f)
+        {
+            edges.push(edge(fix(f), fix(to), EdgeKind::Tests, Confidence::Resolved));
         }
         for _ in 0..degree {
             let roll = rng.below(100) as u32;
@@ -250,10 +252,9 @@ pub fn synth_with(p: &SynthParams) -> Graph {
             } else {
                 rng.below(files)
             };
-            let target = untest(target);
-            if target == f {
+            let Some(target) = untest(target).filter(|&t| t != f) else {
                 continue;
-            }
+            };
             let kind = match rng.below(100) {
                 0..70 => EdgeKind::Imports,
                 70..85 => EdgeKind::Calls,
@@ -354,6 +355,21 @@ mod tests {
         }
         // Possible edges exist.
         assert!(g.out.confidence.contains(&Confidence::Possible));
+    }
+
+    #[test]
+    fn degenerate_parameters_keep_tests_as_leaves() {
+        for (fpm, every) in [(1, 10), (25, 1), (3, 2)] {
+            let mut p = SynthParams::new(500, 1);
+            p.files_per_module = fpm;
+            p.test_every = every;
+            let g = synth_with(&p);
+            for n in g.nodes() {
+                if g.flags(n).contains(NodeFlags::TEST) {
+                    assert!(g.inc.row(n).all(|i| !g.inc.kind[i].is_dependency()));
+                }
+            }
+        }
     }
 
     #[test]

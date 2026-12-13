@@ -27,6 +27,8 @@ pub struct BlastRadius;
 pub const BUDGET_MS: f64 = 100.0;
 pub const GATE_FILES: u32 = 100_000;
 pub const GATE_DEPTH: u32 = 3;
+/// The most synthetic files a run builds (a mistyped count must not swap).
+pub const MAX_FILES: u32 = 10_000_000;
 pub const DEFAULT_QUERIES: usize = 1_000;
 pub const DEFAULT_SEED: u64 = 1;
 /// Queries run before timing starts.
@@ -41,12 +43,21 @@ pub struct Group {
     pub districts: Vec<usize>,
 }
 
-/// The `n` files with the most dependants (ties by index).
-pub fn busiest_files(g: &Graph, n: usize) -> Vec<Ix> {
+/// The `n` files with the most incoming edges that pass `filter` (ties by
+/// index): the files with the most direct dependants for this query.
+pub fn busiest_files(g: &Graph, n: usize, filter: &EdgeFilter) -> Vec<Ix> {
     let mut v: Vec<(usize, Ix)> = g
         .nodes()
         .filter(|&i| g.kind(i) == NodeKind::File)
-        .map(|i| (g.inc.row(i).len(), i))
+        .map(|i| {
+            (
+                g.inc
+                    .row(i)
+                    .filter(|&e| filter.accepts(g.inc.kind[e], g.inc.confidence[e]))
+                    .count(),
+                i,
+            )
+        })
         .collect();
     v.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     v.into_iter().take(n).map(|(_, i)| i).collect()
@@ -130,8 +141,8 @@ impl Suite for BlastRadius {
             }
             None => {
                 let files = o.files.unwrap_or(GATE_FILES);
-                if files == 0 {
-                    bail!("--files must be at least 1");
+                if !(1..=MAX_FILES).contains(&files) {
+                    bail!("--files must be 1 to {MAX_FILES}, got {files}");
                 }
                 (
                     synth_with(&SynthParams::new(files, seed)),
@@ -149,7 +160,7 @@ impl Suite for BlastRadius {
         let high = time_group(
             "high_in_degree",
             &graph,
-            &busiest_files(&graph, queries),
+            &busiest_files(&graph, queries, &filter),
             depth,
             &filter,
         );
@@ -253,9 +264,15 @@ mod tests {
     #[test]
     fn groups_are_deterministic_and_sized() {
         let g = synth_graph(2000, 1);
-        let a = busiest_files(&g, 50);
-        assert_eq!(a, busiest_files(&g, 50));
-        let in_deg = |i: Ix| g.inc.row(i).len();
+        let f = EdgeFilter::dependencies();
+        let a = busiest_files(&g, 50, &f);
+        assert_eq!(a, busiest_files(&g, 50, &f));
+        let in_deg = |i: Ix| {
+            g.inc
+                .row(i)
+                .filter(|&e| f.accepts(g.inc.kind[e], g.inc.confidence[e]))
+                .count()
+        };
         assert!(a.windows(2).all(|w| in_deg(w[0]) >= in_deg(w[1])));
         let r = random_files(&g, 50, 3);
         assert_eq!(r, random_files(&g, 50, 3));

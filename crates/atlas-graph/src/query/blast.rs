@@ -240,6 +240,18 @@ mod tests {
     }
 
     #[test]
+    fn depth_is_clamped_to_255_layers() {
+        let n = 300;
+        let mut nodes = vec![(Unit, None)];
+        nodes.extend((1..n).map(|_| (File, Some(0))));
+        let edges: Vec<_> = (2..n).map(|i| (i, i - 1, Imports, Resolved)).collect();
+        let (g, ix) = build(&nodes, &edges);
+        let r = run(&g, &ix, &[1], 1000, &EdgeFilter::dependencies());
+        assert_eq!(r.nodes.len(), MAX_DEPTH as usize);
+        assert_eq!(r.nodes.last().unwrap().1, 255);
+    }
+
+    #[test]
     fn bad_starts_are_ignored() {
         let (g, ix) = sample();
         let f = EdgeFilter::dependencies();

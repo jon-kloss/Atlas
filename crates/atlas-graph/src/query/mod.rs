@@ -42,7 +42,8 @@ impl EdgeFilter {
     }
 
     #[inline]
-    pub(crate) fn accepts(&self, kind: EdgeKind, confidence: Confidence) -> bool {
+    /// Whether an edge of this kind and confidence is followed.
+    pub fn accepts(&self, kind: EdgeKind, confidence: Confidence) -> bool {
         confidence >= self.min_confidence && (self.kinds)(kind)
     }
 }
