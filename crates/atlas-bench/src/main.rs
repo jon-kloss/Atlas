@@ -57,10 +57,10 @@ struct Cli {
     /// Frames per pass over the camera path (`frame`). Default 3600.
     #[arg(long, value_parser = parse_frames)]
     frames: Option<u32>,
-    /// Worker threads of run A (`layout-determinism`). Default 1.
+    /// Worker threads of run A (`layout-determinism`, `links-determinism`). Default 1.
     #[arg(long)]
     threads_a: Option<usize>,
-    /// Worker threads of run B (`layout-determinism`). Default: cores minus
+    /// Worker threads of run B (`layout-determinism`, `links-determinism`). Default: cores minus
     /// one, at least 2.
     #[arg(long)]
     threads_b: Option<usize>,

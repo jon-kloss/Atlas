@@ -1,14 +1,14 @@
 # Atlas golden index snapshot. Regenerate only after reading the sample;
 # see docs/reports/m1/golden-index.md.
-golden_format = 1
+golden_format = 2
 name = "excalidraw"
 commit = "a2ec2889babf7d2295469c6d90ebe77fae57df84"
 atlas_version = "0.0.0"
-dump_format = "atlas-graph-dump 1"
-extract_format = 3
-digest = "blake3:d7400c107cd4f6bce992b915f2d0cc28f2bd035896e42b1656252b39f6fbd41d"
-dump_lines = 6011
-dump_bytes = 1134596
+dump_format = "atlas-graph-dump 2"
+extract_format = 8
+digest = "blake3:97e4e134283546007de0dcc0ba84316e45bfcb648527edc9565e124822a7d2ad"
+dump_lines = 49492
+dump_bytes = 3881828
 sample_files = 200
 
 [counts]
@@ -16,6 +16,9 @@ files = 1116
 units = 8
 modules = 111
 symbols = 3656
+edges = 15934
+sites = 27065
+text_rows = 4185
 generated = 28
 vendored = 0
 symlink = 0
@@ -50,9 +53,9 @@ NoGrammar = 88
 SyntaxErrors = 1
 
 [extractor_fingerprints]
-C = "70c9c96738d0c6ea"
-Rust = "333829a462721f68"
-Python = "2a2d4f0b519a112f"
-TypeScript = "45f3b1deaffb0805"
-Tsx = "45f3b1deaffb0805"
-JavaScript = "bab48a80296e7c9c"
+C = "d6bf57c3751c8937"
+Rust = "b6583cd683a78355"
+Python = "4f1a42d7a95a8a3c"
+TypeScript = "4d53a9b8d2383362"
+Tsx = "4d53a9b8d2383362"
+JavaScript = "1532e078dae68657"

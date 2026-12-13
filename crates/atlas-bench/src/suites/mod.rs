@@ -9,6 +9,7 @@ pub mod index;
 pub mod input;
 pub mod layout_determinism;
 pub mod layout_replay;
+pub mod links_determinism;
 pub mod selftest;
 pub mod webmap;
 
@@ -22,6 +23,7 @@ pub fn all() -> Vec<&'static dyn Suite> {
         &input::Input,
         &layout_determinism::LayoutDeterminism,
         &layout_replay::LayoutReplay,
+        &links_determinism::LinksDeterminism,
         &selftest::SelfTest,
         // New suites: add one line here, e.g. `&input::Input,`.
     ]

@@ -1,0 +1,322 @@
+{
+  "schema_version": 3,
+  "atlas_commit": "413596c3c3d3614b19b0737c7d65b7a95348b03d",
+  "suite": "accuracy",
+  "host_label": "cloud-linux",
+  "started_utc": "2026-12-13T17:46:42Z",
+  "host": {
+    "os_name": "Ubuntu",
+    "os_version": "Linux (Ubuntu 24.04)",
+    "kernel": "6.18.44-fc-v1607",
+    "arch": "x86_64",
+    "cpu_brand": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "physical_cores": 4,
+    "logical_cores": 4,
+    "memory_bytes": 16868585472
+  },
+  "gpu": null,
+  "params": {
+    "atlas_import_and_call_edges": 11621,
+    "documents_unmatched": 0,
+    "files_left_out": 0,
+    "import_lines_available": {
+      "typescript": true
+    },
+    "language": "typescript",
+    "mapping": {
+      "typescript": {
+        "atlas_symbols": 3517,
+        "atlas_symbols_without_scip_definition": {
+          "function": 179,
+          "method": 17,
+          "type": 7
+        },
+        "documents": 502,
+        "documents_matched": 502,
+        "scip_definitions": {
+          "meta": {
+            "mapped": 0,
+            "total": 6614
+          },
+          "method": {
+            "mapped": 428,
+            "total": 450
+          },
+          "namespace": {
+            "mapped": 519,
+            "total": 519
+          },
+          "parameter": {
+            "mapped": 2,
+            "total": 705
+          },
+          "term": {
+            "mapped": 2320,
+            "total": 4183
+          },
+          "type": {
+            "mapped": 564,
+            "total": 564
+          },
+          "type_parameter": {
+            "mapped": 0,
+            "total": 151
+          }
+        }
+      }
+    },
+    "name_check": {
+      "checked": 12400,
+      "matched": 12400
+    },
+    "repository": "excalidraw",
+    "repository_commit": "a2ec2889babf7d2295469c6d90ebe77fae57df84",
+    "rules": "truth per open question Q6 default (a); population per Q8 default: both ends in the repository and mapped on both sides; targets for Resolved or better (SDD 18.3)",
+    "scip_blake3": "27495db2ce2cd5ca34a6c81fa0d857231565f9ed6e9b9c72d8fc6494a1a8afd6",
+    "scip_bytes": 17079735,
+    "scip_documents": 502,
+    "scip_occurrences": 125578,
+    "scip_tool": "scip-typescript",
+    "scip_tool_version": "0.6.2",
+    "scores": {
+      "typescript.calls": {
+        "atlas_not_comparable": 402,
+        "levels": {
+          "any": {
+            "atlas_edges": 8139,
+            "precision": 0.7642216488512102,
+            "recall": 0.9311377245508982,
+            "true_positives": 6220
+          },
+          "likely": {
+            "atlas_edges": 6368,
+            "precision": 0.9433103015075377,
+            "recall": 0.899251497005988,
+            "true_positives": 6007
+          },
+          "resolved": {
+            "atlas_edges": 5516,
+            "precision": 0.9994561276287165,
+            "recall": 0.8252994011976048,
+            "true_positives": 5513
+          }
+        },
+        "truth_edges": 6680,
+        "truth_not_comparable": 174
+      },
+      "typescript.imports": {
+        "atlas_not_comparable": 36,
+        "levels": {
+          "any": {
+            "atlas_edges": 3044,
+            "precision": 0.9986859395532195,
+            "recall": 0.9007407407407407,
+            "true_positives": 3040
+          },
+          "likely": {
+            "atlas_edges": 3044,
+            "precision": 0.9986859395532195,
+            "recall": 0.9007407407407407,
+            "true_positives": 3040
+          },
+          "resolved": {
+            "atlas_edges": 3038,
+            "precision": 0.9986833443054641,
+            "recall": 0.898962962962963,
+            "true_positives": 3034
+          }
+        },
+        "truth_edges": 3375,
+        "truth_not_comparable": 0
+      }
+    },
+    "store": "given"
+  },
+  "measurements": [
+    {
+      "id": "typescript.mapping.documents_matched_rate",
+      "unit": "ratio",
+      "value": 1.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.mapping.callable_rate",
+      "unit": "ratio",
+      "value": 0.9511111111111111,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.imports.precision_resolved",
+      "unit": "ratio",
+      "value": 0.9986833443054641,
+      "budget": {
+        "limit": 0.99,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "typescript.imports.recall_resolved",
+      "unit": "ratio",
+      "value": 0.898962962962963,
+      "budget": {
+        "limit": 0.99,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "fail"
+    },
+    {
+      "id": "typescript.imports.precision_likely",
+      "unit": "ratio",
+      "value": 0.9986859395532195,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.imports.recall_likely",
+      "unit": "ratio",
+      "value": 0.9007407407407407,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.imports.precision_any",
+      "unit": "ratio",
+      "value": 0.9986859395532195,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.imports.recall_any",
+      "unit": "ratio",
+      "value": 0.9007407407407407,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.imports.truth_edges",
+      "unit": "count",
+      "value": 3375.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.imports.truth_not_comparable",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.imports.atlas_not_comparable",
+      "unit": "count",
+      "value": 36.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.calls.precision_resolved",
+      "unit": "ratio",
+      "value": 0.9994561276287165,
+      "budget": {
+        "limit": 0.9,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "typescript.calls.recall_resolved",
+      "unit": "ratio",
+      "value": 0.8252994011976048,
+      "budget": {
+        "limit": 0.8,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "typescript.calls.precision_likely",
+      "unit": "ratio",
+      "value": 0.9433103015075377,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.calls.recall_likely",
+      "unit": "ratio",
+      "value": 0.899251497005988,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.calls.precision_any",
+      "unit": "ratio",
+      "value": 0.7642216488512102,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.calls.recall_any",
+      "unit": "ratio",
+      "value": 0.9311377245508982,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.calls.truth_edges",
+      "unit": "count",
+      "value": 6680.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.calls.truth_not_comparable",
+      "unit": "count",
+      "value": 174.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "typescript.calls.atlas_not_comparable",
+      "unit": "count",
+      "value": 402.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "index.name_check_rate",
+      "unit": "ratio",
+      "value": 1.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    }
+  ],
+  "notes": []
+}

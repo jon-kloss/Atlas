@@ -1,0 +1,93 @@
+# Accuracy misses: excalidraw at a2ec2889babf7d2295469c6d90ebe77fae57df84, edges at Resolved or better, first 40 of each
+# FP: Atlas edge not in the SCIP truth. FN: truth edge Atlas lacks (its Atlas confidence, if lower, in brackets).
+
+## typescript imports: 4 false positives, 341 false negatives
+FP excalidraw-app/global.d.ts:1  excalidraw-app/global.d.ts -> packages/excalidraw/global.d.ts [resolved]
+FP packages/excalidraw/tests/history.test.tsx:2  packages/excalidraw/tests/history.test.tsx -> packages/excalidraw/global.d.ts [resolved]
+FP packages/math/global.d.ts:2  packages/math/global.d.ts -> packages/excalidraw/global.d.ts [resolved]
+FP packages/utils/global.d.ts:2  packages/utils/global.d.ts -> packages/excalidraw/global.d.ts [resolved]
+FN excalidraw-app/App.tsx:24  excalidraw-app/App.tsx -> packages/excalidraw/components/live-collaboration/LiveCollaborationTrigger.tsx
+FN excalidraw-app/App.tsx:25  excalidraw-app/App.tsx -> packages/excalidraw/components/TTDDialog/TTDDialogTrigger.tsx
+FN excalidraw-app/App.tsx:26  excalidraw-app/App.tsx -> packages/excalidraw/store.ts
+FN excalidraw-app/CustomStats.tsx:12  excalidraw-app/CustomStats.tsx -> packages/excalidraw/components/Stats/index.tsx
+FN excalidraw-app/app-language/language-detector.ts:2  excalidraw-app/app-language/language-detector.ts -> packages/excalidraw/i18n.ts
+FN excalidraw-app/collab/Collab.tsx:20  excalidraw-app/collab/Collab.tsx -> packages/excalidraw/store.ts
+FN excalidraw-app/collab/Collab.tsx:21  excalidraw-app/collab/Collab.tsx -> packages/excalidraw/element/index.ts
+FN excalidraw-app/collab/Collab.tsx:22  excalidraw-app/collab/Collab.tsx -> packages/excalidraw/data/restore.ts
+FN excalidraw-app/collab/Collab.tsx:23  excalidraw-app/collab/Collab.tsx -> packages/excalidraw/actions/actionCanvas.tsx
+FN excalidraw-app/collab/Portal.tsx:22  excalidraw-app/collab/Portal.tsx -> packages/excalidraw/store.ts
+FN excalidraw-app/components/AI.tsx:3  excalidraw-app/components/AI.tsx -> packages/excalidraw/components/DiagramToCodePlugin/DiagramToCodePlugin.tsx
+FN excalidraw-app/components/AI.tsx:4  excalidraw-app/components/AI.tsx -> packages/utils/export.ts
+FN excalidraw-app/components/AI.tsx:5  excalidraw-app/components/AI.tsx -> packages/excalidraw/element/textElement.ts
+FN excalidraw-app/components/AI.tsx:6  excalidraw-app/components/AI.tsx -> packages/excalidraw/constants.ts
+FN excalidraw-app/components/AI.tsx:7  excalidraw-app/components/AI.tsx -> packages/excalidraw/components/TTDDialog/TTDDialog.tsx
+FN excalidraw-app/components/AppFooter.tsx:2  excalidraw-app/components/AppFooter.tsx -> packages/excalidraw/components/footer/FooterCenter.tsx
+FN excalidraw-app/components/AppMainMenu.tsx:8  excalidraw-app/components/AppMainMenu.tsx -> packages/excalidraw/components/main-menu/MainMenu.tsx
+FN excalidraw-app/components/AppWelcomeScreen.tsx:4  excalidraw-app/components/AppWelcomeScreen.tsx -> packages/excalidraw/components/welcome-screen/WelcomeScreen.tsx
+FN excalidraw-app/components/DebugCanvas.tsx:15  excalidraw-app/components/DebugCanvas.tsx -> packages/math/index.ts [likely]
+FN excalidraw-app/components/DebugCanvas.tsx:15  excalidraw-app/components/DebugCanvas.tsx -> packages/math/types.ts
+FN excalidraw-app/components/DebugCanvas.tsx:17  excalidraw-app/components/DebugCanvas.tsx -> packages/math/segment.ts
+FN excalidraw-app/data/FileManager.ts:1  excalidraw-app/data/FileManager.ts -> packages/excalidraw/store.ts
+FN excalidraw-app/tests/collab.test.tsx:10  excalidraw-app/tests/collab.test.tsx -> packages/excalidraw/element/mutateElement.ts
+FN excalidraw-app/tests/collab.test.tsx:10  excalidraw-app/tests/collab.test.tsx -> packages/excalidraw/store.ts
+FN packages/excalidraw/actions/actionAlign.tsx:18  packages/excalidraw/actions/actionAlign.tsx -> packages/excalidraw/scene/selection.ts
+FN packages/excalidraw/actions/actionBoundText.tsx:7  packages/excalidraw/actions/actionBoundText.tsx -> packages/excalidraw/element/newElement.ts
+FN packages/excalidraw/actions/actionCanvas.tsx:24  packages/excalidraw/actions/actionCanvas.tsx -> packages/excalidraw/scene/normalize.ts
+FN packages/excalidraw/actions/actionCanvas.tsx:41  packages/excalidraw/actions/actionCanvas.tsx -> packages/math/utils.ts
+FN packages/excalidraw/actions/actionClipboard.tsx:13  packages/excalidraw/actions/actionClipboard.tsx -> packages/excalidraw/element/textElement.ts
+FN packages/excalidraw/actions/actionClipboard.tsx:13  packages/excalidraw/actions/actionClipboard.tsx -> packages/excalidraw/element/typeChecks.ts
+FN packages/excalidraw/actions/actionDeleteSelected.test.tsx:2  packages/excalidraw/actions/actionDeleteSelected.test.tsx -> packages/excalidraw/element/mutateElement.ts
+FN packages/excalidraw/actions/actionDeleteSelected.tsx:1  packages/excalidraw/actions/actionDeleteSelected.tsx -> packages/excalidraw/scene/selection.ts
+FN packages/excalidraw/actions/actionDistribute.tsx:14  packages/excalidraw/actions/actionDistribute.tsx -> packages/excalidraw/scene/selection.ts
+FN packages/excalidraw/actions/actionDuplicateSelection.tsx:4  packages/excalidraw/actions/actionDuplicateSelection.tsx -> packages/excalidraw/element/newElement.ts
+FN packages/excalidraw/actions/actionElementLink.ts:9  packages/excalidraw/actions/actionElementLink.ts -> packages/excalidraw/scene/selection.ts
+FN packages/excalidraw/actions/actionElementLock.ts:6  packages/excalidraw/actions/actionElementLock.ts -> packages/excalidraw/scene/selection.ts
+FN packages/excalidraw/actions/actionExport.tsx:6  packages/excalidraw/actions/actionExport.tsx -> packages/excalidraw/data/json.ts
+FN packages/excalidraw/actions/actionExport.tsx:15  packages/excalidraw/actions/actionExport.tsx -> packages/excalidraw/scene/selection.ts
+FN packages/excalidraw/actions/actionFinalize.tsx:2  packages/excalidraw/actions/actionFinalize.tsx -> packages/excalidraw/element/sizeHelpers.ts
+FN packages/excalidraw/actions/actionFinalize.tsx:18  packages/excalidraw/actions/actionFinalize.tsx -> packages/math/point.ts
+
+## typescript calls: 3 false positives, 1167 false negatives
+FP excalidraw-app/collab/Collab.tsx:464  excalidraw-app/collab/Collab.tsx::startCollaboration -> excalidraw-app/collab/Collab.tsx::setUsername [resolved]
+FP packages/excalidraw/components/welcome-screen/WelcomeScreen.Center.tsx:177  packages/excalidraw/components/welcome-screen/WelcomeScreen.Center.tsx::MenuItemLiveCollaborationTrigger -> packages/excalidraw/i18n.ts::t [resolved]
+FP packages/excalidraw/data/index.ts:164  packages/excalidraw/data/index.ts::exportCanvas -> packages/excalidraw/data/json.ts::serializeAsJSON [resolved]
+FN excalidraw-app/App.tsx:136  excalidraw-app/App.tsx -> packages/excalidraw/polyfill.ts::polyfill [likely]
+FN excalidraw-app/App.tsx:189  excalidraw-app/App.tsx::shareableLinkConfirmDialog -> packages/excalidraw/components/Trans.tsx::Trans [likely]
+FN excalidraw-app/App.tsx:447  excalidraw-app/App.tsx::ExcalidrawWrapper -> excalidraw-app/data/FileManager.ts::getFiles [likely]
+FN excalidraw-app/App.tsx:461  excalidraw-app/App.tsx::ExcalidrawWrapper -> excalidraw-app/data/LocalData.ts::clearObsoleteFiles [likely]
+FN excalidraw-app/App.tsx:601  excalidraw-app/App.tsx::ExcalidrawWrapper -> excalidraw-app/data/FileManager.ts::shouldPreventUnload [likely]
+FN excalidraw-app/App.tsx:634  excalidraw-app/App.tsx::ExcalidrawWrapper -> excalidraw-app/data/FileManager.ts::shouldUpdateImageElementStatus [likely]
+FN excalidraw-app/App.tsx:715  excalidraw-app/App.tsx::ExcalidrawWrapper -> excalidraw-app/CustomStats.tsx::CustomStats [likely]
+FN excalidraw-app/App.tsx:845  excalidraw-app/App.tsx::ExcalidrawWrapper -> excalidraw-app/collab/CollabError.tsx::CollabError [likely]
+FN excalidraw-app/App.tsx:846  excalidraw-app/App.tsx::ExcalidrawWrapper -> packages/excalidraw/components/live-collaboration/LiveCollaborationTrigger.tsx::LiveCollaborationTrigger
+FN excalidraw-app/App.tsx:1115  excalidraw-app/App.tsx::ExcalidrawWrapper -> excalidraw-app/App.tsx::prompt [likely]
+FN excalidraw-app/App.tsx:1127  excalidraw-app/App.tsx::ExcalidrawWrapper -> excalidraw-app/components/DebugCanvas.tsx::DebugCanvas [likely]
+FN excalidraw-app/App.tsx:1154  excalidraw-app/App.tsx -> excalidraw-app/App.tsx::ExcalidrawApp
+FN excalidraw-app/CustomStats.tsx:55  excalidraw-app/CustomStats.tsx::CustomStats -> packages/excalidraw/components/Stats/index.tsx::Stats
+FN excalidraw-app/CustomStats.tsx:85  excalidraw-app/CustomStats.tsx -> excalidraw-app/CustomStats.tsx::CustomStats
+FN excalidraw-app/ExcalidrawPlusIframeExport.tsx:48  excalidraw-app/ExcalidrawPlusIframeExport.tsx::parseSceneData -> packages/excalidraw/errors.ts::constructor
+FN excalidraw-app/ExcalidrawPlusIframeExport.tsx:72  excalidraw-app/ExcalidrawPlusIframeExport.tsx::parseSceneData -> excalidraw-app/data/FileManager.ts::getFiles [likely]
+FN excalidraw-app/ExcalidrawPlusIframeExport.tsx:96  excalidraw-app/ExcalidrawPlusIframeExport.tsx::verifyJWT -> packages/excalidraw/errors.ts::constructor
+FN excalidraw-app/ExcalidrawPlusIframeExport.tsx:157  excalidraw-app/ExcalidrawPlusIframeExport.tsx::ExcalidrawPlusIframeExport -> packages/excalidraw/errors.ts::constructor
+FN excalidraw-app/collab/Collab.tsx:113  excalidraw-app/collab/Collab.tsx::CollabAPI -> excalidraw-app/collab/Collab.tsx::startCollaboration
+FN excalidraw-app/collab/Collab.tsx:114  excalidraw-app/collab/Collab.tsx::CollabAPI -> excalidraw-app/collab/Collab.tsx::stopCollaboration
+FN excalidraw-app/collab/Collab.tsx:115  excalidraw-app/collab/Collab.tsx::CollabAPI -> excalidraw-app/collab/Collab.tsx::syncElements
+FN excalidraw-app/collab/Collab.tsx:116  excalidraw-app/collab/Collab.tsx::CollabAPI -> excalidraw-app/collab/Collab.tsx::fetchImageFilesFromFirebase
+FN excalidraw-app/collab/Collab.tsx:117  excalidraw-app/collab/Collab.tsx::CollabAPI -> excalidraw-app/collab/Collab.tsx::setUsername
+FN excalidraw-app/collab/Collab.tsx:118  excalidraw-app/collab/Collab.tsx::CollabAPI -> excalidraw-app/collab/Collab.tsx::getUsername
+FN excalidraw-app/collab/Collab.tsx:119  excalidraw-app/collab/Collab.tsx::CollabAPI -> excalidraw-app/collab/Collab.tsx::getActiveRoomLink
+FN excalidraw-app/collab/Collab.tsx:120  excalidraw-app/collab/Collab.tsx::CollabAPI -> excalidraw-app/collab/Collab.tsx::setErrorDialog
+FN excalidraw-app/collab/Collab.tsx:146  excalidraw-app/collab/Collab.tsx::constructor -> excalidraw-app/collab/Portal.tsx::constructor
+FN excalidraw-app/collab/Collab.tsx:147  excalidraw-app/collab/Collab.tsx::constructor -> excalidraw-app/data/FileManager.ts::constructor
+FN excalidraw-app/collab/Collab.tsx:151  excalidraw-app/collab/Collab.tsx::constructor -> packages/excalidraw/errors.ts::constructor
+FN excalidraw-app/collab/Collab.tsx:206  excalidraw-app/collab/Collab.tsx::componentDidMount -> excalidraw-app/collab/Collab.tsx::onUnload
+FN excalidraw-app/collab/Collab.tsx:209  excalidraw-app/collab/Collab.tsx::componentDidMount -> excalidraw-app/collab/Portal.tsx::broadcastUserFollowed [likely]
+FN excalidraw-app/collab/Collab.tsx:212  excalidraw-app/collab/Collab.tsx::componentDidMount -> excalidraw-app/collab/Collab.tsx::relayVisibleSceneBounds
+FN excalidraw-app/collab/Collab.tsx:225  excalidraw-app/collab/Collab.tsx::componentDidMount -> excalidraw-app/collab/Collab.tsx::isCollaborating
+FN excalidraw-app/collab/Collab.tsx:227  excalidraw-app/collab/Collab.tsx::componentDidMount -> excalidraw-app/collab/Collab.tsx::startCollaboration
+FN excalidraw-app/collab/Collab.tsx:228  excalidraw-app/collab/Collab.tsx::componentDidMount -> excalidraw-app/collab/Collab.tsx::syncElements
+FN excalidraw-app/collab/Collab.tsx:229  excalidraw-app/collab/Collab.tsx::componentDidMount -> excalidraw-app/collab/Collab.tsx::fetchImageFilesFromFirebase
+FN excalidraw-app/collab/Collab.tsx:230  excalidraw-app/collab/Collab.tsx::componentDidMount -> excalidraw-app/collab/Collab.tsx::stopCollaboration
+FN excalidraw-app/collab/Collab.tsx:231  excalidraw-app/collab/Collab.tsx::componentDidMount -> excalidraw-app/collab/Collab.tsx::setUsername
+FN excalidraw-app/collab/Collab.tsx:232  excalidraw-app/collab/Collab.tsx::componentDidMount -> excalidraw-app/collab/Collab.tsx::getUsername
+FN excalidraw-app/collab/Collab.tsx:233  excalidraw-app/collab/Collab.tsx::componentDidMount -> excalidraw-app/collab/Collab.tsx::getActiveRoomLink

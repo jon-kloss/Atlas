@@ -1,0 +1,179 @@
+{
+  "schema_version": 3,
+  "atlas_commit": "413596c3c3d3614b19b0737c7d65b7a95348b03d",
+  "suite": "blast-radius",
+  "host_label": "cloud-linux",
+  "started_utc": "2026-12-13T17:50:08Z",
+  "host": {
+    "os_name": "Ubuntu",
+    "os_version": "Linux (Ubuntu 24.04)",
+    "kernel": "6.18.44-fc-v1607",
+    "arch": "x86_64",
+    "cpu_brand": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "physical_cores": 4,
+    "logical_cores": 4,
+    "memory_bytes": 16868585472
+  },
+  "gpu": null,
+  "params": {
+    "depth": 3,
+    "edges": 10441,
+    "files": 886,
+    "filter": "dependency kinds, Likely or better",
+    "generator": null,
+    "graph_ms": 11.165635,
+    "queries": 1000,
+    "seed": null,
+    "source": "store"
+  },
+  "measurements": [
+    {
+      "id": "high_in_degree.p50_ms",
+      "unit": "ms",
+      "value": 0.00029499999999999996,
+      "budget": null,
+      "stats": {
+        "count": 886,
+        "mean": 0.0022138871331828453,
+        "p50": 0.00029499999999999996,
+        "p95": 0.010811000000000001,
+        "p99": 0.019561000000000002,
+        "max": 0.054870999999999996,
+        "min": 0.000043
+      },
+      "verdict": "no_budget"
+    },
+    {
+      "id": "high_in_degree.p95_ms",
+      "unit": "ms",
+      "value": 0.010811000000000001,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "high_in_degree.p99_ms",
+      "unit": "ms",
+      "value": 0.019561000000000002,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "high_in_degree.max_ms",
+      "unit": "ms",
+      "value": 0.054870999999999996,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "high_in_degree.result_nodes_mean",
+      "unit": "nodes",
+      "value": 46.27765237020316,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "high_in_degree.result_nodes_max",
+      "unit": "nodes",
+      "value": 386.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "high_in_degree.districts_mean",
+      "unit": "districts",
+      "value": 1.4288939051918736,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "random.p50_ms",
+      "unit": "ms",
+      "value": 0.00035400000000000004,
+      "budget": null,
+      "stats": {
+        "count": 886,
+        "mean": 0.002245185101580136,
+        "p50": 0.00035400000000000004,
+        "p95": 0.01054,
+        "p99": 0.021101,
+        "max": 0.046467,
+        "min": 0.000044
+      },
+      "verdict": "no_budget"
+    },
+    {
+      "id": "random.p95_ms",
+      "unit": "ms",
+      "value": 0.01054,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "random.p99_ms",
+      "unit": "ms",
+      "value": 0.021101,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "random.max_ms",
+      "unit": "ms",
+      "value": 0.046467,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "random.result_nodes_mean",
+      "unit": "nodes",
+      "value": 46.27765237020316,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "random.result_nodes_max",
+      "unit": "nodes",
+      "value": 386.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "random.districts_mean",
+      "unit": "districts",
+      "value": 1.4288939051918736,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "graph.edges",
+      "unit": "edges",
+      "value": 10441.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "graph.files",
+      "unit": "files",
+      "value": 886.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    }
+  ],
+  "notes": [
+    "not the gate row: the gate is the synthetic graph at 100000 files, depth 3",
+    "the gate number must come from the M1 Mac (decision 0001); this run is for the machine named in the host block"
+  ]
+}
