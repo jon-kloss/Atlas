@@ -73,6 +73,11 @@
       "bottom": 0
     },
     "frameRate": null,
+    "drop": {
+      "hover": false,
+      "notice": null,
+      "noticeCount": 0
+    },
     "unsaved": [],
     "closeRequest": 0
   },
@@ -150,6 +155,11 @@
       "bottom": 0
     },
     "frameRate": null,
+    "drop": {
+      "hover": false,
+      "notice": null,
+      "noticeCount": 0
+    },
     "unsaved": [],
     "closeRequest": 0
   },
@@ -438,6 +448,11 @@
       "bottom": 0
     },
     "frameRate": null,
+    "drop": {
+      "hover": false,
+      "notice": null,
+      "noticeCount": 0
+    },
     "unsaved": [
       "000000000000002b"
     ],

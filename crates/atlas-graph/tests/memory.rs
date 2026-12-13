@@ -4,7 +4,9 @@ use atlas_core::{
     Confidence, EdgeKind, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, Subkind,
     SymbolKind,
 };
-use atlas_graph::{EdgeRow, Graph, GraphChange, Ix, Load, NodeRow, Store};
+use std::collections::BTreeMap;
+
+use atlas_graph::{EdgeDelta, EdgeRow, FileEdge, Graph, GraphChange, Ix, Load, NodeRow, Store};
 
 fn p(s: &str) -> RepoPath {
     RepoPath::try_from(s).unwrap()
@@ -255,25 +257,33 @@ fn csr_forward_and_backward_agree() {
     let mut st = store_of(&t);
     let edges = edges_of(&t, 4_000, 3);
     st.write(|w| w.upsert_edges(&edges)).unwrap();
-    // An edge to a symbol is outside the structure CSR and counted.
-    let sym = t
-        .rows
-        .iter()
-        .find(|r| r.kind == NodeKind::Symbol)
-        .unwrap()
-        .id;
+    // An edge to a symbol of the same file is inside the file: left out,
+    // not counted. An edge to a node the store does not hold is counted.
+    let sym = t.rows.iter().find(|r| r.kind == NodeKind::Symbol).unwrap();
+    assert_eq!(sym.file, Some(NodeId(t.files[0])));
     st.write(|w| {
-        w.upsert_edges(&[EdgeRow {
-            src: NodeId(t.files[0]),
-            dst: sym,
-            kind: EdgeKind::Calls,
-            confidence: Confidence::Exact,
-            count: 1,
-        }])
+        w.upsert_edges(&[
+            EdgeRow {
+                src: NodeId(t.files[0]),
+                dst: sym.id,
+                kind: EdgeKind::Calls,
+                confidence: Confidence::Exact,
+                count: 1,
+            },
+            EdgeRow {
+                src: NodeId(t.files[0]),
+                dst: NodeId(0x5eed),
+                kind: EdgeKind::Calls,
+                confidence: Confidence::Exact,
+                count: 1,
+            },
+        ])
     })
     .unwrap();
     let g = Graph::load(&st, Load::Structure).unwrap();
     assert_eq!(g.dropped_edges(), 1);
+    // A file's edge to itself is inside the file too.
+    let edges: Vec<EdgeRow> = edges.into_iter().filter(|e| e.src != e.dst).collect();
     assert_eq!(g.out.len(), edges.len());
     assert_eq!(g.inc.len(), edges.len());
     assert_eq!(g.out.offsets.len(), g.structure_len() + 1);
@@ -735,6 +745,533 @@ fn apply_that_fails_changes_nothing() {
     assert_eq!(g.live_count(), t.rows.len() - 40 * 2 - 21);
 }
 
+// ---- file-grain edges (story #297) ----
+
+fn e(src: u64, dst: u64, kind: EdgeKind, confidence: Confidence, count: u32) -> EdgeRow {
+    EdgeRow {
+        src: NodeId(src),
+        dst: NodeId(dst),
+        kind,
+        confidence,
+        count,
+    }
+}
+
+/// The symbols of each file of `t`, in tree order.
+fn symbols_by_file(t: &Tree) -> BTreeMap<u64, Vec<u64>> {
+    let mut m: BTreeMap<u64, Vec<u64>> = t.files.iter().map(|f| (*f, vec![])).collect();
+    for r in t.rows.iter().filter(|r| r.kind == NodeKind::Symbol) {
+        m.get_mut(&r.file.unwrap().0).unwrap().push(r.id.0);
+    }
+    m
+}
+
+/// A file and its symbols: the ends an edge owned by that file starts at.
+fn ends(syms: &BTreeMap<u64, Vec<u64>>, f: u64) -> Vec<u64> {
+    let mut v = vec![f];
+    v.extend_from_slice(&syms[&f]);
+    v
+}
+
+/// Random symbol-grain edges owned by `f` (each starts at `f` or one of its
+/// symbols, and ends at any file or symbol, its own included).
+fn owned_edges(
+    t: &Tree,
+    syms: &BTreeMap<u64, Vec<u64>>,
+    f: u64,
+    n: u64,
+    seed: u64,
+) -> Vec<EdgeRow> {
+    let from = ends(syms, f);
+    let mut v = BTreeMap::new();
+    for i in 0..n {
+        let r = |k: u64| mix(seed ^ mix(i << 8 ^ k));
+        let src = from[(r(1) % from.len() as u64) as usize];
+        let g = t.files[(r(2) % t.files.len() as u64) as usize];
+        let to = ends(syms, g);
+        let dst = to[(r(3) % to.len() as u64) as usize];
+        let kind = EdgeKind::ALL[(r(4) % 4) as usize];
+        let edge = e(
+            src,
+            dst,
+            kind,
+            Confidence::ALL[(r(5) % 4) as usize],
+            1 + (r(6) % 5) as u32,
+        );
+        v.insert((src, dst, kind), edge);
+    }
+    v.into_values().collect()
+}
+
+/// Replace the edges owned by `f` in the store.
+fn rewrite(st: &mut Store, syms: &BTreeMap<u64, Vec<u64>>, f: u64, edges: &[EdgeRow]) {
+    for src in ends(syms, f) {
+        st.raw_connection()
+            .execute("DELETE FROM edge WHERE src = ?1", [NodeId(src).as_i64()])
+            .unwrap();
+    }
+    st.write(|w| w.upsert_edges(edges)).unwrap();
+}
+
+fn current(st: &Store, syms: &BTreeMap<u64, Vec<u64>>, f: u64) -> Vec<EdgeRow> {
+    ends(syms, f)
+        .into_iter()
+        .flat_map(|s| st.edges_from(NodeId(s)).unwrap())
+        .collect()
+}
+
+fn delta_of(st: &Store, files: &[u64]) -> EdgeDelta {
+    EdgeDelta {
+        files: files
+            .iter()
+            .map(|f| (NodeId(*f), st.file_edges_from(NodeId(*f)).unwrap()))
+            .collect(),
+    }
+}
+
+#[test]
+fn symbol_edges_project_to_one_file_edge() {
+    let t = tree(4, 3, 31);
+    let syms = symbols_by_file(&t);
+    let (a, b, c) = (t.files[0], t.files[1], t.files[2]);
+    let (a0, a1, b0, c0, c1) = (
+        syms[&a][0],
+        syms[&a][1],
+        syms[&b][0],
+        syms[&c][0],
+        syms[&c][1],
+    );
+    let mut st = store_of(&t);
+    st.write(|w| {
+        w.upsert_edges(&[
+            // Two calls from A's symbols into B's: one A -> B call edge.
+            e(a0, b0, EdgeKind::Calls, Confidence::Resolved, 2),
+            e(a1, b0, EdgeKind::Calls, Confidence::Possible, 3),
+            // A file-level import and a symbol-to-file use, other kinds.
+            e(a, b, EdgeKind::Imports, Confidence::Exact, 1),
+            e(a0, b, EdgeKind::UsesType, Confidence::Likely, 4),
+            // Inside A: left out.
+            e(a0, a1, EdgeKind::Calls, Confidence::Exact, 7),
+            e(a1, a, EdgeKind::UsesType, Confidence::Exact, 1),
+            // C -> B only through Possible edges stays Possible.
+            e(c0, b0, EdgeKind::Calls, Confidence::Possible, 1),
+            e(c1, b0, EdgeKind::Calls, Confidence::Possible, 1),
+        ])
+    })
+    .unwrap();
+
+    let mut got = Vec::new();
+    let dropped = st.for_each_file_edge(|r| got.push(r)).unwrap();
+    assert_eq!(dropped, 0);
+    let mut want = vec![
+        e(a, b, EdgeKind::Imports, Confidence::Exact, 1),
+        e(a, b, EdgeKind::Calls, Confidence::Resolved, 5),
+        e(a, b, EdgeKind::UsesType, Confidence::Likely, 4),
+        e(c, b, EdgeKind::Calls, Confidence::Possible, 2),
+    ];
+    want.sort_by_key(|r| (r.src.as_i64(), r.dst.as_i64(), r.kind));
+    assert_eq!(got, want);
+    // One source at a time gives the same rows.
+    for f in [a, b, c, t.files[3]] {
+        let one: Vec<FileEdge> = want
+            .iter()
+            .filter(|r| r.src.0 == f)
+            .map(|r| FileEdge::from(*r))
+            .collect();
+        assert_eq!(st.file_edges_from(NodeId(f)).unwrap(), one, "{f:x}");
+    }
+
+    let g = Graph::load(&st, Load::Structure).unwrap();
+    assert_eq!(g.dropped_edges(), 0);
+    let (ga, gb, gc) = (
+        g.ix(NodeId(a)).unwrap(),
+        g.ix(NodeId(b)).unwrap(),
+        g.ix(NodeId(c)).unwrap(),
+    );
+    let row = |csr: &atlas_graph::memory::Csr, n: Ix| {
+        csr.row(n)
+            .map(|i| {
+                (
+                    g.id(csr.target[i]).0,
+                    csr.kind[i],
+                    csr.confidence[i],
+                    csr.count[i],
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        row(&g.out, ga),
+        vec![
+            (b, EdgeKind::Imports, Confidence::Exact, 1),
+            (b, EdgeKind::Calls, Confidence::Resolved, 5),
+            (b, EdgeKind::UsesType, Confidence::Likely, 4),
+        ]
+    );
+    assert_eq!(
+        row(&g.out, gc),
+        vec![(b, EdgeKind::Calls, Confidence::Possible, 2)]
+    );
+    assert_eq!(row(&g.inc, gb).len(), 4);
+    assert!(row(&g.inc, ga).is_empty());
+    assert_eq!(g.out.len(), 4);
+    // Loading is deterministic.
+    assert_eq!(g, Graph::load(&st, Load::Structure).unwrap());
+    let all = Graph::load(&st, Load::Everything).unwrap();
+    assert_eq!((&all.out, &all.inc), (&g.out, &g.inc));
+}
+
+#[test]
+fn an_end_in_no_file_is_dropped_and_counted() {
+    let t = tree(3, 1, 32);
+    let mut st = store_of(&t);
+    let mut loose = node(0x1005e, Some(t.files[1]), NodeKind::Symbol, "loose", "x");
+    loose.file = None;
+    st.write(|w| {
+        w.upsert_nodes(&[loose.clone()])?;
+        w.upsert_edges(&[
+            e(
+                t.files[0],
+                loose.id.0,
+                EdgeKind::Calls,
+                Confidence::Exact,
+                1,
+            ),
+            e(
+                loose.id.0,
+                t.files[2],
+                EdgeKind::Calls,
+                Confidence::Exact,
+                1,
+            ),
+            e(
+                t.files[0],
+                0x0b5e55ed,
+                EdgeKind::Imports,
+                Confidence::Exact,
+                1,
+            ),
+            e(
+                t.files[0],
+                t.files[2],
+                EdgeKind::Imports,
+                Confidence::Exact,
+                1,
+            ),
+        ])
+    })
+    .unwrap();
+    let mut n = 0;
+    assert_eq!(st.for_each_file_edge(|_| n += 1).unwrap(), 2);
+    assert_eq!(n, 2);
+    let g = Graph::load(&st, Load::Structure).unwrap();
+    assert_eq!(g.dropped_edges(), 3);
+    assert_eq!(g.out.len(), 1);
+}
+
+#[test]
+fn apply_edges_named_cases_match_a_fresh_load() {
+    let t = tree(40, 3, 33);
+    let syms = symbols_by_file(&t);
+    let mut st = store_of(&t);
+    // Every file but the last five owns some edges.
+    for (i, f) in t.files[..35].iter().enumerate() {
+        let edges = owned_edges(&t, &syms, *f, 6, 100 + i as u64);
+        rewrite(&mut st, &syms, *f, &edges);
+    }
+    let mut g = Graph::load(&st, Load::Structure).unwrap();
+    assert!(g.out.len() > 100);
+    let check = |g: &mut Graph, st: &Store, files: &[u64], what: &str| {
+        g.apply_edges(&delta_of(st, files)).unwrap();
+        assert_eq!(*g, Graph::load(st, Load::Structure).unwrap(), "{what}");
+    };
+    let f0 = t.files[0];
+    let (b, b0) = (t.files[20], syms[&t.files[20]][0]);
+
+    // Added.
+    let mut v = current(&st, &syms, f0);
+    v.push(e(
+        syms[&f0][1],
+        b0,
+        EdgeKind::Inherits,
+        Confidence::Likely,
+        1,
+    ));
+    rewrite(&mut st, &syms, f0, &v);
+    check(&mut g, &st, &[f0], "added");
+    // Changed confidence (and nothing else).
+    let added = (NodeId(syms[&f0][1]), NodeId(b0), EdgeKind::Inherits);
+    let mut v = current(&st, &syms, f0);
+    let x = v
+        .iter_mut()
+        .find(|x| (x.src, x.dst, x.kind) == added)
+        .unwrap();
+    x.confidence = Confidence::Exact;
+    rewrite(&mut st, &syms, f0, &v);
+    check(&mut g, &st, &[f0], "confidence");
+    let fi = g.ix(NodeId(f0)).unwrap();
+    let bi = g.ix(NodeId(b)).unwrap();
+    assert!(g.out.row(fi).any(|i| g.out.target[i] == bi
+        && g.out.kind[i] == EdgeKind::Inherits
+        && g.out.confidence[i] == Confidence::Exact));
+    // Removed.
+    let mut v = current(&st, &syms, f0);
+    v.retain(|x| (x.src, x.dst, x.kind) != added);
+    rewrite(&mut st, &syms, f0, &v);
+    check(&mut g, &st, &[f0], "removed");
+    // All removed.
+    rewrite(&mut st, &syms, f0, &[]);
+    check(&mut g, &st, &[f0], "all removed");
+    assert!(g.out.row(fi).is_empty());
+    // A file with no edges gains its first.
+    let quiet = t.files[38];
+    assert!(g.out.row(g.ix(NodeId(quiet)).unwrap()).is_empty());
+    rewrite(
+        &mut st,
+        &syms,
+        quiet,
+        &[e(
+            syms[&quiet][0],
+            b0,
+            EdgeKind::Calls,
+            Confidence::Resolved,
+            1,
+        )],
+    );
+    check(&mut g, &st, &[quiet], "first edge");
+    assert_eq!(g.out.row(g.ix(NodeId(quiet)).unwrap()).len(), 1);
+    // Three files at once, one of them a hub's own row.
+    let three = [t.files[3], b, t.files[39]];
+    for (i, f) in three.iter().enumerate() {
+        let edges = owned_edges(&t, &syms, *f, 9, 900 + i as u64);
+        rewrite(&mut st, &syms, *f, &edges);
+    }
+    check(&mut g, &st, &three, "three files");
+    // An empty delta and an unchanged file change nothing.
+    let before = g.clone();
+    g.apply_edges(&EdgeDelta::default()).unwrap();
+    g.apply_edges(&delta_of(&st, &[t.files[5]])).unwrap();
+    assert_eq!(g, before);
+}
+
+#[test]
+fn apply_edges_random_rounds_match_a_fresh_load() {
+    let t = tree(60, 3, 34);
+    let syms = symbols_by_file(&t);
+    let mut st = store_of(&t);
+    for (i, f) in t.files.iter().enumerate().filter(|(i, _)| i % 4 != 3) {
+        let edges = owned_edges(&t, &syms, *f, 1 + (i % 9) as u64, 200 + i as u64);
+        rewrite(&mut st, &syms, *f, &edges);
+    }
+    let mut g = Graph::load(&st, Load::Structure).unwrap();
+    let mut seed = 0x297u64;
+    for round in 0..300u64 {
+        seed = mix(seed);
+        let k = 1 + (seed % 3) as usize;
+        let mut files: Vec<u64> = (0..k)
+            .map(|j| t.files[(mix(seed ^ j as u64) % t.files.len() as u64) as usize])
+            .collect();
+        files.sort_unstable();
+        files.dedup();
+        for (j, f) in files.iter().enumerate() {
+            let r = mix(seed ^ 0xf00 ^ j as u64);
+            let mut v = current(&st, &syms, *f);
+            match r % 4 {
+                // Drop one.
+                0 if !v.is_empty() => {
+                    v.remove((r >> 8) as usize % v.len());
+                }
+                // Change a confidence and a count.
+                1 if !v.is_empty() => {
+                    let n = v.len();
+                    let x = &mut v[(r >> 8) as usize % n];
+                    x.confidence = Confidence::ALL[(r >> 20) as usize % 4];
+                    x.count = 1 + (r >> 30) as u32 % 9;
+                }
+                // Start over with new ones (possibly none).
+                2 => v = owned_edges(&t, &syms, *f, (r >> 8) % 8, r),
+                // Add a few.
+                _ => {
+                    let mut add = owned_edges(&t, &syms, *f, 3, r);
+                    add.retain(|a| {
+                        !v.iter()
+                            .any(|x| (x.src, x.dst, x.kind) == (a.src, a.dst, a.kind))
+                    });
+                    v.extend(add);
+                }
+            }
+            rewrite(&mut st, &syms, *f, &v);
+        }
+        g.apply_edges(&delta_of(&st, &files)).unwrap();
+        assert_eq!(
+            g,
+            Graph::load(&st, Load::Structure).unwrap(),
+            "round {round}"
+        );
+    }
+}
+
+#[test]
+fn apply_edges_that_fails_changes_nothing() {
+    let t = tree(10, 1, 35);
+    let syms = symbols_by_file(&t);
+    let mut st = store_of(&t);
+    for f in &t.files {
+        let edges = owned_edges(&t, &syms, *f, 4, *f);
+        rewrite(&mut st, &syms, *f, &edges);
+    }
+    let mut g = Graph::load(&st, Load::Structure).unwrap();
+    let before = g.clone();
+    let fe = |dst: u64, kind| FileEdge {
+        dst: NodeId(dst),
+        kind,
+        confidence: Confidence::Exact,
+        count: 1,
+    };
+    let (a, b) = (t.files[0], t.files[1]);
+    let bad = [
+        // Unknown source, a symbol as source.
+        vec![(NodeId(0xdead), vec![])],
+        vec![(NodeId(syms[&a][0]), vec![])],
+        // To itself.
+        vec![(NodeId(a), vec![fe(a, EdgeKind::Calls)])],
+        // Twice.
+        vec![(
+            NodeId(a),
+            vec![fe(b, EdgeKind::Calls), fe(b, EdgeKind::Calls)],
+        )],
+        vec![
+            (NodeId(b), vec![]),
+            (NodeId(a), vec![]),
+            (NodeId(b), vec![]),
+        ],
+        // A good entry first does not get applied.
+        vec![(NodeId(a), vec![]), (NodeId(0xdead), vec![])],
+    ];
+    for files in bad {
+        let d = EdgeDelta { files };
+        assert!(g.apply_edges(&d).is_err(), "{d:?}");
+        assert_eq!(g, before);
+    }
+}
+
+#[test]
+fn apply_edges_leaves_out_a_dangling_destination_like_a_load() {
+    let t = tree(10, 2, 37);
+    let syms = symbols_by_file(&t);
+    let mut st = store_of(&t);
+    for f in &t.files {
+        let edges = owned_edges(&t, &syms, *f, 4, *f ^ 1);
+        rewrite(&mut st, &syms, *f, &edges);
+    }
+    let a = t.files[0];
+    let mut g = Graph::load(&st, Load::Structure).unwrap();
+    assert_eq!(g.dropped_edges(), 0);
+    // A save of A leaves an edge to an id the store does not hold (a
+    // deleted symbol) and one to a symbol of another file.
+    let mut v = current(&st, &syms, a);
+    v.push(e(a, 0xdead_5ec7, EdgeKind::Calls, Confidence::Likely, 1));
+    v.push(e(
+        syms[&a][0],
+        syms[&t.files[3]][1],
+        EdgeKind::UsesType,
+        Confidence::Exact,
+        2,
+    ));
+    rewrite(&mut st, &syms, a, &v);
+    let delta = delta_of(&st, &[a]);
+    assert!(delta.files[0].1.iter().any(|x| x.dst.0 == 0xdead_5ec7));
+    g.apply_edges(&delta).unwrap();
+    let fresh = Graph::load(&st, Load::Structure).unwrap();
+    assert_eq!(fresh.dropped_edges(), 1);
+    assert_eq!((&g.out, &g.inc), (&fresh.out, &fresh.inc));
+    // Symbols and unknown ids are never a destination in the rows.
+    assert!(
+        g.out
+            .target
+            .iter()
+            .all(|t| g.is_live(*t) && t & atlas_graph::memory::SYMBOL_BIT == 0)
+    );
+}
+
+#[test]
+fn removed_file_loses_its_edges_both_ways() {
+    let t = tree(30, 2, 36);
+    let syms = symbols_by_file(&t);
+    let mut st = store_of(&t);
+    for (i, f) in t.files.iter().enumerate() {
+        let edges = owned_edges(&t, &syms, *f, 12, 300 + i as u64);
+        rewrite(&mut st, &syms, *f, &edges);
+    }
+    let mut g = Graph::load(&st, Load::Structure).unwrap();
+    // The file with the most incoming edges.
+    let victim = *t
+        .files
+        .iter()
+        .max_by_key(|f| g.inc.row(g.ix(NodeId(**f)).unwrap()).len())
+        .unwrap();
+    let vi = g.ix(NodeId(victim)).unwrap();
+    assert!(!g.inc.row(vi).is_empty() && !g.out.row(vi).is_empty());
+    let change = GraphChange {
+        removed: vec![NodeId(victim)],
+        ..Default::default()
+    };
+    g.apply(&change).unwrap();
+    // The store as the indexer leaves it: the file, its symbols and every
+    // edge with an end in either are gone.
+    for s in ends(&syms, victim) {
+        st.raw_connection()
+            .execute(
+                "DELETE FROM edge WHERE src = ?1 OR dst = ?1",
+                [NodeId(s).as_i64()],
+            )
+            .unwrap();
+    }
+    st.write(|w| {
+        w.delete_symbols_of(NodeId(victim))?;
+        w.delete_nodes(&[NodeId(victim)])
+    })
+    .unwrap();
+    commit(&mut st, &change);
+    assert!(g.out.row(vi).is_empty() && g.inc.row(vi).is_empty());
+    assert!(!g.out.target.contains(&vi) && !g.inc.target.contains(&vi));
+    let fresh = Graph::load(&st, Load::Structure).unwrap();
+    assert_same(&g, &fresh);
+    assert_eq!(g.out.len(), fresh.out.len());
+    assert_eq!(g.dropped_edges(), 0);
+    assert_eq!(fresh.dropped_edges(), 0);
+
+    // A new file after the removal (it takes the freed slot) and a patch
+    // that points at it.
+    let m = t.rows.iter().find(|r| r.id.0 == t.modules[0]).unwrap();
+    let mut nf = node(0x2970, Some(m.id.0), NodeKind::File, "n.rs", "u0/m0/n.rs");
+    nf.file = Some(nf.id);
+    let add = GraphChange {
+        upserted: vec![nf.clone()],
+        ..Default::default()
+    };
+    g.apply(&add).unwrap();
+    commit(&mut st, &add);
+    let from = t.files[1];
+    let mut v = current(&st, &syms, from);
+    v.push(e(
+        syms[&from][0],
+        nf.id.0,
+        EdgeKind::Calls,
+        Confidence::Resolved,
+        2,
+    ));
+    rewrite(&mut st, &syms, from, &v);
+    rewrite(
+        &mut st,
+        &BTreeMap::from([(nf.id.0, vec![])]),
+        nf.id.0,
+        &[e(nf.id.0, from, EdgeKind::Imports, Confidence::Exact, 1)],
+    );
+    g.apply_edges(&delta_of(&st, &[from, nf.id.0])).unwrap();
+    assert_same(&g, &Graph::load(&st, Load::Structure).unwrap());
+}
+
 // ---- measurements (ignored; run with --release --nocapture) ----
 
 fn wide_tree(files: usize) -> Tree {
@@ -813,4 +1350,197 @@ fn structure_heap_1m_files() {
         bytes / 1_000_000
     );
     assert!(bytes < 200_000_000, "{bytes}");
+}
+
+/// A store for the edge measurements: `wide_tree(files)` with three symbols
+/// per file, and symbol-grain edges giving 8 file-grain edges per file on
+/// average. Distribution (an assumption, like `synth.rs`): each file has
+/// `d` distinct target files, `d` uniform in 0..=16; a target is in the same
+/// directory of 50 files with chance 70 %, else any file; the pair has one
+/// kind (Imports 60 %, Calls 30 %, UsesType 10 %) and comes from 1 to 3
+/// stored edges (Imports file to file; the others from a symbol or the file
+/// to a symbol or the file), confidence uniform over the four.
+fn edge_store(files: usize, dir: &std::path::Path) -> (Store, Tree, u64) {
+    let mut t = wide_tree(files);
+    let mut syms: Vec<[u64; 3]> = Vec::with_capacity(files);
+    let mut rows = Vec::with_capacity(files * 3);
+    for (i, f) in t.files.iter().enumerate() {
+        let path = format!("src/dir{}/file_{i}.c", i / 50);
+        let ids = [0u64, 1, 2].map(|k| mix(0x5000_0000_0000 ^ (i as u64) << 2 ^ k));
+        for (k, id) in ids.iter().enumerate() {
+            let mut r = node(*id, Some(*f), NodeKind::Symbol, &format!("s{k}"), &path);
+            r.file = Some(NodeId(*f));
+            r.start_line = k as u32 * 10 + 1;
+            r.end_line = k as u32 * 10 + 9;
+            rows.push(r);
+        }
+        syms.push(ids);
+        if i % 50_000 == 49_999 {
+            eprint!(".");
+        }
+    }
+    let mut st = Store::create(&dir.join("edges.sqlite")).unwrap();
+    st.write(|w| {
+        w.upsert_nodes(&t.rows)?;
+        w.upsert_nodes(&rows)
+    })
+    .unwrap();
+    t.rows.clear();
+    let n = files as u64;
+    let mut stored = 0u64;
+    let mut batch: Vec<EdgeRow> = Vec::new();
+    for i in 0..n {
+        let r = |k: u64| mix(i << 16 ^ k ^ 0x297);
+        let d = r(0) % 17;
+        let dir_start = i / 50 * 50;
+        let dir_len = (n - dir_start).min(50);
+        let mut targets: Vec<u64> = Vec::new();
+        for j in 0..d {
+            let x = r(1 + j * 8);
+            let tgt = if x % 100 < 70 {
+                dir_start + (x >> 8) % dir_len
+            } else {
+                (x >> 8) % n
+            };
+            if tgt != i && !targets.contains(&tgt) {
+                targets.push(tgt);
+            }
+        }
+        for (j, &tgt) in targets.iter().enumerate() {
+            let x = r(1000 + j as u64);
+            let kind = match x % 10 {
+                0..=5 => EdgeKind::Imports,
+                6..=8 => EdgeKind::Calls,
+                _ => EdgeKind::UsesType,
+            };
+            let ends_of = |f: u64| {
+                let s = syms[f as usize];
+                [t.files[f as usize], s[0], s[1], s[2]]
+            };
+            let (a, b) = (ends_of(i), ends_of(tgt));
+            let copies = if kind == EdgeKind::Imports {
+                1
+            } else {
+                1 + (x >> 8) % 3
+            };
+            for c in 0..copies {
+                let y = mix(x ^ c);
+                let (src, dst) = if kind == EdgeKind::Imports {
+                    (a[0], b[0])
+                } else {
+                    // Distinct (src, dst) per copy: src end c, dst end by y.
+                    (a[(c + 1) as usize % 4], b[(y % 4) as usize])
+                };
+                batch.push(e(
+                    src,
+                    dst,
+                    kind,
+                    Confidence::ALL[((y >> 8) % 4) as usize],
+                    1 + ((y >> 16) % 4) as u32,
+                ));
+            }
+        }
+        if batch.len() > 200_000 || i == n - 1 {
+            stored += batch.len() as u64;
+            st.write(|w| w.upsert_edges(&batch)).unwrap();
+            batch.clear();
+        }
+    }
+    eprintln!();
+    (st, t, stored)
+}
+
+fn median(v: &mut [std::time::Duration]) -> std::time::Duration {
+    v.sort_unstable();
+    v[v.len() / 2]
+}
+
+fn measure_edges(files: usize) {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let start = Instant::now();
+    let (st, t, stored) = edge_store(files, dir.path());
+    let built = start.elapsed();
+    // Reopen, as a warm start does: closing checkpoints the write-ahead log.
+    drop(st);
+    let st = Store::open(&dir.path().join("edges.sqlite")).unwrap();
+
+    let start = Instant::now();
+    let mut projected = 0u64;
+    st.for_each_file_edge(|_| projected += 1).unwrap();
+    let projection = start.elapsed();
+
+    let start = Instant::now();
+    let mut g = Graph::load(&st, Load::Structure).unwrap();
+    let load = start.elapsed();
+    let start = Instant::now();
+    g.load_edges(&st).unwrap();
+    let reload = start.elapsed();
+    let csr = g.out.heap_bytes() + g.inc.heap_bytes();
+    assert_eq!(g.out.len() as u64, projected);
+    assert_eq!(g.dropped_edges(), 0);
+
+    // One file at a time: drop its first edge and add one to a file far
+    // away, as a save that changes one import would.
+    let mut read = Vec::new();
+    let mut apply = Vec::new();
+    for k in 0..50u64 {
+        let f = t.files[(mix(k ^ 0xa11) % files as u64) as usize];
+        let start = Instant::now();
+        let mut list = st.file_edges_from(NodeId(f)).unwrap();
+        read.push(start.elapsed());
+        if !list.is_empty() {
+            list.remove(0);
+        }
+        let far = t.files[(mix(k ^ 0xfa7) % files as u64) as usize];
+        if far != f && !list.iter().any(|x| x.dst.0 == far) {
+            list.push(FileEdge {
+                dst: NodeId(far),
+                kind: EdgeKind::Calls,
+                confidence: Confidence::Resolved,
+                count: 1,
+            });
+        }
+        let delta = EdgeDelta {
+            files: vec![(NodeId(f), list)],
+        };
+        let start = Instant::now();
+        g.apply_edges(&delta).unwrap();
+        apply.push(start.elapsed());
+    }
+    let max = |v: &[Duration]| v.iter().max().copied().unwrap();
+    println!(
+        "{files} files: {stored} stored edges -> {projected} file edges ({:.2} per file); \
+         store built in {built:?}",
+        projected as f64 / files as f64
+    );
+    println!(
+        "  load (structure + edges + metrics) {load:?}; edges alone {reload:?} \
+         (projection query and merge {projection:?})"
+    );
+    println!(
+        "  CSR heap (out + inc) {:.1} MB; graph heap {:.1} MB",
+        csr as f64 / 1e6,
+        g.heap_bytes() as f64 / 1e6
+    );
+    println!(
+        "  one file, 50 samples: file_edges_from median {:?} max {:?}; \
+         apply_edges median {:?} max {:?}",
+        median(&mut read.clone()),
+        max(&read),
+        median(&mut apply.clone()),
+        max(&apply)
+    );
+}
+
+#[test]
+#[ignore = "measurement"]
+fn edges_100k_files() {
+    measure_edges(100_000);
+}
+
+#[test]
+#[ignore = "measurement"]
+fn edges_1m_files() {
+    measure_edges(1_000_000);
 }

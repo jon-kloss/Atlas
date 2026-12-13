@@ -30,7 +30,7 @@ pub mod location;
 pub mod session;
 
 pub use edges::SiteRow;
-pub use memory::{Graph, GraphChange, Ix, Load};
+pub use memory::{EdgeDelta, FileEdge, Graph, GraphChange, Ix, Load};
 pub use read::{Counts, KnownFile, ProblemRow};
 pub use store::Store;
 pub use text::{Columns, TextHit, TextQuery};
