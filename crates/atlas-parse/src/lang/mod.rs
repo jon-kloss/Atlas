@@ -51,7 +51,7 @@ use crate::Symbol;
 /// Version of what [`crate::extract_file`] produces from the same tree. Bump
 /// it whenever extraction changes its output for the same query, so cached
 /// parses ([`Queries::fingerprint`]) are thrown away.
-pub const EXTRACT_FORMAT: u32 = 6;
+pub const EXTRACT_FORMAT: u32 = 7;
 
 /// The tree-sitter and grammar crate versions compiled in, as pinned in
 /// `Cargo.toml` (a test keeps the two in step). Part of every fingerprint, so
@@ -190,7 +190,11 @@ pub fn no_imports(_node: Node<'_>, _src: &[u8], _out: &mut Vec<RawImport>) {}
 /// space. Reads no more of the node than the qualifier cap
 /// can keep.
 pub(crate) fn qualifier_text(node: Node<'_>, src: &[u8]) -> String {
-    let raw = &src[node.byte_range()];
+    one_line_capped(&src[node.byte_range()])
+}
+
+/// [`qualifier_text`] of bytes already cut out of the source.
+pub(crate) fn one_line_capped(raw: &[u8]) -> String {
     // Past the cap by more than one UTF-8 sequence, so a character cut at
     // the limit is always beyond what the cap keeps.
     let limit = MAX_QUALIFIER_BYTES + 4;

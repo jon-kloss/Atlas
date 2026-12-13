@@ -216,9 +216,61 @@ pub(crate) fn by_name(
     }
 }
 
+/// The type part of a method's qualified name: `A` for `A::m`, and for
+/// `<A as T>::m` too.
+fn owner_type(qualified: &str) -> Option<&str> {
+    let (owner, _) = qualified.rsplit_once("::")?;
+    let owner = match owner.strip_prefix('<').and_then(|o| o.strip_suffix('>')) {
+        Some(inner) => inner.split_once(" as ").map_or(inner, |(t, _)| t),
+        None => owner,
+    };
+    let owner = owner.split('<').next().unwrap_or(owner).trim();
+    (!owner.is_empty()).then_some(owner)
+}
+
+/// Whether `target` is a method of the type that holds the method (or
+/// one of the methods) `r` sits in, by the type's name.
+pub(crate) fn method_of_enclosing_type(
+    repo: &Repo,
+    f: &FileInput,
+    r: &Reference,
+    target: SymRef,
+) -> bool {
+    let t = repo.symbol(target);
+    if t.kind != SymbolKind::Method {
+        return false;
+    }
+    let Some(owner) = owner_type(&t.qualified) else {
+        return false;
+    };
+    let mut cur = r.scope;
+    let mut steps = 0;
+    while let Some(s) = cur.filter(|&s| (s as usize) < f.symbols.len()) {
+        let sym = &f.symbols[s as usize];
+        if sym.kind == SymbolKind::Method && owner_type(&sym.qualified) == Some(owner) {
+            return true;
+        }
+        cur = sym.parent;
+        steps += 1;
+        if steps > f.symbols.len() {
+            break;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_types() {
+        assert_eq!(owner_type("A::m"), Some("A"));
+        assert_eq!(owner_type("a::A::m"), Some("a::A"));
+        assert_eq!(owner_type("<A as T>::m"), Some("A"));
+        assert_eq!(owner_type("<A<u8> as T<u8>>::m"), Some("A"));
+        assert_eq!(owner_type("m"), None);
+    }
 
     #[test]
     fn last_segment_of_paths() {

@@ -8,8 +8,9 @@
 //!
 //! 1. Split the qualifier on `.` into the receiver and a field path
 //!    (`self.cache.get()` is receiver `self`, field `cache`, method `get`).
-//!    Anything other than plain names (a call, an index) gives up: chained
-//!    calls resolve only their first link.
+//!    A qualifier that ends in a call (`a.b().c()`, `a.b()?.c()`) is a
+//!    chain instead: see [`resolve_chain`]. Anything else (an index, a
+//!    literal) gives up.
 //! 2. Find the binding of the receiver in the call's scope, innermost
 //!    first: the last binding of that name that holds at the call's line
 //!    (a typed local from the line after its statement). A binding with no
@@ -26,6 +27,15 @@
 //!
 //! Every give-up returns [`Resolution::None`], so the reference goes on to
 //! the fallbacks exactly as without this step.
+//!
+//! Chains ([`resolve_chain`]): for a call whose qualifier ends in a call,
+//! the previous link is resolved as a call of its own (by the language,
+//! so a chain resolves link by link, up to [`MAX_CHAIN`] links). When it
+//! resolves to one function or method whose declared return type the
+//! language knows ([`ReceiverHooks::return_type`]; with `?` after the
+//! link, the type after `?`), the call is looked up on that type as in
+//! steps 5 and 6. A link that does not resolve, resolves to several
+//! targets, or has no known return type gives up.
 
 use std::collections::{HashMap, HashSet};
 
@@ -36,6 +46,11 @@ use super::resolver::{Resolution, Target};
 
 /// How far supertypes and implementations are followed.
 pub const MAX_DEPTH: usize = 10;
+
+/// The most links of a chain followed. A qualifier is capped at
+/// [`atlas_core::refs::MAX_QUALIFIER_BYTES`], which holds about this many
+/// `.x()` links.
+pub const MAX_CHAIN: usize = 64;
 
 /// What a language tells the receiver step.
 pub trait ReceiverHooks {
@@ -55,6 +70,15 @@ pub trait ReceiverHooks {
     fn implementations(&self, t: SymRef, iface: SymRef, name: &str) -> Vec<SymRef> {
         let _ = iface;
         self.own_methods(t, name)
+    }
+
+    /// The type symbol a call of function or method `f` gives, from its
+    /// declared return type; with `after_try`, the type after `?` (`T` of
+    /// a declared `Result<T, E>`). `None` when unknown. By default none:
+    /// chains are not followed.
+    fn return_type(&self, f: SymRef, after_try: bool) -> Option<SymRef> {
+        let _ = (f, after_try);
+        None
     }
 }
 
@@ -244,6 +268,15 @@ fn scope_chain(f: &FileInput, s: Option<u32>) -> Vec<u32> {
     v
 }
 
+/// Whether bindings of kind `k` bind a name in code (not a field or a
+/// function's return type).
+fn binds_value(k: BindingKind) -> bool {
+    matches!(
+        k,
+        BindingKind::Param | BindingKind::Local | BindingKind::Constructed
+    )
+}
+
 /// What a name means at a reference, from the file's bindings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bound<'a> {
@@ -264,7 +297,7 @@ pub fn binding_at<'a>(f: &FileInput<'a>, r: &Reference, name: &str) -> Bound<'a>
         .refs
         .bindings
         .iter()
-        .filter(|b| b.name == name && b.kind != BindingKind::Field)
+        .filter(|b| b.name == name && binds_value(b.kind))
         .collect();
     if named.is_empty() {
         return Bound::Unbound;
@@ -318,6 +351,133 @@ pub fn resolve_receiver(
             None => return Resolution::None,
         }
     }
+    call_on_type(repo, hooks, graph, ty, &r.name)
+}
+
+/// The previous link of a chain qualifier: (its qualifier, its name,
+/// whether `?` follows it). `a.b(x).c()?` gives (`a.b(x)`, `c`, true);
+/// `Foo::new()` gives (`Foo`, `new`, false); `f()` gives (``, `f`,
+/// false). A turbofish before the arguments is dropped. `None` when `q`
+/// does not end in a call.
+pub fn split_chain(q: &str) -> Option<(&str, &str, bool)> {
+    let (q, after_try) = match q.strip_suffix('?') {
+        Some(q) => (q, true),
+        None => (q, false),
+    };
+    let mut rest = q.strip_suffix(')')?;
+    // The matching `(`.
+    let mut depth = 1usize;
+    let mut open = None;
+    for (i, c) in rest.char_indices().rev() {
+        match c {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    open = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    rest = &rest[..open?];
+    if let Some(t) = rest.strip_suffix('>') {
+        // `::<T>` before the arguments.
+        let mut depth = 1usize;
+        let mut lt = None;
+        for (i, c) in t.char_indices().rev() {
+            match c {
+                '>' => depth += 1,
+                '<' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        lt = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        rest = t[..lt?].strip_suffix("::")?;
+    }
+    let start = rest
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| c.is_alphanumeric() || c == '_' || c == '$')
+        .last()
+        .map(|(i, _)| i)?;
+    let (before, name) = rest.split_at(start);
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let prev = if before.is_empty() {
+        before
+    } else if let Some(p) = before.strip_suffix('.') {
+        p
+    } else {
+        before.strip_suffix("::")?
+    };
+    if prev.ends_with(['.', ':']) || (!before.is_empty() && prev.is_empty()) {
+        return None;
+    }
+    Some((prev, name, after_try))
+}
+
+/// The chain step for call `r` of file `f` (see the module text).
+/// `resolve_link` resolves the previous link as a call of its own (the
+/// language's whole reference step, so it may come back here for the link
+/// before).
+pub fn resolve_chain(
+    repo: &Repo,
+    hooks: &dyn ReceiverHooks,
+    graph: &TypeGraph,
+    r: &Reference,
+    resolve_link: &dyn Fn(&Reference) -> Resolution,
+) -> Resolution {
+    if r.kind != RefKind::Call {
+        return Resolution::None;
+    }
+    let Some((qualifier, name, after_try)) = split_chain(&r.qualifier) else {
+        return Resolution::None;
+    };
+    // `a.b().c()` has two calls in its qualifier: the bound keeps a long
+    // capped qualifier from recursing far.
+    let links = r.qualifier.matches(')').count();
+    if links > MAX_CHAIN {
+        return Resolution::None;
+    }
+    let link = Reference {
+        kind: RefKind::Call,
+        name: name.to_owned(),
+        qualifier: qualifier.to_owned(),
+        ..r.clone()
+    };
+    let f = match resolve_link(&link) {
+        Resolution::One(Target::Symbol(f)) | Resolution::Dispatch(Target::Symbol(f), _) => f,
+        _ => return Resolution::None,
+    };
+    if !matches!(
+        repo.symbol(f).kind,
+        SymbolKind::Function | SymbolKind::Method
+    ) {
+        return Resolution::None;
+    }
+    let Some(ty) = hooks.return_type(f, after_try) else {
+        return Resolution::None;
+    };
+    call_on_type(repo, hooks, graph, ty, &r.name)
+}
+
+/// Steps 5 and 6: method `name` on type `ty` or its supertypes, and the
+/// implementations when `ty` is a trait or interface.
+fn call_on_type(
+    repo: &Repo,
+    hooks: &dyn ReceiverHooks,
+    graph: &TypeGraph,
+    ty: SymRef,
+    name: &str,
+) -> Resolution {
     let mut found: Option<Result<SymRef, ()>> = None;
     {
         let mut seen = HashSet::from([ty]);
@@ -325,7 +485,7 @@ pub fn resolve_receiver(
         for _ in 0..=MAX_DEPTH {
             let mut here: Vec<SymRef> = level
                 .iter()
-                .flat_map(|&t| hooks.own_methods(t, &r.name))
+                .flat_map(|&t| hooks.own_methods(t, name))
                 .collect();
             here.sort_unstable();
             here.dedup();
@@ -367,7 +527,7 @@ pub fn resolve_receiver(
         |x| graph.subs(x),
         |x| {
             if x != ty {
-                impls.extend(hooks.implementations(x, ty, &r.name));
+                impls.extend(hooks.implementations(x, ty, name));
             }
             false
         },
@@ -399,5 +559,27 @@ mod tests {
         assert_eq!(receiver_path("a::b"), None);
         assert_eq!(receiver_path(""), None);
         assert_eq!(receiver_path("a..b"), None);
+    }
+
+    #[test]
+    fn chain_splits() {
+        assert_eq!(split_chain("a.b()"), Some(("a", "b", false)));
+        assert_eq!(split_chain("a.b(x).c()?"), Some(("a.b(x)", "c", true)));
+        assert_eq!(split_chain("a.b(f(1), (2))"), Some(("a", "b", false)));
+        assert_eq!(split_chain("Foo::new()"), Some(("Foo", "new", false)));
+        assert_eq!(
+            split_chain("a::Foo::<T>::new()"),
+            Some(("a::Foo::<T>", "new", false))
+        );
+        assert_eq!(split_chain("x.get::<Vec<u8>>()"), Some(("x", "get", false)));
+        assert_eq!(split_chain("f()"), Some(("", "f", false)));
+        assert_eq!(split_chain("self.x"), None);
+        assert_eq!(split_chain("a.b"), None);
+        assert_eq!(split_chain("(a)()"), None);
+        assert_eq!(split_chain("a.0()"), None);
+        assert_eq!(split_chain("a)"), None);
+        assert_eq!(split_chain(".b()"), None);
+        assert_eq!(split_chain("x.get<T>()"), None);
+        assert_eq!(split_chain(""), None);
     }
 }

@@ -48,7 +48,9 @@ fn check(src: &str, want: &[Row]) {
     assert_eq!(got, want);
 }
 
-use BindingKind::{Constructed as C, Field as F, Local as L, Param as P};
+use BindingKind::{
+    Constructed as C, Field as F, Local as L, Param as P, Return as R, ReturnTry as RT,
+};
 
 #[test]
 fn parameters_locals_and_self() {
@@ -155,6 +157,50 @@ fn f(x: Bar) {
             ("f", "x", "", "", 6, L),
         ],
     );
+}
+
+#[test]
+fn return_types() {
+    let src = "\
+struct B;
+impl B {
+    fn a(&mut self) -> &mut Self { self }
+    fn b(self) -> Self { self }
+    fn c(&self) -> Box<x::C<u8>> { todo!() }
+    fn d(&self) -> Option<&D> { None }
+    fn e(&self) -> anyhow::Result<io::E> { todo!() }
+    fn f(&self) -> Result<Option<F>, G> { todo!() }
+    fn g(&self) -> Vec<u8> { todo!() }
+    fn h(&self) -> (u8, u8) { todo!() }
+    fn i(&self) {}
+    fn j<T: Show>(&self) -> T { todo!() }
+}
+trait Tr {
+    fn k(&self) -> Self;
+    fn l(&self) -> Option<Self> where Self: Sized { None }
+}
+";
+    let fp = extract(src, true);
+    let got: Vec<_> = rows(&fp)
+        .into_iter()
+        .filter(|r| matches!(r.5, R | RT))
+        .collect();
+    let want: Vec<(String, String, String, String, u32, BindingKind)> = [
+        ("B::a", "a", "", "B", 3, R),
+        ("B::b", "b", "", "B", 4, R),
+        ("B::c", "c", "x", "C", 5, R),
+        ("B::d", "d", "", "D", 6, RT),
+        ("B::e", "e", "io", "E", 7, RT),
+        ("B::f", "f", "", "Option", 8, RT),
+        ("B::g", "g", "", "Vec", 9, R),
+        ("B::j", "j", "", "Show", 12, R),
+        ("Tr::k", "k", "", "Tr", 15, R),
+        ("Tr::l", "l", "", "Tr", 16, RT),
+    ]
+    .iter()
+    .map(|&(s, n, q, t, l, k)| (s.into(), n.into(), q.into(), t.into(), l, k))
+    .collect();
+    assert_eq!(got, want);
 }
 
 #[test]

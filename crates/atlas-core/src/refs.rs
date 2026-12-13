@@ -56,6 +56,14 @@ numbered_enum! {
         /// A local initialised by a constructor call (`Foo::new()`,
         /// `Foo { .. }`, `new Foo()`, `Foo()`).
         Constructed = 3,
+        /// The declared return type of a function or method (scope is the
+        /// function; name is the function's name): the type of a call's
+        /// value, for the next link of a chain (`a.b().c()`).
+        Return = 4,
+        /// The type a call's value has after `?` (`T` of a declared
+        /// `Result<T, E>` or `Option<T>`), for `a.b()?.c()`. Scope and name
+        /// as [`BindingKind::Return`].
+        ReturnTry = 5,
     }
 }
 
@@ -208,13 +216,15 @@ mod tests {
             (BindingKind::Local, 1),
             (BindingKind::Field, 2),
             (BindingKind::Constructed, 3),
+            (BindingKind::Return, 4),
+            (BindingKind::ReturnTry, 5),
         ];
         assert_eq!(BindingKind::ALL, pinned.map(|(k, _)| k));
         for (k, v) in pinned {
             assert_eq!(k.value(), v);
             assert_eq!(BindingKind::from_value(v), Some(k));
         }
-        assert_eq!(BindingKind::from_value(4), None);
+        assert_eq!(BindingKind::from_value(6), None);
     }
 
     #[test]

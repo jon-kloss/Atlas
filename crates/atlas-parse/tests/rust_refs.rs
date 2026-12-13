@@ -251,6 +251,29 @@ fn invalid_utf8_does_not_panic() {
 }
 
 #[test]
+fn call_qualifiers_write_arguments_as_empty_parentheses() {
+    let src = b"fn f() {\n    b\n        .max_depth(self.max_depth)\n        .follow(g(1, |x| x.h()))?\n        .types(T::new(\"(\"))\n        .done();\n    Foo::new(1).bar();\n    v[0].baz();\n    m!(a).c();\n}\n";
+    let fp = extract(src, true);
+    let q = |name: &str| {
+        fp.refs
+            .refs
+            .iter()
+            .find(|r| r.name == name)
+            .map(|r| r.qualifier.clone())
+            .unwrap()
+    };
+    assert_eq!(q("follow"), "b.max_depth()");
+    assert_eq!(q("types"), "b.max_depth().follow()?");
+    assert_eq!(q("done"), "b.max_depth().follow()?.types()");
+    assert_eq!(q("bar"), "Foo::new()");
+    assert_eq!(q("baz"), "v[0]");
+    // A macro's token tree is not an argument list.
+    assert_eq!(q("c"), "m!(a)");
+    // Calls inside the arguments still have their own qualifiers.
+    assert_eq!(q("h"), "x");
+}
+
+#[test]
 fn long_qualifiers_are_capped() {
     let chain = ".b()\n    ".repeat(200);
     let src = format!("fn f() {{ a{chain}.end(); }}\n");

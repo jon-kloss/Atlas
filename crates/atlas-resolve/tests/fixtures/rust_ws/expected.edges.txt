@@ -1,8 +1,14 @@
 Calls Likely app/src/main.rs#main -> core-lib/src/shapes/mod.rs#Shape::size x1
+Calls Likely core-lib/src/chains.rs#chain_on_option -> core-lib/src/chains.rs#Walk::run x1
+Calls Likely core-lib/src/chains.rs#untyped_elsewhere -> core-lib/src/chains.rs#Args::jobs x1
 Calls Likely core-lib/src/receivers.rs#bound_twice -> core-lib/src/receivers.rs#Square::side x1
 Calls Likely core-lib/src/receivers.rs#shadowed -> core-lib/src/receivers.rs#Square::side x1
 Calls Likely core-lib/src/receivers.rs#shadowed -> core-lib/src/shapes/circle.rs#Circle::radius x1
 Calls Likely core-lib/src/receivers.rs#unknown_type -> core-lib/src/receivers.rs#Square::side x1
+Calls Possible core-lib/src/chains.rs#Args::untyped_receiver -> core-lib/src/chains.rs#Args::jobs x1
+Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/receivers.rs#<Square as Area>::area x1
+Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/receivers.rs#<Tri as Area>::area x1
+Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/shapes/circle.rs#<Circle as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#Holder::through_trait_field -> core-lib/src/receivers.rs#<Square as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#Holder::through_trait_field -> core-lib/src/receivers.rs#<Tri as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#Holder::through_trait_field -> core-lib/src/shapes/circle.rs#<Circle as Area>::area x1
@@ -33,6 +39,31 @@ Calls Resolved app/src/cli.rs#tests::t -> app/src/cli.rs#run x1
 Calls Resolved app/src/main.rs#main -> app/src/cli.rs#run x1
 Calls Resolved app/src/main.rs#main -> core-lib/src/shapes/circle.rs#Circle::new x1
 Calls Resolved app/tests/it.rs#it -> core-lib/src/lib.rs#version x1
+Calls Resolved core-lib/src/chains.rs#Args::self_receiver -> core-lib/src/chains.rs#Args::jobs x1
+Calls Resolved core-lib/src/chains.rs#Args::untyped_receiver -> core-lib/src/chains.rs#make x1
+Calls Resolved core-lib/src/chains.rs#chain_from_path -> core-lib/src/chains.rs#Builder::build x1
+Calls Resolved core-lib/src/chains.rs#chain_from_path -> core-lib/src/chains.rs#Builder::hidden x1
+Calls Resolved core-lib/src/chains.rs#chain_from_path -> core-lib/src/chains.rs#Builder::new x1
+Calls Resolved core-lib/src/chains.rs#chain_from_path -> core-lib/src/chains.rs#Walk::run x1
+Calls Resolved core-lib/src/chains.rs#chain_on_local -> core-lib/src/chains.rs#Builder::build x1
+Calls Resolved core-lib/src/chains.rs#chain_on_local -> core-lib/src/chains.rs#Builder::depth x1
+Calls Resolved core-lib/src/chains.rs#chain_on_local -> core-lib/src/chains.rs#Builder::follow x1
+Calls Resolved core-lib/src/chains.rs#chain_on_local -> core-lib/src/chains.rs#Builder::new x1
+Calls Resolved core-lib/src/chains.rs#chain_on_local -> core-lib/src/chains.rs#Builder::threads x1
+Calls Resolved core-lib/src/chains.rs#chain_on_local -> core-lib/src/chains.rs#Walk::run x1
+Calls Resolved core-lib/src/chains.rs#chain_on_option -> core-lib/src/chains.rs#Builder::maybe x1
+Calls Resolved core-lib/src/chains.rs#chain_on_outside -> core-lib/src/chains.rs#Builder::count x1
+Calls Resolved core-lib/src/chains.rs#chain_through_trait -> core-lib/src/chains.rs#Builder::shape x1
+Calls Resolved core-lib/src/chains.rs#chain_through_trait -> core-lib/src/shapes/mod.rs#Area::area x1
+Calls Resolved core-lib/src/chains.rs#chain_through_try -> core-lib/src/chains.rs#Builder::check x1
+Calls Resolved core-lib/src/chains.rs#chain_through_try -> core-lib/src/chains.rs#Walk::run x1
+Calls Resolved core-lib/src/chains.rs#long_chain -> core-lib/src/chains.rs#Builder::build x1
+Calls Resolved core-lib/src/chains.rs#long_chain -> core-lib/src/chains.rs#Builder::depth x2
+Calls Resolved core-lib/src/chains.rs#long_chain -> core-lib/src/chains.rs#Builder::follow x2
+Calls Resolved core-lib/src/chains.rs#long_chain -> core-lib/src/chains.rs#Builder::new x1
+Calls Resolved core-lib/src/chains.rs#long_chain -> core-lib/src/chains.rs#Builder::threads x2
+Calls Resolved core-lib/src/chains.rs#long_chain -> core-lib/src/chains.rs#Walk::run x1
+Calls Resolved core-lib/src/chains.rs#untyped_elsewhere -> core-lib/src/chains.rs#make x1
 Calls Resolved core-lib/src/cycle_b.rs#in_b -> core-lib/src/cycle_a.rs#in_a x1
 Calls Resolved core-lib/src/lib.rs#probe -> core-lib/src/cycle_b.rs#in_b x1
 Calls Resolved core-lib/src/lib.rs#probe -> core-lib/src/hidden.rs#found x1
@@ -71,8 +102,10 @@ Imports Resolved app/src/main.rs -> app/src/cli.rs x1
 Imports Resolved app/src/main.rs -> core-lib/src/shapes/mod.rs x1
 Imports Resolved app/src/main.rs -> core-lib/src/util/inner.rs x1
 Imports Resolved app/tests/it.rs -> core-lib/src/shapes/mod.rs x1
+Imports Resolved core-lib/src/chains.rs -> core-lib/src/shapes/mod.rs x1
 Imports Resolved core-lib/src/cycle_a.rs -> core-lib/src/cycle_b.rs x1
 Imports Resolved core-lib/src/cycle_b.rs -> core-lib/src/cycle_a.rs x1
+Imports Resolved core-lib/src/lib.rs -> core-lib/src/chains.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/cycle_a.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/cycle_b.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/prelude.rs x1
@@ -93,6 +126,20 @@ Inherits Resolved core-lib/src/receivers.rs -> core-lib/src/receivers.rs#Named x
 Inherits Resolved core-lib/src/receivers.rs -> core-lib/src/shapes/mod.rs#Area x2
 Inherits Resolved core-lib/src/shapes/circle.rs -> core-lib/src/shapes/mod.rs#Area x1
 UsesType Resolved app/src/main.rs#main -> core-lib/src/util/inner.rs#Deep x1
+UsesType Resolved core-lib/src/chains.rs -> core-lib/src/chains.rs#Args x1
+UsesType Resolved core-lib/src/chains.rs -> core-lib/src/chains.rs#Builder x1
+UsesType Resolved core-lib/src/chains.rs -> core-lib/src/chains.rs#Walk x1
+UsesType Resolved core-lib/src/chains.rs#Builder::build -> core-lib/src/chains.rs#Walk x1
+UsesType Resolved core-lib/src/chains.rs#Builder::check -> core-lib/src/chains.rs#Walk x1
+UsesType Resolved core-lib/src/chains.rs#Builder::follow -> core-lib/src/chains.rs#Builder x1
+UsesType Resolved core-lib/src/chains.rs#Builder::maybe -> core-lib/src/chains.rs#Walk x1
+UsesType Resolved core-lib/src/chains.rs#Builder::new -> core-lib/src/chains.rs#Builder x1
+UsesType Resolved core-lib/src/chains.rs#Builder::shape -> core-lib/src/shapes/mod.rs#Area x1
+UsesType Resolved core-lib/src/chains.rs#chain_on_option -> core-lib/src/chains.rs#Builder x1
+UsesType Resolved core-lib/src/chains.rs#chain_on_outside -> core-lib/src/chains.rs#Builder x1
+UsesType Resolved core-lib/src/chains.rs#chain_through_trait -> core-lib/src/chains.rs#Builder x1
+UsesType Resolved core-lib/src/chains.rs#chain_through_try -> core-lib/src/chains.rs#Builder x1
+UsesType Resolved core-lib/src/chains.rs#make -> core-lib/src/chains.rs#Walk x1
 UsesType Resolved core-lib/src/receivers.rs -> core-lib/src/receivers.rs#Holder x1
 UsesType Resolved core-lib/src/receivers.rs -> core-lib/src/receivers.rs#Square x2
 UsesType Resolved core-lib/src/receivers.rs -> core-lib/src/receivers.rs#Tri x2
@@ -119,7 +166,7 @@ UsesType Resolved core-lib/src/shapes/circle.rs#Circle::new -> core-lib/src/shap
 UsesType Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/mod.rs#Shape x1
 UsesType Resolved core-lib/src/shapes/mod.rs#Shape -> core-lib/src/shapes/circle.rs#Circle x1
 
-refs rust call: seen=52 resolved=42 likely=5 possible=2 unresolved=1 capped=0 outside=2 self=0
-refs rust typeuse: seen=35 resolved=30 likely=0 possible=0 unresolved=0 capped=0 outside=5 self=0
+refs rust call: seen=88 resolved=70 likely=7 possible=3 unresolved=4 capped=0 outside=4 self=0
+refs rust typeuse: seen=55 resolved=44 likely=0 possible=0 unresolved=0 capped=0 outside=11 self=0
 refs rust inherit: seen=4 resolved=4 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
-imports rust: seen=30 edges=25 outside=2 unresolved=0
+imports rust: seen=32 edges=27 outside=2 unresolved=0

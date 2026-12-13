@@ -33,7 +33,7 @@ use crate::{FileParse, LineCounts, ParseOutput, ParseProblem, Span, Symbol};
 
 /// Version of the byte layout below. Part of nothing else: a change here
 /// makes old payloads decode to `None`.
-pub const FORMAT: u8 = 4;
+pub const FORMAT: u8 = 5;
 
 const NO_PARENT: u32 = u32::MAX;
 const TRAILER: usize = 8;
