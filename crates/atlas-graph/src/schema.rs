@@ -15,6 +15,18 @@ pub mod meta_key {
     pub const REPO_ID: &str = "repo_id";
     pub const LAST_INDEXED_COMMIT: &str = "last_indexed_commit";
     pub const ROOT: &str = "root";
+    /// `none` when the folder has no git history to read (SDD 21), else
+    /// `walked` (story #314).
+    pub const HISTORY_STATE: &str = "history_state";
+    /// The commit (40 hex) the stored history was walked at.
+    pub const HISTORY_HEAD: &str = "history_head";
+    /// `1` for a complete history, `0` for a shallow or partial one.
+    pub const HISTORY_COMPLETE: &str = "history_complete";
+    /// The oldest committer time seen, seconds since the epoch.
+    pub const HISTORY_OLDEST_TIME: &str = "history_oldest_time";
+    /// `1` when every blameable file has blame rows, `0` after a cancelled
+    /// or partial blame.
+    pub const BLAME_COMPLETE: &str = "blame_complete";
 }
 
 /// The tables of SDD 18.4, with `text_index` in the layout of decision 0029,
