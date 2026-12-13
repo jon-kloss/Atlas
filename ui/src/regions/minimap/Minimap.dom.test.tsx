@@ -188,6 +188,7 @@ test("a rotated view shows Reset rotation, reachable by keyboard, and one activa
   expect(document.activeElement).toBe(button);
   fireEvent.click(button);
   expect(fake.setHeading).toHaveBeenCalledWith(0);
+  expect(document.activeElement).toBe(canvasEl());
   setCamera([0, 0], 100, 0);
   expect(screen.queryByRole("button", { name: "Reset rotation" })).toBeNull();
 });

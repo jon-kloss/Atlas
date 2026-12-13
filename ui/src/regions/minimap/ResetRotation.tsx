@@ -16,7 +16,9 @@ export function ResetRotation() {
       className="reset-rotation"
       aria-label={MINIMAP.resetRotation}
       title={MINIMAP.resetRotation}
-      onClick={() => {
+      onClick={(e) => {
+        // The button leaves the page once the heading is 0: keep keyboard focus on the minimap.
+        e.currentTarget.closest(".minimap")?.querySelector("canvas")?.focus();
         api.setHeading(0).catch((e: unknown) => {
           console.error("atlas: could not reset the rotation", e);
         });
