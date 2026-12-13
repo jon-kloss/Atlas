@@ -126,6 +126,10 @@ pub struct LinkUpdateStats {
     pub files_written: u64,
     /// Edges into a node that is gone, removed from files not re-resolved.
     pub killed: u64,
+    /// Files re-resolved as referrers whose references in the parse cache
+    /// no longer match their stored symbols or imports: their stored rows
+    /// are kept until their own update.
+    pub skipped: u64,
     /// Parse cache reads of referrers.
     pub cache_hits: u64,
     pub cache_misses: u64,
@@ -1187,30 +1191,33 @@ impl Resolving<'_, '_> {
             .filter_map(|f| st.by_id.get(f).copied())
             .collect();
         type Out = (Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>, Option<bool>);
-        let part: Vec<Out> = st.pool.install(|| {
+        let part: Vec<Option<Out>> = st.pool.install(|| {
             todo.par_iter()
                 .map_init(
                     || st.new_ctx(),
                     |ctx, &idx| {
                         let (f, h) = (&st.files[idx], &st.held[idx]);
-                        let empty = (Vec::new(), Vec::new(), Vec::new(), None);
                         if !h.resolve {
-                            return empty;
+                            return Some((Vec::new(), Vec::new(), Vec::new(), None));
                         }
                         let loaded;
                         let (refs, hit): (&FileRefs, Option<bool>) = match given.get(&f.id) {
                             Some(r) => (r, None),
+                            // References that no longer match the held
+                            // inputs (the file changed on disk and its own
+                            // update has not run yet): keep the stored rows;
+                            // that update re-resolves the file.
                             None => match reader.load(ctx, f) {
                                 Some((fp, hit)) => {
                                     if fp.symbols.len() != h.symbols.len()
                                         || fp.refs.imports != h.refs.imports
                                     {
-                                        return (Vec::new(), Vec::new(), Vec::new(), Some(hit));
+                                        return None;
                                     }
                                     loaded = fp.refs;
                                     (&loaded, Some(hit))
                                 }
-                                None => return empty,
+                                None => return None,
                             },
                         };
                         let names = ref_names(refs);
@@ -1222,13 +1229,17 @@ impl Resolving<'_, '_> {
                             refs,
                         );
                         let (edges, sites, _) = rows_of(fe);
-                        (edges, sites, names, hit)
+                        Some((edges, sites, names, hit))
                     },
                 )
                 .collect()
         });
         let mut out = Vec::new();
-        for (&idx, (edges, sites, names, hit)) in todo.iter().zip(part) {
+        for (&idx, row) in todo.iter().zip(part) {
+            let Some((edges, sites, names, hit)) = row else {
+                stats.skipped += 1;
+                continue;
+            };
             match hit {
                 Some(true) => stats.cache_hits += 1,
                 Some(false) => stats.cache_misses += 1,

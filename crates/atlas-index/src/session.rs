@@ -128,8 +128,8 @@ struct Shared {
     on_links: Option<LinkListener>,
     last_links: Mutex<LinkUpdateStats>,
     last_background: Mutex<LinkUpdateStats>,
-    /// Updates waiting for the store: the background link pass lets them
-    /// go first.
+    /// Callers waiting for the store (updates, `with_store`, history): the
+    /// background link pass lets them go first.
     updates_waiting: std::sync::atomic::AtomicUsize,
     link_threads: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -328,7 +328,7 @@ impl IndexSession {
     /// while holding a lock on [`IndexSession::graph`]: an update holds the
     /// store while it waits for the graph's write lock.
     pub fn with_store<T>(&self, f: impl FnOnce(&Store) -> T) -> Result<T> {
-        let mut inner = lock(&self.shared.inner);
+        let mut inner = self.shared.lock_inner();
         Ok(f(inner.store()?))
     }
 
@@ -381,13 +381,20 @@ impl Drop for IndexSession {
 }
 
 impl Shared {
+    /// Take the store; the background link pass gives way to every caller
+    /// waiting here between its chunks.
+    fn lock_inner(&self) -> MutexGuard<'_, Inner> {
+        self.updates_waiting.fetch_add(1, Ordering::SeqCst);
+        let g = lock(&self.inner);
+        self.updates_waiting.fetch_sub(1, Ordering::SeqCst);
+        g
+    }
+
     fn handle(this: &Arc<Shared>, batch: &ChangeBatch) -> Result<GraphChange> {
         let files = (batch.changed.len() + batch.removed.len() + batch.rescan.len()) as u64;
         (this.events)(IndexEvent::Updating { files });
         let outcome = {
-            this.updates_waiting.fetch_add(1, Ordering::SeqCst);
-            let mut inner = lock(&this.inner);
-            this.updates_waiting.fetch_sub(1, Ordering::SeqCst);
+            let mut inner = this.lock_inner();
             let inner = &mut *inner;
             let store = inner
                 .session
@@ -400,30 +407,35 @@ impl Shared {
                 inner.updater.update(store, &g, batch)?
             };
             let links = outcome.links.take();
-            let delta = match &links {
-                Some(l) => Some(edge_delta(store, &l.written)?),
-                None => None,
-            };
-            let changed = apply_or_reload(
-                &this.graph,
-                store,
-                &outcome.graph,
-                delta.as_ref(),
-                this.links,
-            )?;
-            *lock(&this.last) = outcome.stats.clone();
+            // The update is stored: queued link work must start even if the
+            // graph cannot take the change below.
             let start = links.as_ref().is_some_and(|l| l.pending) && !inner.link_worker;
             if start {
                 inner.link_worker = true;
             }
-            (outcome, links.map(|l| (l, changed)), start)
+            let applied = (|| {
+                let delta = match &links {
+                    Some(l) => Some(edge_delta(store, &l.written)?),
+                    None => None,
+                };
+                apply_or_reload(
+                    &this.graph,
+                    store,
+                    &outcome.graph,
+                    delta.as_ref(),
+                    this.links,
+                )
+            })();
+            *lock(&this.last) = outcome.stats.clone();
+            (outcome, links, applied, start)
         };
-        let (outcome, links, start) = outcome;
-        if let Some((l, changed)) = links {
-            this.links_done(l, changed);
-        }
+        let (outcome, links, applied, start) = outcome;
         if start {
             Shared::start_links(this);
+        }
+        let changed = applied?;
+        if let Some(l) = links {
+            this.links_done(l, changed);
         }
         if outcome.head_moved {
             Shared::start_history(this);
@@ -520,7 +532,11 @@ impl Shared {
                 }
             });
         match spawned {
-            Ok(h) => lock(&this.link_threads).push(h),
+            Ok(h) => {
+                let mut threads = lock(&this.link_threads);
+                threads.retain(|t| !t.is_finished());
+                threads.push(h);
+            }
             Err(_) => lock(&this.inner).link_worker = false,
         }
     }
@@ -554,7 +570,7 @@ impl Shared {
                     Err(_) => return (shared.events)(IndexEvent::OrderReady { complete: false }),
                 };
                 let stored = {
-                    let mut inner = lock(&shared.inner);
+                    let mut inner = shared.lock_inner();
                     let inner = &mut *inner;
                     let Some(store) = inner.session.current_mut() else {
                         return;
