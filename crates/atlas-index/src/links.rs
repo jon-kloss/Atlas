@@ -1163,7 +1163,11 @@ mod tests {
             .collect();
         assert_eq!(
             kept,
-            [BindingKind::Field, BindingKind::Return, BindingKind::ReturnTry]
+            [
+                BindingKind::Field,
+                BindingKind::Return,
+                BindingKind::ReturnTry
+            ]
         );
     }
 

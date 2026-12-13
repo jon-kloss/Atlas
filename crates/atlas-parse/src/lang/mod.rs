@@ -197,7 +197,13 @@ pub(crate) fn qualifier_text(node: Node<'_>, src: &[u8]) -> String {
 pub(crate) fn one_line_capped(raw: &[u8]) -> String {
     // Past the cap by more than one UTF-8 sequence, so a character cut at
     // the limit is always beyond what the cap keeps.
-    let limit = MAX_QUALIFIER_BYTES + 4;
+    let out = one_line(raw, MAX_QUALIFIER_BYTES + 4);
+    cap_qualifier(&String::from_utf8_lossy(&out)).to_owned()
+}
+
+/// `raw` on one line, as [`qualifier_text`], up to about `limit` bytes of
+/// output (it stops once `limit` is reached).
+pub(crate) fn one_line(raw: &[u8], limit: usize) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::with_capacity(raw.len().min(limit));
     let mut i = 0;
     while i < raw.len() && out.len() < limit {
@@ -225,7 +231,7 @@ pub(crate) fn one_line_capped(raw: &[u8]) -> String {
         out.push(b);
         i += 1;
     }
-    cap_qualifier(&String::from_utf8_lossy(&out)).to_owned()
+    out
 }
 
 /// What [`LangSpec::decorate`] keeps across the symbols of one file.

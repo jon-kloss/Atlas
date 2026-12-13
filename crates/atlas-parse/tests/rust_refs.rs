@@ -291,7 +291,47 @@ fn long_qualifiers_are_capped() {
     let fp = extract(src.as_bytes(), true);
     let end = fp.refs.refs.iter().find(|r| r.name == "end").unwrap();
     assert!(end.qualifier.len() <= atlas_core::refs::MAX_QUALIFIER_BYTES);
-    assert!(end.qualifier.chars().all(|c| c == 'é'));
+    let body = end.qualifier.strip_suffix("...").unwrap();
+    assert!(body.chars().all(|c| c == 'é'), "{}", end.qualifier);
+}
+
+/// Review of #386: a long chain written one link per line is cut by its
+/// length on one line, not in the source, and a cut qualifier ends in
+/// `...`, never in a shorter whole chain.
+#[test]
+fn cut_call_qualifiers_are_marked() {
+    use atlas_core::refs::MAX_QUALIFIER_BYTES;
+    let links: String = (0..20)
+        .map(|i| format!("\n                    .step_number_{i:02}(x)"))
+        .collect();
+    let src = format!("fn f() {{\n    b{links}\n        .last();\n}}\n");
+    let fp = extract(src.as_bytes(), true);
+    let q = |name: &str| {
+        fp.refs
+            .refs
+            .iter()
+            .find(|r| r.name == name)
+            .map(|r| r.qualifier.clone())
+            .unwrap()
+    };
+    // Indentation does not count: 13 links on one line fit the cap.
+    let twelve: String = (0..12).map(|i| format!(".step_number_{i:02}()")).collect();
+    assert_eq!(q("step_number_12"), format!("b{twelve}"));
+    let last = q("last");
+    assert!(last.len() <= MAX_QUALIFIER_BYTES, "{last}");
+    assert!(last.ends_with("..."), "{last}");
+    assert!(last.starts_with(&format!("b{twelve}")), "{last}");
+    // A cut inside a multi-byte character keeps whole characters.
+    let src = format!("fn f() {{ b{}.größe().end(); }}\n", ".x()".repeat(62));
+    let fp = extract(src.as_bytes(), true);
+    let end = &fp
+        .refs
+        .refs
+        .iter()
+        .find(|r| r.name == "end")
+        .unwrap()
+        .qualifier;
+    assert!(end.ends_with("...") && !end.contains('\u{FFFD}'), "{end}");
 }
 
 #[test]

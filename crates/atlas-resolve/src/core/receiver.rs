@@ -35,7 +35,8 @@
 //! language knows ([`ReceiverHooks::return_type`]; with `?` after the
 //! link, the type after `?`), the call is looked up on that type as in
 //! steps 5 and 6. A link that does not resolve, resolves to several
-//! targets, or has no known return type gives up.
+//! targets, or has no known return type gives up, and so does a qualifier
+//! as long as the qualifier cap (it may have been cut after a link).
 
 use std::collections::{HashMap, HashSet};
 
@@ -435,7 +436,9 @@ pub fn resolve_chain(
     r: &Reference,
     resolve_link: &dyn Fn(&Reference) -> Resolution,
 ) -> Resolution {
-    if r.kind != RefKind::Call {
+    // A qualifier at the cap may have been cut after a link: the link it
+    // ends in need not be the one before the call.
+    if r.kind != RefKind::Call || r.qualifier.len() >= atlas_core::refs::MAX_QUALIFIER_BYTES {
         return Resolution::None;
     }
     let Some((qualifier, name, after_try)) = split_chain(&r.qualifier) else {
