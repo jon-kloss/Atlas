@@ -18,6 +18,7 @@ mod lines;
 mod problems;
 mod refs;
 mod symbols;
+pub mod text;
 
 pub use cache::{CacheKey, MemoryCache, ParseCache};
 pub use driver::{
@@ -34,6 +35,7 @@ pub use lines::{
 };
 pub use problems::{MAX_ERRORS_COUNTED, ParseProblem};
 pub use symbols::{FileParse, Span, Symbol};
+pub use text::{FileText, TextRow, extract_text};
 
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
@@ -116,6 +118,11 @@ pub struct ThreadCtx<'q> {
     /// for them. A caller that turns it on keys its parse cache with
     /// [`Queries::fingerprint_with_refs`].
     pub refs: bool,
+    /// Whether [`extract_file`] also collects the words of the full-text
+    /// index ([`FileParse::text`]). Off by default: the open path does not
+    /// pay for them. The words are never cached ([`FileParse::encode`]
+    /// leaves them out); see [`extract_text`] for a cache hit.
+    pub text: bool,
 }
 
 /// Default per-file parse limit.
@@ -132,6 +139,7 @@ impl<'q> ThreadCtx<'q> {
             max_nesting: MAX_NESTING,
             count_lines: true,
             refs: false,
+            text: false,
         }
     }
 
@@ -192,7 +200,7 @@ impl<'q> ThreadCtx<'q> {
         bytes: &[u8],
         problems: bool,
         mut on_symbol: impl FnMut(&[u8]),
-    ) -> (ParseOutput, Option<ParseProblem>) {
+    ) -> (ParseOutput, Option<ParseProblem>, Option<Tree>) {
         let mut out = ParseOutput {
             bytes: bytes.len() as u64,
             ..ParseOutput::default()
@@ -200,11 +208,11 @@ impl<'q> ThreadCtx<'q> {
         let queries = self.queries;
         let Some(support) = queries.get(lang) else {
             let p = problems.then(|| problems::outcome_problem(&out)).flatten();
-            return (out, p);
+            return (out, p, None);
         };
         let Some((tree, deadline)) = self.parse_tree(lang, bytes, &mut out) else {
             let p = problems.then(|| problems::outcome_problem(&out)).flatten();
-            return (out, p);
+            return (out, p, None);
         };
 
         let name = support.name_capture;
@@ -244,7 +252,7 @@ impl<'q> ThreadCtx<'q> {
         } else {
             problems::syntax_errors(&tree, deadline)
         };
-        (out, problem)
+        (out, problem, Some(tree))
     }
 }
 
@@ -265,7 +273,7 @@ pub fn parse_file_symbols(
     bytes: &[u8],
 ) -> (ParseOutput, Vec<String>) {
     let mut names = Vec::new();
-    let (out, _) = ctx.run(lang, bytes, false, |n| {
+    let (out, _, _) = ctx.run(lang, bytes, false, |n| {
         names.push(String::from_utf8_lossy(n).into_owned());
     });
     if out.timed_out {

@@ -466,16 +466,31 @@ fn missing_root_fails_with_one_failed_event() {
     ));
 }
 
-/// The driver never starts a process (SDD 20): nothing in its source can.
+/// The driver never starts a process (SDD 20): nothing in its source can,
+/// in any folder under `src`.
 #[test]
 fn source_spawns_no_process() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for e in std::fs::read_dir(src).unwrap() {
-        let text = std::fs::read_to_string(e.unwrap().path()).unwrap();
-        for needle in ["std::process", "Command::new", "process::Command"] {
-            assert!(!text.contains(needle), "{needle} in the driver source");
+    let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut files = 0;
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            files += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            for needle in ["std::process", "Command::new", "process::Command"] {
+                assert!(
+                    !text.contains(needle),
+                    "{needle} in the driver source {}",
+                    path.display()
+                );
+            }
         }
     }
+    assert!(files > 10, "the source was found");
 }
 
 /// A rerun cancelled after its first batch leaves the files it did not

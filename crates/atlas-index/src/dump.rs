@@ -69,7 +69,8 @@ pub fn dump_graph(store: &Store, out: &mut dyn Write) -> Result<()> {
         .map_err(|e| AtlasError::Store(e.to_string()))?;
     meta.sort();
     for (k, v) in meta {
-        if k == meta_key::ROOT || k == meta_key::ATLAS_VERSION {
+        // `text_index` says whether a derived table is filled (story #315).
+        if k == meta_key::ROOT || k == meta_key::ATLAS_VERSION || k == meta_key::TEXT_INDEX {
             continue;
         }
         writeln!(out, "meta {k} {}", quoted(v.as_bytes())).map_err(io)?;

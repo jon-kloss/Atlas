@@ -1,0 +1,2374 @@
+{
+  "format": 1,
+  "missing": [],
+  "short": [
+    "what_this_is",
+    "parts",
+    "front_door"
+  ],
+  "rows": [
+    {
+      "kind": "what_this_is",
+      "from": [
+        "readme"
+      ],
+      "quote": {
+        "node": {
+          "id": "43f1320a4407c0ea",
+          "path": "README.md"
+        },
+        "lines": [
+          3,
+          9
+        ],
+        "text": "ripgrep is a line-oriented search tool that recursively searches the current directory for a regex pattern. By default, ripgrep will respect gitignore rules and automatically skip hidden files/directories and binary files. (To disable all automatic filtering by default, use `rg -uuu`.) ripgrep has first class support on Windows, macOS and Linux, with binary downloads available for [every release](https://github.com/BurntSushi/ripgrep/releases). ripgrep is similar to other popular search tools like The Silver Searcher, ack and grep.",
+        "cut": false
+      },
+      "sentences": [],
+      "nodes": [
+        {
+          "id": "43f1320a4407c0ea",
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "kind": "parts",
+      "from": [
+        "nodes",
+        "manifests"
+      ],
+      "sentences": [
+        {
+          "template": "parts_units",
+          "values": [
+            {
+              "name": "files",
+              "text": "231",
+              "source": {
+                "from": "count",
+                "of": "files"
+              }
+            },
+            {
+              "name": "units",
+              "text": "11",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            },
+            {
+              "name": "unit_word",
+              "text": "crates",
+              "source": {
+                "from": "manifest_kinds"
+              }
+            }
+          ],
+          "text": "231 files in 11 crates."
+        },
+        {
+          "template": "language_most",
+          "values": [
+            {
+              "name": "lang",
+              "text": "Rust",
+              "source": {
+                "from": "language"
+              }
+            },
+            {
+              "name": "share",
+              "text": "100",
+              "source": {
+                "from": "count",
+                "of": "language_share"
+              }
+            }
+          ],
+          "text": "Most code files are Rust (100%)."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "6f15e63fb37c575a",
+          "path": ""
+        },
+        {
+          "id": "487cbf3f5d2fa9dc",
+          "path": "crates/cli"
+        },
+        {
+          "id": "23eaf4350c2b0050",
+          "path": "crates/globset"
+        },
+        {
+          "id": "656b55129c717cd6",
+          "path": "crates/grep"
+        },
+        {
+          "id": "06fd43d0e6d5d543",
+          "path": "crates/ignore"
+        },
+        {
+          "id": "1402911c63e88115",
+          "path": "crates/matcher"
+        },
+        {
+          "id": "a3ef98aa3b5e101b",
+          "path": "crates/pcre2"
+        },
+        {
+          "id": "c47fa5543fa6727f",
+          "path": "crates/printer"
+        },
+        {
+          "id": "fc4fac5b6a947e6e",
+          "path": "crates/regex"
+        },
+        {
+          "id": "dc5ff289aa375465",
+          "path": "crates/searcher"
+        },
+        {
+          "id": "22fb74cfa720c53d",
+          "path": "fuzz"
+        }
+      ]
+    },
+    {
+      "kind": "front_door",
+      "from": [
+        "manifests",
+        "nodes"
+      ],
+      "sentences": [
+        {
+          "template": "front_door_program",
+          "values": [
+            {
+              "name": "name",
+              "text": "rg",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "5e0251488ad33408",
+                  "path": "Cargo.toml"
+                },
+                "field": "name"
+              }
+            },
+            {
+              "name": "path",
+              "text": "crates/core/main.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "4b7a3d7cb4f7f821",
+                  "path": "crates/core/main.rs"
+                }
+              }
+            },
+            {
+              "name": "rule",
+              "text": "[[bin]] path in Cargo.toml",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "5e0251488ad33408",
+                  "path": "Cargo.toml"
+                },
+                "field": "[[bin]] path"
+              }
+            }
+          ],
+          "text": "The rg program starts in crates/core/main.rs ([[bin]] path in Cargo.toml)."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "4b7a3d7cb4f7f821",
+          "path": "crates/core/main.rs"
+        },
+        {
+          "id": "05156eade551682e",
+          "path": "crates/ignore/src/lib.rs"
+        },
+        {
+          "id": "2377e58fd2f1b16a",
+          "path": "crates/printer/src/lib.rs"
+        },
+        {
+          "id": "ec0b638aec660b5b",
+          "path": "crates/searcher/src/lib.rs"
+        },
+        {
+          "id": "93a92db7c12d8b67",
+          "path": "crates/regex/src/lib.rs"
+        },
+        {
+          "id": "e50f09eb5fe2caf7",
+          "path": "crates/cli/src/lib.rs"
+        },
+        {
+          "id": "9c3efad723f96238",
+          "path": "crates/globset/src/lib.rs"
+        },
+        {
+          "id": "5a66580288f3216a",
+          "path": "crates/matcher/src/lib.rs"
+        },
+        {
+          "id": "62a69729b60df19d",
+          "path": "crates/grep/src/lib.rs"
+        },
+        {
+          "id": "a93b57a8f734f13f",
+          "path": "crates/pcre2/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "kind": "landmarks",
+      "from": [
+        "edges"
+      ],
+      "sentences": [
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "52",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "563dab6cb8e86e56",
+                  "path": "crates/matcher/src/interpolate.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "crates/matcher/src/interpolate.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "563dab6cb8e86e56",
+                  "path": "crates/matcher/src/interpolate.rs"
+                }
+              }
+            }
+          ],
+          "text": "52 files depend on crates/matcher/src/interpolate.rs, directly or through others."
+        },
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "52",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "5a66580288f3216a",
+                  "path": "crates/matcher/src/lib.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "crates/matcher/src/lib.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "5a66580288f3216a",
+                  "path": "crates/matcher/src/lib.rs"
+                }
+              }
+            }
+          ],
+          "text": "52 files depend on crates/matcher/src/lib.rs, directly or through others."
+        },
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "47",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "55cb69b4ed303e53",
+                  "path": "crates/regex/src/ast.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "crates/regex/src/ast.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "55cb69b4ed303e53",
+                  "path": "crates/regex/src/ast.rs"
+                }
+              }
+            }
+          ],
+          "text": "47 files depend on crates/regex/src/ast.rs, directly or through others."
+        },
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "46",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "36c706a3d0cb8564",
+                  "path": "crates/regex/src/ban.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "crates/regex/src/ban.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "36c706a3d0cb8564",
+                  "path": "crates/regex/src/ban.rs"
+                }
+              }
+            }
+          ],
+          "text": "46 files depend on crates/regex/src/ban.rs, directly or through others."
+        },
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "46",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "529f5b7bcbb2120b",
+                  "path": "crates/regex/src/config.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "crates/regex/src/config.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "529f5b7bcbb2120b",
+                  "path": "crates/regex/src/config.rs"
+                }
+              }
+            }
+          ],
+          "text": "46 files depend on crates/regex/src/config.rs, directly or through others."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "563dab6cb8e86e56",
+          "path": "crates/matcher/src/interpolate.rs"
+        },
+        {
+          "id": "5a66580288f3216a",
+          "path": "crates/matcher/src/lib.rs"
+        },
+        {
+          "id": "55cb69b4ed303e53",
+          "path": "crates/regex/src/ast.rs"
+        },
+        {
+          "id": "36c706a3d0cb8564",
+          "path": "crates/regex/src/ban.rs"
+        },
+        {
+          "id": "529f5b7bcbb2120b",
+          "path": "crates/regex/src/config.rs"
+        },
+        {
+          "id": "3a78654254772d1a",
+          "path": "crates/regex/src/error.rs"
+        },
+        {
+          "id": "59309b8b284dff60",
+          "path": "crates/regex/src/literal.rs"
+        },
+        {
+          "id": "4bd2301765e8d20a",
+          "path": "crates/regex/src/matcher.rs"
+        },
+        {
+          "id": "920d325aa0305d94",
+          "path": "crates/regex/src/non_matching.rs"
+        },
+        {
+          "id": "fd179b4dae8004c5",
+          "path": "crates/regex/src/strip.rs"
+        }
+      ]
+    },
+    {
+      "kind": "outside_world",
+      "from": [
+        "manifests"
+      ],
+      "sentences": [
+        {
+          "template": "packages_declared",
+          "values": [
+            {
+              "name": "count",
+              "text": "24",
+              "source": {
+                "from": "count",
+                "of": "declared_packages"
+              }
+            }
+          ],
+          "text": "24 outside packages are declared in manifests."
+        },
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "log",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "5e0251488ad33408",
+                  "path": "Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "8",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "11",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "log is declared by 8 of 11 units."
+        },
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "bstr",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "5e0251488ad33408",
+                  "path": "Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "6",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "11",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "bstr is declared by 6 of 11 units."
+        },
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "memchr",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "e8855eb343afff09",
+                  "path": "crates/ignore/Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "11",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "memchr is declared by 3 of 11 units."
+        },
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "regex-automata",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "5d9044715ecb260e",
+                  "path": "crates/globset/Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "11",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "regex-automata is declared by 3 of 11 units."
+        },
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "termcolor",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "5e0251488ad33408",
+                  "path": "Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "11",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "termcolor is declared by 3 of 11 units."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "017f35ecc7195a3f",
+          "path": "crates/printer/Cargo.toml"
+        },
+        {
+          "id": "0a24ce9bb70e422b",
+          "path": "crates/cli/Cargo.toml"
+        },
+        {
+          "id": "5d9044715ecb260e",
+          "path": "crates/globset/Cargo.toml"
+        },
+        {
+          "id": "5e0251488ad33408",
+          "path": "Cargo.toml"
+        },
+        {
+          "id": "995d8157283837a0",
+          "path": "crates/pcre2/Cargo.toml"
+        },
+        {
+          "id": "a0c2c81e424b9352",
+          "path": "crates/regex/Cargo.toml"
+        },
+        {
+          "id": "d117bf18e1e6a286",
+          "path": "crates/searcher/Cargo.toml"
+        },
+        {
+          "id": "e8855eb343afff09",
+          "path": "crates/ignore/Cargo.toml"
+        },
+        {
+          "id": "e9784de37d96768b",
+          "path": "crates/matcher/Cargo.toml"
+        }
+      ]
+    },
+    {
+      "kind": "where_the_action_is",
+      "from": [
+        "history"
+      ],
+      "sentences": [
+        {
+          "template": "action_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "crates/ignore/src",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "d8601c5884433cfa",
+                  "path": "crates/ignore/src"
+                }
+              }
+            },
+            {
+              "name": "changes",
+              "text": "33",
+              "source": {
+                "from": "count",
+                "of": "file_changes",
+                "scope": {
+                  "id": "d8601c5884433cfa",
+                  "path": "crates/ignore/src"
+                }
+              }
+            },
+            {
+              "name": "date",
+              "text": "2026-11-22",
+              "source": {
+                "from": "history",
+                "since": 1787611904,
+                "until": 1795387904
+              }
+            }
+          ],
+          "text": "crates/ignore/src had 33 file changes in the 90 days to 2026-11-22."
+        },
+        {
+          "template": "action_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "ripgrep",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "6f15e63fb37c575a",
+                  "path": ""
+                }
+              }
+            },
+            {
+              "name": "changes",
+              "text": "22",
+              "source": {
+                "from": "count",
+                "of": "file_changes",
+                "scope": {
+                  "id": "6f15e63fb37c575a",
+                  "path": ""
+                }
+              }
+            },
+            {
+              "name": "date",
+              "text": "2026-11-22",
+              "source": {
+                "from": "history",
+                "since": 1787611904,
+                "until": 1795387904
+              }
+            }
+          ],
+          "text": "ripgrep had 22 file changes in the 90 days to 2026-11-22."
+        },
+        {
+          "template": "action_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "crates/core/flags",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "12839b6c46d6ee3f",
+                  "path": "crates/core/flags"
+                }
+              }
+            },
+            {
+              "name": "changes",
+              "text": "22",
+              "source": {
+                "from": "count",
+                "of": "file_changes",
+                "scope": {
+                  "id": "12839b6c46d6ee3f",
+                  "path": "crates/core/flags"
+                }
+              }
+            },
+            {
+              "name": "date",
+              "text": "2026-11-22",
+              "source": {
+                "from": "history",
+                "since": 1787611904,
+                "until": 1795387904
+              }
+            }
+          ],
+          "text": "crates/core/flags had 22 file changes in the 90 days to 2026-11-22."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "d8601c5884433cfa",
+          "path": "crates/ignore/src"
+        },
+        {
+          "id": "6f15e63fb37c575a",
+          "path": ""
+        },
+        {
+          "id": "12839b6c46d6ee3f",
+          "path": "crates/core/flags"
+        }
+      ]
+    },
+    {
+      "kind": "who_to_ask",
+      "from": [
+        "history"
+      ],
+      "sentences": [
+        {
+          "template": "authors_all",
+          "values": [
+            {
+              "name": "authors",
+              "text": "503",
+              "source": {
+                "from": "count",
+                "of": "authors"
+              }
+            }
+          ],
+          "text": "503 people have commits in the stored history."
+        },
+        {
+          "template": "authors_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "ripgrep",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "6f15e63fb37c575a",
+                  "path": ""
+                }
+              }
+            },
+            {
+              "name": "authors",
+              "text": "209",
+              "source": {
+                "from": "count",
+                "of": "authors",
+                "scope": {
+                  "id": "6f15e63fb37c575a",
+                  "path": ""
+                }
+              }
+            },
+            {
+              "name": "share",
+              "text": "79",
+              "source": {
+                "from": "count",
+                "of": "top_author_share",
+                "scope": {
+                  "id": "6f15e63fb37c575a",
+                  "path": ""
+                }
+              }
+            }
+          ],
+          "text": "ripgrep: 209 people; the most active made 79% of its file changes."
+        },
+        {
+          "template": "authors_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "crates/ignore",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "06fd43d0e6d5d543",
+                  "path": "crates/ignore"
+                }
+              }
+            },
+            {
+              "name": "authors",
+              "text": "250",
+              "source": {
+                "from": "count",
+                "of": "authors",
+                "scope": {
+                  "id": "06fd43d0e6d5d543",
+                  "path": "crates/ignore"
+                }
+              }
+            },
+            {
+              "name": "share",
+              "text": "46",
+              "source": {
+                "from": "count",
+                "of": "top_author_share",
+                "scope": {
+                  "id": "06fd43d0e6d5d543",
+                  "path": "crates/ignore"
+                }
+              }
+            }
+          ],
+          "text": "crates/ignore: 250 people; the most active made 46% of its file changes."
+        },
+        {
+          "template": "authors_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "crates",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "777f0239a944903a",
+                  "path": "crates"
+                }
+              }
+            },
+            {
+              "name": "authors",
+              "text": "65",
+              "source": {
+                "from": "count",
+                "of": "authors",
+                "scope": {
+                  "id": "777f0239a944903a",
+                  "path": "crates"
+                }
+              }
+            },
+            {
+              "name": "share",
+              "text": "66",
+              "source": {
+                "from": "count",
+                "of": "top_author_share",
+                "scope": {
+                  "id": "777f0239a944903a",
+                  "path": "crates"
+                }
+              }
+            }
+          ],
+          "text": "crates: 65 people; the most active made 66% of its file changes."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "6f15e63fb37c575a",
+          "path": ""
+        },
+        {
+          "id": "06fd43d0e6d5d543",
+          "path": "crates/ignore"
+        },
+        {
+          "id": "777f0239a944903a",
+          "path": "crates"
+        }
+      ]
+    },
+    {
+      "kind": "watch_out",
+      "from": [
+        "edges"
+      ],
+      "sentences": [
+        {
+          "template": "cycle_across",
+          "values": [
+            {
+              "name": "size",
+              "text": "15",
+              "source": {
+                "from": "count",
+                "of": "cycle_members",
+                "scope": {
+                  "id": "8e92cbeb77275af3",
+                  "path": "crates/core/flags/complete/mod.rs"
+                }
+              }
+            },
+            {
+              "name": "parts",
+              "text": "2",
+              "source": {
+                "from": "count",
+                "of": "areas",
+                "scope": {
+                  "id": "8e92cbeb77275af3",
+                  "path": "crates/core/flags/complete/mod.rs"
+                }
+              }
+            }
+          ],
+          "text": "15 files across 2 parts of the repository depend on each other in a loop."
+        },
+        {
+          "template": "cycle_in",
+          "values": [
+            {
+              "name": "size",
+              "text": "11",
+              "source": {
+                "from": "count",
+                "of": "cycle_members",
+                "scope": {
+                  "id": "84a4923b496c1782",
+                  "path": "crates/printer/src/util.rs"
+                }
+              }
+            },
+            {
+              "name": "place",
+              "text": "crates/printer/src",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "ce7b96a6a11f8e60",
+                  "path": "crates/printer/src"
+                }
+              }
+            }
+          ],
+          "text": "11 files in crates/printer/src depend on each other in a loop."
+        },
+        {
+          "template": "cycle_in",
+          "values": [
+            {
+              "name": "size",
+              "text": "9",
+              "source": {
+                "from": "count",
+                "of": "cycle_members",
+                "scope": {
+                  "id": "93e3ac7528e96470",
+                  "path": "crates/ignore/src/dir.rs"
+                }
+              }
+            },
+            {
+              "name": "place",
+              "text": "crates/ignore",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "06fd43d0e6d5d543",
+                  "path": "crates/ignore"
+                }
+              }
+            }
+          ],
+          "text": "9 files in crates/ignore depend on each other in a loop."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "8e92cbeb77275af3",
+          "path": "crates/core/flags/complete/mod.rs"
+        },
+        {
+          "id": "2c9abbc4aa80149a",
+          "path": "crates/core/flags/complete/nushell.rs"
+        },
+        {
+          "id": "c75cc1e106277dbc",
+          "path": "crates/core/flags/mod.rs"
+        }
+      ]
+    },
+    {
+      "kind": "big_picture",
+      "from": [
+        "nodes"
+      ],
+      "sentences": [
+        {
+          "template": "doc_contributing",
+          "values": [
+            {
+              "name": "path",
+              "text": "CONTRIBUTING.md",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "3091b08f3d1c69c8",
+                  "path": "CONTRIBUTING.md"
+                }
+              }
+            }
+          ],
+          "text": "A contributing guide: CONTRIBUTING.md."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "3091b08f3d1c69c8",
+          "path": "CONTRIBUTING.md"
+        }
+      ]
+    },
+    {
+      "kind": "boundaries",
+      "from": [
+        "edges"
+      ],
+      "sentences": [
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "crates/matcher",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "1402911c63e88115",
+                  "path": "crates/matcher"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "crates/searcher",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "dc5ff289aa375465",
+                  "path": "crates/searcher"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "6",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "dc5ff289aa375465",
+                  "path": "crates/searcher"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in crates/matcher depends on crates/searcher; 6 files in crates/searcher depend on crates/matcher."
+        },
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "crates/matcher",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "1402911c63e88115",
+                  "path": "crates/matcher"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "crates/printer",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "c47fa5543fa6727f",
+                  "path": "crates/printer"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "4",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "c47fa5543fa6727f",
+                  "path": "crates/printer"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in crates/matcher depends on crates/printer; 4 files in crates/printer depend on crates/matcher."
+        },
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "crates/matcher",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "1402911c63e88115",
+                  "path": "crates/matcher"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "crates/regex",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "fc4fac5b6a947e6e",
+                  "path": "crates/regex"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "4",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "fc4fac5b6a947e6e",
+                  "path": "crates/regex"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in crates/matcher depends on crates/regex; 4 files in crates/regex depend on crates/matcher."
+        },
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "crates/searcher",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "dc5ff289aa375465",
+                  "path": "crates/searcher"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "crates/printer",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "c47fa5543fa6727f",
+                  "path": "crates/printer"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "4",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "c47fa5543fa6727f",
+                  "path": "crates/printer"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in crates/searcher depends on crates/printer; 4 files in crates/printer depend on crates/searcher."
+        },
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "crates/regex",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "fc4fac5b6a947e6e",
+                  "path": "crates/regex"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "crates/printer",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "c47fa5543fa6727f",
+                  "path": "crates/printer"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "c47fa5543fa6727f",
+                  "path": "crates/printer"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in crates/regex depends on crates/printer; 3 files in crates/printer depend on crates/regex."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "1402911c63e88115",
+          "path": "crates/matcher"
+        },
+        {
+          "id": "dc5ff289aa375465",
+          "path": "crates/searcher"
+        },
+        {
+          "id": "1402911c63e88115",
+          "path": "crates/matcher"
+        },
+        {
+          "id": "c47fa5543fa6727f",
+          "path": "crates/printer"
+        },
+        {
+          "id": "1402911c63e88115",
+          "path": "crates/matcher"
+        },
+        {
+          "id": "fc4fac5b6a947e6e",
+          "path": "crates/regex"
+        },
+        {
+          "id": "dc5ff289aa375465",
+          "path": "crates/searcher"
+        },
+        {
+          "id": "c47fa5543fa6727f",
+          "path": "crates/printer"
+        },
+        {
+          "id": "fc4fac5b6a947e6e",
+          "path": "crates/regex"
+        },
+        {
+          "id": "c47fa5543fa6727f",
+          "path": "crates/printer"
+        }
+      ]
+    }
+  ],
+  "purposes": [
+    {
+      "node": {
+        "id": "6f15e63fb37c575a",
+        "path": ""
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "5e0251488ad33408",
+          "path": "Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          5,
+          5
+        ],
+        "text": "ripgrep is a line-oriented search tool that recursively searches the current directory for a regex pattern while respecting gitignore rules. ripgrep has first class support on Windows, macOS and Linux.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "487cbf3f5d2fa9dc",
+        "path": "crates/cli"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "0a24ce9bb70e422b",
+          "path": "crates/cli/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          5,
+          5
+        ],
+        "text": "Utilities for search oriented command line applications.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "23eaf4350c2b0050",
+        "path": "crates/globset"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "5d9044715ecb260e",
+          "path": "crates/globset/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          5,
+          5
+        ],
+        "text": "Cross platform single glob and glob set matching. Glob set matching is the process of matching one or more glob patterns against a single candidate path simultaneously, and returning all of the globs that matched.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "656b55129c717cd6",
+        "path": "crates/grep"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "20fe5b0a3134ac10",
+          "path": "crates/grep/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          5,
+          5
+        ],
+        "text": "Fast line oriented regex searching as a library.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "06fd43d0e6d5d543",
+        "path": "crates/ignore"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "e8855eb343afff09",
+          "path": "crates/ignore/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          5,
+          5
+        ],
+        "text": "A fast library for efficiently matching ignore files such as `.gitignore` against file paths.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "1402911c63e88115",
+        "path": "crates/matcher"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "e9784de37d96768b",
+          "path": "crates/matcher/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          5,
+          5
+        ],
+        "text": "A trait for regular expressions, with a focus on line oriented search.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "a3ef98aa3b5e101b",
+        "path": "crates/pcre2"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "995d8157283837a0",
+          "path": "crates/pcre2/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          5,
+          5
+        ],
+        "text": "Use PCRE2 with the 'grep' crate.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "c47fa5543fa6727f",
+        "path": "crates/printer"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "017f35ecc7195a3f",
+          "path": "crates/printer/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          5,
+          5
+        ],
+        "text": "An implementation of the grep crate's Sink trait that provides standard printing of search results, similar to grep itself.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "fc4fac5b6a947e6e",
+        "path": "crates/regex"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "a0c2c81e424b9352",
+          "path": "crates/regex/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          5,
+          5
+        ],
+        "text": "Use Rust's regex library with the 'grep' crate.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "dc5ff289aa375465",
+        "path": "crates/searcher"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "d117bf18e1e6a286",
+          "path": "crates/searcher/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          5,
+          5
+        ],
+        "text": "Fast line oriented regex searching as a library.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "22fb74cfa720c53d",
+        "path": "fuzz"
+      },
+      "from": "readme",
+      "quote": {
+        "node": {
+          "id": "cba6b9bb3a918760",
+          "path": "fuzz/README.md"
+        },
+        "lines": [
+          5,
+          6
+        ],
+        "text": "Fuzz testing produces pseudo-random / arbitrary data that is used to find stability issues within a code base.",
+        "cut": false
+      }
+    }
+  ],
+  "big_picture": [
+    {
+      "kind": "contributing",
+      "node": {
+        "id": "3091b08f3d1c69c8",
+        "path": "CONTRIBUTING.md"
+      }
+    }
+  ],
+  "boundaries": [
+    {
+      "x": {
+        "id": "1402911c63e88115",
+        "path": "crates/matcher"
+      },
+      "y": {
+        "id": "dc5ff289aa375465",
+        "path": "crates/searcher"
+      },
+      "files": 6,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "crates/matcher",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "1402911c63e88115",
+                "path": "crates/matcher"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "crates/searcher",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "dc5ff289aa375465",
+                "path": "crates/searcher"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "6",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "dc5ff289aa375465",
+                "path": "crates/searcher"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in crates/matcher depends on crates/searcher; 6 files in crates/searcher depend on crates/matcher."
+      }
+    },
+    {
+      "x": {
+        "id": "1402911c63e88115",
+        "path": "crates/matcher"
+      },
+      "y": {
+        "id": "c47fa5543fa6727f",
+        "path": "crates/printer"
+      },
+      "files": 4,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "crates/matcher",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "1402911c63e88115",
+                "path": "crates/matcher"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "crates/printer",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "c47fa5543fa6727f",
+                "path": "crates/printer"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "4",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "c47fa5543fa6727f",
+                "path": "crates/printer"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in crates/matcher depends on crates/printer; 4 files in crates/printer depend on crates/matcher."
+      }
+    },
+    {
+      "x": {
+        "id": "1402911c63e88115",
+        "path": "crates/matcher"
+      },
+      "y": {
+        "id": "fc4fac5b6a947e6e",
+        "path": "crates/regex"
+      },
+      "files": 4,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "crates/matcher",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "1402911c63e88115",
+                "path": "crates/matcher"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "crates/regex",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "fc4fac5b6a947e6e",
+                "path": "crates/regex"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "4",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "fc4fac5b6a947e6e",
+                "path": "crates/regex"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in crates/matcher depends on crates/regex; 4 files in crates/regex depend on crates/matcher."
+      }
+    },
+    {
+      "x": {
+        "id": "dc5ff289aa375465",
+        "path": "crates/searcher"
+      },
+      "y": {
+        "id": "c47fa5543fa6727f",
+        "path": "crates/printer"
+      },
+      "files": 4,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "crates/searcher",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "dc5ff289aa375465",
+                "path": "crates/searcher"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "crates/printer",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "c47fa5543fa6727f",
+                "path": "crates/printer"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "4",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "c47fa5543fa6727f",
+                "path": "crates/printer"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in crates/searcher depends on crates/printer; 4 files in crates/printer depend on crates/searcher."
+      }
+    },
+    {
+      "x": {
+        "id": "fc4fac5b6a947e6e",
+        "path": "crates/regex"
+      },
+      "y": {
+        "id": "c47fa5543fa6727f",
+        "path": "crates/printer"
+      },
+      "files": 3,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "crates/regex",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "fc4fac5b6a947e6e",
+                "path": "crates/regex"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "crates/printer",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "c47fa5543fa6727f",
+                "path": "crates/printer"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "3",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "c47fa5543fa6727f",
+                "path": "crates/printer"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in crates/regex depends on crates/printer; 3 files in crates/printer depend on crates/regex."
+      }
+    }
+  ],
+  "tour": [
+    {
+      "kind": "city",
+      "camera": [
+        {
+          "id": "6f15e63fb37c575a",
+          "path": ""
+        }
+      ],
+      "focus": [
+        {
+          "id": "06fd43d0e6d5d543",
+          "path": "crates/ignore"
+        },
+        {
+          "id": "c47fa5543fa6727f",
+          "path": "crates/printer"
+        },
+        {
+          "id": "dc5ff289aa375465",
+          "path": "crates/searcher"
+        },
+        {
+          "id": "fc4fac5b6a947e6e",
+          "path": "crates/regex"
+        },
+        {
+          "id": "487cbf3f5d2fa9dc",
+          "path": "crates/cli"
+        },
+        {
+          "id": "23eaf4350c2b0050",
+          "path": "crates/globset"
+        },
+        {
+          "id": "1402911c63e88115",
+          "path": "crates/matcher"
+        },
+        {
+          "id": "656b55129c717cd6",
+          "path": "crates/grep"
+        },
+        {
+          "id": "a3ef98aa3b5e101b",
+          "path": "crates/pcre2"
+        },
+        {
+          "id": "22fb74cfa720c53d",
+          "path": "fuzz"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "stop_city_units",
+          "values": [
+            {
+              "name": "district",
+              "text": "ripgrep",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "6f15e63fb37c575a",
+                  "path": ""
+                }
+              }
+            },
+            {
+              "name": "count",
+              "text": "10",
+              "source": {
+                "from": "count",
+                "of": "units",
+                "scope": {
+                  "id": "6f15e63fb37c575a",
+                  "path": ""
+                }
+              }
+            },
+            {
+              "name": "first",
+              "text": "crates/ignore",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "06fd43d0e6d5d543",
+                  "path": "crates/ignore"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "21",
+              "source": {
+                "from": "count",
+                "of": "files",
+                "scope": {
+                  "id": "06fd43d0e6d5d543",
+                  "path": "crates/ignore"
+                }
+              }
+            }
+          ],
+          "text": "ripgrep holds 10 units; the largest is crates/ignore, with 21 files."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "map"
+        }
+      ]
+    },
+    {
+      "kind": "front_door",
+      "camera": [
+        {
+          "id": "4b7a3d7cb4f7f821",
+          "path": "crates/core/main.rs"
+        }
+      ],
+      "focus": [
+        {
+          "id": "4b7a3d7cb4f7f821",
+          "path": "crates/core/main.rs"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "front_door_program",
+          "values": [
+            {
+              "name": "name",
+              "text": "rg",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "5e0251488ad33408",
+                  "path": "Cargo.toml"
+                },
+                "field": "name"
+              }
+            },
+            {
+              "name": "path",
+              "text": "crates/core/main.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "4b7a3d7cb4f7f821",
+                  "path": "crates/core/main.rs"
+                }
+              }
+            },
+            {
+              "name": "rule",
+              "text": "[[bin]] path in Cargo.toml",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "5e0251488ad33408",
+                  "path": "Cargo.toml"
+                },
+                "field": "[[bin]] path"
+              }
+            }
+          ],
+          "text": "The rg program starts in crates/core/main.rs ([[bin]] path in Cargo.toml)."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "code",
+          "node": {
+            "id": "4b7a3d7cb4f7f821",
+            "path": "crates/core/main.rs"
+          }
+        },
+        {
+          "feature": "reading_order",
+          "from": {
+            "id": "4b7a3d7cb4f7f821",
+            "path": "crates/core/main.rs"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "one_path_through",
+      "camera": [
+        {
+          "id": "4b7a3d7cb4f7f821",
+          "path": "crates/core/main.rs"
+        },
+        {
+          "id": "9c6b329a8606a016",
+          "path": "crates/core/flags/complete/bash.rs"
+        },
+        {
+          "id": "7c3e1067b10c85e1",
+          "path": "crates/core/flags/complete/fish.rs"
+        },
+        {
+          "id": "2c9abbc4aa80149a",
+          "path": "crates/core/flags/complete/nushell.rs"
+        },
+        {
+          "id": "71f91ced704fe1fa",
+          "path": "crates/core/flags/complete/powershell.rs"
+        },
+        {
+          "id": "20abeb2eadfe2b52",
+          "path": "crates/core/flags/complete/zsh.rs"
+        },
+        {
+          "id": "2d61df2b136a1987",
+          "path": "crates/core/flags/doc/help.rs"
+        },
+        {
+          "id": "dbc48b3c38e38cc6",
+          "path": "crates/core/flags/doc/man.rs"
+        },
+        {
+          "id": "e3cda7a5d2d2e146",
+          "path": "crates/core/flags/doc/version.rs"
+        },
+        {
+          "id": "b48d5d2c6b3a9451",
+          "path": "crates/core/flags/hiargs.rs"
+        },
+        {
+          "id": "29b0bb37ff361d85",
+          "path": "crates/core/flags/lowargs.rs"
+        },
+        {
+          "id": "c75cc1e106277dbc",
+          "path": "crates/core/flags/mod.rs"
+        },
+        {
+          "id": "ea6cad3bc4c7ef5b",
+          "path": "crates/core/flags/parse.rs"
+        }
+      ],
+      "focus": [
+        {
+          "id": "9c6b329a8606a016",
+          "path": "crates/core/flags/complete/bash.rs"
+        },
+        {
+          "id": "7c3e1067b10c85e1",
+          "path": "crates/core/flags/complete/fish.rs"
+        },
+        {
+          "id": "2c9abbc4aa80149a",
+          "path": "crates/core/flags/complete/nushell.rs"
+        },
+        {
+          "id": "71f91ced704fe1fa",
+          "path": "crates/core/flags/complete/powershell.rs"
+        },
+        {
+          "id": "20abeb2eadfe2b52",
+          "path": "crates/core/flags/complete/zsh.rs"
+        },
+        {
+          "id": "2d61df2b136a1987",
+          "path": "crates/core/flags/doc/help.rs"
+        },
+        {
+          "id": "dbc48b3c38e38cc6",
+          "path": "crates/core/flags/doc/man.rs"
+        },
+        {
+          "id": "e3cda7a5d2d2e146",
+          "path": "crates/core/flags/doc/version.rs"
+        },
+        {
+          "id": "b48d5d2c6b3a9451",
+          "path": "crates/core/flags/hiargs.rs"
+        },
+        {
+          "id": "29b0bb37ff361d85",
+          "path": "crates/core/flags/lowargs.rs"
+        },
+        {
+          "id": "c75cc1e106277dbc",
+          "path": "crates/core/flags/mod.rs"
+        },
+        {
+          "id": "ea6cad3bc4c7ef5b",
+          "path": "crates/core/flags/parse.rs"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "stop_path",
+          "values": [
+            {
+              "name": "path",
+              "text": "crates/core/main.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "4b7a3d7cb4f7f821",
+                  "path": "crates/core/main.rs"
+                }
+              }
+            },
+            {
+              "name": "count",
+              "text": "18",
+              "source": {
+                "from": "count",
+                "of": "direct_dependencies",
+                "scope": {
+                  "id": "4b7a3d7cb4f7f821",
+                  "path": "crates/core/main.rs"
+                }
+              }
+            },
+            {
+              "name": "parts",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "dependency_areas",
+                "scope": {
+                  "id": "4b7a3d7cb4f7f821",
+                  "path": "crates/core/main.rs"
+                }
+              }
+            }
+          ],
+          "text": "crates/core/main.rs uses 18 files directly, in 3 parts of the repository."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "reading_order",
+          "from": {
+            "id": "4b7a3d7cb4f7f821",
+            "path": "crates/core/main.rs"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "heart",
+      "camera": [
+        {
+          "id": "563dab6cb8e86e56",
+          "path": "crates/matcher/src/interpolate.rs"
+        }
+      ],
+      "focus": [
+        {
+          "id": "563dab6cb8e86e56",
+          "path": "crates/matcher/src/interpolate.rs"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "52",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "563dab6cb8e86e56",
+                  "path": "crates/matcher/src/interpolate.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "crates/matcher/src/interpolate.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "563dab6cb8e86e56",
+                  "path": "crates/matcher/src/interpolate.rs"
+                }
+              }
+            }
+          ],
+          "text": "52 files depend on crates/matcher/src/interpolate.rs, directly or through others."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "blast_radius",
+          "node": {
+            "id": "563dab6cb8e86e56",
+            "path": "crates/matcher/src/interpolate.rs"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "outside_world",
+      "camera": [
+        {
+          "id": "5e0251488ad33408",
+          "path": "Cargo.toml"
+        },
+        {
+          "id": "0a24ce9bb70e422b",
+          "path": "crates/cli/Cargo.toml"
+        },
+        {
+          "id": "5d9044715ecb260e",
+          "path": "crates/globset/Cargo.toml"
+        },
+        {
+          "id": "e8855eb343afff09",
+          "path": "crates/ignore/Cargo.toml"
+        },
+        {
+          "id": "995d8157283837a0",
+          "path": "crates/pcre2/Cargo.toml"
+        },
+        {
+          "id": "017f35ecc7195a3f",
+          "path": "crates/printer/Cargo.toml"
+        },
+        {
+          "id": "a0c2c81e424b9352",
+          "path": "crates/regex/Cargo.toml"
+        },
+        {
+          "id": "d117bf18e1e6a286",
+          "path": "crates/searcher/Cargo.toml"
+        }
+      ],
+      "focus": [
+        {
+          "id": "5e0251488ad33408",
+          "path": "Cargo.toml"
+        },
+        {
+          "id": "0a24ce9bb70e422b",
+          "path": "crates/cli/Cargo.toml"
+        },
+        {
+          "id": "5d9044715ecb260e",
+          "path": "crates/globset/Cargo.toml"
+        },
+        {
+          "id": "e8855eb343afff09",
+          "path": "crates/ignore/Cargo.toml"
+        },
+        {
+          "id": "995d8157283837a0",
+          "path": "crates/pcre2/Cargo.toml"
+        },
+        {
+          "id": "017f35ecc7195a3f",
+          "path": "crates/printer/Cargo.toml"
+        },
+        {
+          "id": "a0c2c81e424b9352",
+          "path": "crates/regex/Cargo.toml"
+        },
+        {
+          "id": "d117bf18e1e6a286",
+          "path": "crates/searcher/Cargo.toml"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "log",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "5e0251488ad33408",
+                  "path": "Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "8",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "11",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "log is declared by 8 of 11 units."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "search",
+          "query": "log"
+        }
+      ]
+    },
+    {
+      "kind": "where_next",
+      "camera": [],
+      "focus": [],
+      "sentences": [
+        {
+          "template": "stop_where_next",
+          "values": [],
+          "text": "Pick where to go next."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "search"
+        },
+        {
+          "feature": "reading_order",
+          "from": {
+            "id": "4b7a3d7cb4f7f821",
+            "path": "crates/core/main.rs"
+          }
+        },
+        {
+          "feature": "timeline"
+        },
+        {
+          "feature": "learning_mode"
+        }
+      ]
+    }
+  ]
+}

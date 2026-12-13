@@ -30,11 +30,19 @@ use crate::{FileParse, ParseOutput, ParseProblem, Span, Symbol, ThreadCtx};
 pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FileParse {
     let queries = ctx.queries;
     let Some(ex) = queries.get(lang).and_then(|s| s.extract.as_ref()) else {
-        let (outcome, problem) = ctx.run(lang, bytes, true, |_| {});
+        let (outcome, problem, tree) = ctx.run(lang, bytes, true, |_| {});
+        // No symbols: every word belongs to the file's remainder row.
+        let text = match (&tree, queries.get(lang)) {
+            (Some(tree), Some(s)) if ctx.text && !outcome.timed_out => {
+                crate::text::extract(tree, bytes, &[], &s.text_kinds, &s.comment_ids)
+            }
+            _ => crate::FileText::default(),
+        };
         return FileParse {
             outcome,
             lines: count_lines_plain(bytes),
             problem,
+            text,
             ..FileParse::default()
         };
     };
@@ -137,6 +145,12 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
     }
     let has_test_marker = file.has_test_marker;
     let comment_ids = queries.get(lang).map_or(&[][..], |s| &s.comment_ids[..]);
+    let text = match queries.get(lang) {
+        Some(s) if ctx.text => {
+            crate::text::extract(&tree, bytes, &symbols, &s.text_kinds, comment_ids)
+        }
+        _ => crate::FileText::default(),
+    };
     let lines = if ctx.count_lines {
         count_lines(&tree, bytes, comment_ids)
     } else {
@@ -157,6 +171,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         lines,
         refs: found.refs,
         macro_invocations: found.macro_invocations,
+        text,
     }
 }
 

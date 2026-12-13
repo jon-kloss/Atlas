@@ -25,6 +25,7 @@
 //! - Symbol rows carry no content hash; their file row has it, computed
 //!   from the bytes actually parsed.
 
+pub mod briefing;
 mod cache;
 mod change;
 mod cold;
@@ -35,6 +36,7 @@ mod history;
 mod links;
 mod nodes;
 mod session;
+pub mod text;
 mod update;
 
 pub use cache::MAX_IDLE_SECS;

@@ -64,6 +64,33 @@ impl Store {
         Ok(Store { conn })
     }
 
+    /// Open an existing database read-only and immutable: SQLite takes no
+    /// locks and creates no `-wal` or `-shm` file, so looking changes nothing
+    /// on disk. Rows a live writer has not yet checkpointed are not seen.
+    pub fn open_immutable(path: &Path) -> Result<Store> {
+        let text = path
+            .to_str()
+            .ok_or_else(|| AtlasError::Invalid("the index path is not valid UTF-8".into()))?;
+        let mut uri = String::from("file:");
+        for c in text.chars() {
+            match c {
+                '%' => uri.push_str("%25"),
+                '?' => uri.push_str("%3f"),
+                '#' => uri.push_str("%23"),
+                c => uri.push(c),
+            }
+        }
+        uri.push_str("?immutable=1");
+        let conn = Connection::open_with_flags(
+            uri,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_URI,
+        )
+        .map_err(db_err)?;
+        Ok(Store { conn })
+    }
+
     /// `PRAGMA data_version`: changes when another connection commits to the
     /// file, so a reader can poll it cheaply to learn the writer wrote.
     pub fn data_version(&self) -> Result<i64> {
