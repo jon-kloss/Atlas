@@ -244,6 +244,46 @@ fn apply_matches_a_rebuild() {
 }
 
 #[test]
+fn a_symbol_added_before_its_file_is_linked_later() {
+    let mut ix = NameIndex::build([]);
+    ix.apply(&[], [sym(30, 5, "helper")]);
+    ix.apply(&[], [file(9, "src/other.rs", 1.0)]);
+    ix.apply(&[], [file(5, "src/new.rs", 3.0)]);
+    let rebuilt = NameIndex::build([
+        sym(30, 5, "helper"),
+        file(9, "src/other.rs", 1.0),
+        file(5, "src/new.rs", 3.0),
+    ]);
+    let h = &search_names(&ix, "helper", 1, all())[0];
+    assert_eq!(h.rank, 3.0);
+    assert_eq!(ix.path(h.entry as usize), Some(&b"src/new.rs"[..]));
+    for q in ["helper", "", "rs", "new"] {
+        assert_eq!(
+            key(&search_names(&ix, q, 10, all())),
+            key(&search_names(&rebuilt, q, 10, all()))
+        );
+    }
+}
+
+#[test]
+fn reversed_and_out_of_range_ranges_are_empty() {
+    let ix = NameIndex::build(fixture_rows());
+    let q = Query::new("ma", all());
+    let mut top = TopHits::new(5);
+    #[allow(clippy::reversed_empty_ranges)]
+    search_range(&ix, &q, 5..3, &mut top);
+    search_range(&ix, &q, 1000..2000, &mut top);
+    assert!(top.is_empty());
+    let mut ix = NameIndex::build([file(1, "a.rs", -0.0), file(2, "b.rs", 0.0)]);
+    ix.set_file_ranks(|id| if id == NodeId(1) { -0.0 } else { 0.0 });
+    assert_eq!(
+        ids(&search_names(&ix, "", 2, all())),
+        vec![1, 2],
+        "-0.0 ranks as 0.0"
+    );
+}
+
+#[test]
 fn path_and_qualified_queries() {
     let ix = NameIndex::build(fixture_rows());
     let hits = search_names(&ix, "src/ma", 10, all());

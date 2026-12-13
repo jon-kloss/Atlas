@@ -289,7 +289,8 @@ pub fn search_range(ix: &NameIndex, q: &Query, range: Range<usize>, top: &mut To
     if q.refused || top.limit == 0 {
         return;
     }
-    let range = range.start.min(ix.len())..range.end.min(ix.len());
+    let end = range.end.min(ix.len());
+    let range = range.start.min(end)..end;
     let mut scratch = matcher::Scratch::default();
     let letters = (q.mask & LETTERS) << FULL_SHIFT;
     // Bits every entry the query can match has; `target` checks exactly.

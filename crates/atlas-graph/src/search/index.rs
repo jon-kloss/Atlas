@@ -181,10 +181,14 @@ pub struct NameIndex {
     pub(crate) starts: Vec<u32>,
     pub(crate) rank: Vec<f32>,
     dead: usize,
+    /// Symbols whose file is not indexed yet: (entry, file id). Linked
+    /// when the file arrives in a later [`NameIndex::apply`].
+    orphans: Vec<(u32, NodeId)>,
 }
 
+/// NaN and -0.0 become 0.0, so equal ranks compare equal.
 fn clean_rank(r: f32) -> f32 {
-    if r.is_nan() { 0.0 } else { r }
+    if r.is_nan() || r == 0.0 { 0.0 } else { r }
 }
 
 impl NameIndex {
@@ -255,6 +259,7 @@ impl NameIndex {
         self.ids.len()
     }
 
+    /// No live entries (dead ones may remain: see [`NameIndex::len`]).
     pub fn is_empty(&self) -> bool {
         self.live() == 0
     }
@@ -276,6 +281,7 @@ impl NameIndex {
             + self.first.capacity()
             + self.starts.capacity() * 4
             + self.rank.capacity() * 4
+            + self.orphans.capacity() * 16
     }
 
     pub fn id(&self, e: usize) -> NodeId {
@@ -367,7 +373,9 @@ impl NameIndex {
         }
     }
 
-    fn resolve_owners(&mut self, pending: Vec<(u32, NodeId)>) {
+    fn resolve_owners(&mut self, mut pending: Vec<(u32, NodeId)>) {
+        let old = std::mem::take(&mut self.orphans);
+        pending.extend(old.into_iter().filter(|(e, _)| self.is_live(*e as usize)));
         if pending.is_empty() {
             return;
         }
@@ -382,8 +390,11 @@ impl NameIndex {
             if let Some(&o) = files.get(&f) {
                 self.owner[e as usize] = o;
                 self.rank[e as usize] = self.rank[o as usize];
+            } else {
+                self.orphans.push((e, f));
             }
         }
+        self.orphans.sort_unstable_by_key(|(e, _)| *e);
     }
 
     fn kill(&mut self, e: usize) {
@@ -475,6 +486,12 @@ impl NameIndex {
             out.starts.push(self.starts[e]);
             out.rank.push(self.rank[e]);
         }
+        out.orphans = self
+            .orphans
+            .iter()
+            .filter(|(e, _)| map[*e as usize] != NO_OWNER)
+            .map(|(e, f)| (map[*e as usize], *f))
+            .collect();
         for o in &mut out.owner {
             if *o != NO_OWNER {
                 *o = map[*o as usize];
