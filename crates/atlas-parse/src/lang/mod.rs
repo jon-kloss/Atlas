@@ -57,7 +57,7 @@ pub const EXTRACT_FORMAT: u32 = 6;
 /// `Cargo.toml` (a test keeps the two in step). Part of every fingerprint, so
 /// a grammar upgrade that changes node shapes invalidates cached parses even
 /// when the query and the ABI version stay the same.
-pub(crate) const GRAMMAR_VERSIONS: &[(&str, &str)] = &[
+pub const GRAMMAR_VERSIONS: &[(&str, &str)] = &[
     ("tree-sitter", "0.27.2"),
     ("tree-sitter-c", "0.24.2"),
     ("tree-sitter-javascript", "0.25.0"),

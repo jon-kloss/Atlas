@@ -180,6 +180,7 @@ test("an unsaved tab asks; Reload is one undo step away from the user's text", a
   expect(view().state.doc.toString()).toBe("theirs\n");
   expect(dot()).toBeNull();
   expect(screen.queryByTestId("code-conflict")).toBeNull();
+  expect(view().hasFocus).toBe(true); // #360: Ctrl+S works again
   act(() => void undo(view()));
   expect(view().state.doc.toString()).toBe(mine);
   expect(dot()).not.toBeNull();
@@ -193,6 +194,7 @@ test("Keep mine: the next save overwrites the change on disk on purpose", async 
   const bar = screen.getByTestId("code-conflict");
   await act(async () => void fireEvent.click(within(bar).getByRole("button", { name: "Keep mine" })));
   expect(screen.queryByTestId("code-conflict")).toBeNull();
+  expect(view().hasFocus).toBe(true); // #360
   expect(dot()).not.toBeNull();
   await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save" })));
   await tick();
@@ -221,6 +223,7 @@ test("Compare shows the disk text read-only beside the user's; edits there come 
   await act(async () => void fireEvent.click(within(bar).getByRole("button", { name: "Back to the editor" })));
   expect(screen.queryByTestId("code-compare")).toBeNull();
   expect(disk.dom.isConnected).toBe(false);
+  expect(view().hasFocus).toBe(true); // #360
   expect(view().state.doc.toString().startsWith("more mine ")).toBe(true);
   // The conflict is still open until a choice is made.
   expect(screen.getByTestId("code-conflict")).toBeTruthy();

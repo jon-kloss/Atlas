@@ -36,7 +36,7 @@ mod table;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use atlas_core::{Confidence, EdgeKind, NodeId, RefKind};
+use atlas_core::{Confidence, EdgeKind, FileRefs, NodeId, RefKind};
 
 pub use edges::{EdgeOut, FileEdges, SiteOut};
 pub use fallback::{CANDIDATE_CAP, compatible};
@@ -93,7 +93,31 @@ pub fn resolve_file(
     prepared: &PreparedSet,
     file: FileIdx,
 ) -> FileEdges {
-    let f = repo.file(file);
+    resolve_file_with(repo, table, prepared, file, repo.file(file).refs)
+}
+
+/// [`resolve_file`] with the file's imports and references given by the
+/// caller instead of read from `repo`. For a caller that builds the
+/// [`Repo`] with imports only, to hold every file's references at once
+/// never, and passes each file's full [`FileRefs`] when it resolves it
+/// (story #301). `refs.imports` should equal what `repo` holds for the
+/// file, which [`Registry::prepare`] saw.
+///
+/// The index's resolve stage builds `repo` with each file's imports and its
+/// `Inherit` references only (calls and type uses are passed here per
+/// batch), so [`LangResolver::prepare`] may read imports and `Inherit`
+/// references of every file, and nothing else of [`FileInput::refs`].
+pub fn resolve_file_with(
+    repo: &Repo,
+    table: &SymbolTable,
+    prepared: &PreparedSet,
+    file: FileIdx,
+    refs: &FileRefs,
+) -> FileEdges {
+    let f = &FileInput {
+        refs,
+        ..*repo.file(file)
+    };
     let lang = prepared.for_lang(f.lang);
     let mut stats = ResolveStats::default();
     let mut out = Collector::new(f.file);

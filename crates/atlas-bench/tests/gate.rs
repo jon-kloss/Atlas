@@ -876,3 +876,16 @@ fn a_reduced_quality_says_what_was_asked() {
     let q = &row(&g, "slowest frame", "m1-reference").quality;
     assert!(q.starts_with("hdr (asked hdr+msaa4"), "{q}");
 }
+
+/// The M0 page written from the committed M0 reports is the page committed in
+/// `docs/reports/m0/GATE.md` between its markers (#148: the gate code moved
+/// into `gate/` and the M0 page must not change by one byte).
+#[test]
+fn m0_page_from_committed_reports_is_unchanged() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reports/m0");
+    let g = gate::build(&gate::load(&dir, None).unwrap());
+    let generated = gate::render(&g);
+    let committed = std::fs::read_to_string(dir.join("GATE.md")).unwrap();
+    let spliced = gate::splice(&committed, &generated).unwrap();
+    assert_eq!(spliced, committed);
+}

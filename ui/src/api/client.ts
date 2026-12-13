@@ -42,6 +42,8 @@ export type {
   FileOverview,
   IndexError,
   IndexState,
+  KindCount,
+  LanguageShare,
   LensId,
   LensInfo,
   LensScale,
@@ -52,18 +54,22 @@ export type {
   Location,
   MapInsets,
   MapMode,
+  ModuleOverview,
   NavTarget,
   NodeId,
   NodeRef,
   Overview,
   ReadOnlyReason,
   RecentEntry,
+  RegionOverview,
   RepoInfo,
+  RepoOverview,
   SaveOutcome,
   Snapshot,
   SymbolOverview,
   SymbolRow,
   Theme,
+  UnitOverview,
   ZoomLevel,
 } from "./bindings.ts";
 export type { FileFrame, NodeListFrame, NodeRow, RectsFrame, SpansFrame } from "./frame.ts";
@@ -146,6 +152,10 @@ export interface Api {
   openInEditor(node: NodeId, line: number | null, column: number | null): Promise<void>;
   /** All symbols of a file as a node list (#138); see `symbolRowsOf`. */
   listSymbols(file: NodeId): Promise<NodeListFrame>;
+  /** The overview with nothing selected: the repository's Shape facts (#139). */
+  getRepoOverview(): Promise<Overview>;
+  /** The files below a container ranked for `lens` (#139); see `rankedRowsOf`. */
+  listRankedFiles(container: NodeId, lens: LensId): Promise<NodeListFrame>;
   readFile(node: NodeId): Promise<FileFrame>;
   openFile(node: NodeId): Promise<FileFrame>;
   /** Highlight spans for the file (#140); `meta.skipped` says why there are none. */
@@ -200,6 +210,8 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     getOverview: async (node) => (await backend).getOverview(node),
     openInEditor: async (node, line, column) => (await backend).openInEditor(node, line, column),
     listSymbols: async (file) => (await backend).listSymbols(file),
+    getRepoOverview: async () => (await backend).getRepoOverview(),
+    listRankedFiles: async (container, lens) => (await backend).listRankedFiles(container, lens),
     flyTo: async (target) => (await backend).flyTo(target),
     jumpToLevel: async (level) => (await backend).jumpToLevel(level),
     goUp: async () => (await backend).goUp(),
@@ -251,6 +263,8 @@ export const api: Api = createApi({
   getOverview: async (node) => (await backend()).getOverview(node),
   openInEditor: async (node, line, column) => (await backend()).openInEditor(node, line, column),
   listSymbols: async (file) => (await backend()).listSymbols(file),
+  getRepoOverview: async () => (await backend()).getRepoOverview(),
+  listRankedFiles: async (container, lens) => (await backend()).listRankedFiles(container, lens),
   flyTo: async (target) => (await backend()).flyTo(target),
   jumpToLevel: async (level) => (await backend()).jumpToLevel(level),
   goUp: async () => (await backend()).goUp(),

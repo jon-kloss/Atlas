@@ -6,15 +6,33 @@ use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
 #[command(name = "atlas", version, about = "Atlas: a city map of your code")]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct Cli {
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
+    /// Open the app on this folder (default: the current folder). A folder
+    /// named like a subcommand is written `./index`.
+    pub path: Option<PathBuf>,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
     /// Build or refresh a repository's index without opening a window
     Index(IndexArgs),
+    /// Report what Atlas can see on this machine
+    Doctor(DoctorArgs),
+}
+
+#[derive(clap::Args, Debug)]
+pub struct DoctorArgs {
+    /// The repository whose index to report on (default: the current folder)
+    pub path: Option<PathBuf>,
+    /// Print one JSON object instead of text
+    #[arg(long)]
+    pub json: bool,
+    /// Cache folder root instead of the OS cache folder
+    #[arg(long, value_name = "DIR", env = "ATLAS_CACHE_DIR")]
+    pub cache_dir: Option<PathBuf>,
 }
 
 #[derive(clap::Args, Debug)]
@@ -33,6 +51,11 @@ pub struct IndexArgs {
     /// List files with parse problems
     #[arg(long)]
     pub problems: bool,
+    /// Also resolve references into edges (the resolve stage); the dump and
+    /// golden snapshots then cover edges and their sites. Without it, the
+    /// edges of an earlier `--links` run are removed
+    #[arg(long)]
+    pub links: bool,
     /// Write the deterministic text dump of the graph to this file
     #[arg(long, value_name = "FILE")]
     pub dump: Option<PathBuf>,
