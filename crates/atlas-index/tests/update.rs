@@ -17,9 +17,27 @@ use std::time::{Duration, Instant};
 use atlas_core::{MetricKey, NodeId, NodeKind, RepoPath};
 use atlas_graph::{Graph, Load, Store};
 use atlas_index::{
-    GraphChange, IndexEvent, IndexOptions, IndexSession, SessionOptions, dump_string, index_cold,
+    GraphChange, IndexEvent, IndexOptions, IndexSession, LinkOptions, SessionOptions, dump_string,
+    index_cold, index_links,
 };
 use atlas_walk::ChangeBatch;
+
+thread_local! {
+    /// The scenarios below run a second time with links on (story #306):
+    /// sessions keep edges current and every reference is a cold index
+    /// followed by the resolve stage.
+    static LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn links_on() -> bool {
+    LINKS.with(|l| l.get())
+}
+
+/// Run `f` with links on.
+fn with_links(f: fn()) {
+    LINKS.with(|l| l.set(true));
+    f();
+}
 
 const T0: i64 = 1_700_000_000;
 const DAY: i64 = 86_400;
@@ -144,15 +162,53 @@ fn open(r: &Repo) -> IndexSession {
         threads: 2,
         cache_root: Some(r.cache.clone()),
         watch: false,
+        links: links_on(),
         ..SessionOptions::new(&r.root)
     };
     let s = IndexSession::open(&opts, Box::new(|_| {})).expect("open");
     s.wait_for_history();
+    s.wait_for_links();
     s
 }
 
+/// The dump, and with links on the name index too (the dump leaves it out).
+fn full_dump(st: &Store) -> String {
+    let mut d = dump_string(st).unwrap();
+    if links_on() {
+        let mut q = st
+            .raw_connection()
+            .prepare("SELECT name, file FROM ref_name ORDER BY name, file")
+            .unwrap();
+        let rows = q
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+            .unwrap();
+        for r in rows {
+            let (n, f) = r.unwrap();
+            d.push_str(&format!("ref_name {n:x} {f:x}\n"));
+        }
+    }
+    d
+}
+
+/// A cold index into `store`, then with links on the resolve stage.
+fn cold_into(store: &mut Store, root: &Path) {
+    let opts = IndexOptions {
+        threads: 2,
+        refs: links_on(),
+        ..IndexOptions::new(root)
+    };
+    index_cold(&opts, store, &|_| {}, &AtomicBool::new(false)).unwrap();
+    if links_on() {
+        let lo = LinkOptions {
+            threads: 2,
+            ..LinkOptions::new()
+        };
+        index_links(&lo, store, &|_| {}, &AtomicBool::new(false)).unwrap();
+    }
+}
+
 fn session_dump(s: &IndexSession) -> String {
-    s.with_store(|st| dump_string(st).unwrap()).unwrap()
+    s.with_store(full_dump).unwrap()
 }
 
 /// A copy of the session's store as it is now.
@@ -172,12 +228,8 @@ fn snapshot(s: &IndexSession, dir: &Path) -> PathBuf {
 
 fn cold_dump_from(snap: &Path, root: &Path) -> String {
     let mut store = Store::open(snap).unwrap();
-    let opts = IndexOptions {
-        threads: 2,
-        ..IndexOptions::new(root)
-    };
-    index_cold(&opts, &mut store, &|_| {}, &AtomicBool::new(false)).unwrap();
-    dump_string(&store).unwrap()
+    cold_into(&mut store, root);
+    full_dump(&store)
 }
 
 fn assert_same(got: &str, want: &str, what: &str) {
@@ -229,10 +281,42 @@ fn assert_graph_matches_store(s: &IndexSession) {
             .collect()
     };
     let fresh = s
-        .with_store(|st| Graph::load(st, Load::Structure).unwrap())
+        .with_store(|st| {
+            let mut g = Graph::load(st, Load::Structure).unwrap();
+            if links_on() {
+                g.load_edges(st).unwrap();
+            }
+            g
+        })
         .unwrap();
     let live = s.graph().read().unwrap();
     assert_eq!(summary(&live), summary(&fresh), "in-memory graph");
+    if links_on() {
+        assert_eq!(edges_of(&live), edges_of(&fresh), "in-memory edges");
+        assert!(edges_of(&live).len() == edges_of(&fresh).len());
+    }
+}
+
+type EdgeKey = (NodeId, NodeId, u8, u8, u32);
+
+/// Every edge of the in-memory graph between live nodes, by id.
+fn edges_of(g: &Graph) -> BTreeSet<EdgeKey> {
+    let mut out = BTreeSet::new();
+    for n in g.nodes().filter(|&n| g.is_live(n)) {
+        for i in g.out.row(n) {
+            let d = g.out.target[i];
+            if g.is_live(d) {
+                out.insert((
+                    g.id(n),
+                    g.id(d),
+                    g.out.kind[i].value(),
+                    g.out.confidence[i].value(),
+                    g.out.count[i],
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// Apply `batch`, wait for history, and compare with the cold index run
@@ -241,6 +325,7 @@ fn step(s: &mut IndexSession, r: &Repo, batch: ChangeBatch, what: &str) -> Graph
     let snap = snapshot(s, &r.scratch);
     let change = s.apply_batch(batch).expect(what);
     s.wait_for_history();
+    s.wait_for_links();
     let want = cold_dump_from(&snap, &r.root);
     assert_same(&session_dump(s), &want, what);
     assert_graph_matches_store(s);
@@ -252,14 +337,10 @@ fn step(s: &mut IndexSession, r: &Repo, batch: ChangeBatch, what: &str) -> Graph
 fn step_fresh(s: &mut IndexSession, r: &Repo, batch: ChangeBatch, what: &str) -> GraphChange {
     let c = step(s, r, batch, what);
     let mut empty = Store::in_memory().unwrap();
-    let opts = IndexOptions {
-        threads: 2,
-        ..IndexOptions::new(&r.root)
-    };
-    index_cold(&opts, &mut empty, &|_| {}, &AtomicBool::new(false)).unwrap();
+    cold_into(&mut empty, &r.root);
     assert_same(
         &session_dump(s),
-        &dump_string(&empty).unwrap(),
+        &full_dump(&empty),
         &format!("{what} (empty store)"),
     );
     c
@@ -331,7 +412,7 @@ fn saving_one_file_rewrites_only_that_file() {
     let new_syms = symbol_ids(&s, lib);
     let bound = 1 + 12 + 2 * (lib_syms.len() + new_syms.len()) as u64 + 2;
     assert!(
-        st.rows_changed <= bound,
+        links_on() || st.rows_changed <= bound,
         "{} rows changed, bound {bound}",
         st.rows_changed
     );
@@ -769,6 +850,28 @@ const BODIES: &[&str] = &[
     "def f():\n    pass\n",
 ];
 
+/// Bodies with references between files, for the random edits with links
+/// on: calls, imports, a module declaration, a base class.
+const LINK_BODIES: &[&str] = &[
+    "pub fn a() {}\n",
+    "pub fn a() { b(); }\npub fn b() {}\n",
+    "pub struct S;\nimpl S {\n    pub fn m(&self) { a(); }\n}\n",
+    "use crate::util::one;\npub fn b() -> u32 { one() }\n",
+    "mod c1;\npub fn one() -> u32 { two() }\n",
+    "pub fn two() -> u32 { 2 }\npub fn helper() { S.m(); }\n",
+    "pub fn broken( {\n",
+    "",
+    "def f():\n    pass\n",
+    "from main import run\n\ndef f():\n    return run()\n",
+    "class Base:\n    def go(self):\n        pass\n\nclass Sub(Base):\n    def x(self):\n        self.go()\n",
+    "import c1\n\ndef run():\n    return c1.f()\n",
+    "export function start(): void { helper(); }\n",
+];
+
+fn bodies() -> &'static [&'static str] {
+    if links_on() { LINK_BODIES } else { BODIES }
+}
+
 /// One random edit; returns the batch a watcher would report. Without
 /// `renames`, files are only written, created and deleted.
 fn random_edit(rng: &mut Rng, root: &Path, renames: bool) -> ChangeBatch {
@@ -783,7 +886,7 @@ fn random_edit(rng: &mut Rng, root: &Path, renames: bool) -> ChangeBatch {
     match rng.below(6) {
         0 | 1 if !files.is_empty() => {
             let f = &files[rng.below(files.len())];
-            put(root, f, BODIES[rng.below(BODIES.len())]);
+            put(root, f, bodies()[rng.below(bodies().len())]);
             b.changed.push(rp(f));
         }
         2 if !files.is_empty() => {
@@ -820,7 +923,7 @@ fn random_edit(rng: &mut Rng, root: &Path, renames: bool) -> ChangeBatch {
                 rng.below(50),
                 exts[rng.below(exts.len())]
             );
-            put(root, &to, BODIES[rng.below(BODIES.len())]);
+            put(root, &to, bodies()[rng.below(bodies().len())]);
             b.changed.push(rp(&to));
         }
     }
@@ -1129,4 +1232,77 @@ fn a_snapshot_keeps_its_graph_while_updates_go_on() {
         "nothing changed"
     );
     s.shutdown();
+}
+
+// The scenarios above with links on (story #306): each step also checks the
+// edges, sites and name index against the resolve stage run cold, and the
+// in-memory edges against a fresh load.
+
+#[test]
+fn links_opening_an_indexed_repository_changes_nothing() {
+    with_links(opening_an_indexed_repository_changes_nothing);
+}
+
+#[test]
+fn links_saving_one_file_rewrites_only_that_file() {
+    with_links(saving_one_file_rewrites_only_that_file);
+}
+
+#[test]
+fn links_create_delete_rename_and_folder_rename_match_the_cold_index() {
+    with_links(create_delete_rename_and_folder_rename_match_the_cold_index);
+}
+
+#[test]
+fn links_rename_by_git_mv_keeps_the_id() {
+    with_links(rename_by_git_mv_keeps_the_id);
+}
+
+#[test]
+fn links_rule_file_edits_match_the_cold_index() {
+    with_links(rule_file_edits_match_the_cold_index);
+}
+
+#[test]
+fn links_an_editor_save_in_two_batches_ends_right() {
+    with_links(an_editor_save_in_two_batches_ends_right);
+}
+
+#[cfg(unix)]
+#[test]
+fn links_a_change_behind_a_symlink_walks_everything() {
+    with_links(a_change_behind_a_symlink_walks_everything);
+}
+
+#[test]
+fn links_branch_switch_and_back_matches_and_reparses_nothing_the_second_time() {
+    with_links(branch_switch_and_back_matches_and_reparses_nothing_the_second_time);
+}
+
+#[test]
+fn links_edits_adds_and_deletes_equal_a_cold_index_into_an_empty_store() {
+    with_links(edits_adds_and_deletes_equal_a_cold_index_into_an_empty_store);
+}
+
+#[test]
+fn links_a_second_head_change_supersedes_the_first_history_walk() {
+    with_links(a_second_head_change_supersedes_the_first_history_walk);
+}
+
+#[test]
+fn links_random_edits_match_the_cold_index() {
+    with_links(random_edits_match_the_cold_index);
+}
+
+/// Ten minutes of random edits with links on (`ATLAS_RANDOM_SECS` to
+/// change).
+#[test]
+#[ignore]
+fn links_random_edits_ten_minutes() {
+    with_links(random_edits_ten_minutes);
+}
+
+#[test]
+fn links_the_golden_fixture_repository_follows_edits() {
+    with_links(the_golden_fixture_repository_follows_edits);
 }

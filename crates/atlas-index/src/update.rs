@@ -86,6 +86,8 @@ pub(crate) struct Outcome {
     pub stats: UpdateStats,
     /// `HEAD` moved: first-commit times must be read again.
     pub head_moved: bool,
+    /// What re-resolution wrote, when links are kept (story #306).
+    pub links: Option<crate::links_update::LinkOutcome>,
 }
 
 /// The incremental state of one repository: the listing as last written,
@@ -126,6 +128,9 @@ pub(crate) struct Updater {
     /// An update failed after it changed this state: read it again from
     /// the store before the next one.
     stale: bool,
+    /// Keep edges current (story #306): parse with references and
+    /// re-resolve in each update's transaction.
+    pub(crate) link_state: Option<crate::links_update::LinkState>,
 }
 
 fn store_err(e: impl std::fmt::Display) -> AtlasError {
@@ -270,6 +275,7 @@ impl Updater {
             history_for: None,
             container_ids: std::cell::OnceCell::new(),
             stale: false,
+            link_state: None,
         })
     }
 
@@ -497,6 +503,9 @@ impl Updater {
             }
             Err(e) => {
                 self.stale = true;
+                if let Some(l) = &mut self.link_state {
+                    l.invalidate();
+                }
                 Err(e)
             }
         }
@@ -674,6 +683,8 @@ impl Updater {
         let mut gone_symbol_ids: Vec<NodeId> = Vec::new();
         let mut symbols_changed: Vec<NodeId> = Vec::new();
         let mut to_parse: Vec<(usize, NodeRow)> = Vec::new();
+        // Parses with references, for re-resolution (story #306).
+        let mut parses: HashMap<NodeId, FileParse> = HashMap::new();
         for (k, &i) in dirty.iter().enumerate() {
             let f = &files[i];
             let id = ids[i];
@@ -730,11 +741,16 @@ impl Updater {
             let (root, max_parse, queries, cache) =
                 (&self.root, self.max_parse, &self.queries, cache.as_ref());
             let files = &files;
+            let refs = self.link_state.is_some();
             self.pool.install(|| {
                 to_parse
                     .par_iter()
                     .map_init(
-                        || ThreadCtx::new(queries),
+                        || {
+                            let mut ctx = ThreadCtx::new(queries);
+                            ctx.refs = refs;
+                            ctx
+                        },
                         |ctx, (i, _)| parse_one(root, max_parse, queries, cache, ctx, &files[*i]),
                     )
                     .collect()
@@ -816,6 +832,9 @@ impl Updater {
                             drop_symbols: known && !unchanged,
                         },
                     ));
+                    if self.link_state.is_some() {
+                        parses.insert(id, fp);
+                    }
                 }
             }
         }
@@ -898,9 +917,34 @@ impl Updater {
         let (new_entries, hit_keys) = cache.as_ref().map(StoreCache::drain).unwrap_or_default();
         let now = now_secs();
         let file_rows: Vec<NodeRow> = writes.iter().map(|(_, w)| w.row.clone()).collect();
+        let mut link_plan = match self.link_state.as_mut() {
+            Some(l) => Some(
+                l.plan(
+                    store,
+                    crate::links_update::Touched {
+                        written: writes
+                            .iter()
+                            .map(|(_, w)| crate::links_update::WrittenFile {
+                                row: &w.row,
+                                symbols: w.symbols.as_deref(),
+                                drop_symbols: w.drop_symbols,
+                                parse: parses.get(&w.row.id),
+                            })
+                            .collect(),
+                        removed: &removed_files,
+                        containers_changed: !container_upserts.is_empty()
+                            || !container_removed.is_empty(),
+                    },
+                )?,
+            ),
+            None => None,
+        };
         let before = store.raw_connection().total_changes();
         store.write(|tx| {
             flush(tx, &new_entries, &hit_keys, now)?;
+            if let Some(p) = &mut link_plan {
+                p.write(tx)?;
+            }
             tx.delete_nodes(&removed_files)?;
             tx.delete_nodes(&container_removed)?;
             for (_, w) in &writes {
@@ -1028,11 +1072,14 @@ impl Updater {
             self.links = self.find_links();
         }
         stats.ms = ms(started);
+        let links =
+            link_plan.map(|p| p.outcome(self.link_state.as_ref().map_or(0, |l| l.pending_work())));
         Ok(Outcome {
             change,
             graph: gc,
             stats,
             head_moved: false,
+            links,
         })
     }
 

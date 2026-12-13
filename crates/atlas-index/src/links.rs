@@ -69,7 +69,7 @@ use crate::nodes::{known_keys, parsed_keys};
 const MAX_READ_BYTES: u64 = 64 << 20;
 
 /// Flags of a file the parse stage did not read.
-const UNPARSED: NodeFlags = NodeFlags(
+pub(crate) const UNPARSED: NodeFlags = NodeFlags(
     NodeFlags::NOT_PARSED.0
         | NodeFlags::GENERATED.0
         | NodeFlags::VENDORED.0
@@ -246,29 +246,29 @@ fn db(e: impl std::fmt::Display) -> AtlasError {
 }
 
 /// One file row, as the stage needs it.
-struct FileRow {
-    id: NodeId,
-    path: RepoPath,
-    lang: Lang,
-    flags: NodeFlags,
-    unit: Option<NodeId>,
-    hash: Option<[u8; 32]>,
+pub(crate) struct FileRow {
+    pub(crate) id: NodeId,
+    pub(crate) path: RepoPath,
+    pub(crate) lang: Lang,
+    pub(crate) flags: NodeFlags,
+    pub(crate) unit: Option<NodeId>,
+    pub(crate) hash: Option<[u8; 32]>,
 }
 
 /// What pass 1 keeps of a file.
 #[derive(Default)]
-struct Held {
-    symbols: Vec<SymbolIn>,
+pub(crate) struct Held {
+    pub(crate) symbols: Vec<SymbolIn>,
     /// Imports and `Inherit` references only (what [`Registry::prepare`]
     /// may read of every file, see [`kept_for_prepare`]); the rest is read
     /// again in pass 2.
-    refs: FileRefs,
+    pub(crate) refs: FileRefs,
     /// Pass 2 reads this file's references.
-    resolve: bool,
-    stale: bool,
+    pub(crate) resolve: bool,
+    pub(crate) stale: bool,
     /// The parse has symbols the store does not (the store is older than
     /// the extractor): no references.
-    unmatched: bool,
+    pub(crate) unmatched: bool,
 }
 
 /// The parse cache entry key of a file, with references.
@@ -282,24 +282,24 @@ fn key_of(f: &FileRow, q: &Queries) -> Option<CacheKey> {
 }
 
 /// Whether the parse stage read `f` and the language extracts references.
-fn has_refs(f: &FileRow, q: &Queries) -> bool {
+pub(crate) fn has_refs(f: &FileRow, q: &Queries) -> bool {
     f.hash.is_some()
         && f.flags.bits() & UNPARSED.bits() == 0
         && q.extracts_refs(f.lang)
         && q.fingerprint_with_refs(f.lang) != 0
 }
 
-struct Reader<'a> {
-    root: &'a Path,
-    queries: &'a Queries,
-    cache: Option<&'a StoreCache>,
+pub(crate) struct Reader<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) queries: &'a Queries,
+    pub(crate) cache: Option<&'a StoreCache>,
 }
 
 impl Reader<'_> {
     /// The file's parse with references, from the cache or parsed again;
     /// `None` when its bytes no longer match the stored hash. The flag is
     /// true for a cache hit.
-    fn load(&self, ctx: &mut ThreadCtx<'_>, f: &FileRow) -> Option<(FileParse, bool)> {
+    pub(crate) fn load(&self, ctx: &mut ThreadCtx<'_>, f: &FileRow) -> Option<(FileParse, bool)> {
         let key = key_of(f, self.queries)?;
         if let Some(fp) = self.cache.and_then(|c| c.get(&key)) {
             return Some((fp, true));
@@ -334,7 +334,11 @@ fn read_file(path: &Path) -> Option<Vec<u8>> {
 /// Symbols of a parse with their stored ids, in the parse's order, or
 /// `None` when a parsed symbol has no stored row (the store is older than
 /// the parse).
-fn symbols_from_parse(lang: Lang, fp: &FileParse, stored: &mut [NodeRow]) -> Option<Vec<SymbolIn>> {
+pub(crate) fn symbols_from_parse(
+    lang: Lang,
+    fp: &FileParse,
+    stored: &mut [NodeRow],
+) -> Option<Vec<SymbolIn>> {
     let known: HashMap<SymbolKey<'_>, NodeId> = known_keys(stored)
         .into_iter()
         .map(|(id, k)| (k, id))
@@ -360,7 +364,7 @@ fn symbols_from_parse(lang: Lang, fp: &FileParse, stored: &mut [NodeRow]) -> Opt
 
 /// Symbols from the stored rows alone, in source order: for files whose
 /// references are not read.
-fn symbols_from_rows(lang: Lang, mut stored: Vec<NodeRow>) -> Vec<SymbolIn> {
+pub(crate) fn symbols_from_rows(lang: Lang, mut stored: Vec<NodeRow>) -> Vec<SymbolIn> {
     stored.sort_by(|a, b| {
         (a.start_line, std::cmp::Reverse(a.end_line), a.id).cmp(&(
             b.start_line,
@@ -396,7 +400,7 @@ fn symbols_from_rows(lang: Lang, mut stored: Vec<NodeRow>) -> Vec<SymbolIn> {
 /// Manifest file names in the order the walk prefers them for one folder
 /// (`atlas_walk::units`, `ManifestKind` order). The store keeps no manifest
 /// column, so a unit's manifest is the first of these present in its folder.
-fn manifest_rank(name: &[u8]) -> Option<u8> {
+pub(crate) fn manifest_rank(name: &[u8]) -> Option<u8> {
     let ends = |ext: &[u8]| {
         name.len() > ext.len() && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
     };
@@ -417,12 +421,12 @@ fn manifest_rank(name: &[u8]) -> Option<u8> {
 }
 
 /// Units with their manifest names.
-struct Units {
-    rows: Vec<(NodeId, RepoPath, String, String)>,
+pub(crate) struct Units {
+    pub(crate) rows: Vec<(NodeId, RepoPath, String, String)>,
 }
 
 impl Units {
-    fn as_input(&self) -> Vec<UnitIn<'_>> {
+    pub(crate) fn as_input(&self) -> Vec<UnitIn<'_>> {
         self.rows
             .iter()
             .map(|(id, root, manifest, name)| UnitIn {
@@ -436,7 +440,7 @@ impl Units {
 }
 
 /// File rows with their unit, units with their manifest.
-fn load_rows(store: &Store) -> Result<(Vec<FileRow>, Units)> {
+pub(crate) fn load_rows(store: &Store) -> Result<(Vec<FileRow>, Units)> {
     let mut parent: HashMap<NodeId, (Option<NodeId>, NodeKind)> = HashMap::new();
     let mut units = Vec::new();
     store.for_each_node(&[NodeKind::Unit, NodeKind::Module], |n| {
@@ -510,7 +514,7 @@ fn load_rows(store: &Store) -> Result<(Vec<FileRow>, Units)> {
 }
 
 /// Delete the edges, sites and names `files` own, in one transaction.
-fn drop_rows_of(store: &mut Store, files: &[NodeId]) -> Result<()> {
+pub(crate) fn drop_rows_of(store: &mut Store, files: &[NodeId]) -> Result<()> {
     if files.is_empty() {
         return Ok(());
     }
@@ -538,7 +542,7 @@ pub fn clear_links(store: &mut Store) -> Result<u64> {
 }
 
 /// Ids of files that own rows in `table` (`edge_site` or `ref_name`).
-fn owners(store: &Store, table: &str) -> Result<Vec<NodeId>> {
+pub(crate) fn owners(store: &Store, table: &str) -> Result<Vec<NodeId>> {
     let mut st = store
         .raw_connection()
         .prepare(&format!("SELECT DISTINCT file FROM {table} ORDER BY file"))
@@ -549,7 +553,10 @@ fn owners(store: &Store, table: &str) -> Result<Vec<NodeId>> {
 
 /// The rows `file` owns now: edges, sites and names (sorted as
 /// [`FileEdges`] sorts them, names ascending as `i64`).
-fn stored_rows(store: &Store, file: NodeId) -> Result<(Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>)> {
+pub(crate) fn stored_rows(
+    store: &Store,
+    file: NodeId,
+) -> Result<(Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>)> {
     let c = store.raw_connection();
     let f = file.as_i64();
     let mut st = c
@@ -633,7 +640,7 @@ fn stored_rows(store: &Store, file: NodeId) -> Result<(Vec<EdgeRow>, Vec<SiteRow
 
 /// The name index keys of a file: each reference's name and each imported
 /// name (not its alias), distinct, ascending as `i64`.
-fn ref_names(refs: &FileRefs) -> Vec<i64> {
+pub(crate) fn ref_names(refs: &FileRefs) -> Vec<i64> {
     let mut v: Vec<i64> = refs
         .refs
         .iter()
@@ -661,7 +668,7 @@ struct Resolved {
     lost: bool,
 }
 
-fn rows_of(fe: FileEdges) -> (Vec<EdgeRow>, Vec<SiteRow>, ResolveStats) {
+pub(crate) fn rows_of(fe: FileEdges) -> (Vec<EdgeRow>, Vec<SiteRow>, ResolveStats) {
     let edges = fe
         .edges
         .iter()
@@ -958,7 +965,7 @@ fn run(
 /// import and every `Inherit` reference (`impl Trait for T`, base classes),
 /// which language resolvers read for all files in `prepare`. Calls and type
 /// uses are read again per batch.
-fn kept_for_prepare(mut refs: FileRefs) -> FileRefs {
+pub(crate) fn kept_for_prepare(mut refs: FileRefs) -> FileRefs {
     refs.refs.retain(|r| r.kind == atlas_core::RefKind::Inherit);
     refs.refs.shrink_to_fit();
     refs
@@ -971,7 +978,7 @@ const MANIFEST_NAMES: [&[u8]; 3] = [b"Cargo.toml", b"package.json", b"pyproject.
 /// Whether the language resolvers read a file of this name: one of
 /// [`MANIFEST_NAMES`], or a TypeScript or JavaScript project file
 /// (`tsconfig*.json`, `jsconfig*.json`: `tsconfig.json`, `tsconfig.base.json`).
-fn is_manifest_name(name: &[u8]) -> bool {
+pub(crate) fn is_manifest_name(name: &[u8]) -> bool {
     MANIFEST_NAMES.contains(&name)
         || ((name.starts_with(b"tsconfig") || name.starts_with(b"jsconfig"))
             && name.ends_with(b".json"))
@@ -982,7 +989,7 @@ const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 
 /// The text of every stored manifest file the language resolvers read
 /// ([`Manifests`]); files that cannot be read or are not UTF-8 are left out.
-fn read_manifests(root: &Path, files: &[FileRow]) -> Manifests {
+pub(crate) fn read_manifests(root: &Path, files: &[FileRow]) -> Manifests {
     files
         .iter()
         .filter(|f| {

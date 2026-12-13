@@ -18,8 +18,8 @@ use atlas_parse::{CacheKey, FileParse, ParseCache};
 /// the node data (SDD is silent: assumption of story #80).
 pub const MAX_IDLE_SECS: i64 = 30 * 24 * 60 * 60;
 
-type Queued = Vec<(CacheKey, Vec<u8>)>;
-type HitKeys = Vec<([u8; 32], Lang)>;
+pub(crate) type Queued = Vec<(CacheKey, Vec<u8>)>;
+pub(crate) type HitKeys = Vec<([u8; 32], Lang)>;
 
 pub(crate) struct StoreCache {
     reader: Option<Mutex<Store>>,

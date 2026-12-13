@@ -1,0 +1,737 @@
+//! Incremental re-resolution (story #306): which files a save re-resolves,
+//! edges into removed nodes, the background pass for wide changes, the
+//! listener, and timing (ignored). Every step is also checked against the
+//! cold index followed by the resolve stage, run on a copy of the store
+//! taken before the step; `tests/update.rs` runs its scenarios with links on.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use atlas_core::{NodeId, NodeKind, RepoPath};
+use atlas_graph::{Graph, Load, Store};
+use atlas_index::{
+    IndexOptions, IndexSession, LinkChange, LinkOptions, REFERRERS_NOW, SessionOptions,
+    dump_string, index_cold, index_links,
+};
+use atlas_walk::ChangeBatch;
+
+fn put(root: &Path, rel: &str, body: &str) {
+    let p = root.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, body).unwrap();
+}
+
+fn rp(s: &str) -> RepoPath {
+    RepoPath::from_bytes(s.as_bytes().to_vec()).unwrap()
+}
+
+struct Repo {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    cache: PathBuf,
+    scratch: PathBuf,
+}
+
+fn new_repo() -> Repo {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    let cache = tmp.path().join("cache");
+    let scratch = tmp.path().join("scratch");
+    std::fs::create_dir_all(&scratch).unwrap();
+    Repo {
+        _tmp: tmp,
+        root,
+        cache,
+        scratch,
+    }
+}
+
+/// A Rust crate: `util.rs` defines `helper` and `other`; `users` files call
+/// `helper`, `waiting` files call `assist` (defined nowhere yet), and
+/// `plain` files call neither.
+fn crate_repo(users: usize, waiting: usize, plain: usize) -> Repo {
+    let r = new_repo();
+    put(&r.root, "Cargo.toml", "[package]\nname = \"demo\"\n");
+    let mut lib = String::from("pub mod util;\n");
+    put(
+        &r.root,
+        "src/util.rs",
+        "pub fn helper() -> u32 {\n    1\n}\n\npub fn other() -> u32 {\n    2\n}\n",
+    );
+    for i in 0..users {
+        lib.push_str(&format!("pub mod u{i};\n"));
+        put(
+            &r.root,
+            &format!("src/u{i}.rs"),
+            &format!("use crate::util::helper;\n\npub fn f{i}() -> u32 {{\n    helper()\n}}\n"),
+        );
+    }
+    for i in 0..waiting {
+        lib.push_str(&format!("pub mod w{i};\n"));
+        put(
+            &r.root,
+            &format!("src/w{i}.rs"),
+            &format!("pub fn g{i}() -> u32 {{\n    assist()\n}}\n"),
+        );
+    }
+    for i in 0..plain {
+        lib.push_str(&format!("pub mod p{i};\n"));
+        put(
+            &r.root,
+            &format!("src/p{i}.rs"),
+            &format!("pub fn h{i}() -> u32 {{\n    {i}\n}}\n"),
+        );
+    }
+    put(&r.root, "src/lib.rs", &lib);
+    r
+}
+
+fn open_with(r: &Repo, on_links: Option<atlas_index::LinkListener>) -> IndexSession {
+    let opts = SessionOptions {
+        threads: 2,
+        cache_root: Some(r.cache.clone()),
+        watch: false,
+        links: true,
+        on_links,
+        ..SessionOptions::new(&r.root)
+    };
+    let s = IndexSession::open(&opts, Box::new(|_| {})).expect("open");
+    s.wait_for_history();
+    s.wait_for_links();
+    s
+}
+
+fn open(r: &Repo) -> IndexSession {
+    open_with(r, None)
+}
+
+/// The dump and the name index.
+fn full_dump(st: &Store) -> String {
+    let mut d = dump_string(st).unwrap();
+    let mut q = st
+        .raw_connection()
+        .prepare("SELECT name, file FROM ref_name ORDER BY name, file")
+        .unwrap();
+    let rows = q
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+        .unwrap();
+    for r in rows {
+        let (n, f) = r.unwrap();
+        d.push_str(&format!("ref_name {n:x} {f:x}\n"));
+    }
+    d
+}
+
+fn cold_into(store: &mut Store, root: &Path) {
+    let opts = IndexOptions {
+        threads: 2,
+        refs: true,
+        ..IndexOptions::new(root)
+    };
+    index_cold(&opts, store, &|_| {}, &AtomicBool::new(false)).unwrap();
+    let lo = LinkOptions {
+        threads: 2,
+        ..LinkOptions::new()
+    };
+    index_links(&lo, store, &|_| {}, &AtomicBool::new(false)).unwrap();
+}
+
+fn snapshot(s: &IndexSession, dir: &Path) -> PathBuf {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let p = dir.join(format!("snap-{n}.sqlite"));
+    let text = p.to_string_lossy().into_owned();
+    s.with_store(|st| {
+        st.raw_connection()
+            .execute("VACUUM INTO ?1", [text.as_str()])
+            .unwrap()
+    })
+    .unwrap();
+    p
+}
+
+fn assert_same(got: &str, want: &str, what: &str) {
+    if got != want {
+        let g: BTreeSet<&str> = got.lines().collect();
+        let w: BTreeSet<&str> = want.lines().collect();
+        let mut msg = String::new();
+        for l in w.difference(&g) {
+            msg.push_str(&format!("- {l}\n"));
+        }
+        for l in g.difference(&w) {
+            msg.push_str(&format!("+ {l}\n"));
+        }
+        panic!("{what}: differs from the cold index (- cold, + incremental):\n{msg}");
+    }
+}
+
+type EdgeKey = (NodeId, NodeId, u8, u8, u32);
+
+fn edges_of(g: &Graph) -> BTreeSet<EdgeKey> {
+    let mut out = BTreeSet::new();
+    for n in g.nodes().filter(|&n| g.is_live(n)) {
+        for i in g.out.row(n) {
+            let d = g.out.target[i];
+            if g.is_live(d) {
+                out.insert((
+                    g.id(n),
+                    g.id(d),
+                    g.out.kind[i].value(),
+                    g.out.confidence[i].value(),
+                    g.out.count[i],
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn assert_edges_match_store(s: &IndexSession, what: &str) {
+    let fresh = s
+        .with_store(|st| {
+            let mut g = Graph::load(st, Load::Structure).unwrap();
+            g.load_edges(st).unwrap();
+            g
+        })
+        .unwrap();
+    let live = s.graph().read().unwrap();
+    assert_eq!(edges_of(&live), edges_of(&fresh), "{what}: in-memory edges");
+}
+
+/// Apply `batch`, let the background pass finish, and compare with the
+/// cold index plus resolve stage on the store as it was before.
+fn step(s: &mut IndexSession, r: &Repo, batch: ChangeBatch, what: &str) {
+    let snap = snapshot(s, &r.scratch);
+    s.apply_batch(batch).expect(what);
+    s.wait_for_links();
+    let mut cold = Store::open(&snap).unwrap();
+    cold_into(&mut cold, &r.root);
+    assert_same(&s.with_store(full_dump).unwrap(), &full_dump(&cold), what);
+    assert_edges_match_store(s, what);
+}
+
+fn changed(paths: &[&str]) -> ChangeBatch {
+    ChangeBatch {
+        changed: paths.iter().map(|p| rp(p)).collect(),
+        ..ChangeBatch::default()
+    }
+}
+
+fn file_id(s: &IndexSession, path: &str) -> NodeId {
+    s.with_store(|st| {
+        st.node_by_path(&rp(path), NodeKind::File)
+            .unwrap()
+            .unwrap()
+            .id
+    })
+    .unwrap()
+}
+
+fn ids(s: &IndexSession, paths: &[String]) -> Vec<NodeId> {
+    let mut v: Vec<NodeId> = paths.iter().map(|p| file_id(s, p)).collect();
+    v.sort_unstable();
+    v
+}
+
+/// Ids of every node an edge or a site names, in the store.
+fn named_by_links(s: &IndexSession) -> BTreeSet<NodeId> {
+    s.with_store(|st| {
+        let mut out = BTreeSet::new();
+        st.for_each_edge(|e| {
+            out.insert(e.src);
+            out.insert(e.dst);
+        })
+        .unwrap();
+        st.for_each_site(|x| {
+            out.insert(x.src);
+            out.insert(x.dst);
+            out.insert(x.file);
+        })
+        .unwrap();
+        out
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_body_only_save_re_resolves_that_file_alone() {
+    let r = crate_repo(5, 0, 3);
+    let mut s = open(&r);
+    let util = file_id(&s, "src/util.rs");
+    put(
+        &r.root,
+        "src/util.rs",
+        "pub fn helper() -> u32 {\n    let x = 40;\n    x + 2\n}\n\npub fn other() -> u32 {\n    2\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/util.rs"]), "body");
+    let st = s.last_link_stats();
+    assert_eq!(st.resolved, vec![util], "{st:?}");
+    assert_eq!(st.referrers, 0);
+    assert!(!st.full && st.deferred == 0 && st.pending == 0, "{st:?}");
+}
+
+#[test]
+fn renaming_a_function_re_resolves_exactly_its_referrers() {
+    let r = crate_repo(6, 3, 4);
+    let mut s = open(&r);
+    let util = file_id(&s, "src/util.rs");
+    put(
+        &r.root,
+        "src/util.rs",
+        "pub fn assist() -> u32 {\n    1\n}\n\npub fn other() -> u32 {\n    2\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/util.rs"]), "rename");
+    let st = s.last_link_stats();
+    let mut want: Vec<String> = (0..6).map(|i| format!("src/u{i}.rs")).collect();
+    want.extend((0..3).map(|i| format!("src/w{i}.rs")));
+    let mut want = ids(&s, &want);
+    assert_eq!(st.referrers, want.len() as u64, "{st:?}");
+    want.push(util);
+    want.sort_unstable();
+    assert_eq!(st.resolved, want, "{st:?}");
+    // The waiting files now reach `assist`.
+    let to_util: usize = s
+        .with_store(|st| {
+            st.symbols_of(util)
+                .unwrap()
+                .iter()
+                .map(|x| st.edges_to(x.id).unwrap().len())
+                .sum()
+        })
+        .unwrap();
+    assert_eq!(to_util, 3);
+}
+
+#[test]
+fn deleting_a_file_leaves_no_edge_into_it_at_once() {
+    let r = crate_repo(4, 0, 2);
+    let mut s = open(&r);
+    let util = file_id(&s, "src/util.rs");
+    let syms: Vec<NodeId> = s
+        .with_store(|st| st.symbols_of(util).unwrap().iter().map(|x| x.id).collect())
+        .unwrap();
+    assert!(named_by_links(&s).contains(&util));
+    std::fs::remove_file(r.root.join("src/util.rs")).unwrap();
+    let snap = snapshot(&s, &r.scratch);
+    s.apply_batch(ChangeBatch {
+        removed: vec![rp("src/util.rs")],
+        ..ChangeBatch::default()
+    })
+    .unwrap();
+    // Before any background step.
+    let named = named_by_links(&s);
+    assert!(!named.contains(&util));
+    assert!(syms.iter().all(|x| !named.contains(x)));
+    {
+        let g = s.graph().read().unwrap();
+        assert!(edges_of(&g).iter().all(|e| e.0 != util && e.1 != util));
+    }
+    s.wait_for_links();
+    let mut cold = Store::open(&snap).unwrap();
+    cold_into(&mut cold, &r.root);
+    assert_same(
+        &s.with_store(full_dump).unwrap(),
+        &full_dump(&cold),
+        "delete",
+    );
+    assert_edges_match_store(&s, "delete");
+}
+
+#[test]
+fn a_new_definition_of_a_used_name_turns_likely_edges_into_candidates() {
+    // Python: no import, so the unique-name step answers.
+    let r = new_repo();
+    put(&r.root, "pyproject.toml", "[project]\nname = \"p\"\n");
+    put(&r.root, "a.py", "def shared():\n    return 1\n");
+    put(&r.root, "b.py", "def use():\n    return shared()\n");
+    put(&r.root, "c.py", "def other():\n    return 2\n");
+    let mut s = open(&r);
+    put(&r.root, "d.py", "def shared():\n    return 3\n");
+    step(&mut s, &r, changed(&["d.py"]), "second definition");
+    let b = file_id(&s, "b.py");
+    assert!(s.last_link_stats().resolved.contains(&b));
+    std::fs::remove_file(r.root.join("d.py")).unwrap();
+    step(
+        &mut s,
+        &r,
+        ChangeBatch {
+            removed: vec![rp("d.py")],
+            ..ChangeBatch::default()
+        },
+        "back to one",
+    );
+}
+
+#[test]
+fn a_wide_rename_defers_referrers_and_drops_dead_edges_at_once() {
+    let n = REFERRERS_NOW + 30;
+    let r = crate_repo(n, 0, 2);
+    let mut s = open(&r);
+    let util = file_id(&s, "src/util.rs");
+    let helper = s
+        .with_store(|st| {
+            st.symbols_of(util)
+                .unwrap()
+                .into_iter()
+                .find(|x| x.name == "helper")
+                .unwrap()
+                .id
+        })
+        .unwrap();
+    assert_eq!(
+        s.with_store(|st| st.edges_to(helper).unwrap().len())
+            .unwrap(),
+        n
+    );
+    put(
+        &r.root,
+        "src/util.rs",
+        "pub fn assist() -> u32 {\n    1\n}\n\npub fn other() -> u32 {\n    2\n}\n",
+    );
+    let snap = snapshot(&s, &r.scratch);
+    s.apply_batch(changed(&["src/util.rs"])).unwrap();
+    let st = s.last_link_stats();
+    assert_eq!(st.resolved, vec![util], "{st:?}");
+    assert_eq!(st.deferred, n as u64, "{st:?}");
+    assert!(st.killed >= n as u64, "{st:?}");
+    // The edges into the removed symbol are gone already.
+    assert!(!named_by_links(&s).contains(&helper));
+    s.wait_for_links();
+    let bg = s.last_background_link_stats();
+    assert!(bg.background && bg.pending == 0, "{bg:?}");
+    let mut cold = Store::open(&snap).unwrap();
+    cold_into(&mut cold, &r.root);
+    assert_same(&s.with_store(full_dump).unwrap(), &full_dump(&cold), "wide");
+    assert_edges_match_store(&s, "wide");
+}
+
+#[test]
+fn listeners_hear_which_files_changed() {
+    let heard: Arc<Mutex<Vec<LinkChange>>> = Arc::default();
+    let h = Arc::clone(&heard);
+    let r = crate_repo(3, 1, 1);
+    let mut s = open_with(
+        &r,
+        Some(Arc::new(move |c: &LinkChange| {
+            h.lock().unwrap().push(c.clone())
+        })),
+    );
+    heard.lock().unwrap().clear();
+    put(
+        &r.root,
+        "src/util.rs",
+        "pub fn assist() -> u32 {\n    1\n}\n\npub fn other() -> u32 {\n    2\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/util.rs"]), "rename");
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].stats, s.last_link_stats());
+    let files: BTreeSet<NodeId> = heard[0].files.iter().copied().collect();
+    for p in ["src/util.rs", "src/u0.rs", "src/u2.rs", "src/w0.rs"] {
+        assert!(files.contains(&file_id(&s, p)), "{p}");
+    }
+    assert!(!files.contains(&file_id(&s, "src/p0.rs")));
+    assert!(heard[0].files.windows(2).all(|w| w[0] < w[1]));
+}
+
+#[test]
+fn a_manifest_edit_relinks_in_the_background() {
+    let r = crate_repo(3, 0, 1);
+    let mut s = open(&r);
+    put(&r.root, "Cargo.toml", "[package]\nname = \"renamed\"\n");
+    step(&mut s, &r, changed(&["Cargo.toml"]), "manifest");
+    // The update queued a relink, which the background pass did.
+    assert!(s.last_link_stats().full);
+    let bg = s.last_background_link_stats();
+    assert!(bg.background && bg.reloaded && bg.pending == 0, "{bg:?}");
+    put(
+        &r.root,
+        "src/extra/mod.rs",
+        "pub fn e() -> u32 { crate::util::helper() }\n",
+    );
+    step(&mut s, &r, changed(&["src/extra/mod.rs"]), "new folder");
+}
+
+#[test]
+fn links_off_writes_no_links_and_keeps_no_edges_in_memory() {
+    let r = crate_repo(2, 0, 0);
+    let opts = SessionOptions {
+        threads: 2,
+        cache_root: Some(r.cache.clone()),
+        watch: false,
+        ..SessionOptions::new(&r.root)
+    };
+    let mut s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    s.wait_for_links();
+    put(&r.root, "src/util.rs", "pub fn assist() {}\n");
+    s.apply_batch(changed(&["src/util.rs"])).unwrap();
+    assert!(named_by_links(&s).is_empty());
+    assert!(edges_of(&s.graph().read().unwrap()).is_empty());
+    assert_eq!(s.last_link_stats(), Default::default());
+}
+
+// Timing (story #306): run with
+// `cargo test --release -p atlas-index --test links_update -- --ignored --nocapture`.
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return f64::NAN;
+    }
+    let i = ((sorted.len() - 1) as f64 * p).round() as usize;
+    sorted[i]
+}
+
+/// `files` Rust files in 100 modules of a crate. Each file defines four
+/// functions and a struct, imports two functions from files in other
+/// modules and calls them; file 0 of module 0 also defines `wide`, which
+/// `wide_users` files call.
+fn synthetic_repo(files: usize, wide_users: usize) -> Repo {
+    let r = new_repo();
+    let mods = 100.min(files.max(1));
+    put(&r.root, "Cargo.toml", "[package]\nname = \"synth\"\n");
+    let mut lib = String::new();
+    let mut mod_files: Vec<String> = vec![String::new(); mods];
+    for i in 0..files {
+        let m = i % mods;
+        mod_files[m].push_str(&format!("pub mod f{i};\n"));
+        let a = (i * 7 + 13) % files;
+        let b = (i * 31 + 101) % files;
+        let mut body = format!(
+            "use crate::m{}::f{a}::fa{a};\nuse crate::m{}::f{b}::fb{b};\n\n",
+            a % mods,
+            b % mods
+        );
+        if i < wide_users && i != 0 {
+            body.push_str("use crate::m0::f0::wide;\n");
+        }
+        for (k, name) in ["fa", "fb", "fc", "fd"].iter().enumerate() {
+            body.push_str(&format!(
+                "pub fn {name}{i}(x: u32) -> u32 {{\n    let y = x + {k};\n    y * 2\n}}\n\n"
+            ));
+        }
+        body.push_str(&format!(
+            "pub struct S{i} {{\n    pub v: u32,\n}}\n\npub fn run{i}() -> u32 {{\n    fa{a}(1) + fb{b}(2){}\n}}\n",
+            if i < wide_users && i != 0 { " + wide()" } else { "" }
+        ));
+        if i == 0 {
+            body.push_str("\npub fn wide() -> u32 {\n    7\n}\n");
+        }
+        put(&r.root, &format!("src/m{m}/f{i}.rs"), &body);
+    }
+    for (m, text) in mod_files.iter().enumerate() {
+        lib.push_str(&format!("pub mod m{m};\n"));
+        put(&r.root, &format!("src/m{m}/mod.rs"), text);
+    }
+    put(&r.root, "src/lib.rs", &lib);
+    r
+}
+
+/// A 300-line file body for save `k`: same functions, bodies vary.
+fn big_file(k: usize) -> String {
+    let mut s = String::from("use crate::m0::f0::wide;\n\n");
+    for f in 0..30 {
+        s.push_str(&format!("pub fn big{f}(x: u32) -> u32 {{\n"));
+        for l in 0..8 {
+            s.push_str(&format!("    let v{l} = x + {};\n", f + l + k));
+        }
+        s.push_str("    wide()\n}\n");
+    }
+    s
+}
+
+fn measure(files: usize) {
+    let wide_users = 1_000.min(files / 2);
+    let r = synthetic_repo(files, wide_users);
+    put(&r.root, "src/m1/big.rs", &big_file(0));
+    let mut m1 = std::fs::read_to_string(r.root.join("src/m1/mod.rs")).unwrap();
+    m1.push_str("pub mod big;\n");
+    put(&r.root, "src/m1/mod.rs", &m1);
+    let t = Instant::now();
+    let opts = SessionOptions {
+        threads: 0,
+        cache_root: Some(r.cache.clone()),
+        watch: false,
+        links: true,
+        ..SessionOptions::new(&r.root)
+    };
+    let mut s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    let opened = t.elapsed().as_secs_f64();
+    s.wait_for_links();
+    let relinked = t.elapsed().as_secs_f64();
+    let open_stats = s.last_link_stats();
+    eprintln!(
+        "{files} files: open {opened:.1} s, open + full background relink {relinked:.1} s; held state {:.1} MB",
+        open_stats.state_bytes as f64 / 1e6
+    );
+
+    let mut link = Vec::new();
+    let mut whole = Vec::new();
+    let mut update = Vec::new();
+    let mut prepare = Vec::new();
+    let mut state = 0;
+    for k in 1..=200 {
+        put(&r.root, "src/m1/big.rs", &big_file(k));
+        let t = Instant::now();
+        s.apply_batch(changed(&["src/m1/big.rs"])).unwrap();
+        whole.push(t.elapsed().as_secs_f64() * 1e3);
+        let st = s.last_link_stats();
+        assert_eq!(st.resolved.len(), 1, "{st:?}");
+        link.push(st.ms);
+        prepare.push(st.prepare_ms);
+        update.push(s.last_stats().ms);
+        state = st.state_bytes;
+    }
+    for v in [&mut link, &mut whole, &mut update, &mut prepare] {
+        v.sort_by(f64::total_cmp);
+    }
+    eprintln!(
+        "{files} files, 200 saves of a 300-line file: link part median {:.1} ms p95 {:.1} ms \
+         (symbol table and resolvers rebuilt: median {:.1} ms); update with links median {:.1} ms \
+         p95 {:.1} ms; apply_batch median {:.1} ms p95 {:.1} ms; resolver state {:.1} MB",
+        percentile(&link, 0.5),
+        percentile(&link, 0.95),
+        percentile(&prepare, 0.5),
+        percentile(&update, 0.5),
+        percentile(&update, 0.95),
+        percentile(&whole, 0.5),
+        percentile(&whole, 0.95),
+        state as f64 / 1e6
+    );
+
+    // Rename `wide`, used by `wide_users` files.
+    let f0 = std::fs::read_to_string(r.root.join("src/m0/f0.rs")).unwrap();
+    put(
+        &r.root,
+        "src/m0/f0.rs",
+        &f0.replace("pub fn wide()", "pub fn wide2()"),
+    );
+    let t = Instant::now();
+    s.apply_batch(changed(&["src/m0/f0.rs"])).unwrap();
+    let now = t.elapsed().as_secs_f64() * 1e3;
+    let st = s.last_link_stats();
+    s.wait_for_links();
+    let all = t.elapsed().as_secs_f64() * 1e3;
+    eprintln!(
+        "{files} files, rename of a function used by {} files: save {now:.0} ms \
+         (link part {:.0} ms, {} re-resolved, {} deferred, {} dead edges dropped); \
+         background pass done after {all:.0} ms",
+        wide_users - 1,
+        st.ms,
+        st.resolved.len(),
+        st.deferred,
+        st.killed
+    );
+}
+
+#[test]
+#[ignore]
+fn measure_link_updates() {
+    let sizes: Vec<usize> = std::env::var("ATLAS_LINK_FILES")
+        .ok()
+        .map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+        .unwrap_or_else(|| vec![10_000, 100_000]);
+    for n in sizes {
+        measure(n);
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=a", "-c", "user.email=a@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// A 1,000-file branch switch with links, on a `files`-file synthetic crate:
+/// 600 files modified, 200 added and 200 deleted.
+#[test]
+#[ignore]
+fn measure_branch_switch_with_links() {
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("git not found; skipped");
+        return;
+    }
+    let files: usize = std::env::var("ATLAS_LINK_FILES")
+        .ok()
+        .and_then(|v| v.split(',').next().and_then(|x| x.trim().parse().ok()))
+        .unwrap_or(10_000);
+    let r = synthetic_repo(files, 0);
+    git(&r.root, &["init", "-q"]);
+    git(&r.root, &["add", "-A"]);
+    git(&r.root, &["commit", "-q", "-m", "main"]);
+    git(&r.root, &["checkout", "-q", "-b", "other"]);
+    let mods = 100;
+    for i in 1..601 {
+        let p = format!("src/m{}/f{i}.rs", i % mods);
+        let body = std::fs::read_to_string(r.root.join(&p)).unwrap();
+        put(&r.root, &p, &body.replace("pub fn fd", "pub fn fe"));
+    }
+    for i in files - 200..files {
+        std::fs::remove_file(r.root.join(format!("src/m{}/f{i}.rs", i % mods))).unwrap();
+    }
+    for i in 0..200 {
+        put(
+            &r.root,
+            &format!("src/m{}/n{i}.rs", i % mods),
+            &format!("pub fn n{i}() -> u32 {{\n    crate::m0::f0::fa0(1)\n}}\n"),
+        );
+    }
+    git(&r.root, &["add", "-A"]);
+    git(&r.root, &["commit", "-q", "-m", "other"]);
+    git(&r.root, &["checkout", "-q", "main"]);
+    let opts = SessionOptions {
+        threads: 0,
+        cache_root: Some(r.cache.clone()),
+        watch: false,
+        links: true,
+        ..SessionOptions::new(&r.root)
+    };
+    let mut s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    s.wait_for_history();
+    s.wait_for_links();
+    let from = git(&r.root, &["rev-parse", "HEAD"]);
+    git(&r.root, &["checkout", "-q", "other"]);
+    let names = git(
+        &r.root,
+        &["diff", "--name-only", "--no-renames", from.trim(), "HEAD"],
+    );
+    let mut b = ChangeBatch {
+        git_changed: true,
+        ..ChangeBatch::default()
+    };
+    for n in names.lines() {
+        if r.root.join(n).exists() {
+            b.changed.push(rp(n));
+        } else {
+            b.removed.push(rp(n));
+        }
+    }
+    b.changed.sort();
+    b.removed.sort();
+    assert_eq!(b.changed.len() + b.removed.len(), 1_000);
+    let t = Instant::now();
+    s.apply_batch(b).unwrap();
+    let now = t.elapsed().as_secs_f64() * 1e3;
+    let st = s.last_link_stats();
+    s.wait_for_links();
+    let all = t.elapsed().as_secs_f64() * 1e3;
+    eprintln!(
+        "{files} files, 1,000-file branch switch with links: update {now:.0} ms (update part {:.0} ms, \
+         link part {:.0} ms, full relink queued: {}, {} re-resolved, {} deferred); \
+         links complete after {all:.0} ms",
+        s.last_stats().ms,
+        st.ms,
+        st.full,
+        st.resolved.len(),
+        st.deferred
+    );
+}

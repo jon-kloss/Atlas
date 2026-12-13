@@ -33,6 +33,7 @@ mod events;
 mod golden;
 mod history;
 mod links;
+mod links_update;
 mod nodes;
 mod session;
 mod update;
@@ -51,6 +52,7 @@ pub use history::{
 pub use links::{
     LinkEvent, LinkOptions, LinkPass, LinkSummary, clear_links, index_links, no_resolvers,
 };
+pub use links_update::{FULL_RELINK_FILES, LinkChange, LinkUpdateStats, REFERRERS_NOW, STEP_FILES};
 pub use nodes::should_parse;
-pub use session::{IndexSession, SessionOptions, StopTimes};
+pub use session::{IndexSession, LinkListener, SessionOptions, StopTimes};
 pub use update::{FULL_WALK_PATHS, UpdateStats};

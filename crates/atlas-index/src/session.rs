@@ -27,11 +27,17 @@ use atlas_walk::{ChangeBatch, WalkOptions, WalkRules, WatchError, WatchMode, Wat
 
 use crate::change::GraphChange;
 use crate::events::IndexEvent;
+use crate::links_update::{LinkChange, LinkOutcome, LinkState, LinkUpdateStats, STEP_FILES};
 use crate::update::{UpdateStats, Updater};
 use crate::{IndexOptions, index_cold};
 
+/// Called after each link update and each background step (story #306),
+/// on the thread that ran it: the watcher's for an update (after the graph
+/// has the new edges, before `Changed`), the background pass's for a step.
+pub type LinkListener = Arc<dyn Fn(&LinkChange) + Send + Sync>;
+
 /// How to open a session.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SessionOptions {
     /// The repository folder.
     pub root: PathBuf,
@@ -45,6 +51,27 @@ pub struct SessionOptions {
     /// Start the file watcher. Off when the caller feeds batches itself
     /// through [`IndexSession::apply_batch`] (tests, tools).
     pub watch: bool,
+    /// Keep edges, edge sites and the name index current (story #306):
+    /// files are parsed with references, each update re-resolves the files
+    /// it touched and their referrers, and the in-memory graph holds the
+    /// edges. Off by default.
+    pub links: bool,
+    /// Told which files' edges changed, when `links` is on.
+    pub on_links: Option<LinkListener>,
+}
+
+impl std::fmt::Debug for SessionOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionOptions")
+            .field("root", &self.root)
+            .field("threads", &self.threads)
+            .field("cache_root", &self.cache_root)
+            .field("parse_cache", &self.parse_cache)
+            .field("watch", &self.watch)
+            .field("links", &self.links)
+            .field("on_links", &self.on_links.as_ref().map(|_| "listener"))
+            .finish()
+    }
 }
 
 impl SessionOptions {
@@ -55,6 +82,8 @@ impl SessionOptions {
             cache_root: None,
             parse_cache: true,
             watch: true,
+            links: false,
+            on_links: None,
         }
     }
 }
@@ -65,6 +94,8 @@ struct Inner {
     /// Holds the writer lock and the store.
     session: Session,
     updater: Updater,
+    /// A background link pass is running or about to start.
+    link_worker: bool,
 }
 
 impl Inner {
@@ -92,6 +123,12 @@ struct Shared {
     /// old walk's flag: its result is for a commit no longer checked out.
     walk_cancel: Mutex<Arc<AtomicBool>>,
     history: Mutex<Vec<JoinHandle<()>>>,
+    /// Edges are kept current.
+    links: bool,
+    on_links: Option<LinkListener>,
+    last_links: Mutex<LinkUpdateStats>,
+    last_background: Mutex<LinkUpdateStats>,
+    link_threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
 /// How long each part of [`IndexSession::shutdown`] took (#270).
@@ -145,6 +182,7 @@ impl IndexSession {
         let cold = IndexOptions {
             threads,
             parse_cache: opts.parse_cache,
+            refs: opts.links,
             ..IndexOptions::new(&root)
         };
         let never = AtomicBool::new(false);
@@ -163,10 +201,25 @@ impl IndexSession {
         let store = session
             .current_mut()
             .ok_or_else(|| AtlasError::Store("the index could not be opened".into()))?;
-        let updater = Updater::load(&root, threads, opts.parse_cache, store)?;
-        let graph = Graph::load(store, Load::Structure)?;
+        let mut updater = Updater::load(&root, threads, opts.parse_cache, store)?;
+        if opts.links {
+            updater.link_state = Some(LinkState::new(
+                &root,
+                threads,
+                opts.parse_cache,
+                atlas_resolve::lang::all,
+            )?);
+        }
+        let mut graph = Graph::load(store, Load::Structure)?;
+        if opts.links {
+            graph.load_edges(store)?;
+        }
         let shared = Arc::new(Shared {
-            inner: Mutex::new(Inner { session, updater }),
+            inner: Mutex::new(Inner {
+                session,
+                updater,
+                link_worker: false,
+            }),
             last: Mutex::new(UpdateStats::default()),
             graph: RwLock::new(Arc::new(graph)),
             events,
@@ -175,6 +228,11 @@ impl IndexSession {
             cancel: AtomicBool::new(false),
             walk_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             history: Mutex::new(Vec::new()),
+            links: opts.links,
+            on_links: opts.on_links.clone(),
+            last_links: Mutex::new(LinkUpdateStats::default()),
+            last_background: Mutex::new(LinkUpdateStats::default()),
+            link_threads: Mutex::new(Vec::new()),
         });
         // Dropping `this` on an error stops the watcher and any history
         // walk, so the writer lock is released.
@@ -221,6 +279,32 @@ impl IndexSession {
     /// What the last update did.
     pub fn last_stats(&self) -> UpdateStats {
         lock(&self.shared.last).clone()
+    }
+
+    /// What re-resolution did in the last update (story #306).
+    pub fn last_link_stats(&self) -> LinkUpdateStats {
+        lock(&self.shared.last_links).clone()
+    }
+
+    /// What the last step of the background link pass did.
+    pub fn last_background_link_stats(&self) -> LinkUpdateStats {
+        lock(&self.shared.last_background).clone()
+    }
+
+    /// Wait until the background link pass has nothing left to do: every
+    /// file queued by an update or by opening is re-resolved and written.
+    /// Returns at once when links are off.
+    pub fn wait_for_links(&self) {
+        loop {
+            let pending: Vec<JoinHandle<()>> =
+                std::mem::take(&mut *lock(&self.shared.link_threads));
+            if pending.is_empty() {
+                return;
+            }
+            for h in pending {
+                let _ = h.join();
+            }
+        }
     }
 
     /// Wait until every history walk started so far has stored its times.
@@ -274,6 +358,10 @@ impl IndexSession {
         for h in pending {
             let _ = h.join();
         }
+        let pending: Vec<JoinHandle<()>> = std::mem::take(&mut *lock(&self.shared.link_threads));
+        for h in pending {
+            let _ = h.join();
+        }
         StopTimes {
             watcher,
             history: t.elapsed(),
@@ -301,14 +389,36 @@ impl Shared {
                 .ok_or_else(|| AtlasError::Store("the index is not open".into()))?;
             // A read lock while the update reads old values; the write lock
             // only for the apply.
-            let outcome = {
+            let mut outcome = {
                 let g = this.graph.read().unwrap_or_else(|e| e.into_inner());
                 inner.updater.update(store, &g, batch)?
             };
-            apply_or_reload(&this.graph, store, &outcome.graph)?;
+            let links = outcome.links.take();
+            let delta = match &links {
+                Some(l) => Some(edge_delta(store, &l.written)?),
+                None => None,
+            };
+            let changed = apply_or_reload(
+                &this.graph,
+                store,
+                &outcome.graph,
+                delta.as_ref(),
+                this.links,
+            )?;
             *lock(&this.last) = outcome.stats.clone();
-            outcome
+            let start = links.as_ref().is_some_and(|l| l.pending) && !inner.link_worker;
+            if start {
+                inner.link_worker = true;
+            }
+            (outcome, links.map(|l| (l, changed)), start)
         };
+        let (outcome, links, start) = outcome;
+        if let Some((l, changed)) = links {
+            this.links_done(l, changed);
+        }
+        if start {
+            Shared::start_links(this);
+        }
         if outcome.head_moved {
             Shared::start_history(this);
         }
@@ -317,6 +427,83 @@ impl Shared {
         }
         (this.events)(IndexEvent::Updated);
         Ok(outcome.change)
+    }
+
+    /// Record a link update and tell the listener.
+    fn links_done(&self, l: LinkOutcome, changed: Vec<atlas_core::NodeId>) {
+        if l.stats.background {
+            *lock(&self.last_background) = l.stats.clone();
+        } else {
+            *lock(&self.last_links) = l.stats.clone();
+        }
+        if let Some(f) = &self.on_links {
+            f(&LinkChange {
+                files: changed,
+                stats: l.stats,
+            });
+        }
+    }
+
+    /// Run the background link pass on a new thread until it has nothing
+    /// left; each step holds the store for one batch of files.
+    fn start_links(this: &Arc<Shared>) {
+        let shared = Arc::clone(this);
+        let spawned = std::thread::Builder::new()
+            .name("atlas-links".into())
+            .spawn(move || {
+                loop {
+                    let done = {
+                        let mut inner = lock(&shared.inner);
+                        let inner = &mut *inner;
+                        let stop = shared.cancel.load(Ordering::Relaxed);
+                        let has_work = inner
+                            .updater
+                            .link_state
+                            .as_ref()
+                            .is_some_and(LinkState::has_work);
+                        if stop || !has_work {
+                            inner.link_worker = false;
+                            return;
+                        }
+                        let Some(store) = inner.session.current_mut() else {
+                            inner.link_worker = false;
+                            return;
+                        };
+                        let Some(state) = inner.updater.link_state.as_mut() else {
+                            inner.link_worker = false;
+                            return;
+                        };
+                        let step = state.step(store, STEP_FILES).and_then(|o| match o {
+                            Some(o) => {
+                                let delta = edge_delta(store, &o.written)?;
+                                let empty = atlas_graph::GraphChange::default();
+                                let changed = apply_or_reload(
+                                    &shared.graph,
+                                    store,
+                                    &empty,
+                                    Some(&delta),
+                                    true,
+                                )?;
+                                Ok(Some((o, changed)))
+                            }
+                            None => Ok(None),
+                        });
+                        if step.is_err() {
+                            inner.link_worker = false;
+                        }
+                        step
+                    };
+                    match done {
+                        Ok(Some((o, changed))) => shared.links_done(o, changed),
+                        Ok(None) => {}
+                        Err(e) => return (shared.events)(IndexEvent::Failed(e)),
+                    }
+                }
+            });
+        match spawned {
+            Ok(h) => lock(&this.link_threads).push(h),
+            Err(_) => lock(&this.inner).link_worker = false,
+        }
     }
 
     /// Read first-commit times for the current `HEAD` on a new thread.
@@ -358,7 +545,8 @@ impl Shared {
                     drop(g);
                     match r {
                         Ok(Some(change)) => {
-                            apply_or_reload(&shared.graph, store, &change).map(|()| true)
+                            apply_or_reload(&shared.graph, store, &change, None, shared.links)
+                                .map(|_| true)
                         }
                         Ok(None) => Ok(false),
                         Err(e) => Err(e),
@@ -378,20 +566,50 @@ impl Shared {
     }
 }
 
-/// Apply `change` to the graph. The store already holds it, so if the graph
-/// refuses it the graph is loaded again from the store: the two never
-/// drift apart.
+/// The new outgoing file-grain edges of each file in `files` the store
+/// still holds (story #306).
+fn edge_delta(store: &Store, files: &[atlas_core::NodeId]) -> Result<atlas_graph::EdgeDelta> {
+    let mut delta = atlas_graph::EdgeDelta::default();
+    for &f in files {
+        if store
+            .node(f)?
+            .is_some_and(|n| n.kind == atlas_core::NodeKind::File)
+        {
+            delta.files.push((f, store.file_edges_from(f)?));
+        }
+    }
+    Ok(delta)
+}
+
+/// The ids of every node `sources` have an edge to in `g`.
+fn targets(g: &Graph, sources: &[atlas_core::NodeId], out: &mut Vec<atlas_core::NodeId>) {
+    for &s in sources {
+        if let Some(x) = g.ix(s) {
+            for i in g.out.row(x) {
+                out.push(g.id(g.out.target[i]));
+            }
+        }
+    }
+}
+
+/// Apply `change` to the graph, then `edges` when given. The store already
+/// holds both, so if the graph refuses one the graph is loaded again from
+/// the store: the two never drift apart. Returns the files whose outgoing
+/// or incoming edges changed: the sources in `edges`, and their old and new
+/// targets (empty without `edges`).
 fn apply_or_reload(
     graph: &RwLock<Arc<Graph>>,
     store: &Store,
     change: &atlas_graph::GraphChange,
-) -> Result<()> {
-    if change.removed.is_empty()
+    edges: Option<&atlas_graph::EdgeDelta>,
+    links: bool,
+) -> Result<Vec<atlas_core::NodeId>> {
+    let nothing = change.removed.is_empty()
         && change.upserted.is_empty()
         && change.symbols.is_empty()
-        && change.metrics.is_empty()
-    {
-        return Ok(());
+        && change.metrics.is_empty();
+    if nothing && edges.is_none_or(|d| d.files.is_empty()) {
+        return Ok(Vec::new());
     }
     // A snapshot is held: copy under the read lock, so readers never wait
     // for the copy (the store mutex keeps this the only writer).
@@ -403,10 +621,30 @@ fn apply_or_reload(
     if let Some(c) = copy {
         *g = Arc::new(c);
     }
-    if Arc::make_mut(&mut g).apply(change).is_err() {
-        *g = Arc::new(Graph::load(store, Load::Structure)?);
+    let mut changed = Vec::new();
+    if let Some(d) = edges {
+        let sources: Vec<atlas_core::NodeId> = d.files.iter().map(|(f, _)| *f).collect();
+        changed.extend(sources.iter().copied());
+        targets(&g, &sources, &mut changed);
+        changed.extend(d.files.iter().flat_map(|(_, l)| l.iter().map(|e| e.dst)));
     }
-    Ok(())
+    let applied = {
+        let gm = Arc::make_mut(&mut g);
+        gm.apply(change).and_then(|()| match edges {
+            Some(d) => gm.apply_edges(d),
+            None => Ok(()),
+        })
+    };
+    if applied.is_err() {
+        let mut fresh = Graph::load(store, Load::Structure)?;
+        if links {
+            fresh.load_edges(store)?;
+        }
+        *g = Arc::new(fresh);
+    }
+    changed.sort_unstable();
+    changed.dedup();
+    Ok(changed)
 }
 
 /// Watch with the walk's own rules, `skip_dirs` included, so changes in
