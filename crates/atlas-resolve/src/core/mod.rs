@@ -129,6 +129,7 @@ pub fn resolve_file_with(
             p.resolve_imports(f, &mut bindings);
             ic.outside = bindings.outside;
             ic.unresolved = bindings.unresolved;
+            ic.assets = bindings.assets;
             let mut targets = Vec::new();
             for &(t, line, conf) in &bindings.imports {
                 if t != file

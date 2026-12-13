@@ -1,0 +1,43 @@
+Calls Likely packages/app/src/main.tsx#App -> packages/app/src/Button.tsx#Button x1
+Calls Resolved packages/app/src/broken/probe.ts#probe -> packages/app/src/config.ts#loadConfig x1
+Calls Resolved packages/app/src/main.tsx#App -> packages/app/src/config.ts#loadConfig x1
+Calls Resolved packages/app/src/main.tsx#App -> packages/app/src/legacy.js#pad x2
+Calls Resolved packages/app/src/main.tsx#App -> packages/app/src/utils/strings.ts#trim x1
+Calls Resolved packages/app/src/main.tsx#App -> packages/core/src/cycle_a.ts#fromA x1
+Calls Resolved packages/app/src/main.tsx#App -> packages/core/src/feat/flag.ts#isOn x1
+Calls Resolved packages/app/src/main.tsx#App -> packages/core/src/greet.ts#greet x1
+Calls Resolved packages/app/src/main.tsx#App -> packages/core/src/math/add.ts#add x2
+Calls Resolved packages/app/src/main.tsx#App -> packages/core/src/math/mul.ts#mul x1
+Calls Resolved packages/app/src/main.tsx#App -> packages/core/src/widget.ts#Widget.create x1
+Calls Resolved packages/app/src/main.tsx#Report.loadConfig -> packages/app/src/config.ts#loadConfig x1
+Calls Resolved packages/core/src/greet.ts#greet -> packages/core/src/math/mul.ts#mul x1
+Calls Resolved packages/core/src/greet.ts#greet -> packages/shared/tag.ts#tag x1
+Calls Resolved packages/core/src/math/mul.ts#mul -> packages/core/src/math/add.ts#add x1
+Calls Resolved packages/core/src/widget.ts#Widget.create -> packages/core/src/widget.ts#Widget x1
+Imports Likely packages/app/src/main.tsx -> packages/core/src/feat/flag.ts x1
+Imports Likely packages/app/src/main.tsx -> packages/core/src/index.ts x1
+Imports Resolved packages/app/src/broken/probe.ts -> packages/app/src/config.ts x1
+Imports Resolved packages/app/src/main.tsx -> packages/app/src/Button.tsx x1
+Imports Resolved packages/app/src/main.tsx -> packages/app/src/config.ts x1
+Imports Resolved packages/app/src/main.tsx -> packages/app/src/legacy.js x2
+Imports Resolved packages/app/src/main.tsx -> packages/app/src/utils/strings.ts x1
+Imports Resolved packages/app/src/main.tsx -> packages/core/src/math/index.ts x1
+Imports Resolved packages/core/src/cycle_a.ts -> packages/core/src/cycle_b.ts x1
+Imports Resolved packages/core/src/cycle_b.ts -> packages/core/src/cycle_a.ts x1
+Imports Resolved packages/core/src/greet.ts -> packages/core/src/math/mul.ts x1
+Imports Resolved packages/core/src/greet.ts -> packages/shared/tag.ts x1
+Imports Resolved packages/core/src/index.ts -> packages/core/src/cycle_a.ts x1
+Imports Resolved packages/core/src/index.ts -> packages/core/src/greet.ts x1
+Imports Resolved packages/core/src/index.ts -> packages/core/src/math/index.ts x1
+Imports Resolved packages/core/src/index.ts -> packages/core/src/widget.ts x1
+Imports Resolved packages/core/src/math/index.ts -> packages/core/src/math/add.ts x1
+Imports Resolved packages/core/src/math/index.ts -> packages/core/src/math/mul.ts x1
+Imports Resolved packages/core/src/math/mul.ts -> packages/core/src/math/add.ts x1
+UsesType Resolved packages/core/src/widget.ts#Widget.create -> packages/core/src/widget.ts#Widget x1
+
+refs typescript call: seen=6 resolved=5 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=1
+refs typescript typeuse: seen=1 resolved=1 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
+refs tsx call: seen=17 resolved=12 likely=1 possible=0 unresolved=2 capped=0 outside=2 self=0
+refs tsx typeuse: seen=2 resolved=0 likely=0 possible=0 unresolved=0 capped=0 outside=2 self=0
+imports typescript: seen=12 edges=12 outside=0 unresolved=0
+imports tsx: seen=14 edges=7 outside=2 unresolved=2 assets=2
