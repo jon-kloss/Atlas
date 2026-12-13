@@ -2,6 +2,17 @@
 
 The M1 gate says: "Five developers each find three named things in an unfamiliar repo" (SDD 23.1). SDD 23.3 and 24 say the test is run in 3D and in 2D. This folder holds everything needed to run it the same way five times and keep the results as files.
 
+**Decision 0042 narrows M1 to one session:** participant P1, run by Jon on the Mac. The five-developer test moves to M3. Results for P2 to P5 stay valid and are shown, but are not required.
+
+## Running it alone
+
+For the M1 session (P1) with no facilitator:
+
+- Jon reads each prompt on the sheet himself, then starts a stopwatch.
+- He stops it when the inspector header shows the target's name (the "found" test below), and records the seconds.
+- He does not open `tasks.toml` or the answer paths beforehand, and does not look at the answers while running.
+- One session on a map its builder knows is weak evidence. The SDD 24 risk "3D is harder to read than 2D" stays open; the gate page says so.
+
 | File | What it is |
 | --- | --- |
 | `tasks.toml` | Four task sets of three targets each, the time limit and the order for P1 to P5 |
@@ -10,7 +21,7 @@ The M1 gate says: "Five developers each find three named things in an unfamiliar
 
 ## Rules that decide the result
 
-- **Pass rule** (decision 0028): the gate passes when all five participants find all three targets in 3D within 3 minutes (180 seconds) per target. The 2D results are recorded and shown beside them; they do not fail the gate. Seconds are recorded so any other rule can be applied later.
+- **Pass rule** (decision 0028): the M1 gate passes when participant P1 (one session, decision 0042) finds all three targets in 3D within 3 minutes (180 seconds) per target. The 2D results are recorded and shown beside them; they do not fail the gate. Seconds are recorded so any other rule can be applied later.
 - **Found** means: the target is the current selection and the inspector header shows its name. The participant says "found"; the facilitator looks at the header. A file shows its file name, a folder shows its folder name, a symbol shows the symbol's name with the kind "Symbol".
 - **Unfamiliar** means the participant has not worked in that repository. Knowing the language is allowed and is recorded (`knows_languages`).
 - **Each participant does both modes**, on two different repositories, so the second block is still unfamiliar. Mode order and the repository used in each mode rotate over P1 to P5 (the `Order:` line on each sheet). 3D goes first for P1, P3 and P5; 2D goes first for P2 and P4.
@@ -59,7 +70,7 @@ None of the targets is the biggest file in its repository or the first thing on 
    cargo run --release -p atlas-testrepos -- fetch ripgrep excalidraw tokio django
    ```
 
-3. Check the kit against them (the path is where `atlas-testrepos` fetches on macOS when `ATLAS_TEST_REPOS` is not set) (prints "0 of 5 participants recorded" before the first session):
+3. Check the kit against them (the path is where `atlas-testrepos` fetches on macOS when `ATLAS_TEST_REPOS` is not set) (prints "0 of 1 required participants recorded (decision 0042)" before the first session):
 
    ```sh
    cargo run --release -p atlas-bench -- findability check --repos ~/Library/Caches/atlas-test-repos
@@ -119,7 +130,7 @@ None of the targets is the biggest file in its repository or the first thing on 
     cargo run --release -p atlas-bench -- findability check --repos ~/Library/Caches/atlas-test-repos
     ```
 
-    It checks: participant numbers P1 to P5 only and file named after the participant, six attempts, three per mode, every target once, sets and modes as on the sheet (or the substitute for a repository in `familiar_with`), seconds within the limit, and every target present at the pinned commit. It prints how many of the five are recorded and how many found all three in each mode.
+    It checks: participant numbers P1 to P5 only and file named after the participant, six attempts, three per mode, every target once, sets and modes as on the sheet (or the substitute for a repository in `familiar_with`), seconds within the limit, and every target present at the pinned commit. It prints whether the one required participant (P1) is recorded, how many extra participants are recorded, and how many found all three in each mode.
 
 15. Commit the results file. Keep paper sheets off the repository if they carry anything beyond the participant number.
 

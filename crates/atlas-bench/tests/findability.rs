@@ -82,7 +82,7 @@ fn committed_kit_passes() {
     assert!(
         s.lines()
             .iter()
-            .any(|l| l == "0 of 5 participants recorded")
+            .any(|l| l == "0 of 1 required participants recorded (decision 0042)")
     );
 }
 
@@ -143,7 +143,7 @@ fn full_results_are_summarised() {
     assert!(
         s.lines()
             .iter()
-            .any(|l| l == "1 of 5 participants recorded")
+            .any(|l| l == "1 of 1 required participants recorded (decision 0042)")
     );
 }
 
@@ -427,7 +427,7 @@ fn commit_not_fetched_is_an_error() {
 }
 
 #[test]
-fn cli_reports_zero_of_five() {
+fn cli_reports_zero_of_one() {
     let out = Command::new(env!("CARGO_BIN_EXE_atlas-bench"))
         .args(["findability", "check", "--dir"])
         .arg(kit())
@@ -435,7 +435,10 @@ fn cli_reports_zero_of_five() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     let s = String::from_utf8(out.stdout).unwrap();
-    assert!(s.contains("0 of 5 participants recorded"), "{s}");
+    assert!(
+        s.contains("0 of 1 required participants recorded (decision 0042)"),
+        "{s}"
+    );
 }
 
 #[test]

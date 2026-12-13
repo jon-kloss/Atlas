@@ -235,7 +235,11 @@ fn status(g: &m1::Gate, group: &str, place: &str) -> Status {
 }
 
 fn total(g: &m1::Gate) -> Status {
-    status(g, "Findability", "All five participants")
+    status(
+        g,
+        "Findability",
+        "P1 (1 participant, decision 0042; five at M3)",
+    )
 }
 
 #[test]
@@ -245,7 +249,7 @@ fn empty_folder_is_all_missing_and_not_complete() {
     let c = g.counts();
     assert_eq!(c.pass, 0);
     assert_eq!(c.fail + c.inconclusive + c.not_valid, 0);
-    assert_eq!(c.missing, 1 + 5 + 6);
+    assert_eq!(c.missing, 1 + 1 + 5);
     assert_eq!((c.accepted_missing, c.deferred), (2, 1));
     assert!(!g.is_complete());
     let md = m1::render(&g);
@@ -256,7 +260,7 @@ fn empty_folder_is_all_missing_and_not_complete() {
 #[test]
 fn full_set_passes_and_is_complete() {
     let g = build(&full("full"));
-    assert_eq!(g.counts().pass, 1 + 5 + 6);
+    assert_eq!(g.counts().pass, 1 + 1 + 5);
     assert!(g.is_complete());
     assert_eq!(total(&g), Status::Pass);
 }
@@ -435,44 +439,71 @@ fn stability_short_replay_missing_and_inconsistent_reports() {
 
 #[test]
 fn findability_pass_fail_and_missing() {
-    assert_eq!(total(&build(&full("find-pass"))), Status::Pass);
+    let g = build(&full("find-pass"));
+    assert_eq!(total(&g), Status::Pass);
+    let md = m1::render(&g);
+    assert!(md.contains("decision 0042"), "{md}");
+    assert!(md.contains("Risk stays open"), "{md}");
 
-    // 14 of 15 fails.
-    let d = full("find-14");
-    put_result(&d, "P3", &result("P3", 2));
+    // P1 misses one target: fails.
+    let d = full("find-fail");
+    put_result(&d, "P1", &result("P1", 2));
     let g = build(&d);
     assert_eq!(total(&g), Status::Fail);
-    assert_eq!(status(&g, "Findability", "P3"), Status::Fail);
-    assert!(m1::render(&g).contains("14 of 15"));
+    assert!(!g.is_complete());
 
-    // Four participants: missing.
-    let d = full("find-four");
-    std::fs::remove_file(d.join("findability/results/P5.toml")).unwrap();
+    // No P1: missing, whatever else is recorded.
+    let d = full("find-none");
+    std::fs::remove_file(d.join("findability/results/P1.toml")).unwrap();
     let g = build(&d);
     assert_eq!(total(&g), Status::Missing);
-    assert_eq!(status(&g, "Findability", "P5"), Status::Missing);
     assert!(!g.is_complete());
 }
 
 #[test]
-fn a_malformed_participant_file_is_not_valid_and_named() {
-    let d = full("find-bad");
+fn extra_participants_are_shown_and_never_required() {
+    // P2 to P5 absent: still passes.
+    let d = full("find-extra-none");
+    for p in ["P2", "P3", "P4", "P5"] {
+        std::fs::remove_file(d.join(format!("findability/results/{p}.toml"))).unwrap();
+    }
+    let g = build(&d);
+    assert_eq!(total(&g), Status::Pass);
+    assert!(g.is_complete());
+
+    // An extra that missed targets does not fail the gate; it is shown.
+    let d = full("find-extra-miss");
+    put_result(&d, "P3", &result("P3", 2));
+    let g = build(&d);
+    assert_eq!(total(&g), Status::Pass);
+    assert!(g.is_complete());
+    assert!(m1::render(&g).contains("extra participant"));
+
+    // An invalid extra is a warning, not a failure.
+    let d = full("find-extra-bad");
     put_result(&d, "P2", "participant = \"P2\"\nthis is not toml");
     let g = build(&d);
-    assert_eq!(status(&g, "Findability", "P2"), Status::NotValid);
-    assert_eq!(status(&g, "Findability", "P1"), Status::Pass);
-    assert_eq!(total(&g), Status::NotValid);
+    assert_eq!(total(&g), Status::Pass);
     assert!(m1::render(&g).contains("results/P2.toml: cannot be read"));
+}
+
+#[test]
+fn a_malformed_p1_file_is_not_valid_and_named() {
+    let d = full("find-bad");
+    put_result(&d, "P1", "participant = \"P1\"\nthis is not toml");
+    let g = build(&d);
+    assert_eq!(total(&g), Status::NotValid);
+    assert!(m1::render(&g).contains("results/P1.toml: cannot be read"));
     assert!(!g.is_complete());
 
     // A file that parses but fails the check (a name instead of a number).
     let d = full("find-name");
     put_result(
         &d,
-        "P4",
-        &result("P4", 3).replace("participant = \"P4\"", "participant = \"Alice\""),
+        "P1",
+        &result("P1", 3).replace("participant = \"P1\"", "participant = \"Alice\""),
     );
-    assert_eq!(status(&build(&d), "Findability", "P4"), Status::NotValid);
+    assert_eq!(total(&build(&d)), Status::NotValid);
 }
 
 #[test]
@@ -588,10 +619,9 @@ fn a_stray_or_misnamed_result_file_still_makes_the_total_not_valid() {
 }
 
 #[test]
-fn a_kit_problem_makes_participant_rows_not_valid() {
+fn a_kit_problem_makes_the_row_not_valid() {
     let d = full("find-kit");
     std::fs::write(d.join("findability/sheets/P1.md"), "wrong").unwrap();
     let g = build(&d);
-    assert_eq!(status(&g, "Findability", "P2"), Status::NotValid);
     assert_eq!(total(&g), Status::NotValid);
 }

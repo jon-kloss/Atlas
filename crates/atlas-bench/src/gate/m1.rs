@@ -511,8 +511,10 @@ fn found_text(o: Option<&ModeOutcome>) -> String {
 }
 
 fn findability_rows(inputs: &Inputs, g: &mut Gate) {
-    let budget = "five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028)";
+    let budget =
+        "1 participant finds three targets in 3D within the time limit (decision 0042; five at M3)";
     let what = "Targets found in 3D";
+    let required = SLOTS[0];
     let (summary, problems, unreadable) = match &inputs.findability {
         Findability::Read { summary, problems } => (Some(summary), problems.as_slice(), None),
         Findability::Unreadable(e) => (None, &[][..], Some(e.as_str())),
@@ -525,6 +527,7 @@ fn findability_rows(inputs: &Inputs, g: &mut Gate) {
         let prefix = format!("results/{slot}.toml");
         problems.iter().filter(|p| p.starts_with(&prefix)).collect()
     };
+    // Problems that belong to no participant file, and to no extra one.
     let kit: Vec<&String> = problems
         .iter()
         .filter(|p| {
@@ -533,84 +536,55 @@ fn findability_rows(inputs: &Inputs, g: &mut Gate) {
                 .any(|s| p.starts_with(&format!("results/{s}.toml")))
         })
         .collect();
-    let mut statuses = vec![];
-    let mut total_found = 0;
-    for slot in SLOTS {
-        let mut r = row(G_FIND, what, slot, budget, Status::Missing);
-        let own = about(slot);
-        if let Some(e) = unreadable {
-            r.status = Status::NotValid;
-            r.detail = format!("the findability kit cannot be read: {e}");
-        } else if !own.is_empty() {
-            r.status = Status::NotValid;
-            r.source = format!("findability/results/{slot}.toml");
-            r.detail = own
-                .iter()
-                .map(|s| s.as_str())
-                .collect::<Vec<_>>()
-                .join("; ");
-        } else if let Some(s) = summary.filter(|s| s.recorded.contains_key(slot)) {
-            let o = s.recorded[slot].get(&Mode::ThreeD);
-            let found = o.map_or(0, |o| o.found);
-            total_found += found;
-            r.value = found_text(o);
-            r.source = format!("findability/results/{slot}.toml");
-            r.status = if !kit.is_empty() {
-                r.detail = "the findability kit has problems, see the total row".into();
-                Status::NotValid
-            } else if found == 3 {
-                Status::Pass
-            } else {
-                Status::Fail
-            };
-            if let Some(h) = s.hosts.get(slot) {
-                r.machine = format!("host label {h}");
-            }
-        } else if summary.is_none() && unreadable.is_none() {
-            r.detail = "no findability folder beside the reports".into();
-        } else {
-            r.detail = "no result file for this participant".into();
-        }
-        statuses.push(r.status);
-        g.required.push(r);
-    }
-    let mut t = row(
+    let mut r = row(
         G_FIND,
         what,
-        "All five participants",
+        "P1 (1 participant, decision 0042; five at M3)",
         budget,
         Status::Missing,
     );
-    t.value = format!("{total_found} of 15");
-    let has = |s: Status| statuses.contains(&s);
-    t.status = if has(Status::Fail) {
-        Status::Fail
-    } else if has(Status::NotValid) || !kit.is_empty() {
-        Status::NotValid
-    } else if has(Status::Missing) {
-        Status::Missing
+    let own = about(required);
+    if let Some(e) = unreadable {
+        r.status = Status::NotValid;
+        r.detail = format!("the findability kit cannot be read: {e}");
+    } else if !own.is_empty() {
+        r.status = Status::NotValid;
+        r.source = format!("findability/results/{required}.toml");
+        r.detail = own
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+    } else if let Some(s) = summary.filter(|s| s.recorded.contains_key(required)) {
+        let o = s.recorded[required].get(&Mode::ThreeD);
+        let found = o.map_or(0, |o| o.found);
+        r.value = found_text(o);
+        r.source = format!("findability/results/{required}.toml");
+        r.status = if found == 3 {
+            Status::Pass
+        } else {
+            Status::Fail
+        };
+        if let Some(h) = s.hosts.get(required) {
+            r.machine = format!("host label {h}");
+        }
+    } else if summary.is_none() {
+        r.detail = "no findability folder beside the reports".into();
     } else {
-        Status::Pass
-    };
-    let recorded = statuses
-        .iter()
-        .filter(|s| matches!(s, Status::Pass | Status::Fail))
-        .count();
-    t.detail = format!("{recorded} of {} participants recorded", SLOTS.len());
-    if !kit.is_empty() {
+        r.detail = "no result file for P1".into();
+    }
+    if !kit.is_empty() && !matches!(r.status, Status::Fail | Status::NotValid) {
+        r.status = Status::NotValid;
         let _ = write!(
-            t.detail,
-            "; the kit itself has problems: {}",
+            r.detail,
+            "the kit itself has problems: {}",
             kit.iter()
                 .map(|s| s.as_str())
                 .collect::<Vec<_>>()
                 .join("; ")
         );
     }
-    if t.status != Status::Pass {
-        t.value = format!("{total_found} of 15 found so far");
-    }
-    g.required.push(t);
+    g.required.push(r);
 
     if let Some(s) = summary {
         for slot in SLOTS {
@@ -621,7 +595,23 @@ fn findability_rows(inputs: &Inputs, g: &mut Gate) {
                     detail: found_text(m.get(&Mode::TwoD)),
                     source: format!("findability/results/{slot}.toml"),
                 });
+                if slot != required {
+                    g.info.push(Info {
+                        what: "Findability, 3D, extra participant (not required, decision 0042)"
+                            .into(),
+                        machine: slot.into(),
+                        detail: found_text(m.get(&Mode::ThreeD)),
+                        source: format!("findability/results/{slot}.toml"),
+                    });
+                }
             }
+        }
+    }
+    for slot in &SLOTS[1..] {
+        for p in about(slot) {
+            g.warnings.push(format!(
+                "extra participant file not valid (not required): {p}"
+            ));
         }
     }
 }
@@ -711,7 +701,7 @@ pub fn render(gate: &Gate) -> String {
     );
     let _ = writeln!(
         s,
-        "The M1 gate (SDD 23.1) is three things: byte-identical layout across two runs, a 500-commit replay that moves under 2% of plots per 100 commits, and five developers who each find three named things in an unfamiliar repository. The determinism row is judged on the M1 Mac only (decision 0001); Windows is deferred (decision 0024) and the Linux desktop and Intel laptop do not exist (decision 0017).\n"
+        "The M1 gate (SDD 23.1) is three things: byte-identical layout across two runs, a 500-commit replay that moves under 2% of plots per 100 commits, and a developer who finds three named things in an unfamiliar repository (one session by Jon at M1, decision 0042; five developers at M3). The determinism row is judged on the M1 Mac only (decision 0001); Windows is deferred (decision 0024) and the Linux desktop and Intel laptop do not exist (decision 0017).\n"
     );
     for w in &gate.warnings {
         let _ = writeln!(s, "> **WARNING:** {w}\n");
@@ -731,7 +721,11 @@ pub fn render(gate: &Gate) -> String {
                 };
                 let _ = writeln!(
                     s,
-                    "Rule applied (decision 0028): the gate passes when all five participants find all three targets in 3D within {limit} per target. A participant who finds fewer than three fails the row. The 2D results are shown under Information and do not fail the gate.\n"
+                    "Rule applied (decisions 0028 and 0042): the gate passes when participant P1, one session run by Jon, finds all three targets in 3D within {limit} per target. Finding fewer than three fails the row. Results for P2 to P5 are shown under Information and are not required. The 2D results are shown under Information and do not fail the gate. Five participants are tested at M3.\n"
+                );
+                let _ = writeln!(
+                    s,
+                    "> **Risk stays open:** SDD 24 \"3D is harder to read than 2D\" is not closed by one participant who built the product. The session can show the map is unusable; it cannot show that strangers read 3D as well as 2D.\n"
                 );
             }
             let _ = writeln!(

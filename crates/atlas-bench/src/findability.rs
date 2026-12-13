@@ -208,10 +208,15 @@ impl Summary {
             }
         )];
         out.push(format!(
-            "{} of {} participants recorded",
-            self.recorded.len(),
-            SLOTS.len()
+            "{} of 1 required participants recorded (decision 0042)",
+            usize::from(self.recorded.contains_key(SLOTS[0])),
         ));
+        if self.recorded.len() > 1 {
+            out.push(format!(
+                "{} extra participants recorded (not required)",
+                self.recorded.len() - 1
+            ));
+        }
         if !self.recorded.is_empty() {
             for mode in [Mode::ThreeD, Mode::TwoD] {
                 out.push(format!(
