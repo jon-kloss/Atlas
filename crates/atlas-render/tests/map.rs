@@ -18,7 +18,8 @@ use std::collections::BTreeMap;
 use atlas_render::synthetic::{LEAF_CELLS, synthetic_scene, synthetic_source};
 use atlas_render::{
     BlockInstance, BlockRole, BuildingBatch, BuildingInstance, MapCamera, MapRenderer,
-    PhysicalSize, RenderError, RenderTarget, Renderer, RendererOptions, Shape, view_of,
+    PhysicalSize, RenderError, RenderQuality, RenderTarget, Renderer, RendererOptions, Shape,
+    view_of,
 };
 use atlas_scene::{
     ApplyError, ArrayId, ArrayKind, BatchKind, BlockRecord, Caps, DiffBatch, LensColour, LensId,
@@ -32,11 +33,21 @@ const H: u32 = 180;
 const SEED: u64 = 0x5EED;
 
 fn renderer_or_skip() -> Option<Renderer> {
-    match Renderer::new_blocking(
-        RenderTarget::Offscreen,
-        PhysicalSize::new(W, H),
-        RendererOptions::default(),
-    ) {
+    renderer_with(RendererOptions::default())
+}
+
+/// The lowest render quality: for tests that read the zoom level or the
+/// plan and never the pixels. Hundreds of times cheaper in frame time on a
+/// software adapter, which bounds the time of the long camera sweeps (#320).
+fn renderer_low_or_skip() -> Option<Renderer> {
+    renderer_with(RendererOptions {
+        quality: RenderQuality::LOW,
+        ..RendererOptions::default()
+    })
+}
+
+fn renderer_with(options: RendererOptions) -> Option<Renderer> {
+    match Renderer::new_blocking(RenderTarget::Offscreen, PhysicalSize::new(W, H), options) {
         Ok(r) => Some(r),
         Err(e @ (RenderError::NoAdapter(_) | RenderError::RequestDevice(_))) => {
             if std::env::var("ATLAS_REQUIRE_ADAPTER").as_deref() == Ok("1") {
@@ -544,7 +555,7 @@ fn a_batch_naming_a_replaced_array_is_refused_whole() {
 #[test]
 fn zoom_level_follows_the_view_and_small_projects_skip_levels() {
     let _gpu = common::gpu_lock();
-    let Some(renderer) = renderer_or_skip() else {
+    let Some(renderer) = renderer_low_or_skip() else {
         return;
     };
     let mut map = MapRenderer::new(renderer);
@@ -596,7 +607,7 @@ fn zoom_level_follows_the_view_and_small_projects_skip_levels() {
 #[test]
 fn zoom_level_steps_down_to_code_in_2d() {
     let _gpu = common::gpu_lock();
-    let Some(renderer) = renderer_or_skip() else {
+    let Some(renderer) = renderer_low_or_skip() else {
         return;
     };
     let mut map = MapRenderer::new(renderer);
@@ -651,7 +662,7 @@ fn zoom_level_steps_down_to_code_in_2d() {
 #[test]
 fn switching_2d_and_3d_does_not_flip_the_level() {
     let _gpu = common::gpu_lock();
-    let Some(renderer) = renderer_or_skip() else {
+    let Some(renderer) = renderer_low_or_skip() else {
         return;
     };
     let mut map = MapRenderer::new(renderer);
