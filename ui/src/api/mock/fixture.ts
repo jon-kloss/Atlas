@@ -210,7 +210,7 @@ export const scenarios: Record<string, Scenario> = {
       ...EMPTY_SNAPSHOT,
       seq: 5,
       repo: repo("big"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 100 },
     },
     script: [],
     // Thirty files or more: the project opens at the Systems level.
@@ -327,7 +327,7 @@ export const scenarios: Record<string, Scenario> = {
       ...EMPTY_SNAPSHOT,
       seq: 5,
       repo: { name: "many", branch: "main", rootLabel: "~/src/many", levels: SMALL_LEVELS, git: "full" },
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 100 },
     },
     script: [],
     nodes: SMALL_NODES,
