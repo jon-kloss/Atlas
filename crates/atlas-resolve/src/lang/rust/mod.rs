@@ -33,9 +33,19 @@
 //!   when the call's function binds that name, since `x.f()` and `x::f()`
 //!   arrive alike. When the receiver step gives up, the reference goes on
 //!   as before: paths, then the fallbacks.
+//! - Chained calls (`b.max_depth(..).follow_links(..)`, `x.get()?.run()`,
+//!   `Foo::new().run()`) go through the chain step
+//!   ([`crate::core::receiver::resolve_chain`]): the link before resolves
+//!   as a call of its own, and its declared return type, as the parser
+//!   recorded it (`Self` and `&mut Self` are the `impl` type; after `?`,
+//!   `T` of `Result<T, _>` or `Option<T>`), resolves like a type use in
+//!   the function's file. A link that is a free function this file defines
+//!   (left to the core's same-file step) or `Self::f()` is not followed.
+//! - A call on a value (`x.f()` with `x` bound in the function, a field
+//!   path, a chain) is a value receiver for the core's unique-name step
+//!   ([`Prepared::value_receiver`]); `self.f()` is not.
 //! - Not handled: `#[path]`, `include!`, macro bodies, `extern crate self`,
-//!   `use` of enum variants by glob, return types (chained calls resolve
-//!   their first link only), and traits outside the workspace. Two `cfg` variants
+//!   `use` of enum variants by glob, and traits outside the workspace. Two `cfg` variants
 //!   of one item are one definition (the first by ordinal).
 //! - Inline modules are not symbols and have no span: code outside any
 //!   symbol (a `use`, an `impl` header) is placed in the inline module of
@@ -44,15 +54,18 @@
 mod crates;
 mod tree;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use atlas_core::{Confidence, ImportForm, Lang, RefKind, Reference, SymbolKind, TypeBinding};
+use atlas_core::{
+    BindingKind, Confidence, ImportForm, Lang, RefKind, Reference, SymbolKind, TypeBinding,
+};
 
 use super::Manifests;
 use crate::core::receiver::{Bound, binding_at, receiver_path};
 use crate::core::{
     Binding, Bindings, FileIdx, FileInput, LangResolver, Prepared, ReceiverHooks, Repo, Resolution,
-    SymRef, Target, TypeGraph, resolve_receiver,
+    SymRef, Target, TypeGraph, resolve_chain, resolve_receiver,
 };
 use tree::{Def, ModId, Tree};
 
@@ -116,6 +129,8 @@ struct RustPrepared<'a> {
     tree: Tree,
     /// Traits each type implements, supertraits, and field types.
     graph: TypeGraph,
+    /// Each function's declared return type binding: `[Return, ReturnTry]`.
+    returns: HashMap<SymRef, [Option<&'a TypeBinding>; 2]>,
 }
 
 /// Names of the standard prelude and primitive types: outside when nothing
@@ -229,9 +244,40 @@ impl<'a> RustPrepared<'a> {
             repo,
             tree: Tree::build(repo, crates),
             graph: TypeGraph::default(),
+            returns: HashMap::new(),
         };
         p.graph = p.type_graph();
+        p.returns = Self::returns(repo);
         p
+    }
+
+    /// The `Return` and `ReturnTry` bindings of every Rust function, by
+    /// function. Two for one function (a parse oddity) keep the first.
+    fn returns(repo: &'a Repo<'a>) -> HashMap<SymRef, [Option<&'a TypeBinding>; 2]> {
+        let mut out: HashMap<SymRef, [Option<&'a TypeBinding>; 2]> = HashMap::new();
+        for (fi, f) in repo.files().iter().enumerate() {
+            if f.lang != Lang::Rust {
+                continue;
+            }
+            for b in &f.refs.bindings {
+                let slot = match b.kind {
+                    BindingKind::Return => 0,
+                    BindingKind::ReturnTry => 1,
+                    _ => continue,
+                };
+                let Some(sym) = b.scope.filter(|&s| (s as usize) < f.symbols.len()) else {
+                    continue;
+                };
+                let e = out
+                    .entry(SymRef {
+                        file: fi as FileIdx,
+                        sym,
+                    })
+                    .or_default();
+                e[slot].get_or_insert(b);
+            }
+        }
+        out
     }
 
     /// Supertypes from every `impl Trait for Type` and supertrait bound,
@@ -410,6 +456,10 @@ impl Prepared for RustPrepared<'_> {
         }
     }
 
+    fn value_receiver(&self, file: &FileInput, r: &Reference) -> bool {
+        Self::on_value(file, r)
+    }
+
     fn resolve_ref(&self, file: &FileInput, r: &Reference, _bindings: &Bindings) -> Resolution {
         let Some(idx) = self.idx(file) else {
             return Resolution::None;
@@ -469,6 +519,13 @@ impl Prepared for RustPrepared<'_> {
                 }
             }
         }
+        if r.kind == RefKind::Call && r.qualifier.ends_with([')', '?']) {
+            let link = |l: &Reference| self.resolve_ref(file, l, _bindings);
+            let res = resolve_chain(self.repo, self, &self.graph, r, &link);
+            if res != Resolution::None {
+                return res;
+            }
+        }
         if !is_path(q) || q == "Self" || (q == "self" && Self::in_impl(file, r.scope)) {
             return Resolution::None;
         }
@@ -507,6 +564,25 @@ impl Prepared for RustPrepared<'_> {
             }
         }
         self.choose(r.kind, &defs)
+    }
+}
+
+impl RustPrepared<'_> {
+    /// Whether call `r` is on a value: a chain, an index, a field path, or
+    /// a name the function binds; not `self` and not a path.
+    fn on_value(file: &FileInput, r: &Reference) -> bool {
+        let q = r.qualifier.as_str();
+        if r.kind != RefKind::Call || q.is_empty() || q == "self" || q == "Self" {
+            return false;
+        }
+        if q.ends_with([')', '?', ']']) {
+            return true;
+        }
+        match receiver_path(q) {
+            Some(segs) if segs.len() > 1 => true,
+            Some(segs) => binding_at(file, r, segs[0]) != Bound::Unbound,
+            None => false,
+        }
     }
 }
 
@@ -568,6 +644,13 @@ impl ReceiverHooks for RustPrepared<'_> {
             })
             .collect();
         self.first_variants(v)
+    }
+
+    /// The function's `Return` (or `ReturnTry`) type, resolved like a type
+    /// use in its file.
+    fn return_type(&self, f: SymRef, after_try: bool) -> Option<SymRef> {
+        let b = self.returns.get(&f)?[usize::from(after_try)]?;
+        self.type_of(self.repo.file(f.file), b)
     }
 
     /// For a type: only methods of its `impl Trait for Type` blocks of that

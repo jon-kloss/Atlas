@@ -319,7 +319,8 @@ fn re_export_chain_glob_cycle_and_outside() {
     let s = total_stats(&out);
     assert_eq!(s.imports[&Lang::Rust].outside, 2, "{s}");
     let calls = s.refs[&(Lang::Rust, RefKind::Call)];
-    assert_eq!(calls.outside, 2, "{s}");
+    // Two more: the prelude's `Ok(..)` twice in `chains.rs`.
+    assert_eq!(calls.outside, 4, "{s}");
 }
 
 #[test]
@@ -502,4 +503,76 @@ fn receiver_cases() {
         calls(&format!("{r}#shadowed"), radius),
         Some(Confidence::Likely)
     );
+}
+
+/// Bug #386: chained calls in `core-lib/src/chains.rs`.
+#[test]
+fn chain_cases() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let out = resolve_all(&repo, &l.registry(), 1);
+    let c = "core-lib/src/chains.rs";
+    let calls = |src: &str, dst: &str| {
+        edge(
+            &repo,
+            &out,
+            &format!("{c}#{src}"),
+            &format!("{c}#{dst}"),
+            EdgeKind::Calls,
+        )
+    };
+    let resolved = Some(Confidence::Resolved);
+    // `&mut Self`, `&mut Builder`, `Self` and a plain type, from a local,
+    // from a path call, after `?`, and past the qualifier cap as written.
+    for (f, m) in [
+        ("chain_on_local", "Builder::follow"),
+        ("chain_on_local", "Builder::threads"),
+        ("chain_on_local", "Walk::run"),
+        ("chain_from_path", "Builder::hidden"),
+        ("chain_from_path", "Builder::build"),
+        ("chain_from_path", "Walk::run"),
+        ("chain_through_try", "Walk::run"),
+        ("long_chain", "Builder::follow"),
+        ("long_chain", "Builder::threads"),
+    ] {
+        assert_eq!(calls(f, m), resolved, "{f} -> {m}");
+    }
+    let long = std::fs::read_to_string(fixture().join(c)).unwrap();
+    let start = long.find("    b.depth(1 + 1").unwrap();
+    let end = start + long[start..].find(".threads(4)").unwrap();
+    assert!(end - start > atlas_core::refs::MAX_QUALIFIER_BYTES);
+    // A trait return type: the trait method, implementations Possible.
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            &format!("{c}#chain_through_trait"),
+            "core-lib/src/shapes/mod.rs#Area::area",
+            EdgeKind::Calls
+        ),
+        resolved
+    );
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            &format!("{c}#chain_through_trait"),
+            "core-lib/src/receivers.rs#<Square as Area>::area",
+            EdgeKind::Calls
+        ),
+        Some(Confidence::Possible)
+    );
+    // An `Option` without `?`: `.map` is not looked up on `Walk`.
+    assert_eq!(calls("chain_on_option", "Builder::maybe"), resolved);
+    // An untyped receiver: Possible inside the type, Likely elsewhere;
+    // `self` Resolved.
+    assert_eq!(
+        calls("Args::untyped_receiver", "Args::jobs"),
+        Some(Confidence::Possible)
+    );
+    assert_eq!(
+        calls("untyped_elsewhere", "Args::jobs"),
+        Some(Confidence::Likely)
+    );
+    assert_eq!(calls("Args::self_receiver", "Args::jobs"), resolved);
 }

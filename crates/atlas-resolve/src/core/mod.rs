@@ -12,7 +12,11 @@
 //! 2. same file, innermost scope outward (Resolved);
 //! 3. unique name: exactly one compatible definition visible to the file
 //!    (Likely). With no language resolver, every definition of the
-//!    repository is visible (the baseline);
+//!    repository is visible (the baseline). A call on a value whose type
+//!    the language did not find ([`Prepared::value_receiver`]) that
+//!    matches only a method of the type the call sits in is Possible, not
+//!    Likely: the name alone says nothing about the receiver's type
+//!    (`builder.threads()` inside `impl Args` is not `Args::threads`);
 //! 4. candidates: 2 to [`CANDIDATE_CAP`] compatible visible definitions,
 //!    each Possible; more records nothing and is counted.
 //!
@@ -41,7 +45,7 @@ use atlas_core::{Confidence, EdgeKind, FileRefs, NodeId, RefKind};
 pub use edges::{EdgeOut, FileEdges, SiteOut};
 pub use fallback::{CANDIDATE_CAP, compatible};
 pub use input::{FileIdx, FileInput, Repo, SymRef, SymbolIn, UnitIn};
-pub use receiver::{ReceiverHooks, TypeGraph, resolve_receiver};
+pub use receiver::{ReceiverHooks, TypeGraph, resolve_chain, resolve_receiver};
 pub use resolver::{
     Binding, Bindings, LangResolver, Prepared, PreparedSet, Registry, Resolution, Target,
 };
@@ -229,10 +233,19 @@ pub fn resolve_file_with(
         if answer.is_none() {
             answer = match fallback::by_name(repo, table, file, r, lang.map(|_| &bindings)) {
                 NameMatch::Nothing => None,
-                NameMatch::Unique(s) => Some(Ok((
-                    Confidence::Likely,
-                    node_of(repo, Target::Symbol(s)).into_iter().collect(),
-                ))),
+                NameMatch::Unique(s) => {
+                    let own_method = lang.is_some_and(|p| p.value_receiver(f, r))
+                        && fallback::method_of_enclosing_type(repo, f, r, s);
+                    let conf = if own_method {
+                        Confidence::Possible
+                    } else {
+                        Confidence::Likely
+                    };
+                    Some(Ok((
+                        conf,
+                        node_of(repo, Target::Symbol(s)).into_iter().collect(),
+                    )))
+                }
                 NameMatch::Candidates(v) => Some(
                     candidates(repo, v.into_iter().map(Target::Symbol))
                         .map(|v| (Confidence::Possible, v)),

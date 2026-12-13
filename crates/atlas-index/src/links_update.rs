@@ -392,13 +392,22 @@ fn sym_sig(symbols: &[SymbolIn]) -> SymSig {
     v
 }
 
-/// Imports, `Inherit` references and `Field` type bindings, lines left
-/// out.
+/// Imports, `Inherit` references, and `Field`, `Return` and `ReturnTry`
+/// type bindings, lines left out.
 type ImportSig = (
     Vec<(String, u8, u8, Vec<(String, Option<String>)>, Option<u32>)>,
     Vec<(String, String, Option<u32>)>,
-    Vec<(Option<u32>, String, String, String)>,
+    Vec<(u8, Option<u32>, String, String, String)>,
 );
+
+/// Binding kinds the resolvers read for every file in `prepare` (see
+/// `kept_for_prepare`): field types, and return types for chained calls.
+fn prepare_binding(k: BindingKind) -> bool {
+    matches!(
+        k,
+        BindingKind::Field | BindingKind::Return | BindingKind::ReturnTry
+    )
+}
 
 fn import_sig(refs: &FileRefs) -> ImportSig {
     let imports = refs
@@ -426,9 +435,10 @@ fn import_sig(refs: &FileRefs) -> ImportSig {
     let fields = refs
         .bindings
         .iter()
-        .filter(|b| b.kind == BindingKind::Field)
+        .filter(|b| prepare_binding(b.kind))
         .map(|b| {
             (
+                b.kind.value(),
                 b.scope,
                 b.name.clone(),
                 b.type_name.clone(),
@@ -439,15 +449,12 @@ fn import_sig(refs: &FileRefs) -> ImportSig {
     (imports, inherits, fields)
 }
 
-/// Names a change of `Field` bindings can matter to: the field, its type
-/// and the type holding it (story #305: calls on a field resolve through
-/// its declared type).
+/// Names a change of `Field`, `Return` or `ReturnTry` bindings can matter
+/// to: the field or function, its type and the symbol holding it (story
+/// #305: calls on a field resolve through its declared type; bug #386: the
+/// next link of a chain through the function's return type).
 fn field_names(refs: &FileRefs, symbols: &[SymbolIn], out: &mut BTreeSet<String>) {
-    for b in refs
-        .bindings
-        .iter()
-        .filter(|b| b.kind == BindingKind::Field)
-    {
+    for b in refs.bindings.iter().filter(|b| prepare_binding(b.kind)) {
         out.insert(b.name.clone());
         if !b.type_name.is_empty() {
             out.insert(b.type_name.clone());

@@ -197,7 +197,7 @@ fn bindings_round_trip_and_bad_kind_decodes_to_none() {
             name: format!("x{i}"),
             type_name: if i == 1 { String::new() } else { "Foo".into() },
             type_qualifier: if i == 2 { "a::b".into() } else { String::new() },
-            line: [5, 3, u32::MAX, 1][i],
+            line: [5, 3, u32::MAX, 1, 7, 9][i],
             kind,
         });
     }
@@ -218,7 +218,7 @@ fn bindings_round_trip_and_bad_kind_decodes_to_none() {
     let kind = good.len() - 8 - 1 - 6;
     assert_eq!(good[kind], BindingKind::Constructed.value());
     let mut b = good.clone();
-    b[kind] = 4;
+    b[kind] = 6;
     resum(&mut b);
     assert_eq!(FileParse::decode(&b), None);
     // Scope 1 (symbol 0) with no symbols is out of range.
