@@ -138,7 +138,8 @@ pub(crate) fn walkable(g: &Graph, n: Ix) -> bool {
     n & SYMBOL_BIT == 0 && g.is_live(n)
 }
 
-/// Whether `n` is a test file (its kind says so).
+/// Whether `n` is a test file: its `TEST` flag is set (the indexer sets it
+/// for every file of kind test).
 #[inline]
 pub(crate) fn is_test(g: &Graph, n: Ix) -> bool {
     g.flags(n).contains(NodeFlags::TEST)

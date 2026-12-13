@@ -37,7 +37,8 @@
 //! sources on the way into a descendant of `P`, and [`reach_finish`] adds
 //! the weight of `X` to each descendant instead. Without it, every block
 //! with a source above a large cycle walks the whole graph below it (on the
-//! 1,000,000-file synthetic graph, 3.3 s instead of 0.5 s).
+//! 1,000,000-file synthetic graph, 3.3 s instead of 0.5 s on one thread
+//! of a 2.3 GHz Xeon cloud container).
 //!
 //! Blocks are independent: [`reach_blocks`] adds one range of sources into
 //! a caller's accumulator, and the caller may run ranges on several threads
@@ -173,6 +174,7 @@ impl ReachPlan {
                 + self.cond.off.capacity()
                 + self.cond.adj.capacity()
                 + self.weight.capacity())
+            + 8 * (self.in_x.capacity() + self.below.capacity())
     }
 }
 
