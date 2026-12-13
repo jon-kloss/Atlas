@@ -523,7 +523,9 @@ fn a_step_budget_places_the_same_labels_however_slow_the_frame() {
     let (slow, slow_keys) = place(&mut map, Box::new(SlowLabels));
     assert!(!fast.cut_off && !slow.cut_off, "{fast:?} {slow:?}");
     assert_eq!(slow_keys, fast_keys);
-    assert!(slow_keys.len() > clock_keys.len(), "{slow:?} {clock:?}");
+    assert!(slow.tried > clock.tried, "{slow:?} {clock:?}");
+    assert!(clock_keys.iter().all(|k| slow_keys.contains(k)));
+    assert!(slow.elapsed_us > 0, "placement timed under steps: {slow:?}");
 
     // Back to the clock.
     map.set_label_steps(None);

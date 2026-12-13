@@ -844,6 +844,11 @@ impl MapRenderer {
                     &mut labels.items,
                 );
                 labels.stats = labels.labeler.stats();
+                // A step budget reads no clock: time placement here so the
+                // stats still give it.
+                if self.label_steps.is_some() {
+                    labels.stats.elapsed_us = now_us();
+                }
                 if let Some(until) = labels.stats.fading_until {
                     self.animations.register(crate::labels::LABEL_FADE, until);
                 }
