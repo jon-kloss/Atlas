@@ -72,6 +72,10 @@
       "right": 0,
       "bottom": 0
     },
+    "docked": {
+      "left": 72,
+      "right": 420
+    },
     "frameRate": null,
     "drop": {
       "hover": false,
@@ -153,6 +157,10 @@
       "top": 0,
       "right": 0,
       "bottom": 0
+    },
+    "docked": {
+      "left": 72,
+      "right": 420
     },
     "frameRate": null,
     "drop": {
@@ -275,19 +283,29 @@
     {
       "seq": 11,
       "event": {
+        "type": "dockedSizesChanged",
+        "docked": {
+          "left": 352,
+          "right": 0
+        }
+      }
+    },
+    {
+      "seq": 12,
+      "event": {
         "type": "lensChanged",
         "lens": "structure"
       }
     },
     {
-      "seq": 12,
+      "seq": 13,
       "event": {
         "type": "selectionChanged",
         "selection": null
       }
     },
     {
-      "seq": 13,
+      "seq": 14,
       "event": {
         "type": "selectionChanged",
         "selection": {
@@ -299,7 +317,7 @@
       }
     },
     {
-      "seq": 14,
+      "seq": 15,
       "event": {
         "type": "liveUpdatesChanged",
         "liveUpdates": {
@@ -309,7 +327,7 @@
       }
     },
     {
-      "seq": 15,
+      "seq": 16,
       "event": {
         "type": "filesChanged",
         "changedFiles": {
@@ -322,14 +340,14 @@
       }
     },
     {
-      "seq": 16,
+      "seq": 17,
       "event": {
         "type": "layoutChanged",
         "layoutGeneration": 1
       }
     },
     {
-      "seq": 17,
+      "seq": 18,
       "event": {
         "type": "fileChangedOnDisk",
         "diskChange": {
@@ -341,7 +359,7 @@
       }
     },
     {
-      "seq": 18,
+      "seq": 19,
       "event": {
         "type": "unsavedChanged",
         "unsaved": [
@@ -350,7 +368,7 @@
       }
     },
     {
-      "seq": 19,
+      "seq": 20,
       "event": {
         "type": "closeRequested",
         "closeRequest": 1
@@ -358,7 +376,7 @@
     }
   ],
   "final": {
-    "seq": 19,
+    "seq": 20,
     "repo": null,
     "index": {
       "phase": "noRepo",
@@ -446,6 +464,10 @@
       "top": 0,
       "right": 420,
       "bottom": 0
+    },
+    "docked": {
+      "left": 352,
+      "right": 0
     },
     "frameRate": null,
     "drop": {

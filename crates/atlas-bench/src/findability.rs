@@ -322,7 +322,7 @@ pub fn check_all(dir: &Path, repos: Option<&Path>) -> Result<(Summary, Vec<Strin
 }
 
 /// Pinned commits by repository name, from `testdata/repos.toml`.
-fn pins() -> Result<BTreeMap<String, String>> {
+pub(crate) fn pins() -> Result<BTreeMap<String, String>> {
     let m = atlas_testrepos::manifest::Manifest::embedded()?;
     Ok(m.repos.into_iter().map(|r| (r.name, r.commit)).collect())
 }
@@ -750,7 +750,7 @@ fn check_results(
     outcome
 }
 
-fn is_date(s: &str) -> bool {
+pub(crate) fn is_date(s: &str) -> bool {
     let b = s.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return false;
@@ -842,7 +842,7 @@ pub fn check_repo(set: &TaskSet, root: &Path) -> Result<Vec<String>> {
     Ok(p)
 }
 
-fn parse_commit(hex: &str) -> Result<[u8; 20]> {
+pub(crate) fn parse_commit(hex: &str) -> Result<[u8; 20]> {
     if hex.len() != 40 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("commit {hex:?} is not 40 hex digits");
     }

@@ -1,0 +1,129 @@
+/* The docked arrangement (#128). Each webview is one opaque column or bar
+   that Rust sizes, so the regions flow inside it instead of sitting at
+   offsets from the window edges as they do over the map (layout.css). */
+
+.docked {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.docked .region {
+  position: relative;
+  inset: auto;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* Top bar: one row, identity first, the hover readout taking the rest. */
+.docked-top {
+  align-items: center;
+  gap: var(--space-5);
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.docked-top .region-identity {
+  height: 100%;
+  max-width: 55%;
+  flex: 0 1 auto;
+}
+
+.docked-top .hover-line {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.docked-expand {
+  flex: 0 0 auto;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-4);
+  cursor: pointer;
+}
+
+.docked-expand:hover {
+  background: var(--hover);
+}
+
+.docked-expand:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Left column: the rail, then the open tool's panel beside it. */
+.docked-rail {
+  border-right: 1px solid var(--border);
+}
+
+.docked-rail .region-rail {
+  width: 72px;
+  flex: 0 0 72px;
+}
+
+.docked-rail .region-tool-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  border-left: 1px solid var(--border);
+}
+
+/* Right column: notice, inspector, then the minimap and legend and the
+   status area at the bottom. */
+.docked-inspector {
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+}
+
+.docked-inspector .notice {
+  margin: var(--space-4);
+  flex: 0 0 auto;
+}
+
+.docked-inspector .region-inspector {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: auto;
+}
+
+.docked-inspector .region-inspector.is-collapsed {
+  flex: 0 0 auto;
+}
+
+/* The drag handle sits on the column's left edge, inside the webview. */
+.docked-inspector .inspector-handle {
+  left: 0;
+}
+
+.docked-inspector .region-corner {
+  flex: 0 0 auto;
+  width: auto;
+  height: auto;
+  max-height: 45%;
+  border-top: 1px solid var(--border);
+}
+
+.docked-inspector .region-status {
+  flex: 0 0 var(--status-height, 36px);
+  width: auto;
+  border-top: 1px solid var(--border);
+}
+
+/* Below the collapse button, which stays reachable. */
+.docked-inspector .first-panel {
+  position: absolute;
+  top: 48px;
+  left: var(--space-4);
+  right: var(--space-4);
+  transform: none;
+  width: auto;
+  max-height: calc(100% - 2 * var(--space-4));
+  z-index: 2;
+}

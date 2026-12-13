@@ -399,7 +399,10 @@ dependencies = [
  "atlas-walk",
  "blake3",
  "rayon",
+ "serde",
+ "serde_json",
  "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -453,6 +456,7 @@ dependencies = [
  "atlas-walk",
  "protobuf",
  "scip",
+ "serde_json",
  "toml",
 ]
 

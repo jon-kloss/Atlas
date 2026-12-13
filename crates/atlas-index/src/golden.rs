@@ -254,6 +254,8 @@ pub fn snapshot(store: &Store, name: &str, commit: Option<&str>) -> Result<Golde
     let _ = writeln!(s, "symbols = {symbols}");
     let _ = writeln!(s, "edges = {edges}");
     let _ = writeln!(s, "sites = {sites}");
+    // Derived and not dumped (story #315): only its size is pinned.
+    let _ = writeln!(s, "text_rows = {}", store.text_rows()?);
     for k in [
         "generated",
         "vendored",

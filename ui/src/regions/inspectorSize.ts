@@ -58,6 +58,20 @@ export function widthFromPointer(clientX: number, windowWidth: number): number {
   return clampWidth(windowWidth - clientX, windowWidth);
 }
 
+/**
+ * The width a drag gives when the frame moves with it (docked layout, #128):
+ * the width at the start plus how far left the pointer went, in screen
+ * pixels.
+ */
+export function widthFromDrag(
+  startWidth: number,
+  startScreenX: number,
+  screenX: number,
+  windowWidth: number,
+): number {
+  return clampWidth(finite(startWidth, DEFAULT_WIDTH) + finite(startScreenX, 0) - finite(screenX, 0), windowWidth);
+}
+
 /** The width after a key on the handle, or null when the key is not one of its keys. */
 export function widthAfterKey(
   key: string,

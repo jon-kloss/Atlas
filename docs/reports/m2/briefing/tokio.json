@@ -1,0 +1,2650 @@
+{
+  "format": 1,
+  "missing": [],
+  "short": [
+    "what_this_is",
+    "parts",
+    "front_door"
+  ],
+  "rows": [
+    {
+      "kind": "what_this_is",
+      "from": [
+        "readme"
+      ],
+      "quote": {
+        "node": {
+          "id": "43f1320a4407c0ea",
+          "path": "README.md"
+        },
+        "lines": [
+          3,
+          4
+        ],
+        "text": "A runtime for writing reliable, asynchronous, and slim applications with the Rust programming language. It is:",
+        "cut": false
+      },
+      "sentences": [],
+      "nodes": [
+        {
+          "id": "43f1320a4407c0ea",
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "kind": "parts",
+      "from": [
+        "nodes",
+        "manifests"
+      ],
+      "sentences": [
+        {
+          "template": "parts_units",
+          "values": [
+            {
+              "name": "files",
+              "text": "886",
+              "source": {
+                "from": "count",
+                "of": "files"
+              }
+            },
+            {
+              "name": "units",
+              "text": "12",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            },
+            {
+              "name": "unit_word",
+              "text": "crates",
+              "source": {
+                "from": "manifest_kinds"
+              }
+            }
+          ],
+          "text": "886 files in 12 crates."
+        },
+        {
+          "template": "language_most",
+          "values": [
+            {
+              "name": "lang",
+              "text": "Rust",
+              "source": {
+                "from": "language"
+              }
+            },
+            {
+              "name": "share",
+              "text": "100",
+              "source": {
+                "from": "count",
+                "of": "language_share"
+              }
+            }
+          ],
+          "text": "Most code files are Rust (100%)."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "c3b8acc3f88d7726",
+          "path": "benches"
+        },
+        {
+          "id": "9d45102a447bd3fb",
+          "path": "examples"
+        },
+        {
+          "id": "41934d661b1be64c",
+          "path": "stress-test"
+        },
+        {
+          "id": "cac642167bfa0bed",
+          "path": "tests-build"
+        },
+        {
+          "id": "1e6b35bee5eacfce",
+          "path": "tests-integration"
+        },
+        {
+          "id": "14f35c44f64c02e0",
+          "path": "tokio"
+        },
+        {
+          "id": "d464a8b8d608f142",
+          "path": "tokio-macros"
+        },
+        {
+          "id": "91b615ce6e4931c5",
+          "path": "tokio-stream"
+        },
+        {
+          "id": "8883502e2ecbd5c6",
+          "path": "tokio-stream/fuzz"
+        },
+        {
+          "id": "ff355e7468f10216",
+          "path": "tokio-test"
+        },
+        {
+          "id": "267001ddd416c6f5",
+          "path": "tokio-util"
+        },
+        {
+          "id": "5ebfc6463cd0f7d0",
+          "path": "tokio/fuzz"
+        }
+      ]
+    },
+    {
+      "kind": "front_door",
+      "from": [
+        "manifests",
+        "nodes"
+      ],
+      "sentences": [
+        {
+          "template": "front_door_library",
+          "values": [
+            {
+              "name": "name",
+              "text": "tokio",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "374e3bee41405b8f",
+                  "path": "tokio/Cargo.toml"
+                },
+                "field": "name"
+              }
+            },
+            {
+              "name": "path",
+              "text": "tokio/src/lib.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "25fd07c089b979a0",
+                  "path": "tokio/src/lib.rs"
+                }
+              }
+            },
+            {
+              "name": "rule",
+              "text": "[lib] in tokio/Cargo.toml",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "374e3bee41405b8f",
+                  "path": "tokio/Cargo.toml"
+                },
+                "field": "[lib]"
+              }
+            }
+          ],
+          "text": "The tokio library starts in tokio/src/lib.rs ([lib] in tokio/Cargo.toml)."
+        },
+        {
+          "template": "front_door_library",
+          "values": [
+            {
+              "name": "name",
+              "text": "tokio-util",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "25241babcba97a93",
+                  "path": "tokio-util/Cargo.toml"
+                },
+                "field": "name"
+              }
+            },
+            {
+              "name": "path",
+              "text": "tokio-util/src/lib.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "4e50031f1d5a0117",
+                  "path": "tokio-util/src/lib.rs"
+                }
+              }
+            },
+            {
+              "name": "rule",
+              "text": "[lib] in tokio-util/Cargo.toml",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "25241babcba97a93",
+                  "path": "tokio-util/Cargo.toml"
+                },
+                "field": "[lib]"
+              }
+            }
+          ],
+          "text": "The tokio-util library starts in tokio-util/src/lib.rs ([lib] in tokio-util/Cargo.toml)."
+        },
+        {
+          "template": "front_door_library",
+          "values": [
+            {
+              "name": "name",
+              "text": "tokio-stream",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "dc59e64607b2d16c",
+                  "path": "tokio-stream/Cargo.toml"
+                },
+                "field": "name"
+              }
+            },
+            {
+              "name": "path",
+              "text": "tokio-stream/src/lib.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "c392780e5d43d76c",
+                  "path": "tokio-stream/src/lib.rs"
+                }
+              }
+            },
+            {
+              "name": "rule",
+              "text": "[lib] in tokio-stream/Cargo.toml",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "dc59e64607b2d16c",
+                  "path": "tokio-stream/Cargo.toml"
+                },
+                "field": "[lib]"
+              }
+            }
+          ],
+          "text": "The tokio-stream library starts in tokio-stream/src/lib.rs ([lib] in tokio-stream/Cargo.toml)."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "25fd07c089b979a0",
+          "path": "tokio/src/lib.rs"
+        },
+        {
+          "id": "4e50031f1d5a0117",
+          "path": "tokio-util/src/lib.rs"
+        },
+        {
+          "id": "c392780e5d43d76c",
+          "path": "tokio-stream/src/lib.rs"
+        },
+        {
+          "id": "a2125926aedeb819",
+          "path": "tokio-macros/src/lib.rs"
+        },
+        {
+          "id": "4c3332264d59af08",
+          "path": "tests-integration/src/bin/test-cat.rs"
+        },
+        {
+          "id": "606cce16ec7c01fb",
+          "path": "tests-integration/src/bin/test-mem.rs"
+        },
+        {
+          "id": "78ce02a00ac0fb54",
+          "path": "tests-integration/src/bin/test-process-signal.rs"
+        },
+        {
+          "id": "d72b02884a6898de",
+          "path": "tokio-stream/fuzz/fuzz_targets/fuzz_stream_map.rs"
+        },
+        {
+          "id": "d1e0d0e16c6b70af",
+          "path": "tokio/fuzz/fuzz_targets/fuzz_linked_list.rs"
+        },
+        {
+          "id": "2db71ead225a80e5",
+          "path": "tests-build/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "kind": "landmarks",
+      "from": [
+        "edges"
+      ],
+      "sentences": [
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "294",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "c2dcdf543c14198b",
+                  "path": "tokio/src/time/instant.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "tokio/src/time/instant.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "c2dcdf543c14198b",
+                  "path": "tokio/src/time/instant.rs"
+                }
+              }
+            }
+          ],
+          "text": "294 files depend on tokio/src/time/instant.rs, directly or through others."
+        },
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "291",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "ef60cabba3f1ada4",
+                  "path": "tokio/src/io/read_buf.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "tokio/src/io/read_buf.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "ef60cabba3f1ada4",
+                  "path": "tokio/src/io/read_buf.rs"
+                }
+              }
+            }
+          ],
+          "text": "291 files depend on tokio/src/io/read_buf.rs, directly or through others."
+        },
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "290",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "6fd216d9543dbc89",
+                  "path": "tokio/src/io/async_read.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "tokio/src/io/async_read.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "6fd216d9543dbc89",
+                  "path": "tokio/src/io/async_read.rs"
+                }
+              }
+            }
+          ],
+          "text": "290 files depend on tokio/src/io/async_read.rs, directly or through others."
+        },
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "287",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "0366052c95572df5",
+                  "path": "tokio/src/io/async_write.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "tokio/src/io/async_write.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "0366052c95572df5",
+                  "path": "tokio/src/io/async_write.rs"
+                }
+              }
+            }
+          ],
+          "text": "287 files depend on tokio/src/io/async_write.rs, directly or through others."
+        },
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "280",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "b3846929e28eb1e2",
+                  "path": "tokio/src/io/interest.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "tokio/src/io/interest.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "b3846929e28eb1e2",
+                  "path": "tokio/src/io/interest.rs"
+                }
+              }
+            }
+          ],
+          "text": "280 files depend on tokio/src/io/interest.rs, directly or through others."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "c2dcdf543c14198b",
+          "path": "tokio/src/time/instant.rs"
+        },
+        {
+          "id": "ef60cabba3f1ada4",
+          "path": "tokio/src/io/read_buf.rs"
+        },
+        {
+          "id": "6fd216d9543dbc89",
+          "path": "tokio/src/io/async_read.rs"
+        },
+        {
+          "id": "0366052c95572df5",
+          "path": "tokio/src/io/async_write.rs"
+        },
+        {
+          "id": "b3846929e28eb1e2",
+          "path": "tokio/src/io/interest.rs"
+        },
+        {
+          "id": "5f8a6a9e40f7324f",
+          "path": "tokio/src/io/ready.rs"
+        },
+        {
+          "id": "e3d10f34fa5e2349",
+          "path": "tokio/src/io/async_buf_read.rs"
+        },
+        {
+          "id": "540b0d8037891c01",
+          "path": "tokio/src/io/async_seek.rs"
+        },
+        {
+          "id": "70baff8152df100c",
+          "path": "tokio/src/net/unix/socketaddr.rs"
+        },
+        {
+          "id": "87a650bcc61d4cf1",
+          "path": "tokio/src/util/memchr.rs"
+        }
+      ]
+    },
+    {
+      "kind": "outside_world",
+      "from": [
+        "manifests"
+      ],
+      "sentences": [
+        {
+          "template": "packages_declared",
+          "values": [
+            {
+              "name": "count",
+              "text": "26",
+              "source": {
+                "from": "count",
+                "of": "declared_packages"
+              }
+            }
+          ],
+          "text": "26 outside packages are declared in manifests."
+        },
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "bytes",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "82c8bd71957bb6b7",
+                  "path": "tests-integration/Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "12",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "bytes is declared by 3 of 12 units."
+        },
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "futures-core",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "dc59e64607b2d16c",
+                  "path": "tokio-stream/Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "12",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "futures-core is declared by 3 of 12 units."
+        },
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "libc",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "ca2598b583d5fb35",
+                  "path": "benches/Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "12",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "libc is declared by 3 of 12 units."
+        },
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "pin-project-lite",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "dc59e64607b2d16c",
+                  "path": "tokio-stream/Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "12",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "pin-project-lite is declared by 3 of 12 units."
+        },
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "libfuzzer-sys",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "0bceca6cda749daf",
+                  "path": "tokio-stream/fuzz/Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "2",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "12",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "libfuzzer-sys is declared by 2 of 12 units."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "04b86987768ccc6f",
+          "path": "tokio-test/Cargo.toml"
+        },
+        {
+          "id": "0bceca6cda749daf",
+          "path": "tokio-stream/fuzz/Cargo.toml"
+        },
+        {
+          "id": "25241babcba97a93",
+          "path": "tokio-util/Cargo.toml"
+        },
+        {
+          "id": "374e3bee41405b8f",
+          "path": "tokio/Cargo.toml"
+        },
+        {
+          "id": "3b98f2d9199a7263",
+          "path": "tokio/fuzz/Cargo.toml"
+        },
+        {
+          "id": "82c8bd71957bb6b7",
+          "path": "tests-integration/Cargo.toml"
+        },
+        {
+          "id": "ca2598b583d5fb35",
+          "path": "benches/Cargo.toml"
+        },
+        {
+          "id": "dc59e64607b2d16c",
+          "path": "tokio-stream/Cargo.toml"
+        }
+      ]
+    },
+    {
+      "kind": "where_the_action_is",
+      "from": [
+        "history"
+      ],
+      "sentences": [
+        {
+          "template": "action_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "tokio/tests",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "ac8069d08614fe98",
+                  "path": "tokio/tests"
+                }
+              }
+            },
+            {
+              "name": "changes",
+              "text": "215",
+              "source": {
+                "from": "count",
+                "of": "file_changes",
+                "scope": {
+                  "id": "ac8069d08614fe98",
+                  "path": "tokio/tests"
+                }
+              }
+            },
+            {
+              "name": "date",
+              "text": "2026-10-21",
+              "source": {
+                "from": "history",
+                "since": 1784840662,
+                "until": 1792616662
+              }
+            }
+          ],
+          "text": "tokio/tests had 215 file changes in the 90 days to 2026-10-21."
+        },
+        {
+          "template": "action_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "tokio/src/runtime",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "0dceed4f875c5956",
+                  "path": "tokio/src/runtime"
+                }
+              }
+            },
+            {
+              "name": "changes",
+              "text": "40",
+              "source": {
+                "from": "count",
+                "of": "file_changes",
+                "scope": {
+                  "id": "0dceed4f875c5956",
+                  "path": "tokio/src/runtime"
+                }
+              }
+            },
+            {
+              "name": "date",
+              "text": "2026-10-21",
+              "source": {
+                "from": "history",
+                "since": 1784840662,
+                "until": 1792616662
+              }
+            }
+          ],
+          "text": "tokio/src/runtime had 40 file changes in the 90 days to 2026-10-21."
+        },
+        {
+          "template": "action_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "tokio/src/io/util",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "303a10e586e30193",
+                  "path": "tokio/src/io/util"
+                }
+              }
+            },
+            {
+              "name": "changes",
+              "text": "30",
+              "source": {
+                "from": "count",
+                "of": "file_changes",
+                "scope": {
+                  "id": "303a10e586e30193",
+                  "path": "tokio/src/io/util"
+                }
+              }
+            },
+            {
+              "name": "date",
+              "text": "2026-10-21",
+              "source": {
+                "from": "history",
+                "since": 1784840662,
+                "until": 1792616662
+              }
+            }
+          ],
+          "text": "tokio/src/io/util had 30 file changes in the 90 days to 2026-10-21."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "ac8069d08614fe98",
+          "path": "tokio/tests"
+        },
+        {
+          "id": "0dceed4f875c5956",
+          "path": "tokio/src/runtime"
+        },
+        {
+          "id": "303a10e586e30193",
+          "path": "tokio/src/io/util"
+        }
+      ]
+    },
+    {
+      "kind": "who_to_ask",
+      "from": [
+        "history"
+      ],
+      "sentences": [
+        {
+          "template": "authors_all",
+          "values": [
+            {
+              "name": "authors",
+              "text": "1048",
+              "source": {
+                "from": "count",
+                "of": "authors"
+              }
+            }
+          ],
+          "text": "1048 people have commits in the stored history."
+        },
+        {
+          "template": "authors_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "tokio",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "14f35c44f64c02e0",
+                  "path": "tokio"
+                }
+              }
+            },
+            {
+              "name": "authors",
+              "text": "854",
+              "source": {
+                "from": "count",
+                "of": "authors",
+                "scope": {
+                  "id": "14f35c44f64c02e0",
+                  "path": "tokio"
+                }
+              }
+            },
+            {
+              "name": "share",
+              "text": "25",
+              "source": {
+                "from": "count",
+                "of": "top_author_share",
+                "scope": {
+                  "id": "14f35c44f64c02e0",
+                  "path": "tokio"
+                }
+              }
+            }
+          ],
+          "text": "tokio: 854 people; the most active made 25% of its file changes."
+        },
+        {
+          "template": "authors_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "tokio-util",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "267001ddd416c6f5",
+                  "path": "tokio-util"
+                }
+              }
+            },
+            {
+              "name": "authors",
+              "text": "229",
+              "source": {
+                "from": "count",
+                "of": "authors",
+                "scope": {
+                  "id": "267001ddd416c6f5",
+                  "path": "tokio-util"
+                }
+              }
+            },
+            {
+              "name": "share",
+              "text": "14",
+              "source": {
+                "from": "count",
+                "of": "top_author_share",
+                "scope": {
+                  "id": "267001ddd416c6f5",
+                  "path": "tokio-util"
+                }
+              }
+            }
+          ],
+          "text": "tokio-util: 229 people; the most active made 14% of its file changes."
+        },
+        {
+          "template": "authors_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "tokio-stream",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "91b615ce6e4931c5",
+                  "path": "tokio-stream"
+                }
+              }
+            },
+            {
+              "name": "authors",
+              "text": "105",
+              "source": {
+                "from": "count",
+                "of": "authors",
+                "scope": {
+                  "id": "91b615ce6e4931c5",
+                  "path": "tokio-stream"
+                }
+              }
+            },
+            {
+              "name": "share",
+              "text": "14",
+              "source": {
+                "from": "count",
+                "of": "top_author_share",
+                "scope": {
+                  "id": "91b615ce6e4931c5",
+                  "path": "tokio-stream"
+                }
+              }
+            }
+          ],
+          "text": "tokio-stream: 105 people; the most active made 14% of its file changes."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "14f35c44f64c02e0",
+          "path": "tokio"
+        },
+        {
+          "id": "267001ddd416c6f5",
+          "path": "tokio-util"
+        },
+        {
+          "id": "91b615ce6e4931c5",
+          "path": "tokio-stream"
+        }
+      ]
+    },
+    {
+      "kind": "watch_out",
+      "from": [
+        "edges"
+      ],
+      "sentences": [
+        {
+          "template": "cycle_in",
+          "values": [
+            {
+              "name": "size",
+              "text": "287",
+              "source": {
+                "from": "count",
+                "of": "cycle_members",
+                "scope": {
+                  "id": "807c7163afce666c",
+                  "path": "tokio/src/net/tcp/socket.rs"
+                }
+              }
+            },
+            {
+              "name": "place",
+              "text": "tokio",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "14f35c44f64c02e0",
+                  "path": "tokio"
+                }
+              }
+            }
+          ],
+          "text": "287 files in tokio depend on each other in a loop."
+        },
+        {
+          "template": "cycle_in",
+          "values": [
+            {
+              "name": "size",
+              "text": "16",
+              "source": {
+                "from": "count",
+                "of": "cycle_members",
+                "scope": {
+                  "id": "8378c251b99e1ae5",
+                  "path": "tokio-stream/src/stream_ext/take.rs"
+                }
+              }
+            },
+            {
+              "name": "place",
+              "text": "tokio-stream/src",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "8c4d6354b627d3a6",
+                  "path": "tokio-stream/src"
+                }
+              }
+            }
+          ],
+          "text": "16 files in tokio-stream/src depend on each other in a loop."
+        },
+        {
+          "template": "cycle_in",
+          "values": [
+            {
+              "name": "size",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "cycle_members",
+                "scope": {
+                  "id": "106dd12319a42502",
+                  "path": "tokio-util/src/sync/cancellation_token/guard_ref.rs"
+                }
+              }
+            },
+            {
+              "name": "place",
+              "text": "tokio-util/src/sync",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "2ff16992261e3433",
+                  "path": "tokio-util/src/sync"
+                }
+              }
+            }
+          ],
+          "text": "3 files in tokio-util/src/sync depend on each other in a loop."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "807c7163afce666c",
+          "path": "tokio/src/net/tcp/socket.rs"
+        },
+        {
+          "id": "46563b373020bff3",
+          "path": "tokio/src/net/unix/stream.rs"
+        },
+        {
+          "id": "1e8c7d915685974a",
+          "path": "tokio/src/io/poll_evented.rs"
+        },
+        {
+          "id": "2859e65124b80f10",
+          "path": "tokio/src/runtime/scheduler/mod.rs"
+        },
+        {
+          "id": "d44da12535352e26",
+          "path": "tokio/src/runtime/scheduler/multi_thread/worker.rs"
+        },
+        {
+          "id": "d3ee817f1ee68a9d",
+          "path": "tokio/src/loom/std/parking_lot.rs"
+        },
+        {
+          "id": "aa688105a80683e2",
+          "path": "tokio/src/sync/watch.rs"
+        },
+        {
+          "id": "25fd07c089b979a0",
+          "path": "tokio/src/lib.rs"
+        },
+        {
+          "id": "daecea0cea74b728",
+          "path": "tokio/src/net/mod.rs"
+        },
+        {
+          "id": "f7264a606615c26c",
+          "path": "tokio/src/net/tcp/mod.rs"
+        }
+      ]
+    },
+    {
+      "kind": "big_picture",
+      "from": [
+        "nodes"
+      ],
+      "sentences": [
+        {
+          "template": "doc_contributing",
+          "values": [
+            {
+              "name": "path",
+              "text": "CONTRIBUTING.md",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "3091b08f3d1c69c8",
+                  "path": "CONTRIBUTING.md"
+                }
+              }
+            }
+          ],
+          "text": "A contributing guide: CONTRIBUTING.md."
+        },
+        {
+          "template": "doc_folder",
+          "values": [
+            {
+              "name": "path",
+              "text": "docs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "2808ca98607ecd1f",
+                  "path": "docs"
+                }
+              }
+            }
+          ],
+          "text": "A documentation folder: docs."
+        },
+        {
+          "template": "doc_folder",
+          "values": [
+            {
+              "name": "path",
+              "text": "tokio/docs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "a3739209e81d5a50",
+                  "path": "tokio/docs"
+                }
+              }
+            }
+          ],
+          "text": "A documentation folder: tokio/docs."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "3091b08f3d1c69c8",
+          "path": "CONTRIBUTING.md"
+        },
+        {
+          "id": "2808ca98607ecd1f",
+          "path": "docs"
+        },
+        {
+          "id": "a3739209e81d5a50",
+          "path": "tokio/docs"
+        }
+      ]
+    },
+    {
+      "kind": "boundaries",
+      "from": [
+        "edges"
+      ],
+      "sentences": [
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "tokio",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "14f35c44f64c02e0",
+                  "path": "tokio"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "benches",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "c3b8acc3f88d7726",
+                  "path": "benches"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "15",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "c3b8acc3f88d7726",
+                  "path": "benches"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in tokio depends on benches; 15 files in benches depend on tokio."
+        },
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "tokio",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "14f35c44f64c02e0",
+                  "path": "tokio"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "tests-build",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "cac642167bfa0bed",
+                  "path": "tests-build"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "12",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "cac642167bfa0bed",
+                  "path": "tests-build"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in tokio depends on tests-build; 12 files in tests-build depend on tokio."
+        },
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "tokio",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "14f35c44f64c02e0",
+                  "path": "tokio"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "examples",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "9d45102a447bd3fb",
+                  "path": "examples"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "11",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "9d45102a447bd3fb",
+                  "path": "examples"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in tokio depends on examples; 11 files in examples depend on tokio."
+        },
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "tokio-util",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "267001ddd416c6f5",
+                  "path": "tokio-util"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "examples",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "9d45102a447bd3fb",
+                  "path": "examples"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "9",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "9d45102a447bd3fb",
+                  "path": "examples"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in tokio-util depends on examples; 9 files in examples depend on tokio-util."
+        },
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "tokio-stream",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "91b615ce6e4931c5",
+                  "path": "tokio-stream"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "examples",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "9d45102a447bd3fb",
+                  "path": "examples"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "5",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "9d45102a447bd3fb",
+                  "path": "examples"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in tokio-stream depends on examples; 5 files in examples depend on tokio-stream."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "14f35c44f64c02e0",
+          "path": "tokio"
+        },
+        {
+          "id": "c3b8acc3f88d7726",
+          "path": "benches"
+        },
+        {
+          "id": "14f35c44f64c02e0",
+          "path": "tokio"
+        },
+        {
+          "id": "cac642167bfa0bed",
+          "path": "tests-build"
+        },
+        {
+          "id": "14f35c44f64c02e0",
+          "path": "tokio"
+        },
+        {
+          "id": "9d45102a447bd3fb",
+          "path": "examples"
+        },
+        {
+          "id": "267001ddd416c6f5",
+          "path": "tokio-util"
+        },
+        {
+          "id": "9d45102a447bd3fb",
+          "path": "examples"
+        },
+        {
+          "id": "91b615ce6e4931c5",
+          "path": "tokio-stream"
+        },
+        {
+          "id": "9d45102a447bd3fb",
+          "path": "examples"
+        }
+      ]
+    }
+  ],
+  "purposes": [
+    {
+      "node": {
+        "id": "c3b8acc3f88d7726",
+        "path": "benches"
+      },
+      "from": "shape",
+      "sentence": {
+        "template": "purpose_shape",
+        "values": [
+          {
+            "name": "lang",
+            "text": "Rust",
+            "source": {
+              "from": "language"
+            }
+          },
+          {
+            "name": "unit_word",
+            "text": "crate",
+            "source": {
+              "from": "manifest_kinds",
+              "scope": {
+                "id": "c3b8acc3f88d7726",
+                "path": "benches"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "19",
+            "source": {
+              "from": "count",
+              "of": "files",
+              "scope": {
+                "id": "c3b8acc3f88d7726",
+                "path": "benches"
+              }
+            }
+          }
+        ],
+        "text": "A Rust crate with 19 files."
+      }
+    },
+    {
+      "node": {
+        "id": "9d45102a447bd3fb",
+        "path": "examples"
+      },
+      "from": "readme",
+      "quote": {
+        "node": {
+          "id": "2fea25fba0547a90",
+          "path": "examples/README.md"
+        },
+        "lines": [
+          3,
+          4
+        ],
+        "text": "This directory contains a number of examples showcasing various capabilities of the `tokio` crate.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "41934d661b1be64c",
+        "path": "stress-test"
+      },
+      "from": "shape",
+      "sentence": {
+        "template": "purpose_shape",
+        "values": [
+          {
+            "name": "lang",
+            "text": "Rust",
+            "source": {
+              "from": "language"
+            }
+          },
+          {
+            "name": "unit_word",
+            "text": "crate",
+            "source": {
+              "from": "manifest_kinds",
+              "scope": {
+                "id": "41934d661b1be64c",
+                "path": "stress-test"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "2",
+            "source": {
+              "from": "count",
+              "of": "files",
+              "scope": {
+                "id": "41934d661b1be64c",
+                "path": "stress-test"
+              }
+            }
+          }
+        ],
+        "text": "A Rust crate with 2 files."
+      }
+    },
+    {
+      "node": {
+        "id": "cac642167bfa0bed",
+        "path": "tests-build"
+      },
+      "from": "readme",
+      "quote": {
+        "node": {
+          "id": "0ce015aafb9f0768",
+          "path": "tests-build/README.md"
+        },
+        "lines": [
+          1,
+          1
+        ],
+        "text": "Tests the various combination of feature flags.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "1e6b35bee5eacfce",
+        "path": "tests-integration"
+      },
+      "from": "readme",
+      "quote": {
+        "node": {
+          "id": "764acf3740cde6ac",
+          "path": "tests-integration/README.md"
+        },
+        "lines": [
+          1,
+          1
+        ],
+        "text": "Tests that require additional components than just the `tokio` crate.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "14f35c44f64c02e0",
+        "path": "tokio"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "374e3bee41405b8f",
+          "path": "tokio/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          17,
+          17
+        ],
+        "text": "An event-driven, non-blocking I/O platform for writing asynchronous I/O backed applications.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "d464a8b8d608f142",
+        "path": "tokio-macros"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "016ddf4327814285",
+          "path": "tokio-macros/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          14,
+          14
+        ],
+        "text": "Tokio's proc macros.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "91b615ce6e4931c5",
+        "path": "tokio-stream"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "dc59e64607b2d16c",
+          "path": "tokio-stream/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          14,
+          14
+        ],
+        "text": "Utilities to work with `Stream` and `tokio`.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "8883502e2ecbd5c6",
+        "path": "tokio-stream/fuzz"
+      },
+      "from": "shape",
+      "sentence": {
+        "template": "purpose_shape",
+        "values": [
+          {
+            "name": "lang",
+            "text": "Rust",
+            "source": {
+              "from": "language"
+            }
+          },
+          {
+            "name": "unit_word",
+            "text": "crate",
+            "source": {
+              "from": "manifest_kinds",
+              "scope": {
+                "id": "8883502e2ecbd5c6",
+                "path": "tokio-stream/fuzz"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "3",
+            "source": {
+              "from": "count",
+              "of": "files",
+              "scope": {
+                "id": "8883502e2ecbd5c6",
+                "path": "tokio-stream/fuzz"
+              }
+            }
+          }
+        ],
+        "text": "A Rust crate with 3 files."
+      }
+    },
+    {
+      "node": {
+        "id": "ff355e7468f10216",
+        "path": "tokio-test"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "04b86987768ccc6f",
+          "path": "tokio-test/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          14,
+          14
+        ],
+        "text": "Testing utilities for Tokio- and futures-based code",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "267001ddd416c6f5",
+        "path": "tokio-util"
+      },
+      "from": "manifest",
+      "quote": {
+        "node": {
+          "id": "25241babcba97a93",
+          "path": "tokio-util/Cargo.toml"
+        },
+        "field": "package.description",
+        "lines": [
+          14,
+          14
+        ],
+        "text": "Additional utilities for working with Tokio.",
+        "cut": false
+      }
+    },
+    {
+      "node": {
+        "id": "5ebfc6463cd0f7d0",
+        "path": "tokio/fuzz"
+      },
+      "from": "shape",
+      "sentence": {
+        "template": "purpose_shape",
+        "values": [
+          {
+            "name": "lang",
+            "text": "Rust",
+            "source": {
+              "from": "language"
+            }
+          },
+          {
+            "name": "unit_word",
+            "text": "crate",
+            "source": {
+              "from": "manifest_kinds",
+              "scope": {
+                "id": "5ebfc6463cd0f7d0",
+                "path": "tokio/fuzz"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "3",
+            "source": {
+              "from": "count",
+              "of": "files",
+              "scope": {
+                "id": "5ebfc6463cd0f7d0",
+                "path": "tokio/fuzz"
+              }
+            }
+          }
+        ],
+        "text": "A Rust crate with 3 files."
+      }
+    }
+  ],
+  "big_picture": [
+    {
+      "kind": "contributing",
+      "node": {
+        "id": "3091b08f3d1c69c8",
+        "path": "CONTRIBUTING.md"
+      }
+    },
+    {
+      "kind": "docs_folder",
+      "node": {
+        "id": "2808ca98607ecd1f",
+        "path": "docs"
+      }
+    },
+    {
+      "kind": "docs_folder",
+      "node": {
+        "id": "a3739209e81d5a50",
+        "path": "tokio/docs"
+      }
+    }
+  ],
+  "boundaries": [
+    {
+      "x": {
+        "id": "14f35c44f64c02e0",
+        "path": "tokio"
+      },
+      "y": {
+        "id": "c3b8acc3f88d7726",
+        "path": "benches"
+      },
+      "files": 15,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "tokio",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "14f35c44f64c02e0",
+                "path": "tokio"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "benches",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "c3b8acc3f88d7726",
+                "path": "benches"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "15",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "c3b8acc3f88d7726",
+                "path": "benches"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in tokio depends on benches; 15 files in benches depend on tokio."
+      }
+    },
+    {
+      "x": {
+        "id": "14f35c44f64c02e0",
+        "path": "tokio"
+      },
+      "y": {
+        "id": "cac642167bfa0bed",
+        "path": "tests-build"
+      },
+      "files": 12,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "tokio",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "14f35c44f64c02e0",
+                "path": "tokio"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "tests-build",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "cac642167bfa0bed",
+                "path": "tests-build"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "12",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "cac642167bfa0bed",
+                "path": "tests-build"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in tokio depends on tests-build; 12 files in tests-build depend on tokio."
+      }
+    },
+    {
+      "x": {
+        "id": "14f35c44f64c02e0",
+        "path": "tokio"
+      },
+      "y": {
+        "id": "9d45102a447bd3fb",
+        "path": "examples"
+      },
+      "files": 11,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "tokio",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "14f35c44f64c02e0",
+                "path": "tokio"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "examples",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "9d45102a447bd3fb",
+                "path": "examples"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "11",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "9d45102a447bd3fb",
+                "path": "examples"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in tokio depends on examples; 11 files in examples depend on tokio."
+      }
+    },
+    {
+      "x": {
+        "id": "267001ddd416c6f5",
+        "path": "tokio-util"
+      },
+      "y": {
+        "id": "9d45102a447bd3fb",
+        "path": "examples"
+      },
+      "files": 9,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "tokio-util",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "267001ddd416c6f5",
+                "path": "tokio-util"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "examples",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "9d45102a447bd3fb",
+                "path": "examples"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "9",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "9d45102a447bd3fb",
+                "path": "examples"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in tokio-util depends on examples; 9 files in examples depend on tokio-util."
+      }
+    },
+    {
+      "x": {
+        "id": "91b615ce6e4931c5",
+        "path": "tokio-stream"
+      },
+      "y": {
+        "id": "9d45102a447bd3fb",
+        "path": "examples"
+      },
+      "files": 5,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "tokio-stream",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "91b615ce6e4931c5",
+                "path": "tokio-stream"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "examples",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "9d45102a447bd3fb",
+                "path": "examples"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "5",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "9d45102a447bd3fb",
+                "path": "examples"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in tokio-stream depends on examples; 5 files in examples depend on tokio-stream."
+      }
+    }
+  ],
+  "tour": [
+    {
+      "kind": "city",
+      "camera": [
+        {
+          "id": "14f35c44f64c02e0",
+          "path": "tokio"
+        },
+        {
+          "id": "267001ddd416c6f5",
+          "path": "tokio-util"
+        },
+        {
+          "id": "91b615ce6e4931c5",
+          "path": "tokio-stream"
+        },
+        {
+          "id": "9d45102a447bd3fb",
+          "path": "examples"
+        },
+        {
+          "id": "cac642167bfa0bed",
+          "path": "tests-build"
+        },
+        {
+          "id": "c3b8acc3f88d7726",
+          "path": "benches"
+        },
+        {
+          "id": "a02ad34fc273649c",
+          "path": ".github"
+        },
+        {
+          "id": "ff355e7468f10216",
+          "path": "tokio-test"
+        },
+        {
+          "id": "1e6b35bee5eacfce",
+          "path": "tests-integration"
+        },
+        {
+          "id": "d464a8b8d608f142",
+          "path": "tokio-macros"
+        },
+        {
+          "id": "2808ca98607ecd1f",
+          "path": "docs"
+        },
+        {
+          "id": "41934d661b1be64c",
+          "path": "stress-test"
+        },
+        {
+          "id": "3f85409e0db60b83",
+          "path": "target-specs"
+        }
+      ],
+      "focus": [
+        {
+          "id": "14f35c44f64c02e0",
+          "path": "tokio"
+        },
+        {
+          "id": "267001ddd416c6f5",
+          "path": "tokio-util"
+        },
+        {
+          "id": "91b615ce6e4931c5",
+          "path": "tokio-stream"
+        },
+        {
+          "id": "9d45102a447bd3fb",
+          "path": "examples"
+        },
+        {
+          "id": "cac642167bfa0bed",
+          "path": "tests-build"
+        },
+        {
+          "id": "c3b8acc3f88d7726",
+          "path": "benches"
+        },
+        {
+          "id": "a02ad34fc273649c",
+          "path": ".github"
+        },
+        {
+          "id": "ff355e7468f10216",
+          "path": "tokio-test"
+        },
+        {
+          "id": "1e6b35bee5eacfce",
+          "path": "tests-integration"
+        },
+        {
+          "id": "d464a8b8d608f142",
+          "path": "tokio-macros"
+        },
+        {
+          "id": "2808ca98607ecd1f",
+          "path": "docs"
+        },
+        {
+          "id": "41934d661b1be64c",
+          "path": "stress-test"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "stop_city",
+          "values": [
+            {
+              "name": "count",
+              "text": "13",
+              "source": {
+                "from": "count",
+                "of": "districts"
+              }
+            },
+            {
+              "name": "first",
+              "text": "tokio",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "14f35c44f64c02e0",
+                  "path": "tokio"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "581",
+              "source": {
+                "from": "count",
+                "of": "files",
+                "scope": {
+                  "id": "14f35c44f64c02e0",
+                  "path": "tokio"
+                }
+              }
+            }
+          ],
+          "text": "13 districts; the largest is tokio, with 581 files."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "map"
+        }
+      ]
+    },
+    {
+      "kind": "front_door",
+      "camera": [
+        {
+          "id": "25fd07c089b979a0",
+          "path": "tokio/src/lib.rs"
+        }
+      ],
+      "focus": [
+        {
+          "id": "25fd07c089b979a0",
+          "path": "tokio/src/lib.rs"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "front_door_library",
+          "values": [
+            {
+              "name": "name",
+              "text": "tokio",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "374e3bee41405b8f",
+                  "path": "tokio/Cargo.toml"
+                },
+                "field": "name"
+              }
+            },
+            {
+              "name": "path",
+              "text": "tokio/src/lib.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "25fd07c089b979a0",
+                  "path": "tokio/src/lib.rs"
+                }
+              }
+            },
+            {
+              "name": "rule",
+              "text": "[lib] in tokio/Cargo.toml",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "374e3bee41405b8f",
+                  "path": "tokio/Cargo.toml"
+                },
+                "field": "[lib]"
+              }
+            }
+          ],
+          "text": "The tokio library starts in tokio/src/lib.rs ([lib] in tokio/Cargo.toml)."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "code",
+          "node": {
+            "id": "25fd07c089b979a0",
+            "path": "tokio/src/lib.rs"
+          }
+        },
+        {
+          "feature": "reading_order",
+          "from": {
+            "id": "25fd07c089b979a0",
+            "path": "tokio/src/lib.rs"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "one_path_through",
+      "camera": [
+        {
+          "id": "25fd07c089b979a0",
+          "path": "tokio/src/lib.rs"
+        },
+        {
+          "id": "d0b9ad4109dda156",
+          "path": "tokio/src/blocking.rs"
+        },
+        {
+          "id": "d9f7af2b1cfa01bd",
+          "path": "tokio/src/doc/mod.rs"
+        },
+        {
+          "id": "1565973103e3eb4b",
+          "path": "tokio/src/doc/os.rs"
+        },
+        {
+          "id": "5d5c743d9cf03c54",
+          "path": "tokio/src/fs/mod.rs"
+        },
+        {
+          "id": "5a5731c7226f6b07",
+          "path": "tokio/src/future/mod.rs"
+        },
+        {
+          "id": "c99bca84b87f730e",
+          "path": "tokio/src/fuzz.rs"
+        },
+        {
+          "id": "c012de5ed9bb9b02",
+          "path": "tokio/src/io/mod.rs"
+        },
+        {
+          "id": "d41a59a1015a9530",
+          "path": "tokio/src/loom/mod.rs"
+        },
+        {
+          "id": "ba131697b0621c04",
+          "path": "tokio/src/macros/mod.rs"
+        },
+        {
+          "id": "daecea0cea74b728",
+          "path": "tokio/src/net/mod.rs"
+        },
+        {
+          "id": "1aaa23dac37a248c",
+          "path": "tokio/src/process/mod.rs"
+        },
+        {
+          "id": "43a234bd27cc9f20",
+          "path": "tokio/src/runtime/mod.rs"
+        }
+      ],
+      "focus": [
+        {
+          "id": "d0b9ad4109dda156",
+          "path": "tokio/src/blocking.rs"
+        },
+        {
+          "id": "d9f7af2b1cfa01bd",
+          "path": "tokio/src/doc/mod.rs"
+        },
+        {
+          "id": "1565973103e3eb4b",
+          "path": "tokio/src/doc/os.rs"
+        },
+        {
+          "id": "5d5c743d9cf03c54",
+          "path": "tokio/src/fs/mod.rs"
+        },
+        {
+          "id": "5a5731c7226f6b07",
+          "path": "tokio/src/future/mod.rs"
+        },
+        {
+          "id": "c99bca84b87f730e",
+          "path": "tokio/src/fuzz.rs"
+        },
+        {
+          "id": "c012de5ed9bb9b02",
+          "path": "tokio/src/io/mod.rs"
+        },
+        {
+          "id": "d41a59a1015a9530",
+          "path": "tokio/src/loom/mod.rs"
+        },
+        {
+          "id": "ba131697b0621c04",
+          "path": "tokio/src/macros/mod.rs"
+        },
+        {
+          "id": "daecea0cea74b728",
+          "path": "tokio/src/net/mod.rs"
+        },
+        {
+          "id": "1aaa23dac37a248c",
+          "path": "tokio/src/process/mod.rs"
+        },
+        {
+          "id": "43a234bd27cc9f20",
+          "path": "tokio/src/runtime/mod.rs"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "stop_path",
+          "values": [
+            {
+              "name": "path",
+              "text": "tokio/src/lib.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "25fd07c089b979a0",
+                  "path": "tokio/src/lib.rs"
+                }
+              }
+            },
+            {
+              "name": "count",
+              "text": "17",
+              "source": {
+                "from": "count",
+                "of": "direct_dependencies",
+                "scope": {
+                  "id": "25fd07c089b979a0",
+                  "path": "tokio/src/lib.rs"
+                }
+              }
+            },
+            {
+              "name": "parts",
+              "text": "1",
+              "source": {
+                "from": "count",
+                "of": "dependency_areas",
+                "scope": {
+                  "id": "25fd07c089b979a0",
+                  "path": "tokio/src/lib.rs"
+                }
+              }
+            }
+          ],
+          "text": "tokio/src/lib.rs uses 17 files directly, in 1 part of the repository."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "reading_order",
+          "from": {
+            "id": "25fd07c089b979a0",
+            "path": "tokio/src/lib.rs"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "heart",
+      "camera": [
+        {
+          "id": "c2dcdf543c14198b",
+          "path": "tokio/src/time/instant.rs"
+        }
+      ],
+      "focus": [
+        {
+          "id": "c2dcdf543c14198b",
+          "path": "tokio/src/time/instant.rs"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "294",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "c2dcdf543c14198b",
+                  "path": "tokio/src/time/instant.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "tokio/src/time/instant.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "c2dcdf543c14198b",
+                  "path": "tokio/src/time/instant.rs"
+                }
+              }
+            }
+          ],
+          "text": "294 files depend on tokio/src/time/instant.rs, directly or through others."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "blast_radius",
+          "node": {
+            "id": "c2dcdf543c14198b",
+            "path": "tokio/src/time/instant.rs"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "outside_world",
+      "camera": [
+        {
+          "id": "82c8bd71957bb6b7",
+          "path": "tests-integration/Cargo.toml"
+        },
+        {
+          "id": "25241babcba97a93",
+          "path": "tokio-util/Cargo.toml"
+        },
+        {
+          "id": "374e3bee41405b8f",
+          "path": "tokio/Cargo.toml"
+        }
+      ],
+      "focus": [
+        {
+          "id": "82c8bd71957bb6b7",
+          "path": "tests-integration/Cargo.toml"
+        },
+        {
+          "id": "25241babcba97a93",
+          "path": "tokio-util/Cargo.toml"
+        },
+        {
+          "id": "374e3bee41405b8f",
+          "path": "tokio/Cargo.toml"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "package_use",
+          "values": [
+            {
+              "name": "package",
+              "text": "bytes",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "82c8bd71957bb6b7",
+                  "path": "tests-integration/Cargo.toml"
+                },
+                "field": "dependencies"
+              }
+            },
+            {
+              "name": "units",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "declaring_units"
+              }
+            },
+            {
+              "name": "total",
+              "text": "12",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            }
+          ],
+          "text": "bytes is declared by 3 of 12 units."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "search",
+          "query": "bytes"
+        }
+      ]
+    },
+    {
+      "kind": "where_next",
+      "camera": [],
+      "focus": [],
+      "sentences": [
+        {
+          "template": "stop_where_next",
+          "values": [],
+          "text": "Pick where to go next."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "search"
+        },
+        {
+          "feature": "reading_order",
+          "from": {
+            "id": "25fd07c089b979a0",
+            "path": "tokio/src/lib.rs"
+          }
+        },
+        {
+          "feature": "timeline"
+        },
+        {
+          "feature": "learning_mode"
+        }
+      ]
+    }
+  ]
+}

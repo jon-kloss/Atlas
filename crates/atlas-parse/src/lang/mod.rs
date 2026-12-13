@@ -343,6 +343,8 @@ pub(crate) struct Support {
     pub extract: Option<Extract>,
     /// Node kind ids of comments in this grammar (see [`crate::lines`]).
     pub comment_ids: Vec<u16>,
+    /// Node kind ids the full-text words come from (see [`crate::text`]).
+    pub text_kinds: crate::text::TextKinds,
     fingerprint: u64,
     fingerprint_refs: u64,
 }
@@ -387,10 +389,12 @@ impl Queries {
                 .map(|k| language.id_for_node_kind(k, true))
                 .filter(|&id| id != 0)
                 .collect();
+            let text_kinds = crate::text::TextKinds::new(lang, &language);
             by_lang.push((
                 lang,
                 Support {
                     comment_ids,
+                    text_kinds,
                     language,
                     query,
                     name_capture,

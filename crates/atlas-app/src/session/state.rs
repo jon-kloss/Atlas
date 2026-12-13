@@ -3,8 +3,8 @@
 //! changed, and `None` when it did not.
 
 use atlas_api::{
-    ApiEvent, CameraSummary, ChangedFiles, DropState, IndexState, LensId, LiveUpdates, Location,
-    MapInsets, MapMode, NodeId, NodeRef, RepoInfo, Snapshot, Theme,
+    ApiEvent, CameraSummary, ChangedFiles, DockedSizes, DropState, IndexState, LensId, LiveUpdates,
+    Location, MapInsets, MapMode, NodeId, NodeRef, RepoInfo, Snapshot, Theme,
 };
 
 /// The session state, owned by the main thread. Its fields are the
@@ -74,6 +74,11 @@ impl SessionState {
         /// Panels' reach in CSS pixels (#127), capped by the session
         /// ([`crate::insets::cap`]).
         set_insets, insets: MapInsets, InsetsChanged
+    );
+    setter!(
+        /// The docked columns' wanted widths (#128), clamped by the
+        /// session ([`crate::layout::clamp_docked`]).
+        set_docked, docked: DockedSizes, DockedSizesChanged
     );
     setter!(set_changed_files, changed_files: ChangedFiles, FilesChanged);
     setter!(set_layout_generation, layout_generation: u32, LayoutChanged);
@@ -181,6 +186,13 @@ mod tests {
                 ..MapInsets::default()
             },
         );
+        once(
+            SessionState::set_docked,
+            DockedSizes {
+                left: 352,
+                right: 0,
+            },
+        );
     }
 
     #[test]
@@ -192,6 +204,7 @@ mod tests {
         assert_eq!(state.set_theme(Theme::Night), None);
         assert_eq!(state.set_low_power(false), None);
         assert_eq!(state.set_insets(MapInsets::default()), None);
+        assert_eq!(state.set_docked(DockedSizes::default()), None);
         assert_eq!(state.set_location(Location::default()), None);
         assert_eq!(state, SessionState::default());
     }

@@ -1,6 +1,7 @@
 // The window layout (SDD 17, 17.1): the map fills the window and every panel
 // floats over it. One arrangement that adapts by collapsing panels, never by
-// rearranging them. Overlay layout only; the docked arrangement is #128.
+// rearranging them. Overlay layout only; the docked arrangement of the same
+// components is `docked/Docked.tsx` (#128).
 //
 // The input surface comes first so every region sits above it. The regions
 // live in a container that takes no pointer events itself, so input between

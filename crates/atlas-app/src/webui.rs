@@ -19,6 +19,8 @@ use crate::layout::{LayoutChoice, LayoutMode};
 pub enum Region {
     /// The single transparent webview over the whole window (overlay).
     Full,
+    /// The top bar above the map and both columns (docked, #128).
+    TopBar,
     /// The tool rail left of the map (docked).
     Rail,
     /// The inspector right of the map (docked).
@@ -30,6 +32,7 @@ impl Region {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Full => "full",
+            Self::TopBar => "top",
             Self::Rail => "rail",
             Self::Inspector => "inspector",
         }
@@ -41,6 +44,7 @@ impl Region {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Full => "main",
+            Self::TopBar => "topbar",
             Self::Rail => "rail",
             Self::Inspector => "inspector",
         }
@@ -266,7 +270,31 @@ mod tests {
 
     #[test]
     fn labels_are_distinct() {
-        let labels = [Region::Full, Region::Rail, Region::Inspector].map(Region::label);
-        assert_eq!(labels, ["main", "rail", "inspector"]);
+        let regions = [
+            Region::Full,
+            Region::TopBar,
+            Region::Rail,
+            Region::Inspector,
+        ];
+        assert_eq!(
+            regions.map(Region::label),
+            ["main", "topbar", "rail", "inspector"]
+        );
+        assert_eq!(
+            regions.map(Region::as_str),
+            ["full", "top", "rail", "inspector"]
+        );
+    }
+
+    #[test]
+    fn the_top_bar_page_names_its_region() {
+        let choice = LayoutChoice {
+            mode: LayoutMode::Docked,
+            reason: LayoutReason::Forced("--layout docked".into()),
+        };
+        let v = parse(&PageConfig::decided(&choice, Region::TopBar, false).init_script());
+        assert_eq!(v["layout"], "docked");
+        assert_eq!(v["region"], "top");
+        assert_eq!(v["notice"], false);
     }
 }
