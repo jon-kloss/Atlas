@@ -28,7 +28,10 @@
 //!   `self.x` in `self.x.f()`);
 //! - an import, `use`, `require` or module declaration node as `@import`,
 //!   handed whole to [`LangSpec::imports`];
-//! - a macro invocation as `@macro`: counted, never read (SDD 21);
+//! - a macro invocation as `@macro`: counted, and its arguments handed to
+//!   [`LangSpec::macro_refs`] where the language has one (SDD 21: read as
+//!   written, never expanded); a macro definition as `@macro.def`: its
+//!   bodies handed to the same hook, not counted;
 //! - captures starting with `_` are ignored.
 //!
 //! [`LangSpec::refine`] then drops a match or sets its qualifier. The same
@@ -42,7 +45,7 @@ mod typescript;
 use std::collections::HashMap;
 
 use atlas_core::refs::{MAX_QUALIFIER_BYTES, cap_qualifier};
-use atlas_core::{Import, Lang, RefKind, SymbolKind};
+use atlas_core::{Import, Lang, RefKind, Reference, SymbolKind};
 use tree_sitter::{Language, Node, Query};
 use twox_hash::XxHash3_64;
 
@@ -51,7 +54,7 @@ use crate::Symbol;
 /// Version of what [`crate::extract_file`] produces from the same tree. Bump
 /// it whenever extraction changes its output for the same query, so cached
 /// parses ([`Queries::fingerprint`]) are thrown away.
-pub const EXTRACT_FORMAT: u32 = 7;
+pub const EXTRACT_FORMAT: u32 = 8;
 
 /// The tree-sitter and grammar crate versions compiled in, as pinned in
 /// `Cargo.toml` (a test keeps the two in step). Part of every fingerprint, so
@@ -131,7 +134,15 @@ pub struct LangSpec {
     /// Asked for every reference match: `None` drops it, otherwise the
     /// qualifier to keep (cut to [`MAX_QUALIFIER_BYTES`] by the caller).
     pub refine: fn(m: &RefMatch<'_>, src: &[u8], state: &mut RefState) -> Option<String>,
+    /// Reads the references a `@macro` node's arguments hold as written
+    /// (SDD 21: not expanded), each with the byte offset of its name and
+    /// `scope` left `None`; `None` where macro arguments are not read.
+    pub macro_refs: Option<MacroRefs>,
 }
+
+/// See [`LangSpec::macro_refs`].
+pub type MacroRefs =
+    fn(node: Node<'_>, src: &[u8], state: &mut RefState, out: &mut Vec<(usize, Reference)>);
 
 /// One import found by [`LangSpec::imports`], with the byte offset its scope
 /// is found from.
@@ -320,6 +331,7 @@ pub(crate) enum RefRole {
     Qualifier,
     Import,
     Macro,
+    MacroDef,
     Other,
 }
 
@@ -329,6 +341,7 @@ fn ref_role(capture: &str) -> Result<RefRole, String> {
         "qualifier" => RefRole::Qualifier,
         "import" => RefRole::Import,
         "macro" => RefRole::Macro,
+        "macro.def" => RefRole::MacroDef,
         "ref.call" => RefRole::Ref(RefKind::Call),
         "ref.type" => RefRole::Ref(RefKind::TypeUse),
         "ref.inherit" => RefRole::Ref(RefKind::Inherit),

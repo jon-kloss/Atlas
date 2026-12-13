@@ -35,6 +35,7 @@ pub static TYPESCRIPT: LangSpec = LangSpec {
     refs_query: Some(include_str!("../../queries/typescript/refs.scm")),
     imports,
     refine,
+    macro_refs: None,
 };
 
 /// TSX is a superset of TypeScript: same query, compiled against its own grammar.

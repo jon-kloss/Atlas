@@ -70,6 +70,7 @@ node 747a4b3901083f9e Symbol/Method path="web/src/app.ts" name="Counter.incremen
 node ff021749008da186 Module/0 path="web/src/generated" name="generated" parent=3d09f403bf064ee9 file=- lines=0-0 lang=Other flags=- hash=-
 node 668d2c549b436e20 File/Generated path="web/src/generated/api.ts" name="api.ts" parent=ff021749008da186 file=- lines=0-0 lang=TypeScript flags=GENERATED|NOT_PARSED hash=b310d0930b4cb523d6f32e3bac73992ed858a43dbf7edcddfd8920a9e3ef29b3
   metrics Loc=4 Bytes=108 TotalLines=4 SymbolCount=0
+edge 08eb51fac11872c1 d803d5ca3c9f058e Calls Resolved 1
 edge 319fc3fe8d32d287 b11dd8540e22817a UsesType Resolved 1
 edge 319fc3fe8d32d287 d01e80355289fcc5 Imports Resolved 1
 edge 912b228670bf803e c34c0fcac909fe1b Calls Likely 1
@@ -91,4 +92,5 @@ site 954b2b8c1da3072d 4 954b2b8c1da3072d Calls d1b3e255d7f60155
 site b3b0e9736f445c71 10 912b228670bf803e Calls c34c0fcac909fe1b
 site b3b0e9736f445c71 10 912b228670bf803e Calls fc58ec0e6b6e0488
 site d01e80355289fcc5 1 d01e80355289fcc5 Imports 319fc3fe8d32d287
+site d01e80355289fcc5 5 08eb51fac11872c1 Calls d803d5ca3c9f058e
 site e3a9f73ef4674e99 5 d1b3e255d7f60155 UsesType fa519b6b0f32da58

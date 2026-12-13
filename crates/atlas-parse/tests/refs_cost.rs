@@ -92,7 +92,7 @@ fn cost(names: &[&str], langs: &[Lang]) {
             "{name}: {} files ({} of {langs:?}), {:.1} MB source; extract without refs {off_ms:.0} ms, \
              with refs {on_ms:.0} ms (+{:.0}%); cache {cache_off} B without refs \
              ({:.1}% of source), {cache_on} B with (+{:.0}%, {:.1}% of source); \
-             {imports} imports, {refs} references, {macros} macro invocations not read; \
+             {imports} imports, {refs} references, {macros} macro invocations (arguments read as written); \
              references per file of those languages median {}, p99 {}, max {}",
             files.len(),
             ours.len(),

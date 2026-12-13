@@ -23,10 +23,20 @@
 //! exported and test symbols, entry points, symbols in test, generated or
 //! vendored files, symbols named `main`, dunder names (`__init__`), Rust trait
 //! implementation methods (named `<T as Trait>::m`, called through the
-//! trait), and methods whose enclosing symbol is on either end of an `Inherits` edge
-//! (overrides and implementations are called through the base).
+//! trait), methods whose enclosing symbol is on either end of an `Inherits` edge
+//! (overrides and implementations are called through the base), and
+//! Rust constants and statics (a stand-in: Atlas extracts no value reads,
+//! and SDD 6.1 has no edge kind for one, so a `const` or `static` read as a
+//! value never gets an inbound edge; a function passed as a value, such as
+//! `.map(f)`, has the same gap and stays a candidate), and
+//! Rust symbols in files under a `benches/` folder (Cargo's benchmark targets:
+//! the runner calls them, registered by `#[bench]` or by name in a macro
+//! such as `criterion_group!`, the same entry-point stand-in as the file
+//! rule). Same-name Rust symbols with one parent in one file (the `cfg`
+//! variants of one item, which the Rust resolver treats as one definition,
+//! the first) count as one: each is as used as the most used of them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use atlas_core::{
     Confidence, EdgeKind, FileKind, Lang, NodeFlags, NodeId, NodeKind, Result, SymbolKind,
@@ -162,7 +172,9 @@ impl Store {
              JOIN node f ON f.id = n.file \
              LEFT JOIN edge e ON e.dst = n.id AND e.src != n.id AND e.kind IN ({kinds}) \
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
+               AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
                AND n.name NOT IN ('main') AND n.name NOT LIKE '<% as %>::%' \
+               AND NOT (n.lang = {rust} AND n.subkind = {constant}) \
                AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\') \
                AND NOT (n.subkind = {method} AND EXISTS ( \
                     SELECT 1 FROM edge i WHERE i.kind = {inherits} \
@@ -180,6 +192,8 @@ impl Store {
                 | NodeFlags::MINIFIED.bits()),
             method = u16::from(SymbolKind::Method.value()),
             inherits = EdgeKind::Inherits.value(),
+            rust = Lang::Rust.value(),
+            constant = u16::from(SymbolKind::Constant.value()),
         );
         let mut st = self.conn.prepare(&sql).map_err(db_err)?;
         let rows = st
@@ -198,7 +212,65 @@ impl Store {
             out.push((id, level));
         }
         out.sort_unstable_by_key(|(id, _)| id.as_i64());
-        Ok(out)
+        self.merge_variants(out)
+    }
+
+    /// Same-name Rust symbols with one parent in one file are one item (its
+    /// `cfg` variants): drop the members of a group where one is not in
+    /// `unused` (used or exempt), and give the rest the group's lowest
+    /// level. The groups come from one query over the Rust symbols.
+    fn merge_variants(
+        &self,
+        unused: Vec<(NodeId, UnusedLevel)>,
+    ) -> Result<Vec<(NodeId, UnusedLevel)>> {
+        let level: HashMap<NodeId, UnusedLevel> = unused.iter().copied().collect();
+        let sql = format!(
+            "SELECT n.hash, n.file, IFNULL(n.parent, -1), n.name FROM node n \
+             JOIN (SELECT file, IFNULL(parent, -1) AS p, name FROM node \
+                   WHERE kind = {symbol} AND lang = {rust} \
+                   GROUP BY file, p, name HAVING COUNT(*) > 1) g \
+               ON g.file = n.file AND g.p = IFNULL(n.parent, -1) AND g.name = n.name \
+             WHERE n.kind = {symbol} AND n.lang = {rust}",
+            symbol = NodeKind::Symbol.value(),
+            rust = Lang::Rust.value(),
+        );
+        let mut st = self.conn.prepare(&sql).map_err(db_err)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((
+                    NodeId::from_i64(r.get(0)?),
+                    (
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, String>(3)?,
+                    ),
+                ))
+            })
+            .map_err(db_err)?;
+        // Per group: whether a member is used, and the lowest level.
+        let mut group_of: HashMap<NodeId, usize> = HashMap::new();
+        let mut groups: Vec<Option<UnusedLevel>> = Vec::new();
+        let mut index: HashMap<(i64, i64, String), usize> = HashMap::new();
+        for r in rows {
+            let (id, key) = r.map_err(db_err)?;
+            let next = groups.len();
+            let g = *index.entry(key).or_insert(next);
+            if g == next {
+                groups.push(Some(UnusedLevel::Unused));
+            }
+            groups[g] = match (groups[g], level.get(&id)) {
+                (Some(a), Some(&b)) => Some(a.min(b)),
+                _ => None,
+            };
+            group_of.insert(id, g);
+        }
+        Ok(unused
+            .into_iter()
+            .filter_map(|(id, lv)| match group_of.get(&id) {
+                None => Some((id, lv)),
+                Some(&g) => groups[g].map(|l| (id, l)),
+            })
+            .collect())
     }
 }
 
@@ -373,6 +445,55 @@ mod tests {
         let mut s30 = row(30, Symbol, f, "in_test_file", none);
         s30.file = Some(NodeId(2));
         nodes.push(s30);
+        // `cfg` variants: 40 is called and 41 is not (both used); 42 and 43
+        // are not called (both unused); 44 shares 43's name under another
+        // parent and is called (no help to 43); 45 is a variant of 46 that
+        // only a Possible edge reaches (both possibly unused). Only Rust
+        // symbols merge: 47 and 48 are a non-Rust pair, 47 called.
+        for (id, name) in [
+            (40, "v"),
+            (41, "v"),
+            (42, "w"),
+            (43, "w"),
+            (45, "x"),
+            (46, "x"),
+        ] {
+            let mut r = row(id, Symbol, f, name, none);
+            r.lang = Lang::Rust;
+            nodes.push(r);
+        }
+        nodes.push(row(47, Symbol, f, "y", none));
+        nodes.push(row(48, Symbol, f, "y", none));
+        let mut s44 = row(44, Symbol, f, "w", none);
+        s44.parent = Some(NodeId(22));
+        s44.lang = Lang::Rust;
+        nodes.push(s44);
+        // A Rust function in a benchmark file is an entry point; one in
+        // another language, or under `Benches/`, is not.
+        let mut bench = row(3, File, 0, "b.rs", none);
+        bench.path = RepoPath::try_from("crates/x/benches/b.rs").unwrap();
+        nodes.push(bench);
+        let mut s50 = row(50, Symbol, f, "bench_walk", none);
+        s50.file = Some(NodeId(3));
+        s50.lang = Lang::Rust;
+        nodes.push(s50);
+        let mut s51 = row(51, Symbol, f, "helper", none);
+        s51.file = Some(NodeId(3));
+        nodes.push(s51);
+        let mut cased = row(4, File, 0, "c.rs", none);
+        cased.path = RepoPath::try_from("x/Benches/c.rs").unwrap();
+        nodes.push(cased);
+        let mut s52 = row(52, Symbol, f, "in_cased", none);
+        s52.file = Some(NodeId(4));
+        s52.lang = Lang::Rust;
+        nodes.push(s52);
+        // A Rust constant or static is left out (no value reads are
+        // extracted); a constant of another language is not.
+        let k = SymbolKind::Constant.value() as u16;
+        let mut s60 = row(60, Symbol, k, "LIMIT", none);
+        s60.lang = Lang::Rust;
+        nodes.push(s60);
+        nodes.push(row(61, Symbol, k, "OTHER", none));
         store.write(|w| w.upsert_nodes(&nodes)).unwrap();
         store
             .write(|w| {
@@ -383,6 +504,10 @@ mod tests {
                     edge(19, 18, Calls, Resolved),
                     edge(20, 24, Inherits, Resolved),
                     edge(1, 10, Tests, Exact),
+                    edge(1, 40, Calls, Resolved),
+                    edge(1, 44, Calls, Resolved),
+                    edge(1, 46, Calls, Possible),
+                    edge(1, 47, Calls, Resolved),
                 ])
             })
             .unwrap();
@@ -398,6 +523,14 @@ mod tests {
             (17, UnusedLevel::Unused),
             (19, UnusedLevel::Unused),
             (23, UnusedLevel::Unused),
+            (42, UnusedLevel::Unused),
+            (43, UnusedLevel::Unused),
+            (45, UnusedLevel::PossiblyUnused),
+            (46, UnusedLevel::PossiblyUnused),
+            (48, UnusedLevel::Unused),
+            (51, UnusedLevel::Unused),
+            (52, UnusedLevel::Unused),
+            (61, UnusedLevel::Unused),
         ];
         want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
         assert_eq!(got, want);
