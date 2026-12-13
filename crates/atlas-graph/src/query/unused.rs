@@ -25,6 +25,10 @@
 //! implementation methods (named `<T as Trait>::m`, called through the
 //! trait), methods whose enclosing symbol is on either end of an `Inherits` edge
 //! (overrides and implementations are called through the base), and
+//! Rust constants and statics (a stand-in: Atlas extracts no value reads,
+//! and SDD 6.1 has no edge kind for one, so a `const` or `static` read as a
+//! value never gets an inbound edge; a function passed as a value, such as
+//! `.map(f)`, has the same gap and stays a candidate), and
 //! symbols in files under a `benches/` folder (Cargo's benchmark targets:
 //! the runner calls them, registered by `#[bench]` or by name in a macro
 //! such as `criterion_group!`, the same entry-point stand-in as the file
@@ -170,6 +174,7 @@ impl Store {
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND f.path NOT LIKE 'benches/%' AND f.path NOT LIKE '%/benches/%' \
                AND n.name NOT IN ('main') AND n.name NOT LIKE '<% as %>::%' \
+               AND NOT (n.lang = {rust} AND n.subkind = {constant}) \
                AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\') \
                AND NOT (n.subkind = {method} AND EXISTS ( \
                     SELECT 1 FROM edge i WHERE i.kind = {inherits} \
@@ -187,6 +192,8 @@ impl Store {
                 | NodeFlags::MINIFIED.bits()),
             method = u16::from(SymbolKind::Method.value()),
             inherits = EdgeKind::Inherits.value(),
+            rust = Lang::Rust.value(),
+            constant = u16::from(SymbolKind::Constant.value()),
         );
         let mut st = self.conn.prepare(&sql).map_err(db_err)?;
         let rows = st
@@ -435,6 +442,13 @@ mod tests {
         let mut s50 = row(50, Symbol, f, "bench_walk", none);
         s50.file = Some(NodeId(3));
         nodes.push(s50);
+        // A Rust constant or static is left out (no value reads are
+        // extracted); a constant of another language is not.
+        let k = SymbolKind::Constant.value() as u16;
+        let mut s60 = row(60, Symbol, k, "LIMIT", none);
+        s60.lang = Lang::Rust;
+        nodes.push(s60);
+        nodes.push(row(61, Symbol, k, "OTHER", none));
         store.write(|w| w.upsert_nodes(&nodes)).unwrap();
         store
             .write(|w| {
@@ -467,6 +481,7 @@ mod tests {
             (43, UnusedLevel::Unused),
             (45, UnusedLevel::PossiblyUnused),
             (46, UnusedLevel::PossiblyUnused),
+            (61, UnusedLevel::Unused),
         ];
         want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
         assert_eq!(got, want);
