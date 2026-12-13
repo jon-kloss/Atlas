@@ -10,6 +10,7 @@ import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
 import { INDEXING, SMALL_MODULE, SMALL_UNIT, problemNode, problemNodeOf, scenarios, type Scenario } from "./fixture.ts";
 import { SYMBOL_KINDS } from "../../inspector/overview.ts";
+import { mockContainerOverview, mockRankedFiles, mockRepoOverview } from "./containers.ts";
 import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
@@ -116,9 +117,27 @@ export function createMockBackend(
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      const o = mockOverview(scenario.nodes.find((n) => n.id === node) ?? problemNodeOf(node));
+      const known = scenario.nodes.find((n) => n.id === node);
+      const o = known ? mockContainerOverview(scenario.nodes, known) ?? mockOverview(known) : mockOverview(problemNodeOf(node));
       if (!o) throw new ApiFailure({ code: "notFound", message: `mock: no overview for ${node}` });
       return structuredClone(o);
+    },
+    async getRepoOverview() {
+      const repo = current().repo;
+      if (repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
+      return structuredClone(mockRepoOverview(scenario.nodes, repo.name));
+    },
+    async listRankedFiles(container, lens) {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
+      const node = scenario.nodes.find((n) => n.id === container);
+      if (!node || !["module", "unit", "region"].includes(node.kind)) {
+        throw new ApiFailure({ code: "notFound", message: `mock: no container ${container}` });
+      }
+      return mockRankedFiles(scenario.nodes, node, lens);
     },
     async listSymbols(file) {
       if (current().repo == null) {

@@ -3,7 +3,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { commands, type Envelope } from "./bindings.ts";
 import { unwrap, type ApiBackend } from "./backend.ts";
-import { getMinimap, listParseProblems, listSymbols, openFile, readFile, saveFile } from "./binary.ts";
+import { getMinimap, listParseProblems, listRankedFiles, listSymbols, openFile, readFile, saveFile } from "./binary.ts";
 
 export function createTauriBackend(): ApiBackend {
   return {
@@ -48,6 +48,12 @@ export function createTauriBackend(): ApiBackend {
     },
     async listSymbols(file) {
       return unwrap(await listSymbols(file));
+    },
+    async getRepoOverview() {
+      return unwrap(await commands.getRepoOverview());
+    },
+    async listRankedFiles(container, lens) {
+      return unwrap(await listRankedFiles(container, lens));
     },
     async flyTo(target) {
       unwrap(await commands.flyTo(target));

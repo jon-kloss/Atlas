@@ -56,6 +56,7 @@ pub const API_COMMANDS: &[&str] = &[
     "stat_file",
     "close_file",
     "get_overview",
+    "get_repo_overview",
 ];
 
 /// The tauri-specta builder holding every API command, for the invoke
@@ -85,6 +86,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             files::stat_file::<R>,
             files::close_file::<R>,
             get_overview::<R>,
+            get_repo_overview::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
@@ -405,6 +407,17 @@ pub async fn get_overview<R: Runtime>(
     let id = node.parse()?;
     let paths = node_paths(&app)?;
     blocking(move || paths.overview(id)).await
+}
+
+/// The overview with nothing selected (#139): the facts about the whole
+/// repository, from the graph in memory. `notFound` while the index is not
+/// ready.
+#[tauri::command]
+pub async fn get_repo_overview<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<atlas_api::overview::Overview, ApiError> {
+    let paths = node_paths(&app)?;
+    blocking(move || paths.repo_overview()).await
 }
 
 /// Starts the hub with the default session state, the one

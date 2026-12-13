@@ -297,3 +297,202 @@ fn a_link_out_of_the_root_gives_no_signature() {
     };
     assert_eq!(s.signature, None);
 }
+
+// ---- containers (#139) ------------------------------------------------
+
+mod containers_tests {
+    use super::*;
+    use crate::repo::overview::containers::{
+        Aggregates, container_overview, ranked_files, repo_overview,
+    };
+    use atlas_api::LensId;
+    use atlas_api::overview::{FileKind as ApiKind, Overview};
+
+    // region 1 > unit 2 "app" > module 3 "src" (files a, b) > module 4 "src/deep"
+    // (file c); unit 2 has file d (an asset); unit 5 "lib" has file e.
+    fn graph() -> Graph {
+        let dir = tempfile::tempdir().unwrap();
+        let mk = |id: u64, parent: u64, name: &str, path: &str, kind: CoreFileKind, lang: Lang| {
+            let mut r = row(id, Some(parent), NodeKind::File, name, path);
+            r.subkind = Subkind::from(kind);
+            r.lang = lang;
+            r.file = Some(NodeId(id));
+            r
+        };
+        let rows = vec![
+            row(1, None, NodeKind::Region, "", ""),
+            row(2, Some(1), NodeKind::Unit, "app", "app"),
+            row(3, Some(2), NodeKind::Module, "src", "app/src"),
+            row(4, Some(3), NodeKind::Module, "deep", "app/src/deep"),
+            row(5, Some(1), NodeKind::Unit, "lib", "lib"),
+            mk(
+                10,
+                3,
+                "a.rs",
+                "app/src/a.rs",
+                CoreFileKind::Source,
+                Lang::Rust,
+            ),
+            mk(
+                11,
+                3,
+                "b.py",
+                "app/src/b.py",
+                CoreFileKind::Source,
+                Lang::Python,
+            ),
+            mk(
+                12,
+                4,
+                "c.rs",
+                "app/src/deep/c.rs",
+                CoreFileKind::Test,
+                Lang::Rust,
+            ),
+            mk(
+                13,
+                2,
+                "logo.png",
+                "app/logo.png",
+                CoreFileKind::Asset,
+                Lang::Other,
+            ),
+            mk(14, 5, "e.rs", "lib/e.rs", CoreFileKind::Source, Lang::Rust),
+            mk(
+                15,
+                3,
+                "z.rs",
+                "app/src/z.rs",
+                CoreFileKind::Source,
+                Lang::Rust,
+            ),
+        ];
+        let mut store = Store::create(&dir.path().join("index.sqlite")).unwrap();
+        store
+            .write(|w| {
+                w.upsert_nodes(&rows)?;
+                w.set_metrics(&[
+                    (NodeId(10), MetricKey::Loc, 100.0),
+                    (NodeId(11), MetricKey::Loc, 40.0),
+                    (NodeId(12), MetricKey::Loc, 40.0),
+                    (NodeId(13), MetricKey::Bytes, 9000.0),
+                    (NodeId(14), MetricKey::Loc, 7.0),
+                    (NodeId(15), MetricKey::Loc, 40.0),
+                ])
+            })
+            .unwrap();
+        Graph::load(&store, Load::Everything).unwrap()
+    }
+
+    fn over(g: &Graph, id: u64) -> Overview {
+        container_overview(g, &Aggregates::build(g), NodeId(id)).unwrap()
+    }
+
+    #[test]
+    fn module_counts_are_recursive_and_lines_are_text() {
+        let g = graph();
+        let Overview::Module(m) = over(&g, 3) else {
+            panic!()
+        };
+        assert_eq!((m.files, m.lines.as_str()), (4, "220"));
+        assert_eq!(m.child_modules.len(), 1);
+        assert_eq!(m.child_modules[0].name, "deep");
+        let Overview::Module(d) = over(&g, 4) else {
+            panic!()
+        };
+        assert_eq!(
+            (d.files, d.lines.as_str(), d.child_modules_total),
+            (1, "40", 0)
+        );
+    }
+
+    #[test]
+    fn unit_has_languages_most_lines_first() {
+        let g = graph();
+        let Overview::Unit(u) = over(&g, 2) else {
+            panic!()
+        };
+        assert_eq!((u.files, u.lines.as_str(), u.modules), (5, "220", 2));
+        let langs: Vec<_> = u
+            .languages
+            .iter()
+            .map(|l| (l.name.as_str(), l.files, l.lines.as_str()))
+            .collect();
+        assert_eq!(
+            langs,
+            [("Rust", 3, "180"), ("Python", 1, "40"), ("Other", 1, "0")]
+        );
+    }
+
+    #[test]
+    fn region_lists_units_and_repo_shape_counts_everything() {
+        let g = graph();
+        let Overview::Region(r) = over(&g, 1) else {
+            panic!()
+        };
+        assert_eq!((r.units_total, r.files, r.lines.as_str()), (2, 6, "227"));
+        assert_eq!(
+            r.units.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(),
+            ["app", "lib"]
+        );
+        let Overview::Repo(o) = repo_overview(&g, &Aggregates::build(&g), "demo".into()) else {
+            panic!()
+        };
+        assert_eq!(
+            (o.name.as_str(), o.files, o.lines.as_str(), o.units),
+            ("demo", 6, "227", 2)
+        );
+        let kinds: Vec<_> = o.kinds.iter().map(|k| (k.kind, k.files)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (ApiKind::Source, 4),
+                (ApiKind::Test, 1),
+                (ApiKind::Asset, 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn files_and_symbols_are_not_containers() {
+        let g = graph();
+        let agg = Aggregates::build(&g);
+        assert!(container_overview(&g, &agg, NodeId(10)).is_err());
+        assert!(container_overview(&g, &agg, NodeId(999)).is_err());
+        assert!(ranked_files(&g, NodeId(10), LensId::Size).is_err());
+    }
+
+    #[test]
+    fn ranked_by_size_descending_ties_by_path_and_asset_last() {
+        let g = graph();
+        let (rows, total) = ranked_files(&g, NodeId(2), LensId::Size).unwrap();
+        assert_eq!(total, 5);
+        let got: Vec<_> = rows.iter().map(|r| (r.path.as_str(), r.value)).collect();
+        assert_eq!(
+            got,
+            [
+                ("app/src/a.rs", 100.0),
+                ("app/src/b.py", 40.0),
+                ("app/src/deep/c.rs", 40.0),
+                ("app/src/z.rs", 40.0),
+                ("app/logo.png", 0.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn structure_lens_ranks_by_path_with_zero_values() {
+        let g = graph();
+        let (rows, _) = ranked_files(&g, NodeId(3), LensId::Structure).unwrap();
+        let got: Vec<_> = rows.iter().map(|r| (r.path.as_str(), r.value)).collect();
+        assert_eq!(
+            got,
+            [
+                ("app/src/a.rs", 0.0),
+                ("app/src/b.py", 0.0),
+                ("app/src/deep/c.rs", 0.0),
+                ("app/src/z.rs", 0.0),
+            ]
+        );
+    }
+}

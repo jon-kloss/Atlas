@@ -2,7 +2,7 @@
 // Node's test runner loads it. Strings come from strings.ts; repository text
 // (names, paths, signatures) is passed through and never built into markup.
 
-import type { FileKind, LensValue, NodeListFrame, SymbolRow } from "../api/client.ts";
+import type { FileKind, LanguageShare, LensValue, NodeListFrame, SymbolRow } from "../api/client.ts";
 import { inspectorStrings as t } from "../strings.ts";
 
 /** A count with thousands separators, the same on every machine. */
@@ -97,4 +97,52 @@ export function createLatest(): { begin: () => number; current: (ticket: number)
     begin: () => (latest += 1),
     current: (ticket) => ticket === latest,
   };
+}
+
+/**
+ * A count sent as text (a 64-bit number never crosses the JSON boundary as a
+ * number) with thousands separators. Text that is not a whole number is
+ * returned as it is.
+ */
+export function formatCountText(n: string): string {
+  if (!/^\d+$/.test(n)) return n;
+  return BigInt(n).toLocaleString("en-US");
+}
+
+/** One file of a ranked list. */
+export interface RankedRow {
+  id: string;
+  /** Path relative to the repository, repository text. */
+  path: string;
+  /** The lens value; 0 under the Structure lens. */
+  value: number;
+}
+
+/** The rows of a `listRankedFiles` frame, in the order Rust sent them. */
+export function rankedRowsOf(frame: NodeListFrame): RankedRow[] {
+  return frame.rows.map((r) => ({ id: r.id, path: r.name, value: r.value }));
+}
+
+/**
+ * The share of a language in the lines of its container, as a percentage with
+ * no decimals (`<1%` below one in a hundred). Counts come as text and can be
+ * beyond 2^53, so the maths is on BigInt; zero total gives `0%`.
+ */
+export function sharePercent(lines: string, total: string): string {
+  if (!/^\d+$/.test(lines) || !/^\d+$/.test(total)) return "0%";
+  const l = BigInt(lines);
+  const t = BigInt(total);
+  if (t === 0n || l === 0n) return "0%";
+  const pct = (l * 100n) / t;
+  return pct === 0n ? "<1%" : `${pct}%`;
+}
+
+/** Languages with their shares in text, most lines first, as Rust sends them. */
+export function languageRows(languages: readonly LanguageShare[], totalLines: string) {
+  return languages.map((l) => ({
+    name: l.name,
+    files: formatCount(l.files),
+    lines: formatCountText(l.lines),
+    share: sharePercent(l.lines, totalLines),
+  }));
 }

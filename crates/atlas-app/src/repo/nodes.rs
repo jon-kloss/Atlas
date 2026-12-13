@@ -4,7 +4,7 @@
 //! Built from the graph once it is ready and shared read-only.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use atlas_api::overview::{Overview, SymbolRow};
 use atlas_api::{ApiError, ErrorCode, NodeId, NodeRef};
@@ -18,12 +18,19 @@ use crate::session::NodeLookup;
 pub struct RepoNodes {
     root: PathBuf,
     graph: Arc<Graph>,
+    /// Totals per container, computed on the first container overview
+    /// (#139) and kept for this graph.
+    totals: OnceLock<super::overview::containers::Aggregates>,
 }
 
 impl RepoNodes {
     #[must_use]
     pub fn new(root: PathBuf, graph: Arc<Graph>) -> Self {
-        RepoNodes { root, graph }
+        RepoNodes {
+            root,
+            graph,
+            totals: OnceLock::new(),
+        }
     }
 
     fn node_ref(&self, id: atlas_core::NodeId) -> Option<NodeRef> {
@@ -87,7 +94,44 @@ impl RepoNodes {
 
     /// The overview of a file or symbol (#138).
     pub fn overview(&self, id: atlas_core::NodeId) -> Result<Overview, ApiError> {
-        super::overview::overview(&self.graph, &self.root, id)
+        let g = &self.graph;
+        if g.ix(id).is_some_and(|ix| {
+            ix & SYMBOL_BIT == 0
+                && matches!(
+                    g.kind(ix),
+                    atlas_core::NodeKind::Module
+                        | atlas_core::NodeKind::Unit
+                        | atlas_core::NodeKind::Region
+                )
+        }) {
+            return super::overview::containers::container_overview(g, self.aggregates(), id);
+        }
+        super::overview::overview(g, &self.root, id)
+    }
+
+    fn aggregates(&self) -> &super::overview::containers::Aggregates {
+        self.totals
+            .get_or_init(|| super::overview::containers::Aggregates::build(&self.graph))
+    }
+
+    /// The facts about the whole repository (#139).
+    #[must_use]
+    pub fn repo_overview(&self) -> Overview {
+        super::overview::containers::repo_overview(
+            &self.graph,
+            self.aggregates(),
+            super::repo_name(&self.root),
+        )
+    }
+
+    /// The files below a container, ranked for a lens (#139), and how many
+    /// there are.
+    pub fn ranked_files(
+        &self,
+        id: atlas_core::NodeId,
+        lens: atlas_api::LensId,
+    ) -> Result<(Vec<super::overview::containers::Ranked>, u32), ApiError> {
+        super::overview::containers::ranked_files(&self.graph, id, lens)
     }
 
     /// Every symbol of a file, in source order (#138).
@@ -189,5 +233,17 @@ impl NodePaths for SharedPaths {
 
     fn list_symbols(&self, file: atlas_core::NodeId) -> Result<Vec<SymbolRow>, ApiError> {
         self.nodes()?.list_symbols(file)
+    }
+
+    fn repo_overview(&self) -> Result<Overview, ApiError> {
+        Ok(self.nodes()?.repo_overview())
+    }
+
+    fn ranked_files(
+        &self,
+        container: atlas_core::NodeId,
+        lens: atlas_api::LensId,
+    ) -> Result<(Vec<crate::repo::overview::containers::Ranked>, u32), ApiError> {
+        self.nodes()?.ranked_files(container, lens)
     }
 }

@@ -96,6 +96,12 @@ export const commands = {
 	 * another kind of node or while the index is not ready.
 	 */
 	getOverview: (node: NodeId, options?: InvokeOptions) => typedError<Overview, ApiError>(__TAURI_INVOKE("get_overview", { node }, options)),
+	/**
+	 * The overview with nothing selected (#139): the facts about the whole
+	 * repository, from the graph in memory. `notFound` while the index is not
+	 * ready.
+	 */
+	getRepoOverview: (options?: InvokeOptions) => typedError<Overview, ApiError>(__TAURI_INVOKE("get_repo_overview", undefined, options)),
 };
 
 /** Built-in Tauri events */
@@ -392,6 +398,23 @@ export type IndexState = {
 	error?: IndexError | null,
 };
 
+/**  How many files of one kind a container holds. */
+export type KindCount = {
+	kind: FileKind,
+	files: number,
+};
+
+/**
+ *  One language of a container: files and lines of code. Lines are text
+ *  (`u64` never crosses the JSON boundary as a number, #121).
+ */
+export type LanguageShare = {
+	/**  Display name, or `Other` for files with no grammar. */
+	name: string,
+	files: number,
+	lines: string,
+};
+
 /**
  *  A lens: what the map's colour shows. M1 has two; others arrive in M2
  *  and M3.
@@ -474,6 +497,17 @@ export type MinimapMeta = {
 	simplified: boolean,
 };
 
+/**  A module (a directory inside a unit): totals over all files below it. */
+export type ModuleOverview = {
+	node: NodeRef,
+	files: number,
+	lines: string,
+	/**  At most [`CHILD_MODULES_MAX`], by path. */
+	childModules: NodeRef[],
+	/**  How many child modules there are. */
+	childModulesTotal: number,
+};
+
 /**
  *  Where `fly_to` goes: a node, and optionally the zoom level to arrive
  *  at. Without a level, a unit arrives at Modules, a module at Files, a file
@@ -521,7 +555,15 @@ export type Overview = {
 	kind: "file",
 } & FileOverview | {
 	kind: "symbol",
-} & SymbolOverview;
+} & SymbolOverview | {
+	kind: "module",
+} & ModuleOverview | {
+	kind: "unit",
+} & UnitOverview | {
+	kind: "region",
+} & RegionOverview | {
+	kind: "repo",
+} & RepoOverview;
 
 /**  Why a file opens read-only. */
 export type ReadOnlyReason = 
@@ -538,6 +580,16 @@ export type ReadOnlyReason =
 "binary" | 
 /**  The file system does not let Atlas write it. */
 "notWritable";
+
+/**  A region (a group of units, shown when a repository has more than 24). */
+export type RegionOverview = {
+	node: NodeRef,
+	units: NodeRef[],
+	unitsTotal: number,
+	files: number,
+	lines: string,
+	languages: LanguageShare[],
+};
 
 /**  The open repository as the interface names it. */
 export type RepoInfo = {
@@ -560,6 +612,20 @@ export type RepoInfo = {
 	 *  (SDD 17.3 "Not a git repo", "Shallow clone", #136).
 	 */
 	git: GitState,
+};
+
+/**
+ *  With nothing selected: the facts about the whole repository that the
+ *  index gives (SDD 11.1 row "Shape").
+ */
+export type RepoOverview = {
+	/**  The folder's name. */
+	name: string,
+	files: number,
+	lines: string,
+	units: number,
+	languages: LanguageShare[],
+	kinds: KindCount[],
 };
 
 /**  What a save did. */
@@ -675,6 +741,16 @@ export type SymbolRow = {
 
 /**  The colour theme of the map and panels. */
 export type Theme = "night" | "blueprint";
+
+/**  A district (a unit: app, package or crate). */
+export type UnitOverview = {
+	node: NodeRef,
+	files: number,
+	lines: string,
+	modules: number,
+	/**  Most lines first. */
+	languages: LanguageShare[],
+};
 
 /**  The five zoom levels of the map (SDD 4.2). */
 export type ZoomLevel = "systems" | "modules" | "files" | "symbols" | "code";
