@@ -1,8 +1,8 @@
 //! SCIP import (SDD 18.3): read an index, map its documents and symbols to
 //! Atlas nodes, derive ground-truth edges and compare them with the edges
 //! Atlas stored. This is the accuracy harness behind `atlas-bench accuracy`
-//! (the M2 gate measurement, SDD 23.1, 23.3); writing Exact edges from an
-//! index is a later story.
+//! (the M2 gate measurement, SDD 23.1, 23.3). [`import`] turns the same
+//! mapping into Exact edges (story #309).
 //!
 //! The steps are pure functions over plain inputs ([`AtlasRepo`],
 //! [`AtlasEdge`]) so this crate needs no store; the caller loads those.
@@ -15,6 +15,7 @@
 //! 4. [`derive`] builds the ground truth; [`compare`] scores Atlas's edges.
 
 pub mod compare;
+pub mod import;
 pub mod map;
 pub mod read;
 pub mod truth;
@@ -27,7 +28,7 @@ pub use map::{
 pub use read::{
     DEFAULT_MAX_BYTES, Doc, Encoding, IndexMeta, Occ, ReadError, ScipIndex, Suffix, SymId, SymInfo,
 };
-pub use truth::{GroupTruth, NameCheck, Site, check_names, derive, import_spans};
+pub use truth::{GroupTruth, NameCheck, Site, check_doc_names, check_names, derive, import_spans};
 
 /// The least share of documents that must match a file of the store.
 pub const MIN_DOCS_MATCHED: f64 = 0.9;

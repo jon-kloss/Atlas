@@ -46,7 +46,13 @@
 //! `mod.rs`, `__init__.py`) added, removed or moved, or more than
 //! [`FULL_RELINK_FILES`] files touched: the update only removes edges into
 //! nodes that are gone, and the background pass reads the inputs again from
-//! the store and re-resolves every file. Opening a session does the same.
+//! the store and re-resolves every file. Opening a session does the same,
+//! except on a store whose links came with a SCIP index.
+//!
+//! **SCIP** (story #309): the session never reads a SCIP index. A file it
+//! re-resolves (an edited file, a referrer, every file after a full relink)
+//! gets the resolver's edges in place of its Exact ones; other files keep
+//! theirs. The `scip_*` meta keys still describe the import that was run.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -272,6 +278,8 @@ pub(crate) struct LinkState {
     manifests: Arc<Manifests>,
     /// Files the background pass still has to re-resolve.
     pending: BTreeSet<NodeId>,
+    /// The inputs have been read once (the session's open).
+    opened: bool,
 }
 
 /// File names that root a module tree or a source root: adding, removing
@@ -505,6 +513,7 @@ impl LinkState {
             unit_of: HashMap::new(),
             manifests: Arc::new(Manifests::new()),
             pending: BTreeSet::new(),
+            opened: false,
         })
     }
 
@@ -663,7 +672,19 @@ impl LinkState {
         self.units = units;
         self.unit_of = unit_of;
         self.reindex();
-        self.pending = self.files.iter().map(|f| f.id).collect();
+        // At open, a store whose links came with a SCIP index (story #309)
+        // keeps them: re-resolving every file would turn each Exact edge
+        // into a resolver edge. Later reloads (a manifest or container
+        // change) re-resolve everything.
+        let scip = store
+            .meta(crate::scip_import::meta::SCIP_BLAKE3)?
+            .is_some_and(|v| !v.is_empty());
+        self.pending = if !self.opened && scip {
+            BTreeSet::new()
+        } else {
+            self.files.iter().map(|f| f.id).collect()
+        };
+        self.opened = true;
         self.loaded = true;
         Ok(gone)
     }

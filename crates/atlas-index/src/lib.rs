@@ -36,6 +36,7 @@ mod history;
 mod links;
 mod links_update;
 mod nodes;
+mod scip_import;
 mod session;
 pub mod text;
 mod update;
@@ -58,5 +59,6 @@ pub use links_update::{
     FULL_RELINK_FILES, LinkChange, LinkUpdateStats, REFERRERS_NOW, STEP_FILES, STEP_MAX_FILES,
 };
 pub use nodes::should_parse;
+pub use scip_import::ScipSummary;
 pub use session::{IndexSession, LinkListener, SessionOptions, StopTimes};
 pub use update::{FULL_WALK_PATHS, UpdateStats};

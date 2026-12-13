@@ -454,6 +454,7 @@ dependencies = [
  "atlas-core",
  "atlas-parse",
  "atlas-walk",
+ "blake3",
  "protobuf",
  "scip",
  "serde_json",
