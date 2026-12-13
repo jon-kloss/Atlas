@@ -3,7 +3,12 @@
 //!
 //! Ownership: an edge the resolver writes is owned by the file its sites are
 //! in. Every such edge has at least one site, and all its sites are in that
-//! one file. [`WriteTx::replace_file_edges`] checks both. Edges with no sites
+//! one file: no two files write the same (src, dst, kind). The resolver
+//! keeps this by taking `src` from the file itself (the file node or one of
+//! its symbols). [`WriteTx::replace_file_edges`] checks what it can see (each
+//! site is in the file, each edge has a site, no edge is given twice); it
+//! cannot see another file's sites for the same key without a scan, so a key
+//! shared across files is a caller bug that loses the other file's edge. Edges with no sites
 //! (`ChangesWith`) are owned by their kind and replaced with
 //! [`WriteTx::delete_edges_of_kind`] and [`WriteTx::upsert_edges`].
 
@@ -29,8 +34,8 @@ pub struct SiteRow {
 impl WriteTx<'_> {
     /// Replace the edges and sites owned by `file` with `edges` and `sites`.
     ///
-    /// Every site must be in `file`, and every edge must have at least one
-    /// site; otherwise nothing is written and an error is returned. A site
+    /// Every site must be in `file`, every edge must have at least one site
+    /// and appear once; otherwise nothing is written and an error is returned. A site
     /// whose edge is not in `edges` is refused too. Repeated sites (same
     /// file, line and edge) are stored once.
     pub fn replace_file_edges(
@@ -74,7 +79,8 @@ impl WriteTx<'_> {
     }
 
     /// Delete every edge of `kind` with its sites. For edges with no sites,
-    /// such as `ChangesWith`, which are rewritten as a whole.
+    /// such as `ChangesWith`, which are rewritten as a whole. Scans `edge`
+    /// and `edge_site` (no index on kind).
     pub fn delete_edges_of_kind(&mut self, kind: EdgeKind) -> Result<()> {
         for sql in [
             "DELETE FROM edge WHERE kind = ?1",
@@ -91,12 +97,40 @@ impl WriteTx<'_> {
     /// Replace the names `file` refers to in the name index. `names` are
     /// [`atlas_core::refs::name_key`] values; repeats are stored once, and an
     /// empty list removes the file's rows.
+    ///
+    /// Deletes by file, which uses the `ref_name_file` index (a scan without
+    /// it). When the caller knows the file's previous names, use
+    /// [`WriteTx::replace_ref_names_from`]; on a store known to hold no rows
+    /// for the file, use [`WriteTx::insert_ref_names`]. Neither needs the
+    /// index. Whether the index stays is open (story #301, question Q4).
     pub fn replace_ref_names(&mut self, file: NodeId, names: &[u64]) -> Result<()> {
-        let f = file.as_i64();
         self.tx
             .prepare_cached("DELETE FROM ref_name WHERE file = ?1")
-            .and_then(|mut s| s.execute([f]))
+            .and_then(|mut s| s.execute([file.as_i64()]))
             .map_err(db_err)?;
+        self.insert_ref_names(file, names)
+    }
+
+    /// As [`WriteTx::replace_ref_names`], deleting the rows of `old` (the
+    /// file's previous names) by primary key instead of by file. Rows of the
+    /// file not in `old` are left in place, so `old` must be complete.
+    pub fn replace_ref_names_from(&mut self, file: NodeId, old: &[u64], new: &[u64]) -> Result<()> {
+        let f = file.as_i64();
+        let mut st = self
+            .tx
+            .prepare_cached("DELETE FROM ref_name WHERE name = ?1 AND file = ?2")
+            .map_err(db_err)?;
+        for n in old {
+            st.execute(params![*n as i64, f]).map_err(db_err)?;
+        }
+        self.insert_ref_names(file, new)
+    }
+
+    /// Add `names` for `file` with no delete: for the cold path, where the
+    /// table is known to hold no rows for the file (a new store). Repeats
+    /// are stored once.
+    pub fn insert_ref_names(&mut self, file: NodeId, names: &[u64]) -> Result<()> {
+        let f = file.as_i64();
         let mut st = self
             .tx
             .prepare_cached("INSERT OR IGNORE INTO ref_name (name, file) VALUES (?1,?2)")
@@ -122,7 +156,12 @@ fn check_owned(file: NodeId, edges: &[EdgeRow], sites: &[SiteRow]) -> Result<()>
     let mut edge_keys: Vec<(NodeId, NodeId, EdgeKind)> =
         edges.iter().map(|e| (e.src, e.dst, e.kind)).collect();
     edge_keys.sort_unstable();
-    edge_keys.dedup();
+    if let Some(w) = edge_keys.windows(2).find(|w| w[0] == w[1]) {
+        return Err(AtlasError::Invalid(format!(
+            "file {file}: edge {} -> {} {:?} given twice",
+            w[0].0, w[0].1, w[0].2
+        )));
+    }
     if keys != edge_keys {
         return Err(AtlasError::Invalid(format!(
             "file {file}: {} edges but sites for {} edges; every edge needs a site and every site an edge",

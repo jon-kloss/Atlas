@@ -131,6 +131,11 @@ fn ownership_is_checked() {
     // A site with no edge.
     let err = s.write(|tx| tx.replace_file_edges(A, &[], &[site(&a1, A, 1)]));
     assert!(err.is_err());
+    // The same edge twice, even with different counts.
+    let mut twice = a1;
+    twice.count = 2;
+    let err = s.write(|tx| tx.replace_file_edges(A, &[a1, twice], &[site(&a1, A, 1)]));
+    assert!(err.is_err());
     assert_eq!(tables(&s), (vec![], vec![]));
 }
 
@@ -191,6 +196,128 @@ fn name_index_replace_and_lookup() {
     s.write(|tx| tx.replace_ref_names(A, &[])).unwrap();
     assert!(s.files_referring(set).unwrap().is_empty());
     assert_eq!(s.files_referring(get).unwrap(), vec![C, B]);
+}
+
+fn ref_rows(s: &Store) -> Vec<(i64, i64)> {
+    s.raw_connection()
+        .prepare("SELECT name, file FROM ref_name ORDER BY name, file")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn name_index_write_paths_agree() {
+    let [x, y, z] = [name_key("x"), name_key("y"), name_key("z")];
+    // By file (needs ref_name_file).
+    let mut by_file = Store::in_memory().unwrap();
+    by_file
+        .write(|tx| {
+            tx.replace_ref_names(A, &[x, y])?;
+            tx.replace_ref_names(B, &[x])?;
+            tx.replace_ref_names(A, &[y, z])
+        })
+        .unwrap();
+    // Cold insert, then by primary key from the previous names.
+    let mut by_key = Store::in_memory().unwrap();
+    by_key
+        .write(|tx| {
+            tx.insert_ref_names(A, &[x, y, x])?;
+            tx.insert_ref_names(B, &[x])?;
+            tx.replace_ref_names_from(A, &[x, y], &[y, z])
+        })
+        .unwrap();
+    assert_eq!(ref_rows(&by_key), ref_rows(&by_file));
+    assert_eq!(by_key.files_referring(x).unwrap(), vec![B]);
+    by_key
+        .write(|tx| tx.replace_ref_names_from(A, &[y, z], &[]))
+        .unwrap();
+    assert_eq!(by_key.files_referring(z).unwrap(), vec![]);
+    assert_eq!(by_key.files_referring(x).unwrap(), vec![B]);
+}
+
+/// `ref_name` with and without `ref_name_file` at 1,000,000 rows: bytes per
+/// row and the time of each write path. Run with `--ignored --nocapture`.
+#[test]
+#[ignore]
+fn measure_ref_name_index() {
+    const FILES: u64 = 10_000;
+    let names_of = |f: u64, round: u64| -> Vec<u64> {
+        (0..100)
+            .map(|j| {
+                name_key(&format!(
+                    "n{}",
+                    (f * 7919 + j * 104_729 + round * 13) % 200_000
+                ))
+            })
+            .collect()
+    };
+    for with_index in [true, false] {
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join("index.sqlite");
+        let mut s = Store::create(&path).unwrap();
+        if !with_index {
+            s.raw_connection()
+                .execute_batch("DROP INDEX ref_name_file")
+                .unwrap();
+        }
+        let t0 = std::time::Instant::now();
+        s.write(|tx| {
+            for f in 0..FILES {
+                tx.insert_ref_names(NodeId(f * 0x9e37_79b9), &names_of(f, 0))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let cold = t0.elapsed().as_secs_f64();
+        s.raw_connection()
+            .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        let rows: i64 = s
+            .raw_connection()
+            .query_row("SELECT count(*) FROM ref_name", [], |r| r.get(0))
+            .unwrap();
+        let bytes: u64 = s
+            .table_bytes()
+            .unwrap()
+            .into_iter()
+            .filter(|(n, _)| n.starts_with("ref_name"))
+            .map(|(_, b)| b)
+            .sum();
+        // Replace 1,000 files' names by primary key.
+        let t0 = std::time::Instant::now();
+        s.write(|tx| {
+            for f in 0..1_000 {
+                tx.replace_ref_names_from(
+                    NodeId(f * 0x9e37_79b9),
+                    &names_of(f, 0),
+                    &names_of(f, 1),
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let by_key = t0.elapsed().as_secs_f64() * 1e3 / 1_000.0;
+        // Replace by file: 1,000 files with the index, 20 without (a scan each).
+        let n = if with_index { 1_000 } else { 20 };
+        let t0 = std::time::Instant::now();
+        s.write(|tx| {
+            for f in 1_000..1_000 + n {
+                tx.replace_ref_names(NodeId(f * 0x9e37_79b9), &names_of(f, 1))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let by_file = t0.elapsed().as_secs_f64() * 1e3 / n as f64;
+        println!(
+            "ref_name_file index {}: {rows} rows, {bytes} bytes, {:.1} bytes/row; \
+             cold insert {cold:.2} s; replace by key {by_key:.3} ms/file; replace by file {by_file:.3} ms/file",
+            if with_index { "on" } else { "off" },
+            bytes as f64 / rows as f64
+        );
+    }
 }
 
 #[test]

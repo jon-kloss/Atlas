@@ -66,7 +66,8 @@ pub struct Reference {
     /// The last segment as written (`get` in `self.cache.get()`).
     pub name: String,
     /// The text before the name as written (`crate::store`, `self.cache`, or
-    /// empty), at most [`MAX_QUALIFIER_BYTES`].
+    /// empty). Writers cut it with [`cap_qualifier`] to at most
+    /// [`MAX_QUALIFIER_BYTES`]; readers must not rely on the bound.
     pub qualifier: String,
     /// Index of the enclosing symbol in the file's symbol list; `None` at
     /// file top level.
