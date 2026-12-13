@@ -34,6 +34,7 @@ mod events;
 mod golden;
 mod history;
 mod links;
+pub mod measure;
 mod nodes;
 mod scip_import;
 mod session;

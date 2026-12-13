@@ -36,6 +36,7 @@ fn ms(d: Duration) -> f64 {
 }
 
 fn main() -> ExitCode {
+    quiet_on_closed_pipe();
     let mut args = std::env::args().skip(1);
     let mut folder: Option<PathBuf> = None;
     let mut store_path: Option<PathBuf> = None;
@@ -214,4 +215,21 @@ fn main() -> ExitCode {
         );
     }
     ExitCode::SUCCESS
+}
+
+/// A closed output pipe (`| head`) ends the program quietly with 141, not a panic (#378).
+fn quiet_on_closed_pipe() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let p = info.payload();
+        let msg = p
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| p.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        if msg.starts_with("failed printing to stdout") {
+            std::process::exit(141);
+        }
+        default(info);
+    }));
 }
