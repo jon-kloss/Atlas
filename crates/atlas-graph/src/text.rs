@@ -20,12 +20,13 @@
 
 use std::collections::HashMap;
 
-use atlas_core::text::{MAX_WORD_BYTES, keep, sub_words, tokens};
+use atlas_core::text::{MAX_WORD_BYTES, keep, lower, sub_words};
 use atlas_core::{NodeId, Result};
 use rusqlite::params;
 
 use crate::db_err;
 use crate::store::Store;
+use crate::text_shadow::{averages, lengths};
 use crate::write::WriteTx;
 
 /// Columns of `text_index`, as a set.
@@ -72,12 +73,19 @@ pub const RERANK_PER_HIT: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextQuery {
     /// The user's words. Every word must be found in the row, in any of
-    /// `columns`; punctuation separates words and is never syntax.
+    /// `columns` (or, with `any`, at least one). Punctuation separates
+    /// words and is never syntax, but for a `*` right after a word, which
+    /// makes it a prefix (`conn*` finds `connection`).
     pub text: String,
     /// Most hits returned.
     pub limit: u32,
     /// Columns searched; [`Columns::ALL`] for every one.
     pub columns: Columns,
+    /// A row needs only one of the words: for a list of related words (a
+    /// topic). Rows with more of them, and rarer ones, rank higher.
+    pub any: bool,
+    /// The last word is also a prefix, for search as you type.
+    pub prefix_last: bool,
 }
 
 impl TextQuery {
@@ -86,6 +94,8 @@ impl TextQuery {
             text: text.into(),
             limit,
             columns: Columns::ALL,
+            any: false,
+            prefix_last: false,
         }
     }
 }
@@ -109,15 +119,30 @@ pub struct TextHit {
 pub struct Term {
     pub word: String,
     pub parts: Vec<String>,
+    /// The word (and its last part) is a prefix.
+    pub prefix: bool,
 }
 
 impl Term {
     fn expression(&self) -> String {
+        let star = if self.prefix { " *" } else { "" };
         if self.parts.is_empty() {
-            quote(&self.word)
+            format!("{}{star}", quote(&self.word))
         } else {
-            let parts: Vec<String> = self.parts.iter().map(|p| quote(p)).collect();
-            format!("({} OR ({}))", quote(&self.word), parts.join(" AND "))
+            let last = self.parts.len() - 1;
+            let parts: Vec<String> = self
+                .parts
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    if i == last {
+                        format!("{}{star}", quote(p))
+                    } else {
+                        quote(p)
+                    }
+                })
+                .collect();
+            format!("({}{star} OR ({}))", quote(&self.word), parts.join(" AND "))
         }
     }
 }
@@ -128,21 +153,47 @@ fn quote(word: &str) -> String {
     format!("\"{}\"", word.replace('"', "\"\""))
 }
 
+/// The words of `text` as written, each with whether a `*` follows it.
+fn words_of(text: &str) -> Vec<(&str, bool)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, c) in text
+        .char_indices()
+        .chain(std::iter::once((text.len(), ' ')))
+    {
+        let inside = i < text.len() && c.is_alphanumeric();
+        match (start, inside) {
+            (None, true) => start = Some(i),
+            (Some(s), false) => {
+                out.push((&text[s..i], c == '*'));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The terms of a query, lower-cased, de-duplicated, in order. `None` when
-/// a word is longer than any indexed word, so nothing can match.
-pub fn terms(text: &str) -> Option<Vec<Term>> {
+/// a word is longer than any indexed word, so nothing can match. With
+/// `prefix_last`, the last word is a prefix as if a `*` followed it.
+pub fn terms(text: &str, prefix_last: bool) -> Option<Vec<Term>> {
+    let mut words = words_of(text);
+    if prefix_last && let Some(w) = words.last_mut() {
+        w.1 = true;
+    }
     let mut out: Vec<Term> = Vec::new();
-    for tok in tokens(text) {
-        let word = tok.to_lowercase();
+    for (tok, prefix) in words {
+        let word = lower(tok);
         if word.len() > MAX_WORD_BYTES {
             return None;
         }
-        if !keep(&word) || out.iter().any(|t| t.word == word) {
+        if !keep(&word) || out.iter().any(|t| t.word == word && t.prefix == prefix) {
             continue;
         }
         let mut parts = Vec::new();
         sub_words(tok, |w| {
-            let w = w.to_lowercase();
+            let w = lower(w);
             if keep(&w) && !parts.contains(&w) {
                 parts.push(w);
             }
@@ -150,7 +201,11 @@ pub fn terms(text: &str) -> Option<Vec<Term>> {
         if parts.len() < 2 {
             parts.clear();
         }
-        out.push(Term { word, parts });
+        out.push(Term {
+            word,
+            parts,
+            prefix,
+        });
         if out.len() == MAX_QUERY_WORDS {
             break;
         }
@@ -158,10 +213,12 @@ pub fn terms(text: &str) -> Option<Vec<Term>> {
     Some(out)
 }
 
-/// The FTS5 expression for `terms` in `columns`: every term in one of them.
-pub fn match_expression(terms: &[Term], columns: Columns) -> String {
+/// The FTS5 expression for `terms` in `columns`: every term in one of
+/// them, or with `any` at least one term.
+pub fn match_expression(terms: &[Term], columns: Columns, any: bool) -> String {
     let all: Vec<String> = terms.iter().map(Term::expression).collect();
-    format!("{}: ({})", filter(columns), all.join(" AND "))
+    let join = if any { " OR " } else { " AND " };
+    format!("{}: ({})", filter(columns), all.join(join))
 }
 
 fn filter(columns: Columns) -> String {
@@ -257,45 +314,6 @@ impl WriteTx<'_> {
     }
 }
 
-/// The FTS5 averages record: row count and total words per column.
-fn averages(store: &Store) -> Result<Option<(u64, [u64; 3])>> {
-    let block: Option<Vec<u8>> = store
-        .conn
-        .prepare_cached("SELECT block FROM text_index_data WHERE id = 1")
-        .and_then(|mut s| {
-            let mut rows = s.query([])?;
-            rows.next()?.map(|r| r.get(0)).transpose()
-        })
-        .map_err(db_err)?;
-    let Some(block) = block else { return Ok(None) };
-    let mut at = 0;
-    let Some(n) = varint(&block, &mut at) else {
-        return Ok(None);
-    };
-    let mut totals = [0u64; 3];
-    for t in &mut totals {
-        *t = varint(&block, &mut at).unwrap_or(0);
-    }
-    Ok(Some((n, totals)))
-}
-
-/// An SQLite varint (big-endian, seven bits a byte, a ninth byte of eight).
-fn varint(b: &[u8], at: &mut usize) -> Option<u64> {
-    let mut v: u64 = 0;
-    for i in 0..9 {
-        let x = *b.get(*at)?;
-        *at += 1;
-        if i == 8 {
-            return Some((v << 8) | u64::from(x));
-        }
-        v = (v << 7) | u64::from(x & 0x7f);
-        if x & 0x80 == 0 {
-            return Some(v);
-        }
-    }
-    Some(v)
-}
-
 /// One candidate row while ranking.
 struct Cand {
     /// Per column, the sum of the IDF of the terms found there.
@@ -306,7 +324,10 @@ struct Cand {
 impl Store {
     /// Rows of the table.
     pub fn text_rows(&self) -> Result<u64> {
-        Ok(averages(self)?.map_or(0, |(n, _)| n))
+        self.conn
+            .query_row("SELECT count(*) FROM text_row", [], |r| r.get::<_, i64>(0))
+            .map(|n| n.max(0) as u64)
+            .map_err(db_err)
     }
 
     /// Merge the table's segments into one (FTS5 `optimize`): faster
@@ -331,15 +352,24 @@ impl Store {
             .map_err(db_err)
     }
 
-    /// Rows holding `word`, per column.
-    fn doc_freq(&self, word: &str) -> Result<[u64; 3]> {
+    /// Rows holding `word`, per column; for a prefix, the most rows any
+    /// one word with it is in (a lower bound).
+    fn doc_freq(&self, word: &str, prefix: bool) -> Result<[u64; 3]> {
         let mut st = self
             .conn
-            .prepare_cached("SELECT col, doc FROM temp.atlas_text_vocab WHERE term = ?1")
+            .prepare_cached(
+                "SELECT col, max(doc) FROM temp.atlas_text_vocab \
+                 WHERE term >= ?1 AND term <= ?2 GROUP BY col",
+            )
             .map_err(db_err)?;
+        let high = if prefix {
+            format!("{word}\u{10FFFF}")
+        } else {
+            word.to_owned()
+        };
         let mut out = [0u64; 3];
         let rows = st
-            .query_map([word], |r| {
+            .query_map([word, high.as_str()], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
             })
             .map_err(db_err)?;
@@ -355,11 +385,17 @@ impl Store {
     /// Whether FTS5 accepts `expr`. A word Rust calls alphanumeric that
     /// `unicode61` splits (some combining marks) would turn into a phrase,
     /// which `detail=column` refuses.
-    fn accepts(&self, expr: &str) -> bool {
-        self.conn
+    /// Other errors (a busy or broken database) are errors.
+    fn accepts(&self, expr: &str) -> Result<bool> {
+        let r = self
+            .conn
             .prepare_cached("SELECT rowid FROM text_index WHERE text_index MATCH ?1 LIMIT 1")
-            .and_then(|mut s| s.query_row([expr], |_| Ok(())).or_else(no_rows))
-            .is_ok()
+            .and_then(|mut s| s.query_row([expr], |_| Ok(())).or_else(no_rows));
+        match r {
+            Ok(()) => Ok(true),
+            Err(rusqlite::Error::SqliteFailure(_, Some(m))) if m.starts_with("fts5:") => Ok(false),
+            Err(e) => Err(db_err(e)),
+        }
     }
 
     /// The best rows for `q`, best first; ties by node id (signed, as
@@ -370,24 +406,31 @@ impl Store {
         if q.limit == 0 || columns == Columns::NONE {
             return Ok(Vec::new());
         }
-        let Some(mut terms) = terms(&q.text) else {
+        let Some(mut terms) = terms(&q.text, q.prefix_last) else {
             return Ok(Vec::new());
         };
-        terms.retain(|t| {
-            t.word.is_ascii()
-                || self.accepts(&match_expression(std::slice::from_ref(t), Columns::ALL))
-        });
+        let mut kept = Vec::with_capacity(terms.len());
+        for t in terms {
+            let expr = match_expression(std::slice::from_ref(&t), Columns::ALL, false);
+            if t.word.is_ascii() || self.accepts(&expr)? {
+                kept.push(t);
+            }
+        }
+        terms = kept;
         if terms.is_empty() {
             return Ok(Vec::new());
         }
-        let Some((n, totals)) = averages(self)? else {
-            return Ok(Vec::new());
+        // Without a readable averages record, rank without row lengths
+        // rather than fail (the record is FTS5's own format).
+        let (n, totals) = match averages(self)? {
+            Some(a) => (a.0, Some(a.1)),
+            None => (self.text_rows()?, None),
         };
         if n == 0 {
             return Ok(Vec::new());
         }
         self.vocab_ready()?;
-        let all = match_expression(&terms, columns);
+        let all = match_expression(&terms, columns, q.any);
 
         let mut cands: HashMap<i64, Cand> = HashMap::new();
         let mut st = self
@@ -395,18 +438,26 @@ impl Store {
             .prepare_cached("SELECT rowid FROM text_index WHERE text_index MATCH ?1")
             .map_err(db_err)?;
         for t in &terms {
-            let idf = self.term_idf(t, n)?;
+            let mut idf = self.term_idf(t, n)?;
             for c in columns.each() {
-                let expr = if terms.len() == 1 {
+                let expr = if terms.len() == 1 || q.any {
                     format!("{{{}}}: ({})", NAMES[c], t.expression())
                 } else {
                     format!("{{{}}}: ({}) AND {all}", NAMES[c], t.expression())
                 };
-                let rows = st
+                let found: Vec<i64> = st
                     .query_map([expr.as_str()], |r| r.get::<_, i64>(0))
+                    .map_err(db_err)?
+                    .collect::<std::result::Result<_, _>>()
                     .map_err(db_err)?;
-                for r in rows {
-                    let e = cands.entry(r.map_err(db_err)?).or_insert(Cand {
+                // The vocabulary holds words as unicode61 folds them
+                // (`cafe` for `café`): a word it does not know but that
+                // matched takes its matches here as the frequency.
+                if idf[c].is_nan() {
+                    idf[c] = idf_of(found.len() as u64, n);
+                }
+                for id in found {
+                    let e = cands.entry(id).or_insert(Cand {
                         idf: [0.0; 3],
                         columns: Columns::NONE,
                     });
@@ -429,10 +480,12 @@ impl Store {
         first.truncate(keep_n);
 
         // Final order: with each row's own column lengths.
-        let avg: Vec<f64> = totals
-            .iter()
-            .map(|t| (*t as f64 / n as f64).max(1.0))
-            .collect();
+        let avg: Option<Vec<f64>> = totals.map(|totals| {
+            totals
+                .iter()
+                .map(|t| (*t as f64 / n as f64).max(1.0))
+                .collect()
+        });
         let mut size = self
             .conn
             .prepare_cached(
@@ -449,17 +502,15 @@ impl Store {
                 .map_err(db_err)?;
             // A row without its number cannot be shown (never written so).
             let Some((sz, node)) = found else { continue };
-            let mut len = [0u64; 3];
-            if let Some(sz) = sz {
-                let mut at = 0;
-                for l in &mut len {
-                    *l = varint(&sz, &mut at).unwrap_or(0);
-                }
-            }
+            // A row whose length is unknown counts as of mean length.
+            let len = sz.as_deref().and_then(lengths);
             let c = &cands[&id];
             let score: f64 = (0..3)
                 .map(|k| {
-                    let norm = 1.0 - B + B * len[k] as f64 / avg[k];
+                    let norm = match (&len, &avg) {
+                        (Some(len), Some(avg)) => 1.0 - B + B * len[k] as f64 / avg[k],
+                        _ => 1.0,
+                    };
                     WEIGHTS[k] * c.idf[k] * (K1 + 1.0) / (1.0 + K1 * norm)
                 })
                 .sum();
@@ -483,11 +534,12 @@ impl Store {
     /// value). A term found only through its sub-words takes the IDF of the
     /// rarest of them.
     fn term_idf(&self, t: &Term, n: u64) -> Result<[f64; 3]> {
-        let mut df = self.doc_freq(&t.word)?;
+        let mut df = self.doc_freq(&t.word, t.prefix)?;
         if !t.parts.is_empty() {
             let mut rarest = [u64::MAX; 3];
-            for p in &t.parts {
-                let d = self.doc_freq(p)?;
+            let last = t.parts.len() - 1;
+            for (i, p) in t.parts.iter().enumerate() {
+                let d = self.doc_freq(p, t.prefix && i == last)?;
                 for c in 0..3 {
                     rarest[c] = rarest[c].min(d[c]);
                 }
@@ -498,12 +550,15 @@ impl Store {
                 }
             }
         }
-        let n = n as f64;
-        Ok(df.map(|d| {
-            let d = (d as f64).min(n);
-            ((n - d + 0.5) / (d + 0.5)).ln().max(1e-6)
-        }))
+        // NaN: unknown to the vocabulary (see `search_text`).
+        Ok(df.map(|d| if d == 0 { f64::NAN } else { idf_of(d, n) }))
     }
+}
+
+/// BM25's IDF, floored at a small positive value.
+fn idf_of(df: u64, n: u64) -> f64 {
+    let (d, n) = ((df as f64).min(n as f64), n as f64);
+    ((n - d + 0.5) / (d + 0.5)).ln().max(1e-6)
 }
 
 fn no_rows(e: rusqlite::Error) -> std::result::Result<(), rusqlite::Error> {
@@ -518,24 +573,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn varints_decode() {
-        let mut at = 0;
-        assert_eq!(varint(&[0x64, 0x81, 0x48], &mut at), Some(100));
-        assert_eq!(varint(&[0x64, 0x81, 0x48], &mut at), Some(200));
-        assert_eq!(varint(&[0x81], &mut 0), None);
-    }
-
-    #[test]
     fn terms_quote_every_word() {
-        let t = terms("parseJson OR \"x\" NEAR(a b) *").unwrap();
+        let t = terms("parseJson OR \"x\" NEAR(a b) *", false).unwrap();
         let words: Vec<&str> = t.iter().map(|t| t.word.as_str()).collect();
         assert_eq!(words, ["parsejson", "or", "near"]);
         assert_eq!(t[0].parts, ["parse", "json"]);
         assert_eq!(
-            match_expression(&t, Columns::ALL),
+            match_expression(&t, Columns::ALL, false),
             "{ident comment string}: ((\"parsejson\" OR (\"parse\" AND \"json\")) AND \"or\" AND \"near\")"
         );
-        assert_eq!(terms(&"a".repeat(65)), None);
-        assert!(terms("\0 * \" :").unwrap().is_empty());
+        assert_eq!(terms(&"a".repeat(65), false), None);
+        assert!(terms("\0 * \" :", false).unwrap().is_empty());
+        // A `*` right after a word makes it a prefix; so does `prefix_last`.
+        let t = terms("conn* data *x", false).unwrap();
+        assert_eq!(
+            match_expression(&t, Columns::IDENT, true),
+            "{ident}: (\"conn\" * OR \"data\")"
+        );
+        let t = terms("open parseJs", true).unwrap();
+        assert_eq!(
+            match_expression(&t, Columns::ALL, false),
+            "{ident comment string}: (\"open\" AND (\"parsejs\" * OR (\"parse\" AND \"js\" *)))"
+        );
     }
 }

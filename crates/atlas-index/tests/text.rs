@@ -142,6 +142,8 @@ const QUERIES: &[&str] = &[
     "users",
     "kmalloc",
     "lookup",
+    "conn*",
+    "data* query",
     "nothing matches this",
 ];
 
@@ -216,6 +218,16 @@ fn phrases_need_adjacent_words_and_report_lines() {
     // Words present in the row but not next to each other.
     assert!(named(&s, &root, "\"set query\"").is_empty());
     assert!(named(&s, &root, "\"filter query\"").is_empty());
+    // A phrase in a doc comment, which is written above its symbol.
+    assert_eq!(
+        named(&s, &root, "\"opens the store\""),
+        [("openStore".to_string(), vec![1])]
+    );
+    // An unclosed quote opens no phrase.
+    assert_eq!(
+        named(&s, &root, "\"set query"),
+        named(&s, &root, "set query")
+    );
     // A one-word phrase is a plain word.
     assert_eq!(named(&s, &root, "\"slab\""), named(&s, &root, "slab"));
 }
@@ -321,13 +333,39 @@ fn changed(paths: &[&str]) -> ChangeBatch {
     }
 }
 
+/// Every `text_row` names a stored node and has exactly one row in the
+/// text index, and the other way round.
+fn assert_rows_consistent(st: &Store) {
+    let c = st.raw_connection();
+    let q = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(
+        q("SELECT count(*) FROM text_row WHERE node NOT IN (SELECT id FROM node)"),
+        0,
+        "text rows of deleted nodes"
+    );
+    assert_eq!(
+        q("SELECT count(*) FROM text_row"),
+        q("SELECT count(*) FROM text_index_docsize"),
+        "text_row and text_index differ"
+    );
+    assert_eq!(
+        q("SELECT count(*) FROM (SELECT node FROM text_row GROUP BY node HAVING count(*) > 1)"),
+        0,
+        "a node with two text rows"
+    );
+}
+
 fn session_results(s: &IndexSession, root: &Path) -> (u64, Results) {
-    s.with_store(|st| (st.text_rows().unwrap(), results(st, root)))
-        .unwrap()
+    s.with_store(|st| {
+        assert_rows_consistent(st);
+        (st.text_rows().unwrap(), results(st, root))
+    })
+    .unwrap()
 }
 
 fn cold_results(root: &Path) -> (u64, Results) {
     let st = fresh(root, 2);
+    assert_rows_consistent(&st);
     (st.text_rows().unwrap(), results(&st, root))
 }
 
@@ -478,4 +516,72 @@ fn measure_save_with_and_without_text() {
         );
         s.shutdown();
     }
+}
+
+#[test]
+fn prefixes_and_word_lists() {
+    let (_t, root) = tmp_repo();
+    let s = fresh(&root, 2);
+    // Search as you type: "connection po" finds ConnectionPool.
+    let q = TextQuery {
+        prefix_last: true,
+        ..TextQuery::new("connection po", 10)
+    };
+    let h = text::search(&s, &root, &q).unwrap();
+    assert_eq!(s.node(h[0].node).unwrap().unwrap().name, "ConnectionPool");
+    assert_eq!(h[0].lines, [8]);
+    assert!(named(&s, &root, "connection po").is_empty());
+    // A topic's words, any of them.
+    let q = TextQuery {
+        any: true,
+        columns: Columns::IDENT,
+        ..TextQuery::new("kmalloc pool reconnect", 10)
+    };
+    let mut got: Vec<String> = s
+        .search_text(&q)
+        .unwrap()
+        .iter()
+        .map(|h| s.node(h.node).unwrap().unwrap().name)
+        .collect();
+    got.sort();
+    assert_eq!(got, ["ConnectionPool", "slab.c"]);
+}
+
+#[test]
+fn a_cancelled_run_marks_the_index_incomplete() {
+    let (tmp, root) = tmp_repo();
+    let db = tmp.path().join("index.sqlite");
+    let mut s = Store::create(&db).unwrap();
+    cold(&root, &mut s, 2, true);
+    put(&root, "tools/new.py", "def fresh_words():\n    pass\n");
+    let cancel = AtomicBool::new(false);
+    let opts = IndexOptions {
+        threads: 2,
+        text: true,
+        ..IndexOptions::new(&root)
+    };
+    let stop = |e: atlas_index::IndexEvent| {
+        if matches!(
+            e,
+            atlas_index::IndexEvent::StageStarted(atlas_index::Stage::Parse)
+        ) {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    };
+    assert!(index_cold(&opts, &mut s, &stop, &cancel).is_err());
+    assert_eq!(s.meta(meta_key::TEXT_INDEX).unwrap().as_deref(), Some("0"));
+    // The next run fills it again, new file included.
+    cold(&root, &mut s, 2, true);
+    assert_eq!(s.meta(meta_key::TEXT_INDEX).unwrap().as_deref(), Some("1"));
+    assert_eq!(first(&s, &root, "fresh words"), "fresh_words");
+}
+
+#[test]
+fn greek_identifiers_are_found_as_typed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    put(&root, "g.py", "def ΟΔΟΣ():\n    return 1\n");
+    let s = fresh(&root, 1);
+    assert_eq!(first(&s, &root, "ΟΔΟΣ"), "ΟΔΟΣ");
+    assert_eq!(hits(&s, &root, "ΟΔΟΣ")[0].lines, [1]);
 }

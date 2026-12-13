@@ -142,9 +142,9 @@ struct Builder {
     rows: Vec<Option<Box<Acc>>>,
     /// Words already written, as hashes of (row, column, word): no string
     /// is allocated per word. A 64-bit collision inside one file would drop
-    /// a word; deterministic either way.
+    /// a word; the hasher has fixed keys, so it is the same on every run.
     seen: HashSet<u64>,
-    hasher: std::hash::RandomState,
+    hasher: std::hash::BuildHasherDefault<std::hash::DefaultHasher>,
     buf: String,
     long_tokens: u32,
     cut_words: u32,
@@ -194,7 +194,7 @@ pub(crate) fn extract(
     let mut b = Builder {
         rows: (0..=symbols.len()).map(|_| None).collect(),
         seen: HashSet::new(),
-        hasher: std::hash::RandomState::new(),
+        hasher: std::hash::BuildHasherDefault::default(),
         buf: String::new(),
         long_tokens: 0,
         cut_words: 0,

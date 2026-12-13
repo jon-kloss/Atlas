@@ -2,12 +2,14 @@
 //!
 //! cargo run --release -p atlas-index --example search_text -- <folder>
 //!     [--store FILE] [--limit N] [--columns ident,comment,string]
-//!     [--queries FILE] [<words...>]
+//!     [--queries FILE] [--prefix-last] [<words...>]
 //!
 //! The folder must have been indexed with the text index on (`atlas index
 //! <folder>`, or the `index` example with `--store`). Without `--store` the
 //! index is the one `atlas index` writes in the cache folder. Words in
-//! double quotes are a phrase (quote them for the shell: `'"query set"'`).
+//! double quotes are a phrase (quote them for the shell: `'"query set"'`); a
+//! `*` right after a word makes it a prefix; `--prefix-last` treats the last
+//! word as a prefix (search as you type).
 //!
 //! Prints each hit's score, columns, path, symbol and matching lines, and
 //! the query time: the store query alone, and with the lines read from the
@@ -24,7 +26,7 @@ use atlas_graph::text::{Columns, TextQuery};
 fn usage() -> ExitCode {
     eprintln!(
         "usage: search_text <folder> [--store FILE] [--limit N] \
-         [--columns ident,comment,string] [--queries FILE] [<words...>]"
+         [--columns ident,comment,string] [--queries FILE] [--prefix-last] [<words...>]"
     );
     ExitCode::from(2)
 }
@@ -40,6 +42,7 @@ fn main() -> ExitCode {
     let mut limit = 20u32;
     let mut columns = Columns::ALL;
     let mut queries: Option<PathBuf> = None;
+    let mut prefix_last = false;
     let mut words: Vec<String> = Vec::new();
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -51,6 +54,7 @@ fn main() -> ExitCode {
                 Some(n) => limit = n,
                 None => return usage(),
             },
+            "--prefix-last" => prefix_last = true,
             "--queries" => match args.next() {
                 Some(v) => queries = Some(v.into()),
                 None => return usage(),
@@ -110,9 +114,9 @@ fn main() -> ExitCode {
 
     let run = |text: &str| -> Option<(Duration, Duration, Vec<atlas_graph::TextHit>)> {
         let q = TextQuery {
-            text: text.to_owned(),
-            limit,
             columns,
+            prefix_last,
+            ..TextQuery::new(text, limit)
         };
         let t = Instant::now();
         let plain = store.search_text(&q);

@@ -71,9 +71,8 @@ fn every_word_must_match_and_column_filters_apply() {
     assert_eq!(got, [A, B]);
     let only_ident = s
         .search_text(&TextQuery {
-            text: "queryset filter".into(),
-            limit: 10,
             columns: Columns::IDENT,
+            ..TextQuery::new("queryset filter", 10)
         })
         .unwrap();
     assert_eq!(only_ident.len(), 1);
@@ -243,4 +242,95 @@ fn optimize_keeps_results_and_order_is_stable() {
         s.search_text(&TextQuery::new("common", 100)).unwrap(),
         before
     );
+}
+
+#[test]
+fn prefixes_from_a_star_or_the_last_word() {
+    let s = store_with(&[
+        (A, "connection pool", "", ""),
+        (B, "connect", "", ""),
+        (C, "cone", "", ""),
+    ]);
+    let mut got = ids(&s, "connect*");
+    got.sort();
+    assert_eq!(got, [A, B]);
+    assert!(ids(&s, "connect").contains(&B) && !ids(&s, "connect").contains(&A));
+    let q = TextQuery {
+        prefix_last: true,
+        ..TextQuery::new("pool conn", 10)
+    };
+    let got: Vec<NodeId> = s.search_text(&q).unwrap().iter().map(|h| h.node).collect();
+    assert_eq!(got, [A]);
+    // A one-letter prefix is dropped like a one-letter word.
+    assert!(ids(&s, "c*").is_empty());
+}
+
+#[test]
+fn any_word_mode_ranks_rows_with_more_words_first() {
+    let fill = filler();
+    let mut rows: Vec<(NodeId, &str, &str, &str)> = fill
+        .iter()
+        .map(|(id, t)| (*id, t.as_str(), "", ""))
+        .collect();
+    rows.push((A, "sql query", "", ""));
+    rows.push((B, "sql", "", ""));
+    rows.push((C, "other", "a cursor", ""));
+    let s = store_with(&rows);
+    let q = TextQuery {
+        any: true,
+        ..TextQuery::new("sql query cursor", 10)
+    };
+    let hits = s.search_text(&q).unwrap();
+    let got: Vec<NodeId> = hits.iter().map(|h| h.node).collect();
+    assert_eq!(got.len(), 3);
+    assert_eq!(got[0], A);
+    assert_eq!(hits[2].columns, Columns::COMMENT);
+    // Without `any`, every word is needed.
+    assert!(ids(&s, "sql query cursor").is_empty());
+}
+
+/// The finding the ranking rests on: FTS5's `bm25()` scores every row of a
+/// contentless `detail=column` table 0 with the bundled SQLite. If this
+/// fails, FTS5 now ranks this table and `search_text` could use it.
+#[test]
+fn fts5_bm25_is_zero_on_this_table() {
+    let fill = filler();
+    let mut rows: Vec<(NodeId, &str, &str, &str)> = fill
+        .iter()
+        .map(|(id, t)| (*id, t.as_str(), "", ""))
+        .collect();
+    rows.push((A, "rare", "", ""));
+    rows.push((B, "", "rare words here", ""));
+    let s = store_with(&rows);
+    let scores: Vec<f64> = s
+        .raw_connection()
+        .prepare(
+            "SELECT bm25(text_index, 4.0, 1.0, 1.0) FROM text_index WHERE text_index MATCH 'rare'",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(scores.len(), 2);
+    assert!(scores.iter().all(|x| *x == 0.0), "{scores:?}");
+}
+
+#[test]
+fn accented_and_greek_words_match_and_rank() {
+    let fill = filler();
+    let mut rows: Vec<(NodeId, &str, &str, &str)> = fill
+        .iter()
+        .map(|(id, t)| (*id, t.as_str(), "", ""))
+        .collect();
+    // As the index writes them: lower-cased per character.
+    let greek = atlas_core::text::lower("ΟΔΟΣ");
+    rows.push((A, "café", "", ""));
+    rows.push((B, greek.as_str(), "", ""));
+    let s = store_with(&rows);
+    let h = s.search_text(&TextQuery::new("CAFÉ", 5)).unwrap();
+    assert_eq!(h.len(), 1);
+    assert!(h[0].score.is_finite() && h[0].score > 0.0, "{h:?}");
+    assert_eq!(ids(&s, "cafe"), [A]);
+    assert_eq!(ids(&s, "ΟΔΟΣ"), [B]);
 }

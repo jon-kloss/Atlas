@@ -107,6 +107,15 @@ pub fn token_words_with(token: &str, buf: &mut String, mut f: impl FnMut(&str)) 
     true
 }
 
+/// A word lower-cased the way the index writes it: per character, so a
+/// final capital sigma gives `σ` (not `ς`, which `str::to_lowercase` gives
+/// and `unicode61` does not fold). Query and index must agree.
+pub fn lower(s: &str) -> String {
+    let mut b = String::with_capacity(s.len());
+    lower_into(s, &mut b);
+    b
+}
+
 fn lower_into(s: &str, buf: &mut String) {
     buf.clear();
     if s.is_ascii() {

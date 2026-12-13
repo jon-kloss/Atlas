@@ -11,10 +11,10 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use atlas_core::text::{sub_words, tokens};
+use atlas_core::text::{lower, sub_words, tokens};
 use atlas_core::{NodeId, NodeKind, Result};
 use atlas_graph::schema::meta_key;
-use atlas_graph::text::{TextHit, TextQuery};
+use atlas_graph::text::{TextHit, TextQuery, terms};
 use atlas_graph::{Store, WriteTx};
 use atlas_parse::FileParse;
 
@@ -53,7 +53,9 @@ pub(crate) fn begin(tx: &mut WriteTx<'_>, mode: Mode, rows: u64, gone: &[&[NodeI
             for ids in gone {
                 tx.delete_text_of_files(ids)?;
             }
-            Ok(())
+            // Complete again only when the run ends: a cancelled run may
+            // leave new files without words.
+            tx.set_meta(meta_key::TEXT_INDEX, "0")
         }
         Mode::Off | Mode::Fresh => {
             if rows > 0 {
@@ -140,7 +142,7 @@ pub fn search(store: &Store, root: &Path, q: &TextQuery) -> Result<Vec<TextHit>>
     if !phrases.is_empty() {
         asked.limit = PHRASE_CANDIDATES;
     }
-    let words = query_words(&q.text);
+    let words = query_words(&q.text, q.prefix_last);
     let mut out = Vec::new();
     let mut files: Option<OpenFile> = None;
     for mut hit in store.search_text(&asked)? {
@@ -156,10 +158,14 @@ pub fn search(store: &Store, root: &Path, q: &TextQuery) -> Result<Vec<TextHit>>
                 continue;
             };
             let bytes = read_regular(&frow.path.to_os(root));
+            let text = String::from_utf8_lossy(&bytes);
+            let lines: Vec<&str> = text.split('\n').collect();
+            // A symbol's doc comment is in its row (atlas-parse gives it the
+            // words), so its lines start at the comment above it.
             let spans = store
                 .symbols_of(file)?
                 .into_iter()
-                .map(|s| (s.start_line, s.end_line, s.id))
+                .map(|s| (doc_start(&lines, s.start_line), s.end_line, s.id))
                 .collect();
             files = Some((file, bytes, spans));
         }
@@ -197,7 +203,12 @@ pub const PHRASE_CANDIDATES: u32 = 2_000;
 /// The phrases of a query: double-quoted parts with two or more words, as
 /// lower-cased word sequences (camel-case names split into their words).
 fn phrases(text: &str) -> Vec<Vec<String>> {
-    text.split('"')
+    let parts: Vec<&str> = text.split('"').collect();
+    // An odd number of quotes: the last one opens nothing.
+    let closed = parts.len() - usize::from(parts.len().is_multiple_of(2));
+    parts[..closed]
+        .iter()
+        .copied()
         .skip(1)
         .step_by(2)
         .map(split_words)
@@ -210,9 +221,9 @@ fn split_words(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     for t in tokens(s) {
         let mut parts = Vec::new();
-        sub_words(t, |w| parts.push(w.to_lowercase()));
+        sub_words(t, |w| parts.push(lower(w)));
         if parts.is_empty() {
-            out.push(t.to_lowercase());
+            out.push(lower(t));
         } else {
             out.extend(parts);
         }
@@ -220,15 +231,33 @@ fn split_words(s: &str) -> Vec<String> {
     out
 }
 
-fn query_words(text: &str) -> HashSet<String> {
-    let mut out = HashSet::new();
-    for t in tokens(text) {
-        out.insert(t.to_lowercase());
-        sub_words(t, |w| {
-            out.insert(w.to_lowercase());
-        });
+/// The query's words to show lines for: whole words, and prefixes.
+struct Words {
+    whole: HashSet<String>,
+    prefixes: Vec<String>,
+}
+
+fn query_words(text: &str, prefix_last: bool) -> Words {
+    let mut w = Words {
+        whole: HashSet::new(),
+        prefixes: Vec::new(),
+    };
+    for t in terms(text, prefix_last).unwrap_or_default() {
+        let last = t.parts.len().saturating_sub(1);
+        for (i, p) in t.parts.into_iter().enumerate() {
+            if t.prefix && i == last {
+                w.prefixes.push(p);
+            } else {
+                w.whole.insert(p);
+            }
+        }
+        if t.prefix {
+            w.prefixes.push(t.word);
+        } else {
+            w.whole.insert(t.word);
+        }
     }
-    out
+    w
 }
 
 /// The 1-based line ranges that belong to `node`'s row.
@@ -236,7 +265,10 @@ fn own_lines(node: &atlas_graph::NodeRow, spans: &[(u32, u32, NodeId)]) -> Vec<(
     let (lo, hi) = if node.kind == NodeKind::File {
         (1, u32::MAX)
     } else {
-        (node.start_line, node.end_line)
+        spans
+            .iter()
+            .find(|x| x.2 == node.id)
+            .map_or((node.start_line, node.end_line), |x| (x.0, x.1))
     };
     // Symbols inside this range (other than itself) are cut out.
     let mut holes: Vec<(u32, u32)> = spans
@@ -259,6 +291,24 @@ fn own_lines(node: &atlas_graph::NodeRow, spans: &[(u32, u32, NodeId)]) -> Vec<(
     out
 }
 
+/// Comment, attribute and decorator lines right above 1-based line
+/// `start`: the first of them, or `start` when there are none.
+fn doc_start(lines: &[&str], start: u32) -> u32 {
+    const LEADS: &[&str] = &["//", "#", "/*", "*", "@", "\"\"\"", "'''", "<!--"];
+    let mut k = start;
+    while k > 1 {
+        let Some(l) = lines.get(k as usize - 2) else {
+            break;
+        };
+        let t = l.trim_start();
+        if t.is_empty() || !LEADS.iter().any(|m| t.starts_with(m)) {
+            break;
+        }
+        k -= 1;
+    }
+    k
+}
+
 /// Every word of the given lines with its line, in order; a camel-case
 /// token as its sub-words.
 fn word_stream(bytes: &[u8], ranges: &[(u32, u32)]) -> Vec<(String, u32)> {
@@ -270,11 +320,11 @@ fn word_stream(bytes: &[u8], ranges: &[(u32, u32)]) -> Vec<(String, u32)> {
             continue;
         }
         for t in tokens(line) {
-            let lower = t.to_lowercase();
+            let whole = lower(t);
             let mut parts = Vec::new();
-            sub_words(t, |w| parts.push(w.to_lowercase()));
+            sub_words(t, |w| parts.push(lower(w)));
             if parts.is_empty() {
-                out.push((lower, n));
+                out.push((whole, n));
             } else {
                 out.extend(parts.into_iter().map(|p| (p, n)));
             }
@@ -289,10 +339,10 @@ fn push_line(lines: &mut Vec<u32>, n: u32) {
     }
 }
 
-fn word_lines(stream: &[(String, u32)], words: &HashSet<String>) -> Vec<u32> {
+fn word_lines(stream: &[(String, u32)], words: &Words) -> Vec<u32> {
     let mut lines = Vec::new();
     for (w, n) in stream {
-        if words.contains(w) {
+        if words.whole.contains(w) || words.prefixes.iter().any(|p| w.starts_with(p.as_str())) {
             push_line(&mut lines, *n);
         }
     }
@@ -332,6 +382,8 @@ mod tests {
             vec![vec!["query", "set"], vec!["parse", "json", "file"]]
         );
         assert!(phrases(r#"no "quotes"#).is_empty());
+        assert!(phrases(r#"a "query set"#).is_empty());
+        assert_eq!(phrases(r#""a b" "c d"#), vec![vec!["a", "b"]]);
     }
 
     #[test]
