@@ -3,7 +3,7 @@
 //! Every byte range is an offset into the file's bytes exactly as read: no
 //! decoding, line-ending or encoding normalisation is applied first.
 
-use atlas_core::SymbolKind;
+use atlas_core::{FileRefs, SymbolKind};
 
 use crate::ParseOutput;
 
@@ -69,4 +69,11 @@ pub struct FileParse {
     /// Why the file did not parse cleanly; `None` when it did. The driver
     /// adds the problems only it can see (unreadable, too large).
     pub problem: Option<crate::ParseProblem>,
+    /// Imports and references, in source order. Empty unless
+    /// [`crate::ThreadCtx::refs`] was on and the language has a references
+    /// query. Nothing is resolved.
+    pub refs: FileRefs,
+    /// Macro invocations whose bodies were not read for references (SDD 21:
+    /// parsed as written). Counted with references only.
+    pub macro_invocations: u32,
 }

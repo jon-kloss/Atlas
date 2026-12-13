@@ -22,6 +22,9 @@ use crate::{FileParse, ParseOutput, ParseProblem, Span, Symbol, ThreadCtx};
 /// covers parsing, the query and building symbols), was too deeply nested or could not be parsed
 /// returns no symbols; a file with syntax errors returns the symbols that
 /// parsed and `outcome.error_nodes`.
+///
+/// With [`ThreadCtx::refs`] on, the file's imports and references are
+/// extracted too, under the same deadline ([`FileParse::refs`]).
 pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FileParse {
     let queries = ctx.queries;
     let Some(ex) = queries.get(lang).and_then(|s| s.extract.as_ref()) else {
@@ -96,6 +99,28 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
             ..FileParse::default()
         };
     };
+    let mut found = crate::refs::Found::default();
+    if ctx.refs {
+        let Some(f) = crate::refs::extract_refs(
+            &mut ctx.cursor,
+            ex,
+            tree.root_node(),
+            bytes,
+            &symbols,
+            deadline,
+        ) else {
+            // References ran past the deadline: report the file as timed
+            // out, as for symbols, so it is not cached half done.
+            outcome.timed_out = true;
+            return FileParse {
+                problem: Some(ParseProblem::TimedOut),
+                outcome,
+                lines: count_lines_plain(bytes),
+                ..FileParse::default()
+            };
+        };
+        found = f;
+    }
     let has_test_marker = file.has_test_marker;
     let comment_ids = queries.get(lang).map_or(&[][..], |s| &s.comment_ids[..]);
     let lines = if ctx.count_lines {
@@ -111,6 +136,8 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         outcome,
         has_test_marker,
         lines,
+        refs: found.refs,
+        macro_invocations: found.macro_invocations,
     }
 }
 

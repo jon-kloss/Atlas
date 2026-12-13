@@ -165,6 +165,7 @@ pub fn parse_all(
         root,
         threads,
         queries,
+        false,
         &|ctx, lang, bytes| (parse_file(ctx, lang, bytes), ()),
         &|_, ()| {},
     )
@@ -190,6 +191,30 @@ pub fn parse_each(
         root,
         threads,
         queries,
+        false,
+        &|ctx, lang, bytes| {
+            let fp = extract_file(ctx, lang, bytes);
+            (fp.outcome, fp)
+        },
+        sink,
+    )
+}
+
+/// [`parse_each`] with [`ThreadCtx::refs`] on: every [`FileParse`] also
+/// carries the file's imports and references.
+pub fn parse_each_refs(
+    files: &[FileEntry],
+    root: &Path,
+    threads: usize,
+    queries: &Queries,
+    sink: &(dyn Fn(usize, FileParse) + Sync),
+) -> Result<ParseStats, String> {
+    drive(
+        files,
+        root,
+        threads,
+        queries,
+        true,
         &|ctx, lang, bytes| {
             let fp = extract_file(ctx, lang, bytes);
             (fp.outcome, fp)
@@ -203,6 +228,7 @@ fn drive<T>(
     root: &Path,
     threads: usize,
     queries: &Queries,
+    refs: bool,
     parse: &(impl Fn(&mut ThreadCtx<'_>, Lang, &[u8]) -> (ParseOutput, T) + Sync),
     sink: &(dyn Fn(usize, T) + Sync),
 ) -> Result<ParseStats, String> {
@@ -222,6 +248,7 @@ fn drive<T>(
             .enumerate()
             .map(|(c, chunk)| {
                 let mut ctx = ThreadCtx::new(queries);
+                ctx.refs = refs;
                 let mut sum = Partial::default();
                 for (i, f) in chunk.iter().enumerate() {
                     let (p, value) = one_file(&mut ctx, queries, root, f, parse);

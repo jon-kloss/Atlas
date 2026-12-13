@@ -9,24 +9,37 @@
 //! strings are a length and UTF-8 bytes; the last 8 bytes are an XXH3-64 of
 //! everything before them. [`FileParse::decode`] returns `None` for any
 //! inconsistency (wrong format, short, long, checksum, bad enum value,
-//! parent out of range), which callers treat as a miss.
+//! parent or scope out of range), which callers treat as a miss.
+//!
+//! References follow the symbols: the imports, the references, then the
+//! count of macro invocations. Enums are written by their pinned value
+//! ([`ImportForm::value`], [`RefKind::value`]); a missing scope or alias is
+//! [`NO_PARENT`] or a 0 flag.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use atlas_core::{Lang, SymbolKind};
+use atlas_core::{
+    FileRefs, Import, ImportForm, ImportedName, Lang, RefKind, Reference, SymbolKind,
+};
 use twox_hash::XxHash3_64;
 
 use crate::{FileParse, LineCounts, ParseOutput, ParseProblem, Span, Symbol};
 
 /// Version of the byte layout below. Part of nothing else: a change here
 /// makes old payloads decode to `None`.
-pub const FORMAT: u8 = 2;
+pub const FORMAT: u8 = 3;
 
 const NO_PARENT: u32 = u32::MAX;
 const TRAILER: usize = 8;
 /// Smallest encoded symbol: two empty strings and every fixed field.
 const MIN_SYMBOL: usize = 4 + 4 + 1 + 4 + 4 * 2 + 8 + 8 + 8 + 1 + 1 + 2;
+/// Smallest encoded import: module, form, level, name count, scope, line.
+const MIN_IMPORT: usize = 4 + 1 + 1 + 4 + 4 + 4;
+/// Smallest encoded imported name: the name and the alias flag.
+const MIN_NAME: usize = 4 + 1;
+/// Smallest encoded reference: kind, name, qualifier, scope, line, column.
+const MIN_REF: usize = 1 + 4 + 4 + 4 + 4 + 4;
 
 /// What a cached parse is looked up by: the BLAKE3 of the file's bytes, the
 /// language (the same bytes parse differently as `.ts` and `.tsx`) and the
@@ -174,6 +187,35 @@ impl FileParse {
             out.push(u8::from(s.exported) | u8::from(s.test) << 1);
             out.extend_from_slice(&s.ordinal.to_le_bytes());
         }
+        put_u32(out, self.refs.imports.len() as u32);
+        for i in &self.refs.imports {
+            put_str(out, &i.module);
+            out.push(i.form.value());
+            out.push(i.level);
+            put_u32(out, i.names.len() as u32);
+            for n in &i.names {
+                put_str(out, &n.name);
+                match &n.alias {
+                    None => out.push(0),
+                    Some(a) => {
+                        out.push(1);
+                        put_str(out, a);
+                    }
+                }
+            }
+            put_u32(out, i.scope.unwrap_or(NO_PARENT));
+            put_u32(out, i.line);
+        }
+        put_u32(out, self.refs.refs.len() as u32);
+        for r in &self.refs.refs {
+            out.push(r.kind.value());
+            put_str(out, &r.name);
+            put_str(out, &r.qualifier);
+            put_u32(out, r.scope.unwrap_or(NO_PARENT));
+            put_u32(out, r.line);
+            put_u32(out, r.col);
+        }
+        put_u32(out, self.macro_invocations);
         let sum = XxHash3_64::oneshot(&out[start..]);
         out.extend_from_slice(&sum.to_le_bytes());
     }
@@ -266,6 +308,55 @@ impl FileParse {
                 ordinal: r.u16()?,
             });
         }
+        let scope = |r: &mut Reader<'_>| match r.u32()? {
+            NO_PARENT => Some(None),
+            s if (s as usize) < count => Some(Some(s)),
+            _ => None,
+        };
+        let n = r.u32()? as usize;
+        if n > r.0.len() / MIN_IMPORT {
+            return None;
+        }
+        let mut imports = Vec::with_capacity(n);
+        for _ in 0..n {
+            let module = r.string()?;
+            let form = ImportForm::from_value(r.u8()?)?;
+            let level = r.u8()?;
+            let k = r.u32()? as usize;
+            if k > r.0.len() / MIN_NAME {
+                return None;
+            }
+            let mut names = Vec::with_capacity(k);
+            for _ in 0..k {
+                let name = r.string()?;
+                let alias = if r.flag()? { Some(r.string()?) } else { None };
+                names.push(ImportedName { name, alias });
+            }
+            imports.push(Import {
+                module,
+                form,
+                level,
+                names,
+                scope: scope(&mut r)?,
+                line: r.u32()?,
+            });
+        }
+        let n = r.u32()? as usize;
+        if n > r.0.len() / MIN_REF {
+            return None;
+        }
+        let mut refs = Vec::with_capacity(n);
+        for _ in 0..n {
+            refs.push(Reference {
+                kind: RefKind::from_value(r.u8()?)?,
+                name: r.string()?,
+                qualifier: r.string()?,
+                scope: scope(&mut r)?,
+                line: r.u32()?,
+                col: r.u32()?,
+            });
+        }
+        let macro_invocations = r.u32()?;
         if !r.0.is_empty() {
             return None;
         }
@@ -275,6 +366,8 @@ impl FileParse {
             has_test_marker,
             lines,
             problem,
+            refs: FileRefs { imports, refs },
+            macro_invocations,
         })
     }
 }

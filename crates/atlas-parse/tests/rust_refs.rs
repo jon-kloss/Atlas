@@ -1,0 +1,278 @@
+//! Rust imports and references against a hand-written list
+//! (`tests/fixtures/rust/refs.rs`), and the cases around it: scopes, syntax
+//! errors, invalid UTF-8, macros, the switch that turns references off.
+
+use atlas_core::{ImportForm, Lang, RefKind};
+use atlas_parse::{FileParse, Queries, ThreadCtx, extract_file};
+
+const FIXTURE: &[u8] = include_bytes!("fixtures/rust/refs.rs");
+
+fn extract(src: &[u8], refs: bool) -> FileParse {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    ctx.refs = refs;
+    extract_file(&mut ctx, Lang::Rust, src)
+}
+
+/// The qualified name of a record's scope, `-` at top level.
+fn scope(fp: &FileParse, s: Option<u32>) -> String {
+    s.map_or("-".to_owned(), |i| fp.symbols[i as usize].qualified.clone())
+}
+
+type RefRow = (RefKind, &'static str, &'static str, u32, u32, &'static str);
+
+fn refs_of(fp: &FileParse) -> Vec<(RefKind, String, String, u32, u32, String)> {
+    fp.refs
+        .refs
+        .iter()
+        .map(|r| {
+            (
+                r.kind,
+                r.qualifier.clone(),
+                r.name.clone(),
+                r.line,
+                r.col,
+                scope(fp, r.scope),
+            )
+        })
+        .collect()
+}
+
+fn owned(rows: &[RefRow]) -> Vec<(RefKind, String, String, u32, u32, String)> {
+    rows.iter()
+        .map(|&(k, q, n, l, c, s)| (k, q.into(), n.into(), l, c, s.into()))
+        .collect()
+}
+
+fn imports_of(fp: &FileParse) -> Vec<(ImportForm, String, String, u32, String)> {
+    fp.refs
+        .imports
+        .iter()
+        .map(|i| {
+            let names: Vec<String> = i
+                .names
+                .iter()
+                .map(|n| match &n.alias {
+                    Some(a) => format!("{} as {a}", n.name),
+                    None => n.name.clone(),
+                })
+                .collect();
+            assert_eq!(i.level, 0);
+            (
+                i.form,
+                i.module.clone(),
+                names.join(","),
+                i.line,
+                scope(fp, i.scope),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn fixture_imports() {
+    use ImportForm::*;
+    let fp = extract(FIXTURE, true);
+    let want: Vec<(ImportForm, String, String, u32, String)> = [
+        (Named, "std::collections", "HashMap", 2, "-"),
+        (Named, "std", "io", 3, "-"),
+        (Named, "std::io", "Write as _", 3, "-"),
+        (Named, "crate::a", "b", 4, "-"),
+        (Named, "crate::a::c", "d", 4, "-"),
+        (Named, "crate::a::c", "e as f", 4, "-"),
+        (Glob, "crate::a", "", 4, "-"),
+        (ReExport, "super::g", "h", 5, "-"),
+        (ReExport, "k", "", 6, "-"),
+        (ModDecl, "m", "", 7, "-"),
+        (Named, "", "alloc as heap", 9, "-"),
+        (Named, "std", "fmt", 31, "free"),
+    ]
+    .iter()
+    .map(|&(f, m, n, l, s)| (f, m.into(), n.into(), l, s.into()))
+    .collect();
+    assert_eq!(imports_of(&fp), want);
+}
+
+#[test]
+fn fixture_references() {
+    use RefKind::*;
+    let fp = extract(FIXTURE, true);
+    let want = owned(&[
+        // Field types; `T` is the struct's own parameter.
+        (TypeUse, "", "HashMap", 13, 9, "Point"),
+        (TypeUse, "", "String", 13, 17, "Point"),
+        // Supertraits: the qualifier is the trait's path.
+        (Inherit, "fmt", "Debug", 16, 18, "Shape"),
+        (Inherit, "", "Clone", 16, 26, "Shape"),
+        // `impl<T: Copy> Shape for Point<T>`: the implementing type is the
+        // qualifier, without its generic arguments.
+        (TypeUse, "", "Copy", 18, 8, "-"),
+        (Inherit, "Point", "Shape", 18, 14, "-"),
+        (TypeUse, "", "Point", 18, 24, "-"),
+        (TypeUse, "", "Point", 20, 8, "-"),
+        // Inside the method: scope is the method, not the impl's type.
+        (TypeUse, "", "Point", 22, 16, "Point::new"),
+        (Call, "HashMap", "new", 22, 41, "Point::new"),
+        (Call, "p", "helper", 23, 10, "Point::new"),
+        (Call, "io", "stdout", 23, 27, "Point::new"),
+        (Call, "self", "free", 24, 14, "Point::new"),
+        // `println!` hides `hidden()`; `Self` and `T` are not type uses.
+        (TypeUse, "", "Option", 30, 19, "free"),
+        (TypeUse, "", "Box", 30, 26, "free"),
+        (TypeUse, "", "Write", 30, 34, "free"),
+        (Call, "fmt", "format", 32, 17, "free"),
+    ]);
+    assert_eq!(refs_of(&fp), want);
+    assert_eq!(fp.macro_invocations, 2, "println! and format_args!");
+    // Symbols are what they were without references.
+    assert_eq!(fp.symbols, extract(FIXTURE, false).symbols);
+}
+
+#[test]
+fn references_are_off_by_default() {
+    let fp = extract(FIXTURE, false);
+    assert!(fp.refs.imports.is_empty() && fp.refs.refs.is_empty());
+    assert_eq!(fp.macro_invocations, 0);
+    let q = Queries::new().unwrap();
+    assert_ne!(
+        q.fingerprint(Lang::Rust),
+        q.fingerprint_with_refs(Lang::Rust)
+    );
+    assert!(q.extracts_refs(Lang::Rust));
+}
+
+#[test]
+fn call_forms() {
+    use RefKind::{Call, TypeUse};
+    let src = b"fn f() {\n    g::<u8>();\n    a::b::<T>::c();\n    x.y.z::<u8>();\n    ::top();\n    self.cache\n        .get(1);\n    (h)();\n}\n";
+    let fp = extract(src, true);
+    let want = owned(&[
+        (Call, "", "g", 2, 4, "f"),
+        // A turbofish argument is a type use.
+        (TypeUse, "", "T", 3, 11, "f"),
+        (Call, "a::b::<T>", "c", 3, 15, "f"),
+        (Call, "x.y", "z", 4, 8, "f"),
+        (Call, "", "top", 5, 6, "f"),
+        (Call, "self.cache", "get", 7, 9, "f"),
+    ]);
+    assert_eq!(refs_of(&fp), want);
+}
+
+#[test]
+fn type_forms() {
+    use RefKind::TypeUse;
+    let src = b"fn f<'a, T: Into<U>, U>(v: &'a [T]) -> Result<a::B, E> where T: c::D<Self> {\n    let s: S = S { k: 1 } as S;\n    match v { W { .. } => {} }\n}\n";
+    let fp = extract(src, true);
+    let want = owned(&[
+        (TypeUse, "", "Into", 1, 12, "f"),
+        (TypeUse, "", "Result", 1, 39, "f"),
+        (TypeUse, "a", "B", 1, 49, "f"),
+        (TypeUse, "", "E", 1, 52, "f"),
+        (TypeUse, "c", "D", 1, 67, "f"),
+        (TypeUse, "", "S", 2, 11, "f"),
+        (TypeUse, "", "S", 2, 15, "f"),
+        (TypeUse, "", "S", 2, 29, "f"),
+        (TypeUse, "", "W", 3, 14, "f"),
+    ]);
+    assert_eq!(refs_of(&fp), want);
+}
+
+#[test]
+fn inherit_forms() {
+    use RefKind::{Inherit, TypeUse};
+    let src = b"impl fmt::Display for a::Foo {}\nimpl<T> From<Bar> for Baz<T> {}\nimpl Tr for &Q {}\ntrait A: b::C<D> + ?Sized + 'static {}\n";
+    let fp = extract(src, true);
+    let want = owned(&[
+        (Inherit, "a::Foo", "Display", 1, 10, "-"),
+        (TypeUse, "a", "Foo", 1, 25, "-"),
+        (Inherit, "Baz", "From", 2, 8, "-"),
+        (TypeUse, "", "Bar", 2, 13, "-"),
+        (TypeUse, "", "Baz", 2, 22, "-"),
+        (Inherit, "&Q", "Tr", 3, 5, "-"),
+        (TypeUse, "", "Q", 3, 13, "-"),
+        (Inherit, "b", "C", 4, 12, "A"),
+        (TypeUse, "", "D", 4, 14, "A"),
+        (TypeUse, "", "Sized", 4, 20, "A"),
+    ]);
+    assert_eq!(refs_of(&fp), want);
+}
+
+#[test]
+fn nested_scopes_and_top_level() {
+    let src = b"const C: Kind = make();\nmod inner {\n    fn outer() {\n        fn local() { call(); }\n        other();\n    }\n}\n";
+    let fp = extract(src, true);
+    let rows: Vec<(String, String)> = fp
+        .refs
+        .refs
+        .iter()
+        .map(|r| (r.name.clone(), scope(&fp, r.scope)))
+        .collect();
+    let want: Vec<(String, String)> = [
+        ("Kind", "C"),
+        ("make", "C"),
+        ("call", "inner::outer::local"),
+        ("other", "inner::outer"),
+    ]
+    .iter()
+    .map(|&(a, b)| (a.into(), b.into()))
+    .collect();
+    assert_eq!(rows, want);
+    // A reference at file top level outside any symbol has no scope.
+    let fp = extract(b"use a::b;\nstatic_assert!(x);\n", true);
+    assert_eq!(fp.refs.imports[0].scope, None);
+    assert_eq!(fp.macro_invocations, 1);
+}
+
+#[test]
+fn syntax_errors_keep_what_parsed() {
+    let src = b"use a::b;\nfn ok() { good(); }\nfn broken( {\n";
+    let fp = extract(src, true);
+    assert!(fp.outcome.error_nodes);
+    assert_eq!(fp.refs.imports.len(), 1);
+    assert!(fp.refs.refs.iter().any(|r| r.name == "good"));
+}
+
+#[test]
+fn invalid_utf8_does_not_panic() {
+    let mut src =
+        b"use a::\xff\xfe;\nfn f() { g\xff(); x.\xc3(); }\nstruct S { a: T\xe2\x82 }\n".to_vec();
+    let fp = extract(&src, true);
+    for r in &fp.refs.refs {
+        assert!(!r.name.is_empty() || r.qualifier.is_empty());
+    }
+    src.extend(std::iter::repeat_n(0xffu8, 10_000));
+    let _ = extract(&src, true);
+}
+
+#[test]
+fn long_qualifiers_are_capped() {
+    let chain = ".b()\n    ".repeat(200);
+    let src = format!("fn f() {{ a{chain}.end(); }}\n");
+    let fp = extract(src.as_bytes(), true);
+    let end = fp.refs.refs.iter().find(|r| r.name == "end").unwrap();
+    assert!(end.qualifier.len() <= atlas_core::refs::MAX_QUALIFIER_BYTES);
+    assert!(
+        end.qualifier.starts_with("a.b().b().b()"),
+        "{}",
+        end.qualifier
+    );
+    // Multi-byte text at the cut stays valid UTF-8 and within the cap.
+    let chain = "é".repeat(300);
+    let src = format!("fn f() {{ {chain}.end(); }}\n");
+    let fp = extract(src.as_bytes(), true);
+    let end = fp.refs.refs.iter().find(|r| r.name == "end").unwrap();
+    assert!(end.qualifier.len() <= atlas_core::refs::MAX_QUALIFIER_BYTES);
+    assert!(end.qualifier.chars().all(|c| c == 'é'));
+}
+
+#[test]
+fn timeout_returns_no_references() {
+    let q = Queries::new().unwrap();
+    let mut ctx = ThreadCtx::new(&q);
+    ctx.refs = true;
+    ctx.timeout = std::time::Duration::ZERO;
+    let fp = extract_file(&mut ctx, Lang::Rust, FIXTURE);
+    assert!(fp.outcome.timed_out);
+    assert!(fp.refs.refs.is_empty() && fp.refs.imports.is_empty());
+    assert!(!fp.cacheable());
+}

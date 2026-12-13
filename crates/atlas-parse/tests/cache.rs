@@ -3,7 +3,7 @@
 use atlas_core::Lang;
 use atlas_parse::{CacheKey, FileParse, MemoryCache, ParseCache, Queries, ThreadCtx, extract_file};
 
-const RUST: &str = "/// Doc.\npub struct A { x: u32 }\nimpl A {\n    pub fn f(&self) -> u32 { self.x }\n}\n#[cfg(test)]\nmod t { #[test] fn works() {} }\n";
+const RUST: &str = "/// Doc.\nuse a::{b as c, *};\npub use d::e;\nmod m;\npub struct A { x: u32 }\nimpl A {\n    pub fn f(&self) -> u32 { g(self.x); println!(); self.x }\n}\nimpl T for A {}\n#[cfg(test)]\nmod t { #[test] fn works() {} }\n";
 const PY: &str =
     "class C:\n    def m(self):\n        pass\n\ndef f():\n    def inner():\n        pass\n";
 const TS: &str = "export class K { m(): void {} }\nexport function g(a: number) { return a }\ninterface I { x: string }\n";
@@ -12,6 +12,7 @@ const TSX: &str = "export function V() { return <div>{1}</div>; }\n";
 fn fixtures() -> Vec<(Lang, FileParse)> {
     let q = Queries::new().unwrap();
     let mut ctx = ThreadCtx::new(&q);
+    ctx.refs = true;
     let cases: [(Lang, &str); 7] = [
         (Lang::Rust, RUST),
         (Lang::Python, PY),
@@ -50,6 +51,90 @@ fn round_trip() {
             .iter()
             .any(|(_, f)| f.symbols.iter().any(|s| s.parent.is_some()))
     );
+    let (_, rust) = &fixtures()[0];
+    assert!(rust.refs.imports.len() >= 4 && rust.refs.refs.len() >= 3);
+    assert!(
+        rust.refs
+            .imports
+            .iter()
+            .any(|i| i.names.iter().any(|n| n.alias.is_some()))
+    );
+    assert!(rust.refs.refs.iter().any(|r| r.scope.is_some()));
+    assert!(rust.refs.refs.iter().any(|r| r.scope.is_none()));
+    assert_eq!(rust.macro_invocations, 1);
+}
+
+/// Re-checksum a payload after editing its body.
+fn resum(b: &mut Vec<u8>) {
+    let n = b.len() - 8;
+    b.truncate(n);
+    let sum = twox_hash::XxHash3_64::oneshot(b);
+    b.extend_from_slice(&sum.to_le_bytes());
+}
+
+fn with_one_ref() -> FileParse {
+    use atlas_core::{RefKind, Reference};
+    let mut fp = FileParse::default();
+    fp.refs.refs.push(Reference {
+        kind: RefKind::Inherit,
+        name: "N".into(),
+        qualifier: String::new(),
+        scope: None,
+        line: 1,
+        col: 2,
+    });
+    fp
+}
+
+#[test]
+fn older_format_decodes_to_none() {
+    for (_, fp) in fixtures() {
+        let mut b = encoded(&fp);
+        assert_eq!(b[0], atlas_parse::cache::FORMAT);
+        b[0] = 2;
+        resum(&mut b);
+        assert_eq!(FileParse::decode(&b), None);
+    }
+}
+
+#[test]
+fn bad_enum_or_scope_decodes_to_none() {
+    // The default parse with one reference: its record is the last 21 bytes
+    // before the macro count (4) and the checksum (8).
+    let fp = with_one_ref();
+    let good = encoded(&fp);
+    assert_eq!(FileParse::decode(&good), Some(fp));
+    let rec = good.len() - 8 - 4 - (1 + 4 + 1 + 4 + 4 + 4 + 4);
+    // Kind 3 is no RefKind.
+    let mut b = good.clone();
+    b[rec] = 3;
+    resum(&mut b);
+    assert_eq!(FileParse::decode(&b), None);
+    // Scope 0 with no symbols is out of range.
+    let mut b = good.clone();
+    let scope = rec + 1 + 5 + 4;
+    assert_eq!(&b[scope..scope + 4], &u32::MAX.to_le_bytes());
+    b[scope..scope + 4].copy_from_slice(&0u32.to_le_bytes());
+    resum(&mut b);
+    assert_eq!(FileParse::decode(&b), None);
+    // An import form past the last pinned value.
+    let mut fp = FileParse::default();
+    fp.refs.imports.push(atlas_core::Import {
+        module: String::new(),
+        form: atlas_core::ImportForm::Require,
+        level: 0,
+        names: Vec::new(),
+        scope: None,
+        line: 1,
+    });
+    let mut b = encoded(&fp);
+    // Form byte: after the module's empty length, in the import that
+    // follows the import count.
+    let at = b.len() - 8 - 4 - 4 - (4 + 1 + 1 + 4 + 4 + 4) + 4;
+    assert_eq!(b[at], atlas_core::ImportForm::Require.value());
+    b[at] = 8;
+    resum(&mut b);
+    assert_eq!(FileParse::decode(&b), None);
 }
 
 #[test]

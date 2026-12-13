@@ -17,6 +17,22 @@
 //!
 //! One definition matched by two patterns is kept once, as the more specific
 //! kind (anything over `function`), preferring the match with a `@body`.
+//!
+//! A language may also have `queries/<lang>/refs.scm`, the references query,
+//! run by [`crate::extract_file`] only when [`crate::ThreadCtx::refs`] is on.
+//! Its capture convention:
+//! - the whole reference as `@ref.call`, `@ref.type` or `@ref.inherit`
+//!   ([`atlas_core::RefKind`]);
+//! - the last segment of the name as `@name`;
+//! - optionally what precedes the name as `@qualifier` (`a::b` in `a::b::c()`,
+//!   `self.x` in `self.x.f()`);
+//! - an import, `use`, `require` or module declaration node as `@import`,
+//!   handed whole to [`LangSpec::imports`];
+//! - a macro invocation as `@macro`: counted, never read (SDD 21);
+//! - captures starting with `_` are ignored.
+//!
+//! [`LangSpec::refine`] then drops a match or sets its qualifier. The same
+//! node matched twice with the same kind is kept once.
 
 mod javascript;
 mod python;
@@ -25,7 +41,8 @@ mod typescript;
 
 use std::collections::HashMap;
 
-use atlas_core::{Lang, SymbolKind};
+use atlas_core::refs::{MAX_QUALIFIER_BYTES, cap_qualifier};
+use atlas_core::{Import, Lang, RefKind, SymbolKind};
 use tree_sitter::{Language, Node, Query};
 use twox_hash::XxHash3_64;
 
@@ -34,7 +51,7 @@ use crate::Symbol;
 /// Version of what [`crate::extract_file`] produces from the same tree. Bump
 /// it whenever extraction changes its output for the same query, so cached
 /// parses ([`Queries::fingerprint`]) are thrown away.
-pub const EXTRACT_FORMAT: u32 = 3;
+pub const EXTRACT_FORMAT: u32 = 4;
 
 /// The tree-sitter and grammar crate versions compiled in, as pinned in
 /// `Cargo.toml` (a test keeps the two in step). Part of every fingerprint, so
@@ -105,6 +122,83 @@ pub struct LangSpec {
     /// Runs once per file before the symbols are built: sets the file's test
     /// marker and gathers what `decorate` needs from the whole file.
     pub scan_file: fn(root: Node<'_>, src: &[u8], file: &mut FileState),
+    /// The references query, in the capture convention of this module;
+    /// `None` where references are not extracted yet.
+    pub refs_query: Option<&'static str>,
+    /// Turns one `@import` node into imports, in source order. `scope` is
+    /// left `None`: the caller sets it from [`RawImport::at`].
+    pub imports: fn(node: Node<'_>, src: &[u8], out: &mut Vec<RawImport>),
+    /// Asked for every reference match: `None` drops it, otherwise the
+    /// qualifier to keep (cut to [`MAX_QUALIFIER_BYTES`] by the caller).
+    pub refine: fn(m: &RefMatch<'_>, src: &[u8], state: &mut RefState) -> Option<String>,
+}
+
+/// One import found by [`LangSpec::imports`], with the byte offset its scope
+/// is found from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawImport {
+    pub at: usize,
+    pub import: Import,
+}
+
+/// One match of a references query, as [`LangSpec::refine`] sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct RefMatch<'t> {
+    pub kind: RefKind,
+    /// The node captured as `@ref.<kind>`.
+    pub node: Node<'t>,
+    /// The node captured as `@name`.
+    pub name: Node<'t>,
+    /// The node captured as `@qualifier`, if any.
+    pub qualifier: Option<Node<'t>>,
+}
+
+/// What [`LangSpec::refine`] keeps across the references of one file.
+#[derive(Default)]
+pub struct RefState {
+    /// Per-file answers about item nodes, keyed by node id (the generic
+    /// parameter names an item declares, for Rust).
+    pub(crate) names_memo: HashMap<usize, Vec<String>>,
+}
+
+/// Default [`LangSpec::refine`]: keep every match, qualifier as written.
+pub fn plain_refine(m: &RefMatch<'_>, src: &[u8], _state: &mut RefState) -> Option<String> {
+    Some(
+        m.qualifier
+            .map_or_else(String::new, |q| qualifier_text(q, src)),
+    )
+}
+
+/// A language without references yet: no imports.
+pub fn no_imports(_node: Node<'_>, _src: &[u8], _out: &mut Vec<RawImport>) {}
+
+/// The text of a qualifier node as written, on one line: whitespace that
+/// holds a line break is dropped (`a\n    .b` is `a.b`), other whitespace
+/// runs become one space. Reads no more of the node than the qualifier cap
+/// can keep.
+pub(crate) fn qualifier_text(node: Node<'_>, src: &[u8]) -> String {
+    let raw = &src[node.byte_range()];
+    // Past the cap by more than one UTF-8 sequence, so a character cut at
+    // the limit is always beyond what the cap keeps.
+    let limit = MAX_QUALIFIER_BYTES + 4;
+    let mut out: Vec<u8> = Vec::with_capacity(raw.len().min(limit));
+    let mut i = 0;
+    while i < raw.len() && out.len() < limit {
+        let b = raw[i];
+        if b.is_ascii_whitespace() {
+            let start = i;
+            while i < raw.len() && raw[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if !raw[start..i].contains(&b'\n') {
+                out.push(b' ');
+            }
+            continue;
+        }
+        out.push(b);
+        i += 1;
+    }
+    cap_qualifier(&String::from_utf8_lossy(&out)).to_owned()
 }
 
 /// What [`LangSpec::decorate`] keeps across the symbols of one file.
@@ -185,11 +279,38 @@ fn role(capture: &str) -> Result<Role, String> {
     })
 }
 
+/// What a capture index of a references query stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefRole {
+    Ref(RefKind),
+    Name,
+    Qualifier,
+    Import,
+    Macro,
+    Other,
+}
+
+fn ref_role(capture: &str) -> Result<RefRole, String> {
+    Ok(match capture {
+        "name" => RefRole::Name,
+        "qualifier" => RefRole::Qualifier,
+        "import" => RefRole::Import,
+        "macro" => RefRole::Macro,
+        "ref.call" => RefRole::Ref(RefKind::Call),
+        "ref.type" => RefRole::Ref(RefKind::TypeUse),
+        "ref.inherit" => RefRole::Ref(RefKind::Inherit),
+        c if c.starts_with('_') => RefRole::Other,
+        c => return Err(format!("unknown capture @{c}")),
+    })
+}
+
 pub(crate) struct Extract {
     pub spec: &'static LangSpec,
     pub query: Query,
     /// Indexed by capture index.
     pub roles: Vec<Role>,
+    /// The references query and its roles, where the language has one.
+    pub refs: Option<(Query, Vec<RefRole>)>,
 }
 
 pub(crate) struct Support {
@@ -200,6 +321,7 @@ pub(crate) struct Support {
     /// Node kind ids of comments in this grammar (see [`crate::lines`]).
     pub comment_ids: Vec<u16>,
     fingerprint: u64,
+    fingerprint_refs: u64,
 }
 
 /// Every language's compiled queries. Built once and shared by reference
@@ -226,6 +348,17 @@ impl Queries {
             };
             let text = extract.as_ref().map_or(src, |e| e.spec.symbols_query);
             let fingerprint = fingerprint_of(text, language.abi_version());
+            // With references: the refs query joins the symbols query, and a
+            // marker keeps the key apart from the symbols-only one even for a
+            // language with no refs query yet.
+            let refs_text = format!(
+                "{text}\0refs\0{}",
+                extract
+                    .as_ref()
+                    .and_then(|e| e.spec.refs_query)
+                    .unwrap_or("")
+            );
+            let fingerprint_refs = fingerprint_of(&refs_text, language.abi_version());
             let comment_ids = crate::lines::comment_kinds(lang)
                 .iter()
                 .map(|k| language.id_for_node_kind(k, true))
@@ -240,6 +373,7 @@ impl Queries {
                     name_capture,
                     extract,
                     fingerprint,
+                    fingerprint_refs,
                 },
             ));
         }
@@ -272,6 +406,22 @@ impl Queries {
     pub fn fingerprint(&self, lang: Lang) -> u64 {
         self.get(lang).map_or(0, |s| s.fingerprint)
     }
+
+    /// The parse cache fingerprint for extraction with references on
+    /// ([`crate::ThreadCtx::refs`]): like [`Queries::fingerprint`], with the
+    /// references query hashed in, and never equal to it, so an entry
+    /// cached without references is not served to a caller that wants them.
+    /// 0 for a language without a grammar.
+    pub fn fingerprint_with_refs(&self, lang: Lang) -> u64 {
+        self.get(lang).map_or(0, |s| s.fingerprint_refs)
+    }
+
+    /// Whether [`crate::extract_file`] can return references for `lang`.
+    pub fn extracts_refs(&self, lang: Lang) -> bool {
+        self.get(lang)
+            .and_then(|s| s.extract.as_ref())
+            .is_some_and(|e| e.refs.is_some())
+    }
 }
 
 fn compile_extract(spec: &'static LangSpec) -> Result<Extract, String> {
@@ -283,7 +433,25 @@ fn compile_extract(spec: &'static LangSpec) -> Result<Extract, String> {
         .iter()
         .map(|c| role(c).map_err(|e| format!("symbols query for {lang:?}: {e}")))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Extract { spec, query, roles })
+    let refs = match spec.refs_query {
+        None => None,
+        Some(text) => {
+            let q = Query::new(&(spec.language)(), text)
+                .map_err(|e| format!("refs query for {lang:?}: {e}"))?;
+            let roles = q
+                .capture_names()
+                .iter()
+                .map(|c| ref_role(c).map_err(|e| format!("refs query for {lang:?}: {e}")))
+                .collect::<Result<Vec<_>, _>>()?;
+            Some((q, roles))
+        }
+    };
+    Ok(Extract {
+        spec,
+        query,
+        roles,
+        refs,
+    })
 }
 
 fn fingerprint_of(query: &str, abi: usize) -> u64 {
