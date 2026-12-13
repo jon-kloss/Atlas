@@ -98,8 +98,9 @@ export const commands = {
 	getOverview: (node: NodeId, options?: InvokeOptions) => typedError<Overview, ApiError>(__TAURI_INVOKE("get_overview", { node }, options)),
 	/**
 	 * Marks a file as having unsaved edits in the code panel, or not (#144).
-	 * The list arrives as an `unsavedChanged` event. `notFound` for a node
-	 * that is not a file of the open repository, `refused` past 20 files.
+	 * The list arrives as an `unsavedChanged` event. Marking fails with
+	 * `notFound` for a node that is not a file of the open repository and
+	 * `refused` past 20 files; clearing always succeeds.
 	 */
 	setUnsaved: (node: NodeId, unsaved: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_unsaved", { node, unsaved }, options)),
 	/**

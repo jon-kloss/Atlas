@@ -353,7 +353,9 @@ mod tests {
                 "liveUpdates": {"on": false, "reason": null},
                 "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false},
                 "insets": {"left": 0, "top": 0, "right": 0, "bottom": 0},
-                "frameRate": null
+                "frameRate": null,
+                "unsaved": [],
+                "closeRequest": 0
             })
         );
         assert_eq!(

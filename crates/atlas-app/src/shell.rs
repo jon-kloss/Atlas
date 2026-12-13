@@ -473,6 +473,15 @@ pub fn run(mut options: Options) {
                 }
             }
             RunEvent::WindowEvent { label, event, .. } if label == MAIN_WINDOW => {
+                // Unsaved edits in the code panel (#144): the window stays
+                // open and the page asks; `frame` closes it once it confirms.
+                if let WindowEvent::CloseRequested { api, .. } = &event
+                    && let Some(s) = state.as_mut()
+                    && !s.session.request_close()
+                {
+                    api.prevent_close();
+                    return;
+                }
                 if let Some(s) = state.as_mut() {
                     s.window_event(&event);
                 }
@@ -500,6 +509,13 @@ pub fn run(mut options: Options) {
                 );
                 api.prevent_exit();
                 handle.exit(1);
+            }
+            // Quitting (Cmd+Q on macOS) with unsaved edits asks first, as
+            // closing the window does (#144).
+            RunEvent::ExitRequested {
+                code: None, api, ..
+            } if state.as_mut().is_some_and(|s| !s.session.request_close()) => {
+                api.prevent_exit();
             }
             RunEvent::Exit => running.store(false, Ordering::Relaxed),
             _ => {}
@@ -1275,6 +1291,13 @@ impl MainThreadState {
         if let Some(mut span) = self.span.take() {
             span.end = self.now_ms();
             self.frame_log.record(span);
+        }
+        // The page confirmed a held-back close (#144): close for real; the
+        // close request this sends now passes.
+        if self.session.take_close()
+            && let Err(e) = self.window.close()
+        {
+            eprintln!("atlas-app: could not close the window: {e}");
         }
     }
 
