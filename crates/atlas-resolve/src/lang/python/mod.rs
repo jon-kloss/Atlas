@@ -471,8 +471,10 @@ impl<'a> PyPrepared<'a> {
         };
         if let Some(bs) = pf.binds.get(name) {
             for b in bs {
+                // A class body's names are not visible inside its methods.
                 if let Some(s) = b.scope
                     && Self::encloses(file, s, scope)
+                    && (Some(s) == scope || file.symbols[s as usize].kind != SymbolKind::Class)
                 {
                     let d = self.eval(i, b, st);
                     if d != Def::Unresolved {
