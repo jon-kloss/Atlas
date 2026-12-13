@@ -109,9 +109,10 @@ fn a_file_opens_at_line_one_column_one() {
     let r = repo();
     let l = RecordingLauncher::default();
     open(&r, &l, "vscode", 1, None, None).unwrap();
+    let root = plain(r.root.clone()).to_string_lossy().replace('\\', "/");
     let expected = format!(
-        "vscode://file{}/src%20dir/a%20b.rs:1:1",
-        r.root.to_string_lossy()
+        "vscode://file/{}/src%20dir/a%20b.rs:1:1",
+        root.trim_start_matches('/')
     );
     assert_eq!(url(&l), expected);
 }
