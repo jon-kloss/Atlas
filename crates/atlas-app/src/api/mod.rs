@@ -13,6 +13,7 @@
 mod binary;
 mod files;
 mod hub;
+mod minimap;
 
 use atlas_api::{
     ApiError, Backend, Envelope, ErrorCode, LensId, MapInsets, MapMode, NavTarget, NodeId,
@@ -88,6 +89,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
         .typ::<atlas_api::frame::NodeListMeta>()
         .typ::<atlas_api::frame::SpansMeta>()
         .typ::<atlas_api::frame::FileMeta>()
+        .typ::<atlas_api::frame::MinimapMeta>()
         .typ::<atlas_api::SaveOutcome>()
         .typ::<atlas_api::NodeId>()
         .typ::<atlas_api::NodeKind>()

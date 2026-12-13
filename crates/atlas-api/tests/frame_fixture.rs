@@ -4,8 +4,8 @@
 
 use atlas_api::NodeKind;
 use atlas_api::frame::{
-    BytesMeta, FileMeta, Frame, NodeListMeta, NodeRow, SpanRow, SpansMeta, decode_node_list,
-    decode_spans, encode_node_list, encode_spans,
+    BytesMeta, FileMeta, Frame, MinimapMeta, NodeListMeta, NodeRow, RectRow, SpanRow, SpansMeta,
+    decode_node_list, decode_rects, decode_spans, encode_node_list, encode_rects, encode_spans,
 };
 use serde_json::{Value, json};
 
@@ -95,6 +95,31 @@ fn generate() -> Value {
             "hex": hex(&encode_spans(&meta, &rows).unwrap()),
         })
     };
+    let rects_case = |name: &str, regions: bool, rows: Vec<RectRow>| {
+        let meta = MinimapMeta {
+            bounds: [0.0, -30.0, 100.0, 20.0],
+            count: 0,
+            generation: 7,
+            regions,
+            simplified: false,
+        };
+        json!({
+            "name": name,
+            "kind": "rects",
+            "meta": {"bounds": meta.bounds, "count": rows.len(), "generation": 7,
+                     "regions": regions, "simplified": false},
+            "rows": rows.iter().map(|r| json!([r.x, r.y, r.w, r.h, r.category, r.kind])).collect::<Vec<_>>(),
+            "hex": hex(&encode_rects(&meta, &rows).unwrap()),
+        })
+    };
+    let rect = |x, y, w, h, category, kind| RectRow {
+        x,
+        y,
+        w,
+        h,
+        category,
+        kind,
+    };
     let file_case = |name: &str, meta: FileMeta, text: &str| {
         json!({
             "name": name,
@@ -150,6 +175,12 @@ fn generate() -> Value {
                 span(13, 40, 2),
                 span(4_294_967_000, 4_294_967_295, 1),
             ]),
+            rects_case("rects empty", false, vec![]),
+            rects_case("rects districts", false, vec![
+                rect(0.0, 0.0, 60.5, 50.0, 0, 1),
+                rect(60.5, 0.25, 39.5, 20.0, 9, 1),
+            ]),
+            rects_case("rects regions", true, vec![rect(0.0, 0.0, 100.0, 50.0, 65535, 0)]),
             file_case("file with editor text", file_meta(false), "fn größe() {}\n// 😀\n"),
             file_case("file binary without text", file_meta(true), ""),
         ],
@@ -186,6 +217,28 @@ fn rust_and_fixture_agree() {
                 let f = Frame::<FileMeta>::decode(&bytes).unwrap();
                 assert_eq!(serde_json::to_value(&f.meta).unwrap(), case["meta"]);
                 assert_eq!(f.payload, case["text"].as_str().unwrap().as_bytes());
+            }
+            "rects" => {
+                let (meta, rows) = decode_rects(&bytes).unwrap();
+                assert_eq!(
+                    u64::from(meta.count),
+                    case["meta"]["count"].as_u64().unwrap()
+                );
+                assert_eq!(meta.generation, 7);
+                let expect: Vec<RectRow> = case["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| RectRow {
+                        x: r[0].as_f64().unwrap() as f32,
+                        y: r[1].as_f64().unwrap() as f32,
+                        w: r[2].as_f64().unwrap() as f32,
+                        h: r[3].as_f64().unwrap() as f32,
+                        category: r[4].as_u64().unwrap() as u16,
+                        kind: r[5].as_u64().unwrap() as u8,
+                    })
+                    .collect();
+                assert_eq!(rows, expect);
             }
             "spans" => {
                 let (meta, rows) = decode_spans(&bytes).unwrap();
