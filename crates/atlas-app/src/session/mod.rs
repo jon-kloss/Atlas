@@ -737,16 +737,20 @@ impl Session {
         use pick::PointerAction as A;
         match action {
             A::Select(result) => {
+                // A click starts the keyboard over (#339): the map focus
+                // goes, so the next Tab begins at the selection and does
+                // not move on to a panel.
+                let cleared = self.focused().is_some() && self.set_focus(None);
                 let node = self.pick_node(&result);
                 if result != atlas_render::PickResult::Ground && node.is_none() {
                     // Something with no node id (the synthetic city).
-                    return false;
+                    return cleared;
                 }
                 if let Some(n) = &node {
                     self.remember_pick(n, result);
                 }
                 let event = self.select(node, nav);
-                self.publish(event)
+                self.publish(event) | cleared
             }
             A::ZoomInto(result) => {
                 let (Some(node), Some(ctx)) = (self.pick_node(&result), nav) else {

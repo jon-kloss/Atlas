@@ -308,3 +308,27 @@ fn a_focus_without_a_plot_is_dropped_by_the_next_arrow() {
     assert_eq!(m.focus(), None);
     assert_ne!(m.camera, before, "and the arrow panned");
 }
+
+#[test]
+fn a_click_on_the_map_clears_the_keyboard_focus() {
+    // #339: with a building focused, a click left the focus, so the next Tab
+    // was the browser's and moved on to a panel. The click starts over.
+    let mut m = Main::new();
+    m.look_at(150, 40.0, 0.0);
+    assert!(m.key(KeyAction::FocusNext));
+    assert_eq!(m.focus(), Some(150));
+    let mut ctx = NavCtx {
+        camera: &mut m.camera,
+        view: VIEW,
+        now_ms: 100.0,
+        map_level: None,
+        bounds: (DVec2::ZERO, DVec2::ONE),
+    };
+    let ground = pick::PointerAction::Select(atlas_render::PickResult::Ground);
+    assert!(m.s.pointer(ground, Some(&mut ctx), 100.0));
+    assert_eq!(m.focus(), None);
+    assert_eq!(m.focus_events(), vec![Some(150), None]);
+    // Tab takes the map again.
+    assert!(m.key(KeyAction::FocusNext));
+    assert!(m.focus().is_some());
+}
