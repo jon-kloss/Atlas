@@ -76,22 +76,68 @@ test("the mouse and the wheel are forwarded as before", () => {
   ]);
 });
 
+/** Dispatches a WebKit gesture event; returns whether it was prevented. */
+function gesture(el: HTMLElement, type: string, scale: number, rotation: number) {
+  const e = new Event(type, { bubbles: true, cancelable: true });
+  Object.assign(e, { rotation, scale, clientX: 300, clientY: 200 });
+  el.dispatchEvent(e);
+  return e.defaultPrevented;
+}
+
+/** A pinch as Chromium sends it. happy-dom drops `ctrlKey` from the init. */
+function ctrlWheel(deltaY: number) {
+  const e = new WheelEvent("wheel", { deltaY, ctrlKey: true, bubbles: true, cancelable: true });
+  Object.defineProperty(e, "ctrlKey", { value: true });
+  return e;
+}
+
 test("WebKit gesture events twist and keep the page from zooming", () => {
   const s = setup();
   undo = s.undo;
-  const ev = (type: string, rotation: number) => {
-    const e = new Event(type, { bubbles: true, cancelable: true });
-    Object.assign(e, { rotation, scale: 1.4, clientX: 300, clientY: 200 });
-    s.surface.dispatchEvent(e);
-    return e.defaultPrevented;
-  };
-  expect(ev("gesturestart", 0)).toBe(true);
-  expect(ev("gesturechange", 30)).toBe(true);
-  expect(ev("gesturechange", 30)).toBe(true);
-  expect(ev("gestureend", 30)).toBe(true);
+  expect(gesture(s.surface, "gesturestart", 1, 0)).toBe(true);
+  expect(gesture(s.surface, "gesturechange", 1, 30)).toBe(true);
+  expect(gesture(s.surface, "gesturechange", 1, 30)).toBe(true);
+  expect(gesture(s.surface, "gestureend", 1, 30)).toBe(true);
   expect(s.sent.map((x) => x.what)).toEqual(["gestureTwist"]);
   expect(s.sent[0].g).toMatchObject({ x: 300, y: 200 });
   expect((s.sent[0].g as { radians: number }).radians).toBeCloseTo(Math.PI / 6);
+});
+
+// #398: WKWebView on macOS sends a trackpad pinch only as gesture events.
+test("a WebKit pinch (gesture events only) is sent as pinches", () => {
+  const s = setup();
+  undo = s.undo;
+  gesture(s.surface, "gesturestart", 1, 0);
+  gesture(s.surface, "gesturechange", 1.2, 0);
+  gesture(s.surface, "gesturechange", 1.5, 0);
+  gesture(s.surface, "gestureend", 1.5, 0);
+  expect(s.sent.map((x) => x.what)).toEqual(["gesturePinch", "gesturePinch"]);
+  expect(s.sent[0].g).toMatchObject({ x: 300, y: 200 });
+  expect((s.sent[0].g as { scale: number }).scale).toBeCloseTo(1.2);
+  expect((s.sent[1].g as { scale: number }).scale).toBeCloseTo(1.25);
+});
+
+test("a Chromium pinch (Ctrl wheel only) is forwarded as a wheel", () => {
+  const s = setup();
+  undo = s.undo;
+  s.surface.dispatchEvent(ctrlWheel(-2.5));
+  s.surface.dispatchEvent(ctrlWheel(-3));
+  expect(s.sent.map((x) => x.what)).toEqual(["wheel", "wheel"]);
+  expect(classifyWheel(ctrlWheel(-2.5))).toBe("pinch");
+});
+
+test("a pinch sent both ways zooms once: Ctrl wheels in a gesture are dropped", () => {
+  const s = setup();
+  undo = s.undo;
+  gesture(s.surface, "gesturestart", 1, 0);
+  s.surface.dispatchEvent(ctrlWheel(-2.5));
+  gesture(s.surface, "gesturechange", 1.2, 0);
+  s.surface.dispatchEvent(ctrlWheel(-2.5));
+  // A plain scroll in the gesture still pans.
+  s.surface.dispatchEvent(new WheelEvent("wheel", { deltaX: 1.5, deltaY: 2.5, bubbles: true }));
+  gesture(s.surface, "gestureend", 1.2, 0);
+  s.surface.dispatchEvent(ctrlWheel(-2.5));
+  expect(s.sent.map((x) => x.what)).toEqual(["gesturePinch", "wheel", "wheel"]);
 });
 
 test("the input bench's wheels still read as a mouse wheel of one pixel", () => {

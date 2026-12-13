@@ -9,7 +9,8 @@ import {
   DOUBLE_TAP_MS,
   Gestures,
   TAP_MS,
-  WebKitTwist,
+  WEBKIT_GESTURE_HOLD_MS,
+  WebKitGesture,
   type Gesture,
   type WheelFacts,
 } from "./gesture.ts";
@@ -309,15 +310,73 @@ test("unknown pointers are ignored", () => {
   assert.equal(g.count, 0);
 });
 
-test("WebKit rotation becomes twists by the change", () => {
-  const w = new WebKitTwist();
-  w.start();
-  const a = w.change(10, 20, 15);
-  const b = w.change(10, 20, 15);
-  const c = w.change(10, 20, 5);
+// A macOS trackpad pinch in WKWebView: gesturestart, then gesturechange
+// with `scale` since the start, then gestureend, and no wheel at all
+// (WebKit `WebViewImpl::magnifyWithEvent`, #398).
+test("a WebKit pinch (gesture events only) zooms about the fingers", () => {
+  const w = new WebKitGesture();
+  w.start(0);
+  // Under the lock threshold: nothing yet.
+  assert.equal(w.change(16, 100, 50, 1.05, 0.5), null);
+  const a = w.change(32, 100, 50, 1.2, 1);
+  const b = w.change(48, 102, 51, 1.5, 2);
+  const c = w.change(64, 102, 51, 1.5, 2);
+  const d = w.change(80, 102, 51, 1.2, 30);
+  w.end();
+  // The first record covers what the threshold held back; later ones the
+  // change since the last record. Locked to a pinch, rotation is ignored.
+  assert.ok(a && a.kind === "gesturePinch" && close(a.scale, 1.2));
+  assert.deepEqual([a.x, a.y], [100, 50]);
+  assert.ok(b && b.kind === "gesturePinch" && close(b.scale, 1.25));
+  assert.equal(c, null);
+  assert.ok(d && d.kind === "gesturePinch" && close(d.scale, 0.8));
+  // Product of the records is the gesture's whole scale.
+  assert.ok(close(a.scale * b.scale * d.scale, 1.2));
+  // Pinching in locks too.
+  w.start(100);
+  const e = w.change(116, 0, 0, 0.85, 0);
+  assert.ok(e && e.kind === "gesturePinch" && close(e.scale, 0.85));
+  // Bad numbers send nothing.
+  assert.equal(w.change(132, 0, 0, NaN, NaN), null);
+  assert.equal(w.change(148, 0, 0, 0, 0), null);
+});
+
+test("a WebKit twist locks to a twist and sends rotation by the change", () => {
+  const w = new WebKitGesture();
+  w.start(0);
+  assert.equal(w.change(16, 10, 20, 1.02, 5), null);
+  const a = w.change(32, 10, 20, 1.02, 15);
+  const b = w.change(48, 10, 20, 1.5, 15);
+  const c = w.change(64, 10, 20, 1.5, 5);
   assert.ok(a && a.kind === "gestureTwist" && close(a.radians, (15 * Math.PI) / 180));
-  assert.equal(b, null);
+  assert.equal(b, null); // locked to a twist: scale is ignored
   assert.ok(c && c.kind === "gestureTwist" && close(c.radians, (-10 * Math.PI) / 180));
-  w.start();
-  assert.ok(close((w.change(0, 0, 3) as { radians: number }).radians, (3 * Math.PI) / 180));
+  w.start(100);
+  const d = w.change(116, 0, 0, 1, -12);
+  assert.ok(d && d.kind === "gestureTwist" && close(d.radians, (-12 * Math.PI) / 180));
+});
+
+test("a Chromium pinch (Ctrl wheel only) is a pinch and is never dropped", () => {
+  const w = new WebKitGesture();
+  const cls = classifyWheel({ deltaX: 0, deltaY: -2.5, deltaMode: PIXEL, ctrlKey: true });
+  assert.equal(cls, "pinch");
+  for (const t of [0, 16, 32, 5000]) assert.equal(w.dropsWheel(t, cls), false);
+});
+
+test("both at once: Ctrl wheels during a WebKit gesture are dropped", () => {
+  const w = new WebKitGesture();
+  w.start(1000);
+  assert.ok(w.change(1016, 0, 0, 1.2, 0));
+  // A pinch-class wheel in the gesture is dropped: one zoom source.
+  assert.equal(w.dropsWheel(1020, "pinch"), true);
+  // A mouse wheel or a two-finger scroll still goes through.
+  assert.equal(w.dropsWheel(1020, "zoom"), false);
+  assert.equal(w.dropsWheel(1020, "pan"), false);
+  w.end();
+  assert.equal(w.dropsWheel(1030, "pinch"), false);
+  // A gesture whose end never came stops holding wheels after a while.
+  w.start(2000);
+  w.change(2016, 0, 0, 1.2, 0);
+  assert.equal(w.dropsWheel(2016 + WEBKIT_GESTURE_HOLD_MS, "pinch"), true);
+  assert.equal(w.dropsWheel(2017 + WEBKIT_GESTURE_HOLD_MS, "pinch"), false);
 });
