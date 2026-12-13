@@ -1,0 +1,388 @@
+//! The Rust resolver on a fixture workspace parsed by `atlas-parse`, and
+//! (ignored) measurements on the `ripgrep` and `tokio` test repositories.
+//!
+//! `ATLAS_BLESS=1 cargo test -p atlas-resolve --test rust` rewrites
+//! `tests/fixtures/rust_ws.edges.txt`.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use atlas_core::{Confidence, EdgeKind, FileRefs, Lang, NodeId, NodeKind, RefKind, RepoPath};
+use atlas_parse::{Queries, ThreadCtx, extract_file};
+use atlas_resolve::core::{
+    FileEdges, FileInput, Registry, Repo, SymbolIn, UnitIn, resolve_all, total_stats,
+};
+use atlas_resolve::lang::{self, Manifests, rust};
+use atlas_walk::units::{discover_units, disk_reader};
+use atlas_walk::{WalkOptions, walk};
+
+/// A parsed folder, owned; [`Loaded::repo`] borrows it.
+struct Loaded {
+    files: Vec<(RepoPath, Option<NodeId>, Vec<SymbolIn>, FileRefs)>,
+    units: Vec<(NodeId, RepoPath, String)>,
+    manifests: Arc<Manifests>,
+    parse_secs: f64,
+}
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust_ws")
+}
+
+fn load(root: &Path) -> Loaded {
+    let w = walk(&WalkOptions::new(root));
+    let units = discover_units(&w.files, "repo", &disk_reader(root));
+    let units: Vec<(NodeId, RepoPath, String)> = units
+        .into_iter()
+        .map(|u| (NodeId::derive(&u.root, "", NodeKind::Unit), u.root, u.name))
+        .collect();
+    let mut manifests = Manifests::new();
+    let queries = Queries::new().expect("queries compile");
+    let mut ctx = ThreadCtx::new(&queries);
+    ctx.refs = true;
+    let mut files = Vec::new();
+    let t = Instant::now();
+    for e in &w.files {
+        let path = RepoPath::from_rel_os(&e.rel_path).expect("relative path");
+        if path.file_name() == Some(b"Cargo.toml") {
+            if let Ok(s) = std::fs::read_to_string(root.join(&e.rel_path)) {
+                manifests.insert(path.clone(), s);
+            }
+            continue;
+        }
+        if e.lang != Lang::Rust || !e.parse {
+            continue;
+        }
+        let bytes = std::fs::read(root.join(&e.rel_path)).expect("read source");
+        let parsed = extract_file(&mut ctx, Lang::Rust, &bytes);
+        let p = String::from_utf8_lossy(path.as_bytes()).into_owned();
+        let symbols = parsed
+            .symbols
+            .iter()
+            .map(|s| SymbolIn {
+                id: if s.ordinal == 0 {
+                    NodeId::derive(&path, &s.qualified, NodeKind::Symbol)
+                } else {
+                    NodeId::derive_salted(&path, &s.qualified, NodeKind::Symbol, s.ordinal.into())
+                },
+                name: s.name.clone(),
+                qualified: s.qualified.clone(),
+                kind: s.kind,
+                parent: s.parent,
+                exported: s.exported,
+                start_line: s.start_line,
+                end_line: s.end_line,
+            })
+            .collect();
+        // The innermost unit holding the file.
+        let unit = units
+            .iter()
+            .filter(|(_, r, _)| {
+                let r = String::from_utf8_lossy(r.as_bytes()).into_owned();
+                r.is_empty() || p.starts_with(&format!("{r}/"))
+            })
+            .max_by_key(|(_, r, _)| r.as_bytes().len())
+            .map(|u| u.0);
+        files.push((path, unit, symbols, parsed.refs));
+    }
+    Loaded {
+        files,
+        units,
+        manifests: Arc::new(manifests),
+        parse_secs: t.elapsed().as_secs_f64(),
+    }
+}
+
+impl Loaded {
+    fn repo(&self, reverse: bool) -> Repo<'_> {
+        let mut files: Vec<FileInput> = self
+            .files
+            .iter()
+            .map(|(p, u, s, r)| FileInput {
+                file: NodeId::derive(p, "", NodeKind::File),
+                path: p,
+                lang: Lang::Rust,
+                unit: *u,
+                flags: Default::default(),
+                symbols: s,
+                refs: r,
+            })
+            .collect();
+        let mut units: Vec<UnitIn> = self
+            .units
+            .iter()
+            .map(|(id, root, name)| UnitIn {
+                id: *id,
+                root,
+                manifest: "Cargo.toml",
+                name,
+            })
+            .collect();
+        if reverse {
+            files.reverse();
+            units.reverse();
+        }
+        Repo::new(files, units).expect("repo")
+    }
+
+    fn registry(&self) -> Registry {
+        let mut reg = Registry::baseline();
+        for r in lang::all(self.manifests.clone()) {
+            reg.register(r);
+        }
+        reg
+    }
+}
+
+/// Node names for printing: `path` or `path#qualified`.
+fn names(repo: &Repo) -> HashMap<NodeId, String> {
+    let mut n = HashMap::new();
+    for f in repo.files() {
+        let p = String::from_utf8_lossy(f.path.as_bytes()).into_owned();
+        for s in f.symbols {
+            n.insert(s.id, format!("{p}#{}", s.qualified));
+        }
+        n.insert(f.file, p);
+    }
+    n
+}
+
+/// Edges as text, one per line, sorted by name, then the stats.
+fn render(repo: &Repo, out: &[FileEdges]) -> String {
+    let n = names(repo);
+    let mut lines: Vec<String> = out
+        .iter()
+        .flat_map(|f| &f.edges)
+        .map(|e| {
+            format!(
+                "{:?} {:?} {} -> {} x{}",
+                e.kind, e.confidence, n[&e.src], n[&e.dst], e.count
+            )
+        })
+        .collect();
+    lines.sort();
+    let mut s = lines.join("\n");
+    s.push_str("\n\n");
+    s.push_str(&total_stats(out).to_string());
+    s
+}
+
+#[test]
+fn fixture_workspace_matches_expected_edges() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let out = resolve_all(&repo, &l.registry(), 1);
+    let got = render(&repo, &out);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust_ws.edges.txt");
+    if std::env::var_os("ATLAS_BLESS").is_some() {
+        std::fs::write(&path, &got).expect("write expected edges");
+    }
+    let want = std::fs::read_to_string(&path).expect("expected edges exist");
+    assert_eq!(got, want, "run with ATLAS_BLESS=1 to rewrite");
+}
+
+#[test]
+fn every_non_root_file_has_a_mod_edge() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let out = resolve_all(&repo, &l.registry(), 1);
+    let n = names(&repo);
+    let roots = [
+        "app/src/main.rs",
+        "app/src/bin/tool.rs",
+        "app/tests/it.rs",
+        "core-lib/src/lib.rs",
+    ];
+    for f in repo.files() {
+        let p = &n[&f.file];
+        if roots.contains(&p.as_str()) {
+            continue;
+        }
+        let inbound = out
+            .iter()
+            .flat_map(|x| &x.edges)
+            .any(|e| e.dst == f.file && e.kind == EdgeKind::Imports);
+        assert!(inbound, "{p} has no inbound Imports edge");
+    }
+}
+
+/// Find the one edge from `src` to `dst` of `kind`.
+fn edge(
+    repo: &Repo,
+    out: &[FileEdges],
+    src: &str,
+    dst: &str,
+    kind: EdgeKind,
+) -> Option<Confidence> {
+    let n = names(repo);
+    out.iter()
+        .flat_map(|f| &f.edges)
+        .find(|e| e.kind == kind && n[&e.src] == src && n[&e.dst] == dst)
+        .map(|e| e.confidence)
+}
+
+#[test]
+fn re_export_chain_glob_cycle_and_outside() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let out = resolve_all(&repo, &l.registry(), 1);
+    // `use shapes_lib::Deep` goes lib.rs -> util.rs -> util/inner.rs.
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            "app/src/main.rs",
+            "core-lib/src/util/inner.rs",
+            EdgeKind::Imports
+        ),
+        Some(Confidence::Resolved)
+    );
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            "app/src/main.rs#main",
+            "core-lib/src/util/inner.rs#Deep",
+            EdgeKind::UsesType
+        ),
+        Some(Confidence::Resolved)
+    );
+    // Through the glob cycle a_b: found, and a missing name terminates.
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            "core-lib/src/lib.rs#probe",
+            "core-lib/src/cycle_b.rs#in_b",
+            EdgeKind::Calls
+        ),
+        Some(Confidence::Resolved)
+    );
+    // `serde` and `std` leave the workspace: counted, no edge.
+    let s = total_stats(&out);
+    assert_eq!(s.imports[&Lang::Rust].outside, 2, "{s}");
+    let calls = s.refs[&(Lang::Rust, RefKind::Call)];
+    assert_eq!(calls.outside, 2, "{s}");
+}
+
+#[test]
+fn same_output_for_any_thread_count_and_input_order() {
+    let l = load(&fixture());
+    let a = {
+        let repo = l.repo(false);
+        render(&repo, &resolve_all(&repo, &l.registry(), 1))
+    };
+    for (threads, reverse) in [(4, false), (1, true), (8, true)] {
+        let repo = l.repo(reverse);
+        let b = render(&repo, &resolve_all(&repo, &l.registry(), threads));
+        assert_eq!(a, b, "threads {threads}, reversed {reverse}");
+    }
+}
+
+#[test]
+fn no_manifests_falls_back_to_conventions() {
+    let mut l = load(&fixture());
+    l.manifests = Arc::new(Manifests::new());
+    let repo = l.repo(false);
+    let s = rust::survey(&repo, &l.manifests);
+    // Units from the walk: app and core-lib (the root is a virtual workspace).
+    assert_eq!(s.packages, 2, "{s:?}");
+    assert_eq!(s.files_outside_tree, 0, "{s:?}");
+    let out = resolve_all(&repo, &l.registry(), 1);
+    // Without the manifest the renamed dependency is unknown, the real name
+    // still works.
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            "app/tests/it.rs",
+            "core-lib/src/shapes/mod.rs",
+            EdgeKind::Imports
+        ),
+        Some(Confidence::Resolved)
+    );
+}
+
+#[test]
+fn survey_of_the_fixture() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let s = rust::survey(&repo, &l.manifests);
+    assert_eq!(s.packages, 2);
+    // core-lib: lib; app: main, bin tool, test it.
+    assert_eq!(s.crates, 4, "{s:?}");
+    assert_eq!(s.inferred_files, 0);
+    assert_eq!(s.files_outside_tree, 0);
+}
+
+/// One line per (kind, confidence) count, for the report.
+fn edge_counts(out: &[FileEdges]) -> BTreeMap<(String, String), u64> {
+    let mut m = BTreeMap::new();
+    for e in out.iter().flat_map(|f| &f.edges) {
+        *m.entry((format!("{:?}", e.kind), format!("{:?}", e.confidence)))
+            .or_default() += 1;
+    }
+    m
+}
+
+/// `ATLAS_TEST_REPOS` must hold `ripgrep` and `tokio`
+/// (`cargo run -p atlas-testrepos -- fetch ripgrep tokio`). With
+/// `ATLAS_RUST_DUMP=<folder>`, every edge is written to
+/// `<folder>/<name>.edges.txt`.
+#[test]
+#[ignore]
+fn measure_on_test_repositories() {
+    let Some(base) = std::env::var_os("ATLAS_TEST_REPOS") else {
+        panic!("set ATLAS_TEST_REPOS");
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    for name in ["ripgrep", "tokio"] {
+        let root = Path::new(&base).join(name);
+        let l = load(&root);
+        let repo = l.repo(false);
+        let t = Instant::now();
+        let s = rust::survey(&repo, &l.manifests);
+        let survey_ms = t.elapsed().as_secs_f64() * 1e3;
+        let mut timings = Vec::new();
+        let mut out = Vec::new();
+        for th in [1, threads] {
+            let t = Instant::now();
+            out = resolve_all(&repo, &l.registry(), th);
+            timings.push((th, t.elapsed().as_secs_f64() * 1e3));
+        }
+        let t = Instant::now();
+        let base_out = resolve_all(&repo, &Registry::baseline(), threads);
+        let base_ms = t.elapsed().as_secs_f64() * 1e3;
+        if let Some(dir) = std::env::var_os("ATLAS_RUST_DUMP") {
+            let f = Path::new(&dir).join(format!("{name}.edges.txt"));
+            std::fs::write(&f, render(&repo, &out)).expect("write edge dump");
+        }
+        let st = total_stats(&out);
+        println!(
+            "== {name}: {} Rust files, parse {:.1} s",
+            repo.files().len(),
+            l.parse_secs
+        );
+        println!("survey: {s:?} ({survey_ms:.1} ms)");
+        for (th, ms) in timings {
+            println!("resolve with the Rust resolver: {ms:.1} ms on {th} threads");
+        }
+        println!("resolve baseline (no resolver): {base_ms:.1} ms on {threads} threads");
+        print!("{st}");
+        let i = st.imports.get(&Lang::Rust).copied().unwrap_or_default();
+        let leaves = i.seen;
+        println!(
+            "imports: {} records, {} not followed ({:.1}% followed or outside)",
+            leaves,
+            i.unresolved,
+            100.0 * (leaves - i.unresolved) as f64 / leaves.max(1) as f64
+        );
+        for ((k, c), n) in edge_counts(&out) {
+            println!("edges {k} {c}: {n}");
+        }
+        for ((k, c), n) in edge_counts(&base_out) {
+            println!("baseline edges {k} {c}: {n}");
+        }
+    }
+}

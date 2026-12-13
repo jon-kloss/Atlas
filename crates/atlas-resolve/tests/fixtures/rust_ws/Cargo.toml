@@ -1,0 +1,5 @@
+[workspace]
+members = ["app", "core-lib"]
+
+[workspace.dependencies]
+core-lib = { path = "core-lib" }

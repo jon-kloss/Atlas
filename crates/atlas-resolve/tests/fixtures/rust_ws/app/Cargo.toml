@@ -1,0 +1,11 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+shapes_lib = { path = "../core-lib", package = "core-lib" }
+serde = "1"
+
+[dev-dependencies]
+core-lib = { workspace = true }
