@@ -98,23 +98,58 @@ fn older_format_decodes_to_none() {
 }
 
 #[test]
+fn large_values_round_trip() {
+    use atlas_core::{Import, ImportForm, ImportedName, RefKind, Reference};
+    let mut fp = FileParse::default();
+    for (line, col) in [(u32::MAX, u32::MAX), (1, 0), (300, 70_000), (2, 1)] {
+        fp.refs.refs.push(Reference {
+            kind: RefKind::Call,
+            name: "é".repeat(200),
+            qualifier: "q".into(),
+            scope: None,
+            line,
+            col,
+        });
+    }
+    fp.refs.imports.push(Import {
+        module: "m".into(),
+        form: ImportForm::Named,
+        level: 255,
+        names: vec![ImportedName {
+            name: "q".into(),
+            alias: Some("é".repeat(200)),
+        }],
+        scope: None,
+        line: u32::MAX,
+    });
+    fp.macro_invocations = u32::MAX;
+    assert_eq!(FileParse::decode(&encoded(&fp)), Some(fp));
+}
+
+#[test]
 fn bad_enum_or_scope_decodes_to_none() {
-    // The default parse with one reference: its record is the last 21 bytes
-    // before the macro count (4) and the checksum (8).
+    // The default parse with one reference. From the end: checksum (8),
+    // macro count, then the record's column, line, scope, qualifier, name
+    // and kind, one byte each.
     let fp = with_one_ref();
     let good = encoded(&fp);
     assert_eq!(FileParse::decode(&good), Some(fp));
-    let rec = good.len() - 8 - 4 - (1 + 4 + 1 + 4 + 4 + 4 + 4);
+    let kind = good.len() - 8 - 1 - 6;
+    assert_eq!(good[kind], atlas_core::RefKind::Inherit.value());
     // Kind 3 is no RefKind.
     let mut b = good.clone();
-    b[rec] = 3;
+    b[kind] = 3;
     resum(&mut b);
     assert_eq!(FileParse::decode(&b), None);
-    // Scope 0 with no symbols is out of range.
+    // Scope 1 (symbol 0) with no symbols is out of range.
     let mut b = good.clone();
-    let scope = rec + 1 + 5 + 4;
-    assert_eq!(&b[scope..scope + 4], &u32::MAX.to_le_bytes());
-    b[scope..scope + 4].copy_from_slice(&0u32.to_le_bytes());
+    assert_eq!(b[kind + 3], 0);
+    b[kind + 3] = 1;
+    resum(&mut b);
+    assert_eq!(FileParse::decode(&b), None);
+    // A string index past the table.
+    let mut b = good.clone();
+    b[kind + 1] = 9;
     resum(&mut b);
     assert_eq!(FileParse::decode(&b), None);
     // An import form past the last pinned value.
@@ -128,9 +163,9 @@ fn bad_enum_or_scope_decodes_to_none() {
         line: 1,
     });
     let mut b = encoded(&fp);
-    // Form byte: after the module's empty length, in the import that
-    // follows the import count.
-    let at = b.len() - 8 - 4 - 4 - (4 + 1 + 1 + 4 + 4 + 4) + 4;
+    // From the end: checksum, macro count, reference count, then the
+    // import's line, scope, name count, level and form.
+    let at = b.len() - 8 - 2 - 5;
     assert_eq!(b[at], atlas_core::ImportForm::Require.value());
     b[at] = 8;
     resum(&mut b);
