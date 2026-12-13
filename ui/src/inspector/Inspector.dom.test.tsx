@@ -94,9 +94,9 @@ test("a file shows its facts, badges-free, and its symbols with methods indented
   expect(rows[1].style.paddingLeft).toContain("1 *");
   expect(rows[0].style.paddingLeft).toContain("0 *");
   expect(rows[3].className).toContain("is-group-start");
-  // Nothing for later milestones, and only the Overview tab.
+  // Nothing for later milestones: the Overview and Code tabs only.
   expect(document.body.textContent).not.toMatch(/imports|used by|callers|risk|summary/i);
-  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview"]);
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Code"]);
 });
 
 test("a file with no symbols says so; an asset has size and no lines", async () => {
@@ -330,5 +330,6 @@ test("the tab list is keyboard operable: one tab stop and visible roles", async 
   expect(tab.getAttribute("aria-selected")).toBe("true");
   expect(tab.getAttribute("tabindex")).toBe("0");
   fireEvent.keyDown(tab, { key: "ArrowRight" });
-  expect(tab.getAttribute("aria-selected")).toBe("true");
+  expect(tab.getAttribute("aria-selected")).toBe("false");
+  expect(screen.getByRole("tab", { name: "Code" }).getAttribute("aria-selected")).toBe("true");
 });

@@ -5,11 +5,14 @@
 // regions have their own overviews.
 //
 // Slots for later stories: `actions` in the header ("Open in editor", #146)
-// and more entries in `TABS` (Code, #143).
+// and more entries in `TABS` (Connections, History and Notes come later).
 
-import { useId, useState, type ReactNode } from "react";
-import { useSelection } from "../state/selectors.ts";
-import { inspectorStrings as t } from "../strings.ts";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import type { NodeRef } from "../api/client.ts";
+import { AUTO_OPEN_AT_CODE_LEVEL } from "../code/constants.ts";
+import { CodeTab } from "../code/CodeTab.tsx";
+import { useLocation, useSelection } from "../state/selectors.ts";
+import { codeStrings, inspectorStrings as t } from "../strings.ts";
 import { FileOverview } from "./FileOverview.tsx";
 import { Header } from "./Header.tsx";
 import { ModuleOverview } from "./overview/ModuleOverview.tsx";
@@ -21,14 +24,36 @@ import { Tabs, panelId, tabId, type TabSpec } from "./Tabs.tsx";
 import { useOverview } from "./useOverview.ts";
 import "./inspector.css";
 
-const TABS: readonly TabSpec[] = [{ id: "overview", label: t.tabOverview }];
+const TABS: readonly TabSpec[] = [
+  { id: "overview", label: t.tabOverview },
+  { id: "code", label: codeStrings.tabCode },
+];
+
+const readable = (n: NodeRef | null | undefined): n is NodeRef => n?.kind === "file" || n?.kind === "symbol";
 
 export function Inspector({ actions }: { actions?: ReactNode }) {
   const selection = useSelection();
   const { shown, failed, pending } = useOverview(selection);
   const [tab, setTab] = useState("overview");
   const prefix = useId();
+  // At the Code zoom level the panel opens on the code at the symbol in view
+  // (SDD 4.2 level 5), until the selection moves to something else.
+  const location = useLocation();
+  const [atLevel, setAtLevel] = useState<{ node: NodeRef; selectionId: string | null } | null>(null);
+  const lastLevel = useRef(location.level);
+  const selectionId = useRef<string | null>(null);
+  selectionId.current = selection?.id ?? null;
+  useEffect(() => {
+    const entered = location.level === "code" && lastLevel.current !== "code";
+    lastLevel.current = location.level;
+    const node = location.symbol ?? location.file;
+    if (!AUTO_OPEN_AT_CODE_LEVEL || !entered || !node) return;
+    setAtLevel({ node, selectionId: selectionId.current });
+    setTab("code");
+  }, [location.level, location.symbol, location.file]);
   if (selection == null) return <RepoOverview />;
+  const codeTarget =
+    atLevel && atLevel.selectionId === selection.id ? atLevel.node : readable(selection) ? selection : null;
   // Old content stays until the new answer is in; it is marked stale.
   const stale = shown != null && shown.id !== selection.id;
   return (
@@ -43,13 +68,19 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
         className={`inspector-panel${stale ? " is-stale" : ""}`}
         data-stale={stale ? "true" : undefined}
       >
-        {failed && !pending && <p className="quiet">{t.noOverview}</p>}
-        {shown?.overview.kind === "file" && <FileOverview data={shown.overview} />}
-        {shown?.overview.kind === "symbol" && <SymbolOverview data={shown.overview} />}
-        {shown?.overview.kind === "module" && <ModuleOverview data={shown.overview} />}
-        {shown?.overview.kind === "unit" && <UnitOverview data={shown.overview} />}
-        {shown?.overview.kind === "region" && <RegionOverview data={shown.overview} />}
-        {shown == null && pending && <p className="quiet">{t.loading}</p>}
+        {tab === "code" && <CodeTab target={codeTarget} />}
+        {tab === "overview" && readable(selection) && (
+          <button type="button" className="link-button" onClick={() => setTab("code")}>
+            {codeStrings.showCode}
+          </button>
+        )}
+        {tab === "overview" && failed && !pending && <p className="quiet">{t.noOverview}</p>}
+        {tab === "overview" && shown?.overview.kind === "file" && <FileOverview data={shown.overview} />}
+        {tab === "overview" && shown?.overview.kind === "symbol" && <SymbolOverview data={shown.overview} />}
+        {tab === "overview" && shown?.overview.kind === "module" && <ModuleOverview data={shown.overview} />}
+        {tab === "overview" && shown?.overview.kind === "unit" && <UnitOverview data={shown.overview} />}
+        {tab === "overview" && shown?.overview.kind === "region" && <RegionOverview data={shown.overview} />}
+        {tab === "overview" && shown == null && pending && <p className="quiet">{t.loading}</p>}
       </div>
     </div>
   );
