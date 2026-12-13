@@ -99,6 +99,22 @@ test("the code panel's cursor position is passed through", async () => {
   expect(g.__atlasEditorCalls).toEqual([{ node: id(1), line: 14, column: 6 }]);
 });
 
+test("the code panel's cursor opens its own file, even inside a typing field", async () => {
+  const api = await open();
+  await select(api, id(1));
+  const off = registerCursorProvider(() => ({ node: id(2), line: 3, column: 4 }));
+  const field = document.createElement("div");
+  field.setAttribute("contenteditable", "true");
+  document.body.append(field);
+  await act(async () => {
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+    await new Promise((r) => setTimeout(r, 5));
+  });
+  off();
+  field.remove();
+  expect(g.__atlasEditorCalls).toEqual([{ node: id(2), line: 3, column: 4 }]);
+});
+
 test("a failed launch shows one message until it is dismissed", async () => {
   const api = await open();
   await select(api, id(1));

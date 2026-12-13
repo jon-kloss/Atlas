@@ -10,6 +10,8 @@ import { editorStrings as t } from "../strings.ts";
 
 /** A 1-based line and column (characters) in the open file. */
 export interface CursorPlace {
+  /** The file the cursor is in, when it is not the selection (the code panel). */
+  node?: NodeId;
   line: number;
   column: number;
 }

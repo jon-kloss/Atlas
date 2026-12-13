@@ -18,7 +18,9 @@ export function OpenInEditorKey() {
       const typing = t?.closest?.("input, textarea, select, [contenteditable]") != null;
       const place = currentCursor();
       if (typing && place == null) return;
-      const node = atlasStore.getState().mirror?.selection ?? null;
+      const selected = atlasStore.getState().mirror?.selection ?? null;
+      // The code panel's cursor names its own file.
+      const node = place?.node != null ? { id: place.node, kind: "file" as const } : selected;
       if (!canOpenInEditor(node)) return;
       e.preventDefault();
       e.stopPropagation();
