@@ -167,7 +167,7 @@ fn compact(n: Node<'_>, src: &[u8]) -> String {
 /// Drops what the references query cannot tell apart by shape:
 /// - the name a `type X = ...` statement defines, and the names a type
 ///   parameter list (`class C[T]`) declares;
-/// - strings in a `Literal[...]`;
+/// - strings in a `Literal[...]` and `Annotated[...]` metadata;
 /// - a string annotation that is not one dotted name; one that is gives its
 ///   last segment as the name (`"pkg.Bar"`) and the rest as the qualifier.
 fn refine(m: &RefMatch<'_>, src: &[u8], state: &mut RefState) -> Option<String> {
@@ -188,6 +188,7 @@ fn refine(m: &RefMatch<'_>, src: &[u8], state: &mut RefState) -> Option<String> 
     if let Some(p) = ty.parent() {
         match p.kind() {
             "type_alias_statement" if p.child_by_field_name("left") == Some(ty) => return None,
+            "constrained_type" if p.named_child(0) == Some(ty) => return None,
             "type_parameter" if p.parent().is_some_and(|g| g.kind() != "generic_type") => {
                 return None;
             }
@@ -215,8 +216,8 @@ fn refine(m: &RefMatch<'_>, src: &[u8], state: &mut RefState) -> Option<String> 
     Some(content[..cut.saturating_sub(1)].to_owned())
 }
 
-/// Whether the `type` node is an argument of `Literal[...]` or
-/// `typing.Literal[...]`.
+/// Whether the `type` node is a string that is not a type: an argument of
+/// `Literal[...]`, or metadata in `Annotated[...]`.
 fn in_literal(ty: Node<'_>, src: &[u8]) -> bool {
     let Some(list) = ty.parent().filter(|p| p.kind() == "type_parameter") else {
         return false;
@@ -228,7 +229,10 @@ fn in_literal(ty: Node<'_>, src: &[u8]) -> bool {
         return false;
     };
     let t = text(head, src);
-    t == "Literal" || t.ends_with(".Literal")
+    // The arguments of `Annotated` after the first are metadata.
+    t == "Literal"
+        || t.ends_with(".Literal")
+        || ((t == "Annotated" || t.ends_with(".Annotated")) && list.named_child(0) != Some(ty))
 }
 
 /// The bare definition inside a decorated one is covered by the wrapper.

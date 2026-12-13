@@ -189,3 +189,16 @@ fn invalid_utf8_does_not_panic() {
     assert_eq!(fp.refs.imports.len(), 1);
     assert!(fp.refs.refs.iter().any(|r| r.name == "y"));
 }
+
+#[test]
+fn strings_in_a_qualifier_stay_as_written() {
+    let fp = extract(Lang::JavaScript, b"get(\"x!.y\").run();\na?.b.c();\n");
+    assert_eq!(
+        refs(&fp),
+        [
+            r#"1:0 Call ""|get in -"#,
+            r#"1:12 Call "get(\"x!.y\")"|run in -"#,
+            r#"2:5 Call "a.b"|c in -"#,
+        ]
+    );
+}

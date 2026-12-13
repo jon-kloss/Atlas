@@ -731,7 +731,8 @@ fn require_names(call: Node<'_>, src: &[u8]) -> Vec<ImportedName> {
 /// written as plain member access.
 fn qualifier(q: Node<'_>, src: &[u8]) -> String {
     let t = qualifier_text(q, src);
-    if t.contains("?.") || t.contains('!') {
+    // Not inside a string or template: `get("a!.b").run()` stays as written.
+    if (t.contains("?.") || t.contains('!')) && !t.contains(['"', '\'', '`']) {
         t.replace("?.", ".")
             .replace("!.", ".")
             .trim_end_matches('!')

@@ -174,3 +174,19 @@ fn imports_inside_functions_and_try_blocks_have_scopes() {
         ]
     );
 }
+
+#[test]
+fn metadata_strings_and_type_parameter_names_are_not_type_uses() {
+    let src = "class Box[T: Comparable, U: (A, B)]: pass\ndef f(x: Annotated[int, \"units\"], y: typing.Annotated[\"Fwd\", \"m\"]): pass\n";
+    let fp = extract(Lang::Python, src.as_bytes());
+    assert_eq!(
+        refs(&fp),
+        [
+            r#"1:13 TypeUse ""|Comparable in Box"#,
+            r#"2:9 TypeUse ""|Annotated in f"#,
+            r#"2:19 TypeUse ""|int in f"#,
+            r#"2:44 TypeUse "typing"|Annotated in f"#,
+        ]
+    );
+    assert_positions(&fp, src);
+}
