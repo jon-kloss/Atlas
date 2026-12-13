@@ -1,5 +1,6 @@
-//! Select and hover with the pointer in the render loop (#131): the clicks
-//! and side buttons the input controller recognised, the hover pick, the
+//! Select and hover with the pointer in the render loop (#131), and the
+//! map's keys (#132): the clicks, side buttons and keys the input
+//! controller recognised, the hover pick, the
 //! pick answers into the session, and the session's selection and hover
 //! into the renderer's highlight. Nothing here waits: picks are answered
 //! on a later loop turn.
@@ -9,7 +10,7 @@ use atlas_render::MapRenderer;
 
 use super::MainThreadState;
 use crate::layout::LayoutMode;
-use crate::native_input::{Applied, Click, NavKey};
+use crate::native_input::{Applied, Click, KeyAction, NavKey};
 use crate::session::pick::{Hovering, Picker, Pointing};
 
 /// The pointer part of the main thread's state.
@@ -19,6 +20,8 @@ pub(super) struct PointerGlue {
     /// Clicks and side buttons since the last frame, in order.
     clicks: Vec<Click>,
     steps: Vec<NavKey>,
+    /// Keys for the session since the last frame, in order (#132).
+    keys: Vec<KeyAction>,
     /// The selection and hover last handed to the renderer, and the scene
     /// version they were looked up in (a node missing from one scene may
     /// be in the next).
@@ -39,6 +42,9 @@ impl PointerGlue {
         }
         if let Some(k) = applied.nav {
             self.steps.push(k);
+        }
+        if let Some(k) = applied.key {
+            self.keys.push(k);
         }
     }
 
@@ -81,6 +87,7 @@ impl MainThreadState {
         for key in std::mem::take(&mut self.pointer.steps) {
             changed |= self.with_nav(|s, ctx| s.history_step(key, ctx));
         }
+        changed |= self.key_frame(now);
         if self.pointer.hover_camera != Some(self.camera) {
             self.pointer.hover_camera = Some(self.camera);
             self.pointer.pointing.camera_moved();
@@ -103,6 +110,30 @@ impl MainThreadState {
         }
         changed |= self.session.flush_hover(now);
         changed | self.sync_highlight()
+    }
+
+    /// The keys for the session (#132): focus, select, zoom into, up,
+    /// clear, 2D. A key that panned the camera (an arrow with nothing to
+    /// focus that way, or the focus kept in view) is a user move: it stops
+    /// a flight and the orbit. The controller learns whether a building
+    /// has the focus, so the next arrows move it.
+    fn key_frame(&mut self, now: f64) -> bool {
+        let mut changed = false;
+        for key in std::mem::take(&mut self.pointer.keys) {
+            let before = self.camera;
+            changed |= self.with_nav(|s, ctx| s.key(key, ctx));
+            if self.camera != before && !self.session.nav().flying() {
+                self.session.nav_user_moved(&before, now);
+                changed = true;
+                if !self.user_camera {
+                    self.user_camera = true;
+                    self.update_wake();
+                }
+            }
+        }
+        self.controller
+            .set_map_focus(self.session.focused().is_some());
+        changed
     }
 
     /// Where the pointer hovers this frame, in the controller's pixels.

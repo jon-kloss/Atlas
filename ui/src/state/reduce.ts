@@ -37,6 +37,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, selection: e.selection ?? null };
     case "hoverChanged":
       return { ...s, hover: e.hover ?? null };
+    case "focusChanged":
+      return { ...s, focus: e.focus ?? null };
     case "locationChanged":
       return { ...s, location: e.location };
     case "cameraChanged":
@@ -75,6 +77,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   index: { phase: "noRepo", stage: null, done: 0, total: null, parseProblems: 0, error: null },
   selection: null,
   hover: null,
+  focus: null,
   location: { level: "systems", unit: null, module: null, file: null, symbol: null },
   camera: {
     centre: [0, 0],

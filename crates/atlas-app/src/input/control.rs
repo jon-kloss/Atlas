@@ -6,11 +6,11 @@
 //! one forwarded record into the same [`MapInput`] events a native window
 //! would have produced, so the two paths cannot drift apart.
 
-use crate::native_input::{Button, MapInput, MapKey};
+use crate::native_input::{Button, Dir, MapInput, MapKey};
 
 use super::message::{
     ALT, BUTTON_BACK, BUTTON_FORWARD, BUTTON_MIDDLE, BUTTON_PRIMARY, BUTTON_SECONDARY, CTRL,
-    InputMessage, Key, Kind, META, SHIFT,
+    InputMessage, Key, Kind, META, REPEAT, SHIFT,
 };
 
 /// `MouseEvent.buttons` bits.
@@ -30,10 +30,14 @@ fn button(b: u8) -> Option<Button> {
 
 fn map_key(k: Key) -> Option<MapKey> {
     Some(match k {
-        Key::Up => MapKey::Up,
-        Key::Down => MapKey::Down,
-        Key::Left => MapKey::Left,
-        Key::Right => MapKey::Right,
+        Key::Up => MapKey::Arrow(Dir::Up),
+        Key::Down => MapKey::Arrow(Dir::Down),
+        Key::Left => MapKey::Arrow(Dir::Left),
+        Key::Right => MapKey::Arrow(Dir::Right),
+        Key::PanUp => MapKey::Up,
+        Key::PanDown => MapKey::Down,
+        Key::PanLeft => MapKey::Left,
+        Key::PanRight => MapKey::Right,
         Key::ZoomIn => MapKey::ZoomIn,
         Key::ZoomOut => MapKey::ZoomOut,
         Key::RotateLeft => MapKey::RotateLeft,
@@ -41,7 +45,34 @@ fn map_key(k: Key) -> Option<MapKey> {
         Key::TiltUp => MapKey::TiltUp,
         Key::TiltDown => MapKey::TiltDown,
         Key::Home => MapKey::Fit,
+        Key::Enter => MapKey::Select,
+        Key::Backspace => MapKey::Up1,
+        Key::Escape => MapKey::Clear,
+        Key::Tab => MapKey::FocusNext,
+        Key::Toggle2d => MapKey::Toggle2d,
         Key::Other => return None,
+    })
+}
+
+/// The map key a forwarded key press stands for, with its modifiers
+/// (`SHIFT`, `CTRL`, `ALT`, `META` flags): Alt alone with Left or Right is
+/// a step through history, decoded before the rule that a shortcut
+/// modifier keeps keys off the map (#132); Shift+Tab is focus traversal
+/// backwards, never the map's.
+#[must_use]
+pub fn key_with_modifiers(
+    key: MapKey,
+    shift: bool,
+    ctrl: bool,
+    alt: bool,
+    meta: bool,
+) -> Option<MapKey> {
+    let alt_only = alt && !ctrl && !meta;
+    Some(match key {
+        MapKey::Arrow(Dir::Left) if alt_only => MapKey::Back,
+        MapKey::Arrow(Dir::Right) if alt_only => MapKey::Forward,
+        MapKey::FocusNext if shift => return None,
+        k => k,
     })
 }
 
@@ -95,7 +126,18 @@ pub fn map_inputs(msg: &InputMessage) -> Vec<MapInput> {
             out.push(MapInput::WheelPixels(-f64::from(msg.dy)));
         }
         Kind::KeyDown => {
-            if let Some(key) = map_key(msg.key) {
+            let key = map_key(msg.key).and_then(|k| {
+                key_with_modifiers(
+                    k,
+                    msg.has(SHIFT),
+                    msg.has(CTRL),
+                    msg.has(ALT),
+                    msg.has(META),
+                )
+            });
+            // Enter, Backspace, Esc, Tab, 2 and the history keys act on the
+            // first press only; movement keys repeat.
+            if let Some(key) = key.filter(|k| !(k.once() && msg.has(REPEAT))) {
                 out.push(MapInput::Key(key));
             }
         }
@@ -240,7 +282,8 @@ mod tests {
         assert!(apply(&mut ctl, &mut cam, &w));
         assert!(cam.distance < d0);
         for (k, mk) in [
-            (Key::Up, MapKey::Up),
+            (Key::Up, MapKey::Arrow(Dir::Up)),
+            (Key::PanUp, MapKey::Up),
             (Key::ZoomOut, MapKey::ZoomOut),
             (Key::RotateLeft, MapKey::RotateLeft),
             (Key::TiltDown, MapKey::TiltDown),
@@ -441,5 +484,135 @@ mod tests {
             ]
         );
         assert_eq!(got, want);
+    }
+
+    fn key(k: Key, flags: u8) -> InputMessage {
+        let mut m = sample(Kind::KeyDown, 0);
+        m.key = k;
+        m.flags = flags;
+        m
+    }
+
+    #[test]
+    fn every_key_maps_to_its_map_key() {
+        use crate::input::message::ALT;
+        let want = [
+            (Key::Up, MapKey::Arrow(Dir::Up)),
+            (Key::Down, MapKey::Arrow(Dir::Down)),
+            (Key::Left, MapKey::Arrow(Dir::Left)),
+            (Key::Right, MapKey::Arrow(Dir::Right)),
+            (Key::ZoomIn, MapKey::ZoomIn),
+            (Key::ZoomOut, MapKey::ZoomOut),
+            (Key::RotateLeft, MapKey::RotateLeft),
+            (Key::RotateRight, MapKey::RotateRight),
+            (Key::TiltUp, MapKey::TiltUp),
+            (Key::TiltDown, MapKey::TiltDown),
+            (Key::Home, MapKey::Fit),
+            (Key::Enter, MapKey::Select),
+            (Key::Backspace, MapKey::Up1),
+            (Key::Escape, MapKey::Clear),
+            (Key::Tab, MapKey::FocusNext),
+            (Key::Toggle2d, MapKey::Toggle2d),
+            (Key::PanUp, MapKey::Up),
+            (Key::PanDown, MapKey::Down),
+            (Key::PanLeft, MapKey::Left),
+            (Key::PanRight, MapKey::Right),
+        ];
+        assert_eq!(want.len(), Key::ALL.len());
+        for (k, mk) in want {
+            assert_eq!(
+                map_inputs(&key(k, 0)).last(),
+                Some(&MapInput::Key(mk)),
+                "{k:?}"
+            );
+        }
+        // Alt alone with an arrow walks the history; Alt with A or D, or
+        // Ctrl+Alt+Left, is a shortcut the map leaves alone.
+        assert_eq!(
+            map_inputs(&key(Key::Left, ALT)).last(),
+            Some(&MapInput::Key(MapKey::Back))
+        );
+        assert_eq!(
+            map_inputs(&key(Key::Right, ALT)).last(),
+            Some(&MapInput::Key(MapKey::Forward))
+        );
+        assert_eq!(
+            map_inputs(&key(Key::PanLeft, ALT)).last(),
+            Some(&MapInput::Key(MapKey::Left))
+        );
+        assert_eq!(
+            map_inputs(&key(Key::Left, ALT | CTRL)).last(),
+            Some(&MapInput::Key(MapKey::Arrow(Dir::Left)))
+        );
+        // Shift+Tab is focus traversal backwards: never the map's.
+        assert_eq!(map_inputs(&key(Key::Tab, SHIFT)).len(), 1);
+    }
+
+    #[test]
+    fn one_shot_keys_ignore_repeats_and_movement_keys_repeat() {
+        use crate::input::message::{ALT, REPEAT};
+        for k in [
+            Key::Enter,
+            Key::Backspace,
+            Key::Escape,
+            Key::Tab,
+            Key::Toggle2d,
+        ] {
+            assert_eq!(map_inputs(&key(k, REPEAT)).len(), 1, "{k:?} repeat dropped");
+            assert_eq!(map_inputs(&key(k, 0)).len(), 2, "{k:?} first press acts");
+        }
+        assert_eq!(map_inputs(&key(Key::Left, ALT | REPEAT)).len(), 1);
+        for k in [
+            Key::Up,
+            Key::PanUp,
+            Key::ZoomIn,
+            Key::RotateLeft,
+            Key::TiltUp,
+        ] {
+            assert_eq!(map_inputs(&key(k, REPEAT)).len(), 2, "{k:?} repeats");
+        }
+    }
+
+    #[test]
+    fn forwarded_keys_drive_the_controller_like_native_ones() {
+        use crate::input::message::ALT;
+        use crate::native_input::{KeyAction, NavKey};
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let mut seen = Vec::new();
+        for m in [
+            key(Key::Tab, 0),
+            key(Key::Right, 0),
+            key(Key::Enter, 0),
+            key(Key::Enter, 0),
+            key(Key::Backspace, 0),
+            key(Key::Toggle2d, 0),
+            key(Key::Escape, 0),
+            key(Key::Escape, 0),
+            key(Key::Left, ALT),
+            key(Key::Right, ALT),
+        ] {
+            for i in map_inputs(&m) {
+                let a = ctl.apply(i, &mut cam, FULL, 0.0);
+                if a.key.is_some() || a.nav.is_some() {
+                    seen.push((a.key, a.nav));
+                }
+            }
+        }
+        use crate::native_input::Dir as D;
+        assert_eq!(
+            seen,
+            vec![
+                (Some(KeyAction::FocusNext), None),
+                (Some(KeyAction::Move(D::Right)), None),
+                (Some(KeyAction::Select), None),
+                (Some(KeyAction::Select), None),
+                (Some(KeyAction::Up1), None),
+                (Some(KeyAction::Toggle2d), None),
+                (Some(KeyAction::Clear), None),
+                (Some(KeyAction::Clear), None),
+                (None, Some(NavKey::Back)),
+                (None, Some(NavKey::Forward)),
+            ]
+        );
     }
 }

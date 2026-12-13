@@ -52,3 +52,9 @@ export const statusStrings = {
   problemReason: "syntax errors",
   problemRowLabel: (path: string) => `Go to ${path}`,
 } as const;
+
+/** The map's input surface (#132). */
+export const mapStrings = {
+  /** Names the map for assistive technology; Tab enters it. */
+  surfaceLabel: "Map. Tab to focus a building, arrow keys to move, Enter to select",
+};

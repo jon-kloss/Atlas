@@ -14,10 +14,13 @@
 
 pub mod camera;
 pub mod command;
+pub mod focus;
 pub mod frame_rate;
 pub mod pick;
 pub mod state;
 
+#[cfg(test)]
+mod key_tests;
 #[cfg(test)]
 mod pointer_tests;
 #[cfg(test)]
@@ -527,6 +530,136 @@ impl Session {
         self.run_nav(&command, ctx).is_ok()
     }
 
+    /// The building with the keyboard focus (#132).
+    #[must_use]
+    pub fn focused(&self) -> Option<atlas_core::NodeId> {
+        self.state.snapshot().focus.as_ref()?.id.parse().ok()
+    }
+
+    /// The interface's node for a file of the laid-out city.
+    fn file_ref(&self, id: atlas_core::NodeId) -> NodeRef {
+        let api = NodeId::from(id);
+        self.lookup.node(&api).unwrap_or_else(|_| NodeRef {
+            name: api.to_string(),
+            id: api,
+            kind: NodeKind::File,
+            path: None,
+        })
+    }
+
+    /// Moves the keyboard focus to `id` (or clears it) and publishes it.
+    fn set_focus(&mut self, id: Option<atlas_core::NodeId>) -> bool {
+        let node = id.map(|id| self.file_ref(id));
+        let event = self.state.set_focus(node);
+        self.publish(event)
+    }
+
+    /// Orders two files of `world` by path, then id: how focus ties break.
+    fn by_path(&self, world: &crate::nav::world::NavWorld, a: u32, b: u32) -> std::cmp::Ordering {
+        use crate::nav::world::Slot;
+        let key = |f: u32| {
+            let id = world.node(Slot::File(f));
+            let path = id.and_then(|id| self.lookup.node(&NodeId::from(id)).ok()?.path);
+            (path, id)
+        };
+        key(a).cmp(&key(b))
+    }
+
+    /// What a key asks of the session (#132): Tab focuses a building in
+    /// view, an arrow moves the focus (or pans when nothing is focused or
+    /// nothing lies that way), Enter selects the focused building or zooms
+    /// into it, Backspace goes up one level, Esc clears the focus and then
+    /// the selection, `2` switches between 3D and 2D. Returns whether any
+    /// state changed; the caller sees camera moves on `ctx.camera`.
+    pub fn key(&mut self, action: crate::native_input::KeyAction, ctx: &mut NavCtx<'_>) -> bool {
+        use crate::native_input::{KeyAction as K, key_pan};
+        use crate::nav::world::Slot;
+        let file_of = |w: &crate::nav::world::NavWorld, id: atlas_core::NodeId| match w.find(id) {
+            Some(Slot::File(f)) => Some(f),
+            _ => None,
+        };
+        match action {
+            K::FocusNext => {
+                if self.focused().is_some() {
+                    return false;
+                }
+                let Some(world) = self.nav.world().cloned() else {
+                    return false;
+                };
+                let in_view = focus::files_in_view(&world, ctx.camera, ctx.view);
+                let selected = self
+                    .selected()
+                    .and_then(|id| id.parse().ok())
+                    .and_then(|id| file_of(&world, id));
+                let first = focus::first_focus(&in_view, selected, ctx.camera, ctx.view, |a, b| {
+                    self.by_path(&world, a, b)
+                });
+                let id = first.and_then(|f| world.node(Slot::File(f)));
+                id.is_some() && self.set_focus(id)
+            }
+            K::Move(dir) => {
+                let world = self.nav.world().cloned();
+                let from = world.as_ref().and_then(|w| {
+                    let f = file_of(w, self.focused()?)?;
+                    Some((w, f, focus::file_centre(w, f)?))
+                });
+                let Some((world, from, at)) = from else {
+                    // Nothing focused (a Tab found nothing): arrows pan.
+                    key_pan(ctx.camera, dir);
+                    return false;
+                };
+                let candidates = focus::files_in_view(world, ctx.camera, ctx.view)
+                    .into_iter()
+                    .filter(|v| v.file != from)
+                    .map(|v| (v.file, v.world));
+                let next =
+                    focus::next_in_direction(at, dir, ctx.camera.heading, candidates, |a, b| {
+                        self.by_path(world, *a, *b)
+                    });
+                let Some(next) = next else {
+                    // Nothing that way in view: the view moves on instead.
+                    key_pan(ctx.camera, dir);
+                    return false;
+                };
+                if let Some(c) = focus::file_centre(world, next) {
+                    focus::keep_in_view(ctx.camera, ctx.view, c);
+                }
+                let id = world.node(Slot::File(next));
+                self.set_focus(id)
+            }
+            K::Select => {
+                let Some(id) = self.focused() else {
+                    return false;
+                };
+                let api = NodeId::from(id);
+                if self.selected() == Some(api.clone()) {
+                    return self
+                        .run_nav(&crate::nav::NavCommand::ZoomInto(api), ctx)
+                        .is_ok();
+                }
+                let node = self.file_ref(id);
+                let event = self.select(Some(node), Some(ctx));
+                self.publish(event)
+            }
+            K::Up1 => self.run_nav(&crate::nav::NavCommand::GoUp, ctx).is_ok(),
+            K::Clear => {
+                if self.focused().is_some() {
+                    return self.set_focus(None);
+                }
+                let event = self.select(None, Some(ctx));
+                self.publish(event)
+            }
+            K::Toggle2d => {
+                let mode = match self.state.snapshot().mode {
+                    atlas_api::MapMode::ThreeD => atlas_api::MapMode::TwoD,
+                    atlas_api::MapMode::TwoD => atlas_api::MapMode::ThreeD,
+                };
+                let event = self.state.set_mode(mode);
+                self.publish(event)
+            }
+        }
+    }
+
     /// The interface's node for a pick result: from the open graph, else
     /// (a district or module the layout made up) named from the layout.
     /// `None` for the ground and for scenes without node ids.
@@ -685,6 +818,10 @@ impl Session {
 
     /// The laid-out city changed: navigation uses it from now on.
     pub fn set_nav_world(&mut self, world: Arc<crate::nav::world::NavWorld>) {
+        // A focus on a building the new city does not have goes (#132).
+        if self.focused().is_some_and(|id| world.find(id).is_none()) {
+            self.set_focus(None);
+        }
         self.nav.set_world(world);
         self.relocate();
     }

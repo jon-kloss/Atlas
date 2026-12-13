@@ -148,6 +148,11 @@ export type ApiEvent =
  *  sequence number of the snapshot `subscribe` returned.
  */
 { type: "hello"; seq: number } | { type: "repoChanged"; repo?: RepoInfo | null } | { type: "indexChanged"; index: IndexState } | { type: "selectionChanged"; selection?: NodeRef | null } | { type: "hoverChanged"; hover?: NodeRef | null } | 
+/**
+ *  The building with the keyboard focus on the map (#132), distinct
+ *  from the selection, so the scene can draw the focus ring.
+ */
+{ type: "focusChanged"; focus?: NodeRef | null } | 
 /**  Boxed: five node references would make every event that large. */
 { type: "locationChanged"; location: Location } | 
 /**  At most 30 a second, and none while the camera is still. */
@@ -504,6 +509,11 @@ export type Snapshot = {
 	index: IndexState,
 	selection?: NodeRef | null,
 	hover?: NodeRef | null,
+	/**
+	 *  The building the keyboard focus is on (#132): Tab puts it there and
+	 *  the arrow keys move it. Not the selection.
+	 */
+	focus?: NodeRef | null,
 	location: Location,
 	camera: CameraSummary,
 	lens: LensId,

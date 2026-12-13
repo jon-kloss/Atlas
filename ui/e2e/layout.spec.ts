@@ -169,7 +169,14 @@ test("focus is visible on the inspector's handle and buttons", async ({ page, op
   ]) {
     await target.focus();
     await page.keyboard.press("Shift+Tab");
+    // Back on the map's surface, the first Tab is the map's own: it enters
+    // the map's keyboard focus (#132), and the next moves on.
+    const onMap = await page.evaluate(
+      () => document.activeElement?.classList.contains("input-surface") ?? false,
+    );
+    if (onMap) await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
+    await expect(target).toBeFocused();
     const outline = await target.evaluate((el) => {
       const s = getComputedStyle(el);
       return { style: s.outlineStyle, width: Number.parseFloat(s.outlineWidth) };
