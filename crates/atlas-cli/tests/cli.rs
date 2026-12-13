@@ -484,3 +484,29 @@ fn blame_needs_history() {
     let out = index(&e, &["--blame"]);
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// #378: a closed output pipe ends the command quietly, with no panic message.
+#[test]
+fn closed_stdout_does_not_panic() {
+    use std::process::Stdio;
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("a.rs"), "pub fn a() {}\n").unwrap();
+    for args in [vec!["index", "--json"], vec!["doctor"]] {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_atlas"))
+            .args(&args)
+            .arg(&repo)
+            .arg("--cache-dir")
+            .arg(tmp.path().join("cache"))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!err.contains("panicked"), "{args:?}: {err}");
+        assert_ne!(out.status.code(), Some(101), "{args:?}: {err}");
+    }
+}
