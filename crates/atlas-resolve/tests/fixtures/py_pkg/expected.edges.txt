@@ -1,0 +1,49 @@
+Calls Likely consumer.py#main -> common.py#shared_root x1
+Calls Likely consumer.py#main -> flat/a.py#hidden_a x1
+Calls Likely consumer.py#main -> src/lib/core.py#Engine.run x1
+Calls Likely src/lib/core.py#Engine.run -> src/common.py#shared_src x1
+Calls Likely src/lib/sub/deep.py#deep_fn -> src/lib/core.py#Engine.run x1
+Calls Likely src/lib/util.py#helper -> src/lib/core.py#Engine.run x1
+Calls Possible flat/b.py#g -> consumer.py#Special.helper x1
+Calls Possible flat/b.py#g -> src/lib/util.py#helper x1
+Calls Resolved consumer.py#Special.go -> consumer.py#Special.helper x1
+Calls Resolved consumer.py#Special.go -> src/lib/core.py#Engine.run x1
+Calls Resolved consumer.py#Special.go -> src/lib/core.py#make_engine x1
+Calls Resolved consumer.py#main -> consumer.py#Special x1
+Calls Resolved consumer.py#main -> flat/a.py#pub_a x1
+Calls Resolved consumer.py#main -> src/lib/core.py#make_engine x1
+Calls Resolved consumer.py#main -> src/lib/nspkg/thing.py#thing x2
+Calls Resolved consumer.py#main -> src/lib/sub/deep.py#deep_fn x1
+Calls Resolved flat/b.py#f -> flat/a.py#hidden_a x1
+Calls Resolved flat/b.py#f -> flat/a.py#pub_a x2
+Calls Resolved flat/b.py#f -> src/lib/util.py#helper x1
+Calls Resolved src/lib/core.py#Engine.run -> src/lib/core.py#Engine.step x1
+Calls Resolved src/lib/core.py#make_engine -> src/lib/core.py#Engine x1
+Calls Resolved src/lib/sub/deep.py#deep_fn -> src/lib/core.py#make_engine x2
+Calls Resolved src/lib/sub/deep.py#deep_fn -> src/lib/util.py#helper x1
+Imports Likely consumer.py -> common.py x1
+Imports Likely src/lib/core.py -> src/common.py x1
+Imports Resolved consumer.py -> cycle_b/__init__.py x1
+Imports Resolved consumer.py -> flat/__init__.py x1
+Imports Resolved consumer.py -> flat/a.py x1
+Imports Resolved consumer.py -> src/lib/__init__.py x2
+Imports Resolved consumer.py -> src/lib/core.py x1
+Imports Resolved consumer.py -> src/lib/nspkg/thing.py x2
+Imports Resolved consumer.py -> src/lib/sub/deep.py x1
+Imports Resolved flat/__init__.py -> flat/a.py x1
+Imports Resolved flat/b.py -> flat/a.py x3
+Imports Resolved flat/b.py -> src/lib/util.py x1
+Imports Resolved src/lib/__init__.py -> src/lib/core.py x1
+Imports Resolved src/lib/__init__.py -> src/lib/sub/deep.py x1
+Imports Resolved src/lib/__init__.py -> src/lib/util.py x1
+Imports Resolved src/lib/sub/__init__.py -> src/lib/sub/deep.py x1
+Imports Resolved src/lib/sub/deep.py -> src/lib/core.py x1
+Imports Resolved src/lib/sub/deep.py -> src/lib/util.py x1
+Imports Resolved src/lib/util.py -> src/lib/core.py x1
+Inherits Resolved consumer.py#Special -> src/lib/core.py#Engine x1
+UsesType Resolved src/lib/util.py#helper -> src/lib/core.py#Engine x1
+
+refs python call: seen=30 resolved=18 likely=6 possible=1 unresolved=0 capped=0 outside=5 self=0
+refs python typeuse: seen=1 resolved=1 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
+refs python inherit: seen=1 resolved=1 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
+imports python: seen=29 edges=19 outside=5 unresolved=1
