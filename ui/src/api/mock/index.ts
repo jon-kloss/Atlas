@@ -9,6 +9,7 @@ import type { ApiEvent, CameraSummary, Envelope, Location, NodeRef, Snapshot, Zo
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
 import { INDEXING, SMALL_MODULE, SMALL_UNIT, problemNode, problemNodeOf, scenarios, type Scenario } from "./fixture.ts";
+import { SYMBOL_KINDS } from "../../inspector/overview.ts";
 import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 
@@ -27,9 +28,6 @@ interface Place {
   camera: CameraSummary;
   selection: Snapshot["selection"];
 }
-
-/** The kinds of symbol in the order of the code in a symbol row's `flags`. */
-const SYMBOL_KINDS = ["function", "method", "class", "struct", "trait", "interface", "enum", "constant", "type"];
 
 const refused = (message: string) => new ApiFailure({ code: "refused", message: `mock: ${message}` });
 
@@ -128,7 +126,7 @@ export function createMockBackend(
         rows: rows.map((r) => ({
           id: r.id,
           kind: "symbol" as const,
-          flags: Math.min(r.depth, 15) | (SYMBOL_KINDS.indexOf(r.subkind) << 4),
+          flags: Math.min(r.depth, 15) | ((SYMBOL_KINDS as readonly string[]).indexOf(r.subkind) << 4),
           value: r.startLine,
           name: r.name,
         })),

@@ -25,7 +25,11 @@ export function useOverview(selection: NodeRef | null): OverviewState {
   const latest = useRef(createLatest());
   const changed = useChangedFiles();
   // Fetch again when a change on disk touched the selected node (#141).
-  const touched = id != null && (changed.more || changed.nodes.includes(id)) ? changed.generation : 0;
+  const hit = id != null && (changed.more || changed.nodes.includes(id));
+  // Only moves forward, so a change elsewhere does not fetch again.
+  const lastHit = useRef(0);
+  if (hit) lastHit.current = Math.max(lastHit.current, changed.generation);
+  const touched = lastHit.current;
 
   useEffect(() => {
     if (id == null) {

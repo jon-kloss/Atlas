@@ -15,7 +15,7 @@ import {
 
 export function FileOverview({ data }: { data: FileData }) {
   const id = data.node.id;
-  const [all, setAll] = useState<{ id: string; rows: SymbolRow[] } | null>(null);
+  const [all, setAll] = useState<{ data: FileData; rows: SymbolRow[] } | null>(null);
   const partial = data.symbolsTotal > data.symbols.length;
 
   // A file with more symbols than the answer carries: fetch them all.
@@ -25,15 +25,15 @@ export function FileOverview({ data }: { data: FileData }) {
     api
       .listSymbols(id)
       .then((frame) => {
-        if (live) setAll({ id, rows: symbolRowsOf(frame) });
+        if (live) setAll({ data, rows: symbolRowsOf(frame) });
       })
       .catch((e: unknown) => console.error("atlas: could not load the symbols", e));
     return () => {
       live = false;
     };
-  }, [id, partial, data.symbolsTotal]);
+  }, [id, partial, data]);
 
-  const rows = partial && all?.id === id ? all.rows : data.symbols;
+  const rows = partial && all?.data === data ? all.rows : data.symbols;
   const lenses = data.lensValues
     .map((v) => ({ lens: v.lens, text: lensLine(v, data.kindOfFile) }))
     .filter((x): x is { lens: "structure" | "size"; text: string } => x.text != null);
@@ -88,7 +88,7 @@ export function FileOverview({ data }: { data: FileData }) {
         {data.symbolsTotal === 0 ? (
           <p className="quiet">{t.symbolsNone}</p>
         ) : (
-          <SymbolList rows={rows} />
+          <SymbolList key={id} rows={rows} />
         )}
       </section>
     </div>
