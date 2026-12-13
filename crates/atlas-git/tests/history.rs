@@ -463,7 +463,8 @@ fn empty_repository_is_an_error() {
     );
 }
 
-#[cfg(unix)]
+// macOS file systems refuse names that are not UTF-8.
+#[cfg(target_os = "linux")]
 #[test]
 fn non_utf8_paths_survive() {
     need_git!();
