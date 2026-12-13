@@ -183,3 +183,50 @@ fn measure_can_be_turned_off() {
     assert!(s.measure.is_none());
     assert!(store.metrics(MetricKey::Reach).unwrap().is_empty());
 }
+
+/// Bug #395, end to end: a function passed as a value and a method called
+/// on a value the resolver cannot type are possibly unused, not unused; a
+/// function nothing names stays unused.
+#[test]
+fn mentions_make_symbols_possibly_unused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let w = |p: &str, s: &str| std::fs::write(root.join(p), s).unwrap();
+    w(
+        "Cargo.toml",
+        "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
+    );
+    w("src/lib.rs", "mod f;\npub fn top() -> usize { f::run() }\n");
+    w(
+        "src/f.rs",
+        "struct Strat;
+impl Strat {
+    fn probe(&self) -> bool { true }
+}
+pub fn run() -> usize {
+    let all = make();
+    let n = all.iter().filter(|s| s.probe()).count();
+    let parsed: Vec<usize> = [\"1\"].iter().map(parse_one).collect();
+    n + parsed[0]
+}
+fn make() -> Vec<Strat> { Vec::new() }
+fn parse_one(s: &&str) -> usize { s.len() }
+fn really_unused() {}
+",
+    );
+    let mut store = Store::create(&tmp.path().join("index.db")).unwrap();
+    index(&root, &mut store, 1);
+    let mut got: Vec<(String, f64)> = store
+        .unused_symbols()
+        .unwrap()
+        .into_iter()
+        .map(|(id, level)| (store.node(id).unwrap().unwrap().name, level.value()))
+        .collect();
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    let probe = got.iter().find(|(n, _)| n == "Strat::probe").map(|x| x.1);
+    assert_ne!(probe, Some(2.0), "{got:?}");
+    let want = |n: &str| got.iter().find(|(x, _)| x == n).map(|x| x.1);
+    assert_eq!(want("parse_one"), Some(1.0), "{got:?}");
+    assert_eq!(want("really_unused"), Some(2.0), "{got:?}");
+}

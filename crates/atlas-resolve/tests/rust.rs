@@ -370,8 +370,9 @@ fn survey_of_the_fixture() {
     assert_eq!(s.packages, 3);
     // core-lib: lib; app: main, bin tool, test it; tools: lib, main.
     assert_eq!(s.crates, 6, "{s:?}");
-    // `hidden.rs` is declared inside a macro.
-    assert_eq!(s.inferred_files, 1);
+    // `hidden.rs` is declared inside a macro; `made/unix.rs` by a `#[path]`
+    // module (bug #395: it shadows the inline module `made::unix`).
+    assert_eq!(s.inferred_files, 2);
     assert_eq!(s.files_outside_tree, 0);
 }
 

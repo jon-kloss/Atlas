@@ -797,38 +797,32 @@ mod tests {
             // a: `export { f as g } from './b'`
             FileRefs {
                 imports: vec![import("./b", ImportForm::ReExport, &[("f", Some("g"))])],
-                refs: vec![],
-                bindings: vec![],
+                ..FileRefs::default()
             },
             // b: `export * from './c'`
             FileRefs {
                 imports: vec![import("./c", ImportForm::ReExport, &[])],
-                refs: vec![],
-                bindings: vec![],
+                ..FileRefs::default()
             },
             // c: `export { f } from './d'`
             FileRefs {
                 imports: vec![import("./d", ImportForm::ReExport, &[("f", None)])],
-                refs: vec![],
-                bindings: vec![],
+                ..FileRefs::default()
             },
             FileRefs::default(),
             // x and y: `export *` from each other.
             FileRefs {
                 imports: vec![import("./y", ImportForm::ReExport, &[])],
-                refs: vec![],
-                bindings: vec![],
+                ..FileRefs::default()
             },
             FileRefs {
                 imports: vec![import("./x", ImportForm::ReExport, &[])],
-                refs: vec![],
-                bindings: vec![],
+                ..FileRefs::default()
             },
             // z: `export * from 'lodash-es'`.
             FileRefs {
                 imports: vec![import("lodash-es", ImportForm::ReExport, &[])],
-                refs: vec![],
-                bindings: vec![],
+                ..FileRefs::default()
             },
         ];
         let d_syms = vec![sym("f")];

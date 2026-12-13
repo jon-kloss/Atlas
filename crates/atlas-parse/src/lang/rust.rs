@@ -329,7 +329,14 @@ fn macro_refs(node: Node<'_>, src: &[u8], state: &mut RefState, out: &mut Vec<(u
     let start = out.len();
     // An explicit stack, not recursion: token trees can nest without limit.
     while let Some(t) = trees.pop() {
-        scan_tokens(t, src, out, &mut trees);
+        scan_tokens(
+            t,
+            src,
+            out,
+            &mut trees,
+            &mut state.mentions,
+            &mut state.bare_mentions,
+        );
     }
     // A type name that is a generic parameter of an enclosing item is not a
     // type use, as outside macros.
@@ -415,6 +422,8 @@ fn scan_tokens<'t>(
     src: &[u8],
     out: &mut Vec<(usize, Reference)>,
     nested: &mut Vec<Node<'t>>,
+    mentions: &mut Vec<String>,
+    bare_mentions: &mut Vec<String>,
 ) {
     let mut c = tree.walk();
     let toks: Vec<Node<'t>> = tree.children(&mut c).collect();
@@ -479,6 +488,23 @@ fn scan_tokens<'t>(
                 .join("::")
         };
         let name = &src[last.byte_range()];
+        // Mentions (bug #395), as outside macros: a method called on a
+        // value, and a name or path written as a value between separators
+        // (`f(a, m::b)`, `x = c;`).
+        let value_before = matches!(prev, None | Some("(" | "[" | "," | "=" | "=>" | "return"));
+        let value_after = next.is_none_or(|n| matches!(n.kind(), "," | ")" | "]" | ";" | "}"));
+        if last.kind() == "identifier" {
+            let m = String::from_utf8_lossy(name).into_owned();
+            if method && next.and_then(opens) == Some("(") {
+                mentions.push(m);
+            } else if !method && value_before && value_after {
+                if segs.len() > 1 {
+                    mentions.push(m);
+                } else {
+                    bare_mentions.push(m);
+                }
+            }
+        }
         if next.and_then(opens) == Some("(") && last.kind() == "identifier" {
             let q = if method {
                 receiver(&toks, start - 1, src, &mut starts)

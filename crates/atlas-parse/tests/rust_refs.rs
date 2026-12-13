@@ -499,3 +499,110 @@ fn generic_parameters_are_scoped_to_their_item() {
         .collect();
     assert_eq!(ts, [("T", 2), ("T", 2)]);
 }
+
+/// Bug #395: inline modules with their lines, outermost first, also one
+/// that holds only `use` items; a `mod a;` declaration is not one.
+#[test]
+fn inline_module_spans() {
+    let src = b"mod decl;
+pub mod sync {
+    pub use a::B;
+    mod atomic {
+        pub use c::D;
+    }
+    pub use e::F;
+}
+fn f() {}
+mod one { fn g() {} }
+";
+    let fp = extract(src, true);
+    let spans: Vec<(&str, u32, u32)> = fp
+        .refs
+        .modules
+        .iter()
+        .map(|m| (m.name.as_str(), m.line, m.end_line))
+        .collect();
+    assert_eq!(spans, [("sync", 2, 8), ("atomic", 4, 6), ("one", 10, 10)]);
+    use atlas_core::refs::module_path_at;
+    let at = |l| module_path_at(&fp.refs.modules, l);
+    assert_eq!(at(3), "sync");
+    assert_eq!(at(5), "sync::atomic");
+    assert_eq!(at(7), "sync");
+    assert_eq!(at(9), "");
+    assert!(extract(src, false).refs.modules.is_empty());
+}
+
+/// Bug #395: names written as values outside a call, and methods called on
+/// a value, also in macro token trees; not plain or path calls, fields,
+/// macro names, definitions, or a bare name a local of the file binds (a
+/// path ending in one is kept).
+#[test]
+fn mentions() {
+    let src = b"fn f(x: Opt) -> u32 {
+    let a = helper;
+    let b = x.map(Error::from_parse).map_or(0, is_valid);
+    let v = [clone_waker, wake::<T>];
+    let t = (first, m::second);
+    let s = S { field: on_field, short };
+    let c = |y| y.len();
+    let k = drop_fn as fn();
+    let r = &by_ref;
+    let local = 1;
+    consume(local, x, m::local);
+    for item in all { consume(item) }
+    cfg_y! { consume(local, item, macro_bare) }
+    plain();
+    a::path_call();
+    x.field;
+    vec![in_macro, m::in_macro_path];
+    cfg_x! { let w = y.in_macro_method(1).unwrap_or_else(macro_arg); not_value(2); x.macro_field; }
+    match b { 0 => arm_value, _ => other };
+    assign = assigned;
+    return back;
+}
+static VT: fn() = in_static;
+const C: fn() = in_const;
+#[cfg(unix)]
+use imp_unix::alternative;
+#[cfg(windows)]
+use imp_windows::alternative;
+use one::bound_once;
+mod inner {
+    use two::bound_once;
+}
+";
+    let fp = extract(src, true);
+    assert_eq!(
+        fp.refs.mentions,
+        [
+            "alternative",
+            "arm_value",
+            "assigned",
+            "back",
+            "by_ref",
+            "clone_waker",
+            "drop_fn",
+            "first",
+            "from_parse",
+            "helper",
+            "in_const",
+            "in_macro",
+            "in_macro_method",
+            "in_macro_path",
+            "in_static",
+            "is_valid",
+            "len",
+            "local",
+            "macro_arg",
+            "macro_bare",
+            "map",
+            "map_or",
+            "on_field",
+            "other",
+            "second",
+            "unwrap_or_else",
+            "wake",
+        ]
+    );
+    assert!(extract(src, false).refs.mentions.is_empty());
+}

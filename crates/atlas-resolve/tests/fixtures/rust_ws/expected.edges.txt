@@ -72,6 +72,10 @@ Calls Resolved core-lib/src/cycle_b.rs#in_b -> core-lib/src/cycle_a.rs#in_a x1
 Calls Resolved core-lib/src/lib.rs#probe -> core-lib/src/cycle_b.rs#in_b x1
 Calls Resolved core-lib/src/lib.rs#probe -> core-lib/src/hidden.rs#found x1
 Calls Resolved core-lib/src/lib.rs#version -> core-lib/src/util.rs#helper x1
+Calls Resolved core-lib/src/made.rs#Made::twice -> core-lib/src/made.rs#Made::start x1
+Calls Resolved core-lib/src/made.rs#make -> core-lib/src/made.rs#Made::new x1
+Calls Resolved core-lib/src/made.rs#make -> core-lib/src/made/unix.rs#from_file x1
+Calls Resolved core-lib/src/made.rs#make -> core-lib/src/util.rs#helper x1
 Calls Resolved core-lib/src/receivers.rs#<Square as Area>::area -> core-lib/src/receivers.rs#Square::side x1
 Calls Resolved core-lib/src/receivers.rs#Circle::twice -> core-lib/src/shapes/circle.rs#Circle::radius x1
 Calls Resolved core-lib/src/receivers.rs#Holder::field_of_self -> core-lib/src/shapes/circle.rs#Circle::radius x1
@@ -100,6 +104,7 @@ Calls Resolved core-lib/src/util/inner.rs#deep -> core-lib/src/lib.rs#version x1
 Calls Resolved tools/src/main.rs#main -> tools/src/cmd.rs#go x1
 Calls Resolved tools/src/main.rs#main -> tools/src/lib.rs#t x1
 Imports Likely core-lib/src/lib.rs -> core-lib/src/hidden.rs x1
+Imports Likely core-lib/src/made.rs -> core-lib/src/made/unix.rs x1
 Imports Resolved app/src/bin/tool.rs -> core-lib/src/lib.rs x1
 Imports Resolved app/src/cli.rs -> core-lib/src/prelude.rs x1
 Imports Resolved app/src/main.rs -> app/src/cli.rs x1
@@ -112,11 +117,15 @@ Imports Resolved core-lib/src/cycle_b.rs -> core-lib/src/cycle_a.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/chains.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/cycle_a.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/cycle_b.rs x1
+Imports Resolved core-lib/src/lib.rs -> core-lib/src/made.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/prelude.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/receivers.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/shapes/mod.rs x2
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/util.rs x1
 Imports Resolved core-lib/src/lib.rs -> core-lib/src/util/inner.rs x1
+Imports Resolved core-lib/src/made.rs -> core-lib/src/shapes/mod.rs x1
+Imports Resolved core-lib/src/made.rs -> core-lib/src/util.rs x1
+Imports Resolved core-lib/src/made.rs -> core-lib/src/util/inner.rs x1
 Imports Resolved core-lib/src/prelude.rs -> core-lib/src/shapes/mod.rs x1
 Imports Resolved core-lib/src/receivers.rs -> core-lib/src/shapes/circle.rs x1
 Imports Resolved core-lib/src/receivers.rs -> core-lib/src/shapes/mod.rs x1
@@ -170,7 +179,7 @@ UsesType Resolved core-lib/src/shapes/circle.rs#Circle::new -> core-lib/src/shap
 UsesType Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/mod.rs#Shape x1
 UsesType Resolved core-lib/src/shapes/mod.rs#Shape -> core-lib/src/shapes/circle.rs#Circle x1
 
-refs rust call: seen=92 resolved=74 likely=7 possible=3 unresolved=4 capped=0 outside=4 self=0
-refs rust typeuse: seen=55 resolved=44 likely=0 possible=0 unresolved=0 capped=0 outside=11 self=0
+refs rust call: seen=96 resolved=78 likely=7 possible=3 unresolved=4 capped=0 outside=4 self=0
+refs rust typeuse: seen=58 resolved=44 likely=0 possible=0 unresolved=3 capped=0 outside=11 self=0
 refs rust inherit: seen=4 resolved=4 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
-imports rust: seen=32 edges=27 outside=2 unresolved=0
+imports rust: seen=38 edges=32 outside=2 unresolved=2

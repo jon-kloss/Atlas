@@ -1640,7 +1640,7 @@ node ab8c0b968b9b1f46 Symbol/Method path="crates/globset/src/lib.rs" name="Candi
 node 51d8b60a1ae1d489 Symbol/Method path="crates/globset/src/lib.rs" name="Candidate::path_suffix" parent=d0b449929888ff09 file=9c3efad723f96238 lines=685-691 lang=Rust flags=- hash=-
 node 026b85fd69a7e5f6 Symbol/Enum path="crates/globset/src/lib.rs" name="GlobSetMatchStrategy" parent=9c3efad723f96238 file=9c3efad723f96238 lines=695-703 lang=Rust flags=- hash=-
 node 0e2c930dfeffce4f Symbol/Method path="crates/globset/src/lib.rs" name="GlobSetMatchStrategy::is_match" parent=026b85fd69a7e5f6 file=9c3efad723f96238 lines=706-720 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node bfa674650d20eb73 Symbol/Method path="crates/globset/src/lib.rs" name="GlobSetMatchStrategy::matches_into" parent=026b85fd69a7e5f6 file=9c3efad723f96238 lines=722-743 lang=Rust flags=- hash=-
   metrics Unused=1
 node 048a0404619f70be Symbol/Method path="crates/globset/src/lib.rs" name="GlobSetMatchStrategy::matches_all" parent=026b85fd69a7e5f6 file=9c3efad723f96238 lines=745-759 lang=Rust flags=- hash=-
@@ -1664,21 +1664,21 @@ node a5bb20fa9523fa06 Symbol/Method path="crates/globset/src/lib.rs" name="Exten
   metrics Unused=1
 node bd60a6fd796bfa4f Symbol/Struct path="crates/globset/src/lib.rs" name="PrefixStrategy" parent=9c3efad723f96238 file=9c3efad723f96238 lines=845-849 lang=Rust flags=- hash=-
 node a0dd8b2965bd6dbf Symbol/Method path="crates/globset/src/lib.rs" name="PrefixStrategy::is_match" parent=bd60a6fd796bfa4f file=9c3efad723f96238 lines=852-860 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 22404738ced177af Symbol/Method path="crates/globset/src/lib.rs" name="PrefixStrategy::matches_all" parent=bd60a6fd796bfa4f file=9c3efad723f96238 lines=862-873 lang=Rust flags=- hash=-
   metrics Unused=1
 node f929a0c58566ed39 Symbol/Method path="crates/globset/src/lib.rs" name="PrefixStrategy::matches_into" parent=bd60a6fd796bfa4f file=9c3efad723f96238 lines=875-886 lang=Rust flags=- hash=-
   metrics Unused=1
 node e25875dc53115e6e Symbol/Struct path="crates/globset/src/lib.rs" name="SuffixStrategy" parent=9c3efad723f96238 file=9c3efad723f96238 lines=890-894 lang=Rust flags=- hash=-
 node 07114dc746434c2e Symbol/Method path="crates/globset/src/lib.rs" name="SuffixStrategy::is_match" parent=e25875dc53115e6e file=9c3efad723f96238 lines=897-905 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node f052af5ffe188172 Symbol/Method path="crates/globset/src/lib.rs" name="SuffixStrategy::matches_all" parent=e25875dc53115e6e file=9c3efad723f96238 lines=907-918 lang=Rust flags=- hash=-
   metrics Unused=1
 node 51b594ed5cb86841 Symbol/Method path="crates/globset/src/lib.rs" name="SuffixStrategy::matches_into" parent=e25875dc53115e6e file=9c3efad723f96238 lines=920-931 lang=Rust flags=- hash=-
   metrics Unused=1
 node 23aade384aa70365 Symbol/Struct path="crates/globset/src/lib.rs" name="RequiredExtensionStrategy" parent=9c3efad723f96238 file=9c3efad723f96238 lines=935-935 lang=Rust flags=- hash=-
 node cdcc638b5425d751 Symbol/Method path="crates/globset/src/lib.rs" name="RequiredExtensionStrategy::is_match" parent=23aade384aa70365 file=9c3efad723f96238 lines=938-953 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 792bd558c7ae693d Symbol/Method path="crates/globset/src/lib.rs" name="RequiredExtensionStrategy::matches_all" parent=23aade384aa70365 file=9c3efad723f96238 lines=955-969 lang=Rust flags=- hash=-
   metrics Unused=1
 node 28e42a1951dc1e88 Symbol/Method path="crates/globset/src/lib.rs" name="RequiredExtensionStrategy::matches_into" parent=23aade384aa70365 file=9c3efad723f96238 lines=972-987 lang=Rust flags=- hash=-
@@ -1687,7 +1687,7 @@ node 8e4bf5daa393c77a Symbol/Struct path="crates/globset/src/lib.rs" name="Regex
 node e95c4879c6bbbafe Symbol/Type path="crates/globset/src/lib.rs" name="PatternSetPoolFn" parent=9c3efad723f96238 file=9c3efad723f96238 lines=1006-1007 lang=Rust flags=- hash=-
 node 51a7909f0b62523a Symbol/Method path="crates/globset/src/lib.rs" name="RegexSetStrategy::haystack" parent=8e4bf5daa393c77a file=9c3efad723f96238 lines=1011-1017 lang=Rust flags=- hash=-
 node 611c639254fbb1f3 Symbol/Method path="crates/globset/src/lib.rs" name="RegexSetStrategy::is_match" parent=8e4bf5daa393c77a file=9c3efad723f96238 lines=1019-1021 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 1b63aa91c194f2c2 Symbol/Method path="crates/globset/src/lib.rs" name="RegexSetStrategy::find_matches" parent=8e4bf5daa393c77a file=9c3efad723f96238 lines=1023-1032 lang=Rust flags=- hash=-
 node 829c3327a4748c17 Symbol/Method path="crates/globset/src/lib.rs" name="RegexSetStrategy::matches_all" parent=8e4bf5daa393c77a file=9c3efad723f96238 lines=1034-1037 lang=Rust flags=- hash=-
   metrics Unused=1
@@ -1819,7 +1819,7 @@ node cdf074fe9bb902fd File/Source path="crates/ignore/examples/walk.rs" name="wa
 node ff99ca3cbc51e197 Symbol/Function path="crates/ignore/examples/walk.rs" name="main" parent=cdf074fe9bb902fd file=cdf074fe9bb902fd lines=5-50 lang=Rust flags=- hash=-
 node 94f2c11dab51d2d2 Symbol/Enum path="crates/ignore/examples/walk.rs" name="DirEntry" parent=cdf074fe9bb902fd file=cdf074fe9bb902fd lines=52-55 lang=Rust flags=- hash=-
 node f2e5ee4eae8cff26 Symbol/Method path="crates/ignore/examples/walk.rs" name="DirEntry::path" parent=94f2c11dab51d2d2 file=cdf074fe9bb902fd lines=58-63 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 85e2ab52ae0239d3 File/Source path="crates/ignore/src/default_types.rs" name="default_types.rs" parent=d8601c5884433cfa file=- lines=0-0 lang=Rust flags=- hash=90f94ffb35677e5ddd324372beb300a83f204174c6eba53b7b35b768e7722a13
   metrics Loc=366 Bytes=13932 TotalLines=393 FirstCommitTime=1581980927 SymbolCount=3 Reach=28 FanIn=2
 node 7cc12e47a4482ade Symbol/Constant path="crates/ignore/src/default_types.rs" name="DEFAULT_TYPES" parent=85e2ab52ae0239d3 file=85e2ab52ae0239d3 lines=12-361 lang=Rust flags=- hash=-
@@ -1832,7 +1832,7 @@ node 069e6950d80682e2 Symbol/Enum path="crates/ignore/src/dir.rs" name="IgnoreMa
 node 8d584ef6c7bb3816 Symbol/Method path="crates/ignore/src/dir.rs" name="IgnoreMatch::overrides" parent=4cef816cfaa850ac file=93e3ac7528e96470 lines=52-54 lang=Rust flags=- hash=-
   metrics Unused=1
 node 5c8a1da0904ea673 Symbol/Method path="crates/ignore/src/dir.rs" name="IgnoreMatch::gitignore" parent=4cef816cfaa850ac file=93e3ac7528e96470 lines=56-58 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 749d8e598ec7182f Symbol/Method path="crates/ignore/src/dir.rs" name="IgnoreMatch::types" parent=4cef816cfaa850ac file=93e3ac7528e96470 lines=60-62 lang=Rust flags=- hash=-
   metrics Unused=1
 node 49ad021130f7db7a Symbol/Method path="crates/ignore/src/dir.rs" name="IgnoreMatch::hidden" parent=4cef816cfaa850ac file=93e3ac7528e96470 lines=64-66 lang=Rust flags=- hash=-
@@ -1858,7 +1858,7 @@ node 5fe5d8f9c4fc6c5d Symbol/Method path="crates/ignore/src/dir.rs" name="Ignore
 node 3508beaa3df2e110 Symbol/Struct path="crates/ignore/src/dir.rs" name="IgnoreFilesFound" parent=93e3ac7528e96470 file=93e3ac7528e96470 lines=749-755 lang=Rust flags=- hash=-
 node 9eb175be4ee3adc9 Symbol/Struct path="crates/ignore/src/dir.rs" name="IgnoreRef" parent=93e3ac7528e96470 file=93e3ac7528e96470 lines=758-760 lang=Rust flags=- hash=-
 node 79e83e2f94e1100e Symbol/Method path="crates/ignore/src/dir.rs" name="IgnoreRef::path" parent=9eb175be4ee3adc9 file=93e3ac7528e96470 lines=763-765 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 02e7bf81e683c560 Symbol/Method path="crates/ignore/src/dir.rs" name="IgnoreRef::is_root" parent=9eb175be4ee3adc9 file=93e3ac7528e96470 lines=772-774 lang=Rust flags=- hash=-
   metrics Unused=1
 node a5bc0f4fcfcb98b1 Symbol/Struct path="crates/ignore/src/dir.rs" name="Parents" parent=93e3ac7528e96470 file=93e3ac7528e96470 lines=778-778 lang=Rust flags=- hash=-
@@ -1956,7 +1956,7 @@ node 90785743e28da77b Symbol/Function path="crates/ignore/src/gitignore.rs" name
 node ed65213c3ad06f91 Symbol/Function path="crates/ignore/src/gitignore.rs" name="gitconfig_home_contents" parent=b613fd4d89ddf318 file=b613fd4d89ddf318 lines=687-692 lang=Rust flags=- hash=-
 node af9d612506ec4ed5 Symbol/Function path="crates/ignore/src/gitignore.rs" name="gitconfig_xdg_contents" parent=b613fd4d89ddf318 file=b613fd4d89ddf318 lines=696-705 lang=Rust flags=- hash=-
 node 57f84ceb23d794c9 Symbol/Function path="crates/ignore/src/gitignore.rs" name="excludes_file_default" parent=b613fd4d89ddf318 file=b613fd4d89ddf318 lines=710-716 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 1fa86059d6db969f Symbol/Function path="crates/ignore/src/gitignore.rs" name="parse_excludes_file" parent=b613fd4d89ddf318 file=b613fd4d89ddf318 lines=720-743 lang=Rust flags=- hash=-
 node c7fdcb0c041220d9 Symbol/Constant path="crates/ignore/src/gitignore.rs" name="parse_excludes_file::RE" parent=1fa86059d6db969f file=b613fd4d89ddf318 lines=728-728 lang=Rust flags=- hash=-
 node 43fdedb484232c2a Symbol/Function path="crates/ignore/src/gitignore.rs" name="expand_tilde" parent=b613fd4d89ddf318 file=b613fd4d89ddf318 lines=749-761 lang=Rust flags=- hash=-
@@ -2529,7 +2529,7 @@ node e1866413591cfe61 File/Source path="crates/pcre2/src/error.rs" name="error.r
   metrics Loc=31 Bytes=1338 TotalLines=48 FirstCommitTime=1525008592 SymbolCount=6 Reach=20 FanIn=2
 node fce9ad2ff7c64090 Symbol/Struct path="crates/pcre2/src/error.rs" name="Error" parent=e1866413591cfe61 file=e1866413591cfe61 lines=7-9 lang=Rust flags=EXPORTED hash=-
 node 82d3dcdfc821adc9 Symbol/Method path="crates/pcre2/src/error.rs" name="Error::regex" parent=fce9ad2ff7c64090 file=e1866413591cfe61 lines=12-14 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 36b6e8f325b1ba1f Symbol/Method path="crates/pcre2/src/error.rs" name="Error::kind" parent=fce9ad2ff7c64090 file=e1866413591cfe61 lines=17-19 lang=Rust flags=EXPORTED hash=-
 node f0c46e4f5f91d59c Symbol/Enum path="crates/pcre2/src/error.rs" name="ErrorKind" parent=e1866413591cfe61 file=e1866413591cfe61 lines=25-32 lang=Rust flags=EXPORTED hash=-
 node 4ff3a08fcb60a866 Symbol/Method path="crates/pcre2/src/error.rs" name="<Error as std::error::Error>::description" parent=fce9ad2ff7c64090 file=e1866413591cfe61 lines=35-39 lang=Rust flags=- hash=-
@@ -2584,7 +2584,7 @@ node 8703c6622fac1eb2 File/Source path="crates/printer/src/color.rs" name="color
 node f898535bee96664a Symbol/Function path="crates/printer/src/color.rs" name="default_color_specs" parent=8703c6622fac1eb2 file=8703c6622fac1eb2 lines=10-20 lang=Rust flags=EXPORTED hash=-
 node e77a24e867470d87 Symbol/Enum path="crates/printer/src/color.rs" name="ColorError" parent=8703c6622fac1eb2 file=8703c6622fac1eb2 lines=24-35 lang=Rust flags=EXPORTED hash=-
 node bccbea32a14ebc4b Symbol/Method path="crates/printer/src/color.rs" name="ColorError::from_parse_error" parent=e77a24e867470d87 file=8703c6622fac1eb2 lines=40-45 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 5557e39c1ebe3429 Symbol/Method path="crates/printer/src/color.rs" name="<ColorError as std::fmt::Display>::fmt" parent=e77a24e867470d87 file=8703c6622fac1eb2 lines=49-78 lang=Rust flags=- hash=-
 node 9177623055b2f19a Symbol/Struct path="crates/printer/src/color.rs" name="ColorSpecs" parent=8703c6622fac1eb2 file=8703c6622fac1eb2 lines=88-94 lang=Rust flags=EXPORTED hash=-
 node 6159ec2c9c9652c8 Symbol/Struct path="crates/printer/src/color.rs" name="UserColorSpec" parent=8703c6622fac1eb2 file=8703c6622fac1eb2 lines=152-155 lang=Rust flags=EXPORTED hash=-
@@ -2773,9 +2773,9 @@ node dc57ec6ecd778851 Symbol/Method path="crates/printer/src/jsont.rs" name="<Su
 node b4cfb95318999b6d Symbol/Enum path="crates/printer/src/jsont.rs" name="Data" parent=9e184a4467ffba0a file=9e184a4467ffba0a lines=169-172 lang=Rust flags=- hash=-
 node ea1a47b13552fa12 Symbol/Method path="crates/printer/src/jsont.rs" name="Data::from_bytes" parent=b4cfb95318999b6d file=9e184a4467ffba0a lines=175-180 lang=Rust flags=- hash=-
 node d1bb14bdedad9df7 Symbol/Method path="crates/printer/src/jsont.rs" name="Data::from_path" parent=b4cfb95318999b6d file=9e184a4467ffba0a lines=183-190 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 70e2b90481eabf99 Symbol/Method path="crates/printer/src/jsont.rs" name="Data::from_path" parent=b4cfb95318999b6d file=9e184a4467ffba0a lines=193-200 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 447edbcad0301bc4 Symbol/Method path="crates/printer/src/jsont.rs" name="<Data as serde::Serialize>::serialize" parent=b4cfb95318999b6d file=9e184a4467ffba0a lines=204-220 lang=Rust flags=- hash=-
 node f0e7661bae4a8054 Symbol/Function path="crates/printer/src/jsont.rs" name="base64_standard" parent=9e184a4467ffba0a file=9e184a4467ffba0a lines=231-274 lang=Rust flags=- hash=-
 node fe67845770b3655a Symbol/Constant path="crates/printer/src/jsont.rs" name="base64_standard::ALPHABET" parent=f0e7661bae4a8054 file=9e184a4467ffba0a lines=232-233 lang=Rust flags=- hash=-
@@ -3177,7 +3177,7 @@ node 3a78654254772d1a File/Source path="crates/regex/src/error.rs" name="error.r
 node 742c56779242b50e Symbol/Struct path="crates/regex/src/error.rs" name="Error" parent=3a78654254772d1a file=3a78654254772d1a lines=7-9 lang=Rust flags=EXPORTED hash=-
 node d6e12ec5e160e21e Symbol/Method path="crates/regex/src/error.rs" name="Error::new" parent=742c56779242b50e file=3a78654254772d1a lines=12-14 lang=Rust flags=- hash=-
 node 1e06780cdf6aeed7 Symbol/Method path="crates/regex/src/error.rs" name="Error::regex" parent=742c56779242b50e file=3a78654254772d1a lines=16-27 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 95ca47789ef336ac Symbol/Method path="crates/regex/src/error.rs" name="Error::generic" parent=742c56779242b50e file=3a78654254772d1a lines=29-31 lang=Rust flags=- hash=-
 node 32ce42379867d225 Symbol/Method path="crates/regex/src/error.rs" name="Error::kind" parent=742c56779242b50e file=3a78654254772d1a lines=34-36 lang=Rust flags=EXPORTED hash=-
 node fd8c0067129fee12 Symbol/Enum path="crates/regex/src/error.rs" name="ErrorKind" parent=3a78654254772d1a file=3a78654254772d1a lines=42-65 lang=Rust flags=EXPORTED hash=-
@@ -3209,7 +3209,7 @@ node ebbcbad13c14b6f0 Symbol/Method path="crates/regex/src/literal.rs" name="TSe
 node 8360959931f02ecb Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::infinite" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=451-453 lang=Rust flags=- hash=-
 node 8601489ba4a42bab Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::singleton" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=455-457 lang=Rust flags=- hash=-
 node 715e42e47b8bcb4a Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::new" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=459-465 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 2f0357f2a4414c56 Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::literals" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=467-469 lang=Rust flags=- hash=-
 node 154688096f0cc2b7 Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::push" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=471-473 lang=Rust flags=- hash=-
 node b481d67b7399417c Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::make_inexact" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=475-477 lang=Rust flags=- hash=-
@@ -3218,19 +3218,19 @@ node cd6d9f2585fd6d00 Symbol/Method path="crates/regex/src/literal.rs" name="TSe
 node d3fed16f1f2e0c3f Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::union" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=488-490 lang=Rust flags=- hash=-
 node a97e8492a4484338 Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::dedup" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=492-494 lang=Rust flags=- hash=-
 node 1df2f74f09513c94 Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::sort" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=496-498 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 095fba6a958a7456 Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::keep_first_bytes" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=500-502 lang=Rust flags=- hash=-
 node e9af3c2eec3a3f91 Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::is_finite" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=504-506 lang=Rust flags=- hash=-
 node 820c55a34deb4160 Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::is_empty" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=508-510 lang=Rust flags=- hash=-
 node f04fed5843b07ede Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::len" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=512-514 lang=Rust flags=- hash=-
 node 75df261904f31bbe Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::is_exact" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=516-518 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 540b5f0fcbdd6d7f Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::is_inexact" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=520-522 lang=Rust flags=- hash=-
 node 7a2ddeed6204826e Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::max_union_len" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=524-526 lang=Rust flags=- hash=-
 node a78e217acbcb4027 Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::max_cross_len" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=528-531 lang=Rust flags=- hash=-
 node 8ac0eb33158877d2 Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::min_literal_len" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=533-535 lang=Rust flags=- hash=-
 node 7b83e26a6e08ff8f Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::max_literal_len" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=537-539 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node a8d1cbf380155fcc Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::make_not_prefix" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=546-548 lang=Rust flags=- hash=-
 node 4360de8f3982d49f Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::is_good" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=553-565 lang=Rust flags=- hash=-
 node a458bb42a7535727 Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::is_really_good" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=570-577 lang=Rust flags=- hash=-
@@ -3238,7 +3238,7 @@ node 112f1dd35bcc65d9 Symbol/Method path="crates/regex/src/literal.rs" name="TSe
 node 7ce784516bb3c1dc Symbol/Method path="crates/regex/src/literal.rs" name="TSeq::choose" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=587-624 lang=Rust flags=- hash=-
 node 2630b3c1578611cc Symbol/Method path="crates/regex/src/literal.rs" name="<TSeq as FromIterator<Literal>>::from_iter" parent=a6104ab67789fc78 file=59309b8b284dff60 lines=628-630 lang=Rust flags=- hash=-
 node 3fa5a5c68dbb4efe Symbol/Function path="crates/regex/src/literal.rs" name="is_poisonous" parent=59309b8b284dff60 file=59309b8b284dff60 lines=635-639 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 5e121a1df33c18e2 Symbol/Function path="crates/regex/src/literal.rs" name="tests::e" parent=59309b8b284dff60 file=59309b8b284dff60 lines=645-653 lang=Rust flags=TEST hash=-
 node 499c731b8fd6cb1e Symbol/Function path="crates/regex/src/literal.rs" name="tests::E" parent=59309b8b284dff60 file=59309b8b284dff60 lines=656-658 lang=Rust flags=TEST hash=-
 node 7933782cfb33258a Symbol/Function path="crates/regex/src/literal.rs" name="tests::I" parent=59309b8b284dff60 file=59309b8b284dff60 lines=661-663 lang=Rust flags=TEST hash=-
@@ -3708,7 +3708,7 @@ node c750ed70cb269b97 Symbol/Struct path="crates/searcher/src/testutil.rs" name=
 node 65c41855b62457ae Symbol/Method path="crates/searcher/src/testutil.rs" name="SearcherTester::new" parent=c750ed70cb269b97 file=a89f4af414fb3660 lines=226-246 lang=Rust flags=- hash=-
 node 3d34e9d23a1b343a Symbol/Method path="crates/searcher/src/testutil.rs" name="SearcherTester::test" parent=c750ed70cb269b97 file=a89f4af414fb3660 lines=250-294 lang=Rust flags=- hash=-
 node c881f7fa97682a3a Symbol/Method path="crates/searcher/src/testutil.rs" name="SearcherTester::filter" parent=c750ed70cb269b97 file=a89f4af414fb3660 lines=305-308 lang=Rust flags=- hash=-
-  metrics Unused=2
+  metrics Unused=1
 node 23295069c5ab5073 Symbol/Method path="crates/searcher/src/testutil.rs" name="SearcherTester::print_labels" parent=c750ed70cb269b97 file=a89f4af414fb3660 lines=316-319 lang=Rust flags=- hash=-
   metrics Unused=2
 node a1655054d712a604 Symbol/Method path="crates/searcher/src/testutil.rs" name="SearcherTester::expected_no_line_number" parent=c750ed70cb269b97 file=a89f4af414fb3660 lines=322-328 lang=Rust flags=- hash=-

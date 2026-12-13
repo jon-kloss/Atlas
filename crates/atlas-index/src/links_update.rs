@@ -394,11 +394,14 @@ fn sym_sig(symbols: &[SymbolIn]) -> SymSig {
 }
 
 /// Imports, `Inherit` references, and `Field`, `Return` and `ReturnTry`
-/// type bindings, lines left out.
+/// type bindings, lines left out; then where the inline modules and the
+/// imports sit: each inline module's path, then the inline module path
+/// holding each import outside a function (bug #395).
 type ImportSig = (
     Vec<(String, u8, u8, Vec<(String, Option<String>)>, Option<u32>)>,
     Vec<(String, String, Option<u32>)>,
     Vec<(u8, Option<u32>, String, String, String)>,
+    Vec<String>,
 );
 
 /// Binding kinds the resolvers read for every file in `prepare` (see
@@ -447,7 +450,20 @@ fn import_sig(refs: &FileRefs) -> ImportSig {
             )
         })
         .collect();
-    (imports, inherits, fields)
+    let at = |line| atlas_core::refs::module_path_at(&refs.modules, line);
+    let places = refs
+        .modules
+        .iter()
+        .map(|m| at(m.line))
+        .chain(refs.imports.iter().map(|i| {
+            if i.scope.is_some() {
+                String::new()
+            } else {
+                at(i.line)
+            }
+        }))
+        .collect();
+    (imports, inherits, fields, places)
 }
 
 /// Names a change of `Field`, `Return` or `ReturnTry` bindings can matter
@@ -907,6 +923,16 @@ impl LinkState {
                             // in their paths.
                             if imp.form == ImportForm::ModDecl {
                                 segs.extend(module_segments(&imp.module).map(str::to_owned));
+                            }
+                        }
+                        // An inline module or a `use` moved: what other
+                        // files reach through the file's modules changed.
+                        if sig_a.3 != sig_b.3 {
+                            for imp in ia.iter().chain(ib) {
+                                import_names(imp, &mut names);
+                            }
+                            for m in oh.refs.modules.iter().chain(&held.refs.modules) {
+                                segs.insert(m.name.clone());
                             }
                         }
                         into.insert(id);
@@ -1465,20 +1491,42 @@ mod tests {
         let a = FileRefs {
             imports: vec![import("crate::util", &["helper"], 1)],
             refs: vec![r(RefKind::Inherit, "Base", 3), r(RefKind::Call, "f", 5)],
-            bindings: Vec::new(),
+            ..FileRefs::default()
         };
         let b = FileRefs {
             imports: vec![import("crate::util", &["helper"], 2)],
             refs: vec![r(RefKind::Inherit, "Base", 9), r(RefKind::Call, "g", 1)],
-            bindings: Vec::new(),
+            ..FileRefs::default()
         };
         assert_eq!(import_sig(&a), import_sig(&b));
         let c = FileRefs {
             imports: vec![import("crate::util", &["other"], 1)],
-            refs: Vec::new(),
-            bindings: Vec::new(),
+            ..FileRefs::default()
         };
         assert_ne!(import_sig(&a), import_sig(&c));
+        // Bug #395: the same import moved into an inline module, or the
+        // module renamed, changes the signature; lines alone do not.
+        let span = |name: &str, line, end_line| atlas_core::ModuleSpan {
+            name: name.into(),
+            line,
+            end_line,
+        };
+        let inside = FileRefs {
+            modules: vec![span("sync", 1, 3)],
+            ..a.clone()
+        };
+        let shifted = FileRefs {
+            imports: vec![import("crate::util", &["helper"], 5)],
+            modules: vec![span("sync", 4, 6)],
+            ..a.clone()
+        };
+        let renamed = FileRefs {
+            modules: vec![span("other", 1, 3)],
+            ..a.clone()
+        };
+        assert_ne!(import_sig(&a), import_sig(&inside));
+        assert_eq!(import_sig(&inside), import_sig(&shifted));
+        assert_ne!(import_sig(&inside), import_sig(&renamed));
         let mut names = BTreeSet::new();
         import_names(&c.imports[0], &mut names);
         assert_eq!(

@@ -35,9 +35,19 @@
 //! rule). Same-name Rust symbols with one parent in one file (the `cfg`
 //! variants of one item, which the Rust resolver treats as one definition,
 //! the first) count as one: each is as used as the most used of them.
+//!
+//! **Mentions** (bug #395). A function or method that would be unused is
+//! possibly unused instead when its short name is a mention of any file
+//! (`ref_name` rows under [`atlas_core::refs::mention_key`]): a name
+//! written as a value outside a call (`.map(Foo::parse)`, a waker vtable
+//! `[clone_waker, wake]`) or a method called on a value the resolver could
+//! not type (`strategy.is_match(x)`). Mentions give no edge (SDD 6.1 has no
+//! edge kind for a value use, open question 45); matching by name errs
+//! toward not accusing used code. Only the Rust extractor fills mentions.
 
 use std::collections::{HashMap, HashSet};
 
+use atlas_core::refs::mention_key;
 use atlas_core::{
     Confidence, EdgeKind, FileKind, Lang, NodeFlags, NodeId, NodeKind, Result, SymbolKind,
 };
@@ -166,7 +176,7 @@ impl Store {
             .map(|k| k.value().to_string())
             .collect();
         let sql = format!(
-            "SELECT n.hash, MAX(CASE WHEN e.src IS NULL THEN 0 \
+            "SELECT n.hash, n.subkind, n.name, MAX(CASE WHEN e.src IS NULL THEN 0 \
                                   WHEN e.confidence >= {likely} THEN 2 ELSE 1 END) AS best \
              FROM node n \
              JOIN node f ON f.id = n.file \
@@ -198,17 +208,34 @@ impl Store {
         let mut st = self.conn.prepare(&sql).map_err(db_err)?;
         let rows = st
             .query_map([], |r| {
-                Ok((NodeId::from_i64(r.get(0)?), r.get::<_, i64>(1)?))
+                Ok((
+                    NodeId::from_i64(r.get(0)?),
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
             })
             .map_err(db_err)?;
+        let mut mentioned = self
+            .conn
+            .prepare("SELECT 1 FROM ref_name WHERE name = ?1 LIMIT 1")
+            .map_err(db_err)?;
+        let callable = [SymbolKind::Function, SymbolKind::Method].map(|k| i64::from(k.value()));
         let mut out = Vec::new();
         for r in rows {
-            let (id, best) = r.map_err(db_err)?;
-            let level = if best == 0 {
+            let (id, subkind, name, best) = r.map_err(db_err)?;
+            let mut level = if best == 0 {
                 UnusedLevel::Unused
             } else {
                 UnusedLevel::PossiblyUnused
             };
+            if level == UnusedLevel::Unused && callable.contains(&subkind) {
+                let short = name.rsplit("::").next().unwrap_or(&name);
+                let key = mention_key(short) as i64;
+                if mentioned.exists([key]).map_err(db_err)? {
+                    level = UnusedLevel::PossiblyUnused;
+                }
+            }
             out.push((id, level));
         }
         out.sort_unstable_by_key(|(id, _)| id.as_i64());
@@ -494,7 +521,33 @@ mod tests {
         s60.lang = Lang::Rust;
         nodes.push(s60);
         nodes.push(row(61, Symbol, k, "OTHER", none));
+        // Mentions (bug #395): a function passed as a value somewhere (70)
+        // and a method called on an untyped value (71) are possibly unused;
+        // a function with a Possible caller stays so (72); a class (73), a
+        // function only named by a reference (74) and one whose name is
+        // only a mention's prefix (75) stay unused.
+        let mut s71 = row(71, Symbol, m, "Strat::is_match", none);
+        s71.parent = Some(NodeId(22));
+        for r in [
+            row(70, Symbol, f, "from_parse", none),
+            s71,
+            row(72, Symbol, f, "maybe", none),
+            row(73, Symbol, c, "Passed", none),
+            row(74, Symbol, f, "named", none),
+            row(75, Symbol, f, "is_ma", none),
+        ] {
+            nodes.push(r);
+        }
         store.write(|w| w.upsert_nodes(&nodes)).unwrap();
+        store
+            .write(|w| {
+                let mut keys: Vec<u64> = ["from_parse", "is_match", "maybe", "Passed"]
+                    .map(mention_key)
+                    .to_vec();
+                keys.push(atlas_core::refs::name_key("named"));
+                w.insert_ref_names(NodeId(1), &keys)
+            })
+            .unwrap();
         store
             .write(|w| {
                 w.upsert_edges(&[
@@ -508,6 +561,7 @@ mod tests {
                     edge(1, 44, Calls, Resolved),
                     edge(1, 46, Calls, Possible),
                     edge(1, 47, Calls, Resolved),
+                    edge(1, 72, Calls, Possible),
                 ])
             })
             .unwrap();
@@ -531,6 +585,12 @@ mod tests {
             (51, UnusedLevel::Unused),
             (52, UnusedLevel::Unused),
             (61, UnusedLevel::Unused),
+            (70, UnusedLevel::PossiblyUnused),
+            (71, UnusedLevel::PossiblyUnused),
+            (72, UnusedLevel::PossiblyUnused),
+            (73, UnusedLevel::Unused),
+            (74, UnusedLevel::Unused),
+            (75, UnusedLevel::Unused),
         ];
         want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
         assert_eq!(got, want);

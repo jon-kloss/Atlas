@@ -33,7 +33,8 @@ pub use metric::MetricKey;
 pub use path::RepoPath;
 pub use problem::ProblemKind;
 pub use refs::{
-    BindingKind, FileRefs, Import, ImportForm, ImportedName, RefKind, Reference, TypeBinding,
+    BindingKind, FileRefs, Import, ImportForm, ImportedName, ModuleSpan, RefKind, Reference,
+    TypeBinding,
 };
 
 /// The crate version, taken from the workspace package version.
