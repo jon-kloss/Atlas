@@ -4,10 +4,11 @@
 // leave the map where it is (SDD 17.3: "The last good index stays on
 // screen").
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { api } from "../../api/client.ts";
 import type { IndexError } from "../../api/client.ts";
-import { statusStrings as t } from "../../strings.ts";
+import { editorNotice } from "../../editor/openInEditor.ts";
+import { statusStrings as t, editorStrings } from "../../strings.ts";
 import type { NoticeId } from "./status.ts";
 
 interface Props {
@@ -18,11 +19,26 @@ interface Props {
 export function Notices({ ids, error }: Props) {
   const [dismissed, setDismissed] = useState<ReadonlySet<NoticeId>>(new Set());
   const shown = ids.filter((id) => id === "index-error" || !dismissed.has(id));
-  if (shown.length === 0) return null;
+  const editorMessage = useSyncExternalStore(editorNotice.subscribe, editorNotice.get);
+  if (shown.length === 0 && editorMessage == null) return null;
   const dismiss = (id: NoticeId) => setDismissed(new Set([...dismissed, id]));
 
   return (
     <div className="status-notices" role="region" aria-label={t.noticesLabel}>
+      {editorMessage != null && (
+        <div
+          className="status-notice is-error"
+          data-panel
+          data-notice="editor"
+          role="status"
+          aria-label={editorStrings.noticeLabel}
+        >
+          <p>{editorMessage}</p>
+          <button type="button" className="status-button" onClick={() => editorNotice.set(null)}>
+            {t.dismiss}
+          </button>
+        </div>
+      )}
       {shown.map((id) =>
         id === "index-error" ? (
           <ErrorNotice key={id} error={error} />

@@ -9,6 +9,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { useSelection } from "../state/selectors.ts";
 import { inspectorStrings as t } from "../strings.ts";
+import { OpenInEditor } from "./OpenInEditor.tsx";
 import { FileOverview } from "./FileOverview.tsx";
 import { Header } from "./Header.tsx";
 import { SymbolOverview } from "./SymbolOverview.tsx";
@@ -28,7 +29,15 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   const stale = shown != null && shown.id !== selection.id;
   return (
     <div className="inspector-content" data-testid="inspector-content">
-      <Header node={selection} actions={actions} />
+      <Header
+        node={selection}
+        actions={
+          <>
+            {actions}
+            <OpenInEditor node={selection} />
+          </>
+        }
+      />
       <Tabs tabs={TABS} active={tab} onSelect={setTab} idPrefix={prefix} />
       <div
         role="tabpanel"
