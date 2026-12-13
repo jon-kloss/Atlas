@@ -9,9 +9,23 @@ const A: NodeId = NodeId(11);
 const B: NodeId = NodeId(12);
 const C: NodeId = NodeId(13);
 
+/// A store with a file node for each row (text rows need their node
+/// stored, story #385) and the rows.
 fn store_with(rows: &[(NodeId, &str, &str, &str)]) -> Store {
     let mut s = Store::in_memory().unwrap();
-    s.write(|tx| tx.replace_text(rows, &[])).unwrap();
+    let nodes: Vec<NodeRow> = rows
+        .iter()
+        .map(|r| {
+            let mut n = node(r.0, NodeKind::File, None);
+            n.path = RepoPath::try_from(format!("f{:x}.rs", r.0.0).as_str()).unwrap();
+            n
+        })
+        .collect();
+    s.write(|tx| {
+        tx.upsert_nodes(&nodes)?;
+        tx.replace_text(rows, &[])
+    })
+    .unwrap();
     s
 }
 
@@ -202,7 +216,8 @@ fn hostile_queries_are_words_never_syntax() {
 fn hostile_rows_are_stored_as_text() {
     let s = store_with(&[(A, "\"x\" OR y*", "NEAR(a b)", "\0'; DROP TABLE node; --")]);
     assert_eq!(ids(&s, "drop table"), [A]);
-    assert!(s.node(A).unwrap().is_none());
+    // The node table is still there, with its one row.
+    assert_eq!(s.counts().unwrap().nodes, 1);
 }
 
 #[test]

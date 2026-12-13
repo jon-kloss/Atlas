@@ -37,8 +37,12 @@ pub struct ProblemRow {
     pub count: u32,
 }
 
-const NODE_COLS: &str = "id, parent, kind, subkind, name, path, file, start_line, end_line, \
-                         lang, flags, content_hash";
+/// A node row as the API gives it: numbers mapped back to 64-bit ids, and a
+/// symbol's path read from its file's row when it has none of its own
+/// (story #385). Clauses name the node `n`.
+pub(crate) const NODE_SELECT: &str = "SELECT n.hash, p.hash, n.kind, n.subkind, n.name, \
+     coalesce(n.path, f.path), f.hash, n.start_line, n.end_line, n.lang, n.flags, n.content_hash, \
+     n.parent, n.file FROM node n LEFT JOIN node p ON p.id = n.parent LEFT JOIN node f ON f.id = n.file";
 
 fn bad(what: &str, v: impl std::fmt::Display) -> AtlasError {
     AtlasError::Store(format!("unknown {what} {v} in database"))
@@ -60,10 +64,25 @@ fn node_from(row: &Row<'_>) -> rusqlite::Result<Result<NodeRow>> {
     let id = NodeId::from_i64(row.get(0)?);
     let parent: Option<i64> = row.get(1)?;
     let file: Option<i64> = row.get(6)?;
+    // A number set whose node is gone: reported, never read as no parent.
+    let dangling =
+        [("parent", 1, 12), ("file", 6, 13)]
+            .into_iter()
+            .find_map(|(what, mapped, raw)| {
+                let raw: Option<i64> = row.get(raw).ok()?;
+                let mapped: Option<i64> = row.get(mapped).ok()?;
+                (raw.is_some() && mapped.is_none()).then_some((what, raw?))
+            });
     let name: Option<String> = row.get(4)?;
     let sub: u16 = row.get(3)?;
     let (start, end, flags): (u32, u32, u32) = (row.get(7)?, row.get(8)?, row.get(10)?);
     Ok((|| {
+        if let Some((what, num)) = dangling {
+            return Err(AtlasError::Store(format!(
+                "node {:016x}: {what} number {num} is not in the store",
+                id.0
+            )));
+        }
         Ok(NodeRow {
             id,
             parent: parent.map(NodeId::from_i64),
@@ -91,7 +110,7 @@ impl Store {
     fn nodes_where(&self, clause: &str, args: impl rusqlite::Params) -> Result<Vec<NodeRow>> {
         let mut st = self
             .conn
-            .prepare_cached(&format!("SELECT {NODE_COLS} FROM node {clause}"))
+            .prepare_cached(&format!("{NODE_SELECT} {clause}"))
             .map_err(db_err)?;
         let rows = st.query_map(args, node_from).map_err(db_err)?;
         rows.map(|r| r.map_err(db_err)?).collect()
@@ -112,36 +131,60 @@ impl Store {
 
     pub fn node(&self, id: NodeId) -> Result<Option<NodeRow>> {
         Ok(self
-            .nodes_where("WHERE id = ?1", [id.as_i64()])?
+            .nodes_where("WHERE n.hash = ?1", [id.as_i64()])?
             .into_iter()
             .next())
     }
 
-    /// The node of `kind` at `path`, the lowest id first if several.
+    /// The node of `kind` at `path`, the lowest id first (signed) if
+    /// several.
     pub fn node_by_path(&self, path: &RepoPath, kind: NodeKind) -> Result<Option<NodeRow>> {
-        Ok(self
-            .nodes_where(
-                "WHERE path = ?1 AND kind = ?2 ORDER BY id LIMIT 1",
-                params![path_value(path), kind.value()],
+        let p = path_value(path);
+        let mut found = if kind == NodeKind::Symbol {
+            // Symbols are not in `node_path`: those with their file's path
+            // through the file, the others (rare) by a scan.
+            let mut v = self.nodes_where(
+                &format!(
+                    "WHERE n.kind = {sym} AND n.path IS NULL AND n.file IN \
+                     (SELECT id FROM node WHERE path = ?1 AND kind != {sym})",
+                    sym = NodeKind::Symbol.value()
+                ),
+                params![p],
+            )?;
+            v.extend(self.nodes_where(
+                &format!(
+                    "WHERE n.kind = {} AND n.path = ?1",
+                    NodeKind::Symbol.value()
+                ),
+                params![p],
+            )?);
+            v
+        } else {
+            self.nodes_where(
+                &format!(
+                    "WHERE n.path = ?1 AND n.kind = ?2 AND n.kind != {}",
+                    NodeKind::Symbol.value()
+                ),
+                params![p, kind.value()],
             )?
-            .into_iter()
-            .next())
+        };
+        found.sort_by_key(|n| n.id.as_i64());
+        Ok(found.into_iter().next())
     }
 
     /// Call `f` for every node of one of `kinds` (all kinds if empty), in
-    /// SQL id order (signed; see the crate docs).
+    /// the store's node number order: no order a caller can rely on
+    /// (story #385).
     pub fn for_each_node(&self, kinds: &[NodeKind], mut f: impl FnMut(NodeRow)) -> Result<()> {
         let clause = if kinds.is_empty() {
             String::new()
         } else {
             let marks = vec!["?"; kinds.len()].join(",");
-            format!("WHERE kind IN ({marks})")
+            format!("WHERE n.kind IN ({marks})")
         };
         let mut st = self
             .conn
-            .prepare(&format!(
-                "SELECT {NODE_COLS} FROM node {clause} ORDER BY id"
-            ))
+            .prepare(&format!("{NODE_SELECT} {clause} ORDER BY n.id"))
             .map_err(db_err)?;
         let mut rows = st
             .query(params_from_iter(kinds.iter().map(|k| k.value())))
@@ -152,18 +195,22 @@ impl Store {
         Ok(())
     }
 
-    /// Call `f` for every edge, in (src, dst, kind) order of the primary key
-    /// (signed ids).
+    /// Call `f` for every edge, in (src, dst, kind) order, ids compared as
+    /// signed integers. Reads every edge into memory first.
     pub fn for_each_edge(&self, mut f: impl FnMut(EdgeRow)) -> Result<()> {
         let mut st = self
             .conn
-            .prepare("SELECT src, dst, kind, confidence, count FROM edge ORDER BY src, dst, kind")
+            .prepare(
+                "SELECT a.hash, b.hash, e.kind, e.confidence, e.count FROM edge e \
+                 JOIN node a ON a.id = e.src JOIN node b ON b.id = e.dst",
+            )
             .map_err(db_err)?;
         let mut rows = st.query([]).map_err(db_err)?;
+        let mut out = Vec::new();
         while let Some(r) = rows.next().map_err(db_err)? {
             let kind: u8 = r.get(2).map_err(db_err)?;
             let conf: u8 = r.get(3).map_err(db_err)?;
-            f(EdgeRow {
+            out.push(EdgeRow {
                 src: NodeId::from_i64(r.get(0).map_err(db_err)?),
                 dst: NodeId::from_i64(r.get(1).map_err(db_err)?),
                 kind: EdgeKind::from_value(kind).ok_or_else(|| bad("edge kind", kind))?,
@@ -171,6 +218,8 @@ impl Store {
                 count: r.get(4).map_err(db_err)?,
             });
         }
+        out.sort_unstable_by_key(|e| (e.src.as_i64(), e.dst.as_i64(), e.kind));
+        out.into_iter().for_each(&mut f);
         Ok(())
     }
 
@@ -185,18 +234,14 @@ impl Store {
     /// `f` gets the merged rows in (src, dst, kind) order, ids compared as
     /// signed integers, whatever order the table is in. Returns how many
     /// stored edges had an end that maps to no file: a symbol with no
-    /// `file`. An end that is not in `node` at all passes through unchanged;
-    /// the caller decides what an unknown id means.
+    /// `file`, or a node number the store no longer holds.
     ///
-    /// Two plain scans, joined in memory: the symbols' owning files
-    /// (`node`, symbols only), then `edge` in key order, sources mapped by a
-    /// cursor, then destinations after a sort by destination. A join in SQL
-    /// that looks each end up by `node`'s primary key measured 3.3 s at
-    /// 100,000 files (about 1,000,000 stored edges); random lookups in
-    /// memory cost more than the sort at 1,000,000 files. Memory while it
-    /// runs: about 24 bytes per symbol and 24 per stored edge.
+    /// Two plain scans: `node` into a table indexed by node number (the
+    /// projected 64-bit id of each number), then `edge`, each end mapped by
+    /// that table. Memory while it runs: 9 bytes per node number given
+    /// (holes included), 16 per symbol and 24 per stored edge.
     pub fn for_each_file_edge(&self, f: impl FnMut(EdgeRow)) -> Result<u64> {
-        // No edges: skip the scan of every symbol.
+        // No edges: skip the scan of every node.
         let any: bool = self
             .conn
             .query_row("SELECT EXISTS (SELECT 1 FROM edge)", [], |r| r.get(0))
@@ -204,53 +249,23 @@ impl Store {
         if !any {
             return Ok(0);
         }
-        let mut owner: Vec<(i64, Option<i64>)> = Vec::new();
-        {
-            let mut st = self
-                .conn
-                .prepare("SELECT id, file FROM node WHERE kind = ?1")
-                .map_err(db_err)?;
-            let mut rows = st.query([NodeKind::Symbol.value()]).map_err(db_err)?;
-            while let Some(r) = rows.next().map_err(db_err)? {
-                owner.push((r.get(0).map_err(db_err)?, r.get(1).map_err(db_err)?));
-            }
-        }
-        let owner = Owners::new(owner);
-        let mut st = self.conn.prepare(EDGES_BY_SRC).map_err(db_err)?;
+        let ends = Ends::read(self)?;
+        let mut st = self
+            .conn
+            .prepare("SELECT src, dst, kind, confidence, count FROM edge")
+            .map_err(db_err)?;
         let mut rows = st.query([]).map_err(db_err)?;
-        // Rows come by source (the key's order, no sort): a cursor maps the
-        // source. Then they are sorted by destination and a second cursor
-        // maps that: millions of random lookups cost more than the sort.
         let mut out = Projection::default();
-        let mut cursor = 0usize;
         while let Some(r) = rows.next().map_err(db_err)? {
-            match owner.file_of_ascending(r.get(0).map_err(db_err)?, &mut cursor) {
-                Some(s) => out.rows.push((
-                    s,
-                    r.get(1).map_err(db_err)?,
-                    r.get(2).map_err(db_err)?,
-                    r.get(3).map_err(db_err)?,
-                    r.get(4).map_err(db_err)?,
-                )),
-                None => out.no_file += 1,
-            }
+            out.push(
+                ends.get(r.get(0).map_err(db_err)?),
+                ends.get(r.get(1).map_err(db_err)?),
+                r.get(2).map_err(db_err)?,
+                r.get(3).map_err(db_err)?,
+                r.get(4).map_err(db_err)?,
+            );
         }
-        out.rows.sort_unstable_by_key(|r| r.1);
-        let mut cursor = 0usize;
-        let mut no_file = 0u64;
-        out.rows
-            .retain_mut(|r| match owner.file_of_ascending(r.1, &mut cursor) {
-                Some(d) => {
-                    r.1 = d;
-                    r.0 != d
-                }
-                None => {
-                    no_file += 1;
-                    false
-                }
-            });
-        out.no_file += no_file;
-        drop(owner);
+        drop(ends);
         out.emit(f)
     }
 
@@ -285,28 +300,45 @@ impl Store {
         Ok(v)
     }
 
-    /// Direct children, by id.
+    /// Direct children, by id (signed). Scans `node`: there is no index on
+    /// `parent` (story #385); the in-memory graph has the tree.
     pub fn children(&self, id: NodeId) -> Result<Vec<NodeRow>> {
-        self.nodes_where("WHERE parent = ?1 ORDER BY id", [id.as_i64()])
+        let mut v = self.nodes_where(
+            "WHERE n.parent = (SELECT id FROM node WHERE hash = ?1)",
+            [id.as_i64()],
+        )?;
+        v.sort_by_key(|n| n.id.as_i64());
+        Ok(v)
     }
 
-    /// Symbols owned by `file`, by id.
+    /// Symbols owned by `file`, by id (signed).
     pub fn symbols_of(&self, file: NodeId) -> Result<Vec<NodeRow>> {
-        self.nodes_where("WHERE file = ?1 AND id != ?1 ORDER BY id", [file.as_i64()])
+        let mut v = self.nodes_where(
+            "WHERE n.file = (SELECT id FROM node WHERE hash = ?1) AND n.id != n.file",
+            [file.as_i64()],
+        )?;
+        v.sort_by_key(|n| n.id.as_i64());
+        Ok(v)
     }
 
-    /// Every value of one metric.
+    /// Every value of one metric, by node id (signed). A value whose node
+    /// is not stored is left out.
     pub fn metrics(&self, key: MetricKey) -> Result<Vec<(NodeId, f64)>> {
         let mut st = self
             .conn
-            .prepare_cached("SELECT node, value FROM metric WHERE key = ?1 ORDER BY node")
+            .prepare_cached(
+                "SELECT n.hash, m.value FROM metric m JOIN node n ON n.id = m.node \
+                 WHERE m.key = ?1",
+            )
             .map_err(db_err)?;
         let rows = st
             .query_map([key.value()], |r| {
                 Ok((NodeId::from_i64(r.get(0)?), r.get::<_, f64>(1)?))
             })
             .map_err(db_err)?;
-        rows.map(|r| r.map_err(db_err)).collect()
+        let mut v: Vec<(NodeId, f64)> = rows.map(|r| r.map_err(db_err)).collect::<Result<_>>()?;
+        v.sort_unstable_by_key(|(n, _)| n.as_i64());
+        Ok(v)
     }
 
     /// The files the store knows: id, path and content hash (the input of
@@ -323,7 +355,9 @@ impl Store {
     pub fn alias(&self, old_path: &RepoPath) -> Result<Option<NodeId>> {
         let mut st = self
             .conn
-            .prepare_cached("SELECT node FROM alias WHERE old_path = ?1")
+            .prepare_cached(
+                "SELECT n.hash FROM alias a JOIN node n ON n.id = a.node WHERE a.old_path = ?1",
+            )
             .map_err(db_err)?;
         let mut rows = st.query([path_value(old_path)]).map_err(db_err)?;
         match rows.next().map_err(db_err)? {
@@ -341,7 +375,7 @@ impl Store {
         let mut st = self
             .conn
             .prepare_cached(
-                "SELECT n.id, n.path, n.flags, c.value, l.value FROM node n \
+                "SELECT n.hash, n.path, n.flags, c.value, l.value FROM node n \
                  LEFT JOIN metric c ON c.node = n.id AND c.key = ?1 \
                  LEFT JOIN metric l ON l.node = n.id AND l.key = ?2 \
                  WHERE n.kind = ?3 AND (n.flags & ?4 != 0 OR n.flags & ?5 != 0 \
@@ -422,52 +456,78 @@ impl Store {
     }
 }
 
-/// Every edge, by source: the key's order, so no sort.
-const EDGES_BY_SRC: &str = "SELECT src, dst, kind, confidence, count FROM edge ORDER BY src";
-
 /// The projected columns of `edge e` with its ends `a` and `b`, each looked
-/// up by `node`'s primary key; `?1` is the symbol kind. For a few rows only
-/// (see [`Store::for_each_file_edge`]).
-const PROJECT: &str = "SELECT CASE WHEN a.kind = ?1 THEN a.file ELSE e.src END, \
-                       CASE WHEN b.kind = ?1 THEN b.file ELSE e.dst END, \
+/// up by `node`'s primary key, and their files `fa` and `fb`; `?1` is the
+/// symbol kind. For a few rows only (see [`Store::for_each_file_edge`]).
+const PROJECT: &str = "SELECT CASE WHEN a.kind = ?1 THEN fa.hash ELSE a.hash END, \
+                       CASE WHEN b.kind = ?1 THEN fb.hash ELSE b.hash END, \
                        e.kind, e.confidence, e.count";
-const PROJECT_JOIN: &str = "LEFT JOIN node a ON a.id = e.src LEFT JOIN node b ON b.id = e.dst";
+const PROJECT_JOIN: &str = "LEFT JOIN node a ON a.id = e.src LEFT JOIN node fa ON fa.id = a.file \
+                            LEFT JOIN node b ON b.id = e.dst LEFT JOIN node fb ON fb.id = b.file";
 
-/// The edges whose stored source is `?2` or a symbol of it, projected.
+/// The edges whose stored source is the node `?2` (a 64-bit id) or a
+/// symbol of it, projected.
 fn project_from_sql() -> String {
     format!(
-        "{PROJECT} FROM node s JOIN edge e ON e.src = s.id {PROJECT_JOIN} WHERE s.id = ?2 \
+        "{PROJECT} FROM node s JOIN edge e ON e.src = s.id {PROJECT_JOIN} WHERE s.hash = ?2 \
          UNION ALL \
-         {PROJECT} FROM node s JOIN edge e ON e.src = s.id {PROJECT_JOIN} \
-         WHERE s.file = ?2 AND s.kind = ?1 AND s.id != ?2"
+         {PROJECT} FROM node t JOIN node s ON s.file = t.id JOIN edge e ON e.src = s.id \
+         {PROJECT_JOIN} WHERE t.hash = ?2 AND s.kind = ?1 AND s.id != t.id"
     )
 }
 
-/// Symbol id to owning file, sorted by id.
-struct Owners {
+/// Each node number's projected end: its own 64-bit id, or for a symbol
+/// its file's; `None` for a number not stored or a symbol with no file.
+struct Ends {
     ids: Vec<i64>,
-    files: Vec<Option<i64>>,
+    known: Vec<bool>,
 }
 
-impl Owners {
-    fn new(mut rows: Vec<(i64, Option<i64>)>) -> Owners {
-        rows.sort_unstable_by_key(|(id, _)| *id);
-        let (ids, files) = rows.into_iter().unzip();
-        Owners { ids, files }
+impl Ends {
+    fn read(store: &Store) -> Result<Ends> {
+        let max: i64 = store
+            .conn
+            .query_row("SELECT coalesce(max(id), 0) FROM node", [], |r| r.get(0))
+            .map_err(db_err)?;
+        let len = usize::try_from(max.max(0)).unwrap_or(0) + 1;
+        let mut ids = vec![0i64; len];
+        let mut known = vec![false; len];
+        // Symbols with their file's number, mapped once every row is read.
+        let mut symbols: Vec<(usize, Option<i64>)> = Vec::new();
+        let mut st = store
+            .conn
+            .prepare("SELECT id, hash, kind, file FROM node")
+            .map_err(db_err)?;
+        let mut rows = st.query([]).map_err(db_err)?;
+        while let Some(r) = rows.next().map_err(db_err)? {
+            let id: i64 = r.get(0).map_err(db_err)?;
+            let Some(i) = usize::try_from(id).ok().filter(|i| *i < len) else {
+                continue;
+            };
+            ids[i] = r.get(1).map_err(db_err)?;
+            known[i] = true;
+            let kind: u8 = r.get(2).map_err(db_err)?;
+            if kind == NodeKind::Symbol.value() {
+                symbols.push((i, r.get(3).map_err(db_err)?));
+            }
+        }
+        // A file is never a symbol, so the files' entries are still their
+        // own ids here.
+        for (i, file) in symbols {
+            match file
+                .and_then(|f| usize::try_from(f).ok())
+                .filter(|f| *f < len && known[*f])
+            {
+                Some(f) => ids[i] = ids[f],
+                None => known[i] = false,
+            }
+        }
+        Ok(Ends { ids, known })
     }
 
-    /// The owning file of a symbol (`None` when it has none), or `id`
-    /// itself when it is not a symbol. Ids must come in ascending order
-    /// between calls with one `cursor`.
-    fn file_of_ascending(&self, id: i64, cursor: &mut usize) -> Option<i64> {
-        while *cursor < self.ids.len() && self.ids[*cursor] < id {
-            *cursor += 1;
-        }
-        if self.ids.get(*cursor) == Some(&id) {
-            self.files[*cursor]
-        } else {
-            Some(id)
-        }
+    fn get(&self, num: i64) -> Option<i64> {
+        let i = usize::try_from(num).ok()?;
+        (*self.known.get(i)?).then(|| self.ids[i])
     }
 }
 
@@ -603,7 +663,9 @@ mod tests {
         }
         nodes.push(row(mix(2000), NodeKind::Symbol, None));
         nodes.push(row(mix(2001), NodeKind::Symbol, None));
-        // mix(3000) is in no table: it passes through as an unknown id.
+        // mix(3000) is deleted once the edges are written: a number the
+        // store no longer holds.
+        nodes.push(row(mix(3000), NodeKind::Module, None));
         let mut edges = std::collections::BTreeMap::new();
         for i in 0..2000u64 {
             let r = |k: u64| mix(i << 8 ^ k ^ 0x297);
@@ -629,6 +691,9 @@ mod tests {
             w.upsert_edges(&edges)
         })
         .unwrap();
+        st.raw_connection()
+            .execute("DELETE FROM node WHERE hash = ?1", [mix(3000) as i64])
+            .unwrap();
         let mut got = Vec::new();
         let dropped = st.for_each_file_edge(|e| got.push(e)).unwrap();
         let (want, want_dropped) = by_join(&st);
@@ -653,8 +718,8 @@ mod tests {
         let one = plan(&st, &project_from_sql());
         assert!(!one.contains("SCAN"), "{one}");
         assert!(one.contains("node_file"), "{one}");
+        assert!(one.contains("node_hash"), "{one}");
         assert!(one.contains("SEARCH b USING INTEGER PRIMARY KEY"), "{one}");
-        let all = plan(&st, EDGES_BY_SRC);
-        assert!(!all.contains("TEMP B-TREE"), "{all}");
+        assert!(one.contains("SEARCH fb USING INTEGER PRIMARY KEY"), "{one}");
     }
 }

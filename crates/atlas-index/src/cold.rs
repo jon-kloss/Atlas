@@ -602,6 +602,10 @@ fn run(
         // Housekeeping: a failure here must not fail a finished index.
         let _ = prune(store, now_secs());
     }
+    // Packed: 9 to 15% of source smaller on ripgrep, tokio and django
+    // (docs/research/index-size.md, story #385). Like the prune, a failure
+    // (no free disk for the copy) leaves a correct, larger file.
+    let _ = store.vacuum();
     sum.total_ms = ms(started);
     Ok(sum)
 }
@@ -965,15 +969,24 @@ impl Stages<'_> {
         sum.text_rows += words.len();
         let (new_entries, hit_keys) = self.cache.map(StoreCache::drain).unwrap_or_default();
         let now = now_secs();
+        // Each known file's new symbols: kept with their numbers, the
+        // file's other symbols deleted once the new ones are written.
+        let mut kept: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for s in &symbols {
+            if let Some(f) = s.file {
+                kept.entry(f).or_default().push(s.id);
+            }
+        }
         store.write(|tx| {
             flush(tx, &new_entries, &hit_keys, now)?;
-            text::write(tx, &words)?;
-            for id in &clear {
-                tx.delete_symbols_of(*id)?;
-            }
+            text::forget(tx, &words)?;
             tx.delete_metrics(&clear_problems, PROBLEM_METRICS)?;
             tx.upsert_nodes(&file_rows)?;
             tx.upsert_nodes(&symbols)?;
+            for id in &clear {
+                tx.retain_symbols_of(*id, kept.get(id).map_or(&[], Vec::as_slice))?;
+            }
+            text::insert(tx, &words)?;
             tx.set_metrics(&metrics)
         })
     }

@@ -578,6 +578,8 @@ fn blame(
     stale.sort();
     todo.sort();
     store.write(|w| {
+        // Rows of deleted files cannot be named by id (story #385).
+        w.delete_orphans()?;
         for id in &stale {
             w.replace_blame(*id, &[])?;
         }

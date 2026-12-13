@@ -135,8 +135,8 @@ impl Store {
         let mut st = self
             .conn
             .prepare(&format!(
-                "SELECT DISTINCT file FROM node WHERE kind = {} AND flags & {} != 0 \
-                 AND file IS NOT NULL",
+                "SELECT DISTINCT f.hash FROM node n JOIN node f ON f.id = n.file \
+                 WHERE n.kind = {} AND n.flags & {} != 0",
                 NodeKind::Symbol.value(),
                 NodeFlags::EXPORTED.bits()
             ))
@@ -156,7 +156,7 @@ impl Store {
             .map(|k| k.value().to_string())
             .collect();
         let sql = format!(
-            "SELECT n.id, MAX(CASE WHEN e.src IS NULL THEN 0 \
+            "SELECT n.hash, MAX(CASE WHEN e.src IS NULL THEN 0 \
                                   WHEN e.confidence >= {likely} THEN 2 ELSE 1 END) AS best \
              FROM node n \
              JOIN node f ON f.id = n.file \
@@ -167,7 +167,7 @@ impl Store {
                AND NOT (n.subkind = {method} AND EXISTS ( \
                     SELECT 1 FROM edge i WHERE i.kind = {inherits} \
                       AND (i.src = n.parent OR i.dst = n.parent))) \
-             GROUP BY n.id HAVING best < 2 ORDER BY n.id",
+             GROUP BY n.id HAVING best < 2",
             likely = Confidence::Likely.value(),
             kinds = dep.join(","),
             symbol = NodeKind::Symbol.value(),
@@ -197,6 +197,7 @@ impl Store {
             };
             out.push((id, level));
         }
+        out.sort_unstable_by_key(|(id, _)| id.as_i64());
         Ok(out)
     }
 }

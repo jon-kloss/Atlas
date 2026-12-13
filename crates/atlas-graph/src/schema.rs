@@ -1,12 +1,29 @@
-//! Schema version 4: the statements of SDD 18.4 plus the parse cache table and
-//! the additions for links, history and search (stories #296, #315).
+//! Schema version 5: the statements of SDD 18.4 plus the parse cache table and
+//! the additions for links, history and search (stories #296, #315), with
+//! node numbers in place of 64-bit ids in every table (story #385).
+//!
+//! **Node numbers** (story #385, docs/research/index-size.md package D).
+//! `node.id` is a number local to one store, given in insertion order
+//! (`AUTOINCREMENT`: a number is never given twice, so a stale reference can
+//! never name a later node). The 64-bit [`atlas_core::NodeId`] is kept once,
+//! in `node.hash`; every other column that names a node (`parent`, `file`,
+//! `alias.node`, `edge`, `edge_site`, `ref_name.file`, `metric.node`,
+//! `history.file`, `blame.file`, `plot.node`, ...) and the rowid of
+//! `text_index` hold the number. Numbers never leave the store: the typed
+//! API takes and gives `NodeId`s, and the lock file, the API and snapshots
+//! keep using them. A symbol's `path` is NULL when it equals its file's
+//! path, and is read from the file's row.
 
 /// The schema version written to `meta` on create.
 /// Version 2 added `parse_cache` (story #80). Version 3 added the edge and
 /// site indexes, `ref_name`, `author`, `blame`, the `history` index and
-/// `text_index` (story #296). Version 4 added `text_row` (story #315). An
-/// index written by another version is rebuilt, not migrated (SDD 18.4).
-pub const SCHEMA_VERSION: u32 = 4;
+/// `text_index` (story #296). Version 4 added `text_row` (story #315).
+/// Version 5 numbered nodes 1..N, kept the 64-bit id in `node.hash`, made
+/// the `text_index` rowid the node number (so `text_row` went), dropped
+/// `node_parent`, limited `node_path` to non-symbols and stored a symbol's
+/// path only when it differs from its file's (story #385). An index written
+/// by another version is rebuilt, not migrated (SDD 18.4).
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// `meta` keys.
 pub mod meta_key {
@@ -39,8 +56,10 @@ pub mod meta_key {
 /// recorded here and in the pull request that made them (decision 0028).
 pub const DDL: &str = "
 CREATE TABLE meta    (key TEXT PRIMARY KEY, value TEXT);
+-- `id` is the store's node number, `hash` the 64-bit NodeId (story #385).
 CREATE TABLE node (
-  id           INTEGER PRIMARY KEY,
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  hash         INTEGER NOT NULL,
   parent       INTEGER,
   kind         INTEGER,
   subkind      INTEGER,
@@ -90,8 +109,10 @@ CREATE TABLE parse_cache (
   content_hash BLOB, lang INTEGER, fingerprint INTEGER, payload BLOB, last_used INTEGER,
   PRIMARY KEY (content_hash, lang)
 ) WITHOUT ROWID;
-CREATE INDEX node_parent ON node(parent);
-CREATE INDEX node_path ON node(path);
+CREATE UNIQUE INDEX node_hash ON node(hash);
+-- Symbols are left out: most have no path of their own (story #385). A
+-- query must say `kind != 4` to use it.
+CREATE INDEX node_path ON node(path) WHERE kind != 4;
 CREATE INDEX node_file ON node(file);
 -- Inbound edge lookups: the primary key covers only src first (story #296).
 CREATE INDEX edge_dst ON edge(dst);
@@ -102,13 +123,9 @@ CREATE INDEX history_file ON history(file, commit_time);
 -- Full-text index (decision 0029, docs/research/llm-context.md 5.3): contentless,
 -- one row per symbol and per file, one column each for identifiers, comments
 -- and strings. SDD 18.4 still shows `fts5(path, body)`. Needs SQLite 3.43 or
--- later. The rowid is a `text_row` id, not the node id (story #315).
--- Row numbers of `text_index` and the node each row is for (story #315; not in
--- SDD 18.4). FTS5 stores each posting's rowid as a delta from the one before:
--- random 64-bit node ids cost about 9 bytes a posting, numbers 1..N one to
--- three (measured: the text index 2.4x to 3.3x smaller on ripgrep, tokio, django).
-CREATE TABLE text_row (id INTEGER PRIMARY KEY, node INTEGER NOT NULL);
-CREATE INDEX text_row_node ON text_row(node);
+-- later. The rowid is the node number (story #385): FTS5 stores each
+-- posting's rowid as a delta from the one before, so dense numbers cost one
+-- to three bytes a posting where random 64-bit ids cost about nine.
 CREATE VIRTUAL TABLE text_index USING fts5(
   ident, comment, string,
   content='', contentless_delete=1, detail=column, tokenize='unicode61'

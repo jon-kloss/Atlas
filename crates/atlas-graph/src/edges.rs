@@ -45,7 +45,12 @@ impl WriteTx<'_> {
         sites: &[SiteRow],
     ) -> Result<()> {
         check_owned(file, edges, sites)?;
-        let f = file.as_i64();
+        let f = match self.num_opt(file)? {
+            Some(f) => f,
+            // A file not stored owns no rows, and may be given none.
+            None if edges.is_empty() => return Ok(()),
+            None => return Err(crate::write::not_stored("file", file)),
+        };
         self.tx
             .prepare_cached(
                 "DELETE FROM edge WHERE (src, dst, kind) IN \
@@ -58,22 +63,20 @@ impl WriteTx<'_> {
             .and_then(|mut s| s.execute([f]))
             .map_err(db_err)?;
         self.upsert_edges(edges)?;
-        let mut st = self
-            .tx
+        let tx = self.tx;
+        let mut st = tx
             .prepare_cached(
                 "INSERT OR IGNORE INTO edge_site (src, dst, kind, file, line) \
                  VALUES (?1,?2,?3,?4,?5)",
             )
             .map_err(db_err)?;
         for s in sites {
-            st.execute(params![
-                s.src.as_i64(),
-                s.dst.as_i64(),
-                s.kind.value(),
-                f,
-                s.line
-            ])
-            .map_err(db_err)?;
+            let (src, dst) = (
+                self.num(s.src, "site source")?,
+                self.num(s.dst, "site target")?,
+            );
+            st.execute(params![src, dst, s.kind.value(), f, s.line])
+                .map_err(db_err)?;
         }
         Ok(())
     }
@@ -104,9 +107,12 @@ impl WriteTx<'_> {
     /// for the file, use [`WriteTx::insert_ref_names`]. Neither needs the
     /// index. Whether the index stays is open (story #301, question Q4).
     pub fn replace_ref_names(&mut self, file: NodeId, names: &[u64]) -> Result<()> {
+        let Some(f) = self.num_opt(file)? else {
+            return self.insert_ref_names(file, names);
+        };
         self.tx
             .prepare_cached("DELETE FROM ref_name WHERE file = ?1")
-            .and_then(|mut s| s.execute([file.as_i64()]))
+            .and_then(|mut s| s.execute([f]))
             .map_err(db_err)?;
         self.insert_ref_names(file, names)
     }
@@ -115,7 +121,9 @@ impl WriteTx<'_> {
     /// file's previous names) by primary key instead of by file. Rows of the
     /// file not in `old` are left in place, so `old` must be complete.
     pub fn replace_ref_names_from(&mut self, file: NodeId, old: &[u64], new: &[u64]) -> Result<()> {
-        let f = file.as_i64();
+        let Some(f) = self.num_opt(file)? else {
+            return self.insert_ref_names(file, new);
+        };
         let mut st = self
             .tx
             .prepare_cached("DELETE FROM ref_name WHERE name = ?1 AND file = ?2")
@@ -130,7 +138,10 @@ impl WriteTx<'_> {
     /// table is known to hold no rows for the file (a new store). Repeats
     /// are stored once.
     pub fn insert_ref_names(&mut self, file: NodeId, names: &[u64]) -> Result<()> {
-        let f = file.as_i64();
+        if names.is_empty() {
+            return Ok(());
+        }
+        let f = self.num(file, "file")?;
         let mut st = self
             .tx
             .prepare_cached("INSERT OR IGNORE INTO ref_name (name, file) VALUES (?1,?2)")
@@ -200,6 +211,7 @@ fn bad(what: &str, v: u8) -> AtlasError {
 }
 
 impl Store {
+    /// Edges with ends mapped back to 64-bit ids, `?1` a 64-bit id.
     fn edges_where(&self, sql: &str, id: NodeId) -> Result<Vec<EdgeRow>> {
         let mut st = self.conn.prepare_cached(sql).map_err(db_err)?;
         let mut rows = st.query([id.as_i64()]).map_err(db_err)?;
@@ -213,7 +225,9 @@ impl Store {
     /// Edges leaving `src`, in (dst, kind) order (signed ids).
     pub fn edges_from(&self, src: NodeId) -> Result<Vec<EdgeRow>> {
         self.edges_where(
-            "SELECT src, dst, kind, confidence, count FROM edge WHERE src = ?1 ORDER BY dst, kind",
+            "SELECT a.hash, b.hash, e.kind, e.confidence, e.count FROM node a \
+             JOIN edge e ON e.src = a.id JOIN node b ON b.id = e.dst \
+             WHERE a.hash = ?1 ORDER BY b.hash, e.kind",
             src,
         )
     }
@@ -221,7 +235,9 @@ impl Store {
     /// Edges arriving at `dst`, in (src, kind) order (signed ids).
     pub fn edges_to(&self, dst: NodeId) -> Result<Vec<EdgeRow>> {
         self.edges_where(
-            "SELECT src, dst, kind, confidence, count FROM edge WHERE dst = ?1 ORDER BY src, kind",
+            "SELECT a.hash, b.hash, e.kind, e.confidence, e.count FROM node b \
+             JOIN edge e ON e.dst = b.id JOIN node a ON a.id = e.src \
+             WHERE b.hash = ?1 ORDER BY a.hash, e.kind",
             dst,
         )
     }
@@ -232,8 +248,12 @@ impl Store {
         let mut st = self
             .conn
             .prepare_cached(
-                "SELECT src, dst, kind, file, line FROM edge_site \
-                 WHERE src = ?1 AND dst = ?2 AND kind = ?3 ORDER BY file, line",
+                "SELECT a.hash, b.hash, s.kind, f.hash, s.line FROM edge_site s \
+                 JOIN node a ON a.id = s.src JOIN node b ON b.id = s.dst \
+                 JOIN node f ON f.id = s.file \
+                 WHERE s.src = (SELECT id FROM node WHERE hash = ?1) \
+                 AND s.dst = (SELECT id FROM node WHERE hash = ?2) AND s.kind = ?3 \
+                 ORDER BY f.hash, s.line",
             )
             .map_err(db_err)?;
         let mut rows = st
@@ -246,20 +266,32 @@ impl Store {
         Ok(out)
     }
 
-    /// Call `f` for every site, in primary key order (file, line, src, dst,
-    /// kind; signed ids).
+    /// Call `f` for every site, in (file, line, src, dst, kind) order,
+    /// signed ids. Reads every site into memory first.
     pub fn for_each_site(&self, mut f: impl FnMut(SiteRow)) -> Result<()> {
         let mut st = self
             .conn
             .prepare(
-                "SELECT src, dst, kind, file, line FROM edge_site \
-                 ORDER BY file, line, src, dst, kind",
+                "SELECT a.hash, b.hash, s.kind, f.hash, s.line FROM edge_site s \
+                 JOIN node a ON a.id = s.src JOIN node b ON b.id = s.dst \
+                 JOIN node f ON f.id = s.file",
             )
             .map_err(db_err)?;
         let mut rows = st.query([]).map_err(db_err)?;
+        let mut out = Vec::new();
         while let Some(r) = rows.next().map_err(db_err)? {
-            f(site_from(r)?);
+            out.push(site_from(r)?);
         }
+        out.sort_unstable_by_key(|s| {
+            (
+                s.file.as_i64(),
+                s.line,
+                s.src.as_i64(),
+                s.dst.as_i64(),
+                s.kind,
+            )
+        });
+        out.into_iter().for_each(&mut f);
         Ok(())
     }
 
@@ -268,7 +300,10 @@ impl Store {
     pub fn files_referring(&self, name: u64) -> Result<Vec<NodeId>> {
         let mut st = self
             .conn
-            .prepare_cached("SELECT file FROM ref_name WHERE name = ?1 ORDER BY file")
+            .prepare_cached(
+                "SELECT n.hash FROM ref_name r JOIN node n ON n.id = r.file \
+                 WHERE r.name = ?1 ORDER BY n.hash",
+            )
             .map_err(db_err)?;
         let rows = st
             .query_map([name as i64], |r| r.get::<_, i64>(0))

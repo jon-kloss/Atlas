@@ -955,20 +955,13 @@ impl Updater {
             None => None,
         };
         let before = store.raw_connection().total_changes();
+        // Node rows first, then the rows that name them by number (text,
+        // links), then deletes: a removed node's number is needed to find
+        // its rows, and a kept symbol keeps its number (story #385).
         store.write(|tx| {
             flush(tx, &new_entries, &hit_keys, now)?;
             if self.text {
-                text::write(tx, &words)?;
-            }
-            if let Some(p) = &mut link_plan {
-                p.write(tx)?;
-            }
-            tx.delete_nodes(&removed_files)?;
-            tx.delete_nodes(&container_removed)?;
-            for (_, w) in &writes {
-                if w.drop_symbols {
-                    tx.delete_symbols_of(w.row.id)?;
-                }
+                text::forget(tx, &words)?;
             }
             tx.upsert_nodes(&container_upserts)?;
             tx.upsert_nodes(&file_rows)?;
@@ -977,6 +970,26 @@ impl Updater {
                     tx.upsert_nodes(s)?;
                 }
             }
+            for (_, w) in &writes {
+                if w.drop_symbols {
+                    let keep: Vec<NodeId> = w
+                        .symbols
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|r| r.id)
+                        .collect();
+                    tx.retain_symbols_of(w.row.id, &keep)?;
+                }
+            }
+            if self.text {
+                text::insert(tx, &words)?;
+            }
+            if let Some(p) = &mut link_plan {
+                p.write(tx)?;
+            }
+            tx.delete_nodes(&removed_files)?;
+            tx.delete_nodes(&container_removed)?;
             tx.add_aliases(&aliases)?;
             let clear: Vec<NodeId> = writes
                 .iter()

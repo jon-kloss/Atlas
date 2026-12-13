@@ -22,12 +22,15 @@ impl Graph {
             .into_iter()
             .filter(|k| *k != NodeKind::Symbol)
             .collect();
-        let mut raw: Vec<(Option<NodeId>, Option<NodeId>)> = Vec::new();
-        store.for_each_node(&kinds, |row| {
+        // Rows arrive in the store's number order: sorted here by id.
+        let mut rows: Vec<NodeRow> = Vec::new();
+        store.for_each_node(&kinds, |row| rows.push(row))?;
+        rows.sort_unstable_by_key(|r| key(r.id));
+        let mut raw: Vec<(Option<NodeId>, Option<NodeId>)> = Vec::with_capacity(rows.len());
+        for row in rows {
             g.s.push(&row, NONE, NONE);
             raw.push((row.parent, row.file));
-        })?;
-        // Rows arrive in the store's id order: ids are unique and sorted.
+        }
         debug_assert!(g.s.ids.windows(2).all(|w| key(w[0]) < key(w[1])));
         g.by_id =
             g.s.ids

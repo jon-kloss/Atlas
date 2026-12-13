@@ -1,12 +1,41 @@
 //! History, author and blame reads and writes (story #314).
 
-use atlas_core::{Confidence, EdgeKind, NodeId};
-use atlas_graph::{EdgeRow, HistoryRow, SiteRow, Store};
+use atlas_core::{Confidence, EdgeKind, Lang, NodeFlags, NodeId, NodeKind, RepoPath, Subkind};
+use atlas_graph::{EdgeRow, HistoryRow, NodeRow, SiteRow, Store};
 
 const A: NodeId = NodeId(0xA000);
 const B: NodeId = NodeId(0xB000);
 // Above i64::MAX: negative in SQL.
 const C: NodeId = NodeId(0xC000_0000_0000_0000);
+
+/// A store holding file nodes `ids`: history, blame and edge rows need
+/// their nodes stored (story #385).
+fn store_with(ids: impl IntoIterator<Item = u64>) -> Store {
+    let rows: Vec<NodeRow> = ids
+        .into_iter()
+        .map(|id| NodeRow {
+            id: NodeId(id),
+            parent: None,
+            kind: NodeKind::File,
+            subkind: Subkind(0),
+            name: String::new(),
+            path: RepoPath::try_from(format!("n{id:x}").as_str()).unwrap(),
+            file: None,
+            start_line: 0,
+            end_line: 0,
+            lang: Lang::Rust,
+            flags: NodeFlags::EMPTY,
+            content_hash: None,
+        })
+        .collect();
+    let mut s = Store::in_memory().unwrap();
+    s.write(|tx| tx.upsert_nodes(&rows)).unwrap();
+    s
+}
+
+fn store() -> Store {
+    store_with([A.0, B.0, C.0])
+}
 
 fn row(file: NodeId, t: i64, author: u32, added: u32, removed: u32) -> HistoryRow {
     HistoryRow {
@@ -20,7 +49,7 @@ fn row(file: NodeId, t: i64, author: u32, added: u32, removed: u32) -> HistoryRo
 
 #[test]
 fn history_round_trip() {
-    let mut s = Store::in_memory().unwrap();
+    let mut s = store();
     let rows = [
         row(A, 300, 1, 5, 1),
         row(A, 100, 2, 10, 0),
@@ -45,7 +74,7 @@ fn history_round_trip() {
 
 #[test]
 fn authors_replace_by_id() {
-    let mut s = Store::in_memory().unwrap();
+    let mut s = store();
     s.write(|w| w.replace_authors(&[(1, "Ann", "ann@example.com"), (2, "Bo", "bo@example.com")]))
         .unwrap();
     s.write(|w| w.replace_authors(&[(2, "Bo B", "bo@example.com")]))
@@ -59,7 +88,7 @@ fn authors_replace_by_id() {
 
 #[test]
 fn blame_replace() {
-    let mut s = Store::in_memory().unwrap();
+    let mut s = store();
     s.write(|w| {
         w.replace_blame(A, &[(1, 10), (2, 5)])?;
         w.replace_blame(C, &[(1, 3)])
@@ -75,7 +104,7 @@ fn blame_replace() {
 
 #[test]
 fn churn_window() {
-    let mut s = Store::in_memory().unwrap();
+    let mut s = store();
     s.write(|w| {
         w.append_history(&[
             row(A, 100, 1, 10, 0),
@@ -106,7 +135,7 @@ fn changes_with(src: NodeId, dst: NodeId) -> EdgeRow {
 
 #[test]
 fn changes_with_and_file_edges_do_not_touch_each_other() {
-    let mut s = Store::in_memory().unwrap();
+    let mut s = store();
     let dep = EdgeRow {
         src: A,
         dst: B,
@@ -146,8 +175,8 @@ fn changes_with_and_file_edges_do_not_touch_each_other() {
 #[test]
 #[ignore = "timing at 1,000,000 rows; run by hand"]
 fn churn_since_at_one_million_rows() {
-    let mut s = Store::in_memory().unwrap();
     let files = 100_000u64;
+    let mut s = store_with(1..=files);
     let rows: Vec<HistoryRow> = (0..1_000_000u64)
         .map(|i| HistoryRow {
             file: NodeId((i * 2_654_435_761) % files + 1),

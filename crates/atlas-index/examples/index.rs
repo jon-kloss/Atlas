@@ -248,7 +248,21 @@ fn main() -> ExitCode {
     );
     if let Some(b) = text_bytes {
         let share = b as f64 / summary.source_bytes.max(1) as f64 * 100.0;
-        println!("text index: {b} bytes, {share:.2}% of source (text_index and text_row tables)");
+        println!("text index: {b} bytes, {share:.2}% of source (text_index tables)");
+    }
+    // The parse cache's pages on disk, apart (story #385: shown separately).
+    if let Some(b) = table_bytes
+        .iter()
+        .find(|(n, _)| n == "parse_cache")
+        .map(|(_, b)| *b)
+    {
+        let src = summary.source_bytes.max(1) as f64;
+        println!(
+            "parse cache on disk: {b} bytes, {:.1}% of source; index without it: {} bytes, {:.1}% of source",
+            b as f64 / src * 100.0,
+            size.saturating_sub(b),
+            size.saturating_sub(b) as f64 / src * 100.0
+        );
     }
     let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
     let Some((l, cold_peak, links_peak)) = link_summary else {

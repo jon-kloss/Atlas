@@ -269,6 +269,44 @@ fn same_input_same_dump_for_1_and_8_threads() {
     assert_eq!(one_a, dump_of(&root2, 8, 3));
 }
 
+/// Every node's number and the text index's rowids, in number order.
+fn numbers_of(root: &Path, threads: usize, batch: usize) -> Vec<(i64, i64)> {
+    let mut store = Store::in_memory().unwrap();
+    run(root, &mut store, threads, batch);
+    let c = store.raw_connection();
+    let mut v: Vec<(i64, i64)> = c
+        .prepare("SELECT id, hash FROM node ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let text: Vec<i64> = c
+        .prepare("SELECT id FROM text_index_docsize ORDER BY id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(!text.is_empty());
+    v.extend(text.into_iter().map(|t| (t, 0)));
+    v
+}
+
+/// Story #385: node numbers (and so text rowids) are the same for the same
+/// tree at any thread count and batch size, and dense from 1.
+#[test]
+fn node_numbers_do_not_depend_on_threads_or_batches() {
+    need_git!();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = make_fixture(tmp.path(), true);
+    let one = numbers_of(&root, 1, 3);
+    assert_eq!(one, numbers_of(&root, 8, 3));
+    assert_eq!(one, numbers_of(&root, 8, 1000));
+    let nodes: Vec<i64> = one.iter().filter(|x| x.1 != 0).map(|x| x.0).collect();
+    assert_eq!(nodes, (1..=nodes.len() as i64).collect::<Vec<_>>());
+}
+
 #[test]
 fn second_run_over_unchanged_repo_changes_nothing() {
     need_git!();

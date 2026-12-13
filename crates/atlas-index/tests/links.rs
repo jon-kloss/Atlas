@@ -194,7 +194,12 @@ fn site_files(store: &Store) -> BTreeSet<NodeId> {
 
 fn ref_name_files(store: &Store) -> BTreeSet<i64> {
     let c = store.raw_connection();
-    let mut st = c.prepare("SELECT DISTINCT file FROM ref_name").unwrap();
+    // A row whose file number is not stored shows as -1.
+    let mut st = c
+        .prepare(
+            "SELECT DISTINCT coalesce(n.hash, -1) FROM ref_name r LEFT JOIN node n ON n.id = r.file",
+        )
+        .unwrap();
     st.query_map([], |r| r.get::<_, i64>(0))
         .unwrap()
         .map(Result::unwrap)
@@ -254,6 +259,32 @@ fn deleting_a_file_leaves_no_edge_that_names_it() {
         })
         .unwrap();
     assert!(!ref_name_files(&store).contains(&gone.id.as_i64()));
+    no_dangling_numbers(&store);
+}
+
+/// No link row names a node number the store does not hold (story #385:
+/// the typed reads leave such rows out, so they are counted raw).
+fn no_dangling_numbers(store: &Store) {
+    let c = store.raw_connection();
+    for (what, sql) in [
+        (
+            "edge",
+            "SELECT count(*) FROM edge WHERE src NOT IN (SELECT id FROM node) \
+                  OR dst NOT IN (SELECT id FROM node)",
+        ),
+        (
+            "edge_site",
+            "SELECT count(*) FROM edge_site WHERE src NOT IN (SELECT id FROM node) \
+                       OR dst NOT IN (SELECT id FROM node) OR file NOT IN (SELECT id FROM node)",
+        ),
+        (
+            "ref_name",
+            "SELECT count(*) FROM ref_name WHERE file NOT IN (SELECT id FROM node)",
+        ),
+    ] {
+        let n: i64 = c.query_row(sql, [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "{what} rows name numbers no node has");
+    }
 }
 
 /// Every site has its edge and every resolver edge at least one site.
