@@ -55,6 +55,7 @@ export function RepoOverview() {
           <dd>{formatCount(o.units)}</dd>
         </dl>
         <Languages languages={o.languages} totalLines={o.lines} />
+        {o.kinds.length > 0 && (
         <section className="overview-kinds" aria-label={t.kindsLabel}>
           <h3>{t.kindsTitle}</h3>
           <dl className="overview-facts">
@@ -66,6 +67,7 @@ export function RepoOverview() {
             ))}
           </dl>
         </section>
+        )}
       </div>
     </div>
   );
