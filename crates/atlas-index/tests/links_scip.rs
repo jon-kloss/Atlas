@@ -257,3 +257,67 @@ fn running_again_without_scip_removes_every_exact_edge() {
     assert_eq!(store.meta("scip_blake3").unwrap(), None);
     assert_eq!(dump_string(&store).unwrap(), plain);
 }
+
+/// An open session with links on a store whose links came with a SCIP
+/// index (story #306): opening keeps every Exact edge; a save of one file
+/// turns that file's Exact edges into resolver edges, and the other
+/// files keep theirs.
+#[test]
+fn a_session_keeps_exact_edges_until_their_file_is_re_resolved() {
+    use atlas_index::{IndexSession, SessionOptions};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("rust");
+    copy_tree(&fixture("rust"), &root);
+    let cache = dir.path().join("cache");
+    let opts = SessionOptions {
+        threads: 2,
+        cache_root: Some(cache.clone()),
+        watch: false,
+        links: true,
+        ..SessionOptions::new(&root)
+    };
+    // The index the session will open, with SCIP links.
+    let s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    s.wait_for_links();
+    s.shutdown();
+    let repo_dir =
+        atlas_graph::location::repo_dir_for(&cache, &root.canonicalize().unwrap()).unwrap();
+    {
+        let mut store = Store::open(&repo_dir.join("index.sqlite")).unwrap();
+        links(&mut store, 2, Some(&fixture("rust").join("index.scip"))).unwrap();
+    }
+    let exact_by_file = |s: &IndexSession| -> std::collections::BTreeMap<String, usize> {
+        s.with_store(|st| {
+            let mut m = std::collections::BTreeMap::new();
+            for (src, _, _, c) in edges(st) {
+                if c == Confidence::Exact {
+                    *m.entry(src.split('#').next().unwrap().to_owned())
+                        .or_default() += 1;
+                }
+            }
+            m
+        })
+        .unwrap()
+    };
+    let mut s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    s.wait_for_links();
+    let before = exact_by_file(&s);
+    assert!(before.len() >= 2, "{before:?}");
+    // Edit one file with Exact edges, body only.
+    let (edited, _) = before.iter().next().unwrap();
+    let edited = edited.clone();
+    let text = std::fs::read_to_string(root.join(&edited)).unwrap();
+    std::fs::write(root.join(&edited), format!("{text}\n// edited\n")).unwrap();
+    let path = atlas_core::RepoPath::from_bytes(edited.as_bytes().to_vec()).unwrap();
+    s.apply_batch(atlas_walk::ChangeBatch {
+        changed: vec![path],
+        ..Default::default()
+    })
+    .unwrap();
+    s.wait_for_links();
+    let after = exact_by_file(&s);
+    assert!(!after.contains_key(&edited), "{after:?}");
+    let mut rest = before.clone();
+    rest.remove(&edited);
+    assert_eq!(after, rest);
+}
