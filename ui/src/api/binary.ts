@@ -4,7 +4,7 @@
 // Rust side: crates/atlas-app/src/api/binary.rs. Frame format: frame.ts.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { ApiError, BytesMeta, NodeId, SaveOutcome } from "./bindings.ts";
+import type { ApiError, BytesMeta, LensId, NodeId, SaveOutcome } from "./bindings.ts";
 import {
   decodeBytes,
   decodeFile,
@@ -64,6 +64,15 @@ export const listParseProblems = () =>
  */
 export const listSymbols = (file: NodeId) =>
   call("list_symbols", { file }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
+
+/**
+ * The files below the module, district or region `container`, ranked for
+ * `lens`, as a `nodeList` frame (#139): `name` is the path, `value` the lens
+ * value (0 under the Structure lens), most first, ties by path. At most 10,000
+ * rows; `meta.total` is how many files there are.
+ */
+export const listRankedFiles = (container: NodeId, lens: LensId) =>
+  call("list_ranked_files", { container, lens }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
 
 /** Debug builds only: a `nodeList` frame of `count` made-up rows. */
 export const debugNodeListFrame = (count: number) =>

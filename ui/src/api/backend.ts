@@ -109,6 +109,14 @@ export interface ApiBackend {
    * line (#138).
    */
   listSymbols(file: NodeId): Promise<NodeListFrame>;
+  /** The overview with nothing selected: the repository's Shape facts (#139). */
+  getRepoOverview(): Promise<Overview>;
+  /**
+   * The files below a module, district or region ranked for `lens`, as a
+   * node list: `name` is the path, `value` the lens value, most first, ties by
+   * path; `meta.total` counts all of its files (#139).
+   */
+  listRankedFiles(container: NodeId, lens: LensId): Promise<NodeListFrame>;
   /** The files that parsed with errors, as a node list (#136). */
   listParseProblems(): Promise<NodeListFrame>;
   /** The file's metadata and editor text (`null` for binary or huge files). */

@@ -5,9 +5,13 @@ import {
   createLatest,
   formatBytes,
   formatCount,
+  formatCountText,
+  languageRows,
   kindOfFileLabel,
   lensLine,
   middleEllipsis,
+  rankedRowsOf,
+  sharePercent,
   startsGroup,
   symbolRowsOf,
 } from "./overview.ts";
@@ -85,4 +89,50 @@ test("only the answer to the latest request is current", () => {
   const b = latest.begin();
   assert.equal(latest.current(a), false);
   assert.equal(latest.current(b), true);
+});
+
+test("counts sent as text keep every digit, beyond 2^53", () => {
+  assert.equal(formatCountText("1234567"), "1,234,567");
+  assert.equal(formatCountText("18446744073709551615"), "18,446,744,073,709,551,615");
+  assert.equal(formatCountText("0"), "0");
+  assert.equal(formatCountText("n/a"), "n/a");
+});
+
+test("shares are whole percents of the lines, and never divide by zero", () => {
+  assert.equal(sharePercent("50", "200"), "25%");
+  assert.equal(sharePercent("1", "1000"), "<1%");
+  assert.equal(sharePercent("0", "1000"), "0%");
+  assert.equal(sharePercent("5", "0"), "0%");
+  assert.equal(sharePercent("9007199254740993", "18014398509481986"), "50%");
+  assert.equal(sharePercent("x", "10"), "0%");
+});
+
+test("languages come with thousands, shares in text, in the order sent", () => {
+  assert.deepEqual(
+    languageRows(
+      [
+        { name: "Rust", files: 1200, lines: "90000" },
+        { name: "Other", files: 3, lines: "0" },
+      ],
+      "100000",
+    ),
+    [
+      { name: "Rust", files: "1,200", lines: "90,000", share: "90%" },
+      { name: "Other", files: "3", lines: "0", share: "0%" },
+    ],
+  );
+});
+
+test("ranked rows keep Rust's order and take the path from the name", () => {
+  const frame: NodeListFrame = {
+    meta: { total: 9, valueUnit: "lines" },
+    rows: [
+      { id: "0000000000000007", kind: "file", flags: 0, value: 120, name: "a/b.rs" },
+      { id: "0000000000000008", kind: "file", flags: 0, value: 0, name: "c.png" },
+    ],
+  };
+  assert.deepEqual(rankedRowsOf(frame), [
+    { id: "0000000000000007", path: "a/b.rs", value: 120 },
+    { id: "0000000000000008", path: "c.png", value: 0 },
+  ]);
 });

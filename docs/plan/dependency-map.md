@@ -527,6 +527,10 @@ Issues #296 to #317, written 2026-12-13 under decision 0037 (the M2 back end sta
 | #317 golden link snapshots of the four test repositories, determ… | Gate | sonnet | m | #305, #306, #309, #312, #314, #315 | nothing |
 | #347 topic search back end: the shipped topic table, .atlas/topics.toml, evidence queries and a merged result with reasons | Search | opus | m | #315 | nothing |
 | #348 highlight set: light a set of buildings in their lens colour and dim the rest (waits for the M1 gate) | M2 interface | opus | m | M1 gate | nothing |
+| #365 teaching tasks in the findability kit: explain, front door, where to change, predict, recall | Gate | opus | m | nothing | nothing |
+| #366 computed briefing and first-tour data: what it is, parts with purpose lines, front door, landmarks, architecture documents | Graph queries | opus | l | #301 | #367 |
+| #367 first open: the short briefing, the first-view rule and the "Show me around" tour (waits for the M1 gate) | M2 interface | opus | l | M1 gate, #366, #348 | #368 |
+| #368 feature introductions at first contact, and a review of merged features against the three levels (waits for the M1 gate) | M2 interface | sonnet | m | M1 gate, #367 | nothing |
 
 ## M2 interface, M3 to M6
 

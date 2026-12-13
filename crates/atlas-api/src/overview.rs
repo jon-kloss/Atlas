@@ -128,12 +128,92 @@ pub struct SymbolOverview {
     pub end_line: u32,
 }
 
+/// The most child modules a module overview lists.
+pub const CHILD_MODULES_MAX: usize = 50;
+/// The most rows `list_ranked_files` sends; the frame's `total` says how
+/// many the container has.
+pub const RANKED_MAX: usize = 10_000;
+
+/// One language of a container: files and lines of code. Lines are text
+/// (`u64` never crosses the JSON boundary as a number, #121).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageShare {
+    /// Display name, or `Other` for files with no grammar.
+    pub name: String,
+    pub files: u32,
+    pub lines: String,
+}
+
+/// How many files of one kind a container holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KindCount {
+    pub kind: FileKind,
+    pub files: u32,
+}
+
+/// A module (a directory inside a unit): totals over all files below it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleOverview {
+    pub node: NodeRef,
+    pub files: u32,
+    pub lines: String,
+    /// At most [`CHILD_MODULES_MAX`], by path.
+    pub child_modules: Vec<NodeRef>,
+    /// How many child modules there are.
+    pub child_modules_total: u32,
+}
+
+/// A district (a unit: app, package or crate).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitOverview {
+    pub node: NodeRef,
+    pub files: u32,
+    pub lines: String,
+    pub modules: u32,
+    /// Most lines first.
+    pub languages: Vec<LanguageShare>,
+}
+
+/// A region (a group of units, shown when a repository has more than 24).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RegionOverview {
+    pub node: NodeRef,
+    pub units: Vec<NodeRef>,
+    pub units_total: u32,
+    pub files: u32,
+    pub lines: String,
+    pub languages: Vec<LanguageShare>,
+}
+
+/// With nothing selected: the facts about the whole repository that the
+/// index gives (SDD 11.1 row "Shape").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoOverview {
+    /// The folder's name.
+    pub name: String,
+    pub files: u32,
+    pub lines: String,
+    pub units: u32,
+    pub languages: Vec<LanguageShare>,
+    pub kinds: Vec<KindCount>,
+}
+
 /// The overview of a selection, tagged by `kind`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Overview {
     File(FileOverview),
     Symbol(SymbolOverview),
+    Module(ModuleOverview),
+    Unit(UnitOverview),
+    Region(RegionOverview),
+    Repo(RepoOverview),
 }
 
 /// Packs a symbol row's depth and kind into a `NodeList` row's `flags`:

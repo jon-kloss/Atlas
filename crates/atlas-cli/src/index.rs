@@ -9,7 +9,8 @@ use atlas_graph::Store;
 use atlas_graph::location::{cache_root_from_env, index_path, repo_dir};
 use atlas_graph::session::{IndexState, Role, Session};
 use atlas_index::{
-    IndexOptions, IndexSummary, LinkOptions, LinkSummary, dump_graph, index_cold, index_links,
+    BlameMode, HistoryOptions, HistorySummary, IndexOptions, IndexSummary, LinkOptions,
+    LinkSummary, dump_graph, index_cold, index_history, index_links,
 };
 
 use crate::cli::IndexArgs;
@@ -152,6 +153,27 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         None
     };
 
+    let git_history: Option<HistorySummary> = if args.history {
+        let Some(store) = session.current_mut() else {
+            return failed("the index could not be opened for the history");
+        };
+        let hopts = HistoryOptions {
+            threads,
+            blame: if args.blame {
+                BlameMode::All
+            } else {
+                BlameMode::Off
+            },
+        };
+        let hevents = |e: atlas_index::HistoryEvent| progress.borrow_mut().history_event(&e);
+        match index_history(&root, &hopts, store, &hevents, &cancel) {
+            Ok(h) => Some(h),
+            Err(e) => return failed(&format!("history: {e}")),
+        }
+    } else {
+        None
+    };
+
     if let Some(path) = &args.dump {
         let Some(store) = session.current() else {
             return failed("the index could not be opened for the dump");
@@ -178,6 +200,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         index_bytes: index_bytes(&index),
         rebuilt: reason.is_some(),
         rebuild_reason: reason.as_deref(),
+        git_history: git_history.as_ref(),
     };
     if args.json {
         println!("{}", to_json(&report));

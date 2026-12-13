@@ -1,0 +1,74 @@
+// With nothing selected (#139): the facts about the whole repository that the
+// index gives, headed "Shape" (SDD 11.1). The rest of the briefing is M4.
+
+import { useEffect, useRef, useState } from "react";
+import { api, type RepoOverview as RepoData } from "../../api/client.ts";
+import { useChangedFiles, useIndex, useRepo } from "../../state/selectors.ts";
+import { inspectorStrings as t } from "../../strings.ts";
+import { createLatest, formatCount, formatCountText, kindOfFileLabel } from "../overview.ts";
+import { Languages } from "./Languages.tsx";
+
+export function RepoOverview() {
+  const index = useIndex();
+  const repo = useRepo();
+  const changed = useChangedFiles();
+  const ready = index.phase === "ready" || index.phase === "updating";
+  const name = repo?.name ?? null;
+  const [data, setData] = useState<{ name: string; shape: RepoData } | null>(null);
+  const latest = useRef(createLatest());
+
+  // Once per repository after the index reaches Ready, and again when a
+  // change on disk lands.
+  useEffect(() => {
+    const ticket = latest.current.begin();
+    if (!ready || name == null) {
+      setData(null);
+      return;
+    }
+    api
+      .getRepoOverview()
+      .then((o) => {
+        if (latest.current.current(ticket) && o.kind === "repo") setData({ name, shape: o });
+      })
+      .catch((e: unknown) => {
+        if (latest.current.current(ticket)) console.error("atlas: could not load the repository shape", e);
+      });
+  }, [ready, name, changed.generation]);
+
+  if (!ready || data == null || data.name !== name) return null;
+  const o = data.shape;
+  return (
+    <div className="inspector-content" data-testid="repo-overview">
+      <header className="inspector-header">
+        <h2 className="inspector-name" data-testid="inspector-name">
+          {o.name}
+        </h2>
+        <p className="inspector-kind">{t.shapeTitle}</p>
+      </header>
+      <div className="overview" role="region" aria-label={t.shapeLabel}>
+        <dl className="overview-facts" aria-label={t.metricsLabel}>
+          <dt>{t.rowFiles}</dt>
+          <dd>{formatCount(o.files)}</dd>
+          <dt>{t.rowLinesTotal}</dt>
+          <dd>{formatCountText(o.lines)}</dd>
+          <dt>{t.rowUnits}</dt>
+          <dd>{formatCount(o.units)}</dd>
+        </dl>
+        <Languages languages={o.languages} totalLines={o.lines} />
+        {o.kinds.length > 0 && (
+        <section className="overview-kinds" aria-label={t.kindsLabel}>
+          <h3>{t.kindsTitle}</h3>
+          <dl className="overview-facts">
+            {o.kinds.map((k) => (
+              <div key={k.kind} className="overview-fact-row">
+                <dt>{kindOfFileLabel(k.kind)}</dt>
+                <dd>{formatCount(k.files)}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+        )}
+      </div>
+    </div>
+  );
+}
