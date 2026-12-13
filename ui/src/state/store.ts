@@ -27,10 +27,15 @@ export interface LayoutState {
   inspectorCollapsed: boolean;
 }
 
+/** The tools the rail offers. M1 has one; the others arrive with their stories. */
+export type ToolId = "lenses";
+
 export interface LocalState {
   /** What the native shell told this webview (shell.ts). */
   shell: ShellConfig;
   layout: LayoutState;
+  /** The tool whose panel is open beside the rail, if any (#135). */
+  openTool: ToolId | null;
 }
 
 export interface AtlasState {
@@ -50,6 +55,7 @@ export function createAtlasStore() {
     local: {
       shell: { ...DEFAULT_CONFIG },
       layout: { inspectorWidth: DEFAULT_WIDTH, inspectorCollapsed: false },
+      openTool: null,
     },
     connection: "idle",
     error: null,
@@ -147,4 +153,11 @@ function watchShell(store: AtlasStore): void {
     setLocal({ shell: parseShellConfig((window as { __ATLAS_SHELL__?: unknown }).__ATLAS_SHELL__) }, store);
   window.addEventListener(SHELL_EVENT, read);
   read();
+}
+
+/** Opens a tool's panel, or closes it when `tool` is already open (#135). */
+export function toggleTool(tool: ToolId, store: AtlasStore = atlasStore): void {
+  store.setState((s) => ({
+    local: { ...s.local, openTool: s.local.openTool === tool ? null : tool },
+  }));
 }

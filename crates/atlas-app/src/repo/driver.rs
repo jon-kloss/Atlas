@@ -697,6 +697,9 @@ impl State {
             files,
             world: nav_world(&input.source.city, &placed.layout, &placed.names),
         });
+        self.emit(RepoUpdate::Lenses(super::lenses::lens_infos(
+            &graph, &input,
+        )));
         let first_plots =
             first_plots.unwrap_or_else(|| self.d.opened.elapsed().as_secs_f64() * 1e3);
         let floors_start = Instant::now();
@@ -1012,6 +1015,9 @@ impl State {
                 world,
             });
         }
+        self.emit(RepoUpdate::Lenses(super::lenses::lens_infos(
+            &graph, &input,
+        )));
         let parse_problems = input
             .graph_ix
             .iter()

@@ -25,6 +25,9 @@ export function createTauriBackend(): ApiBackend {
     async setLens(lens) {
       unwrap(await commands.setLens(lens));
     },
+    async listLenses() {
+      return unwrap(await commands.listLenses());
+    },
     async setMode(mode) {
       unwrap(await commands.setMode(mode));
     },

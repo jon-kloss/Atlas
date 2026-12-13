@@ -13,6 +13,7 @@
 mod binary;
 mod files;
 mod hub;
+pub mod lenses;
 mod minimap;
 
 use atlas_api::{
@@ -39,6 +40,7 @@ pub const API_COMMANDS: &[&str] = &[
     "select",
     "clear_selection",
     "set_lens",
+    "list_lenses",
     "set_mode",
     "set_theme",
     "set_map_insets",
@@ -69,6 +71,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             select::<R>,
             clear_selection::<R>,
             set_lens::<R>,
+            lenses::list_lenses::<R>,
             set_mode::<R>,
             set_theme::<R>,
             set_map_insets::<R>,

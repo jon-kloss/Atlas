@@ -113,27 +113,6 @@ html.layout-docked body {
   padding: var(--space-5) var(--space-3);
 }
 
-.rail-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-3) 0;
-  font-size: var(--text-xs);
-  color: var(--quiet-text);
-}
-
-.rail-icon {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  background: var(--hover);
-  color: var(--text);
-  font-weight: 600;
-}
-
 .inspector {
   padding: var(--space-6);
 }
