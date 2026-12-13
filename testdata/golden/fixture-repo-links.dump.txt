@@ -67,6 +67,10 @@ node ff021749008da186 Module/0 path="web/src/generated" name="generated" parent=
 node 668d2c549b436e20 File/Generated path="web/src/generated/api.ts" name="api.ts" parent=ff021749008da186 file=- lines=0-0 lang=TypeScript flags=GENERATED|NOT_PARSED hash=b310d0930b4cb523d6f32e3bac73992ed858a43dbf7edcddfd8920a9e3ef29b3
   metrics Loc=4 Bytes=108 TotalLines=4 SymbolCount=0
 edge 319fc3fe8d32d287 b11dd8540e22817a UsesType Resolved 1
+edge 319fc3fe8d32d287 d01e80355289fcc5 Imports Resolved 1
+edge d01e80355289fcc5 319fc3fe8d32d287 Imports Resolved 1
 edge d803d5ca3c9f058e b11dd8540e22817a UsesType Resolved 1
+site 319fc3fe8d32d287 3 319fc3fe8d32d287 Imports d01e80355289fcc5
 site 319fc3fe8d32d287 10 319fc3fe8d32d287 UsesType b11dd8540e22817a
 site 319fc3fe8d32d287 12 d803d5ca3c9f058e UsesType b11dd8540e22817a
+site d01e80355289fcc5 1 d01e80355289fcc5 Imports 319fc3fe8d32d287
