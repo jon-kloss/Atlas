@@ -236,7 +236,7 @@ fn symbol_prompt_giving_away_the_file_fails() {
     let d = copy("giveaway");
     edit_tasks(
         &d,
-        "It is somewhere in the globset crate.",
+        "It is somewhere in the globset district.",
         "It is in glob.rs.",
     );
     assert!(problems(&d).contains("gives away the file"));
@@ -416,4 +416,19 @@ fn cli_fails_with_a_clear_message() {
     assert!(!out.status.success());
     let e = String::from_utf8(out.stderr).unwrap();
     assert!(e.contains("needs 6 attempts"), "{e}");
+}
+
+#[test]
+fn sheet_prompt_out_of_step_with_tasks_fails() {
+    let d = copy("prompt");
+    edit_tasks(
+        &d,
+        "It is somewhere in the globset district.",
+        "It is somewhere in the globset crate.",
+    );
+    let e = problems(&d);
+    assert!(
+        e.contains("sheets/P1.md: the prompt of target ripgrep-symbol differs"),
+        "{e}"
+    );
 }

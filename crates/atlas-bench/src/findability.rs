@@ -541,6 +541,29 @@ fn check_sheets(dir: &Path, t: &Tasks, p: &mut Vec<String>) {
                         slot.participant
                     ));
                 }
+                // The printed prompts must be the ones in tasks.toml, for the
+                // sheet's sets and their substitutes.
+                for blk in &slot.order {
+                    let Some(set) = t.sets.iter().find(|s| s.id == blk.set) else {
+                        continue;
+                    };
+                    let sub = set
+                        .substitute
+                        .as_ref()
+                        .and_then(|id| t.sets.iter().find(|s| &s.id == id));
+                    for g in set
+                        .targets
+                        .iter()
+                        .chain(sub.into_iter().flat_map(|s| &s.targets))
+                    {
+                        if !text.contains(&g.prompt) {
+                            p.push(format!(
+                                "sheets/{}.md: the prompt of target {} differs from tasks.toml",
+                                slot.participant, g.id
+                            ));
+                        }
+                    }
+                }
             }
         }
     }
