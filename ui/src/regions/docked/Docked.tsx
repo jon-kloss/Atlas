@@ -30,7 +30,7 @@ import { Minimap } from "../minimap/Minimap";
 import { OpenToolPanel, RailButtons } from "../rail/ToolRail";
 import { IdentityBar, MapCorner, ToolRail } from "../Regions";
 import { StatusRegion } from "../status/StatusArea";
-import { DOCKED_SPAN, expandForClose, expandWidth, leftWidth } from "./docked";
+import { DOCKED_SPAN, expandForClose, expandWidth, leftWidth } from "./dockedSizes";
 import "../layout.css";
 import "./docked.css";
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DOCKED_SPAN, INSPECTOR_WIDTH, RAIL_WIDTH, expandForClose, expandWidth, leftWidth } from "./docked.ts";
+import { DOCKED_SPAN, INSPECTOR_WIDTH, RAIL_WIDTH, expandForClose, expandWidth, leftWidth } from "./dockedSizes.ts";
 import { maxWidth } from "../inspectorSize.ts";
 
 test("the left column widens by the tool panel while a tool is open", () => {
