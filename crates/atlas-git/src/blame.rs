@@ -33,7 +33,8 @@ pub struct BlameOptions {
     pub threads: usize,
     /// Files larger than this at `HEAD` are skipped.
     pub max_blob_bytes: u64,
-    /// A file whose blame takes longer is given up.
+    /// A file whose blame takes longer is given up. Checked at every object
+    /// read, so one long diff of two large blobs can run past it.
     pub time_limit: Duration,
 }
 
@@ -169,15 +170,20 @@ pub fn blame_files(
                         Err(Miss::Cancelled)
                     } else {
                         let deadline = Instant::now() + opts.time_limit;
-                        blame_one(
-                            repo,
-                            &r,
-                            setup,
-                            sorted[i],
-                            opts.max_blob_bytes,
-                            Some(deadline),
-                            cancel,
-                        )
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            blame_one(
+                                repo,
+                                &r,
+                                setup,
+                                sorted[i],
+                                opts.max_blob_bytes,
+                                Some(deadline),
+                                cancel,
+                            )
+                        }))
+                        .unwrap_or_else(|_| {
+                            Err(Miss::Failed(AtlasError::Git("the blame panicked".into())))
+                        })
                     };
                     if tx.send((i, result)).is_err() {
                         break;
@@ -188,6 +194,7 @@ pub fn blame_files(
                 Ok(_) => started += 1,
                 Err(e) if started == 0 => {
                     *failed_start.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.to_string());
+                    break;
                 }
                 Err(_) => break,
             }
@@ -233,7 +240,6 @@ struct Guarded<'a, T> {
     boundary: &'a HashSet<gix::ObjectId>,
     deadline: Option<Instant>,
     cancel: &'a AtomicBool,
-    reads: Cell<u32>,
     tripped: Cell<Option<bool>>,
 }
 
@@ -241,12 +247,9 @@ impl<T> Guarded<'_, T> {
     /// `Some(true)` when cancelled, `Some(false)` when out of time.
     fn check(&self) -> gix::Result<()> {
         if self.tripped.get().is_none() {
-            let n = self.reads.get().wrapping_add(1);
-            self.reads.set(n);
             if self.cancel.load(Ordering::Relaxed) {
                 self.tripped.set(Some(true));
-            } else if n % 32 == 1
-                && let Some(d) = self.deadline
+            } else if let Some(d) = self.deadline
                 && Instant::now() >= d
             {
                 self.tripped.set(Some(false));
@@ -377,7 +380,6 @@ fn blame_one(
         boundary: &setup.boundary,
         deadline,
         cancel,
-        reads: Cell::new(0),
         tripped: Cell::new(None),
     };
     let options = gix::blame::Options {

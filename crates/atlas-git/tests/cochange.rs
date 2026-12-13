@@ -164,3 +164,14 @@ fn sorted_by_path_bytes() {
         ]
     );
 }
+
+#[test]
+fn changes_to_a_deleted_file_with_a_live_name_do_not_count() {
+    let mut c: Vec<CommitInfo> = (1..=6).map(|n| commit(n, &["a", "b"])).collect();
+    for ci in &mut c {
+        // The old `a` was deleted; a new file has its name at HEAD.
+        ci.files[0].at_head = false;
+    }
+    c.push(commit(7, &["a"]));
+    assert!(cochange(&history(c), &live(&["a", "b"])).is_empty());
+}

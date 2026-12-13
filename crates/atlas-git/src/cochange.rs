@@ -50,7 +50,13 @@ pub fn cochange(history: &History, live_paths: &[RepoPath]) -> Vec<Pair> {
     let mut ids: Vec<u32> = Vec::new();
     for c in &history.commits {
         ids.clear();
-        ids.extend(c.files.iter().filter_map(|f| index.get(&f.path).copied()));
+        // A file deleted before HEAD can share a path with a live one.
+        ids.extend(
+            c.files
+                .iter()
+                .filter(|f| f.at_head)
+                .filter_map(|f| index.get(&f.path).copied()),
+        );
         ids.sort_unstable();
         ids.dedup();
         for &i in &ids {

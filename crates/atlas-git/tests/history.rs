@@ -522,3 +522,23 @@ fn no_configured_program_runs() {
     assert_eq!(b, vec![(0, 11)]);
     assert!(!marker.exists(), "a configured program ran");
 }
+
+#[test]
+fn file_limit_counts_only_files_under_the_opened_folder() {
+    need_git!();
+    let t = tempfile::tempdir().unwrap();
+    let r = init(&t.path().join("r"));
+    write(&r, "app/a.txt", "a\n");
+    for i in 0..5 {
+        write(&r, &format!("vendor/{i}.txt"), "v\n");
+    }
+    commit_as(&r, 1_000, "Ada", "add");
+    let repo = open(&r.join("app")).unwrap().unwrap();
+    let opts = HistoryOptions {
+        max_files_per_commit: 2,
+        ..HistoryOptions::default()
+    };
+    let h = walk_history(&repo, &opts, &|_| {}, &AtomicBool::new(false)).unwrap();
+    assert!(h.commits[0].lines_counted);
+    assert_eq!(h.commits[0].files, vec![stat("a.txt", 1, 0)]);
+}

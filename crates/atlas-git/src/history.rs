@@ -386,7 +386,15 @@ fn walk_repo(
                     let result = if cancel.load(Ordering::Relaxed) {
                         Err(cancelled())
                     } else {
-                        commit_stats(&r, id, parent, merge, mailmap, opts, &mut buffers)
+                        // A panic in one commit must not leave the walk
+                        // waiting for its result.
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            commit_stats(repo, &r, id, parent, merge, mailmap, opts, &mut buffers)
+                        }))
+                        .unwrap_or_else(|_| {
+                            buffers = Buffers::default();
+                            Err(AtlasError::Git("a history worker panicked".into()))
+                        })
                     };
                     if done_tx.send((seq, result)).is_err() {
                         break;
@@ -429,10 +437,20 @@ fn walk_repo(
                 slots[seq] = Some(result);
             }
             for slot in slots.drain(..) {
-                let out =
-                    slot.ok_or_else(|| AtlasError::Git("a history result went missing".into()))??;
+                let result =
+                    slot.ok_or_else(|| AtlasError::Git("a history result went missing".into()))?;
                 ctx.walked += 1;
-                apply(repo, sub, out, &mut map, &head_paths, ctx)?;
+                match result {
+                    Ok(out) => apply(repo, sub, out, &mut map, &head_paths, ctx)?,
+                    Err(AtlasError::Git(m)) if m == CANCELLED => return Err(cancelled()),
+                    // One unreadable commit (a malformed signature, a
+                    // missing tree) is left out; the history is then
+                    // incomplete.
+                    Err(e) => {
+                        tracing::warn!(error = %e, "commit skipped");
+                        ctx.out.complete = false;
+                    }
+                }
             }
             progress(ctx.walked);
         }
@@ -667,7 +685,9 @@ fn count(
 }
 
 /// One commit's time, author and file changes with line counts.
+#[allow(clippy::too_many_arguments)]
 fn commit_stats(
+    scope: &GitRepo,
     repo: &gix::Repository,
     id: gix::ObjectId,
     parent: Option<gix::ObjectId>,
@@ -776,6 +796,11 @@ fn commit_stats(
             _ => {}
         }
     }
+    // Only changes under the opened folder count, for the limit as well.
+    pending.retain(|(kind, ..)| match kind {
+        Kind::Added(p) | Kind::Modified(p) | Kind::Deleted(p) => scope.scoped(p).is_some(),
+        Kind::Renamed(from, to) => scope.scoped(from).is_some() || scope.scoped(to).is_some(),
+    });
     out.lines_counted = pending.len() <= opts.max_files_per_commit;
     for (kind, old, new) in pending {
         let (added, removed) = if out.lines_counted {
