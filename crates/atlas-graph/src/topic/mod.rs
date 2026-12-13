@@ -471,7 +471,7 @@ impl<'a> TopicSearch<'a> {
         let mut st = self
             .store
             .conn
-            .prepare_cached("SELECT id, subkind, flags FROM node WHERE kind = ?1")
+            .prepare_cached("SELECT hash, subkind, flags FROM node WHERE kind = ?1")
             .map_err(db_err)?;
         let mut rows = st.query([NodeKind::File.value()]).map_err(db_err)?;
         let mut found = Vec::new();
@@ -631,7 +631,10 @@ impl<'a> TopicSearch<'a> {
         let mut st = self
             .store
             .conn
-            .prepare_cached("SELECT kind, file FROM node WHERE id = ?1")
+            .prepare_cached(
+                "SELECT n.kind, f.hash FROM node n LEFT JOIN node f ON f.id = n.file \
+                 WHERE n.hash = ?1",
+            )
             .map_err(db_err)?;
         let mut found = Vec::new();
         let mut truncated = false;

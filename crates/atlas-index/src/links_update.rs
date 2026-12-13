@@ -81,9 +81,9 @@ use rayon::prelude::*;
 use crate::cache::{StoreCache, flush, now_secs};
 use crate::cold::WORKER_STACK;
 use crate::links::{
-    FileRow, Held, Reader, Units, has_refs, is_manifest_name, kept_for_prepare, load_rows,
-    manifest_rank, owners, read_manifests, ref_names, rows_of, stored_rows, symbols_from_parse,
-    symbols_from_rows,
+    FileRow, Held, Reader, Units, has_dangling_rows, has_refs, is_manifest_name, kept_for_prepare,
+    load_rows, manifest_rank, owners, read_manifests, ref_names, rows_of, stored_rows,
+    symbols_from_parse, symbols_from_rows,
 };
 
 /// Referrers re-resolved inside the update; more are queued for the
@@ -526,8 +526,9 @@ fn owners_of_edges_into(store: &Store, dst: NodeId, out: &mut BTreeSet<NodeId>) 
     let mut st = store
         .raw_connection()
         .prepare_cached(
-            "SELECT DISTINCT coalesce(n.file, e.src) FROM edge e \
-             LEFT JOIN node n ON n.id = e.src WHERE e.dst = ?1 AND e.kind != ?2",
+            "SELECT DISTINCT coalesce(f.hash, n.hash) FROM edge e \
+             JOIN node n ON n.id = e.src LEFT JOIN node f ON f.id = n.file \
+             WHERE e.dst = (SELECT id FROM node WHERE hash = ?1) AND e.kind != ?2",
         )
         .map_err(db)?;
     let rows = st
@@ -718,6 +719,9 @@ impl LinkState {
                 store.write(|tx| flush(tx, &entries, &hits, now_secs()))?;
             }
         }
+        // Rows of deleted nodes (a cancelled cold run can leave them) cannot
+        // be named by id: swept here (story #385).
+        store.write(|tx| tx.delete_orphans())?;
         let present: HashSet<NodeId> = files.iter().map(|f| f.id).collect();
         let mut gone = owners(store, "edge_site")?;
         gone.extend(owners(store, "ref_name")?);
@@ -1335,7 +1339,8 @@ impl Resolving<'_, '_> {
             }
             let id = st.files[idx].id;
             let (old_edges, old_sites, old_names) = stored_rows(store, id)?;
-            let same_edges = old_edges == edges && old_sites == sites;
+            let same_edges =
+                old_edges == edges && old_sites == sites && !has_dangling_rows(store, id)?;
             let same_names = old_names == names;
             if same_edges && same_names {
                 continue;
@@ -1370,7 +1375,7 @@ fn kill_rows(
         .into_iter()
         .filter(|e| !gone.contains(&e.dst))
         .collect();
-    if edges.len() == n {
+    if edges.len() == n && !has_dangling_rows(store, file)? {
         return Ok(None);
     }
     stats.killed += (n - edges.len()) as u64;

@@ -73,6 +73,7 @@ pub fn dump_graph(store: &Store, out: &mut dyn Write) -> Result<()> {
         if k == meta_key::ROOT
             || k == meta_key::ATLAS_VERSION
             || k == meta_key::TEXT_INDEX
+            || k == meta_key::ORPHANS
             || k == crate::measure::LINKS_VERSION
             || k == crate::measure::MEASURED_FOR
             || (k == crate::measure::LANDMARKS && v.is_empty())
@@ -133,22 +134,23 @@ pub fn dump_graph(store: &Store, out: &mut dyn Write) -> Result<()> {
             writeln!(out, "  metrics {}", text.join(" ")).map_err(io)?;
         }
     }
-    // Metrics of nodes that do not exist would be a bug; show them.
-    for (n, ms) in metrics {
-        let text: Vec<String> = ms.iter().map(|(k, v)| format!("{k:?}={v}")).collect();
-        writeln!(
-            out,
-            "orphan-metrics {} {}",
-            id_text(Some(n)),
-            text.join(" ")
+    // Metrics of nodes that do not exist would be a bug; show them. Their
+    // node numbers map to no id (story #385), so only the count is shown.
+    let orphans: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM metric WHERE node NOT IN (SELECT id FROM node)",
+            [],
+            |r| r.get(0),
         )
-        .map_err(io)?;
+        .map_err(|e| AtlasError::Store(e.to_string()))?;
+    if orphans > 0 {
+        writeln!(out, "orphan-metrics {orphans}").map_err(io)?;
     }
 
     let mut aliases: Vec<(RepoPath, NodeId)> = Vec::new();
     {
         let mut st = conn
-            .prepare("SELECT old_path, node FROM alias")
+            .prepare("SELECT a.old_path, n.hash FROM alias a JOIN node n ON n.id = a.node")
             .map_err(|e| AtlasError::Store(e.to_string()))?;
         let mut rows = st.query([]).map_err(|e| AtlasError::Store(e.to_string()))?;
         while let Some(r) = rows.next().map_err(|e| AtlasError::Store(e.to_string()))? {

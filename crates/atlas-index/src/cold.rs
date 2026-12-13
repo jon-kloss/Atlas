@@ -292,6 +292,7 @@ fn run(
     cancel: &AtomicBool,
 ) -> Result<IndexSummary> {
     let started = Instant::now();
+    let fresh = store.counts()?.nodes == 0;
     let threads = atlas_parse::resolve_threads(opts.threads).map_err(AtlasError::Invalid)?;
     let root = opts
         .root
@@ -602,8 +603,36 @@ fn run(
         // Housekeeping: a failure here must not fail a finished index.
         let _ = prune(store, now_secs());
     }
+    // Packed: 9 to 15% of source smaller on ripgrep, tokio and django
+    // (docs/research/index-size.md, story #385). Like the prune, a failure
+    // (no free disk for the copy) leaves a correct, larger file.
+    if !cancel.load(Ordering::Relaxed) && worth_vacuum(store, fresh) {
+        let _ = store.vacuum();
+    }
     sum.total_ms = ms(started);
     Ok(sum)
+}
+
+/// Share of free pages past which a run that was not a first build packs
+/// the file (story #385): a refresh that rewrote little leaves it alone,
+/// since a vacuum rewrites the whole file.
+pub(crate) const VACUUM_FREE_SHARE: f64 = 0.10;
+
+/// Whether to `VACUUM` at the end of a run: always after a first build
+/// into an empty store (rows written in arrival order leave pages part
+/// full), else when free pages pass [`VACUUM_FREE_SHARE`].
+pub(crate) fn worth_vacuum(store: &Store, fresh: bool) -> bool {
+    if fresh {
+        return true;
+    }
+    let pragma = |name: &str| -> i64 {
+        store
+            .raw_connection()
+            .query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))
+            .unwrap_or(0)
+    };
+    let pages = pragma("page_count");
+    pages > 0 && pragma("freelist_count") as f64 > pages as f64 * VACUUM_FREE_SHARE
 }
 
 struct Stages<'a> {
@@ -965,15 +994,24 @@ impl Stages<'_> {
         sum.text_rows += words.len();
         let (new_entries, hit_keys) = self.cache.map(StoreCache::drain).unwrap_or_default();
         let now = now_secs();
+        // Each known file's new symbols: kept with their numbers, the
+        // file's other symbols deleted once the new ones are written.
+        let mut kept: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for s in &symbols {
+            if let Some(f) = s.file {
+                kept.entry(f).or_default().push(s.id);
+            }
+        }
         store.write(|tx| {
             flush(tx, &new_entries, &hit_keys, now)?;
-            text::write(tx, &words)?;
-            for id in &clear {
-                tx.delete_symbols_of(*id)?;
-            }
+            text::forget(tx, &words)?;
             tx.delete_metrics(&clear_problems, PROBLEM_METRICS)?;
             tx.upsert_nodes(&file_rows)?;
             tx.upsert_nodes(&symbols)?;
+            for id in &clear {
+                tx.retain_symbols_of(*id, kept.get(id).map_or(&[], Vec::as_slice))?;
+            }
+            text::insert(tx, &words)?;
             tx.set_metrics(&metrics)
         })
     }

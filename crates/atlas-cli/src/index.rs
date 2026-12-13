@@ -192,6 +192,9 @@ pub fn run(args: &IndexArgs) -> ExitCode {
     } else {
         None
     };
+    // Decision 0041: the parse cache does not count toward the index
+    // budget and is reported apart (story #385).
+    let parse_cache_bytes = session.current().map(parse_cache_bytes);
     drop(session);
 
     let report = Report {
@@ -200,6 +203,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         root: &root,
         index: &index,
         index_bytes: index_bytes(&index),
+        parse_cache_bytes,
         rebuilt: reason.is_some(),
         rebuild_reason: reason.as_deref(),
         git_history: git_history.as_ref(),
@@ -326,6 +330,18 @@ fn golden(args: &IndexArgs, store: &Store, root: &Path) -> ExitCode {
         Err(e) => eprintln!("atlas: could not write {}: {e}", clean_path(&out)),
     }
     ExitCode::from(GOLDEN_MISMATCH)
+}
+
+/// Bytes of the parse cache's pages, from SQLite's `dbstat`.
+fn parse_cache_bytes(store: &Store) -> u64 {
+    store
+        .raw_connection()
+        .query_row(
+            "SELECT coalesce(sum(pgsize), 0) FROM dbstat WHERE name = 'parse_cache'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .map_or(0, |b| b.max(0) as u64)
 }
 
 /// Bytes of the link tables and their indexes, from SQLite's `dbstat`

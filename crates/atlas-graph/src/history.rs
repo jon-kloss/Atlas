@@ -53,22 +53,17 @@ impl WriteTx<'_> {
 
     /// Append history rows. Rows are not deduplicated.
     pub fn append_history(&mut self, rows: &[HistoryRow]) -> Result<()> {
-        let mut st = self
-            .tx
+        let tx = self.tx;
+        let mut st = tx
             .prepare_cached(
                 "INSERT INTO history (file, commit_time, author, added, removed) \
                  VALUES (?1,?2,?3,?4,?5)",
             )
             .map_err(db_err)?;
         for r in rows {
-            st.execute(params![
-                r.file.as_i64(),
-                r.commit_time,
-                r.author,
-                r.added,
-                r.removed
-            ])
-            .map_err(db_err)?;
+            let file = self.num(r.file, "history file")?;
+            st.execute(params![file, r.commit_time, r.author, r.added, r.removed])
+                .map_err(db_err)?;
         }
         Ok(())
     }
@@ -81,12 +76,14 @@ impl WriteTx<'_> {
 
     /// Delete the history rows of `files`.
     pub fn delete_history_of(&mut self, files: &[NodeId]) -> Result<()> {
-        let mut st = self
-            .tx
+        let tx = self.tx;
+        let mut st = tx
             .prepare_cached("DELETE FROM history WHERE file = ?1")
             .map_err(db_err)?;
         for f in files {
-            st.execute([f.as_i64()]).map_err(db_err)?;
+            if let Some(f) = self.num_opt(*f)? {
+                st.execute([f]).map_err(db_err)?;
+            }
         }
         Ok(())
     }
@@ -94,9 +91,14 @@ impl WriteTx<'_> {
     /// Replace the blame rows of `file` with `(author id, lines)`. An empty
     /// list removes them. A repeated author id adds its lines.
     pub fn replace_blame(&mut self, file: NodeId, by_author: &[(u32, u32)]) -> Result<()> {
+        let f = match self.num_opt(file)? {
+            Some(f) => f,
+            None if by_author.is_empty() => return Ok(()),
+            None => return Err(crate::write::not_stored("blame file", file)),
+        };
         self.tx
             .prepare_cached("DELETE FROM blame WHERE file = ?1")
-            .and_then(|mut s| s.execute([file.as_i64()]))
+            .and_then(|mut s| s.execute([f]))
             .map_err(db_err)?;
         let mut st = self
             .tx
@@ -106,7 +108,7 @@ impl WriteTx<'_> {
             )
             .map_err(db_err)?;
         for (a, n) in by_author {
-            st.execute(params![file.as_i64(), a, n]).map_err(db_err)?;
+            st.execute(params![f, a, n]).map_err(db_err)?;
         }
         Ok(())
     }
@@ -124,8 +126,9 @@ impl Store {
         let mut st = self
             .conn
             .prepare_cached(
-                "SELECT file, commit_time, author, added, removed FROM history \
-                 WHERE file = ?1 ORDER BY commit_time, author, added, removed",
+                "SELECT ?1, commit_time, author, added, removed FROM history \
+                 WHERE file = (SELECT id FROM node WHERE hash = ?1) \
+                 ORDER BY commit_time, author, added, removed",
             )
             .map_err(db_err)?;
         let rows = st.query_map([file.as_i64()], row_from).map_err(db_err)?;
@@ -133,19 +136,25 @@ impl Store {
     }
 
     /// Call `f` for every history row, ordered by (file, commit time,
-    /// author, added, removed) with signed file ids.
+    /// author, added, removed) with signed file ids. A row whose file is not
+    /// stored is left out. Reads every row into memory first.
     pub fn for_each_history(&self, mut f: impl FnMut(HistoryRow)) -> Result<()> {
         let mut st = self
             .conn
             .prepare(
-                "SELECT file, commit_time, author, added, removed FROM history \
-                 ORDER BY file, commit_time, author, added, removed",
+                "SELECT n.hash, h.commit_time, h.author, h.added, h.removed FROM history h \
+                 JOIN node n ON n.id = h.file",
             )
             .map_err(db_err)?;
-        let mut rows = st.query([]).map_err(db_err)?;
-        while let Some(r) = rows.next().map_err(db_err)? {
-            f(row_from(r).map_err(db_err)?);
-        }
+        let mut out: Vec<HistoryRow> = st
+            .query_map([], row_from)
+            .map_err(db_err)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db_err)?;
+        out.sort_unstable_by_key(|r| {
+            (r.file.as_i64(), r.commit_time, r.author, r.added, r.removed)
+        });
+        out.into_iter().for_each(&mut f);
         Ok(())
     }
 
@@ -179,7 +188,10 @@ impl Store {
     pub fn blame_of(&self, file: NodeId) -> Result<Vec<(u32, u32)>> {
         let mut st = self
             .conn
-            .prepare_cached("SELECT author, lines FROM blame WHERE file = ?1 ORDER BY author")
+            .prepare_cached(
+                "SELECT author, lines FROM blame \
+                 WHERE file = (SELECT id FROM node WHERE hash = ?1) ORDER BY author",
+            )
             .map_err(db_err)?;
         let rows = st
             .query_map([file.as_i64()], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -191,7 +203,9 @@ impl Store {
     pub fn blamed_files(&self) -> Result<Vec<NodeId>> {
         let mut st = self
             .conn
-            .prepare_cached("SELECT DISTINCT file FROM blame ORDER BY file")
+            .prepare_cached(
+                "SELECT DISTINCT n.hash FROM blame b JOIN node n ON n.id = b.file ORDER BY n.hash",
+            )
             .map_err(db_err)?;
         let rows = st.query_map([], |r| r.get::<_, i64>(0)).map_err(db_err)?;
         rows.map(|r| r.map(NodeId::from_i64).map_err(db_err))
@@ -207,8 +221,9 @@ impl Store {
         let mut st = self
             .conn
             .prepare_cached(
-                "SELECT file, count(*), sum(added) + sum(removed) FROM history \
-                 WHERE commit_time >= ?1 GROUP BY file ORDER BY file",
+                "SELECT n.hash, h.c, h.l FROM (SELECT file, count(*) AS c, \
+                 sum(added) + sum(removed) AS l FROM history WHERE commit_time >= ?1 \
+                 GROUP BY file) h JOIN node n ON n.id = h.file ORDER BY n.hash",
             )
             .map_err(db_err)?;
         let rows = st

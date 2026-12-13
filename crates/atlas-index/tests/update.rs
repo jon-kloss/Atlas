@@ -184,7 +184,10 @@ fn full_dump(st: &Store) -> String {
             .collect();
         let mut q = st
             .raw_connection()
-            .prepare("SELECT name, file FROM ref_name ORDER BY name, file")
+            .prepare(
+                "SELECT r.name, coalesce(n.hash, -1) FROM ref_name r \
+                 LEFT JOIN node n ON n.id = r.file ORDER BY r.name, n.hash",
+            )
             .unwrap();
         let rows = q
             .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))

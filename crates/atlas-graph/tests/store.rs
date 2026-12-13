@@ -48,6 +48,7 @@ fn expected_schema() -> Vec<(&'static str, Vec<&'static str>)> {
             "node",
             vec![
                 "id",
+                "hash",
                 "parent",
                 "kind",
                 "subkind",
@@ -79,7 +80,6 @@ fn expected_schema() -> Vec<(&'static str, Vec<&'static str>)> {
         ("ref_name", vec!["name", "file"]),
         ("summary", vec!["node", "depth", "content_hash", "body"]),
         ("text_index", vec!["ident", "comment", "string"]),
-        ("text_row", vec!["id", "node"]),
         ("visit", vec!["node", "first_seen"]),
     ]
 }
@@ -226,8 +226,10 @@ fn upsert_replaces_and_delete_cascades() {
     let sym = row(2, NodeKind::Symbol, "a.rs", Some(1));
     let mut child = row(3, NodeKind::File, "b.rs", None);
     child.parent = Some(NodeId(9));
+    let module = row(9, NodeKind::Module, "", None);
     s.write(|tx| {
-        tx.upsert_nodes(&[file.clone(), sym.clone(), child.clone()])?;
+        // The child comes before its parent: a parent may come later.
+        tx.upsert_nodes(&[file.clone(), sym.clone(), child.clone(), module])?;
         tx.set_metrics(&[
             (NodeId(1), MetricKey::Loc, 10.0),
             (NodeId(2), MetricKey::Loc, 4.0),
@@ -247,13 +249,88 @@ fn upsert_replaces_and_delete_cascades() {
         Some("abc")
     );
     assert_eq!(s.children(NodeId(9)).unwrap(), vec![child]);
+    // The symbol's path is its file's: not stored, read from the file.
+    assert_eq!(s.node(NodeId(2)).unwrap().unwrap(), sym);
+    let own: Option<String> = s
+        .raw_connection()
+        .query_row("SELECT path FROM node WHERE hash = 2", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(own, None);
+    assert_eq!(
+        s.node_by_path(&p("a.rs"), NodeKind::Symbol).unwrap(),
+        Some(sym)
+    );
     s.write(|tx| tx.delete_symbols_of(NodeId(1))).unwrap();
     assert!(s.node(NodeId(2)).unwrap().is_none());
     assert!(s.node(NodeId(1)).unwrap().is_some());
     assert_eq!(s.metrics(MetricKey::Loc).unwrap(), vec![(NodeId(1), 10.0)]);
     s.write(|tx| tx.delete_nodes(&[NodeId(1)])).unwrap();
     let c = s.counts().unwrap();
-    assert_eq!((c.nodes, c.metrics, c.aliases), (1, 0, 1));
+    assert_eq!((c.nodes, c.metrics, c.aliases), (2, 0, 1));
+    // The alias row stays (its writer owns it) but names no stored node.
+    assert_eq!(s.alias(&p("old.rs")).unwrap(), None);
+}
+
+fn number(s: &Store, id: u64) -> Option<i64> {
+    s.raw_connection()
+        .query_row("SELECT id FROM node WHERE hash = ?1", [id as i64], |r| {
+            r.get(0)
+        })
+        .ok()
+}
+
+/// Story #385: a node keeps its number when written again, a deleted
+/// number is never given to another node, and rows that name a node the
+/// store does not hold are refused.
+#[test]
+fn node_numbers_are_kept_and_never_reused() {
+    let mut s = Store::in_memory().unwrap();
+    let a = row(10, NodeKind::File, "a.rs", None);
+    let b = row(11, NodeKind::File, "b.rs", None);
+    s.write(|tx| tx.upsert_nodes(&[a.clone(), b.clone()]))
+        .unwrap();
+    assert_eq!((number(&s, 10), number(&s, 11)), (Some(1), Some(2)));
+    let mut a2 = a.clone();
+    a2.name = "renamed".into();
+    s.write(|tx| tx.upsert_nodes(&[a2.clone()])).unwrap();
+    assert_eq!(number(&s, 10), Some(1));
+    assert_eq!(s.node(NodeId(10)).unwrap().unwrap(), a2);
+    // Deleting the highest number and adding a node gives a new number.
+    s.write(|tx| tx.delete_nodes(&[NodeId(11)])).unwrap();
+    s.write(|tx| tx.upsert_nodes(&[row(12, NodeKind::File, "c.rs", None)]))
+        .unwrap();
+    assert_eq!(number(&s, 12), Some(3));
+    s.write(|tx| tx.upsert_nodes(&[b])).unwrap();
+    assert_eq!(number(&s, 11), Some(4));
+    // Rows naming a node that is not stored are refused, and nothing of
+    // the transaction stays.
+    let e = s.write(|tx| {
+        tx.set_metrics(&[(NodeId(10), MetricKey::Loc, 1.0)])?;
+        tx.set_metrics(&[(NodeId(99), MetricKey::Loc, 1.0)])
+    });
+    assert!(e.is_err());
+    assert!(s.metrics(MetricKey::Loc).unwrap().is_empty());
+    assert!(
+        s.write(|tx| tx.add_aliases(&[(p("x.rs"), NodeId(99))]))
+            .is_err()
+    );
+    // Symbols kept by `retain_symbols_of` keep their numbers; the rest go.
+    let mut s1 = row(20, NodeKind::Symbol, "a.rs", Some(10));
+    s1.parent = Some(NodeId(10));
+    let s2 = row(21, NodeKind::Symbol, "a.rs", Some(10));
+    s.write(|tx| {
+        tx.upsert_nodes(&[s1.clone(), s2])?;
+        tx.set_metrics(&[(NodeId(20), MetricKey::Loc, 3.0)])
+    })
+    .unwrap();
+    let n20 = number(&s, 20);
+    s.write(|tx| tx.retain_symbols_of(NodeId(10), &[NodeId(20)]))
+        .unwrap();
+    assert_eq!(number(&s, 20), n20);
+    assert_eq!(number(&s, 21), None);
+    assert_eq!(s.symbols_of(NodeId(10)).unwrap(), vec![s1]);
+    // Metrics of every symbol of the file go, as with a delete.
+    assert!(s.metrics(MetricKey::Loc).unwrap().is_empty());
 }
 
 #[test]
