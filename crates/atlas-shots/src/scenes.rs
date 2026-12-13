@@ -13,8 +13,8 @@ use atlas_render::{
     RenderError, RenderQuality, RenderTarget, Renderer, RendererOptions, ThemeId,
 };
 use atlas_scene::{
-    LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage, SceneWorker, Shape,
-    WorkerConfig, ZoomLevel, synthetic_input, synthetic_unit_count,
+    LabelStats, LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage, SceneWorker,
+    Shape, WorkerConfig, ZoomLevel, synthetic_input, synthetic_unit_count,
 };
 use glam::DVec2;
 
@@ -528,6 +528,8 @@ pub struct Shot {
     /// The last frame's statistics.
     pub stats: MapFrameStats,
     pub zoom: Option<ZoomLevel>,
+    /// The last frame's label placement.
+    pub labels: LabelStats,
 }
 
 const DIST_WHOLE: f64 = 0.8;
@@ -578,7 +580,7 @@ impl Shot {
         let s = &self.stats.selection;
         format!(
             "zoom level {}; {} instances ({} buildings, {} module, {} district and {} region blocks), \
-             {} plates, {} draw calls, {} glyphs, {} fades",
+             {} plates, {} draw calls, {} glyphs, {} fades, {} of {} label candidates tried",
             self.zoom.map_or("none", ZoomLevel::name),
             r.instances,
             s.buildings,
@@ -588,7 +590,9 @@ impl Shot {
             r.plate_instances,
             r.draw_calls,
             r.glyphs,
-            s.fades
+            s.fades,
+            self.labels.tried,
+            self.labels.candidates
         )
     }
 }
@@ -806,6 +810,10 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
         if scene.labels {
             // The label pass (#111) with made-up names.
             map.set_label_source(Some(Box::new(atlas_scene::SyntheticLabels)));
+            // Every candidate is tried however slow the machine: with the
+            // 0.5 ms frame clock, a stall on a loaded CI runner cut
+            // path-0600 off after 8 of its 20 candidates (#286).
+            map.set_label_steps(Some(u32::MAX));
         }
         // Motion stays on only for the scenes that show a transition.
         map.animations_mut()
@@ -817,6 +825,7 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
         map.renderer_mut().set_quality(scene.rung.limit(QUALITY));
         let (_, stats) = draw_scene(&mut map, &mut built.worker, &source, &scene)?;
         let zoom = map.zoom_level();
+        let labels = map.label_stats();
         let rgba = map
             .renderer()
             .read_pixels()
@@ -826,6 +835,7 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
             image: Image::from_rgba(SIZE.0, SIZE.1, &rgba),
             stats,
             zoom,
+            labels,
         });
         renderer = map.into_renderer();
     }

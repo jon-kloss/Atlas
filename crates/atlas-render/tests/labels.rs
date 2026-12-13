@@ -462,6 +462,75 @@ fn labels_draw_on_both_quality_paths() {
     }
 }
 
+/// [`SyntheticLabels`] that takes 200 µs per label text: a machine too
+/// slow, or too loaded, for the 0.5 ms placement budget.
+struct SlowLabels;
+
+impl atlas_scene::LabelSource for SlowLabels {
+    fn id(&self, kind: LabelKind, index: u32) -> u64 {
+        SyntheticLabels.id(kind, index)
+    }
+    fn text(&self, target: atlas_scene::LabelTarget, out: &mut String) {
+        std::thread::sleep(std::time::Duration::from_micros(200));
+        SyntheticLabels.text(target, out);
+    }
+    fn floors(&self, file: u32, out: &mut Vec<atlas_scene::Floor>) {
+        SyntheticLabels.floors(file, out);
+    }
+}
+
+/// A slow frame cuts placement off under the clock budget; with a step
+/// budget every candidate is tried and the labels are those of a fast
+/// machine, so screenshots do not depend on the runner's load (#286).
+#[test]
+fn a_step_budget_places_the_same_labels_however_slow_the_frame() {
+    let _gpu = common::gpu_lock();
+    let Some(renderer) = renderer_or_skip() else {
+        return;
+    };
+    let built = synthetic_scene(100_000, 3);
+    let mut map = MapRenderer::new(renderer);
+    for b in &built.batches {
+        map.apply(b, 0.0).unwrap();
+    }
+    // Frame 600 of the scripted path, as the path-0600 screenshot.
+    let cam = camera(&poses(built.extent, DEFAULT_FRAMES)[600]);
+    map.animations_mut().set_reduced_motion(true);
+    // Settle the zoom level first, as the screenshots do.
+    for i in 0..5 {
+        map.frame(&cam, f64::from(i) * 1000.0);
+    }
+    let place = |map: &mut MapRenderer, source: Box<dyn atlas_scene::LabelSource + Send>| {
+        // A fresh source each time: nothing kept from the run before.
+        map.set_label_source(Some(source));
+        map.frame(&cam, 5000.0);
+        let keys: Vec<_> = map.labels().iter().map(|l| l.key).collect();
+        (map.label_stats(), keys)
+    };
+
+    // The clock budget (the app's): the slow source is cut off.
+    let (clock, clock_keys) = place(&mut map, Box::new(SlowLabels));
+    assert!(clock.cut_off, "{clock:?}");
+    assert!(
+        clock.candidates > atlas_scene::labels::MIN_TRIES as u32,
+        "too few candidates to show a cut-off: {clock:?}"
+    );
+
+    // The step budget: nothing cut off, and the slow source places what
+    // the fast one does.
+    map.set_label_steps(Some(u32::MAX));
+    let (fast, fast_keys) = place(&mut map, Box::new(SyntheticLabels));
+    let (slow, slow_keys) = place(&mut map, Box::new(SlowLabels));
+    assert!(!fast.cut_off && !slow.cut_off, "{fast:?} {slow:?}");
+    assert_eq!(slow_keys, fast_keys);
+    assert!(slow_keys.len() > clock_keys.len(), "{slow:?} {clock:?}");
+
+    // Back to the clock.
+    map.set_label_steps(None);
+    let (again, _) = place(&mut map, Box::new(SlowLabels));
+    assert!(again.cut_off, "{again:?}");
+}
+
 /// Floor labels sit on the facade floors the map draws (#107): they show
 /// only in frames that draw floors.
 #[test]
