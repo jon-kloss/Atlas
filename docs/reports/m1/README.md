@@ -116,7 +116,7 @@ Only the part between the `gate:begin` and `gate:end` markers is rewritten; the 
 | --- | --- | --- |
 | Layout determinism | `<label>-layout-determinism-<repo>.json`, one per repository ripgrep, tokio, excalidraw, django, bevy, from the M1 Mac (`m1-mac`) | `docs/reports/m1/layout-determinism-run.md` |
 | Layout stability | `<label>-layout-replay-<repo>-500.json`, one per repository, 500 commits, window 100 | `docs/reports/m1/layout-replay.md` |
-| Findability, 3D | `findability/results/P1.toml` to `P5.toml` | `docs/reports/m1/findability/README.md` |
+| Findability, 3D | `findability/results/P1.toml` (required, decision 0042); `P2.toml` to `P5.toml` are shown, not required | `docs/reports/m1/findability/README.md` |
 | Information only | findability 2D (same files), determinism reports from other hosts, and any other report in the folder | the same commands |
 
 `hosts.toml` maps host labels to roles. A determinism report counts only from a macOS arm64 host whose label has role `m1-reference`. Reports from the cloud container are shown as "not counted". Replay reports count from any host (a replay is not a timing); the host label is printed beside each row.
@@ -125,5 +125,5 @@ Only the part between the `gate:begin` and `gate:end` markers is rewritten; the 
 
 - **Determinism:** pass when the Mac has a report for each of the five repositories and every one has two runs with equal lock hashes and `lock_identical` true. One run, or hashes and flag that disagree, is not valid. Different hashes fail. A cross-system hash comparison is shown when two systems have the same repository commit; a difference is shown, never failed (SDD 5.1).
 - **Stability:** per repository, the worst window of 100 commits over at least 500 commits. Judged on the counts (`moved * 100 < 2 * plots`), so 1.99% passes and 2.00% fails; the percentage is cut, not rounded. Fewer than 500 commits, a window other than 100, or a report whose counts and `gate_windows_over_budget` disagree is not valid.
-- **Findability:** each participant's row passes with 3 of 3 targets found in 3D within the limit (decision 0028). The total passes with 15 of 15. A participant file that fails `atlas-bench findability check` makes its row, and the total, not valid, with the file named. A missing participant is missing. 2D is information.
+- **Findability:** the single required row, P1, passes with 3 of 3 targets found in 3D within the limit and fails with fewer (decisions 0028 and 0042). A P1 file that fails `atlas-bench findability check`, or a kit problem, makes the row not valid, with the file named. No P1 is missing. P2 to P5 and 2D are information; an invalid extra file is a warning. The page notes that the SDD 24 risk "3D is harder to read than 2D" stays open on one participant; five participants are tested at M3.
 - **Places:** Windows x64 is deferred (decision 0024); Linux desktop and Intel laptop are accepted gaps (decision 0017). None is a pass.
