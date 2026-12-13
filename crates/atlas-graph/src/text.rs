@@ -121,13 +121,37 @@ pub struct Term {
     pub parts: Vec<String>,
     /// The word (and its last part) is a prefix.
     pub prefix: bool,
+    /// For a prefix, the indexed words it stands for (the most frequent
+    /// [`MAX_PREFIX_WORDS`]), of the word and of its last part; empty
+    /// until the store fills them, and then FTS5's own `*` is used.
+    pub word_alts: Vec<String>,
+    pub last_alts: Vec<String>,
+}
+
+/// Words a prefix stands for at most: FTS5 expands a prefix by scanning
+/// every word that has it, in each of the per-column queries of a search
+/// (linux: up to 117 ms for `driver pro`), so a prefix is expanded once
+/// from the vocabulary to its most frequent words instead. Eight, not 32:
+/// typed-prefix queries on linux p95 32 ms against 41 ms (story #315).
+pub const MAX_PREFIX_WORDS: usize = 8;
+
+fn piece(word: &str, alts: &[String], prefix: bool) -> String {
+    match (prefix, alts.len()) {
+        (false, _) => quote(word),
+        (true, 0) => format!("{} *", quote(word)),
+        (true, 1) => quote(&alts[0]),
+        (true, _) => {
+            let a: Vec<String> = alts.iter().map(|w| quote(w)).collect();
+            format!("({})", a.join(" OR "))
+        }
+    }
 }
 
 impl Term {
     fn expression(&self) -> String {
-        let star = if self.prefix { " *" } else { "" };
+        let whole = piece(&self.word, &self.word_alts, self.prefix);
         if self.parts.is_empty() {
-            format!("{}{star}", quote(&self.word))
+            whole
         } else {
             let last = self.parts.len() - 1;
             let parts: Vec<String> = self
@@ -136,13 +160,13 @@ impl Term {
                 .enumerate()
                 .map(|(i, p)| {
                     if i == last {
-                        format!("{}{star}", quote(p))
+                        piece(p, &self.last_alts, self.prefix)
                     } else {
                         quote(p)
                     }
                 })
                 .collect();
-            format!("({}{star} OR ({}))", quote(&self.word), parts.join(" AND "))
+            format!("({whole} OR ({}))", parts.join(" AND "))
         }
     }
 }
@@ -205,6 +229,8 @@ pub fn terms(text: &str, prefix_last: bool) -> Option<Vec<Term>> {
             word,
             parts,
             prefix,
+            word_alts: Vec::new(),
+            last_alts: Vec::new(),
         });
         if out.len() == MAX_QUERY_WORDS {
             break;
@@ -382,6 +408,26 @@ impl Store {
         Ok(out)
     }
 
+    /// The most frequent indexed words starting with `prefix`, at most
+    /// [`MAX_PREFIX_WORDS`], most rows first.
+    fn completions(&self, prefix: &str) -> Result<Vec<String>> {
+        let mut st = self
+            .conn
+            .prepare_cached(
+                "SELECT term FROM temp.atlas_text_vocab WHERE term >= ?1 AND term <= ?2 \
+                 GROUP BY term ORDER BY sum(doc) DESC, term LIMIT ?3",
+            )
+            .map_err(db_err)?;
+        let high = format!("{prefix}\u{10FFFF}");
+        let rows = st
+            .query_map(
+                rusqlite::params![prefix, high, MAX_PREFIX_WORDS as i64],
+                |r| r.get::<_, String>(0),
+            )
+            .map_err(db_err)?;
+        rows.map(|r| r.map_err(db_err)).collect()
+    }
+
     /// Whether FTS5 accepts `expr`. A word Rust calls alphanumeric that
     /// `unicode61` splits (some combining marks) would turn into a phrase,
     /// which `detail=column` refuses.
@@ -430,6 +476,12 @@ impl Store {
             return Ok(Vec::new());
         }
         self.vocab_ready()?;
+        for t in terms.iter_mut().filter(|t| t.prefix) {
+            t.word_alts = self.completions(&t.word)?;
+            if let Some(p) = t.parts.last() {
+                t.last_alts = self.completions(p)?;
+            }
+        }
         let all = match_expression(&terms, columns, q.any);
 
         let mut cands: HashMap<i64, Cand> = HashMap::new();
