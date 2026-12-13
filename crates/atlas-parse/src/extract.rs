@@ -24,7 +24,9 @@ use crate::{FileParse, ParseOutput, ParseProblem, Span, Symbol, ThreadCtx};
 /// parsed and `outcome.error_nodes`.
 ///
 /// With [`ThreadCtx::refs`] on, the file's imports and references are
-/// extracted too, under the same deadline ([`FileParse::refs`]).
+/// extracted too, under the same deadline ([`FileParse::refs`]). When only
+/// they run past it, the symbols are kept, the references are empty and the
+/// file is marked timed out (so it is not cached).
 pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FileParse {
     let queries = ctx.queries;
     let Some(ex) = queries.get(lang).and_then(|s| s.extract.as_ref()) else {
@@ -100,26 +102,22 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         };
     };
     let mut found = crate::refs::Found::default();
+    let mut refs_timed_out = false;
     if ctx.refs {
-        let Some(f) = crate::refs::extract_refs(
+        match crate::refs::extract_refs(
             &mut ctx.cursor,
             ex,
             tree.root_node(),
             bytes,
             &symbols,
             deadline,
-        ) else {
-            // References ran past the deadline: report the file as timed
-            // out, as for symbols, so it is not cached half done.
-            outcome.timed_out = true;
-            return FileParse {
-                problem: Some(ParseProblem::TimedOut),
-                outcome,
-                lines: count_lines_plain(bytes),
-                ..FileParse::default()
-            };
-        };
-        found = f;
+        ) {
+            Some(f) => found = f,
+            // References ran past the deadline: keep the symbols, return
+            // no references, and mark the file timed out so it is not
+            // cached half done.
+            None => refs_timed_out = true,
+        }
     }
     let has_test_marker = file.has_test_marker;
     let comment_ids = queries.get(lang).map_or(&[][..], |s| &s.comment_ids[..]);
@@ -129,7 +127,12 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         LineCounts::default()
     };
     outcome.symbols = u32::try_from(symbols.len()).unwrap_or(u32::MAX);
-    let problem = syntax_errors(&tree, deadline);
+    let problem = if refs_timed_out {
+        outcome.timed_out = true;
+        Some(ParseProblem::TimedOut)
+    } else {
+        syntax_errors(&tree, deadline)
+    };
     FileParse {
         symbols,
         problem,

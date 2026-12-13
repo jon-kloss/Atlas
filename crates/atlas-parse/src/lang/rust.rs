@@ -17,10 +17,11 @@
 //! - Imports: one per leaf of a `use` tree, with the path before the leaf in
 //!   `module` (`use a::{b, c::d as e}` gives `a` with `b` and `a::c` with
 //!   `d as e`); `self` in a list imports the module itself (`use a::b::{self}`
-//!   is `a` with `b`); `*` is `Glob` with no names. A `use` with any
-//!   visibility (`pub use`, `pub(crate) use`) is `ReExport`, a glob one too,
-//!   with no names. `mod m;` is `ModDecl` with module `m`; `extern crate x as
-//!   y;` is `Named`, `x` as `y`, with an empty module. Paths lose their
+//!   is `a` with `b`); `*` is `Glob` with no names. A `use` visible beyond
+//!   its module (`pub`, `pub(crate)`, `pub(super)`, not `pub(self)`) is
+//!   `ReExport`, a glob one too, with no names. `mod m;` is `ModDecl` with
+//!   module `m`; `extern crate x as y;` is `Named` (`ReExport` when visible
+//!   as above), `x` as `y`, with an empty module. Paths lose their
 //!   whitespace.
 //! - Calls: the last segment of the function path or the method name; the
 //!   qualifier is the path (`a::b`) or the receiver (`self.x`) as written.
@@ -41,7 +42,7 @@ use atlas_core::{Import, ImportForm, ImportedName, Lang, RefKind};
 use tree_sitter::Node;
 
 use super::{
-    FileState, LangSpec, RawImport, RefMatch, RefState, ScopeName, qualifier_text, text,
+    FileState, Generics, LangSpec, RawImport, RefMatch, RefState, ScopeName, qualifier_text, text,
     text_one_line,
 };
 use crate::{Span, Symbol};
@@ -137,27 +138,59 @@ fn keep_bare_type(n: Node<'_>, src: &[u8], state: &mut RefState) -> bool {
         return false;
     }
     if let Some(p) = n.parent() {
-        if p.kind() == "scoped_type_identifier" {
+        if p.kind() == "scoped_type_identifier" && p.child_by_field_name("name") == Some(n) {
             return false;
         }
         if TYPE_DEFINITIONS.contains(&p.kind()) && p.child_by_field_name("name") == Some(n) {
             return false;
         }
     }
-    let mut up = n.parent();
-    while let Some(p) = up {
-        if let Some(params) = p.child_by_field_name("type_parameters") {
-            let names = state
-                .names_memo
-                .entry(params.id())
-                .or_insert_with(|| generic_names(params, src));
-            if names.iter().any(|g| g.as_bytes() == name) {
-                return false;
+    // `Node::parent` searches down from the root, so walking up from every
+    // type would cost depth squared: the file's generic parameters are
+    // gathered once instead, and only a name some item declares is checked
+    // against the items that hold this node.
+    let g = state.generics.get_or_insert_with(|| generics(n, src));
+    let Ok(name) = std::str::from_utf8(name) else {
+        return true;
+    };
+    if !g.names.contains(name) {
+        return true;
+    }
+    let at = n.start_byte();
+    !g.owners
+        .iter()
+        .any(|(s, e, names)| (*s..*e).contains(&at) && names.iter().any(|x| x == name))
+}
+
+/// Every generic parameter list in the file that holds `n`, by one walk.
+fn generics(n: Node<'_>, src: &[u8]) -> Generics {
+    let mut root = n;
+    while let Some(p) = root.parent() {
+        root = p;
+    }
+    let mut g = Generics::default();
+    let mut c = root.walk();
+    'walk: loop {
+        if c.field_name() == Some("type_parameters") {
+            let params = c.node();
+            let names = generic_names(params, src);
+            if !names.is_empty()
+                && let Some(owner) = params.parent()
+            {
+                g.names.extend(names.iter().cloned());
+                g.owners.push((owner.start_byte(), owner.end_byte(), names));
             }
         }
-        up = p.parent();
+        if c.goto_first_child() {
+            continue;
+        }
+        while !c.goto_next_sibling() {
+            if !c.goto_parent() {
+                break 'walk;
+            }
+        }
     }
-    true
+    g
 }
 
 /// The type parameter names a `type_parameters` node declares.
@@ -207,14 +240,16 @@ fn imports(node: Node<'_>, src: &[u8], out: &mut Vec<RawImport>) {
                     name: path_text(n, src),
                     alias: node.child_by_field_name("alias").map(|a| path_text(a, src)),
                 }];
-                push(out, n, String::new(), ImportForm::Named, names);
+                let form = if exported(node, src) {
+                    ImportForm::ReExport
+                } else {
+                    ImportForm::Named
+                };
+                push(out, n, String::new(), form, names);
             }
         }
         "use_declaration" => {
-            let mut c = node.walk();
-            let re_export = node
-                .children(&mut c)
-                .any(|n| n.kind() == "visibility_modifier");
+            let re_export = exported(node, src);
             if let Some(arg) = node.child_by_field_name("argument") {
                 use_tree(arg, "", re_export, src, out);
             }
@@ -241,6 +276,15 @@ fn push(
             line: u32::try_from(at.start_position().row + 1).unwrap_or(u32::MAX),
         },
     });
+}
+
+/// A `use` or `extern crate` visible beyond its own module: any
+/// visibility but `pub(self)` and `pub(in self)`.
+fn exported(item: Node<'_>, src: &[u8]) -> bool {
+    let mut c = item.walk();
+    item.children(&mut c)
+        .filter(|n| n.kind() == "visibility_modifier")
+        .any(|n| !matches!(path_text(n, src).as_str(), "pub(self)" | "pub(inself)"))
 }
 
 /// A path as written, without whitespace (`a :: b` is `a::b`).

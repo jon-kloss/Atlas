@@ -282,3 +282,44 @@ fn timeout_returns_no_references() {
     assert!(fp.refs.refs.is_empty() && fp.refs.imports.is_empty());
     assert!(!fp.cacheable());
 }
+
+#[test]
+fn re_export_needs_a_visibility_beyond_the_module() {
+    use ImportForm::*;
+    let src = b"pub(self) use a::b;\npub(in self) use a::c;\npub(super) use a::d;\npub extern crate e;\nextern crate f;\n";
+    let forms: Vec<ImportForm> = extract(src, true)
+        .refs
+        .imports
+        .iter()
+        .map(|i| i.form)
+        .collect();
+    assert_eq!(forms, [Named, Named, ReExport, ReExport, Named]);
+}
+
+#[test]
+fn qualifiers_keep_a_space_between_words_across_lines() {
+    let src = b"fn f() {\n    (x as\n        Foo).bar();\n    a\n        .b()\n        .c();\n}\n";
+    let fp = extract(src, true);
+    let q: Vec<(&str, &str)> = fp
+        .refs
+        .refs
+        .iter()
+        .filter(|r| r.kind == RefKind::Call)
+        .map(|r| (r.name.as_str(), r.qualifier.as_str()))
+        .collect();
+    assert_eq!(q, [("bar", "(x as Foo)"), ("b", "a"), ("c", "a.b()")]);
+}
+
+#[test]
+fn generic_parameters_are_scoped_to_their_item() {
+    // `T` is a parameter inside `f` only; the struct `T` use in `g` is kept.
+    let src = b"fn f<T>(x: T) {}\nfn g(x: T) { fn h<U>(y: U, z: T) {} }\n";
+    let fp = extract(src, true);
+    let ts: Vec<(&str, u32)> = fp
+        .refs
+        .refs
+        .iter()
+        .map(|r| (r.name.as_str(), r.line))
+        .collect();
+    assert_eq!(ts, [("T", 2), ("T", 2)]);
+}

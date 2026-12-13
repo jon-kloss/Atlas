@@ -63,6 +63,10 @@ fn refs_cost_on_test_repos() {
             .collect();
         let mut per_file: Vec<usize> = rust.iter().map(|f| f.refs.refs.len()).collect();
         per_file.sort_unstable();
+        if per_file.is_empty() {
+            println!("{name}: no Rust files");
+            continue;
+        }
         let at = |p: f64| per_file[((per_file.len() - 1) as f64 * p).round() as usize];
         let refs: usize = per_file.iter().sum();
         let imports: usize = rust.iter().map(|f| f.refs.imports.len()).sum();

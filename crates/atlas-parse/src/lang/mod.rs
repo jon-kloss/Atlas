@@ -156,9 +156,17 @@ pub struct RefMatch<'t> {
 /// What [`LangSpec::refine`] keeps across the references of one file.
 #[derive(Default)]
 pub struct RefState {
-    /// Per-file answers about item nodes, keyed by node id (the generic
-    /// parameter names an item declares, for Rust).
-    pub(crate) names_memo: HashMap<usize, Vec<String>>,
+    /// The generic parameters a file declares, gathered once per file on
+    /// first use (Rust).
+    pub(crate) generics: Option<Generics>,
+}
+
+/// Every generic parameter list of a file: the names, and for each list the
+/// byte range of the item it belongs to.
+#[derive(Default)]
+pub(crate) struct Generics {
+    pub names: std::collections::HashSet<String>,
+    pub owners: Vec<(usize, usize, Vec<String>)>,
 }
 
 /// Default [`LangSpec::refine`]: keep every match, qualifier as written.
@@ -173,8 +181,9 @@ pub fn plain_refine(m: &RefMatch<'_>, src: &[u8], _state: &mut RefState) -> Opti
 pub fn no_imports(_node: Node<'_>, _src: &[u8], _out: &mut Vec<RawImport>) {}
 
 /// The text of a qualifier node as written, on one line: whitespace that
-/// holds a line break is dropped (`a\n    .b` is `a.b`), other whitespace
-/// runs become one space. Reads no more of the node than the qualifier cap
+/// holds a line break next to a joining token (`.`, `::`, brackets, `?`,
+/// `,`) is dropped (`a\n    .b` is `a.b`); other whitespace runs become one
+/// space. Reads no more of the node than the qualifier cap
 /// can keep.
 pub(crate) fn qualifier_text(node: Node<'_>, src: &[u8]) -> String {
     let raw = &src[node.byte_range()];
@@ -190,7 +199,17 @@ pub(crate) fn qualifier_text(node: Node<'_>, src: &[u8]) -> String {
             while i < raw.len() && raw[i].is_ascii_whitespace() {
                 i += 1;
             }
-            if !raw[start..i].contains(&b'\n') {
+            // A line break before or after a joining token (`.`, `::`,
+            // brackets) is dropped: `a\n    .b` is `a.b`. Anything else
+            // becomes one space, so `x as\n Foo` stays `x as Foo`.
+            let prev = out.last().copied();
+            let next = raw.get(i).copied();
+            let joins = matches!(prev, Some(b'.' | b':' | b'(' | b'<' | b'[' | b'{'))
+                || matches!(
+                    next,
+                    Some(b'.' | b':' | b')' | b'>' | b']' | b'}' | b'?' | b',')
+                );
+            if !(raw[start..i].contains(&b'\n') && joins) && prev.is_some() && next.is_some() {
                 out.push(b' ');
             }
             continue;
