@@ -444,6 +444,9 @@ name = "atlas-resolve"
 version = "0.0.0"
 dependencies = [
  "atlas-core",
+ "atlas-parse",
+ "atlas-walk",
+ "toml",
 ]
 
 [[package]]

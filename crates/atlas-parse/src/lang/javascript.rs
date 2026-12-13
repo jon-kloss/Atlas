@@ -16,11 +16,39 @@
 //! - `doc` is the JSDoc comment (`/** */`) directly before the definition.
 //! - Overload signatures are dropped when an implementation of the same name
 //!   follows them; interface method signatures are all kept, with ordinals.
+//!
+//! References (`queries/javascript/refs.scm`, `queries/typescript/refs.scm`).
+//! Imports, one record per kind of binding in a statement, `module` exactly
+//! as written without its quotes (a template literal with no substitution
+//! counts), `names` as `name` imported from the module and `alias` the local
+//! binding (for `export ... from`, the name it is exported as):
+//! - `import d from 'm'` is `Default` with `default` as `d`; `import * as ns`
+//!   is `Namespace` with `*` as `ns`; `import {a, b as c}` is `Named`;
+//!   `import 'm'` is `SideEffect`. `import d, {a}` gives two records, in that
+//!   order. TypeScript `import type` is the same as `import`.
+//! - `export {a as b} from 'm'` is `ReExport` with `a` as `b`;
+//!   `export * from 'm'` is `ReExport` with no names; `export * as q from 'm'`
+//!   has `*` as `q`.
+//! - `require('m')` is `Require`: with `*` as `x` when it is the value of a
+//!   `const`, `let` or `var` declarator `x`; with the destructured names
+//!   (`{a, b: c}`; nested patterns and rest are left out); with `foo` as `x`
+//!   for `const x = require('m').foo`; otherwise with no names. TypeScript's
+//!   `import x = require('m')` is `Require` with `*` as `x`.
+//! - `import('m')` is `Named` with no names. A `require` or `import()` whose
+//!   argument is not a literal records nothing. `export =` is not an import.
+//! - A call has the last property as its name and the object as written as
+//!   qualifier, with `?.` and `!.` written `.` (`a?.b.c()` has qualifier
+//!   `a.b` and name `c`); `this` and `super` stay. `new X()` is a call to `X`; a bare
+//!   `require(...)` call is dropped. A JSX element whose name (or, for
+//!   `<Ns.Item>`, whose object) starts with an upper-case letter is a call.
+//! - `class A extends B` is an inherit of `B` from the scope `A`.
 
-use atlas_core::{Lang, SymbolKind};
+use atlas_core::{Import, ImportForm, ImportedName, Lang, RefKind, SymbolKind};
 use tree_sitter::Node;
 
-use super::{FileState, LangSpec, no_imports, plain_refine, plain_scope_name, text};
+use super::{
+    FileState, LangSpec, RawImport, RefMatch, RefState, plain_scope_name, qualifier_text, text,
+};
 use crate::{Span, Symbol};
 
 pub static SPEC: LangSpec = LangSpec {
@@ -32,10 +60,9 @@ pub static SPEC: LangSpec = LangSpec {
     decorate,
     skip,
     scan_file,
-    // References: issue #299.
-    refs_query: None,
-    imports: no_imports,
-    refine: plain_refine,
+    refs_query: Some(include_str!("../../queries/javascript/refs.scm")),
+    imports,
+    refine,
 };
 
 /// Modules whose import marks a file as a test (SDD 4.1 kind rule 3).
@@ -434,4 +461,305 @@ fn doc_span(def: Node<'_>, outer: Node<'_>, src: &[u8]) -> Option<Span> {
         c.end_byte(),
         c.start_position().row,
     ))
+}
+
+// References.
+
+/// The value of a string literal specifier as written, or a template literal
+/// without substitutions; `None` for anything else.
+fn specifier(n: Node<'_>, src: &[u8]) -> Option<String> {
+    match n.kind() {
+        "string" => {}
+        "template_string" => {
+            let mut c = n.walk();
+            if n.named_children(&mut c)
+                .any(|k| k.kind() == "template_substitution")
+            {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let raw = &src[n.byte_range()];
+    // The quotes are one byte each; a string cut short by a syntax error may
+    // have lost the closing one.
+    let inner = raw.get(1..)?;
+    let inner = match inner.last() {
+        Some(q) if Some(q) == raw.first() => &inner[..inner.len() - 1],
+        _ => inner,
+    };
+    Some(String::from_utf8_lossy(inner).into_owned())
+}
+
+fn line_of(n: Node<'_>) -> u32 {
+    u32::try_from(n.start_position().row + 1).unwrap_or(u32::MAX)
+}
+
+fn push(
+    out: &mut Vec<RawImport>,
+    at: Node<'_>,
+    module: &str,
+    form: ImportForm,
+    names: Vec<ImportedName>,
+) {
+    out.push(RawImport {
+        at: at.start_byte(),
+        import: Import {
+            module: module.to_owned(),
+            form,
+            level: 0,
+            names,
+            scope: None,
+            line: line_of(at),
+        },
+    });
+}
+
+fn star(alias: Node<'_>, src: &[u8]) -> ImportedName {
+    ImportedName {
+        name: "*".to_owned(),
+        alias: Some(text(alias, src)),
+    }
+}
+
+/// The name of an import or export specifier: an identifier or a string.
+fn specifier_name(n: Node<'_>, src: &[u8]) -> String {
+    specifier(n, src).unwrap_or_else(|| text(n, src))
+}
+
+/// The names of `{a, b as c}` (`import` and `export` clauses).
+fn clause_names(clause: Node<'_>, src: &[u8]) -> Vec<ImportedName> {
+    let mut c = clause.walk();
+    clause
+        .named_children(&mut c)
+        .filter_map(|s| {
+            let name = specifier_name(s.child_by_field_name("name")?, src);
+            let alias = s
+                .child_by_field_name("alias")
+                .map(|a| specifier_name(a, src));
+            Some(ImportedName { name, alias })
+        })
+        .collect()
+}
+
+/// See the module documentation for what each import node gives.
+pub(super) fn imports(node: Node<'_>, src: &[u8], out: &mut Vec<RawImport>) {
+    match node.kind() {
+        "import_statement" => {
+            let Some(module) = node
+                .child_by_field_name("source")
+                .and_then(|s| specifier(s, src))
+            else {
+                // `import x = require('m')` keeps its source in the clause.
+                let mut c = node.walk();
+                for clause in node.named_children(&mut c) {
+                    if clause.kind() == "import_require_clause"
+                        && let (Some(id), Some(m)) = (
+                            clause.named_child(0),
+                            clause
+                                .child_by_field_name("source")
+                                .and_then(|s| specifier(s, src)),
+                        )
+                    {
+                        push(out, node, &m, ImportForm::Require, vec![star(id, src)]);
+                    }
+                }
+                return;
+            };
+            let mut c = node.walk();
+            let clause = node
+                .named_children(&mut c)
+                .find(|n| n.kind() == "import_clause");
+            let Some(clause) = clause else {
+                push(out, node, &module, ImportForm::SideEffect, Vec::new());
+                return;
+            };
+            let mut cc = clause.walk();
+            for part in clause.named_children(&mut cc) {
+                match part.kind() {
+                    "identifier" => {
+                        let names = vec![ImportedName {
+                            name: "default".to_owned(),
+                            alias: Some(text(part, src)),
+                        }];
+                        push(out, node, &module, ImportForm::Default, names);
+                    }
+                    "namespace_import" => {
+                        if let Some(id) = part.named_child(0) {
+                            push(
+                                out,
+                                node,
+                                &module,
+                                ImportForm::Namespace,
+                                vec![star(id, src)],
+                            );
+                        }
+                    }
+                    "named_imports" => {
+                        push(
+                            out,
+                            node,
+                            &module,
+                            ImportForm::Named,
+                            clause_names(part, src),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "export_statement" => {
+            let Some(module) = node
+                .child_by_field_name("source")
+                .and_then(|s| specifier(s, src))
+            else {
+                return;
+            };
+            let mut names = Vec::new();
+            let mut c = node.walk();
+            for part in node.named_children(&mut c) {
+                match part.kind() {
+                    "export_clause" => names = clause_names(part, src),
+                    "namespace_export" => {
+                        if let Some(id) = part.named_child(0) {
+                            names = vec![star(id, src)];
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            push(out, node, &module, ImportForm::ReExport, names);
+        }
+        "call_expression" => {
+            let Some(module) = node
+                .child_by_field_name("arguments")
+                .and_then(|a| a.named_child(0))
+                .and_then(|a| specifier(a, src))
+            else {
+                return;
+            };
+            let is_require = node
+                .child_by_field_name("function")
+                .is_some_and(|f| f.kind() == "identifier");
+            if is_require {
+                push(
+                    out,
+                    node,
+                    &module,
+                    ImportForm::Require,
+                    require_names(node, src),
+                );
+            } else {
+                push(out, node, &module, ImportForm::Named, Vec::new());
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The names a `require` call binds, from the declarator it is the value of.
+fn require_names(call: Node<'_>, src: &[u8]) -> Vec<ImportedName> {
+    let mut value = call;
+    let mut member = None;
+    if let Some(p) = call.parent()
+        && p.kind() == "member_expression"
+        && p.child_by_field_name("object") == Some(call)
+    {
+        member = p.child_by_field_name("property");
+        value = p;
+    }
+    let Some(decl) = value.parent().filter(|d| {
+        d.kind() == "variable_declarator" && d.child_by_field_name("value") == Some(value)
+    }) else {
+        return Vec::new();
+    };
+    let Some(target) = decl.child_by_field_name("name") else {
+        return Vec::new();
+    };
+    match (member, target.kind()) {
+        (None, "identifier") => vec![star(target, src)],
+        (Some(prop), "identifier") => vec![ImportedName {
+            name: text(prop, src),
+            alias: Some(text(target, src)),
+        }],
+        (None, "object_pattern") => {
+            let mut names = Vec::new();
+            let mut c = target.walk();
+            for p in target.named_children(&mut c) {
+                match p.kind() {
+                    "shorthand_property_identifier_pattern" => names.push(ImportedName {
+                        name: text(p, src),
+                        alias: None,
+                    }),
+                    "object_assignment_pattern" => {
+                        if let Some(l) = p.child_by_field_name("left") {
+                            names.push(ImportedName {
+                                name: text(l, src),
+                                alias: None,
+                            });
+                        }
+                    }
+                    "pair_pattern" => {
+                        let (Some(key), Some(v)) =
+                            (p.child_by_field_name("key"), p.child_by_field_name("value"))
+                        else {
+                            continue;
+                        };
+                        let v = if v.kind() == "assignment_pattern" {
+                            v.child_by_field_name("left").unwrap_or(v)
+                        } else {
+                            v
+                        };
+                        if v.kind() == "identifier" {
+                            let (name, alias) = (specifier_name(key, src), text(v, src));
+                            names.push(ImportedName {
+                                alias: (alias != name).then_some(alias),
+                                name,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            names
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Qualifier as written, with optional chaining and non-null assertions
+/// written as plain member access.
+fn qualifier(q: Node<'_>, src: &[u8]) -> String {
+    let t = qualifier_text(q, src);
+    // Not inside a string or template: `get("a!.b").run()` stays as written.
+    if (t.contains("?.") || t.contains('!')) && !t.contains(['"', '\'', '`']) {
+        t.replace("?.", ".")
+            .replace("!.", ".")
+            .trim_end_matches('!')
+            .to_owned()
+    } else {
+        t
+    }
+}
+
+fn starts_upper(s: &str) -> bool {
+    s.chars().next().is_some_and(char::is_uppercase)
+}
+
+/// JavaScript and TypeScript (`typescript.rs` adds type uses on top).
+pub(super) fn refine(m: &RefMatch<'_>, src: &[u8], _state: &mut RefState) -> Option<String> {
+    if m.kind != RefKind::Call {
+        return Some(m.qualifier.map_or_else(String::new, |q| qualifier(q, src)));
+    }
+    let q = m.qualifier.map_or_else(String::new, |q| qualifier(q, src));
+    if m.node.kind().starts_with("jsx_") {
+        // A component: `<Item>`, `<ui.Item>`, `<Ns.item>`.
+        let name = std::str::from_utf8(&src[m.name.byte_range()]).ok()?;
+        return (starts_upper(name) || starts_upper(&q)).then_some(q);
+    }
+    // `require('m')` is an import, not a call to a function of the repository.
+    if q.is_empty() && &src[m.name.byte_range()] == b"require" {
+        return None;
+    }
+    Some(q)
 }
