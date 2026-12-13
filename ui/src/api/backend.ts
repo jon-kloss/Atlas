@@ -11,10 +11,12 @@ import type {
   Envelope,
   FileMeta,
   LensId,
+  LensInfo,
   MapInsets,
   MapMode,
   NavTarget,
   NodeId,
+  RecentEntry,
   Overview,
   SaveOutcome,
   Snapshot,
@@ -48,6 +50,8 @@ export interface ApiBackend {
   select(id: NodeId): Promise<void>;
   clearSelection(): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /** The lenses with what colour and height mean and the real scale (#135). */
+  listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
   setMapInsets(insets: MapInsets): Promise<void>;
@@ -57,6 +61,14 @@ export interface ApiBackend {
   openRepository(path: string): Promise<void>;
   /** Indexes the open repository again; `noRepository` when none is. */
   rebuildIndex(): Promise<void>;
+  // Recent repositories (#137). The page names an entry by `id`; no path
+  // goes back to Rust.
+  /** The list, newest first, at most 10. */
+  listRecent(): Promise<RecentEntry[]>;
+  /** Opens entry `id`; `notFound` for an unknown id, `refused` for a folder that is gone. */
+  openRecent(id: number): Promise<void>;
+  /** Takes entry `id` off the list; its index stays. `notFound` for an unknown id. */
+  forgetRecent(id: number): Promise<void>;
   // Navigation (#129). Each resolves once the move started; the camera
   // flies and the change arrives as `cameraChanged` and `locationChanged`.
   /** Flies to a node; `notFound` for an unknown one. */
@@ -114,6 +126,16 @@ export interface ApiBackend {
    * `expectedHash` (`null`: the file was deleted and is saved again).
    */
   saveFile(node: NodeId, expectedHash: string | null, text: string): Promise<SaveOutcome>;
+  /** Highlight spans of `text`, exactly what the editor holds, in the file's language (#144). */
+  highlightText(node: NodeId, text: string): Promise<SpansFrame>;
+  // The code panel's unsaved edits (#144).
+  /** Marks the file as having unsaved edits, or not; `unsavedChanged` follows. */
+  setUnsaved(node: NodeId, unsaved: boolean): Promise<void>;
+  /**
+   * The answer to `closeRequested`: the window closes when `discard` is set
+   * or nothing is unsaved any more; `refused` otherwise.
+   */
+  confirmClose(discard: boolean): Promise<void>;
 }
 
 /** Unwraps a generated command result: data, or throws `ApiFailure`. */

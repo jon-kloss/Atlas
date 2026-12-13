@@ -43,7 +43,7 @@ test("a file opens in the Code tab with line numbers, Plex Mono and colour", asy
   await shot("code-blueprint");
 });
 
-test("keys typed in the editor do not reach the map; a binary file shows metadata", async ({ page, open }) => {
+test("keys typed in the editor go into the file, not to the map; a binary file shows metadata", async ({ page, open }) => {
   await open("inspector");
   await select(page, id(1));
   const inspector = page.locator('[data-region="inspector"]');
@@ -61,8 +61,8 @@ test("keys typed in the editor do not reach the map; a binary file shows metadat
     return JSON.stringify((await window.__atlasApi.getSnapshot()).camera);
   })()`);
   expect(after).toBe(before);
-  // The text is read-only.
-  await expect(content).not.toContainText("wasd");
+  // The file is editable (#144): the keys went into it.
+  await expect(content).toContainText("wasd");
 
   await select(page, id(0x51));
   await expect(inspector.getByTestId("code-binary")).toContainText("logo.png");

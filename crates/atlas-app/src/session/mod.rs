@@ -13,7 +13,9 @@
 //! #125, #129 and #131; this module only holds and publishes the state.
 
 pub mod camera;
+pub mod close;
 pub mod command;
+mod first_launch;
 pub mod focus;
 pub mod frame_rate;
 pub mod minimap;
@@ -114,6 +116,8 @@ pub struct Session {
     /// The pick results the pointer last selected and hovered, by node,
     /// so the highlight needs no search (#131).
     recent_picks: Vec<(NodeId, atlas_render::PickResult)>,
+    /// Closing the window with unsaved edits (#144).
+    close: close::CloseGuard,
 }
 
 /// Most `hoverChanged` events a second (#131).
@@ -157,6 +161,7 @@ impl Session {
             hover_sent_ms: None,
             hover_held: None,
             recent_picks: Vec::new(),
+            close: close::CloseGuard::default(),
         };
         (session, handle)
     }
@@ -234,6 +239,26 @@ impl Session {
     pub fn set_live_updates(&mut self, live: atlas_api::LiveUpdates) -> bool {
         let event = self.state.set_live_updates(live);
         self.publish(event)
+    }
+
+    /// The window was asked to close (#144): `true` lets it close now.
+    /// With unsaved edits in the code panel it answers `false`, and the
+    /// page is asked through `closeRequested`; the shell keeps the window
+    /// open and closes it once [`Session::take_close`] says so.
+    pub fn request_close(&mut self) -> bool {
+        let s = self.state.snapshot();
+        if self.close.request(!s.unsaved.is_empty()) {
+            return true;
+        }
+        let n = s.close_request.wrapping_add(1);
+        let event = self.state.set_close_request(n);
+        self.publish(event);
+        false
+    }
+
+    /// True once after the page confirmed a held-back close (#144).
+    pub fn take_close(&mut self) -> bool {
+        self.close.take_close()
     }
 
     /// Publishes the frame rate, or hides it with `None` (#136).
@@ -489,12 +514,7 @@ impl Session {
                 self.state.set_insets(crate::insets::cap(insets))
             }
             SessionCommand::OpenRepository { root, label } => {
-                if self.state.snapshot().repo.is_some()
-                    || self
-                        .repo_requests
-                        .iter()
-                        .any(|r| matches!(r, RepoRequest::Open { .. }))
-                {
+                if !self.accepts_open() {
                     return Err(ApiError::new(
                         ErrorCode::Refused,
                         "a repository is already open in this window",
@@ -502,6 +522,29 @@ impl Session {
                 }
                 self.repo_requests.push(RepoRequest::Open { root, label });
                 None
+            }
+            SessionCommand::SetUnsaved { node, unsaved } => {
+                // Clearing always works. Marking needs a repository and
+                // refuses other kinds of node; an id the index no longer
+                // has (deleted on disk, a tab with edits) is kept, so the
+                // window still asks before it closes.
+                if unsaved {
+                    node.parse()?;
+                    match self.lookup.node(&node) {
+                        Ok(n) if n.kind != atlas_api::NodeKind::File => {
+                            return Err(ApiError::new(ErrorCode::NotFound, "not a file"));
+                        }
+                        Err(e) if e.code != ErrorCode::NotFound => return Err(e),
+                        _ => {}
+                    }
+                }
+                let list = close::with_unsaved(&self.state.snapshot().unsaved, node, unsaved)?;
+                self.state.set_unsaved(list)
+            }
+            SessionCommand::ConfirmClose { discard } => {
+                self.close
+                    .confirm(discard, self.state.snapshot().unsaved.is_empty())?;
+                return Ok(true);
             }
             SessionCommand::RebuildIndex => {
                 if self.state.snapshot().repo.is_none() {
@@ -737,30 +780,33 @@ impl Session {
         use pick::PointerAction as A;
         match action {
             A::Select(result) => {
+                let cleared = self.click_clears_focus();
                 let node = self.pick_node(&result);
                 if result != atlas_render::PickResult::Ground && node.is_none() {
                     // Something with no node id (the synthetic city).
-                    return false;
+                    return cleared;
                 }
                 if let Some(n) = &node {
                     self.remember_pick(n, result);
                 }
                 let event = self.select(node, nav);
-                self.publish(event)
+                self.publish(event) | cleared
             }
             A::ZoomInto(result) => {
+                let cleared = self.click_clears_focus();
                 let (Some(node), Some(ctx)) = (self.pick_node(&result), nav) else {
-                    return false;
+                    return cleared;
                 };
                 self.remember_pick(&node, result);
                 let into = crate::nav::NavCommand::ZoomInto(node.id);
-                self.run_nav(&into, ctx).is_ok()
+                self.run_nav(&into, ctx).is_ok() | cleared
             }
             A::GoUp => {
+                let cleared = self.click_clears_focus();
                 let Some(ctx) = nav else {
-                    return false;
+                    return cleared;
                 };
-                self.run_nav(&crate::nav::NavCommand::GoUp, ctx).is_ok()
+                self.run_nav(&crate::nav::NavCommand::GoUp, ctx).is_ok() | cleared
             }
             A::Hover(result) => {
                 let node = result.as_ref().and_then(|r| self.pick_node(r));
@@ -770,6 +816,13 @@ impl Session {
                 self.offer_hover(node, now_ms)
             }
         }
+    }
+
+    /// A click on the map starts the keyboard over (#339): the map focus
+    /// goes, so the next Tab begins at the selection and does not move on
+    /// to a panel. Returns whether the focus changed.
+    fn click_clears_focus(&mut self) -> bool {
+        self.focused().is_some() && self.set_focus(None)
     }
 
     /// A new hover target: published at once unless one went out less

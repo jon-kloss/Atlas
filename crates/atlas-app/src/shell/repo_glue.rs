@@ -22,6 +22,8 @@ pub(super) struct RepoView {
     pub open: Option<OpenRepo>,
     /// Given to Tauri's state at the first open (#140's file paths).
     paths: Option<Arc<SharedPaths>>,
+    /// The lens descriptions `list_lenses` answers from (#135).
+    lenses: Option<Arc<crate::api::lenses::LensCatalog>>,
     /// The branch from the driver, kept to rebuild `RepoInfo`.
     info: Option<RepoInfo>,
     /// The fit-all view was set for a city, and for the ready one.
@@ -30,6 +32,17 @@ pub(super) struct RepoView {
     /// The frame-rate meter, made at the first frame from `--show-frame-rate`
     /// (#136).
     meter: Option<crate::session::frame_rate::FrameMeter>,
+    /// The recent repositories (#137): an open is recorded here.
+    recent: Option<Arc<crate::recent::RecentStore>>,
+}
+
+impl RepoView {
+    pub(super) fn new(recent: Option<Arc<crate::recent::RecentStore>>) -> Self {
+        RepoView {
+            recent,
+            ..RepoView::default()
+        }
+    }
 }
 
 impl MainThreadState {
@@ -37,6 +50,11 @@ impl MainThreadState {
     /// map's demo city goes; the orbit stops. Errors become the index
     /// state, never a panic.
     pub(super) fn open_repo(&mut self, root: PathBuf, label: String) {
+        // An empty repository is replaced (#137): stop it first.
+        self.stop_repo();
+        self.repo.fitted_city = false;
+        self.repo.fitted_ready = false;
+        self.record_recent(&root);
         if let Some(map) = self.map.as_mut() {
             map.clear();
         }
@@ -65,6 +83,14 @@ impl MainThreadState {
             let provider: Arc<dyn NodePaths> = paths.clone();
             handle.manage(provider);
             self.repo.paths = Some(paths);
+        }
+        match &self.repo.lenses {
+            Some(c) => c.clear(),
+            None => {
+                let catalog = Arc::new(crate::api::lenses::LensCatalog::default());
+                handle.manage(catalog.clone());
+                self.repo.lenses = Some(catalog);
+            }
         }
         // A failed start leaves no repository open, so the interface can
         // open one again.
@@ -104,6 +130,26 @@ impl MainThreadState {
             }
         }
         self.update_wake();
+    }
+
+    /// Puts `root` first in the recent list, off the main thread: the file
+    /// is small, but the main thread never waits on the disk.
+    fn record_recent(&self, root: &std::path::Path) {
+        let Some(store) = self.repo.recent.clone() else {
+            return;
+        };
+        let root = root.to_path_buf();
+        let spawned = std::thread::Builder::new()
+            .name("atlas-recent".into())
+            .spawn(move || {
+                if let Err(e) = store.record(&root) {
+                    // No path in the message: it is personal data.
+                    eprintln!("atlas-app: could not update the recent list: {}", e.message);
+                }
+            });
+        if let Err(e) = spawned {
+            eprintln!("atlas-app: could not start the recent list thread: {e}");
+        }
     }
 
     /// One frame was drawn at `now_ms` (#136). With `--show-frame-rate` the
@@ -232,6 +278,11 @@ impl MainThreadState {
                 );
                 if let (Some(p), Some(n)) = (&self.repo.paths, change.nodes) {
                     p.set(n);
+                }
+            }
+            RepoUpdate::Lenses(lenses) => {
+                if let Some(c) = &self.repo.lenses {
+                    c.set(lenses);
                 }
             }
             RepoUpdate::Nodes(nodes) => {

@@ -180,6 +180,11 @@ fn map_draws_labels_within_the_caps() {
         map.apply(b, 0.0).unwrap();
     }
     map.set_label_source(Some(Box::new(SyntheticLabels)));
+    // Bound placement by candidates tried, not by the 0.5 ms clock (#343): on
+    // a loaded machine the clock cuts a frame short, so a label that an
+    // earlier frame left out first appears in a later one and is still
+    // fading when the test expects the map to be idle.
+    map.set_label_steps(Some(u32::MAX));
     let caps = Caps::default();
     let path = poses(built.extent, DEFAULT_FRAMES);
     let mut levels = std::collections::BTreeSet::new();

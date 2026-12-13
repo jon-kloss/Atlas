@@ -31,7 +31,7 @@ pub mod session;
 
 pub use edges::SiteRow;
 pub use history::{AuthorRow, HistoryRow};
-pub use memory::{Graph, GraphChange, Ix, Load};
+pub use memory::{EdgeDelta, FileEdge, Graph, GraphChange, Ix, Load};
 pub use read::{Counts, KnownFile, ProblemRow};
 pub use store::Store;
 pub use write::{EdgeRow, NodeRow, WriteTx};

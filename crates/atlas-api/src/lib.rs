@@ -69,6 +69,7 @@
 
 pub mod file;
 pub mod frame;
+pub mod lens;
 pub mod overview;
 
 use std::fmt;
@@ -79,16 +80,18 @@ use specta::Type;
 mod state;
 
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
+pub use lens::{LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 pub use state::{
-    CameraSummary, ChangedFiles, GitState, IndexError, IndexPhase, IndexStage, IndexState, LensId,
-    LiveUpdates, Location, MapInsets, MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
+    CameraSummary, ChangedFiles, DropNotice, DropState, GitState, IndexError, IndexPhase,
+    IndexStage, IndexState, LensId, LiveUpdates, Location, MAX_UNSAVED, MapInsets, MapMode,
+    RepoInfo, Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
 ///
 /// The 64-bit id cannot be a JavaScript number, so the API carries it as a
 /// string. Convert with `From<atlas_core::NodeId>` and [`NodeId::parse`].
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
 #[serde(transparent)]
 pub struct NodeId(pub String);
 
@@ -168,6 +171,21 @@ impl From<NodeKind> for atlas_core::NodeKind {
             NodeKind::Resource => C::Resource,
         }
     }
+}
+
+/// One remembered repository (#137). The page refers to it by `id`: no
+/// path string goes back to Rust.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentEntry {
+    /// Stable for the entry's life in the list.
+    pub id: u32,
+    /// The folder's name. Repository text: insert as text.
+    pub name: String,
+    /// The folder's path for people, with the home folder as `~`.
+    pub display_path: String,
+    /// The folder is still there. A missing one is shown disabled.
+    pub exists: bool,
 }
 
 /// A node as the interface names it.
@@ -311,6 +329,19 @@ pub enum ApiEvent {
     FrameStats {
         fps: Option<f32>,
     },
+    /// A drag entered or left the window, or a drop was refused (#137).
+    DropChanged {
+        drop: DropState,
+    },
+    /// The files with unsaved edits in the code panel changed (#144).
+    UnsavedChanged {
+        unsaved: Vec<NodeId>,
+    },
+    /// The window was asked to close while files had unsaved edits and
+    /// stays open until the page answers with `confirm_close` (#144).
+    CloseRequested {
+        close_request: u32,
+    },
 }
 
 /// One event on a webview's stream. `seq` comes from one counter for the
@@ -348,10 +379,20 @@ pub trait Backend: Send + Sync {
     fn set_map_insets(&self, insets: MapInsets) -> Result<(), ApiError>;
     /// Opens the folder at `path` as the repository of this window. Fails
     /// with `refused` for anything but an existing folder, and while a
-    /// repository is already open (one per window in M1). Resolves once the
+    /// repository with files is already open (one per window in M1; an empty one
+    /// is replaced, #137). Resolves once the
     /// open has started; progress arrives as `repoChanged` and
     /// `indexChanged` events.
     fn open_repository(&self, path: String) -> Result<(), ApiError>;
+    /// The recent repositories, newest first, at most 10 (#137).
+    fn list_recent(&self) -> Result<Vec<RecentEntry>, ApiError>;
+    /// Opens the recent repository `id` like `open_repository`. `notFound`
+    /// for an id the list does not hold, `refused` for a folder that is
+    /// gone.
+    fn open_recent(&self, id: u32) -> Result<(), ApiError>;
+    /// Takes entry `id` off the list. The index is kept. `notFound` for an
+    /// id the list does not hold.
+    fn forget_recent(&self, id: u32) -> Result<(), ApiError>;
     /// Indexes the open repository again from scratch. The map keeps the
     /// last good index until the new one is ready. Fails with
     /// `noRepository` when none is open.
@@ -388,6 +429,20 @@ pub trait Backend: Send + Sync {
     fn history_back(&self) -> Result<(), ApiError>;
     /// Forward again after `history_back`; nothing when there is none.
     fn history_forward(&self) -> Result<(), ApiError>;
+
+    // The code panel's unsaved edits (#144).
+
+    /// Marks the file `node` as having unsaved edits in the code panel, or
+    /// not. Marking fails with `notFound` for a node of another kind,
+    /// `noRepository` when none is open, and `refused` past
+    /// [`MAX_UNSAVED`] files; an id the index no longer has (a file deleted
+    /// on disk) is accepted. Clearing always succeeds.
+    fn set_unsaved(&self, node: NodeId, unsaved: bool) -> Result<(), ApiError>;
+    /// The page's answer to `closeRequested`: the window closes when
+    /// `discard` is set or no file has unsaved edits any more; otherwise
+    /// `refused` and the window stays open. Not answering (Cancel) keeps
+    /// it open too.
+    fn confirm_close(&self, discard: bool) -> Result<(), ApiError>;
 }
 
 #[cfg(test)]

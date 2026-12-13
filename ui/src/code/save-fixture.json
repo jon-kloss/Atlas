@@ -1,0 +1,37 @@
+{
+  "about": "Saving exactly (#144). Each case: the bytes on disk (UTF-8, `\\ufeff` is the byte-order mark), the editor text Rust sends for them, keys typed in the editor, the editor text after them, and the bytes the save must leave on disk. ui/src/code/save.test.ts checks the editor side with CodeMirror; crates/atlas-app/src/api/tests.rs saves `after` through the real save_file command.",
+  "cases": [
+    {
+      "name": "crlf, byte-order mark, no final newline",
+      "disk": "﻿fn a() {\r\n    one();\r\n}",
+      "before": "fn a() {\n    one();\n}",
+      "keys": { "line": 2, "enter": true, "type": "two();" },
+      "after": "fn a() {\n    one();\n    two();\n}",
+      "saved": "﻿fn a() {\r\n    one();\r\n    two();\r\n}"
+    },
+    {
+      "name": "mixed endings keep every \\r",
+      "disk": "a\r\nb\nc",
+      "before": "a\r\nb\nc",
+      "keys": { "line": 3, "enter": true, "type": "d" },
+      "after": "a\r\nb\nc\nd",
+      "saved": "a\r\nb\nc\nd"
+    },
+    {
+      "name": "old Mac endings",
+      "disk": "one\rtwo\r",
+      "before": "one\ntwo\n",
+      "keys": { "line": 1, "enter": true, "type": "1.5" },
+      "after": "one\n1.5\ntwo\n",
+      "saved": "one\r1.5\rtwo\r"
+    },
+    {
+      "name": "tabs, byte-order mark and crlf",
+      "disk": "﻿if x {\r\n\tgo();\r\n}\r\n",
+      "before": "if x {\n\tgo();\n}\n",
+      "keys": { "line": 2, "enter": true, "type": "stop();" },
+      "after": "if x {\n\tgo();\n\tstop();\n}\n",
+      "saved": "﻿if x {\r\n\tgo();\r\n\tstop();\r\n}\r\n"
+    }
+  ]
+}

@@ -53,6 +53,32 @@ export const statusStrings = {
   problemRowLabel: (path: string) => `Go to ${path}`,
 } as const;
 
+/** The first-launch screen and the empty-repository drop target (#137, SDD 17.3, 21). */
+export const firstStrings = {
+  panelLabel: "First launch",
+  /** SDD 17.3, word for word. `atlas .` is set in code type around it. */
+  dropBefore: "Drop a folder, or run ",
+  dropCommand: "atlas .",
+  dropAfter: " in a project",
+  dropTarget: "Drop target",
+  emptyRepo: "This repository has no files yet.",
+  recentTitle: "Recent repositories",
+  recentNone: "No recent repositories yet.",
+  recentListLabel: "Recent repositories",
+  open: (name: string) => `Open ${name}`,
+  forget: "Forget",
+  forgetLabel: (name: string) => `Forget ${name}`,
+  missing: "Folder not found",
+  openFailed: "Could not open that repository.",
+  gone: "That folder is not there any more.",
+  // Why a drop opened nothing.
+  notice: {
+    several: "Drop one folder at a time.",
+    notAFolder: "That is not a folder.",
+    unreadable: "That folder could not be read.",
+  },
+} as const;
+
 /** Open in editor (#146). */
 export const editorStrings = {
   open: "Open in editor",
@@ -170,4 +196,79 @@ export const codeStrings = {
   kindTooBig: "Text, too large to show",
   tooBig: (limit: string) => `The file is over ${limit}, so its text is not loaded.`,
   size: (n: string) => `${n} bytes`,
+  // Editing (#144).
+  unsaved: "unsaved",
+  save: "Save",
+  saving: "Saving…",
+  editHelp: "Ctrl+S or Cmd+S saves. Ctrl+F or Cmd+F finds and replaces. Esc then Tab leaves the editor.",
+  saved: "Saved.",
+  reloaded: "The file changed on disk and was reloaded.",
+  deletedOnDisk: "The file was deleted on disk. Save writes it again.",
+  saveFailed: "Could not save the file.",
+  refused: {
+    tooLarge: "Not saved: the file is over 5 MB.",
+    tooManyLines: "Not saved: the file has over 100,000 lines.",
+    notUtf8: "Not saved: the file is not UTF-8 text.",
+    binary: "Not saved: binary file.",
+    notWritable: "Not saved: Atlas cannot write this file.",
+  },
+  changedOnDisk: "The file changed on disk and you have unsaved edits.",
+  deletedWithEdits: "The file was deleted on disk and you have unsaved edits.",
+  reload: "Reload",
+  reloadHint: "Drop my edits and load the file from disk",
+  keepMine: "Keep mine",
+  keepMineHint: "Keep editing; the next save overwrites the file on disk",
+  compare: "Compare",
+  closeCompare: "Back to the editor",
+  compareDisk: "On disk",
+  compareMine: "Your edits",
+  compareLoading: "Reading the file on disk…",
+  closeTabTitle: (name: string) => `Save changes to ${name}?`,
+  closeTabBody: "Your edits are lost if you close the tab without saving.",
+  closeWindowTitle: "Save changes before closing Atlas?",
+  closeWindowBody: (n: number) => `${n === 1 ? "One file has" : `${n} files have`} unsaved edits:`,
+  saveAll: "Save all",
+  discard: "Discard",
+  discardAll: "Discard all",
+  cancel: "Cancel",
 } as const;
+
+/** Tool rail and the Lenses panel (#135). */
+export const rail = {
+  label: "Tool rail",
+  lenses: "Lenses",
+  lensesPanel: "Lenses",
+  lensesGroup: "Lens",
+  lensesHint: "Choose what colour and height show on the map.",
+  loading: "Loading lenses…",
+  loadFailed: "The lenses could not be listed.",
+};
+
+/** Legend, bottom left (#135, SDD 9). */
+export const legend = {
+  label: "Legend",
+  lens: "Lens",
+  scaleLow: "Fewer",
+  scaleHigh: "More",
+  noValues: "Colours appear when the index is ready.",
+  unitList: "Units",
+  /** "and 3 more" after the chips. */
+  more: (n: number): string => `and ${n} more`,
+  /** The colour bar's range, e.g. "3 to 2,480 lines". */
+  range: (min: string, max: string, unit: string): string => `${min} to ${max} ${unit}`,
+  /** The bar's accessible name. */
+  barLabel: (unit: string): string => `Colour scale in ${unit}, Fewer to More`,
+  shapes: "Shapes",
+};
+
+/** The building shapes by kind of file (SDD 4.1). */
+export const shapes = {
+  heading: "Shape shows the kind of file",
+  tower: "Tower: source code",
+  testTower: "Tower with hatched roof: tests",
+  hall: "Hall: data definitions",
+  tile: "Tile: configuration",
+  drum: "Drum: assets",
+  slab: "Slab: documentation",
+  ghost: "Ghost: generated or vendored",
+};

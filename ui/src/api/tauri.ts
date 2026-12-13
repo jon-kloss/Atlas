@@ -3,7 +3,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { commands, type Envelope } from "./bindings.ts";
 import { unwrap, type ApiBackend } from "./backend.ts";
-import { getMinimap, highlightFile, listParseProblems, listSymbols, openFile, readFile, saveFile } from "./binary.ts";
+import { getMinimap, highlightFile, highlightText, listParseProblems, listSymbols, openFile, readFile, saveFile } from "./binary.ts";
 
 export function createTauriBackend(): ApiBackend {
   return {
@@ -25,6 +25,9 @@ export function createTauriBackend(): ApiBackend {
     async setLens(lens) {
       unwrap(await commands.setLens(lens));
     },
+    async listLenses() {
+      return unwrap(await commands.listLenses());
+    },
     async setMode(mode) {
       unwrap(await commands.setMode(mode));
     },
@@ -39,6 +42,15 @@ export function createTauriBackend(): ApiBackend {
     },
     async rebuildIndex() {
       unwrap(await commands.rebuildIndex());
+    },
+    async listRecent() {
+      return unwrap(await commands.listRecent());
+    },
+    async openRecent(id) {
+      unwrap(await commands.openRecent(id));
+    },
+    async forgetRecent(id) {
+      unwrap(await commands.forgetRecent(id));
     },
     async listParseProblems() {
       return unwrap(await listParseProblems());
@@ -99,6 +111,15 @@ export function createTauriBackend(): ApiBackend {
     },
     async saveFile(node, expectedHash, text) {
       return unwrap(await saveFile(node, expectedHash, text));
+    },
+    async highlightText(node, text) {
+      return unwrap(await highlightText(node, text));
+    },
+    async setUnsaved(node, unsaved) {
+      unwrap(await commands.setUnsaved(node, unsaved));
+    },
+    async confirmClose(discard) {
+      unwrap(await commands.confirmClose(discard));
     },
   };
 }

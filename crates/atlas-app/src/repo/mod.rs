@@ -23,6 +23,7 @@
 //! layout lock and the log live in the cache folder (SDD 18.4, 20).
 
 mod driver;
+pub mod lenses;
 pub mod live;
 pub mod nodes;
 pub mod overview;
@@ -203,6 +204,8 @@ pub enum RepoUpdate {
     /// The nodes with the symbols loaded for the floors, after live runs:
     /// the lookup to use from now on (#141).
     Nodes(Arc<RepoNodes>),
+    /// The lens descriptions with the city's real ranges (#135).
+    Lenses(Vec<atlas_api::LensInfo>),
 }
 
 /// Whether changes on disk reach the map, and why not.

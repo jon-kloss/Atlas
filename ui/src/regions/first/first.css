@@ -1,0 +1,178 @@
+/* The first-launch screen (#137). A centred panel over the empty map: the
+   drop target, then the recent repositories. Colours and sizes are tokens.
+   State is never colour alone: the hover state also thickens and dashes the
+   border, and a missing folder says so in words. */
+
+.first-panel {
+  position: absolute;
+  /* Centred in the free map: right of the minimap and legend column, left of
+     the inspector. */
+  --first-left: calc(var(--region-gap, 16px) * 2 + var(--corner-width, 240px));
+  top: 50%;
+  left: calc(var(--first-left) + (100% - var(--first-left) - var(--inspector-width, 0px)) / 2);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  box-sizing: border-box;
+  width: min(520px, calc(100vw - var(--first-left) - var(--inspector-width, 0px) - 2 * var(--space-6)));
+  max-height: calc(100vh - 2 * var(--space-8));
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.first-panel.is-compact {
+  /* Under the identity bar, clear of the minimap corner. */
+  top: 88px;
+  transform: translateX(-50%);
+  width: min(420px, calc(100vw - var(--first-left) - var(--inspector-width, 0px) - 2 * var(--space-6)));
+  padding: var(--space-5);
+}
+
+.first-empty {
+  margin: 0;
+  color: var(--quiet-text);
+  font-size: var(--text-sm);
+}
+
+.first-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: var(--space-6);
+  border: 2px dashed var(--border);
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+
+.is-compact .first-drop {
+  min-height: 72px;
+  padding: var(--space-5);
+}
+
+.first-drop.is-hover {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--hover);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.first-drop-text {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.first-drop-text code {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--hover);
+}
+
+.first-messages {
+  min-height: 0;
+}
+
+.first-notice {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--used-by);
+}
+
+.first-recent-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--quiet-text);
+  text-transform: none;
+}
+
+.first-recent {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.first-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: stretch;
+}
+
+.first-open,
+.first-forget {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.first-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--space-3) var(--space-4);
+  text-align: left;
+}
+
+.first-forget {
+  flex: 0 0 auto;
+  padding: 0 var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--quiet-text);
+}
+
+.first-open:hover:not([aria-disabled="true"]),
+.first-forget:hover {
+  background: var(--hover);
+}
+
+.first-open:focus-visible,
+.first-forget:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.first-open[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.first-name {
+  font-size: var(--text-md);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.first-path,
+.first-missing {
+  font-size: var(--text-xs);
+  color: var(--quiet-text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.first-none {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--quiet-text);
+}

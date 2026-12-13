@@ -5,16 +5,51 @@
 // a state command that changes a value sends one event to each, and a
 // command that changes nothing sends none.
 
-import type { ApiEvent, CameraSummary, Envelope, Location, NodeRef, Snapshot, ZoomLevel } from "../bindings.ts";
+import type {
+  ApiEvent,
+  CameraSummary,
+  DropState,
+  Envelope,
+  Location,
+  NodeRef,
+  RecentEntry,
+  Snapshot,
+  ZoomLevel,
+} from "../bindings.ts";
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
-import { INDEXING, SMALL_MODULE, SMALL_UNIT, problemNode, problemNodeOf, scenarios, type Scenario } from "./fixture.ts";
+import {
+  INDEXING,
+  SMALL_MODULE,
+  SMALL_UNIT,
+  SMALL_UNITS,
+  mockLenses,
+  problemNode,
+  problemNodeOf,
+  scenarios,
+  type Scenario,
+} from "./fixture.ts";
 import { SYMBOL_KINDS } from "../../inspector/overview.ts";
 import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
 
 export { scenarios };
+
+/** Test helpers for the close handshake (#144). */
+export interface MockClose {
+  /**
+   * The window is asked to close, as the shell does: `true` when it closes
+   * at once; with unsaved files it stays open and `closeRequested` is
+   * published.
+   */
+  simulateCloseRequest(): boolean;
+  /** How many times the window was closed after the page confirmed. */
+  closedCount(): number;
+}
+
+/** The most files the unsaved list holds (Rust's `MAX_UNSAVED`). */
+const MAX_UNSAVED = 20;
 
 /** The five zoom levels, coarse to fine. */
 const LEVELS: ZoomLevel[] = ["systems", "modules", "files", "symbols", "code"];
@@ -53,7 +88,12 @@ export function createMockBackend(
   name: string | Scenario = "small",
   /** How events are delivered; the default is a macrotask per envelope. */
   schedule: (run: () => void) => void = (run) => void setTimeout(run, 0),
-): ApiBackend & Pick<MockFiles, "simulateDiskChange"> {
+): ApiBackend &
+  Pick<MockFiles, "simulateDiskChange"> &
+  MockClose & {
+    /** What the native shell does on a drag or a refused drop (#137). */
+    simulateDrop(update: Partial<DropState>): void;
+  } {
   const scenario = typeof name === "string" ? (scenarios[name] ?? scenarios.small) : name;
   // The state is the scenario's snapshot with its script applied. Until a
   // command changes something, `subscribe` replays the scenario (snapshot,
@@ -89,6 +129,20 @@ export function createMockBackend(
   const change = async <K extends keyof Snapshot>(field: K, value: Snapshot[K], event: ApiEvent) => {
     if (JSON.stringify(current()[field]) !== JSON.stringify(value)) publish(event);
   };
+
+  // The mock's recent list (#137): newest first, at most 10, as Rust keeps it.
+  const recent: RecentEntry[] = structuredClone(scenario.recent ?? []);
+  const touchRecent = (path: string) => {
+    const name = path.split(/[\\/]/).filter((p) => p !== "").pop() ?? "repository";
+    const i = recent.findIndex((r) => r.displayPath === path);
+    const entry = i >= 0 ? recent.splice(i, 1)[0] : { id: Math.max(0, ...recent.map((r) => r.id)) + 1, name, displayPath: path, exists: true };
+    recent.unshift(entry);
+    recent.length = Math.min(recent.length, 10);
+  };
+  // The close handshake (#144), as crates/atlas-app/src/session/close.rs.
+  let closePending = false;
+  let closeConfirmed = false;
+  let closed = 0;
 
   const files = createMockFiles(
     () => scenario.nodes,
@@ -159,6 +213,34 @@ export function createMockBackend(
     statFile: files.statFile,
     saveFile: files.saveFile,
     simulateDiskChange: files.simulateDiskChange,
+    highlightText: files.highlightText,
+    async setUnsaved(node, unsaved) {
+      // As Rust: clearing always works.
+      if (unsaved) requireRepo();
+      if (unsaved && scenario.nodes.some((n) => n.id === node && n.kind !== "file")) {
+        throw new ApiFailure({ code: "notFound", message: `mock: no file ${node}` });
+      }
+      const now = current().unsaved;
+      const has = now.includes(node);
+      if (has === unsaved) return;
+      if (unsaved && now.length >= MAX_UNSAVED) throw refused("too many unsaved files");
+      const list = unsaved ? [...now, node].sort() : now.filter((n) => n !== node);
+      publish({ type: "unsavedChanged", unsaved: list });
+    },
+    async confirmClose(discard) {
+      if (!closePending) throw refused("no close of the window is waiting");
+      if (!discard && current().unsaved.length > 0) throw refused("files still have unsaved edits");
+      closePending = false;
+      closeConfirmed = true;
+      closed += 1;
+    },
+    simulateCloseRequest() {
+      if (closeConfirmed || current().unsaved.length === 0) return true;
+      closePending = true;
+      publish({ type: "closeRequested", closeRequest: current().closeRequest + 1 });
+      return false;
+    },
+    closedCount: () => closed,
     async getSnapshot() {
       return structuredClone(current());
     },
@@ -193,6 +275,11 @@ export function createMockBackend(
     async setLens(lens) {
       await change("lens", lens, { type: "lensChanged", lens });
     },
+    async listLenses() {
+      // Values only while a ready index is open, as in Rust.
+      const ready = current().repo != null && current().index.phase === "ready";
+      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+    },
     async setMode(mode) {
       await change("mode", mode, { type: "modeChanged", mode });
     },
@@ -207,7 +294,9 @@ export function createMockBackend(
     },
     // The mock indexes instantly: indexing, then ready.
     async openRepository(path) {
-      if (current().repo != null) {
+      // As Rust: one repository per window, but an empty one is replaced (#137).
+      const empty = current().index.phase === "ready" && current().index.done === 0;
+      if (current().repo != null && !empty) {
         throw new ApiFailure({ code: "refused", message: "mock: a repository is already open" });
       }
       if (path === "") throw new ApiFailure({ code: "refused", message: "mock: no such folder" });
@@ -221,7 +310,28 @@ export function createMockBackend(
       };
       publish({ type: "repoChanged", repo });
       publish({ type: "indexChanged", index: { ...INDEXING } });
-      publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null } });
+      publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null, done: 120 } });
+      touchRecent(path);
+    },
+    async listRecent() {
+      return structuredClone(recent);
+    },
+    async openRecent(id) {
+      const entry = recent.find((r) => r.id === id);
+      if (!entry) throw new ApiFailure({ code: "notFound", message: "mock: no such recent entry" });
+      if (!entry.exists) throw refused("no such folder");
+      await this.openRepository(entry.displayPath);
+    },
+    async forgetRecent(id) {
+      const i = recent.findIndex((r) => r.id === id);
+      if (i < 0) throw new ApiFailure({ code: "notFound", message: "mock: no such recent entry" });
+      recent.splice(i, 1);
+    },
+    simulateDrop(update) {
+      // As Rust: the page only hears the hover and the refusal.
+      const drop = { ...current().drop, ...update };
+      if (update.notice != null) drop.noticeCount = current().drop.noticeCount + 1;
+      publish({ type: "dropChanged", drop });
     },
     async rebuildIndex() {
       if (current().repo == null) {

@@ -16,9 +16,14 @@
 //! valid until the next symbol load, unload or replacement. Children lists
 //! cover structure nodes; [`Graph::symbols_of`] lists a file's symbols.
 //!
-//! **Edges.** The CSR covers structure nodes. An edge row with an endpoint
-//! that is not a structure node is counted in [`Graph::dropped_edges`]
-//! and left out.
+//! **Edges.** The CSR covers structure nodes, at file grain: a stored edge
+//! with a symbol end counts for the file that owns the symbol, and edges
+//! between the same two nodes and of one kind are merged (count summed,
+//! highest confidence). Edges inside one file are left out. An edge with an
+//! end in no known file is counted in [`Graph::dropped_edges`] and left
+//! out. Symbol-grain questions go to the store (`Store::edges_from`,
+//! `Store::edges_to`). [`Graph::apply_edges`] patches the rows of a few
+//! sources in place.
 //!
 //! **Metrics.** Dense columns over structure indexes, `NaN` for absent. `f32`
 //! except `Bytes` and `FirstCommitTime` (Unix seconds do not fit an `f32`),
@@ -26,6 +31,7 @@
 
 mod apply;
 pub mod csr;
+mod edges;
 mod load;
 pub mod nodes;
 
@@ -33,6 +39,7 @@ use atlas_core::{Lang, MetricKey, NodeFlags, NodeId, NodeKind, Subkind};
 
 pub use apply::GraphChange;
 pub use csr::Csr;
+pub use edges::{EdgeDelta, FileEdge};
 pub use nodes::{Cols, Ix, NONE, SYMBOL_BIT};
 
 /// How much to load.

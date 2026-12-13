@@ -525,6 +525,8 @@ Issues #296 to #317, written 2026-12-13 under decision 0037 (the M2 back end sta
 | #315 full-text index: words per symbol from the parse, the FTS5 … | Search | opus | l | #296, #298 | #317 |
 | #316 fuzzy name search over files and symbols, ranked by reach | Search | opus | m | nothing | nothing |
 | #317 golden link snapshots of the four test repositories, determ… | Gate | sonnet | m | #305, #306, #309, #312, #314, #315 | nothing |
+| #347 topic search back end: the shipped topic table, .atlas/topics.toml, evidence queries and a merged result with reasons | Search | opus | m | #315 | nothing |
+| #348 highlight set: light a set of buildings in their lens colour and dim the rest (waits for the M1 gate) | M2 interface | opus | m | M1 gate | nothing |
 
 ## M2 interface, M3 to M6
 

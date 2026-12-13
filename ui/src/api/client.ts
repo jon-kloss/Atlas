@@ -7,10 +7,12 @@ import type {
   Envelope,
   FileMeta,
   LensId,
+  LensInfo,
   MapInsets,
   MapMode,
   NavTarget,
   NodeId,
+  RecentEntry,
   Overview,
   SaveOutcome,
   Snapshot,
@@ -30,6 +32,8 @@ export type {
   CameraSummary,
   ChangedFiles,
   DiskChange,
+  DropNotice,
+  DropState,
   Encoding,
   Envelope,
   ErrorCode,
@@ -39,6 +43,9 @@ export type {
   IndexError,
   IndexState,
   LensId,
+  LensInfo,
+  LensScale,
+  LegendEntry,
   LensValue,
   LineEnding,
   LiveUpdates,
@@ -50,6 +57,7 @@ export type {
   NodeRef,
   Overview,
   ReadOnlyReason,
+  RecentEntry,
   RepoInfo,
   SaveOutcome,
   Snapshot,
@@ -77,6 +85,8 @@ export interface Api {
   select(id: NodeId): Promise<void>;
   clearSelection(): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /** The lenses, with what colour and height mean and the real scale (#135). */
+  listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
   /** How much of the window the panels cover, in CSS pixels (#127). */
@@ -88,6 +98,13 @@ export interface Api {
    */
   openRepository(path: string): Promise<void>;
   rebuildIndex(): Promise<void>;
+  /**
+   * The recent repositories (#137): list them, open one or forget one by
+   * `id`. No path goes back to Rust.
+   */
+  listRecent(): Promise<RecentEntry[]>;
+  openRecent(id: number): Promise<void>;
+  forgetRecent(id: number): Promise<void>;
   /**
    * Navigation (#129): the breadcrumb, zoom ladder, minimap and keys call
    * these. Each resolves once the move started; the store follows the
@@ -136,6 +153,15 @@ export interface Api {
   closeFile(node: NodeId): Promise<void>;
   statFile(node: NodeId): Promise<FileMeta>;
   saveFile(node: NodeId, expectedHash: string | null, text: string): Promise<SaveOutcome>;
+  /** Highlight spans of the editor's text (#144); a newer request stops an older one. */
+  highlightText(node: NodeId, text: string): Promise<SpansFrame>;
+  /**
+   * The code panel's unsaved edits (#144): `setUnsaved` tells Rust a file has
+   * (or no longer has) unsaved edits; the list comes back as `unsavedChanged`.
+   * `confirmClose` answers a `closeRequested` event.
+   */
+  setUnsaved(node: NodeId, unsaved: boolean): Promise<void>;
+  confirmClose(discard: boolean): Promise<void>;
 }
 
 async function load(): Promise<ApiBackend> {
@@ -161,11 +187,15 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     select: async (id) => (await backend).select(id),
     clearSelection: async () => (await backend).clearSelection(),
     setLens: async (lens) => (await backend).setLens(lens),
+    listLenses: async () => (await backend).listLenses(),
     setMode: async (mode) => (await backend).setMode(mode),
     setTheme: async (theme) => (await backend).setTheme(theme),
     setMapInsets: async (insets) => (await backend).setMapInsets(insets),
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
+    listRecent: async () => (await backend).listRecent(),
+    openRecent: async (id) => (await backend).openRecent(id),
+    forgetRecent: async (id) => (await backend).forgetRecent(id),
     listParseProblems: async () => (await backend).listParseProblems(),
     getOverview: async (node) => (await backend).getOverview(node),
     openInEditor: async (node, line, column) => (await backend).openInEditor(node, line, column),
@@ -186,6 +216,9 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     closeFile: async (node) => (await backend).closeFile(node),
     statFile: async (node) => (await backend).statFile(node),
     saveFile: async (node, hash, text) => (await backend).saveFile(node, hash, text),
+    highlightText: async (node, text) => (await backend).highlightText(node, text),
+    setUnsaved: async (node, unsaved) => (await backend).setUnsaved(node, unsaved),
+    confirmClose: async (discard) => (await backend).confirmClose(discard),
   };
 }
 
@@ -205,11 +238,15 @@ export const api: Api = createApi({
   select: async (id) => (await backend()).select(id),
   clearSelection: async () => (await backend()).clearSelection(),
   setLens: async (lens) => (await backend()).setLens(lens),
+  listLenses: async () => (await backend()).listLenses(),
   setMode: async (mode) => (await backend()).setMode(mode),
   setTheme: async (theme) => (await backend()).setTheme(theme),
   setMapInsets: async (insets) => (await backend()).setMapInsets(insets),
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
+  listRecent: async () => (await backend()).listRecent(),
+  openRecent: async (id) => (await backend()).openRecent(id),
+  forgetRecent: async (id) => (await backend()).forgetRecent(id),
   listParseProblems: async () => (await backend()).listParseProblems(),
   getOverview: async (node) => (await backend()).getOverview(node),
   openInEditor: async (node, line, column) => (await backend()).openInEditor(node, line, column),
@@ -230,4 +267,17 @@ export const api: Api = createApi({
   closeFile: async (node) => (await backend()).closeFile(node),
   statFile: async (node) => (await backend()).statFile(node),
   saveFile: async (node, hash, text) => (await backend()).saveFile(node, hash, text),
+  highlightText: async (node, text) => (await backend()).highlightText(node, text),
+  setUnsaved: async (node, unsaved) => (await backend()).setUnsaved(node, unsaved),
+  confirmClose: async (discard) => (await backend()).confirmClose(discard),
 });
+
+/**
+ * Tests in a plain browser only: the mock backend the page uses, for its
+ * test helpers (`simulateDiskChange`, `simulateCloseRequest`). `null` inside
+ * the shell.
+ */
+export async function mockBackendForTests(): Promise<unknown> {
+  if (inShell()) return null;
+  return backend();
+}
