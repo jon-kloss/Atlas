@@ -577,3 +577,21 @@ fn command_writes_the_page_and_require_complete_gates_the_exit_code() {
     ]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
+
+#[test]
+fn a_stray_or_misnamed_result_file_still_makes_the_total_not_valid() {
+    let d = full("find-stray");
+    std::fs::write(d.join("findability/results/foo.toml"), "not toml [").unwrap();
+    let g = build(&d);
+    assert_eq!(total(&g), Status::NotValid);
+    assert!(m1::render(&g).contains("results/foo.toml"));
+}
+
+#[test]
+fn a_kit_problem_makes_participant_rows_not_valid() {
+    let d = full("find-kit");
+    std::fs::write(d.join("findability/sheets/P1.md"), "wrong").unwrap();
+    let g = build(&d);
+    assert_eq!(status(&g, "Findability", "P2"), Status::NotValid);
+    assert_eq!(total(&g), Status::NotValid);
+}

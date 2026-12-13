@@ -264,7 +264,7 @@ fn determinism_rows(inputs: &Inputs, g: &mut Gate) {
     let (mut fail, mut invalid, mut missing, mut ok) = (vec![], vec![], vec![], vec![]);
     let mut files = vec![];
     let mut commits = vec![];
-    let mut machine = String::new();
+    let mut machines: Vec<String> = vec![];
     for repo in REPOS {
         let cands: Vec<&Loaded> = det
             .iter()
@@ -279,7 +279,10 @@ fn determinism_rows(inputs: &Inputs, g: &mut Gate) {
         };
         files.push(l.file.clone());
         commits.push(short(&l.report.atlas_commit).to_owned());
-        machine = machine_text(&l.report);
+        let m = machine_text(&l.report);
+        if !machines.contains(&m) {
+            machines.push(m);
+        }
         match judge_det(&l.report) {
             DetVerdict::Identical => ok.push(repo.to_owned()),
             DetVerdict::Differ => fail.push(repo.to_owned()),
@@ -289,7 +292,7 @@ fn determinism_rows(inputs: &Inputs, g: &mut Gate) {
     commits.sort();
     commits.dedup();
     r.value = format!("{} of {} repositories identical", ok.len(), REPOS.len());
-    r.machine = machine;
+    r.machine = machines.join("; ");
     r.commit = commits.join(", ");
     r.source = files.join(", ");
     let mut parts = vec![];
@@ -489,8 +492,8 @@ fn judge_replay(r: &Report) -> (Status, String, String) {
             value,
             format!("{detail}; the report has no gate_windows_over_budget"),
         ),
-        (true, Some(0.0)) => (Status::Pass, value, detail),
-        (false, Some(n)) if n > 0.0 => (Status::Fail, value, detail),
+        (true, Some(n)) if n < 0.5 => (Status::Pass, value, detail),
+        (false, Some(n)) if n >= 0.5 => (Status::Fail, value, detail),
         _ => (
             Status::NotValid,
             value,
@@ -524,19 +527,23 @@ fn findability_rows(inputs: &Inputs, g: &mut Gate) {
     };
     let kit: Vec<&String> = problems
         .iter()
-        .filter(|p| !p.starts_with("results/"))
+        .filter(|p| {
+            !SLOTS
+                .iter()
+                .any(|s| p.starts_with(&format!("results/{s}.toml")))
+        })
         .collect();
     let mut statuses = vec![];
     let mut total_found = 0;
     for slot in SLOTS {
         let mut r = row(G_FIND, what, slot, budget, Status::Missing);
-        r.source = format!("findability/results/{slot}.toml");
         let own = about(slot);
         if let Some(e) = unreadable {
             r.status = Status::NotValid;
             r.detail = format!("the findability kit cannot be read: {e}");
         } else if !own.is_empty() {
             r.status = Status::NotValid;
+            r.source = format!("findability/results/{slot}.toml");
             r.detail = own
                 .iter()
                 .map(|s| s.as_str())
@@ -547,7 +554,11 @@ fn findability_rows(inputs: &Inputs, g: &mut Gate) {
             let found = o.map_or(0, |o| o.found);
             total_found += found;
             r.value = found_text(o);
-            r.status = if found == 3 {
+            r.source = format!("findability/results/{slot}.toml");
+            r.status = if !kit.is_empty() {
+                r.detail = "the findability kit has problems, see the total row".into();
+                Status::NotValid
+            } else if found == 3 {
                 Status::Pass
             } else {
                 Status::Fail
@@ -635,6 +646,22 @@ pub fn build(inputs: &Inputs) -> Gate {
     determinism_rows(inputs, &mut g);
     stability_rows(inputs, &mut g);
     findability_rows(inputs, &mut g);
+    let mut off: Vec<&str> = g
+        .required
+        .iter()
+        .filter(|r| r.group == G_STAB && r.status == Status::Pass)
+        .filter_map(|r| r.detail.rsplit("host label ").next())
+        .filter(|l| inputs.base.hosts.role(l) != Some(Role::M1Reference))
+        .collect();
+    if !off.is_empty() {
+        let n = off.len();
+        off.sort_unstable();
+        off.dedup();
+        g.warnings.push(format!(
+            "{n} stability pass(es) come from hosts that are not the M1 Mac (labels: {}); decision 0001 puts gate numbers on Jon's machines. A replay is not a timing, so they count, but they were not measured on the Mac.",
+            off.join(", ")
+        ));
+    }
 
     // Reports from other suites, for information only.
     for l in &inputs.base.reports {

@@ -11,6 +11,8 @@ Rows that read `missing` were not measured. They are not passing. The gate is **
 
 The M1 gate (SDD 23.1) is three things: byte-identical layout across two runs, a 500-commit replay that moves under 2% of plots per 100 commits, and five developers who each find three named things in an unfamiliar repository. The determinism row is judged on the M1 Mac only (decision 0001); Windows is deferred (decision 0024) and the Linux desktop and Intel laptop do not exist (decision 0017).
 
+> **WARNING:** 5 stability pass(es) come from hosts that are not the M1 Mac (labels: linux-cloud); decision 0001 puts gate numbers on Jon's machines. A replay is not a timing, so they count, but they were not measured on the Mac.
+
 ## Required rows
 
 
@@ -39,11 +41,11 @@ Rule applied (decision 0028): the gate passes when all five participants find al
 
 | Measurement | Place | Budget | Value | Status | Detail | Machine facts | Commit | Report |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Targets found in 3D | P1 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) |  | **MISSING** | no result file for this participant |  |  | `findability/results/P1.toml` |
-| Targets found in 3D | P2 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) |  | **MISSING** | no result file for this participant |  |  | `findability/results/P2.toml` |
-| Targets found in 3D | P3 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) |  | **MISSING** | no result file for this participant |  |  | `findability/results/P3.toml` |
-| Targets found in 3D | P4 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) |  | **MISSING** | no result file for this participant |  |  | `findability/results/P4.toml` |
-| Targets found in 3D | P5 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) |  | **MISSING** | no result file for this participant |  |  | `findability/results/P5.toml` |
+| Targets found in 3D | P1 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) |  | **MISSING** | no result file for this participant |  |  |  |
+| Targets found in 3D | P2 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) |  | **MISSING** | no result file for this participant |  |  |  |
+| Targets found in 3D | P3 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) |  | **MISSING** | no result file for this participant |  |  |  |
+| Targets found in 3D | P4 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) |  | **MISSING** | no result file for this participant |  |  |  |
+| Targets found in 3D | P5 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) |  | **MISSING** | no result file for this participant |  |  |  |
 | Targets found in 3D | All five participants | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) | 0 of 15 found so far | **MISSING** | 0 of 5 participants recorded |  |  |  |
 
 ## Information (no verdict)
