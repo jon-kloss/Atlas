@@ -272,7 +272,13 @@ fn same_input_same_dump_for_1_and_8_threads() {
 /// Every node's number and the text index's rowids, in number order.
 fn numbers_of(root: &Path, threads: usize, batch: usize) -> Vec<(i64, i64)> {
     let mut store = Store::in_memory().unwrap();
-    run(root, &mut store, threads, batch);
+    let opts = IndexOptions {
+        threads,
+        batch_files: batch,
+        text: true,
+        ..IndexOptions::new(root)
+    };
+    index_cold(&opts, &mut store, &|_| {}, &AtomicBool::new(false)).expect("index");
     let c = store.raw_connection();
     let mut v: Vec<(i64, i64)> = c
         .prepare("SELECT id, hash FROM node ORDER BY id")
