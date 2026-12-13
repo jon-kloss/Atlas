@@ -10,8 +10,10 @@ use crate::write::NodeRow;
 
 /// What changed, as the indexer knows it.
 ///
-/// Edges are not part of a change: call [`Graph::load_edges`] after the
-/// resolver has written them.
+/// Edges are not part of a change: after the resolver has written them,
+/// call [`Graph::apply_edges`] for the sources whose edges changed (or
+/// [`Graph::load_edges`] to reload them all). Removing a node here drops its
+/// edges in both directions.
 #[derive(Clone, Debug, Default)]
 pub struct GraphChange {
     /// Structure nodes removed (a file's symbols go with it). Their children

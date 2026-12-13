@@ -12,11 +12,39 @@
 //!   siblings, so they are outside the definition span.
 //! - `macro_rules!` definitions and anything inside a macro invocation are
 //!   not symbols (SDD 21: parsed as written).
+//!
+//! References (`queries/rust/refs.scm`):
+//! - Imports: one per leaf of a `use` tree, with the path before the leaf in
+//!   `module` (`use a::{b, c::d as e}` gives `a` with `b` and `a::c` with
+//!   `d as e`); `self` in a list imports the module itself (`use a::b::{self}`
+//!   is `a` with `b`); `*` is `Glob` with no names. A `use` visible beyond
+//!   its module (`pub`, `pub(crate)`, `pub(super)`, not `pub(self)`) is
+//!   `ReExport`, a glob one too, with no names. `mod m;` is `ModDecl` with
+//!   module `m`; `extern crate x as y;` is `Named` (`ReExport` when visible
+//!   as above), `x` as `y`, with an empty module. Paths lose their
+//!   whitespace.
+//! - Calls: the last segment of the function path or the method name; the
+//!   qualifier is the path (`a::b`) or the receiver (`self.x`) as written.
+//!   Tuple struct and variant constructors (`Some(x)`) are calls as written.
+//! - Type uses: every type name in signatures, fields, annotations, struct
+//!   expressions and patterns, casts, bounds, generic arguments and `impl`
+//!   headers; not definition names, a generic parameter of an enclosing item
+//!   or bare `Self`. Primitive types are other nodes and never match.
+//! - Inherit: `impl Trait for Type` names the trait with the implementing
+//!   type, without generic arguments, as its qualifier (the source of the
+//!   edge may be defined in another file); a supertrait names the trait with
+//!   its path as the qualifier. A trait in those positions is not also a
+//!   type use.
+//! - Macro invocations: nothing inside them is read, and the macro name is
+//!   not a reference; they are only counted.
 
-use atlas_core::Lang;
+use atlas_core::{Import, ImportForm, ImportedName, Lang, RefKind};
 use tree_sitter::Node;
 
-use super::{FileState, LangSpec, ScopeName, text_one_line};
+use super::{
+    FileState, Generics, LangSpec, RawImport, RefMatch, RefState, ScopeName, qualifier_text, text,
+    text_one_line,
+};
 use crate::{Span, Symbol};
 
 pub static SPEC: LangSpec = LangSpec {
@@ -28,6 +56,9 @@ pub static SPEC: LangSpec = LangSpec {
     decorate,
     skip: |_, _, _| false,
     scan_file: |_, _, _| {},
+    refs_query: Some(include_str!("../../queries/rust/refs.scm")),
+    imports,
+    refine,
 };
 
 /// `impl Foo` is `Foo`, `impl<T> Foo<T>` is `Foo`, `impl Trait for Foo` is
@@ -37,13 +68,7 @@ fn scope_name(scope: Node<'_>, name: Node<'_>, src: &[u8]) -> ScopeName {
     if scope.kind() != "impl_item" {
         return super::plain_scope_name(scope, name, src);
     }
-    let base = match name.kind() {
-        "type_identifier" | "scoped_type_identifier" => Some(text_one_line(name, src)),
-        "generic_type" => name
-            .child_by_field_name("type")
-            .map(|t| text_one_line(t, src)),
-        _ => None,
-    };
+    let base = impl_type_base(name, src);
     let ty = base.clone().unwrap_or_else(|| text_one_line(name, src));
     let display = match scope.child_by_field_name("trait") {
         Some(t) => format!("<{ty} as {}>", text_one_line(t, src)),
@@ -53,6 +78,324 @@ fn scope_name(scope: Node<'_>, name: Node<'_>, src: &[u8]) -> ScopeName {
         display,
         link: base,
     }
+}
+
+/// The implementing type of an `impl` without generic arguments: `Foo` for
+/// `Foo<T>`, `a::Foo`; `None` for other type forms (`&Foo`, `[T]`).
+fn impl_type_base(ty: Node<'_>, src: &[u8]) -> Option<String> {
+    match ty.kind() {
+        "type_identifier" | "scoped_type_identifier" => Some(text_one_line(ty, src)),
+        "generic_type" => ty
+            .child_by_field_name("type")
+            .map(|t| text_one_line(t, src)),
+        _ => None,
+    }
+}
+
+/// Items whose `name` field is a type name being defined, not used.
+const TYPE_DEFINITIONS: &[&str] = &[
+    "struct_item",
+    "enum_item",
+    "union_item",
+    "trait_item",
+    "type_item",
+    "associated_type",
+    "type_parameter",
+];
+
+fn refine(m: &RefMatch<'_>, src: &[u8], state: &mut RefState) -> Option<String> {
+    match m.kind {
+        RefKind::Inherit if m.node.kind() == "impl_item" => {
+            let ty = m.qualifier?;
+            Some(impl_type_base(ty, src).unwrap_or_else(|| text_one_line(ty, src)))
+        }
+        RefKind::TypeUse => {
+            let n = m.node;
+            if n.kind() == "type_identifier" && !keep_bare_type(n, src, state) {
+                return None;
+            }
+            if in_trait_position(n) {
+                return None;
+            }
+            Some(
+                m.qualifier
+                    .map_or_else(String::new, |q| qualifier_text(q, src)),
+            )
+        }
+        _ => Some(
+            m.qualifier
+                .map_or_else(String::new, |q| qualifier_text(q, src)),
+        ),
+    }
+}
+
+/// Whether a bare `type_identifier` is a type use: not the name of a
+/// scoped type (that has its own match), not a definition name, not `Self`
+/// and not a generic parameter of an enclosing item.
+fn keep_bare_type(n: Node<'_>, src: &[u8], state: &mut RefState) -> bool {
+    let name = &src[n.byte_range()];
+    if name == b"Self" {
+        return false;
+    }
+    if let Some(p) = n.parent() {
+        if p.kind() == "scoped_type_identifier" && p.child_by_field_name("name") == Some(n) {
+            return false;
+        }
+        if TYPE_DEFINITIONS.contains(&p.kind()) && p.child_by_field_name("name") == Some(n) {
+            return false;
+        }
+    }
+    // `Node::parent` searches down from the root, so walking up from every
+    // type would cost depth squared: the file's generic parameters are
+    // gathered once instead, and only a name some item declares is checked
+    // against the items that hold this node.
+    let g = state.generics.get_or_insert_with(|| generics(n, src));
+    let Ok(name) = std::str::from_utf8(name) else {
+        return true;
+    };
+    if !g.names.contains(name) {
+        return true;
+    }
+    let at = n.start_byte();
+    !g.owners
+        .iter()
+        .any(|(s, e, names)| (*s..*e).contains(&at) && names.iter().any(|x| x == name))
+}
+
+/// Every generic parameter list in the file that holds `n`, by one walk.
+fn generics(n: Node<'_>, src: &[u8]) -> Generics {
+    let mut root = n;
+    while let Some(p) = root.parent() {
+        root = p;
+    }
+    let mut g = Generics::default();
+    let mut c = root.walk();
+    'walk: loop {
+        if c.field_name() == Some("type_parameters") {
+            let params = c.node();
+            let names = generic_names(params, src);
+            if !names.is_empty()
+                && let Some(owner) = params.parent()
+            {
+                g.names.extend(names.iter().cloned());
+                g.owners.push((owner.start_byte(), owner.end_byte(), names));
+            }
+        }
+        if c.goto_first_child() {
+            continue;
+        }
+        while !c.goto_next_sibling() {
+            if !c.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    g
+}
+
+/// The type parameter names a `type_parameters` node declares.
+fn generic_names(params: Node<'_>, src: &[u8]) -> Vec<String> {
+    let mut c = params.walk();
+    params
+        .named_children(&mut c)
+        .filter(|p| p.kind() == "type_parameter")
+        .filter_map(|p| p.child_by_field_name("name"))
+        .map(|n| text(n, src))
+        .collect()
+}
+
+/// A type that is the trait of an `impl ... for` or a supertrait bound:
+/// the inherit record covers it.
+fn in_trait_position(n: Node<'_>) -> bool {
+    let mut m = n;
+    if let Some(p) = m.parent()
+        && p.kind() == "generic_type"
+        && p.child_by_field_name("type") == Some(m)
+    {
+        m = p;
+    }
+    let Some(p) = m.parent() else {
+        return false;
+    };
+    match p.kind() {
+        "impl_item" => p.child_by_field_name("trait") == Some(m),
+        "trait_bounds" => p.parent().is_some_and(|t| {
+            t.kind() == "trait_item" && t.child_by_field_name("bounds") == Some(p)
+        }),
+        _ => false,
+    }
+}
+
+/// See the module documentation for what each import node gives.
+fn imports(node: Node<'_>, src: &[u8], out: &mut Vec<RawImport>) {
+    match node.kind() {
+        "mod_item" => {
+            if let Some(n) = node.child_by_field_name("name") {
+                push(out, n, path_text(n, src), ImportForm::ModDecl, Vec::new());
+            }
+        }
+        "extern_crate_declaration" => {
+            if let Some(n) = node.child_by_field_name("name") {
+                let names = vec![ImportedName {
+                    name: path_text(n, src),
+                    alias: node.child_by_field_name("alias").map(|a| path_text(a, src)),
+                }];
+                let form = if exported(node, src) {
+                    ImportForm::ReExport
+                } else {
+                    ImportForm::Named
+                };
+                push(out, n, String::new(), form, names);
+            }
+        }
+        "use_declaration" => {
+            let re_export = exported(node, src);
+            if let Some(arg) = node.child_by_field_name("argument") {
+                use_tree(arg, "", re_export, src, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push(
+    out: &mut Vec<RawImport>,
+    at: Node<'_>,
+    module: String,
+    form: ImportForm,
+    names: Vec<ImportedName>,
+) {
+    out.push(RawImport {
+        at: at.start_byte(),
+        import: Import {
+            module,
+            form,
+            level: 0,
+            names,
+            scope: None,
+            line: u32::try_from(at.start_position().row + 1).unwrap_or(u32::MAX),
+        },
+    });
+}
+
+/// A `use` or `extern crate` visible beyond its own module: any
+/// visibility but `pub(self)` and `pub(in self)`.
+fn exported(item: Node<'_>, src: &[u8]) -> bool {
+    let mut c = item.walk();
+    item.children(&mut c)
+        .filter(|n| n.kind() == "visibility_modifier")
+        .any(|n| !matches!(path_text(n, src).as_str(), "pub(self)" | "pub(inself)"))
+}
+
+/// A path as written, without whitespace (`a :: b` is `a::b`).
+fn path_text(n: Node<'_>, src: &[u8]) -> String {
+    let t = text(n, src);
+    if t.bytes().any(|b| b.is_ascii_whitespace()) {
+        t.split_whitespace().collect()
+    } else {
+        t
+    }
+}
+
+fn join(prefix: &str, path: &str) -> String {
+    match (prefix.is_empty(), path.is_empty()) {
+        (true, _) => path.to_owned(),
+        (_, true) => prefix.to_owned(),
+        _ => format!("{prefix}::{path}"),
+    }
+}
+
+/// One `use` tree under `prefix` (the path of the enclosing lists).
+fn use_tree(n: Node<'_>, prefix: &str, re_export: bool, src: &[u8], out: &mut Vec<RawImport>) {
+    let named = if re_export {
+        ImportForm::ReExport
+    } else {
+        ImportForm::Named
+    };
+    match n.kind() {
+        "use_list" => {
+            let mut c = n.walk();
+            let items: Vec<Node<'_>> = n
+                .named_children(&mut c)
+                .filter(|i| !i.kind().ends_with("comment"))
+                .collect();
+            for i in items {
+                use_tree(i, prefix, re_export, src, out);
+            }
+        }
+        "scoped_use_list" => {
+            let path = n
+                .child_by_field_name("path")
+                .map_or_else(String::new, |p| path_text(p, src));
+            if let Some(list) = n.child_by_field_name("list") {
+                use_tree(list, &join(prefix, &path), re_export, src, out);
+            }
+        }
+        "use_wildcard" => {
+            let mut c = n.walk();
+            let path = n
+                .named_children(&mut c)
+                .find(|p| !p.kind().ends_with("comment"))
+                .map_or_else(String::new, |p| path_text(p, src));
+            let form = if re_export {
+                ImportForm::ReExport
+            } else {
+                ImportForm::Glob
+            };
+            push(out, n, join(prefix, &path), form, Vec::new());
+        }
+        "use_as_clause" => {
+            if let Some(path) = n.child_by_field_name("path") {
+                let alias = n.child_by_field_name("alias").map(|a| path_text(a, src));
+                leaf(path, prefix, alias, named, src, out);
+            }
+        }
+        _ => leaf(n, prefix, None, named, src, out),
+    }
+}
+
+/// One imported name: `path` is an identifier, a keyword segment or a
+/// scoped identifier whose last segment is the name.
+fn leaf(
+    path: Node<'_>,
+    prefix: &str,
+    alias: Option<String>,
+    form: ImportForm,
+    src: &[u8],
+    out: &mut Vec<RawImport>,
+) {
+    let (mut module, name_node) = match path.kind() {
+        "scoped_identifier" => {
+            let Some(name) = path.child_by_field_name("name") else {
+                return;
+            };
+            let head = path
+                .child_by_field_name("path")
+                .map_or_else(String::new, |p| path_text(p, src));
+            (join(prefix, &head), name)
+        }
+        _ => (prefix.to_owned(), path),
+    };
+    let mut name = path_text(name_node, src);
+    // `self` in a list imports the module the list is in.
+    if name == "self" && !module.is_empty() {
+        match module.rsplit_once("::") {
+            Some((m, last)) => {
+                name = last.to_owned();
+                module = m.to_owned();
+            }
+            None => {
+                name = std::mem::take(&mut module);
+            }
+        }
+    }
+    push(
+        out,
+        name_node,
+        module,
+        form,
+        vec![ImportedName { name, alias }],
+    );
 }
 
 fn decorate(def: Node<'_>, src: &[u8], sym: &mut Symbol, file: &mut FileState) {

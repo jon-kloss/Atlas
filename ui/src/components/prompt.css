@@ -1,0 +1,72 @@
+/* The modal question (#144). Colours and sizes come from the tokens. */
+
+.prompt-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+  background: color-mix(in srgb, var(--ground) 55%, transparent);
+  pointer-events: auto;
+}
+
+.prompt {
+  max-width: min(440px, 100%);
+  padding: var(--space-6);
+  color: var(--text);
+  background: var(--panel-opaque);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 12px 32px color-mix(in srgb, black 35%, transparent);
+}
+
+.prompt-title {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.prompt-body {
+  font-size: var(--text-md);
+  color: var(--quiet-text);
+}
+.prompt-body p,
+.prompt-body ul {
+  margin: 0 0 var(--space-4);
+}
+.prompt-body li {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+}
+
+.prompt-button {
+  font: inherit;
+  font-size: var(--text-md);
+  padding: var(--space-3) var(--space-5);
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.prompt-button:hover {
+  background: var(--hover);
+}
+.prompt-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.prompt-button.is-primary {
+  color: var(--ground);
+  background: var(--accent);
+  border-color: var(--accent);
+}

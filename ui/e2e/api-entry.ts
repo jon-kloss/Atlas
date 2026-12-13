@@ -9,3 +9,8 @@ import { api } from "../src/api/client.ts";
 import { atlasStore } from "../src/state/store.ts";
 
 (window as unknown as { __atlasStore: typeof atlasStore }).__atlasStore = atlasStore;
+
+// The mock backend's test helpers (#144): a change on disk, a close request.
+import { mockBackendForTests } from "../src/api/client.ts";
+
+(window as unknown as { __atlasMock: typeof mockBackendForTests }).__atlasMock = mockBackendForTests;

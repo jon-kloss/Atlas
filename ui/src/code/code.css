@@ -72,6 +72,7 @@
 }
 
 .code-notice,
+.code-note,
 .code-reason {
   margin: 0;
   font-size: var(--text-sm);
@@ -108,3 +109,92 @@
 .tok-module { color: var(--tok-module); }
 .tok-label { color: var(--tok-label); }
 .tok-escape { color: var(--tok-escape); font-weight: 600; }
+
+/* Editing (#144). */
+.code-tab-dot {
+  margin-left: var(--space-2);
+  color: var(--accent);
+  font-size: 0.8em;
+}
+
+.code-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.code-save {
+  font: inherit;
+  font-size: var(--text-sm);
+  padding: var(--space-2) var(--space-4);
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.code-save:hover:not(:disabled) {
+  background: var(--hover);
+}
+.code-save:disabled {
+  color: var(--quiet-text);
+  cursor: default;
+}
+
+.code-help {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--quiet-text);
+}
+
+.code-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-sm);
+  border: 1px solid var(--used-by);
+  border-radius: var(--radius-sm);
+}
+.code-bar p {
+  flex: 1 1 100%;
+  margin: 0;
+}
+.code-bar button {
+  font: inherit;
+  padding: var(--space-2) var(--space-4);
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.code-bar button:hover {
+  background: var(--hover);
+}
+
+.code-compare {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.code-compare-heads {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--quiet-text);
+  border-bottom: 1px solid var(--border);
+}
+.code-compare-host {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.code-compare-host .cm-mergeView {
+  min-height: 100%;
+}

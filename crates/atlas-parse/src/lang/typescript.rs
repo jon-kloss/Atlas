@@ -5,7 +5,7 @@
 use atlas_core::Lang;
 
 use super::javascript::{decorate, scan_file, skip};
-use super::{LangSpec, plain_scope_name};
+use super::{LangSpec, no_imports, plain_refine, plain_scope_name};
 
 const QUERY: &str = include_str!("../../queries/typescript/symbols.scm");
 
@@ -18,6 +18,10 @@ pub static TYPESCRIPT: LangSpec = LangSpec {
     decorate,
     skip,
     scan_file,
+    // References: issue #299.
+    refs_query: None,
+    imports: no_imports,
+    refine: plain_refine,
 };
 
 /// TSX is a superset of TypeScript: same query, compiled against its own grammar.
