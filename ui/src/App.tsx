@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { ApiProbe } from "./ApiProbe";
 import { InputSurface } from "./input/InputSurface";
 import { Inspector as InspectorContent } from "./inspector/Inspector";
+import { OpenInEditorKey } from "./editor/OpenInEditorKey";
 import { HoverLine } from "./regions/HoverCard";
 import { Layout } from "./regions/Layout";
 import { Minimap } from "./regions/minimap/Minimap";
@@ -55,6 +56,7 @@ function Inspector({ config }: { config: ShellConfig }) {
   const [noticeOpen, setNoticeOpen] = useState(true);
   return (
     <aside className="inspector" aria-label="Inspector">
+      <OpenInEditorKey />
       {/* What is under the pointer over the map (#131); #128 moves it to
           the docked top bar. */}
       <HoverLine />
@@ -101,6 +103,7 @@ export function App() {
   }
   return (
     <>
+      <OpenInEditorKey />
       <Layout />
       {/* A plain browser with ?mock=...: show that the mock backend answers. */}
       {!inShell() && new URLSearchParams(window.location.search).has("mock") && <ApiProbe />}
