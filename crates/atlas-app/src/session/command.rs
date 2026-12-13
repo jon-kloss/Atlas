@@ -47,6 +47,8 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 pub struct SessionHandle {
     tx: Sender<Pending>,
     wake: Waker,
+    /// The laid-out city for `get_minimap` (#134); the session writes it.
+    pub minimap: super::minimap::MinimapSlot,
 }
 
 impl SessionHandle {
@@ -54,7 +56,14 @@ impl SessionHandle {
     /// each command is queued.
     pub fn new(wake: Waker) -> (SessionHandle, Receiver<Pending>) {
         let (tx, rx) = mpsc::channel();
-        (SessionHandle { tx, wake }, rx)
+        (
+            SessionHandle {
+                tx,
+                wake,
+                minimap: Default::default(),
+            },
+            rx,
+        )
     }
 
     /// Queues `command`, wakes the main thread and waits for its answer.

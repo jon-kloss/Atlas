@@ -20,6 +20,7 @@ import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
 import { INDEXING, SMALL_MODULE, SMALL_UNIT, problemNode, problemNodeOf, scenarios, type Scenario } from "./fixture.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
+import { mockRects } from "./minimap.ts";
 
 export { scenarios };
 
@@ -118,6 +119,10 @@ export function createMockBackend(
   );
 
   return {
+    async getMinimap() {
+      requireRepo();
+      return mockRects(scenario.units ?? 3, current().layoutGeneration);
+    },
     async listParseProblems() {
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
