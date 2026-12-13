@@ -332,3 +332,36 @@ fn a_click_on_the_map_clears_the_keyboard_focus() {
     assert!(m.key(KeyAction::FocusNext));
     assert!(m.focus().is_some());
 }
+
+#[test]
+fn double_click_and_go_up_clear_the_focus_too_and_a_repeat_click_reports_it() {
+    let mut m = Main::new();
+    m.look_at(150, 40.0, 0.0);
+    for action in [
+        pick::PointerAction::GoUp,
+        pick::PointerAction::Select(atlas_render::PickResult::Ground),
+    ] {
+        assert!(m.key(KeyAction::FocusNext));
+        let mut ctx = NavCtx {
+            camera: &mut m.camera,
+            view: VIEW,
+            now_ms: 100.0,
+            map_level: None,
+            bounds: (DVec2::ZERO, DVec2::ONE),
+        };
+        // The focus change alone counts as a change, even when nothing else moved.
+        assert!(m.s.pointer(action, Some(&mut ctx), 100.0));
+        assert_eq!(m.focus(), None);
+        m.fly_out();
+    }
+    // Without a focus a repeat click on empty ground changes nothing.
+    let mut ctx = NavCtx {
+        camera: &mut m.camera,
+        view: VIEW,
+        now_ms: 200.0,
+        map_level: None,
+        bounds: (DVec2::ZERO, DVec2::ONE),
+    };
+    let ground = pick::PointerAction::Select(atlas_render::PickResult::Ground);
+    assert!(!m.s.pointer(ground, Some(&mut ctx), 200.0));
+}
