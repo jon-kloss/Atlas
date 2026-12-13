@@ -173,14 +173,23 @@ test("arrow keys nudge the view from the keyboard, and other keys do nothing", a
   expect(fake.panTo).toHaveBeenCalledTimes(2);
 });
 
-test("the compass needle follows the heading and one click turns north", async () => {
+test("with heading 0 there is no rotation control", async () => {
   await shown();
-  const needle = () => screen.getByTestId("compass-needle").getAttribute("transform");
-  expect(needle()).toBe("rotate(0)");
+  expect(screen.queryByRole("button", { name: "Reset rotation" })).toBeNull();
+  setCamera([0, 0], 100, 0.004);
+  expect(screen.queryByRole("button", { name: "Reset rotation" })).toBeNull();
+});
+
+test("a rotated view shows Reset rotation, reachable by keyboard, and one activation sets heading 0", async () => {
+  await shown();
   setCamera([0, 0], 100, Math.PI / 2);
-  expect(needle()).toBe("rotate(-90)");
-  fireEvent.click(screen.getByRole("button", { name: "Reset rotation" }));
+  const button = screen.getByRole("button", { name: "Reset rotation" });
+  button.focus();
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
   expect(fake.setHeading).toHaveBeenCalledWith(0);
+  setCamera([0, 0], 100, 0);
+  expect(screen.queryByRole("button", { name: "Reset rotation" })).toBeNull();
 });
 
 test("nothing is redrawn while the camera is still", async () => {

@@ -76,7 +76,7 @@ function Inspector({ config }: { config: ShellConfig }) {
         Drag, scroll, right-drag and the arrow keys over the map move the camera.
       </p>
       <p className="quiet">Layout reason: {reasonText(config)}</p>
-      {/* Bottom of the right column (#134); the compass is part of it. */}
+      {/* Bottom of the right column (#134). */}
       <div className="inspector-minimap">
         <Minimap />
       </div>
