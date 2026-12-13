@@ -2,7 +2,7 @@
 //! (ignored) measurements on the `ripgrep` and `tokio` test repositories.
 //!
 //! `ATLAS_BLESS=1 cargo test -p atlas-resolve --test rust` rewrites
-//! `tests/fixtures/rust_ws.edges.txt`.
+//! `tests/fixtures/rust_ws/expected.edges.txt`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -174,7 +174,7 @@ fn fixture_workspace_matches_expected_edges() {
     let repo = l.repo(false);
     let out = resolve_all(&repo, &l.registry(), 1);
     let got = render(&repo, &out);
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust_ws.edges.txt");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust_ws/expected.edges.txt");
     if std::env::var_os("ATLAS_BLESS").is_some() {
         std::fs::write(&path, &got).expect("write expected edges");
     }
