@@ -541,7 +541,7 @@ A developer should never have to ask where they are. Seven always-on aids answer
 | Breadcrumb | Top left | Names the unit, module, file and symbol under the screen centre. Every segment is a button that zooms to that level |
 | Zoom ladder | Beside the breadcrumb | Shows which of the five levels is active. Click to jump |
 | Minimap | Bottom left | The whole city from above, with the current view drawn as a frame. Drag the frame to move |
-| Compass | On the minimap | North never changes. One click resets rotation |
+| Reset rotation | On the minimap, only while the view is rotated | One click turns the view back to its starting direction. There is no compass (decision 0036) |
 | Landmarks | In the scene | The ten highest-reach buildings keep their labels at every zoom level |
 | District labels | In the scene | Always visible at levels 1 and 2. At closer levels they move to the breadcrumb |
 | History | Alt+Left, Alt+Right | Back and forward through every place visited, like a browser |
@@ -935,7 +935,7 @@ The map fills the window and every panel floats over it. There is one window lay
 | Tool rail | Left edge | Lenses, Flows, Failure, History, Tours, Agents. Icon plus label. Opening one shows its panel beside the rail |
 | Inspector | Right, 420 px, resizable, collapsible | Tabs for the selection: Overview, Code, Connections, History, Notes |
 | Ask bar | Bottom centre | One line. Expands upward into the conversation |
-| Minimap and legend | Bottom left | Minimap with compass, and the active lens legend |
+| Minimap and legend | Bottom left | Minimap, and the active lens legend |
 | Status | Bottom right | Index state, AI state, agent count, frame rate when enabled |
 
 The inspector's Overview tab changes with the selection.

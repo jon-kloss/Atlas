@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+use atlas_api::overview::{Overview, SymbolRow};
 use atlas_api::{ApiError, ErrorCode, NodeId, NodeRef};
 use atlas_graph::Graph;
 use atlas_graph::memory::SYMBOL_BIT;
@@ -84,6 +85,16 @@ impl RepoNodes {
         out
     }
 
+    /// The overview of a file or symbol (#138).
+    pub fn overview(&self, id: atlas_core::NodeId) -> Result<Overview, ApiError> {
+        super::overview::overview(&self.graph, &self.root, id)
+    }
+
+    /// Every symbol of a file, in source order (#138).
+    pub fn list_symbols(&self, id: atlas_core::NodeId) -> Result<Vec<SymbolRow>, ApiError> {
+        super::overview::list_symbols(&self.graph, id)
+    }
+
     /// The file entry for a file node of this repository (#142).
     #[must_use]
     pub fn file(&self, id: atlas_core::NodeId) -> Option<FileEntry> {
@@ -103,7 +114,7 @@ impl RepoNodes {
 }
 
 /// `root` joined with a repository path stored as bytes.
-fn join(root: &Path, rel: &[u8]) -> PathBuf {
+pub(super) fn join(root: &Path, rel: &[u8]) -> PathBuf {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -137,6 +148,15 @@ impl NodeLookup for Lookup {
 pub struct SharedPaths(RwLock<Option<Arc<RepoNodes>>>);
 
 impl SharedPaths {
+    /// The nodes of the ready index; `notFound` until one is ready.
+    fn nodes(&self) -> Result<Arc<RepoNodes>, ApiError> {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "the index is not ready"))
+    }
+
     pub fn set(&self, nodes: Arc<RepoNodes>) {
         *self
             .0
@@ -161,5 +181,13 @@ impl NodePaths for SharedPaths {
             .as_ref()
             .map(|n| n.parse_problems())
             .unwrap_or_default()
+    }
+
+    fn overview(&self, node: atlas_core::NodeId) -> Result<Overview, ApiError> {
+        self.nodes()?.overview(node)
+    }
+
+    fn list_symbols(&self, file: atlas_core::NodeId) -> Result<Vec<SymbolRow>, ApiError> {
+        self.nodes()?.list_symbols(file)
     }
 }

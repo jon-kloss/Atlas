@@ -1,0 +1,197 @@
+/* The inspector's content (#138). Colours and sizes come from the tokens;
+   state is never colour alone (SDD 17.4): badges are words, the stale body is
+   also marked busy. */
+
+.inspector-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.inspector-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.inspector-name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-xl);
+  overflow-wrap: anywhere;
+}
+
+.inspector-kind {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  color: var(--quiet-text);
+}
+
+.inspector-path {
+  margin: var(--space-2) 0 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.inspector-tabs {
+  display: flex;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.inspector-tab {
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--quiet-text);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: var(--space-3) var(--space-5);
+  cursor: pointer;
+}
+
+.inspector-tab[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.inspector-tab:hover {
+  background: var(--hover);
+}
+
+.inspector-panel.is-stale {
+  opacity: 0.55;
+}
+
+.overview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.overview h3 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-md);
+}
+
+.overview-label {
+  margin: 0;
+}
+
+.overview-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-2) var(--space-5);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.overview-facts dt {
+  color: var(--quiet-text);
+}
+
+.overview-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.overview-fact-row {
+  display: contents;
+}
+
+.overview-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.badge {
+  font-size: var(--text-xs);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+  padding: var(--space-1) var(--space-3);
+}
+
+.overview-signature {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.link-button {
+  font: inherit;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.inspector-file-link {
+  font-family: var(--font-mono);
+}
+
+.symbol-list.is-windowed {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+}
+
+.symbol-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-top: 1px solid transparent;
+  padding: var(--space-2) var(--space-4);
+  text-align: left;
+  cursor: pointer;
+  min-height: 28px;
+}
+
+.symbol-row:hover {
+  background: var(--hover);
+}
+
+.symbol-row.is-group-start {
+  border-top: 2px solid var(--border);
+}
+
+.symbol-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.symbol-kind,
+.symbol-line {
+  color: var(--quiet-text);
+  white-space: nowrap;
+}
+
+.symbol-line {
+  font-variant-numeric: tabular-nums;
+}
