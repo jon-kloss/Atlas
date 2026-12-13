@@ -213,7 +213,7 @@ pub fn synth_with(p: &SynthParams) -> Graph {
         .collect();
     let fix = |f: u64| ix_of[nu + nm + f as usize];
     // A test file is never a target: step to the file before it.
-    let untest = |f: u64| if is_test(f) && f % fpm > 0 { f - 1 } else { f };
+    let untest = |f: u64| if is_test(f) && !f.is_multiple_of(fpm) { f - 1 } else { f };
     let mut rng = Rng(p.seed ^ 0xa71a_5eed_0000_0001);
     let p_more = (p.avg_out_degree as u64 * 1024) / (p.avg_out_degree as u64 + 1);
     let mut edges: Vec<EdgeIx> =
