@@ -6,10 +6,11 @@
 // Slots for later stories: `actions` in the header ("Open in editor", #146)
 // and more entries in `TABS` (Connections, History and Notes come later).
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { NodeRef } from "../api/client.ts";
 import { AUTO_OPEN_AT_CODE_LEVEL } from "../code/constants.ts";
 import { CodeTab } from "../code/CodeTab.tsx";
+import { codeSession } from "../code/session.ts";
 import { useLocation, useSelection } from "../state/selectors.ts";
 import { codeStrings, inspectorStrings as t } from "../strings.ts";
 import { OpenInEditor } from "./OpenInEditor.tsx";
@@ -28,9 +29,19 @@ const TABS: readonly TabSpec[] = [
 const readable = (n: NodeRef | null | undefined): n is NodeRef => n?.kind === "file" || n?.kind === "symbol";
 
 export function Inspector({ actions }: { actions?: ReactNode }) {
-  const selection = useSelection();
+  const current = useSelection();
+  // A file with unsaved edits stays in the panel when the selection goes (its
+  // file left the index or was deleted on disk): the edits are never dropped
+  // by a selection change, and Save writes the file again (#352).
+  useSyncExternalStore(codeSession.subscribe, codeSession.getSnapshot);
+  const holdsEdits = codeSession.unsaved().length > 0;
+  const kept = useRef<NodeRef | null>(null);
+  if (current != null) kept.current = current;
+  const selection = current ?? (holdsEdits ? kept.current : null);
+  if (!holdsEdits && current == null) kept.current = null;
   const { shown, failed, pending } = useOverview(selection);
-  const [tab, setTab] = useState("overview");
+  const [chosen, setTab] = useState("overview");
+  const tab = current == null && selection != null ? "code" : chosen;
   const prefix = useId();
   // At the Code zoom level the panel opens on the code at the symbol in view
   // (SDD 4.2 level 5), until the selection moves to something else.
