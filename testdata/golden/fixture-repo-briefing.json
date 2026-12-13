@@ -746,11 +746,11 @@
               }
             },
             {
-              "name": "districts",
+              "name": "parts",
               "text": "1",
               "source": {
                 "from": "count",
-                "of": "dependency_districts",
+                "of": "dependency_areas",
                 "scope": {
                   "id": "319fc3fe8d32d287",
                   "path": "core/src/lib.rs"
@@ -758,7 +758,7 @@
               }
             }
           ],
-          "text": "core/src/lib.rs uses 1 file directly, in 1 district."
+          "text": "core/src/lib.rs uses 1 file directly, in 1 part of the repository."
         }
       ],
       "handoff": [

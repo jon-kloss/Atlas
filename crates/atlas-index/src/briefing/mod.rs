@@ -33,13 +33,12 @@ mod manifest;
 mod readme;
 pub mod text;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use atlas_core::{EdgeKind, FileKind, Lang, NodeFlags, NodeKind, RepoPath, Result};
+use atlas_core::{NodeFlags, NodeKind, RepoPath, Result};
 use atlas_graph::query::EdgeFilter;
-use atlas_graph::query::cycles::{Cycle, file_cycles};
-use atlas_graph::query::reach::{ReachPlan, ReachScratch, landmarks, reach_blocks, reach_finish};
+use atlas_graph::query::overview::{self, EntryKey, Overview};
 use atlas_graph::schema::meta_key;
 use atlas_graph::{Graph, HistoryRow, Ix, Load, Store};
 use serde::Serialize;
@@ -396,7 +395,7 @@ pub fn briefing(store: &Store) -> Result<Briefing> {
 pub fn build_briefing(inputs: &BriefingInputs<'_>) -> Briefing {
     let cx = Cx::new(inputs);
     let mut missing = Vec::new();
-    if !cx.edges {
+    if !cx.ov.edges {
         missing.push(Missing::of(MissingKind::Edges));
     }
     match inputs.history {
@@ -449,6 +448,16 @@ struct Entry {
     rule: manifest::TargetRule,
 }
 
+impl Entry {
+    fn key(&self) -> EntryKey {
+        EntryKey {
+            unit: self.unit,
+            file: self.file,
+            program: self.rule.is_program(),
+        }
+    }
+}
+
 /// What one unit's manifest gave.
 struct UnitFacts {
     unit: Ix,
@@ -459,7 +468,7 @@ struct UnitFacts {
 
 /// Outside packages by the units declaring them.
 struct Packages {
-    /// Units with a manifest Atlas reads.
+    /// All units of the repository.
     units: u32,
     /// Package name, the manifests declaring it; most declared first, then
     /// by name.
@@ -471,60 +480,21 @@ struct Cx<'a> {
     g: &'a Graph,
     read: &'a dyn Fn(&RepoPath) -> Option<String>,
     history: &'a HistoryInput,
+    /// Containment, languages, reach, cycles and boundaries.
+    ov: Overview,
     /// Live files by path.
     by_path: HashMap<&'a [u8], Ix>,
-    /// Live files, in id order.
-    files: Vec<Ix>,
     /// Live files by path ascending, made when first needed.
     sorted: std::cell::OnceCell<Vec<Ix>>,
-    /// Nearest unit at or above each structure node, or `NONE`.
-    unit_of: Vec<Ix>,
-    /// The root of each structure node's parent chain.
-    district: Vec<Ix>,
-    /// Live files at or under each structure node.
-    file_count: Vec<u32>,
-    /// Live units, by path ascending.
-    units: Vec<Ix>,
     unit_facts: Vec<UnitFacts>,
-    /// Whether any dependency edge is stored.
-    edges: bool,
     filter: EdgeFilter,
-    /// Reach per structure index, when edges are stored.
-    reach: Vec<u32>,
-    landmarks: Vec<Ix>,
     entries: Vec<Entry>,
-    /// File cycles, largest first.
-    cycles: Vec<Cycle>,
     /// The best README per folder path.
     readmes: HashMap<&'a [u8], (u8, Ix)>,
-    /// (x, y, files of y with an edge into x), ranked.
-    boundary_pairs: Vec<(Ix, Ix, u32)>,
-    /// Code files (source and test kinds) per language name.
-    langs: BTreeMap<&'static str, u64>,
-    /// The same per unit, by the nearest unit of each file.
-    unit_langs: HashMap<Ix, BTreeMap<&'static str, u64>>,
 }
-
-const NONE: Ix = atlas_graph::memory::NONE;
 
 fn pct(n: u64, total: u64) -> u64 {
     (n * 100 + total / 2).checked_div(total).unwrap_or(0)
-}
-
-/// The display name of a language; TSX counts as TypeScript.
-fn lang_name(l: Lang) -> &'static str {
-    match l {
-        Lang::C => "C",
-        Lang::Cpp => "C++",
-        Lang::Rust => "Rust",
-        Lang::Python => "Python",
-        Lang::TypeScript | Lang::Tsx => "TypeScript",
-        Lang::JavaScript => "JavaScript",
-        Lang::Go => "Go",
-        Lang::CSharp => "C#",
-        Lang::Java => "Java",
-        Lang::Other => "other",
-    }
 }
 
 /// `YYYY-MM-DD` (UTC) of a time in seconds since the epoch.
@@ -543,33 +513,6 @@ pub fn utc_date(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// Whether a path is in a test, example, benchmark or fuzz folder, or is
-/// such a file: a segment named `tests`, `examples`, `benches`, `fuzz` and
-/// the like, or starting or ending with `test`. Such targets rank after
-/// the others for the front door.
-fn is_aux_path(path: &[u8]) -> bool {
-    path.split(|&b| b == b'/').any(|seg| {
-        let s = seg.to_ascii_lowercase();
-        let s = s.as_slice();
-        let stem = s.split(|&b| b == b'.').next().unwrap_or(s);
-        matches!(
-            stem,
-            b"example"
-                | b"examples"
-                | b"bench"
-                | b"benches"
-                | b"benchmark"
-                | b"benchmarks"
-                | b"fuzz"
-                | b"fuzz_targets"
-                | b"demo"
-                | b"demos"
-        ) || stem.starts_with(b"test")
-            || stem.ends_with(b"test")
-            || stem.ends_with(b"tests")
-    })
-}
-
 fn count(of: CountOf, scope: Option<NodeRef>) -> Source {
     Source::Count { of, scope }
 }
@@ -577,75 +520,13 @@ fn count(of: CountOf, scope: Option<NodeRef>) -> Source {
 impl<'a> Cx<'a> {
     fn new(inputs: &BriefingInputs<'a>) -> Cx<'a> {
         let g = inputs.graph;
-        let n = g.structure_len();
-        let files: Vec<Ix> = g.nodes().filter(|&i| g.kind(i) == NodeKind::File).collect();
-        let by_path = files.iter().map(|&f| (g.path(f), f)).collect();
-        let mut unit_of = vec![NONE; n];
-        let mut district = vec![NONE; n];
-        let mut chain = Vec::new();
-        for i in g.nodes() {
-            // Walk up to a node already done, then fill the chain back.
-            let mut c = i;
-            while district[c as usize] == NONE {
-                chain.push(c);
-                match g.parent(c) {
-                    Some(p) => c = p,
-                    None => break,
-                }
-            }
-            let (mut u, d) = if district[c as usize] == NONE {
-                (NONE, c)
-            } else {
-                (unit_of[c as usize], district[c as usize])
-            };
-            while let Some(x) = chain.pop() {
-                if g.kind(x) == NodeKind::Unit {
-                    u = x;
-                }
-                unit_of[x as usize] = u;
-                district[x as usize] = d;
-            }
-        }
-        let mut file_count = vec![0u32; n];
-        for &f in &files {
-            let mut c = Some(f);
-            while let Some(x) = c {
-                file_count[x as usize] += 1;
-                c = g.parent(x);
-            }
-        }
-        let mut units: Vec<Ix> = g.nodes().filter(|&i| g.kind(i) == NodeKind::Unit).collect();
-        units.sort_unstable_by(|a, b| g.path(*a).cmp(g.path(*b)));
         let filter = EdgeFilter::dependencies();
-        let edges = (0..g.out.len()).any(|e| g.out.kind[e].is_dependency());
-        // Reach and the file cycles share one condensation.
-        let (reach, cycles) = if edges {
-            let plan = ReachPlan::new(g, &filter);
-            let mut acc = plan.accumulator();
-            reach_blocks(
-                &plan,
-                0..plan.component_count(),
-                &mut ReachScratch::new(),
-                &mut acc,
-            );
-            (
-                reach_finish(g, &plan, &acc),
-                file_cycles(g, plan.components()),
-            )
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let landmarks = if edges {
-            landmarks(g, &reach)
-                .into_iter()
-                .filter(|&f| reach[f as usize] > 0)
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let ov = overview::overview(g, &filter, BOUNDARIES);
+        let files = &ov.files;
+        let by_path = files.iter().map(|&f| (g.path(f), f)).collect();
         // The best README of each folder.
         let mut readmes: HashMap<&'a [u8], (u8, Ix)> = HashMap::new();
-        for &f in &files {
+        for &f in files {
             let p = g.path(f);
             let (dir, name) = match p.iter().rposition(|&b| b == b'/') {
                 Some(i) => (&p[..i], &p[i + 1..]),
@@ -658,47 +539,18 @@ impl<'a> Cx<'a> {
                 }
             }
         }
-        let mut langs: BTreeMap<&'static str, u64> = BTreeMap::new();
-        let mut unit_langs: HashMap<Ix, BTreeMap<&'static str, u64>> = HashMap::new();
-        for &f in &files {
-            let kind = g.subkind(f).file_kind(NodeKind::File);
-            let lang = g.lang(f);
-            if matches!(kind, Some(FileKind::Source | FileKind::Test)) && lang != Lang::Other {
-                *langs.entry(lang_name(lang)).or_default() += 1;
-                let u = unit_of[f as usize];
-                if u != NONE {
-                    *unit_langs
-                        .entry(u)
-                        .or_default()
-                        .entry(lang_name(lang))
-                        .or_default() += 1;
-                }
-            }
-        }
         let mut cx = Cx {
             g,
             read: inputs.read,
             history: inputs.history,
             by_path,
-            files,
             sorted: std::cell::OnceCell::new(),
-            unit_of,
-            district,
-            file_count,
-            units,
             unit_facts: Vec::new(),
-            edges,
             filter,
-            reach,
-            landmarks,
             entries: Vec::new(),
-            langs,
-            unit_langs,
-            cycles,
             readmes,
-            boundary_pairs: Vec::new(),
+            ov,
         };
-        cx.boundary_pairs = cx.find_boundaries();
         cx.unit_facts = cx.read_unit_facts();
         cx.entries = cx.find_entries();
         cx
@@ -746,7 +598,7 @@ impl<'a> Cx<'a> {
 
     fn read_unit_facts(&self) -> Vec<UnitFacts> {
         let mut out = Vec::new();
-        for &u in &self.units {
+        for &u in &self.ov.units {
             let dir = self.g.path(u);
             let found = manifest::MANIFESTS.iter().find_map(|name| {
                 let f = self.file_at(dir, name)?;
@@ -782,7 +634,7 @@ impl<'a> Cx<'a> {
     fn files_under_dir(&self, dir: &[u8]) -> impl Iterator<Item = Ix> + '_ {
         let dir = dir.to_vec();
         let sorted = self.sorted.get_or_init(|| {
-            let mut v = self.files.clone();
+            let mut v = self.ov.files.clone();
             v.sort_unstable_by(|a, b| self.g.path(*a).cmp(self.g.path(*b)));
             v
         });
@@ -817,25 +669,7 @@ impl<'a> Cx<'a> {
                 });
             }
         }
-        let depth = |u: Ix| {
-            let p = self.g.path(u);
-            if p.is_empty() {
-                0
-            } else {
-                1 + p.iter().filter(|&&b| b == b'/').count()
-            }
-        };
-        let aux = |e: &Entry| {
-            is_aux_path(self.g.path(e.file)) || self.g.flags(e.file).contains(NodeFlags::TEST)
-        };
-        out.sort_by(|a, b| {
-            aux(a)
-                .cmp(&aux(b))
-                .then((!a.rule.is_program()).cmp(&!b.rule.is_program()))
-                .then(depth(a.unit).cmp(&depth(b.unit)))
-                .then(self.file_count[b.unit as usize].cmp(&self.file_count[a.unit as usize]))
-                .then(self.g.path(a.file).cmp(self.g.path(b.file)))
-        });
+        out.sort_by(|a, b| overview::entry_order(self.g, &self.ov, &a.key(), &b.key()));
         out
     }
 
@@ -902,25 +736,13 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// The most common language among code files of unit `scope` (its
-    /// own files, not those of units inside it), or of the whole
-    /// repository when `None`: the language, its files and all code files.
-    /// Ties go to the name first in order.
+    /// The most common language of unit `scope`'s own files, or of the
+    /// whole repository when `None`.
     fn top_language(&self, scope: Option<Ix>) -> Option<(&'static str, u64, u64)> {
-        let by = match scope {
-            None => &self.langs,
-            Some(u) => self.unit_langs.get(&u)?,
-        };
-        let total = by.values().sum();
-        by.iter()
-            .fold(
-                None,
-                |best: Option<(&'static str, u64)>, (&l, &n)| match best {
-                    Some((_, m)) if m >= n => best,
-                    _ => Some((l, n)),
-                },
-            )
-            .map(|(l, n)| (l, n, total))
+        overview::top_language(match scope {
+            None => &self.ov.langs,
+            Some(u) => self.ov.unit_langs.get(&u)?,
+        })
     }
 
     /// The unit words of the repository's units: one manifest kind's words
@@ -931,7 +753,7 @@ impl<'a> Cx<'a> {
             .iter()
             .map(|u| u.kind.unit_words())
             .collect();
-        let (one, many) = if kinds.len() == 1 && self.unit_facts.len() == self.units.len() {
+        let (one, many) = if kinds.len() == 1 && self.unit_facts.len() == self.ov.units.len() {
             *kinds.iter().next().expect("one kind")
         } else {
             ("unit", "units")
@@ -941,15 +763,15 @@ impl<'a> Cx<'a> {
 
     fn parts(&self) -> Row {
         let mut row = Row::new(RowKind::Parts, &[Basis::Nodes, Basis::Manifests]);
-        if self.files.is_empty() {
+        if self.ov.files.is_empty() {
             return row.missing(MissingKind::Files);
         }
         let files = Value::new(
             "files",
-            self.files.len().to_string(),
+            self.ov.files.len().to_string(),
             count(CountOf::Files, None),
         );
-        row.sentences.push(if self.units.is_empty() {
+        row.sentences.push(if self.ov.units.is_empty() {
             say(Template::PartsNoUnits, vec![files])
         } else {
             say(
@@ -958,12 +780,12 @@ impl<'a> Cx<'a> {
                     files,
                     Value::new(
                         "units",
-                        self.units.len().to_string(),
+                        self.ov.units.len().to_string(),
                         count(CountOf::Units, None),
                     ),
                     Value::new(
                         "unit_word",
-                        self.unit_word(self.units.len()),
+                        self.unit_word(self.ov.units.len()),
                         Source::ManifestKinds { scope: None },
                     ),
                 ],
@@ -987,7 +809,7 @@ impl<'a> Cx<'a> {
                 ],
             ));
         }
-        row.nodes = self.units.iter().map(|&u| self.nref(u)).collect();
+        row.nodes = self.ov.units.iter().map(|&u| self.nref(u)).collect();
         row
     }
 
@@ -998,7 +820,12 @@ impl<'a> Cx<'a> {
         };
         // The first entry, and up to two more of the same class (a test or
         // example target, a program or a library).
-        let class = |e: &Entry| (is_aux_path(self.g.path(e.file)), e.rule.is_program());
+        let class = |e: &Entry| {
+            (
+                overview::is_aux_entry(self.g, &e.key()),
+                e.rule.is_program(),
+            )
+        };
         row.sentences = self
             .entries
             .iter()
@@ -1021,7 +848,7 @@ impl<'a> Cx<'a> {
             vec![
                 Value::new(
                     "count",
-                    self.reach[f as usize].to_string(),
+                    self.ov.reach[f as usize].to_string(),
                     count(CountOf::Dependants, Some(self.nref(f))),
                 ),
                 self.node_value("path", f),
@@ -1031,16 +858,17 @@ impl<'a> Cx<'a> {
 
     fn landmarks_row(&self) -> Row {
         let mut row = Row::new(RowKind::Landmarks, &[Basis::Edges]);
-        if !self.edges {
+        if !self.ov.edges {
             return row.missing(MissingKind::Edges);
         }
         row.sentences = self
+            .ov
             .landmarks
             .iter()
             .take(ROW_ITEMS)
             .map(|&f| self.landmark_sentence(f))
             .collect();
-        row.nodes = self.landmarks.iter().map(|&f| self.nref(f)).collect();
+        row.nodes = self.ov.landmarks.iter().map(|&f| self.nref(f)).collect();
         row
     }
 
@@ -1049,7 +877,7 @@ impl<'a> Cx<'a> {
             .unit_facts
             .iter()
             .filter_map(|u| u.facts.name.clone())
-            .chain(self.units.iter().map(|&u| self.g.name(u).to_string()))
+            .chain(self.ov.units.iter().map(|&u| self.g.name(u).to_string()))
             .collect();
         let mut by: BTreeMap<&str, Vec<Ix>> = BTreeMap::new();
         for u in &self.unit_facts {
@@ -1070,7 +898,7 @@ impl<'a> Cx<'a> {
         // Stable: equal counts stay in name order.
         ranked.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
         Packages {
-            units: self.unit_facts.len() as u32,
+            units: self.ov.units.len() as u32,
             ranked,
         }
     }
@@ -1192,7 +1020,7 @@ impl<'a> Cx<'a> {
         ));
         let mut by: HashMap<Ix, BTreeMap<u32, u32>> = HashMap::new();
         for (f, r) in &rows {
-            *by.entry(self.district[*f as usize])
+            *by.entry(self.ov.area[*f as usize])
                 .or_default()
                 .entry(r.author)
                 .or_default() += 1;
@@ -1229,37 +1057,12 @@ impl<'a> Cx<'a> {
         row
     }
 
-    /// The deepest node that holds every one of `members`, if any.
-    fn common_container(&self, members: &[Ix]) -> Option<Ix> {
-        let chain = |n: Ix| {
-            let mut v = Vec::new();
-            let mut c = self.g.parent(n);
-            while let Some(x) = c {
-                v.push(x);
-                c = self.g.parent(x);
-            }
-            v.reverse();
-            v
-        };
-        let mut common = chain(*members.first()?);
-        for &m in &members[1..] {
-            let other = chain(m);
-            let k = common
-                .iter()
-                .zip(&other)
-                .take_while(|(a, b)| a == b)
-                .count();
-            common.truncate(k);
-        }
-        common.last().copied()
-    }
-
     fn watch_out_row(&self) -> Row {
         let mut row = Row::new(RowKind::WatchOut, &[Basis::Edges]);
-        if !self.edges {
+        if !self.ov.edges {
             return row.missing(MissingKind::Edges);
         }
-        let found = &self.cycles;
+        let found = &self.ov.cycles;
         if found.is_empty() {
             row.sentences.push(say(Template::NoCycles, Vec::new()));
             return row;
@@ -1270,29 +1073,32 @@ impl<'a> Cx<'a> {
                 c.size().to_string(),
                 count(CountOf::CycleMembers, Some(self.nref(c.members[0]))),
             );
-            row.sentences.push(match self.common_container(&c.members) {
-                Some(place) => say(
+            // Named by the deepest container holding it, unless that is the
+            // whole repository and the loop spans several parts of it.
+            let areas: BTreeSet<Ix> = c
+                .members
+                .iter()
+                .map(|&m| self.ov.area[m as usize])
+                .collect();
+            let common = overview::common_container(self.g, &c.members);
+            let whole =
+                common.is_none_or(|p| self.g.parent(p).is_none() && self.g.path(p).is_empty());
+            row.sentences.push(match common {
+                Some(place) if !(whole && areas.len() > 1) => say(
                     Template::CycleIn,
                     vec![size, self.node_value("place", place)],
                 ),
-                None => {
-                    let d: BTreeSet<Ix> = c
-                        .members
-                        .iter()
-                        .map(|&m| self.district[m as usize])
-                        .collect();
-                    say(
-                        Template::CycleAcross,
-                        vec![
-                            size,
-                            Value::new(
-                                "districts",
-                                d.len().to_string(),
-                                count(CountOf::Districts, Some(self.nref(c.members[0]))),
-                            ),
-                        ],
-                    )
-                }
+                _ => say(
+                    Template::CycleAcross,
+                    vec![
+                        size,
+                        Value::new(
+                            "parts",
+                            areas.len().to_string(),
+                            count(CountOf::Areas, Some(self.nref(c.members[0]))),
+                        ),
+                    ],
+                ),
             });
         }
         row.nodes = found[0].loop_path.iter().map(|&m| self.nref(m)).collect();
@@ -1371,57 +1177,9 @@ impl<'a> Cx<'a> {
         row
     }
 
-    /// One-way unit pairs: `(x, y, files)` where `files` files of `y` have
-    /// a dependency edge at Likely or better into `x`, and no file of `x`
-    /// has a dependency edge of any confidence into `y`. Most files first,
-    /// then by the paths of `x` and `y`; at most [`BOUNDARIES`].
-    fn find_boundaries(&self) -> Vec<(Ix, Ix, u32)> {
-        if !self.edges || self.units.len() < 2 {
-            return Vec::new();
-        }
-        let mut any: HashSet<(Ix, Ix)> = HashSet::new();
-        let mut strong: HashMap<(Ix, Ix), u32> = HashMap::new();
-        let mut seen: Vec<Ix> = Vec::new();
-        for &f in &self.files {
-            let uf = self.unit_of[f as usize];
-            if uf == NONE {
-                continue;
-            }
-            seen.clear();
-            for e in self.g.out.row(f) {
-                let kind: EdgeKind = self.g.out.kind[e];
-                let t = self.g.out.target[e];
-                if !kind.is_dependency() || !self.g.is_live(t) {
-                    continue;
-                }
-                let ut = self.unit_of[t as usize];
-                if ut == NONE || ut == uf {
-                    continue;
-                }
-                any.insert((uf, ut));
-                if self.filter.accepts(kind, self.g.out.confidence[e]) && !seen.contains(&ut) {
-                    seen.push(ut);
-                    *strong.entry((uf, ut)).or_default() += 1;
-                }
-            }
-        }
-        // (y, x) in `strong`: y depends on x.
-        let mut found: Vec<(Ix, Ix, u32)> = strong
-            .into_iter()
-            .filter(|((y, x), _)| !any.contains(&(*x, *y)))
-            .map(|((y, x), files)| (x, y, files))
-            .collect();
-        found.sort_unstable_by(|a, b| {
-            b.2.cmp(&a.2)
-                .then(self.g.path(a.0).cmp(self.g.path(b.0)))
-                .then(self.g.path(a.1).cmp(self.g.path(b.1)))
-        });
-        found.truncate(BOUNDARIES);
-        found
-    }
-
     fn boundaries(&self) -> Vec<Boundary> {
-        self.boundary_pairs
+        self.ov
+            .boundaries
             .iter()
             .map(|&(x, y, files)| Boundary {
                 x: self.nref(x),
@@ -1445,7 +1203,7 @@ impl<'a> Cx<'a> {
 
     fn boundaries_row(&self) -> Row {
         let mut row = Row::new(RowKind::Boundaries, &[Basis::Edges]);
-        if !self.edges {
+        if !self.ov.edges {
             return row.missing(MissingKind::Edges);
         }
         let b = self.boundaries();
@@ -1461,7 +1219,7 @@ impl<'a> Cx<'a> {
     }
 
     fn purposes(&self) -> Vec<Purpose> {
-        self.units.iter().map(|&u| self.purpose(u)).collect()
+        self.ov.units.iter().map(|&u| self.purpose(u)).collect()
     }
 
     fn purpose(&self, u: Ix) -> Purpose {
@@ -1490,8 +1248,8 @@ impl<'a> Cx<'a> {
                     node: self.nref(uf.manifest),
                     field: Some((*field).to_string()),
                     lines,
-                    text: desc.clone(),
-                    cut: false,
+                    text: readme::clip(desc, MAX_QUOTE_BYTES).0,
+                    cut: desc.len() > MAX_QUOTE_BYTES,
                 }),
                 sentence: None,
             };
@@ -1533,7 +1291,7 @@ impl<'a> Cx<'a> {
         let word = facts.map_or("unit", |f| f.kind.unit_words().0);
         let files = Value::new(
             "files",
-            self.file_count[u as usize].to_string(),
+            self.ov.file_count[u as usize].to_string(),
             count(CountOf::Files, Some(node.clone())),
         );
         let unit_word = Value::new(
@@ -1558,21 +1316,6 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// Top-level containers (districts), most files first, then by path.
-    fn districts(&self) -> Vec<Ix> {
-        let mut d: Vec<Ix> = self
-            .g
-            .roots()
-            .filter(|&r| self.g.kind(r) != NodeKind::File && self.file_count[r as usize] > 0)
-            .collect();
-        d.sort_unstable_by(|a, b| {
-            self.file_count[*b as usize]
-                .cmp(&self.file_count[*a as usize])
-                .then(self.g.path(*a).cmp(self.g.path(*b)))
-        });
-        d
-    }
-
     fn tour(&self, packages: &Packages) -> Vec<Stop> {
         let stop = |kind: StopKind| Stop {
             kind,
@@ -1586,33 +1329,13 @@ impl<'a> Cx<'a> {
 
         // 1. The city.
         let mut city = stop(StopKind::City);
-        let districts = self.districts();
+        let districts = overview::districts(self.g, &self.ov);
         city.camera = districts.iter().map(|&d| self.nref(d)).collect();
         city.focus = city.camera.iter().take(STOP_NODES).cloned().collect();
         // One district holding units (a workspace at the root): the city is
         // its outermost units.
         let inner: Vec<Ix> = match districts.as_slice() {
-            [d] => {
-                let mut v: Vec<Ix> = self
-                    .units
-                    .iter()
-                    .copied()
-                    .filter(|&u| {
-                        u != *d
-                            && self.district[u as usize] == *d
-                            && self.g.parent(u).is_none_or(|p| {
-                                let up = self.unit_of[p as usize];
-                                up == NONE || up == *d
-                            })
-                    })
-                    .collect();
-                v.sort_unstable_by(|a, b| {
-                    self.file_count[*b as usize]
-                        .cmp(&self.file_count[*a as usize])
-                        .then(self.g.path(*a).cmp(self.g.path(*b)))
-                });
-                v
-            }
+            [d] => overview::inner_units(self.g, &self.ov, *d),
             _ => Vec::new(),
         };
         if let (Some(&d), Some(&first)) = (districts.first(), inner.first()) {
@@ -1633,7 +1356,7 @@ impl<'a> Cx<'a> {
                     self.node_value("first", first),
                     Value::new(
                         "files",
-                        self.file_count[first as usize].to_string(),
+                        self.ov.file_count[first as usize].to_string(),
                         count(CountOf::Files, Some(self.nref(first))),
                     ),
                 ],
@@ -1650,12 +1373,12 @@ impl<'a> Cx<'a> {
                     self.node_value("first", first),
                     Value::new(
                         "files",
-                        self.file_count[first as usize].to_string(),
+                        self.ov.file_count[first as usize].to_string(),
                         count(CountOf::Files, Some(self.nref(first))),
                     ),
                 ],
             ));
-        } else if self.files.is_empty() {
+        } else if self.ov.files.is_empty() {
             city.missing = Some(Missing::of(MissingKind::Files));
         }
         city.handoff.push(Handoff::Map);
@@ -1685,7 +1408,7 @@ impl<'a> Cx<'a> {
         let mut path = stop(StopKind::OnePathThrough);
         match entry {
             None => path.missing = Some(Missing::of(MissingKind::FrontDoor)),
-            Some(_) if !self.edges => path.missing = Some(Missing::of(MissingKind::Edges)),
+            Some(_) if !self.ov.edges => path.missing = Some(Missing::of(MissingKind::Edges)),
             Some(e) => {
                 let mut deps: Vec<Ix> = self
                     .g
@@ -1707,7 +1430,7 @@ impl<'a> Cx<'a> {
                         vec![self.node_value("path", e.file)],
                     ));
                 } else {
-                    let d: BTreeSet<Ix> = deps.iter().map(|&t| self.district[t as usize]).collect();
+                    let d: BTreeSet<Ix> = deps.iter().map(|&t| self.ov.area[t as usize]).collect();
                     path.sentences.push(say(
                         Template::StopPath,
                         vec![
@@ -1718,9 +1441,9 @@ impl<'a> Cx<'a> {
                                 count(CountOf::DirectDependencies, scope.clone()),
                             ),
                             Value::new(
-                                "districts",
+                                "parts",
                                 d.len().to_string(),
-                                count(CountOf::DependencyDistricts, scope),
+                                count(CountOf::DependencyAreas, scope),
                             ),
                         ],
                     ));
@@ -1741,9 +1464,9 @@ impl<'a> Cx<'a> {
 
         // 4. The heart: the top landmark.
         let mut heart = stop(StopKind::Heart);
-        if !self.edges {
+        if !self.ov.edges {
             heart.missing = Some(Missing::of(MissingKind::Edges));
-        } else if let Some(&top) = self.landmarks.first() {
+        } else if let Some(&top) = self.ov.landmarks.first() {
             heart.camera = vec![self.nref(top)];
             heart.focus = heart.camera.clone();
             heart.sentences.push(self.landmark_sentence(top));

@@ -826,7 +826,7 @@
             },
             {
               "name": "authors",
-              "text": "503",
+              "text": "209",
               "source": {
                 "from": "count",
                 "of": "authors",
@@ -838,7 +838,7 @@
             },
             {
               "name": "share",
-              "text": "73",
+              "text": "79",
               "source": {
                 "from": "count",
                 "of": "top_author_share",
@@ -849,13 +849,103 @@
               }
             }
           ],
-          "text": "ripgrep: 503 people; the most active made 73% of its file changes."
+          "text": "ripgrep: 209 people; the most active made 79% of its file changes."
+        },
+        {
+          "template": "authors_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "crates/ignore",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "06fd43d0e6d5d543",
+                  "path": "crates/ignore"
+                }
+              }
+            },
+            {
+              "name": "authors",
+              "text": "250",
+              "source": {
+                "from": "count",
+                "of": "authors",
+                "scope": {
+                  "id": "06fd43d0e6d5d543",
+                  "path": "crates/ignore"
+                }
+              }
+            },
+            {
+              "name": "share",
+              "text": "46",
+              "source": {
+                "from": "count",
+                "of": "top_author_share",
+                "scope": {
+                  "id": "06fd43d0e6d5d543",
+                  "path": "crates/ignore"
+                }
+              }
+            }
+          ],
+          "text": "crates/ignore: 250 people; the most active made 46% of its file changes."
+        },
+        {
+          "template": "authors_place",
+          "values": [
+            {
+              "name": "place",
+              "text": "crates",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "777f0239a944903a",
+                  "path": "crates"
+                }
+              }
+            },
+            {
+              "name": "authors",
+              "text": "65",
+              "source": {
+                "from": "count",
+                "of": "authors",
+                "scope": {
+                  "id": "777f0239a944903a",
+                  "path": "crates"
+                }
+              }
+            },
+            {
+              "name": "share",
+              "text": "66",
+              "source": {
+                "from": "count",
+                "of": "top_author_share",
+                "scope": {
+                  "id": "777f0239a944903a",
+                  "path": "crates"
+                }
+              }
+            }
+          ],
+          "text": "crates: 65 people; the most active made 66% of its file changes."
         }
       ],
       "nodes": [
         {
           "id": "6f15e63fb37c575a",
           "path": ""
+        },
+        {
+          "id": "06fd43d0e6d5d543",
+          "path": "crates/ignore"
+        },
+        {
+          "id": "777f0239a944903a",
+          "path": "crates"
         }
       ]
     },
@@ -866,7 +956,7 @@
       ],
       "sentences": [
         {
-          "template": "cycle_in",
+          "template": "cycle_across",
           "values": [
             {
               "name": "size",
@@ -881,18 +971,19 @@
               }
             },
             {
-              "name": "place",
-              "text": "ripgrep",
+              "name": "parts",
+              "text": "2",
               "source": {
-                "from": "node",
-                "node": {
-                  "id": "6f15e63fb37c575a",
-                  "path": ""
+                "from": "count",
+                "of": "areas",
+                "scope": {
+                  "id": "8e92cbeb77275af3",
+                  "path": "crates/core/flags/complete/mod.rs"
                 }
               }
             }
           ],
-          "text": "15 files in ripgrep depend on each other in a loop."
+          "text": "15 files across 2 parts of the repository depend on each other in a loop."
         },
         {
           "template": "cycle_in",
@@ -1010,46 +1101,6 @@
           "values": [
             {
               "name": "x",
-              "text": "crates/printer",
-              "source": {
-                "from": "node",
-                "node": {
-                  "id": "c47fa5543fa6727f",
-                  "path": "crates/printer"
-                }
-              }
-            },
-            {
-              "name": "y",
-              "text": "ripgrep",
-              "source": {
-                "from": "node",
-                "node": {
-                  "id": "6f15e63fb37c575a",
-                  "path": ""
-                }
-              }
-            },
-            {
-              "name": "files",
-              "text": "7",
-              "source": {
-                "from": "count",
-                "of": "boundary_files",
-                "scope": {
-                  "id": "6f15e63fb37c575a",
-                  "path": ""
-                }
-              }
-            }
-          ],
-          "text": "Nothing in crates/printer depends on ripgrep; 7 files in ripgrep depend on crates/printer."
-        },
-        {
-          "template": "boundary",
-          "values": [
-            {
-              "name": "x",
               "text": "crates/matcher",
               "source": {
                 "from": "node",
@@ -1084,46 +1135,6 @@
             }
           ],
           "text": "Nothing in crates/matcher depends on crates/searcher; 6 files in crates/searcher depend on crates/matcher."
-        },
-        {
-          "template": "boundary",
-          "values": [
-            {
-              "name": "x",
-              "text": "crates/ignore",
-              "source": {
-                "from": "node",
-                "node": {
-                  "id": "06fd43d0e6d5d543",
-                  "path": "crates/ignore"
-                }
-              }
-            },
-            {
-              "name": "y",
-              "text": "ripgrep",
-              "source": {
-                "from": "node",
-                "node": {
-                  "id": "6f15e63fb37c575a",
-                  "path": ""
-                }
-              }
-            },
-            {
-              "name": "files",
-              "text": "5",
-              "source": {
-                "from": "count",
-                "of": "boundary_files",
-                "scope": {
-                  "id": "6f15e63fb37c575a",
-                  "path": ""
-                }
-              }
-            }
-          ],
-          "text": "Nothing in crates/ignore depends on ripgrep; 5 files in ripgrep depend on crates/ignore."
         },
         {
           "template": "boundary",
@@ -1204,17 +1215,89 @@
             }
           ],
           "text": "Nothing in crates/matcher depends on crates/regex; 4 files in crates/regex depend on crates/matcher."
+        },
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "crates/searcher",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "dc5ff289aa375465",
+                  "path": "crates/searcher"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "crates/printer",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "c47fa5543fa6727f",
+                  "path": "crates/printer"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "4",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "c47fa5543fa6727f",
+                  "path": "crates/printer"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in crates/searcher depends on crates/printer; 4 files in crates/printer depend on crates/searcher."
+        },
+        {
+          "template": "boundary",
+          "values": [
+            {
+              "name": "x",
+              "text": "crates/regex",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "fc4fac5b6a947e6e",
+                  "path": "crates/regex"
+                }
+              }
+            },
+            {
+              "name": "y",
+              "text": "crates/printer",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "c47fa5543fa6727f",
+                  "path": "crates/printer"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "3",
+              "source": {
+                "from": "count",
+                "of": "boundary_files",
+                "scope": {
+                  "id": "c47fa5543fa6727f",
+                  "path": "crates/printer"
+                }
+              }
+            }
+          ],
+          "text": "Nothing in crates/regex depends on crates/printer; 3 files in crates/printer depend on crates/regex."
         }
       ],
       "nodes": [
-        {
-          "id": "c47fa5543fa6727f",
-          "path": "crates/printer"
-        },
-        {
-          "id": "6f15e63fb37c575a",
-          "path": ""
-        },
         {
           "id": "1402911c63e88115",
           "path": "crates/matcher"
@@ -1222,14 +1305,6 @@
         {
           "id": "dc5ff289aa375465",
           "path": "crates/searcher"
-        },
-        {
-          "id": "06fd43d0e6d5d543",
-          "path": "crates/ignore"
-        },
-        {
-          "id": "6f15e63fb37c575a",
-          "path": ""
         },
         {
           "id": "1402911c63e88115",
@@ -1246,6 +1321,22 @@
         {
           "id": "fc4fac5b6a947e6e",
           "path": "crates/regex"
+        },
+        {
+          "id": "dc5ff289aa375465",
+          "path": "crates/searcher"
+        },
+        {
+          "id": "c47fa5543fa6727f",
+          "path": "crates/printer"
+        },
+        {
+          "id": "fc4fac5b6a947e6e",
+          "path": "crates/regex"
+        },
+        {
+          "id": "c47fa5543fa6727f",
+          "path": "crates/printer"
         }
       ]
     }
@@ -1483,57 +1574,6 @@
   "boundaries": [
     {
       "x": {
-        "id": "c47fa5543fa6727f",
-        "path": "crates/printer"
-      },
-      "y": {
-        "id": "6f15e63fb37c575a",
-        "path": ""
-      },
-      "files": 7,
-      "sentence": {
-        "template": "boundary",
-        "values": [
-          {
-            "name": "x",
-            "text": "crates/printer",
-            "source": {
-              "from": "node",
-              "node": {
-                "id": "c47fa5543fa6727f",
-                "path": "crates/printer"
-              }
-            }
-          },
-          {
-            "name": "y",
-            "text": "ripgrep",
-            "source": {
-              "from": "node",
-              "node": {
-                "id": "6f15e63fb37c575a",
-                "path": ""
-              }
-            }
-          },
-          {
-            "name": "files",
-            "text": "7",
-            "source": {
-              "from": "count",
-              "of": "boundary_files",
-              "scope": {
-                "id": "6f15e63fb37c575a",
-                "path": ""
-              }
-            }
-          }
-        ],
-        "text": "Nothing in crates/printer depends on ripgrep; 7 files in ripgrep depend on crates/printer."
-      }
-    },
-    {
-      "x": {
         "id": "1402911c63e88115",
         "path": "crates/matcher"
       },
@@ -1581,57 +1621,6 @@
           }
         ],
         "text": "Nothing in crates/matcher depends on crates/searcher; 6 files in crates/searcher depend on crates/matcher."
-      }
-    },
-    {
-      "x": {
-        "id": "06fd43d0e6d5d543",
-        "path": "crates/ignore"
-      },
-      "y": {
-        "id": "6f15e63fb37c575a",
-        "path": ""
-      },
-      "files": 5,
-      "sentence": {
-        "template": "boundary",
-        "values": [
-          {
-            "name": "x",
-            "text": "crates/ignore",
-            "source": {
-              "from": "node",
-              "node": {
-                "id": "06fd43d0e6d5d543",
-                "path": "crates/ignore"
-              }
-            }
-          },
-          {
-            "name": "y",
-            "text": "ripgrep",
-            "source": {
-              "from": "node",
-              "node": {
-                "id": "6f15e63fb37c575a",
-                "path": ""
-              }
-            }
-          },
-          {
-            "name": "files",
-            "text": "5",
-            "source": {
-              "from": "count",
-              "of": "boundary_files",
-              "scope": {
-                "id": "6f15e63fb37c575a",
-                "path": ""
-              }
-            }
-          }
-        ],
-        "text": "Nothing in crates/ignore depends on ripgrep; 5 files in ripgrep depend on crates/ignore."
       }
     },
     {
@@ -1734,6 +1723,108 @@
           }
         ],
         "text": "Nothing in crates/matcher depends on crates/regex; 4 files in crates/regex depend on crates/matcher."
+      }
+    },
+    {
+      "x": {
+        "id": "dc5ff289aa375465",
+        "path": "crates/searcher"
+      },
+      "y": {
+        "id": "c47fa5543fa6727f",
+        "path": "crates/printer"
+      },
+      "files": 4,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "crates/searcher",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "dc5ff289aa375465",
+                "path": "crates/searcher"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "crates/printer",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "c47fa5543fa6727f",
+                "path": "crates/printer"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "4",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "c47fa5543fa6727f",
+                "path": "crates/printer"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in crates/searcher depends on crates/printer; 4 files in crates/printer depend on crates/searcher."
+      }
+    },
+    {
+      "x": {
+        "id": "fc4fac5b6a947e6e",
+        "path": "crates/regex"
+      },
+      "y": {
+        "id": "c47fa5543fa6727f",
+        "path": "crates/printer"
+      },
+      "files": 3,
+      "sentence": {
+        "template": "boundary",
+        "values": [
+          {
+            "name": "x",
+            "text": "crates/regex",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "fc4fac5b6a947e6e",
+                "path": "crates/regex"
+              }
+            }
+          },
+          {
+            "name": "y",
+            "text": "crates/printer",
+            "source": {
+              "from": "node",
+              "node": {
+                "id": "c47fa5543fa6727f",
+                "path": "crates/printer"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "3",
+            "source": {
+              "from": "count",
+              "of": "boundary_files",
+              "scope": {
+                "id": "c47fa5543fa6727f",
+                "path": "crates/printer"
+              }
+            }
+          }
+        ],
+        "text": "Nothing in crates/regex depends on crates/printer; 3 files in crates/printer depend on crates/regex."
       }
     }
   ],
@@ -2056,11 +2147,11 @@
               }
             },
             {
-              "name": "districts",
-              "text": "1",
+              "name": "parts",
+              "text": "3",
               "source": {
                 "from": "count",
-                "of": "dependency_districts",
+                "of": "dependency_areas",
                 "scope": {
                   "id": "4b7a3d7cb4f7f821",
                   "path": "crates/core/main.rs"
@@ -2068,7 +2159,7 @@
               }
             }
           ],
-          "text": "crates/core/main.rs uses 18 files directly, in 1 district."
+          "text": "crates/core/main.rs uses 18 files directly, in 3 parts of the repository."
         }
       ],
       "handoff": [

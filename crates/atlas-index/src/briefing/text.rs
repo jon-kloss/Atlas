@@ -37,8 +37,12 @@ pub enum CountOf {
     Dependants,
     /// Files the node has a dependency edge to.
     DirectDependencies,
-    /// Districts those files are in.
-    DependencyDistricts,
+    /// Parts of the repository those files are in (nearest unit, or the
+    /// first folder below the root).
+    DependencyAreas,
+    /// Parts of the repository (as for `DependencyAreas`) a set of files
+    /// is in.
+    Areas,
     /// Files in one dependency cycle.
     CycleMembers,
     /// Files of one unit with a dependency edge into another.
@@ -152,7 +156,7 @@ templates! {
     AuthorsPlace => "{place}: {authors} {authors:person|people}; the most active made {share}% of its file changes.",
     // Watch out.
     CycleIn => "{size} files in {place} depend on each other in a loop.",
-    CycleAcross => "{size} files across {districts} {districts:district|districts} depend on each other in a loop.",
+    CycleAcross => "{size} files across {parts} {parts:part|parts} of the repository depend on each other in a loop.",
     NoCycles => "No files depend on each other in a loop.",
     // Big picture.
     DocArchitecture => "An architecture document: {path}.",
@@ -168,7 +172,7 @@ templates! {
     // Tour.
     StopCity => "{count} {count:district|districts}; the largest is {first}, with {files} {files:file|files}.",
     StopCityUnits => "{district} holds {count} {count:unit|units}; the largest is {first}, with {files} {files:file|files}.",
-    StopPath => "{path} uses {count} {count:file|files} directly, in {districts} {districts:district|districts}.",
+    StopPath => "{path} uses {count} {count:file|files} directly, in {parts} {parts:part|parts} of the repository.",
     StopPathNone => "{path} uses no other file directly.",
     StopWhereNext => "Pick where to go next.",
     // What is missing.

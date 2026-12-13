@@ -62,6 +62,45 @@ fn is_noise(line: &str) -> bool {
         || is_rule(t)
 }
 
+/// HTML elements whose content is not prose when they open a block.
+const HTML_BLOCKS: [&str; 12] = [
+    "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "picture", "table", "details", "center",
+];
+
+/// When line `i` opens HTML that spans lines, the line it ends on: the
+/// closing tag of a block element, or the `>` of a tag left open. `None`
+/// for anything else, including a one-line element.
+fn html_skip_until(lines: &[&str], i: usize) -> Option<usize> {
+    let t = lines[i].trim();
+    let rest = t.strip_prefix('<')?;
+    if rest.starts_with('/') || rest.starts_with('!') {
+        return None;
+    }
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if name.is_empty() {
+        return None;
+    }
+    if !t.contains('>') {
+        // A tag left open: skip to the line that closes it.
+        return lines[i + 1..]
+            .iter()
+            .position(|l| l.contains('>'))
+            .map(|k| i + 1 + k);
+    }
+    let close = format!("</{name}");
+    if !HTML_BLOCKS.contains(&name.as_str()) || t.to_ascii_lowercase().contains(&close) {
+        return None;
+    }
+    lines[i + 1..]
+        .iter()
+        .position(|l| l.to_ascii_lowercase().contains(&close))
+        .map(|k| i + 1 + k)
+}
+
 /// The first paragraph of prose: the first run of non-blank lines that are
 /// not headings, badges, HTML, fenced code, front matter or lists. A line
 /// underlined by `---` or `===` (a setext heading) is a heading. `None`
@@ -77,7 +116,6 @@ pub fn first_paragraph(text: &str) -> Option<Paragraph> {
         i = end + 2;
     }
     let mut in_fence = false;
-    let mut in_html = 0usize;
     while i < lines.len() {
         let line = lines[i];
         let t = line.trim();
@@ -90,16 +128,14 @@ pub fn first_paragraph(text: &str) -> Option<Paragraph> {
             i += 1;
             continue;
         }
-        // Lines inside an HTML block (a `<p align=...>` header) are skipped
-        // until the block closes.
-        if t.starts_with('<') && !t.starts_with("</") && !t.ends_with('>') {
-            in_html += 1;
-        } else if in_html > 0 && t.ends_with('>') {
-            in_html -= 1;
-            i += 1;
+        // An HTML block (a centred `<div>` or `<p>` header) is skipped to the
+        // line that closes it; a tag left open across lines is skipped to the
+        // line with its `>`.
+        if let Some(until) = html_skip_until(&lines, i) {
+            i = until + 1;
             continue;
         }
-        if in_html > 0 || t.is_empty() || is_noise(line) {
+        if t.is_empty() || is_noise(line) {
             i += 1;
             continue;
         }
@@ -179,6 +215,18 @@ mod tests {
         let p = first_paragraph(t).unwrap();
         assert_eq!(p.text, "A fast tool for searching.");
         assert_eq!((p.start_line, p.end_line), (9, 10));
+    }
+
+    #[test]
+    fn html_blocks_are_skipped_to_their_close() {
+        let t = "<div align=\"center\">\n  Logo text\n</div>\n\nReal description.\n";
+        assert_eq!(first_paragraph(t).unwrap().text, "Real description.");
+        let t = "<img\n  src=\"x\"\n  alt=\"y\">\n\nAfter.\n";
+        assert_eq!(first_paragraph(t).unwrap().text, "After.");
+        // A line starting with a tag is not prose, but does not swallow the
+        // rest of the file.
+        let t = "<a href=\"x\"><img src=\"l.png\"></a> Fast search tool.\n\nNext para.\n";
+        assert_eq!(first_paragraph(t).unwrap().text, "Next para.");
     }
 
     #[test]

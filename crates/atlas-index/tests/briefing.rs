@@ -545,7 +545,7 @@ fn a_rich_repository_fills_every_row() {
     assert!(b.tour.iter().all(|s| s.missing.is_none()));
     assert_eq!(
         b.tour[2].sentences[0].text,
-        "app/src/main.rs uses 2 files directly, in 2 districts."
+        "app/src/main.rs uses 2 files directly, in 2 parts of the repository."
     );
     assert_eq!(
         b.tour[3].sentences[0].text,
@@ -596,7 +596,7 @@ fn a_flat_folder_without_git_says_what_is_missing() {
     );
     assert_eq!(
         row(RowKind::WatchOut).sentences[0].text,
-        "2 files across 2 districts depend on each other in a loop."
+        "2 files across 2 parts of the repository depend on each other in a loop."
     );
     for (k, m) in [
         (RowKind::WhatThisIs, MissingKind::Readme),

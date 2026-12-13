@@ -990,7 +990,7 @@
             },
             {
               "name": "authors",
-              "text": "106",
+              "text": "105",
               "source": {
                 "from": "count",
                 "of": "authors",
@@ -1013,7 +1013,7 @@
               }
             }
           ],
-          "text": "tokio-stream: 106 people; the most active made 14% of its file changes."
+          "text": "tokio-stream: 105 people; the most active made 14% of its file changes."
         }
       ],
       "nodes": [
@@ -2463,11 +2463,11 @@
               }
             },
             {
-              "name": "districts",
+              "name": "parts",
               "text": "1",
               "source": {
                 "from": "count",
-                "of": "dependency_districts",
+                "of": "dependency_areas",
                 "scope": {
                   "id": "25fd07c089b979a0",
                   "path": "tokio/src/lib.rs"
@@ -2475,7 +2475,7 @@
               }
             }
           ],
-          "text": "tokio/src/lib.rs uses 17 files directly, in 1 district."
+          "text": "tokio/src/lib.rs uses 17 files directly, in 1 part of the repository."
         }
       ],
       "handoff": [

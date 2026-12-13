@@ -104,12 +104,19 @@ pub struct Facts {
 
 const MAX_TEXT: usize = 300;
 
-fn clean(s: &str) -> Option<String> {
+/// Whitespace runs as one space; `None` when empty or holding control
+/// characters. Not cut: descriptions are quoted, and the quote marks a cut.
+fn squash(s: &str) -> Option<String> {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.is_empty() || s.chars().any(char::is_control) {
         return None;
     }
-    Some(super::readme::clip(&s, MAX_TEXT).0)
+    Some(s)
+}
+
+/// [`squash`] cut to `MAX_TEXT` bytes, for names.
+fn clean(s: &str) -> Option<String> {
+    squash(s).map(|s| super::readme::clip(&s, MAX_TEXT).0)
 }
 
 /// A relative path in a manifest, normalised: `./` dropped, backslashes
@@ -155,7 +162,7 @@ fn cargo(text: &str, exists: &dyn Fn(&str) -> bool) -> Facts {
     if let Some(p) = package {
         f.name = str_of(p, "name").and_then(clean);
         f.description = str_of(p, "description")
-            .and_then(clean)
+            .and_then(squash)
             .map(|d| (d, "package.description"));
     }
     let Some(name) = f.name.clone() else {
@@ -260,17 +267,19 @@ fn npm(text: &str) -> Facts {
         description: v
             .get("description")
             .and_then(|d| d.as_str())
-            .and_then(clean)
+            .and_then(squash)
             .map(|d| (d, "description")),
         ..Facts::default()
     };
     let name = f.name.clone().unwrap_or_default();
     match v.get("bin") {
-        Some(serde_json::Value::String(p)) => f.targets.extend(rel(p).map(|p| Target {
-            name: bare(&name).to_string(),
-            rule: TargetRule::NpmBin,
-            candidates: vec![p],
-        })),
+        Some(serde_json::Value::String(p)) if !name.is_empty() => {
+            f.targets.extend(rel(p).map(|p| Target {
+                name: bare(&name).to_string(),
+                rule: TargetRule::NpmBin,
+                candidates: vec![p],
+            }))
+        }
         Some(serde_json::Value::Object(m)) => {
             for (bin, p) in m {
                 if let (Some(bin), Some(p)) = (clean(bin), p.as_str().and_then(rel)) {
@@ -284,7 +293,9 @@ fn npm(text: &str) -> Facts {
         }
         _ => {}
     }
-    if let Some(p) = v.get("main").and_then(|m| m.as_str()).and_then(rel) {
+    if let Some(p) = v.get("main").and_then(|m| m.as_str()).and_then(rel)
+        && !name.is_empty()
+    {
         let mut c = vec![p.clone()];
         if !p.rsplit('/').next().is_some_and(|s| s.contains('.')) {
             c.push(format!("{p}.js"));
@@ -358,12 +369,12 @@ fn python(text: &str) -> Facts {
         .and_then(clean);
     f.description = project
         .and_then(|p| str_of(p, "description"))
-        .and_then(clean)
+        .and_then(squash)
         .map(|d| (d, "project.description"))
         .or_else(|| {
             poetry
                 .and_then(|p| str_of(p, "description"))
-                .and_then(clean)
+                .and_then(squash)
                 .map(|d| (d, "tool.poetry.description"))
         });
     let scripts = project
@@ -532,6 +543,17 @@ tempfile = "3"
         assert_eq!(f.dependencies, ["react"]);
         let f = read(Kind::Npm, r#"{"name":"@s/cli","bin":"cli.js"}"#, &none);
         assert_eq!(f.targets[0].name, "cli");
+        // No name: no target to name in a sentence.
+        let f = read(Kind::Npm, r#"{"bin":"cli.js","main":"x.js"}"#, &none);
+        assert!(f.targets.is_empty());
+        // Descriptions are not cut here; the quote marks a cut.
+        let long = "x".repeat(500);
+        let f = read(
+            Kind::Npm,
+            &format!(r#"{{"name":"a","description":"{long}"}}"#),
+            &none,
+        );
+        assert_eq!(f.description.unwrap().0.len(), 500);
     }
 
     #[test]
