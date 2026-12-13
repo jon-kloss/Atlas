@@ -8,6 +8,7 @@
 
 import { useStore } from "zustand";
 import type {
+  DockedSizes,
   CameraSummary,
   ChangedFiles,
   DiskChange,
@@ -52,6 +53,7 @@ const pick = {
   repo: field("repo"),
   lowPower: field("lowPower"),
   insets: field("insets"),
+  docked: field("docked"),
   changedFiles: field("changedFiles"),
   layoutGeneration: field("layoutGeneration"),
   liveUpdates: field("liveUpdates"),
@@ -92,6 +94,9 @@ export const useLowPower = (store: AtlasStore = atlasStore): boolean =>
   useStore(store, pick.lowPower);
 export const useInsets = (store: AtlasStore = atlasStore): MapInsets =>
   useStore(store, pick.insets);
+/** The docked columns' wanted widths (#128), shared by the docked webviews. */
+export const useDockedSizes = (store: AtlasStore = atlasStore): DockedSizes =>
+  useStore(store, pick.docked);
 /** The nodes the last change on disk touched; refresh panels showing them. */
 export const useChangedFiles = (store: AtlasStore = atlasStore): ChangedFiles =>
   useStore(store, pick.changedFiles);

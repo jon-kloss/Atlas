@@ -48,6 +48,10 @@ pub struct Snapshot {
     /// The part of the window the panels cover, in CSS pixels (#127). The
     /// camera frames the rest.
     pub insets: MapInsets,
+    /// The wanted widths of the docked layout's columns (#128). Each
+    /// docked webview has its own store, so what two of them must agree on
+    /// lives here. Unused in overlay layout.
+    pub docked: DockedSizes,
     /// Frames per second the map draws, measured over the last second.
     /// `None` unless the app started with `--show-frame-rate` (#136).
     pub frame_rate: Option<f32>,
@@ -105,6 +109,28 @@ pub struct MapInsets {
     pub bottom: u32,
 }
 
+/// The wanted widths of the docked layout's two columns, in CSS pixels
+/// (#128): the left one holds the tool rail and, while a tool is open, its
+/// panel; the right one holds the inspector, zero when it is collapsed.
+/// The window gives way when it is too narrow for them, so the columns can
+/// be drawn narrower than this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DockedSizes {
+    pub left: u32,
+    pub right: u32,
+}
+
+impl Default for DockedSizes {
+    /// The rail alone and the inspector at its 420 px (SDD 17.1).
+    fn default() -> Self {
+        Self {
+            left: 72,
+            right: 420,
+        }
+    }
+}
+
 /// The nodes one change on disk touched (#141). `generation` counts the
 /// changes since the app started, so the same nodes changing twice is two
 /// values.
@@ -149,6 +175,7 @@ impl Snapshot {
             ApiEvent::ThemeChanged { theme } => self.theme = *theme,
             ApiEvent::LowPowerChanged { low_power } => self.low_power = *low_power,
             ApiEvent::InsetsChanged { insets } => self.insets = *insets,
+            ApiEvent::DockedSizesChanged { docked } => self.docked = *docked,
             ApiEvent::FilesChanged { changed_files } => self.changed_files = changed_files.clone(),
             ApiEvent::LayoutChanged { layout_generation } => {
                 self.layout_generation = *layout_generation;
@@ -382,6 +409,7 @@ mod tests {
                 "liveUpdates": {"on": false, "reason": null},
                 "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false},
                 "insets": {"left": 0, "top": 0, "right": 0, "bottom": 0},
+                "docked": {"left": 72, "right": 420},
                 "frameRate": null,
                 "drop": {"hover": false, "notice": null, "noticeCount": 0},
                 "unsaved": [],

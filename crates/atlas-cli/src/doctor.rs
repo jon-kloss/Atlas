@@ -4,12 +4,13 @@
 //! The output goes into bug reports: no user name, no host name, and the home
 //! folder is shown as `~`.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use atlas_graph::location::{cache_root_from_env, index_path, repo_dir};
 use atlas_graph::schema::{SCHEMA_VERSION, meta_key};
-use atlas_graph::session::{IndexState, Role, Session};
+use atlas_graph::session::{IndexState, Session};
 use serde_json::{Value, json};
 
 use crate::cli::DoctorArgs;
@@ -160,12 +161,11 @@ fn index(path: &Path, cache: Option<&Path>) -> Section {
             ],
         };
     }
-    let session = match Session::open(&dir) {
+    let (index_state, current_store, writer_active) = match Session::inspect(&dir) {
         Ok(s) => s,
         Err(e) => return Section::unavailable(&format!("opening the index: {e}")),
     };
-    let writer_active = session.role == Role::Reader;
-    let (state, detail): (&str, Option<String>) = match &session.state {
+    let (state, detail): (&str, Option<String>) = match &index_state {
         IndexState::Current => ("current", None),
         IndexState::Missing => ("missing", None),
         IndexState::WrongVersion { found } => (
@@ -194,12 +194,12 @@ fn index(path: &Path, cache: Option<&Path>) -> Section {
     }
     lines.push(head);
 
-    let size = crate::index::index_bytes(&file);
+    let size = std::fs::metadata(&file).map_or(0, |m| m.len());
     j["index_bytes"] = json!(size);
     if size > 0 {
         lines.push(format!("size on disk: {}", bytes_text(size)));
     }
-    if let Some(store) = session.current() {
+    if let Some(store) = current_store.as_ref() {
         let read = |key: &str| store.meta(key).ok().flatten();
         let schema = read(meta_key::SCHEMA_VERSION);
         let written_by = read(meta_key::ATLAS_VERSION);
@@ -219,7 +219,7 @@ fn index(path: &Path, cache: Option<&Path>) -> Section {
             "last indexed commit: {}",
             commit.as_deref().map_or("none".into(), clean)
         ));
-        if session.state == IndexState::Current {
+        if index_state == IndexState::Current {
             match store.counts() {
                 Ok(c) => {
                     j["files"] = json!(c.files);
@@ -444,6 +444,7 @@ pub fn run(args: &DoctorArgs) -> ExitCode {
         ("editors", editors()),
         ("layout", layout(cache)),
     ];
+    let mut out = String::new();
     if args.json {
         let mut obj = serde_json::Map::new();
         obj.insert("atlas_version".into(), json!(atlas_core::VERSION));
@@ -451,20 +452,23 @@ pub fn run(args: &DoctorArgs) -> ExitCode {
         for (name, s) in sections {
             obj.insert(name.into(), s.json);
         }
-        println!("{}", Value::Object(obj));
+        out.push_str(&Value::Object(obj).to_string());
+        out.push('\n');
     } else {
-        println!(
-            "atlas doctor (Atlas {}, {})",
+        out.push_str(&format!(
+            "atlas doctor (Atlas {}, {})\n",
             atlas_core::VERSION,
             std::env::consts::OS
-        );
+        ));
         let titles = ["Graphics", "Index", "Grammars", "Editors", "Window layout"];
         for ((_, s), title) in sections.iter().zip(titles) {
-            println!("\n{title}");
+            out.push_str(&format!("\n{title}\n"));
             for l in &s.lines {
-                println!("  {l}");
+                out.push_str(&format!("  {l}\n"));
             }
         }
     }
+    // A closed pipe (`| head`) is not an error worth a panic.
+    let _ = std::io::stdout().write_all(out.as_bytes());
     ExitCode::SUCCESS
 }

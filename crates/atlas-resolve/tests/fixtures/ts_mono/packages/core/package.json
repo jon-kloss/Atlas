@@ -1,0 +1,9 @@
+{
+  "name": "@mono/core",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./math": "./src/math/index.ts",
+    "./feat/*": { "default": "./dist/feat/*.js" }
+  }
+}

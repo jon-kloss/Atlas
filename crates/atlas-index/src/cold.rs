@@ -42,6 +42,7 @@ use crate::nodes::{
     apply_parse, base_name, container_row, file_row, known_keys, parent_id, parse_metrics,
     parsed_keys, problem_metrics, should_parse, skipped_problem, symbol_rows, walk_metrics,
 };
+use crate::text;
 
 /// Files per parse write batch: one transaction and one `SymbolsReady`.
 pub const BATCH_FILES: usize = 2_000;
@@ -90,6 +91,11 @@ pub struct IndexOptions {
     /// Files per parse write batch; [`BATCH_FILES`] unless a test needs
     /// small batches. 0 is taken as 1.
     pub batch_files: usize,
+    /// Fill the full-text index (story #315): the words of every parsed
+    /// file, by symbol. Off by default, so opening a repository does not
+    /// pay for it; `atlas index` turns it on. A run with it off empties
+    /// the table.
+    pub text: bool,
     /// Also extract imports and references ([`ThreadCtx::refs`]) and cache
     /// them under [`Queries::fingerprint_with_refs`], so a resolve stage
     /// run after this one (`crate::index_links`) reads them from the cache
@@ -106,6 +112,7 @@ impl IndexOptions {
             cache_root: None,
             parse_cache: true,
             batch_files: BATCH_FILES,
+            text: false,
             refs: false,
         }
     }
@@ -148,6 +155,8 @@ pub struct IndexSummary {
     pub config_problems: u64,
     /// Sum of file sizes from the walk.
     pub source_bytes: u64,
+    /// Rows written to the full-text index by this run.
+    pub text_rows: u64,
     /// Identity: files and containers that got a new id, kept their id at a
     /// new path, or were removed.
     pub added: u64,
@@ -375,6 +384,8 @@ fn run(
         }
     })?;
     let known_set = taken.clone();
+    let text_mode = text::cold_mode(store, opts.text)?;
+    let text_before = store.text_rows()?;
     let renames = match (&git, head, store.meta(meta_key::LAST_INDEXED_COMMIT)?) {
         (Some(repo), Some(head), Some(last)) => match unhex20(&last) {
             // A failure here only loses rename detection; content hashes
@@ -507,6 +518,7 @@ fn run(
     aliases.sort();
     let root_text = root.to_string_lossy().into_owned();
     store.write(|tx| {
+        text::begin(tx, text_mode, text_before, &[&fa.removed, &stale_symbols])?;
         tx.delete_nodes(&fa.removed)?;
         tx.delete_nodes(&ca.removed)?;
         for id in &stale_symbols {
@@ -569,6 +581,7 @@ fn run(
         max_parse,
         refs: opts.refs,
         started,
+        text: text_mode,
     };
     stages.run(
         store,
@@ -584,6 +597,7 @@ fn run(
     if let Some(head) = head {
         store.write(|tx| tx.set_meta(meta_key::LAST_INDEXED_COMMIT, &hex(&head)))?;
     }
+    text::finish(store, text_mode)?;
     if opts.parse_cache {
         // Housekeeping: a failure here must not fail a finished index.
         let _ = prune(store, now_secs());
@@ -602,6 +616,7 @@ struct Stages<'a> {
     max_parse: u64,
     refs: bool,
     started: Instant,
+    text: text::Mode,
 }
 
 impl Stages<'_> {
@@ -724,6 +739,7 @@ impl Stages<'_> {
                     .map_init(
                         || {
                             let mut ctx = ThreadCtx::new(self.queries);
+                            ctx.text = self.text != text::Mode::Off;
                             ctx.refs = self.refs;
                             ctx
                         },
@@ -897,6 +913,7 @@ impl Stages<'_> {
         let mut metrics = Vec::with_capacity(batch.len() * 4);
         let mut clear = Vec::new();
         let mut clear_problems = Vec::with_capacity(batch.len());
+        let mut words = text::Batch::default();
         for p in batch {
             let i = p.index;
             let id = l.ids[i];
@@ -936,15 +953,21 @@ impl Stages<'_> {
             let parsed = parsed_keys(&fp);
             let sa = assign_symbols(id, &l.paths[i], &known, &parsed, &|x| taken.contains(&x));
             taken.extend(sa.ids.iter().copied());
+            words.add(id, &fp, &sa.ids);
             symbol_rows(&row, &fp, &sa.ids, &mut symbols);
             parse_metrics(id, &fp, len, &mut metrics);
             sum.symbols += fp.symbols.len() as u64;
             file_rows.push(row);
         }
+        if self.text == text::Mode::Keep {
+            words.forget.clone_from(&clear);
+        }
+        sum.text_rows += words.len();
         let (new_entries, hit_keys) = self.cache.map(StoreCache::drain).unwrap_or_default();
         let now = now_secs();
         store.write(|tx| {
             flush(tx, &new_entries, &hit_keys, now)?;
+            text::write(tx, &words)?;
             for id in &clear {
                 tx.delete_symbols_of(*id)?;
             }
@@ -999,7 +1022,11 @@ pub(crate) fn parse_one(
     };
     // Fingerprint 0: no grammar, nothing worth caching.
     let cache = cache.filter(|_| key.fingerprint != 0);
-    if let Some(fp) = cache.and_then(|c| c.get(&key)) {
+    if let Some(mut fp) = cache.and_then(|c| c.get(&key)) {
+        // The cache keeps no words (story #315): parse again for them.
+        if ctx.text {
+            fp.text = atlas_parse::extract_text(ctx, f.lang, &bytes, &fp.symbols);
+        }
         return Ok((fp, hash, len, true));
     }
     let fp = extract_file(ctx, f.lang, &bytes);

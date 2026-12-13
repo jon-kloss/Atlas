@@ -78,6 +78,7 @@ test("the docked rail has the same Lenses tool", async ({ page, open, shot }) =>
   await open("small");
   const rail = page.getByRole("navigation", { name: "Tool rail" });
   await rail.getByRole("button", { name: "Lenses" }).click();
-  await expect(rail.getByRole("radiogroup", { name: "Lens" })).toBeVisible();
+  // The panel opens beside the rail, in the same column (#128).
+  await expect(page.getByLabel("Tool panel").getByRole("radiogroup", { name: "Lens" })).toBeVisible();
   await shot("lenses-docked");
 });

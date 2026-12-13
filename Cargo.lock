@@ -454,6 +454,7 @@ dependencies = [
  "blake3",
  "protobuf",
  "scip",
+ "serde_json",
  "toml",
 ]
 

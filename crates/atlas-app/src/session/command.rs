@@ -20,6 +20,11 @@ pub enum SessionCommand {
     SetMode(MapMode),
     SetTheme(Theme),
     SetMapInsets(MapInsets),
+    /// The docked columns' wanted widths (#128); `None` keeps a side.
+    SetDockedSizes {
+        left: Option<u32>,
+        right: Option<u32>,
+    },
     /// Open the canonical folder `root`; `label` is the path as the user
     /// gave it, for the interface only.
     OpenRepository {

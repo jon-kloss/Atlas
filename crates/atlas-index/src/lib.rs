@@ -36,6 +36,7 @@ mod links;
 mod nodes;
 mod scip_import;
 mod session;
+pub mod text;
 mod update;
 
 pub use cache::MAX_IDLE_SECS;

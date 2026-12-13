@@ -149,6 +149,18 @@ pub fn side_button_on(os: &str, n: u16) -> Option<Button> {
 /// and nothing for a repeat of a key that acts once per press (#132).
 #[must_use]
 pub fn key_input(code: KeyCode, repeat: bool, mods: ModifiersState) -> Option<MapInput> {
+    // Ctrl+Enter or Cmd+Enter, as the page's `isOpenKey` has it: the map
+    // has the key focus in docked layout, so the shell opens the selection
+    // (#146, #128). Decoded for native keys only: in overlay layout the
+    // page handles the chord before it forwards anything.
+    let (ctrl, meta) = (mods.control_key(), mods.super_key());
+    if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter)
+        && (ctrl != meta)
+        && !mods.alt_key()
+        && !mods.shift_key()
+    {
+        return (!repeat).then_some(MapInput::Key(MapKey::OpenInEditor));
+    }
     let key = key_with_modifiers(
         map_key(code)?,
         mods.shift_key(),
@@ -191,6 +203,27 @@ pub fn map_key(code: KeyCode) -> Option<MapKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ctrl_or_cmd_enter_opens_in_the_editor_once() {
+        let open = Some(MapInput::Key(MapKey::OpenInEditor));
+        for code in [KeyCode::Enter, KeyCode::NumpadEnter] {
+            assert_eq!(key_input(code, false, ModifiersState::CONTROL), open);
+            assert_eq!(key_input(code, false, ModifiersState::SUPER), open);
+            assert_eq!(key_input(code, true, ModifiersState::CONTROL), None);
+        }
+        for mods in [
+            ModifiersState::CONTROL | ModifiersState::SUPER,
+            ModifiersState::CONTROL | ModifiersState::SHIFT,
+            ModifiersState::SUPER | ModifiersState::ALT,
+        ] {
+            assert_ne!(key_input(KeyCode::Enter, false, mods), open, "{mods:?}");
+        }
+        assert_eq!(
+            key_input(KeyCode::Enter, false, ModifiersState::empty()),
+            Some(MapInput::Key(MapKey::Select))
+        );
+    }
 
     #[test]
     fn side_buttons_follow_each_system() {

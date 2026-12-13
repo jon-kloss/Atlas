@@ -40,6 +40,7 @@ pub mod quality;
 pub mod report;
 pub mod stats;
 pub mod suites;
+pub mod teaching;
 
 pub use atlas_render::viewer::MAX_BUILDINGS;
 pub use report::{

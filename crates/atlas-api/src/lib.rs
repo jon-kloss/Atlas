@@ -82,9 +82,9 @@ mod state;
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use lens::{LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 pub use state::{
-    CameraSummary, ChangedFiles, DropNotice, DropState, GitState, IndexError, IndexPhase,
-    IndexStage, IndexState, LensId, LiveUpdates, Location, MAX_UNSAVED, MapInsets, MapMode,
-    RepoInfo, Snapshot, Theme, ZoomLevel,
+    CameraSummary, ChangedFiles, DockedSizes, DropNotice, DropState, GitState, IndexError,
+    IndexPhase, IndexStage, IndexState, LensId, LiveUpdates, Location, MAX_UNSAVED, MapInsets,
+    MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -308,6 +308,10 @@ pub enum ApiEvent {
     InsetsChanged {
         insets: MapInsets,
     },
+    /// The docked columns' wanted widths changed (#128).
+    DockedSizesChanged {
+        docked: DockedSizes,
+    },
     /// A change on disk reached the map and touched these nodes (#141).
     FilesChanged {
         changed_files: ChangedFiles,
@@ -377,6 +381,11 @@ pub trait Backend: Send + Sync {
     /// Tells the map how much of the window the panels cover (#127), in
     /// CSS pixels. The camera frames the rest.
     fn set_map_insets(&self, insets: MapInsets) -> Result<(), ApiError>;
+    /// Sets the wanted width of the docked layout's left column, right
+    /// column or both, in CSS pixels (#128); a side left out keeps its
+    /// width. Zero on the right collapses the inspector. Clamped, never
+    /// refused for its values; refused with `refused` in overlay layout.
+    fn set_docked_sizes(&self, left: Option<u32>, right: Option<u32>) -> Result<(), ApiError>;
     /// Opens the folder at `path` as the repository of this window. Fails
     /// with `refused` for anything but an existing folder, and while a
     /// repository with files is already open (one per window in M1; an empty one
