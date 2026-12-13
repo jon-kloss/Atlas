@@ -423,3 +423,4 @@ Nothing unexpected. Every story except #2 is `status:blocked` on its dependencie
 - 2026-12-13 17:40: started test batch 38 (#385, #389, #390). The #317 session is running. No Mac gate branch pushed yet.
 - 2026-12-13 17:55: Jon pushed the Mac layout determinism reports (branch m1-mac-gate). All five repositories: two runs identical on the Mac, and each lock_blake3 equals the cloud-linux report at the same repository commit. Gate row is pass. Findability still missing; Jon says he cannot recruit five developers, alternatives put to him.
 - 2026-12-13 18:00: #317 found bug #393 (incremental link update fails on ripgrep after 101 seeded batches: edge source not in the store; django passes). Bug session started.
+- 2026-12-13 18:15: decision 0042 (M1 findability judged on one session by Jon; five-developer test moves to M3). Story filed for the gate report and check to accept one participant.
