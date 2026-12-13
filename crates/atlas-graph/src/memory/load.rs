@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use atlas_core::{AtlasError, MetricKey, NodeId, NodeKind, Result};
+use atlas_core::{AtlasError, Confidence, EdgeKind, MetricKey, NodeId, NodeKind, Result};
 
 use super::csr::{Csr, EdgeIx};
 use super::nodes::{Ix, NONE, SYMBOL_BIT};
@@ -58,27 +58,44 @@ impl Graph {
         Ok(g)
     }
 
-    /// Rebuild both CSRs from the store's `edge` table.
+    /// Rebuild both CSRs from the store's `edge` table, projected to file
+    /// grain ([`Store::for_each_file_edge`]). [`Graph::dropped_edges`]
+    /// counts the edges with an end in no known file: a stored edge with a
+    /// symbol end that has no file, plus each file-grain edge whose end is
+    /// not a live structure node here.
     pub fn load_edges(&mut self, store: &Store) -> Result<()> {
-        let mut edges = Vec::new();
-        let mut dropped = 0u64;
-        store.for_each_edge(
-            |e| match (self.structure_ix(e.src), self.structure_ix(e.dst)) {
-                (Some(src), Some(dst)) => edges.push(EdgeIx {
+        // Rows come by source: a cursor over `by_id` maps the source. Then
+        // they are sorted by destination and a second cursor maps that
+        // (millions of random lookups cost more than the sort).
+        let by_id = &self.by_id;
+        let mut pending: Vec<(Ix, i64, EdgeKind, Confidence, u32)> = Vec::new();
+        let mut unknown = 0u64;
+        let mut cursor = 0usize;
+        let no_file =
+            store.for_each_file_edge(|e| match ascending(by_id, key(e.src), &mut cursor) {
+                Some(src) => pending.push((src, key(e.dst), e.kind, e.confidence, e.count)),
+                None => unknown += 1,
+            })?;
+        pending.sort_unstable_by_key(|p| p.1);
+        let mut edges = Vec::with_capacity(pending.len());
+        let mut cursor = 0usize;
+        for (src, dst, kind, confidence, count) in pending {
+            match ascending(by_id, dst, &mut cursor) {
+                Some(dst) => edges.push(EdgeIx {
                     src,
                     dst,
-                    kind: e.kind,
-                    confidence: e.confidence,
-                    count: e.count,
+                    kind,
+                    confidence,
+                    count,
                 }),
-                _ => dropped += 1,
-            },
-        )?;
+                None => unknown += 1,
+            }
+        }
         let n = self.s.len();
         let ids = &self.s.ids;
         self.out = Csr::build(n, &edges, true, |i| ids[i as usize]);
         self.inc = Csr::build(n, &edges, false, |i| ids[i as usize]);
-        self.dropped_edges = dropped;
+        self.dropped_edges = no_file + unknown;
         Ok(())
     }
 
@@ -233,4 +250,16 @@ impl Graph {
         self.rebuild_sym_by_id();
         self.sym_by_id.shrink_to_fit();
     }
+}
+
+/// The index of `id` in `by_id`, for ids given in ascending order between
+/// calls with one `cursor`.
+fn ascending(by_id: &[(NodeId, Ix)], id: i64, cursor: &mut usize) -> Option<Ix> {
+    while *cursor < by_id.len() && key(by_id[*cursor].0) < id {
+        *cursor += 1;
+    }
+    by_id
+        .get(*cursor)
+        .filter(|(i, _)| key(*i) == id)
+        .map(|(_, ix)| *ix)
 }
