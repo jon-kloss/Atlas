@@ -1,7 +1,7 @@
 // The hover readout (#131, SDD 1 and 18.8): what is under the pointer, as
 // text. In overlay layout a small card follows the pointer over the map; in
 // docked layout no webview covers the map, so the same text is one line in
-// the docked panel (#128 moves it into the docked top bar).
+// the docked top bar (#128).
 //
 // Rust picks and publishes `hoverChanged`; this only shows it. The card
 // never takes pointer events, sits beside the pointer and not under it, and

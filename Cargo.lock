@@ -453,6 +453,7 @@ dependencies = [
  "atlas-walk",
  "protobuf",
  "scip",
+ "serde_json",
  "toml",
 ]
 

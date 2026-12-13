@@ -20,11 +20,12 @@ import type {
   ZoomLevel,
 } from "./bindings.ts";
 import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
-import type { ApiBackend } from "./backend.ts";
+import type { ApiBackend, DockedSizeRequest } from "./backend.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
 import { inShell } from "../shell.ts";
 
+export type { DockedSizeRequest } from "./backend.ts";
 export type {
   ApiError,
   Badge,
@@ -32,6 +33,7 @@ export type {
   CameraSummary,
   ChangedFiles,
   DiskChange,
+  DockedSizes,
   DropNotice,
   DropState,
   Encoding,
@@ -97,6 +99,12 @@ export interface Api {
   setTheme(theme: Theme): Promise<void>;
   /** How much of the window the panels cover, in CSS pixels (#127). */
   setMapInsets(insets: MapInsets): Promise<void>;
+  /**
+   * The docked layout's column widths in CSS pixels (#128): `left` for the
+   * rail column, `right` for the inspector (0 collapses it). A side left out
+   * keeps its width; Rust clamps both and refuses in overlay layout.
+   */
+  setDockedSizes(sizes: DockedSizeRequest): Promise<void>;
   /**
    * Repository commands (#125): open a folder (refused for anything else
    * or while one is open) and index it again. Progress arrives as
@@ -201,6 +209,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setMode: async (mode) => (await backend).setMode(mode),
     setTheme: async (theme) => (await backend).setTheme(theme),
     setMapInsets: async (insets) => (await backend).setMapInsets(insets),
+    setDockedSizes: async (sizes) => (await backend).setDockedSizes(sizes),
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
     listRecent: async () => (await backend).listRecent(),
@@ -254,6 +263,7 @@ export const api: Api = createApi({
   setMode: async (mode) => (await backend()).setMode(mode),
   setTheme: async (theme) => (await backend()).setTheme(theme),
   setMapInsets: async (insets) => (await backend()).setMapInsets(insets),
+  setDockedSizes: async (sizes) => (await backend()).setDockedSizes(sizes),
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
   listRecent: async () => (await backend()).listRecent(),

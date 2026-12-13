@@ -318,7 +318,54 @@ fn run_findability() -> Result<()> {
     Ok(())
 }
 
+/// `atlas-bench teaching check [--dir D] [--repos R]`
+#[derive(Parser)]
+#[command(
+    name = "atlas-bench teaching",
+    about = "Check the teaching task kit: tasks, answer keys, sheets and results (no pass rule)"
+)]
+struct TeachingCli {
+    /// Only `check` exists.
+    action: String,
+    /// The kit folder. Default: docs/reports/teaching in the workspace.
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// Folder the test repositories were fetched to (`atlas-testrepos fetch`):
+    /// also confirm every answer key source, quote, path and symbol at the
+    /// pinned commit.
+    #[arg(long)]
+    repos: Option<PathBuf>,
+}
+
+fn run_teaching() -> Result<()> {
+    let cli = TeachingCli::parse_from(std::env::args().skip(1));
+    if cli.action != "check" {
+        bail!("unknown teaching action {:?}; available: check", cli.action);
+    }
+    let dir = match cli.dir {
+        Some(d) => d,
+        None => atlas_bench::teaching::default_dir(&std::env::current_dir()?).ok_or_else(|| {
+            anyhow::anyhow!("not inside the Atlas workspace; give the kit folder with --dir")
+        })?,
+    };
+    let summary = atlas_bench::teaching::check(&dir, cli.repos.as_deref())?;
+    for line in summary.lines() {
+        println!("{line}");
+    }
+    println!("teaching kit OK");
+    Ok(())
+}
+
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("teaching") {
+        return match run_teaching() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if std::env::args().nth(1).as_deref() == Some("findability") {
         return match run_findability() {
             Ok(()) => ExitCode::SUCCESS,

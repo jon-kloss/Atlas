@@ -34,6 +34,14 @@ test("regions follow the layout", () => {
   assert.equal(parseShellConfig({ layout: "overlay", region: "rail" }).region, "full");
   assert.equal(parseShellConfig({ layout: "docked", region: "full" }).region, "inspector");
   assert.equal(parseShellConfig({ layout: "docked" }).region, "inspector");
+  // The docked top bar (#128); never in overlay.
+  assert.equal(parseShellConfig({ layout: "docked", region: "top" }).region, "top");
+  assert.deepEqual(rootClasses(parseShellConfig({ layout: "docked", region: "top" })), [
+    "layout-docked",
+    "region-top",
+  ]);
+  assert.equal(parseShellConfig({ layout: "overlay", region: "top" }).region, "full");
+  assert.equal(parseShellConfig({ layout: "docked", region: "bottom" }).region, "inspector");
 });
 
 test("self-test only in overlay, notice only in docked", () => {

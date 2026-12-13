@@ -61,6 +61,7 @@ pub struct Bindings {
     pub(crate) imports: Vec<(FileIdx, u32, Confidence)>,
     pub(crate) outside: u64,
     pub(crate) unresolved: u64,
+    pub(crate) assets: u64,
 }
 
 impl Bindings {
@@ -117,6 +118,11 @@ impl Bindings {
     /// Count one import the resolver could not follow.
     pub fn import_unresolved(&mut self) {
         self.unresolved += 1;
+    }
+
+    /// Count one import of an asset (a stylesheet, an image): no edge.
+    pub fn import_asset(&mut self) {
+        self.assets += 1;
     }
 }
 

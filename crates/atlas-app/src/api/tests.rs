@@ -193,6 +193,15 @@ fn a_reload_replaces_the_webviews_channel() {
 /// Manages a session handle and plays its main thread on another thread;
 /// with `drain` false the main thread is busy and never answers.
 fn with_session(app: &App<MockRuntime>, drain: bool) -> std::thread::JoinHandle<()> {
+    with_session_in(app, drain, false)
+}
+
+/// As [`with_session`], with the docked layout in force or not (#128).
+fn with_session_in(
+    app: &App<MockRuntime>,
+    drain: bool,
+    docked: bool,
+) -> std::thread::JoinHandle<()> {
     use crate::session::Session;
     let (wake_tx, wake_rx) = std::sync::mpsc::channel::<()>();
     let wake_tx = Mutex::new(wake_tx);
@@ -202,6 +211,7 @@ fn with_session(app: &App<MockRuntime>, drain: bool) -> std::thread::JoinHandle<
             let _ = wake_tx.lock().unwrap().send(());
         }),
     );
+    session.set_docked_layout(docked);
     app.manage(handle);
     std::thread::spawn(move || {
         // A busy main thread: it holds the session and never drains.
@@ -273,6 +283,77 @@ fn state_commands_round_trip_through_the_main_thread() {
             },
         ]
     );
+}
+
+#[test]
+fn docked_sizes_are_clamped_kept_per_side_and_published() {
+    let (app, seen) = app(true);
+    let _main = with_session_in(&app, true, true);
+    let top = webview(&app, "topbar");
+    let rail = webview(&app, "rail");
+    let snap = snapshot(invoke(&top, "subscribe", json!({"channel": "__CHANNEL__:7"})).unwrap());
+    assert_eq!(
+        (snap.docked.left, snap.docked.right),
+        (72, 420),
+        "the rail alone and a 420 px inspector to start"
+    );
+    let sizes = |w: &WebviewWindow<MockRuntime>| {
+        let s = snapshot(invoke(w, "get_snapshot", json!({})).unwrap()).docked;
+        (s.left, s.right)
+    };
+    // The rail opens a tool panel; the inspector's side is kept.
+    invoke(&rail, "set_docked_sizes", json!({"left": 352})).unwrap();
+    assert_eq!(sizes(&rail), (352, 420));
+    // The inspector is dragged narrower than its minimum, then collapsed.
+    invoke(&top, "set_docked_sizes", json!({"right": 100})).unwrap();
+    assert_eq!(sizes(&top), (352, 320));
+    invoke(&top, "set_docked_sizes", json!({"left": null, "right": 0})).unwrap();
+    assert_eq!(sizes(&rail), (352, 0));
+    // Absurd values are clamped, never refused.
+    invoke(
+        &rail,
+        "set_docked_sizes",
+        json!({"left": 4_000_000_000_u32, "right": 99_999}),
+    )
+    .unwrap();
+    assert_eq!(
+        sizes(&rail),
+        (
+            crate::layout::MAX_LEFT_WIDTH,
+            crate::layout::MAX_RIGHT_WIDTH
+        )
+    );
+    // Nothing to change: no event.
+    invoke(&rail, "set_docked_sizes", json!({})).unwrap();
+    assert!(invoke(&rail, "set_docked_sizes", json!({"left": -1})).is_err());
+
+    hub_of(&app).flush();
+    let events: Vec<ApiEvent> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(c, _, _)| *c == 7)
+        .map(|(_, _, e)| e.event.clone())
+        .collect();
+    let docked: Vec<(u32, u32)> = events
+        .iter()
+        .filter_map(|e| match e {
+            ApiEvent::DockedSizesChanged { docked } => Some((docked.left, docked.right)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(docked, [(352, 420), (352, 320), (352, 0), (552, 1600)]);
+}
+
+#[test]
+fn docked_sizes_are_refused_in_overlay_layout() {
+    let (app, _) = app(true);
+    let _main = with_session(&app, true);
+    let w = webview(&app, "main");
+    let err = invoke(&w, "set_docked_sizes", json!({"right": 0})).unwrap_err();
+    assert_eq!(err["code"], "refused");
+    let after = snapshot(invoke(&w, "get_snapshot", json!({})).unwrap());
+    assert_eq!(after.docked, atlas_api::DockedSizes::default());
 }
 
 #[test]
