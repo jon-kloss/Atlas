@@ -224,7 +224,15 @@ impl Session {
             Ok(f) => matches!(f.try_lock_shared(), Err(TryLockError::WouldBlock)),
             Err(_) => false,
         };
-        let (state, store) = detect(&index_file(repo_dir), Store::open_immutable)?;
+        // Immutable is only safe while nothing writes; with a live writer
+        // its `-wal` and `-shm` files exist already, so a plain read-only
+        // open creates nothing.
+        let open = if writer_active {
+            Store::open_read_only
+        } else {
+            Store::open_immutable
+        };
+        let (state, store) = detect(&index_file(repo_dir), open)?;
         Ok((state, store, writer_active))
     }
 

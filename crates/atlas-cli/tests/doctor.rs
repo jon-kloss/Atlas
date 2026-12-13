@@ -128,9 +128,11 @@ fn doctor_does_not_change_the_index() {
 fn snapshot(d: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
     let mut v: Vec<_> = fs::read_dir(d)
         .unwrap()
-        .map(|f| {
+        .filter_map(|f| {
             let f = f.unwrap();
-            (f.file_name(), fs::read(f.path()).unwrap())
+            f.path()
+                .is_file()
+                .then(|| (f.file_name(), fs::read(f.path()).unwrap()))
         })
         .collect();
     v.sort();
@@ -170,18 +172,15 @@ fn doctor_leaves_the_cache_folder_unchanged_and_reports_the_file_size() {
 fn doctor_exits_quietly_when_stdout_is_closed() {
     let e = env();
     index(&e);
-    let mut child = atlas()
-        .arg("doctor")
+    // Stdout closed before the process starts, so no race with the write.
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg("exec \"$0\" doctor \"$1\" --cache-dir \"$2\" --json >&-")
+        .arg(env!("CARGO_BIN_EXE_atlas"))
         .arg(&e.repo)
-        .arg("--cache-dir")
         .arg(&e.cache)
-        .arg("--json")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
+        .output()
         .unwrap();
-    drop(child.stdout.take());
-    let out = child.wait_with_output().unwrap();
     assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"));
     assert_eq!(out.status.code(), Some(0));
 }

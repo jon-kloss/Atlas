@@ -68,8 +68,11 @@ impl Store {
     /// locks and creates no `-wal` or `-shm` file, so looking changes nothing
     /// on disk. Rows a live writer has not yet checkpointed are not seen.
     pub fn open_immutable(path: &Path) -> Result<Store> {
+        let text = path
+            .to_str()
+            .ok_or_else(|| AtlasError::Invalid("the index path is not valid UTF-8".into()))?;
         let mut uri = String::from("file:");
-        for c in path.to_string_lossy().chars() {
+        for c in text.chars() {
             match c {
                 '%' => uri.push_str("%25"),
                 '?' => uri.push_str("%3f"),
