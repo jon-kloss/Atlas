@@ -4,6 +4,8 @@
 // belong to M2 and M4 (an absent region, not an empty box).
 
 import type { ReactNode } from "react";
+import { IdentityContent } from "./identity/IdentityContent";
+import "./identity/identity.css";
 
 interface Slot {
   children?: ReactNode;
@@ -13,7 +15,7 @@ interface Slot {
 export function IdentityBar({ children }: Slot) {
   return (
     <header className="region region-identity" data-region="identity" data-panel aria-label="Identity bar">
-      {children}
+      {children ?? <IdentityContent />}
     </header>
   );
 }

@@ -514,6 +514,7 @@ fn open_and_rebuild_are_queued_for_the_shell() {
         name: "r".into(),
         branch: None,
         root_label: "~/r".into(),
+        levels: atlas_api::RepoInfo::all_levels(),
         git: atlas_api::GitState::None,
     })));
     let err = call(&mut s, &h, open).unwrap_err();
@@ -629,4 +630,23 @@ fn a_symbol_selection_waits_for_the_lookup_with_symbols() {
         got.last(),
         Some(&ApiEvent::SelectionChanged { selection: None })
     );
+}
+
+#[test]
+fn a_new_city_reaches_the_minimap_slot_before_layout_changed() {
+    let (mut s, h, hub) = session();
+    let (_snap, log) = subscribe(&hub, "main");
+    assert!(h.minimap.get().is_none());
+    s.set_nav_world(Arc::new(crate::nav::world::fixture::world()));
+    let source = h.minimap.get().expect("the city is in the slot");
+    assert_eq!(source.generation, 1);
+    assert_eq!(
+        events(&hub, &log).last(),
+        Some(&ApiEvent::LayoutChanged {
+            layout_generation: 1
+        })
+    );
+    // A live change that moves plots carries its generation to the slot.
+    s.files_changed(None, vec![id(1)], false, true, &[]);
+    assert_eq!(h.minimap.get().unwrap().generation, 2);
 }

@@ -9,10 +9,12 @@ import {
   decodeBytes,
   decodeFile,
   decodeNodeList,
+  decodeRects,
   decodeSpans,
   type Decoded,
   type FileFrame,
   type NodeListFrame,
+  type RectsFrame,
   type SpansFrame,
 } from "./frame.ts";
 
@@ -66,6 +68,13 @@ export const listSymbols = (file: NodeId) =>
 /** Debug builds only: a `nodeList` frame of `count` made-up rows. */
 export const debugNodeListFrame = (count: number) =>
   call("debug_node_list_frame", { count }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
+
+/**
+ * The city's outline for the minimap (#134): one rectangle per district, or
+ * per region when the project has regions. Fetch again on `layoutChanged`.
+ */
+export const getMinimap = () =>
+  call("get_minimap", undefined, undefined, decodeRects) as Promise<Result<RectsFrame>>;
 
 /**
  * Highlight spans of the file `node` names, read from disk by Rust. Offsets

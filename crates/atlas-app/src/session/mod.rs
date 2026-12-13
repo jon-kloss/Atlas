@@ -15,6 +15,7 @@
 pub mod camera;
 pub mod command;
 pub mod frame_rate;
+pub mod minimap;
 pub mod pick;
 pub mod state;
 
@@ -101,6 +102,8 @@ pub struct Session {
     located: Option<(Located, atlas_api::ZoomLevel)>,
     /// The view the last location was computed for.
     locate_key: Option<LocateKey>,
+    /// The city for `get_minimap` (#134), shared with the command wrappers.
+    minimap: minimap::MinimapSlot,
     /// Hover events: when the last went out, and a change held back by
     /// the rate limit (#131).
     hover_sent_ms: Option<f64>,
@@ -147,6 +150,7 @@ impl Session {
             nav: Navigator::default(),
             located: None,
             locate_key: None,
+            minimap: handle.minimap.clone(),
             hover_sent_ms: None,
             hover_held: None,
             recent_picks: Vec::new(),
@@ -201,6 +205,18 @@ impl Session {
 
     /// Sets and publishes the open repository.
     pub fn set_repo(&mut self, repo: Option<atlas_api::RepoInfo>) -> bool {
+        // The levels follow the laid-out city whoever sets the repository
+        // (a branch or Git update must not bring back a skipped level).
+        let repo = repo.map(|mut r| {
+            if self.nav.world().is_some() {
+                r.levels = crate::nav::level::levels_from(self.nav.floor());
+            }
+            r
+        });
+        if repo.is_none() {
+            // No repository: no city for the minimap (#134).
+            self.minimap.set(None);
+        }
         let event = self.state.set_repo(repo);
         self.publish(event)
     }
@@ -251,6 +267,7 @@ impl Session {
         let event = self.state.set_changed_files(files);
         changed |= self.publish(event);
         if layout_changed {
+            self.minimap_generation(layout);
             let event = self.state.set_layout_generation(layout);
             changed |= self.publish(event);
         }
@@ -685,8 +702,37 @@ impl Session {
 
     /// The laid-out city changed: navigation uses it from now on.
     pub fn set_nav_world(&mut self, world: Arc<crate::nav::world::NavWorld>) {
+        // The minimap fetches again on `layoutChanged` (#134): the city is
+        // in the slot before the event goes out.
+        let generation = self.state.snapshot().layout_generation.wrapping_add(1);
+        self.minimap.set(Some(minimap::MinimapSource {
+            city: world.city.clone(),
+            generation,
+        }));
+        let event = self.state.set_layout_generation(generation);
+        self.publish(event);
         self.nav.set_world(world);
         self.relocate();
+        self.publish_levels();
+    }
+
+    /// Tells the page which zoom levels the project has (SDD 4.2: the ones
+    /// coarser than its opening level are skipped).
+    fn publish_levels(&mut self) {
+        // `set_repo` fills in the levels; an unchanged value publishes nothing.
+        let repo = self.state.snapshot().repo.clone();
+        if repo.is_some() {
+            self.set_repo(repo);
+        }
+    }
+
+    /// A live change moved plots: the rows in the slot carry the new
+    /// generation.
+    fn minimap_generation(&self, generation: u32) {
+        if let Some(mut source) = self.minimap.get() {
+            source.generation = generation;
+            self.minimap.set(Some(source));
+        }
     }
 
     /// [`Session::camera`] with the summary of the map camera.

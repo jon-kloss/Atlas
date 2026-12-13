@@ -454,6 +454,26 @@ export type MapInsets = {
 /**  The map seen in perspective or as a flat plan. */
 export type MapMode = "3d" | "2d";
 
+/**  Metadata of a `Rects` frame (#134): the city's outline for the minimap. */
+export type MinimapMeta = {
+	/**
+	 *  The city in world cells: `[west, south, east, north]`, x east and y
+	 *  north. Row positions are relative to its south-west corner.
+	 */
+	bounds: [(number | null), (number | null), (number | null), (number | null)],
+	/**  Rows in the payload. */
+	count: number,
+	/**  The `layoutGeneration` these rows were built for. */
+	generation: number,
+	/**
+	 *  The rows are regions (the project has more than 24 units) rather than
+	 *  districts.
+	 */
+	regions: boolean,
+	/**  Some rows were left out to stay within the row cap: the smallest. */
+	simplified: boolean,
+};
+
 /**
  *  Where `fly_to` goes: a node, and optionally the zoom level to arrive
  *  at. Without a level, a unit arrives at Modules, a module at Files, a file
@@ -530,6 +550,11 @@ export type RepoInfo = {
 	 *  Never written to logs or reports (it can hold the user's home).
 	 */
 	rootLabel: string,
+	/**
+	 *  The zoom levels this project has, coarse to fine (SDD 4.2: small
+	 *  projects skip the coarse ones). All five until the city is laid out.
+	 */
+	levels: ZoomLevel[],
 	/**
 	 *  Whether the folder is a Git repository and how much history it has
 	 *  (SDD 17.3 "Not a git repo", "Shallow clone", #136).
