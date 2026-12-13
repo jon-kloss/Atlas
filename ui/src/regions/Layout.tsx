@@ -11,6 +11,7 @@ import { api } from "../api/client";
 import { InputSurface } from "../input/InputSurface";
 import { setLayout } from "../state/store";
 import { useLayoutState } from "../state/selectors";
+import { FirstLaunch } from "./first/FirstLaunch";
 import { HoverCard } from "./HoverCard";
 import { InspectorFrame } from "./InspectorFrame";
 import { IdentityBar, MapCorner, ToolRail } from "./Regions";
@@ -86,6 +87,7 @@ export function Layout() {
           onCollapsed={(collapsed) => setLayout({ inspectorCollapsed: collapsed })}
         />
         <StatusRegion />
+        <FirstLaunch />
       </div>
       {/* What is under the pointer (#131); takes no pointer events. */}
       <HoverCard />

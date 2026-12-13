@@ -11,6 +11,7 @@ import type {
   MapMode,
   NavTarget,
   NodeId,
+  RecentEntry,
   SaveOutcome,
   Snapshot,
   Theme,
@@ -28,6 +29,8 @@ export type {
   CameraSummary,
   ChangedFiles,
   DiskChange,
+  DropNotice,
+  DropState,
   Encoding,
   Envelope,
   ErrorCode,
@@ -44,6 +47,7 @@ export type {
   NodeId,
   NodeRef,
   ReadOnlyReason,
+  RecentEntry,
   RepoInfo,
   SaveOutcome,
   Snapshot,
@@ -80,6 +84,13 @@ export interface Api {
    */
   openRepository(path: string): Promise<void>;
   rebuildIndex(): Promise<void>;
+  /**
+   * The recent repositories (#137): list them, open one or forget one by
+   * `id`. No path goes back to Rust.
+   */
+  listRecent(): Promise<RecentEntry[]>;
+  openRecent(id: number): Promise<void>;
+  forgetRecent(id: number): Promise<void>;
   /**
    * Navigation (#129): the breadcrumb, zoom ladder, minimap and keys call
    * these. Each resolves once the move started; the store follows the
@@ -141,6 +152,9 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setMapInsets: async (insets) => (await backend).setMapInsets(insets),
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
+    listRecent: async () => (await backend).listRecent(),
+    openRecent: async (id) => (await backend).openRecent(id),
+    forgetRecent: async (id) => (await backend).forgetRecent(id),
     listParseProblems: async () => (await backend).listParseProblems(),
     flyTo: async (target) => (await backend).flyTo(target),
     jumpToLevel: async (level) => (await backend).jumpToLevel(level),
@@ -180,6 +194,9 @@ export const api: Api = createApi({
   setMapInsets: async (insets) => (await backend()).setMapInsets(insets),
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
+  listRecent: async () => (await backend()).listRecent(),
+  openRecent: async (id) => (await backend()).openRecent(id),
+  forgetRecent: async (id) => (await backend()).forgetRecent(id),
   listParseProblems: async () => (await backend()).listParseProblems(),
   flyTo: async (target) => (await backend()).flyTo(target),
   jumpToLevel: async (level) => (await backend()).jumpToLevel(level),

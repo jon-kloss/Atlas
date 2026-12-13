@@ -71,7 +71,12 @@
       "right": 0,
       "bottom": 0
     },
-    "frameRate": null
+    "frameRate": null,
+    "drop": {
+      "hover": false,
+      "notice": null,
+      "noticeCount": 0
+    }
   },
   "snapshot": {
     "seq": 1,
@@ -145,7 +150,12 @@
       "right": 0,
       "bottom": 0
     },
-    "frameRate": null
+    "frameRate": null,
+    "drop": {
+      "hover": false,
+      "notice": null,
+      "noticeCount": 0
+    }
   },
   "envelopes": [
     {
@@ -397,6 +407,11 @@
       "right": 420,
       "bottom": 0
     },
-    "frameRate": null
+    "frameRate": null,
+    "drop": {
+      "hover": false,
+      "notice": null,
+      "noticeCount": 0
+    }
   }
 }

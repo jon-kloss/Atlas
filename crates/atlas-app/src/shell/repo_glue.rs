@@ -30,6 +30,17 @@ pub(super) struct RepoView {
     /// The frame-rate meter, made at the first frame from `--show-frame-rate`
     /// (#136).
     meter: Option<crate::session::frame_rate::FrameMeter>,
+    /// The recent repositories (#137): an open is recorded here.
+    recent: Option<Arc<crate::recent::RecentStore>>,
+}
+
+impl RepoView {
+    pub(super) fn new(recent: Option<Arc<crate::recent::RecentStore>>) -> Self {
+        RepoView {
+            recent,
+            ..RepoView::default()
+        }
+    }
 }
 
 impl MainThreadState {
@@ -37,6 +48,11 @@ impl MainThreadState {
     /// map's demo city goes; the orbit stops. Errors become the index
     /// state, never a panic.
     pub(super) fn open_repo(&mut self, root: PathBuf, label: String) {
+        // An empty repository is replaced (#137): stop it first.
+        self.stop_repo();
+        self.repo.fitted_city = false;
+        self.repo.fitted_ready = false;
+        self.record_recent(&root);
         if let Some(map) = self.map.as_mut() {
             map.clear();
         }
@@ -103,6 +119,26 @@ impl MainThreadState {
             }
         }
         self.update_wake();
+    }
+
+    /// Puts `root` first in the recent list, off the main thread: the file
+    /// is small, but the main thread never waits on the disk.
+    fn record_recent(&self, root: &std::path::Path) {
+        let Some(store) = self.repo.recent.clone() else {
+            return;
+        };
+        let root = root.to_path_buf();
+        let spawned = std::thread::Builder::new()
+            .name("atlas-recent".into())
+            .spawn(move || {
+                if let Err(e) = store.record(&root) {
+                    // No path in the message: it is personal data.
+                    eprintln!("atlas-app: could not update the recent list: {}", e.message);
+                }
+            });
+        if let Err(e) = spawned {
+            eprintln!("atlas-app: could not start the recent list thread: {e}");
+        }
     }
 
     /// One frame was drawn at `now_ms` (#136). With `--show-frame-rate` the

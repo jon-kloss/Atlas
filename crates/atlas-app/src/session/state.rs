@@ -3,8 +3,8 @@
 //! changed, and `None` when it did not.
 
 use atlas_api::{
-    ApiEvent, CameraSummary, ChangedFiles, IndexState, LensId, LiveUpdates, Location, MapInsets,
-    MapMode, NodeRef, RepoInfo, Snapshot, Theme,
+    ApiEvent, CameraSummary, ChangedFiles, DropState, IndexState, LensId, LiveUpdates, Location,
+    MapInsets, MapMode, NodeRef, RepoInfo, Snapshot, Theme,
 };
 
 /// The session state, owned by the main thread. Its fields are the
@@ -74,6 +74,7 @@ impl SessionState {
     setter!(set_changed_files, changed_files: ChangedFiles, FilesChanged);
     setter!(set_layout_generation, layout_generation: u32, LayoutChanged);
     setter!(set_live_updates, live_updates: LiveUpdates, LiveUpdatesChanged);
+    setter!(set_drop, drop: DropState, DropChanged);
 
     /// The frame rate to show (#136); `None` hides it.
     pub fn set_frame_rate(&mut self, fps: Option<f32>) -> Option<ApiEvent> {
@@ -130,6 +131,13 @@ mod tests {
             },
         );
         once(SessionState::set_frame_rate, Some(59.5));
+        once(
+            SessionState::set_drop,
+            DropState {
+                hover: true,
+                ..DropState::default()
+            },
+        );
         once(SessionState::set_selection, Some(node(1)));
         once(SessionState::set_hover, Some(node(2)));
         once(

@@ -52,3 +52,29 @@ export const statusStrings = {
   problemReason: "syntax errors",
   problemRowLabel: (path: string) => `Go to ${path}`,
 } as const;
+
+/** The first-launch screen and the empty-repository drop target (#137, SDD 17.3, 21). */
+export const firstStrings = {
+  panelLabel: "First launch",
+  /** SDD 17.3, word for word. `atlas .` is set in code type around it. */
+  dropBefore: "Drop a folder, or run ",
+  dropCommand: "atlas .",
+  dropAfter: " in a project",
+  dropTarget: "Drop target",
+  emptyRepo: "This repository has no files yet.",
+  recentTitle: "Recent repositories",
+  recentNone: "No recent repositories yet.",
+  recentListLabel: "Recent repositories",
+  open: (name: string) => `Open ${name}`,
+  forget: "Forget",
+  forgetLabel: (name: string) => `Forget ${name}`,
+  missing: "Folder not found",
+  openFailed: "Could not open that repository.",
+  gone: "That folder is not there any more.",
+  // Why a drop opened nothing.
+  notice: {
+    several: "Drop one folder at a time.",
+    notAFolder: "That is not a folder.",
+    unreadable: "That folder could not be read.",
+  },
+} as const;

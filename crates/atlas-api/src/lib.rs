@@ -79,8 +79,9 @@ mod state;
 
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use state::{
-    CameraSummary, ChangedFiles, GitState, IndexError, IndexPhase, IndexStage, IndexState, LensId,
-    LiveUpdates, Location, MapInsets, MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
+    CameraSummary, ChangedFiles, DropNotice, DropState, GitState, IndexError, IndexPhase,
+    IndexStage, IndexState, LensId, LiveUpdates, Location, MapInsets, MapMode, RepoInfo, Snapshot,
+    Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -167,6 +168,21 @@ impl From<NodeKind> for atlas_core::NodeKind {
             NodeKind::Resource => C::Resource,
         }
     }
+}
+
+/// One remembered repository (#137). The page refers to it by `id`: no
+/// path string goes back to Rust.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentEntry {
+    /// Stable for the entry's life in the list.
+    pub id: u32,
+    /// The folder's name. Repository text: insert as text.
+    pub name: String,
+    /// The folder's path for people, with the home folder as `~`.
+    pub display_path: String,
+    /// The folder is still there. A missing one is shown disabled.
+    pub exists: bool,
 }
 
 /// A node as the interface names it.
@@ -305,6 +321,10 @@ pub enum ApiEvent {
     FrameStats {
         fps: Option<f32>,
     },
+    /// A drag entered or left the window, or a drop was refused (#137).
+    DropChanged {
+        drop: DropState,
+    },
 }
 
 /// One event on a webview's stream. `seq` comes from one counter for the
@@ -342,10 +362,20 @@ pub trait Backend: Send + Sync {
     fn set_map_insets(&self, insets: MapInsets) -> Result<(), ApiError>;
     /// Opens the folder at `path` as the repository of this window. Fails
     /// with `refused` for anything but an existing folder, and while a
-    /// repository is already open (one per window in M1). Resolves once the
+    /// repository with files is already open (one per window in M1; an empty one
+    /// is replaced, #137). Resolves once the
     /// open has started; progress arrives as `repoChanged` and
     /// `indexChanged` events.
     fn open_repository(&self, path: String) -> Result<(), ApiError>;
+    /// The recent repositories, newest first, at most 10 (#137).
+    fn list_recent(&self) -> Result<Vec<RecentEntry>, ApiError>;
+    /// Opens the recent repository `id` like `open_repository`. `notFound`
+    /// for an id the list does not hold, `refused` for a folder that is
+    /// gone.
+    fn open_recent(&self, id: u32) -> Result<(), ApiError>;
+    /// Takes entry `id` off the list. The index is kept. `notFound` for an
+    /// id the list does not hold.
+    fn forget_recent(&self, id: u32) -> Result<(), ApiError>;
     /// Indexes the open repository again from scratch. The map keeps the
     /// last good index until the new one is ready. Fails with
     /// `noRepository` when none is open.

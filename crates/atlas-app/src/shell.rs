@@ -63,6 +63,7 @@ use crate::selftest::{self, CAPTURE_DELAYS_MS, CaptureError, CapturePolicy, MAP_
 use crate::surface_thread::{Done, Job, OnAcquired, Pipeline, SurfaceThread};
 use crate::webui::{PageConfig, Region};
 
+mod first_launch;
 mod pointer;
 mod repo_glue;
 
@@ -472,7 +473,22 @@ pub fn run(mut options: Options) {
                     s.frame();
                 }
             }
+            // A drag over the page: with child webviews the event comes
+            // per webview, with the content layering per window (#137).
+            RunEvent::WebviewEvent {
+                event: tauri::WebviewEvent::DragDrop(drag),
+                ..
+            } => {
+                if let Some(s) = state.as_mut() {
+                    s.drag_drop(&drag);
+                }
+            }
             RunEvent::WindowEvent { label, event, .. } if label == MAIN_WINDOW => {
+                if let WindowEvent::DragDrop(drag) = &event
+                    && let Some(s) = state.as_mut()
+                {
+                    s.drag_drop(drag);
+                }
                 if let Some(s) = state.as_mut() {
                     s.window_event(&event);
                 }
@@ -751,6 +767,7 @@ fn setup(
 
     let size = window.inner_size()?;
     let mut map = renderer.map(MapRenderer::new);
+    let empty_start = first_launch::is_empty_start(options);
     let buildings = options
         .buildings
         .or(options.input_bench().then_some(BENCH_BUILDINGS))
@@ -760,6 +777,9 @@ fn setup(
         Some(_) if let Some((prepared, _)) = &shell_frame => city_bounds(prepared.extent()),
         // A folder to open: its city comes from the index pipeline (#125).
         Some(_) if options.repo.is_some() => city_bounds((1, 1)),
+        // First launch (#137): no folder and nothing to measure, so the
+        // map shows the ground only and the page shows the drop target.
+        Some(_) if empty_start => city_bounds((1, 1)),
         // The synthetic city through the scene worker, built here before
         // the first frame as before #106. Real repositories come through
         // the index pipeline's wiring, not here.
@@ -826,7 +846,7 @@ fn setup(
     let mut state = MainThreadState {
         window,
         config,
-        options: options.clone(),
+        options: first_launch::stored_options(options),
         map,
         bounds,
         camera,
@@ -864,7 +884,7 @@ fn setup(
         idle_logged: None,
         shell_frame,
         session: crate::session::Session::install(handle, options.theme.unwrap_or_default())?,
-        repo: repo_glue::RepoView::default(),
+        repo: repo_glue::RepoView::new(first_launch::install_recent(handle)),
         mode: atlas_render::ModeSwitch::new(),
         pointer: pointer::PointerGlue::default(),
     };

@@ -14,6 +14,7 @@
 
 pub mod camera;
 pub mod command;
+mod first_launch;
 pub mod frame_rate;
 pub mod pick;
 pub mod state;
@@ -469,12 +470,7 @@ impl Session {
                 self.state.set_insets(crate::insets::cap(insets))
             }
             SessionCommand::OpenRepository { root, label } => {
-                if self.state.snapshot().repo.is_some()
-                    || self
-                        .repo_requests
-                        .iter()
-                        .any(|r| matches!(r, RepoRequest::Open { .. }))
-                {
+                if !self.accepts_open() {
                     return Err(ApiError::new(
                         ErrorCode::Refused,
                         "a repository is already open in this window",

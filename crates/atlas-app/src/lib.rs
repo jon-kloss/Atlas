@@ -14,6 +14,7 @@
 pub mod api;
 mod args;
 mod bench;
+mod drag_drop;
 pub mod files;
 pub mod input;
 mod input_plugin;
@@ -24,6 +25,7 @@ pub mod nav;
 mod orbit;
 mod overlay_check;
 mod pagewatch;
+pub mod recent;
 pub mod repo;
 mod selftest;
 pub mod session;
