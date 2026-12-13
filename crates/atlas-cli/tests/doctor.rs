@@ -124,6 +124,67 @@ fn doctor_does_not_change_the_index() {
     assert_eq!(snap(&dir), before);
 }
 
+/// Names and bytes of every file in a folder.
+fn snapshot(d: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+    let mut v: Vec<_> = fs::read_dir(d)
+        .unwrap()
+        .filter_map(|f| {
+            let f = f.unwrap();
+            f.path()
+                .is_file()
+                .then(|| (f.file_name(), fs::read(f.path()).unwrap()))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn doctor_leaves_the_cache_folder_unchanged_and_reports_the_file_size() {
+    let e = env();
+    index(&e);
+    let file = index_file(&e);
+    let dir = file.parent().unwrap().to_path_buf();
+    // Healthy index, then a truncated one, then random bytes.
+    let healthy = fs::read(&file).unwrap();
+    let mut cases = vec![healthy.clone()];
+    cases.push(healthy[..healthy.len().min(50_000) / 2].to_vec());
+    cases.push(
+        (0..4096u32)
+            .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+            .collect(),
+    );
+    for bytes in cases {
+        for suffix in ["-wal", "-shm"] {
+            let mut n = file.as_os_str().to_owned();
+            n.push(suffix);
+            let _ = fs::remove_file(n);
+        }
+        fs::write(&file, &bytes).unwrap();
+        let before = snapshot(&dir);
+        let j = doctor_json(&e);
+        assert_eq!(snapshot(&dir), before, "doctor changed the cache folder");
+        assert_eq!(j["index"]["index_bytes"], bytes.len() as u64);
+    }
+}
+
+#[test]
+fn doctor_exits_quietly_when_stdout_is_closed() {
+    let e = env();
+    index(&e);
+    // Stdout closed before the process starts, so no race with the write.
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg("exec \"$0\" doctor \"$1\" --cache-dir \"$2\" --json >&-")
+        .arg(env!("CARGO_BIN_EXE_atlas"))
+        .arg(&e.repo)
+        .arg(&e.cache)
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"));
+    assert_eq!(out.status.code(), Some(0));
+}
+
 #[test]
 fn wrong_version_and_damaged_indexes_are_named() {
     let e = env();
