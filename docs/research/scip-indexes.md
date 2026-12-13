@@ -149,7 +149,7 @@ Ten occurrences each from three files per language, comparing the range text wit
 
 ## Fixtures
 
-Three tiny projects with their indexes are committed under `crates/atlas-resolve/tests/fixtures/scip/{typescript,python,rust}/` (5.7 KB, 6.3 KB, 5.3 KB; 26 to 33 lines of source each; tool versions and commands in the `README.txt` there). `project_root` in each index is rewritten to `file:///fixture`. They contain a trait or interface with an implementation, a cross-file import, and in Rust a `macro_rules!` macro. The `crates/atlas-resolve` folder is created by #296; the fixtures were added without a crate manifest and merge with it.
+Three tiny projects with their indexes are committed under `testdata/scip-fixtures/{typescript,python,rust}/` (5.7 KB, 6.3 KB, 5.3 KB; 26 to 33 lines of source each; tool versions and commands in the `README.txt` there). `project_root` in each index is rewritten to `file:///fixture`. They contain a trait or interface with an implementation, a cross-file import, and in Rust a `macro_rules!` macro. They are under `testdata/` and not in `crates/atlas-resolve/tests/fixtures/scip/` because a `crates/atlas-resolve` folder without a `Cargo.toml` breaks the workspace glob `crates/*` (CI failed on it) until #296 creates the crate; whoever needs them there moves them (`git mv`).
 
 ## Not verified
 
