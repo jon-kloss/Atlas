@@ -1,0 +1,279 @@
+//! The language-independent resolver (SDD 18.3): input types, the symbol
+//! table, the [`LangResolver`] trait, the same-file, unique-name and
+//! candidates steps, and deterministic edge rows.
+//!
+//! Each reference goes through these steps in order; the first that
+//! answers sets the confidence:
+//!
+//! 1. the file language's [`Prepared::resolve_ref`], when one is registered
+//!    (Resolved, or Possible for several);
+//! 2. same file, innermost scope outward (Resolved);
+//! 3. unique name: exactly one compatible definition visible to the file
+//!    (Likely). With no language resolver, every definition of the
+//!    repository is visible (the baseline);
+//! 4. candidates: 2 to [`CANDIDATE_CAP`] compatible visible definitions,
+//!    each Possible; more records nothing and is counted.
+//!
+//! SCIP (step 0 in the SDD) is applied by the caller, outside this module.
+//!
+//! Grain (open question Q10): `Imports` is file to file; calls, type uses
+//! and bases go from the enclosing symbol, or the file for top-level code,
+//! to the target symbol. A symbol's reference to itself gives no edge.
+//!
+//! Parallelism: [`resolve_all`] takes a thread count and uses scoped
+//! standard threads; no thread pool crate. Output never depends on it.
+
+mod edges;
+mod fallback;
+mod input;
+mod resolver;
+mod stats;
+mod table;
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use atlas_core::{Confidence, EdgeKind, NodeId, RefKind};
+
+pub use edges::{EdgeOut, FileEdges, SiteOut};
+pub use fallback::{CANDIDATE_CAP, compatible};
+pub use input::{FileIdx, FileInput, Repo, SymRef, SymbolIn, UnitIn};
+pub use resolver::{
+    Binding, Bindings, LangResolver, Prepared, PreparedSet, Registry, Resolution, Target,
+};
+pub use stats::{ImportCounts, RefCounts, ResolveStats};
+pub use table::SymbolTable;
+
+use edges::Collector;
+use fallback::{FileScope, NameMatch};
+
+/// The edge kind a reference kind gives.
+pub fn edge_kind(k: RefKind) -> EdgeKind {
+    match k {
+        RefKind::Call => EdgeKind::Calls,
+        RefKind::TypeUse => EdgeKind::UsesType,
+        RefKind::Inherit => EdgeKind::Inherits,
+    }
+}
+
+fn node_of(repo: &Repo, t: Target) -> Option<NodeId> {
+    match t {
+        Target::File(f) => repo.files().get(f as usize).map(|f| f.file),
+        Target::Symbol(s) => repo
+            .files()
+            .get(s.file as usize)
+            .and_then(|f| f.symbols.get(s.sym as usize))
+            .map(|s| s.id),
+    }
+}
+
+/// Several targets as candidates: ids deduplicated; over the cap, none.
+fn candidates(repo: &Repo, ts: impl IntoIterator<Item = Target>) -> Result<Vec<NodeId>, ()> {
+    let mut ids: Vec<NodeId> = ts.into_iter().filter_map(|t| node_of(repo, t)).collect();
+    ids.sort_unstable_by_key(|n| n.as_i64());
+    ids.dedup();
+    if ids.len() > CANDIDATE_CAP {
+        Err(())
+    } else {
+        Ok(ids)
+    }
+}
+
+/// Resolve file `file` of `repo` against the whole repository: its imports
+/// and references, through the steps of this module. The result is the
+/// file's part of [`resolve_all`] exactly, so it serves for re-resolving a
+/// changed file (SDD 18.2) once `table` and `prepared` are current.
+pub fn resolve_file(
+    repo: &Repo,
+    table: &SymbolTable,
+    prepared: &PreparedSet,
+    file: FileIdx,
+) -> FileEdges {
+    let f = repo.file(file);
+    let lang = prepared.for_lang(f.lang);
+    let mut stats = ResolveStats::default();
+    let mut out = Collector::new(f.file);
+
+    let mut bindings = Bindings::default();
+    let seen = f.refs.imports.len() as u64;
+    let mut ic = ImportCounts {
+        seen,
+        ..Default::default()
+    };
+    match lang {
+        Some(p) => {
+            p.resolve_imports(f, &mut bindings);
+            ic.outside = bindings.outside;
+            ic.unresolved = bindings.unresolved;
+            let mut targets = Vec::new();
+            for &(t, line) in &bindings.imports {
+                if t != file
+                    && let Some(dst) = node_of(repo, Target::File(t))
+                {
+                    out.push(f.file, dst, EdgeKind::Imports, line, Confidence::Resolved);
+                    targets.push(t);
+                }
+            }
+            targets.sort_unstable();
+            targets.dedup();
+            ic.edges = targets.len() as u64;
+        }
+        None => ic.unresolved = seen,
+    }
+    if ic != ImportCounts::default() {
+        stats.imports.insert(f.lang, ic);
+    }
+
+    let scope = FileScope::new(f);
+    // Each symbol's first variant (same qualified name and kind), so a
+    // recursive call in a later `cfg` variant counts as a self reference.
+    let canon: Vec<NodeId> = {
+        let mut first: std::collections::HashMap<(&str, u8), NodeId> = Default::default();
+        f.symbols
+            .iter()
+            .map(|s| {
+                *first
+                    .entry((s.qualified.as_str(), s.kind.value()))
+                    .or_insert(s.id)
+            })
+            .collect()
+    };
+    for r in &f.refs.refs {
+        let c = stats.refs.entry((f.lang, r.kind)).or_default();
+        c.seen += 1;
+        let (src, src_canon) = match r.scope.filter(|&s| (s as usize) < f.symbols.len()) {
+            Some(s) => (f.symbols[s as usize].id, canon[s as usize]),
+            None => (f.file, f.file),
+        };
+
+        let mut answer: Option<Result<(Confidence, Vec<NodeId>), ()>> = None;
+        if let Some(p) = lang {
+            match p.resolve_ref(f, r, &bindings) {
+                Resolution::One(t) => {
+                    answer = Some(Ok((
+                        Confidence::Resolved,
+                        node_of(repo, t).into_iter().collect(),
+                    )))
+                }
+                Resolution::Many(ts) => {
+                    answer = Some(candidates(repo, ts).map(|v| (Confidence::Possible, v)))
+                }
+                Resolution::Outside => {
+                    c.outside += 1;
+                    continue;
+                }
+                Resolution::None => {}
+            }
+            // An answer with no usable target falls through to the next step.
+            if let Some(Ok((_, ids))) = &answer
+                && ids.is_empty()
+            {
+                answer = None;
+            }
+        }
+        if answer.is_none() {
+            let local = scope.resolve(r);
+            let local = local
+                .into_iter()
+                .map(|i| Target::Symbol(SymRef { file, sym: i }));
+            let local: Vec<Target> = local.collect();
+            answer = match local.len() {
+                0 => None,
+                1 => Some(Ok((
+                    Confidence::Resolved,
+                    node_of(repo, local[0]).into_iter().collect(),
+                ))),
+                _ => Some(candidates(repo, local).map(|v| (Confidence::Possible, v))),
+            };
+        }
+        if answer.is_none() {
+            answer = match fallback::by_name(repo, table, file, r, lang.map(|_| &bindings)) {
+                NameMatch::Nothing => None,
+                NameMatch::Unique(s) => Some(Ok((
+                    Confidence::Likely,
+                    node_of(repo, Target::Symbol(s)).into_iter().collect(),
+                ))),
+                NameMatch::Candidates(v) => Some(
+                    candidates(repo, v.into_iter().map(Target::Symbol))
+                        .map(|v| (Confidence::Possible, v)),
+                ),
+                NameMatch::TooMany => Some(Err(())),
+            };
+        }
+        match answer {
+            None => c.unresolved += 1,
+            Some(Err(())) => c.capped += 1,
+            Some(Ok((_, ids))) if ids.is_empty() => c.unresolved += 1,
+            Some(Ok((conf, ids))) => {
+                let kind = edge_kind(r.kind);
+                let mut any = false;
+                for dst in ids.into_iter().filter(|&d| d != src && d != src_canon) {
+                    out.push(src, dst, kind, r.line, conf);
+                    any = true;
+                }
+                if any {
+                    c.by_confidence[conf.value() as usize] += 1;
+                } else {
+                    c.self_refs += 1;
+                }
+            }
+        }
+    }
+    out.finish(stats)
+}
+
+/// Resolve every file of `repo` with `registry`'s language resolvers, on
+/// `threads` threads (0 counts as 1). One [`FileEdges`] per file, in
+/// [`Repo::files`] order; the same for any thread count and input order.
+pub fn resolve_all(repo: &Repo, registry: &Registry, threads: usize) -> Vec<FileEdges> {
+    let table = SymbolTable::build(repo);
+    let prepared = registry.prepare(repo);
+    resolve_files(repo, &table, &prepared, threads)
+}
+
+/// [`resolve_file`] for every file, with a table and resolvers already
+/// built.
+pub fn resolve_files(
+    repo: &Repo,
+    table: &SymbolTable,
+    prepared: &PreparedSet,
+    threads: usize,
+) -> Vec<FileEdges> {
+    let n = repo.files().len();
+    let threads = threads.clamp(1, n.max(1));
+    if threads == 1 {
+        return (0..n)
+            .map(|i| resolve_file(repo, table, prepared, i as FileIdx))
+            .collect();
+    }
+    const CHUNK: usize = 32;
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<(usize, Vec<FileEdges>)>> = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                loop {
+                    let start = next.fetch_add(CHUNK, Ordering::Relaxed);
+                    if start >= n {
+                        break;
+                    }
+                    let end = (start + CHUNK).min(n);
+                    let part: Vec<FileEdges> = (start..end)
+                        .map(|i| resolve_file(repo, table, prepared, i as FileIdx))
+                        .collect();
+                    done.lock().expect("no worker panicked").push((start, part));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().expect("no worker panicked");
+    done.sort_unstable_by_key(|(start, _)| *start);
+    done.into_iter().flat_map(|(_, part)| part).collect()
+}
+
+/// The stats of several files summed.
+pub fn total_stats(files: &[FileEdges]) -> ResolveStats {
+    let mut s = ResolveStats::default();
+    files.iter().for_each(|f| s.merge(&f.stats));
+    s
+}

@@ -208,7 +208,8 @@ pub struct ZoomProbe {
     /// Width on screen of the district under the screen centre (the larger
     /// side of its rectangle), px.
     pub centre_district_px: f64,
-    /// Median drawn width of the buildings in view, px.
+    /// Median drawn width of the buildings in view, px; not a number when
+    /// no building is in view, which moves no level.
     pub median_building_px: f64,
     /// Drawn width of the building nearest the screen centre, px.
     pub centre_building_px: f64,
@@ -482,8 +483,9 @@ fn building_centre(scene: &SceneData, node: u32, shape: Shape, idx: u32) -> [f64
 /// - The median building in view is taken over the buildings of the tiles
 ///   in `sel`'s cut, whether drawn individually or inside merged blocks: at
 ///   most [`MEDIAN_SAMPLES`], chosen by a fixed stride, so the cost does not
-///   grow with the city. Samples outside the frustum are left out unless
-///   all are.
+///   grow with the city. Samples outside the frustum are left out. With
+///   no sample in view it is not a number, so the rule leading out of or
+///   into Modules holds the level.
 ///
 /// A view whose centre misses the ground measures 0 for the centre rules.
 #[must_use]
@@ -572,11 +574,13 @@ fn median_building_px(
     }
     let total: u64 = lists.iter().map(|(_, _, r)| u64::from(r.len())).sum();
     if total == 0 {
-        return 0.0;
+        // No building in view (empty ground, past the city's edge): there
+        // is no median, and a measure that is not a number moves nothing
+        // (#319). A 0 here dropped the level on a pan.
+        return f64::NAN;
     }
     let k = total.min(MEDIAN_SAMPLES as u64);
     let mut in_view: Vec<f64> = Vec::with_capacity(k as usize);
-    let mut all: Vec<f64> = Vec::with_capacity(k as usize);
     let mut j = 0u64;
     let mut base = 0u64;
     for &(n, s, span) in &lists {
@@ -593,7 +597,6 @@ fn median_building_px(
             let p = building_centre(scene, n, s, idx);
             let dist = view.distance_to(p);
             let px = drawn(r.footprint) * view.px_per_cell(dist);
-            all.push(px);
             let h = f64::from(height(scene.chunks[chunk as usize].key, s, idx));
             let top = [p[0], p[1], if h.is_finite() { h * 0.5 } else { 0.0 }];
             if view.contains_point(p) || view.contains_point(top) {
@@ -606,11 +609,11 @@ fn median_building_px(
             break;
         }
     }
-    if !in_view.is_empty() {
-        median(&mut in_view)
-    } else {
-        median(&mut all)
+    if in_view.is_empty() {
+        // None of the sampled buildings is in view: no median (#319).
+        return f64::NAN;
     }
+    median(&mut in_view)
 }
 
 #[cfg(test)]
