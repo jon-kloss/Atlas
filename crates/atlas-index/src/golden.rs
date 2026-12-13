@@ -9,7 +9,7 @@
 //! - `<name>.sample.txt`: the dump lines of a fixed sample of files with all
 //!   their symbols, for a person to read and for a diff to show.
 //! - `<name>.files.txt`: one short digest per path (every file and container,
-//!   plus the `#meta`, `#alias` and `#edges` groups), so a failed check can
+//!   plus the `#meta`, `#alias`, `#edges` and `#sites` groups), so a failed check can
 //!   name each file whose rows changed even when it is not in the sample.
 //!
 //! The dump covers ids, so a change to id derivation, extraction or
@@ -25,7 +25,7 @@ use atlas_graph::Store;
 use crate::dump::{DUMP_HEADER, dump_graph};
 
 /// Version of the snapshot file format.
-pub const GOLDEN_FORMAT: u32 = 1;
+pub const GOLDEN_FORMAT: u32 = 2;
 /// Files in the sample.
 pub const SAMPLE_FILES: usize = 200;
 const SAMPLE_SEED: &str = "atlas-golden-sample-1";
@@ -113,6 +113,8 @@ fn group_of<'a>(line: &'a str, current: &mut Option<&'a str>) -> Option<&'a str>
         Some("#alias")
     } else if line.starts_with("edge ") || line.starts_with("orphan-metrics ") {
         Some("#edges")
+    } else if line.starts_with("site ") {
+        Some("#sites")
     } else {
         None
     }
@@ -140,6 +142,7 @@ pub fn snapshot(store: &Store, name: &str, commit: Option<&str>) -> Result<Golde
     let mut groups: BTreeMap<&str, blake3::Hasher> = BTreeMap::new();
     let mut file_keys: Vec<(u64, &str)> = Vec::new();
     let (mut files, mut units, mut modules, mut symbols) = (0u64, 0u64, 0u64, 0u64);
+    let (mut edges, mut sites) = (0u64, 0u64);
     let mut by_kind = BTreeMap::new();
     let mut by_lang = BTreeMap::new();
     let mut by_symbol = BTreeMap::new();
@@ -152,6 +155,11 @@ pub fn snapshot(store: &Store, name: &str, commit: Option<&str>) -> Result<Golde
         let h = groups.entry(group).or_default();
         h.update(line.as_bytes());
         h.update(b"\n");
+        if line.starts_with("edge ") {
+            edges += 1;
+        } else if line.starts_with("site ") {
+            sites += 1;
+        }
         if !line.starts_with("node ") {
             continue;
         }
@@ -244,6 +252,8 @@ pub fn snapshot(store: &Store, name: &str, commit: Option<&str>) -> Result<Golde
     let _ = writeln!(s, "units = {units}");
     let _ = writeln!(s, "modules = {modules}");
     let _ = writeln!(s, "symbols = {symbols}");
+    let _ = writeln!(s, "edges = {edges}");
+    let _ = writeln!(s, "sites = {sites}");
     for k in [
         "generated",
         "vendored",

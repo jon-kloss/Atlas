@@ -395,6 +395,7 @@ dependencies = [
  "atlas-git",
  "atlas-graph",
  "atlas-parse",
+ "atlas-resolve",
  "atlas-walk",
  "blake3",
  "rayon",

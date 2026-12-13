@@ -51,6 +51,11 @@ pub struct IndexArgs {
     /// List files with parse problems
     #[arg(long)]
     pub problems: bool,
+    /// Also resolve references into edges (the resolve stage); the dump and
+    /// golden snapshots then cover edges and their sites. Without it, the
+    /// edges of an earlier `--links` run are removed
+    #[arg(long)]
+    pub links: bool,
     /// Write the deterministic text dump of the graph to this file
     #[arg(long, value_name = "FILE")]
     pub dump: Option<PathBuf>,

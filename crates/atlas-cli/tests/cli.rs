@@ -307,6 +307,85 @@ fn golden_write_check_and_mismatch() {
     assert_eq!(both.status.code(), Some(2));
 }
 
+/// `--links` runs the resolve stage after the index: one text line, a
+/// `links` object in JSON, edges and sites in the dump.
+#[test]
+fn links_reports_edges_in_text_json_and_dump() {
+    let e = env();
+    fs::write(
+        e.repo.join("src/lib.rs"),
+        "mod util;\npub fn a() -> util::S { b(); util::S }\npub fn b() {}\n",
+    )
+    .unwrap();
+    let out = index(&e, &["--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(json(&out)["links"].is_null(), "no links without --links");
+
+    let dump = e.repo.parent().unwrap().join("links.dump.txt");
+    let out = index(&e, &["--links", "--json", "--dump", dump.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let j = json(&out);
+    let l = &j["links"];
+    assert_eq!(l["files"], 4);
+    assert_eq!(l["files_resolved"], 2);
+    assert!(l["references"].as_u64().unwrap() >= 2, "{l}");
+    assert!(l["edges"].as_u64().unwrap() >= 2, "{l}");
+    assert_eq!(l["edges"], l["sites"]);
+    assert_eq!(l["stale"], 0);
+    assert_eq!(l["manifests"], 1);
+    for t in ["edge", "edge_dst", "edge_site", "ref_name", "ref_name_file"] {
+        assert!(l["table_bytes"][t].as_u64().unwrap() > 0, "{t}: {l}");
+    }
+    assert!(l["table_bytes_pct_of_source"].as_f64().unwrap() > 0.0);
+    for k in ["possible", "likely", "resolved", "exact"] {
+        assert!(l["by_confidence"][k].is_u64(), "{k}");
+    }
+    let text = fs::read_to_string(&dump).unwrap();
+    assert!(text.starts_with("atlas-graph-dump 2\n"));
+    assert!(text.lines().any(|l| l.starts_with("edge ")));
+    assert!(text.lines().any(|l| l.starts_with("site ")));
+
+    // Again: same dump, nothing written, everything from the cache.
+    let dump2 = e.repo.parent().unwrap().join("links2.dump.txt");
+    let out = index(
+        &e,
+        &["--links", "--json", "--dump", dump2.to_str().unwrap()],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let l2 = &json(&out)["links"];
+    assert_eq!(l2["files_written"], 0);
+    assert_eq!(l2["cache_misses"], 0);
+    assert_eq!(fs::read(&dump).unwrap(), fs::read(&dump2).unwrap());
+
+    let out = index(&e, &["--links", "--threads", "1"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let line = stdout
+        .lines()
+        .find(|l| l.starts_with("links:"))
+        .expect("a links line");
+    assert!(
+        line.contains(" edges, ") && line.contains(" sites, "),
+        "{line}"
+    );
+    assert!(
+        line.contains("% resolved or better, ") && line.contains(" unresolved"),
+        "{line}"
+    );
+
+    // Without --links, the earlier run's links are removed.
+    let dump3 = e.repo.parent().unwrap().join("plain.dump.txt");
+    let out = index(&e, &["--json", "--dump", dump3.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(json(&out)["links"].is_null());
+    let text = fs::read_to_string(&dump3).unwrap();
+    assert!(
+        !text
+            .lines()
+            .any(|l| l.starts_with("edge ") || l.starts_with("site "))
+    );
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let out = Command::new("git")
