@@ -1,0 +1,952 @@
+//! The resolve stage (SDD 18.2 stage 4, story #301): after a cold index,
+//! turn every file's imports and references into edges, edge sites and the
+//! name index, deterministically.
+//!
+//! [`index_links`] is a separate call with its own [`LinkEvent`] and
+//! [`LinkSummary`]: the types of [`crate::index_cold`] are matched
+//! exhaustively in `atlas-app`, which keeps calling `index_cold` only
+//! (open question Q1). `atlas index --links` runs both.
+//!
+//! Two passes over the files, both in batches of [`LinkOptions::batch_files`]
+//! files in path order:
+//!
+//! 1. **Read.** Each parsed file's [`FileParse`] comes from the parse cache
+//!    by its stored content hash (the entry with references, which the cold
+//!    index writes when [`crate::IndexOptions::refs`] is on), or is parsed
+//!    again on a miss. Its symbols get their stored ids by identity key,
+//!    as the cold index gave them. Only the symbols and the imports are
+//!    kept, for the symbol table and the language resolvers.
+//! 2. **Resolve and write.** Each batch's references are read again, the
+//!    files are resolved on the worker pool, and the rows are written in
+//!    one transaction per batch, in file order. A file whose rows are
+//!    already what the store holds is not written, so a second run on an
+//!    unchanged store changes no row.
+//!
+//! So at most one batch of references is in memory at a time; symbols and
+//! imports of every file are held for the whole run.
+//!
+//! A file whose bytes no longer match the stored hash (changed since the
+//! index) gets no references and is counted in [`LinkSummary::stale`].
+//! Edges, sites and names of files that are no longer in the store are
+//! deleted first, in their own transaction.
+
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use atlas_core::identity::SymbolKey;
+use atlas_core::refs::name_key;
+use atlas_core::{
+    AtlasError, Confidence, FileRefs, Lang, NodeFlags, NodeId, NodeKind, RepoPath, Result,
+};
+use atlas_graph::SiteRow;
+use atlas_graph::schema::meta_key;
+use atlas_graph::{EdgeRow, NodeRow, Store};
+use atlas_parse::{CacheKey, FileParse, ParseCache, Queries, ThreadCtx, extract_file};
+use atlas_resolve::core::{
+    FileEdges, FileInput, PreparedSet, Registry, Repo, ResolveStats, SymbolIn, SymbolTable, UnitIn,
+    resolve_file_with,
+};
+use rayon::prelude::*;
+
+use crate::cache::{StoreCache, flush, now_secs};
+use crate::cold::{BATCH_FILES, CANCELLED, WORKER_STACK};
+use crate::nodes::{known_keys, parsed_keys};
+
+/// A file read again on a cache miss is read up to this many bytes; a
+/// longer one cannot match its stored hash and counts as stale.
+const MAX_READ_BYTES: u64 = 64 << 20;
+
+/// Flags of a file the parse stage did not read.
+const UNPARSED: NodeFlags = NodeFlags(
+    NodeFlags::NOT_PARSED.0
+        | NodeFlags::GENERATED.0
+        | NodeFlags::VENDORED.0
+        | NodeFlags::MINIFIED.0
+        | NodeFlags::SYMLINK.0,
+);
+
+/// How to run the resolve stage.
+pub struct LinkOptions {
+    /// Workers; 0 means the core count minus one (SDD 18.6).
+    pub threads: usize,
+    /// The language resolvers. [`LinkOptions::new`] registers
+    /// [`atlas_resolve::lang::all`].
+    pub registry: Registry,
+    /// Files per batch and per write transaction; 0 is taken as 1.
+    pub batch_files: usize,
+    /// Read parse results from the parse cache and store the ones parsed
+    /// again. Off only to measure.
+    pub parse_cache: bool,
+}
+
+impl LinkOptions {
+    /// Every language resolver `atlas-resolve` has, default threads and
+    /// batches.
+    pub fn new() -> Self {
+        let mut registry = Registry::baseline();
+        for r in atlas_resolve::lang::all() {
+            registry.register(r);
+        }
+        LinkOptions {
+            threads: 0,
+            registry,
+            batch_files: BATCH_FILES,
+            parse_cache: true,
+        }
+    }
+}
+
+impl Default for LinkOptions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Which pass a [`LinkEvent::Progress`] counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkPass {
+    /// Reading symbols and imports.
+    Read,
+    /// Resolving references and writing rows.
+    Resolve,
+}
+
+/// What the resolve stage reports, on the caller's thread.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkEvent {
+    /// The stage started; `files` file rows will be resolved.
+    Started {
+        files: u64,
+    },
+    /// After each batch of a pass.
+    Progress {
+        pass: LinkPass,
+        done: u64,
+        total: u64,
+    },
+    Finished(LinkSummary),
+    Failed(AtlasError),
+}
+
+/// What a finished run did. Counts describe what the store holds after it;
+/// timings are milliseconds and never stored.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkSummary {
+    /// File rows in the store.
+    pub files: u64,
+    /// Files whose references were read and resolved.
+    pub files_resolved: u64,
+    /// Files whose bytes no longer match their stored hash: no references.
+    pub stale: u64,
+    /// Files whose rows changed and were written.
+    pub files_written: u64,
+    /// Parse results read from the cache, and parsed again, over both
+    /// passes.
+    pub cache_hits: u64,
+    pub cache_misses: u64,
+    /// References read.
+    pub references: u64,
+    /// Imports read.
+    pub imports: u64,
+    /// Edges and sites the run's files own (written or already stored).
+    pub edges: u64,
+    pub sites: u64,
+    /// Name index rows (distinct names per file).
+    pub ref_names: u64,
+    /// References that gave at least one edge, by the confidence of the
+    /// step that answered, indexed by [`Confidence::value`].
+    pub by_confidence: [u64; 4],
+    /// References with no definition found.
+    pub unresolved: u64,
+    /// Edges of files no longer in the store, deleted.
+    pub deleted_files: u64,
+    pub threads: usize,
+    pub read_ms: f64,
+    pub resolve_ms: f64,
+    pub write_ms: f64,
+    pub total_ms: f64,
+    /// Per language and reference kind.
+    pub stats: ResolveStats,
+}
+
+impl LinkSummary {
+    /// Share of references resolved at `Resolved` or better, in percent;
+    /// 0 with no references.
+    pub fn resolved_or_better_pct(&self) -> f64 {
+        let good = self.by_confidence[Confidence::Resolved.value() as usize]
+            + self.by_confidence[Confidence::Exact.value() as usize];
+        if self.references == 0 {
+            0.0
+        } else {
+            100.0 * good as f64 / self.references as f64
+        }
+    }
+}
+
+/// Resolve every file's references in `store` and write edges, sites and
+/// name index rows (SDD 18.2 stage 4). Run after [`crate::index_cold`].
+///
+/// Every event goes to `events` on this thread, ending with exactly one
+/// `Finished` or `Failed`. Setting `cancel` stops the run before the next
+/// batch and returns an error for which [`crate::is_cancelled`] is true;
+/// every batch is one transaction, so the store holds the rows of fully
+/// written batches only. The output does not depend on `threads`.
+pub fn index_links(
+    opts: &LinkOptions,
+    store: &mut Store,
+    events: &dyn Fn(LinkEvent),
+    cancel: &AtomicBool,
+) -> Result<LinkSummary> {
+    match run(opts, store, events, cancel) {
+        Ok(s) => {
+            events(LinkEvent::Finished(s.clone()));
+            Ok(s)
+        }
+        Err(e) => {
+            events(LinkEvent::Failed(e.clone()));
+            Err(e)
+        }
+    }
+}
+
+fn check(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        Err(AtlasError::Invalid(CANCELLED.into()))
+    } else {
+        Ok(())
+    }
+}
+
+fn ms(since: Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1e3
+}
+
+fn db(e: impl std::fmt::Display) -> AtlasError {
+    AtlasError::Store(e.to_string())
+}
+
+/// One file row, as the stage needs it.
+struct FileRow {
+    id: NodeId,
+    path: RepoPath,
+    lang: Lang,
+    flags: NodeFlags,
+    unit: Option<NodeId>,
+    hash: Option<[u8; 32]>,
+}
+
+/// What pass 1 keeps of a file.
+#[derive(Default)]
+struct Held {
+    symbols: Vec<SymbolIn>,
+    /// Imports only; references are read again in pass 2.
+    refs: FileRefs,
+    /// Pass 2 reads this file's references.
+    resolve: bool,
+    stale: bool,
+}
+
+/// The parse cache entry key of a file, with references.
+fn key_of(f: &FileRow, q: &Queries) -> Option<CacheKey> {
+    let fingerprint = q.fingerprint_with_refs(f.lang);
+    (fingerprint != 0).then_some(CacheKey {
+        content_hash: f.hash?,
+        lang: f.lang,
+        fingerprint,
+    })
+}
+
+/// Whether the parse stage read `f` and the language extracts references.
+fn has_refs(f: &FileRow, q: &Queries) -> bool {
+    f.hash.is_some()
+        && f.flags.bits() & UNPARSED.bits() == 0
+        && q.extracts_refs(f.lang)
+        && q.fingerprint_with_refs(f.lang) != 0
+}
+
+struct Reader<'a> {
+    root: &'a Path,
+    queries: &'a Queries,
+    cache: Option<&'a StoreCache>,
+}
+
+impl Reader<'_> {
+    /// The file's parse with references, from the cache or parsed again;
+    /// `None` when its bytes no longer match the stored hash. The flag is
+    /// true for a cache hit.
+    fn load(&self, ctx: &mut ThreadCtx<'_>, f: &FileRow) -> Option<(FileParse, bool)> {
+        let key = key_of(f, self.queries)?;
+        if let Some(fp) = self.cache.and_then(|c| c.get(&key)) {
+            return Some((fp, true));
+        }
+        let bytes = read_file(&f.path.to_os(self.root))?;
+        if *blake3::hash(&bytes).as_bytes() != key.content_hash {
+            return None;
+        }
+        let fp = extract_file(ctx, f.lang, &bytes);
+        if let Some(c) = self.cache {
+            c.put(&key, &fp);
+        }
+        Some((fp, false))
+    }
+}
+
+/// Read a regular file, never through a link, up to [`MAX_READ_BYTES`].
+fn read_file(path: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_READ_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= MAX_READ_BYTES).then_some(bytes)
+}
+
+/// Symbols of a parse with their stored ids, in the parse's order, or
+/// `None` when a parsed symbol has no stored row (the store is older than
+/// the parse).
+fn symbols_from_parse(lang: Lang, fp: &FileParse, stored: &mut [NodeRow]) -> Option<Vec<SymbolIn>> {
+    let known: HashMap<SymbolKey<'_>, NodeId> = known_keys(stored)
+        .into_iter()
+        .map(|(id, k)| (k, id))
+        .collect();
+    let keys = parsed_keys(fp);
+    fp.symbols
+        .iter()
+        .zip(&keys)
+        .map(|(s, k)| {
+            Some(SymbolIn {
+                id: *known.get(k)?,
+                name: lang.short_name(&s.qualified).to_owned(),
+                qualified: s.qualified.clone(),
+                kind: s.kind,
+                parent: s.parent,
+                exported: s.exported,
+                start_line: s.start_line,
+                end_line: s.end_line,
+            })
+        })
+        .collect()
+}
+
+/// Symbols from the stored rows alone, in source order: for files whose
+/// references are not read.
+fn symbols_from_rows(lang: Lang, mut stored: Vec<NodeRow>) -> Vec<SymbolIn> {
+    stored.sort_by(|a, b| {
+        (a.start_line, std::cmp::Reverse(a.end_line), a.id).cmp(&(
+            b.start_line,
+            std::cmp::Reverse(b.end_line),
+            b.id,
+        ))
+    });
+    let index: HashMap<NodeId, u32> = stored
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.id, i as u32))
+        .collect();
+    stored
+        .iter()
+        .filter_map(|r| {
+            let kind = r.subkind.symbol_kind(NodeKind::Symbol)?;
+            Some(SymbolIn {
+                id: r.id,
+                name: lang.short_name(&r.name).to_owned(),
+                qualified: r.name.clone(),
+                kind,
+                parent: r.parent.and_then(|p| index.get(&p).copied()),
+                exported: r.flags.contains(NodeFlags::EXPORTED),
+                start_line: r.start_line,
+                end_line: r.end_line,
+            })
+        })
+        .collect()
+}
+
+/// Manifest file names in the order the walk prefers them for one folder
+/// (`atlas_walk::units`, `ManifestKind` order). The store keeps no manifest
+/// column, so a unit's manifest is the first of these present in its folder.
+fn manifest_rank(name: &[u8]) -> Option<u8> {
+    let ends = |ext: &[u8]| {
+        name.len() > ext.len() && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
+    };
+    Some(match name {
+        b"package.json" => 0,
+        b"Cargo.toml" => 1,
+        b"go.mod" => 2,
+        _ if ends(b".csproj") => 3,
+        b"pom.xml" => 4,
+        b"build.gradle" | b"build.gradle.kts" => 5,
+        b"pyproject.toml" => 6,
+        b"setup.py" => 7,
+        b"CMakeLists.txt" => 8,
+        b"project.godot" => 9,
+        _ if ends(b".uproject") => 11,
+        _ => return None,
+    })
+}
+
+/// Units with their manifest names.
+struct Units {
+    rows: Vec<(NodeId, RepoPath, String, String)>,
+}
+
+impl Units {
+    fn as_input(&self) -> Vec<UnitIn<'_>> {
+        self.rows
+            .iter()
+            .map(|(id, root, manifest, name)| UnitIn {
+                id: *id,
+                root,
+                manifest,
+                name,
+            })
+            .collect()
+    }
+}
+
+/// File rows with their unit, units with their manifest.
+fn load_rows(store: &Store) -> Result<(Vec<FileRow>, Units)> {
+    let mut parent: HashMap<NodeId, (Option<NodeId>, NodeKind)> = HashMap::new();
+    let mut units = Vec::new();
+    store.for_each_node(&[NodeKind::Unit, NodeKind::Module], |n| {
+        parent.insert(n.id, (n.parent, n.kind));
+        if n.kind == NodeKind::Unit {
+            units.push((n.id, n.path, n.name));
+        }
+    })?;
+    let unit_of = |mut p: Option<NodeId>| {
+        // Containment is a tree; the bound only guards a damaged store.
+        for _ in 0..4096 {
+            match p.and_then(|id| parent.get(&id).map(|v| (id, *v))) {
+                Some((id, (_, NodeKind::Unit))) => return Some(id),
+                Some((_, (up, _))) => p = up,
+                None => return None,
+            }
+        }
+        None
+    };
+    let mut files = Vec::new();
+    let mut manifests: HashMap<NodeId, (u8, String)> = HashMap::new();
+    store.for_each_node(&[NodeKind::File], |n| {
+        let unit = unit_of(n.parent);
+        if let (Some(u), Some(name)) = (n.parent, n.path.file_name())
+            && parent.get(&u).is_some_and(|(_, k)| *k == NodeKind::Unit)
+            && let Some(rank) = manifest_rank(name)
+        {
+            let text = String::from_utf8_lossy(name).into_owned();
+            let e = manifests.entry(u).or_insert((u8::MAX, String::new()));
+            if (rank, &text) < (e.0, &e.1) {
+                *e = (rank, text);
+            }
+        }
+        files.push(FileRow {
+            id: n.id,
+            path: n.path,
+            lang: n.lang,
+            flags: n.flags,
+            unit,
+            hash: n.content_hash,
+        });
+    })?;
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let rows = units
+        .into_iter()
+        .map(|(id, root, name)| {
+            let manifest = manifests.remove(&id).map(|(_, m)| m).unwrap_or_default();
+            (id, root, manifest, name)
+        })
+        .collect();
+    Ok((files, Units { rows }))
+}
+
+/// Ids of files that own rows in `table` (`edge_site` or `ref_name`).
+fn owners(store: &Store, table: &str) -> Result<Vec<NodeId>> {
+    let mut st = store
+        .raw_connection()
+        .prepare(&format!("SELECT DISTINCT file FROM {table} ORDER BY file"))
+        .map_err(db)?;
+    let rows = st.query_map([], |r| r.get::<_, i64>(0)).map_err(db)?;
+    rows.map(|r| r.map(NodeId::from_i64).map_err(db)).collect()
+}
+
+/// The rows `file` owns now: edges, sites and names (sorted as
+/// [`FileEdges`] sorts them, names ascending as `i64`).
+fn stored_rows(store: &Store, file: NodeId) -> Result<(Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>)> {
+    let c = store.raw_connection();
+    let f = file.as_i64();
+    let mut st = c
+        .prepare_cached(
+            "SELECT src, dst, kind, line FROM edge_site WHERE file = ?1 \
+             ORDER BY line, src, dst, kind",
+        )
+        .map_err(db)?;
+    let sites = st
+        .query_map([f], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, u8>(2)?,
+                r.get::<_, u32>(3)?,
+            ))
+        })
+        .map_err(db)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(db)?;
+    let mut sites_out = Vec::with_capacity(sites.len());
+    for (s, d, k, line) in sites {
+        let Some(kind) = atlas_core::EdgeKind::from_value(k) else {
+            return Err(AtlasError::Store(format!("unknown edge kind {k}")));
+        };
+        sites_out.push(SiteRow {
+            src: NodeId::from_i64(s),
+            dst: NodeId::from_i64(d),
+            kind,
+            file,
+            line,
+        });
+    }
+    let mut st = c
+        .prepare_cached(
+            "SELECT src, dst, kind, confidence, count FROM edge WHERE (src, dst, kind) IN \
+             (SELECT src, dst, kind FROM edge_site WHERE file = ?1) ORDER BY src, dst, kind",
+        )
+        .map_err(db)?;
+    let edges = st
+        .query_map([f], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, u8>(2)?,
+                r.get::<_, u8>(3)?,
+                r.get::<_, u32>(4)?,
+            ))
+        })
+        .map_err(db)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(db)?;
+    let mut edges_out = Vec::with_capacity(edges.len());
+    for (s, d, k, conf, count) in edges {
+        let (Some(kind), Some(confidence)) = (
+            atlas_core::EdgeKind::from_value(k),
+            Confidence::from_value(conf),
+        ) else {
+            return Err(AtlasError::Store(format!(
+                "unknown edge kind {k} or confidence {conf}"
+            )));
+        };
+        edges_out.push(EdgeRow {
+            src: NodeId::from_i64(s),
+            dst: NodeId::from_i64(d),
+            kind,
+            confidence,
+            count,
+        });
+    }
+    let mut st = c
+        .prepare_cached("SELECT name FROM ref_name WHERE file = ?1 ORDER BY name")
+        .map_err(db)?;
+    let names = st
+        .query_map([f], |r| r.get::<_, i64>(0))
+        .map_err(db)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(db)?;
+    Ok((edges_out, sites_out, names))
+}
+
+/// The name index keys of a file: each reference's name and each imported
+/// name (not its alias), distinct, ascending as `i64`.
+fn ref_names(refs: &FileRefs) -> Vec<i64> {
+    let mut v: Vec<i64> = refs
+        .refs
+        .iter()
+        .map(|r| name_key(&r.name) as i64)
+        .chain(
+            refs.imports
+                .iter()
+                .flat_map(|i| i.names.iter().map(|n| name_key(&n.name) as i64)),
+        )
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// One file's output of pass 2.
+struct Resolved {
+    edges: Vec<EdgeRow>,
+    sites: Vec<SiteRow>,
+    names: Vec<i64>,
+    stats: ResolveStats,
+    hit: Option<bool>,
+    imports: u64,
+    /// The references could not be read again: treated as stale.
+    lost: bool,
+}
+
+fn rows_of(fe: FileEdges) -> (Vec<EdgeRow>, Vec<SiteRow>, ResolveStats) {
+    let edges = fe
+        .edges
+        .iter()
+        .map(|e| EdgeRow {
+            src: e.src,
+            dst: e.dst,
+            kind: e.kind,
+            confidence: e.confidence,
+            count: e.count,
+        })
+        .collect();
+    let sites = fe
+        .sites
+        .iter()
+        .map(|s| SiteRow {
+            src: s.src,
+            dst: s.dst,
+            kind: s.kind,
+            file: s.file,
+            line: s.line,
+        })
+        .collect();
+    (edges, sites, fe.stats)
+}
+
+fn run(
+    opts: &LinkOptions,
+    store: &mut Store,
+    events: &dyn Fn(LinkEvent),
+    cancel: &AtomicBool,
+) -> Result<LinkSummary> {
+    let started = Instant::now();
+    let threads = atlas_parse::resolve_threads(opts.threads).map_err(AtlasError::Invalid)?;
+    let batch = opts.batch_files.max(1);
+    let mut sum = LinkSummary {
+        threads,
+        ..LinkSummary::default()
+    };
+    check(cancel)?;
+    let root: PathBuf = store
+        .meta(meta_key::ROOT)?
+        .map(PathBuf::from)
+        .ok_or_else(|| AtlasError::Invalid("the index has no root: run the index first".into()))?;
+    let queries = Queries::new().map_err(AtlasError::Invalid)?;
+    let (files, units) = load_rows(store)?;
+    sum.files = files.len() as u64;
+    events(LinkEvent::Started { files: sum.files });
+
+    // Rows of files that are gone: one transaction before anything else.
+    let present: HashSet<NodeId> = files.iter().map(|f| f.id).collect();
+    let mut gone: Vec<NodeId> = owners(store, "edge_site")?;
+    gone.extend(owners(store, "ref_name")?);
+    gone.sort_unstable();
+    gone.dedup();
+    gone.retain(|id| !present.contains(id));
+    if !gone.is_empty() {
+        store.write(|tx| {
+            for &id in &gone {
+                tx.replace_file_edges(id, &[], &[])?;
+                tx.replace_ref_names(id, &[])?;
+            }
+            Ok(())
+        })?;
+    }
+    sum.deleted_files = gone.len() as u64;
+    check(cancel)?;
+
+    let cache = opts.parse_cache.then(|| StoreCache::open(store));
+    let reader = Reader {
+        root: &root,
+        queries: &queries,
+        cache: cache.as_ref(),
+    };
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .stack_size(WORKER_STACK)
+        .build()
+        .map_err(|e| AtlasError::Invalid(format!("thread pool: {e}")))?;
+    let new_ctx = || {
+        let mut ctx = ThreadCtx::new(&queries);
+        ctx.refs = true;
+        ctx
+    };
+
+    // Pass 1: symbols and imports of every file.
+    let read_started = Instant::now();
+    let mut held: Vec<Held> = Vec::with_capacity(files.len());
+    let total = files.len() as u64;
+    for (n, chunk) in files.chunks(batch).enumerate() {
+        check(cancel)?;
+        let mut stored = Vec::with_capacity(chunk.len());
+        for f in chunk {
+            stored.push(
+                if f.hash.is_some() && f.flags.bits() & UNPARSED.bits() == 0 {
+                    store.symbols_of(f.id)?
+                } else {
+                    Vec::new()
+                },
+            );
+        }
+        let part: Vec<(Held, Option<bool>)> = pool.install(|| {
+            chunk
+                .par_iter()
+                .zip(stored)
+                .map_init(new_ctx, |ctx, (f, mut stored)| {
+                    if !has_refs(f, &queries) {
+                        let symbols = symbols_from_rows(f.lang, stored);
+                        return (
+                            Held {
+                                symbols,
+                                ..Held::default()
+                            },
+                            None,
+                        );
+                    }
+                    let loaded = reader.load(ctx, f).and_then(|(fp, hit)| {
+                        let symbols = symbols_from_parse(f.lang, &fp, &mut stored)?;
+                        Some((symbols, fp.refs.imports, hit))
+                    });
+                    match loaded {
+                        Some((symbols, imports, hit)) => (
+                            Held {
+                                symbols,
+                                refs: FileRefs {
+                                    imports,
+                                    refs: Vec::new(),
+                                },
+                                resolve: true,
+                                stale: false,
+                            },
+                            Some(hit),
+                        ),
+                        None => (
+                            Held {
+                                symbols: symbols_from_rows(f.lang, stored),
+                                stale: true,
+                                ..Held::default()
+                            },
+                            None,
+                        ),
+                    }
+                })
+                .collect()
+        });
+        for (h, hit) in part {
+            match hit {
+                Some(true) => sum.cache_hits += 1,
+                Some(false) => sum.cache_misses += 1,
+                None => {}
+            }
+            held.push(h);
+        }
+        flush_cache(store, cache.as_ref())?;
+        events(LinkEvent::Progress {
+            pass: LinkPass::Read,
+            done: ((n + 1) * batch).min(files.len()) as u64,
+            total,
+        });
+    }
+    sum.read_ms = ms(read_started);
+
+    // The repository as the resolvers see it: every symbol, imports only.
+    let inputs: Vec<FileInput<'_>> = files
+        .iter()
+        .zip(&held)
+        .map(|(f, h)| FileInput {
+            file: f.id,
+            path: &f.path,
+            lang: f.lang,
+            unit: f.unit,
+            flags: f.flags,
+            symbols: &h.symbols,
+            refs: &h.refs,
+        })
+        .collect();
+    let unit_inputs = units.as_input();
+    let repo = Repo::new(inputs, unit_inputs)?;
+    debug_assert!(repo.files().iter().zip(&files).all(|(a, b)| a.file == b.id));
+    let table = SymbolTable::build(&repo);
+    let prepared: PreparedSet<'_> = opts.registry.prepare(&repo);
+
+    // Pass 2: references per batch, resolved and written in file order.
+    let mut stats = ResolveStats::default();
+    for (n, chunk) in files.chunks(batch).enumerate() {
+        check(cancel)?;
+        let first = n * batch;
+        let t = Instant::now();
+        let part: Vec<Resolved> = pool.install(|| {
+            chunk
+                .par_iter()
+                .enumerate()
+                .map_init(new_ctx, |ctx, (k, f)| {
+                    let idx = first + k;
+                    let h = &held[idx];
+                    let mut out = Resolved {
+                        edges: Vec::new(),
+                        sites: Vec::new(),
+                        names: Vec::new(),
+                        stats: ResolveStats::default(),
+                        hit: None,
+                        imports: 0,
+                        lost: false,
+                    };
+                    if !h.resolve {
+                        return out;
+                    }
+                    let Some((fp, hit)) = reader.load(ctx, f) else {
+                        out.lost = true;
+                        return out;
+                    };
+                    out.hit = Some(hit);
+                    if fp.symbols.len() != h.symbols.len() || fp.refs.imports != h.refs.imports {
+                        out.lost = true;
+                        return out;
+                    }
+                    out.imports = fp.refs.imports.len() as u64;
+                    out.names = ref_names(&fp.refs);
+                    let fe = resolve_file_with(&repo, &table, &prepared, idx as u32, &fp.refs);
+                    let (edges, sites, st) = rows_of(fe);
+                    out.edges = edges;
+                    out.sites = sites;
+                    out.stats = st;
+                    out
+                })
+                .collect()
+        });
+        sum.resolve_ms += ms(t);
+        let t = Instant::now();
+        let mut writes = Vec::new();
+        for (f, r) in chunk.iter().zip(part) {
+            match r.hit {
+                Some(true) => sum.cache_hits += 1,
+                Some(false) => sum.cache_misses += 1,
+                None => {}
+            }
+            if r.lost {
+                sum.stale += 1;
+            } else if r.hit.is_some() {
+                sum.files_resolved += 1;
+            }
+            sum.imports += r.imports;
+            stats.merge(&r.stats);
+            sum.edges += r.edges.len() as u64;
+            sum.sites += r.sites.len() as u64;
+            sum.ref_names += r.names.len() as u64;
+            let (old_edges, old_sites, old_names) = stored_rows(store, f.id)?;
+            let same_edges = old_edges == r.edges && old_sites == r.sites;
+            let same_names = old_names == r.names;
+            if !(same_edges && same_names) {
+                writes.push((f.id, r, same_edges, same_names, old_names));
+            }
+        }
+        sum.files_written += writes.len() as u64;
+        let (new_entries, hit_keys) = cache.as_ref().map(StoreCache::drain).unwrap_or_default();
+        let now = now_secs();
+        store.write(|tx| {
+            flush(tx, &new_entries, &hit_keys, now)?;
+            for (id, r, same_edges, same_names, old_names) in &writes {
+                if !same_edges {
+                    tx.replace_file_edges(*id, &r.edges, &r.sites)?;
+                }
+                if !same_names {
+                    let old: Vec<u64> = old_names.iter().map(|&n| n as u64).collect();
+                    let new: Vec<u64> = r.names.iter().map(|&n| n as u64).collect();
+                    tx.replace_ref_names_from(*id, &old, &new)?;
+                }
+            }
+            Ok(())
+        })?;
+        sum.write_ms += ms(t);
+        events(LinkEvent::Progress {
+            pass: LinkPass::Resolve,
+            done: ((n + 1) * batch).min(files.len()) as u64,
+            total,
+        });
+    }
+    sum.stale += held.iter().filter(|h| h.stale).count() as u64;
+    let totals = stats.ref_totals();
+    sum.references = totals.seen;
+    sum.by_confidence = totals.by_confidence;
+    sum.unresolved = totals.unresolved;
+    sum.stats = stats;
+    sum.total_ms = ms(started);
+    Ok(sum)
+}
+
+/// Write the cache entries pass 1 parsed, so pass 2 reads them back.
+fn flush_cache(store: &mut Store, cache: Option<&StoreCache>) -> Result<()> {
+    let Some(c) = cache else {
+        return Ok(());
+    };
+    let (new_entries, hit_keys) = c.drain();
+    if new_entries.is_empty() && hit_keys.is_empty() {
+        return Ok(());
+    }
+    let now = now_secs();
+    store.write(|tx| flush(tx, &new_entries, &hit_keys, now))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atlas_core::{Import, ImportForm, ImportedName, RefKind, Reference};
+
+    #[test]
+    fn manifests_rank_as_the_walk_prefers_them() {
+        let order = [
+            "package.json",
+            "Cargo.toml",
+            "go.mod",
+            "App.csproj",
+            "pom.xml",
+            "build.gradle",
+            "pyproject.toml",
+            "setup.py",
+            "CMakeLists.txt",
+            "project.godot",
+            "Game.uproject",
+        ];
+        let ranks: Vec<u8> = order
+            .iter()
+            .map(|n| manifest_rank(n.as_bytes()).unwrap())
+            .collect();
+        assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
+        assert_eq!(manifest_rank(b"build.gradle.kts"), Some(5));
+        assert_eq!(manifest_rank(b"README.md"), None);
+        assert_eq!(manifest_rank(b".csproj"), None);
+    }
+
+    #[test]
+    fn ref_names_are_reference_and_imported_names_once_each() {
+        let r = |name: &str| Reference {
+            kind: RefKind::Call,
+            name: name.into(),
+            qualifier: String::new(),
+            scope: None,
+            line: 1,
+            col: 0,
+        };
+        let refs = FileRefs {
+            imports: vec![Import {
+                module: "crate::store".into(),
+                form: ImportForm::Named,
+                level: 0,
+                names: vec![ImportedName {
+                    name: "Store".into(),
+                    alias: Some("S".into()),
+                }],
+                scope: None,
+                line: 1,
+            }],
+            refs: vec![r("get"), r("Store"), r("get")],
+        };
+        let mut want = vec![name_key("get") as i64, name_key("Store") as i64];
+        want.sort_unstable();
+        assert_eq!(ref_names(&refs), want);
+        assert!(ref_names(&FileRefs::default()).is_empty());
+    }
+}

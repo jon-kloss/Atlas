@@ -8,7 +8,9 @@ use std::sync::atomic::AtomicBool;
 use atlas_graph::Store;
 use atlas_graph::location::{cache_root_from_env, index_path, repo_dir};
 use atlas_graph::session::{IndexState, Role, Session};
-use atlas_index::{IndexOptions, IndexSummary, dump_graph, index_cold};
+use atlas_index::{
+    IndexOptions, IndexSummary, LinkOptions, LinkSummary, dump_graph, index_cold, index_links,
+};
 
 use crate::cli::IndexArgs;
 use crate::output::{Progress, Report, clean, clean_path, to_json, to_text};
@@ -79,6 +81,8 @@ pub fn run(args: &IndexArgs) -> ExitCode {
     let cancel = AtomicBool::new(false);
     let opts = IndexOptions {
         threads,
+        // The resolve stage reads references from the parse cache.
+        refs: args.links,
         ..IndexOptions::new(&root)
     };
 
@@ -123,6 +127,22 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         Ok(s) => s,
         Err(e) => return failed(&e),
     };
+    let links: Option<LinkSummary> = if args.links {
+        let Some(store) = session.current_mut() else {
+            return failed("the index could not be opened for the resolve stage");
+        };
+        let lopts = LinkOptions {
+            threads,
+            ..LinkOptions::new()
+        };
+        let events = |e: atlas_index::LinkEvent| progress.borrow_mut().link_event(&e);
+        match index_links(&lopts, store, &events, &cancel) {
+            Ok(l) => Some(l),
+            Err(e) => return failed(&format!("resolve: {e}")),
+        }
+    } else {
+        None
+    };
 
     if let Some(path) = &args.dump {
         let Some(store) = session.current() else {
@@ -144,6 +164,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
 
     let report = Report {
         summary: &summary,
+        links: links.as_ref(),
         root: &root,
         index: &index,
         index_bytes: index_bytes(&index),

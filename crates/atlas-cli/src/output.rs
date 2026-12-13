@@ -4,7 +4,7 @@
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 
-use atlas_index::{IndexEvent, IndexSummary, Stage};
+use atlas_index::{IndexEvent, IndexSummary, LinkEvent, LinkPass, LinkSummary, Stage};
 use serde_json::{Value, json};
 
 /// Replace control characters (escape sequences, newlines) with `?`.
@@ -113,9 +113,39 @@ impl Progress {
     }
 }
 
+impl Progress {
+    pub fn link_event(&mut self, e: &LinkEvent) {
+        if self.quiet {
+            return;
+        }
+        match e {
+            LinkEvent::Started { .. } => {
+                self.end_line();
+                if !self.tty {
+                    eprintln!("links: started");
+                }
+            }
+            LinkEvent::Progress { pass, done, total } => {
+                if self.tty {
+                    let name = match pass {
+                        LinkPass::Read => "links read",
+                        LinkPass::Resolve => "links resolve",
+                    };
+                    eprint!("\r\x1b[2K{name}: {done} / {total}");
+                    let _ = std::io::stderr().flush();
+                    self.open_line = true;
+                }
+            }
+            LinkEvent::Finished(_) | LinkEvent::Failed(_) => self.end_line(),
+        }
+    }
+}
+
 /// What the command reports besides the pipeline's own summary.
 pub struct Report<'a> {
     pub summary: &'a IndexSummary,
+    /// The resolve stage's summary, with `--links`.
+    pub links: Option<&'a LinkSummary>,
     pub root: &'a Path,
     pub index: &'a Path,
     pub index_bytes: u64,
@@ -151,12 +181,46 @@ pub fn to_json(r: &Report) -> Value {
         "history_error": s.history_error,
         "very_large": s.very_large,
         "threads": s.threads,
+        "links": r.links.map(links_json),
         "ms": {
             "walk": s.walk_ms,
             "files_ready": s.files_ready_ms,
             "history": s.history_ms,
             "parse": s.parse_ms,
             "total": s.total_ms,
+        },
+    })
+}
+
+fn links_json(l: &LinkSummary) -> Value {
+    let c = |i: usize| l.by_confidence[i];
+    json!({
+        "files": l.files,
+        "files_resolved": l.files_resolved,
+        "stale": l.stale,
+        "files_written": l.files_written,
+        "deleted_files": l.deleted_files,
+        "references": l.references,
+        "imports": l.imports,
+        "edges": l.edges,
+        "sites": l.sites,
+        "ref_names": l.ref_names,
+        "by_confidence": {
+            "possible": c(0),
+            "likely": c(1),
+            "resolved": c(2),
+            "exact": c(3),
+        },
+        "unresolved": l.unresolved,
+        "resolved_or_better_pct": l.resolved_or_better_pct(),
+        "cache_hits": l.cache_hits,
+        "cache_misses": l.cache_misses,
+        "threads": l.threads,
+        "ms": {
+            "read": l.read_ms,
+            "resolve": l.resolve_ms,
+            "write": l.write_ms,
+            "total": l.total_ms,
         },
     })
 }
@@ -208,6 +272,16 @@ pub fn to_text(r: &Report) -> String {
         s.parse_ms / 1e3,
         s.total_ms / 1e3
     );
+    if let Some(l) = r.links {
+        o += &format!(
+            "links:       {} edges, {} sites, {:.1}% resolved or better, {} unresolved ({:.2} s)\n",
+            l.edges,
+            l.sites,
+            l.resolved_or_better_pct(),
+            l.unresolved,
+            l.total_ms / 1e3
+        );
+    }
     if let Some(e) = &s.history_error {
         o += &format!("history:     failed ({})\n", clean(e));
     }
