@@ -74,7 +74,7 @@ Targets (SDD 18.3, tier 1, edges marked Resolved or better): imports 99% precisi
 | | imports precision | imports recall | calls precision | calls recall | truth edges (imports / calls) | not comparable, truth / Atlas (imports; calls) |
 | --- | --- | --- | --- | --- | --- | --- |
 | ripgrep (Rust, rust-analyzer 1.97.0) | 96.8% | 92.2% | 99.2% | 78.1% | 296 / 5,889 | 0 / 4; 0 / 233 |
-| excalidraw (TypeScript; local harness patch, see README) | 99.9% | 89.9% | 99.9% | 82.5% | 3,375 / 6,680 | 0 / 36; 174 / 402 |
+| excalidraw (TypeScript; **measured with an uncommitted harness patch; its JSON says name_check 1.0 and cannot be reproduced from this commit**, see accuracy/README.md) | 99.9% | 89.9% | 99.9% | 82.5% | 3,375 / 6,680 | 0 / 36; 174 / 402 |
 | django (Python, scip-python 0.6.8) | 96.5% | 82.1% | 99.3% | 39.4% | 11,676 / 41,186 | 0 / 0; 0 / 23,813 |
 | tokio (Rust) | **not measured**: no safe way to run the Rust indexer with build scripts and proc macros off | | | | | |
 
@@ -172,7 +172,7 @@ Incremental equals cold, 200 seeded edits through `IndexSession::apply_batch` wi
 - Anything on a Mac or Windows machine; anything with a display or GPU.
 - Repeat runs: every time above is one run (the 200-save rows are 200 runs of one scenario).
 - Excalidraw body-only save timing (the test picked no file it can edit).
-- The golden check in CI: CI does not fetch the test repositories, so `--check-golden` for the four repositories runs by hand only; the CI step named in the STORY COMPLETE message covers the new suite on this repository.
+- The golden check in CI: CI does not fetch the test repositories, so `--check-golden` for the four repositories runs by hand only; a CI smoke step for `links-determinism` on this repository (as `layout-determinism` has) is named in the STORY COMPLETE message because workflows are out of scope here.
 
 ## Commands
 

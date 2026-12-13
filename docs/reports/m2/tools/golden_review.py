@@ -14,8 +14,8 @@ for l in open(dump,encoding='utf8'):
     elif l.startswith('site '):
         t=l.split();sites.append((t[1],int(t[2]),t[3],t[4],t[5]))
 random.seed(7)
-def pick(kind,n,confs):
-    c=[s for s in sites if s[3]==kind and conf.get((s[2],s[4],s[3]),'?') in confs] if False else [s for s in sites if s[3]==kind]
+def pick(kind,n):
+    c=[s for s in sites if s[3]==kind]
     random.shuffle(c);return c[:n]
 def show(s):
     f,line,src,kind,dst=s
@@ -25,5 +25,5 @@ def show(s):
     cf=conf.get((src,dst,kind),conf.get((f,dst,kind),'?'))
     d=nodes.get(dst,('?','?','?'));sn=nodes.get(src,('?','?','?'))
     print(f'{fp}:{line} [{kind}/{cf}] `{txt}`\n    src={sn[0]}:{sn[2]} -> {d[0]}:{d[1]}::{d[2]}')
-for s in pick('Imports',n_imp,()): show(s)
-for s in pick('Calls',n_call,()): show(s)
+for s in pick('Imports',n_imp): show(s)
+for s in pick('Calls',n_call): show(s)

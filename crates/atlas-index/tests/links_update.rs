@@ -1071,7 +1071,7 @@ impl Lcg {
 }
 
 /// Source files of the copy (Rust, Python, TypeScript, JavaScript), as
-/// repository-relative paths with `/`, sorted; `.git` and vendored folders
+/// repository-relative paths with `/`, sorted; `.git` and `node_modules`
 /// are skipped. Files over 200 KB are left alone.
 fn edit_candidates(root: &Path) -> Vec<String> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
@@ -1167,6 +1167,9 @@ fn seeded_batch(rng: &mut Lcg, root: &Path, files: &mut Vec<String>, k: &mut usi
         files.sort();
         files.dedup();
     }
+    // The watcher never reports one path as both changed and removed.
+    let removed = b.removed.clone();
+    b.changed.retain(|p| !removed.contains(p));
     b.changed.sort();
     b.changed.dedup();
     b.removed.sort();
@@ -1215,6 +1218,10 @@ fn seeded_edits_match_the_cold_index_on_test_repositories() {
         while edits < total {
             let b = seeded_batch(&mut rng, &r.root, &mut files, &mut k);
             let n = b.changed.len().max(b.removed.len());
+            assert!(
+                n > 0 || files.len() >= 10,
+                "{name}: fewer than 10 editable files; the test needs a larger repository"
+            );
             if n == 0 {
                 continue;
             }
