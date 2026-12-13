@@ -51,7 +51,7 @@ use crate::Symbol;
 /// Version of what [`crate::extract_file`] produces from the same tree. Bump
 /// it whenever extraction changes its output for the same query, so cached
 /// parses ([`Queries::fingerprint`]) are thrown away.
-pub const EXTRACT_FORMAT: u32 = 4;
+pub const EXTRACT_FORMAT: u32 = 5;
 
 /// The tree-sitter and grammar crate versions compiled in, as pinned in
 /// `Cargo.toml` (a test keeps the two in step). Part of every fingerprint, so
@@ -159,6 +159,10 @@ pub struct RefState {
     /// The generic parameters a file declares, gathered once per file on
     /// first use (Rust).
     pub(crate) generics: Option<Generics>,
+    /// Set by `refine` to replace the reference's name: the new name and the
+    /// byte offset of it inside the `@name` node (a dotted name inside a
+    /// string annotation). Taken by the caller after each `refine`.
+    pub(crate) rename: Option<(String, u32)>,
 }
 
 /// Every generic parameter list of a file: the names, and for each list the

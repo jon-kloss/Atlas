@@ -968,6 +968,15 @@ fn kept_for_prepare(mut refs: FileRefs) -> FileRefs {
 /// Add a name here when a language resolver needs another manifest.
 const MANIFEST_NAMES: [&[u8]; 3] = [b"Cargo.toml", b"package.json", b"pyproject.toml"];
 
+/// Whether the language resolvers read a file of this name: one of
+/// [`MANIFEST_NAMES`], or a TypeScript or JavaScript project file
+/// (`tsconfig*.json`, `jsconfig*.json`: `tsconfig.json`, `tsconfig.base.json`).
+fn is_manifest_name(name: &[u8]) -> bool {
+    MANIFEST_NAMES.contains(&name)
+        || ((name.starts_with(b"tsconfig") || name.starts_with(b"jsconfig"))
+            && name.ends_with(b".json"))
+}
+
 /// Manifests larger than this are left out.
 const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 
@@ -978,9 +987,7 @@ fn read_manifests(root: &Path, files: &[FileRow]) -> Manifests {
         .iter()
         .filter(|f| {
             f.flags.bits() & NodeFlags::SYMLINK.bits() == 0
-                && f.path
-                    .file_name()
-                    .is_some_and(|n| MANIFEST_NAMES.contains(&n))
+                && f.path.file_name().is_some_and(is_manifest_name)
         })
         .filter_map(|f| {
             let path = f.path.to_os(root);
@@ -1043,6 +1050,29 @@ mod tests {
         assert_eq!(got[0].qualified, "Foo");
         assert_eq!(got[1].parent, Some(0));
         assert_eq!(got[1].name, "bar");
+    }
+
+    #[test]
+    fn manifest_names_for_the_resolvers() {
+        for n in [
+            "Cargo.toml",
+            "package.json",
+            "pyproject.toml",
+            "tsconfig.json",
+            "jsconfig.json",
+            "tsconfig.base.json",
+            "tsconfig.app.json",
+        ] {
+            assert!(is_manifest_name(n.as_bytes()), "{n}");
+        }
+        for n in [
+            "tsconfig.ts",
+            "my-tsconfig.json",
+            "Cargo.lock",
+            "package-lock.json",
+        ] {
+            assert!(!is_manifest_name(n.as_bytes()), "{n}");
+        }
     }
 
     #[test]
