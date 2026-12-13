@@ -139,6 +139,7 @@ export function createMockBackend(
     },
     readFile: files.readFile,
     openFile: files.openFile,
+    highlightFile: files.highlightFile,
     closeFile: files.closeFile,
     statFile: files.statFile,
     saveFile: files.saveFile,

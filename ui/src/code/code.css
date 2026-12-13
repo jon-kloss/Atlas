@@ -1,0 +1,110 @@
+/* The Code tab (#143). Colours and sizes come from the tokens; the editor's
+   own styles are set in editorSetup.ts. Syntax colours: `.tok-<class>` names
+   the classes Rust's spans use (crates/atlas-parse highlight.rs), the colours
+   are the `--tok-*` tokens. Never colour alone (SDD 17.4): keywords are
+   bolder and comments italic. */
+
+.code-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  /* The inspector body scrolls; the editor scrolls inside this box. */
+  height: min(70vh, 900px);
+}
+
+.code-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.code-tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  gap: var(--space-2);
+}
+
+.code-tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  max-width: 180px;
+  border-bottom: 2px solid transparent;
+}
+.code-tab[data-active="true"] {
+  border-bottom-color: var(--accent);
+}
+
+.code-tab-name,
+.code-tab-close,
+.code-widen {
+  font: inherit;
+  color: var(--quiet-text);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.code-tab-name {
+  font-size: var(--text-sm);
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-tab[data-active="true"] .code-tab-name {
+  color: var(--text);
+}
+.code-tab-close,
+.code-widen {
+  padding: var(--space-2) var(--space-3);
+}
+.code-tab-name:hover,
+.code-tab-close:hover,
+.code-widen:hover {
+  background: var(--hover);
+}
+
+.code-empty {
+  margin: 0;
+}
+
+.code-notice,
+.code-reason {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--quiet-text);
+}
+.code-notice {
+  color: var(--used-by);
+}
+
+.code-editor {
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.code-editor[hidden] {
+  display: none;
+}
+
+.tok-keyword { color: var(--tok-keyword); font-weight: 600; }
+.tok-string { color: var(--tok-string); }
+.tok-comment { color: var(--tok-comment); font-style: italic; }
+.tok-function { color: var(--tok-function); }
+.tok-type { color: var(--tok-type); }
+.tok-variable { color: var(--tok-variable); }
+.tok-constant { color: var(--tok-constant); font-weight: 600; }
+.tok-number { color: var(--tok-number); }
+.tok-operator { color: var(--tok-operator); }
+.tok-punctuation { color: var(--tok-punctuation); }
+.tok-property { color: var(--tok-property); }
+.tok-attribute { color: var(--tok-attribute); }
+.tok-tag { color: var(--tok-tag); }
+.tok-module { color: var(--tok-module); }
+.tok-label { color: var(--tok-label); }
+.tok-escape { color: var(--tok-escape); font-weight: 600; }
