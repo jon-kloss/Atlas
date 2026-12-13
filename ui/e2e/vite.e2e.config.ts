@@ -16,8 +16,18 @@ const conf = JSON.parse(
   readFileSync(new URL("../../crates/atlas-app/tauri.conf.json", import.meta.url), "utf8"),
 ) as { app: { security: { csp: string } } };
 
+// What Tauri does to the bundled page (tauri 2.13 manager/mod.rs set_csp): a
+// nonce on every <style> element and `style-src 'self' 'nonce-...'` in the
+// policy. The code editor reads that nonce (#143), so the page is served the
+// same way; a fixed nonce is enough here.
+const NONCE = "e2e-style-nonce";
+const nonceStyles = {
+  name: "e2e-style-nonce",
+  transformIndexHtml: (html: string) => html.replace(/<style>/g, `<style nonce="${NONCE}">`),
+};
+
 const headers = {
-  "Content-Security-Policy": conf.app.security.csp,
+  "Content-Security-Policy": `${conf.app.security.csp}; style-src 'self' 'nonce-${NONCE}'`,
   "Cross-Origin-Opener-Policy": "same-origin",
   "Cross-Origin-Embedder-Policy": "require-corp",
 };
@@ -25,6 +35,7 @@ const headers = {
 export default mergeConfig(
   base,
   defineConfig({
+    plugins: [nonceStyles],
     build: {
       outDir: "../target/e2e/dist",
       rolldownOptions: {

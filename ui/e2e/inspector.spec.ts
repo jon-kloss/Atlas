@@ -29,7 +29,7 @@ test("a file fills the inspector: header, one tab, facts and symbols in source o
   const inspector = page.locator('[data-region="inspector"]');
   await expect(inspector.getByTestId("inspector-name")).toHaveText("main.rs");
   await expect(inspector.getByTestId("inspector-path")).toHaveText("src/main.rs");
-  await expect(inspector.getByRole("tab")).toHaveText(["Overview"]);
+  await expect(inspector.getByRole("tab")).toHaveText(["Overview", "Code"]);
   await expect(inspector.getByLabel("File facts")).toContainText("Source, tower");
   await expect(inspector.getByLabel("File facts")).toContainText("4 x 4 cells");
   const names = await inspector.getByTestId("symbol-row").locator(".symbol-name").allTextContents();
@@ -99,9 +99,10 @@ test("the inspector works from the keyboard", async ({ page, open }) => {
   await open("inspector");
   await select(page, id(1));
   const inspector = page.locator('[data-region="inspector"]');
-  await expect(inspector.getByRole("tab")).toBeVisible();
-  await inspector.getByRole("tab").focus();
-  await expect(inspector.getByRole("tab")).toBeFocused();
+  const overview = inspector.getByRole("tab", { name: "Overview" });
+  await expect(overview).toBeVisible();
+  await overview.focus();
+  await expect(overview).toBeFocused();
   const row = inspector.getByRole("button", { name: /Config, line 24/ });
   await row.focus();
   await page.keyboard.press("Enter");
