@@ -3,19 +3,22 @@
 // drawn for the tab's life; the files' states live in the session, so a tab
 // switch keeps scroll and selection.
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { api, type NodeRef } from "../api/client.ts";
 import { setLayout } from "../state/store.ts";
 import { useLayoutState } from "../state/selectors.ts";
-import { maxWidth } from "../regions/inspectorSize.ts";
+import { DEFAULT_WIDTH, maxWidth } from "../regions/inspectorSize.ts";
 import { codeStrings as t } from "../strings.ts";
 import { BinaryInfo } from "./BinaryInfo.tsx";
 import { editorExtensions } from "./editorSetup.ts";
 import { codeSession as session, type CodeSession } from "./session.ts";
 import { TabStrip } from "./TabStrip.tsx";
 import "./code.css";
+
+/** The width before "widen", kept for the page's life so "narrow" goes back to it. */
+let widenedFrom: number | null = null;
 
 /** A file or a symbol to show; a symbol opens its file at its first line. */
 export type CodeTarget = Pick<NodeRef, "id" | "kind" | "name" | "path">;
@@ -38,7 +41,16 @@ export function CodeTab({ target, session: s = session }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const snap = useSyncExternalStore(s.subscribe, s.getSnapshot);
   const layout = useLayoutState();
-  const widened = useRef<number | null>(null);
+  // Scrolling needs the editor visible and measured: do it after each render.
+  useLayoutEffect(() => {
+    s.flushScroll();
+  });
+  const [windowWidth, setWindowWidth] = useState(window.innerWidth);
+  useEffect(() => {
+    const on = () => setWindowWidth(window.innerWidth);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
 
   useEffect(() => {
     const el = host.current;
@@ -68,13 +80,13 @@ export function CodeTab({ target, session: s = session }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetId, s]);
 
-  const max = maxWidth(window.innerWidth);
+  const max = maxWidth(windowWidth);
   const isWide = layout.inspectorWidth >= max;
   const toggleWidth = () => {
     if (isWide) {
-      setLayout({ inspectorWidth: widened.current ?? 420 });
+      setLayout({ inspectorWidth: widenedFrom ?? DEFAULT_WIDTH });
     } else {
-      widened.current = layout.inspectorWidth;
+      widenedFrom = layout.inspectorWidth;
       setLayout({ inspectorWidth: max, inspectorCollapsed: false });
     }
   };

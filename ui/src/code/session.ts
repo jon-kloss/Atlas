@@ -14,7 +14,7 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { api as realApi, type Api, type FileMeta, type NodeRef } from "../api/client.ts";
-import type { SpansFrame } from "../api/frame.ts";
+import type { FileFrame, SpansFrame } from "../api/frame.ts";
 import { FULL_STATE_TABS } from "./constants.ts";
 import { editorExtensions } from "./editorSetup.ts";
 import { setSpans } from "./highlight.ts";
@@ -50,8 +50,11 @@ export class CodeSession {
   private view: EditorView | null = null;
   private clock = 0;
   private ticket = 0;
+  private readonly opening = new Map<string, Promise<FileFrame>>();
   /** A line to scroll to once an editor is attached. */
   private pendingLine: number | null = null;
+  /** What to scroll to once the editor is visible and measured (after React rendered). */
+  private pendingScroll: { line: number | null; top: number } | null = null;
 
   constructor(
     private readonly api: Pick<Api, "openFile" | "closeFile" | "highlightFile">,
@@ -117,8 +120,25 @@ export class CodeSession {
     const state = this.stateOf(entry);
     if (!state) return;
     if (view.state !== state) view.setState(state);
-    if (line != null) this.scrollToLine(line);
-    else view.scrollDOM.scrollTop = entry.scrollTop;
+    this.pendingScroll = { line, top: entry.scrollTop };
+    this.flushScroll();
+  }
+
+  /**
+   * Applies the scroll the last `display` asked for. The Code tab calls it after
+   * every render too: the editor is hidden (no height) until React shows it.
+   */
+  flushScroll(): void {
+    const view = this.view;
+    const want = this.pendingScroll;
+    if (!view || !want || view.scrollDOM.clientHeight === 0) {
+      // happy-dom and a hidden editor have no height: still honour a line request.
+      if (view && want && want.line != null && view.dom.isConnected) this.scrollToLine(want.line);
+      return;
+    }
+    this.pendingScroll = null;
+    if (want.line != null) this.scrollToLine(want.line);
+    else view.scrollDOM.scrollTop = want.top;
   }
 
   /** Scrolls so `line` (1-based) is near the top, in the top third of the view. */
@@ -154,7 +174,19 @@ export class CodeSession {
     let entry = this.entries.get(file.id);
     if (!entry) {
       try {
-        const frame = await this.api.openFile(file.id);
+        // One open (and one watch) per file, however many requests overlap.
+        let pending = this.opening.get(file.id);
+        if (!pending) {
+          pending = this.api.openFile(file.id);
+          this.opening.set(file.id, pending);
+        }
+        const frame = await pending.finally(() => this.opening.delete(file.id));
+        const raced = this.entries.get(file.id);
+        if (raced) {
+          this.touch(file);
+          if (ticket === this.ticket) this.finish(raced, file, line, t0);
+          return;
+        }
         entry = { meta: frame.meta, text: frame.text, state: null, spans: null, scrollTop: 0 };
       } catch (e) {
         console.error("atlas: could not open the file", e);
@@ -178,6 +210,15 @@ export class CodeSession {
       this.set({});
       return;
     }
+    this.finish(entry, file, line, t0);
+  }
+
+  private touch(file: NodeRef): void {
+    const touched = openTab(this.snap.tabs, { node: file.id, name: file.name, path: file.path ?? null }, ++this.clock);
+    if (touched.ok) this.snap = { ...this.snap, tabs: touched.tabs };
+  }
+
+  private finish(entry: Entry, file: NodeRef, line: number | null, t0: number): void {
     this.snap = { ...this.snap, active: file.id };
     this.display(entry, line);
     this.trim();
@@ -235,7 +276,8 @@ export class CodeSession {
     this.snap = { ...this.snap, tabs, active };
     const entry = active != null ? (this.entries.get(active) ?? null) : null;
     if (entry) this.display(entry, null);
-    this.set({ meta: entry?.meta ?? null });
+    this.trim();
+    this.set({ meta: entry?.meta ?? null, notice: null });
   }
 
   /** Test helper: the text of an open file, from the editor or the kept text. */

@@ -27,7 +27,7 @@ export function TabStrip({ tabs, active, onSelect, onClose }: Props) {
     refs.current.get(tabs[next].node)?.focus();
   };
   return (
-    <div className="code-tabs" role="tablist" aria-label={t.openFilesLabel} onKeyDown={key}>
+    <div className="code-tabs" role="group" aria-label={t.openFilesLabel} onKeyDown={key}>
       {tabs.map((tab) => (
         <div key={tab.node} className="code-tab" data-active={tab.node === active ? "true" : undefined}>
           <button
@@ -36,8 +36,7 @@ export function TabStrip({ tabs, active, onSelect, onClose }: Props) {
               else refs.current.delete(tab.node);
             }}
             type="button"
-            role="tab"
-            aria-selected={tab.node === active}
+            aria-current={tab.node === active ? "true" : undefined}
             tabIndex={tab.node === active ? 0 : -1}
             title={tab.path ?? tab.name}
             className="code-tab-name"

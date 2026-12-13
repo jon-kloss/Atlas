@@ -2,7 +2,7 @@
 // CodeMirror views in happy-dom (which has no layout: positions and scrolling
 // are checked through state, not pixels).
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { createApi, type Api, type FileFrame, type FileMeta, type NodeRef } from "../api/client";
@@ -128,7 +128,7 @@ test("two files open as tabs; switching keeps each file's text", async () => {
   mount(session);
   await act(async () => session.show(ref(1)));
   await act(async () => session.show(ref(2)));
-  const tabs = screen.getAllByRole("tab");
+  const tabs = within(screen.getByRole("group", { name: "Open files" })).getAllByRole("button").filter((b) => !b.className.includes("close"));
   expect(tabs.map((t) => t.textContent)).toEqual(["f1.rs", "f2.rs"]);
   expect(session.getSnapshot().active).toBe(ref(2).id);
   fireEvent.click(tabs[0]);
@@ -241,4 +241,14 @@ test("reaching the Code zoom level switches to the Code tab", async () => {
     await new Promise((r) => setTimeout(r, 30));
   });
   await waitFor(() => expect(screen.getByRole("tab", { name: "Code" }).getAttribute("aria-selected")).toBe("true"));
+});
+
+test("two overlapping requests for one file open and watch it once", async () => {
+  const { session, api } = fake();
+  let opens = 0;
+  const inner = api.openFile;
+  api.openFile = async (id: string) => (opens++, inner(id));
+  await Promise.all([session.show(ref(1)), session.show(ref(1))]);
+  expect(opens).toBe(1);
+  expect(session.getSnapshot().tabs.length).toBe(1);
 });

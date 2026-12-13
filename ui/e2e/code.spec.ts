@@ -28,7 +28,7 @@ test("a file opens in the Code tab with line numbers, Plex Mono and colour", asy
   const kw = inspector.locator(".tok-keyword").first();
   await expect(kw).toBeVisible();
   expect(await kw.evaluate((el) => getComputedStyle(el).fontWeight)).toBe("600");
-  await expect(inspector.getByRole("tab", { name: "main.rs" })).toBeVisible();
+  await expect(inspector.getByRole("button", { name: "main.rs", exact: true })).toBeVisible();
   // Open time of the request to the text, recorded without a threshold (the
   // 150 ms budget is measured on the Mac, SDD 19).
   const ms = await inspector.getByTestId("code-tab").getAttribute("data-open-ms");
