@@ -1053,6 +1053,78 @@ fn measure_open_on_test_repositories() {
     }
 }
 
+/// A dump with every node id replaced by the node's kind, path, name and
+/// lines, aliases dropped and lines sorted: equal for two indexes of one tree
+/// that differ only in which ids their nodes carry.
+fn without_ids(dump: &str) -> String {
+    let is_id = |w: &str| w.len() == 16 && w.bytes().all(|b| b.is_ascii_hexdigit());
+    let mut key = std::collections::HashMap::new();
+    for l in dump.lines().filter(|l| l.starts_with("node ")) {
+        let id = l.split(' ').nth(1).unwrap();
+        let kind = l.split(' ').nth(2).unwrap();
+        let field = |f: &str| {
+            l.find(f)
+                .map(|i| l[i..].split(" parent=").next().unwrap_or("").to_string())
+                .unwrap_or_default()
+        };
+        let lines = l
+            .find(" lines=")
+            .map(|i| l[i..].split(' ').nth(1).unwrap_or(""))
+            .unwrap_or("");
+        key.insert(
+            id.to_string(),
+            format!(
+                "{kind}|{}|{lines}",
+                field("path=").split(" name=").collect::<Vec<_>>().join("|")
+            ),
+        );
+    }
+    let mut out: Vec<String> = Vec::new();
+    for l in dump.lines().filter(|l| !l.starts_with("alias ")).map(|l| {
+        let padded;
+        let l = if l.starts_with("ref_name ") {
+            // `{:x}` of an i64 drops leading zeros.
+            let (head, id) = l.rsplit_once(' ').unwrap();
+            padded = format!("{head} {id:0>16}");
+            padded.as_str()
+        } else {
+            l
+        };
+        l.split(' ')
+            .map(|w| {
+                let w2 = w.trim_start_matches("parent=").trim_start_matches("file=");
+                match key.get(w2) {
+                    Some(k) if is_id(w2) => {
+                        format!("{}{{{k}}}", &w[..w.len() - w2.len()])
+                    }
+                    _ => w.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }) {
+        // A node's metrics belong on its line, so sorting keeps them there.
+        // A renamed file keeps its first-commit time; a cold run has none
+        // for the new path.
+        let l = match l.find(" FirstCommitTime=") {
+            Some(i) => {
+                let rest = &l[i + 1..];
+                let end = rest.find(' ').map_or(l.len(), |e| i + 1 + e);
+                format!("{}{}", &l[..i], &l[end..])
+            }
+            None => l,
+        };
+        match out.last_mut() {
+            Some(prev) if l.starts_with("  metrics ") => {
+                prev.push_str(&l);
+            }
+            _ => out.push(l),
+        }
+    }
+    out.sort();
+    out.join("\n") + "\n"
+}
+
 /// Small deterministic generator for the seeded edits below.
 struct Lcg(u64);
 
@@ -1241,10 +1313,16 @@ fn seeded_edits_match_the_cold_index_on_test_repositories() {
         }
         let mut cold = Store::open(&start).unwrap();
         cold_into(&mut cold, &r.root);
+        // Files renamed across batches keep their ids and aliases in the
+        // incremental index; a cold run gives them new ones. So the end
+        // state is compared by path and name, not by id, and aliases are
+        // and first-commit times left out; every step above is compared strictly.
         assert_same(
-            &s.with_store(full_dump).unwrap(),
-            &full_dump(&cold),
-            &format!("{name}: after {edits} edits in {batches} batches"),
+            &without_ids(&s.with_store(full_dump).unwrap()),
+            &without_ids(&full_dump(&cold)),
+            &format!(
+                "{name}: after {edits} edits in {batches} batches (ids, aliases and first-commit times left out)"
+            ),
         );
         assert_edges_match_store(&s, name);
         eprintln!("{name}: {edits} seeded edits in {batches} batches end equal to the cold index");

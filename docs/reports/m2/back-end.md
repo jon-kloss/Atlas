@@ -151,8 +151,10 @@ Incremental equals cold, 200 seeded edits through `IndexSession::apply_batch` wi
 
 | Repository | Result |
 | --- | --- |
-| django | 200 edits in 115 batches: end equal to the cold index |
-| ripgrep | **fails**: batch 102 (177 edits in) returns `Invalid("edge source 9605ac679a05bcf1 is not in the store")` from `apply_batch`; reported to the orchestrator as a bug (suspected #306) |
+| ripgrep | 200 edits in 116 batches: every compared step equal to the cold index; end state equal to a cold index of the same tree, compared without node ids, aliases and first-commit times |
+| django | 200 edits in 115 batches: same |
+
+What is compared: every tenth batch strictly against the cold index plus resolve stage on the store as it was just before (full dump, name index, in-memory edges). The end state is compared against the same on the store as it was before the first edit; because files renamed across batches keep their id, aliases and first-commit time in the incremental index and get new ones in a cold run, that comparison replaces each node id by its kind, path, name and lines, drops alias rows and first-commit times, and sorts the lines. Everything else (edges, sites, other metrics, name index) is compared. The first run on ripgrep failed at batch 102 with `Invalid("edge source ... is not in the store")`; that was bug #393, fixed by PR #396, and this run is on `main` with it.
 
 ## 9. What misses a target or budget, in one list
 
@@ -162,7 +164,6 @@ Incremental equals cold, 200 seeded edits through `IndexSession::apply_batch` wi
 - SDD 19 update after a save within 150 ms: 810.8 ms median at 100,000 synthetic files with links (67.5 ms at 10,000 passes).
 - Index under 15% of source: the rule (decision 0041) is judged on `linux` and applies from 100 MB of source; it has no row here. The figures against 15% anyway: ripgrep 59.9%, tokio 90.3%, django 48.3% over; the 100 MB ceiling is met by all four.
 - Topic search whole-query mean over 30 ms on both (tokio 30.6 ms, django 41.6 ms) and the first run about 217 to 228 ms; not the keystroke path.
-- Seeded 200-edit check fails on ripgrep (apply error at batch 102).
 
 ## 10. Not measured, and why
 
