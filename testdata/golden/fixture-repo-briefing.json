@@ -1,0 +1,872 @@
+{
+  "format": 1,
+  "missing": [
+    {
+      "what": "history",
+      "sentence": {
+        "template": "missing_history",
+        "values": [],
+        "text": "No git history is stored; index with history to see it."
+      }
+    }
+  ],
+  "short": [
+    "what_this_is",
+    "parts",
+    "front_door"
+  ],
+  "rows": [
+    {
+      "kind": "what_this_is",
+      "from": [
+        "readme"
+      ],
+      "quote": {
+        "node": {
+          "id": "43f1320a4407c0ea",
+          "path": "README.md"
+        },
+        "lines": [
+          3,
+          5
+        ],
+        "text": "A small hand-written tree for the golden index check (decision: SDD 23.3). Three units, three languages, tests, a generated file and a syntax error. It is copied to a folder with no git history before it is indexed.",
+        "cut": false
+      },
+      "sentences": [],
+      "nodes": [
+        {
+          "id": "43f1320a4407c0ea",
+          "path": "README.md"
+        }
+      ]
+    },
+    {
+      "kind": "parts",
+      "from": [
+        "nodes",
+        "manifests"
+      ],
+      "sentences": [
+        {
+          "template": "parts_units",
+          "values": [
+            {
+              "name": "files",
+              "text": "16",
+              "source": {
+                "from": "count",
+                "of": "files"
+              }
+            },
+            {
+              "name": "units",
+              "text": "4",
+              "source": {
+                "from": "count",
+                "of": "units"
+              }
+            },
+            {
+              "name": "unit_word",
+              "text": "units",
+              "source": {
+                "from": "manifest_kinds"
+              }
+            }
+          ],
+          "text": "16 files in 4 units."
+        },
+        {
+          "template": "language_largest",
+          "values": [
+            {
+              "name": "lang",
+              "text": "Python",
+              "source": {
+                "from": "language"
+              }
+            },
+            {
+              "name": "share",
+              "text": "33",
+              "source": {
+                "from": "count",
+                "of": "language_share"
+              }
+            }
+          ],
+          "text": "The largest language is Python (33% of code files)."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "18f00abea888ae75",
+          "path": "core"
+        },
+        {
+          "id": "994b20dbeb824750",
+          "path": "tools"
+        },
+        {
+          "id": "879519322d5592cb",
+          "path": "web"
+        },
+        {
+          "id": "1fddb39cce0a2fba",
+          "path": "web/plugins/extra"
+        }
+      ]
+    },
+    {
+      "kind": "front_door",
+      "from": [
+        "manifests",
+        "nodes"
+      ],
+      "sentences": [
+        {
+          "template": "front_door_library",
+          "values": [
+            {
+              "name": "name",
+              "text": "core",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "fca434d1a2f6751f",
+                  "path": "core/Cargo.toml"
+                },
+                "field": "name"
+              }
+            },
+            {
+              "name": "path",
+              "text": "core/src/lib.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "319fc3fe8d32d287",
+                  "path": "core/src/lib.rs"
+                }
+              }
+            },
+            {
+              "name": "rule",
+              "text": "[lib] in core/Cargo.toml",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "fca434d1a2f6751f",
+                  "path": "core/Cargo.toml"
+                },
+                "field": "[lib]"
+              }
+            }
+          ],
+          "text": "The core library starts in core/src/lib.rs ([lib] in core/Cargo.toml)."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "319fc3fe8d32d287",
+          "path": "core/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "kind": "landmarks",
+      "from": [
+        "edges"
+      ],
+      "sentences": [
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "1",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "d01e80355289fcc5",
+                  "path": "core/src/checks.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "core/src/checks.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "d01e80355289fcc5",
+                  "path": "core/src/checks.rs"
+                }
+              }
+            }
+          ],
+          "text": "1 file depends on core/src/checks.rs, directly or through others."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "d01e80355289fcc5",
+          "path": "core/src/checks.rs"
+        }
+      ]
+    },
+    {
+      "kind": "outside_world",
+      "from": [
+        "manifests"
+      ],
+      "sentences": [],
+      "nodes": [],
+      "missing": {
+        "what": "packages",
+        "sentence": {
+          "template": "missing_packages",
+          "values": [],
+          "text": "No outside packages are declared in the manifests Atlas reads."
+        }
+      }
+    },
+    {
+      "kind": "where_the_action_is",
+      "from": [
+        "history"
+      ],
+      "sentences": [],
+      "nodes": [],
+      "missing": {
+        "what": "history",
+        "sentence": {
+          "template": "missing_history",
+          "values": [],
+          "text": "No git history is stored; index with history to see it."
+        }
+      }
+    },
+    {
+      "kind": "who_to_ask",
+      "from": [
+        "history"
+      ],
+      "sentences": [],
+      "nodes": [],
+      "missing": {
+        "what": "history",
+        "sentence": {
+          "template": "missing_history",
+          "values": [],
+          "text": "No git history is stored; index with history to see it."
+        }
+      }
+    },
+    {
+      "kind": "watch_out",
+      "from": [
+        "edges"
+      ],
+      "sentences": [
+        {
+          "template": "cycle_in",
+          "values": [
+            {
+              "name": "size",
+              "text": "2",
+              "source": {
+                "from": "count",
+                "of": "cycle_members",
+                "scope": {
+                  "id": "d01e80355289fcc5",
+                  "path": "core/src/checks.rs"
+                }
+              }
+            },
+            {
+              "name": "place",
+              "text": "core/src",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "4efd27963a872114",
+                  "path": "core/src"
+                }
+              }
+            }
+          ],
+          "text": "2 files in core/src depend on each other in a loop."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "d01e80355289fcc5",
+          "path": "core/src/checks.rs"
+        },
+        {
+          "id": "319fc3fe8d32d287",
+          "path": "core/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "kind": "big_picture",
+      "from": [
+        "nodes"
+      ],
+      "sentences": [
+        {
+          "template": "doc_folder",
+          "values": [
+            {
+              "name": "path",
+              "text": "docs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "2808ca98607ecd1f",
+                  "path": "docs"
+                }
+              }
+            }
+          ],
+          "text": "A documentation folder: docs."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "2808ca98607ecd1f",
+          "path": "docs"
+        }
+      ]
+    },
+    {
+      "kind": "boundaries",
+      "from": [
+        "edges"
+      ],
+      "sentences": [
+        {
+          "template": "no_boundaries",
+          "values": [],
+          "text": "No one-way boundary between units was found."
+        }
+      ],
+      "nodes": []
+    }
+  ],
+  "purposes": [
+    {
+      "node": {
+        "id": "18f00abea888ae75",
+        "path": "core"
+      },
+      "from": "shape",
+      "sentence": {
+        "template": "purpose_shape",
+        "values": [
+          {
+            "name": "lang",
+            "text": "Rust",
+            "source": {
+              "from": "language"
+            }
+          },
+          {
+            "name": "unit_word",
+            "text": "crate",
+            "source": {
+              "from": "manifest_kinds",
+              "scope": {
+                "id": "18f00abea888ae75",
+                "path": "core"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "4",
+            "source": {
+              "from": "count",
+              "of": "files",
+              "scope": {
+                "id": "18f00abea888ae75",
+                "path": "core"
+              }
+            }
+          }
+        ],
+        "text": "A Rust crate with 4 files."
+      }
+    },
+    {
+      "node": {
+        "id": "994b20dbeb824750",
+        "path": "tools"
+      },
+      "from": "shape",
+      "sentence": {
+        "template": "purpose_shape",
+        "values": [
+          {
+            "name": "lang",
+            "text": "Python",
+            "source": {
+              "from": "language"
+            }
+          },
+          {
+            "name": "unit_word",
+            "text": "package",
+            "source": {
+              "from": "manifest_kinds",
+              "scope": {
+                "id": "994b20dbeb824750",
+                "path": "tools"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "4",
+            "source": {
+              "from": "count",
+              "of": "files",
+              "scope": {
+                "id": "994b20dbeb824750",
+                "path": "tools"
+              }
+            }
+          }
+        ],
+        "text": "A Python package with 4 files."
+      }
+    },
+    {
+      "node": {
+        "id": "879519322d5592cb",
+        "path": "web"
+      },
+      "from": "shape",
+      "sentence": {
+        "template": "purpose_shape",
+        "values": [
+          {
+            "name": "lang",
+            "text": "TypeScript",
+            "source": {
+              "from": "language"
+            }
+          },
+          {
+            "name": "unit_word",
+            "text": "package",
+            "source": {
+              "from": "manifest_kinds",
+              "scope": {
+                "id": "879519322d5592cb",
+                "path": "web"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "6",
+            "source": {
+              "from": "count",
+              "of": "files",
+              "scope": {
+                "id": "879519322d5592cb",
+                "path": "web"
+              }
+            }
+          }
+        ],
+        "text": "A TypeScript package with 6 files."
+      }
+    },
+    {
+      "node": {
+        "id": "1fddb39cce0a2fba",
+        "path": "web/plugins/extra"
+      },
+      "from": "shape",
+      "sentence": {
+        "template": "purpose_shape",
+        "values": [
+          {
+            "name": "lang",
+            "text": "JavaScript",
+            "source": {
+              "from": "language"
+            }
+          },
+          {
+            "name": "unit_word",
+            "text": "package",
+            "source": {
+              "from": "manifest_kinds",
+              "scope": {
+                "id": "1fddb39cce0a2fba",
+                "path": "web/plugins/extra"
+              }
+            }
+          },
+          {
+            "name": "files",
+            "text": "2",
+            "source": {
+              "from": "count",
+              "of": "files",
+              "scope": {
+                "id": "1fddb39cce0a2fba",
+                "path": "web/plugins/extra"
+              }
+            }
+          }
+        ],
+        "text": "A JavaScript package with 2 files."
+      }
+    }
+  ],
+  "big_picture": [
+    {
+      "kind": "docs_folder",
+      "node": {
+        "id": "2808ca98607ecd1f",
+        "path": "docs"
+      }
+    }
+  ],
+  "boundaries": [],
+  "tour": [
+    {
+      "kind": "city",
+      "camera": [
+        {
+          "id": "879519322d5592cb",
+          "path": "web"
+        },
+        {
+          "id": "18f00abea888ae75",
+          "path": "core"
+        },
+        {
+          "id": "994b20dbeb824750",
+          "path": "tools"
+        },
+        {
+          "id": "2808ca98607ecd1f",
+          "path": "docs"
+        }
+      ],
+      "focus": [
+        {
+          "id": "879519322d5592cb",
+          "path": "web"
+        },
+        {
+          "id": "18f00abea888ae75",
+          "path": "core"
+        },
+        {
+          "id": "994b20dbeb824750",
+          "path": "tools"
+        },
+        {
+          "id": "2808ca98607ecd1f",
+          "path": "docs"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "stop_city",
+          "values": [
+            {
+              "name": "count",
+              "text": "4",
+              "source": {
+                "from": "count",
+                "of": "districts"
+              }
+            },
+            {
+              "name": "first",
+              "text": "web",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "879519322d5592cb",
+                  "path": "web"
+                }
+              }
+            },
+            {
+              "name": "files",
+              "text": "6",
+              "source": {
+                "from": "count",
+                "of": "files",
+                "scope": {
+                  "id": "879519322d5592cb",
+                  "path": "web"
+                }
+              }
+            }
+          ],
+          "text": "4 districts; the largest is web, with 6 files."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "map"
+        }
+      ]
+    },
+    {
+      "kind": "front_door",
+      "camera": [
+        {
+          "id": "319fc3fe8d32d287",
+          "path": "core/src/lib.rs"
+        }
+      ],
+      "focus": [
+        {
+          "id": "319fc3fe8d32d287",
+          "path": "core/src/lib.rs"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "front_door_library",
+          "values": [
+            {
+              "name": "name",
+              "text": "core",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "fca434d1a2f6751f",
+                  "path": "core/Cargo.toml"
+                },
+                "field": "name"
+              }
+            },
+            {
+              "name": "path",
+              "text": "core/src/lib.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "319fc3fe8d32d287",
+                  "path": "core/src/lib.rs"
+                }
+              }
+            },
+            {
+              "name": "rule",
+              "text": "[lib] in core/Cargo.toml",
+              "source": {
+                "from": "manifest",
+                "node": {
+                  "id": "fca434d1a2f6751f",
+                  "path": "core/Cargo.toml"
+                },
+                "field": "[lib]"
+              }
+            }
+          ],
+          "text": "The core library starts in core/src/lib.rs ([lib] in core/Cargo.toml)."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "code",
+          "node": {
+            "id": "319fc3fe8d32d287",
+            "path": "core/src/lib.rs"
+          }
+        },
+        {
+          "feature": "reading_order",
+          "from": {
+            "id": "319fc3fe8d32d287",
+            "path": "core/src/lib.rs"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "one_path_through",
+      "camera": [
+        {
+          "id": "319fc3fe8d32d287",
+          "path": "core/src/lib.rs"
+        },
+        {
+          "id": "d01e80355289fcc5",
+          "path": "core/src/checks.rs"
+        }
+      ],
+      "focus": [
+        {
+          "id": "d01e80355289fcc5",
+          "path": "core/src/checks.rs"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "stop_path",
+          "values": [
+            {
+              "name": "path",
+              "text": "core/src/lib.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "319fc3fe8d32d287",
+                  "path": "core/src/lib.rs"
+                }
+              }
+            },
+            {
+              "name": "count",
+              "text": "1",
+              "source": {
+                "from": "count",
+                "of": "direct_dependencies",
+                "scope": {
+                  "id": "319fc3fe8d32d287",
+                  "path": "core/src/lib.rs"
+                }
+              }
+            },
+            {
+              "name": "districts",
+              "text": "1",
+              "source": {
+                "from": "count",
+                "of": "dependency_districts",
+                "scope": {
+                  "id": "319fc3fe8d32d287",
+                  "path": "core/src/lib.rs"
+                }
+              }
+            }
+          ],
+          "text": "core/src/lib.rs uses 1 file directly, in 1 district."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "reading_order",
+          "from": {
+            "id": "319fc3fe8d32d287",
+            "path": "core/src/lib.rs"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "heart",
+      "camera": [
+        {
+          "id": "d01e80355289fcc5",
+          "path": "core/src/checks.rs"
+        }
+      ],
+      "focus": [
+        {
+          "id": "d01e80355289fcc5",
+          "path": "core/src/checks.rs"
+        }
+      ],
+      "sentences": [
+        {
+          "template": "landmark",
+          "values": [
+            {
+              "name": "count",
+              "text": "1",
+              "source": {
+                "from": "count",
+                "of": "dependants",
+                "scope": {
+                  "id": "d01e80355289fcc5",
+                  "path": "core/src/checks.rs"
+                }
+              }
+            },
+            {
+              "name": "path",
+              "text": "core/src/checks.rs",
+              "source": {
+                "from": "node",
+                "node": {
+                  "id": "d01e80355289fcc5",
+                  "path": "core/src/checks.rs"
+                }
+              }
+            }
+          ],
+          "text": "1 file depends on core/src/checks.rs, directly or through others."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "blast_radius",
+          "node": {
+            "id": "d01e80355289fcc5",
+            "path": "core/src/checks.rs"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "outside_world",
+      "camera": [],
+      "focus": [],
+      "sentences": [],
+      "handoff": [],
+      "missing": {
+        "what": "packages",
+        "sentence": {
+          "template": "missing_packages",
+          "values": [],
+          "text": "No outside packages are declared in the manifests Atlas reads."
+        }
+      }
+    },
+    {
+      "kind": "where_next",
+      "camera": [],
+      "focus": [],
+      "sentences": [
+        {
+          "template": "stop_where_next",
+          "values": [],
+          "text": "Pick where to go next."
+        }
+      ],
+      "handoff": [
+        {
+          "feature": "search"
+        },
+        {
+          "feature": "reading_order",
+          "from": {
+            "id": "319fc3fe8d32d287",
+            "path": "core/src/lib.rs"
+          }
+        },
+        {
+          "feature": "learning_mode"
+        }
+      ]
+    }
+  ]
+}
