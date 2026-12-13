@@ -37,8 +37,9 @@ fn renderer_or_skip() -> Option<Renderer> {
 }
 
 /// The lowest render quality: for tests that read the zoom level or the
-/// plan and never the pixels. Hundreds of times cheaper in frame time on a
-/// software adapter, which bounds the time of the long camera sweeps (#320).
+/// plan and never the pixels, and that draw many frames. Much cheaper per
+/// frame on a software adapter (#320); the other zoom tests keep the default
+/// quality so that path stays covered.
 fn renderer_low_or_skip() -> Option<Renderer> {
     renderer_with(RendererOptions {
         quality: RenderQuality::LOW,
@@ -555,7 +556,7 @@ fn a_batch_naming_a_replaced_array_is_refused_whole() {
 #[test]
 fn zoom_level_follows_the_view_and_small_projects_skip_levels() {
     let _gpu = common::gpu_lock();
-    let Some(renderer) = renderer_low_or_skip() else {
+    let Some(renderer) = renderer_or_skip() else {
         return;
     };
     let mut map = MapRenderer::new(renderer);
@@ -607,7 +608,7 @@ fn zoom_level_follows_the_view_and_small_projects_skip_levels() {
 #[test]
 fn zoom_level_steps_down_to_code_in_2d() {
     let _gpu = common::gpu_lock();
-    let Some(renderer) = renderer_low_or_skip() else {
+    let Some(renderer) = renderer_or_skip() else {
         return;
     };
     let mut map = MapRenderer::new(renderer);
