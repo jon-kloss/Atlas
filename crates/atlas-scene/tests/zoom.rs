@@ -30,6 +30,22 @@ struct Step {
     after: ZoomLevel,
 }
 
+/// Whether two probes are the same bit for bit (a measure may be NaN).
+fn same_bits(a: &ZoomProbe, b: &ZoomProbe) -> bool {
+    let f = |p: &ZoomProbe| {
+        [
+            p.centre_district_px,
+            p.median_building_px,
+            p.centre_building_px,
+            p.centre_facade_px,
+            p.view_short_px,
+            p.view_h_px,
+        ]
+        .map(f64::to_bits)
+    };
+    f(a) == f(b)
+}
+
 /// Milliseconds at frame `i` of a 60 frames per second run.
 fn ms(i: usize) -> f64 {
     i as f64 * 1000.0 / 60.0
@@ -183,7 +199,7 @@ fn scripted_path_levels_go_in_and_back_out_without_flicker() {
         steps
             .iter()
             .zip(&again)
-            .all(|(a, b)| a.after == b.after && a.probe == b.probe)
+            .all(|(a, b)| a.after == b.after && same_bits(&a.probe, &b.probe))
     );
     assert_eq!(hash, PINNED, "level sequence hash is {hash:#018x}");
 }
@@ -349,6 +365,37 @@ fn median_follows_the_distance() {
         let p = probe(&scene, &view, &s, own_height(&scene));
         assert!(p.median_building_px > last, "{d}: {p:?}");
         last = p.median_building_px;
+    }
+}
+
+/// Over empty ground past the city's edge no building is in view: the
+/// median is not a number, so it moves no level (#319: it was 0, and a pan
+/// there dropped the level to Modules).
+#[test]
+fn no_building_in_view_has_no_median() {
+    let (city, scene) = small_scene(5_000, 3);
+    let past = DVec2::new(
+        f64::from(city.extent.0) + 2_000.0,
+        -f64::from(city.extent.1) - 2_000.0,
+    );
+    let view = Cam::new(past, 60.0, 0.0, 0.0).view();
+    let s = select(&scene, &view, Caps::default(), &LodParams::default(), None);
+    assert!(s.cut.is_empty(), "nothing in view");
+    let p = probe(&scene, &view, &s, own_height(&scene));
+    assert!(p.median_building_px.is_nan(), "{p:?}");
+    for level in [ZoomLevel::Files, ZoomLevel::Symbols] {
+        let mut state = ZoomState::new(ZoomLevel::Systems);
+        let huge = ZoomProbe {
+            centre_district_px: 1e9,
+            median_building_px: 1e9,
+            centre_building_px: if level == ZoomLevel::Files { 1.0 } else { 1e9 },
+            centre_facade_px: 1.0,
+            ..p
+        };
+        assert_eq!(state.update(&huge, 0.0, 0.0), level);
+        // The centre building rule may step back to Files; the median rule
+        // never goes past it.
+        assert_eq!(state.update(&p, 1.0, 0.0), ZoomLevel::Files, "{p:?}");
     }
 }
 

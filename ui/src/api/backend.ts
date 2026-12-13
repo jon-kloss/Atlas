@@ -95,6 +95,12 @@ export interface ApiBackend {
    */
   getOverview(node: NodeId): Promise<Overview>;
   /**
+   * Opens a file or symbol in the editor (#146); `line` and `column` are the
+   * code panel's cursor, 1-based. Rejects with `ApiFailure`: `notFound`,
+   * `noRepository`, or `refused` with a message fit for the status area.
+   */
+  openInEditor(node: NodeId, line: number | null, column: number | null): Promise<void>;
+  /**
    * Every symbol of a file in source order, as a node list: `flags` holds
    * the depth (low four bits) and the kind (high four), `value` the start
    * line (#138).

@@ -79,6 +79,17 @@ export const firstStrings = {
   },
 } as const;
 
+/** Open in editor (#146). */
+export const editorStrings = {
+  open: "Open in editor",
+  buttonTitle: "Open in editor (Ctrl+Enter, Cmd+Enter on a Mac)",
+  disabledKind: "Only a file or a symbol opens in an editor.",
+  disabledNothing: "Select a file or a symbol to open it in an editor.",
+  /** When Rust gave no message of its own. */
+  failed: "Could not open the editor. Is it installed?",
+  noticeLabel: "Editor",
+} as const;
+
 /** The map's input surface (#132). */
 export const mapStrings = {
   /** Names the map for assistive technology; Tab enters it. */

@@ -132,6 +132,12 @@ export interface Api {
   listParseProblems(): Promise<NodeListFrame>;
   /** The inspector's overview of a file or symbol (#138). */
   getOverview(node: NodeId): Promise<Overview>;
+  /**
+   * Opens a file or symbol in VS Code (or the editor `--editor` names) at
+   * its line, or at the code panel's cursor (#146). Resolves once the
+   * launch was handed to the system.
+   */
+  openInEditor(node: NodeId, line: number | null, column: number | null): Promise<void>;
   /** All symbols of a file as a node list (#138); see `symbolRowsOf`. */
   listSymbols(file: NodeId): Promise<NodeListFrame>;
   readFile(node: NodeId): Promise<FileFrame>;
@@ -176,6 +182,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     forgetRecent: async (id) => (await backend).forgetRecent(id),
     listParseProblems: async () => (await backend).listParseProblems(),
     getOverview: async (node) => (await backend).getOverview(node),
+    openInEditor: async (node, line, column) => (await backend).openInEditor(node, line, column),
     listSymbols: async (file) => (await backend).listSymbols(file),
     flyTo: async (target) => (await backend).flyTo(target),
     jumpToLevel: async (level) => (await backend).jumpToLevel(level),
@@ -222,6 +229,7 @@ export const api: Api = createApi({
   forgetRecent: async (id) => (await backend()).forgetRecent(id),
   listParseProblems: async () => (await backend()).listParseProblems(),
   getOverview: async (node) => (await backend()).getOverview(node),
+  openInEditor: async (node, line, column) => (await backend()).openInEditor(node, line, column),
   listSymbols: async (file) => (await backend()).listSymbols(file),
   flyTo: async (target) => (await backend()).flyTo(target),
   jumpToLevel: async (level) => (await backend()).jumpToLevel(level),
