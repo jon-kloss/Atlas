@@ -253,11 +253,11 @@ fn control_characters_in_paths_are_not_printed_raw() {
 }
 
 #[test]
-fn help_lists_only_index() {
+fn help_lists_only_working_commands() {
     let out = atlas().arg("--help").output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("index"));
-    for other in ["query", "diff", "snapshot", "doctor", "mcp"] {
+    for other in ["query", "diff", "snapshot", "mcp"] {
         assert!(!text.contains(other), "{other}");
     }
 }

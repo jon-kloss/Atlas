@@ -1,0 +1,253 @@
+//! `atlas doctor`: every section, text and JSON, against temporary caches.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+fn atlas() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_atlas"))
+}
+
+struct Env {
+    _tmp: tempfile::TempDir,
+    repo: PathBuf,
+    cache: PathBuf,
+}
+
+fn env() -> Env {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(repo.join("src/lib.rs"), "pub fn a() {}\npub fn b() {}\n").unwrap();
+    fs::write(repo.join("src/util.rs"), "pub struct S;\n").unwrap();
+    let cache = tmp.path().join("cache");
+    Env {
+        _tmp: tmp,
+        repo,
+        cache,
+    }
+}
+
+fn index(e: &Env) -> Value {
+    let out = atlas()
+        .args(["index", "--json", "--cache-dir"])
+        .arg(&e.cache)
+        .arg(&e.repo)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn doctor(e: &Env, extra: &[&str]) -> Output {
+    atlas()
+        .arg("doctor")
+        .arg(&e.repo)
+        .arg("--cache-dir")
+        .arg(&e.cache)
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+fn doctor_json(e: &Env) -> Value {
+    let out = doctor(e, &["--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    serde_json::from_str(text.trim_end()).expect("one JSON object")
+}
+
+fn index_file(e: &Env) -> PathBuf {
+    let canon = fs::canonicalize(&e.repo).unwrap();
+    atlas_graph::location::index_path(&atlas_graph::location::repo_dir(&e.cache, &canon))
+}
+
+#[test]
+fn prints_every_section_and_exits_zero_with_nothing_set_up() {
+    let e = env();
+    let out = doctor(&e, &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    for title in ["Graphics", "Index", "Grammars", "Editors", "Window layout"] {
+        assert!(text.contains(title), "{title}\n{text}");
+    }
+    assert!(text.contains("state: missing"), "{text}");
+    assert!(
+        text.contains("not available: the app has not run on this machine"),
+        "{text}"
+    );
+}
+
+#[test]
+fn index_section_matches_atlas_index_json() {
+    let e = env();
+    let built = index(&e);
+    let j = doctor_json(&e);
+    let ix = &j["index"];
+    assert_eq!(ix["state"], "current");
+    assert_eq!(ix["files"], built["files"]);
+    assert_eq!(ix["symbols"], built["symbols"]);
+    assert!(ix["index_bytes"].as_u64().unwrap() > 0);
+    assert_eq!(
+        ix["schema_version"],
+        atlas_graph::schema::SCHEMA_VERSION.to_string()
+    );
+    assert_eq!(ix["writer_active"], false);
+    assert_eq!(ix["source_bytes"], built["source_bytes"]);
+}
+
+#[test]
+fn doctor_does_not_change_the_index() {
+    let e = env();
+    index(&e);
+    let dir = index_file(&e).parent().unwrap().to_path_buf();
+    let snap = |d: &Path| {
+        let mut v: Vec<_> = fs::read_dir(d)
+            .unwrap()
+            .map(|f| {
+                let f = f.unwrap();
+                (f.file_name(), f.metadata().unwrap().len())
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let before = snap(&dir);
+    doctor_json(&e);
+    assert_eq!(snap(&dir), before);
+}
+
+#[test]
+fn wrong_version_and_damaged_indexes_are_named() {
+    let e = env();
+    index(&e);
+    {
+        let conn = rusqlite::Connection::open(index_file(&e)).unwrap();
+        conn.execute(
+            "UPDATE meta SET value = '9999' WHERE key = 'schema_version'",
+            [],
+        )
+        .unwrap();
+    }
+    let j = doctor_json(&e);
+    assert_eq!(j["index"]["state"], "wrong-version");
+    assert!(j["index"]["detail"].as_str().unwrap().contains("9999"));
+
+    fs::write(index_file(&e), b"this is not a database at all").unwrap();
+    let j = doctor_json(&e);
+    assert_eq!(j["index"]["state"], "damaged");
+    // Doctor changed nothing about the damaged file.
+    assert_eq!(
+        fs::read(index_file(&e)).unwrap(),
+        b"this is not a database at all"
+    );
+}
+
+#[test]
+fn a_folder_that_is_not_a_folder_is_not_available_not_an_error() {
+    let e = env();
+    let out = atlas()
+        .args(["doctor", "--json", "--cache-dir"])
+        .arg(&e.cache)
+        .arg(e.repo.join("nope"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let j: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(j["index"]["available"], false);
+}
+
+/// The version of crate `name` in the workspace's Cargo.lock.
+fn locked_version(lock: &str, name: &str) -> String {
+    let needle = format!("name = \"{name}\"\nversion = \"");
+    let at = lock
+        .find(&needle)
+        .unwrap_or_else(|| panic!("{name} not locked"))
+        + needle.len();
+    lock[at..].split('"').next().unwrap().to_owned()
+}
+
+#[test]
+fn grammar_table_matches_cargo_lock() {
+    let e = env();
+    let lock =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock")).unwrap();
+    let j = doctor_json(&e);
+    let list = j["grammars"]["grammars"].as_array().unwrap();
+    let names: Vec<&str> = list
+        .iter()
+        .map(|g| g["language"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["TypeScript", "TSX", "JavaScript", "Python", "Rust", "C"]
+    );
+    for g in list {
+        let krate = g["crate"].as_str().unwrap();
+        assert_eq!(
+            g["version"].as_str().unwrap(),
+            locked_version(&lock, krate),
+            "{krate}"
+        );
+        assert!(g["abi"].as_u64().unwrap() >= 13, "{g}");
+    }
+    assert_eq!(
+        j["grammars"]["tree_sitter"].as_str().unwrap(),
+        locked_version(&lock, "tree-sitter")
+    );
+}
+
+#[test]
+fn layout_is_read_from_the_file_the_app_saves() {
+    let e = env();
+    fs::create_dir_all(&e.cache).unwrap();
+    fs::write(
+        e.cache.join("layout.json"),
+        r#"{"layout":"docked","reason":"self-test-failed","detail":"web layer not seen","atlas_version":"1.2.3"}"#,
+    )
+    .unwrap();
+    let j = doctor_json(&e);
+    assert_eq!(j["layout"]["layout"], "docked");
+    assert_eq!(j["layout"]["reason"], "self-test-failed");
+    let text = String::from_utf8(doctor(&e, &[]).stdout).unwrap();
+    assert!(
+        text.contains("docked (reason: self-test-failed: web layer not seen)"),
+        "{text}"
+    );
+
+    fs::write(e.cache.join("layout.json"), "{ nope").unwrap();
+    let j = doctor_json(&e);
+    assert_eq!(j["layout"]["available"], false);
+}
+
+#[test]
+fn json_has_all_sections_and_no_host_or_user_names() {
+    let e = env();
+    let j = doctor_json(&e);
+    for k in [
+        "gpu",
+        "index",
+        "grammars",
+        "editors",
+        "layout",
+        "atlas_version",
+        "os",
+    ] {
+        assert!(j.get(k).is_some(), "{k}");
+    }
+    let text = serde_json::to_string(&j).unwrap();
+    for var in ["USER", "USERNAME", "HOSTNAME"] {
+        if let Ok(v) = std::env::var(var)
+            && v.len() > 3
+        {
+            assert!(!text.contains(&v), "{var} leaked");
+        }
+    }
+}

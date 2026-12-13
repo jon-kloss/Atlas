@@ -52,6 +52,8 @@
 //! window and the viewer example passes a winit window, both through
 //! [`RenderWindow`].
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod adapters;
 mod camera;
 mod clock;
 pub mod governor;
