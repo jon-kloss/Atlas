@@ -278,6 +278,11 @@ pub enum ApiEvent {
     HoverChanged {
         hover: Option<NodeRef>,
     },
+    /// The building with the keyboard focus on the map (#132), distinct
+    /// from the selection, so the scene can draw the focus ring.
+    FocusChanged {
+        focus: Option<NodeRef>,
+    },
     /// Boxed: five node references would make every event that large.
     LocationChanged {
         location: Box<Location>,

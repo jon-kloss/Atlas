@@ -6,11 +6,13 @@
 //! one forwarded record into the same [`MapInput`] events a native window
 //! would have produced, so the two paths cannot drift apart.
 
-use crate::native_input::{Button, MapInput, MapKey};
+use glam::DVec2;
+
+use crate::native_input::{Button, Dir, MapInput, MapKey};
 
 use super::message::{
     ALT, BUTTON_BACK, BUTTON_FORWARD, BUTTON_MIDDLE, BUTTON_PRIMARY, BUTTON_SECONDARY, CTRL,
-    InputMessage, Key, Kind, META, SHIFT,
+    InputMessage, Key, Kind, META, REPEAT, SHIFT, WHEEL_PAN, WHEEL_PINCH,
 };
 
 /// `MouseEvent.buttons` bits.
@@ -30,10 +32,14 @@ fn button(b: u8) -> Option<Button> {
 
 fn map_key(k: Key) -> Option<MapKey> {
     Some(match k {
-        Key::Up => MapKey::Up,
-        Key::Down => MapKey::Down,
-        Key::Left => MapKey::Left,
-        Key::Right => MapKey::Right,
+        Key::Up => MapKey::Arrow(Dir::Up),
+        Key::Down => MapKey::Arrow(Dir::Down),
+        Key::Left => MapKey::Arrow(Dir::Left),
+        Key::Right => MapKey::Arrow(Dir::Right),
+        Key::PanUp => MapKey::Up,
+        Key::PanDown => MapKey::Down,
+        Key::PanLeft => MapKey::Left,
+        Key::PanRight => MapKey::Right,
         Key::ZoomIn => MapKey::ZoomIn,
         Key::ZoomOut => MapKey::ZoomOut,
         Key::RotateLeft => MapKey::RotateLeft,
@@ -41,7 +47,35 @@ fn map_key(k: Key) -> Option<MapKey> {
         Key::TiltUp => MapKey::TiltUp,
         Key::TiltDown => MapKey::TiltDown,
         Key::Home => MapKey::Fit,
+        Key::Enter => MapKey::Select,
+        Key::Backspace => MapKey::Up1,
+        Key::Escape => MapKey::Clear,
+        Key::Tab => MapKey::FocusNext,
+        Key::Toggle2d => MapKey::Toggle2d,
         Key::Other => return None,
+    })
+}
+
+/// The map key a forwarded key press stands for, with its modifiers
+/// (`SHIFT`, `CTRL`, `ALT`, `META` flags): Alt alone with Left or Right is
+/// a step through history, decoded before the rule that a shortcut
+/// modifier keeps keys off the map (#132); Shift+Tab is focus traversal
+/// backwards, never the map's.
+#[must_use]
+pub fn key_with_modifiers(
+    key: MapKey,
+    shift: bool,
+    ctrl: bool,
+    alt: bool,
+    meta: bool,
+) -> Option<MapKey> {
+    let alt_only = alt && !shift && !ctrl && !meta;
+    Some(match key {
+        MapKey::Arrow(Dir::Left) if alt_only => MapKey::Back,
+        MapKey::Arrow(Dir::Right) if alt_only => MapKey::Forward,
+        // Shift+Tab is traversal backwards; Shift+2 types a character.
+        MapKey::FocusNext | MapKey::Toggle2d if shift => return None,
+        k => k,
     })
 }
 
@@ -90,12 +124,62 @@ pub fn map_inputs(msg: &InputMessage) -> Vec<MapInput> {
             if at {
                 out.push(MapInput::PointerMoved { x, y });
             }
-            // The page's dy grows downwards; MapInput's wheel is positive
-            // upwards (zoom in).
-            out.push(MapInput::WheelPixels(-f64::from(msg.dy)));
+            let (dx, dy) = (f64::from(msg.dx), f64::from(msg.dy));
+            let p = DVec2::new(x, y);
+            match msg.button {
+                // A trackpad's two-finger scroll (#133): the content moves
+                // the way a scrolled page does; with Shift, it tilts
+                // (Shift may turn vertical scroll sideways: either axis).
+                WHEEL_PAN if msg.has(SHIFT) => {
+                    let d = if dy == 0.0 { dx } else { dy };
+                    out.push(MapInput::TiltPixels(d));
+                }
+                WHEEL_PAN => out.push(MapInput::PanPixels {
+                    dx: -dx,
+                    dy: -dy,
+                    at: p,
+                }),
+                // Pinch or Ctrl + scroll: up (negative dy) zooms in.
+                WHEEL_PINCH => out.push(MapInput::PinchPixels { dy, at: p }),
+                // A mouse wheel. The page's dy grows downwards; MapInput's
+                // wheel is positive upwards (zoom in).
+                _ => out.push(MapInput::WheelPixels(-dy)),
+            }
         }
+        // Touch gestures (#133): no pointer move, a finger has no hover.
+        Kind::GesturePan if at => out.push(MapInput::PanPixels {
+            dx: f64::from(msg.dx),
+            dy: f64::from(msg.dy),
+            at: DVec2::new(x, y),
+        }),
+        Kind::GesturePinch if at => out.push(MapInput::Pinch {
+            scale: f64::from(msg.value),
+            at: DVec2::new(x, y),
+        }),
+        Kind::GestureTwist if at => out.push(MapInput::Twist {
+            radians: f64::from(msg.value),
+            at: DVec2::new(x, y),
+        }),
+        Kind::GestureTilt => out.push(MapInput::TiltPixels(f64::from(msg.dy))),
+        Kind::Tap if at => out.push(MapInput::Tap {
+            fingers: msg.button,
+            at: DVec2::new(x, y),
+            double: msg.value == 1.0,
+        }),
+        Kind::GesturePan | Kind::GesturePinch | Kind::GestureTwist | Kind::Tap => {}
         Kind::KeyDown => {
-            if let Some(key) = map_key(msg.key) {
+            let key = map_key(msg.key).and_then(|k| {
+                key_with_modifiers(
+                    k,
+                    msg.has(SHIFT),
+                    msg.has(CTRL),
+                    msg.has(ALT),
+                    msg.has(META),
+                )
+            });
+            // Enter, Backspace, Esc, Tab, 2 and the history keys act on the
+            // first press only; movement keys repeat.
+            if let Some(key) = key.filter(|k| !(k.once() && msg.has(REPEAT))) {
                 out.push(MapInput::Key(key));
             }
         }
@@ -240,7 +324,8 @@ mod tests {
         assert!(apply(&mut ctl, &mut cam, &w));
         assert!(cam.distance < d0);
         for (k, mk) in [
-            (Key::Up, MapKey::Up),
+            (Key::Up, MapKey::Arrow(Dir::Up)),
+            (Key::PanUp, MapKey::Up),
             (Key::ZoomOut, MapKey::ZoomOut),
             (Key::RotateLeft, MapKey::RotateLeft),
             (Key::TiltDown, MapKey::TiltDown),
@@ -441,5 +526,275 @@ mod tests {
             ]
         );
         assert_eq!(got, want);
+    }
+
+    fn key(k: Key, flags: u8) -> InputMessage {
+        let mut m = sample(Kind::KeyDown, 0);
+        m.key = k;
+        m.flags = flags;
+        m
+    }
+
+    #[test]
+    fn every_key_maps_to_its_map_key() {
+        use crate::input::message::ALT;
+        let want = [
+            (Key::Up, MapKey::Arrow(Dir::Up)),
+            (Key::Down, MapKey::Arrow(Dir::Down)),
+            (Key::Left, MapKey::Arrow(Dir::Left)),
+            (Key::Right, MapKey::Arrow(Dir::Right)),
+            (Key::ZoomIn, MapKey::ZoomIn),
+            (Key::ZoomOut, MapKey::ZoomOut),
+            (Key::RotateLeft, MapKey::RotateLeft),
+            (Key::RotateRight, MapKey::RotateRight),
+            (Key::TiltUp, MapKey::TiltUp),
+            (Key::TiltDown, MapKey::TiltDown),
+            (Key::Home, MapKey::Fit),
+            (Key::Enter, MapKey::Select),
+            (Key::Backspace, MapKey::Up1),
+            (Key::Escape, MapKey::Clear),
+            (Key::Tab, MapKey::FocusNext),
+            (Key::Toggle2d, MapKey::Toggle2d),
+            (Key::PanUp, MapKey::Up),
+            (Key::PanDown, MapKey::Down),
+            (Key::PanLeft, MapKey::Left),
+            (Key::PanRight, MapKey::Right),
+        ];
+        assert_eq!(want.len(), Key::ALL.len());
+        for (k, mk) in want {
+            assert_eq!(
+                map_inputs(&key(k, 0)).last(),
+                Some(&MapInput::Key(mk)),
+                "{k:?}"
+            );
+        }
+        // Alt alone with an arrow walks the history; Alt with A or D, or
+        // Ctrl+Alt+Left, is a shortcut the map leaves alone.
+        assert_eq!(
+            map_inputs(&key(Key::Left, ALT)).last(),
+            Some(&MapInput::Key(MapKey::Back))
+        );
+        assert_eq!(
+            map_inputs(&key(Key::Right, ALT)).last(),
+            Some(&MapInput::Key(MapKey::Forward))
+        );
+        assert_eq!(
+            map_inputs(&key(Key::PanLeft, ALT)).last(),
+            Some(&MapInput::Key(MapKey::Left))
+        );
+        assert_eq!(
+            map_inputs(&key(Key::Left, ALT | CTRL)).last(),
+            Some(&MapInput::Key(MapKey::Arrow(Dir::Left)))
+        );
+        // Shift+Tab is focus traversal backwards and Shift+2 a character:
+        // never the map's. Shift+Alt+Left is no history step.
+        assert_eq!(map_inputs(&key(Key::Tab, SHIFT)).len(), 1);
+        assert_eq!(map_inputs(&key(Key::Toggle2d, SHIFT)).len(), 1);
+        assert_eq!(
+            map_inputs(&key(Key::Left, ALT | SHIFT)).last(),
+            Some(&MapInput::Key(MapKey::Arrow(Dir::Left)))
+        );
+    }
+
+    #[test]
+    fn one_shot_keys_ignore_repeats_and_movement_keys_repeat() {
+        use crate::input::message::{ALT, REPEAT};
+        for k in [
+            Key::Enter,
+            Key::Backspace,
+            Key::Escape,
+            Key::Tab,
+            Key::Toggle2d,
+        ] {
+            assert_eq!(map_inputs(&key(k, REPEAT)).len(), 1, "{k:?} repeat dropped");
+            assert_eq!(map_inputs(&key(k, 0)).len(), 2, "{k:?} first press acts");
+        }
+        assert_eq!(map_inputs(&key(Key::Left, ALT | REPEAT)).len(), 1);
+        for k in [
+            Key::Up,
+            Key::PanUp,
+            Key::ZoomIn,
+            Key::RotateLeft,
+            Key::TiltUp,
+        ] {
+            assert_eq!(map_inputs(&key(k, REPEAT)).len(), 2, "{k:?} repeats");
+        }
+    }
+
+    #[test]
+    fn forwarded_keys_drive_the_controller_like_native_ones() {
+        use crate::input::message::ALT;
+        use crate::native_input::{KeyAction, NavKey};
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let mut seen = Vec::new();
+        for m in [
+            key(Key::Tab, 0),
+            key(Key::Right, 0),
+            key(Key::Enter, 0),
+            key(Key::Enter, 0),
+            key(Key::Backspace, 0),
+            key(Key::Toggle2d, 0),
+            key(Key::Escape, 0),
+            key(Key::Escape, 0),
+            key(Key::Left, ALT),
+            key(Key::Right, ALT),
+        ] {
+            for i in map_inputs(&m) {
+                let a = ctl.apply(i, &mut cam, FULL, 0.0);
+                if a.key.is_some() || a.nav.is_some() {
+                    seen.push((a.key, a.nav));
+                }
+            }
+        }
+        use crate::native_input::Dir as D;
+        assert_eq!(
+            seen,
+            vec![
+                (Some(KeyAction::FocusNext), None),
+                (Some(KeyAction::Move(D::Right)), None),
+                (Some(KeyAction::Select), None),
+                (Some(KeyAction::Select), None),
+                (Some(KeyAction::Up1), None),
+                (Some(KeyAction::Toggle2d), None),
+                (Some(KeyAction::Clear), None),
+                (Some(KeyAction::Clear), None),
+                (None, Some(NavKey::Back)),
+                (None, Some(NavKey::Forward)),
+            ]
+        );
+    }
+
+    // Wheel classes and touch gestures (#133).
+
+    fn wheel(class: u8, flags: u8, dx: f32, dy: f32) -> InputMessage {
+        let mut m = sample(Kind::Wheel, 0);
+        m.button = class;
+        m.flags = flags;
+        m.x = 640.0;
+        m.y = 400.0;
+        m.dx = dx;
+        m.dy = dy;
+        m
+    }
+
+    fn last(msg: &InputMessage) -> MapInput {
+        *map_inputs(msg).last().unwrap()
+    }
+
+    #[test]
+    fn wheel_classes_zoom_pan_tilt_and_pinch() {
+        use crate::input::message::{WHEEL_PAN, WHEEL_PINCH, WHEEL_ZOOM};
+        let at = DVec2::new(640.0, 400.0);
+        assert_eq!(
+            last(&wheel(WHEEL_ZOOM, 0, 0.0, 100.0)),
+            MapInput::WheelPixels(-100.0)
+        );
+        // Scrolling down moves the content up, as a page does.
+        assert_eq!(
+            last(&wheel(WHEEL_PAN, 0, 3.0, 8.0)),
+            MapInput::PanPixels {
+                dx: -3.0,
+                dy: -8.0,
+                at
+            }
+        );
+        assert_eq!(
+            last(&wheel(WHEEL_PAN, SHIFT, 0.0, 8.0)),
+            MapInput::TiltPixels(8.0)
+        );
+        // Shift turned the scroll sideways.
+        assert_eq!(
+            last(&wheel(WHEEL_PAN, SHIFT, 6.0, 0.0)),
+            MapInput::TiltPixels(6.0)
+        );
+        assert_eq!(
+            last(&wheel(WHEEL_PINCH, CTRL, 0.0, -4.0)),
+            MapInput::PinchPixels { dy: -4.0, at }
+        );
+        // An unknown class zooms like a mouse wheel.
+        assert_eq!(last(&wheel(7, 0, 0.0, 10.0)), MapInput::WheelPixels(-10.0));
+    }
+
+    #[test]
+    fn gesture_records_become_map_inputs_without_a_pointer_move() {
+        let at = DVec2::new(640.0, 400.0);
+        let rec = |kind, button, dx, dy, value| {
+            let mut m = sample(kind, 0);
+            m.button = button;
+            m.x = 640.0;
+            m.y = 400.0;
+            m.dx = dx;
+            m.dy = dy;
+            m.value = value;
+            m
+        };
+        let cases = [
+            (
+                rec(Kind::GesturePan, BUTTON_NONE, 5.0, -2.0, 0.0),
+                MapInput::PanPixels {
+                    dx: 5.0,
+                    dy: -2.0,
+                    at,
+                },
+            ),
+            (
+                rec(Kind::GesturePinch, BUTTON_NONE, 0.0, 0.0, 1.25),
+                MapInput::Pinch { scale: 1.25, at },
+            ),
+            (
+                rec(Kind::GestureTwist, BUTTON_NONE, 0.0, 0.0, -0.5),
+                MapInput::Twist { radians: -0.5, at },
+            ),
+            (
+                rec(Kind::GestureTilt, BUTTON_NONE, 0.0, 12.0, 0.0),
+                MapInput::TiltPixels(12.0),
+            ),
+            (
+                rec(Kind::Tap, 2, 0.0, 0.0, 0.0),
+                MapInput::Tap {
+                    fingers: 2,
+                    at,
+                    double: false,
+                },
+            ),
+            (
+                rec(Kind::Tap, 1, 0.0, 0.0, 1.0),
+                MapInput::Tap {
+                    fingers: 1,
+                    at,
+                    double: true,
+                },
+            ),
+        ];
+        for (msg, want) in cases {
+            let got = map_inputs(&msg);
+            // Modifiers, then the gesture: a finger has no hover.
+            assert_eq!(got.len(), 2, "{:?}", msg.kind);
+            assert_eq!(got[1], want, "{:?}", msg.kind);
+        }
+        // Without a place, a placed gesture does nothing.
+        let mut m = rec(Kind::Tap, 1, 0.0, 0.0, 0.0);
+        m.x = f32::NAN;
+        assert_eq!(map_inputs(&m).len(), 1);
+    }
+
+    #[test]
+    fn a_touch_sequence_drives_the_controller() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let d = cam.distance;
+        let mut pinch = sample(Kind::GesturePinch, 0);
+        pinch.x = 640.0;
+        pinch.y = 400.0;
+        pinch.value = 2.0;
+        assert!(apply(&mut ctl, &mut cam, &pinch));
+        assert!((cam.distance - d / 2.0).abs() < 1e-9);
+        let mut tap = sample(Kind::Tap, 1);
+        tap.button = 3;
+        tap.x = 640.0;
+        tap.y = 400.0;
+        let fit = map_inputs(&tap)
+            .into_iter()
+            .any(|i| ctl.apply(i, &mut cam, FULL, 0.0).fit);
+        assert!(fit, "three fingers fit everything");
     }
 }

@@ -1,6 +1,6 @@
-// The minimap and compass (#134): drawn in the bottom-left corner from the
-// city's outline, north up, with the view frame; dragging the frame, a press
-// outside it, the arrow keys and the compass move the camera.
+// The minimap (#134): drawn in the bottom-left corner from the
+// city's outline, with the view frame; dragging the frame, a press
+// outside it, the arrow keys move the camera.
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
@@ -104,14 +104,15 @@ test("the arrow keys move the view and the minimap has a name", async ({ page, o
   await expect.poll(async () => (await camera(page)).centre[1]).toBe(45);
 });
 
-test("the compass needle follows the heading and one click turns north", async ({ page, open, shot }) => {
+test("Reset rotation shows only while the view is rotated", async ({ page, open, shot }) => {
   await open("small");
-  const needle = page.getByTestId("compass-needle");
-  await expect(needle).toHaveAttribute("transform", "rotate(0)");
+  const reset = page.getByRole("button", { name: "Reset rotation" });
+  await expect(reset).toHaveCount(0);
   await call(page, "await api.setHeading(Math.PI / 2);");
-  await expect(needle).toHaveAttribute("transform", "rotate(-90)");
-  await shot("compass-east");
-  await page.getByRole("button", { name: "Reset rotation" }).click();
-  await expect(needle).toHaveAttribute("transform", "rotate(0)");
+  await expect(reset).toBeVisible();
+  await shot("rotated");
+  await reset.focus();
+  await page.keyboard.press("Enter");
+  await expect(reset).toHaveCount(0);
   expect((await camera(page)).heading).toBe(0);
 });

@@ -1,5 +1,6 @@
-//! Select and hover with the pointer in the render loop (#131): the clicks
-//! and side buttons the input controller recognised, the hover pick, the
+//! Select and hover with the pointer in the render loop (#131), the map's
+//! tilt that follows zoom (#133), and the map's keys (#132): the clicks, side buttons and keys the input
+//! controller recognised, the hover pick, the
 //! pick answers into the session, and the session's selection and hover
 //! into the renderer's highlight. Nothing here waits: picks are answered
 //! on a later loop turn.
@@ -9,8 +10,15 @@ use atlas_render::MapRenderer;
 
 use super::MainThreadState;
 use crate::layout::LayoutMode;
-use crate::native_input::{Applied, Click, NavKey};
+use crate::native_input::{Applied, Click, KeyAction, NavKey};
 use crate::session::pick::{Hovering, Picker, Pointing};
+
+/// A history step or a key for the session, waiting for the frame.
+#[derive(Clone, Copy, Debug)]
+enum Pressed {
+    Step(NavKey),
+    Key(KeyAction),
+}
 
 /// The pointer part of the main thread's state.
 #[derive(Default)]
@@ -18,7 +26,9 @@ pub(super) struct PointerGlue {
     pointing: Pointing,
     /// Clicks and side buttons since the last frame, in order.
     clicks: Vec<Click>,
-    steps: Vec<NavKey>,
+    /// Side buttons, history keys and keys for the session (#132), in the
+    /// order they were pressed.
+    keys: Vec<Pressed>,
     /// The selection and hover last handed to the renderer, and the scene
     /// version they were looked up in (a node missing from one scene may
     /// be in the next).
@@ -38,7 +48,10 @@ impl PointerGlue {
             self.clicks.push(c);
         }
         if let Some(k) = applied.nav {
-            self.steps.push(k);
+            self.keys.push(Pressed::Step(k));
+        }
+        if let Some(k) = applied.key {
+            self.keys.push(Pressed::Key(k));
         }
     }
 
@@ -78,9 +91,8 @@ impl MainThreadState {
     pub(super) fn pointer_frame(&mut self) -> bool {
         let now = self.now_ms();
         let mut changed = false;
-        for key in std::mem::take(&mut self.pointer.steps) {
-            changed |= self.with_nav(|s, ctx| s.history_step(key, ctx));
-        }
+        self.tilt_frame();
+        changed |= self.key_frame(now);
         if self.pointer.hover_camera != Some(self.camera) {
             self.pointer.hover_camera = Some(self.camera);
             self.pointer.pointing.camera_moved();
@@ -103,6 +115,46 @@ impl MainThreadState {
         }
         changed |= self.session.flush_hover(now);
         changed | self.sync_highlight()
+    }
+
+    /// Side buttons and history keys (#131), and the keys for the session
+    /// (#132): focus, select, zoom into, up, clear, 2D, in order. A key that panned the camera (an arrow with nothing to
+    /// focus that way, or the focus kept in view) is a user move: it stops
+    /// a flight and the orbit. The controller learns whether a building
+    /// has the focus, so the next arrows move it.
+    fn key_frame(&mut self, now: f64) -> bool {
+        let mut changed = false;
+        for pressed in std::mem::take(&mut self.pointer.keys) {
+            let before = self.camera;
+            changed |= self.with_nav(|s, ctx| match pressed {
+                Pressed::Step(k) => s.history_step(k, ctx),
+                Pressed::Key(k) => s.key(k, ctx),
+            });
+            // Starting a flight leaves the camera where it is; a key that
+            // moved it (a pan, the focus kept in view) is the user's move
+            // and stops any flight.
+            if self.camera != before {
+                self.session.nav_user_moved(&before, now);
+                changed = true;
+                if !self.user_camera {
+                    self.user_camera = true;
+                    self.update_wake();
+                }
+            }
+        }
+        self.controller
+            .set_map_focus(self.session.focused().is_some());
+        changed
+    }
+
+    /// Tilt follows zoom (#133): the controller and navigation get the
+    /// curve for the city and view in force (computed again only when they
+    /// change), and navigation drops it once the user tilted by hand.
+    fn tilt_frame(&mut self) {
+        let curve = self.with_nav(|s, ctx| s.nav_mut().tilt_curve(ctx.camera, ctx.view));
+        self.controller.set_tilt_curve(curve);
+        let auto = self.controller.auto_tilt();
+        self.session.nav_mut().set_auto_tilt(auto);
     }
 
     /// Where the pointer hovers this frame, in the controller's pixels.

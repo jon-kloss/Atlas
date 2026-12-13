@@ -31,8 +31,25 @@ export const Kind = {
   keydown: 6,
   keyup: 7,
   pointerleave: 8,
+  // Touch gestures the page recognised (#133, gesture.ts).
+  gesturePan: 9,
+  gesturePinch: 10,
+  gestureTwist: 11,
+  gestureTilt: 12,
+  tap: 13,
 } as const;
 export type KindName = keyof typeof Kind;
+
+/**
+ * A wheel record's `button` byte: how `classifyWheel` read the event
+ * (#133). Zoom is "none", so an unclassified wheel zooms as before.
+ */
+export const WheelClass = {
+  zoom: BUTTON_NONE,
+  pan: 0,
+  pinch: 1,
+} as const;
+export type WheelClassName = keyof typeof WheelClass;
 
 export const TransportId = {
   invoke: 0,
@@ -41,7 +58,11 @@ export const TransportId = {
 } as const;
 export type TransportName = keyof typeof TransportId;
 
-/** The keys the camera reacts to (SDD 17.2); everything else is 0. */
+/**
+ * The keys the map reacts to (SDD 17.2); everything else is 0. The arrows
+ * (`up` to `right`) pan, or move the keyboard focus once a building has it;
+ * W A S D (`panUp` to `panRight`) always pan (#132).
+ */
 export const Key = {
   other: 0,
   up: 1,
@@ -55,6 +76,15 @@ export const Key = {
   tiltUp: 9,
   tiltDown: 10,
   home: 11,
+  enter: 12,
+  backspace: 13,
+  escape: 14,
+  tab: 15,
+  toggle2d: 16,
+  panUp: 17,
+  panDown: 18,
+  panLeft: 19,
+  panRight: 20,
 } as const;
 
 export interface InputRecord {
@@ -69,14 +99,16 @@ export interface InputRecord {
   y: number;
   dx: number;
   dy: number;
+  /** A pinch's scale, a twist's radians, 1 for a double tap; else 0. */
+  value: number;
   /** Page clock when the handler started, ms. */
   tJs: number;
 }
 
 /**
- * Maps a keyboard event to a camera key. Arrows, + and - and Home by the
- * character, W A S D, Q E and R F by their position, so they work on any
- * layout.
+ * Maps a keyboard event to a map key. Arrows, + and -, Home, Enter,
+ * Backspace, Escape and Tab by the key, W A S D, Q E, R F and 2 by their
+ * position (`code`), so they work on any layout.
  */
 export function keyOf(e: { key: string; code: string }): number {
   switch (e.key) {
@@ -96,16 +128,28 @@ export function keyOf(e: { key: string; code: string }): number {
       return Key.zoomOut;
     case "Home":
       return Key.home;
+    case "Enter":
+      return Key.enter;
+    case "Backspace":
+      return Key.backspace;
+    case "Escape":
+      return Key.escape;
+    case "Tab":
+      return Key.tab;
   }
   switch (e.code) {
     case "KeyW":
-      return Key.up;
+      return Key.panUp;
     case "KeyS":
-      return Key.down;
+      return Key.panDown;
     case "KeyA":
-      return Key.left;
+      return Key.panLeft;
     case "KeyD":
-      return Key.right;
+      return Key.panRight;
+    case "Digit2":
+      return Key.toggle2d;
+    case "NumpadEnter":
+      return Key.enter;
     case "NumpadAdd":
       return Key.zoomIn;
     case "NumpadSubtract":
@@ -136,7 +180,7 @@ export function encode(r: InputRecord, out: Uint8Array = new Uint8Array(LEN)): U
   v.setFloat32(16, r.y, true);
   v.setFloat32(20, r.dx, true);
   v.setFloat32(24, r.dy, true);
-  v.setUint32(28, 0, true);
+  v.setFloat32(28, r.value, true);
   v.setFloat64(32, r.tJs, true);
   return out;
 }
@@ -145,5 +189,6 @@ export function encode(r: InputRecord, out: Uint8Array = new Uint8Array(LEN)): U
 export function eventKind(kind: KindName): "pointer" | "wheel" | "key" {
   if (kind === "wheel") return "wheel";
   if (kind === "keydown" || kind === "keyup") return "key";
+  // Gestures come from touch pointers or WebKit's pointer gestures.
   return "pointer";
 }

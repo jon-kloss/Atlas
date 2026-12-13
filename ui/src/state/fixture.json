@@ -12,6 +12,7 @@
     },
     "selection": null,
     "hover": null,
+    "focus": null,
     "location": {
       "level": "systems",
       "unit": null,
@@ -91,6 +92,7 @@
     },
     "selection": null,
     "hover": null,
+    "focus": null,
     "location": {
       "level": "systems",
       "unit": null,
@@ -231,19 +233,31 @@
     {
       "seq": 7,
       "event": {
+        "type": "focusChanged",
+        "focus": {
+          "id": "0000000000000007",
+          "kind": "file",
+          "name": "file7.rs",
+          "path": "src/file7.rs"
+        }
+      }
+    },
+    {
+      "seq": 8,
+      "event": {
         "type": "lowPowerChanged",
         "lowPower": true
       }
     },
     {
-      "seq": 8,
+      "seq": 9,
       "event": {
         "type": "themeChanged",
         "theme": "blueprint"
       }
     },
     {
-      "seq": 9,
+      "seq": 10,
       "event": {
         "type": "insetsChanged",
         "insets": {
@@ -255,21 +269,21 @@
       }
     },
     {
-      "seq": 10,
+      "seq": 11,
       "event": {
         "type": "lensChanged",
         "lens": "structure"
       }
     },
     {
-      "seq": 11,
+      "seq": 12,
       "event": {
         "type": "selectionChanged",
         "selection": null
       }
     },
     {
-      "seq": 12,
+      "seq": 13,
       "event": {
         "type": "selectionChanged",
         "selection": {
@@ -281,7 +295,7 @@
       }
     },
     {
-      "seq": 13,
+      "seq": 14,
       "event": {
         "type": "liveUpdatesChanged",
         "liveUpdates": {
@@ -291,7 +305,7 @@
       }
     },
     {
-      "seq": 14,
+      "seq": 15,
       "event": {
         "type": "filesChanged",
         "changedFiles": {
@@ -304,14 +318,14 @@
       }
     },
     {
-      "seq": 15,
+      "seq": 16,
       "event": {
         "type": "layoutChanged",
         "layoutGeneration": 1
       }
     },
     {
-      "seq": 16,
+      "seq": 17,
       "event": {
         "type": "fileChangedOnDisk",
         "diskChange": {
@@ -324,7 +338,7 @@
     }
   ],
   "final": {
-    "seq": 16,
+    "seq": 17,
     "repo": null,
     "index": {
       "phase": "noRepo",
@@ -345,6 +359,12 @@
       "kind": "file",
       "name": "file9.rs",
       "path": "src/file9.rs"
+    },
+    "focus": {
+      "id": "0000000000000007",
+      "kind": "file",
+      "name": "file7.rs",
+      "path": "src/file7.rs"
     },
     "location": {
       "level": "systems",

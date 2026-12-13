@@ -47,6 +47,10 @@ impl SessionState {
     setter!(set_index, index: IndexState, IndexChanged);
     setter!(set_selection, selection: Option<NodeRef>, SelectionChanged);
     setter!(set_hover, hover: Option<NodeRef>, HoverChanged);
+    setter!(
+        /// The building with the keyboard focus on the map (#132).
+        set_focus, focus: Option<NodeRef>, FocusChanged
+    );
 
     pub fn set_location(&mut self, location: Location) -> Option<ApiEvent> {
         if self.s.location == location {
@@ -141,6 +145,7 @@ mod tests {
         );
         once(SessionState::set_selection, Some(node(1)));
         once(SessionState::set_hover, Some(node(2)));
+        once(SessionState::set_focus, Some(node(3)));
         once(
             SessionState::set_location,
             Location {

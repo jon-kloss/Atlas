@@ -40,6 +40,7 @@ function field<K extends keyof Snapshot>(key: K) {
 const pick = {
   selection: field("selection"),
   hover: field("hover"),
+  focus: field("focus"),
   location: field("location"),
   camera: field("camera"),
   lens: field("lens"),
@@ -57,6 +58,10 @@ const pick = {
   drop: field("drop"),
   seq: field("seq"),
 };
+
+/** The building with the keyboard focus on the map (#132). */
+export const useMapFocus = (store: AtlasStore = atlasStore): NodeRef | null =>
+  useStore(store, pick.focus) ?? null;
 
 export const useSelection = (store: AtlasStore = atlasStore): NodeRef | null =>
   useStore(store, pick.selection) ?? null;

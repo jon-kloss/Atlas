@@ -2,6 +2,7 @@
 // is one record, so a measurement sees the worst case (#12).
 
 import { now } from "./clock.ts";
+import { classifyWheel, type Gesture } from "./gesture.ts";
 import {
   BUTTON_NONE,
   encode,
@@ -10,6 +11,7 @@ import {
   keyOf,
   type InputRecord,
   type KindName,
+  WheelClass,
 } from "./message.ts";
 import type { InputTransport } from "./transport.ts";
 
@@ -94,6 +96,7 @@ export class Forwarder {
       y: 0,
       dx: 0,
       dy: 0,
+      value: 0,
       tJs: t,
       ...fields,
     };
@@ -127,9 +130,11 @@ export class Forwarder {
     });
   }
 
+  /** A wheel event, with how `classifyWheel` read it in `button` (#133). */
   wheel(t: number, e: WheelEvent): void {
     const dpr = window.devicePixelRatio || 1;
     this.send(t, "wheel", !e.isTrusted, {
+      button: WheelClass[classifyWheel(e)],
       buttons: e.buttons,
       flags: flagsOf(e),
       x: e.clientX * dpr,
@@ -137,6 +142,39 @@ export class Forwarder {
       dx: wheelPx(e.deltaX, e.deltaMode, dpr),
       dy: wheelPx(e.deltaY, e.deltaMode, dpr),
     });
+  }
+
+  /**
+   * A gesture the recogniser made from one touch or WebKit gesture event
+   * (#133), in CSS pixels; sent in physical pixels.
+   */
+  gesture(t: number, g: Gesture, e: { isTrusted: boolean }): void {
+    const dpr = window.devicePixelRatio || 1;
+    const at = { x: g.x * dpr, y: g.y * dpr };
+    const synthetic = !e.isTrusted;
+    const flags = synthetic ? Flag.synthetic : 0;
+    switch (g.kind) {
+      case "gesturePan":
+        this.send(t, g.kind, synthetic, { ...at, flags, dx: g.dx * dpr, dy: g.dy * dpr });
+        break;
+      case "gesturePinch":
+        this.send(t, g.kind, synthetic, { ...at, flags, value: g.scale });
+        break;
+      case "gestureTwist":
+        this.send(t, g.kind, synthetic, { ...at, flags, value: g.radians });
+        break;
+      case "gestureTilt":
+        this.send(t, g.kind, synthetic, { ...at, flags, dy: g.dy * dpr });
+        break;
+      case "tap":
+        this.send(t, g.kind, synthetic, {
+          ...at,
+          flags,
+          button: g.fingers,
+          value: g.double ? 1 : 0,
+        });
+        break;
+    }
   }
 
   key(t: number, kind: "keydown" | "keyup", e: KeyboardEvent): void {

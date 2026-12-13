@@ -1,15 +1,21 @@
 // The full-window input surface (SDD 18.8). It lies under the panels: a
 // panel takes its own pointer events, and everything that lands on the
 // surface goes to the renderer. Keys go too, but only while focus is on the
-// surface or on nothing (the page body), never inside a panel (#127).
+// surface or on nothing (the page body), never inside a panel (#127). The
+// surface is in the tab order first: Tab from it enters the map's keyboard
+// focus, then moves on to the panels, and Shift+Tab comes back (#132).
 
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { runBench } from "./bench.ts";
 import { now, timerStep } from "./clock.ts";
 import { Forwarder } from "./forwarder.ts";
+import { Gestures, WebKitTwist } from "./gesture.ts";
 import { keyGoesToMap } from "./keyRule.ts";
-import { BUTTON_BACK, BUTTON_FORWARD } from "./message.ts";
+import { BUTTON_BACK, BUTTON_FORWARD, Key, keyOf } from "./message.ts";
+import { mapTakesTab, stopsDefault } from "./tabRule.ts";
+import { atlasStore } from "../state/store.ts";
+import { mapStrings } from "../strings.ts";
 import { inShell, openTransport, type InputConfig } from "./transport.ts";
 
 
@@ -24,13 +30,52 @@ export function stopSideNavigation(e: MouseEvent): void {
   if (e.button === BUTTON_BACK || e.button === BUTTON_FORWARD) e.preventDefault();
 }
 
-/** Wires the surface and the window to `fwd`; returns the undo. */
-function attach(el: HTMLElement, fwd: Forwarder): () => void {
+/** WebKit's trackpad gesture events (macOS). */
+const GESTURE_EVENTS = ["gesturestart", "gesturechange", "gestureend"] as const;
+
+/** Whether a building has the keyboard focus on the map (#132). */
+function mapFocused(): boolean {
+  return (atlasStore.getState().mirror?.focus ?? null) !== null;
+}
+
+/**
+ * Wires the surface and the window to `fwd`; returns the undo. `focused`
+ * says whether a building has the map's keyboard focus.
+ */
+export function attach(
+  el: HTMLElement,
+  fwd: Pick<Forwarder, "pointer" | "wheel" | "key" | "gesture">,
+  focused: () => boolean = mapFocused,
+): () => void {
   // Every handler reads the clock first: that is the start of the measured
   // span (decision 0006).
+  // The map took the last key press and it was a Tab (#132).
+  let tabTaken = false;
+  // Touch pointers go through the recogniser, never as raw pointer records
+  // (the map would take a finger for a mouse button): each touch event
+  // sends at most one gesture record (#133).
+  const touch = new Gestures();
+  const twist = new WebKitTwist();
+  const touched = (
+    t: number,
+    type: "down" | "move" | "up" | "cancel",
+    e: PointerEvent,
+  ) => {
+    const g =
+      type === "down"
+        ? touch.down(t, e.pointerId, e.clientX, e.clientY)
+        : type === "move"
+          ? touch.move(t, e.pointerId, e.clientX, e.clientY)
+          : type === "up"
+            ? touch.up(t, e.pointerId, e.clientX, e.clientY)
+            : touch.cancel(e.pointerId);
+    if (g) fwd.gesture(t, g, e);
+  };
   const down = (e: PointerEvent) => {
     const t = now();
-    fwd.pointer(t, "pointerdown", e);
+    if (e.pointerType === "touch") touched(t, "down", e);
+    else fwd.pointer(t, "pointerdown", e);
+    tabTaken = false;
     if (e.button === 1) e.preventDefault(); // no auto-scroll on middle click
     if (e.isTrusted) {
       try {
@@ -40,11 +85,40 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
       }
     }
   };
-  const move = (e: PointerEvent) => fwd.pointer(now(), "pointermove", e);
-  const up = (e: PointerEvent) => fwd.pointer(now(), "pointerup", e);
-  const cancel = (e: PointerEvent) => fwd.pointer(now(), "pointercancel", e);
-  // Onto a panel or out of the window: the hover target clears (#131).
-  const leave = (e: PointerEvent) => fwd.pointer(now(), "pointerleave", e);
+  const move = (e: PointerEvent) => {
+    const t = now();
+    if (e.pointerType === "touch") touched(t, "move", e);
+    else fwd.pointer(t, "pointermove", e);
+  };
+  const up = (e: PointerEvent) => {
+    const t = now();
+    if (e.pointerType === "touch") touched(t, "up", e);
+    else fwd.pointer(t, "pointerup", e);
+  };
+  const cancel = (e: PointerEvent) => {
+    const t = now();
+    if (e.pointerType === "touch") touched(t, "cancel", e);
+    else fwd.pointer(t, "pointercancel", e);
+  };
+  // Onto a panel or out of the window: the hover target clears (#131). A
+  // finger has no hover.
+  const leave = (e: PointerEvent) => {
+    const t = now();
+    if (e.pointerType !== "touch") fwd.pointer(t, "pointerleave", e);
+  };
+  // WebKit on macOS: a trackpad twist as non-standard gesture events. Only
+  // the rotation is used: the pinch also comes as a Ctrl wheel. Ignored
+  // while fingers touch a screen, which the recogniser already reads.
+  const gesture = (e: Event) => {
+    const t = now();
+    e.preventDefault(); // no page zoom
+    if (touch.count > 0) return;
+    const g = e as Event & { rotation?: number; clientX?: number; clientY?: number };
+    if (e.type === "gesturestart") twist.start();
+    if (e.type !== "gesturechange") return;
+    const r = twist.change(g.clientX ?? 0, g.clientY ?? 0, g.rotation ?? NaN);
+    if (r) fwd.gesture(t, r, e);
+  };
   const wheel = (e: WheelEvent) => {
     const t = now();
     e.preventDefault();
@@ -66,8 +140,24 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
         others: [document.documentElement, document],
       })
     ) {
+      tabTaken = false;
       return;
     }
+    const k = keyOf(e);
+    if (k === Key.tab) {
+      // A Tab the map does not take is the browser's: focus moves on.
+      if (e.repeat || !mapTakesTab(e, focused(), tabTaken)) {
+        tabTaken = false;
+        return;
+      }
+      tabTaken = true;
+      // From the body, the surface takes DOM focus so the next Tab moves on
+      // from it to the first panel.
+      if (document.activeElement !== el) el.focus();
+    } else {
+      tabTaken = false;
+    }
+    if (stopsDefault(k, e)) e.preventDefault();
     held.add(e.code);
     fwd.key(t, "keydown", e);
   };
@@ -82,6 +172,7 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
   // Not passive: the page must not scroll or zoom.
   el.addEventListener("wheel", wheel, { passive: false });
   el.addEventListener("contextmenu", menu);
+  for (const type of GESTURE_EVENTS) el.addEventListener(type, gesture, { passive: false });
   window.addEventListener("keydown", key);
   window.addEventListener("keyup", key);
   window.addEventListener("mouseup", stopSideNavigation);
@@ -97,6 +188,7 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
     el.removeEventListener("lostpointercapture", cancel);
     el.removeEventListener("wheel", wheel);
     el.removeEventListener("contextmenu", menu);
+    for (const type of GESTURE_EVENTS) el.removeEventListener(type, gesture);
     window.removeEventListener("keydown", key);
     window.removeEventListener("keyup", key);
   };
@@ -108,7 +200,14 @@ export function InputSurface() {
 
   useEffect(() => {
     const el = ref.current;
-    if (!el || !inShell()) return;
+    if (!el) return;
+    if (!inShell()) {
+      // The mock backend has no map: input goes nowhere, but the page keeps
+      // the shell's rules (the Tab rule, no history navigation), so a
+      // browser can check them.
+      const drop = { pointer: () => {}, wheel: () => {}, key: () => {}, gesture: () => {} };
+      return attach(el, drop);
+    }
     let cancelled = false;
     let undo = () => {};
     (async () => {
@@ -151,7 +250,13 @@ export function InputSurface() {
 
   return (
     <>
-      <div ref={ref} className="input-surface" tabIndex={-1} aria-hidden="true" />
+      <div
+        ref={ref}
+        className="input-surface"
+        tabIndex={0}
+        role="application"
+        aria-label={mapStrings.surfaceLabel}
+      />
       {status && (
         <section className="panel bench-status" aria-live="polite">
           {status}
