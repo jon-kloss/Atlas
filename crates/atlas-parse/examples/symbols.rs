@@ -110,7 +110,7 @@ fn file(path: &Path, queries: &Queries, refs: bool) {
     let scope =
         |s: Option<u32>| s.map_or("-".to_owned(), |i| fp.symbols[i as usize].qualified.clone());
     println!(
-        "{} imports, {} references, {} macro invocations not read",
+        "{} imports, {} references, {} macro invocations (arguments read as written)",
         fp.refs.imports.len(),
         fp.refs.refs.len(),
         fp.macro_invocations
@@ -225,7 +225,7 @@ fn folder(root: &Path, threads: usize, queries: &Queries, refs: bool) {
         .sum();
     println!(
         "references: {} files with a references query, {imports} imports, {}, \
-         {macros} macro invocations not read; per file median {}, p99 {}, max {}",
+         {macros} macro invocations (arguments read as written); per file median {}, p99 {}, max {}",
         with_refs.len(),
         kinds.join(", "),
         pick(0.5),

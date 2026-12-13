@@ -116,7 +116,9 @@ fn fixture_references() {
         (Call, "p", "helper", 23, 10, "Point::new"),
         (Call, "io", "stdout", 23, 27, "Point::new"),
         (Call, "self", "free", 24, 14, "Point::new"),
-        // `println!` hides `hidden()`; `Self` and `T` are not type uses.
+        // A call in a macro's arguments, read as written (SDD 21).
+        (Call, "", "hidden", 25, 23, "Point::new"),
+        // `Self` and `T` are not type uses.
         (TypeUse, "", "Option", 30, 19, "free"),
         (TypeUse, "", "Box", 30, 26, "free"),
         (TypeUse, "", "Write", 30, 34, "free"),
@@ -145,6 +147,56 @@ fn references_are_off_by_default() {
         q.fingerprint_with_refs(Lang::Rust)
     );
     assert!(q.extracts_refs(Lang::Rust));
+}
+
+#[test]
+fn macro_arguments_are_read_as_written() {
+    use RefKind::{Call, TypeUse};
+    let src = br#"macro_rules! m {
+    ($x:expr) => { $crate::a::f($x); $x.g(); helper() };
+}
+fn run(err: E) {
+    anyhow::bail!(suggest(multi(err.to_string())));
+    log!("{}", crate::msg::stderr(x.y(z)?.w::<T>(1)));
+    assert!(inner!(q(2)) == Kind::Unit, "{}", CONST.len());
+    let _ = vec![Foo { a: 1 }, b as Bar, Vec::<u8>::new()];
+    check!(|v: &HashMap<Key, Val>| v.len() > MAX);
+}
+"#;
+    let fp = extract(src, true);
+    let want = owned(&[
+        // `macro_rules!` bodies: `$crate` is written `crate`; `$x` is no
+        // name, but a call on it is a method call.
+        (Call, "crate::a", "f", 2, 30, "-"),
+        (Call, "$x", "g", 2, 40, "-"),
+        (Call, "", "helper", 2, 45, "-"),
+        (TypeUse, "", "E", 4, 12, "run"),
+        // Nested calls, method calls with the receiver as written.
+        (Call, "", "suggest", 5, 18, "run"),
+        (Call, "", "multi", 5, 26, "run"),
+        (Call, "err", "to_string", 5, 36, "run"),
+        (Call, "crate::msg", "stderr", 6, 27, "run"),
+        (Call, "x", "y", 6, 36, "run"),
+        (Call, "x.y()?", "w", 6, 42, "run"),
+        // A macro inside the arguments is read too; its name is not a
+        // reference. `Kind::Unit` is a value, `CONST` not a type.
+        (Call, "", "q", 7, 19, "run"),
+        (Call, "CONST", "len", 7, 52, "run"),
+        // Type positions: struct expression, `as`, `:`, `&`, `<`, and `,`
+        // inside angle brackets. A turbofish is left out of the qualifier.
+        (TypeUse, "", "Foo", 8, 17, "run"),
+        (TypeUse, "", "Bar", 8, 36, "run"),
+        (Call, "Vec", "new", 8, 52, "run"),
+        (TypeUse, "", "HashMap", 9, 16, "run"),
+        (TypeUse, "", "Key", 9, 24, "run"),
+        (TypeUse, "", "Val", 9, 29, "run"),
+        (Call, "v", "len", 9, 37, "run"),
+    ]);
+    assert_eq!(refs_of(&fp), want);
+    assert_eq!(
+        fp.macro_invocations, 5,
+        "the macro_rules! definition is not counted"
+    );
 }
 
 #[test]

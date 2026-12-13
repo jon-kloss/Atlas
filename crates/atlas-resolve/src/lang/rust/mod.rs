@@ -44,8 +44,10 @@
 //! - A call on a value (`x.f()` with `x` bound in the function, a field
 //!   path, a chain) is a value receiver for the core's unique-name step
 //!   ([`Prepared::value_receiver`]); `self.f()` is not.
-//! - Not handled: `#[path]`, `include!`, macro bodies, `extern crate self`,
-//!   `use` of enum variants by glob, and traits outside the workspace. Two `cfg` variants
+//! - Not handled: `#[path]`, `include!`, items declared inside macros,
+//!   `extern crate self`, `use` of enum variants by glob, and traits outside
+//!   the workspace. Calls and types in macro arguments arrive as references
+//!   like any other (the parser reads them as written). Two `cfg` variants
 //!   of one item are one definition (the first by ordinal).
 //! - Inline modules are not symbols and have no span: code outside any
 //!   symbol (a `use`, an `impl` header) is placed in the inline module of

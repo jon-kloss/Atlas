@@ -23,10 +23,16 @@
 //! exported and test symbols, entry points, symbols in test, generated or
 //! vendored files, symbols named `main`, dunder names (`__init__`), Rust trait
 //! implementation methods (named `<T as Trait>::m`, called through the
-//! trait), and methods whose enclosing symbol is on either end of an `Inherits` edge
-//! (overrides and implementations are called through the base).
+//! trait), methods whose enclosing symbol is on either end of an `Inherits` edge
+//! (overrides and implementations are called through the base), and
+//! symbols in files under a `benches/` folder (Cargo's benchmark targets:
+//! the runner calls them, registered by `#[bench]` or by name in a macro
+//! such as `criterion_group!`, the same entry-point stand-in as the file
+//! rule). Same-name symbols with one parent in one file (the `cfg`
+//! variants of one item, which the Rust resolver treats as one definition,
+//! the first) count as one: each is as used as the most used of them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use atlas_core::{
     Confidence, EdgeKind, FileKind, Lang, NodeFlags, NodeId, NodeKind, Result, SymbolKind,
@@ -162,6 +168,7 @@ impl Store {
              JOIN node f ON f.id = n.file \
              LEFT JOIN edge e ON e.dst = n.id AND e.src != n.id AND e.kind IN ({kinds}) \
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
+               AND f.path NOT LIKE 'benches/%' AND f.path NOT LIKE '%/benches/%' \
                AND n.name NOT IN ('main') AND n.name NOT LIKE '<% as %>::%' \
                AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\') \
                AND NOT (n.subkind = {method} AND EXISTS ( \
@@ -196,6 +203,38 @@ impl Store {
                 UnusedLevel::PossiblyUnused
             };
             out.push((id, level));
+        }
+        self.merge_variants(out)
+    }
+
+    /// Same-name symbols with one parent in one file are one item (its
+    /// `cfg` variants): drop the members of a group where one is not in
+    /// `unused` (used or exempt), and give the rest the group's lowest level.
+    fn merge_variants(
+        &self,
+        unused: Vec<(NodeId, UnusedLevel)>,
+    ) -> Result<Vec<(NodeId, UnusedLevel)>> {
+        let level: HashMap<NodeId, UnusedLevel> = unused.iter().copied().collect();
+        let mut st = self
+            .conn
+            .prepare_cached(
+                "SELECT m.id FROM node n JOIN node m ON m.file = n.file \
+                 WHERE n.id = ?1 AND m.id != n.id AND m.kind = n.kind \
+                   AND m.name = n.name AND m.parent IS n.parent",
+            )
+            .map_err(db_err)?;
+        let mut out = Vec::with_capacity(unused.len());
+        'symbols: for (id, mut lv) in unused {
+            let rows = st
+                .query_map([id.as_i64()], |r| r.get::<_, i64>(0).map(NodeId::from_i64))
+                .map_err(db_err)?;
+            for r in rows {
+                match level.get(&r.map_err(db_err)?) {
+                    None => continue 'symbols,
+                    Some(&l) => lv = lv.min(l),
+                }
+            }
+            out.push((id, lv));
         }
         Ok(out)
     }
@@ -372,6 +411,30 @@ mod tests {
         let mut s30 = row(30, Symbol, f, "in_test_file", none);
         s30.file = Some(NodeId(2));
         nodes.push(s30);
+        // `cfg` variants: 40 is called and 41 is not (both used); 42 and 43
+        // are not called (both unused); 44 shares 43's name under another
+        // parent and is called (no help to 43); 45 is a variant of 46 that
+        // only a Possible edge reaches (both possibly unused).
+        for (id, name) in [
+            (40, "v"),
+            (41, "v"),
+            (42, "w"),
+            (43, "w"),
+            (45, "x"),
+            (46, "x"),
+        ] {
+            nodes.push(row(id, Symbol, f, name, none));
+        }
+        let mut s44 = row(44, Symbol, f, "w", none);
+        s44.parent = Some(NodeId(22));
+        nodes.push(s44);
+        // A function in a benchmark file is an entry point.
+        let mut bench = row(3, File, 0, "b.rs", none);
+        bench.path = RepoPath::try_from("crates/x/benches/b.rs").unwrap();
+        nodes.push(bench);
+        let mut s50 = row(50, Symbol, f, "bench_walk", none);
+        s50.file = Some(NodeId(3));
+        nodes.push(s50);
         store.write(|w| w.upsert_nodes(&nodes)).unwrap();
         store
             .write(|w| {
@@ -382,6 +445,9 @@ mod tests {
                     edge(19, 18, Calls, Resolved),
                     edge(20, 24, Inherits, Resolved),
                     edge(1, 10, Tests, Exact),
+                    edge(1, 40, Calls, Resolved),
+                    edge(1, 44, Calls, Resolved),
+                    edge(1, 46, Calls, Possible),
                 ])
             })
             .unwrap();
@@ -397,6 +463,10 @@ mod tests {
             (17, UnusedLevel::Unused),
             (19, UnusedLevel::Unused),
             (23, UnusedLevel::Unused),
+            (42, UnusedLevel::Unused),
+            (43, UnusedLevel::Unused),
+            (45, UnusedLevel::PossiblyUnused),
+            (46, UnusedLevel::PossiblyUnused),
         ];
         want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
         assert_eq!(got, want);

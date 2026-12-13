@@ -39,10 +39,21 @@
 //!   edge may be defined in another file); a supertrait names the trait with
 //!   its path as the qualifier. A trait in those positions is not also a
 //!   type use.
-//! - Macro invocations: nothing inside them is read, and the macro name is
-//!   not a reference; they are only counted.
+//! - Macro invocations and `macro_rules!` bodies: their token trees are
+//!   read as written, never expanded (SDD 21), by [`macro_refs`]. Inside a
+//!   token tree a path (`a::b::f`, `$crate::f`, written `crate::f`)
+//!   followed by `(...)` is a call, qualified by the path before its last
+//!   segment; `.f(...)` is a call qualified by the receiver tokens before the
+//!   dot, the arguments of calls in it written `()`. A CamelCase name (an
+//!   upper-case first letter and a lower-case letter, not `Self`) is a type
+//!   use where a type would stand: before `{...}` (a struct expression) or
+//!   `<`, or after `:`, `as`, `&`, `mut`, `dyn`, `impl`, `->`, `<`, or `,`
+//!   inside angle brackets. A name before `!` is a macro and not a
+//!   reference; metavariables (`$x`) other than `$crate` are never names.
+//!   The macro name itself is not a reference; invocations are counted.
 
-use atlas_core::{Import, ImportForm, ImportedName, Lang, RefKind};
+use atlas_core::refs::cap_qualifier;
+use atlas_core::{Import, ImportForm, ImportedName, Lang, RefKind, Reference};
 use tree_sitter::Node;
 
 use super::{
@@ -63,6 +74,7 @@ pub static SPEC: LangSpec = LangSpec {
     refs_query: Some(include_str!("../../queries/rust/refs.scm")),
     imports,
     refine,
+    macro_refs: Some(macro_refs),
 };
 
 /// `impl Foo` is `Foo`, `impl<T> Foo<T>` is `Foo`, `impl Trait for Foo` is
@@ -290,6 +302,228 @@ fn in_trait_position(n: Node<'_>) -> bool {
         }),
         _ => false,
     }
+}
+
+/// [`LangSpec::macro_refs`] for Rust: the references a macro invocation's
+/// arguments, or a `macro_rules!` definition's bodies, hold as written (rules
+/// in the module documentation).
+fn macro_refs(node: Node<'_>, src: &[u8], out: &mut Vec<(usize, Reference)>) {
+    let mut c = node.walk();
+    match node.kind() {
+        "macro_invocation" => {
+            for t in node.children(&mut c) {
+                if t.kind() == "token_tree" {
+                    scan_tokens(t, src, out);
+                }
+            }
+        }
+        "macro_definition" => {
+            for rule in node.children(&mut c) {
+                if let Some(body) = rule.child_by_field_name("right") {
+                    scan_tokens(body, src, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether a token can be a segment of a path inside a token tree.
+fn is_segment(k: &str) -> bool {
+    matches!(
+        k,
+        "identifier" | "self" | "super" | "crate" | "metavariable"
+    )
+}
+
+/// A token tree's opening delimiter: `(`, `[` or `{`.
+fn opens(t: Node<'_>) -> Option<&'static str> {
+    if t.kind() != "token_tree" {
+        return None;
+    }
+    t.child(0).map(|d| d.kind()).and_then(|k| match k {
+        "(" => Some("("),
+        "[" => Some("["),
+        "{" => Some("{"),
+        _ => None,
+    })
+}
+
+/// A path segment as the resolver reads it: `$crate` is `crate`.
+fn segment_text(t: Node<'_>, src: &[u8]) -> String {
+    let s = text(t, src);
+    if s == "$crate" { "crate".to_owned() } else { s }
+}
+
+/// CamelCase: an ASCII upper-case first letter and a lower-case letter
+/// somewhere (not `FOO`, not `T`), and not `Self`.
+fn camel(name: &[u8]) -> bool {
+    name.first().is_some_and(u8::is_ascii_uppercase)
+        && name.iter().any(u8::is_ascii_lowercase)
+        && name != b"Self"
+}
+
+/// Scan the children of a token tree or token repetition, recursing into
+/// the nested ones.
+fn scan_tokens(tree: Node<'_>, src: &[u8], out: &mut Vec<(usize, Reference)>) {
+    let mut c = tree.walk();
+    let toks: Vec<Node<'_>> = tree.children(&mut c).collect();
+    // Depth of angle brackets opened after a type name or `::`, so that a
+    // `,` inside them is a type position.
+    let mut angle = 0usize;
+    let mut i = 0usize;
+    while i < toks.len() {
+        let t = toks[i];
+        match t.kind() {
+            "token_tree" | "token_repetition" => {
+                scan_tokens(t, src, out);
+                i += 1;
+                continue;
+            }
+            ">" => angle = angle.saturating_sub(1),
+            ">>" => angle = angle.saturating_sub(2),
+            _ => {}
+        }
+        if !is_segment(t.kind()) || (t.kind() == "metavariable" && text(t, src) != "$crate") {
+            // A metavariable starts no path, but `$x.f()` still reads as a
+            // method call below, through the receiver.
+            i += 1;
+            continue;
+        }
+        // The path from `i`: segments joined by `::`, and a turbofish.
+        let start = i;
+        let mut segs = vec![i];
+        let mut j = i + 1;
+        while j + 1 < toks.len() && toks[j].kind() == "::" {
+            let n = toks[j + 1];
+            if n.kind() == "<" {
+                // A turbofish: the path may go on after it (`Vec::<u8>::new`).
+                j = skip_angles(&toks, j + 1);
+                continue;
+            }
+            if !is_segment(n.kind()) {
+                break;
+            }
+            segs.push(j + 1);
+            j += 2;
+        }
+        let next = toks.get(j).copied();
+        let prev = start.checked_sub(1).map(|p| toks[p].kind());
+        let method = prev == Some(".");
+        let last = toks[*segs.last().unwrap_or(&start)];
+        let qualifier = |segs: &[usize]| {
+            segs.iter()
+                .map(|&k| segment_text(toks[k], src))
+                .collect::<Vec<_>>()
+                .join("::")
+        };
+        if next.is_some_and(|n| n.kind() == "!") {
+            // A macro name.
+            i = j + 1;
+            continue;
+        }
+        let name = &src[last.byte_range()];
+        if next.and_then(opens) == Some("(") && last.kind() == "identifier" {
+            let q = if method {
+                receiver(&toks, start - 1, src)
+            } else {
+                qualifier(&segs[..segs.len() - 1])
+            };
+            push_ref(out, RefKind::Call, last, src, &q);
+        } else if !method && last.kind() == "identifier" && camel(name) {
+            let after = next.map(|n| (n.kind(), opens(n)));
+            let before_type = matches!(after, Some(("<", _)) | Some((_, Some("{"))));
+            let after_type = matches!(
+                prev,
+                Some(":" | "as" | "&" | "mutable_specifier" | "dyn" | "impl" | "->" | "<")
+            ) || (prev == Some(",") && angle > 0);
+            if before_type || after_type {
+                push_ref(
+                    out,
+                    RefKind::TypeUse,
+                    last,
+                    src,
+                    &qualifier(&segs[..segs.len() - 1]),
+                );
+            }
+            if matches!(after, Some(("<", _))) {
+                angle += 1;
+                j += 1;
+            }
+        }
+        i = j;
+    }
+}
+
+/// The index after the angle brackets that open at `toks[open]`.
+fn skip_angles(toks: &[Node<'_>], open: usize) -> usize {
+    let mut depth = 0i32;
+    let mut k = open;
+    while k < toks.len() {
+        match toks[k].kind() {
+            "<" => depth += 1,
+            ">" => depth -= 1,
+            ">>" => depth -= 2,
+            _ => {}
+        }
+        k += 1;
+        if depth <= 0 {
+            break;
+        }
+    }
+    k
+}
+
+/// The receiver of a method call whose `.` is `toks[dot]`: the tokens
+/// before it back to the start of the chain, as written without spaces,
+/// with call arguments written `()`.
+fn receiver(toks: &[Node<'_>], dot: usize, src: &[u8]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut k = dot;
+    while k > 0 {
+        let t = toks[k - 1];
+        let part = match t.kind() {
+            "." | "::" | "?" => t.kind().to_owned(),
+            "token_tree" => {
+                let called = k >= 2 && is_segment(toks[k - 2].kind());
+                if called && opens(t) == Some("(") {
+                    "()".to_owned()
+                } else if parts.is_empty() || called {
+                    super::one_line_capped(&src[t.byte_range()])
+                } else {
+                    break;
+                }
+            }
+            k2 if is_segment(k2) => segment_text(t, src),
+            _ if parts.is_empty() => super::one_line_capped(&src[t.byte_range()]),
+            _ => break,
+        };
+        let joiner = matches!(t.kind(), "." | "::" | "?" | "token_tree");
+        parts.push(part);
+        k -= 1;
+        // Two names in a row are two expressions, not one chain.
+        if !joiner && k > 0 && !matches!(toks[k - 1].kind(), "." | "::") {
+            break;
+        }
+    }
+    parts.reverse();
+    parts.concat()
+}
+
+fn push_ref(out: &mut Vec<(usize, Reference)>, kind: RefKind, name: Node<'_>, src: &[u8], q: &str) {
+    let p = name.start_position();
+    let u = |x: usize| u32::try_from(x).unwrap_or(u32::MAX);
+    out.push((
+        name.start_byte(),
+        Reference {
+            kind,
+            name: text(name, src),
+            qualifier: cap_qualifier(q).to_owned(),
+            scope: None,
+            line: u(p.row + 1),
+            col: u(p.column),
+        },
+    ));
 }
 
 /// See the module documentation for what each import node gives.

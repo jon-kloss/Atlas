@@ -63,6 +63,7 @@ pub static SPEC: LangSpec = LangSpec {
     refs_query: Some(include_str!("../../queries/javascript/refs.scm")),
     imports,
     refine,
+    macro_refs: None,
 };
 
 /// Modules whose import marks a file as a test (SDD 4.1 kind rule 3).

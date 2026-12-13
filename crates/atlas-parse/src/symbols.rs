@@ -73,8 +73,9 @@ pub struct FileParse {
     /// [`crate::ThreadCtx::refs`] was on and the language has a references
     /// query. Nothing is resolved.
     pub refs: FileRefs,
-    /// Macro invocations whose bodies were not read for references (SDD 21:
-    /// parsed as written). Counted with references only.
+    /// Macro invocations. Their arguments are read for references as
+    /// written, never expanded (SDD 21), in Rust. Counted with references
+    /// only.
     pub macro_invocations: u32,
     /// The words of the full-text index, by symbol. Empty unless
     /// [`crate::ThreadCtx::text`] was on. Not part of the cache encoding:

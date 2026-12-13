@@ -8,8 +8,11 @@
 (mod_item !body) @import
 (extern_crate_declaration) @import
 
-; Macro invocations: counted; their token trees are never read (SDD 21).
+; Macro invocations: counted, and their token trees read as written by
+; `macro_refs` in src/lang/rust.rs (SDD 21: never expanded); the bodies of
+; `macro_rules!` definitions are read the same way.
 (macro_invocation) @macro
+(macro_definition) @macro.def
 
 ; Calls: `f()`, `a::b::f()`, `x.y.f()`, and the turbofish forms of each.
 (call_expression
@@ -36,7 +39,8 @@
       value: (_) @qualifier
       field: (field_identifier) @name))) @ref.call
 
-; Type uses: every type name outside the token trees of macros.
+; Type uses: every type name outside the token trees of macros (inside
+; them, `macro_refs` finds them).
 (type_identifier) @name @ref.type
 (scoped_type_identifier
   path: (_) @qualifier
