@@ -85,12 +85,14 @@ impl Kind {
     }
 }
 
-/// The keys the camera reacts to (SDD 17.2). The page maps `KeyboardEvent`
+/// The keys the map reacts to (SDD 17.2). The page maps `KeyboardEvent`
 /// to these; anything else is [`Key::Other`] and still forwarded, so it is
 /// measured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Other = 0,
+    /// The arrow keys: they pan, or move the keyboard focus once a
+    /// building has it (#132).
     Up = 1,
     Down = 2,
     Left = 3,
@@ -102,9 +104,72 @@ pub enum Key {
     TiltUp = 9,
     TiltDown = 10,
     Home = 11,
+    Enter = 12,
+    Backspace = 13,
+    Escape = 14,
+    Tab = 15,
+    /// The `2` key above the letters: switches between 3D and 2D.
+    Toggle2d = 16,
+    /// W A S D: they always pan, focus or not (#132).
+    PanUp = 17,
+    PanDown = 18,
+    PanLeft = 19,
+    PanRight = 20,
 }
 
 impl Key {
+    /// Every key but [`Key::Other`], in code order.
+    pub const ALL: [Self; 20] = [
+        Self::Up,
+        Self::Down,
+        Self::Left,
+        Self::Right,
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::RotateLeft,
+        Self::RotateRight,
+        Self::TiltUp,
+        Self::TiltDown,
+        Self::Home,
+        Self::Enter,
+        Self::Backspace,
+        Self::Escape,
+        Self::Tab,
+        Self::Toggle2d,
+        Self::PanUp,
+        Self::PanDown,
+        Self::PanLeft,
+        Self::PanRight,
+    ];
+
+    /// The key's name in `fixture.json` (`Key` in `message.ts`).
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Other => "other",
+            Self::Up => "up",
+            Self::Down => "down",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::ZoomIn => "zoomIn",
+            Self::ZoomOut => "zoomOut",
+            Self::RotateLeft => "rotateLeft",
+            Self::RotateRight => "rotateRight",
+            Self::TiltUp => "tiltUp",
+            Self::TiltDown => "tiltDown",
+            Self::Home => "home",
+            Self::Enter => "enter",
+            Self::Backspace => "backspace",
+            Self::Escape => "escape",
+            Self::Tab => "tab",
+            Self::Toggle2d => "toggle2d",
+            Self::PanUp => "panUp",
+            Self::PanDown => "panDown",
+            Self::PanLeft => "panLeft",
+            Self::PanRight => "panRight",
+        }
+    }
+
     fn from_u16(v: u16) -> Self {
         match v {
             1 => Self::Up,
@@ -118,6 +183,15 @@ impl Key {
             9 => Self::TiltUp,
             10 => Self::TiltDown,
             11 => Self::Home,
+            12 => Self::Enter,
+            13 => Self::Backspace,
+            14 => Self::Escape,
+            15 => Self::Tab,
+            16 => Self::Toggle2d,
+            17 => Self::PanUp,
+            18 => Self::PanDown,
+            19 => Self::PanLeft,
+            20 => Self::PanRight,
             _ => Self::Other,
         }
     }
@@ -281,6 +355,7 @@ mod tests {
     struct Fixture {
         bytes: Vec<u8>,
         buttons: std::collections::BTreeMap<String, u8>,
+        keys: std::collections::BTreeMap<String, u16>,
     }
 
     fn fixture_message() -> InputMessage {
@@ -344,6 +419,15 @@ mod tests {
         assert_eq!(fixture.buttons.len(), ours.len());
         for (name, value) in ours {
             assert_eq!(fixture.buttons.get(name), Some(&value), "{name}");
+        }
+        // The key codes both sides use (#132), each decoded back.
+        assert_eq!(fixture.keys.len(), Key::ALL.len() + 1);
+        assert_eq!(fixture.keys.get("other"), Some(&0));
+        for key in Key::ALL {
+            assert_eq!(fixture.keys.get(key.name()), Some(&(key as u16)), "{key:?}");
+            let mut m = fixture_message();
+            m.key = key;
+            assert_eq!(InputMessage::decode(&m.encode()).unwrap().key, key);
         }
     }
 

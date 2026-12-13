@@ -21,7 +21,12 @@ import {
 
 const fixture = JSON.parse(
   readFileSync(new URL("./fixture.json", import.meta.url), "utf8"),
-) as { message: InputRecord; bytes: number[]; buttons: Record<string, number> };
+) as {
+  message: InputRecord;
+  bytes: number[];
+  buttons: Record<string, number>;
+  keys: Record<string, number>;
+};
 
 test("encoder matches the shared fixture", () => {
   const bytes = encode(fixture.message);
@@ -40,6 +45,10 @@ test("button numbers match the shared fixture", () => {
   });
 });
 
+test("key codes match the shared fixture", () => {
+  assert.deepEqual(fixture.keys, { ...Key });
+});
+
 test("encoder writes into an offset view", () => {
   const big = new Uint8Array(LEN + 8);
   encode(fixture.message, big.subarray(8));
@@ -50,7 +59,7 @@ test("keys follow SDD 17.2", () => {
   assert.equal(keyOf({ key: "ArrowLeft", code: "ArrowLeft" }), Key.left);
   assert.equal(keyOf({ key: "+", code: "Equal" }), Key.zoomIn);
   assert.equal(keyOf({ key: "-", code: "Minus" }), Key.zoomOut);
-  assert.equal(keyOf({ key: "z", code: "KeyW" }), Key.up); // AZERTY Z is at W
+  assert.equal(keyOf({ key: "z", code: "KeyW" }), Key.panUp); // AZERTY Z is at W
   assert.equal(keyOf({ key: "q", code: "KeyQ" }), Key.rotateLeft);
   assert.equal(keyOf({ key: "r", code: "KeyR" }), Key.tiltUp);
   assert.equal(keyOf({ key: "Home", code: "Home" }), Key.home);

@@ -249,6 +249,42 @@ impl NavWorld {
         hit
     }
 
+    /// The files whose plots meet the world rectangle `min..max`, found
+    /// through the containers that meet it (#132): the cost grows with
+    /// what lies in the rectangle, never with the whole city.
+    #[must_use]
+    pub fn files_in(&self, min: DVec2, max: DVec2) -> Vec<u32> {
+        let c = &self.city;
+        let meets = |r: Rect| {
+            let (a, b) = world_rect(r);
+            a.x <= max.x && b.x >= min.x && a.y <= max.y && b.y >= min.y
+        };
+        let mut districts: Vec<u32> = (0..c.regions.len() as u32)
+            .filter(|&r| meets(c.regions[r as usize].rect))
+            .flat_map(|r| range(&c.regions[r as usize]))
+            .collect();
+        districts.extend(self.loose_districts.clone());
+        let mut out = Vec::new();
+        for d in districts {
+            let Some(dc) = c.districts.get(d as usize) else {
+                continue;
+            };
+            if !meets(dc.rect) {
+                continue;
+            }
+            for m in range(dc) {
+                let Some(mc) = c.modules.get(m as usize) else {
+                    continue;
+                };
+                if !meets(mc.rect) {
+                    continue;
+                }
+                out.extend(range(mc).filter(|&f| self.rect(Slot::File(f)).is_some_and(&meets)));
+            }
+        }
+        out
+    }
+
     /// The file whose plot is nearest the world point `p` among the files
     /// of `hit`'s module, else of its district: what "the file under the
     /// centre" means when the centre is on a road.
@@ -394,6 +430,24 @@ mod tests {
         assert_eq!(w.at(DVec2::new(f64::NAN, 0.0)), Hit::default());
         // Below district 11, inside the city.
         assert_eq!(w.at(DVec2::new(300.0, -200.0)), Hit::default());
+    }
+
+    #[test]
+    fn files_in_a_rectangle_are_found_through_their_containers() {
+        let w = world();
+        let all = w.files_in(DVec2::new(-1e6, -1e6), DVec2::new(1e6, 1e6));
+        assert_eq!(all.len(), w.file_count());
+        // Module 22's first row only: files 180 to 187 (row 10, 3 cells).
+        let got: Vec<_> = w
+            .files_in(DVec2::new(243.0, -12.0), DVec2::new(399.0, -11.0))
+            .into_iter()
+            .map(|f| w.node(Slot::File(f)).unwrap().0)
+            .collect();
+        assert_eq!(got, (180..188).collect::<Vec<_>>());
+        assert!(
+            w.files_in(DVec2::new(-50.0, 0.0), DVec2::new(-40.0, 10.0))
+                .is_empty()
+        );
     }
 
     #[test]
