@@ -12,6 +12,7 @@ atlas-core = { path = "../atlas-core" }
 atlas-git = { path = "../atlas-git" }
 atlas-graph = { path = "../atlas-graph" }
 atlas-parse = { path = "../atlas-parse" }
+atlas-resolve = { path = "../atlas-resolve" }
 atlas-walk = { path = "../atlas-walk" }
 blake3 = "1.8"
 rayon = "1.12"

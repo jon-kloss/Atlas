@@ -557,3 +557,219 @@ fn blast_radius_edge_options_still_exit_zero() {
     assert!(status.success());
     let _ = std::fs::remove_dir_all(&out);
 }
+
+// ---- accuracy (#308) ----
+
+fn scip_fixture(lang: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../atlas-resolve/tests/fixtures/scip")
+        .join(lang)
+}
+
+/// A copy of a fixture project in a fresh temporary folder named `name`.
+fn copy_fixture(lang: &str, name: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let t = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy(&e.path(), &t);
+            } else {
+                std::fs::copy(e.path(), t).unwrap();
+            }
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dst = tmp.path().join(name);
+    copy(&scip_fixture(lang), &dst);
+    (tmp, dst)
+}
+
+fn accuracy(
+    repo: &std::path::Path,
+    scip: &std::path::Path,
+    out: &std::path::Path,
+    extra: &[&str],
+) -> std::process::Output {
+    bin()
+        .args(["accuracy", "--host-label", "test", "--repo"])
+        .arg(repo)
+        .arg("--scip")
+        .arg(scip)
+        .arg("--out")
+        .arg(out)
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+fn stderr(o: &std::process::Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[test]
+fn accuracy_on_a_store_with_no_edges_reports_recall_zero() {
+    let out = tempfile::tempdir().unwrap();
+    let repo = scip_fixture("rust");
+    let o = accuracy(
+        &repo,
+        &repo.join("index.scip"),
+        out.path(),
+        &["--misses", "50"],
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    let text = std::fs::read_to_string(out.path().join("test-accuracy-rust.json")).unwrap();
+    let r: Report = serde_json::from_str(&text).unwrap();
+    assert_eq!(r.suite, "accuracy");
+    let get = |id: &str| r.measurements.iter().find(|m| m.id == id);
+    for kind in ["imports", "calls"] {
+        let recall = get(&format!("rust.{kind}.recall_resolved")).unwrap();
+        assert_eq!(recall.value, 0.0);
+        assert!(recall.budget.is_some());
+        assert!(get(&format!("rust.{kind}.precision_resolved")).is_none());
+        assert_eq!(
+            r.params["scores"][format!("rust.{kind}")]["levels"]["resolved"]["precision"],
+            "no edges"
+        );
+        assert!(get(&format!("rust.{kind}.truth_not_comparable")).is_some());
+    }
+    assert_eq!(get("rust.mapping.callable_rate").unwrap().value, 1.0);
+    assert_eq!(
+        get("rust.mapping.documents_matched_rate").unwrap().value,
+        1.0
+    );
+    assert_eq!(get("index.name_check_rate").unwrap().value, 1.0);
+    assert!(r.notes.iter().any(|n| n.starts_with("no edges in store")));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("3 of 3 documents match a file"));
+    assert_eq!(r.params["repository"], "rust");
+    assert_eq!(r.params["scip_tool"], "rust-analyzer");
+    assert_eq!(r.params["scip_bytes"], 5345);
+    // No absolute path: neither the repository's nor the temporary folder's.
+    let root = std::fs::canonicalize(&repo).unwrap();
+    assert!(!text.contains(root.to_str().unwrap()));
+    assert!(!text.contains(out.path().to_str().unwrap()));
+    assert!(!text.contains("file:///"));
+    // The miss list is sorted by path and line.
+    let misses = std::fs::read_to_string(out.path().join("test-accuracy-rust-misses.txt")).unwrap();
+    let fns: Vec<&str> = misses.lines().filter(|l| l.starts_with("FN ")).collect();
+    assert_eq!(
+        fns,
+        [
+            "FN src/lib.rs:1  src/lib.rs -> src/shape.rs",
+            "FN src/lib.rs:2  src/lib.rs -> src/util.rs",
+            "FN src/util.rs:1  src/util.rs -> src/shape.rs",
+            "FN src/util.rs:10  src/util.rs::total -> src/shape.rs::area",
+            "FN src/util.rs:15  src/util.rs::unit -> src/shape.rs::area",
+        ]
+    );
+    assert!(misses.contains("## rust calls: 0 false positives, 2 false negatives"));
+}
+
+#[test]
+fn accuracy_reports_are_identical_apart_from_the_start_time() {
+    let repo = scip_fixture("python");
+    let scip = repo.join("index.scip");
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        let out = tempfile::tempdir().unwrap();
+        let o = accuracy(&repo, &scip, out.path(), &[]);
+        assert!(o.status.success(), "{}", stderr(&o));
+        let t = std::fs::read_to_string(out.path().join("test-accuracy-python.json")).unwrap();
+        let kept: Vec<String> = t
+            .lines()
+            .filter(|l| !l.contains("\"started_utc\""))
+            .map(str::to_string)
+            .collect();
+        texts.push(kept);
+    }
+    assert_eq!(texts[0], texts[1]);
+}
+
+#[test]
+fn accuracy_refuses_bad_inputs_with_the_cause() {
+    let out = tempfile::tempdir().unwrap();
+    let rust = scip_fixture("rust");
+    let scip = rust.join("index.scip");
+
+    // A truncated index.
+    let cut = out.path().join("cut.scip");
+    let bytes = std::fs::read(&scip).unwrap();
+    std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+    let o = accuracy(&rust, &cut, out.path(), &[]);
+    assert!(!o.status.success());
+    assert!(
+        stderr(&o).contains("not a readable SCIP index"),
+        "{}",
+        stderr(&o)
+    );
+
+    // An index of another repository.
+    let o = accuracy(
+        &rust,
+        &scip_fixture("python").join("index.scip"),
+        out.path(),
+        &[],
+    );
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("root mismatch"), "{}", stderr(&o));
+
+    // An index of another commit: every line moved down by one.
+    let (_tmp, moved) = copy_fixture("rust", "moved");
+    for f in ["lib.rs", "shape.rs", "util.rs"] {
+        let p = moved.join("src").join(f);
+        let t = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(&p, format!("\n{t}")).unwrap();
+    }
+    let o = accuracy(&moved, &scip, out.path(), &[]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("stale index"), "{}", stderr(&o));
+
+    // A store of another repository.
+    let store = out.path().join("python.sqlite");
+    {
+        let mut s = atlas_graph::Store::create(&store).unwrap();
+        let opts = atlas_index::IndexOptions::new(scip_fixture("python"));
+        atlas_index::index_cold(
+            &opts,
+            &mut s,
+            &|_| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+    }
+    let store_arg = store.to_str().unwrap();
+    let o = accuracy(&rust, &scip, out.path(), &["--store", store_arg]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("root mismatch"), "{}", stderr(&o));
+
+    // The same store with its own index is accepted.
+    let py = scip_fixture("python");
+    let o = accuracy(
+        &py,
+        &py.join("index.scip"),
+        out.path(),
+        &["--store", store_arg],
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+
+    // Over the size limit, a bad language, a missing --scip.
+    let o = accuracy(&rust, &scip, out.path(), &["--scip-max-bytes", "100"]);
+    assert!(
+        stderr(&o).contains("over the limit of 100 bytes"),
+        "{}",
+        stderr(&o)
+    );
+    let o = accuracy(&rust, &scip, out.path(), &["--lang", "cobol"]);
+    assert!(stderr(&o).contains("--lang must be rust, python or typescript"));
+    let o = accuracy(&rust, &scip, out.path(), &["--lang", "python"]);
+    assert!(stderr(&o).contains("no documents"), "{}", stderr(&o));
+    let o = bin()
+        .args(["accuracy", "--host-label", "test", "--repo"])
+        .arg(&rust)
+        .arg("--out")
+        .arg(out.path())
+        .output()
+        .unwrap();
+    assert!(stderr(&o).contains("accuracy needs --scip"));
+}

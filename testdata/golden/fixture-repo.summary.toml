@@ -1,12 +1,12 @@
 # Atlas golden index snapshot. Regenerate only after reading the sample;
 # see docs/reports/m1/golden-index.md.
-golden_format = 1
+golden_format = 2
 name = "fixture-repo"
 commit = ""
 atlas_version = "0.0.0"
-dump_format = "atlas-graph-dump 1"
+dump_format = "atlas-graph-dump 2"
 extract_format = 5
-digest = "blake3:93282e0d675b36b110aee9d7017ef2235ebf4c37edda11c3c00639377a7217b8"
+digest = "blake3:a6df806d9d97f6f0939b7df7be367c40cf13946a0530ceb16d23a2e4c5c65fb0"
 dump_lines = 68
 dump_bytes = 9298
 sample_files = 16
@@ -16,6 +16,8 @@ files = 16
 units = 4
 modules = 8
 symbols = 21
+edges = 0
+sites = 0
 text_rows = 29
 generated = 1
 vendored = 0

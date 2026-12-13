@@ -25,7 +25,9 @@ export function useOverview(selection: NodeRef | null): OverviewState {
   const latest = useRef(createLatest());
   const changed = useChangedFiles();
   // Fetch again when a change on disk touched the selected node (#141).
-  const hit = id != null && (changed.more || changed.nodes.includes(id));
+  // A module, district or region holds many files: any change can alter its totals.
+  const container = selection?.kind === "module" || selection?.kind === "unit" || selection?.kind === "region";
+  const hit = id != null && (container || changed.more || changed.nodes.includes(id));
   // Only moves forward, so a change elsewhere does not fetch again.
   const lastHit = useRef(0);
   if (hit) lastHit.current = Math.max(lastHit.current, changed.generation);
@@ -50,7 +52,7 @@ export function useOverview(selection: NodeRef | null): OverviewState {
       })
       .catch((e: unknown) => {
         if (!latest.current.current(ticket)) return;
-        // A module or district has no overview until #139; that is not an error to log.
+        // A node with no overview (or an error from Rust) is not logged.
         if (!(typeof e === "object" && e !== null && "error" in e)) {
           console.error("atlas: could not load the overview", e);
         }

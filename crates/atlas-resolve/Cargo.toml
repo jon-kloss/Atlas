@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 atlas-core = { path = "../atlas-core" }
+protobuf = "=3.7.2"
+scip = "0.10.0"
 toml = "1.2"
 
 [dev-dependencies]

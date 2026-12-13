@@ -4,7 +4,9 @@
 //! The dump holds no times of day, no absolute paths and nothing about the
 //! machine: the `root` and `atlas_version` meta values are left out. Nodes
 //! are sorted by path bytes, then start and end line, then kind, then id;
-//! each node's metrics follow it in key order.
+//! each node's metrics follow it in key order. Edges are sorted by
+//! (src, dst, kind), then edge sites by (file, line, src, dst, kind), ids
+//! compared as unsigned hex as printed.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -16,7 +18,7 @@ use atlas_graph::schema::meta_key;
 use crate::cold::hex;
 
 /// The first line of every dump; bump the number when the format changes.
-pub const DUMP_HEADER: &str = "atlas-graph-dump 1";
+pub const DUMP_HEADER: &str = "atlas-graph-dump 2";
 
 fn io(e: std::io::Error) -> AtlasError {
     AtlasError::from(e)
@@ -180,6 +182,23 @@ pub fn dump_graph(store: &Store, out: &mut dyn Write) -> Result<()> {
         )
         .map_err(io)?;
     }
+
+    let mut sites = Vec::new();
+    store.for_each_site(|s| sites.push(s))?;
+    sites.sort_by_key(|s| (s.file, s.line, s.src, s.dst, s.kind));
+    for s in sites {
+        writeln!(
+            out,
+            "site {} {} {} {:?} {}",
+            id_text(Some(s.file)),
+            s.line,
+            id_text(Some(s.src)),
+            s.kind,
+            id_text(Some(s.dst)),
+        )
+        .map_err(io)?;
+    }
+
     // Counts only: author names and emails and per-author lines are personal
     // data and are never dumped (story #314, open question Q18). Changes-with
     // edges and the history metrics above carry none.

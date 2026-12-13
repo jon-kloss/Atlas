@@ -147,7 +147,8 @@ pub fn locate(
                     .map_err(|_| ApiError::new(ErrorCode::Internal, "bad file id"))?,
                 Some(s.start_line),
             ),
-            Overview::File(_) => return Err(refused("not a file or symbol")),
+            // A module, district, region or the repository: no file to open.
+            _ => return Err(refused("only a file or a symbol opens in an editor")),
         }
     };
     if paths.file(file).is_none() {

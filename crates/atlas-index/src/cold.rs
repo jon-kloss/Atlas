@@ -70,7 +70,7 @@ pub const CANCELLED: &str = "cancelled";
 
 /// Stack per parse worker, as in `atlas-parse`: tree-sitter recurses
 /// natively on nested input.
-const WORKER_STACK: usize = 8 << 20;
+pub(crate) const WORKER_STACK: usize = 8 << 20;
 
 /// How often a blocked wait looks at the cancel flag.
 const POLL: Duration = Duration::from_millis(20);
@@ -96,6 +96,12 @@ pub struct IndexOptions {
     /// pay for it; `atlas index` turns it on. A run with it off empties
     /// the table.
     pub text: bool,
+    /// Also extract imports and references ([`ThreadCtx::refs`]) and cache
+    /// them under [`Queries::fingerprint_with_refs`], so a resolve stage
+    /// run after this one (`crate::index_links`) reads them from the cache
+    /// instead of parsing every file again. Off by default: the app's open
+    /// path does not pay for references (story #301).
+    pub refs: bool,
 }
 
 impl IndexOptions {
@@ -107,6 +113,7 @@ impl IndexOptions {
             parse_cache: true,
             batch_files: BATCH_FILES,
             text: false,
+            refs: false,
         }
     }
 }
@@ -572,6 +579,7 @@ fn run(
         threads,
         batch: opts.batch_files.max(1),
         max_parse,
+        refs: opts.refs,
         started,
         text: text_mode,
     };
@@ -606,6 +614,7 @@ struct Stages<'a> {
     threads: usize,
     batch: usize,
     max_parse: u64,
+    refs: bool,
     started: Instant,
     text: text::Mode,
 }
@@ -731,6 +740,7 @@ impl Stages<'_> {
                         || {
                             let mut ctx = ThreadCtx::new(self.queries);
                             ctx.text = self.text != text::Mode::Off;
+                            ctx.refs = self.refs;
                             ctx
                         },
                         |ctx, &i| Parsed {
@@ -972,7 +982,8 @@ impl Stages<'_> {
 /// Read one file (never through a link, never past the size limit) and
 /// extract it, through the parse cache when there is one. The hash is of
 /// the bytes parsed; the flag is true for a cache hit. Shared with the
-/// incremental update (#82).
+/// incremental update (#82) and the resolve stage (#301). With
+/// `ctx.refs` on, the cache entry is the one with references.
 pub(crate) fn parse_one(
     root: &Path,
     max_parse: u64,
@@ -1003,7 +1014,11 @@ pub(crate) fn parse_one(
     let key = CacheKey {
         content_hash: hash,
         lang: f.lang,
-        fingerprint: queries.fingerprint(f.lang),
+        fingerprint: if ctx.refs {
+            queries.fingerprint_with_refs(f.lang)
+        } else {
+            queries.fingerprint(f.lang)
+        },
     };
     // Fingerprint 0: no grammar, nothing worth caching.
     let cache = cache.filter(|_| key.fingerprint != 0);

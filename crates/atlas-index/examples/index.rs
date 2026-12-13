@@ -2,10 +2,16 @@
 //! and peak memory.
 //!
 //! cargo run --release -p atlas-index --example index -- <folder>
-//!     [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N] [--no-text]
+//!     [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N]
+//!     [--links] [--no-text]
 //!
 //! `--no-text` leaves the full-text index empty (it is filled by default,
 //! as by `atlas index`); the size of its tables is printed either way.
+//!
+//! `--links` extracts references during the parse and then runs the resolve
+//! stage (`index_links`): it prints its summary and statistics, rows and
+//! bytes per link table, index size with and without them, and the peak
+//! memory of the resolve stage alone (Linux: the peak is reset before it).
 //!
 //! `--problems N` prints the share of parsed files with syntax errors and
 //! the first N files with a parse problem (all if N is 0).
@@ -20,11 +26,13 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use atlas_graph::Store;
-use atlas_index::{IndexEvent, IndexOptions, dump_graph, index_cold};
+use atlas_index::{
+    IndexEvent, IndexOptions, LinkEvent, LinkOptions, dump_graph, index_cold, index_links,
+};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: index <folder> [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N] [--no-text]"
+        "usage: index <folder> [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N] [--links] [--no-text]"
     );
     ExitCode::from(2)
 }
@@ -56,6 +64,7 @@ fn main() -> ExitCode {
     let mut parse_cache = true;
     let mut problems: Option<usize> = None;
     let mut text = true;
+    let mut links = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--threads" => match args.next().and_then(|v| v.parse().ok()) {
@@ -68,6 +77,7 @@ fn main() -> ExitCode {
             },
             "--no-cache" => parse_cache = false,
             "--no-text" => text = false,
+            "--links" => links = true,
             "--dump" => match args.next() {
                 Some(v) => dump_path = Some(v.into()),
                 None => return usage(),
@@ -117,6 +127,7 @@ fn main() -> ExitCode {
         threads,
         parse_cache,
         text,
+        refs: links,
         ..IndexOptions::new(&folder)
     };
     let events = |e: IndexEvent| {
@@ -134,6 +145,43 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let link_summary = if links {
+        let cold_peak = peak_rss();
+        // Linux: writing 5 resets the peak resident size (VmHWM).
+        let _ = std::fs::write("/proc/self/clear_refs", "5");
+        let lopts = LinkOptions {
+            threads,
+            parse_cache,
+            ..LinkOptions::new()
+        };
+        let events = |e: LinkEvent| {
+            let t = started.elapsed().as_secs_f64() * 1e3;
+            match e {
+                LinkEvent::Finished(_) => eprintln!("{t:>9.1} ms  links finished"),
+                other => eprintln!("{t:>9.1} ms  {other:?}"),
+            }
+        };
+        match index_links(&lopts, &mut store, &events, &cancel) {
+            Ok(l) => Some((l, cold_peak, peak_rss())),
+            Err(e) => {
+                eprintln!("links failed: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+    let table_bytes = store.table_bytes().unwrap_or_default();
+    let link_rows: Vec<(&str, Option<i64>)> = ["edge", "edge_site", "ref_name"]
+        .iter()
+        .map(|t| {
+            let n = store
+                .raw_connection()
+                .query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get(0))
+                .ok();
+            (*t, n)
+        })
+        .collect();
     if let Some(p) = dump_path {
         let written = std::fs::File::create(&p)
             .map_err(atlas_core::AtlasError::from)
@@ -201,9 +249,80 @@ fn main() -> ExitCode {
         let share = b as f64 / summary.source_bytes.max(1) as f64 * 100.0;
         println!("text index: {b} bytes, {share:.2}% of source (text_index and text_row tables)");
     }
-    match peak_rss() {
-        Some(b) => println!("peak memory: {:.1} MiB", b as f64 / (1024.0 * 1024.0)),
-        None => println!("peak memory: not measured on this OS"),
+    let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
+    let Some((l, cold_peak, links_peak)) = link_summary else {
+        match peak_rss() {
+            Some(b) => println!("peak memory: {:.1} MiB", mib(b)),
+            None => println!("peak memory: not measured on this OS"),
+        }
+        return ExitCode::SUCCESS;
+    };
+    print!("{}", l.stats);
+    println!(
+        "links: files={} resolved_files={} stale={} written={} deleted={} references={} imports={} \
+         edges={} sites={} ref_names={} cache_hits={} cache_misses={}",
+        l.files,
+        l.files_resolved,
+        l.stale,
+        l.files_written,
+        l.deleted_files,
+        l.references,
+        l.imports,
+        l.edges,
+        l.sites,
+        l.ref_names,
+        l.cache_hits,
+        l.cache_misses
+    );
+    let pct = |n: u64| {
+        if l.references == 0 {
+            0.0
+        } else {
+            n as f64 / l.references as f64 * 100.0
+        }
+    };
+    let c = l.by_confidence;
+    println!(
+        "links references: exact {:.1}% resolved {:.1}% likely {:.1}% possible {:.1}% unresolved {:.1}% other {:.1}%",
+        pct(c[3]),
+        pct(c[2]),
+        pct(c[1]),
+        pct(c[0]),
+        pct(l.unresolved),
+        pct(l.references - c.iter().sum::<u64>() - l.unresolved)
+    );
+    println!(
+        "links seconds: read {:.2}, resolve {:.2}, write {:.2}, total {:.2}",
+        l.read_ms / 1e3,
+        l.resolve_ms / 1e3,
+        l.write_ms / 1e3,
+        l.total_ms / 1e3
+    );
+    for (t, n) in &link_rows {
+        println!("rows {t}: {}", n.map_or("?".into(), |n| n.to_string()));
+    }
+    let mut link_bytes = 0u64;
+    for (name, b) in &table_bytes {
+        if ["edge", "edge_dst", "edge_site", "ref_name", "ref_name_file"].contains(&name.as_str()) {
+            println!("bytes {name}: {b}");
+            link_bytes += b;
+        }
+    }
+    let used: u64 = table_bytes.iter().map(|(_, b)| b).sum();
+    let src = summary.source_bytes.max(1) as f64;
+    println!(
+        "index used bytes: {used} ({:.1}% of source), without link tables {} ({:.1}%)",
+        used as f64 / src * 100.0,
+        used - link_bytes.min(used),
+        (used - link_bytes.min(used)) as f64 / src * 100.0
+    );
+    match (cold_peak, links_peak) {
+        (Some(a), Some(b)) => println!(
+            "peak memory: cold index {:.1} MiB, resolve stage {:.1} MiB",
+            mib(a),
+            mib(b)
+        ),
+        _ => println!("peak memory: not measured on this OS"),
     }
     ExitCode::SUCCESS
 }
