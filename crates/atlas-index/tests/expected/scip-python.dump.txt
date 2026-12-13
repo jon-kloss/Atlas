@@ -1,6 +1,6 @@
 atlas-graph-dump 2
 meta repo_id "python"
-meta schema_version "3"
+meta schema_version "4"
 meta scip_blake3 "be377fd9e2e045ff0c669e682800983be984617721670d2935e48d846514fb71"
 meta scip_documents_used "3"
 meta scip_tool "scip-python 0.6.8"
