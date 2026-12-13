@@ -106,22 +106,6 @@ html.layout-docked body {
   background: var(--panel-opaque);
 }
 
-.rail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-5) var(--space-3);
-}
-
-.inspector {
-  padding: var(--space-6);
-}
-
-.inspector h2 {
-  margin: 0 0 var(--space-4);
-  font-size: var(--text-lg);
-}
-
 .notice {
   margin-bottom: var(--space-6);
   padding: var(--space-5);

@@ -118,6 +118,8 @@ pub struct Session {
     recent_picks: Vec<(NodeId, atlas_render::PickResult)>,
     /// Closing the window with unsaved edits (#144).
     close: close::CloseGuard,
+    /// The docked layout is in force (#128): `set_docked_sizes` applies.
+    docked: bool,
 }
 
 /// Most `hoverChanged` events a second (#131).
@@ -162,6 +164,7 @@ impl Session {
             hover_held: None,
             recent_picks: Vec::new(),
             close: close::CloseGuard::default(),
+            docked: false,
         };
         (session, handle)
     }
@@ -189,6 +192,12 @@ impl Session {
         );
         app.manage(handle);
         Ok(session)
+    }
+
+    /// Whether the docked layout is in force (#128). The shell says so once
+    /// the layout is decided; until then `set_docked_sizes` is refused.
+    pub fn set_docked_layout(&mut self, docked: bool) {
+        self.docked = docked;
     }
 
     pub fn state(&self) -> &SessionState {
@@ -513,6 +522,17 @@ impl Session {
             SessionCommand::SetMapInsets(insets) => {
                 self.state.set_insets(crate::insets::cap(insets))
             }
+            SessionCommand::SetDockedSizes { left, right } => {
+                if !self.docked {
+                    return Err(ApiError::new(
+                        ErrorCode::Refused,
+                        "the docked sizes apply in the docked layout only",
+                    ));
+                }
+                let current = self.state.snapshot().docked;
+                self.state
+                    .set_docked(crate::layout::clamp_docked(current, left, right))
+            }
             SessionCommand::OpenRepository { root, label } => {
                 if !self.accepts_open() {
                     return Err(ApiError::new(
@@ -730,6 +750,8 @@ impl Session {
                 let event = self.state.set_mode(mode);
                 self.publish(event)
             }
+            // The shell launches the editor (`open_selection_in_editor`).
+            K::OpenInEditor => false,
         }
     }
 

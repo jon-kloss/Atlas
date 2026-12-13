@@ -37,6 +37,9 @@ export function createTauriBackend(): ApiBackend {
     async setMapInsets(insets) {
       unwrap(await commands.setMapInsets(insets));
     },
+    async setDockedSizes({ left, right }) {
+      unwrap(await commands.setDockedSizes(left ?? null, right ?? null));
+    },
     async openRepository(path) {
       unwrap(await commands.openRepository(path));
     },

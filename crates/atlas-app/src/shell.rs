@@ -15,8 +15,9 @@
 //! and never before it. While it runs the map is one solid colour and the
 //! page shows one test patch; a capture of the window says whether the page
 //! composites over the map. Docked layout replaces the full-window webview
-//! with two opaque child webviews beside the map, and the map then takes
-//! native pointer and key input (decision 0009).
+//! with three opaque child webviews around the map (a top bar, the rail
+//! column and the inspector column, #128), and the map then takes native
+//! pointer and key input (decision 0009).
 //!
 //! Input in overlay layout (#12): the page's full-window input surface
 //! forwards pointer, wheel and key events to `input::InputQueue`, stamped on
@@ -52,7 +53,7 @@ use crate::input::transport::{IpcTransport, Transport, WebSocketTransport};
 use crate::input::{InputState, add_connect_src, commands, wake_main};
 use crate::input_plugin::InputPluginBuilder;
 use crate::layout::{
-    DockedRects, LAYOUT_ENV, LayoutChoice, LayoutMode, LayoutSetting, PlatformFacts,
+    DockedRects, DockedSizes, LAYOUT_ENV, LayoutChoice, LayoutMode, LayoutSetting, PlatformFacts,
     ResolvedSetting, SelfTestOutcome, decide_auto, docked_rects, forced_choice, resolve_setting,
 };
 use crate::native_input::{MapController, MapInput, frame_in_rect};
@@ -164,9 +165,13 @@ struct MainThreadState {
     overlay_script: Option<String>,
     /// The page load the script was last sent to.
     overlay_sent_for: Option<Instant>,
+    /// The docked webviews (#128): top bar, rail column, inspector column.
+    top_bar: Option<Webview<Wry>>,
     rail: Option<Webview<Wry>>,
     inspector: Option<Webview<Wry>>,
     docked: DockedRects,
+    /// The session's docked widths the rectangles were last laid out with.
+    docked_sizes: atlas_api::DockedSizes,
     input: mpsc::Receiver<MapInput>,
     controller: MapController,
     /// The user moved the camera: the orbit stops for good.
@@ -879,9 +884,11 @@ fn setup(
         overlay_loaded,
         overlay_script: None,
         overlay_sent_for: None,
+        top_bar: None,
         rail: None,
         inspector: None,
-        docked: docked_rects(size.width, size.height, scale),
+        docked: docked_rects(size.width, size.height, scale, DockedSizes::default()),
+        docked_sizes: atlas_api::DockedSizes::default(),
         input,
         controller: MapController::default(),
         user_camera: false,
@@ -1080,12 +1087,14 @@ impl MainThreadState {
     }
 
     /// Applies a decided layout: logs it, tells the page, and in docked
-    /// layout swaps the full-window webview for the two docked ones.
+    /// layout swaps the full-window webview for the three docked ones.
     fn apply_choice(&mut self, choice: &LayoutChoice) {
         self.dirty = true;
         eprintln!("{}", choice.line());
         self.phase = Phase::Decided;
         self.layout = choice.mode;
+        self.session
+            .set_docked_layout(choice.mode == LayoutMode::Docked);
         let opaque = self.options.debug_opaque_page;
         let sample = self.options.overlay_check || self.shell_frame.is_some();
         match choice.mode {
@@ -1108,10 +1117,14 @@ impl MainThreadState {
                 }
                 self.overlay_script = None;
                 self.refresh_docked_rects();
-                for region in [Region::Rail, Region::Inspector] {
+                // Child webviews are added here, on the main thread from
+                // set-up or the run loop, never from a command: `add_child`
+                // deadlocks from a synchronous command on Windows (wry 583).
+                for region in [Region::TopBar, Region::Rail, Region::Inspector] {
                     let page = PageConfig::decided(choice, region, opaque).with_theme(self.theme());
                     match self.add_docked(region, &page) {
                         Ok(webview) => match region {
+                            Region::TopBar => self.top_bar = Some(webview),
                             Region::Rail => self.rail = Some(webview),
                             _ => self.inspector = Some(webview),
                         },
@@ -1169,15 +1182,56 @@ impl MainThreadState {
 
     fn region_rect(&self, region: Region) -> crate::layout::PxRect {
         match region {
+            Region::TopBar => self.docked.top,
             Region::Rail => self.docked.rail,
             Region::Inspector => self.docked.inspector,
             Region::Full => crate::layout::PxRect {
                 x: 0,
                 y: 0,
-                width: self.docked.map.width + self.docked.rail.width + self.docked.inspector.width,
-                height: self.docked.map.height,
+                width: self.docked.top.width,
+                height: self.docked.top.height + self.docked.map.height,
             },
         }
+    }
+
+    /// Moves the docked webviews to their rectangles. Called on each resize
+    /// event and each change of the docked widths, never animated.
+    fn place_docked_webviews(&self) {
+        for (region, webview) in [
+            (Region::TopBar, &self.top_bar),
+            (Region::Rail, &self.rail),
+            (Region::Inspector, &self.inspector),
+        ] {
+            let rect = self.region_rect(region);
+            if let Some(w) = webview
+                && let Err(e) = w.set_bounds(tauri::Rect {
+                    position: tauri::PhysicalPosition::new(rect.x, rect.y).into(),
+                    size: tauri::PhysicalSize::new(rect.width.max(1), rect.height.max(1)).into(),
+                })
+            {
+                eprintln!(
+                    "atlas-app: could not place the {} webview: {e}",
+                    region.as_str()
+                );
+            }
+        }
+    }
+
+    /// The interface changed the docked widths (#128): lay the rectangles
+    /// out again, move the webviews and, until the user moved the camera,
+    /// frame the city in the new map rectangle. True when anything moved.
+    fn docked_sizes_frame(&mut self) -> bool {
+        if self.layout != LayoutMode::Docked
+            || self.session.state().snapshot().docked == self.docked_sizes
+        {
+            return false;
+        }
+        self.refresh_docked_rects();
+        self.place_docked_webviews();
+        if !self.user_camera {
+            self.reframe();
+        }
+        true
     }
 
     /// The map's size in physical pixels: the renderer's, or the size it is
@@ -1200,7 +1254,8 @@ impl MainThreadState {
     fn refresh_docked_rects(&mut self) {
         let (w, h) = self.surface_size();
         let scale = self.window.scale_factor().unwrap_or(1.0);
-        self.docked = docked_rects(w, h, scale);
+        self.docked_sizes = self.session.state().snapshot().docked;
+        self.docked = docked_rects(w, h, scale, self.docked_sizes.into());
     }
 
     /// Frames the city for the current layout (the orbit's start, or the
@@ -1338,6 +1393,7 @@ impl MainThreadState {
         if self.session.state().snapshot().insets != insets && !self.user_camera {
             self.reframe();
         }
+        self.dirty |= self.docked_sizes_frame();
         self.dirty |= self.repo_frame();
         // Navigation (#129): a flight moves the camera before drawing and
         // publishes the location. A command that moved the camera ends the
@@ -2010,24 +2066,7 @@ impl MainThreadState {
             if !self.user_camera {
                 self.reframe();
             }
-            for (region, webview) in [
-                (Region::Rail, &self.rail),
-                (Region::Inspector, &self.inspector),
-            ] {
-                let rect = self.region_rect(region);
-                if let Some(w) = webview
-                    && let Err(e) = w.set_bounds(tauri::Rect {
-                        position: tauri::PhysicalPosition::new(rect.x, rect.y).into(),
-                        size: tauri::PhysicalSize::new(rect.width.max(1), rect.height.max(1))
-                            .into(),
-                    })
-                {
-                    eprintln!(
-                        "atlas-app: could not place the {} webview: {e}",
-                        region.as_str()
-                    );
-                }
-            }
+            self.place_docked_webviews();
         }
         if let Some(report) = self.report.as_mut() {
             report.counter.resizes += 1;

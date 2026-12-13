@@ -25,6 +25,12 @@ import type {
 } from "./bindings.ts";
 import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
 
+/** What `setDockedSizes` asks for (#128): one side or both. */
+export interface DockedSizeRequest {
+  left?: number;
+  right?: number;
+}
+
 /** A command that came back with an `ApiError`. */
 export class ApiFailure extends Error {
   readonly error: ApiError;
@@ -55,6 +61,8 @@ export interface ApiBackend {
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
   setMapInsets(insets: MapInsets): Promise<void>;
+  /** The docked columns' widths (#128); a side left out keeps its width. */
+  setDockedSizes(sizes: DockedSizeRequest): Promise<void>;
   // Repository commands (#125). Progress arrives as `repoChanged` and
   // `indexChanged` events.
   /** Opens a folder; `refused` for anything else or while one is open. */

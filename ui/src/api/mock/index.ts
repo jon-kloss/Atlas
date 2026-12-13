@@ -286,6 +286,16 @@ export function createMockBackend(
     async setTheme(theme) {
       await change("theme", theme, { type: "themeChanged", theme });
     },
+    async setDockedSizes({ left, right }) {
+      // Clamped as Rust clamps (crates/atlas-app/src/layout.rs). The mock
+      // does not know the layout, so it never refuses.
+      const now = current().docked;
+      const docked = {
+        left: left == null ? now.left : Math.min(552, Math.max(72, Math.round(left))),
+        right: right == null ? now.right : right <= 0 ? 0 : Math.min(1600, Math.max(320, Math.round(right))),
+      };
+      await change("docked", docked, { type: "dockedSizesChanged", docked });
+    },
     async setMapInsets(insets) {
       // Unlike Rust, no event: the page sends its insets on every start, and
       // an event would shift the `seq` the scenarios and their specs script

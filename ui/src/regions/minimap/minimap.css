@@ -81,10 +81,3 @@
   white-space: nowrap;
 }
 
-/* Docked layout: the bottom of the right column, with its own edge. */
-.inspector-minimap {
-  margin-top: var(--space-6);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--panel);
-}

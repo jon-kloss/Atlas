@@ -317,12 +317,22 @@ fn assume(facts: &PlatformFacts) -> (LayoutMode, String) {
     }
 }
 
-/// Logical (CSS) pixel widths of the docked panels. The inspector width is
+/// Logical (CSS) pixel sizes of the docked panels. The inspector width is
 /// the SDD's 420 px (17.1).
 pub const RAIL_WIDTH: f64 = 72.0;
 pub const INSPECTOR_WIDTH: f64 = 420.0;
+/// The docked top bar (identity bar and hover readout, #128).
+pub const TOP_BAR_HEIGHT: f64 = 48.0;
 /// The narrowest map the docked layout keeps before it narrows the panels.
 pub const MIN_MAP_WIDTH: f64 = 240.0;
+/// The shortest map the docked layout keeps before it shortens the top bar.
+pub const MIN_MAP_HEIGHT: f64 = 120.0;
+/// The bounds the session keeps the wanted docked widths in, logical
+/// pixels. Zero on the right is a collapsed inspector. The window decides
+/// the rest ([`docked_rects`]).
+pub const MAX_LEFT_WIDTH: u32 = 552;
+pub const MIN_RIGHT_WIDTH: u32 = 320;
+pub const MAX_RIGHT_WIDTH: u32 = 1600;
 
 /// A rectangle in physical pixels, origin top left of the window's client
 /// area.
@@ -357,51 +367,110 @@ impl PxRect {
     }
 }
 
-/// The three docked regions (SDD 17.1): tool rail left, inspector right, map
-/// between them, all full height.
+/// The wanted widths of the two docked columns in logical pixels (#128):
+/// the rail column (wider while a tool panel is open) and the inspector
+/// column (zero when collapsed). [`docked_rects`] gives way when the window
+/// is too narrow for them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DockedSizes {
+    pub left: f64,
+    pub right: f64,
+}
+
+impl Default for DockedSizes {
+    fn default() -> Self {
+        Self {
+            left: RAIL_WIDTH,
+            right: INSPECTOR_WIDTH,
+        }
+    }
+}
+
+impl From<atlas_api::DockedSizes> for DockedSizes {
+    fn from(s: atlas_api::DockedSizes) -> Self {
+        Self {
+            left: f64::from(s.left),
+            right: f64::from(s.right),
+        }
+    }
+}
+
+/// Keeps wanted docked widths inside the session's bounds: the left column
+/// at least the rail, the right one collapsed or at least the inspector's
+/// minimum. A field left out keeps `current`.
+#[must_use]
+pub fn clamp_docked(
+    current: atlas_api::DockedSizes,
+    left: Option<u32>,
+    right: Option<u32>,
+) -> atlas_api::DockedSizes {
+    atlas_api::DockedSizes {
+        left: left.map_or(current.left, |l| l.clamp(RAIL_WIDTH as u32, MAX_LEFT_WIDTH)),
+        right: right.map_or(current.right, |r| {
+            if r == 0 {
+                0
+            } else {
+                r.clamp(MIN_RIGHT_WIDTH, MAX_RIGHT_WIDTH)
+            }
+        }),
+    }
+}
+
+/// The four docked regions (SDD 17.1, 18.8): a top bar across the window,
+/// and below it the rail column left, the inspector column right and the
+/// map between them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DockedRects {
+    pub top: PxRect,
     pub rail: PxRect,
     pub map: PxRect,
     pub inspector: PxRect,
 }
 
 /// Splits a client area of `width` by `height` physical pixels at `scale`
-/// (physical per logical pixel). When the window is too narrow for both
-/// panels and [`MIN_MAP_WIDTH`], the inspector gives way first, then the
-/// rail. The three rectangles always tile the width exactly.
+/// (physical per logical pixel). The top bar spans the width; the columns
+/// start below it. When the window is too short for the bar and
+/// [`MIN_MAP_HEIGHT`] the bar gives way. When it is too narrow for both
+/// columns and [`MIN_MAP_WIDTH`], the inspector gives way first, then the
+/// rail. The rectangles always tile the window exactly.
 #[must_use]
-pub fn docked_rects(width: u32, height: u32, scale: f64) -> DockedRects {
+pub fn docked_rects(width: u32, height: u32, scale: f64, sizes: DockedSizes) -> DockedRects {
     let scale = if scale.is_finite() && scale > 0.0 {
         scale
     } else {
         1.0
     };
-    let px = |logical: f64| (logical * scale).round().max(0.0) as u32;
+    let px = |logical: f64| {
+        if logical.is_finite() {
+            (logical * scale).round().clamp(0.0, f64::from(u32::MAX)) as u32
+        } else {
+            0
+        }
+    };
+    let min_map_h = px(MIN_MAP_HEIGHT).min(height);
+    let top_h = px(TOP_BAR_HEIGHT).min(height - min_map_h);
+    let column_h = height - top_h;
     let min_map = px(MIN_MAP_WIDTH).min(width);
     let spare = width - min_map;
-    let rail_w = px(RAIL_WIDTH).min(spare);
-    let inspector_w = px(INSPECTOR_WIDTH).min(spare - rail_w);
+    let rail_w = px(sizes.left).min(spare);
+    let inspector_w = px(sizes.right).min(spare - rail_w);
     let map_w = width - rail_w - inspector_w;
+    let column = |x: u32, width: u32| PxRect {
+        x,
+        y: top_h,
+        width,
+        height: column_h,
+    };
     DockedRects {
-        rail: PxRect {
+        top: PxRect {
             x: 0,
             y: 0,
-            width: rail_w,
-            height,
+            width,
+            height: top_h,
         },
-        map: PxRect {
-            x: rail_w,
-            y: 0,
-            width: map_w,
-            height,
-        },
-        inspector: PxRect {
-            x: rail_w + map_w,
-            y: 0,
-            width: inspector_w,
-            height,
-        },
+        rail: column(0, rail_w),
+        map: column(rail_w, map_w),
+        inspector: column(rail_w + map_w, inspector_w),
     }
 }
 
@@ -583,16 +652,33 @@ mod tests {
         );
     }
 
+    /// The tool panel beside the rail in the docked left column; the page
+    /// asks for 72 + 280 while a tool is open (`ui/src/regions/docked`).
+    const TOOL_PANEL_WIDTH: f64 = 280.0;
+
+    fn rects(w: u32, h: u32, scale: f64) -> DockedRects {
+        docked_rects(w, h, scale, DockedSizes::default())
+    }
+
     #[test]
     fn docked_rects_tile_the_window() {
-        let r = docked_rects(2560, 1600, 2.0);
+        let r = rects(2560, 1600, 2.0);
+        assert_eq!(
+            r.top,
+            PxRect {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 96
+            }
+        );
         assert_eq!(
             r.rail,
             PxRect {
                 x: 0,
-                y: 0,
+                y: 96,
                 width: 144,
-                height: 1600
+                height: 1504
             }
         );
         assert_eq!(r.inspector.width, 840);
@@ -600,30 +686,149 @@ mod tests {
         assert_eq!(r.map.width, 2560 - 144 - 840);
         assert_eq!(r.inspector.x, r.map.x + r.map.width);
         assert_eq!(r.inspector.x + r.inspector.width, 2560);
-        assert!(r.map.contains(1000.0, 10.0));
-        assert!(!r.map.contains(100.0, 10.0));
-        assert!(!r.map.contains(2559.0, 10.0));
+        assert!(r.map.contains(1000.0, 100.0));
+        assert!(!r.map.contains(1000.0, 10.0), "the top bar is not the map");
+        assert!(!r.map.contains(100.0, 100.0));
+        assert!(!r.map.contains(2559.0, 100.0));
+    }
+
+    /// Every rectangle tiles the window: the bar across the top, the three
+    /// columns side by side below it, nothing overlapping or left over.
+    fn assert_tiles(r: &DockedRects, w: u32, h: u32, what: &str) {
+        assert_eq!((r.top.x, r.top.y, r.top.width), (0, 0, w), "{what}");
+        for c in [r.rail, r.map, r.inspector] {
+            assert_eq!(c.y, r.top.height, "{what}");
+            assert_eq!(c.height + r.top.height, h, "{what}");
+        }
+        assert_eq!(r.rail.x, 0, "{what}");
+        assert_eq!(r.map.x, r.rail.width, "{what}");
+        assert_eq!(r.inspector.x, r.map.x + r.map.width, "{what}");
+        assert_eq!(r.inspector.x + r.inspector.width, w, "{what}");
+    }
+
+    #[test]
+    fn docked_rects_tile_common_windows_at_common_scales() {
+        let panel_open = DockedSizes {
+            left: RAIL_WIDTH + TOOL_PANEL_WIDTH,
+            right: INSPECTOR_WIDTH,
+        };
+        let collapsed = DockedSizes {
+            left: RAIL_WIDTH,
+            right: 0.0,
+        };
+        let wide = DockedSizes {
+            left: f64::from(MAX_LEFT_WIDTH),
+            right: f64::from(MAX_RIGHT_WIDTH),
+        };
+        for (lw, lh) in [(1024, 640), (1280, 800), (2560, 1440)] {
+            for scale in [1.0, 1.5, 2.0] {
+                let (w, h) = (
+                    (f64::from(lw) * scale) as u32,
+                    (f64::from(lh) * scale) as u32,
+                );
+                for sizes in [DockedSizes::default(), panel_open, collapsed, wide] {
+                    let r = docked_rects(w, h, scale, sizes);
+                    let what = format!("{lw}x{lh} at {scale} with {sizes:?}");
+                    assert_tiles(&r, w, h, &what);
+                    assert_eq!(
+                        r.top.height,
+                        (TOP_BAR_HEIGHT * scale).round() as u32,
+                        "{what}"
+                    );
+                    // The map keeps its 240 logical px even at the minimum
+                    // window with every panel as wide as it can ask.
+                    assert!(
+                        f64::from(r.map.width) >= (MIN_MAP_WIDTH * scale).round(),
+                        "{what}"
+                    );
+                }
+                // At these sizes nothing has to give way for the defaults.
+                let r = rects(w, h, scale);
+                assert_eq!(r.rail.width, (RAIL_WIDTH * scale).round() as u32);
+                assert_eq!(r.inspector.width, (INSPECTOR_WIDTH * scale).round() as u32);
+                let r = docked_rects(w, h, scale, collapsed);
+                assert_eq!(r.inspector.width, 0);
+                assert_eq!(r.map.width, w - r.rail.width);
+            }
+        }
+        // The minimum window with a tool panel open keeps both columns.
+        let r = docked_rects(1024, 640, 1.0, panel_open);
+        assert_eq!(
+            (r.rail.width, r.map.width, r.inspector.width),
+            (352, 252, 420)
+        );
     }
 
     #[test]
     fn narrow_windows_shrink_the_inspector_then_the_rail() {
         // 72 + 240 + 100 logical: the inspector keeps 100.
-        let r = docked_rects(412, 600, 1.0);
+        let r = rects(412, 600, 1.0);
         assert_eq!(
             (r.rail.width, r.map.width, r.inspector.width),
             (72, 240, 100)
         );
-        let r = docked_rects(280, 600, 1.0);
+        let r = rects(280, 600, 1.0);
         assert_eq!((r.rail.width, r.map.width, r.inspector.width), (40, 240, 0));
-        let r = docked_rects(100, 600, 1.0);
+        let r = rects(100, 600, 1.0);
         assert_eq!((r.rail.width, r.map.width, r.inspector.width), (0, 100, 0));
-        let r = docked_rects(0, 0, 1.0);
+        let r = rects(0, 0, 1.0);
         assert!(r.map.is_empty());
         for w in [0, 1, 239, 240, 311, 312, 731, 732, 733, 1280, 5120] {
             for s in [1.0, 1.25, 1.5, 2.0, 0.0, f64::NAN] {
-                let r = docked_rects(w, 10, s);
+                let r = rects(w, 10, s);
                 assert_eq!(r.rail.width + r.map.width + r.inspector.width, w, "{w} {s}");
             }
         }
+    }
+
+    #[test]
+    fn short_windows_shrink_the_top_bar() {
+        // 48 + 120: the bar keeps its height.
+        assert_eq!(rects(800, 168, 1.0).top.height, 48);
+        let r = rects(800, 150, 1.0);
+        assert_eq!((r.top.height, r.map.height), (30, 120));
+        let r = rects(800, 100, 1.0);
+        assert_eq!((r.top.height, r.map.height), (0, 100));
+        for h in [0, 1, 119, 120, 167, 168, 640, 1440] {
+            for s in [1.0, 1.5, 2.0, f64::INFINITY] {
+                let r = rects(800, h, s);
+                assert_tiles(&r, 800, h, &format!("{h} {s}"));
+            }
+        }
+    }
+
+    #[test]
+    fn odd_wanted_sizes_never_break_the_tiling() {
+        for sizes in [
+            DockedSizes {
+                left: -5.0,
+                right: f64::NAN,
+            },
+            DockedSizes {
+                left: f64::INFINITY,
+                right: 1e30,
+            },
+        ] {
+            let r = docked_rects(1280, 800, 1.0, sizes);
+            assert_tiles(&r, 1280, 800, &format!("{sizes:?}"));
+            assert!(r.map.width >= 240);
+        }
+    }
+
+    #[test]
+    fn wanted_sizes_are_clamped_and_kept_per_side() {
+        let start = atlas_api::DockedSizes::default();
+        assert_eq!((start.left, start.right), (72, 420));
+        assert_eq!(f64::from(start.left), RAIL_WIDTH);
+        assert_eq!(f64::from(start.right), INSPECTOR_WIDTH);
+        let s = clamp_docked(start, Some(352), None);
+        assert_eq!((s.left, s.right), (352, 420));
+        let s = clamp_docked(s, None, Some(0));
+        assert_eq!((s.left, s.right), (352, 0), "zero collapses");
+        let s = clamp_docked(s, Some(10), Some(100));
+        assert_eq!((s.left, s.right), (72, MIN_RIGHT_WIDTH));
+        let s = clamp_docked(s, Some(u32::MAX), Some(u32::MAX));
+        assert_eq!((s.left, s.right), (MAX_LEFT_WIDTH, MAX_RIGHT_WIDTH));
+        assert_eq!(clamp_docked(s, None, None), s);
     }
 }

@@ -53,6 +53,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, lowPower: e.lowPower };
     case "insetsChanged":
       return { ...s, insets: e.insets };
+    case "dockedSizesChanged":
+      return { ...s, docked: e.docked };
     case "filesChanged":
       return { ...s, changedFiles: e.changedFiles };
     case "layoutChanged":
@@ -101,6 +103,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   theme: "night",
   lowPower: false,
   insets: { left: 0, top: 0, right: 0, bottom: 0 },
+  docked: { left: 72, right: 420 },
   changedFiles: { generation: 0, nodes: [], more: false },
   layoutGeneration: 0,
   liveUpdates: { on: false, reason: null },

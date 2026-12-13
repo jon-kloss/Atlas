@@ -125,6 +125,10 @@ impl MainThreadState {
     fn key_frame(&mut self, now: f64) -> bool {
         let mut changed = false;
         for pressed in std::mem::take(&mut self.pointer.keys) {
+            if let Pressed::Key(KeyAction::OpenInEditor) = pressed {
+                self.open_selection_in_editor();
+                continue;
+            }
             let before = self.camera;
             changed |= self.with_nav(|s, ctx| match pressed {
                 Pressed::Step(k) => s.history_step(k, ctx),
@@ -145,6 +149,55 @@ impl MainThreadState {
         self.controller
             .set_map_focus(self.session.focused().is_some());
         changed
+    }
+
+    /// Ctrl+Enter or Cmd+Enter while the map has the native key focus
+    /// (docked layout, #146, #128): opens the selected file or symbol as the
+    /// page's key does, on a thread of its own so the frame never waits for
+    /// the launch. A failure is logged; the status area does not hear of it.
+    fn open_selection_in_editor(&self) {
+        use tauri::Manager;
+        let Some(node) = self.session.state().snapshot().selection.clone() else {
+            return;
+        };
+        if !matches!(
+            node.kind,
+            atlas_api::NodeKind::File | atlas_api::NodeKind::Symbol
+        ) {
+            return;
+        }
+        let app = self.window.app_handle();
+        let launcher = app
+            .try_state::<crate::editor::SharedLauncher>()
+            .map_or_else(crate::editor::system_launcher, |l| l.inner().clone());
+        let opened = node.id.parse().and_then(|id| {
+            let paths = crate::api::node_paths(app)?;
+            Ok((id, paths))
+        });
+        let (id, paths) = match opened {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("atlas-app: could not open in the editor: {}", e.message);
+                return;
+            }
+        };
+        let spawned = std::thread::Builder::new()
+            .name("atlas-open-editor".into())
+            .spawn(move || {
+                if let Err(e) = crate::editor::open_in_editor(
+                    paths.as_ref(),
+                    launcher.as_ref(),
+                    crate::editor::selected(),
+                    id,
+                    None,
+                    None,
+                ) {
+                    eprintln!("atlas-app: could not open in the editor: {}", e.message);
+                }
+            });
+        if let Err(e) = spawned {
+            eprintln!("atlas-app: could not open in the editor: {e}");
+        }
     }
 
     /// Tilt follows zoom (#133): the controller and navigation get the
