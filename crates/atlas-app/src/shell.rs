@@ -1091,6 +1091,7 @@ impl MainThreadState {
     fn apply_choice(&mut self, choice: &LayoutChoice) {
         self.dirty = true;
         eprintln!("{}", choice.line());
+        crate::layout_report::save(choice);
         self.phase = Phase::Decided;
         self.layout = choice.mode;
         self.session

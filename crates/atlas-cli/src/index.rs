@@ -32,7 +32,7 @@ fn failed(msg: &str) -> ExitCode {
 }
 
 /// Size of the index file and its sidecars.
-fn index_bytes(index: &Path) -> u64 {
+pub(crate) fn index_bytes(index: &Path) -> u64 {
     ["", "-wal", "-shm"]
         .iter()
         .map(|suffix| {

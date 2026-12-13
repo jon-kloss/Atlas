@@ -332,10 +332,13 @@ dependencies = [
 name = "atlas-cli"
 version = "0.0.0"
 dependencies = [
+ "atlas-bridge",
+ "atlas-core",
  "atlas-git",
  "atlas-graph",
  "atlas-index",
  "atlas-parse",
+ "atlas-render",
  "clap",
  "rusqlite",
  "serde_json",

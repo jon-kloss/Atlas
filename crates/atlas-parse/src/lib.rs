@@ -25,7 +25,8 @@ pub use driver::{
 };
 pub use extract::extract_file;
 pub use lang::{
-    EXTRACT_FORMAT, LangSpec, Queries, RawImport, RefMatch, RefState, ScopeName, language,
+    EXTRACT_FORMAT, GRAMMAR_VERSIONS, LangSpec, Queries, RawImport, RefMatch, RefState, ScopeName,
+    language,
 };
 pub use lines::{
     LineCounts, VERY_LARGE_LINES, count_lines, count_lines_plain, count_lines_unparsed,
