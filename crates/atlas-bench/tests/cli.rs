@@ -773,3 +773,26 @@ fn accuracy_refuses_bad_inputs_with_the_cause() {
         .unwrap();
     assert!(stderr(&o).contains("accuracy needs --scip"));
 }
+
+/// #389: a closed stderr pipe ends the run quietly, with no panic and a failing exit code.
+#[cfg(unix)]
+#[test]
+fn closed_stderr_does_not_panic() {
+    use std::process::Stdio;
+    let out = temp_dir("closed-stderr");
+    // An unknown suite fails after printing its error to stderr.
+    let mut child = bin()
+        .args(["no-such-suite", "--host-label", "test", "--out"])
+        .arg(&out)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    let res = child.wait_with_output().unwrap();
+    let so = String::from_utf8_lossy(&res.stdout);
+    assert!(!so.contains("panicked"), "{so}");
+    assert!(!res.status.success());
+    assert_ne!(res.status.code(), Some(101));
+    let _ = std::fs::remove_dir_all(&out);
+}
