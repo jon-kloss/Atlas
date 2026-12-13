@@ -25,8 +25,8 @@
 }
 
 .first-panel.is-compact {
-  top: auto;
-  bottom: calc(var(--space-8) * 2);
+  /* Under the identity bar, clear of the minimap corner. */
+  top: 88px;
   transform: translateX(-50%);
   width: min(420px, calc(100vw - 2 * var(--space-6)));
   padding: var(--space-5);
