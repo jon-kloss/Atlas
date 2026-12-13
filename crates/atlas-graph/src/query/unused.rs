@@ -4,13 +4,15 @@
 //! in M3, so the result is **provisional**. Until then these stand-ins
 //! apply, and every caller prints the result as provisional.
 //!
-//! **Files.** A live source file (file kind `Source`) is *unused* when no
+//! **Files.** A live source file (file kind `Source`, a language Atlas
+//! parses) is *unused* when no
 //! other file has a dependency edge into it at `Likely` or better, and
 //! *possibly unused* when only `Possible` edges point at it. Exempt:
 //! test, generated, vendored, minified and unparsed files; files flagged
 //! `ENTRY_POINT`; files with an exported symbol (SDD 5.2 public surface; the
 //! caller says which); and files by entry-point name: `lib.rs`, `main.rs`,
-//! `build.rs`, anything under `src/bin/`, `__init__.py` and `__main__.py`.
+//! `build.rs`, anything under `src/bin/`, `examples/`, `benches/` or
+//! `fuzz_targets/`, `__init__.py` and `__main__.py`.
 //! Package `exports` and `main` targets need the manifests and are not read
 //! here.
 //!
@@ -19,13 +21,16 @@
 //! `Likely` or better, possibly unused when only `Possible` ones do. A call
 //! from a sibling in the same file counts; a self edge does not. Exempt:
 //! exported and test symbols, entry points, symbols in test, generated or
-//! vendored files, symbols named `main`, dunder names (`__init__`), and
-//! methods whose enclosing symbol is on either end of an `Inherits` edge
+//! vendored files, symbols named `main`, dunder names (`__init__`), Rust trait
+//! implementation methods (named `<T as Trait>::m`, called through the
+//! trait), and methods whose enclosing symbol is on either end of an `Inherits` edge
 //! (overrides and implementations are called through the base).
 
 use std::collections::HashSet;
 
-use atlas_core::{Confidence, EdgeKind, FileKind, NodeFlags, NodeId, NodeKind, Result, SymbolKind};
+use atlas_core::{
+    Confidence, EdgeKind, FileKind, Lang, NodeFlags, NodeId, NodeKind, Result, SymbolKind,
+};
 
 use crate::db_err;
 use crate::memory::{Graph, Ix};
@@ -69,7 +74,21 @@ pub fn is_entry_path(path: &[u8]) -> bool {
     ) {
         return true;
     }
-    path.starts_with(b"src/bin/") || path.windows(9).any(|w| w == b"/src/bin/")
+    // Cargo's own entry points: the binaries, examples, benchmarks and fuzz
+    // targets are started by `cargo`, not called from other files.
+    [
+        &b"src/bin/"[..],
+        b"examples/",
+        b"benches/",
+        b"fuzz_targets/",
+    ]
+    .iter()
+    .any(|d| {
+        path.starts_with(d)
+            || path
+                .windows(d.len() + 1)
+                .any(|w| w[0] == b'/' && &w[1..] == *d)
+    })
 }
 
 /// The files that look unused, by ascending index. `exported(f)` says
@@ -83,6 +102,7 @@ pub fn unused_files(g: &Graph, exported: impl Fn(Ix) -> bool) -> Vec<(Ix, Unused
             continue;
         }
         if g.subkind(n).file_kind(NodeKind::File) != Some(FileKind::Source)
+            || g.lang(n) == Lang::Other
             || g.flags(n).bits() & EXEMPT.bits() != 0
             || is_entry_path(g.path(n))
             || exported(n)
@@ -142,7 +162,7 @@ impl Store {
              JOIN node f ON f.id = n.file \
              LEFT JOIN edge e ON e.dst = n.id AND e.src != n.id AND e.kind IN ({kinds}) \
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
-               AND n.name NOT IN ('main') \
+               AND n.name NOT IN ('main') AND n.name NOT LIKE '<% as %>::%' \
                AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\') \
                AND NOT (n.subkind = {method} AND EXISTS ( \
                     SELECT 1 FROM edge i WHERE i.kind = {inherits} \
@@ -213,6 +233,14 @@ mod tests {
             assert!(is_entry_path(p.as_bytes()), "{p}");
         }
         assert!(!is_entry_path(b"src/binary.rs") && !is_entry_path(b"src/util.rs"));
+        assert!(!is_entry_path(b"src/myexamples/e.rs"));
+    }
+
+    /// `hand::build` gives every node the language `Other`: make files Rust.
+    fn rust(g: &mut Graph) {
+        for n in 0..g.structure_len() {
+            g.s.lang[n] = Lang::Rust;
+        }
     }
 
     #[test]
@@ -235,7 +263,8 @@ mod tests {
             (5, 5, Calls, Exact),
             (4, 6, Tests, Exact),
         ];
-        let (g, ix) = build(&nodes, &edges);
+        let (mut g, ix) = build(&nodes, &edges);
+        rust(&mut g);
         let got: Vec<(Ix, UnusedLevel)> = unused_files(&g, |_| false);
         let want = |l: usize, lv| (ix[l], lv);
         let mut expect = vec![
@@ -258,7 +287,7 @@ mod tests {
             (File, Some(0)),
         ];
         let (mut g, ix) = build(&nodes, &[]);
-        // 1 exported, 2 test, 3 config file.
+        // 1 exported, 2 test, 3 config file; 4 a file of no known language.
         g.s.flags[ix[2] as usize] = NodeFlags::TEST;
         g.s.subkind[ix[3] as usize] = Subkind(FileKind::Config.value().into());
         let got = unused_files(&g, |f| f == ix[1]);
@@ -334,6 +363,8 @@ mod tests {
         m23.parent = Some(NodeId(22));
         nodes.push(m23);
         nodes.push(row(24, Symbol, c, "Base", NodeFlags::EXPORTED));
+        // 25 a Rust trait implementation method, called through the trait.
+        nodes.push(row(25, Symbol, m, "<K as Base>::run", none));
         // A symbol in a test file is exempt.
         nodes.push(row(2, File, 1, "t.rs", NodeFlags::TEST));
         let mut s30 = row(30, Symbol, f, "in_test_file", none);
