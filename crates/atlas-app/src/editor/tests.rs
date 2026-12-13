@@ -135,6 +135,14 @@ fn the_cursor_position_from_the_code_tab_is_used() {
 }
 
 #[test]
+fn a_symbol_ignores_the_code_panel_cursor() {
+    let r = repo();
+    let l = RecordingLauncher::default();
+    open(&r, &l, "vscode", 10, Some(200), Some(9)).unwrap();
+    assert!(url(&l).ends_with("/a%20b.rs:7:1"), "{}", url(&l));
+}
+
+#[test]
 fn zed_gets_the_zed_command() {
     let r = repo();
     let l = RecordingLauncher::default();

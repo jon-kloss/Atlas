@@ -326,7 +326,10 @@ impl Options {
         }
         let mut options = Self::parse(text)?;
         // The editor choice is process-wide: the flag, else ATLAS_EDITOR.
-        let env = std::env::var(crate::editor::EDITOR_ENV).ok();
+        // Bench runs open no editor, so a stray ATLAS_EDITOR does not stop them.
+        let env = std::env::var(crate::editor::EDITOR_ENV)
+            .ok()
+            .filter(|_| options.bench.is_none());
         let id = crate::editor::resolve_id(options.editor.as_deref(), env.as_deref())?;
         crate::editor::set_selected(id);
         if let Some(path) = raw {

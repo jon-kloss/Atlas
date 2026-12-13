@@ -11,12 +11,18 @@ import { currentCursor, isOpenKey, openNode, canOpenInEditor } from "./openInEdi
 export function OpenInEditorKey() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!isOpenKey(e)) return;
+      if (!isOpenKey(e) || e.defaultPrevented) return;
+      // Typing fields keep their own Ctrl+Enter, unless the code panel's
+      // cursor is registered (#143): then the chord means "open here".
+      const t = e.target as HTMLElement | null;
+      const typing = t?.closest?.("input, textarea, select, [contenteditable]") != null;
+      const place = currentCursor();
+      if (typing && place == null) return;
       const node = atlasStore.getState().mirror?.selection ?? null;
       if (!canOpenInEditor(node)) return;
       e.preventDefault();
       e.stopPropagation();
-      void openNode(api, node, currentCursor());
+      void openNode(api, node, place);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);

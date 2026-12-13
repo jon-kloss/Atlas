@@ -156,8 +156,14 @@ pub fn locate(
     let resolved = resolve(paths, file)?;
     Ok(Place {
         path: plain(resolved.path),
-        line: line.or(symbol_line).unwrap_or(1).max(1),
-        column: column.unwrap_or(1).max(1),
+        // A symbol opens at its own first line; the code panel's cursor
+        // belongs to whatever file it shows, so it applies to files only.
+        line: symbol_line.or(line).unwrap_or(1).max(1),
+        column: if symbol_line.is_some() {
+            1
+        } else {
+            column.unwrap_or(1).max(1)
+        },
     })
 }
 
