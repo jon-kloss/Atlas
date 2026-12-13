@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 shapes_lib = { path = "../core-lib", package = "core-lib" }
 serde = "1"
+tools = { path = "../tools" }
 
 [dev-dependencies]
 core-lib = { workspace = true }

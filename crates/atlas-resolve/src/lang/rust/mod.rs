@@ -187,10 +187,13 @@ fn fits(r: RefKind, k: SymbolKind) -> bool {
 fn strip_generics(q: &str) -> String {
     let mut out = String::with_capacity(q.len());
     let mut depth = 0u32;
+    let mut prev = ' ';
     for c in q.chars() {
+        let arrow = prev == '-';
+        prev = c;
         match c {
             '<' => depth += 1,
-            '>' if depth > 0 => depth -= 1,
+            '>' if depth > 0 && !arrow => depth -= 1,
             _ if depth == 0 => out.push(c),
             _ => {}
         }
@@ -444,6 +447,7 @@ mod tests {
         assert!(!is_path("Vec::<u8>"));
         assert_eq!(strip_generics("Vec::<u8>"), "Vec");
         assert_eq!(strip_generics("a::B::<C<D>>::e"), "a::B::e");
+        assert_eq!(strip_generics("Foo::<fn() -> u8>"), "Foo");
     }
 
     #[test]

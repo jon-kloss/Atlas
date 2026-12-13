@@ -50,10 +50,17 @@ pub(crate) struct Package {
     /// Whether the manifest was read. Without it, every workspace library
     /// is a dependency (conventions only).
     pub read: bool,
-    deps: Vec<(String, Option<String>)>,
-    dev_deps: Vec<(String, Option<String>)>,
-    build_deps: Vec<(String, Option<String>)>,
+    /// Edition 2015 (the manifest gives none, or "2015"): paths may start
+    /// at the crate root.
+    pub edition_2015: bool,
+    deps: Vec<Dep>,
+    dev_deps: Vec<Dep>,
+    build_deps: Vec<Dep>,
 }
+
+/// One dependency entry: the table key (underscored), the folder of a
+/// path dependency, and whether `package =` renames it.
+type Dep = (String, Option<String>, bool);
 
 /// Every crate of the workspace and their extern preludes.
 #[derive(Debug, Default)]
@@ -62,6 +69,10 @@ pub(crate) struct Crates {
     pub crates: Vec<Crate>,
     /// Per crate: local name to target, sorted.
     pub externs: Vec<BTreeMap<String, Extern>>,
+    /// Per file of the repository, the package holding it (innermost).
+    pub file_pkg: Vec<Option<usize>>,
+    /// Per package, its Rust files.
+    pub files: Vec<Vec<FileIdx>>,
 }
 
 /// `-` to `_`, as Cargo makes crate names.
@@ -112,28 +123,30 @@ fn read_deps(
     t: Option<&toml::Value>,
     dir: &str,
     ws: Option<&(String, toml::Table)>,
-    out: &mut Vec<(String, Option<String>)>,
+    out: &mut Vec<Dep>,
 ) {
     let Some(t) = t.and_then(toml::Value::as_table) else {
         return;
     };
     for (key, v) in t {
         let mut path = None;
+        let mut renamed = false;
         if let Some(v) = v.as_table() {
+            renamed = v.contains_key("package");
             if let Some(p) = v.get("path").and_then(toml::Value::as_str) {
                 path = join(dir, p);
             } else if v.get("workspace").and_then(toml::Value::as_bool) == Some(true)
                 && let Some((ws_dir, deps)) = ws
-                && let Some(p) = deps
-                    .get(key)
-                    .and_then(toml::Value::as_table)
-                    .and_then(|d| d.get("path"))
-                    .and_then(toml::Value::as_str)
+                && let Some(d) = deps.get(key).and_then(toml::Value::as_table)
             {
-                path = join(ws_dir, p);
+                renamed |= d.contains_key("package");
+                path = d
+                    .get("path")
+                    .and_then(toml::Value::as_str)
+                    .and_then(|p| join(ws_dir, p));
             }
         }
-        out.push((crate_name(key), path));
+        out.push((crate_name(key), path, renamed));
     }
 }
 
@@ -225,6 +238,11 @@ pub(crate) fn discover(repo: &Repo, manifests: &Manifests) -> Crates {
             dir: dir.clone(),
             name: crate_name(name),
             read: true,
+            // Cargo's default edition is 2015; an inherited one is newer.
+            edition_2015: m
+                .get("package")
+                .and_then(|p| p.get("edition"))
+                .is_none_or(|e| e.as_str() == Some("2015")),
             deps: Vec::new(),
             dev_deps: Vec::new(),
             build_deps: Vec::new(),
@@ -246,6 +264,7 @@ pub(crate) fn discover(repo: &Repo, manifests: &Manifests) -> Crates {
             dir: dir.to_owned(),
             name: crate_name(u.name),
             read: false,
+            edition_2015: false,
             deps: Vec::new(),
             dev_deps: Vec::new(),
             build_deps: Vec::new(),
@@ -267,6 +286,7 @@ pub(crate) fn discover(repo: &Repo, manifests: &Manifests) -> Crates {
 
     // Rust files by package (innermost package folder holding them).
     let mut files_of: Vec<Vec<(FileIdx, String)>> = vec![Vec::new(); c.packages.len()];
+    c.file_pkg = vec![None; repo.files().len()];
     for (i, f) in repo.files().iter().enumerate() {
         if f.lang != Lang::Rust {
             continue;
@@ -277,6 +297,7 @@ pub(crate) fn discover(repo: &Repo, manifests: &Manifests) -> Crates {
             if let Some(&k) = by_dir.get(d) {
                 if let Some(rel) = under(d, p) {
                     files_of[k].push((i as FileIdx, rel));
+                    c.file_pkg[i] = Some(k);
                 }
                 break;
             }
@@ -422,7 +443,7 @@ pub(crate) fn discover(repo: &Repo, manifests: &Manifests) -> Crates {
                 }
             }
         }
-        let mut lists: Vec<&Vec<(String, Option<String>)>> = Vec::new();
+        let mut lists: Vec<&Vec<Dep>> = Vec::new();
         // Every `cfg` branch is indexed (SDD 21), `cfg(test)` code of a
         // library included: development dependencies are visible to all
         // crates but the build script.
@@ -434,8 +455,15 @@ pub(crate) fn discover(repo: &Repo, manifests: &Manifests) -> Crates {
             }
         }
         for list in lists {
-            for (name, path) in list {
-                ex.insert(name.clone(), target(path));
+            for (key, path, renamed) in list {
+                let t = target(path);
+                // Without `package =`, the crate is named by its library
+                // (`[lib] name`), not the table key.
+                let name = match t {
+                    Extern::Crate(l) if !renamed => c.crates[l].name.clone(),
+                    _ => key.clone(),
+                };
+                ex.insert(name, t);
             }
         }
         if k.kind != CrateKind::Lib
@@ -446,6 +474,10 @@ pub(crate) fn discover(repo: &Repo, manifests: &Manifests) -> Crates {
         }
         c.externs.push(ex);
     }
+    c.files = files_of
+        .into_iter()
+        .map(|v| v.into_iter().map(|(f, _)| f).collect())
+        .collect();
     c
 }
 
@@ -481,6 +513,7 @@ mod tests {
             dir: "crates/app".into(),
             name: "app".into(),
             read: true,
+            edition_2015: false,
             deps: Vec::new(),
             dev_deps: Vec::new(),
             build_deps: Vec::new(),
@@ -490,13 +523,16 @@ mod tests {
         assert_eq!(
             pkg.deps,
             [
-                ("inherited".to_owned(), some("crates/inh")),
-                ("local_a".to_owned(), some("crates/a")),
-                ("renamed".to_owned(), some("crates/b")),
-                ("serde".to_owned(), None),
+                ("inherited".to_owned(), some("crates/inh"), false),
+                ("local_a".to_owned(), some("crates/a"), false),
+                ("renamed".to_owned(), some("crates/b"), true),
+                ("serde".to_owned(), None, false),
             ]
         );
-        assert_eq!(pkg.dev_deps, [("unix_only".to_owned(), some("crates/u"))]);
+        assert_eq!(
+            pkg.dev_deps,
+            [("unix_only".to_owned(), some("crates/u"), false)]
+        );
     }
 
     #[test]

@@ -194,6 +194,8 @@ fn every_non_root_file_has_a_mod_edge() {
         "app/src/bin/tool.rs",
         "app/tests/it.rs",
         "core-lib/src/lib.rs",
+        "tools/src/lib.rs",
+        "tools/src/main.rs",
     ];
     for f in repo.files() {
         let p = &n[&f.file];
@@ -281,6 +283,38 @@ fn re_export_chain_glob_cycle_and_outside() {
         ),
         Some(Confidence::Resolved)
     );
+    // A dependency is named by its `[lib] name`; a module a binary
+    // declares is not inferred into the library of its package.
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            "app/src/bin/tool.rs#main",
+            "tools/src/lib.rs#t",
+            EdgeKind::Calls
+        ),
+        Some(Confidence::Resolved)
+    );
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            "tools/src/main.rs",
+            "tools/src/cmd.rs",
+            EdgeKind::Imports
+        ),
+        Some(Confidence::Resolved)
+    );
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            "tools/src/lib.rs",
+            "tools/src/cmd.rs",
+            EdgeKind::Imports
+        ),
+        None
+    );
     // `serde` and `std` leave the workspace: counted, no edge.
     let s = total_stats(&out);
     assert_eq!(s.imports[&Lang::Rust].outside, 2, "{s}");
@@ -308,8 +342,9 @@ fn no_manifests_falls_back_to_conventions() {
     l.manifests = Arc::new(Manifests::new());
     let repo = l.repo(false);
     let s = rust::survey(&repo, &l.manifests);
-    // Units from the walk: app and core-lib (the root is a virtual workspace).
-    assert_eq!(s.packages, 2, "{s:?}");
+    // Units from the walk: app, core-lib, tools (the root is a virtual
+    // workspace).
+    assert_eq!(s.packages, 3, "{s:?}");
     assert_eq!(s.files_outside_tree, 0, "{s:?}");
     let out = resolve_all(&repo, &l.registry(), 1);
     // Without the manifest the renamed dependency is unknown, the real name
@@ -331,9 +366,9 @@ fn survey_of_the_fixture() {
     let l = load(&fixture());
     let repo = l.repo(false);
     let s = rust::survey(&repo, &l.manifests);
-    assert_eq!(s.packages, 2);
-    // core-lib: lib; app: main, bin tool, test it.
-    assert_eq!(s.crates, 4, "{s:?}");
+    assert_eq!(s.packages, 3);
+    // core-lib: lib; app: main, bin tool, test it; tools: lib, main.
+    assert_eq!(s.crates, 6, "{s:?}");
     // `hidden.rs` is declared inside a macro.
     assert_eq!(s.inferred_files, 1);
     assert_eq!(s.files_outside_tree, 0);

@@ -175,18 +175,19 @@ impl Tree {
             crates,
             ..Tree::default()
         };
-        // Folders of `src/bin`, `tests`, ... are separate crates: never
-        // inferred into the library.
-        let roots: Vec<FileIdx> = t.crates.crates.iter().map(|c| c.root).collect();
+        // Every crate's declared tree first, so a file a binary declares is
+        // never inferred into the library.
         for k in 0..t.crates.crates.len() {
             let root = t.crates.crates[k].root;
             let path = text(repo.file(root).path).unwrap_or_default().to_owned();
             let dir = path.rfind('/').map_or("", |i| &path[..i]).to_owned();
-            let m = t.new_module(repo, k, None, Some(root), dir.clone(), false);
+            let m = t.new_module(repo, k, None, Some(root), dir, false);
             t.crate_root.push(m);
             t.walk(repo, m);
-            // Inferred modules: Rust files under the root's folder that no
-            // `mod` reached, for the library (or a binary without one).
+        }
+        // Inferred modules: Rust files of the package under the library's
+        // folder (or a binary's, without a library) that no `mod` reached.
+        for k in 0..t.crates.crates.len() {
             let kind = t.crates.crates[k].kind;
             let pkg = t.crates.crates[k].package;
             let has_lib = t
@@ -199,13 +200,16 @@ impl Tree {
             {
                 continue;
             }
+            let m = t.crate_root[k];
+            let dir = t.modules[m as usize].dir.clone();
             let mut cands: Vec<(usize, FileIdx, Vec<String>)> = Vec::new();
-            for (i, f) in repo.files().iter().enumerate() {
-                let i = i as FileIdx;
-                if f.lang != Lang::Rust || roots.contains(&i) {
+            for &i in &t.crates.files[pkg] {
+                if !t.file_mods[i as usize].is_empty() {
                     continue;
                 }
-                let Some(p) = text(f.path) else { continue };
+                let Some(p) = text(repo.file(i).path) else {
+                    continue;
+                };
                 let Some(rel) = (if dir.is_empty() {
                     Some(p)
                 } else {
@@ -231,10 +235,8 @@ impl Tree {
             }
             cands.sort();
             for (_, f, segs) in cands {
-                if t.file_mods[f as usize]
-                    .iter()
-                    .any(|&m| t.modules[m as usize].krate == k)
-                {
+                // Reached meanwhile by a `mod` in an inferred module.
+                if !t.file_mods[f as usize].is_empty() {
                     continue;
                 }
                 let mut cur = m;
@@ -283,17 +285,11 @@ impl Tree {
                 continue;
             }
             let Some(p) = text(f.path) else { continue };
-            let pkg = self
-                .crates
-                .packages
-                .iter()
-                .enumerate()
-                .filter(|(_, k)| k.dir.is_empty() || p.starts_with(&format!("{}/", k.dir)))
-                .max_by_key(|(_, k)| k.dir.len())
-                .map(|(n, _)| n);
             // The crate whose root folder holds the file most closely (a
             // test crate for `tests/support/x.rs`), else the package's first.
-            let Some(n) = pkg else { continue };
+            let Some(n) = self.crates.file_pkg[i] else {
+                continue;
+            };
             let k = self
                 .crates
                 .crates
@@ -592,6 +588,11 @@ impl Tree {
         Some(cur)
     }
 
+    fn package_of(&self, m: ModId) -> &super::crates::Package {
+        let k = self.modules[m as usize].krate;
+        &self.crates.packages[self.crates.crates[k].package]
+    }
+
     fn crate_root_of(&self, m: ModId) -> ModId {
         self.crate_root[self.modules[m as usize].krate]
     }
@@ -636,12 +637,20 @@ impl Tree {
             out.extend(self.path(repo, m, &u.path, stack));
         }
         if out.is_empty() {
+            let mut outside = false;
             for g in md.globs.iter().filter(|g| g.scope.is_none()) {
                 for d in self.path(repo, m, &g.path, stack) {
-                    if let Def::Mod(gm) = d {
-                        out.extend(self.lookup(repo, gm, name, stack));
+                    match d {
+                        Def::Mod(gm) => out.extend(self.lookup(repo, gm, name, stack)),
+                        Def::Outside => outside = true,
+                        Def::Sym(_) => {}
                     }
                 }
+            }
+            // Found nowhere in the workspace, and a glob from outside it
+            // (`use std::io::prelude::*`) may bring it.
+            if out.is_empty() && outside {
+                out.push(Def::Outside);
             }
         }
         stack.pop();
@@ -695,7 +704,7 @@ impl Tree {
         }
         // Edition 2015 paths start at the crate root.
         let root = self.crate_root_of(m);
-        if root != m {
+        if root != m && self.package_of(m).edition_2015 {
             return self.lookup(repo, root, name, stack);
         }
         Vec::new()
@@ -735,7 +744,15 @@ impl Tree {
                 None => return Vec::new(),
             },
             "Self" => return Vec::new(),
-            h => (self.first(repo, m, h, scope, stack), &segs[1..]),
+            h => {
+                let mut d = self.first(repo, m, h, scope, stack);
+                // A package whose manifest was not read: an unknown leading
+                // segment of a longer path is taken for an outside crate.
+                if d.is_empty() && segs.len() > 1 && !self.package_of(m).read && is_ident(h) {
+                    d.push(Def::Outside);
+                }
+                (d, &segs[1..])
+            }
         };
         for seg in rest {
             let mut next = Vec::new();
