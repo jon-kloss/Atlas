@@ -21,10 +21,12 @@
 //! - `.pyi` stubs go through the same code. `doc` is not set (docstrings are
 //!   strings, not comments).
 
-use atlas_core::{Lang, SymbolKind};
+use atlas_core::{Import, ImportForm, ImportedName, Lang, RefKind, SymbolKind};
 use tree_sitter::Node;
 
-use super::{FileState, LangSpec, no_imports, plain_refine, plain_scope_name, text};
+use super::{
+    FileState, LangSpec, RawImport, RefMatch, RefState, plain_scope_name, qualifier_text, text,
+};
 use crate::Symbol;
 
 pub static SPEC: LangSpec = LangSpec {
@@ -36,10 +38,9 @@ pub static SPEC: LangSpec = LangSpec {
     decorate,
     skip,
     scan_file,
-    // References: issue #299.
-    refs_query: None,
-    imports: no_imports,
-    refine: plain_refine,
+    refs_query: Some(include_str!("../../queries/python/refs.scm")),
+    imports,
+    refine,
 };
 
 /// Modules whose import marks a file as a test (SDD 4.1 kind rule 3).
@@ -49,6 +50,190 @@ const TEST_MODULES: &[&str] = &["pytest", "unittest", "nose", "hypothesis"];
 const ALL_MARKER: &str = "\0__all__";
 /// Stands in for "some `__all__` assignment is not a literal list or tuple".
 const DYNAMIC_ALL: &str = "\0__all__dynamic";
+
+/// Imports (`queries/python/refs.scm`):
+/// - `import a.b` and `import a.b as c` are `Namespace`: `module` is the
+///   dotted path, `names` is empty, or holds `*` as `c` with an alias. One
+///   import per comma-separated item.
+/// - `from a.b import c, d as e` is `Named` with `module` `a.b` and the names
+///   as written; `from m import *` is `Glob` with no names.
+/// - A relative import has `level` = the number of leading dots and `module`
+///   = the dotted path after them, empty for `from . import x`.
+/// - Whitespace inside a dotted path is dropped. `from __future__` is not an
+///   import. Where the statement stands decides the scope, as for any record.
+fn imports(node: Node<'_>, src: &[u8], out: &mut Vec<RawImport>) {
+    let line = u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX);
+    let at = node.start_byte();
+    let mut c = node.walk();
+    match node.kind() {
+        "import_statement" => {
+            for item in node.children_by_field_name("name", &mut c) {
+                let (dotted, alias) = split_alias(item);
+                let Some(dotted) = dotted else { continue };
+                let names = alias
+                    .map(|a| {
+                        vec![ImportedName {
+                            name: "*".to_owned(),
+                            alias: Some(text(a, src)),
+                        }]
+                    })
+                    .unwrap_or_default();
+                out.push(RawImport {
+                    at,
+                    import: Import {
+                        module: compact(dotted, src),
+                        form: ImportForm::Namespace,
+                        level: 0,
+                        names,
+                        scope: None,
+                        line,
+                    },
+                });
+            }
+        }
+        "import_from_statement" => {
+            let (mut module, mut level) = (String::new(), 0u8);
+            if let Some(m) = node.child_by_field_name("module_name") {
+                if m.kind() == "relative_import" {
+                    let mut mc = m.walk();
+                    for p in m.children(&mut mc) {
+                        match p.kind() {
+                            "import_prefix" => {
+                                let dots = src[p.byte_range()].iter().filter(|&&b| b == b'.');
+                                level = u8::try_from(dots.count()).unwrap_or(u8::MAX);
+                            }
+                            "dotted_name" => module = compact(p, src),
+                            _ => {}
+                        }
+                    }
+                } else {
+                    module = compact(m, src);
+                }
+            }
+            let mut names = Vec::new();
+            for item in node.children_by_field_name("name", &mut c) {
+                let (dotted, alias) = split_alias(item);
+                if let Some(d) = dotted {
+                    names.push(ImportedName {
+                        name: compact(d, src),
+                        alias: alias.map(|a| text(a, src)),
+                    });
+                }
+            }
+            let glob = node.children(&mut c).any(|n| n.kind() == "wildcard_import");
+            let form = if glob {
+                ImportForm::Glob
+            } else {
+                ImportForm::Named
+            };
+            out.push(RawImport {
+                at,
+                import: Import {
+                    module,
+                    form,
+                    level,
+                    names: if glob { Vec::new() } else { names },
+                    scope: None,
+                    line,
+                },
+            });
+        }
+        _ => {}
+    }
+}
+
+/// An import item split into its dotted name and alias (`a.b as c`).
+fn split_alias(item: Node<'_>) -> (Option<Node<'_>>, Option<Node<'_>>) {
+    if item.kind() == "aliased_import" {
+        (
+            item.child_by_field_name("name"),
+            item.child_by_field_name("alias"),
+        )
+    } else {
+        (Some(item), None)
+    }
+}
+
+/// A dotted name without the whitespace Python allows inside it.
+fn compact(n: Node<'_>, src: &[u8]) -> String {
+    let t = text(n, src);
+    if t.bytes().any(|b| b.is_ascii_whitespace()) {
+        t.split_whitespace().collect()
+    } else {
+        t
+    }
+}
+
+/// Drops what the references query cannot tell apart by shape:
+/// - the name a `type X = ...` statement defines, and the names a type
+///   parameter list (`class C[T]`) declares;
+/// - strings in a `Literal[...]` and `Annotated[...]` metadata;
+/// - a string annotation that is not one dotted name; one that is gives its
+///   last segment as the name (`"pkg.Bar"`) and the rest as the qualifier.
+fn refine(m: &RefMatch<'_>, src: &[u8], state: &mut RefState) -> Option<String> {
+    if m.kind != RefKind::TypeUse {
+        return Some(
+            m.qualifier
+                .map_or_else(String::new, |q| qualifier_text(q, src)),
+        );
+    }
+    let mut ty = m.node;
+    // A `|` chain counts only inside an annotation.
+    while ty.kind() == "binary_operator" {
+        ty = ty.parent()?;
+    }
+    if m.node.kind() == "binary_operator" && ty.kind() != "type" {
+        return None;
+    }
+    if let Some(p) = ty.parent() {
+        match p.kind() {
+            "type_alias_statement" if p.child_by_field_name("left") == Some(ty) => return None,
+            "constrained_type" if p.named_child(0) == Some(ty) => return None,
+            "type_parameter" if p.parent().is_some_and(|g| g.kind() != "generic_type") => {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    if m.name.kind() != "string_content" {
+        return Some(
+            m.qualifier
+                .map_or_else(String::new, |q| qualifier_text(q, src)),
+        );
+    }
+    let content = std::str::from_utf8(&src[m.name.byte_range()]).ok()?;
+    let valid = !content.is_empty()
+        && content.split('.').all(|s| {
+            let mut ch = s.chars();
+            ch.next().is_some_and(|c| c == '_' || c.is_alphabetic())
+                && ch.all(|c| c == '_' || c.is_alphanumeric())
+        });
+    if !valid || in_literal(ty, src) {
+        return None;
+    }
+    let cut = content.rfind('.').map_or(0, |i| i + 1);
+    state.rename = Some((content[cut..].to_owned(), u32::try_from(cut).ok()?));
+    Some(content[..cut.saturating_sub(1)].to_owned())
+}
+
+/// Whether the `type` node is a string that is not a type: an argument of
+/// `Literal[...]`, or metadata in `Annotated[...]`.
+fn in_literal(ty: Node<'_>, src: &[u8]) -> bool {
+    let Some(list) = ty.parent().filter(|p| p.kind() == "type_parameter") else {
+        return false;
+    };
+    let Some(generic) = list.parent().filter(|p| p.kind() == "generic_type") else {
+        return false;
+    };
+    let Some(head) = generic.named_child(0) else {
+        return false;
+    };
+    let t = text(head, src);
+    // The arguments of `Annotated` after the first are metadata.
+    t == "Literal"
+        || t.ends_with(".Literal")
+        || ((t == "Annotated" || t.ends_with(".Annotated")) && list.named_child(0) != Some(ty))
+}
 
 /// The bare definition inside a decorated one is covered by the wrapper.
 fn skip(def: Node<'_>, _kind: SymbolKind, _src: &[u8]) -> bool {

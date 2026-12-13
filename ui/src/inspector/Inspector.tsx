@@ -7,10 +7,11 @@
 // Slots for later stories: `actions` in the header ("Open in editor", #146)
 // and more entries in `TABS` (Connections, History and Notes come later).
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { NodeRef } from "../api/client.ts";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { api, type NodeRef } from "../api/client.ts";
 import { AUTO_OPEN_AT_CODE_LEVEL } from "../code/constants.ts";
 import { CodeTab } from "../code/CodeTab.tsx";
+import { codeSession } from "../code/session.ts";
 import { useLocation, useSelection } from "../state/selectors.ts";
 import { codeStrings, inspectorStrings as t } from "../strings.ts";
 import { OpenInEditor } from "./OpenInEditor.tsx";
@@ -33,9 +34,34 @@ const TABS: readonly TabSpec[] = [
 const readable = (n: NodeRef | null | undefined): n is NodeRef => n?.kind === "file" || n?.kind === "symbol";
 
 export function Inspector({ actions }: { actions?: ReactNode }) {
-  const selection = useSelection();
-  const { shown, failed, pending } = useOverview(selection);
-  const [tab, setTab] = useState("overview");
+  const picked = useSelection();
+  // A file with unsaved edits stays in the panel when it leaves the index (the
+  // selection is cleared by Rust): the edits are not dropped, and Save writes
+  // the file again (#352). A plain deselect still closes the panel.
+  useSyncExternalStore(codeSession.subscribe, codeSession.getSnapshot);
+  const [heldNode, setHeld] = useState<NodeRef | null>(null);
+  const previous = useRef<NodeRef | null>(null);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = picked;
+    if (picked != null) {
+      setHeld(null);
+      return;
+    }
+    if (before == null || !codeSession.unsaved().some((t) => t.node === before.id)) return;
+    let live = true;
+    api
+      .getOverview(before.id)
+      .catch(() => live && setHeld(before));
+    return () => {
+      live = false;
+    };
+  }, [picked]);
+  const held = picked == null && heldNode != null && codeSession.unsaved().some((t) => t.node === heldNode.id);
+  const selection = held ? heldNode : picked;
+  const { shown, failed, pending } = useOverview(picked);
+  const [chosen, setTab] = useState("overview");
+  const tab = held ? "code" : chosen;
   const prefix = useId();
   // At the Code zoom level the panel opens on the code at the symbol in view
   // (SDD 4.2 level 5), until the selection moves to something else.
