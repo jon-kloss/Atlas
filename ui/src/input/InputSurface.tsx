@@ -10,7 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { runBench } from "./bench.ts";
 import { now, timerStep } from "./clock.ts";
 import { Forwarder } from "./forwarder.ts";
-import { Gestures, WebKitTwist } from "./gesture.ts";
+import { classifyWheel, Gestures, WebKitGesture } from "./gesture.ts";
 import { keyGoesToMap } from "./keyRule.ts";
 import { BUTTON_BACK, BUTTON_FORWARD, Key, keyOf } from "./message.ts";
 import { mapTakesTab, stopsDefault } from "./tabRule.ts";
@@ -55,7 +55,7 @@ export function attach(
   // (the map would take a finger for a mouse button): each touch event
   // sends at most one gesture record (#133).
   const touch = new Gestures();
-  const twist = new WebKitTwist();
+  const webkit = new WebKitGesture();
   const touched = (
     t: number,
     type: "down" | "move" | "up" | "cancel",
@@ -106,22 +106,36 @@ export function attach(
     const t = now();
     if (e.pointerType !== "touch") fwd.pointer(t, "pointerleave", e);
   };
-  // WebKit on macOS: a trackpad twist as non-standard gesture events. Only
-  // the rotation is used: the pinch also comes as a Ctrl wheel. Ignored
-  // while fingers touch a screen, which the recogniser already reads.
+  // WebKit on macOS (WKWebView): a trackpad pinch or twist comes only as
+  // these non-standard gesture events, never as a Ctrl wheel (#398).
+  // Ignored while fingers touch a screen, which the recogniser already reads.
   const gesture = (e: Event) => {
     const t = now();
     e.preventDefault(); // no page zoom
-    if (touch.count > 0) return;
-    const g = e as Event & { rotation?: number; clientX?: number; clientY?: number };
-    if (e.type === "gesturestart") twist.start();
-    if (e.type !== "gesturechange") return;
-    const r = twist.change(g.clientX ?? 0, g.clientY ?? 0, g.rotation ?? NaN);
+    const g = e as Event & {
+      scale?: number;
+      rotation?: number;
+      clientX?: number;
+      clientY?: number;
+    };
+    // Start and end always run, so no state carries into the next gesture.
+    if (e.type === "gesturestart") {
+      webkit.start(t);
+      return;
+    }
+    const r =
+      touch.count > 0
+        ? null
+        : webkit.change(t, g.clientX ?? 0, g.clientY ?? 0, g.scale ?? NaN, g.rotation ?? NaN);
+    // `gestureend` carries the final scale and rotation too.
+    if (e.type === "gestureend") webkit.end();
     if (r) fwd.gesture(t, r, e);
   };
   const wheel = (e: WheelEvent) => {
     const t = now();
     e.preventDefault();
+    // One source per pinch: a Ctrl wheel during a WebKit gesture is dropped.
+    if (webkit.dropsWheel(t, classifyWheel(e))) return;
     fwd.wheel(t, e);
   };
   // Keys whose keydown went to the map: their keyup must too, even when focus

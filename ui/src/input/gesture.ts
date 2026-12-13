@@ -6,9 +6,12 @@
 // - `Gestures` turns touch pointers into gesture records: one-finger drag
 //   pans; two fingers pinch, twist or tilt; taps with one, two and three
 //   fingers, and double taps.
-// - `WebKitTwist` turns WebKit's non-standard `gesturechange` rotation into
-//   twists. Its scale is ignored: WebKit also sends a pinch as a Ctrl wheel,
-//   and one source per gesture keeps a pinch from zooming twice.
+// - `WebKitGesture` turns WebKit's non-standard `gesturestart`,
+//   `gesturechange` and `gestureend` (macOS trackpad) into pinches and
+//   twists. WKWebView sends a trackpad pinch only this way, never as a Ctrl
+//   wheel (WebKit `WebViewImpl::magnifyWithEvent`, #398); a Ctrl wheel that
+//   comes during a WebKit gesture is dropped, so a platform that sends both
+//   never zooms twice.
 
 import type { WheelClassName } from "./message.ts";
 
@@ -272,22 +275,75 @@ export class Gestures {
 }
 
 /**
- * WebKit's `gesturestart` and `gesturechange` on macOS give the rotation in
- * degrees since the gesture started, clockwise; twists are the change
- * since the last event.
+ * A Ctrl wheel this long (ms) after the last WebKit gesture event still
+ * counts as part of that gesture, in case `gestureend` never comes.
  */
-export class WebKitTwist {
-  private last = 0;
+export const WEBKIT_GESTURE_HOLD_MS = 250;
 
-  start(): void {
-    this.last = 0;
+/**
+ * WebKit's `gesturestart`, `gesturechange` and `gestureend` on macOS. Each
+ * `gesturechange` gives `scale` (the fingers' spread since the gesture
+ * started, 1 at the start) and `rotation` (degrees since the start,
+ * clockwise). Like two touch fingers, the gesture locks to a pinch or a
+ * twist once its threshold is passed, and each event gives at most one
+ * record: pinches carry the scale and twists the turn since the last
+ * record, so the first covers what the threshold held back.
+ */
+export class WebKitGesture {
+  private mode: "none" | "pinch" | "twist" = "none";
+  private lastScale = 1;
+  private lastDeg = 0;
+  /** Time of the last event of a gesture in progress, or null. */
+  private at: number | null = null;
+
+  start(t: number): void {
+    this.mode = "none";
+    this.lastScale = 1;
+    this.lastDeg = 0;
+    this.at = t;
   }
 
-  change(x: number, y: number, rotationDeg: number): Gesture | null {
-    if (!Number.isFinite(rotationDeg)) return null;
-    const radians = ((rotationDeg - this.last) * Math.PI) / 180;
-    this.last = rotationDeg;
-    if (radians === 0) return null;
-    return { kind: "gestureTwist", x, y, radians };
+  change(t: number, x: number, y: number, scale: number, rotationDeg: number): Gesture | null {
+    this.at = t;
+    const s = Number.isFinite(scale) && scale > 0 ? scale : this.lastScale;
+    const r = Number.isFinite(rotationDeg) ? rotationDeg : this.lastDeg;
+    if (this.mode === "none") {
+      const ratio = s / this.lastScale;
+      const twist = (Math.abs(r - this.lastDeg) * Math.PI) / 180;
+      if (Math.max(ratio, 1 / ratio) >= PINCH_START) this.mode = "pinch";
+      else if (twist >= TWIST_START) this.mode = "twist";
+      else return null;
+    }
+    if (this.mode === "pinch") {
+      const ratio = s / this.lastScale;
+      this.lastScale = s;
+      return ratio === 1 ? null : { kind: "gesturePinch", x, y, scale: ratio };
+    }
+    const radians = ((r - this.lastDeg) * Math.PI) / 180;
+    this.lastDeg = r;
+    return radians === 0 ? null : { kind: "gestureTwist", x, y, radians };
+  }
+
+  /** The gesture ended: forget it, so the next one starts clean. */
+  end(): void {
+    this.mode = "none";
+    this.lastScale = 1;
+    this.lastDeg = 0;
+    this.at = null;
+  }
+
+  /**
+   * Whether a wheel at `t` read as `pinch` should be dropped: a WebKit
+   * gesture is in progress and zooms (not locked to a twist), one source
+   * per gesture.
+   */
+  dropsWheel(t: number, cls: WheelClassName): boolean {
+    // A gesture locked to a twist ignores scale: the wheel zooms instead.
+    if (cls !== "pinch" || this.mode === "twist") return false;
+    if (this.at === null || t - this.at > WEBKIT_GESTURE_HOLD_MS) return false;
+    // The pinch's wheels keep the hold, so fingers resting mid-pinch do
+    // not let a wheel through.
+    this.at = t;
+    return true;
   }
 }
