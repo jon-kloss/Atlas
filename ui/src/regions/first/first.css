@@ -5,13 +5,15 @@
 
 .first-panel {
   position: absolute;
-  /* Centred in the map, which ends where the inspector begins. */
+  /* Centred in the free map: right of the minimap and legend column, left of
+     the inspector. */
+  --first-left: calc(var(--region-gap, 16px) * 2 + var(--corner-width, 240px));
   top: 50%;
-  left: calc((100% - var(--inspector-width, 0px)) / 2);
+  left: calc(var(--first-left) + (100% - var(--first-left) - var(--inspector-width, 0px)) / 2);
   transform: translate(-50%, -50%);
   pointer-events: auto;
   box-sizing: border-box;
-  width: min(520px, calc(100vw - var(--inspector-width, 0px) - 2 * var(--space-6)));
+  width: min(520px, calc(100vw - var(--first-left) - var(--inspector-width, 0px) - 2 * var(--space-6)));
   max-height: calc(100vh - 2 * var(--space-8));
   overflow-y: auto;
   background: var(--panel);
@@ -28,7 +30,7 @@
   /* Under the identity bar, clear of the minimap corner. */
   top: 88px;
   transform: translateX(-50%);
-  width: min(420px, calc(100vw - 2 * var(--space-6)));
+  width: min(420px, calc(100vw - var(--first-left) - var(--inspector-width, 0px) - 2 * var(--space-6)));
   padding: var(--space-5);
 }
 
