@@ -74,6 +74,8 @@ fn round_trip() {
     );
     assert!(rust.refs.refs.iter().any(|r| r.scope.is_some()));
     assert!(rust.refs.refs.iter().any(|r| r.scope.is_none()));
+    // `&self` and the field `x`.
+    assert_eq!(rust.refs.bindings.len(), 2);
     assert_eq!(rust.macro_invocations, 1);
 }
 
@@ -104,7 +106,7 @@ fn older_format_decodes_to_none() {
     for (_, fp) in fixtures() {
         let mut b = encoded(&fp);
         assert_eq!(b[0], atlas_parse::cache::FORMAT);
-        b[0] = 2;
+        b[0] = atlas_parse::cache::FORMAT - 1;
         resum(&mut b);
         assert_eq!(FileParse::decode(&b), None);
     }
@@ -142,12 +144,12 @@ fn large_values_round_trip() {
 #[test]
 fn bad_enum_or_scope_decodes_to_none() {
     // The default parse with one reference. From the end: checksum (8),
-    // macro count, then the record's column, line, scope, qualifier, name
-    // and kind, one byte each.
+    // macro count, binding count, then the record's column, line, scope,
+    // qualifier, name and kind, one byte each.
     let fp = with_one_ref();
     let good = encoded(&fp);
     assert_eq!(FileParse::decode(&good), Some(fp));
-    let kind = good.len() - 8 - 1 - 6;
+    let kind = good.len() - 8 - 2 - 6;
     assert_eq!(good[kind], atlas_core::RefKind::Inherit.value());
     // Kind 3 is no RefKind.
     let mut b = good.clone();
@@ -176,11 +178,53 @@ fn bad_enum_or_scope_decodes_to_none() {
         line: 1,
     });
     let mut b = encoded(&fp);
-    // From the end: checksum, macro count, reference count, then the
-    // import's line, scope, name count, level and form.
-    let at = b.len() - 8 - 2 - 5;
+    // From the end: checksum, macro count, binding count, reference
+    // count, then the import's line, scope, name count, level and form.
+    let at = b.len() - 8 - 3 - 5;
     assert_eq!(b[at], atlas_core::ImportForm::Require.value());
     b[at] = 8;
+    resum(&mut b);
+    assert_eq!(FileParse::decode(&b), None);
+}
+
+#[test]
+fn bindings_round_trip_and_bad_kind_decodes_to_none() {
+    use atlas_core::{BindingKind, TypeBinding};
+    let mut fp = FileParse::default();
+    for (i, kind) in BindingKind::ALL.into_iter().enumerate() {
+        fp.refs.bindings.push(TypeBinding {
+            scope: None,
+            name: format!("x{i}"),
+            type_name: if i == 1 { String::new() } else { "Foo".into() },
+            type_qualifier: if i == 2 { "a::b".into() } else { String::new() },
+            line: [5, 3, u32::MAX, 1][i],
+            kind,
+        });
+    }
+    let good = encoded(&fp);
+    assert_eq!(FileParse::decode(&good), Some(fp));
+    // One binding: from the end, checksum, macro count, then its line,
+    // scope, type path, type, name and kind.
+    let mut fp = FileParse::default();
+    fp.refs.bindings.push(TypeBinding {
+        scope: None,
+        name: "x".into(),
+        type_name: "Foo".into(),
+        type_qualifier: String::new(),
+        line: 1,
+        kind: BindingKind::Constructed,
+    });
+    let good = encoded(&fp);
+    let kind = good.len() - 8 - 1 - 6;
+    assert_eq!(good[kind], BindingKind::Constructed.value());
+    let mut b = good.clone();
+    b[kind] = 4;
+    resum(&mut b);
+    assert_eq!(FileParse::decode(&b), None);
+    // Scope 1 (symbol 0) with no symbols is out of range.
+    let mut b = good.clone();
+    assert_eq!(b[kind + 4], 0);
+    b[kind + 4] = 1;
     resum(&mut b);
     assert_eq!(FileParse::decode(&b), None);
 }

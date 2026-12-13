@@ -749,7 +749,7 @@ fn run(
         ctx
     };
 
-    // Pass 1: symbols, imports and Inherit references of every file.
+    // Pass 1: symbols, imports, Inherit references and Field bindings of every file.
     let read_started = Instant::now();
     let mut held: Vec<Held> = Vec::with_capacity(files.len());
     let total = files.len() as u64;
@@ -833,7 +833,7 @@ fn run(
     sum.read_ms = ms(read_started);
 
     // The repository as the resolvers see it: every symbol, imports and
-    // Inherit references only.
+    // Inherit references and Field bindings only.
     let inputs: Vec<FileInput<'_>> = files
         .iter()
         .zip(&held)
@@ -1055,12 +1055,16 @@ fn delete_scip_meta(store: &Store) -> Result<()> {
 }
 
 /// What pass 1 keeps of a file's references for the whole run: every
-/// import and every `Inherit` reference (`impl Trait for T`, base classes),
-/// which language resolvers read for all files in `prepare`. Calls and type
-/// uses are read again per batch.
+/// import, every `Inherit` reference (`impl Trait for T`, base classes)
+/// and every `Field` type binding (field types for calls on values), which
+/// language resolvers read for all files in `prepare`. Calls, type uses
+/// and the other bindings are read again per batch.
 fn kept_for_prepare(mut refs: FileRefs) -> FileRefs {
     refs.refs.retain(|r| r.kind == atlas_core::RefKind::Inherit);
     refs.refs.shrink_to_fit();
+    refs.bindings
+        .retain(|b| b.kind == atlas_core::BindingKind::Field);
+    refs.bindings.shrink_to_fit();
     refs
 }
 
@@ -1223,6 +1227,7 @@ mod tests {
                 line: 1,
             }],
             refs: vec![r("get"), r("Store"), r("get")],
+            bindings: Vec::new(),
         };
         let mut want = vec![name_key("get") as i64, name_key("Store") as i64];
         want.sort_unstable();

@@ -9,6 +9,10 @@ impl Circle {
     pub fn new(r: f64) -> Self {
         Circle { r }
     }
+
+    pub fn radius(&self) -> f64 {
+        self.r
+    }
 }
 
 impl Area for Circle {
