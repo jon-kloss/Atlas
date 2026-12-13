@@ -4,14 +4,22 @@
 //! No clock, thread or file access in here: it runs in the browser too.
 //! Timing lives in `atlas-bench`.
 //!
+//! Whole-graph measures (components, reach and landmarks, fan-in and
+//! fan-out, hubs, cycles) work on a dense copy of the file graph made per
+//! call ([`scc`]); they return plain vectors indexed by structure index.
+//!
 //! Queries answer at file level: edges in memory join structure nodes, and a
 //! symbol index is not a valid start (open question Q17). A start index that
 //! is a symbol, removed or out of range is ignored.
 
 pub mod blast;
+pub mod cycles;
+pub mod fan;
 pub mod path;
+pub mod reach;
+pub mod scc;
 
-use atlas_core::{Confidence, EdgeKind, NodeKind};
+use atlas_core::{Confidence, EdgeKind, NodeFlags, NodeKind};
 
 use crate::memory::{Graph, Ix, SYMBOL_BIT};
 
@@ -128,6 +136,12 @@ impl Scratch {
 /// A live structure node `g` can walk from.
 pub(crate) fn walkable(g: &Graph, n: Ix) -> bool {
     n & SYMBOL_BIT == 0 && g.is_live(n)
+}
+
+/// Whether `n` is a test file (its kind says so).
+#[inline]
+pub(crate) fn is_test(g: &Graph, n: Ix) -> bool {
+    g.flags(n).contains(NodeFlags::TEST)
 }
 
 /// The live files at or under `ix` (the node itself when it is a file), in
