@@ -83,6 +83,19 @@ struct Cli {
     /// other theme and once as M0, offscreen, one report each (`frame`).
     #[arg(long)]
     ablate: bool,
+    /// Files in the synthetic graph (`blast-radius`). Default 100000.
+    #[arg(long)]
+    files: Option<u32>,
+    /// Dependency depth (`blast-radius`). Default 3.
+    #[arg(long)]
+    depth: Option<u32>,
+    /// Queries per group of starts (`blast-radius`). Default 1000.
+    #[arg(long)]
+    queries: Option<usize>,
+    /// Measure the graph in this index store instead of the synthetic one
+    /// (`blast-radius`).
+    #[arg(long)]
+    store: Option<PathBuf>,
 }
 
 fn parse_buildings(v: &str) -> Result<u32, String> {
@@ -120,6 +133,10 @@ fn run() -> Result<()> {
         quality: cli.quality,
         features: cli.features,
         ablate: cli.ablate,
+        files: cli.files,
+        depth: cli.depth,
+        queries: cli.queries,
+        store: cli.store.clone(),
     };
     let Some(suite) = suites::find(&cli.suite) else {
         let names: Vec<_> = suites::all().iter().map(|s| s.name()).collect();

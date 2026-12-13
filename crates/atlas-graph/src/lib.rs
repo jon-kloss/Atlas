@@ -14,9 +14,11 @@
 
 pub mod blobcache;
 pub mod memory;
+pub mod query;
 pub mod read;
 pub mod schema;
 pub mod store;
+pub mod synth;
 pub mod write;
 
 #[cfg(not(target_arch = "wasm32"))]
