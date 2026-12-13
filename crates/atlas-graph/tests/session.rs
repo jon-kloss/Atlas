@@ -458,7 +458,7 @@ fn version_1_store_is_rebuilt_not_migrated() {
 #[test]
 fn version_2_store_is_rebuilt_not_migrated() {
     // Schema 3 added the link, history and text tables (story #296).
-    assert_eq!(SCHEMA_VERSION, 3);
+    const { assert!(SCHEMA_VERSION >= 3) };
     let t = tempfile::tempdir().unwrap();
     make_store(&t.path().join(INDEX_FILE), "2");
     let mut s = Session::open(t.path()).unwrap();
@@ -468,7 +468,7 @@ fn version_2_store_is_rebuilt_not_migrated() {
     let store = s.current().unwrap();
     assert_eq!(
         store.meta(meta_key::SCHEMA_VERSION).unwrap().as_deref(),
-        Some("3")
+        Some("4")
     );
     assert_eq!(marker(&s).as_deref(), Some("new"));
     let names: Vec<String> = s
@@ -479,7 +479,15 @@ fn version_2_store_is_rebuilt_not_migrated() {
         .into_iter()
         .map(|(n, _)| n)
         .collect();
-    for t in ["ref_name", "author", "blame", "text_index_data", "edge_dst"] {
+    for t in [
+        "ref_name",
+        "author",
+        "blame",
+        "text_index_data",
+        "edge_dst",
+        "text_row",
+        "text_row_node",
+    ] {
         assert!(names.iter().any(|n| n == t), "{t} missing from {names:?}");
     }
 }

@@ -296,6 +296,7 @@ impl FileParse {
             problem,
             refs,
             macro_invocations,
+            text: crate::FileText::default(),
         })
     }
 }

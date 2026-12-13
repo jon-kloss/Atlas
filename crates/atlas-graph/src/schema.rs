@@ -1,12 +1,12 @@
-//! Schema version 3: the statements of SDD 18.4 plus the parse cache table and
-//! the additions for links, history and search (story #296).
+//! Schema version 4: the statements of SDD 18.4 plus the parse cache table and
+//! the additions for links, history and search (stories #296, #315).
 
 /// The schema version written to `meta` on create.
 /// Version 2 added `parse_cache` (story #80). Version 3 added the edge and
 /// site indexes, `ref_name`, `author`, `blame`, the `history` index and
-/// `text_index` (story #296). An index written by another version is rebuilt,
-/// not migrated (SDD 18.4).
-pub const SCHEMA_VERSION: u32 = 3;
+/// `text_index` (story #296). Version 4 added `text_row` (story #315). An
+/// index written by another version is rebuilt, not migrated (SDD 18.4).
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// `meta` keys.
 pub mod meta_key {
@@ -15,6 +15,9 @@ pub mod meta_key {
     pub const REPO_ID: &str = "repo_id";
     pub const LAST_INDEXED_COMMIT: &str = "last_indexed_commit";
     pub const ROOT: &str = "root";
+    /// `1` while `text_index` holds the words of every parsed file (story
+    /// #315); absent when the last cold index ran without it.
+    pub const TEXT_INDEX: &str = "text_index";
     /// `none` when the folder has no git history to read (SDD 21), else
     /// `walked` (story #314).
     pub const HISTORY_STATE: &str = "history_state";
@@ -97,8 +100,15 @@ CREATE INDEX ref_name_file ON ref_name(file);
 -- A file's history in time order (story #296).
 CREATE INDEX history_file ON history(file, commit_time);
 -- Full-text index (decision 0029, docs/research/llm-context.md 5.3): contentless,
--- rowid = node id, one column each for identifiers, comments and strings.
--- SDD 18.4 still shows `fts5(path, body)`. Needs SQLite 3.43 or later.
+-- one row per symbol and per file, one column each for identifiers, comments
+-- and strings. SDD 18.4 still shows `fts5(path, body)`. Needs SQLite 3.43 or
+-- later. The rowid is a `text_row` id, not the node id (story #315).
+-- Row numbers of `text_index` and the node each row is for (story #315; not in
+-- SDD 18.4). FTS5 stores each posting's rowid as a delta from the one before:
+-- random 64-bit node ids cost about 9 bytes a posting, numbers 1..N one to
+-- three (measured: the text index 2.4x to 3.3x smaller on ripgrep, tokio, django).
+CREATE TABLE text_row (id INTEGER PRIMARY KEY, node INTEGER NOT NULL);
+CREATE INDEX text_row_node ON text_row(node);
 CREATE VIRTUAL TABLE text_index USING fts5(
   ident, comment, string,
   content='', contentless_delete=1, detail=column, tokenize='unicode61'

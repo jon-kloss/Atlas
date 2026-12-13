@@ -79,6 +79,7 @@ fn expected_schema() -> Vec<(&'static str, Vec<&'static str>)> {
         ("ref_name", vec!["name", "file"]),
         ("summary", vec!["node", "depth", "content_hash", "body"]),
         ("text_index", vec!["ident", "comment", "string"]),
+        ("text_row", vec!["id", "node"]),
         ("visit", vec!["node", "first_seen"]),
     ]
 }

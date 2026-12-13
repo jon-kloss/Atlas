@@ -82,6 +82,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
     let cancel = AtomicBool::new(false);
     let opts = IndexOptions {
         threads,
+        text: true,
         // The resolve stage reads references from the parse cache.
         refs: args.links,
         ..IndexOptions::new(&root)

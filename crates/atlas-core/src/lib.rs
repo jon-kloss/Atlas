@@ -20,6 +20,7 @@ pub mod metric;
 pub mod path;
 pub mod problem;
 pub mod refs;
+pub mod text;
 
 pub use config::{IndexConfig, KindOverride, RepoConfig};
 pub use edge::{Confidence, EdgeKind};

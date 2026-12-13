@@ -35,6 +35,7 @@ mod history;
 mod links;
 mod nodes;
 mod session;
+pub mod text;
 mod update;
 
 pub use cache::MAX_IDLE_SECS;
