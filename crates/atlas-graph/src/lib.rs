@@ -9,10 +9,10 @@
 //! of 2^63 and above.
 //!
 //! The text index of decision 0029 (a contentless FTS5 table keyed by node
-//! id) is not created here; it has its own story. Every row that describes
-//! code carries its node id and content hash so it can be filled later.
+//! id) is created with the schema; its writes and reads have their own story.
 
 pub mod blobcache;
+pub mod edges;
 pub mod memory;
 pub mod read;
 pub mod schema;
@@ -25,6 +25,7 @@ pub mod location;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod session;
 
+pub use edges::SiteRow;
 pub use memory::{Graph, GraphChange, Ix, Load};
 pub use read::{Counts, KnownFile, ProblemRow};
 pub use store::Store;
