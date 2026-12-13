@@ -15,7 +15,9 @@ import {
   eventKind,
   Key,
   keyOf,
+  Kind,
   LEN,
+  WheelClass,
   type InputRecord,
 } from "./message.ts";
 
@@ -26,7 +28,31 @@ const fixture = JSON.parse(
   bytes: number[];
   buttons: Record<string, number>;
   keys: Record<string, number>;
+  kinds: Record<string, number>;
+  wheel: Record<string, number>;
 };
+
+/** Decodes the bytes back, as the Rust side does, for round trips. */
+function decode(b: Uint8Array): InputRecord {
+  const v = new DataView(b.buffer, b.byteOffset, LEN);
+  const kind = Object.entries(Kind).find(([, n]) => n === v.getUint8(1))?.[0];
+  assert.ok(kind, "known kind");
+  return {
+    kind: kind as InputRecord["kind"],
+    button: v.getUint8(2),
+    buttons: v.getUint8(3),
+    flags: v.getUint8(4),
+    transport: v.getUint8(5),
+    key: v.getUint16(6, true),
+    seq: v.getUint32(8, true),
+    x: v.getFloat32(12, true),
+    y: v.getFloat32(16, true),
+    dx: v.getFloat32(20, true),
+    dy: v.getFloat32(24, true),
+    value: v.getFloat32(28, true),
+    tJs: v.getFloat64(32, true),
+  };
+}
 
 test("encoder matches the shared fixture", () => {
   const bytes = encode(fixture.message);
@@ -47,6 +73,23 @@ test("button numbers match the shared fixture", () => {
 
 test("key codes match the shared fixture", () => {
   assert.deepEqual(fixture.keys, { ...Key });
+});
+
+test("record kinds and wheel classes match the shared fixture", () => {
+  assert.deepEqual(fixture.kinds, { ...Kind });
+  assert.deepEqual(fixture.wheel, { ...WheelClass });
+});
+
+test("every gesture record round-trips (#133)", () => {
+  const gestures: InputRecord[] = [
+    { ...fixture.message, kind: "gesturePan", button: BUTTON_NONE, dx: -12.5, dy: 4, value: 0 },
+    { ...fixture.message, kind: "gesturePinch", button: BUTTON_NONE, dx: 0, dy: 0, value: 1.25 },
+    { ...fixture.message, kind: "gestureTwist", button: BUTTON_NONE, dx: 0, dy: 0, value: -0.5 },
+    { ...fixture.message, kind: "gestureTilt", button: BUTTON_NONE, dx: 0, dy: 30, value: 0 },
+    { ...fixture.message, kind: "tap", button: 3, dx: 0, dy: 0, value: 1 },
+  ];
+  for (const g of gestures) assert.deepEqual(decode(encode(g)), g, g.kind);
+  assert.deepEqual(decode(Uint8Array.from(fixture.bytes)), fixture.message);
 });
 
 test("encoder writes into an offset view", () => {
