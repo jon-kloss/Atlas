@@ -11,7 +11,7 @@ import {
 } from "./status.ts";
 
 const base: IndexState = { phase: "noRepo", stage: null, done: 0, total: null, parseProblems: 0, error: null };
-const repo = (git: RepoInfo["git"] = "full"): RepoInfo => ({ name: "r", branch: "main", rootLabel: "~/r", git });
+const repo = (git: RepoInfo["git"] = "full"): RepoInfo => ({ name: "r", branch: "main", rootLabel: "~/r", levels: [], git });
 
 test("numbers have thousands separators on every machine", () => {
   assert.equal(formatCount(0), "0");

@@ -13,8 +13,8 @@ use atlas_render::{
     RenderError, RenderQuality, RenderTarget, Renderer, RendererOptions, ThemeId,
 };
 use atlas_scene::{
-    LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage, SceneWorker, Shape,
-    WorkerConfig, ZoomLevel, synthetic_input, synthetic_unit_count,
+    LabelStats, LensColour, LensId, LensInput, SceneMsg, SceneSource, SceneStage, SceneWorker,
+    Shape, WorkerConfig, ZoomLevel, synthetic_input, synthetic_unit_count,
 };
 use glam::DVec2;
 
@@ -528,6 +528,9 @@ pub struct Shot {
     /// The last frame's statistics.
     pub stats: MapFrameStats,
     pub zoom: Option<ZoomLevel>,
+    /// The last frame's label placement; `cut_off` is set when any frame
+    /// drawn for the scene was cut off.
+    pub labels: LabelStats,
 }
 
 const DIST_WHOLE: f64 = 0.8;
@@ -578,7 +581,7 @@ impl Shot {
         let s = &self.stats.selection;
         format!(
             "zoom level {}; {} instances ({} buildings, {} module, {} district and {} region blocks), \
-             {} plates, {} draw calls, {} glyphs, {} fades",
+             {} plates, {} draw calls, {} glyphs, {} fades, {} of {} label candidates tried",
             self.zoom.map_or("none", ZoomLevel::name),
             r.instances,
             s.buildings,
@@ -588,7 +591,9 @@ impl Shot {
             r.plate_instances,
             r.draw_calls,
             r.glyphs,
-            s.fades
+            s.fades,
+            self.labels.tried,
+            self.labels.candidates
         )
     }
 }
@@ -670,19 +675,24 @@ fn tower_pick(source: &SceneSource, near: DVec2) -> PickResult {
     }
 }
 
-/// Draws the scene's frames on `map` and returns the camera and the stats
-/// of the one kept. Settled scenes run in reduced motion with five frames a
-/// second apart; the others run with motion on at fixed clock times.
+/// Draws the scene's frames on `map` and returns the camera, the stats of
+/// the one kept, and whether label placement was cut off in any frame.
+/// Settled scenes run in reduced motion with five frames a second apart;
+/// the others run with motion on at fixed clock times.
 fn draw_scene(
     map: &mut MapRenderer,
     worker: &mut SceneWorker,
     source: &SceneSource,
     scene: &Scene,
-) -> Result<(MapCamera, MapFrameStats), String> {
+) -> Result<(MapCamera, MapFrameStats, bool), String> {
     let name = scene.name;
     let mut cam = camera(scene.view, source);
+    // Labels cut off in any frame drawn, not only the one kept: an earlier
+    // frame's labels still fade into it (#286).
+    let cut_off = std::cell::Cell::new(false);
     let mut frame = |map: &mut MapRenderer, cam: &MapCamera, ms: f64| {
         let stats = map.frame(cam, ms);
+        cut_off.set(cut_off.get() || map.label_stats().cut_off);
         match stats.render.skipped {
             Some(skip) => Err(format!("{name}: frame skipped: {skip:?}")),
             None => Ok(stats),
@@ -744,7 +754,7 @@ fn draw_scene(
             frame(map, &cam, T0)?
         }
     };
-    Ok((cam, stats))
+    Ok((cam, stats, cut_off.get()))
 }
 
 /// Frames drawn before the one kept, a second apart: long enough for the
@@ -806,6 +816,10 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
         if scene.labels {
             // The label pass (#111) with made-up names.
             map.set_label_source(Some(Box::new(atlas_scene::SyntheticLabels)));
+            // Every candidate is tried however slow the machine: with the
+            // 0.5 ms frame clock, a stall on a loaded CI runner cut
+            // path-0600 off after 8 of its 20 candidates (#286).
+            map.set_label_steps(Some(u32::MAX));
         }
         // Motion stays on only for the scenes that show a transition.
         map.animations_mut()
@@ -815,8 +829,10 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
                 .map_err(|e| format!("{}: batch refused: {e}", scene.name))?;
         }
         map.renderer_mut().set_quality(scene.rung.limit(QUALITY));
-        let (_, stats) = draw_scene(&mut map, &mut built.worker, &source, &scene)?;
+        let (_, stats, cut_off) = draw_scene(&mut map, &mut built.worker, &source, &scene)?;
         let zoom = map.zoom_level();
+        let mut labels = map.label_stats();
+        labels.cut_off |= cut_off;
         let rgba = map
             .renderer()
             .read_pixels()
@@ -826,6 +842,7 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
             image: Image::from_rgba(SIZE.0, SIZE.1, &rgba),
             stats,
             zoom,
+            labels,
         });
         renderer = map.into_renderer();
     }

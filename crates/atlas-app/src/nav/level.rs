@@ -25,6 +25,16 @@ pub fn to_api(level: ZoomLevel) -> atlas_api::ZoomLevel {
     }
 }
 
+/// The API levels a project with this opening level has: it and the finer
+/// ones, coarse to fine (SDD 4.2).
+#[must_use]
+pub fn levels_from(floor: ZoomLevel) -> Vec<atlas_api::ZoomLevel> {
+    atlas_api::RepoInfo::all_levels()
+        .into_iter()
+        .filter(|&l| from_api(l) >= floor)
+        .collect()
+}
+
 /// The scene's name for an API zoom level.
 #[must_use]
 pub fn from_api(level: atlas_api::ZoomLevel) -> ZoomLevel {

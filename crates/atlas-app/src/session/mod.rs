@@ -208,6 +208,14 @@ impl Session {
 
     /// Sets and publishes the open repository.
     pub fn set_repo(&mut self, repo: Option<atlas_api::RepoInfo>) -> bool {
+        // The levels follow the laid-out city whoever sets the repository
+        // (a branch or Git update must not bring back a skipped level).
+        let repo = repo.map(|mut r| {
+            if self.nav.world().is_some() {
+                r.levels = crate::nav::level::levels_from(self.nav.floor());
+            }
+            r
+        });
         if repo.is_none() {
             // No repository: no city for the minimap (#134).
             self.minimap.set(None);
@@ -855,6 +863,17 @@ impl Session {
         self.publish(event);
         self.nav.set_world(world);
         self.relocate();
+        self.publish_levels();
+    }
+
+    /// Tells the page which zoom levels the project has (SDD 4.2: the ones
+    /// coarser than its opening level are skipped).
+    fn publish_levels(&mut self) {
+        // `set_repo` fills in the levels; an unchanged value publishes nothing.
+        let repo = self.state.snapshot().repo.clone();
+        if repo.is_some() {
+            self.set_repo(repo);
+        }
     }
 
     /// A live change moved plots: the rows in the slot carry the new
