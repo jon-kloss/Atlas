@@ -1,0 +1,299 @@
+//! The overview builders on a small fixture graph (#138).
+
+use atlas_core::{
+    FileKind as CoreFileKind, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, Subkind,
+    SymbolKind,
+};
+use atlas_graph::{Graph, Load, NodeRow, Store};
+
+use super::*;
+
+const RS: &str = "pub struct Counter {\n    n: u32,\n}\n\nimpl Counter {\n    pub fn bump(\n        &mut self,\n        by: u32,\n    ) -> u32 {\n        self.n += by;\n        self.n\n    }\n}\n\npub fn free() {}\n";
+
+fn row(id: u64, parent: Option<u64>, kind: NodeKind, name: &str, path: &str) -> NodeRow {
+    NodeRow {
+        id: NodeId(id),
+        parent: parent.map(NodeId),
+        kind,
+        subkind: Subkind(0),
+        name: name.to_owned(),
+        path: RepoPath::try_from(path).unwrap(),
+        file: None,
+        start_line: 0,
+        end_line: 0,
+        lang: Lang::Rust,
+        flags: NodeFlags::EMPTY,
+        content_hash: None,
+    }
+}
+
+fn file(id: u64, name: &str, kind: CoreFileKind, lang: Lang) -> NodeRow {
+    let mut r = row(id, Some(2), NodeKind::File, name, &format!("src/{name}"));
+    r.subkind = Subkind::from(kind);
+    r.lang = lang;
+    r.file = Some(NodeId(id));
+    r
+}
+
+fn sym(
+    id: u64,
+    parent: u64,
+    file: u64,
+    name: &str,
+    kind: SymbolKind,
+    lines: (u32, u32),
+) -> NodeRow {
+    let mut r = row(id, Some(parent), NodeKind::Symbol, name, "src/a.rs");
+    r.subkind = Subkind::from(kind);
+    r.file = Some(NodeId(file));
+    r.start_line = lines.0;
+    r.end_line = lines.1;
+    r
+}
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    graph: Graph,
+}
+
+const A: u64 = 10;
+const EMPTY: u64 = 11;
+const LOGO: u64 = 12;
+const BAD: u64 = 13;
+const NOTES: u64 = 14;
+const HTML: u64 = 15;
+const BIG: u64 = 16;
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), RS).unwrap();
+    let mut rows = vec![
+        row(1, None, NodeKind::Region, "", ""),
+        row(2, Some(1), NodeKind::Unit, "src", "src"),
+        file(A, "a.rs", CoreFileKind::Source, Lang::Rust),
+        file(EMPTY, "empty.rs", CoreFileKind::Source, Lang::Rust),
+        file(LOGO, "logo.png", CoreFileKind::Asset, Lang::Other),
+        file(BAD, "bad.rs", CoreFileKind::Source, Lang::Rust),
+        file(NOTES, "notes.xyz", CoreFileKind::Doc, Lang::Other),
+        file(HTML, "<b>x</b>.rs", CoreFileKind::Source, Lang::Rust),
+        file(BIG, "big.rs", CoreFileKind::Source, Lang::Rust),
+    ];
+    // `bump` sits before its `impl` owner `Counter` in the list order of the
+    // graph on purpose: the rows must still put it after `Counter`.
+    rows.push(sym(20, A, A, "Counter", SymbolKind::Struct, (1, 3)));
+    rows.push(sym(21, 20, A, "bump", SymbolKind::Method, (6, 12)));
+    rows.push(sym(22, A, A, "free", SymbolKind::Function, (15, 15)));
+    rows.push(sym(
+        23,
+        HTML,
+        HTML,
+        "<img src=x onerror=1>",
+        SymbolKind::Function,
+        (1, 2),
+    ));
+    for i in 0..250u64 {
+        rows.push(sym(
+            1000 + i,
+            BIG,
+            BIG,
+            &format!("f{i}"),
+            SymbolKind::Function,
+            (i as u32 + 1, i as u32 + 1),
+        ));
+    }
+    for r in &mut rows {
+        match r.id.0 {
+            BAD => r.flags = NodeFlags::PARSE_ERRORS,
+            NOTES => r.flags = NodeFlags::STRUCTURE_ONLY,
+            BIG => r.flags = NodeFlags::VERY_LARGE | NodeFlags::NOT_PARSED,
+            _ => {}
+        }
+    }
+    let mut store = Store::create(&dir.path().join("index.sqlite")).unwrap();
+    store
+        .write(|w| {
+            w.upsert_nodes(&rows)?;
+            w.set_metrics(&[
+                (NodeId(A), MetricKey::Loc, 12.0),
+                (NodeId(A), MetricKey::Bytes, RS.len() as f64),
+                (NodeId(EMPTY), MetricKey::Loc, 0.0),
+                (NodeId(LOGO), MetricKey::Bytes, 9000.0),
+                (NodeId(BIG), MetricKey::Loc, 60000.0),
+            ])
+        })
+        .unwrap();
+    let graph = Graph::load(&store, Load::Everything).unwrap();
+    Fixture { dir, graph }
+}
+
+fn file_of(f: &Fixture, id: u64) -> FileOverview {
+    match overview(&f.graph, f.dir.path(), NodeId(id)).unwrap() {
+        Overview::File(o) => o,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_file_lists_its_facts_and_symbols_with_methods_under_their_class() {
+    let f = fixture();
+    let o = file_of(&f, A);
+    assert_eq!(o.node.name, "a.rs");
+    assert_eq!(o.kind_of_file, FileKind::Source);
+    assert_eq!(o.language.as_deref(), Some("Rust"));
+    assert_eq!((o.lines, o.plot_cells), (Some(12), 1));
+    assert!(o.bytes.is_some() && o.badges.is_empty());
+    assert_eq!(
+        o.lens_values,
+        vec![LensValue {
+            lens: LensId::Size,
+            value: 12.0
+        }]
+    );
+    let rows: Vec<_> = o
+        .symbols
+        .iter()
+        .map(|r| (r.name.as_str(), r.depth, r.subkind.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Counter", 0, "struct"),
+            ("bump", 1, "method"),
+            ("free", 0, "function")
+        ]
+    );
+    assert_eq!(o.symbols_total, 3);
+}
+
+#[test]
+fn a_file_without_symbols_is_plain() {
+    let f = fixture();
+    let o = file_of(&f, EMPTY);
+    assert!(o.symbols.is_empty() && o.symbols_total == 0);
+    assert_eq!(o.lines, Some(0));
+}
+
+#[test]
+fn an_asset_has_bytes_and_no_lines() {
+    let f = fixture();
+    let o = file_of(&f, LOGO);
+    assert_eq!(
+        (o.kind_of_file, o.lines, o.bytes),
+        (FileKind::Asset, None, Some(9000))
+    );
+    assert_eq!(o.language, None);
+    // 9,000 bytes: bucket 1, a 2 x 2 plot.
+    assert_eq!(o.plot_cells, 2);
+    assert_eq!(o.lens_values[0].value, 9000.0);
+}
+
+#[test]
+fn flags_become_badges() {
+    let f = fixture();
+    assert_eq!(file_of(&f, BAD).badges, [Badge::ParseProblem]);
+    assert_eq!(file_of(&f, NOTES).badges, [Badge::StructureOnly]);
+    assert_eq!(file_of(&f, NOTES).language, None);
+    assert_eq!(file_of(&f, NOTES).kind_of_file, FileKind::Doc);
+    assert_eq!(
+        file_of(&f, BIG).badges,
+        [Badge::VeryLarge, Badge::NotParsedTooLarge]
+    );
+}
+
+#[test]
+fn inline_symbols_are_capped_and_the_rest_come_from_the_list() {
+    let f = fixture();
+    let o = file_of(&f, BIG);
+    assert_eq!((o.symbols.len(), o.symbols_total), (INLINE_SYMBOLS, 250));
+    assert_eq!(o.plot_cells, 8);
+    let all = list_symbols(&f.graph, NodeId(BIG)).unwrap();
+    assert_eq!(all.len(), 250);
+    assert_eq!(all[0].name, "f0");
+    assert_eq!(all[249].name, "f249");
+    assert_eq!(all[..INLINE_SYMBOLS], o.symbols[..]);
+}
+
+#[test]
+fn html_in_names_stays_text() {
+    let f = fixture();
+    let o = file_of(&f, HTML);
+    assert_eq!(o.node.name, "<b>x</b>.rs");
+    assert_eq!(o.symbols[0].name, "<img src=x onerror=1>");
+}
+
+#[test]
+fn a_symbol_has_its_signature_file_and_parent() {
+    let f = fixture();
+    let Overview::Symbol(s) = overview(&f.graph, f.dir.path(), NodeId(21)).unwrap() else {
+        panic!("not a symbol");
+    };
+    assert_eq!(s.subkind, "method");
+    assert_eq!(
+        s.signature.as_deref(),
+        Some("pub fn bump( &mut self, by: u32, ) -> u32")
+    );
+    assert_eq!((s.start_line, s.end_line), (6, 12));
+    assert_eq!(s.file.name, "a.rs");
+    assert_eq!(s.parent.unwrap().name, "Counter");
+    let Overview::Symbol(top) = overview(&f.graph, f.dir.path(), NodeId(22)).unwrap() else {
+        panic!("not a symbol");
+    };
+    assert!(top.parent.is_none());
+    assert_eq!(top.signature.as_deref(), Some("pub fn free()"));
+}
+
+#[test]
+fn the_signature_is_none_when_the_file_changed_or_is_gone() {
+    let f = fixture();
+    std::fs::write(f.dir.path().join("src/a.rs"), "// moved\n".repeat(20)).unwrap();
+    let Overview::Symbol(s) = overview(&f.graph, f.dir.path(), NodeId(21)).unwrap() else {
+        panic!("not a symbol");
+    };
+    assert_eq!(s.signature, None);
+    std::fs::remove_file(f.dir.path().join("src/a.rs")).unwrap();
+    let Overview::Symbol(s) = overview(&f.graph, f.dir.path(), NodeId(21)).unwrap() else {
+        panic!("not a symbol");
+    };
+    assert_eq!(s.signature, None);
+}
+
+#[test]
+fn other_nodes_and_unknown_ids_are_not_found() {
+    let f = fixture();
+    for id in [1, 2, 999_999] {
+        let e = overview(&f.graph, f.dir.path(), NodeId(id)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotFound, "{id}");
+    }
+    assert_eq!(
+        list_symbols(&f.graph, NodeId(2)).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        list_symbols(&f.graph, NodeId(21)).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+}
+
+#[test]
+fn long_signatures_are_cut_and_whitespace_collapsed() {
+    assert_eq!(clean_signature("fn  a(\n   b: u8,\n)"), "fn a( b: u8, )");
+    let long = format!("fn {}", "x".repeat(400));
+    let cut = clean_signature(&long);
+    assert_eq!(cut.chars().count(), SIGNATURE_MAX_CHARS);
+    assert!(cut.ends_with('…'));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_out_of_the_root_gives_no_signature() {
+    let f = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("a.rs"), RS).unwrap();
+    std::fs::remove_file(f.dir.path().join("src/a.rs")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("a.rs"), f.dir.path().join("src/a.rs")).unwrap();
+    let Overview::Symbol(s) = overview(&f.graph, f.dir.path(), NodeId(21)).unwrap() else {
+        panic!("not a symbol");
+    };
+    assert_eq!(s.signature, None);
+}

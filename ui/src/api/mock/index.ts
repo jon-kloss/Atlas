@@ -19,6 +19,8 @@ import {
   scenarios,
   type Scenario,
 } from "./fixture.ts";
+import { SYMBOL_KINDS } from "../../inspector/overview.ts";
+import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
 
@@ -119,6 +121,31 @@ export function createMockBackend(
         return { id: n.id, kind: n.kind, flags: 1, value: 0, name: n.path ?? n.name };
       });
       return { meta: { total: count, valueUnit: "" }, rows };
+    },
+    async getOverview(node) {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
+      const o = mockOverview(scenario.nodes.find((n) => n.id === node) ?? problemNodeOf(node));
+      if (!o) throw new ApiFailure({ code: "notFound", message: `mock: no overview for ${node}` });
+      return structuredClone(o);
+    },
+    async listSymbols(file) {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
+      const rows = mockSymbols(file);
+      if (!rows) throw new ApiFailure({ code: "notFound", message: `mock: no file ${file}` });
+      return {
+        meta: { total: rows.length, valueUnit: "line" },
+        rows: rows.map((r) => ({
+          id: r.id,
+          kind: "symbol" as const,
+          flags: Math.min(r.depth, 15) | ((SYMBOL_KINDS as readonly string[]).indexOf(r.subkind) << 4),
+          value: r.startLine,
+          name: r.name,
+        })),
+      };
     },
     readFile: files.readFile,
     openFile: files.openFile,

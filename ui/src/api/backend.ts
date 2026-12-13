@@ -16,6 +16,7 @@ import type {
   MapMode,
   NavTarget,
   NodeId,
+  Overview,
   SaveOutcome,
   Snapshot,
   Theme,
@@ -82,6 +83,17 @@ export interface ApiBackend {
   getMinimap(): Promise<RectsFrame>;
   // File commands (#142), for the code panel. Files are named by node id,
   // never by path.
+  /**
+   * What Atlas knows about a file or symbol, for the inspector (#138);
+   * `notFound` for any other node.
+   */
+  getOverview(node: NodeId): Promise<Overview>;
+  /**
+   * Every symbol of a file in source order, as a node list: `flags` holds
+   * the depth (low four bits) and the kind (high four), `value` the start
+   * line (#138).
+   */
+  listSymbols(file: NodeId): Promise<NodeListFrame>;
   /** The files that parsed with errors, as a node list (#136). */
   listParseProblems(): Promise<NodeListFrame>;
   /** The file's metadata and editor text (`null` for binary or huge files). */
