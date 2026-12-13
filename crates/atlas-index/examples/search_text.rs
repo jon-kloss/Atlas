@@ -227,7 +227,7 @@ fn quiet_on_closed_pipe() {
             .map(String::as_str)
             .or_else(|| p.downcast_ref::<&str>().copied())
             .unwrap_or("");
-        if msg.starts_with("failed printing to stdout") {
+        if msg.starts_with("failed printing to std") {
             std::process::exit(141);
         }
         default(info);

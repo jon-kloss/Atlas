@@ -356,7 +356,25 @@ fn run_teaching() -> Result<()> {
     Ok(())
 }
 
+/// A closed stdout or stderr pipe (`| head`) ends the program quietly with 141, not a panic (#389).
+fn quiet_on_closed_pipe() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let p = info.payload();
+        let msg = p
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| p.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        if msg.starts_with("failed printing to std") {
+            std::process::exit(141);
+        }
+        default(info);
+    }));
+}
+
 fn main() -> ExitCode {
+    quiet_on_closed_pipe();
     if std::env::args().nth(1).as_deref() == Some("teaching") {
         return match run_teaching() {
             Ok(()) => ExitCode::SUCCESS,
