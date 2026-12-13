@@ -26,13 +26,26 @@ pub enum Button {
     Forward,
 }
 
-/// Keys the map uses (SDD 17.2).
+/// A screen direction: up is away from the viewer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MapKey {
+pub enum Dir {
     Up,
     Down,
     Left,
     Right,
+}
+
+/// Keys the map uses (SDD 17.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapKey {
+    /// W A S D: always pan.
+    Up,
+    Down,
+    Left,
+    Right,
+    /// An arrow key: pans, or moves the keyboard focus to the next building
+    /// that way once a building has it (#132).
+    Arrow(Dir),
     ZoomIn,
     ZoomOut,
     RotateLeft,
@@ -40,6 +53,58 @@ pub enum MapKey {
     TiltUp,
     TiltDown,
     Fit,
+    /// Enter: select the focused building, or zoom into it when it is
+    /// already the selection.
+    Select,
+    /// Backspace: up one level.
+    Up1,
+    /// Esc: clear the focus, else the selection.
+    Clear,
+    /// Tab: put the keyboard focus on a building.
+    FocusNext,
+    /// `2`: switch between 3D and 2D.
+    Toggle2d,
+    /// Alt+Left: back through the view history. Acts even though Alt is a
+    /// shortcut modifier (the decoders produce it only for Alt+Left).
+    Back,
+    /// Alt+Right: forward through the view history.
+    Forward,
+}
+
+impl MapKey {
+    /// Keys that act once per press: an operating-system repeat of one is
+    /// dropped by the decoders (#132). Movement keys repeat.
+    #[must_use]
+    pub const fn once(self) -> bool {
+        matches!(
+            self,
+            Self::Select
+                | Self::Up1
+                | Self::Clear
+                | Self::FocusNext
+                | Self::Toggle2d
+                | Self::Back
+                | Self::Forward
+        )
+    }
+}
+
+/// What a key asks of the session (#132), beyond moving the camera.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyAction {
+    /// Put the keyboard focus on a building (Tab).
+    FocusNext,
+    /// Move the focus to the next building that way (an arrow while a
+    /// building has the focus).
+    Move(Dir),
+    /// Select the focused building, or zoom into it (Enter).
+    Select,
+    /// Up one level (Backspace).
+    Up1,
+    /// Clear the focus, else the selection (Esc).
+    Clear,
+    /// Switch between 3D and 2D (`2`).
+    Toggle2d,
 }
 
 /// One input event, in physical pixels relative to the window's client area.
@@ -122,6 +187,10 @@ pub struct MapController {
     press: Option<(DVec2, f64)>,
     /// The last single click, `(where, when)`, that a second may pair with.
     last_click: Option<(DVec2, f64)>,
+    /// A building has the keyboard focus: arrows move it instead of
+    /// panning (#132). Set by Tab and cleared by Esc at once, and set from
+    /// the session's focus once a frame ([`MapController::set_map_focus`]).
+    map_focus: bool,
 }
 
 impl Default for MapController {
@@ -134,6 +203,7 @@ impl Default for MapController {
             scale: 1.0,
             press: None,
             last_click: None,
+            map_focus: false,
         }
     }
 }
@@ -166,8 +236,10 @@ pub struct Applied {
     pub focus: bool,
     /// A click or double-click to pick at.
     pub click: Option<Click>,
-    /// A side button pressed over the map.
+    /// A side button pressed over the map, or Alt+Left or Alt+Right.
     pub nav: Option<NavKey>,
+    /// A key for the session: focus, select, up, clear, 2D (#132).
+    pub key: Option<KeyAction>,
 }
 
 impl MapController {
@@ -187,6 +259,17 @@ impl MapController {
             return None;
         }
         self.pointer.filter(|p| map.contains(p.x, p.y))
+    }
+
+    /// Whether a building has the keyboard focus, as the session has it.
+    pub fn set_map_focus(&mut self, on: bool) {
+        self.map_focus = on;
+    }
+
+    /// Whether arrows move the keyboard focus rather than pan.
+    #[must_use]
+    pub fn map_focus(&self) -> bool {
+        self.map_focus
     }
 
     /// Whether a button gesture (drag or press) is in progress.
@@ -281,16 +364,20 @@ impl MapController {
             }
             MapInput::WheelLines(lines) => out.moved = self.zoom(camera, map, lines),
             MapInput::WheelPixels(px) => out.moved = self.zoom(camera, map, px / PIXELS_PER_LINE),
+            // History keys come decoded from Alt+arrow: Alt is held.
+            MapInput::Key(MapKey::Back) => out.nav = Some(NavKey::Back),
+            MapInput::Key(MapKey::Forward) => out.nav = Some(NavKey::Forward),
             MapInput::Key(_) if self.shortcut => {}
             MapInput::Key(key) => {
                 let (cx, cy) = map.centre();
                 let centre = DVec2::new(cx, cy);
-                let step = visible_height(camera) * KEY_PAN_FRACTION;
                 match key {
-                    MapKey::Up => camera.pan_view(0.0, step),
-                    MapKey::Down => camera.pan_view(0.0, -step),
-                    MapKey::Left => camera.pan_view(-step, 0.0),
-                    MapKey::Right => camera.pan_view(step, 0.0),
+                    MapKey::Up => key_pan(camera, Dir::Up),
+                    MapKey::Down => key_pan(camera, Dir::Down),
+                    MapKey::Left => key_pan(camera, Dir::Left),
+                    MapKey::Right => key_pan(camera, Dir::Right),
+                    MapKey::Arrow(d) if self.map_focus => out.key = Some(KeyAction::Move(d)),
+                    MapKey::Arrow(d) => key_pan(camera, d),
                     MapKey::ZoomIn => camera.zoom_about(centre, KEY_ZOOM),
                     MapKey::ZoomOut => camera.zoom_about(centre, 1.0 / KEY_ZOOM),
                     MapKey::RotateLeft => camera.rotate(-KEY_ROTATE),
@@ -298,8 +385,22 @@ impl MapController {
                     MapKey::TiltUp => camera.set_tilt(camera.tilt + KEY_TILT),
                     MapKey::TiltDown => camera.set_tilt(camera.tilt - KEY_TILT),
                     MapKey::Fit => out.fit = true,
+                    MapKey::FocusNext => {
+                        // Arrows right after Tab, in the same batch, move
+                        // the focus; with nothing focused they pan there.
+                        self.map_focus = true;
+                        out.key = Some(KeyAction::FocusNext);
+                    }
+                    MapKey::Clear => {
+                        self.map_focus = false;
+                        out.key = Some(KeyAction::Clear);
+                    }
+                    MapKey::Select => out.key = Some(KeyAction::Select),
+                    MapKey::Up1 => out.key = Some(KeyAction::Up1),
+                    MapKey::Toggle2d => out.key = Some(KeyAction::Toggle2d),
+                    MapKey::Back | MapKey::Forward => {}
                 }
-                out.moved = key != MapKey::Fit;
+                out.moved = out.key.is_none() && key != MapKey::Fit;
             }
             MapInput::Modifiers { shift, shortcut } => {
                 self.shift = shift;
@@ -342,6 +443,17 @@ impl MapController {
         };
         camera.zoom_about(p, ZOOM_PER_LINE.powf(lines));
         true
+    }
+}
+
+/// One movement-key step of panning in the screen direction `dir`.
+pub fn key_pan(camera: &mut MapCamera, dir: Dir) {
+    let step = visible_height(camera) * KEY_PAN_FRACTION;
+    match dir {
+        Dir::Up => camera.pan_view(0.0, step),
+        Dir::Down => camera.pan_view(0.0, -step),
+        Dir::Left => camera.pan_view(-step, 0.0),
+        Dir::Right => camera.pan_view(step, 0.0),
     }
 }
 
@@ -795,5 +907,100 @@ mod tests {
         ctl.apply(at(500.0, 300.0), &mut cam, MAP, 0.0);
         ctl.apply(MapInput::PointerLeft, &mut cam, MAP, 0.0);
         assert_eq!(ctl.hover_point(MAP), None, "left the window");
+    }
+
+    #[test]
+    fn arrows_pan_until_a_building_has_focus_then_move_it() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let start = cam;
+        let a = feed(&mut ctl, &mut cam, &[MapInput::Key(MapKey::Arrow(Dir::Up))]);
+        assert!(a.moved && a.key.is_none());
+        assert!(cam.target.y > start.target.y, "no focus: the arrow pans");
+        let a = feed(&mut ctl, &mut cam, &[MapInput::Key(MapKey::FocusNext)]);
+        assert_eq!(a.key, Some(KeyAction::FocusNext));
+        assert!(!a.moved && ctl.map_focus());
+        let before = cam;
+        let a = feed(
+            &mut ctl,
+            &mut cam,
+            &[MapInput::Key(MapKey::Arrow(Dir::Left))],
+        );
+        assert_eq!(a.key, Some(KeyAction::Move(Dir::Left)));
+        assert!(!a.moved);
+        assert_eq!(cam, before, "with focus the arrow moves the focus only");
+        // W A S D always pan.
+        let a = feed(&mut ctl, &mut cam, &[MapInput::Key(MapKey::Left)]);
+        assert!(a.moved && a.key.is_none());
+        assert!(cam.target.x < before.target.x);
+        // Esc clears the focus at once: the next arrow pans.
+        let a = feed(&mut ctl, &mut cam, &[MapInput::Key(MapKey::Clear)]);
+        assert_eq!(a.key, Some(KeyAction::Clear));
+        assert!(!ctl.map_focus());
+        let a = feed(
+            &mut ctl,
+            &mut cam,
+            &[MapInput::Key(MapKey::Arrow(Dir::Down))],
+        );
+        assert!(a.moved && a.key.is_none());
+        // The session's focus is the authority once a frame.
+        ctl.set_map_focus(true);
+        let a = feed(
+            &mut ctl,
+            &mut cam,
+            &[MapInput::Key(MapKey::Arrow(Dir::Right))],
+        );
+        assert_eq!(a.key, Some(KeyAction::Move(Dir::Right)));
+    }
+
+    #[test]
+    fn action_keys_ask_the_session_and_move_nothing() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let before = cam;
+        for (k, want) in [
+            (MapKey::Select, KeyAction::Select),
+            (MapKey::Up1, KeyAction::Up1),
+            (MapKey::Toggle2d, KeyAction::Toggle2d),
+            (MapKey::FocusNext, KeyAction::FocusNext),
+            (MapKey::Clear, KeyAction::Clear),
+        ] {
+            let a = feed(&mut ctl, &mut cam, &[MapInput::Key(k)]);
+            assert_eq!(a.key, Some(want), "{k:?}");
+            assert!(!a.moved && !a.fit && a.nav.is_none(), "{k:?}");
+            assert!(k.once(), "{k:?} acts once per press");
+        }
+        assert_eq!(cam, before);
+        for k in [
+            MapKey::Up,
+            MapKey::Arrow(Dir::Up),
+            MapKey::ZoomIn,
+            MapKey::Fit,
+        ] {
+            assert!(!k.once(), "{k:?} repeats");
+        }
+    }
+
+    #[test]
+    fn history_keys_act_although_alt_is_a_shortcut_and_others_do_not() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let alt = MapInput::Modifiers {
+            shift: false,
+            shortcut: true,
+        };
+        let a = feed(&mut ctl, &mut cam, &[alt, MapInput::Key(MapKey::Back)]);
+        assert_eq!(a.nav, Some(NavKey::Back));
+        let a = feed(&mut ctl, &mut cam, &[MapInput::Key(MapKey::Forward)]);
+        assert_eq!(a.nav, Some(NavKey::Forward));
+        for k in [
+            MapKey::Select,
+            MapKey::Up1,
+            MapKey::Clear,
+            MapKey::FocusNext,
+            MapKey::Toggle2d,
+            MapKey::Arrow(Dir::Up),
+        ] {
+            let a = feed(&mut ctl, &mut cam, &[MapInput::Key(k)]);
+            assert_eq!(a, Applied::default(), "{k:?} with a shortcut held");
+        }
+        assert!(!ctl.map_focus(), "a Tab with Ctrl or Alt held is no Tab");
     }
 }
