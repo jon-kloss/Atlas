@@ -490,6 +490,11 @@ export type RepoInfo = {
 	 */
 	rootLabel: string,
 	/**
+	 *  The zoom levels this project has, coarse to fine (SDD 4.2: small
+	 *  projects skip the coarse ones). All five until the city is laid out.
+	 */
+	levels: ZoomLevel[],
+	/**
 	 *  Whether the folder is a Git repository and how much history it has
 	 *  (SDD 17.3 "Not a git repo", "Shallow clone", #136).
 	 */

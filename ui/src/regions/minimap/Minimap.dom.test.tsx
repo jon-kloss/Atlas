@@ -69,7 +69,7 @@ beforeEach(() => {
     left: 0, top: 0, right: 216, bottom: 104, width: 216, height: 104, x: 0, y: 0, toJSON: () => ({}),
   });
   atlasStore.setState({
-    mirror: { ...EMPTY_SNAPSHOT, repo: { name: "small", branch: null, rootLabel: "small", git: "full" } },
+    mirror: { ...EMPTY_SNAPSHOT, repo: { name: "small", branch: null, rootLabel: "small", levels: [], git: "full" } },
   });
 });
 
