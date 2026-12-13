@@ -2,6 +2,7 @@
 
 use crate::shapes::circle::Circle;
 use crate::shapes::Area;
+use crate::util;
 
 pub trait Named {
     fn name(&self) -> u32 {
@@ -19,6 +20,9 @@ impl Square {
     }
     pub fn side(&self) -> f64 {
         1.0
+    }
+    pub fn helper(&self) -> u32 {
+        0
     }
 }
 
@@ -90,6 +94,16 @@ pub fn shadowed(c: Circle, list: Vec<Square>) -> f64 {
         c.side();
     }
     c.radius()
+}
+
+/// A parameter named like the module `util`, which has a `helper` too:
+/// `util.helper()` is the method, not `util::helper()`.
+pub fn shadows_module(util: &Square) -> u32 {
+    util.helper()
+}
+
+pub fn module_path() -> u32 {
+    util::helper()
 }
 
 fn make() -> Circle {

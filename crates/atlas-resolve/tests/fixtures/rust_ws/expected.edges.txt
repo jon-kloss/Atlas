@@ -39,7 +39,9 @@ Calls Resolved core-lib/src/receivers.rs#constructed -> core-lib/src/receivers.r
 Calls Resolved core-lib/src/receivers.rs#constructed -> core-lib/src/shapes/circle.rs#Circle::new x1
 Calls Resolved core-lib/src/receivers.rs#inherited -> core-lib/src/receivers.rs#Named::name x1
 Calls Resolved core-lib/src/receivers.rs#make -> core-lib/src/shapes/circle.rs#Circle::new x1
+Calls Resolved core-lib/src/receivers.rs#module_path -> core-lib/src/util.rs#helper x1
 Calls Resolved core-lib/src/receivers.rs#param -> core-lib/src/shapes/circle.rs#Circle::radius x1
+Calls Resolved core-lib/src/receivers.rs#shadows_module -> core-lib/src/receivers.rs#Square::helper x1
 Calls Resolved core-lib/src/receivers.rs#through_bound -> core-lib/src/shapes/mod.rs#Area::area x1
 Calls Resolved core-lib/src/receivers.rs#through_trait -> core-lib/src/shapes/mod.rs#Area::area x1
 Calls Resolved core-lib/src/shapes/circle.rs#<Circle as Area>::area -> core-lib/src/util.rs#square x1
@@ -66,6 +68,7 @@ Imports Resolved core-lib/src/lib.rs -> core-lib/src/util/inner.rs x1
 Imports Resolved core-lib/src/prelude.rs -> core-lib/src/shapes/mod.rs x1
 Imports Resolved core-lib/src/receivers.rs -> core-lib/src/shapes/circle.rs x1
 Imports Resolved core-lib/src/receivers.rs -> core-lib/src/shapes/mod.rs x1
+Imports Resolved core-lib/src/receivers.rs -> core-lib/src/util.rs x1
 Imports Resolved core-lib/src/shapes/circle.rs -> core-lib/src/shapes/mod.rs x1
 Imports Resolved core-lib/src/shapes/circle.rs -> core-lib/src/util.rs x1
 Imports Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/circle.rs x2
@@ -86,6 +89,7 @@ UsesType Resolved core-lib/src/receivers.rs#make -> core-lib/src/shapes/circle.r
 UsesType Resolved core-lib/src/receivers.rs#param -> core-lib/src/shapes/circle.rs#Circle x1
 UsesType Resolved core-lib/src/receivers.rs#shadowed -> core-lib/src/receivers.rs#Square x1
 UsesType Resolved core-lib/src/receivers.rs#shadowed -> core-lib/src/shapes/circle.rs#Circle x1
+UsesType Resolved core-lib/src/receivers.rs#shadows_module -> core-lib/src/receivers.rs#Square x1
 UsesType Resolved core-lib/src/receivers.rs#through_bound -> core-lib/src/shapes/mod.rs#Area x1
 UsesType Resolved core-lib/src/receivers.rs#through_trait -> core-lib/src/shapes/mod.rs#Area x1
 UsesType Resolved core-lib/src/receivers.rs#unknown_type -> core-lib/src/receivers.rs#Unknown x1
@@ -94,7 +98,7 @@ UsesType Resolved core-lib/src/shapes/circle.rs#Circle::new -> core-lib/src/shap
 UsesType Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/mod.rs#Shape x1
 UsesType Resolved core-lib/src/shapes/mod.rs#Shape -> core-lib/src/shapes/circle.rs#Circle x1
 
-refs rust call: seen=44 resolved=35 likely=5 possible=1 unresolved=1 capped=0 outside=2 self=0
-refs rust typeuse: seen=27 resolved=22 likely=0 possible=0 unresolved=0 capped=0 outside=5 self=0
+refs rust call: seen=46 resolved=37 likely=5 possible=1 unresolved=1 capped=0 outside=2 self=0
+refs rust typeuse: seen=28 resolved=23 likely=0 possible=0 unresolved=0 capped=0 outside=5 self=0
 refs rust inherit: seen=3 resolved=3 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
-imports rust: seen=29 edges=24 outside=2 unresolved=0
+imports rust: seen=30 edges=25 outside=2 unresolved=0
