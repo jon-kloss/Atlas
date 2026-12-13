@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { IndexState } from "../../api/bindings.ts";
+import type { IndexState, RepoInfo } from "../../api/bindings.ts";
 import { firstMode, nextRow, noticeText } from "./first.ts";
 
 const index = (phase: IndexState["phase"], done = 0): IndexState => ({
@@ -11,7 +11,7 @@ const index = (phase: IndexState["phase"], done = 0): IndexState => ({
   parseProblems: 0,
   error: null,
 });
-const repo = { name: "r", branch: null, rootLabel: "r", git: "none" as const };
+const repo: RepoInfo = { name: "r", branch: null, rootLabel: "r", levels: [], git: "none" };
 
 test("the full panel shows with no repository only", () => {
   assert.equal(firstMode(null, index("noRepo")), "full");

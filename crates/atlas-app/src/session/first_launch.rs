@@ -89,6 +89,7 @@ mod tests {
             name: "r".into(),
             branch: None,
             root_label: "r".into(),
+            levels: RepoInfo::all_levels(),
             git: GitState::None,
         }
     }
