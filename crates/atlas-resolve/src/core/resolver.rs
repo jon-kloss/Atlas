@@ -147,6 +147,15 @@ pub trait Prepared: Sync {
 
     /// Resolve one reference of `file`, given the file's bindings.
     fn resolve_ref(&self, file: &FileInput, r: &Reference, bindings: &Bindings) -> Resolution;
+
+    /// Whether `r` is a call on a value (not a path, not `self`) that
+    /// [`Prepared::resolve_ref`] could not type. Such a call matching
+    /// only a method of the type it sits in is Possible, not Likely. By
+    /// default false.
+    fn value_receiver(&self, file: &FileInput, r: &Reference) -> bool {
+        let _ = (file, r);
+        false
+    }
 }
 
 /// The language resolvers of a run. With none registered (the baseline),

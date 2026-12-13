@@ -24,7 +24,11 @@
 //!   as above), `x` as `y`, with an empty module. Paths lose their
 //!   whitespace.
 //! - Calls: the last segment of the function path or the method name; the
-//!   qualifier is the path (`a::b`) or the receiver (`self.x`) as written.
+//!   qualifier is the path (`a::b`) or the receiver (`self.x`) as written,
+//!   except that the arguments of calls inside it are written `()`, so a
+//!   chain fits the qualifier cap (`a.b(x).c(y).d()` has qualifier
+//!   `a.b().c()` for `d`). A call qualifier longer than the cap is cut and
+//!   ends in `...`.
 //!   Tuple struct and variant constructors (`Some(x)`) are calls as written.
 //! - Type uses: every type name in signatures, fields, annotations, struct
 //!   expressions and patterns, casts, bounds, generic arguments and `impl`
@@ -42,8 +46,8 @@ use atlas_core::{Import, ImportForm, ImportedName, Lang, RefKind};
 use tree_sitter::Node;
 
 use super::{
-    FileState, Generics, LangSpec, RawImport, RefMatch, RefState, ScopeName, qualifier_text, text,
-    text_one_line,
+    FileState, Generics, LangSpec, RawImport, RefMatch, RefState, ScopeName, one_line,
+    qualifier_text, text, text_one_line,
 };
 use crate::{Span, Symbol};
 
@@ -122,11 +126,73 @@ fn refine(m: &RefMatch<'_>, src: &[u8], state: &mut RefState) -> Option<String> 
                     .map_or_else(String::new, |q| qualifier_text(q, src)),
             )
         }
+        RefKind::Call => Some(
+            m.qualifier
+                .map_or_else(String::new, |q| call_qualifier(q, src)),
+        ),
         _ => Some(
             m.qualifier
                 .map_or_else(String::new, |q| qualifier_text(q, src)),
         ),
     }
+}
+
+/// The qualifier of a call with the argument lists of the calls inside it
+/// written `()`; otherwise as [`qualifier_text`]. When the text on one line
+/// is longer than the qualifier cap, it is cut and ends in `...`, so a cut
+/// chain never reads as a shorter whole one (`a.b().c()` cut after `b()`).
+fn call_qualifier(q: Node<'_>, src: &[u8]) -> String {
+    use atlas_core::refs::MAX_QUALIFIER_BYTES;
+    /// The most source bytes read: far more than any qualifier that fits
+    /// the cap once whitespace and arguments are dropped.
+    const RAW_LIMIT: usize = 16 * 1024;
+    let stop = q.start_byte().saturating_add(RAW_LIMIT).min(q.end_byte());
+    let mut raw: Vec<u8> = Vec::new();
+    let mut at = q.start_byte();
+    let mut cursor = q.walk();
+    'walk: loop {
+        let n = cursor.node();
+        // `arguments` of a `call_expression` (the cursor's field name,
+        // since `Node::parent` searches down from the root).
+        let args = n.kind() == "arguments" && cursor.field_name() == Some("arguments");
+        if args && n.end_byte() <= stop {
+            raw.extend_from_slice(&src[at..n.start_byte()]);
+            raw.extend_from_slice(b"()");
+            at = n.end_byte();
+        } else if !args && n.start_byte() < stop && cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.node() == q {
+                break 'walk;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    // The rest up to `stop`, ending on a character boundary.
+    let mut end = stop.max(at);
+    while end > at && end < src.len() && (src[end] & 0xC0) == 0x80 {
+        end -= 1;
+    }
+    raw.extend_from_slice(&src[at..end]);
+    let cut = end < q.end_byte();
+    let line = one_line(&raw, MAX_QUALIFIER_BYTES + 4);
+    let text = String::from_utf8_lossy(&line);
+    if !cut && text.len() <= MAX_QUALIFIER_BYTES {
+        return text.into_owned();
+    }
+    let mut k = text.len().min(MAX_QUALIFIER_BYTES - 3);
+    while !text.is_char_boundary(k) {
+        k -= 1;
+    }
+    let mut out = text[..k].to_owned();
+    out.push_str("...");
+    out
 }
 
 /// Whether a bare `type_identifier` is a type use: not the name of a

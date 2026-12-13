@@ -588,6 +588,48 @@ fn a_field_type_change_re_resolves_calls_through_the_field() {
     assert!(st.resolved.contains(&file_id(&s, "src/user.rs")), "{st:?}");
 }
 
+/// Referrers by name, when a method's declared return type changes (bug
+/// #386: the next link of a chain resolves through it); the imports stay
+/// the same, and the result equals a cold index.
+#[test]
+fn a_return_type_change_re_resolves_chained_calls() {
+    let r = crate_repo(0, 0, 0);
+    put(
+        &r.root,
+        "src/lib.rs",
+        "pub mod a;\npub mod b;\npub mod x;\npub mod user;\npub mod util;\n",
+    );
+    put(
+        &r.root,
+        "src/a.rs",
+        "pub struct A;\n\nimpl A {\n    pub fn go(&self) {}\n}\n",
+    );
+    put(
+        &r.root,
+        "src/b.rs",
+        "pub struct B;\n\nimpl B {\n    pub fn go(&self) {}\n}\n",
+    );
+    put(
+        &r.root,
+        "src/x.rs",
+        "use crate::a::A;\nuse crate::b::B;\n\npub struct Holder;\n\nimpl Holder {\n    pub fn get(&self) -> A {\n        A\n    }\n}\n",
+    );
+    put(
+        &r.root,
+        "src/user.rs",
+        "use crate::x::Holder;\n\npub fn run(h: &Holder) {\n    h.get().go();\n}\n",
+    );
+    let mut s = open(&r);
+    put(
+        &r.root,
+        "src/x.rs",
+        "use crate::a::A;\nuse crate::b::B;\n\npub struct Holder;\n\nimpl Holder {\n    pub fn get(&self) -> B {\n        B\n    }\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/x.rs"]), "return type changed");
+    let st = s.last_link_stats();
+    assert!(st.resolved.contains(&file_id(&s, "src/user.rs")), "{st:?}");
+}
+
 /// Referrers by path: a module moves, and files importing it by its old or
 /// new name are re-resolved.
 #[test]
