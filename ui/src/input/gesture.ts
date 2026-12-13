@@ -324,15 +324,26 @@ export class WebKitGesture {
     return radians === 0 ? null : { kind: "gestureTwist", x, y, radians };
   }
 
+  /** The gesture ended: forget it, so the next one starts clean. */
   end(): void {
+    this.mode = "none";
+    this.lastScale = 1;
+    this.lastDeg = 0;
     this.at = null;
   }
 
   /**
    * Whether a wheel at `t` read as `pinch` should be dropped: a WebKit
-   * gesture is in progress and already zooms, one source per gesture.
+   * gesture is in progress and zooms (not locked to a twist), one source
+   * per gesture.
    */
   dropsWheel(t: number, cls: WheelClassName): boolean {
-    return cls === "pinch" && this.at !== null && t - this.at <= WEBKIT_GESTURE_HOLD_MS;
+    // A gesture locked to a twist ignores scale: the wheel zooms instead.
+    if (cls !== "pinch" || this.mode === "twist") return false;
+    if (this.at === null || t - this.at > WEBKIT_GESTURE_HOLD_MS) return false;
+    // The pinch's wheels keep the hold, so fingers resting mid-pinch do
+    // not let a wheel through.
+    this.at = t;
+    return true;
   }
 }

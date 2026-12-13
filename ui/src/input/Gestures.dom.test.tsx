@@ -110,11 +110,29 @@ test("a WebKit pinch (gesture events only) is sent as pinches", () => {
   gesture(s.surface, "gesturestart", 1, 0);
   gesture(s.surface, "gesturechange", 1.2, 0);
   gesture(s.surface, "gesturechange", 1.5, 0);
-  gesture(s.surface, "gestureend", 1.5, 0);
-  expect(s.sent.map((x) => x.what)).toEqual(["gesturePinch", "gesturePinch"]);
+  gesture(s.surface, "gestureend", 1.6, 0);
+  expect(s.sent.map((x) => x.what)).toEqual(["gesturePinch", "gesturePinch", "gesturePinch"]);
   expect(s.sent[0].g).toMatchObject({ x: 300, y: 200 });
   expect((s.sent[0].g as { scale: number }).scale).toBeCloseTo(1.2);
   expect((s.sent[1].g as { scale: number }).scale).toBeCloseTo(1.25);
+  // The end's final step is not lost.
+  expect((s.sent[2].g as { scale: number }).scale).toBeCloseTo(1.6 / 1.5);
+});
+
+test("a gesture that starts while a finger touches still resets the state", () => {
+  const s = setup();
+  undo = s.undo;
+  gesture(s.surface, "gesturestart", 1, 0);
+  gesture(s.surface, "gesturechange", 1.5, 0);
+  gesture(s.surface, "gestureend", 1.5, 0);
+  s.surface.dispatchEvent(finger("pointerdown", 1, 10, 10));
+  gesture(s.surface, "gesturestart", 1, 0);
+  s.surface.dispatchEvent(finger("pointerup", 1, 400, 10));
+  gesture(s.surface, "gesturechange", 1.05, 0);
+  gesture(s.surface, "gesturechange", 1.2, 0);
+  const pinches = s.sent.filter((x) => x.what === "gesturePinch");
+  expect(pinches.length).toBe(2);
+  expect((pinches[1].g as { scale: number }).scale).toBeCloseTo(1.2);
 });
 
 test("a Chromium pinch (Ctrl wheel only) is forwarded as a wheel", () => {

@@ -112,17 +112,23 @@ export function attach(
   const gesture = (e: Event) => {
     const t = now();
     e.preventDefault(); // no page zoom
-    if (touch.count > 0) return;
     const g = e as Event & {
       scale?: number;
       rotation?: number;
       clientX?: number;
       clientY?: number;
     };
-    if (e.type === "gesturestart") webkit.start(t);
+    // Start and end always run, so no state carries into the next gesture.
+    if (e.type === "gesturestart") {
+      webkit.start(t);
+      return;
+    }
+    const r =
+      touch.count > 0
+        ? null
+        : webkit.change(t, g.clientX ?? 0, g.clientY ?? 0, g.scale ?? NaN, g.rotation ?? NaN);
+    // `gestureend` carries the final scale and rotation too.
     if (e.type === "gestureend") webkit.end();
-    if (e.type !== "gesturechange") return;
-    const r = webkit.change(t, g.clientX ?? 0, g.clientY ?? 0, g.scale ?? NaN, g.rotation ?? NaN);
     if (r) fwd.gesture(t, r, e);
   };
   const wheel = (e: WheelEvent) => {

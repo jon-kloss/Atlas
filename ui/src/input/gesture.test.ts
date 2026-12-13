@@ -372,11 +372,31 @@ test("both at once: Ctrl wheels during a WebKit gesture are dropped", () => {
   // A mouse wheel or a two-finger scroll still goes through.
   assert.equal(w.dropsWheel(1020, "zoom"), false);
   assert.equal(w.dropsWheel(1020, "pan"), false);
+  // Wheels in the pinch keep the hold while the fingers rest.
+  assert.equal(w.dropsWheel(1020 + WEBKIT_GESTURE_HOLD_MS, "pinch"), true);
+  assert.equal(w.dropsWheel(1020 + 2 * WEBKIT_GESTURE_HOLD_MS, "pinch"), true);
   w.end();
-  assert.equal(w.dropsWheel(1030, "pinch"), false);
+  assert.equal(w.dropsWheel(3000, "pinch"), false);
   // A gesture whose end never came stops holding wheels after a while.
-  w.start(2000);
-  w.change(2016, 0, 0, 1.2, 0);
-  assert.equal(w.dropsWheel(2016 + WEBKIT_GESTURE_HOLD_MS, "pinch"), true);
-  assert.equal(w.dropsWheel(2017 + WEBKIT_GESTURE_HOLD_MS, "pinch"), false);
+  w.start(5000);
+  w.change(5016, 0, 0, 1.2, 0);
+  assert.equal(w.dropsWheel(5016 + WEBKIT_GESTURE_HOLD_MS + 1, "pinch"), false);
+});
+
+test("a WebKit gesture locked to a twist lets Ctrl wheels zoom", () => {
+  const w = new WebKitGesture();
+  w.start(0);
+  assert.ok(w.change(16, 0, 0, 1, 20));
+  assert.equal(w.dropsWheel(20, "pinch"), false);
+});
+
+test("a WebKit gesture's end clears its lock and scale for the next", () => {
+  const w = new WebKitGesture();
+  w.start(0);
+  assert.ok(w.change(16, 0, 0, 1.5, 0));
+  w.end();
+  // Next gesture's first change is measured from 1, not from 1.5.
+  assert.equal(w.change(100, 0, 0, 1.05, 0), null);
+  const a = w.change(116, 0, 0, 1.2, 0);
+  assert.ok(a && a.kind === "gesturePinch" && close(a.scale, 1.2));
 });
