@@ -147,6 +147,8 @@ fn unfilled_template_fails_and_filled_template_passes() {
     assert!(e.contains("atlas_commit"), "{e}");
     assert!(e.contains("is not YYYY-MM-DD"), "{e}");
     assert!(e.contains("front-door seconds 0 is outside"), "{e}");
+    assert!(e.contains("orientation_seconds 0 is outside"), "{e}");
+    assert!(e.contains("ai \"\" is not"), "{e}");
     let filled = t
         .replace("atlas_commit = \"\"", "atlas_commit = \"2e7d256\"")
         .replace("date = \"\"", "date = \"2027-03-02\"")
@@ -155,7 +157,14 @@ fn unfilled_template_fails_and_filled_template_passes() {
             "where_to_change_seconds = 0",
             "where_to_change_seconds = 180",
         )
-        .replace("predict_seconds = 0", "predict_seconds = 120");
+        .replace("predict_seconds = 0", "predict_seconds = 120")
+        .replace("orientation_seconds = 0", "orientation_seconds = 300")
+        .replacen(
+            "ai = \"\"\ntour = \"\"",
+            "ai = \"off\"\ntour = \"not available\"",
+            1,
+        )
+        .replacen("ai = \"\"\ntour = \"\"", "ai = \"on\"\ntour = \"none\"", 1);
     write(&d, "P1.toml", &filled);
     let s = teaching::check(&d, None).unwrap();
     assert_eq!(s.recorded.len(), 1);
@@ -446,6 +455,19 @@ fn prompt_giving_away_the_answer_fails() {
 }
 
 #[test]
+fn prompt_naming_the_file_stem_fails() {
+    let d = copy("stem");
+    edit(
+        &d,
+        "tasks.toml",
+        "Where does the rg program start when you run it? Show me the file.",
+        "Where is the main of rg? Show me the file.",
+    );
+    let e = problems(&d);
+    assert!(e.contains("the prompt gives away \"main\""), "{e}");
+}
+
+#[test]
 fn predict_no_needs_an_absent_quote() {
     let d = copy("predict");
     edit(&d, "tasks.toml", "absent = true\n", "");
@@ -525,6 +547,12 @@ fn cli_checks_the_committed_kit() {
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
         .args(args)
         .current_dir(dir)
         .output()

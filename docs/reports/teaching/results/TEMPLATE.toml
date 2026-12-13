@@ -20,7 +20,7 @@ knows_languages = []
 pair = "rust"
 
 # Two blocks, in the order run, as on the sheet. The blank values below
-# (empty commit and date, 0 seconds) fail the check until filled in.
+# (empty commit, date, ai and tour, 0 seconds) fail the check until filled in.
 #
 # - ai: "on" or "off", whether an AI assistant was available in the block.
 # - tour: "taken", "skipped" or "not available" (the build has no tour yet)
@@ -39,8 +39,8 @@ pair = "rust"
 [[block]]
 set = "ripgrep"
 condition = "atlas"
-ai = "off"
-tour = "taken"
+ai = ""
+tour = ""
 orientation_seconds = 0
 explain_parts = []
 front_door_answer = ""
@@ -57,8 +57,8 @@ note = ""
 [[block]]
 set = "tokio"
 condition = "control"
-ai = "off"
-tour = "none"
+ai = ""
+tour = ""
 orientation_seconds = 0
 explain_parts = []
 front_door_answer = ""

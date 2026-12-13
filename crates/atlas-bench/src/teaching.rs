@@ -475,11 +475,13 @@ pub fn check_all(dir: &Path, repos: Option<&Path>) -> Result<(Summary, Vec<Strin
     if let Some(repos) = repos {
         for set in &tasks.sets {
             match check_repo(set, &repos.join(&set.repo)) {
-                Ok(mut found) => p.append(&mut found),
+                Ok(mut found) => {
+                    p.append(&mut found);
+                    summary.repos_checked.push(set.repo.clone());
+                }
                 Err(e) => p.push(format!("set {}: {e:#}", set.id)),
             }
         }
-        summary.repos_checked = tasks.sets.iter().map(|s| s.repo.clone()).collect();
     }
     let results = dir.join("results");
     if results.is_dir() {
@@ -673,9 +675,16 @@ fn check_set(s: &TaskSet, p: &mut Vec<String>) {
                     "{here}: the path must be relative, '/' separated, with no '.' or '..' parts"
                 ));
             }
+            // A light check: the answer's last path part, or a file's name
+            // without its extension, must not be in the prompt as a word.
             let b = base(&a.path);
-            if !b.is_empty() && contains_word(&l.prompt.to_lowercase(), &b.to_lowercase()) {
-                p.push(format!("{here}: the prompt gives away {b:?}"));
+            let stem = b.rsplit_once('.').map_or(b, |(s, _)| s);
+            let prompt = l.prompt.to_lowercase();
+            for w in [b, stem] {
+                if !w.is_empty() && contains_word(&prompt, &w.to_lowercase()) {
+                    p.push(format!("{here}: the prompt gives away {w:?}"));
+                    break;
+                }
             }
             match (&a.symbol, k) {
                 (Some(sym), TaskKind::FrontDoor) => {
@@ -882,13 +891,16 @@ fn check_sheets(dir: &Path, t: &Tasks, p: &mut Vec<String>) {
     }
 }
 
+/// The pair run and the set and condition of each block.
+type Expected<'a> = (&'a str, Vec<(&'a TaskSet, Condition)>);
+
 /// The set each block of `slot` must use for a participant familiar with
 /// `familiar`: the slot's, or the substitute pair's at the same position.
 fn expected_sets<'a>(
     t: &'a Tasks,
     slot: &Slot,
     familiar: &[String],
-) -> std::result::Result<(&'a str, Vec<(&'a TaskSet, Condition)>), String> {
+) -> std::result::Result<Expected<'a>, String> {
     let pair = t
         .pairs
         .iter()
@@ -1048,9 +1060,9 @@ fn check_block(
             b.condition.label()
         ));
     }
-    if b.orientation_seconds > limits.orientation {
+    if b.orientation_seconds == 0 || b.orientation_seconds > limits.orientation {
         p.push(format!(
-            "{at}: orientation_seconds {} is over the limit {}",
+            "{at}: orientation_seconds {} is outside 1 to the limit {}",
             b.orientation_seconds, limits.orientation
         ));
     }
@@ -1216,10 +1228,17 @@ pub fn check_repo(set: &TaskSet, root: &Path) -> Result<Vec<String>> {
             .next()
             .is_some_and(|(x, _)| x.starts_with(&prefix))
     };
-    let read = |blob: [u8; 20]| -> Result<String> {
+    // A blob that cannot be read is a problem of its item, not of the set:
+    // the other items are still checked.
+    let read = |blob: [u8; 20], here: &str, path: &str, p: &mut Vec<String>| -> Option<String> {
         let mut buf = Vec::new();
-        atlas_git::read_blob(&repo, blob, &mut buf).map_err(|e| anyhow!("{e}"))?;
-        Ok(String::from_utf8_lossy(&buf).into_owned())
+        match atlas_git::read_blob(&repo, blob, &mut buf) {
+            Ok(()) => Some(String::from_utf8_lossy(&buf).into_owned()),
+            Err(e) => {
+                p.push(format!("{here}: cannot read {path}: {e}"));
+                None
+            }
+        }
     };
     let at_commit = format!("at commit {}", set.commit);
     let mut p = Vec::new();
@@ -1240,13 +1259,12 @@ pub fn check_repo(set: &TaskSet, root: &Path) -> Result<Vec<String>> {
                 set.id, a.path
             )),
             Some(blob) => {
+                let here = format!("set {}: front-door answer {}", set.id, a.path);
                 if let Some(sym) = &a.symbol
-                    && !contains_word(&read(*blob)?, sym)
+                    && let Some(text) = read(*blob, &here, &a.path, &mut p)
+                    && !contains_word(&text, sym)
                 {
-                    p.push(format!(
-                        "set {}: front-door answer {}: the name {sym} does not occur in the file",
-                        set.id, a.path
-                    ));
+                    p.push(format!("{here}: the name {sym} does not occur in the file"));
                 }
             }
         }
@@ -1262,8 +1280,10 @@ pub fn check_repo(set: &TaskSet, root: &Path) -> Result<Vec<String>> {
     for (what, c) in cites(set) {
         let here = format!("set {}: {what}", set.id);
         if let Some(blob) = files.get(&c.source) {
-            let found = read(*blob)?.contains(&c.quote);
-            if found == c.absent {
+            let Some(text) = read(*blob, &here, &c.source, &mut p) else {
+                continue;
+            };
+            if text.contains(&c.quote) == c.absent {
                 p.push(format!(
                     "{here}: the quote {:?} {} {}",
                     c.quote,
@@ -1281,7 +1301,7 @@ pub fn check_repo(set: &TaskSet, root: &Path) -> Result<Vec<String>> {
                 if !path.starts_with(&prefix) {
                     break;
                 }
-                if read(*blob)?.contains(&c.quote) {
+                if read(*blob, &here, path, &mut p).is_some_and(|t| t.contains(&c.quote)) {
                     p.push(format!(
                         "{here}: the quote {:?} occurs in {path}, under {}",
                         c.quote, c.source

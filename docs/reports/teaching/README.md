@@ -113,4 +113,5 @@ The participants are working developers Jon recruits, none of whom has contribut
 
 - It does not judge anything: there is no pass rule and no gate row until Jon sets one after the first five results (decision 0040).
 - Quotes and symbols are found by plain text search in the files at the pinned commit, not through Atlas's index. A "no" quote under a folder is searched in every file under it.
+- The "prompt gives away the answer" check is light: it refuses a prompt that names the answer's last path part or a file's name without extension as a word, not a near word ("field" for `fields`). Read new prompts with that in mind.
 - It cannot judge whether the facilitator credited an `explain` part fairly, and it cannot see names written into a `note`. Read the notes before committing.
