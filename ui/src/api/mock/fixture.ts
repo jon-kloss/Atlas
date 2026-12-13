@@ -86,7 +86,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 5,
-      repo: { name: "small", branch: "main", rootLabel: "~/src/small", git: "full" },
+      repo: { name: "small", branch: "main", rootLabel: "~/src/small", levels: SMALL_LEVELS, git: "full" },
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
     },
     script: [],
