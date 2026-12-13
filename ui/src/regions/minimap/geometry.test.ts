@@ -1,15 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  atNorth,
   clampTo,
   clipFrame,
   dragCentre,
   fitTransform,
-  headingDegrees,
   inPolygon,
   miniToWorld,
-  needleAngle,
+  isRotated,
   nudge,
   perFrame,
   worldToMini,
@@ -109,14 +107,9 @@ test("arrow keys move the view one step, north up, held in the city", () => {
   near(nudge(bounds, [440, 0], "ArrowRight", true), [450, 0]);
 });
 
-test("the needle turns against the heading, and the degrees wrap", () => {
-  assert.equal(needleAngle(0), 0);
-  near([needleAngle(Math.PI / 2)], [-Math.PI / 2]);
-  assert.equal(needleAngle(NaN), 0);
-  assert.equal(headingDegrees(-Math.PI / 2), 270);
-  assert.equal(headingDegrees(2 * Math.PI), 0);
-  assert.ok(atNorth(0) && atNorth(2 * Math.PI) && atNorth(0.001));
-  assert.ok(!atNorth(0.05) && !atNorth(Math.PI));
+test("the view counts as rotated from half a degree", () => {
+  assert.ok(!isRotated(0) && !isRotated(2 * Math.PI) && !isRotated(0.001) && !isRotated(NaN) && !isRotated(null));
+  assert.ok(isRotated(0.05) && isRotated(Math.PI) && isRotated(-Math.PI / 2));
 });
 
 test("perFrame sends once per frame with the latest value", () => {
