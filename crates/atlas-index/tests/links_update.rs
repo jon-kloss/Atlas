@@ -683,7 +683,7 @@ fn measure(files: usize) {
     let opened = t.elapsed().as_secs_f64();
     s.wait_for_links();
     let relinked = t.elapsed().as_secs_f64();
-    let open_stats = s.last_link_stats();
+    let open_stats = s.last_background_link_stats();
     eprintln!(
         "{files} files: open {opened:.1} s, open + full background relink {relinked:.1} s; held state {:.1} MB",
         open_stats.state_bytes as f64 / 1e6
@@ -785,7 +785,7 @@ fn measure_branch_switch_with_links() {
         .and_then(|v| v.split(',').next().and_then(|x| x.trim().parse().ok()))
         .unwrap_or(10_000);
     let r = synthetic_repo(files, 0);
-    git(&r.root, &["init", "-q"]);
+    git(&r.root, &["init", "-q", "-b", "main"]);
     git(&r.root, &["add", "-A"]);
     git(&r.root, &["commit", "-q", "-m", "main"]);
     git(&r.root, &["checkout", "-q", "-b", "other"]);
@@ -854,4 +854,105 @@ fn measure_branch_switch_with_links() {
         st.resolved.len(),
         st.deferred
     );
+}
+
+/// Peak resident memory of this process, in MB (Linux; `None` elsewhere).
+fn peak_rss_mb() -> Option<f64> {
+    let s = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = s.lines().find(|l| l.starts_with("VmHWM:"))?;
+    let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb / 1024.0)
+}
+
+/// Open a test repository with links: first open (cold index and the full
+/// background relink), then a reopen (the background pass again, which a
+/// freshness marker would skip), then a body-only save of one file.
+/// Needs `ATLAS_TEST_REPOS` with the named repositories fetched
+/// (`ATLAS_LINK_REPOS`, default `tokio,django`); run one repository per
+/// process to read its peak memory.
+#[test]
+#[ignore]
+fn measure_open_on_test_repositories() {
+    let Ok(dir) = std::env::var("ATLAS_TEST_REPOS") else {
+        eprintln!("ATLAS_TEST_REPOS not set; skipped");
+        return;
+    };
+    let names = std::env::var("ATLAS_LINK_REPOS").unwrap_or_else(|_| "tokio,django".into());
+    for name in names.split(',') {
+        let src = Path::new(&dir).join(name);
+        if !src.is_dir() {
+            eprintln!("{name}: not fetched; skipped");
+            continue;
+        }
+        let r = new_repo();
+        let status = Command::new("cp")
+            .arg("-a")
+            .arg(format!("{}/.", src.display()))
+            .arg(&r.root)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let opts = SessionOptions {
+            threads: 0,
+            cache_root: Some(r.cache.clone()),
+            watch: false,
+            links: true,
+            ..SessionOptions::new(&r.root)
+        };
+        for round in ["first open", "reopen"] {
+            let t = Instant::now();
+            let s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+            let opened = t.elapsed().as_secs_f64();
+            s.wait_for_links();
+            let done = t.elapsed().as_secs_f64();
+            let bg = s.last_background_link_stats();
+            eprintln!(
+                "{name} {round}: open returned after {opened:.2} s, links complete after {done:.2} s \
+                 (background pass {:.2} s: inputs read in {:.2} s, {} files re-resolved, {} written); \
+                 resolver state {:.1} MB; peak RSS {:.0} MB",
+                done - opened,
+                bg.plan_ms / 1e3,
+                bg.resolved.len(),
+                bg.files_written,
+                bg.state_bytes as f64 / 1e6,
+                peak_rss_mb().unwrap_or(f64::NAN)
+            );
+            if round == "reopen" {
+                let mut s = s;
+                let pick = s
+                    .with_store(|st| {
+                        let mut best: Option<(String, usize)> = None;
+                        st.for_each_node(&[NodeKind::File], |n| {
+                            let p = n.path.display().to_string();
+                            if (p.ends_with(".rs") || p.ends_with(".py"))
+                                && best.as_ref().is_none_or(|b| p < b.0)
+                            {
+                                best = Some((p, 0));
+                            }
+                        })
+                        .unwrap();
+                        best.unwrap().0
+                    })
+                    .unwrap();
+                let body = std::fs::read_to_string(r.root.join(&pick)).unwrap();
+                let mut times = Vec::new();
+                for k in 0..20 {
+                    let comment = if pick.ends_with(".py") { "#" } else { "//" };
+                    put(&r.root, &pick, &format!("{body}\n{comment} edit {k}\n"));
+                    s.apply_batch(changed(&[pick.as_str()])).unwrap();
+                    times.push(s.last_link_stats().ms);
+                }
+                times.sort_by(f64::total_cmp);
+                let st = s.last_link_stats();
+                eprintln!(
+                    "{name}: 20 body-only saves of {pick}: link part median {:.1} ms max {:.1} ms \
+                     (table and resolvers {:.1} ms, {} re-resolved)",
+                    percentile(&times, 0.5),
+                    percentile(&times, 1.0),
+                    st.prepare_ms,
+                    st.resolved.len()
+                );
+            }
+        }
+    }
 }
