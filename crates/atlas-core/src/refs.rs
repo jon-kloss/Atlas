@@ -76,7 +76,9 @@ pub struct TypeBinding {
     /// The path before [`TypeBinding::type_name`] as written (`a` for
     /// `a::Foo`, `mod` for `mod.Foo`), or empty.
     pub type_qualifier: String,
-    /// 1-based line of the name.
+    /// 1-based line of the name. A typed or constructed local holds only
+    /// after its statement: its line is the statement's last line, and it
+    /// applies to later lines.
     pub line: u32,
     pub kind: BindingKind,
 }

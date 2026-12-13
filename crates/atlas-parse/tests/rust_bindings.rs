@@ -102,6 +102,8 @@ impl S {
             ("S::f", "cl", "", "", 16, L),
             ("S::f", "n", "", "", 16, P),
             ("S::f", "o", "", "Foo", 16, P),
+            // The end of the closure: `o` is unknown after it.
+            ("S::f", "o", "", "", 16, L),
         ],
     );
 }
@@ -127,6 +129,30 @@ fn free<A: Fn(u8)>(a: A, s: &dyn Shape) {}
             ("<Sq as Shape>::side", "self", "", "Sq", 5, P),
             ("free", "a", "", "", 6, P),
             ("free", "s", "", "Shape", 6, P),
+        ],
+    );
+}
+
+#[test]
+fn typed_locals_hold_after_their_statement_and_block() {
+    let src = "\
+fn f(x: Bar) {
+    let y: Foo = x
+        .make();
+    if true {
+        let x: Foo = y;
+    }
+}
+";
+    check(
+        src,
+        &[
+            ("f", "x", "", "Bar", 1, P),
+            // The statement's last line.
+            ("f", "y", "", "Foo", 3, L),
+            ("f", "x", "", "Foo", 5, L),
+            // The end of the `if` block.
+            ("f", "x", "", "", 6, L),
         ],
     );
 }

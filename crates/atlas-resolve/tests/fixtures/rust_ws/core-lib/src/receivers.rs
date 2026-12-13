@@ -24,6 +24,25 @@ impl Square {
     pub fn helper(&self) -> u32 {
         0
     }
+    pub fn convert(&self) -> Circle {
+        Circle::new(1.0)
+    }
+}
+
+/// An inherent `area` beside its `Area` one: only the latter implements
+/// the trait.
+pub struct Tri;
+
+impl Tri {
+    pub fn area(&self, scale: f64) -> f64 {
+        scale
+    }
+}
+
+impl Area for Tri {
+    fn area(&self) -> f64 {
+        0.0
+    }
 }
 
 impl Area for Square {
@@ -104,6 +123,21 @@ pub fn shadows_module(util: &Square) -> u32 {
 
 pub fn module_path() -> u32 {
     util::helper()
+}
+
+/// A typed `let` does not hold in its own value.
+pub fn own_initialiser(c: Square) -> f64 {
+    let c: Circle = c.convert();
+    c.radius()
+}
+
+/// A typed `let` in a nested block does not reach the code after it.
+pub fn inner_block(x: Square, flag: bool) -> f64 {
+    if flag {
+        let x: Circle = make();
+        x.radius();
+    }
+    x.area()
 }
 
 fn make() -> Circle {

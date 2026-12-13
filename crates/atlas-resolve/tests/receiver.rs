@@ -281,6 +281,24 @@ fn rebinding_and_unknown_types_fall_back() {
 }
 
 #[test]
+fn a_local_holds_after_its_line_and_later_bindings_do_not_count() {
+    // `let x: Cache = x.get()` on line 2: the call sees the parameter.
+    let own = F::new("user.py")
+        .sym("h", Function, None)
+        .bind(0, "x", "Store", 1, P)
+        .bind(0, "x", "Cache", 2, L)
+        .call(0, "x", "get", 2);
+    assert_eq!(calls(&[lib(), own]), ["h -> Store.get Resolved"]);
+    // A constructed local, then the call, then another binding later.
+    let later = F::new("user.py")
+        .sym("h", Function, None)
+        .bind(0, "x", "Store", 1, C)
+        .call(0, "x", "get", 2)
+        .bind(0, "x", "Cache", 3, C);
+    assert_eq!(calls(&[lib(), later]), ["h -> Store.get Resolved"]);
+}
+
+#[test]
 fn later_annotation_shadows_earlier() {
     let user = F::new("user.py")
         .sym("h", Function, None)

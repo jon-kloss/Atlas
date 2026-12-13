@@ -6,7 +6,8 @@
 //!   (inline or in a `where` clause, on the function or its `impl`) has the
 //!   bound; `impl Trait` and `dyn Trait` are `Trait`. Closure parameters
 //!   are parameters of the enclosing function.
-//! - Locals: `let x: Foo` is a typed local; `let x = Foo::new(..)`,
+//! - Locals: `let x: Foo` is a typed local, holding from the line after
+//!   the statement (its line is the statement's last line); `let x = Foo::new(..)`,
 //!   `let x = a::Foo::new(..)` and `let x = Foo { .. }` are constructed
 //!   (`Self` is the `impl` type; the type's name must start with an
 //!   upper-case letter, so `module::new()` is not taken for a type).
@@ -16,6 +17,9 @@
 //!   `Rc<T>` and `Option<T>`, to `T`. Generic arguments of other types are
 //!   dropped (`Foo<T>` is `Foo`). Any other type form (tuples, slices,
 //!   arrays, function types, `impl A + B`) is not a written type.
+//! - A typed local in a nested block, or a typed closure parameter, is
+//!   followed by an untyped binding of the name at the end of the block
+//!   or closure, so it does not reach the code after it.
 //! - Untyped: every other name a pattern binds (`let (a, b)`, `for x in`,
 //!   `if let Some(x)`, `match` arms, closure parameters with no type) is
 //!   recorded with an empty type, so a rebinding hides an earlier type.
@@ -428,7 +432,22 @@ fn closure(cl: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding>)
     let mut c = params.walk();
     for p in params.named_children(&mut c) {
         if p.kind() == "parameter" {
+            let before = out.len();
             param(p, src, &ctx, out);
+            // The closure's parameter does not reach the code after it.
+            let typed: Vec<Node<'_>> = p
+                .child_by_field_name("pattern")
+                .and_then(simple_name)
+                .filter(|_| {
+                    out[before..]
+                        .iter()
+                        .any(|b| !b.binding.type_name.is_empty())
+                })
+                .into_iter()
+                .collect();
+            for n in typed {
+                end_marker(cl, n, src, out);
+            }
         } else {
             untyped(p, src, BindingKind::Param, out);
         }
@@ -444,18 +463,49 @@ fn let_decl(l: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding>)
         return;
     };
     let ctx = TypeCtx::at(l, up, src);
-    if let Some(ty) = l.child_by_field_name("type").and_then(|t| ctx.ty(t, src)) {
-        push(out, name, src, Some(ty), BindingKind::Local);
+    let typed = match l.child_by_field_name("type").and_then(|t| ctx.ty(t, src)) {
+        Some(ty) => Some((ty, BindingKind::Local)),
+        None => l
+            .child_by_field_name("value")
+            .and_then(|v| constructed(v, src, &ctx))
+            .map(|ty| (ty, BindingKind::Constructed)),
+    };
+    let Some((ty, kind)) = typed else {
+        push(out, name, src, None, BindingKind::Local);
         return;
+    };
+    push(out, name, src, Some(ty), kind);
+    // Holds from the line after the statement: not in its own value.
+    if let Some(b) = out.last_mut() {
+        b.binding.line = line_of_end(l);
     }
-    if let Some(ty) = l
-        .child_by_field_name("value")
-        .and_then(|v| constructed(v, src, &ctx))
+    // In a nested block: the name is unknown again after it.
+    if let Some(&block) = up.last()
+        && !(up.len() >= 2 && up[up.len() - 2].kind() == "function_item")
     {
-        push(out, name, src, Some(ty), BindingKind::Constructed);
-        return;
+        end_marker(block, name, src, out);
     }
-    push(out, name, src, None, BindingKind::Local);
+}
+
+/// The 1-based line `n` ends on.
+fn line_of_end(n: Node<'_>) -> u32 {
+    u32::try_from(n.end_position().row + 1).unwrap_or(u32::MAX)
+}
+
+/// An untyped binding of `name` at the end of `block`, so a typed binding
+/// inside it does not reach the code after it.
+fn end_marker(block: Node<'_>, name: Node<'_>, src: &[u8], out: &mut Vec<RawBinding>) {
+    out.push(RawBinding {
+        at: block.end_byte().saturating_sub(1),
+        binding: TypeBinding {
+            scope: None,
+            name: crate::lang::text(name, src),
+            type_name: String::new(),
+            type_qualifier: String::new(),
+            line: line_of_end(block),
+            kind: BindingKind::Local,
+        },
+    });
 }
 
 /// The type a constructor expression builds: `Foo::new(..)`,

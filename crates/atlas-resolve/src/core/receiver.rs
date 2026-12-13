@@ -11,9 +11,10 @@
 //!    Anything other than plain names (a call, an index) gives up: chained
 //!    calls resolve only their first link.
 //! 2. Find the binding of the receiver in the call's scope, innermost
-//!    first: the last binding of that name at or before the call's line.
-//!    A binding with no written type gives up, so does a constructed one
-//!    when the name is bound more than once in that scope.
+//!    first: the last binding of that name that holds at the call's line
+//!    (a typed local from the line after its statement). A binding with no
+//!    written type gives up, so does a constructed one when another typed
+//!    binding of the name comes before the call in that scope.
 //! 3. Resolve the binding's type with the language ([`ReceiverHooks`]).
 //! 4. Follow each field through [`TypeGraph`]'s field types (on the type or
 //!    its supertypes); an unknown field gives up.
@@ -47,6 +48,14 @@ pub trait ReceiverHooks {
     /// The methods named `name` declared on type `t` itself, not its
     /// supertypes.
     fn own_methods(&self, t: SymRef, name: &str) -> Vec<SymRef>;
+
+    /// The methods named `name` of `t` that implement interface or trait
+    /// `iface`'s method (for the Possible edges of a call through
+    /// `iface`). By default every one of [`ReceiverHooks::own_methods`].
+    fn implementations(&self, t: SymRef, iface: SymRef, name: &str) -> Vec<SymRef> {
+        let _ = iface;
+        self.own_methods(t, name)
+    }
 }
 
 /// Whether symbols of kind `k` dispatch to implementations.
@@ -245,22 +254,37 @@ pub enum Bound<'a> {
     Typed(&'a TypeBinding),
 }
 
-/// The binding `name` has at reference `r` of `f` (step 2 above).
+/// The binding `name` has at reference `r` of `f` (step 2 above). A
+/// parameter or untyped binding counts from its own line, a typed or
+/// constructed local from the line after (its line is its statement's
+/// last). A constructed binding counts only when no other typed binding of
+/// the name comes before the call in that scope.
 pub fn binding_at<'a>(f: &FileInput<'a>, r: &Reference, name: &str) -> Bound<'a> {
-    let all = &f.refs.bindings;
+    let named: Vec<&'a TypeBinding> = f
+        .refs
+        .bindings
+        .iter()
+        .filter(|b| b.name == name && b.kind != BindingKind::Field)
+        .collect();
+    if named.is_empty() {
+        return Bound::Unbound;
+    }
+    let holds = |b: &TypeBinding| match b.kind {
+        BindingKind::Local | BindingKind::Constructed if !b.type_name.is_empty() => b.line < r.line,
+        _ => b.line <= r.line,
+    };
     for s in scope_chain(f, r.scope) {
-        let here: Vec<&TypeBinding> = all
-            .iter()
-            .filter(|b| b.scope == Some(s) && b.name == name && b.kind != BindingKind::Field)
-            .collect();
-        if here.is_empty() {
+        let mut here = named.iter().filter(|b| b.scope == Some(s)).peekable();
+        if here.peek().is_none() {
             continue;
         }
-        // Source order: the last one at or before the call.
-        let Some(b) = here.iter().rev().find(|b| b.line <= r.line) else {
+        let before: Vec<&TypeBinding> = here.copied().filter(|b| holds(b)).collect();
+        // Source order: the last one that holds at the call.
+        let Some(&b) = before.last() else {
             return Bound::Untyped;
         };
-        if b.type_name.is_empty() || (b.kind == BindingKind::Constructed && here.len() > 1) {
+        let typed = before.iter().filter(|b| !b.type_name.is_empty()).count();
+        if b.type_name.is_empty() || (b.kind == BindingKind::Constructed && typed > 1) {
             return Bound::Untyped;
         }
         return Bound::Typed(b);
@@ -343,7 +367,7 @@ pub fn resolve_receiver(
         |x| graph.subs(x),
         |x| {
             if x != ty {
-                impls.extend(hooks.own_methods(x, &r.name));
+                impls.extend(hooks.implementations(x, ty, &r.name));
             }
             false
         },

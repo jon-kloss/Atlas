@@ -569,6 +569,33 @@ impl ReceiverHooks for RustPrepared<'_> {
             .collect();
         self.first_variants(v)
     }
+
+    /// For a type: only methods of its `impl Trait for Type` blocks of that
+    /// trait (`<Type as Trait>::m`), not inherent methods or other traits'.
+    /// For a subtrait: its own methods.
+    fn implementations(&self, t: SymRef, iface: SymRef, name: &str) -> Vec<SymRef> {
+        let own = self.own_methods(t, name);
+        if self.repo.symbol(t).kind == SymbolKind::Trait {
+            return own;
+        }
+        let trait_name = self.repo.symbol(iface).name.as_str();
+        own.into_iter()
+            .filter(|&m| {
+                let q = &self.repo.symbol(m).qualified;
+                let segs = tree::segments(q);
+                segs.len() >= 2 && impl_trait_name(segs[segs.len() - 2]) == Some(trait_name)
+            })
+            .collect()
+    }
+}
+
+/// The trait's last path segment in an `impl` scope name: `Area` for
+/// `<Circle as shapes::Area<T>>`.
+fn impl_trait_name(seg: &str) -> Option<&str> {
+    let inner = seg.strip_prefix('<')?.strip_suffix('>')?;
+    let (_, tr) = inner.split_once(" as ")?;
+    let tr = tr.split('<').next()?.trim();
+    Some(tr.rsplit("::").next().unwrap_or(tr))
 }
 
 impl RustPrepared<'_> {
@@ -609,6 +636,13 @@ mod tests {
         assert_eq!(strip_generics("Vec::<u8>"), "Vec");
         assert_eq!(strip_generics("a::B::<C<D>>::e"), "a::B::e");
         assert_eq!(strip_generics("Foo::<fn() -> u8>"), "Foo");
+    }
+
+    #[test]
+    fn trait_names_of_impl_scopes() {
+        assert_eq!(impl_trait_name("<Circle as Area>"), Some("Area"));
+        assert_eq!(impl_trait_name("<Circle as a::Area<T>>"), Some("Area"));
+        assert_eq!(impl_trait_name("Circle"), None);
     }
 
     #[test]
