@@ -236,7 +236,19 @@ fn by_path(g: &Graph) -> HashMap<Vec<u8>, Ix> {
 fn relative(idx: &Index, given: &str) -> Result<Vec<u8>, Fail> {
     let p = Path::new(given);
     let rel: PathBuf = if p.is_absolute() {
-        p.strip_prefix(&idx.root)
+        // Try the path as typed, then with its folder resolved (a symlinked
+        // /tmp), against the canonical root.
+        let resolved = p
+            .parent()
+            .and_then(|d| std::fs::canonicalize(d).ok())
+            .zip(p.file_name())
+            .map(|(d, n)| d.join(n));
+        let for_strip = match &resolved {
+            Some(r) if r.strip_prefix(&idx.root).is_ok() => r.as_path(),
+            _ => p,
+        };
+        for_strip
+            .strip_prefix(&idx.root)
             .map_err(|_| {
                 Fail::usage(format!(
                     "{}: outside the repository {}",
@@ -291,12 +303,17 @@ fn filter(include_possible: bool) -> EdgeFilter {
 }
 
 fn blast(idx: &Index, target: &str, depth: u32, possible: bool) -> Result<Value, Fail> {
-    let (path, symbol) = match target.rsplit_once('#') {
-        Some((p, s)) if !s.is_empty() => (p, Some(s)),
-        _ => (target, None),
-    };
     let g = graph(idx)?;
     let paths = by_path(&g);
+    // A whole-target path wins (a folder named `C#`); else split at the
+    // last `#`.
+    let whole = relative(idx, target)
+        .ok()
+        .is_some_and(|r| paths.contains_key(&r));
+    let (path, symbol) = match target.rsplit_once('#') {
+        Some((p, s)) if !s.is_empty() && !whole => (p, Some(s)),
+        _ => (target, None),
+    };
     let start = find(idx, &g, &paths, path)?;
     if let Some(name) = symbol {
         if g.kind(start) != NodeKind::File {
@@ -413,11 +430,24 @@ fn unused(idx: &Index, symbols: bool, possible: bool) -> Result<Value, Fail> {
         .map_err(db)?
         .into_iter()
         .collect();
+    // Without `--symbols`, only file rows are looked up.
+    let files_ids: std::collections::HashSet<NodeId> = if symbols {
+        Default::default()
+    } else {
+        let mut v = Vec::new();
+        idx.store
+            .for_each_node(&[NodeKind::File], |n| v.push(n.id))
+            .map_err(db)?;
+        v.into_iter().collect()
+    };
     let mut files: Vec<(Vec<u8>, &str, u64)> = Vec::new();
     let mut syms: Vec<(Vec<u8>, String, u32, &str)> = Vec::new();
     for (id, v) in idx.store.metrics(MetricKey::Unused).map_err(db)? {
         let Some(l) = level(v) else { continue };
         if l == "possibly_unused" && !possible {
+            continue;
+        }
+        if !symbols && !files_ids.contains(&id) {
             continue;
         }
         let Some(n) = idx.store.node(id).map_err(db)? else {

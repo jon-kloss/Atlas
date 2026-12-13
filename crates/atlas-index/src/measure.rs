@@ -113,8 +113,9 @@ pub fn is_current(store: &Store) -> Result<bool> {
 pub fn measure(store: &mut Store, threads: usize) -> Result<MeasureSummary> {
     let t = Instant::now();
     let g = Graph::load(store, Load::Structure)?;
+    let load_ms = ms(t);
     let mut sum = measure_graph(store, &g, threads)?;
-    sum.load_ms = ms(t) - sum.reach_ms - sum.cycles_ms - sum.unused_ms - sum.write_ms;
+    sum.load_ms = load_ms;
     sum.peak_kb = peak_kb();
     Ok(sum)
 }

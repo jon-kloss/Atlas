@@ -174,8 +174,10 @@ impl Store {
             exempt = (NodeFlags::EXPORTED.bits()
                 | NodeFlags::TEST.bits()
                 | NodeFlags::ENTRY_POINT.bits()),
-            exempt_file =
-                (NodeFlags::TEST.bits() | NodeFlags::GENERATED.bits() | NodeFlags::VENDORED.bits()),
+            exempt_file = (NodeFlags::TEST.bits()
+                | NodeFlags::GENERATED.bits()
+                | NodeFlags::VENDORED.bits()
+                | NodeFlags::MINIFIED.bits()),
             method = u16::from(SymbolKind::Method.value()),
             inherits = EdgeKind::Inherits.value(),
         );
