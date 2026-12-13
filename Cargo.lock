@@ -446,6 +446,7 @@ dependencies = [
  "atlas-core",
  "atlas-parse",
  "atlas-walk",
+ "serde_json",
  "toml",
 ]
 
