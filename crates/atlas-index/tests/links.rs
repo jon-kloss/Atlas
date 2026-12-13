@@ -129,6 +129,7 @@ fn output_does_not_depend_on_threads_or_batches() {
         let s = links(&mut store, threads, batch);
         assert!(s.edges >= 5, "{s:?}");
         assert_eq!(s.stale, 0);
+        assert_eq!(s.manifests, 1, "the crate's Cargo.toml");
         dumps.push(dump_string(&store).unwrap());
     }
     for d in &dumps[1..] {
@@ -374,4 +375,38 @@ fn a_file_changed_after_the_index_is_stale() {
     let s = links(&mut store, 2, 2_000);
     assert_eq!(s.stale, 1, "{s:?}");
     consistent(&store);
+}
+
+#[test]
+fn an_edit_after_the_index_resolves_as_indexed_when_cached() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    write_calls_repo(&root);
+    let mut store = file_store(tmp.path());
+    cold(&root, &mut store, 2);
+    let before = links(&mut store, 2, 2_000);
+    std::fs::write(root.join("src/b.rs"), "pub fn changed() {}\n").unwrap();
+    // The cache holds the indexed content: same rows, nothing stale.
+    let after = links(&mut store, 2, 2_000);
+    assert_eq!((after.stale, after.files_written), (0, 0));
+    assert_eq!((after.edges, after.sites), (before.edges, before.sites));
+}
+
+#[test]
+fn clear_links_removes_every_resolver_row() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    write_calls_repo(&root);
+    let mut store = file_store(tmp.path());
+    cold(&root, &mut store, 2);
+    let s = links(&mut store, 2, 2_000);
+    assert!(s.edges > 0);
+    assert!(atlas_index::clear_links(&mut store).unwrap() > 0);
+    let d = dump_string(&store).unwrap();
+    assert!(
+        !d.lines()
+            .any(|l| l.starts_with("edge ") || l.starts_with("site "))
+    );
+    assert!(ref_name_files(&store).is_empty());
+    assert_eq!(atlas_index::clear_links(&mut store).unwrap(), 0);
 }

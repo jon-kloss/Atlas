@@ -25,14 +25,19 @@
 //! So at most one batch of references is in memory at a time; symbols and
 //! imports of every file are held for the whole run.
 //!
-//! A file whose bytes no longer match the stored hash (changed since the
-//! index) gets no references and is counted in [`LinkSummary::stale`].
+//! References always come from the content the index stored: the cache
+//! entry is looked up by the stored hash, so a file edited since the index
+//! still resolves as it was indexed (its symbols in the store are that
+//! version's too). Only on a cache miss are the bytes read again; if they
+//! no longer match the stored hash the file gets no references and is
+//! counted in [`LinkSummary::stale`]. Re-run the index to pick up edits.
 //! Edges, sites and names of files that are no longer in the store are
 //! deleted first, in their own transaction.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -40,15 +45,17 @@ use atlas_core::identity::SymbolKey;
 use atlas_core::refs::name_key;
 use atlas_core::{
     AtlasError, Confidence, FileRefs, Lang, NodeFlags, NodeId, NodeKind, RepoPath, Result,
+    SymbolKind,
 };
 use atlas_graph::SiteRow;
 use atlas_graph::schema::meta_key;
 use atlas_graph::{EdgeRow, NodeRow, Store};
 use atlas_parse::{CacheKey, FileParse, ParseCache, Queries, ThreadCtx, extract_file};
 use atlas_resolve::core::{
-    FileEdges, FileInput, PreparedSet, Registry, Repo, ResolveStats, SymbolIn, SymbolTable, UnitIn,
-    resolve_file_with,
+    FileEdges, FileInput, LangResolver, PreparedSet, Registry, Repo, ResolveStats, SymbolIn,
+    SymbolTable, UnitIn, resolve_file_with,
 };
+use atlas_resolve::lang::Manifests;
 use rayon::prelude::*;
 
 use crate::cache::{StoreCache, flush, now_secs};
@@ -72,9 +79,10 @@ const UNPARSED: NodeFlags = NodeFlags(
 pub struct LinkOptions {
     /// Workers; 0 means the core count minus one (SDD 18.6).
     pub threads: usize,
-    /// The language resolvers. [`LinkOptions::new`] registers
-    /// [`atlas_resolve::lang::all`].
-    pub registry: Registry,
+    /// The language resolvers, given the repository's manifests (read by
+    /// the stage from the stored manifest files). [`LinkOptions::new`] uses
+    /// [`atlas_resolve::lang::all`]; [`no_resolvers`] gives the baseline.
+    pub resolvers: fn(Arc<Manifests>) -> Vec<Box<dyn LangResolver>>,
     /// Files per batch and per write transaction; 0 is taken as 1.
     pub batch_files: usize,
     /// Read parse results from the parse cache and store the ones parsed
@@ -86,17 +94,18 @@ impl LinkOptions {
     /// Every language resolver `atlas-resolve` has, default threads and
     /// batches.
     pub fn new() -> Self {
-        let mut registry = Registry::baseline();
-        for r in atlas_resolve::lang::all() {
-            registry.register(r);
-        }
         LinkOptions {
             threads: 0,
-            registry,
+            resolvers: atlas_resolve::lang::all,
             batch_files: BATCH_FILES,
             parse_cache: true,
         }
     }
+}
+
+/// No language resolver: only the language-neutral steps run.
+pub fn no_resolvers(_: Arc<Manifests>) -> Vec<Box<dyn LangResolver>> {
+    Vec::new()
 }
 
 impl Default for LinkOptions {
@@ -139,8 +148,12 @@ pub struct LinkSummary {
     pub files: u64,
     /// Files whose references were read and resolved.
     pub files_resolved: u64,
-    /// Files whose bytes no longer match their stored hash: no references.
+    /// Files whose parse is not in the cache and whose bytes no longer
+    /// match their stored hash: no references.
     pub stale: u64,
+    /// Files whose parse has symbols the store lacks (the store was written
+    /// by an older extractor; index again): no references.
+    pub unmatched: u64,
     /// Files whose rows changed and were written.
     pub files_written: u64,
     /// Parse results read from the cache, and parsed again, over both
@@ -161,6 +174,8 @@ pub struct LinkSummary {
     pub by_confidence: [u64; 4],
     /// References with no definition found.
     pub unresolved: u64,
+    /// Manifest files read for the language resolvers.
+    pub manifests: u64,
     /// Edges of files no longer in the store, deleted.
     pub deleted_files: u64,
     pub threads: usize,
@@ -247,6 +262,9 @@ struct Held {
     /// Pass 2 reads this file's references.
     resolve: bool,
     stale: bool,
+    /// The parse has symbols the store does not (the store is older than
+    /// the extractor): no references.
+    unmatched: bool,
 }
 
 /// The parse cache entry key of a file, with references.
@@ -346,25 +364,27 @@ fn symbols_from_rows(lang: Lang, mut stored: Vec<NodeRow>) -> Vec<SymbolIn> {
             b.id,
         ))
     });
-    let index: HashMap<NodeId, u32> = stored
+    // Rows of an unknown kind are dropped before positions are given out,
+    // so parents index the kept list.
+    let kept: Vec<(&NodeRow, SymbolKind)> = stored
+        .iter()
+        .filter_map(|r| Some((r, r.subkind.symbol_kind(NodeKind::Symbol)?)))
+        .collect();
+    let index: HashMap<NodeId, u32> = kept
         .iter()
         .enumerate()
-        .map(|(i, r)| (r.id, i as u32))
+        .map(|(i, (r, _))| (r.id, i as u32))
         .collect();
-    stored
-        .iter()
-        .filter_map(|r| {
-            let kind = r.subkind.symbol_kind(NodeKind::Symbol)?;
-            Some(SymbolIn {
-                id: r.id,
-                name: lang.short_name(&r.name).to_owned(),
-                qualified: r.name.clone(),
-                kind,
-                parent: r.parent.and_then(|p| index.get(&p).copied()),
-                exported: r.flags.contains(NodeFlags::EXPORTED),
-                start_line: r.start_line,
-                end_line: r.end_line,
-            })
+    kept.iter()
+        .map(|&(r, kind)| SymbolIn {
+            id: r.id,
+            name: lang.short_name(&r.name).to_owned(),
+            qualified: r.name.clone(),
+            kind,
+            parent: r.parent.and_then(|p| index.get(&p).copied()),
+            exported: r.flags.contains(NodeFlags::EXPORTED),
+            start_line: r.start_line,
+            end_line: r.end_line,
         })
         .collect()
 }
@@ -436,11 +456,30 @@ fn load_rows(store: &Store) -> Result<(Vec<FileRow>, Units)> {
     let mut manifests: HashMap<NodeId, (u8, String)> = HashMap::new();
     store.for_each_node(&[NodeKind::File], |n| {
         let unit = unit_of(n.parent);
-        if let (Some(u), Some(name)) = (n.parent, n.path.file_name())
-            && parent.get(&u).is_some_and(|(_, k)| *k == NodeKind::Unit)
-            && let Some(rank) = manifest_rank(name)
-        {
-            let text = String::from_utf8_lossy(name).into_owned();
+        // A manifest directly in a unit's folder, or Unity's
+        // `ProjectSettings/ProjectVersion.txt` one folder down.
+        let found = match (n.parent, n.path.file_name()) {
+            (Some(u), Some(name)) if parent.get(&u).is_some_and(|(_, k)| *k == NodeKind::Unit) => {
+                manifest_rank(name).map(|r| (u, r, String::from_utf8_lossy(name).into_owned()))
+            }
+            (Some(m), Some(b"ProjectVersion.txt"))
+                if n.path
+                    .parent()
+                    .and_then(|d| d.file_name().map(<[u8]>::to_vec))
+                    == Some(b"ProjectSettings".to_vec()) =>
+            {
+                match parent.get(&m) {
+                    Some((Some(u), NodeKind::Module))
+                        if parent.get(u).is_some_and(|(_, k)| *k == NodeKind::Unit) =>
+                    {
+                        Some((*u, 10, "ProjectSettings/ProjectVersion.txt".to_string()))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some((u, rank, text)) = found {
             let e = manifests.entry(u).or_insert((u8::MAX, String::new()));
             if (rank, &text) < (e.0, &e.1) {
                 *e = (rank, text);
@@ -464,6 +503,34 @@ fn load_rows(store: &Store) -> Result<(Vec<FileRow>, Units)> {
         })
         .collect();
     Ok((files, Units { rows }))
+}
+
+/// Delete the edges, sites and names `files` own, in one transaction.
+fn drop_rows_of(store: &mut Store, files: &[NodeId]) -> Result<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    store.write(|tx| {
+        for &id in files {
+            tx.replace_file_edges(id, &[], &[])?;
+            tx.replace_ref_names(id, &[])?;
+        }
+        Ok(())
+    })
+}
+
+/// Delete every row the resolve stage wrote (edges with sites, sites, the
+/// name index), in one transaction; edges with no sites (`ChangesWith`) stay.
+/// For a run that indexes without links, so nothing of an older run's links
+/// outlives the files it described. Returns the number of files that owned
+/// rows.
+pub fn clear_links(store: &mut Store) -> Result<u64> {
+    let mut owned = owners(store, "edge_site")?;
+    owned.extend(owners(store, "ref_name")?);
+    owned.sort_unstable();
+    owned.dedup();
+    drop_rows_of(store, &owned)?;
+    Ok(owned.len() as u64)
 }
 
 /// Ids of files that own rows in `table` (`edge_site` or `ref_name`).
@@ -646,15 +713,7 @@ fn run(
     gone.sort_unstable();
     gone.dedup();
     gone.retain(|id| !present.contains(id));
-    if !gone.is_empty() {
-        store.write(|tx| {
-            for &id in &gone {
-                tx.replace_file_edges(id, &[], &[])?;
-                tx.replace_ref_names(id, &[])?;
-            }
-            Ok(())
-        })?;
-    }
+    drop_rows_of(store, &gone)?;
     sum.deleted_files = gone.len() as u64;
     check(cancel)?;
 
@@ -706,12 +765,20 @@ fn run(
                             None,
                         );
                     }
-                    let loaded = reader.load(ctx, f).and_then(|(fp, hit)| {
-                        let symbols = symbols_from_parse(f.lang, &fp, &mut stored)?;
-                        Some((symbols, fp.refs.imports, hit))
+                    let loaded = reader.load(ctx, f).map(|(fp, hit)| {
+                        let symbols = symbols_from_parse(f.lang, &fp, &mut stored);
+                        (symbols, fp.refs.imports, hit)
                     });
                     match loaded {
-                        Some((symbols, imports, hit)) => (
+                        Some((None, _, hit)) => (
+                            Held {
+                                symbols: symbols_from_rows(f.lang, stored),
+                                unmatched: true,
+                                ..Held::default()
+                            },
+                            Some(hit),
+                        ),
+                        Some((Some(symbols), imports, hit)) => (
                             Held {
                                 symbols,
                                 refs: FileRefs {
@@ -720,6 +787,7 @@ fn run(
                                 },
                                 resolve: true,
                                 stale: false,
+                                unmatched: false,
                             },
                             Some(hit),
                         ),
@@ -770,7 +838,13 @@ fn run(
     let repo = Repo::new(inputs, unit_inputs)?;
     debug_assert!(repo.files().iter().zip(&files).all(|(a, b)| a.file == b.id));
     let table = SymbolTable::build(&repo);
-    let prepared: PreparedSet<'_> = opts.registry.prepare(&repo);
+    let manifests = Arc::new(read_manifests(&root, &files));
+    sum.manifests = manifests.len() as u64;
+    let mut registry = Registry::baseline();
+    for r in (opts.resolvers)(manifests) {
+        registry.register(r);
+    }
+    let prepared: PreparedSet<'_> = registry.prepare(&repo);
 
     // Pass 2: references per batch, resolved and written in file order.
     let mut stats = ResolveStats::default();
@@ -868,6 +942,7 @@ fn run(
         });
     }
     sum.stale += held.iter().filter(|h| h.stale).count() as u64;
+    sum.unmatched = held.iter().filter(|h| h.unmatched).count() as u64;
     let totals = stats.ref_totals();
     sum.references = totals.seen;
     sum.by_confidence = totals.by_confidence;
@@ -875,6 +950,35 @@ fn run(
     sum.stats = stats;
     sum.total_ms = ms(started);
     Ok(sum)
+}
+
+/// Manifest files the language resolvers read, by name.
+const MANIFEST_NAMES: [&[u8]; 3] = [b"Cargo.toml", b"package.json", b"pyproject.toml"];
+
+/// Manifests larger than this are left out.
+const MAX_MANIFEST_BYTES: u64 = 1 << 20;
+
+/// The text of every stored manifest file the language resolvers read
+/// ([`Manifests`]); files that cannot be read or are not UTF-8 are left out.
+fn read_manifests(root: &Path, files: &[FileRow]) -> Manifests {
+    files
+        .iter()
+        .filter(|f| {
+            f.flags.bits() & NodeFlags::SYMLINK.bits() == 0
+                && f.path
+                    .file_name()
+                    .is_some_and(|n| MANIFEST_NAMES.contains(&n))
+        })
+        .filter_map(|f| {
+            let path = f.path.to_os(root);
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            if !meta.file_type().is_file() || meta.len() > MAX_MANIFEST_BYTES {
+                return None;
+            }
+            let text = String::from_utf8(std::fs::read(&path).ok()?).ok()?;
+            Some((f.path.clone(), text))
+        })
+        .collect()
 }
 
 /// Write the cache entries pass 1 parsed, so pass 2 reads them back.
@@ -894,6 +998,39 @@ fn flush_cache(store: &mut Store, cache: Option<&StoreCache>) -> Result<()> {
 mod tests {
     use super::*;
     use atlas_core::{Import, ImportForm, ImportedName, RefKind, Reference};
+
+    fn row(id: u64, parent: Option<u64>, subkind: u16, name: &str, line: u32) -> NodeRow {
+        NodeRow {
+            id: NodeId(id),
+            parent: parent.map(NodeId),
+            kind: NodeKind::Symbol,
+            subkind: atlas_core::Subkind(subkind),
+            name: name.into(),
+            path: RepoPath::from_bytes(b"a.rs".to_vec()).unwrap(),
+            file: Some(NodeId(1)),
+            start_line: line,
+            end_line: line + 5,
+            lang: Lang::Rust,
+            flags: NodeFlags::EMPTY,
+            content_hash: None,
+        }
+    }
+
+    #[test]
+    fn rows_of_unknown_kind_do_not_shift_parents() {
+        let s: atlas_core::Subkind = SymbolKind::Struct.into();
+        let m: atlas_core::Subkind = SymbolKind::Method.into();
+        let rows = vec![
+            row(10, Some(1), u16::MAX, "Odd", 1),
+            row(11, Some(1), s.0, "Foo", 2),
+            row(12, Some(11), m.0, "Foo::bar", 3),
+        ];
+        let got = symbols_from_rows(Lang::Rust, rows);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].qualified, "Foo");
+        assert_eq!(got[1].parent, Some(0));
+        assert_eq!(got[1].name, "bar");
+    }
 
     #[test]
     fn manifests_rank_as_the_walk_prefers_them() {

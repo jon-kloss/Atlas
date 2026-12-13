@@ -332,6 +332,11 @@ fn links_reports_edges_in_text_json_and_dump() {
     assert!(l["edges"].as_u64().unwrap() >= 2, "{l}");
     assert_eq!(l["edges"], l["sites"]);
     assert_eq!(l["stale"], 0);
+    assert_eq!(l["manifests"], 1);
+    for t in ["edge", "edge_dst", "edge_site", "ref_name", "ref_name_file"] {
+        assert!(l["table_bytes"][t].as_u64().unwrap() > 0, "{t}: {l}");
+    }
+    assert!(l["table_bytes_pct_of_source"].as_f64().unwrap() > 0.0);
     for k in ["possible", "likely", "resolved", "exact"] {
         assert!(l["by_confidence"][k].is_u64(), "{k}");
     }
@@ -366,5 +371,17 @@ fn links_reports_edges_in_text_json_and_dump() {
     assert!(
         line.contains("% resolved or better, ") && line.contains(" unresolved"),
         "{line}"
+    );
+
+    // Without --links, the earlier run's links are removed.
+    let dump3 = e.repo.parent().unwrap().join("plain.dump.txt");
+    let out = index(&e, &["--json", "--dump", dump3.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(json(&out)["links"].is_null());
+    let text = fs::read_to_string(&dump3).unwrap();
+    assert!(
+        !text
+            .lines()
+            .any(|l| l.starts_with("edge ") || l.starts_with("site "))
     );
 }

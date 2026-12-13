@@ -127,7 +127,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         Ok(s) => s,
         Err(e) => return failed(&e),
     };
-    let links: Option<LinkSummary> = if args.links {
+    let links: Option<(LinkSummary, Vec<(String, u64)>)> = if args.links {
         let Some(store) = session.current_mut() else {
             return failed("the index could not be opened for the resolve stage");
         };
@@ -137,10 +137,18 @@ pub fn run(args: &IndexArgs) -> ExitCode {
         };
         let events = |e: atlas_index::LinkEvent| progress.borrow_mut().link_event(&e);
         match index_links(&lopts, store, &events, &cancel) {
-            Ok(l) => Some(l),
+            Ok(l) => Some((l, link_table_bytes(store))),
             Err(e) => return failed(&format!("resolve: {e}")),
         }
     } else {
+        // Links of an earlier `--links` run would describe files as they
+        // were then: drop them so the store and the dump never mix runs.
+        let Some(store) = session.current_mut() else {
+            return failed("the index could not be opened");
+        };
+        if let Err(e) = atlas_index::clear_links(store) {
+            return failed(&format!("clear links: {e}"));
+        }
         None
     };
 
@@ -164,7 +172,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
 
     let report = Report {
         summary: &summary,
-        links: links.as_ref(),
+        links: links.as_ref().map(|(l, b)| (l, b.as_slice())),
         root: &root,
         index: &index,
         index_bytes: index_bytes(&index),
@@ -293,6 +301,25 @@ fn golden(args: &IndexArgs, store: &Store, root: &Path) -> ExitCode {
         Err(e) => eprintln!("atlas: could not write {}: {e}", clean_path(&out)),
     }
     ExitCode::from(GOLDEN_MISMATCH)
+}
+
+/// Bytes of the link tables and their indexes, from SQLite's `dbstat`
+/// (one lookup per name, so it does not scan the whole file).
+fn link_table_bytes(store: &Store) -> Vec<(String, u64)> {
+    ["edge", "edge_dst", "edge_site", "ref_name", "ref_name_file"]
+        .iter()
+        .filter_map(|name| {
+            let b: i64 = store
+                .raw_connection()
+                .query_row(
+                    "SELECT coalesce(sum(pgsize), 0) FROM dbstat WHERE name = ?1",
+                    [name],
+                    |r| r.get(0),
+                )
+                .ok()?;
+            Some((name.to_string(), b as u64))
+        })
+        .collect()
 }
 
 fn write_dump(store: &Store, path: &Path) -> Result<(), String> {

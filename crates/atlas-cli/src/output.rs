@@ -145,7 +145,8 @@ impl Progress {
 pub struct Report<'a> {
     pub summary: &'a IndexSummary,
     /// The resolve stage's summary, with `--links`.
-    pub links: Option<&'a LinkSummary>,
+    /// With the bytes of each link table and index.
+    pub links: Option<(&'a LinkSummary, &'a [(String, u64)])>,
     pub root: &'a Path,
     pub index: &'a Path,
     pub index_bytes: u64,
@@ -181,7 +182,7 @@ pub fn to_json(r: &Report) -> Value {
         "history_error": s.history_error,
         "very_large": s.very_large,
         "threads": s.threads,
-        "links": r.links.map(links_json),
+        "links": r.links.map(|(l, b)| links_json(l, b, s.source_bytes)),
         "ms": {
             "walk": s.walk_ms,
             "files_ready": s.files_ready_ms,
@@ -192,12 +193,24 @@ pub fn to_json(r: &Report) -> Value {
     })
 }
 
-fn links_json(l: &LinkSummary) -> Value {
+fn links_json(l: &LinkSummary, bytes: &[(String, u64)], source_bytes: u64) -> Value {
+    let total: u64 = bytes.iter().map(|(_, b)| b).sum();
+    let table_bytes: serde_json::Map<String, Value> =
+        bytes.iter().map(|(n, b)| (n.clone(), json!(b))).collect();
     let c = |i: usize| l.by_confidence[i];
     json!({
         "files": l.files,
         "files_resolved": l.files_resolved,
         "stale": l.stale,
+        "unmatched": l.unmatched,
+        "manifests": l.manifests,
+        "table_bytes": table_bytes,
+        "table_bytes_total": total,
+        "table_bytes_pct_of_source": if source_bytes == 0 {
+            0.0
+        } else {
+            total as f64 / source_bytes as f64 * 100.0
+        },
         "files_written": l.files_written,
         "deleted_files": l.deleted_files,
         "references": l.references,
@@ -272,13 +285,14 @@ pub fn to_text(r: &Report) -> String {
         s.parse_ms / 1e3,
         s.total_ms / 1e3
     );
-    if let Some(l) = r.links {
+    if let Some((l, _)) = r.links {
         o += &format!(
-            "links:       {} edges, {} sites, {:.1}% resolved or better, {} unresolved ({:.2} s)\n",
+            "links:       {} edges, {} sites, {:.1}% resolved or better, {} unresolved, {} stale files ({:.2} s)\n",
             l.edges,
             l.sites,
             l.resolved_or_better_pct(),
             l.unresolved,
+            l.stale,
             l.total_ms / 1e3
         );
     }
