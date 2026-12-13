@@ -53,7 +53,13 @@ pub struct UnitIn<'a> {
     pub name: &'a str,
 }
 
-/// Every file of the run, sorted by path, and the units. The order of the
+/// Every file of the run, sorted by path, and the units.
+///
+/// A language resolver's `prepare` reads, from every file: the imports,
+/// the `Inherit` references and the `Field` type bindings (supertypes and
+/// field types for calls on values, [`crate::core::receiver`]). A caller
+/// that builds the `Repo` with less than each file's full
+/// [`FileRefs`] must keep those three. The order of the
 /// input does not matter: [`Repo::new`] sorts.
 #[derive(Debug)]
 pub struct Repo<'a> {

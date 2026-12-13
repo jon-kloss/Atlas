@@ -444,3 +444,62 @@ fn measure_on_test_repositories() {
         }
     }
 }
+
+/// Story #305: calls on values in `core-lib/src/receivers.rs`.
+#[test]
+fn receiver_cases() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let out = resolve_all(&repo, &l.registry(), 1);
+    let r = "core-lib/src/receivers.rs";
+    let radius = "core-lib/src/shapes/circle.rs#Circle::radius";
+    let area = "core-lib/src/shapes/mod.rs#Area::area";
+    let circle_area = "core-lib/src/shapes/circle.rs#<Circle as Area>::area";
+    let square_area = format!("{r}#<Square as Area>::area");
+    let calls = |src: &str, dst: &str| edge(&repo, &out, src, dst, EdgeKind::Calls);
+    let resolved = Some(Confidence::Resolved);
+    let possible = Some(Confidence::Possible);
+    // Parameter, annotated local, constructed local, `self` in an `impl`
+    // in another file, a field of `self`, a trait default method.
+    assert_eq!(calls(&format!("{r}#param"), radius), resolved);
+    assert_eq!(calls(&format!("{r}#annotated"), radius), resolved);
+    assert_eq!(
+        calls(&format!("{r}#constructed"), &format!("{r}#Circle::twice")),
+        resolved
+    );
+    assert_eq!(calls(&format!("{r}#Circle::twice"), radius), resolved);
+    assert_eq!(
+        calls(&format!("{r}#Holder::field_of_self"), radius),
+        resolved
+    );
+    assert_eq!(
+        calls(&format!("{r}#inherited"), &format!("{r}#Named::name")),
+        resolved
+    );
+    // Through a trait (`&dyn`, a bound, a boxed field): the trait method,
+    // and both implementations as Possible.
+    for f in [
+        "through_trait",
+        "through_bound",
+        "Holder::through_trait_field",
+    ] {
+        let src = format!("{r}#{f}");
+        assert_eq!(calls(&src, area), resolved, "{f}");
+        assert_eq!(calls(&src, circle_area), possible, "{f}");
+        assert_eq!(calls(&src, &square_area), possible, "{f}");
+    }
+    // Bound twice by constructors, an unknown method on a known type, and a
+    // name rebound by a loop: nothing Resolved, the fallbacks as before.
+    let side = format!("{r}#Square::side");
+    for f in ["bound_twice", "unknown_type", "shadowed"] {
+        assert_eq!(
+            calls(&format!("{r}#{f}"), &side),
+            Some(Confidence::Likely),
+            "{f}"
+        );
+    }
+    assert_eq!(
+        calls(&format!("{r}#shadowed"), radius),
+        Some(Confidence::Likely)
+    );
+}

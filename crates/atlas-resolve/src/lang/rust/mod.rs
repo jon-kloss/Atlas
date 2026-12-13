@@ -23,10 +23,19 @@
 //!   in its file, else a method of an `impl` elsewhere in its unit; an enum
 //!   variant resolves to the enum). With no qualifier: a name the file
 //!   defines is left to the core's same-file step; else `use` leaves
-//!   (function-level first), the module's items, then globs. Calls on
-//!   values (`x.f()`) are left to the fallbacks.
+//!   (function-level first), the module's items, then globs.
+//! - Calls on values (`x.f()`, `self.cache.get()`) go through the receiver
+//!   step ([`crate::core::receiver`]) with the types the parser recorded:
+//!   a type path resolves like a type use at the binding; a type's methods
+//!   are its associated functions (as for a path); its supertypes are the
+//!   traits it implements and a trait's supertraits, from `Inherit`
+//!   references. A one-segment qualifier (`x`) is taken for a receiver
+//!   when the call's function binds that name, since `x.f()` and `x::f()`
+//!   arrive alike. When the receiver step gives up, the reference goes on
+//!   as before: paths, then the fallbacks.
 //! - Not handled: `#[path]`, `include!`, macro bodies, `extern crate self`,
-//!   `use` of enum variants by glob, and trait dispatch. Two `cfg` variants
+//!   `use` of enum variants by glob, return types (chained calls resolve
+//!   their first link only), and traits outside the workspace. Two `cfg` variants
 //!   of one item are one definition (the first by ordinal).
 //! - Inline modules are not symbols and have no span: code outside any
 //!   symbol (a `use`, an `impl` header) is placed in the inline module of
@@ -37,11 +46,13 @@ mod tree;
 
 use std::sync::Arc;
 
-use atlas_core::{Confidence, ImportForm, Lang, RefKind, Reference, SymbolKind};
+use atlas_core::{Confidence, ImportForm, Lang, RefKind, Reference, SymbolKind, TypeBinding};
 
 use super::Manifests;
+use crate::core::receiver::{Bound, binding_at, receiver_path};
 use crate::core::{
-    Binding, Bindings, FileIdx, FileInput, LangResolver, Prepared, Repo, Resolution, Target,
+    Binding, Bindings, FileIdx, FileInput, LangResolver, Prepared, ReceiverHooks, Repo, Resolution,
+    SymRef, Target, TypeGraph, resolve_receiver,
 };
 use tree::{Def, ModId, Tree};
 
@@ -103,6 +114,8 @@ pub fn survey(repo: &Repo, manifests: &Manifests) -> RustSurvey {
 struct RustPrepared<'a> {
     repo: &'a Repo<'a>,
     tree: Tree,
+    /// Traits each type implements, supertraits, and field types.
+    graph: TypeGraph,
 }
 
 /// Names of the standard prelude and primitive types: outside when nothing
@@ -212,10 +225,82 @@ fn is_path(q: &str) -> bool {
 impl<'a> RustPrepared<'a> {
     fn new(repo: &'a Repo<'a>, manifests: &Manifests) -> Self {
         let crates = crates::discover(repo, manifests);
-        RustPrepared {
+        let mut p = RustPrepared {
             repo,
             tree: Tree::build(repo, crates),
+            graph: TypeGraph::default(),
+        };
+        p.graph = p.type_graph();
+        p
+    }
+
+    /// Supertypes from every `impl Trait for Type` and supertrait bound,
+    /// and the types of struct fields.
+    fn type_graph(&self) -> TypeGraph {
+        let mut g = TypeGraph::default();
+        let none = Bindings::default();
+        for (fi, f) in self.repo.files().iter().enumerate() {
+            if f.lang != Lang::Rust {
+                continue;
+            }
+            for r in f.refs.refs.iter().filter(|r| r.kind == RefKind::Inherit) {
+                let Resolution::One(Target::Symbol(sup)) = self.resolve_ref(f, r, &none) else {
+                    continue;
+                };
+                if self.repo.symbol(sup).kind != SymbolKind::Trait {
+                    continue;
+                }
+                let in_trait = r
+                    .scope
+                    .filter(|&s| (s as usize) < f.symbols.len())
+                    .filter(|&s| f.symbols[s as usize].kind == SymbolKind::Trait);
+                let sub = match in_trait {
+                    // `trait A: B`.
+                    Some(s) => Some(SymRef {
+                        file: fi as FileIdx,
+                        sym: s,
+                    }),
+                    // `impl B for A`: the qualifier is the type.
+                    None => {
+                        let segs = tree::segments(&r.qualifier);
+                        let (last, path) = segs.split_last().unwrap_or((&"", &[]));
+                        let b = TypeBinding {
+                            scope: r.scope,
+                            name: String::new(),
+                            type_name: (*last).to_owned(),
+                            type_qualifier: path.join("::"),
+                            line: r.line,
+                            kind: atlas_core::BindingKind::Local,
+                        };
+                        self.type_of(f, &b)
+                    }
+                };
+                if let Some(sub) = sub {
+                    g.add_super(sub, sup);
+                }
+            }
         }
+        g.add_fields(self.repo, self, |f| f.lang == Lang::Rust);
+        g.finish(self.repo);
+        g
+    }
+
+    /// Of several symbols, the first `cfg` variant of each (same file,
+    /// qualified name and kind).
+    fn first_variants(&self, mut v: Vec<SymRef>) -> Vec<SymRef> {
+        v.sort_unstable();
+        v.dedup();
+        let mut out: Vec<SymRef> = Vec::with_capacity(v.len());
+        for s in v {
+            let sym = self.repo.symbol(s);
+            if !out.iter().any(|o| {
+                let x = self.repo.symbol(*o);
+                o.file == s.file && x.qualified == sym.qualified && x.kind == sym.kind
+            }) {
+                out.push(s);
+            }
+        }
+        out
     }
 
     fn idx(&self, f: &FileInput) -> Option<FileIdx> {
@@ -369,6 +454,21 @@ impl Prepared for RustPrepared<'_> {
                 x => x,
             };
         }
+        if r.kind == RefKind::Call
+            && let Some(segs) = receiver_path(&r.qualifier)
+        {
+            let receiver = match segs.as_slice() {
+                ["self"] => Self::in_impl(file, r.scope),
+                [one] => binding_at(file, r, one) != Bound::Unbound,
+                _ => true,
+            };
+            if receiver {
+                let res = resolve_receiver(self.repo, self, &self.graph, file, r);
+                if res != Resolution::None {
+                    return res;
+                }
+            }
+        }
         if !is_path(q) || q == "Self" || (q == "self" && Self::in_impl(file, r.scope)) {
             return Resolution::None;
         }
@@ -407,6 +507,67 @@ impl Prepared for RustPrepared<'_> {
             }
         }
         self.choose(r.kind, &defs)
+    }
+}
+
+impl ReceiverHooks for RustPrepared<'_> {
+    /// The type path resolved like a type use at the binding: a struct,
+    /// enum or trait (not an alias), one definition.
+    fn type_of(&self, file: &FileInput, b: &TypeBinding) -> Option<SymRef> {
+        if b.type_name.is_empty() {
+            return None;
+        }
+        let idx = self.idx(file)?;
+        let m = self.tree.module_of(file, idx, b.scope, b.line)?;
+        let mut segs: Vec<String> = if b.type_qualifier.is_empty() {
+            Vec::new()
+        } else {
+            b.type_qualifier.split("::").map(str::to_owned).collect()
+        };
+        segs.push(b.type_name.clone());
+        let scope = b.scope.map(|s| (file, s));
+        let defs = self
+            .tree
+            .path_from(self.repo, m, &segs, scope, &mut Vec::new());
+        let syms: Vec<SymRef> = defs
+            .iter()
+            .filter_map(|d| match *d {
+                Def::Sym(s)
+                    if matches!(
+                        self.repo.symbol(s).kind,
+                        SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Trait
+                    ) =>
+                {
+                    Some(s)
+                }
+                _ => None,
+            })
+            .collect();
+        match self.first_variants(syms).as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        }
+    }
+
+    /// The type's associated functions named `name`, as for a path.
+    fn own_methods(&self, t: SymRef, name: &str) -> Vec<SymRef> {
+        let v = self
+            .tree
+            .assoc(self.repo, t, name)
+            .into_iter()
+            .filter_map(|d| match d {
+                Def::Sym(s)
+                    if matches!(
+                        self.repo.symbol(s).kind,
+                        SymbolKind::Method | SymbolKind::Function
+                    ) =>
+                {
+                    Some(s)
+                }
+                _ => None,
+            })
+            .collect();
+        self.first_variants(v)
     }
 }
 

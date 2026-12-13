@@ -27,6 +27,11 @@ pub enum Resolution {
     /// Several possible definitions: each is recorded at Possible, within
     /// the candidate cap.
     Many(Vec<Target>),
+    /// A call through a trait or interface: the first is the interface
+    /// method, Resolved; each of the rest an implementation, Possible.
+    /// Over the candidate cap the implementations are dropped and the
+    /// interface method is kept.
+    Dispatch(Target, Vec<Target>),
     /// The name leads out of the repository (a package, the standard
     /// library, a builtin): no edge, the fallbacks are skipped, and the
     /// reference is counted as outside.

@@ -6,7 +6,9 @@
 //! answers sets the confidence:
 //!
 //! 1. the file language's [`Prepared::resolve_ref`], when one is registered
-//!    (Resolved, or Possible for several);
+//!    (Resolved, or Possible for several; a call through a trait or
+//!    interface is Resolved to its method and Possible to each
+//!    implementation, see [`receiver`]);
 //! 2. same file, innermost scope outward (Resolved);
 //! 3. unique name: exactly one compatible definition visible to the file
 //!    (Likely). With no language resolver, every definition of the
@@ -26,6 +28,7 @@
 mod edges;
 mod fallback;
 mod input;
+pub mod receiver;
 mod resolver;
 mod stats;
 mod table;
@@ -38,6 +41,7 @@ use atlas_core::{Confidence, EdgeKind, NodeId, RefKind};
 pub use edges::{EdgeOut, FileEdges, SiteOut};
 pub use fallback::{CANDIDATE_CAP, compatible};
 pub use input::{FileIdx, FileInput, Repo, SymRef, SymbolIn, UnitIn};
+pub use receiver::{ReceiverHooks, TypeGraph, resolve_receiver};
 pub use resolver::{
     Binding, Bindings, LangResolver, Prepared, PreparedSet, Registry, Resolution, Target,
 };
@@ -147,8 +151,18 @@ pub fn resolve_file(
         };
 
         let mut answer: Option<Result<(Confidence, Vec<NodeId>), ()>> = None;
+        // Implementations of a trait or interface method: Possible edges
+        // beside the Resolved one in `answer`.
+        let mut dispatch: Vec<NodeId> = Vec::new();
         if let Some(p) = lang {
             match p.resolve_ref(f, r, &bindings) {
+                Resolution::Dispatch(t, impls) => {
+                    let primary = node_of(repo, t);
+                    answer = Some(Ok((Confidence::Resolved, primary.into_iter().collect())));
+                    if let Ok(v) = candidates(repo, impls) {
+                        dispatch = v.into_iter().filter(|&d| Some(d) != primary).collect();
+                    }
+                }
                 Resolution::One(t) => {
                     answer = Some(Ok((
                         Confidence::Resolved,
@@ -169,6 +183,7 @@ pub fn resolve_file(
                 && ids.is_empty()
             {
                 answer = None;
+                dispatch.clear();
             }
         }
         if answer.is_none() {
@@ -210,6 +225,12 @@ pub fn resolve_file(
                 for dst in ids.into_iter().filter(|&d| d != src && d != src_canon) {
                     out.push(src, dst, kind, r.line, conf);
                     any = true;
+                }
+                if conf == Confidence::Resolved {
+                    for &dst in dispatch.iter().filter(|&&d| d != src && d != src_canon) {
+                        out.push(src, dst, kind, r.line, Confidence::Possible);
+                        any = true;
+                    }
                 }
                 if any {
                     c.by_confidence[conf.value() as usize] += 1;
