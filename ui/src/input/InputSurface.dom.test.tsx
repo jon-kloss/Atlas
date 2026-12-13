@@ -25,6 +25,7 @@ function setup(focused = () => false) {
   const fwd = {
     pointer: () => {},
     wheel: () => {},
+    gesture: () => {},
     key: (_t: number, kind: "keydown" | "keyup", e: KeyboardEvent) => {
       sent.push({ kind, key: keyOf(e) });
     },
