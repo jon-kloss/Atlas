@@ -26,7 +26,7 @@ struct Cli {
     /// otherwise the current folder.
     #[arg(long)]
     out: Option<PathBuf>,
-    /// Repository folder to measure (`index`, `layout-replay`).
+    /// Repository folder to measure (`index`, `layout-replay`, `accuracy`).
     #[arg(long)]
     repo: Option<PathBuf>,
     /// Worker threads (`index`). 0 (the default) means cores minus one, at least
@@ -93,9 +93,23 @@ struct Cli {
     #[arg(long)]
     queries: Option<usize>,
     /// Measure the graph in this index store instead of the synthetic one
-    /// (`blast-radius`).
+    /// (`blast-radius`); compare the edges of this store instead of a fresh
+    /// cold index (`accuracy`).
     #[arg(long)]
     store: Option<PathBuf>,
+    /// SCIP index of the repository at the same commit (`accuracy`).
+    #[arg(long)]
+    scip: Option<PathBuf>,
+    /// Only this language: rust, python or typescript (`accuracy`).
+    #[arg(long)]
+    lang: Option<String>,
+    /// Write the first N false positives and false negatives per language
+    /// and kind to a text file beside the report (`accuracy`).
+    #[arg(long)]
+    misses: Option<usize>,
+    /// Largest SCIP index read, in bytes (`accuracy`). Default 2 GiB.
+    #[arg(long)]
+    scip_max_bytes: Option<u64>,
 }
 
 fn parse_buildings(v: &str) -> Result<u32, String> {
@@ -137,6 +151,10 @@ fn run() -> Result<()> {
         depth: cli.depth,
         queries: cli.queries,
         store: cli.store.clone(),
+        scip: cli.scip.clone(),
+        lang: cli.lang.clone(),
+        misses: cli.misses,
+        scip_max_bytes: cli.scip_max_bytes,
     };
     let Some(suite) = suites::find(&cli.suite) else {
         let names: Vec<_> = suites::all().iter().map(|s| s.name()).collect();
@@ -174,14 +192,18 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-/// `atlas-bench gate [--dir D] [--out F] [--hosts F] [--require-complete]`
+/// `atlas-bench gate [--milestone m0|m1] [--dir D] [--out F] [--hosts F] [--require-complete]`
 #[derive(Parser)]
 #[command(
     name = "atlas-bench gate",
-    about = "Write the M0 gate report from the report files"
+    about = "Write the M0 or M1 gate report from the report files"
 )]
 struct GateCli {
-    /// Folder with the report files. Default: docs/reports/m0 in the workspace.
+    /// Which gate: m0 (default) or m1.
+    #[arg(long, value_enum, default_value = "m0")]
+    milestone: Milestone,
+    /// Folder with the report files. Default: docs/reports/m0 (or m1 with
+    /// `--milestone m1`) in the workspace.
     #[arg(long)]
     dir: Option<PathBuf>,
     /// Output file; its folder must exist. Default: GATE.md inside --dir.
@@ -196,11 +218,26 @@ struct GateCli {
     require_complete: bool,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Milestone {
+    M0,
+    M1,
+}
+
 fn run_gate() -> Result<ExitCode> {
     let cli = GateCli::parse_from(std::env::args().skip(1));
     let dir = match cli.dir {
         Some(d) => d,
-        None => atlas_bench::default_out(&std::env::current_dir()?),
+        None => {
+            let m0 = atlas_bench::default_out(&std::env::current_dir()?);
+            match cli.milestone {
+                Milestone::M0 => m0,
+                Milestone::M1 if m0.ends_with("docs/reports/m0") => m0.with_file_name("m1"),
+                Milestone::M1 => anyhow::bail!(
+                    "not inside the Atlas workspace; give the report folder with --dir"
+                ),
+            }
+        }
     };
     let out = cli.out.unwrap_or_else(|| dir.join("GATE.md"));
     if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty())
@@ -208,15 +245,29 @@ fn run_gate() -> Result<ExitCode> {
     {
         anyhow::bail!("the folder for --out does not exist: {}", parent.display());
     }
-    let inputs = atlas_bench::gate::load(&dir, cli.hosts.as_deref())?;
-    let gate = atlas_bench::gate::build(&inputs);
-    for w in gate.warnings() {
-        eprintln!("WARNING: {w}");
-    }
-    atlas_bench::gate::write(&gate, &out)?;
-    println!("{}", gate.summary());
+    let (complete, summary) = match cli.milestone {
+        Milestone::M0 => {
+            let inputs = atlas_bench::gate::load(&dir, cli.hosts.as_deref())?;
+            let gate = atlas_bench::gate::build(&inputs);
+            for w in gate.warnings() {
+                eprintln!("WARNING: {w}");
+            }
+            atlas_bench::gate::write(&gate, &out)?;
+            (gate.is_complete(), gate.summary())
+        }
+        Milestone::M1 => {
+            let inputs = atlas_bench::gate::m1::load(&dir, cli.hosts.as_deref())?;
+            let gate = atlas_bench::gate::m1::build(&inputs);
+            for w in gate.warnings() {
+                eprintln!("WARNING: {w}");
+            }
+            atlas_bench::gate::m1::write(&gate, &out)?;
+            (gate.is_complete(), gate.summary())
+        }
+    };
+    println!("{summary}");
     println!("wrote {}", out.display());
-    if cli.require_complete && !gate.is_complete() {
+    if cli.require_complete && !complete {
         eprintln!(
             "gate is not complete: failing, inconclusive, not valid or missing rows or unreadable report files remain"
         );
@@ -225,7 +276,58 @@ fn run_gate() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `atlas-bench findability check [--dir D] [--repos R]`
+#[derive(Parser)]
+#[command(
+    name = "atlas-bench findability",
+    about = "Check the M1 findability test kit: tasks, sheets and results"
+)]
+struct FindabilityCli {
+    /// Only `check` exists.
+    action: String,
+    /// The kit folder. Default: docs/reports/m1/findability in the workspace.
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// Folder the test repositories were fetched to (`atlas-testrepos fetch`):
+    /// also confirm every target exists at the pinned commit.
+    #[arg(long)]
+    repos: Option<PathBuf>,
+}
+
+fn run_findability() -> Result<()> {
+    let cli = FindabilityCli::parse_from(std::env::args().skip(1));
+    if cli.action != "check" {
+        bail!(
+            "unknown findability action {:?}; available: check",
+            cli.action
+        );
+    }
+    let dir = match cli.dir {
+        Some(d) => d,
+        None => {
+            atlas_bench::findability::default_dir(&std::env::current_dir()?).ok_or_else(|| {
+                anyhow::anyhow!("not inside the Atlas workspace; give the kit folder with --dir")
+            })?
+        }
+    };
+    let summary = atlas_bench::findability::check(&dir, cli.repos.as_deref())?;
+    for line in summary.lines() {
+        println!("{line}");
+    }
+    println!("findability kit OK");
+    Ok(())
+}
+
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("findability") {
+        return match run_findability() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if std::env::args().nth(1).as_deref() == Some("gate") {
         return match run_gate() {
             Ok(code) => code,

@@ -2,6 +2,7 @@
 // made-up files and symbols that cover each case of the inspector. Names are
 // repository text, as in the real thing: one holds HTML.
 
+import { CONTAINER_NODES } from "./containers.ts";
 import type { FileOverview, NodeRef, Overview, SymbolRow } from "../bindings.ts";
 
 const hex = (n: number) => n.toString(16).padStart(16, "0");
@@ -50,7 +51,7 @@ export const bigSymbols = (): SymbolRow[] =>
   Array.from({ length: BIG_SYMBOLS }, (_, i) => sym(0x10000 + i, `function_${i}`, "function", i * 3 + 1, i * 3 + 3));
 
 /** The extra file nodes of the `inspector` scenario. */
-export const INSPECTOR_NODES: NodeRef[] = [BIG, LOGO, BROKEN, ...SYMBOL_NODES];
+export const INSPECTOR_NODES: NodeRef[] = [BIG, LOGO, BROKEN, ...SYMBOL_NODES, ...CONTAINER_NODES];
 
 const base = (node: NodeRef): FileOverview => ({
   node,

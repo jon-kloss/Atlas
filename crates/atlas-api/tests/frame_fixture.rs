@@ -168,6 +168,13 @@ fn generate() -> Value {
                 row(0x8000_0000_0000_0001, NodeKind::Symbol, 255, -0.5, "größe 日本語 😀"),
                 row(u64::MAX, NodeKind::Resource, 128, 3.0e9, "<b>x</b>"),
             ]),
+            // `list_ranked_files` (#139): path as the name, the lens value, and a
+            // total that is more than the rows sent.
+            list_case("node list of ranked files with a larger total", list_meta(20_001, "lines"), vec![
+                row(0x8000_0000_0000_0010, NodeKind::File, 0, 12_345.0, "crates/größe/src/lib.rs"),
+                row(7, NodeKind::File, 0, 40.0, "a/b.py"),
+                row(9, NodeKind::File, 0, 0.0, "assets/<b>logo</b>.png"),
+            ]),
             spans_case("spans empty and skipped", Some("file is over 400000 bytes"), vec![]),
             spans_case("spans with large offsets", None, vec![
                 span(0, 6, 0),

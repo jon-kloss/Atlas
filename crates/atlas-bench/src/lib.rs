@@ -32,6 +32,7 @@
 //!
 //! Reports never contain a hostname, user name or path under the home folder.
 
+pub mod findability;
 pub mod gate;
 #[cfg(test)]
 mod gpu_lock;
@@ -137,8 +138,17 @@ pub struct Options {
     /// Queries per group (`blast-radius`). Default 1,000.
     pub queries: Option<usize>,
     /// A graph store written by the indexer, instead of the synthetic graph
-    /// (`blast-radius`).
+    /// (`blast-radius`, `accuracy`).
     pub store: Option<std::path::PathBuf>,
+    /// SCIP index file of the repository (`accuracy`).
+    pub scip: Option<std::path::PathBuf>,
+    /// Only this language: rust, python or typescript (`accuracy`).
+    pub lang: Option<String>,
+    /// Write the first N false positives and false negatives per language
+    /// and kind beside the report (`accuracy`).
+    pub misses: Option<usize>,
+    /// Largest SCIP index read, in bytes (`accuracy`). Default 2 GiB.
+    pub scip_max_bytes: Option<u64>,
 }
 
 /// Inputs every suite receives.

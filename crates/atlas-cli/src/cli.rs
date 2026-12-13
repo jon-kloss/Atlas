@@ -49,6 +49,13 @@ pub struct IndexArgs {
     /// Cache folder root instead of the OS cache folder
     #[arg(long, value_name = "DIR", env = "ATLAS_CACHE_DIR")]
     pub cache_dir: Option<PathBuf>,
+    /// Also read the git history into the index: commits per file, authors,
+    /// per-file counts and files that change together
+    #[arg(long)]
+    pub history: bool,
+    /// With --history, also blame every source file (slower)
+    #[arg(long, requires = "history")]
+    pub blame: bool,
     /// Print nothing but errors (and the summary on stdout)
     #[arg(long, short)]
     pub quiet: bool,

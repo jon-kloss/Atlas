@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use atlas_core::{Lang, Reference};
+use atlas_core::{Confidence, Lang, Reference};
 
 use super::input::{FileIdx, FileInput, Repo, SymRef};
 
@@ -52,8 +52,8 @@ pub enum Binding {
 pub struct Bindings {
     names: HashMap<String, Vec<Binding>>,
     visible: HashSet<FileIdx>,
-    /// (target file, line) per import edge.
-    pub(crate) imports: Vec<(FileIdx, u32)>,
+    /// (target file, line, confidence) per import edge.
+    pub(crate) imports: Vec<(FileIdx, u32, Confidence)>,
     pub(crate) outside: u64,
     pub(crate) unresolved: u64,
 }
@@ -82,7 +82,13 @@ impl Bindings {
     /// from this file to it (Resolved), and its definitions become visible
     /// to the unique-name step.
     pub fn import_file(&mut self, file: FileIdx, line: u32) {
-        self.imports.push((file, line));
+        self.import_file_as(file, line, Confidence::Resolved);
+    }
+
+    /// [`Bindings::import_file`] at confidence `c` (a module inferred from a
+    /// path rather than declared where it can be read is Likely).
+    pub fn import_file_as(&mut self, file: FileIdx, line: u32, c: Confidence) {
+        self.imports.push((file, line, c));
         self.visible.insert(file);
     }
 
