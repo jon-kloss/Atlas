@@ -34,10 +34,16 @@ test("Tab enters the map, moves on to the panels, and Shift+Tab comes back", asy
   await expect(surface).toHaveAttribute("role", "application");
   await expect(surface).toHaveAttribute("tabindex", "0");
 
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.evaluate(() =>
+    (document.activeElement as HTMLElement | null)?.blur(),
+  );
   // The first Tab is the map's: focus lands on the surface, not past it.
   await page.keyboard.press("Tab");
-  expect(await active(page)).toEqual({ surface: true, panel: false, body: false });
+  expect(await active(page)).toEqual({
+    surface: true,
+    panel: false,
+    body: false,
+  });
   await shot("keyboard-map-focus");
   // The second moves on to the first panel.
   await page.keyboard.press("Tab");
@@ -59,12 +65,58 @@ test("Tab enters the map, moves on to the panels, and Shift+Tab comes back", asy
 test("keys on the map never navigate the page", async ({ page, open }) => {
   await open("small");
   await expect(page.getByTestId("api-probe")).toBeVisible();
-  await page.evaluate(() => history.pushState({}, "", `${location.search}#second`));
+  await page.evaluate(() =>
+    history.pushState({}, "", `${location.search}#second`),
+  );
   await page.locator(".input-surface").focus();
-  for (const key of ["Alt+ArrowLeft", "Backspace", "Alt+ArrowRight", "Escape", "Enter", "2"]) {
+  for (const key of [
+    "Alt+ArrowLeft",
+    "Backspace",
+    "Alt+ArrowRight",
+    "Escape",
+    "Enter",
+    "2",
+  ]) {
     await page.keyboard.press(key);
   }
   // Give a navigation, had one started, the time to land.
   await page.waitForTimeout(200);
   expect(await page.evaluate(() => location.hash)).toBe("#second");
+});
+
+// #330: nothing is blurred first. On a fresh page the first Tab is the map's.
+test("the first Tab on a fresh page reaches the map, the second the first panel", async ({
+  page,
+  open,
+}) => {
+  await open("small");
+  await expect(page.getByTestId("api-probe")).toBeVisible();
+  await page.keyboard.press("Tab");
+  expect(await active(page)).toEqual({
+    surface: true,
+    panel: false,
+    body: false,
+  });
+  await page.keyboard.press("Tab");
+  expect((await active(page)).panel).toBe(true);
+});
+
+test("while indexing, the first Tab is the map's and Shift+Tab comes back to it", async ({
+  page,
+  open,
+}) => {
+  await open("indexing");
+  await expect(page.getByTestId("api-probe")).toBeVisible();
+  await page.keyboard.press("Tab");
+  expect(await active(page)).toEqual({
+    surface: true,
+    panel: false,
+    body: false,
+  });
+  await page.keyboard.press("Tab");
+  expect((await active(page)).panel).toBe(true);
+  await page.keyboard.press("Shift+Tab");
+  expect((await active(page)).surface).toBe(true);
+  // Shift+Tab off the first element in the tab order leaves the page, as in
+  // any browser; that is the document body here, not a trap.
 });

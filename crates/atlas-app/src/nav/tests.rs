@@ -732,3 +732,61 @@ fn a_pan_never_drops_the_level_past_the_centre_rule() {
     }
     assert!(empty > 0, "some views have no building in them");
 }
+
+// Tilt follows zoom (#133).
+
+impl Rig {
+    /// Turns tilt-follows-zoom on, as the shell does each frame.
+    fn follow_zoom(&mut self) -> auto_tilt::TiltCurve {
+        let curve = self.nav.tilt_curve(&self.camera, VIEW).expect("a city");
+        self.nav.set_auto_tilt(Some(curve));
+        curve
+    }
+}
+
+#[test]
+fn flights_land_on_the_tilt_curve_while_it_is_on() {
+    let mut rig = Rig::new();
+    let curve = rig.follow_zoom();
+    rig.go(NavCommand::FitAll);
+    assert!((rig.camera.tilt - auto_tilt::FAR_TILT).abs() < 1e-9);
+    assert_eq!(rig.level(), ZoomLevel::Systems);
+    for n in [11u64, 21] {
+        rig.go(fly_to(n, None));
+        let want = curve.tilt_for(rig.camera.distance);
+        assert!((rig.camera.tilt - want).abs() < 1e-9, "{n}");
+    }
+    // Closer is lower, farther is steeper.
+    let module = rig.camera.tilt;
+    rig.go(NavCommand::FitAll);
+    assert!(rig.camera.tilt < module);
+    // Code keeps its facade view.
+    rig.go(fly_to(150, Some(atlas_api::ZoomLevel::Code)));
+    assert!((rig.camera.tilt - target::CODE_TILT).abs() < 1e-9);
+}
+
+#[test]
+fn flights_keep_the_tilt_once_the_user_set_it() {
+    let mut rig = Rig::new();
+    rig.follow_zoom();
+    rig.nav.set_auto_tilt(None);
+    rig.camera.set_tilt(0.33);
+    rig.go(NavCommand::FitAll);
+    assert!((rig.camera.tilt - 0.33).abs() < 1e-9);
+    rig.go(fly_to(21, None));
+    assert!((rig.camera.tilt - 0.33).abs() < 1e-9);
+}
+
+#[test]
+fn the_tilt_curve_is_kept_until_the_city_or_view_changes() {
+    let mut rig = Rig::new();
+    let a = rig.nav.tilt_curve(&rig.camera, VIEW).unwrap();
+    assert_eq!(rig.nav.tilt_curve(&rig.camera, VIEW), Some(a));
+    rig.camera.set_viewport(800, 500);
+    let b = rig.nav.tilt_curve(&rig.camera, VIEW).unwrap();
+    assert_ne!(a, b);
+    rig.nav.set_world(Arc::new(world()));
+    assert_eq!(rig.nav.tilt_curve(&rig.camera, VIEW), Some(b));
+    rig.nav.clear();
+    assert_eq!(rig.nav.tilt_curve(&rig.camera, VIEW), None);
+}

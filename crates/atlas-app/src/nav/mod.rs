@@ -13,6 +13,7 @@
 //! Nothing here needs a renderer: with `--no-map` the camera, the layout and
 //! the scene data still exist.
 
+pub mod auto_tilt;
 pub mod flight;
 pub mod history;
 pub mod level;
@@ -30,6 +31,7 @@ use glam::DVec2;
 
 use crate::layout::PxRect;
 use crate::session::NodeLookup;
+use auto_tilt::TiltCurve;
 use flight::Flight;
 use history::{Place, RestWatch, ViewHistory};
 use level::{Levels, from_api};
@@ -92,6 +94,24 @@ pub struct Navigator {
     levels: Option<Levels>,
     /// The level in force when no renderer keeps one (`--no-map`).
     zoom: Option<ZoomState>,
+    /// Tilt follows zoom (#133): the curve flights land on, while the user
+    /// has not set the tilt by hand. Set by the shell each frame.
+    auto_tilt: Option<TiltCurve>,
+    /// The curve last computed, the city it was for (held, so another
+    /// city can never share its address) and the rest it depends on.
+    curve: Option<(Arc<NavWorld>, CurveKey, Option<TiltCurve>)>,
+    /// The median file width of that city: the one pass over every file,
+    /// kept while only the view changes (a window resize).
+    median: Option<(Arc<NavWorld>, Option<f64>)>,
+}
+
+/// What the tilt curve depends on besides the city: the view and the lens
+/// of the camera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CurveKey {
+    viewport: DVec2,
+    fov_y: f64,
+    view: PxRect,
 }
 
 fn no_repository() -> ApiError {
@@ -113,6 +133,41 @@ impl Navigator {
             z.set_floor(floor);
         }
         self.world = Some(world);
+    }
+
+    /// The tilt-follows-zoom curve for the city as laid out now, seen by
+    /// `camera` in `view`; computed again only when one of them changes.
+    /// `None` with no city.
+    pub fn tilt_curve(&mut self, camera: &MapCamera, view: PxRect) -> Option<TiltCurve> {
+        let world = self.world.as_ref()?;
+        let key = CurveKey {
+            viewport: camera.viewport,
+            fov_y: camera.fov_y,
+            view,
+        };
+        if let Some((w, k, c)) = &self.curve
+            && Arc::ptr_eq(w, world)
+            && *k == key
+        {
+            return *c;
+        }
+        let median = match &self.median {
+            Some((w, m)) if Arc::ptr_eq(w, world) => *m,
+            _ => {
+                let m = auto_tilt::median_file_width(world);
+                self.median = Some((Arc::clone(world), m));
+                m
+            }
+        };
+        let c = median.and_then(|m| TiltCurve::for_world(world, m, camera, view));
+        self.curve = Some((Arc::clone(world), key, c));
+        c
+    }
+
+    /// The curve flights land on (#133), or `None` once the user set the
+    /// tilt by hand.
+    pub fn set_auto_tilt(&mut self, curve: Option<TiltCurve>) {
+        self.auto_tilt = curve;
     }
 
     /// The scene data the map shows now (from a scene snapshot).
@@ -238,7 +293,19 @@ impl Navigator {
     /// Starts a flight from the camera to `to`.
     fn fly(&mut self, ctx: &mut NavCtx<'_>, to: Pose, purpose: Purpose, sel: Option<NodeId>) {
         let here = Pose::of(ctx.camera);
-        let to = to.clamped(&here);
+        let mut to = to.clamped(&here);
+        // Tilt follows zoom (#133) for a navigation in 3D whose target kept
+        // the camera's tilt; a pose that chose its own (Code's facade view,
+        // a lower tilt for the level check) keeps it, and so does a step
+        // back to a place already visited.
+        if purpose == Purpose::Navigate
+            && let Some(curve) = self.auto_tilt
+            && ctx.camera.projection == atlas_render::Projection::Perspective
+            && (to.tilt - here.tilt).abs() <= 1e-9
+        {
+            let tilt = curve.tilt_for(to.distance).clamp(0.0, pose::MAX_TILT);
+            to = auto_tilt::retilt(to, tilt, ctx.camera, ctx.view);
+        }
         // A navigation cut short by another still visited its place.
         if let Some((cut, Purpose::Navigate)) = self.flight
             && purpose == Purpose::Navigate
@@ -292,8 +359,22 @@ impl Navigator {
     /// The pose that frames the whole city (or `ctx.bounds` without one),
     /// at the project's opening level (SDD 4.2: under 30 files opens at
     /// Files, a single file at Symbols).
+    /// While tilt follows zoom (#133) the pose is at the curve's tilt for
+    /// its distance, unless the opening level chose a tilt of its own.
     #[must_use]
     pub fn fit_pose(&self, ctx: &NavCtx<'_>) -> Pose {
+        let mut pose = self.fit_pose_as_is(ctx);
+        if let Some(curve) = self.auto_tilt
+            && ctx.camera.projection == atlas_render::Projection::Perspective
+            && (pose.tilt - ctx.camera.tilt).abs() <= 1e-9
+        {
+            let tilt = curve.tilt_for(pose.distance).clamp(0.0, pose::MAX_TILT);
+            pose = auto_tilt::retilt(pose, tilt, ctx.camera, ctx.view);
+        }
+        pose
+    }
+
+    fn fit_pose_as_is(&self, ctx: &NavCtx<'_>) -> Pose {
         let Some(world) = &self.world else {
             let (min, max) = ctx.bounds;
             return pose_for_rect(min, max, ctx.camera, ctx.view);

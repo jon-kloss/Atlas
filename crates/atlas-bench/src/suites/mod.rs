@@ -2,6 +2,7 @@
 
 use crate::Suite;
 
+pub mod blast_radius;
 pub mod frame;
 pub mod index;
 pub mod input;
@@ -13,6 +14,7 @@ pub mod webmap;
 /// Every registered suite.
 pub fn all() -> Vec<&'static dyn Suite> {
     vec![
+        &blast_radius::BlastRadius,
         &frame::Frame,
         &index::Index,
         &input::Input,

@@ -31,8 +31,25 @@ export const Kind = {
   keydown: 6,
   keyup: 7,
   pointerleave: 8,
+  // Touch gestures the page recognised (#133, gesture.ts).
+  gesturePan: 9,
+  gesturePinch: 10,
+  gestureTwist: 11,
+  gestureTilt: 12,
+  tap: 13,
 } as const;
 export type KindName = keyof typeof Kind;
+
+/**
+ * A wheel record's `button` byte: how `classifyWheel` read the event
+ * (#133). Zoom is "none", so an unclassified wheel zooms as before.
+ */
+export const WheelClass = {
+  zoom: BUTTON_NONE,
+  pan: 0,
+  pinch: 1,
+} as const;
+export type WheelClassName = keyof typeof WheelClass;
 
 export const TransportId = {
   invoke: 0,
@@ -82,6 +99,8 @@ export interface InputRecord {
   y: number;
   dx: number;
   dy: number;
+  /** A pinch's scale, a twist's radians, 1 for a double tap; else 0. */
+  value: number;
   /** Page clock when the handler started, ms. */
   tJs: number;
 }
@@ -161,7 +180,7 @@ export function encode(r: InputRecord, out: Uint8Array = new Uint8Array(LEN)): U
   v.setFloat32(16, r.y, true);
   v.setFloat32(20, r.dx, true);
   v.setFloat32(24, r.dy, true);
-  v.setUint32(28, 0, true);
+  v.setFloat32(28, r.value, true);
   v.setFloat64(32, r.tJs, true);
   return out;
 }
@@ -170,5 +189,6 @@ export function encode(r: InputRecord, out: Uint8Array = new Uint8Array(LEN)): U
 export function eventKind(kind: KindName): "pointer" | "wheel" | "key" {
   if (kind === "wheel") return "wheel";
   if (kind === "keydown" || kind === "keyup") return "key";
+  // Gestures come from touch pointers or WebKit's pointer gestures.
   return "pointer";
 }

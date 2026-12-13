@@ -1,9 +1,12 @@
-//! Schema version 2: the statements of SDD 18.4 plus the parse cache table.
+//! Schema version 3: the statements of SDD 18.4 plus the parse cache table and
+//! the additions for links, history and search (story #296).
 
 /// The schema version written to `meta` on create.
-/// Version 2 added `parse_cache` (story #80); a version 1 store is rebuilt,
-/// not migrated.
-pub const SCHEMA_VERSION: u32 = 2;
+/// Version 2 added `parse_cache` (story #80). Version 3 added the edge and
+/// site indexes, `ref_name`, `author`, `blame`, the `history` index and
+/// `text_index` (story #296). An index written by another version is rebuilt,
+/// not migrated (SDD 18.4).
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// `meta` keys.
 pub mod meta_key {
@@ -14,9 +17,9 @@ pub mod meta_key {
     pub const ROOT: &str = "root";
 }
 
-/// The tables of SDD 18.4 except `text_index`, plus three additive indexes.
-/// `text_index` is a contentless FTS5 table created by its own story
-/// (decision 0029).
+/// The tables of SDD 18.4, with `text_index` in the layout of decision 0029,
+/// plus the additions marked in the statements. Additions to SDD 18.4 are
+/// recorded here and in the pull request that made them (decision 0028).
 pub const DDL: &str = "
 CREATE TABLE meta    (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE node (
@@ -39,10 +42,26 @@ CREATE TABLE edge (
   confidence INTEGER, count INTEGER,
   PRIMARY KEY (src, dst, kind)
 ) WITHOUT ROWID;
-CREATE TABLE edge_site (src INTEGER, dst INTEGER, kind INTEGER, file INTEGER, line INTEGER);
+-- One row per place an edge is written. SDD 18.4 columns; WITHOUT ROWID keyed
+-- by file first, so a file's sites are one range (story #296: 35.7 bytes per
+-- row against 55.8 for a rowid table with an index on file, 1,000,000 rows).
+-- An edge written by the resolver is owned by the one file its sites are in.
+CREATE TABLE edge_site (
+  src INTEGER, dst INTEGER, kind INTEGER, file INTEGER, line INTEGER,
+  PRIMARY KEY (file, line, src, dst, kind)
+) WITHOUT ROWID;
+-- Reverse index from a referenced name to the files that name it (SDD 18.2
+-- 'A reverse index from name to referrers'; not in 18.4, open question Q4).
+-- `name` is atlas_core::refs::name_key bit-cast to i64.
+CREATE TABLE ref_name (name INTEGER, file INTEGER, PRIMARY KEY (name, file)) WITHOUT ROWID;
 CREATE TABLE metric  (node INTEGER, key INTEGER, value REAL, PRIMARY KEY (node, key)) WITHOUT ROWID;
 CREATE TABLE marker  (node INTEGER, kind INTEGER, line INTEGER, confidence INTEGER);
 CREATE TABLE history (file INTEGER, commit_time INTEGER, author INTEGER, added INTEGER, removed INTEGER);
+-- Authors named by `history.author` and `blame.author` (not in SDD 18.4,
+-- open question Q18). Emails as git has them, in the user-only cache (SDD 20).
+CREATE TABLE author  (id INTEGER PRIMARY KEY, name TEXT, email TEXT);
+-- Lines per author per file from blame (not in SDD 18.4, open question Q18).
+CREATE TABLE blame   (file INTEGER, author INTEGER, lines INTEGER, PRIMARY KEY (file, author)) WITHOUT ROWID;
 CREATE TABLE plot    (node INTEGER PRIMARY KEY, col INTEGER, row INTEGER, bucket INTEGER);
 CREATE TABLE summary (node INTEGER, depth INTEGER, content_hash BLOB, body TEXT, PRIMARY KEY (node, depth));
 CREATE TABLE note    (id INTEGER PRIMARY KEY, node INTEGER, start_line INTEGER, end_line INTEGER, body TEXT, shared INTEGER);
@@ -57,4 +76,17 @@ CREATE TABLE parse_cache (
 CREATE INDEX node_parent ON node(parent);
 CREATE INDEX node_path ON node(path);
 CREATE INDEX node_file ON node(file);
+-- Inbound edge lookups: the primary key covers only src first (story #296).
+CREATE INDEX edge_dst ON edge(dst);
+-- A file's rows of the name index, for replacing them (story #296).
+CREATE INDEX ref_name_file ON ref_name(file);
+-- A file's history in time order (story #296).
+CREATE INDEX history_file ON history(file, commit_time);
+-- Full-text index (decision 0029, docs/research/llm-context.md 5.3): contentless,
+-- rowid = node id, one column each for identifiers, comments and strings.
+-- SDD 18.4 still shows `fts5(path, body)`. Needs SQLite 3.43 or later.
+CREATE VIRTUAL TABLE text_index USING fts5(
+  ident, comment, string,
+  content='', contentless_delete=1, detail=column, tokenize='unicode61'
+);
 ";

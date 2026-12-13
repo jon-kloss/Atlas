@@ -110,7 +110,7 @@ export function nudgeStep(bounds: Bounds): number {
 
 export type Arrow = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown";
 
-/** The centre after an arrow key: north up, so up is north. Held in `bounds`. */
+/** The centre after an arrow key: up on the minimap. Held in `bounds`. */
 export function nudge(bounds: Bounds, centre: Vec, key: Arrow, big = false): [number, number] {
   const step = nudgeStep(bounds) * (big ? 4 : 1);
   const dx = key === "ArrowLeft" ? -step : key === "ArrowRight" ? step : 0;
@@ -118,26 +118,10 @@ export function nudge(bounds: Bounds, centre: Vec, key: Arrow, big = false): [nu
   return clampTo(bounds, [centre[0] + dx, centre[1] + dy]);
 }
 
-/**
- * Rotation of the compass needle in radians, clockwise, for a camera
- * `heading` (radians clockwise from north). The camera looks along the
- * heading, so north is the same angle counter-clockwise from the screen's up.
- */
-export function needleAngle(heading: number | null): number {
-  return heading !== null && Number.isFinite(heading) ? 0 - heading : 0;
-}
-
-/** Compass bearing as a whole number of degrees in 0 to 359, for the label. */
-export function headingDegrees(heading: number | null): number {
-  if (heading === null || !Number.isFinite(heading)) return 0;
-  const d = Math.round((heading * 180) / Math.PI) % 360;
-  return d < 0 ? d + 360 : d;
-}
-
-/** Whether the camera is at north, within half a degree. */
-export function atNorth(heading: number | null): boolean {
-  if (heading === null || !Number.isFinite(heading)) return true;
-  return Math.abs(Math.sin(heading / 2)) < Math.sin((0.5 * Math.PI) / 360);
+/** Whether the view is rotated: its heading is more than half a degree from 0. */
+export function isRotated(heading: number | null): boolean {
+  if (heading === null || !Number.isFinite(heading)) return false;
+  return Math.abs(Math.sin(heading / 2)) >= Math.sin((0.5 * Math.PI) / 360);
 }
 
 /**
