@@ -384,7 +384,9 @@ dependencies = [
  "atlas-core",
  "blake3",
  "rusqlite",
+ "serde",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

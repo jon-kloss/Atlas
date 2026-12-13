@@ -1,0 +1,365 @@
+# The shipped topic table (decision 0038, story #347). Format: see
+# crates/atlas-graph/src/topic/table.rs. A project adds or overrides topics
+# in .atlas/topics.toml; a topic there with the same id replaces one here.
+#
+# Words are whole index words: identifiers split into their words
+# (`getDbPool` is get, db, pool), comment words and string words. Keep
+# them specific: a word that every file uses lights every file.
+# Packages are names as imported: Rust crate names, Python top-level
+# modules, npm package names.
+
+[[topic]]
+id = "database"
+title = "Data storage"
+aliases = ["db", "dbs", "data storage", "storage", "persistence", "sql", "orm", "data", "datastore", "data store"]
+words = ["database", "databases", "db", "sql", "sqlite", "postgres", "postgresql", "mysql", "mongodb", "orm", "persist", "persistence", "migration", "migrations", "transaction", "queryset"]
+folders = ["db", "database", "databases", "migrations", "models", "repositories", "repository", "schema", "schemas", "persistence", "dao", "sql", "orm", "storage"]
+kinds = ["data"]
+[topic.packages]
+cargo = ["sqlx", "diesel", "rusqlite", "sea-orm", "postgres", "tokio-postgres", "mongodb", "redb", "sled", "rocksdb", "mysql", "mysql_async", "deadpool-postgres", "bb8-postgres", "r2d2_sqlite"]
+pypi = ["sqlalchemy", "psycopg", "psycopg2", "pymysql", "mysqldb", "sqlite3", "pymongo", "motor", "peewee", "alembic", "asyncpg", "aiosqlite", "cx_oracle", "oracledb", "tortoise", "databases"]
+npm = ["pg", "mysql", "mysql2", "sqlite3", "better-sqlite3", "mongoose", "mongodb", "prisma", "@prisma/client", "typeorm", "sequelize", "knex", "drizzle-orm", "kysely", "@supabase/supabase-js", "idb", "dexie", "localforage"]
+
+[[topic]]
+id = "api"
+title = "API"
+aliases = ["apis", "web api", "rest", "rest api", "endpoints", "routes", "http api", "server"]
+words = ["api", "apis", "endpoint", "endpoints", "route", "routes", "router", "controller", "controllers", "graphql", "openapi", "swagger", "grpc", "rpc", "middleware"]
+folders = ["api", "apis", "routes", "router", "routers", "handlers", "controllers", "endpoints", "rest", "graphql", "rpc", "server", "middleware"]
+[topic.packages]
+cargo = ["axum", "actix-web", "rocket", "warp", "tide", "poem", "salvo", "hyper", "tonic", "tower-http", "juniper", "async-graphql", "utoipa"]
+pypi = ["fastapi", "flask", "django", "starlette", "aiohttp", "tornado", "bottle", "falcon", "sanic", "rest_framework", "ninja", "graphene", "strawberry", "grpc"]
+npm = ["express", "fastify", "koa", "@koa/router", "hapi", "@hapi/hapi", "@nestjs/common", "@nestjs/core", "graphql", "apollo-server", "@apollo/server", "@trpc/server", "hono", "restify"]
+
+[[topic]]
+id = "ui"
+title = "User interface"
+aliases = ["user interface", "frontend", "front end", "gui", "components", "views", "widgets", "screens", "pages", "layout"]
+words = ["ui", "component", "components", "widget", "widgets", "view", "views", "render", "button", "dialog", "modal", "toolbar", "menu", "screen", "page", "layout", "jsx", "css", "style", "styles", "theme"]
+folders = ["ui", "components", "component", "views", "widgets", "pages", "screens", "templates", "frontend", "styles", "layouts"]
+[topic.packages]
+cargo = ["egui", "eframe", "iced", "gtk", "gtk4", "slint", "druid", "yew", "leptos", "dioxus", "tauri", "ratatui", "tui", "cursive"]
+pypi = ["tkinter", "pyqt5", "pyqt6", "pyside2", "pyside6", "kivy", "wx", "streamlit", "gradio", "dash", "textual", "curses"]
+npm = ["react", "react-dom", "vue", "svelte", "@angular/core", "preact", "solid-js", "lit", "@mui/material", "antd", "tailwindcss", "styled-components", "@emotion/react", "radix-ui", "@radix-ui/react-dialog", "jquery", "react-native"]
+
+[[topic]]
+id = "auth"
+title = "Authentication"
+aliases = ["authentication", "login", "logins", "sign in", "signin", "log in", "session", "sessions", "users", "accounts", "identity"]
+words = ["auth", "authenticate", "authentication", "authenticated", "login", "logout", "signin", "signup", "password", "passwords", "oauth", "oauth2", "jwt", "token", "credential", "credentials", "session", "sessions", "sso", "saml", "oidc", "mfa", "totp"]
+folders = ["auth", "authentication", "login", "accounts", "account", "identity", "sessions", "oauth", "users"]
+[topic.packages]
+cargo = ["jsonwebtoken", "oauth2", "argon2", "bcrypt", "openidconnect", "axum-login", "tower-sessions", "actix-identity", "actix-session"]
+pypi = ["jwt", "authlib", "oauthlib", "passlib", "bcrypt", "flask_login", "allauth", "social_core", "itsdangerous"]
+npm = ["passport", "jsonwebtoken", "jose", "next-auth", "@auth/core", "bcrypt", "bcryptjs", "express-session", "firebase", "@clerk/clerk-react", "oidc-client-ts", "@okta/okta-auth-js"]
+
+[[topic]]
+id = "permissions"
+title = "Permissions"
+aliases = ["authorization", "authorisation", "access control", "roles", "acl", "rbac", "privileges"]
+words = ["permission", "permissions", "authorize", "authorization", "authorisation", "role", "roles", "acl", "rbac", "privilege", "privileges", "grant", "forbidden", "policy", "policies"]
+folders = ["permissions", "authorization", "acl", "policies", "roles", "rbac"]
+[topic.packages]
+cargo = ["casbin", "oso"]
+pypi = ["casbin", "guardian", "rules", "oso"]
+npm = ["casbin", "accesscontrol", "@casl/ability", "casl"]
+
+[[topic]]
+id = "payments"
+title = "Payments"
+aliases = ["payment", "billing", "checkout", "invoices", "subscriptions", "money", "ledger"]
+words = ["payment", "payments", "pay", "billing", "invoice", "invoices", "checkout", "charge", "refund", "subscription", "subscriptions", "stripe", "paypal", "currency", "ledger", "price", "pricing"]
+folders = ["payments", "payment", "billing", "checkout", "invoices", "subscriptions", "ledger"]
+[topic.packages]
+cargo = ["stripe", "async-stripe", "rust_decimal"]
+pypi = ["stripe", "braintree", "paypalrestsdk", "djstripe"]
+npm = ["stripe", "@stripe/stripe-js", "@stripe/react-stripe-js", "braintree", "@paypal/checkout-server-sdk", "dinero.js"]
+
+[[topic]]
+id = "email"
+title = "Email and notifications"
+aliases = ["emails", "mail", "notifications", "notification", "notify", "sms", "push notifications", "messages to users"]
+words = ["email", "emails", "mail", "mailer", "smtp", "inbox", "notification", "notifications", "notify", "sms", "newsletter", "imap"]
+folders = ["email", "emails", "mail", "mailer", "mailers", "notifications", "notify"]
+[topic.packages]
+cargo = ["lettre", "mail-send", "mail-parser", "imap"]
+pypi = ["smtplib", "email", "imaplib", "sendgrid", "twilio", "yagmail", "mailchimp_marketing"]
+npm = ["nodemailer", "@sendgrid/mail", "mailgun.js", "twilio", "resend", "postmark", "web-push", "@react-email/components"]
+
+[[topic]]
+id = "config"
+title = "Configuration"
+aliases = ["configuration", "configs", "settings", "options", "preferences", "env", "environment", "environment variables"]
+words = ["config", "configuration", "configure", "settings", "setting", "conf", "env", "dotenv", "preferences", "options"]
+folders = ["config", "configs", "configuration", "settings", "conf", "etc"]
+kinds = ["config"]
+[topic.packages]
+cargo = ["config", "figment", "dotenvy", "dotenv", "envy", "confy"]
+pypi = ["configparser", "dotenv", "pydantic_settings", "dynaconf", "decouple", "hydra", "omegaconf"]
+npm = ["dotenv", "config", "convict", "cosmiconfig", "rc", "nconf"]
+
+[[topic]]
+id = "logging"
+title = "Logging"
+aliases = ["logs", "log", "tracing", "telemetry", "observability", "monitoring", "metrics"]
+words = ["log", "logs", "logger", "logging", "trace", "tracing", "telemetry", "metrics", "debug", "warn", "verbose", "span", "observability", "sentry"]
+folders = ["logging", "logs", "log", "telemetry", "tracing", "monitoring", "metrics", "observability"]
+[topic.packages]
+cargo = ["log", "tracing", "tracing-subscriber", "env_logger", "slog", "fern", "log4rs", "opentelemetry", "metrics", "sentry", "prometheus"]
+pypi = ["logging", "loguru", "structlog", "sentry_sdk", "opentelemetry", "prometheus_client", "statsd"]
+npm = ["winston", "pino", "bunyan", "debug", "loglevel", "morgan", "log4js", "@sentry/node", "@sentry/browser", "@sentry/react", "@opentelemetry/api", "prom-client"]
+
+[[topic]]
+id = "errors"
+title = "Errors"
+aliases = ["error", "error handling", "exceptions", "exception", "failures", "panics", "crash"]
+words = ["error", "errors", "err", "exception", "exceptions", "panic", "fail", "failure", "failed", "raise", "throw", "retry", "fallback", "recover"]
+folders = ["errors", "error", "exceptions"]
+[topic.packages]
+cargo = ["thiserror", "anyhow", "eyre", "color-eyre", "snafu", "miette", "failure", "backtrace"]
+pypi = ["traceback", "tenacity", "retrying", "backoff"]
+npm = ["http-errors", "verror", "@hapi/boom", "boom", "serialize-error", "p-retry", "async-retry"]
+
+[[topic]]
+id = "tests"
+title = "Tests"
+aliases = ["test", "testing", "unit tests", "specs", "spec", "test suite", "fixtures", "mocks"]
+words = ["test", "tests", "testing", "assert", "asserts", "expect", "mock", "mocks", "fixture", "fixtures", "spec", "specs", "unittest", "pytest", "jest", "vitest"]
+folders = ["test", "tests", "testing", "spec", "specs", "__tests__", "fixtures", "testdata", "e2e", "integration", "benches", "mocks", "__mocks__"]
+kinds = ["test"]
+[topic.packages]
+cargo = ["proptest", "quickcheck", "mockall", "insta", "rstest", "criterion", "tokio-test", "assert_cmd", "predicates", "pretty_assertions", "test-case", "loom"]
+pypi = ["pytest", "unittest", "mock", "hypothesis", "nose", "doctest", "factory", "faker", "responses", "freezegun"]
+npm = ["jest", "vitest", "mocha", "chai", "sinon", "@testing-library/react", "@testing-library/dom", "@playwright/test", "playwright", "cypress", "supertest", "ava", "tap", "uvu", "msw", "nock"]
+
+[[topic]]
+id = "build"
+title = "Build and deployment"
+aliases = ["building", "deployment", "deploy", "ci", "release", "releases", "packaging", "docker", "infrastructure", "devops", "pipeline"]
+words = ["build", "builds", "deploy", "deployment", "release", "ci", "docker", "dockerfile", "kubernetes", "k8s", "helm", "terraform", "bundle", "bundler", "webpack", "vite", "makefile", "cmake", "workflow", "artifact", "artifacts"]
+folders = ["build", "scripts", "deploy", "deployment", "ci", "docker", "k8s", "helm", "terraform", "infra", "infrastructure", "release", "tools", ".github", ".circleci"]
+[topic.packages]
+cargo = ["cc", "cmake", "pkg-config", "bindgen", "xshell", "duct", "cargo_metadata", "vergen", "built"]
+pypi = ["setuptools", "distutils", "build", "invoke", "fabric", "nox", "tox", "docker", "hatchling", "poetry"]
+npm = ["webpack", "vite", "rollup", "esbuild", "parcel", "@babel/core", "gulp", "grunt", "turbo", "tsup", "@vitejs/plugin-react", "@rollup/plugin-node-resolve", "swc", "@swc/core", "lerna"]
+
+[[topic]]
+id = "jobs"
+title = "Background jobs"
+aliases = ["background jobs", "jobs", "workers", "worker", "tasks", "task queue", "background tasks", "queues", "cron"]
+words = ["job", "jobs", "worker", "workers", "task", "tasks", "queue", "enqueue", "dequeue", "background", "cron", "celery", "sidekiq", "scheduler", "spawn", "threadpool"]
+folders = ["jobs", "workers", "worker", "tasks", "queue", "queues", "background", "cron"]
+[topic.packages]
+cargo = ["apalis", "faktory", "sidekiq", "rayon", "tokio-cron-scheduler", "fang", "background-jobs"]
+pypi = ["celery", "rq", "dramatiq", "huey", "apscheduler", "arq", "schedule", "multiprocessing", "concurrent"]
+npm = ["bull", "bullmq", "bee-queue", "agenda", "node-cron", "cron", "p-queue", "piscina", "workerpool", "kue"]
+
+[[topic]]
+id = "cache"
+title = "Caching"
+aliases = ["caching", "caches", "memoization", "memoisation", "memo", "lru"]
+words = ["cache", "caches", "cached", "caching", "lru", "memo", "memoize", "memoise", "memoization", "redis", "memcached", "ttl", "evict", "eviction", "invalidate"]
+folders = ["cache", "caches", "caching"]
+[topic.packages]
+cargo = ["lru", "moka", "cached", "quick_cache", "mini-moka", "redis", "memcache", "stretto"]
+pypi = ["functools", "cachetools", "redis", "pymemcache", "diskcache", "cachelib", "aiocache"]
+npm = ["lru-cache", "node-cache", "redis", "ioredis", "memcached", "keyv", "quick-lru", "memoize-one", "@tanstack/react-query", "swr"]
+
+[[topic]]
+id = "files"
+title = "Files and uploads"
+aliases = ["file", "uploads", "upload", "file system", "filesystem", "storage of files", "downloads", "io"]
+words = ["file", "files", "upload", "uploads", "download", "downloads", "filesystem", "fs", "path", "paths", "directory", "folder", "s3", "blob", "attachment", "attachments", "mime"]
+folders = ["files", "uploads", "upload", "storage", "fs", "io", "media", "attachments", "downloads"]
+[topic.packages]
+cargo = ["walkdir", "notify", "tempfile", "memmap2", "ignore", "glob", "fs_extra", "aws-sdk-s3", "object_store", "camino", "zip", "tar", "flate2"]
+pypi = ["os", "pathlib", "shutil", "tempfile", "glob", "boto3", "watchdog", "zipfile", "tarfile", "aiofiles"]
+npm = ["fs", "fs-extra", "path", "multer", "formidable", "busboy", "chokidar", "glob", "fast-glob", "@aws-sdk/client-s3", "rimraf", "mkdirp", "jszip", "tar", "file-saver", "react-dropzone"]
+
+[[topic]]
+id = "search"
+title = "Search"
+aliases = ["searching", "find", "lookup", "full text", "full-text search", "indexing", "query"]
+words = ["search", "searches", "searching", "find", "finder", "lookup", "fuzzy", "index", "indexer", "elasticsearch", "lucene", "fts", "grep", "regex", "match", "matcher"]
+folders = ["search", "searching", "find", "finder", "index", "indexer", "lookup"]
+[topic.packages]
+cargo = ["tantivy", "regex", "grep", "grep-searcher", "grep-regex", "aho-corasick", "fuzzy-matcher", "nucleo", "meilisearch-sdk", "elasticsearch", "fst", "memchr"]
+pypi = ["re", "whoosh", "elasticsearch", "opensearchpy", "meilisearch", "rapidfuzz", "fuzzywuzzy", "haystack"]
+npm = ["fuse.js", "lunr", "flexsearch", "minisearch", "@elastic/elasticsearch", "algoliasearch", "meilisearch", "fuzzysort", "match-sorter"]
+
+[[topic]]
+id = "analytics"
+title = "Analytics"
+aliases = ["tracking", "statistics", "stats", "events tracking", "usage data", "reporting", "reports"]
+words = ["analytics", "tracking", "tracker", "track", "statistics", "stats", "event", "events", "funnel", "pageview", "segment", "mixpanel", "amplitude", "report", "reports", "dashboard"]
+folders = ["analytics", "tracking", "stats", "statistics", "reports", "reporting", "dashboard"]
+[topic.packages]
+cargo = ["statsd", "cadence"]
+pypi = ["analytics", "mixpanel", "posthog", "pandas", "statsmodels", "amplitude"]
+npm = ["@segment/analytics-next", "analytics", "mixpanel", "mixpanel-browser", "posthog-js", "@amplitude/analytics-browser", "react-ga", "react-ga4", "@vercel/analytics", "chart.js", "recharts"]
+
+[[topic]]
+id = "i18n"
+title = "Internationalisation"
+aliases = ["internationalisation", "internationalization", "translation", "translations", "localisation", "localization", "l10n", "locale", "locales", "languages"]
+words = ["i18n", "l10n", "locale", "locales", "translate", "translation", "translations", "localize", "localise", "localization", "localisation", "gettext", "intl", "plural", "language"]
+folders = ["i18n", "l10n", "locale", "locales", "translations", "lang", "langs", "languages", "intl"]
+[topic.packages]
+cargo = ["fluent", "fluent-bundle", "rust-i18n", "gettext-rs", "icu", "unic-langid", "sys-locale"]
+pypi = ["gettext", "babel", "polib", "fluent"]
+npm = ["i18next", "react-i18next", "react-intl", "vue-i18n", "@formatjs/intl", "intl-messageformat", "@lingui/core", "next-intl", "globalize"]
+
+[[topic]]
+id = "networking"
+title = "Networking"
+aliases = ["network", "net", "sockets", "http client", "http", "tcp", "udp", "websocket", "websockets", "dns"]
+words = ["network", "networking", "net", "socket", "sockets", "tcp", "udp", "http", "https", "websocket", "ws", "dns", "url", "proxy", "fetch", "request", "client", "connection", "connect"]
+folders = ["net", "network", "networking", "http", "client", "clients", "transport", "sockets", "ws"]
+[topic.packages]
+cargo = ["reqwest", "hyper", "tokio", "mio", "socket2", "h2", "quinn", "tungstenite", "tokio-tungstenite", "ureq", "curl", "url", "trust-dns-resolver", "hickory-resolver", "surf"]
+pypi = ["requests", "httpx", "urllib", "urllib3", "aiohttp", "socket", "websockets", "http", "asyncio", "twisted", "grpc", "socketserver"]
+npm = ["axios", "node-fetch", "got", "ws", "socket.io", "socket.io-client", "undici", "superagent", "ky", "http", "https", "net", "dgram", "cross-fetch"]
+
+[[topic]]
+id = "security"
+title = "Security and secrets"
+aliases = ["secrets", "secret", "crypto", "cryptography", "encryption", "tls", "ssl", "hashing", "vulnerabilities", "sanitisation"]
+words = ["security", "secure", "secret", "secrets", "crypto", "cryptography", "encrypt", "decrypt", "encryption", "cipher", "hash", "hmac", "signature", "tls", "ssl", "certificate", "cert", "csrf", "xss", "sanitize", "sanitise", "nonce", "vault"]
+folders = ["security", "crypto", "secrets", "tls", "certs", "certificates"]
+[topic.packages]
+cargo = ["ring", "rustls", "openssl", "sha2", "sha1", "blake3", "aes-gcm", "chacha20poly1305", "ed25519-dalek", "rsa", "hmac", "rand", "zeroize", "secrecy", "native-tls", "x509-parser"]
+pypi = ["cryptography", "hashlib", "hmac", "secrets", "ssl", "nacl", "rsa", "jwt", "bleach", "certifi", "keyring"]
+npm = ["crypto", "crypto-js", "bcrypt", "helmet", "csurf", "dompurify", "sanitize-html", "tweetnacl", "node-forge", "jose", "xss"]
+
+[[topic]]
+id = "scheduling"
+title = "Scheduling and time"
+aliases = ["schedule", "schedules", "time", "dates", "calendar", "timers", "timezone", "timezones", "clock"]
+words = ["schedule", "scheduled", "scheduler", "scheduling", "timer", "timers", "timeout", "interval", "cron", "calendar", "date", "dates", "datetime", "timezone", "tz", "clock", "duration", "deadline", "delay"]
+folders = ["schedule", "scheduler", "scheduling", "calendar", "time", "timers", "cron"]
+[topic.packages]
+cargo = ["chrono", "time", "jiff", "humantime", "cron", "tokio-cron-scheduler", "chrono-tz"]
+pypi = ["datetime", "time", "dateutil", "pytz", "zoneinfo", "arrow", "pendulum", "sched", "apscheduler", "schedule", "croniter"]
+npm = ["moment", "dayjs", "date-fns", "luxon", "node-cron", "cron", "node-schedule", "@date-io/core", "rrule", "moment-timezone"]
+
+[[topic]]
+id = "state"
+title = "State management"
+aliases = ["state", "store", "stores", "state management", "app state", "global state", "redux", "reducers"]
+words = ["state", "store", "stores", "reducer", "reducers", "dispatch", "action", "actions", "selector", "selectors", "observable", "atom", "atoms", "signal", "signals", "redux", "mutation", "mutations", "snapshot"]
+folders = ["state", "store", "stores", "reducers", "actions", "selectors", "slices", "atoms", "signals"]
+[topic.packages]
+cargo = ["redux-rs", "yewdux", "leptos_reactive"]
+pypi = ["transitions", "redux"]
+npm = ["redux", "@reduxjs/toolkit", "react-redux", "zustand", "jotai", "recoil", "mobx", "mobx-react", "vuex", "pinia", "xstate", "immer", "valtio", "@ngrx/store", "nanostores", "effector"]
+
+[[topic]]
+id = "messaging"
+title = "Messaging and queues"
+aliases = ["messages", "message queue", "message queues", "events", "event bus", "pubsub", "pub sub", "kafka", "streaming", "channels"]
+words = ["message", "messages", "messaging", "publish", "subscribe", "subscriber", "pubsub", "broker", "kafka", "rabbitmq", "amqp", "nats", "mqtt", "topic", "topics", "consumer", "producer", "channel", "channels", "emit", "emitter", "eventbus"]
+folders = ["messaging", "messages", "events", "pubsub", "broker", "kafka", "queue", "queues", "channels", "bus"]
+[topic.packages]
+cargo = ["rdkafka", "lapin", "async-nats", "nats", "rumqttc", "crossbeam-channel", "flume", "async-channel", "pulsar", "zmq"]
+pypi = ["kafka", "confluent_kafka", "pika", "aio_pika", "kombu", "nats", "paho", "zmq", "redis", "blinker"]
+npm = ["kafkajs", "amqplib", "amqp-connection-manager", "nats", "mqtt", "eventemitter3", "events", "rxjs", "mitt", "zeromq", "@google-cloud/pubsub", "@aws-sdk/client-sqs"]
+
+[[topic]]
+id = "math"
+title = "Maths and geometry"
+aliases = ["maths", "mathematics", "geometry", "linear algebra", "vectors", "matrices", "numerics", "statistics math"]
+words = ["math", "maths", "geometry", "vector", "vectors", "matrix", "matrices", "vec2", "vec3", "quaternion", "angle", "radians", "sqrt", "sin", "cos", "polygon", "point", "rect", "bbox", "bounds", "intersect", "intersection", "transform", "lerp", "clamp", "algebra"]
+folders = ["math", "maths", "geometry", "geom", "linalg", "numeric", "numerics"]
+[topic.packages]
+cargo = ["glam", "nalgebra", "cgmath", "euclid", "num", "num-traits", "ndarray", "geo", "lyon", "kurbo", "ultraviolet", "mint", "approx"]
+pypi = ["math", "numpy", "scipy", "sympy", "shapely", "cmath", "decimal", "fractions", "statistics"]
+npm = ["mathjs", "gl-matrix", "three", "decimal.js", "big.js", "bignumber.js", "@turf/turf", "d3-geo", "victor", "roughjs", "points-on-curve", "perfect-freehand"]
+
+[[topic]]
+id = "graphics"
+title = "Rendering and graphics"
+aliases = ["rendering", "renderer", "render", "drawing", "canvas", "3d", "2d", "shaders", "gpu", "images", "charts", "svg"]
+words = ["render", "renderer", "rendering", "draw", "drawing", "canvas", "shader", "shaders", "gpu", "texture", "textures", "mesh", "pixel", "pixels", "image", "images", "svg", "webgl", "opengl", "vulkan", "wgpu", "sprite", "viewport", "camera", "color", "colour"]
+folders = ["render", "renderer", "rendering", "graphics", "gfx", "draw", "canvas", "shaders", "images", "svg", "scene", "gpu"]
+[topic.packages]
+cargo = ["wgpu", "glium", "gl", "ash", "vulkano", "image", "tiny-skia", "resvg", "usvg", "femtovg", "skia-safe", "plotters", "bevy", "macroquad", "piston", "glow", "pixels", "softbuffer"]
+pypi = ["PIL", "matplotlib", "pygame", "opengl", "cv2", "imageio", "skimage", "plotly", "seaborn", "cairo", "pyglet", "moderngl"]
+npm = ["three", "pixi.js", "konva", "fabric", "roughjs", "d3", "chart.js", "recharts", "@react-three/fiber", "regl", "canvas", "sharp", "jimp", "paper", "p5", "echarts", "babylonjs"]
+
+[[topic]]
+id = "audio"
+title = "Audio"
+aliases = ["sound", "sounds", "music", "speech", "voice", "media playback"]
+words = ["audio", "sound", "sounds", "music", "volume", "speaker", "microphone", "mic", "wav", "mp3", "ogg", "pcm", "sample", "samples", "synth", "midi", "playback", "voice", "speech"]
+folders = ["audio", "sound", "sounds", "music", "media", "voice", "speech"]
+[topic.packages]
+cargo = ["rodio", "cpal", "hound", "symphonia", "kira", "midir", "dasp", "rubato", "oddio"]
+pypi = ["pyaudio", "sounddevice", "soundfile", "pydub", "librosa", "wave", "audioop", "simpleaudio", "speech_recognition", "pyttsx3"]
+npm = ["howler", "tone", "web-audio-api", "wavesurfer.js", "@tonejs/midi", "standardized-audio-context", "audio-buffer", "node-wav"]
+
+[[topic]]
+id = "input"
+title = "Input"
+aliases = ["keyboard", "mouse", "touch", "gestures", "shortcuts", "keybindings", "key bindings", "controls", "events input", "pointer"]
+words = ["input", "keyboard", "keydown", "keyup", "keypress", "mouse", "mousedown", "mouseup", "pointer", "pointerdown", "touch", "gesture", "gestures", "shortcut", "shortcuts", "keybinding", "keybindings", "hotkey", "hotkeys", "cursor", "scroll", "wheel", "drag", "click", "gamepad"]
+folders = ["input", "keyboard", "keybindings", "shortcuts", "gestures", "controls", "hotkeys"]
+[topic.packages]
+cargo = ["winit", "gilrs", "crossterm", "termion", "rdev", "enigo", "device_query", "keyboard-types"]
+pypi = ["pynput", "keyboard", "mouse", "pyautogui", "readline", "inputs"]
+npm = ["mousetrap", "hotkeys-js", "react-hotkeys-hook", "@use-gesture/react", "hammerjs", "interactjs", "keymaster", "tinykeys", "react-dnd", "@dnd-kit/core"]
+
+[[topic]]
+id = "cli"
+title = "Command line"
+aliases = ["command line", "commandline", "terminal", "console", "commands", "shell", "arguments", "flags", "tui"]
+words = ["cli", "command", "commands", "subcommand", "argv", "args", "arg", "argument", "arguments", "flag", "flags", "terminal", "console", "stdin", "stdout", "stderr", "prompt", "shell", "usage", "tty"]
+folders = ["cli", "cmd", "commands", "command", "bin", "console", "terminal", "shell"]
+[topic.packages]
+cargo = ["clap", "structopt", "argh", "pico-args", "lexopt", "gumdrop", "dialoguer", "indicatif", "console", "crossterm", "termcolor", "rustyline", "anstream", "atty", "is-terminal"]
+pypi = ["argparse", "click", "typer", "optparse", "getopt", "docopt", "fire", "rich", "prompt_toolkit", "cmd", "sys"]
+npm = ["commander", "yargs", "minimist", "meow", "inquirer", "@inquirer/prompts", "prompts", "chalk", "ora", "cac", "oclif", "@oclif/core", "ink", "kleur", "picocolors"]
+
+[[topic]]
+id = "serialization"
+title = "Serialisation and formats"
+aliases = ["serialisation", "serialization", "parsing", "parser", "parsers", "json", "formats", "encoding", "decoding"]
+words = ["serialize", "serialise", "deserialize", "deserialise", "serialization", "serialisation", "serde", "json", "xml", "yaml", "toml", "csv", "protobuf", "msgpack", "encode", "decode", "encoder", "decoder", "parse", "parser", "codec", "marshal", "unmarshal"]
+folders = ["serialization", "serde", "codec", "codecs", "formats", "format", "parser", "parsers", "encoding", "proto", "protos"]
+[topic.packages]
+cargo = ["serde", "serde_json", "serde_yaml", "toml", "toml_edit", "quick-xml", "csv", "prost", "bincode", "rmp-serde", "postcard", "ciborium", "nom", "pest", "chumsky", "winnow", "base64"]
+pypi = ["json", "pickle", "yaml", "toml", "csv", "xml", "lxml", "msgpack", "protobuf", "marshmallow", "pydantic", "orjson", "ujson", "simplejson", "base64"]
+npm = ["protobufjs", "@msgpack/msgpack", "papaparse", "csv-parse", "fast-xml-parser", "xml2js", "js-yaml", "yaml", "superjson", "zod", "io-ts", "class-transformer", "ajv", "flatbuffers"]
+
+[[topic]]
+id = "concurrency"
+title = "Concurrency and async"
+aliases = ["async", "asynchronous", "threads", "threading", "parallelism", "parallel", "multithreading", "futures", "promises", "locks"]
+words = ["async", "await", "future", "futures", "promise", "promises", "thread", "threads", "mutex", "rwlock", "lock", "locks", "atomic", "semaphore", "channel", "spawn", "concurrent", "concurrency", "parallel", "executor", "runtime", "waker", "deadlock"]
+folders = ["async", "sync", "concurrency", "threads", "runtime", "executor", "parallel"]
+[topic.packages]
+cargo = ["tokio", "async-std", "futures", "rayon", "crossbeam", "parking_lot", "smol", "async-trait", "flume", "dashmap", "arc-swap", "once_cell"]
+pypi = ["asyncio", "threading", "multiprocessing", "concurrent", "trio", "anyio", "gevent", "eventlet", "twisted", "queue"]
+npm = ["async", "p-limit", "p-map", "bluebird", "worker_threads", "piscina", "threads", "rxjs", "async-mutex", "comlink"]
+
+[[topic]]
+id = "docs"
+title = "Documentation"
+aliases = ["documentation", "doc", "readme", "guides", "manual", "examples", "tutorials"]
+words = ["docs", "documentation", "readme", "guide", "tutorial", "example", "examples", "docstring", "rustdoc", "sphinx", "jsdoc", "manual"]
+folders = ["docs", "doc", "documentation", "examples", "example", "guides", "tutorials", "manual", "book"]
+kinds = ["doc"]
+[topic.packages]
+cargo = ["mdbook", "pulldown-cmark", "comrak"]
+pypi = ["sphinx", "docutils", "mkdocs", "pydoc"]
+npm = ["typedoc", "jsdoc", "@docusaurus/core", "vitepress", "@storybook/react", "markdown-it", "marked", "remark"]
+
+[[topic]]
+id = "plugins"
+title = "Plugins and extensions"
+aliases = ["plugin", "extensions", "extension", "addons", "add-ons", "hooks", "integrations"]
+words = ["plugin", "plugins", "extension", "extensions", "addon", "addons", "hook", "hooks", "integration", "integrations", "registry", "loader"]
+folders = ["plugins", "plugin", "extensions", "extension", "addons", "hooks", "integrations"]
+[topic.packages]
+cargo = ["libloading", "wasmtime", "wasmer", "mlua", "rhai", "pyo3", "inventory", "linkme"]
+pypi = ["pluggy", "importlib", "stevedore", "entrypoints"]
+npm = ["tapable", "hookable", "pluggable", "@rollup/pluginutils", "unplugin"]

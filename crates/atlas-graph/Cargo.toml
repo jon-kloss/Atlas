@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 atlas-core = { path = "../atlas-core" }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 blake3 = "1.8"

@@ -190,7 +190,7 @@ pub fn search(store: &Store, root: &Path, q: &TextQuery) -> Result<Vec<TextHit>>
 
 /// The bytes of a regular file; nothing for a link, a folder or an error
 /// (a file replaced by a link since the index is never followed).
-fn read_regular(path: &Path) -> Vec<u8> {
+pub(crate) fn read_regular(path: &Path) -> Vec<u8> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_file() => std::fs::read(path).unwrap_or_default(),
         _ => Vec::new(),
@@ -261,7 +261,10 @@ fn query_words(text: &str, prefix_last: bool) -> Words {
 }
 
 /// The 1-based line ranges that belong to `node`'s row.
-fn own_lines(node: &atlas_graph::NodeRow, spans: &[(u32, u32, NodeId)]) -> Vec<(u32, u32)> {
+pub(crate) fn own_lines(
+    node: &atlas_graph::NodeRow,
+    spans: &[(u32, u32, NodeId)],
+) -> Vec<(u32, u32)> {
     let (lo, hi) = if node.kind == NodeKind::File {
         (1, u32::MAX)
     } else {
@@ -293,7 +296,7 @@ fn own_lines(node: &atlas_graph::NodeRow, spans: &[(u32, u32, NodeId)]) -> Vec<(
 
 /// Comment, attribute and decorator lines right above 1-based line
 /// `start`: the first of them, or `start` when there are none.
-fn doc_start(lines: &[&str], start: u32) -> u32 {
+pub(crate) fn doc_start(lines: &[&str], start: u32) -> u32 {
     const LEADS: &[&str] = &["//", "#", "/*", "*", "@", "\"\"\"", "'''", "<!--"];
     let mut k = start;
     while k > 1 {
