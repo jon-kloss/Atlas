@@ -425,14 +425,20 @@ mod tests {
 
     #[test]
     fn display_shortens_the_home_folder() {
+        let sep = std::path::MAIN_SEPARATOR;
         let home = Path::new("/home/u");
+        let under: PathBuf = ["/home/u", "code", "x"].iter().collect();
         assert_eq!(
-            display_path(Path::new("/home/u/code/x"), Some(home)),
-            "~/code/x"
+            display_path(&under, Some(home)),
+            format!("~{sep}code{sep}x")
         );
         assert_eq!(display_path(Path::new("/home/u"), Some(home)), "~");
         assert_eq!(display_path(Path::new("/srv/x"), Some(home)), "/srv/x");
-        assert_eq!(display_path(Path::new("/home/u/x"), None), "/home/u/x");
+        let loose: PathBuf = ["/home/u", "x"].iter().collect();
+        assert_eq!(
+            display_path(&loose, None),
+            loose.to_string_lossy().into_owned()
+        );
     }
 
     #[test]
