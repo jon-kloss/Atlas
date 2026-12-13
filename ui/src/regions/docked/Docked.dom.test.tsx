@@ -140,3 +140,17 @@ test("a close request opens a collapsed inspector so its prompt can be seen", as
   });
   await waitFor(() => expect(docked()?.right).toBe(480));
 });
+
+test("key steps start from the column as drawn when Rust drew it narrower", async () => {
+  await show("inspector");
+  await act(async () => {
+    await held.api.setDockedSizes({ right: 1600 });
+  });
+  // The page is this webview: as wide as the column Rust drew.
+  const drawn = window.innerWidth;
+  expect(drawn).toBeLessThan(1600);
+  const handle = screen.getByRole("separator", { name: "Resize inspector" });
+  await waitFor(() => expect(handle.getAttribute("aria-valuenow")).toBe(String(drawn)));
+  fireEvent.keyDown(handle, { key: "ArrowRight" });
+  await waitFor(() => expect(docked()?.right).toBe(Math.max(320, drawn - 16)));
+});

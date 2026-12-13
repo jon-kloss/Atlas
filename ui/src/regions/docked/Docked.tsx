@@ -13,7 +13,7 @@
 // columns' widths) is Rust's `docked` snapshot field, set with
 // `set_docked_sizes`, which also moves the webviews and the map.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../api/client";
 import { CodeGuard } from "../../code/CodeGuard";
 import { OpenInEditorKey } from "../../editor/OpenInEditorKey";
@@ -46,6 +46,16 @@ function useLastOpenWidth(): number | null {
   const last = useRef<number | null>(null);
   if (right > 0) last.current = right;
   return last.current;
+}
+
+function subscribeResize(notify: () => void): () => void {
+  window.addEventListener("resize", notify);
+  return () => window.removeEventListener("resize", notify);
+}
+
+/** This webview's width: the column as Rust drew it. */
+function useColumnWidth(): number {
+  return useSyncExternalStore(subscribeResize, () => window.innerWidth, () => 0);
 }
 
 /** The webview for one docked region. */
@@ -105,6 +115,10 @@ function DockedInspector({ config }: { config: ShellConfig }) {
   const { right } = useDockedSizes();
   const last = useLastOpenWidth();
   const collapsed = right === 0;
+  // Rust may draw the column narrower than asked (a narrow window): drags
+  // and key steps start from the width on screen, so they act at once.
+  const drawn = useColumnWidth();
+  const shown = drawn > 1 ? Math.min(right, drawn) : right;
   // One width a frame at most while the handle is dragged, the last always.
   const sender = useRef<((px: number) => void) | null>(null);
   sender.current ??= createFrameSender<number>(
@@ -126,7 +140,7 @@ function DockedInspector({ config }: { config: ShellConfig }) {
       <Notice config={config} />
       <InspectorFrame
         docked
-        width={clampWidth(right, DOCKED_SPAN)}
+        width={clampWidth(shown, DOCKED_SPAN)}
         windowWidth={DOCKED_SPAN}
         collapsed={collapsed}
         onWidth={(px) => sender.current?.(px)}
