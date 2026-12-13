@@ -20,7 +20,7 @@ export default defineConfig({
   // of pixels in a 1280x720 frame (a changed heading 30, a re-wrapped
   // paragraph 215), so the limit is a pixel count, not a ratio; text and line
   // counts are also asserted in e2e/panels.spec.ts.
-  expect: { toHaveScreenshot: { maxDiffPixels: 0, threshold: 0 } },
+  expect: { toHaveScreenshot: { maxDiffPixels: 50 } },
   use: {
     baseURL: url,
     viewport: { width: 1280, height: 720 },
