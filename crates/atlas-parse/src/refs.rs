@@ -92,15 +92,16 @@ pub(crate) fn extract_refs(
                 continue;
             };
             let p = name.start_position();
+            let (rname, shift) = state.rename.take().unwrap_or_else(|| (text(name, src), 0));
             refs.push((
-                name.start_byte(),
+                name.start_byte() + shift as usize,
                 Reference {
                     kind,
-                    name: text(name, src),
+                    name: rname,
                     qualifier: cap_qualifier(&q).to_owned(),
                     scope: None,
                     line: u32_of(p.row + 1),
-                    col: u32_of(p.column),
+                    col: u32_of(p.column) + shift,
                 },
             ));
         }

@@ -214,3 +214,41 @@ test("the tab list is keyboard operable: one tab stop and visible roles", async 
   expect(tab.getAttribute("aria-selected")).toBe("false");
   expect(screen.getByRole("tab", { name: "Code" }).getAttribute("aria-selected")).toBe("true");
 });
+
+/** Types into the open file's editor and returns its view. */
+async function editSelected(api: Api) {
+  await select(api, id(1));
+  fireEvent.click(await screen.findByRole("tab", { name: "Code" }));
+  await waitFor(() => expect(screen.getByTestId("code-tab").textContent).toContain("src/main.rs"));
+  const { EditorView } = await import("@codemirror/view");
+  const view = () => EditorView.findFromDOM(document.querySelector(".code-editor > .cm-editor") as HTMLElement)!;
+  await act(async () => view().dispatch({ changes: { from: 0, insert: "mine " }, userEvent: "input.type" }));
+  return view;
+}
+
+test("unsaved edits stay when the file leaves the index and the selection is cleared (#352)", async () => {
+  let gone = false;
+  const api = await open("inspector", (a) => ({
+    ...a,
+    getOverview: (n: string) => (gone ? Promise.reject(new Error("gone")) : a.getOverview(n)),
+  }));
+  const view = await editSelected(api);
+  gone = true;
+  await act(async () => {
+    await api.clearSelection();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  expect(screen.getByTestId("code-tab")).toBeTruthy();
+  expect(view().state.doc.toString().startsWith("mine ")).toBe(true);
+  expect(screen.getByTestId("unsaved-dot")).toBeTruthy();
+});
+
+test("a plain deselect closes the panel even with unsaved edits (#352)", async () => {
+  const api = await open();
+  await editSelected(api);
+  await act(async () => {
+    await api.clearSelection();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  expect(screen.queryByTestId("inspector-content")).toBeNull();
+});

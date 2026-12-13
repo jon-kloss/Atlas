@@ -159,6 +159,10 @@ pub struct RefState {
     /// The generic parameters a file declares, gathered once per file on
     /// first use (Rust).
     pub(crate) generics: Option<Generics>,
+    /// Set by `refine` to replace the reference's name: the new name and the
+    /// byte offset of it inside the `@name` node (a dotted name inside a
+    /// string annotation). Taken by the caller after each `refine`.
+    pub(crate) rename: Option<(String, u32)>,
 }
 
 /// Every generic parameter list of a file: the names, and for each list the

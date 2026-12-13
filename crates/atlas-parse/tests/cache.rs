@@ -4,10 +4,10 @@ use atlas_core::Lang;
 use atlas_parse::{CacheKey, FileParse, MemoryCache, ParseCache, Queries, ThreadCtx, extract_file};
 
 const RUST: &str = "/// Doc.\nuse a::{b as c, *};\npub use d::e;\nmod m;\npub struct A { x: u32 }\nimpl A {\n    pub fn f(&self) -> u32 { g(self.x); println!(); self.x }\n}\nimpl T for A {}\n#[cfg(test)]\nmod t { #[test] fn works() {} }\n";
-const PY: &str =
-    "class C:\n    def m(self):\n        pass\n\ndef f():\n    def inner():\n        pass\n";
-const TS: &str = "export class K { m(): void {} }\nexport function g(a: number) { return a }\ninterface I { x: string }\n";
-const TSX: &str = "export function V() { return <div>{1}</div>; }\n";
+const PY: &str = "import os.path as p\nfrom .a import b, c as d\nclass C(Base):\n    def m(self, x: \"pkg.T\"):\n        self.go(os.getcwd())\n\ndef f():\n    def inner():\n        pass\n";
+const TS: &str = "import d, { a as b } from './m';\nexport class K extends B implements I { m(): void { f<T>(this.x as U); } }\nexport function g(a: number) { return a }\ninterface I { x: string }\n";
+const TSX: &str = "import { W } from './w';\nexport function V() { return <W>{h()}</W>; }\n";
+const JS: &str = "const { a, b: c } = require('./m');\nexport * from './n';\nfunction a() { new B(); c?.d.e(); }\nclass B extends C {}\n";
 
 fn fixtures() -> Vec<(Lang, FileParse)> {
     let q = Queries::new().unwrap();
@@ -18,7 +18,7 @@ fn fixtures() -> Vec<(Lang, FileParse)> {
         (Lang::Python, PY),
         (Lang::TypeScript, TS),
         (Lang::Tsx, TSX),
-        (Lang::JavaScript, "function a() {}\nclass B {}\n"),
+        (Lang::JavaScript, JS),
         (
             Lang::C,
             "int main(void) { return 0; }\nstruct s { int x; };\n",
@@ -51,6 +51,19 @@ fn round_trip() {
             .iter()
             .any(|(_, f)| f.symbols.iter().any(|s| s.parent.is_some()))
     );
+    for (lang, fp) in fixtures() {
+        let wants_refs = matches!(
+            lang,
+            Lang::Python | Lang::TypeScript | Lang::Tsx | Lang::JavaScript | Lang::Rust
+        ) && fp.outcome.parsed
+            && !fp.symbols.is_empty();
+        if wants_refs {
+            assert!(
+                !fp.refs.imports.is_empty() || !fp.refs.refs.is_empty(),
+                "{lang:?}"
+            );
+        }
+    }
     let (_, rust) = &fixtures()[0];
     assert!(rust.refs.imports.len() >= 4 && rust.refs.refs.len() >= 3);
     assert!(
