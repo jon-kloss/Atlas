@@ -729,3 +729,34 @@ fn occ_full(line: i32, col: i32, sym: &str, def: bool) -> Occurrence {
     o.symbol_roles = if def { 1 } else { 8 };
     o
 }
+
+/// scip-typescript names an object-literal property `<name><n>` as a meta
+/// descriptor (`title0:`); the name check accepts that form, still refuses a
+/// shifted file, and does not strip digits from other kinds of name.
+#[test]
+fn name_check_accepts_scip_typescript_numbered_names() {
+    const TS: &str = "scip-typescript npm app 1.0.0 ";
+    let d = |line: i32, s: &str| occ(line, 0, &format!("{TS}src/`a.ts`/{s}"), true);
+    let mut dd = doc(
+        "src/a.ts",
+        vec![
+            d(1, "title0:"),
+            d(2, "title1:"),
+            d(3, "x1."),
+            d(4, "count2()."),
+            d(5, "v3."),
+        ],
+    );
+    dd.language = "typescript".into();
+    let ix = ScipIndex::from_documents(&meta(), [dd].iter()).unwrap();
+    let text =
+        b"const o = { title: 1,\n title: 2,\n let x1 = 0;\n function count2() {}\n v = 1\n max\n"
+            .to_vec();
+    let ok = check_names(&ix, |_| Some(text.as_slice()));
+    assert_eq!((ok.checked, ok.matched), (5, 4));
+    // The term `v3` is not stripped: only meta names are.
+    let shifted = [b"\n".as_slice(), &text].concat();
+    let bad = check_names(&ix, |_| Some(shifted.as_slice()));
+    // Only `title1` still lands on a line with `title` (the first property).
+    assert_eq!(bad.matched, 1);
+}

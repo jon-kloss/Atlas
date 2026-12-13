@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 use atlas_core::NodeId;
 
 use super::map::{AtlasFile, AtlasRepo, LangGroup, ScipMap, Target, is_module};
-use super::read::{Occ, ScipIndex};
+use super::read::{Occ, ScipIndex, Suffix, SymInfo};
 
 /// Where a truth edge was seen: file index and 1-based line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -253,6 +253,28 @@ fn plain_name(n: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
 }
 
+/// Whether `l` holds `n` as a whole identifier.
+fn has_word(l: &[u8], n: &str) -> bool {
+    let id = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    l.windows(n.len()).enumerate().any(|(i, w)| {
+        w == n.as_bytes() && (i == 0 || !id(l[i - 1])) && l.get(i + n.len()).is_none_or(|&b| !id(b))
+    })
+}
+
+/// The name of a numbered object-literal property with its counter removed.
+/// scip-typescript names a property assignment `<name><n>` as a meta
+/// descriptor (`title0`, `title1`: `n` counts per property name within the
+/// indexer run; `FileIndexer.scipSymbol`, `ts.isPropertyAssignment`). Only a
+/// meta name that ends in digits and has a non-digit before them qualifies;
+/// the check tries the full name first, so a real `x1` still matches as is.
+fn counter_stripped(s: &SymInfo) -> Option<&str> {
+    if s.suffix != Suffix::Meta {
+        return None;
+    }
+    let base = s.name.trim_end_matches(|c: char| c.is_ascii_digit());
+    (base.len() < s.name.len() && !base.is_empty()).then_some(base)
+}
+
 /// Checks that the index was made from these files: for each definition of
 /// a named, non-module symbol, the definition's line of the file on disk
 /// must contain the name. An index of another commit fails this on every
@@ -279,9 +301,15 @@ pub fn check_doc_names(index: &ScipIndex, di: usize, t: &[u8]) -> NameCheck {
             continue;
         }
         c.checked += 1;
+        let has = |l: &[u8], n: &str| l.windows(n.len()).any(|w| w == n.as_bytes());
+        let ts = matches!(
+            index.docs[di].language.as_str(),
+            "typescript" | "typescriptreact" | "javascript" | "javascriptreact"
+        );
+        let stripped = counter_stripped(s).filter(|_| ts);
         let ok = lines
             .get(o.line as usize - 1)
-            .is_some_and(|l| l.windows(s.name.len()).any(|w| w == s.name.as_bytes()));
+            .is_some_and(|l| has(l, &s.name) || stripped.is_some_and(|n| has_word(l, n)));
         c.matched += u64::from(ok);
     }
     c
