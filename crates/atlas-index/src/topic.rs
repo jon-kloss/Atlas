@@ -29,7 +29,7 @@ use atlas_graph::topic::{
     TopicTable, resolve,
 };
 use atlas_graph::{NodeRow, Store};
-use atlas_parse::{Queries, ThreadCtx, extract_file};
+use atlas_parse::{FileParse, Queries, ThreadCtx, extract_file};
 use rayon::prelude::*;
 
 use crate::text::{doc_start, own_lines, read_regular};
@@ -39,8 +39,11 @@ pub const PROJECT_FILE: &str = ".atlas/topics.toml";
 
 /// Text index rows read per package to find files that may import it.
 pub const IMPORT_HITS_PER_PACKAGE: u32 = 1_000;
-/// Files parsed at most to confirm imports, per query.
+/// Candidate files looked at most to confirm imports, per query.
 pub const MAX_IMPORT_FILES: usize = 4_000;
+/// Candidate files parsed again at most per query (those not in the parse
+/// cache); the rest are left out and the source reported capped.
+pub const MAX_PARSED_FILES: usize = 1_000;
 
 /// The table for a folder.
 #[derive(Clone, Debug)]
@@ -209,7 +212,9 @@ pub fn package_of(
 
 /// Files that import one of the topic's packages. Candidates come from the
 /// text index (files whose identifiers or strings hold every word of the
-/// package name); each is parsed and its imports compared. A package named
+/// package name); each one's imports are read from the parse cache (an
+/// index run with references stores them) or, at most
+/// [`MAX_PARSED_FILES`], by parsing it again, and compared. A package named
 /// like one of the repository's own units is skipped, and so is a file
 /// already Strong by its kind (parsing it would add no strength; on django
 /// "tests" it saved parsing about 2,000 test files). Without a text index
@@ -311,9 +316,34 @@ fn imports(
             return Ok((Vec::new(), report));
         }
     };
-    let list: Vec<&(NodeRow, BTreeSet<String>)> = cands.values().collect();
+    // The parse cache first: an index run with references (`--links`)
+    // stored every file's imports under its content hash.
+    let mut found: Vec<(NodeId, Reason)> = Vec::new();
+    let mut misses: Vec<&(NodeRow, BTreeSet<String>)> = Vec::new();
+    let mut cached = 0usize;
+    for c in cands.values() {
+        let (row, pkgs) = c;
+        let fingerprint = queries.fingerprint_with_refs(row.lang);
+        let hit = match (row.content_hash, fingerprint) {
+            (Some(h), f) if f != 0 => store
+                .cache_get(&h, row.lang, f)?
+                .and_then(|p| FileParse::decode(&p)),
+            _ => None,
+        };
+        match hit {
+            Some(fp) => {
+                cached += 1;
+                found.extend(imports_in(row, pkgs, &fp));
+            }
+            None => misses.push(c),
+        }
+    }
+    if misses.len() > MAX_PARSED_FILES {
+        misses.truncate(MAX_PARSED_FILES);
+        report.truncated = true;
+    }
     // Parsed in parallel; the result keeps the candidates' order.
-    let per_file: Vec<Option<Vec<(NodeId, Reason)>>> = list
+    let per_file: Vec<Option<Vec<(NodeId, Reason)>>> = misses
         .par_iter()
         .map_init(
             || {
@@ -326,9 +356,10 @@ fn imports(
         )
         .collect();
     let parsed = per_file.iter().filter(|f| f.is_some()).count();
-    let found: Vec<(NodeId, Reason)> = per_file.into_iter().flatten().flatten().collect();
+    found.extend(per_file.into_iter().flatten().flatten());
     report.note = format!(
-        "{} candidate files, {parsed} parsed, {} already strong by kind not parsed",
+        "{} candidate files: {cached} from the parse cache, {parsed} parsed; \
+         {} already strong by kind not parsed",
         cands.len(),
         skipped.len()
     );
@@ -342,19 +373,34 @@ fn queries() -> std::result::Result<&'static Queries, String> {
 }
 
 /// The packages of `pkgs` that the file of `row` imports, by parsing it.
-/// `None` when the file cannot be read.
+/// `None` when the file cannot be read or no longer has the stored
+/// content.
 fn confirm(
     ctx: &mut ThreadCtx<'_>,
     root: &Path,
     row: &NodeRow,
     pkgs: &BTreeSet<String>,
 ) -> Option<Vec<(NodeId, Reason)>> {
-    let eco = Ecosystem::of(row.lang)?;
     let bytes = read_regular(&row.path.to_os(root));
     if bytes.is_empty() {
         return None;
     }
+    // Lines must match the store: a file changed since the index is left.
+    if row
+        .content_hash
+        .is_some_and(|h| *blake3::hash(&bytes).as_bytes() != h)
+    {
+        return None;
+    }
     let fp = extract_file(ctx, row.lang, &bytes);
+    Some(imports_in(row, pkgs, &fp))
+}
+
+/// The packages of `pkgs` that a parse of the file of `row` imports.
+fn imports_in(row: &NodeRow, pkgs: &BTreeSet<String>, fp: &FileParse) -> Vec<(NodeId, Reason)> {
+    let Some(eco) = Ecosystem::of(row.lang) else {
+        return Vec::new();
+    };
     // Rust: `mod config;` makes `config::x` local, not the crate.
     let local: BTreeSet<String> = fp
         .refs
@@ -384,16 +430,14 @@ fn confirm(
             e.1 += 1;
         }
     }
-    Some(
-        seen.into_iter()
-            .map(|(p, (line, count))| {
-                let mut r = Reason::new(Evidence::Imports(p), row.id);
-                r.line = Some(line);
-                r.count = count;
-                (row.id, r)
-            })
-            .collect(),
-    )
+    seen.into_iter()
+        .map(|(p, (line, count))| {
+            let mut r = Reason::new(Evidence::Imports(p), row.id);
+            r.line = Some(line);
+            r.count = count;
+            (row.id, r)
+        })
+        .collect()
 }
 
 /// Where a word counts in a line, by evidence: an identifier anywhere, a

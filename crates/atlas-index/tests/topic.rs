@@ -61,8 +61,8 @@ fn fixture(root: &Path) {
     );
     put(
         root,
-        "web/src/setup.ts",
-        "import { vi } from \"vitest\";\nexport const clock = vi.useFakeTimers;\n",
+        "web/src/http.ts",
+        "import nock from \"nock\";\nexport const intercept = nock;\n",
     );
     put(
         root,
@@ -80,10 +80,15 @@ fn tmp_repo() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn indexed(root: &Path, threads: usize, text: bool) -> Store {
+    indexed_with(root, threads, text, false)
+}
+
+fn indexed_with(root: &Path, threads: usize, text: bool, refs: bool) -> Store {
     let mut s = Store::in_memory().unwrap();
     let opts = IndexOptions {
         threads,
         text,
+        refs,
         ..IndexOptions::new(root)
     };
     index_cold(&opts, &mut s, &|_| {}, &AtomicBool::new(false)).expect("index");
@@ -175,6 +180,30 @@ fn imports_are_confirmed_by_parsing_with_lines() {
 }
 
 #[test]
+fn imports_come_from_the_parse_cache_when_it_holds_them() {
+    let (_tmp, root) = tmp_repo();
+    let parsed = query(
+        &indexed(&root, 2, true),
+        &root,
+        &TopicTable::shipped(),
+        "database",
+    );
+    let store = indexed_with(&root, 2, true, true);
+    let cached = query(&store, &root, &TopicTable::shipped(), "database");
+    let imp = cached
+        .sources
+        .iter()
+        .find(|s| s.source == Source::Imports)
+        .unwrap();
+    assert!(
+        imp.note.contains("4 from the parse cache, 0 parsed"),
+        "{}",
+        imp.note
+    );
+    assert_eq!(strip_times(parsed).matches, strip_times(cached).matches);
+}
+
+#[test]
 fn tests_topic_finds_test_files_and_framework_imports() {
     let (_tmp, root) = tmp_repo();
     let store = indexed(&root, 2, true);
@@ -189,8 +218,8 @@ fn tests_topic_finds_test_files_and_framework_imports() {
             .any(|x| x.starts_with("imports"))
     );
     assert_eq!(
-        reasons(&r, "web/src/setup.ts")[0],
-        "imports vitest :1".to_owned()
+        reasons(&r, "web/src/http.ts")[0],
+        "imports nock :1".to_owned()
     );
     let imp = r
         .sources
