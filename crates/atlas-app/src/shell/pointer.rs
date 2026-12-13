@@ -13,15 +13,22 @@ use crate::layout::LayoutMode;
 use crate::native_input::{Applied, Click, KeyAction, NavKey};
 use crate::session::pick::{Hovering, Picker, Pointing};
 
+/// A history step or a key for the session, waiting for the frame.
+#[derive(Clone, Copy, Debug)]
+enum Pressed {
+    Step(NavKey),
+    Key(KeyAction),
+}
+
 /// The pointer part of the main thread's state.
 #[derive(Default)]
 pub(super) struct PointerGlue {
     pointing: Pointing,
     /// Clicks and side buttons since the last frame, in order.
     clicks: Vec<Click>,
-    steps: Vec<NavKey>,
-    /// Keys for the session since the last frame, in order (#132).
-    keys: Vec<KeyAction>,
+    /// Side buttons, history keys and keys for the session (#132), in the
+    /// order they were pressed.
+    keys: Vec<Pressed>,
     /// The selection and hover last handed to the renderer, and the scene
     /// version they were looked up in (a node missing from one scene may
     /// be in the next).
@@ -41,10 +48,10 @@ impl PointerGlue {
             self.clicks.push(c);
         }
         if let Some(k) = applied.nav {
-            self.steps.push(k);
+            self.keys.push(Pressed::Step(k));
         }
         if let Some(k) = applied.key {
-            self.keys.push(k);
+            self.keys.push(Pressed::Key(k));
         }
     }
 
@@ -84,9 +91,6 @@ impl MainThreadState {
     pub(super) fn pointer_frame(&mut self) -> bool {
         let now = self.now_ms();
         let mut changed = false;
-        for key in std::mem::take(&mut self.pointer.steps) {
-            changed |= self.with_nav(|s, ctx| s.history_step(key, ctx));
-        }
         changed |= self.key_frame(now);
         if self.pointer.hover_camera != Some(self.camera) {
             self.pointer.hover_camera = Some(self.camera);
@@ -112,17 +116,23 @@ impl MainThreadState {
         changed | self.sync_highlight()
     }
 
-    /// The keys for the session (#132): focus, select, zoom into, up,
-    /// clear, 2D. A key that panned the camera (an arrow with nothing to
+    /// Side buttons and history keys (#131), and the keys for the session
+    /// (#132): focus, select, zoom into, up, clear, 2D, in order. A key that panned the camera (an arrow with nothing to
     /// focus that way, or the focus kept in view) is a user move: it stops
     /// a flight and the orbit. The controller learns whether a building
     /// has the focus, so the next arrows move it.
     fn key_frame(&mut self, now: f64) -> bool {
         let mut changed = false;
-        for key in std::mem::take(&mut self.pointer.keys) {
+        for pressed in std::mem::take(&mut self.pointer.keys) {
             let before = self.camera;
-            changed |= self.with_nav(|s, ctx| s.key(key, ctx));
-            if self.camera != before && !self.session.nav().flying() {
+            changed |= self.with_nav(|s, ctx| match pressed {
+                Pressed::Step(k) => s.history_step(k, ctx),
+                Pressed::Key(k) => s.key(k, ctx),
+            });
+            // Starting a flight leaves the camera where it is; a key that
+            // moved it (a pan, the focus kept in view) is the user's move
+            // and stops any flight.
+            if self.camera != before {
                 self.session.nav_user_moved(&before, now);
                 changed = true;
                 if !self.user_camera {

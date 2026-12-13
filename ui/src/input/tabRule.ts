@@ -34,6 +34,6 @@ export function mapTakesTab(e: KeyMods, mapFocused: boolean, tabTaken: boolean):
  */
 export function stopsDefault(key: number, e: KeyMods): boolean {
   if (key === Key.backspace || key === Key.tab) return true;
-  const altOnly = e.altKey && !e.ctrlKey && !e.metaKey;
+  const altOnly = e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey;
   return altOnly && (key === Key.left || key === Key.right);
 }

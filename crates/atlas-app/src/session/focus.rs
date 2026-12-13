@@ -106,33 +106,78 @@ fn view_or_all(camera: &MapCamera, view: PxRect) -> (DVec2, DVec2) {
     }
 }
 
+/// How far from the target, in camera distances, the visible ground is
+/// taken to reach: near the horizon a plot covers less than a pixel.
+const FAR: f64 = 20.0;
+
 /// The ground the view sees, as a world rectangle: the bounds of the ground
-/// points under a grid of screen points (points above the horizon have
-/// none). `None` when no point reaches the ground.
+/// points under a grid of screen points. In a column that crosses the
+/// horizon the last point that still reaches the ground is found by
+/// bisection, so the far plots below the horizon are inside; nothing is
+/// taken farther than [`FAR`] camera distances from the target. `None` when
+/// no point reaches the ground.
 fn visible_ground(camera: &MapCamera, view: PxRect) -> Option<(DVec2, DVec2)> {
     let (min, max) = view_or_all(camera, view);
+    let far = camera.distance * FAR;
+    let clamp = |g: DVec2| {
+        let d = g - camera.target;
+        let l = d.length();
+        if l > far {
+            camera.target + d * (far / l)
+        } else {
+            g
+        }
+    };
     let mut lo = DVec2::splat(f64::INFINITY);
     let mut hi = DVec2::splat(f64::NEG_INFINITY);
+    let mut add = |g: DVec2| {
+        let g = clamp(g);
+        lo = lo.min(g);
+        hi = hi.max(g);
+    };
     const STEPS: u32 = 8;
     for i in 0..=STEPS {
-        for j in 0..=STEPS {
-            let t = DVec2::new(f64::from(i), f64::from(j)) / f64::from(STEPS);
-            if let Some(g) = camera.ground_point(min + (max - min) * t) {
-                lo = lo.min(g);
-                hi = hi.max(g);
+        let x = min.x + (max.x - min.x) * f64::from(i) / f64::from(STEPS);
+        // From the bottom of the view up: the ground recedes.
+        let mut last_hit: Option<f64> = None;
+        for j in (0..=STEPS).rev() {
+            let y = min.y + (max.y - min.y) * f64::from(j) / f64::from(STEPS);
+            match camera.ground_point(DVec2::new(x, y)) {
+                Some(g) => {
+                    add(g);
+                    last_hit = Some(y);
+                }
+                None => {
+                    if let Some(mut below) = last_hit {
+                        let mut above = y;
+                        for _ in 0..24 {
+                            let mid = (below + above) * 0.5;
+                            match camera.ground_point(DVec2::new(x, mid)) {
+                                Some(g) => {
+                                    add(g);
+                                    below = mid;
+                                }
+                                None => above = mid,
+                            }
+                        }
+                    }
+                    break;
+                }
             }
         }
     }
     (lo.x <= hi.x).then_some((lo, hi))
 }
 
-/// The file plots whose centres are on screen inside `view` (physical
-/// pixels; empty means the whole viewport).
-#[must_use]
-pub fn files_in_view(world: &NavWorld, camera: &MapCamera, view: PxRect) -> Vec<InView> {
-    let Some((lo, hi)) = visible_ground(camera, view) else {
-        return Vec::new();
-    };
+/// The file plots inside `lo..hi` on the ground whose centres are on screen
+/// inside `view`.
+fn files_in_box(
+    world: &NavWorld,
+    camera: &MapCamera,
+    view: PxRect,
+    lo: DVec2,
+    hi: DVec2,
+) -> Vec<InView> {
     let (min, max) = view_or_all(camera, view);
     world
         .files_in(lo, hi)
@@ -150,32 +195,80 @@ pub fn files_in_view(world: &NavWorld, camera: &MapCamera, view: PxRect) -> Vec<
         .collect()
 }
 
-/// The building Tab puts the focus on: `selected` when it is in view, else
-/// the one nearest the centre of the view on screen. `tie` orders files
-/// at the same distance.
+/// The file plots whose centres are on screen inside `view` (physical
+/// pixels; empty means the whole viewport). Every plot in view: for tests
+/// and small views; the keys search outward with [`search_out`].
 #[must_use]
-pub fn first_focus(
-    in_view: &[InView],
-    selected: Option<u32>,
+pub fn files_in_view(world: &NavWorld, camera: &MapCamera, view: PxRect) -> Vec<InView> {
+    match visible_ground(camera, view) {
+        Some((lo, hi)) => files_in_box(world, camera, view, lo, hi),
+        None => Vec::new(),
+    }
+}
+
+/// First search radius around a point, in cells.
+const FIRST_RADIUS: f64 = 16.0;
+
+/// Searches the plots in view outward from the ground point `at`: squares
+/// of doubling half-side `r`, each clipped to the visible ground. `pick`
+/// chooses among the plots of one square and says how far its choice is
+/// from `at`; a choice within `r` cannot be beaten by a plot outside the
+/// square, so the search stops there. The cost grows with the plots near
+/// `at`, not with all the plots in view (a zoomed-out view of a large city
+/// holds most of it).
+pub fn search_out<T>(
+    world: &NavWorld,
     camera: &MapCamera,
     view: PxRect,
-    tie: impl Fn(u32, u32) -> Ordering,
-) -> Option<u32> {
-    if let Some(s) = selected.filter(|s| in_view.iter().any(|v| v.file == *s)) {
-        return Some(s);
+    at: DVec2,
+    mut pick: impl FnMut(&[InView]) -> Option<(T, f64)>,
+) -> Option<T> {
+    let (lo, hi) = visible_ground(camera, view)?;
+    let mut r = FIRST_RADIUS;
+    loop {
+        let (a, b) = (
+            (at - DVec2::splat(r)).max(lo),
+            (at + DVec2::splat(r)).min(hi),
+        );
+        let covers = at.x - r <= lo.x && at.y - r <= lo.y && at.x + r >= hi.x && at.y + r >= hi.y;
+        if a.x <= b.x && a.y <= b.y {
+            let found = pick(&files_in_box(world, camera, view, a, b));
+            match found {
+                Some((t, d)) if d <= r || covers => return Some(t),
+                None if covers => return None,
+                _ => {}
+            }
+        } else if covers {
+            return None;
+        }
+        if !r.is_finite() {
+            return None;
+        }
+        r *= 2.0;
     }
-    let (min, max) = view_or_all(camera, view);
-    let centre = (min + max) * 0.5;
+}
+
+/// The building Tab puts the focus on, among `in_view`: the one nearest
+/// the ground point `centre` (the centre of the view), with its distance.
+/// `tie` orders files at the same distance.
+pub fn nearest_to(
+    in_view: &[InView],
+    centre: DVec2,
+    tie: impl Fn(u32, u32) -> Ordering,
+) -> Option<(u32, f64)> {
     in_view
         .iter()
-        .min_by(|a, b| {
-            let (da, db) = (
-                a.screen.distance_squared(centre),
-                b.screen.distance_squared(centre),
-            );
-            da.total_cmp(&db).then_with(|| tie(a.file, b.file))
-        })
-        .map(|v| v.file)
+        .map(|v| (v.file, v.world.distance(centre)))
+        .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| tie(a.0, b.0)))
+}
+
+/// Whether the ground point `at` is on screen inside `view`.
+#[must_use]
+pub fn in_view(camera: &MapCamera, view: PxRect, at: DVec2) -> bool {
+    let (min, max) = view_or_all(camera, view);
+    camera
+        .project(DVec3::new(at.x, at.y, 0.0))
+        .is_some_and(|s| s.cmpge(min).all() && s.cmplt(max).all())
 }
 
 /// Keeps the ground point `at` in view: when it is outside `view` shrunk
@@ -332,25 +425,49 @@ mod tests {
     }
 
     #[test]
-    fn tab_prefers_the_selection_in_view_then_the_centre() {
+    fn the_search_outward_finds_what_a_full_scan_finds() {
         let w = world();
-        let cam = camera_over(&w, 150, 40.0);
-        let v = files_in_view(&w, &cam, PxRect::default());
+        // Zoomed out over the whole city, tilted: many plots in view.
+        let mut cam = camera_over(&w, 150, 200.0);
+        cam.set_tilt(0.6);
+        let all = files_in_view(&w, &cam, PxRect::default());
+        assert!(all.len() > 100, "{}", all.len());
         let tie = |a: u32, b: u32| a.cmp(&b);
-        let centre = first_focus(&v, None, &cam, PxRect::default(), tie);
-        assert_eq!(centre.map(|f| id_of(&w, f)), Some(150));
-        let sel = slot_of(&w, 151);
-        assert_eq!(
-            first_focus(&v, Some(sel), &cam, PxRect::default(), tie),
-            Some(sel)
-        );
-        // A selection out of view does not count.
-        let far = slot_of(&w, 219);
-        assert_eq!(
-            first_focus(&v, Some(far), &cam, PxRect::default(), tie).map(|f| id_of(&w, f)),
-            Some(150)
-        );
-        assert_eq!(first_focus(&[], None, &cam, PxRect::default(), tie), None);
+        let centre = cam.ground_point(DVec2::new(800.0, 500.0)).unwrap();
+        let full = nearest_to(&all, centre, tie).map(|x| x.0);
+        let near = search_out(&w, &cam, PxRect::default(), centre, |v| {
+            nearest_to(v, centre, tie)
+        });
+        assert_eq!(near, full);
+        for f in [slot_of(&w, 100), slot_of(&w, 150), slot_of(&w, 219)] {
+            let at = file_centre(&w, f).unwrap();
+            for dir in [Dir::Up, Dir::Down, Dir::Left, Dir::Right] {
+                let next = |v: &[InView]| {
+                    let c = v.iter().filter(|x| x.file != f).map(|x| (x.file, x.world));
+                    let n = next_in_direction(at, dir, cam.heading, c, |a, b| a.cmp(b))?;
+                    Some((n, file_centre(&w, n)?.distance(at)))
+                };
+                assert_eq!(
+                    search_out(&w, &cam, PxRect::default(), at, next),
+                    next(&all).map(|x| x.0),
+                    "{f} {dir:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plots_up_to_the_horizon_are_in_view() {
+        let w = world();
+        let mut cam = camera_over(&w, 100, 40.0);
+        cam.set_tilt(70f64.to_radians());
+        let got = files_in_view(&w, &cam, PxRect::default());
+        // Every plot whose centre projects inside the screen is found.
+        let want = (0..w.file_count() as u32)
+            .filter(|&f| in_view(&cam, PxRect::default(), file_centre(&w, f).unwrap()))
+            .count();
+        assert!(want > 0);
+        assert_eq!(got.len(), want);
     }
 
     #[test]

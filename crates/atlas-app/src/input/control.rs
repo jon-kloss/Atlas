@@ -67,11 +67,12 @@ pub fn key_with_modifiers(
     alt: bool,
     meta: bool,
 ) -> Option<MapKey> {
-    let alt_only = alt && !ctrl && !meta;
+    let alt_only = alt && !shift && !ctrl && !meta;
     Some(match key {
         MapKey::Arrow(Dir::Left) if alt_only => MapKey::Back,
         MapKey::Arrow(Dir::Right) if alt_only => MapKey::Forward,
-        MapKey::FocusNext if shift => return None,
+        // Shift+Tab is traversal backwards; Shift+2 types a character.
+        MapKey::FocusNext | MapKey::Toggle2d if shift => return None,
         k => k,
     })
 }
@@ -544,8 +545,14 @@ mod tests {
             map_inputs(&key(Key::Left, ALT | CTRL)).last(),
             Some(&MapInput::Key(MapKey::Arrow(Dir::Left)))
         );
-        // Shift+Tab is focus traversal backwards: never the map's.
+        // Shift+Tab is focus traversal backwards and Shift+2 a character:
+        // never the map's. Shift+Alt+Left is no history step.
         assert_eq!(map_inputs(&key(Key::Tab, SHIFT)).len(), 1);
+        assert_eq!(map_inputs(&key(Key::Toggle2d, SHIFT)).len(), 1);
+        assert_eq!(
+            map_inputs(&key(Key::Left, ALT | SHIFT)).last(),
+            Some(&MapInput::Key(MapKey::Arrow(Dir::Left)))
+        );
     }
 
     #[test]

@@ -292,3 +292,19 @@ fn a_new_city_without_the_focused_building_drops_the_focus() {
     )));
     assert_eq!(m.focus(), None);
 }
+
+#[test]
+fn a_focus_without_a_plot_is_dropped_by_the_next_arrow() {
+    let mut m = Main::new();
+    m.look_at(150, 40.0, 0.0);
+    // A node the city has no plot for (a relayout kept the id elsewhere).
+    let node = Lookup
+        .node(&NodeId::from(atlas_core::NodeId(5000)))
+        .unwrap();
+    let event = m.s.state.set_focus(Some(node));
+    m.s.publish(event);
+    let before = m.camera;
+    assert!(m.key(KeyAction::Move(Dir::Up)), "the focus cleared");
+    assert_eq!(m.focus(), None);
+    assert_ne!(m.camera, before, "and the arrow panned");
+}

@@ -27,6 +27,7 @@ test("Backspace and Alt+arrows never navigate the webview", () => {
   assert.equal(stopsDefault(Key.left, none), false);
   assert.equal(stopsDefault(Key.left, { ...none, altKey: true, ctrlKey: true }), false);
   assert.equal(stopsDefault(Key.panLeft, { ...none, altKey: true }), false);
+  assert.equal(stopsDefault(Key.left, { ...none, altKey: true, shiftKey: true }), false);
   assert.equal(stopsDefault(Key.enter, none), false);
 });
 

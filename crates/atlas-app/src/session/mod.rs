@@ -586,13 +586,20 @@ impl Session {
                 let Some(world) = self.nav.world().cloned() else {
                     return false;
                 };
-                let in_view = focus::files_in_view(&world, ctx.camera, ctx.view);
                 let selected = self
                     .selected()
                     .and_then(|id| id.parse().ok())
-                    .and_then(|id| file_of(&world, id));
-                let first = focus::first_focus(&in_view, selected, ctx.camera, ctx.view, |a, b| {
-                    self.by_path(&world, a, b)
+                    .and_then(|id| file_of(&world, id))
+                    .filter(|&f| {
+                        focus::file_centre(&world, f)
+                            .is_some_and(|c| focus::in_view(ctx.camera, ctx.view, c))
+                    });
+                let centre = crate::nav::target::centre_ground(ctx.camera, ctx.view);
+                let first = selected.or_else(|| {
+                    let centre = centre?;
+                    focus::search_out(&world, ctx.camera, ctx.view, centre, |v| {
+                        focus::nearest_to(v, centre, |a, b| self.by_path(&world, a, b))
+                    })
                 });
                 let id = first.and_then(|f| world.node(Slot::File(f)));
                 id.is_some() && self.set_focus(id)
@@ -604,18 +611,24 @@ impl Session {
                     Some((w, f, focus::file_centre(w, f)?))
                 });
                 let Some((world, from, at)) = from else {
-                    // Nothing focused (a Tab found nothing): arrows pan.
+                    // Nothing focused (a Tab found nothing), or the focused
+                    // building has no plot any more: the focus goes and
+                    // arrows pan.
+                    let cleared = self.focused().is_some() && self.set_focus(None);
                     key_pan(ctx.camera, dir);
-                    return false;
+                    return cleared;
                 };
-                let candidates = focus::files_in_view(world, ctx.camera, ctx.view)
-                    .into_iter()
-                    .filter(|v| v.file != from)
-                    .map(|v| (v.file, v.world));
-                let next =
-                    focus::next_in_direction(at, dir, ctx.camera.heading, candidates, |a, b| {
+                let heading = ctx.camera.heading;
+                let next = focus::search_out(world, ctx.camera, ctx.view, at, |v| {
+                    let c = v
+                        .iter()
+                        .filter(|x| x.file != from)
+                        .map(|x| (x.file, x.world));
+                    let n = focus::next_in_direction(at, dir, heading, c, |a, b| {
                         self.by_path(world, *a, *b)
-                    });
+                    })?;
+                    Some((n, focus::file_centre(world, n)?.distance(at)))
+                });
                 let Some(next) = next else {
                     // Nothing that way in view: the view moves on instead.
                     key_pan(ctx.camera, dir);

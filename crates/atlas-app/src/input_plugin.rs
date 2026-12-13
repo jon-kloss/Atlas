@@ -259,6 +259,10 @@ mod tests {
             Some(MapInput::Key(MapKey::Arrow(Dir::Left)))
         );
         assert_eq!(key_input(KeyCode::Tab, false, ModifiersState::SHIFT), None);
+        assert_eq!(
+            key_input(KeyCode::Digit2, false, ModifiersState::SHIFT),
+            None
+        );
         // A held Enter, Esc, Tab, Backspace or 2 acts once; arrows repeat.
         for code in [
             KeyCode::Enter,
