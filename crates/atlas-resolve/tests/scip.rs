@@ -69,6 +69,7 @@ fn file(n: i64, path: &str, symbols: Vec<AtlasSymbol>, spans: Vec<(u32, u32)>) -
         lang: Lang::Rust,
         symbols,
         import_spans: Some(spans),
+        skip: false,
     }
 }
 
@@ -408,6 +409,26 @@ fn without_import_lines_there_is_no_import_score() {
 }
 
 #[test]
+fn left_out_files_give_no_truth_and_no_comparable_edges() {
+    let ix = index();
+    let mut r = repo();
+    r.files[0].skip = true;
+    let m = map_index(&ix, &r);
+    // Still matched for the root check.
+    assert_eq!(m.groups[&LangGroup::Rust].docs_matched, 3);
+    assert!(check_root(&m, None).is_ok());
+    let truth = derive(&ix, &m, &r, None);
+    let t = &truth[&LangGroup::Rust];
+    assert!(t.imports.is_empty());
+    let calls: Vec<_> = t.calls.keys().copied().collect();
+    assert_eq!(calls, vec![(id(20), id(30))]);
+    let c = compare(&r, &m, &truth, &edges());
+    let s = c.scores[&(LangGroup::Rust, EdgeKind::Calls)];
+    assert_eq!(s.atlas, [1, 1, 1]);
+    assert_eq!(s.atlas_not_comparable, 4);
+}
+
+#[test]
 fn language_filter() {
     let ix = index();
     let r = repo();
@@ -494,6 +515,15 @@ fn import_spans_follow_open_brackets() {
         import_spans(text, &[1, 5, 6, 8]),
         vec![(1, 4), (5, 5), (6, 7), (8, 9)]
     );
+    // Brackets in comments and strings do not open a statement.
+    let text =
+        b"from foo import bar  # see (docs\nx = f(1)\nimport \"(\" as q\nimport a // {\ny()\n";
+    assert_eq!(import_spans(text, &[1, 3, 4]), vec![(1, 1), (3, 3), (4, 4)]);
+    // An unclosed bracket stops before the next import.
+    assert_eq!(
+        import_spans(b"use a::{\nb\nuse c;\n", &[1, 3]),
+        vec![(1, 2), (3, 3)]
+    );
     // Unclosed to the end of the file, a line out of range, duplicates.
     assert_eq!(
         import_spans(b"use a::{\nb", &[1, 1, 9]),
@@ -562,6 +592,7 @@ fn rust_fixture_module_symbols_are_files() {
             lang: Lang::Rust,
             symbols: vec![],
             import_spans: Some(vec![]),
+            skip: false,
         })
         .collect();
     let m = map_index(&ix, &AtlasRepo { files });
@@ -653,6 +684,7 @@ fn measure_large_index() {
             lang: Lang::Python,
             symbols,
             import_spans: Some(vec![(2, 6)]),
+            skip: false,
         });
         next += 1;
     }

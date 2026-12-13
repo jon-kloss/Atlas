@@ -77,30 +77,60 @@ pub fn source_node(file: &AtlasFile, line: u32) -> NodeId {
     }
 }
 
+/// Bracket depth change of one line, ignoring brackets inside string
+/// literals and after a `#` or `//` comment start outside a string.
+fn bracket_delta(line: &[u8]) -> i64 {
+    let mut d = 0;
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < line.len() {
+        let b = line[i];
+        match quote {
+            Some(q) => {
+                if b == b'\\' {
+                    i += 1;
+                } else if b == q {
+                    quote = None;
+                }
+            }
+            None => match b {
+                b'"' | b'\'' | b'`' => quote = Some(b),
+                b'#' => break,
+                b'/' if line.get(i + 1) == Some(&b'/') => break,
+                b'(' | b'[' | b'{' => d += 1,
+                b')' | b']' | b'}' => d -= 1,
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    d
+}
+
 /// Import statement spans from the lines Atlas recorded (1-based, the first
 /// line of each statement) and the file text: a statement goes on while a
-/// bracket opened in it is not closed, or while a line ends with `\`. So
+/// bracket opened in it is not closed, or while a line ends with `\`, and
+/// never past the line before the next recorded import. So
 /// `use a::{\n b,\n};`, `import {\n a\n} from "m"` and
-/// `from m import (\n a)` cover all their lines. Brackets inside strings
-/// or comments are counted too; import statements rarely have them.
+/// `from m import (\n a)` cover all their lines. Brackets in strings and
+/// after `#` or `//` are not counted (a Rust `#[attr]` line is not an import
+/// line, so `#` as a comment start does not matter there).
 pub fn import_spans(text: &[u8], lines: &[u32]) -> Vec<(u32, u32)> {
     let all: Vec<&[u8]> = text.split(|&b| b == b'\n').collect();
     let mut starts: Vec<u32> = lines.iter().copied().filter(|&l| l >= 1).collect();
     starts.sort_unstable();
     starts.dedup();
     let mut out = Vec::with_capacity(starts.len());
-    for start in starts {
+    for (k, &start) in starts.iter().enumerate() {
+        let limit = starts.get(k + 1).map_or(u32::MAX, |n| n - 1);
         let mut depth: i64 = 0;
         let mut end = start;
         let mut l = start;
-        while let Some(line) = all.get(l as usize - 1) {
-            for &b in line.iter() {
-                match b {
-                    b'(' | b'[' | b'{' => depth += 1,
-                    b')' | b']' | b'}' => depth -= 1,
-                    _ => {}
-                }
-            }
+        while l <= limit {
+            let Some(line) = all.get(l as usize - 1) else {
+                break;
+            };
+            depth += bracket_delta(line);
             end = l;
             let cont = line.trim_ascii_end().ends_with(b"\\");
             if depth <= 0 && !cont {
@@ -147,6 +177,9 @@ pub fn derive(
     for (di, d) in index.docs.iter().enumerate() {
         let Some(fi) = map.doc_file[di] else { continue };
         let file = &repo.files[fi as usize];
+        if file.skip {
+            continue;
+        }
         let Some(g) = file.group() else { continue };
         if only.is_some_and(|o| o != g) {
             continue;

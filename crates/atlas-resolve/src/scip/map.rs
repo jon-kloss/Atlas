@@ -75,6 +75,9 @@ pub struct AtlasFile {
     /// Import statements as 1-based inclusive line spans, ordered; `None`
     /// when import lines are not known for this file's language.
     pub import_spans: Option<Vec<(u32, u32)>>,
+    /// Left out of the comparison (unreadable, or its parse failed, so its
+    /// import lines are unknown): no truth from it, its edges not comparable.
+    pub skip: bool,
 }
 
 impl AtlasFile {
@@ -231,17 +234,22 @@ pub fn map_index(index: &ScipIndex, repo: &AtlasRepo) -> ScipMap {
     };
     for (di, d) in index.docs.iter().enumerate() {
         let f = by_path.get(d.path.as_str()).copied();
+        // A left-out file still counts as matched for the root check.
+        let matched = f.is_some();
+        let f = f.filter(|&i| !repo.files[i as usize].skip);
         m.doc_file.push(f);
-        match f {
-            Some(f) => m.file_doc[f as usize] = Some(di as u32),
-            None => m.docs_unmatched.push(d.path.clone()),
+        if let Some(f) = f {
+            m.file_doc[f as usize] = Some(di as u32);
+        }
+        if !matched {
+            m.docs_unmatched.push(d.path.clone());
         }
         let Some(g) = LangGroup::of_path(&d.path) else {
             continue;
         };
         let gs = m.groups.entry(g).or_default();
         gs.docs += 1;
-        gs.docs_matched += u64::from(f.is_some());
+        gs.docs_matched += u64::from(matched);
     }
     for (di, d) in index.docs.iter().enumerate() {
         let file = m.doc_file[di];

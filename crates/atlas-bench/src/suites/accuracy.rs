@@ -74,7 +74,47 @@ fn repo_name(repo: &Path) -> String {
         .unwrap_or_else(|| "repository".to_string())
 }
 
+/// A report file variant from the repository name and language: lower case,
+/// other characters as `-`, at most 32 characters (the report name rule).
+pub fn variant_name(repo: &str, lang: Option<&str>) -> String {
+    let full = match lang {
+        Some(l) => format!("{repo}-{l}"),
+        None => repo.to_string(),
+    };
+    let mut v: String = full
+        .chars()
+        .map(|c| {
+            let c = c.to_ascii_lowercase();
+            if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    v.truncate(32);
+    let v = v.trim_matches('-').to_string();
+    if v.is_empty() {
+        "repository".to_string()
+    } else {
+        v
+    }
+}
+
+/// HEAD of `repo` when `repo` is the top of its own git repository; a
+/// folder inside another repository has no commit of its own.
 fn git_head(repo: &Path) -> Option<String> {
+    let top = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let top = PathBuf::from(String::from_utf8(top.stdout).ok()?.trim());
+    if std::fs::canonicalize(&top).ok()? != std::fs::canonicalize(repo).ok()? {
+        return None;
+    }
     let out = Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -115,6 +155,7 @@ pub fn load_repo(store: &Store) -> Result<AtlasRepo> {
                 lang: n.lang,
                 symbols: Vec::new(),
                 import_spans: None,
+                skip: false,
             }),
             _ => {
                 if let Some(f) = n.file {
@@ -200,9 +241,17 @@ pub fn fill_imports(
         }
         let path = root.join(&f.path);
         let Ok(bytes) = std::fs::read(&path) else {
+            f.skip = true;
             continue;
         };
         let parsed = extract_file(&mut ctx, f.lang, &bytes);
+        let o = &parsed.outcome;
+        if !o.parsed || o.timed_out || o.too_deep {
+            // Import lines unknown: leave the file out rather than score
+            // its import references as calls.
+            f.skip = true;
+            continue;
+        }
         let lines: Vec<u32> = parsed.refs.imports.iter().map(|i| i.line).collect();
         if !lines.is_empty() {
             has_imports.insert(g);
@@ -418,10 +467,7 @@ impl Suite for Accuracy {
 
     fn file_variant(&self, ctx: &Context) -> Option<String> {
         let repo = ctx.options.repo.as_deref().map(repo_name)?;
-        Some(match &ctx.options.lang {
-            Some(l) => format!("{repo}-{l}"),
-            None => repo,
-        })
+        Some(variant_name(&repo, ctx.options.lang.as_deref()))
     }
 
     fn run(&self, ctx: &Context) -> Result<Report> {
@@ -499,6 +545,7 @@ impl Suite for Accuracy {
             "store": store_source,
             "atlas_import_and_call_edges": edges.len(),
             "documents_unmatched": map.docs_unmatched.len(),
+            "files_left_out": atlas.files.iter().filter(|f| f.skip).count(),
             "name_check": { "checked": names.checked, "matched": names.matched },
             "import_lines_available": imports_available,
             "mapping": mapping_params(&map, only),
@@ -506,11 +553,19 @@ impl Suite for Accuracy {
             "rules": "truth per open question Q6 default (a); population per Q8 default: both ends in the repository and mapped on both sides; targets for Resolved or better (SDD 18.3)",
         });
         measurements(&cmp, &map, &mut report);
-        if edges.is_empty() {
-            report.notes.push(
-                "no edges in store: the store holds no import or call edges, so every recall is 0 and precision has no edges".to_string(),
-            );
-            println!("accuracy: no edges in store: every recall is 0");
+        for g in truth.keys() {
+            let none = cmp
+                .scores
+                .iter()
+                .filter(|((sg, _), _)| sg == g)
+                .all(|(_, s)| s.atlas[2] == 0 && s.atlas_not_comparable == 0);
+            if none {
+                report.notes.push(format!(
+                    "no edges in store for {}: the store holds no import or call edges from its files, so its recall is 0 and precision has no edges",
+                    g.label()
+                ));
+                println!("accuracy: no edges in store for {}: recall is 0", g.label());
+            }
         }
         if let Some(r) = names.rate() {
             report.measurements.push(Measurement::new(
@@ -561,5 +616,19 @@ impl Suite for Accuracy {
             groups.join(",")
         );
         Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variant_names_follow_the_report_rule() {
+        assert_eq!(variant_name("Django", None), "django");
+        assert_eq!(variant_name("my repo.v2", Some("rust")), "my-repo-v2-rust");
+        assert_eq!(variant_name("___", None), "repository");
+        let long = variant_name(&"x".repeat(40), Some("python"));
+        assert_eq!(long.len(), 32);
     }
 }
