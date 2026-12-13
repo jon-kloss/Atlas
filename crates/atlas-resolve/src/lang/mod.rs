@@ -8,6 +8,7 @@ use atlas_core::RepoPath;
 
 use crate::core::LangResolver;
 
+pub mod python;
 pub mod rust;
 
 /// The text of manifest files by repository path (`Cargo.toml` for Rust),
@@ -20,5 +21,8 @@ pub type Manifests = BTreeMap<RepoPath, String>;
 /// Every language resolver, ready to register:
 /// `for r in lang::all(manifests) { registry.register(r); }`.
 pub fn all(manifests: Arc<Manifests>) -> Vec<Box<dyn LangResolver>> {
-    vec![Box::new(rust::RustResolver::new(manifests))]
+    vec![
+        Box::new(rust::RustResolver::new(manifests.clone())),
+        Box::new(python::PythonResolver::new(manifests)),
+    ]
 }
