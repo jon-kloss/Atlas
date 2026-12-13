@@ -3,8 +3,9 @@
 use crate::macros::numbered_enum;
 
 numbered_enum! {
-    /// What a `metric` row measures. Zero is unused. Values from 100 up are
-    /// reserved for the lens metrics of M2 (reach and so on).
+    /// What a `metric` row measures. Zero is unused. Values below 100 are
+    /// facts of one file; from 100 up are the graph and history metrics of
+    /// M2 (lenses).
     #[serde(rename_all = "snake_case")]
     pub enum MetricKey: u16 {
         /// Non-blank, non-comment lines (SDD 4.1 footprint for text files).
@@ -19,11 +20,31 @@ numbered_enum! {
         ParseErrorCount = 6,
         /// Line of the first parse error, 1-based.
         FirstErrorLine = 7,
+        /// Nodes reachable through dependency edges (SDD 9.1, Structure lens).
+        Reach = 100,
+        /// Distinct nodes with a dependency edge into this one.
+        FanIn = 101,
+        /// Distinct nodes this one has a dependency edge to.
+        FanOut = 102,
+        /// Size of the dependency cycle this node is in; absent when none.
+        CycleSize = 103,
+        /// Hub score: 1 when the node is a hub, else absent.
+        Hub = 104,
+        /// 1 when nothing reaches the node, else absent.
+        Unused = 105,
+        /// Time of the newest commit that touched the file, Unix seconds.
+        LastCommitTime = 120,
+        CommitCount = 121,
+        AuthorCount = 122,
+        /// Lines blamed to the author with the most lines.
+        TopAuthorLines = 123,
+        /// Lines covered by blame.
+        BlameLines = 124,
     }
 }
 
 impl MetricKey {
-    /// The first value reserved for M2 lens metrics.
+    /// The first value of the M2 lens metrics ([`MetricKey::Reach`]).
     pub const FIRST_LENS_VALUE: u16 = 100;
 }
 
@@ -41,6 +62,17 @@ mod tests {
             (MetricKey::SymbolCount, 5),
             (MetricKey::ParseErrorCount, 6),
             (MetricKey::FirstErrorLine, 7),
+            (MetricKey::Reach, 100),
+            (MetricKey::FanIn, 101),
+            (MetricKey::FanOut, 102),
+            (MetricKey::CycleSize, 103),
+            (MetricKey::Hub, 104),
+            (MetricKey::Unused, 105),
+            (MetricKey::LastCommitTime, 120),
+            (MetricKey::CommitCount, 121),
+            (MetricKey::AuthorCount, 122),
+            (MetricKey::TopAuthorLines, 123),
+            (MetricKey::BlameLines, 124),
         ];
         assert_eq!(MetricKey::ALL, pinned.map(|(k, _)| k));
         for (k, v) in pinned {
@@ -49,10 +81,11 @@ mod tests {
         }
         assert_eq!(MetricKey::from_value(0), None);
         assert_eq!(MetricKey::from_value(8), None);
-        assert!(
-            MetricKey::ALL
-                .iter()
-                .all(|k| k.value() < MetricKey::FIRST_LENS_VALUE)
+        assert_eq!(MetricKey::from_value(106), None);
+        assert_eq!(MetricKey::from_value(125), None);
+        assert_eq!(
+            MetricKey::from_value(MetricKey::FIRST_LENS_VALUE),
+            Some(MetricKey::Reach)
         );
     }
 
