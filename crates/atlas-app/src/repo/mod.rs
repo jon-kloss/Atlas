@@ -25,6 +25,7 @@
 mod driver;
 pub mod live;
 pub mod nodes;
+pub mod overview;
 pub mod pipeline;
 pub mod place;
 pub mod progress;

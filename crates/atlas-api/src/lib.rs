@@ -69,6 +69,7 @@
 
 pub mod file;
 pub mod frame;
+pub mod overview;
 
 use std::fmt;
 

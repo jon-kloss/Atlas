@@ -1,0 +1,100 @@
+// What the inspector's Overview says, as pure functions (#138). No React, so
+// Node's test runner loads it. Strings come from strings.ts; repository text
+// (names, paths, signatures) is passed through and never built into markup.
+
+import type { FileKind, LensValue, NodeListFrame, SymbolRow } from "../api/client.ts";
+import { inspectorStrings as t } from "../strings.ts";
+
+/** A count with thousands separators, the same on every machine. */
+export function formatCount(n: number): string {
+  return Math.trunc(n).toLocaleString("en-US");
+}
+
+/** Bytes as B, KB, MB or GB (powers of 1024), one decimal above bytes. */
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${formatCount(n)} B`;
+  const units = ["KB", "MB", "GB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
+}
+
+/** The kind of file with the shape of its building (SDD 4.1). */
+export function kindOfFileLabel(kind: FileKind): string {
+  return t.fileKind[kind];
+}
+
+/** One lens value as a line of text; `null` for a lens with no value in M1. */
+export function lensLine(v: LensValue, kind: FileKind): string | null {
+  if (v.lens !== "size" || v.value == null) return null;
+  return kind === "asset" ? t.lensSizeBytes(formatBytes(v.value)) : t.lensSizeLines(formatCount(v.value));
+}
+
+/**
+ * `path` cut to at most `max` characters with the middle replaced by an
+ * ellipsis, keeping the start and the file name end. Counts code points, so
+ * it never splits one.
+ */
+export function middleEllipsis(path: string, max = 48): string {
+  const chars = Array.from(path);
+  if (chars.length <= max || max < 3) return path;
+  const keep = max - 1;
+  const tail = Math.ceil(keep * 0.6);
+  const head = keep - tail;
+  return `${chars.slice(0, head).join("")}…${chars.slice(chars.length - tail).join("")}`;
+}
+
+/** The kinds of symbol in the order of the code in a node-list row's `flags`. */
+export const SYMBOL_KINDS = [
+  "function",
+  "method",
+  "class",
+  "struct",
+  "trait",
+  "interface",
+  "enum",
+  "constant",
+  "type",
+] as const;
+
+/**
+ * The rows of a `listSymbols` frame: depth in the low four bits of `flags`,
+ * kind of symbol in the high four, `value` the start line. The end line is
+ * not in the frame; it is the start line.
+ */
+export function symbolRowsOf(frame: NodeListFrame): SymbolRow[] {
+  return frame.rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    subkind: SYMBOL_KINDS[r.flags >> 4] ?? "function",
+    startLine: r.value,
+    endLine: r.value,
+    depth: r.flags & 15,
+  }));
+}
+
+/** The kinds that hold methods: a heavier rule is drawn above them. */
+export function isContainerKind(subkind: string): boolean {
+  return subkind === "class" || subkind === "struct" || subkind === "trait" || subkind === "interface";
+}
+
+/** Whether row `i` starts a new top-level group (a heavier rule above it). */
+export function startsGroup(rows: readonly SymbolRow[], i: number): boolean {
+  return i > 0 && rows[i].depth === 0 && (isContainerKind(rows[i].subkind) || rows[i - 1].depth > 0);
+}
+
+/**
+ * Keeps only the answer that is for the latest request. `begin` returns a
+ * ticket; `current(ticket)` is true until another `begin`.
+ */
+export function createLatest(): { begin: () => number; current: (ticket: number) => boolean } {
+  let latest = 0;
+  return {
+    begin: () => (latest += 1),
+    current: (ticket) => ticket === latest,
+  };
+}
