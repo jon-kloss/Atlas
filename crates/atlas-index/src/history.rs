@@ -202,12 +202,25 @@ fn run(
         None => None,
     };
     let Some((repo, head)) = head else {
+        let mut stale: Vec<NodeId> = Vec::new();
+        for key in [
+            MetricKey::CommitCount,
+            MetricKey::LastCommitTime,
+            MetricKey::AuthorCount,
+            MetricKey::BlameLines,
+            MetricKey::TopAuthorLines,
+        ] {
+            stale.extend(store.metrics(key)?.into_iter().map(|(n, _)| n));
+        }
+        stale.sort();
+        stale.dedup();
         store.write(|w| {
             w.clear_history()?;
             w.clear_authors()?;
             w.clear_blame()?;
             w.delete_edges_of_kind(EdgeKind::ChangesWith)?;
-            delete_all_history_metrics(w, &[])?;
+            delete_all_history_metrics(w, &stale)?;
+            clear_blame_metrics(w, &stale)?;
             w.set_meta(meta_key::HISTORY_STATE, "none")?;
             w.set_meta(meta_key::HISTORY_COMPLETE, "0")?;
             w.set_meta(meta_key::BLAME_COMPLETE, "0")
@@ -229,7 +242,17 @@ fn run(
         })
         .and_then(|h| unhex20(&h));
     let blame_done = store.meta(meta_key::BLAME_COMPLETE)?.as_deref() == Some("1");
-    if stored_head == Some(head) && (!blame_on || blame_done) {
+    let file_count: i64 = store
+        .raw_connection()
+        .query_row(
+            "SELECT count(*) FROM node WHERE kind = ?1",
+            [NodeKind::File.value()],
+            |r| r.get(0),
+        )
+        .map_err(|e| AtlasError::Store(e.to_string()))?;
+    let same_files =
+        store.meta(meta_key::HISTORY_FILES)?.as_deref() == Some(file_count.to_string().as_str());
+    if stored_head == Some(head) && same_files && (!blame_on || blame_done) {
         sum.run = HistoryRun::UpToDate;
         sum.rows = store.history_count()?;
         sum.authors = store.authors()?.len() as u64;
@@ -239,9 +262,14 @@ fn run(
             .meta(meta_key::HISTORY_OLDEST_TIME)?
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
-        let mut pairs = 0u64;
-        store.for_each_edge(|e| pairs += u64::from(e.kind == EdgeKind::ChangesWith))?;
-        sum.pairs = pairs;
+        sum.pairs = store
+            .raw_connection()
+            .query_row(
+                "SELECT count(*) FROM edge WHERE kind = ?1",
+                [EdgeKind::ChangesWith.value()],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| AtlasError::Store(e.to_string()))? as u64;
         return Ok(sum);
     }
     let ancestor = match stored_head {
@@ -422,6 +450,9 @@ fn run(
             w.set_meta(meta_key::BLAME_COMPLETE, "0")?;
         }
         w.set_meta(meta_key::HISTORY_STATE, "walked")?;
+        // Blame is stale until this run's blame finishes.
+        w.set_meta(meta_key::BLAME_COMPLETE, "0")?;
+        w.set_meta(meta_key::HISTORY_FILES, &files.len().to_string())?;
         w.set_meta(meta_key::HISTORY_HEAD, &head_hex)?;
         w.set_meta(
             meta_key::HISTORY_COMPLETE,

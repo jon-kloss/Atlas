@@ -618,3 +618,38 @@ fn cancel_before_the_walk_writes_nothing() {
     assert_eq!(store.history_count().unwrap(), 0);
     assert!(store.meta(meta_key::HISTORY_STATE).unwrap().is_none());
 }
+
+#[test]
+fn losing_git_clears_every_history_metric() {
+    need_git!();
+    let r = repo();
+    let mut store = cold(&r.root);
+    hist(&r.root, &mut store, 1, BlameMode::All);
+    let a = file_id(&store, "a.rs");
+    assert!(metric(&store, a, MetricKey::BlameLines).is_some());
+    std::fs::remove_dir_all(r.root.join(".git")).unwrap();
+    let s = hist(&r.root, &mut store, 1, BlameMode::Off);
+    assert_eq!(s.run, HistoryRun::NoGit);
+    for key in [
+        MetricKey::CommitCount,
+        MetricKey::LastCommitTime,
+        MetricKey::AuthorCount,
+        MetricKey::BlameLines,
+        MetricKey::TopAuthorLines,
+    ] {
+        assert!(store.metrics(key).unwrap().is_empty(), "{key:?}");
+    }
+}
+
+#[test]
+fn a_new_file_set_is_not_up_to_date() {
+    need_git!();
+    let r = repo();
+    let mut store = cold(&r.root);
+    hist(&r.root, &mut store, 1, BlameMode::Off);
+    store
+        .write(|w| w.set_meta(meta_key::HISTORY_FILES, "1"))
+        .unwrap();
+    let s = hist(&r.root, &mut store, 1, BlameMode::Off);
+    assert_eq!(s.run, HistoryRun::Incremental);
+}

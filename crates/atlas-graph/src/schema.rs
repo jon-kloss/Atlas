@@ -24,6 +24,8 @@ pub mod meta_key {
     pub const HISTORY_COMPLETE: &str = "history_complete";
     /// The oldest committer time seen, seconds since the epoch.
     pub const HISTORY_OLDEST_TIME: &str = "history_oldest_time";
+    /// The number of file nodes the stored history was matched against.
+    pub const HISTORY_FILES: &str = "history_files";
     /// `1` when every blameable file has blame rows, `0` after a cancelled
     /// or partial blame.
     pub const BLAME_COMPLETE: &str = "blame_complete";
