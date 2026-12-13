@@ -58,6 +58,7 @@ pub const API_COMMANDS: &[&str] = &[
     "get_overview",
     "set_unsaved",
     "confirm_close",
+    "open_in_editor",
 ];
 
 /// The tauri-specta builder holding every API command, for the invoke
@@ -89,6 +90,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             get_overview::<R>,
             set_unsaved::<R>,
             confirm_close::<R>,
+            open_in_editor::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
@@ -437,6 +439,40 @@ pub async fn get_overview<R: Runtime>(
     let id = node.parse()?;
     let paths = node_paths(&app)?;
     blocking(move || paths.overview(id)).await
+}
+
+/// Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless
+/// `--editor` or `ATLAS_EDITOR` names another. A file opens at line 1, a
+/// symbol at the first line of its span; `line` and `column` (1-based,
+/// characters) from the code panel's cursor replace those. The page names
+/// the node, never a path. Fails with `noRepository` before the first open,
+/// `notFound` for an id the graph does not have, and `refused` for a module
+/// or district, a path outside the repository, or a launch that failed (the
+/// message is one plain sentence for the status area). The launcher is not
+/// waited on.
+#[tauri::command]
+pub async fn open_in_editor<R: Runtime>(
+    app: AppHandle<R>,
+    node: NodeId,
+    line: Option<u32>,
+    column: Option<u32>,
+) -> Result<(), ApiError> {
+    let id = node.parse()?;
+    let paths = node_paths(&app)?;
+    let launcher = app
+        .try_state::<crate::editor::SharedLauncher>()
+        .map_or_else(crate::editor::system_launcher, |l| l.inner().clone());
+    blocking(move || {
+        crate::editor::open_in_editor(
+            paths.as_ref(),
+            launcher.as_ref(),
+            crate::editor::selected(),
+            id,
+            line,
+            column,
+        )
+    })
+    .await
 }
 
 /// Starts the hub with the default session state, the one

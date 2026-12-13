@@ -13,6 +13,7 @@ use atlas_render::MapCamera;
 use glam::DVec2;
 
 use crate::layout::PxRect;
+use crate::nav::auto_tilt::{TiltCurve, tilt_about};
 
 /// Mouse buttons the map uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,12 +138,53 @@ pub enum MapInput {
     },
     /// Keyboard focus left the window: forget held buttons and modifiers.
     FocusLost,
+    /// Trackpad scroll or one-finger touch drag (#133): the ground that was
+    /// at `at - (dx, dy)` comes to `at` (physical pixels).
+    PanPixels {
+        dx: f64,
+        dy: f64,
+        at: DVec2,
+    },
+    /// Pinch (or Ctrl + scroll): `scale` above 1 spreads the fingers and
+    /// zooms in, about `at` (physical pixels).
+    Pinch {
+        scale: f64,
+        at: DVec2,
+    },
+    /// A trackpad pinch or Ctrl + scroll as a wheel delta in physical
+    /// pixels: negative (up) zooms in, about `at`.
+    PinchPixels {
+        dy: f64,
+        at: DVec2,
+    },
+    /// Two-finger twist: radians clockwise on screen, about `at`. The map
+    /// turns with the fingers.
+    Twist {
+        radians: f64,
+        at: DVec2,
+    },
+    /// Two-finger vertical drag, or Shift + trackpad scroll: physical
+    /// pixels, down positive, as Shift + right-drag. A tilt by hand.
+    TiltPixels(f64),
+    /// A tap with `fingers` fingers at `at` (physical pixels); `double` for
+    /// the second of a one-finger double tap.
+    Tap {
+        fingers: u8,
+        at: DVec2,
+        double: bool,
+    },
 }
 
 /// Zoom factor per wheel line (below 1 moves closer).
 pub const ZOOM_PER_LINE: f64 = 0.85;
 /// Pixels of trackpad scroll that count as one wheel line.
 pub const PIXELS_PER_LINE: f64 = 40.0;
+/// Logical pixels of pinch wheel delta (Ctrl wheel) per factor of e in
+/// zoom: a pinch's many small deltas zoom smoothly (#133).
+pub const PINCH_PIXELS_PER_E: f64 = 100.0;
+/// Most radians the tilt moves toward the follow-zoom curve in one zoom
+/// step (#133): about 5 degrees.
+pub const FOLLOW_STEP: f64 = 0.09;
 /// Radians of heading per pixel of right-drag.
 pub const ROTATE_PER_PIXEL: f64 = 0.005;
 /// Radians of tilt per pixel of shift + right-drag.
@@ -191,6 +233,12 @@ pub struct MapController {
     /// panning (#132). Set by Tab and cleared by Esc at once, and set from
     /// the session's focus once a frame ([`MapController::set_map_focus`]).
     map_focus: bool,
+    /// Tilt follows zoom along this curve (#133), while `user_tilt` is
+    /// not set. Set by the shell from the city and the view.
+    tilt_curve: Option<TiltCurve>,
+    /// The user set the tilt by hand: tilt no longer follows zoom for the
+    /// rest of the run (SDD 17.2).
+    user_tilt: bool,
 }
 
 impl Default for MapController {
@@ -204,6 +252,8 @@ impl Default for MapController {
             press: None,
             last_click: None,
             map_focus: false,
+            tilt_curve: None,
+            user_tilt: false,
         }
     }
 }
@@ -272,6 +322,38 @@ impl MapController {
         self.map_focus
     }
 
+    /// The curve tilt follows zoom along (#133), `None` with no city.
+    pub fn set_tilt_curve(&mut self, curve: Option<TiltCurve>) {
+        self.tilt_curve = curve;
+    }
+
+    /// The curve in force: `None` once the user tilted by hand.
+    #[must_use]
+    pub fn auto_tilt(&self) -> Option<TiltCurve> {
+        self.tilt_curve.filter(|_| !self.user_tilt)
+    }
+
+    /// Whether the user has set the tilt by hand in this run.
+    #[must_use]
+    pub fn user_tilt(&self) -> bool {
+        self.user_tilt
+    }
+
+    /// After a zoom about `at`: the tilt follows the new distance, keeping
+    /// the ground under `at` in place. Not in 2D, where tilt is not drawn.
+    fn follow_zoom(&self, camera: &mut MapCamera, at: DVec2) {
+        if let Some(curve) = self.auto_tilt()
+            && camera.projection == atlas_render::Projection::Perspective
+        {
+            // Eased: one zoom step moves the tilt at most this far toward
+            // the curve, so a view at another tilt (Code's facade, a
+            // history step) does not lurch on the first wheel notch.
+            let want = curve.tilt_for(camera.distance);
+            let step = (want - camera.tilt).clamp(-FOLLOW_STEP, FOLLOW_STEP);
+            tilt_about(camera, at, camera.tilt + step);
+        }
+    }
+
     /// Whether a button gesture (drag or press) is in progress.
     #[must_use]
     pub fn held(&self) -> bool {
@@ -301,7 +383,10 @@ impl MapController {
                     match drag {
                         Drag::Pan => camera.pan_screen(from, to),
                         Drag::Rotate => camera.rotate(d.x * ROTATE_PER_PIXEL),
-                        Drag::Tilt => camera.set_tilt(camera.tilt + d.y * TILT_PER_PIXEL),
+                        Drag::Tilt => {
+                            self.user_tilt |= d.y != 0.0;
+                            camera.set_tilt(camera.tilt + d.y * TILT_PER_PIXEL);
+                        }
                     }
                     out.moved = d != DVec2::ZERO;
                 }
@@ -378,12 +463,24 @@ impl MapController {
                     MapKey::Right => key_pan(camera, Dir::Right),
                     MapKey::Arrow(d) if self.map_focus => out.key = Some(KeyAction::Move(d)),
                     MapKey::Arrow(d) => key_pan(camera, d),
-                    MapKey::ZoomIn => camera.zoom_about(centre, KEY_ZOOM),
-                    MapKey::ZoomOut => camera.zoom_about(centre, 1.0 / KEY_ZOOM),
+                    MapKey::ZoomIn => {
+                        camera.zoom_about(centre, KEY_ZOOM);
+                        self.follow_zoom(camera, centre);
+                    }
+                    MapKey::ZoomOut => {
+                        camera.zoom_about(centre, 1.0 / KEY_ZOOM);
+                        self.follow_zoom(camera, centre);
+                    }
                     MapKey::RotateLeft => camera.rotate(-KEY_ROTATE),
                     MapKey::RotateRight => camera.rotate(KEY_ROTATE),
-                    MapKey::TiltUp => camera.set_tilt(camera.tilt + KEY_TILT),
-                    MapKey::TiltDown => camera.set_tilt(camera.tilt - KEY_TILT),
+                    MapKey::TiltUp => {
+                        self.user_tilt = true;
+                        camera.set_tilt(camera.tilt + KEY_TILT);
+                    }
+                    MapKey::TiltDown => {
+                        self.user_tilt = true;
+                        camera.set_tilt(camera.tilt - KEY_TILT);
+                    }
                     MapKey::Fit => out.fit = true,
                     MapKey::FocusNext => {
                         // Arrows right after Tab, in the same batch, move
@@ -411,6 +508,63 @@ impl MapController {
                 self.press = None;
                 self.shift = false;
                 self.shortcut = false;
+            }
+            MapInput::PanPixels { dx, dy, at } => {
+                let d = DVec2::new(dx, dy);
+                // No map check: a gesture keeps going over a panel while
+                // the surface holds the pointer, as a drag does.
+                if d.is_finite() && d != DVec2::ZERO && at.is_finite() {
+                    camera.pan_screen(at - d, at);
+                    out.moved = true;
+                }
+            }
+            MapInput::PinchPixels { dy, at } => {
+                let scale = (-dy / (PINCH_PIXELS_PER_E * self.scale)).exp();
+                return self.apply(MapInput::Pinch { scale, at }, camera, map, now_ms);
+            }
+            MapInput::Pinch { scale, at } => {
+                if scale.is_finite() && scale > 0.0 && scale != 1.0 && at.is_finite() {
+                    camera.zoom_about(at, 1.0 / scale);
+                    self.follow_zoom(camera, at);
+                    out.moved = true;
+                }
+            }
+            MapInput::Twist { radians, at } => {
+                if radians.is_finite() && radians != 0.0 && at.is_finite() {
+                    // The ground under the fingers stays under them.
+                    let before = camera.ground_point(at);
+                    camera.rotate(-radians);
+                    if let (Some(b), Some(a)) = (before, camera.ground_point(at)) {
+                        camera.target += b - a;
+                    }
+                    out.moved = true;
+                }
+            }
+            MapInput::TiltPixels(dy) => {
+                if dy.is_finite() && dy != 0.0 {
+                    self.user_tilt = true;
+                    camera.set_tilt(camera.tilt + dy * TILT_PER_PIXEL);
+                    out.moved = true;
+                }
+            }
+            MapInput::Tap {
+                fingers,
+                at,
+                double,
+            } => {
+                if !inside(map, at) {
+                    return out;
+                }
+                out.focus = true;
+                // SDD 17.2: a tap selects (or clears on empty ground) and a
+                // double tap zooms into, as a click and a double-click do;
+                // two fingers go up one level, three fit everything.
+                match fingers {
+                    1 => out.click = Some(Click { at, double }),
+                    2 => out.key = Some(KeyAction::Up1),
+                    3 => out.fit = true,
+                    _ => {}
+                }
             }
         }
         out
@@ -442,8 +596,13 @@ impl MapController {
             return false;
         };
         camera.zoom_about(p, ZOOM_PER_LINE.powf(lines));
+        self.follow_zoom(camera, p);
         true
     }
+}
+
+fn inside(map: PxRect, at: DVec2) -> bool {
+    at.is_finite() && map.contains(at.x, at.y)
 }
 
 /// One movement-key step of panning in the screen direction `dir`.
@@ -1002,5 +1161,383 @@ mod tests {
             assert_eq!(a, Applied::default(), "{k:?} with a shortcut held");
         }
         assert!(!ctl.map_focus(), "a Tab with Ctrl or Alt held is no Tab");
+    }
+
+    // Trackpad and touch gestures (#133).
+
+    const CURVE: TiltCurve = TiltCurve {
+        far: 3000.0,
+        near: 30.0,
+    };
+
+    fn spot() -> DVec2 {
+        DVec2::new(500.0, 300.0)
+    }
+
+    #[test]
+    fn pan_pixels_move_the_ground_with_the_fingers() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let from = cam.ground_point(spot() - DVec2::new(30.0, -10.0)).unwrap();
+        let a = feed(
+            &mut ctl,
+            &mut cam,
+            &[MapInput::PanPixels {
+                dx: 30.0,
+                dy: -10.0,
+                at: spot(),
+            }],
+        );
+        assert!(a.moved);
+        assert!((cam.ground_point(spot()).unwrap() - from).length() < 1e-6);
+        // Nothing to move: nothing. Over a panel it keeps panning (the
+        // surface holds the pointer).
+        let before = cam;
+        assert!(
+            feed(
+                &mut ctl,
+                &mut cam,
+                &[MapInput::PanPixels {
+                    dx: 5.0,
+                    dy: 0.0,
+                    at: DVec2::new(10.0, 10.0),
+                }]
+            )
+            .moved
+        );
+        cam = before;
+        for i in [
+            MapInput::PanPixels {
+                dx: 0.0,
+                dy: 0.0,
+                at: spot(),
+            },
+            MapInput::PanPixels {
+                dx: f64::NAN,
+                dy: 0.0,
+                at: spot(),
+            },
+        ] {
+            assert!(!feed(&mut ctl, &mut cam, &[i]).moved, "{i:?}");
+        }
+        assert_eq!(cam, before);
+    }
+
+    #[test]
+    fn pinch_zooms_about_the_fingers() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let d = cam.distance;
+        let g = cam.ground_point(spot()).unwrap();
+        let a = feed(
+            &mut ctl,
+            &mut cam,
+            &[MapInput::Pinch {
+                scale: 2.0,
+                at: spot(),
+            }],
+        );
+        assert!(a.moved);
+        assert!(
+            (cam.distance - d / 2.0).abs() < 1e-9,
+            "spread fingers zoom in"
+        );
+        assert!((cam.ground_point(spot()).unwrap() - g).length() < 1e-6);
+        feed(
+            &mut ctl,
+            &mut cam,
+            &[MapInput::Pinch {
+                scale: 0.5,
+                at: spot(),
+            }],
+        );
+        assert!((cam.distance - d).abs() < 1e-9);
+        for scale in [0.0, -1.0, 1.0, f64::INFINITY] {
+            let a = feed(&mut ctl, &mut cam, &[MapInput::Pinch { scale, at: spot() }]);
+            assert!(!a.moved, "{scale}");
+        }
+    }
+
+    #[test]
+    fn pinch_pixels_zoom_in_when_up_and_scale_with_the_display() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let d = cam.distance;
+        feed(
+            &mut ctl,
+            &mut cam,
+            &[MapInput::PinchPixels {
+                dy: -PINCH_PIXELS_PER_E,
+                at: spot(),
+            }],
+        );
+        assert!((cam.distance - d / std::f64::consts::E).abs() < 1e-6);
+        // At scale 2 the same physical pixels are half the movement.
+        let (mut ctl2, mut cam2) = (MapController::default(), camera());
+        ctl2.set_scale(2.0);
+        feed(
+            &mut ctl2,
+            &mut cam2,
+            &[MapInput::PinchPixels {
+                dy: -2.0 * PINCH_PIXELS_PER_E,
+                at: spot(),
+            }],
+        );
+        assert!((cam2.distance - cam.distance).abs() < 1e-6);
+    }
+
+    #[test]
+    fn twist_turns_the_map_with_the_fingers_about_them() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let (h, g) = (cam.heading, cam.ground_point(spot()).unwrap());
+        let a = feed(
+            &mut ctl,
+            &mut cam,
+            &[MapInput::Twist {
+                radians: 0.3,
+                at: spot(),
+            }],
+        );
+        assert!(a.moved);
+        // The map turns clockwise with the fingers: the camera the other way.
+        let turned = crate::nav::pose::heading_delta(h, cam.heading);
+        assert!((turned + 0.3).abs() < 1e-9, "{turned}");
+        assert!((cam.ground_point(spot()).unwrap() - g).length() < 1e-6);
+        assert!(!ctl.user_tilt(), "a twist is no tilt");
+    }
+
+    #[test]
+    fn tilt_pixels_tilt_like_shift_right_drag_and_count_as_by_hand() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let t = cam.tilt;
+        let a = feed(&mut ctl, &mut cam, &[MapInput::TiltPixels(50.0)]);
+        assert!(a.moved);
+        assert!((cam.tilt - (t + 50.0 * TILT_PER_PIXEL)).abs() < 1e-12);
+        assert!(ctl.user_tilt());
+    }
+
+    #[test]
+    fn taps_select_go_up_and_fit() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let before = cam;
+        let tap = |fingers, double| MapInput::Tap {
+            fingers,
+            at: spot(),
+            double,
+        };
+        let a = feed(&mut ctl, &mut cam, &[tap(1, false)]);
+        assert_eq!(
+            a.click,
+            Some(Click {
+                at: spot(),
+                double: false
+            })
+        );
+        assert!(a.focus && !a.moved);
+        let a = feed(&mut ctl, &mut cam, &[tap(1, true)]);
+        assert_eq!(
+            a.click,
+            Some(Click {
+                at: spot(),
+                double: true
+            })
+        );
+        let a = feed(&mut ctl, &mut cam, &[tap(2, false)]);
+        assert_eq!(a.key, Some(KeyAction::Up1));
+        assert!(a.click.is_none());
+        let a = feed(&mut ctl, &mut cam, &[tap(3, false)]);
+        assert!(a.fit);
+        let a = feed(&mut ctl, &mut cam, &[tap(4, false)]);
+        assert!(!a.fit && a.key.is_none() && a.click.is_none());
+        let outside = MapInput::Tap {
+            fingers: 1,
+            at: DVec2::new(10.0, 10.0),
+            double: false,
+        };
+        assert_eq!(feed(&mut ctl, &mut cam, &[outside]), Applied::default());
+        assert_eq!(cam, before, "taps never move the camera themselves");
+    }
+
+    #[test]
+    fn a_click_during_momentum_scroll_still_selects() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let p = spot();
+        let mut inputs = vec![MapInput::PointerMoved { x: p.x, y: p.y }];
+        for i in 0..5 {
+            inputs.push(MapInput::PanPixels {
+                dx: 0.0,
+                dy: -8.0 / f64::from(i + 1),
+                at: p,
+            });
+        }
+        inputs.push(MapInput::Button {
+            button: Button::Left,
+            pressed: true,
+        });
+        inputs.push(MapInput::PanPixels {
+            dx: 0.0,
+            dy: -0.5,
+            at: p,
+        });
+        inputs.push(MapInput::Button {
+            button: Button::Left,
+            pressed: false,
+        });
+        let a = feed(&mut ctl, &mut cam, &inputs);
+        assert_eq!(
+            a.click,
+            Some(Click {
+                at: p,
+                double: false
+            })
+        );
+    }
+
+    #[test]
+    fn tilt_follows_every_zoom_until_tilted_by_hand() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        ctl.set_tilt_curve(Some(CURVE));
+        let p = spot();
+        let zooms = [
+            MapInput::WheelLines(3.0),
+            MapInput::WheelPixels(-80.0),
+            MapInput::Pinch { scale: 1.5, at: p },
+            MapInput::PinchPixels { dy: 40.0, at: p },
+            MapInput::Key(MapKey::ZoomIn),
+            MapInput::Key(MapKey::ZoomOut),
+        ];
+        feed(
+            &mut ctl,
+            &mut cam,
+            &[MapInput::PointerMoved { x: p.x, y: p.y }],
+        );
+        for z in zooms {
+            let before = cam.tilt;
+            feed(&mut ctl, &mut cam, &[z]);
+            let want = CURVE.tilt_for(cam.distance);
+            // Toward the curve, at most one step per zoom.
+            assert!((cam.tilt - before).abs() <= FOLLOW_STEP + 1e-12, "{z:?}");
+            assert!(
+                (cam.tilt - want).abs() <= (before - want).abs() + 1e-12,
+                "{z:?}"
+            );
+        }
+        // Small steps settle on the curve.
+        for _ in 0..40 {
+            feed(
+                &mut ctl,
+                &mut cam,
+                &[MapInput::Pinch {
+                    scale: 1.0001,
+                    at: p,
+                }],
+            );
+        }
+        assert!((cam.tilt - CURVE.tilt_for(cam.distance)).abs() < 1e-3);
+        // Closer is lower (more tilted away from straight down).
+        let far_tilt = cam.tilt;
+        feed(&mut ctl, &mut cam, &[MapInput::WheelLines(10.0)]);
+        assert!(cam.tilt >= far_tilt);
+        // Any tilt by hand ends it for good.
+        for by_hand in [
+            vec![MapInput::Key(MapKey::TiltUp)],
+            vec![MapInput::Key(MapKey::TiltDown)],
+            vec![MapInput::TiltPixels(-10.0)],
+            vec![
+                MapInput::Modifiers {
+                    shift: true,
+                    shortcut: false,
+                },
+                MapInput::Button {
+                    button: Button::Right,
+                    pressed: true,
+                },
+                MapInput::PointerMoved {
+                    x: p.x,
+                    y: p.y + 20.0,
+                },
+                MapInput::Button {
+                    button: Button::Right,
+                    pressed: false,
+                },
+            ],
+        ] {
+            let mut ctl = MapController::default();
+            let mut cam = camera();
+            ctl.set_tilt_curve(Some(CURVE));
+            let mut inputs = vec![MapInput::PointerMoved { x: p.x, y: p.y }];
+            inputs.extend(by_hand.iter().copied());
+            feed(&mut ctl, &mut cam, &inputs);
+            assert!(ctl.user_tilt() && ctl.auto_tilt().is_none(), "{by_hand:?}");
+            let set = cam.tilt;
+            feed(
+                &mut ctl,
+                &mut cam,
+                &[
+                    MapInput::Modifiers {
+                        shift: false,
+                        shortcut: false,
+                    },
+                    MapInput::PointerMoved { x: p.x, y: p.y },
+                    MapInput::WheelLines(4.0),
+                    MapInput::Pinch { scale: 3.0, at: p },
+                ],
+            );
+            assert_eq!(
+                cam.tilt, set,
+                "{by_hand:?}: tilt stays where the user put it"
+            );
+        }
+    }
+
+    #[test]
+    fn rotate_and_pan_do_not_count_as_tilting() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        ctl.set_tilt_curve(Some(CURVE));
+        let p = spot();
+        feed(
+            &mut ctl,
+            &mut cam,
+            &[
+                MapInput::PointerMoved { x: p.x, y: p.y },
+                MapInput::Button {
+                    button: Button::Right,
+                    pressed: true,
+                },
+                MapInput::PointerMoved {
+                    x: p.x + 40.0,
+                    y: p.y + 40.0,
+                },
+                MapInput::Button {
+                    button: Button::Right,
+                    pressed: false,
+                },
+                MapInput::Key(MapKey::RotateLeft),
+                MapInput::PanPixels {
+                    dx: 10.0,
+                    dy: 10.0,
+                    at: p,
+                },
+            ],
+        );
+        assert!(!ctl.user_tilt());
+        assert_eq!(ctl.auto_tilt(), Some(CURVE));
+    }
+
+    #[test]
+    fn no_tilt_change_in_2d_or_without_a_curve() {
+        let p = spot();
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let t = cam.tilt;
+        feed(
+            &mut ctl,
+            &mut cam,
+            &[
+                MapInput::PointerMoved { x: p.x, y: p.y },
+                MapInput::WheelLines(3.0),
+            ],
+        );
+        assert_eq!(cam.tilt, t, "no city, no curve");
+        ctl.set_tilt_curve(Some(CURVE));
+        cam.projection = atlas_render::Projection::TopDown;
+        feed(&mut ctl, &mut cam, &[MapInput::WheelLines(3.0)]);
+        assert_eq!(cam.tilt, t, "2D draws no tilt");
     }
 }

@@ -13,6 +13,7 @@ import { ApiProbe } from "./ApiProbe";
 import { CodeGuard } from "./code/CodeGuard";
 import { InputSurface } from "./input/InputSurface";
 import { Inspector as InspectorContent } from "./inspector/Inspector";
+import { OpenInEditorKey } from "./editor/OpenInEditorKey";
 import { HoverLine } from "./regions/HoverCard";
 import { Layout } from "./regions/Layout";
 import { Minimap } from "./regions/minimap/Minimap";
@@ -56,6 +57,7 @@ function Inspector({ config }: { config: ShellConfig }) {
   const [noticeOpen, setNoticeOpen] = useState(true);
   return (
     <aside className="inspector" aria-label="Inspector">
+      <OpenInEditorKey />
       {/* What is under the pointer over the map (#131); #128 moves it to
           the docked top bar. */}
       <HoverLine />
@@ -110,6 +112,7 @@ export function App() {
   }
   return (
     <>
+      <OpenInEditorKey />
       <Layout />
       {/* Mounted beside the regions, so a collapsed inspector still answers (#144). */}
       <CodeGuard />

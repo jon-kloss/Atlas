@@ -109,6 +109,18 @@ export const commands = {
 	 * otherwise, and when no close waits. Cancel sends nothing.
 	 */
 	confirmClose: (discard: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("confirm_close", { discard }, options)),
+	/**
+	 * Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless
+	 * `--editor` or `ATLAS_EDITOR` names another. A file opens at line 1, a
+	 * symbol at the first line of its span; `line` and `column` (1-based,
+	 * characters) from the code panel's cursor replace those. The page names
+	 * the node, never a path. Fails with `noRepository` before the first open,
+	 * `notFound` for an id the graph does not have, and `refused` for a module
+	 * or district, a path outside the repository, or a launch that failed (the
+	 * message is one plain sentence for the status area). The launcher is not
+	 * waited on.
+	 */
+	openInEditor: (node: NodeId, line: number | null, column: number | null, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("open_in_editor", { node, line, column }, options)),
 };
 
 /** Built-in Tauri events */

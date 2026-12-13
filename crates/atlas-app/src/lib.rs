@@ -14,6 +14,7 @@
 pub mod api;
 mod args;
 mod bench;
+pub mod editor;
 pub mod files;
 pub mod input;
 mod input_plugin;

@@ -99,6 +99,9 @@ pub struct Options {
     /// The folder to open (`atlas-app <folder>`, SDD 18.7 `atlas [path]`),
     /// as given: [`crate::repo::validate_root`] checks and canonicalises it.
     pub repo: Option<PathBuf>,
+    /// `--editor <id>`: the editor "Open in editor" starts (#146).
+    /// `ATLAS_EDITOR` sets it too; the flag wins. Validated at parse time.
+    pub editor: Option<String>,
 }
 
 /// How the map presents during `--bench input` (#50). `Vsync` is the
@@ -197,6 +200,7 @@ impl Default for Options {
             synthetic_rate: None,
             no_catch_up: false,
             repo: None,
+            editor: None,
         }
     }
 }
@@ -208,7 +212,7 @@ usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
                  [--debug-opaque-page]
                  [--self-test-capture]
                  [--transport invoke|post-message|websocket] [--buildings N]
-                 [--no-surface-thread]
+                 [--no-surface-thread] [--editor <id>]
        atlas-app --bench input --host-label <label> [--out <dir>]
                  [--real-secs N] [--synthetic N] [--buildings N] [--layering ...]
                  [--input-present-mode vsync|no-vsync] [--no-surface-thread]
@@ -244,6 +248,9 @@ usage: atlas-app [<folder>] [--overlay-check] [--layering child|content]
                           panels
   --theme night|blueprint start with this colour theme (default night;
                           ATLAS_THEME sets it too, the flag wins)
+  --editor <id>           the editor \"Open in editor\" starts (default vscode;
+                          ATLAS_EDITOR sets it too, the flag wins; an unknown
+                          id exits 2 and lists the ids)
   --debug-opaque-page     make the page opaque so the self-test fails (testing)
   --self-test-capture     on macOS, capture the window for the self-test even
                           without screen-recording permission (may prompt;
@@ -318,6 +325,13 @@ impl Options {
             }
         }
         let mut options = Self::parse(text)?;
+        // The editor choice is process-wide: the flag, else ATLAS_EDITOR.
+        // Bench runs open no editor, so a stray ATLAS_EDITOR does not stop them.
+        let env = std::env::var(crate::editor::EDITOR_ENV)
+            .ok()
+            .filter(|_| options.bench.is_none());
+        let id = crate::editor::resolve_id(options.editor.as_deref(), env.as_deref())?;
+        crate::editor::set_selected(id);
         if let Some(path) = raw {
             if options.repo.as_deref() != Some(std::path::Path::new(RAW)) {
                 return Err(
@@ -441,6 +455,13 @@ impl Options {
                 }
                 _ if arg.starts_with("--theme=") => {
                     options.theme = Some(crate::theme::parse_theme(&arg["--theme=".len()..])?);
+                }
+                "--editor" => {
+                    let v = value(&mut args, arg)?;
+                    options.editor = Some(crate::editor::check_id(&v)?);
+                }
+                _ if arg.starts_with("--editor=") => {
+                    options.editor = Some(crate::editor::check_id(&arg["--editor=".len()..])?);
                 }
                 "--layering" => {
                     let value = args
@@ -1124,5 +1145,27 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn editor_flag_takes_a_known_row_only() {
+        assert_eq!(
+            Options::parse(["--editor", "zed"])
+                .unwrap()
+                .editor
+                .as_deref(),
+            Some("zed")
+        );
+        assert_eq!(
+            Options::parse(["--editor=Cursor"])
+                .unwrap()
+                .editor
+                .as_deref(),
+            Some("cursor")
+        );
+        let e = Options::parse(["--editor", "notepad"]).unwrap_err();
+        assert!(e.contains("vscode") && e.contains("zed"), "{e}");
+        assert!(Options::parse(["--editor"]).is_err());
+        assert_eq!(Options::parse(["--no-map"]).unwrap().editor, None);
     }
 }

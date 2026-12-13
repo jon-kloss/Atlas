@@ -255,6 +255,7 @@ dependencies = [
  "anyhow",
  "atlas-api",
  "atlas-bench",
+ "atlas-bridge",
  "atlas-core",
  "atlas-git",
  "atlas-graph",
@@ -436,6 +437,13 @@ dependencies = [
  "web-sys",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "atlas-resolve"
+version = "0.0.0"
+dependencies = [
+ "atlas-core",
 ]
 
 [[package]]

@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { EditorState, type ChangeSet } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { api, type NodeRef } from "../api/client.ts";
+import { registerCursorProvider } from "../editor/openInEditor.ts";
 import { setLayout } from "../state/store.ts";
 import { useLayoutState } from "../state/selectors.ts";
 import { DEFAULT_WIDTH, maxWidth } from "../regions/inspectorSize.ts";
@@ -63,7 +64,16 @@ export function CodeTab({ target, session: s = session }: Props) {
       state: EditorState.create({ doc: "", extensions: editorExtensions() }),
     });
     s.attach(view);
+    // Ctrl/Cmd+Enter in the editor opens this file at the cursor (#146).
+    const unregister = registerCursorProvider(() => {
+      const file = s.getSnapshot().active;
+      if (file == null || !view.hasFocus) return null;
+      const head = view.state.selection.main.head;
+      const line = view.state.doc.lineAt(head);
+      return { node: file, line: line.number, column: head - line.from + 1 };
+    });
     return () => {
+      unregister();
       s.detach(view);
       view.destroy();
     };

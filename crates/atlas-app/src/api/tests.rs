@@ -651,6 +651,51 @@ fn file_commands_read_save_and_watch() {
     invoke(&w, "close_file", json!({"node": node})).unwrap();
 }
 
+#[test]
+fn open_in_editor_launches_through_the_state_launcher() {
+    use crate::editor::SharedLauncher;
+    use atlas_bridge::{Launch, RecordingLauncher};
+
+    let (app, _seen) = app(true);
+    let w = webview(&app, "main");
+    let node = atlas_api::NodeId::from(atlas_core::NodeId(7));
+    // No repository yet.
+    let err = invoke(&w, "open_in_editor", json!({"node": node}));
+    assert_eq!(err.unwrap_err()["code"], "noRepository");
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.rs"), "fn a() {}\n").unwrap();
+    let paths: Arc<dyn NodePaths> = Arc::new(crate::files::resolve::tests::FakePaths::new(
+        dir.path(),
+        &[(7, "a.rs")],
+    ));
+    app.manage(paths);
+    let recorder = Arc::new(RecordingLauncher::default());
+    let shared: SharedLauncher = recorder.clone();
+    app.manage(shared);
+
+    invoke(
+        &w,
+        "open_in_editor",
+        json!({"node": node, "line": 4, "column": 2}),
+    )
+    .unwrap();
+    let launched = recorder.launched.lock().unwrap().clone();
+    let [Launch::Url(url)] = launched.as_slice() else {
+        panic!("one URL launch expected: {launched:?}");
+    };
+    assert!(
+        url.starts_with("vscode://file/") && url.ends_with("/a.rs:4:2"),
+        "{url}"
+    );
+
+    // An id the graph does not have starts nothing.
+    let other = atlas_api::NodeId::from(atlas_core::NodeId(8));
+    let err = invoke(&w, "open_in_editor", json!({"node": other})).unwrap_err();
+    assert_eq!(err["code"], "notFound");
+    assert_eq!(recorder.launched.lock().unwrap().len(), 1);
+}
+
 /// The bytes on disk after the editor's exact output is saved through the
 /// real `save_file` command (#144): the cases in
 /// `ui/src/code/save-fixture.json`, whose editor side
