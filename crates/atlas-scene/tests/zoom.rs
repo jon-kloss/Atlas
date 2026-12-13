@@ -352,6 +352,37 @@ fn median_follows_the_distance() {
     }
 }
 
+/// Over empty ground past the city's edge no building is in view: the
+/// median is not a number, so it moves no level (#319: it was 0, and a pan
+/// there dropped the level to Modules).
+#[test]
+fn no_building_in_view_has_no_median() {
+    let (city, scene) = small_scene(5_000, 3);
+    let past = DVec2::new(
+        f64::from(city.extent.0) + 2_000.0,
+        -f64::from(city.extent.1) - 2_000.0,
+    );
+    let view = Cam::new(past, 60.0, 0.0, 0.0).view();
+    let s = select(&scene, &view, Caps::default(), &LodParams::default(), None);
+    assert!(s.cut.is_empty(), "nothing in view");
+    let p = probe(&scene, &view, &s, own_height(&scene));
+    assert!(p.median_building_px.is_nan(), "{p:?}");
+    for level in [ZoomLevel::Files, ZoomLevel::Symbols] {
+        let mut state = ZoomState::new(ZoomLevel::Systems);
+        let huge = ZoomProbe {
+            centre_district_px: 1e9,
+            median_building_px: 1e9,
+            centre_building_px: if level == ZoomLevel::Files { 1.0 } else { 1e9 },
+            centre_facade_px: 1.0,
+            ..p
+        };
+        assert_eq!(state.update(&huge, 0.0, 0.0), level);
+        // The centre building rule may step back to Files; the median rule
+        // never goes past it.
+        assert_eq!(state.update(&p, 1.0, 0.0), ZoomLevel::Files, "{p:?}");
+    }
+}
+
 #[test]
 fn small_projects_open_at_files_or_symbols() {
     for (n, want) in [

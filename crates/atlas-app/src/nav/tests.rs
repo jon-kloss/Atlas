@@ -704,3 +704,31 @@ fn a_later_repository_update_keeps_the_levels_of_the_laid_out_city() {
     s.set_repo(Some(info));
     assert_eq!(s.state().snapshot().repo.clone().unwrap().levels, want);
 }
+
+/// #319: a pan at a fixed distance across the city and 40 cells past its
+/// edges, as a minimap drag does. Where the building nearest the centre is
+/// smaller or farther than the one the level was set on, SDD 4.2 steps
+/// back from Symbols to Files; nothing drops it further. Empty ground with
+/// no building in view (between the fixture's rows, past the edge) holds
+/// the level.
+#[test]
+fn a_pan_never_drops_the_level_past_the_centre_rule() {
+    let mut rig = Rig::new();
+    rig.go(fly_to(120, None));
+    rig.go(NavCommand::JumpToLevel(to_api(ZoomLevel::Symbols)));
+    let distance = rig.camera.distance;
+    assert_eq!(rig.nav.level(&rig.camera.clone(), None), ZoomLevel::Symbols);
+    let mut empty = 0;
+    for row in (-40..=280).step_by(20) {
+        for col in (-40..=440).step_by(20) {
+            let at = [f64::from(col), -f64::from(row)];
+            rig.cmd(NavCommand::PanTo(at)).unwrap();
+            assert_eq!(rig.camera.distance, distance, "a pan keeps the distance");
+            let level = rig.nav.level(&rig.camera.clone(), None);
+            let probe = levels().probe(&rig.camera);
+            empty += usize::from(probe.median_building_px.is_nan());
+            assert!(level >= ZoomLevel::Files, "{at:?}: {level:?} {probe:?}");
+        }
+    }
+    assert!(empty > 0, "some views have no building in them");
+}

@@ -483,7 +483,8 @@ fn building_centre(scene: &SceneData, node: u32, shape: Shape, idx: u32) -> [f64
 ///   in `sel`'s cut, whether drawn individually or inside merged blocks: at
 ///   most [`MEDIAN_SAMPLES`], chosen by a fixed stride, so the cost does not
 ///   grow with the city. Samples outside the frustum are left out unless
-///   all are.
+///   all are. With no building in the cut it is not a number, so the
+///   rule leading out of or into Modules holds the level.
 ///
 /// A view whose centre misses the ground measures 0 for the centre rules.
 #[must_use]
@@ -572,7 +573,10 @@ fn median_building_px(
     }
     let total: u64 = lists.iter().map(|(_, _, r)| u64::from(r.len())).sum();
     if total == 0 {
-        return 0.0;
+        // No building in view (empty ground, past the city's edge): there
+        // is no median, and a measure that is not a number moves nothing
+        // (#319). A 0 here dropped the level on a pan.
+        return f64::NAN;
     }
     let k = total.min(MEDIAN_SAMPLES as u64);
     let mut in_view: Vec<f64> = Vec::with_capacity(k as usize);
