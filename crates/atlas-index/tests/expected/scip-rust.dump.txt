@@ -1,0 +1,45 @@
+atlas-graph-dump 2
+meta repo_id "rust"
+meta schema_version "4"
+meta scip_blake3 "3aaa99dbf1e3d7622c097c77b03677cf88f8f940d36ca57de7d35771719ada35"
+meta scip_documents_used "3"
+meta scip_tool "rust-analyzer 1.97.0 (2d8144b 2026-07-07)"
+node 6f15e63fb37c575a Unit/0 path="" name="fixture-rs" parent=- file=- lines=0-0 lang=Other flags=- hash=-
+node 5e0251488ad33408 File/Config path="Cargo.toml" name="Cargo.toml" parent=6f15e63fb37c575a file=- lines=0-0 lang=Other flags=- hash=b8d6b6a8581ee6b3062fa9407ac7f20b64c6ae0a6f6c20ddbbb203a0f72b516a
+  metrics Loc=5 Bytes=78 TotalLines=6 SymbolCount=0
+node 7821df9c85dadf0a File/Asset path="index.scip" name="index.scip" parent=6f15e63fb37c575a file=- lines=0-0 lang=Other flags=- hash=3aaa99dbf1e3d7622c097c77b03677cf88f8f940d36ca57de7d35771719ada35
+  metrics Loc=0 Bytes=5345 TotalLines=0 SymbolCount=0
+node a6bb62e6e431a727 Module/0 path="src" name="src" parent=6f15e63fb37c575a file=- lines=0-0 lang=Other flags=- hash=-
+node bc7921b3b355dd4f File/Source path="src/lib.rs" name="lib.rs" parent=a6bb62e6e431a727 file=- lines=0-0 lang=Rust flags=- hash=b121faf97e03f95d88b45f618c230ff3b43648247d8ff59f96de1b2c44f1e4ea
+  metrics Loc=3 Bytes=62 TotalLines=4 SymbolCount=0
+node d79b2ae459848150 File/Source path="src/shape.rs" name="shape.rs" parent=a6bb62e6e431a727 file=- lines=0-0 lang=Rust flags=- hash=12cb95c3a6869b57feb35c8a172510091554a22c4a7a14ddcdc416b899cc4da4
+  metrics Loc=11 Bytes=209 TotalLines=13 SymbolCount=4
+node 60c8bbc86e019cad Symbol/Trait path="src/shape.rs" name="Shape" parent=d79b2ae459848150 file=d79b2ae459848150 lines=1-3 lang=Rust flags=EXPORTED hash=-
+node d24f632d9f3773a6 Symbol/Method path="src/shape.rs" name="Shape::area" parent=60c8bbc86e019cad file=d79b2ae459848150 lines=2-2 lang=Rust flags=EXPORTED hash=-
+node 57401b4489850645 Symbol/Struct path="src/shape.rs" name="Circle" parent=d79b2ae459848150 file=d79b2ae459848150 lines=5-7 lang=Rust flags=EXPORTED hash=-
+node 841382b21f2d34eb Symbol/Method path="src/shape.rs" name="<Circle as Shape>::area" parent=57401b4489850645 file=d79b2ae459848150 lines=10-12 lang=Rust flags=- hash=-
+node 3122c352b5703839 File/Source path="src/util.rs" name="util.rs" parent=a6bb62e6e431a727 file=- lines=0-0 lang=Rust flags=- hash=55f20f053704b89b182001126897ecc47fc9ef9027b4b00ce5ff2a906b793d5e
+  metrics Loc=13 Bytes=281 TotalLines=16 SymbolCount=2
+node 2e5e474d3e4b9e51 Symbol/Function path="src/util.rs" name="total" parent=3122c352b5703839 file=3122c352b5703839 lines=9-11 lang=Rust flags=EXPORTED hash=-
+node 7f65d8a27148c943 Symbol/Function path="src/util.rs" name="unit" parent=3122c352b5703839 file=3122c352b5703839 lines=13-16 lang=Rust flags=EXPORTED hash=-
+edge 2e5e474d3e4b9e51 60c8bbc86e019cad UsesType Exact 1
+edge 2e5e474d3e4b9e51 d24f632d9f3773a6 Calls Exact 1
+edge 3122c352b5703839 d79b2ae459848150 Imports Exact 1
+edge 7f65d8a27148c943 57401b4489850645 UsesType Exact 1
+edge 7f65d8a27148c943 841382b21f2d34eb Calls Exact 1
+edge bc7921b3b355dd4f 3122c352b5703839 Imports Exact 1
+edge bc7921b3b355dd4f d79b2ae459848150 Imports Exact 2
+edge d79b2ae459848150 57401b4489850645 UsesType Exact 1
+edge d79b2ae459848150 60c8bbc86e019cad UsesType Exact 1
+edge d79b2ae459848150 60c8bbc86e019cad Inherits Resolved 1
+site 3122c352b5703839 1 3122c352b5703839 Imports d79b2ae459848150
+site 3122c352b5703839 9 2e5e474d3e4b9e51 UsesType 60c8bbc86e019cad
+site 3122c352b5703839 10 2e5e474d3e4b9e51 Calls d24f632d9f3773a6
+site 3122c352b5703839 14 7f65d8a27148c943 UsesType 57401b4489850645
+site 3122c352b5703839 15 7f65d8a27148c943 Calls 841382b21f2d34eb
+site bc7921b3b355dd4f 1 bc7921b3b355dd4f Imports d79b2ae459848150
+site bc7921b3b355dd4f 2 bc7921b3b355dd4f Imports 3122c352b5703839
+site bc7921b3b355dd4f 4 bc7921b3b355dd4f Imports d79b2ae459848150
+site d79b2ae459848150 9 d79b2ae459848150 UsesType 57401b4489850645
+site d79b2ae459848150 9 d79b2ae459848150 UsesType 60c8bbc86e019cad
+site d79b2ae459848150 9 d79b2ae459848150 Inherits 60c8bbc86e019cad

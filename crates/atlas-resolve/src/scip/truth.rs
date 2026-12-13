@@ -259,20 +259,30 @@ fn plain_name(n: &str) -> bool {
 /// shifted line. `text` gives the file text of a document index.
 pub fn check_names<'a>(index: &ScipIndex, text: impl Fn(usize) -> Option<&'a [u8]>) -> NameCheck {
     let mut c = NameCheck::default();
-    for (di, d) in index.docs.iter().enumerate() {
-        let Some(t) = text(di) else { continue };
-        let lines: Vec<&[u8]> = t.split(|&b| b == b'\n').collect();
-        for o in d.occs.iter().filter(|o| o.definition) {
-            let s = index.sym(o.sym);
-            if is_module(s) || !plain_name(&s.name) {
-                continue;
-            }
-            c.checked += 1;
-            let ok = lines
-                .get(o.line as usize - 1)
-                .is_some_and(|l| l.windows(s.name.len()).any(|w| w == s.name.as_bytes()));
-            c.matched += u64::from(ok);
+    for di in 0..index.docs.len() {
+        if let Some(t) = text(di) {
+            let d = check_doc_names(index, di, t);
+            c.checked += d.checked;
+            c.matched += d.matched;
         }
+    }
+    c
+}
+
+/// [`check_names`] for one document `di` with its file text `t`.
+pub fn check_doc_names(index: &ScipIndex, di: usize, t: &[u8]) -> NameCheck {
+    let mut c = NameCheck::default();
+    let lines: Vec<&[u8]> = t.split(|&b| b == b'\n').collect();
+    for o in index.docs[di].occs.iter().filter(|o| o.definition) {
+        let s = index.sym(o.sym);
+        if is_module(s) || !plain_name(&s.name) {
+            continue;
+        }
+        c.checked += 1;
+        let ok = lines
+            .get(o.line as usize - 1)
+            .is_some_and(|l| l.windows(s.name.len()).any(|w| w == s.name.as_bytes()));
+        c.matched += u64::from(ok);
     }
     c
 }

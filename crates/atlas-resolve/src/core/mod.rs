@@ -44,7 +44,7 @@ pub use resolver::{
 pub use stats::{ImportCounts, RefCounts, ResolveStats};
 pub use table::SymbolTable;
 
-use edges::Collector;
+pub(crate) use edges::Collector;
 use fallback::{FileScope, NameMatch};
 
 /// The edge kind a reference kind gives.

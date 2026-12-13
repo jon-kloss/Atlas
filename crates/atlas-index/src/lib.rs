@@ -35,6 +35,7 @@ mod golden;
 mod history;
 mod links;
 mod nodes;
+mod scip_import;
 mod session;
 pub mod text;
 mod update;
@@ -54,5 +55,6 @@ pub use links::{
     LinkEvent, LinkOptions, LinkPass, LinkSummary, clear_links, index_links, no_resolvers,
 };
 pub use nodes::should_parse;
+pub use scip_import::ScipSummary;
 pub use session::{IndexSession, SessionOptions, StopTimes};
 pub use update::{FULL_WALK_PATHS, UpdateStats};
