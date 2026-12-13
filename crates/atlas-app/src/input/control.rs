@@ -6,11 +6,13 @@
 //! one forwarded record into the same [`MapInput`] events a native window
 //! would have produced, so the two paths cannot drift apart.
 
+use glam::DVec2;
+
 use crate::native_input::{Button, Dir, MapInput, MapKey};
 
 use super::message::{
     ALT, BUTTON_BACK, BUTTON_FORWARD, BUTTON_MIDDLE, BUTTON_PRIMARY, BUTTON_SECONDARY, CTRL,
-    InputMessage, Key, Kind, META, REPEAT, SHIFT,
+    InputMessage, Key, Kind, META, REPEAT, SHIFT, WHEEL_PAN, WHEEL_PINCH,
 };
 
 /// `MouseEvent.buttons` bits.
@@ -122,10 +124,49 @@ pub fn map_inputs(msg: &InputMessage) -> Vec<MapInput> {
             if at {
                 out.push(MapInput::PointerMoved { x, y });
             }
-            // The page's dy grows downwards; MapInput's wheel is positive
-            // upwards (zoom in).
-            out.push(MapInput::WheelPixels(-f64::from(msg.dy)));
+            let (dx, dy) = (f64::from(msg.dx), f64::from(msg.dy));
+            let p = DVec2::new(x, y);
+            match msg.button {
+                // A trackpad's two-finger scroll (#133): the content moves
+                // the way a scrolled page does; with Shift, it tilts
+                // (Shift may turn vertical scroll sideways: either axis).
+                WHEEL_PAN if msg.has(SHIFT) => {
+                    let d = if dy == 0.0 { dx } else { dy };
+                    out.push(MapInput::TiltPixels(d));
+                }
+                WHEEL_PAN => out.push(MapInput::PanPixels {
+                    dx: -dx,
+                    dy: -dy,
+                    at: p,
+                }),
+                // Pinch or Ctrl + scroll: up (negative dy) zooms in.
+                WHEEL_PINCH => out.push(MapInput::PinchPixels { dy, at: p }),
+                // A mouse wheel. The page's dy grows downwards; MapInput's
+                // wheel is positive upwards (zoom in).
+                _ => out.push(MapInput::WheelPixels(-dy)),
+            }
         }
+        // Touch gestures (#133): no pointer move, a finger has no hover.
+        Kind::GesturePan if at => out.push(MapInput::PanPixels {
+            dx: f64::from(msg.dx),
+            dy: f64::from(msg.dy),
+            at: DVec2::new(x, y),
+        }),
+        Kind::GesturePinch if at => out.push(MapInput::Pinch {
+            scale: f64::from(msg.value),
+            at: DVec2::new(x, y),
+        }),
+        Kind::GestureTwist if at => out.push(MapInput::Twist {
+            radians: f64::from(msg.value),
+            at: DVec2::new(x, y),
+        }),
+        Kind::GestureTilt => out.push(MapInput::TiltPixels(f64::from(msg.dy))),
+        Kind::Tap if at => out.push(MapInput::Tap {
+            fingers: msg.button,
+            at: DVec2::new(x, y),
+            double: msg.value == 1.0,
+        }),
+        Kind::GesturePan | Kind::GesturePinch | Kind::GestureTwist | Kind::Tap => {}
         Kind::KeyDown => {
             let key = map_key(msg.key).and_then(|k| {
                 key_with_modifiers(
@@ -621,5 +662,139 @@ mod tests {
                 (None, Some(NavKey::Forward)),
             ]
         );
+    }
+
+    // Wheel classes and touch gestures (#133).
+
+    fn wheel(class: u8, flags: u8, dx: f32, dy: f32) -> InputMessage {
+        let mut m = sample(Kind::Wheel, 0);
+        m.button = class;
+        m.flags = flags;
+        m.x = 640.0;
+        m.y = 400.0;
+        m.dx = dx;
+        m.dy = dy;
+        m
+    }
+
+    fn last(msg: &InputMessage) -> MapInput {
+        *map_inputs(msg).last().unwrap()
+    }
+
+    #[test]
+    fn wheel_classes_zoom_pan_tilt_and_pinch() {
+        use crate::input::message::{WHEEL_PAN, WHEEL_PINCH, WHEEL_ZOOM};
+        let at = DVec2::new(640.0, 400.0);
+        assert_eq!(
+            last(&wheel(WHEEL_ZOOM, 0, 0.0, 100.0)),
+            MapInput::WheelPixels(-100.0)
+        );
+        // Scrolling down moves the content up, as a page does.
+        assert_eq!(
+            last(&wheel(WHEEL_PAN, 0, 3.0, 8.0)),
+            MapInput::PanPixels {
+                dx: -3.0,
+                dy: -8.0,
+                at
+            }
+        );
+        assert_eq!(
+            last(&wheel(WHEEL_PAN, SHIFT, 0.0, 8.0)),
+            MapInput::TiltPixels(8.0)
+        );
+        // Shift turned the scroll sideways.
+        assert_eq!(
+            last(&wheel(WHEEL_PAN, SHIFT, 6.0, 0.0)),
+            MapInput::TiltPixels(6.0)
+        );
+        assert_eq!(
+            last(&wheel(WHEEL_PINCH, CTRL, 0.0, -4.0)),
+            MapInput::PinchPixels { dy: -4.0, at }
+        );
+        // An unknown class zooms like a mouse wheel.
+        assert_eq!(last(&wheel(7, 0, 0.0, 10.0)), MapInput::WheelPixels(-10.0));
+    }
+
+    #[test]
+    fn gesture_records_become_map_inputs_without_a_pointer_move() {
+        let at = DVec2::new(640.0, 400.0);
+        let rec = |kind, button, dx, dy, value| {
+            let mut m = sample(kind, 0);
+            m.button = button;
+            m.x = 640.0;
+            m.y = 400.0;
+            m.dx = dx;
+            m.dy = dy;
+            m.value = value;
+            m
+        };
+        let cases = [
+            (
+                rec(Kind::GesturePan, BUTTON_NONE, 5.0, -2.0, 0.0),
+                MapInput::PanPixels {
+                    dx: 5.0,
+                    dy: -2.0,
+                    at,
+                },
+            ),
+            (
+                rec(Kind::GesturePinch, BUTTON_NONE, 0.0, 0.0, 1.25),
+                MapInput::Pinch { scale: 1.25, at },
+            ),
+            (
+                rec(Kind::GestureTwist, BUTTON_NONE, 0.0, 0.0, -0.5),
+                MapInput::Twist { radians: -0.5, at },
+            ),
+            (
+                rec(Kind::GestureTilt, BUTTON_NONE, 0.0, 12.0, 0.0),
+                MapInput::TiltPixels(12.0),
+            ),
+            (
+                rec(Kind::Tap, 2, 0.0, 0.0, 0.0),
+                MapInput::Tap {
+                    fingers: 2,
+                    at,
+                    double: false,
+                },
+            ),
+            (
+                rec(Kind::Tap, 1, 0.0, 0.0, 1.0),
+                MapInput::Tap {
+                    fingers: 1,
+                    at,
+                    double: true,
+                },
+            ),
+        ];
+        for (msg, want) in cases {
+            let got = map_inputs(&msg);
+            // Modifiers, then the gesture: a finger has no hover.
+            assert_eq!(got.len(), 2, "{:?}", msg.kind);
+            assert_eq!(got[1], want, "{:?}", msg.kind);
+        }
+        // Without a place, a placed gesture does nothing.
+        let mut m = rec(Kind::Tap, 1, 0.0, 0.0, 0.0);
+        m.x = f32::NAN;
+        assert_eq!(map_inputs(&m).len(), 1);
+    }
+
+    #[test]
+    fn a_touch_sequence_drives_the_controller() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let d = cam.distance;
+        let mut pinch = sample(Kind::GesturePinch, 0);
+        pinch.x = 640.0;
+        pinch.y = 400.0;
+        pinch.value = 2.0;
+        assert!(apply(&mut ctl, &mut cam, &pinch));
+        assert!((cam.distance - d / 2.0).abs() < 1e-9);
+        let mut tap = sample(Kind::Tap, 1);
+        tap.button = 3;
+        tap.x = 640.0;
+        tap.y = 400.0;
+        let fit = map_inputs(&tap)
+            .into_iter()
+            .any(|i| ctl.apply(i, &mut cam, FULL, 0.0).fit);
+        assert!(fit, "three fingers fit everything");
     }
 }

@@ -1,5 +1,5 @@
-//! Select and hover with the pointer in the render loop (#131), and the
-//! map's keys (#132): the clicks, side buttons and keys the input
+//! Select and hover with the pointer in the render loop (#131), the map's
+//! tilt that follows zoom (#133), and the map's keys (#132): the clicks, side buttons and keys the input
 //! controller recognised, the hover pick, the
 //! pick answers into the session, and the session's selection and hover
 //! into the renderer's highlight. Nothing here waits: picks are answered
@@ -91,6 +91,7 @@ impl MainThreadState {
     pub(super) fn pointer_frame(&mut self) -> bool {
         let now = self.now_ms();
         let mut changed = false;
+        self.tilt_frame();
         changed |= self.key_frame(now);
         if self.pointer.hover_camera != Some(self.camera) {
             self.pointer.hover_camera = Some(self.camera);
@@ -144,6 +145,16 @@ impl MainThreadState {
         self.controller
             .set_map_focus(self.session.focused().is_some());
         changed
+    }
+
+    /// Tilt follows zoom (#133): the controller and navigation get the
+    /// curve for the city and view in force (computed again only when they
+    /// change), and navigation drops it once the user tilted by hand.
+    fn tilt_frame(&mut self) {
+        let curve = self.with_nav(|s, ctx| s.nav_mut().tilt_curve(ctx.camera, ctx.view));
+        self.controller.set_tilt_curve(curve);
+        let auto = self.controller.auto_tilt();
+        self.session.nav_mut().set_auto_tilt(auto);
     }
 
     /// Where the pointer hovers this frame, in the controller's pixels.
