@@ -40,13 +40,18 @@ impl Totals {
     }
 
     fn shares(&self) -> Vec<LanguageShare> {
-        let mut out: Vec<(u64, u32, String)> = self
-            .langs
-            .iter()
-            .map(|&(l, files, lines)| {
-                (lines, files, language_name(l).unwrap_or("Other").to_owned())
-            })
-            .collect();
+        // Every language with no display name is one row, "Other".
+        let mut out: Vec<(u64, u32, String)> = Vec::new();
+        for &(l, files, lines) in &self.langs {
+            let name = language_name(l).unwrap_or("Other");
+            match out.iter_mut().find(|r| r.2 == name) {
+                Some(r) => {
+                    r.0 += lines;
+                    r.1 += files;
+                }
+                None => out.push((lines, files, name.to_owned())),
+            }
+        }
         // Most lines first, then most files, then name: a stable order.
         out.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
         out.into_iter()
@@ -66,6 +71,7 @@ pub struct Aggregates {
     by_container: HashMap<Ix, Totals>,
     repo: Totals,
     units: u32,
+    /// Files per kind, in the order of `FileKind::ALL`.
     kinds: [u32; atlas_core::FileKind::ALL.len()],
 }
 
@@ -96,7 +102,9 @@ impl Aggregates {
                     let lines = file_lines(g, ix);
                     let lang = g.lang(ix);
                     let kind = file_kind_of(g, ix);
-                    a.kinds[kind.value() as usize] += 1;
+                    if let Some(i) = atlas_core::FileKind::ALL.iter().position(|k| *k == kind) {
+                        a.kinds[i] += 1;
+                    }
                     a.repo.files += 1;
                     a.repo.lines += lines;
                     // Up the parents, bounded against a corrupt cycle.
@@ -199,14 +207,14 @@ pub fn container_overview(
 
 /// The facts about the whole repository (SDD 11.1 "Shape").
 #[must_use]
-pub fn repo_overview(g: &Graph, agg: &Aggregates, name: String) -> Overview {
-    let _ = g;
+pub fn repo_overview(agg: &Aggregates, name: String) -> Overview {
     let kinds = atlas_core::FileKind::ALL
         .iter()
-        .filter(|k| agg.kinds[k.value() as usize] > 0)
-        .map(|&k| KindCount {
+        .zip(agg.kinds)
+        .filter(|(_, n)| *n > 0)
+        .map(|(&k, files)| KindCount {
             kind: FileKind::from(k),
-            files: agg.kinds[k.value() as usize],
+            files,
         })
         .collect();
     Overview::Repo(RepoOverview {

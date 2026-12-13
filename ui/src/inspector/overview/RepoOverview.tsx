@@ -35,7 +35,7 @@ export function RepoOverview() {
       });
   }, [ready, name, changed.generation]);
 
-  if (!ready || data == null) return null;
+  if (!ready || data == null || data.name !== name) return null;
   const o = data.shape;
   return (
     <div className="inspector-content" data-testid="repo-overview">

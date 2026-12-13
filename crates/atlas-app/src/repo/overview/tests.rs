@@ -425,6 +425,16 @@ mod containers_tests {
     }
 
     #[test]
+    fn languages_without_a_name_are_one_other_row() {
+        let g = graph();
+        let Overview::Region(r) = over(&g, 1) else {
+            panic!()
+        };
+        let others = r.languages.iter().filter(|l| l.name == "Other").count();
+        assert_eq!(others, 1);
+    }
+
+    #[test]
     fn region_lists_units_and_repo_shape_counts_everything() {
         let g = graph();
         let Overview::Region(r) = over(&g, 1) else {
@@ -435,7 +445,7 @@ mod containers_tests {
             r.units.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(),
             ["app", "lib"]
         );
-        let Overview::Repo(o) = repo_overview(&g, &Aggregates::build(&g), "demo".into()) else {
+        let Overview::Repo(o) = repo_overview(&Aggregates::build(&g), "demo".into()) else {
             panic!()
         };
         assert_eq!(

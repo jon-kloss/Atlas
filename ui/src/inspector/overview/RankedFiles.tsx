@@ -53,6 +53,8 @@ export function RankedFiles({ container, limit, title }: Props) {
   const [scrollTop, setScrollTop] = useState(0);
   const latest = useRef(createLatest());
   const key = `${container}/${lens}`;
+  // A new container or lens starts at the top, as the list element does.
+  useEffect(() => setScrollTop(0), [key]);
 
   useEffect(() => {
     const ticket = latest.current.begin();
@@ -76,7 +78,6 @@ export function RankedFiles({ container, limit, title }: Props) {
 
   // Rows for another container or lens are never shown as if they were these.
   const shown = state?.key === key ? state.frame : null;
-  const stale = state != null && shown == null;
   const all = shown ? rankedRowsOf(shown) : [];
   const rows = limit != null ? all.slice(0, limit) : all;
   const unit = shown?.meta.valueUnit ?? "";
@@ -88,7 +89,7 @@ export function RankedFiles({ container, limit, title }: Props) {
       {lens === "structure" && <p className="quiet">{t.rankedStructureNote}</p>}
       {failed && <p className="quiet">{t.rankedFailed}</p>}
       {shown != null && rows.length === 0 && <p className="quiet">{t.rankedNone}</p>}
-      {shown == null && !failed && !stale && <p className="quiet">{t.loading}</p>}
+      {shown == null && !failed && <p className="quiet">{t.loading}</p>}
       {rows.length > 0 && (rows.length <= PLAIN_LIMIT ? (
         <div className="symbol-list" role="list" data-testid="ranked-list">
           {rows.map((r) => (
@@ -96,7 +97,7 @@ export function RankedFiles({ container, limit, title }: Props) {
           ))}
         </div>
       ) : (
-        <Windowed rows={rows} unit={unit} scrollTop={scrollTop} onScroll={setScrollTop} />
+        <Windowed key={key} rows={rows} unit={unit} scrollTop={scrollTop} onScroll={setScrollTop} />
       ))}
       {rows.length > 0 && total > rows.length && (
         <p className="quiet">{t.rankedPartial(formatCount(rows.length), formatCount(total))}</p>

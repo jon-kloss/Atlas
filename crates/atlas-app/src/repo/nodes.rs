@@ -117,11 +117,7 @@ impl RepoNodes {
     /// The facts about the whole repository (#139).
     #[must_use]
     pub fn repo_overview(&self) -> Overview {
-        super::overview::containers::repo_overview(
-            &self.graph,
-            self.aggregates(),
-            super::repo_name(&self.root),
-        )
+        super::overview::containers::repo_overview(self.aggregates(), super::repo_name(&self.root))
     }
 
     /// The files below a container, ranked for a lens (#139), and how many

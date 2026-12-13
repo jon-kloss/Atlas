@@ -133,7 +133,6 @@ export const inspectorStrings = {
   kindRegion: "Region",
   shapeTitle: "Shape",
   shapeLabel: "Shape of the repository",
-  rowName: "Name",
   rowFiles: "Files",
   rowLinesTotal: "Lines of code",
   rowUnits: "Districts",
@@ -164,7 +163,6 @@ export const inspectorStrings = {
   rankedFailed: "Could not load the files.",
   rankedPartial: (shown: string, total: string) => `Showing the first ${shown} of ${total}`,
   rankedStructureNote: "The Structure lens has no height: files are in path order.",
-  repoNotReady: "Open a repository to see its shape.",
   fileLink: (name: string) => `Select file ${name}`,
   parentLink: (name: string) => `Select ${name}`,
 } as const;
