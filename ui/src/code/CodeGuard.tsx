@@ -1,9 +1,10 @@
-// The code panel's link to Rust's events (#144), mounted wherever the
-// inspector is, whether or not the Code tab is showing: changes on disk to
+// The code panel's link to Rust's events (#144), mounted once at the root
+// of the page that holds the inspector, collapsed or not, whatever is
+// selected: changes on disk to
 // open files, the window's close requests and Rust's list of unsaved files.
 // It also asks the panel's questions (close a tab, close the window).
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { Prompt } from "../components/Prompt.tsx";
 import { atlasStore, type AtlasStore } from "../state/store.ts";
 import { useCloseRequest, useDiskChange, useUnsaved } from "../state/selectors.ts";
@@ -22,21 +23,14 @@ export function CodeGuard({ session: s = codeSession, store = atlasStore }: Prop
     void s.onDiskChange(disk);
   }, [disk, s]);
 
-  // Only requests made after this page started: an older one was answered.
+  // The session remembers the requests it saw, so a remount loses none.
   const closeRequest = useCloseRequest(store);
-  const seenClose = useRef<number | null>(null);
+  const unsaved = useUnsaved(store);
   useEffect(() => {
-    if (seenClose.current == null) {
-      seenClose.current = closeRequest;
-      return;
-    }
-    if (closeRequest === seenClose.current) return;
-    seenClose.current = closeRequest;
-    s.onCloseRequested();
-  }, [closeRequest, s]);
+    s.observeCloseRequest(closeRequest, store.getState().mirror?.unsaved ?? []);
+  }, [closeRequest, s, store]);
 
   // After a reload of the page Rust may list files this page has no edits for.
-  const unsaved = useUnsaved(store);
   useEffect(() => {
     s.reconcileUnsaved(unsaved);
   }, [unsaved, s]);

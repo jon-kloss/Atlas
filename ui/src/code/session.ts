@@ -128,7 +128,15 @@ const EMPTY: CodeSnapshot = {
 
 type SessionApi = Pick<
   Api,
-  "openFile" | "readFile" | "closeFile" | "highlightFile" | "highlightText" | "saveFile" | "setUnsaved" | "confirmClose"
+  | "openFile"
+  | "readFile"
+  | "statFile"
+  | "closeFile"
+  | "highlightFile"
+  | "highlightText"
+  | "saveFile"
+  | "setUnsaved"
+  | "confirmClose"
 >;
 
 /** What `save` came to. */
@@ -150,6 +158,10 @@ export class CodeSession {
   private diskGeneration = 0;
   /** The user typed since the active file was shown: Tab indents from then on. */
   private typed = false;
+  /** `setUnsaved` calls, in order; awaited before the window is let close. */
+  private unsavedSync: Promise<void> = Promise.resolve();
+  /** The last `closeRequest` counter seen; `null` before the first. */
+  private closeSeen: number | null = null;
 
   constructor(
     private readonly api: SessionApi,
@@ -283,8 +295,16 @@ export class CodeSession {
     entry.dirty = dirty;
     if (dirty && entry.note?.kind === "saved") entry.note = null;
     this.snap = { ...this.snap, tabs: this.snap.tabs.map((t) => (t.node === entry.node ? { ...t, dirty } : t)) };
-    void this.api.setUnsaved(entry.node, dirty).catch((e: unknown) => console.error("atlas: could not mark unsaved", e));
+    this.syncUnsaved(entry.node, dirty);
     this.set({});
+  }
+
+  /** Tells Rust, in order. A failed mark is tried once more, then logged. */
+  private syncUnsaved(node: string, unsaved: boolean): void {
+    const send = () => this.api.setUnsaved(node, unsaved);
+    this.unsavedSync = this.unsavedSync
+      .then(() => send().catch(() => send()))
+      .catch((e: unknown) => console.error("atlas: could not mark unsaved", e));
   }
 
   /**
@@ -448,7 +468,7 @@ export class CodeSession {
   private release(node: string): void {
     const entry = this.entries.get(node);
     if (entry?.timer != null) clearTimeout(entry.timer);
-    if (entry?.dirty) void this.api.setUnsaved(node, false).catch(() => undefined);
+    if (entry?.dirty) this.syncUnsaved(node, false);
     if (entry && this.shownEntry === entry) this.shownEntry = null;
     this.entries.delete(node);
     void this.api.closeFile(node).catch(() => undefined);
@@ -555,7 +575,33 @@ export class CodeSession {
   /** A change on disk to an open file (Rust's `fileChangedOnDisk`). */
   async onDiskChange(change: DiskChange): Promise<void> {
     if (change.generation <= this.diskGeneration || change.node == null) return;
+    // Changes in between were folded into this one (several in one render,
+    // or while nothing listened): check every other open file on disk.
+    const skipped = change.generation > this.diskGeneration + 1;
     this.diskGeneration = change.generation;
+    if (skipped) void this.recheck(change.node);
+    await this.onFileChange(change);
+  }
+
+  /** Compares each open file but `except` with the disk and acts on any change. */
+  private async recheck(except: string): Promise<void> {
+    for (const entry of [...this.entries.values()]) {
+      if (entry.node === except || !entry.meta.hasText || entry.deleted) continue;
+      let diskHash: string | null;
+      try {
+        diskHash = (await this.api.statFile(entry.node)).diskHash;
+      } catch (e) {
+        const code = (e as { error?: { code?: string } }).error?.code;
+        if (code !== "notFound") continue;
+        diskHash = null;
+      }
+      if (diskHash === entry.diskHash) continue;
+      await this.onFileChange({ generation: this.diskGeneration, node: entry.node, diskHash, deleted: diskHash == null });
+    }
+  }
+
+  private async onFileChange(change: DiskChange): Promise<void> {
+    if (change.node == null) return;
     const entry = this.entries.get(change.node);
     if (!entry || !entry.meta.hasText) return;
     if (!change.deleted && change.diskHash != null && change.diskHash === entry.diskHash) return;
@@ -595,17 +641,17 @@ export class CodeSession {
    * Replaces the document with the text on disk in one transaction, so one
    * undo brings the user's text back. Keeps the scroll position.
    */
-  async reload(node: string, note: "reloaded" | null = null): Promise<void> {
+  async reload(node: string, note: "reloaded" | null = null): Promise<boolean> {
     const entry = this.entries.get(node);
-    if (!entry) return;
+    if (!entry) return false;
     let frame: FileFrame;
     try {
       frame = await this.api.readFile(node);
     } catch (e) {
       console.error("atlas: could not read the file", e);
-      return;
+      return false;
     }
-    if (this.entries.get(node) !== entry || frame.text == null) return;
+    if (this.entries.get(node) !== entry || frame.text == null) return false;
     entry.meta = frame.meta;
     entry.diskHash = frame.meta.diskHash;
     entry.deleted = false;
@@ -623,7 +669,7 @@ export class CodeSession {
       this.setDirty(entry, false);
     } else {
       const state = this.current(entry) ?? this.stateOf(entry);
-      if (!state) return;
+      if (!state) return false;
       const tr = state.update({
         changes: { from: 0, to: state.doc.length, insert: frame.text },
         userEvent: "reload",
@@ -647,6 +693,7 @@ export class CodeSession {
     if (this.snap.active === node) this.snap = { ...this.snap, meta: entry.meta };
     this.set({});
     if (!entry.noHighlight) this.scheduleHighlight(entry);
+    return true;
   }
 
   /**
@@ -679,11 +726,12 @@ export class CodeSession {
    * Edits made in the compare view, applied to the file's own state as one
    * transaction, so the tab keeps one undo history.
    */
-  applyCompareEdits(node: string, changes: import("@codemirror/state").ChangeSet): void {
+  applyCompareEdits(node: string, base: string, changes: import("@codemirror/state").ChangeSet): void {
     const entry = this.entries.get(node);
     if (!entry || changes.empty) return;
     const state = this.current(entry);
-    if (!state || changes.length !== state.doc.length) return;
+    // Only onto the text Compare started from: after a Reload they are dropped.
+    if (!state || changes.length !== state.doc.length || state.doc.toString() !== base) return;
     const tr = state.update({ changes, userEvent: "input.compare" });
     if (this.isShown(entry) && this.view) {
       this.view.dispatch(tr);
@@ -720,10 +768,25 @@ export class CodeSession {
    * edits the user is asked; with none (Rust's list was stale) the window
    * may close.
    */
+  /**
+   * Rust's `closeRequest` counter. The first value seen is the baseline
+   * (a request this page answered before a reload), unless Rust still lists
+   * unsaved files, when the request may still wait: ask.
+   */
+  observeCloseRequest(n: number, rustUnsaved: readonly string[]): void {
+    const first = this.closeSeen == null;
+    if (!first && n <= (this.closeSeen ?? 0)) return;
+    this.closeSeen = n;
+    if (first && (n === 0 || rustUnsaved.length === 0)) return;
+    this.onCloseRequested();
+  }
+
   onCloseRequested(): void {
     const unsaved = this.unsaved();
     if (unsaved.length === 0) {
-      void this.api.confirmClose(false).catch((e: unknown) => console.error("atlas: could not close", e));
+      void this.unsavedSync
+        .then(() => this.api.confirmClose(false))
+        .catch((e: unknown) => console.error("atlas: could not close", e));
       return;
     }
     this.set({ prompt: { kind: "closeWindow", names: unsaved.map((t) => t.name) } });
@@ -745,6 +808,8 @@ export class CodeSession {
           return;
         }
       }
+      // Rust must hear every cleared flag before the answer.
+      await this.unsavedSync;
       await this.api.confirmClose(false);
     } catch (e) {
       console.error("atlas: could not close the window", e);
@@ -758,7 +823,7 @@ export class CodeSession {
   reconcileUnsaved(listed: readonly string[]): void {
     for (const node of listed) {
       if (this.entries.get(node)?.dirty) continue;
-      void this.api.setUnsaved(node, false).catch(() => undefined);
+      this.syncUnsaved(node, false);
     }
   }
 

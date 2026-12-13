@@ -362,3 +362,73 @@ test("opening a 21st file never closes an unsaved tab", async () => {
   expect(tabs).toContain(MAIN.id);
   expect(tabs).not.toContain(files[0].id);
 });
+
+// Review fixes.
+
+test("changes on disk folded into one event still reach every open file", async () => {
+  const { backend, session } = await setup();
+  await act(async () => session.show(LIB));
+  // Two changes in one go: the guard sees only the last.
+  await act(async () => {
+    backend.simulateDiskChange(MAIN.id, "main changed\n");
+    backend.simulateDiskChange(LIB.id, "lib changed\n");
+  });
+  await tick(40);
+  expect(session.textOf(LIB.id)).toBe("lib changed\n");
+  expect(session.textOf(MAIN.id)).toBe("main changed\n");
+});
+
+test("a close request made while the guard was away is still asked when it mounts", async () => {
+  const backend = createMockBackend("inspector");
+  const api = createApi(backend);
+  held.api = api;
+  const store: AtlasStore = createAtlasStore();
+  const snapshot = await api.subscribe((envelope) => {
+    const mirror = store.getState().mirror;
+    if (mirror) store.setState({ mirror: applyEvent(mirror, envelope) });
+  });
+  store.setState({ mirror: snapshot, connection: "live" });
+  const session = new CodeSession(api, undefined, 5);
+  const first = render(
+    <div data-panel>
+      <CodeTab target={null} session={session} />
+      <CodeGuard session={session} store={store} />
+    </div>,
+  );
+  await act(async () => session.show(MAIN));
+  const view = EditorView.findFromDOM(document.querySelector(".code-editor > .cm-editor") as HTMLElement)!;
+  act(() => view.dispatch({ changes: { from: 0, insert: "x" }, userEvent: "input.type" }));
+  await tick();
+  first.unmount();
+  await act(async () => void backend.simulateCloseRequest());
+  await tick();
+  render(<CodeGuard session={session} store={store} />);
+  await tick();
+  expect(screen.getByRole("alertdialog").textContent).toContain("Save changes before closing Atlas?");
+});
+
+test("edits made in Compare are dropped by a Reload and kept when the Reload fails", async () => {
+  const { api, backend, session, type } = await setup();
+  await type("mine ");
+  await act(async () => backend.simulateDiskChange(MAIN.id, "theirs\n"));
+  await tick(20);
+  const base = session.activeText()!;
+  const { ChangeSet } = await import("@codemirror/state");
+  const edit = ChangeSet.of({ from: 0, insert: "more " }, base.length);
+  // Reload fails: the text is unchanged, the edits come back.
+  const inner = api.readFile;
+  api.readFile = async () => {
+    throw new Error("disk gone");
+  };
+  const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  expect(await session.reload(MAIN.id)).toBe(false);
+  err.mockRestore();
+  act(() => session.applyCompareEdits(MAIN.id, base, edit));
+  expect(session.activeText()).toBe(`more ${base}`);
+  // Reload works: edits made against the old text are dropped.
+  api.readFile = inner;
+  const base2 = session.activeText()!;
+  await act(async () => void (await session.reload(MAIN.id)));
+  act(() => session.applyCompareEdits(MAIN.id, base2, ChangeSet.of({ from: 0, insert: "z" }, base2.length)));
+  expect(session.activeText()).toBe("theirs\n");
+});

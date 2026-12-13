@@ -166,9 +166,9 @@ export function createMockBackend(
     simulateDiskChange: files.simulateDiskChange,
     highlightText: files.highlightText,
     async setUnsaved(node, unsaved) {
-      requireRepo();
       // As Rust: clearing always works.
-      if (unsaved && !scenario.nodes.some((n) => n.id === node && n.kind === "file")) {
+      if (unsaved) requireRepo();
+      if (unsaved && scenario.nodes.some((n) => n.id === node && n.kind !== "file")) {
         throw new ApiFailure({ code: "notFound", message: `mock: no file ${node}` });
       }
       const now = current().unsaved;

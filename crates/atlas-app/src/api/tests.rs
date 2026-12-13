@@ -789,13 +789,8 @@ fn close_handshake_through_the_commands() {
     // Nothing unsaved: the window closes at once.
     assert!(on_main(|s| s.request_close()));
     invoke(&w, "set_unsaved", json!({"node": node, "unsaved": true})).unwrap();
-    let err = invoke(
-        &w,
-        "set_unsaved",
-        json!({"node": "00000000000000ff", "unsaved": true}),
-    )
-    .unwrap_err();
-    assert_eq!(err["code"], "notFound");
+    // A malformed id is refused.
+    assert!(invoke(&w, "set_unsaved", json!({"node": "xyz", "unsaved": true})).is_err());
     // A stray answer is refused.
     assert_eq!(
         invoke(&w, "confirm_close", json!({"discard": true})).unwrap_err()["code"],

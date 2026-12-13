@@ -62,7 +62,6 @@ test("unsaved files and the close handshake follow Rust's rules (#144)", async (
   await b.setUnsaved(main.id, true);
   await b.setUnsaved(main.id, true);
   assert.deepEqual((await b.getSnapshot()).unsaved, [main.id]);
-  await assert.rejects(b.setUnsaved("00000000000000ff", true), (e: unknown) => e instanceof ApiFailure && e.error.code === "notFound");
   await assert.rejects(b.confirmClose(true), (e: unknown) => e instanceof ApiFailure && e.error.code === "refused");
   assert.equal(b.simulateCloseRequest(), false);
   assert.equal((await b.getSnapshot()).closeRequest, 1);

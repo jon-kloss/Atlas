@@ -94,16 +94,9 @@ export function CodeTab({ target, session: s = session }: Props) {
     }
   };
 
-  // Edits made in Compare go back to the tab, unless the user reloaded.
-  const dropCompareEdits = useRef(false);
-  const closeCompare = (node: string) => (changes: ChangeSet) => {
-    if (!dropCompareEdits.current) s.applyCompareEdits(node, changes);
-    dropCompareEdits.current = false;
-  };
-  const reload = (node: string) => {
-    dropCompareEdits.current = snap.comparing;
-    void s.reload(node);
-  };
+  // Edits made in Compare go back to the tab, unless a Reload replaced its text.
+  const closeCompare = (node: string, base: string) => (changes: ChangeSet) => s.applyCompareEdits(node, base, changes);
+  const reload = (node: string) => void s.reload(node);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key.toLowerCase() !== "s" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
@@ -182,7 +175,7 @@ export function CodeTab({ target, session: s = session }: Props) {
       )}
       {noText && meta && <BinaryInfo meta={meta} />}
       {comparing && file?.conflict?.diskText != null && active != null && (
-        <CompareView disk={file.conflict.diskText} mine={s.activeText() ?? ""} onClose={closeCompare(active)} />
+        <CompareBox session={s} node={active} disk={file.conflict.diskText} onClose={closeCompare} />
       )}
       <div
         ref={host}
@@ -193,6 +186,17 @@ export function CodeTab({ target, session: s = session }: Props) {
       />
     </div>
   );
+}
+
+/** The compare view, with the user's text as it was when Compare opened. */
+function CompareBox(p: {
+  session: CodeSession;
+  node: string;
+  disk: string;
+  onClose: (node: string, base: string) => (changes: ChangeSet) => void;
+}) {
+  const [base] = useState(() => p.session.activeText() ?? "");
+  return <CompareView disk={p.disk} mine={base} onClose={p.onClose(p.node, base)} />;
 }
 
 function noteText(note: FileNote): string {

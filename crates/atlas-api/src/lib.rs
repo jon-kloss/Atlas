@@ -401,9 +401,10 @@ pub trait Backend: Send + Sync {
     // The code panel's unsaved edits (#144).
 
     /// Marks the file `node` as having unsaved edits in the code panel, or
-    /// not. Marking fails with `notFound` for a node that is not a file of
-    /// the open repository, `noRepository` when none is open, and `refused`
-    /// past [`MAX_UNSAVED`] files; clearing always succeeds.
+    /// not. Marking fails with `notFound` for a node of another kind,
+    /// `noRepository` when none is open, and `refused` past
+    /// [`MAX_UNSAVED`] files; an id the index no longer has (a file deleted
+    /// on disk) is accepted. Clearing always succeeds.
     fn set_unsaved(&self, node: NodeId, unsaved: bool) -> Result<(), ApiError>;
     /// The page's answer to `closeRequested`: the window closes when
     /// `discard` is set or no file has unsaved edits any more; otherwise

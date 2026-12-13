@@ -10,6 +10,7 @@
 
 import { useEffect, useLayoutEffect, useState } from "react";
 import { ApiProbe } from "./ApiProbe";
+import { CodeGuard } from "./code/CodeGuard";
 import { InputSurface } from "./input/InputSurface";
 import { Inspector as InspectorContent } from "./inspector/Inspector";
 import { HoverLine } from "./regions/HoverCard";
@@ -87,7 +88,15 @@ export function App() {
     return <div className="selftest-patch" aria-hidden="true" />;
   }
   if (config.layout === "docked") {
-    return config.region === "rail" ? <Rail /> : <Inspector config={config} />;
+    // The code panel's events and prompts live with the inspector (#144).
+    return config.region === "rail" ? (
+      <Rail />
+    ) : (
+      <>
+        <Inspector config={config} />
+        <CodeGuard />
+      </>
+    );
   }
   // `--overlay-check` and `--bench shell-frame` measure the M0 page: the
   // two sample panels over the input surface, nothing else (#127).
@@ -102,6 +111,8 @@ export function App() {
   return (
     <>
       <Layout />
+      {/* Mounted beside the regions, so a collapsed inspector still answers (#144). */}
+      <CodeGuard />
       {/* A plain browser with ?mock=...: show that the mock backend answers. */}
       {!inShell() && new URLSearchParams(window.location.search).has("mock") && <ApiProbe />}
     </>

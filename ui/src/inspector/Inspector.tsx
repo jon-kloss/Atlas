@@ -9,7 +9,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { NodeRef } from "../api/client.ts";
 import { AUTO_OPEN_AT_CODE_LEVEL } from "../code/constants.ts";
-import { CodeGuard } from "../code/CodeGuard.tsx";
 import { CodeTab } from "../code/CodeTab.tsx";
 import { useLocation, useSelection } from "../state/selectors.ts";
 import { codeStrings, inspectorStrings as t } from "../strings.ts";
@@ -47,15 +46,13 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
     setAtLevel({ node, selectionId: selectionId.current });
     setTab("code");
   }, [location.level, location.symbol, location.file]);
-  // The code panel's prompts and events work with nothing selected too.
-  if (selection == null) return <CodeGuard />;
+  if (selection == null) return null;
   const codeTarget =
     atLevel && atLevel.selectionId === selection.id ? atLevel.node : readable(selection) ? selection : null;
   // Old content stays until the new answer is in; it is marked stale.
   const stale = shown != null && shown.id !== selection.id;
   return (
     <div className="inspector-content" data-testid="inspector-content">
-      <CodeGuard />
       <Header node={selection} actions={actions} />
       <Tabs tabs={TABS} active={tab} onSelect={setTab} idPrefix={prefix} />
       <div

@@ -494,12 +494,8 @@ fn close_with_unsaved_edits_waits_for_the_page() {
     assert!(s.request_close());
     call(&mut s, &h, unsaved(3, true)).unwrap();
     call(&mut s, &h, unsaved(1, true)).unwrap();
-    // Unknown nodes are refused.
-    assert_eq!(
-        call(&mut s, &h, unsaved(500, true)).unwrap_err().code,
-        ErrorCode::NotFound
-    );
-    // Clearing a node the repository does not know is not an error.
+    // An id the index no longer has (deleted on disk) is kept, and cleared.
+    call(&mut s, &h, unsaved(500, true)).unwrap();
     call(&mut s, &h, unsaved(500, false)).unwrap();
     hub.flush();
     assert_eq!(hub.snapshot().unwrap().unsaved, [id(1), id(3)]);

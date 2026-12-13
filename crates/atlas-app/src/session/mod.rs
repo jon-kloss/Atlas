@@ -528,10 +528,19 @@ impl Session {
                 None
             }
             SessionCommand::SetUnsaved { node, unsaved } => {
-                // Clearing always works, even for a file the repository no
-                // longer has (deleted on disk while its tab had edits).
-                if unsaved && self.lookup.node(&node)?.kind != atlas_api::NodeKind::File {
-                    return Err(ApiError::new(ErrorCode::NotFound, "not a file"));
+                // Clearing always works. Marking needs a repository and
+                // refuses other kinds of node; an id the index no longer
+                // has (deleted on disk, a tab with edits) is kept, so the
+                // window still asks before it closes.
+                if unsaved {
+                    node.parse()?;
+                    match self.lookup.node(&node) {
+                        Ok(n) if n.kind != atlas_api::NodeKind::File => {
+                            return Err(ApiError::new(ErrorCode::NotFound, "not a file"));
+                        }
+                        Err(e) if e.code != ErrorCode::NotFound => return Err(e),
+                        _ => {}
+                    }
                 }
                 let list = close::with_unsaved(&self.state.snapshot().unsaved, node, unsaved)?;
                 self.state.set_unsaved(list)

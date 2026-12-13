@@ -407,8 +407,8 @@ pub async fn history_forward<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiErr
 
 /// Marks a file as having unsaved edits in the code panel, or not (#144).
 /// The list arrives as an `unsavedChanged` event. Marking fails with
-/// `notFound` for a node that is not a file of the open repository and
-/// `refused` past 20 files; clearing always succeeds.
+/// `notFound` for a node of another kind and `refused` past 20 files; an id
+/// the index no longer has is accepted. Clearing always succeeds.
 #[tauri::command]
 pub async fn set_unsaved<R: Runtime>(
     app: AppHandle<R>,
