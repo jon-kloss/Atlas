@@ -69,7 +69,13 @@ function Panel({ mode }: { mode: "full" | "compact" }) {
     try {
       await api.openRecent(entry.id);
     } catch (e: unknown) {
-      const gone = e instanceof ApiFailure && e.error.code === "refused";
+      // `refused` also means "an open is already under way": only a folder
+      // the fresh list shows as missing is reported as gone.
+      let gone = false;
+      if (e instanceof ApiFailure && e.error.code === "refused") {
+        const fresh = await api.listRecent().catch(() => null);
+        gone = fresh?.find((r) => r.id === entry.id)?.exists === false;
+      }
       setFailure(gone ? t.gone : t.openFailed);
       await reload();
     }

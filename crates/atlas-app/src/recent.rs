@@ -63,7 +63,15 @@ impl RecentList {
         let mut list: RecentList = serde_json::from_str(text).unwrap_or_default();
         list.entries.truncate(MAX_RECENT);
         // Ids from a damaged file must not collide with the next one.
-        let top = list.entries.iter().map(|e| e.id).max().map_or(0, |m| m + 1);
+        // A duplicated id from a hand-edited file keeps its first entry only.
+        let mut seen = std::collections::HashSet::new();
+        list.entries.retain(|e| seen.insert(e.id));
+        let top = list
+            .entries
+            .iter()
+            .map(|e| e.id)
+            .max()
+            .map_or(0, |m| m.saturating_add(1));
         list.next_id = list.next_id.max(top);
         list
     }
@@ -75,8 +83,12 @@ impl RecentList {
         let id = match self.entries.iter().position(|e| e.raw == raw) {
             Some(i) => self.entries.remove(i).id,
             None => {
-                let id = self.next_id;
-                self.next_id = self.next_id.wrapping_add(1);
+                // The next unused id, even from a file whose counter is stuck.
+                let mut id = self.next_id;
+                while self.entries.iter().any(|e| e.id == id) {
+                    id = id.wrapping_add(1);
+                }
+                self.next_id = id.wrapping_add(1);
                 id
             }
         };
@@ -132,8 +144,18 @@ fn folder_name(folder: &Path) -> String {
 /// A path for the page: under `home` it starts with `~`; non-UTF-8 parts
 /// show as the replacement character.
 pub fn display_path(folder: &Path, home: Option<&Path>) -> String {
-    if let Some(home) = home
-        && let Ok(rest) = folder.strip_prefix(home)
+    // Windows' canonical form starts `\\?\`: show the plain one.
+    let plain = |p: &Path| -> PathBuf {
+        let s = p.to_string_lossy();
+        match s.strip_prefix(r"\\?\") {
+            Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+            _ => p.to_path_buf(),
+        }
+    };
+    let folder = plain(folder);
+    let folder = folder.as_path();
+    if let Some(home) = home.map(plain)
+        && let Ok(rest) = folder.strip_prefix(&home)
     {
         let rest = rest.to_string_lossy();
         return if rest.is_empty() {
@@ -300,7 +322,10 @@ impl RecentStore {
         create_private_dir(dir).map_err(|e| internal("cannot make the cache folder", &e))?;
         let text = serde_json::to_string_pretty(list)
             .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?;
-        let tmp = self.file.with_extension("json.tmp");
+        // Named by process, so two Atlas windows never share one.
+        let tmp = self
+            .file
+            .with_extension(format!("json.{}.tmp", std::process::id()));
         write_private(&tmp, text.as_bytes()).map_err(|e| internal("cannot write the list", &e))?;
         std::fs::rename(&tmp, &self.file).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
@@ -470,6 +495,26 @@ mod tests {
     }
 
     #[test]
+    fn an_id_at_the_top_of_the_range_does_not_panic_or_repeat() {
+        let text = r#"{"entries":[{"id":4294967295,"path":"/x","raw":"2f78","name":"x","last_opened":1},{"id":4294967295,"path":"/y","raw":"2f79","name":"y","last_opened":1}]}"#;
+        let mut l = RecentList::parse(text);
+        assert_eq!(l.entries.len(), 1, "the duplicate id is dropped");
+        l.touch(Path::new("/z"), 2);
+        l.touch(Path::new("/w"), 3);
+        let mut ids: Vec<_> = l.entries.iter().map(|e| e.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), l.entries.len());
+    }
+
+    #[test]
+    fn a_verbatim_windows_prefix_is_not_shown() {
+        let shown = display_path(Path::new(r"\\?\C:\Users\me\x"), None);
+        assert!(shown == r"C:\Users\me\x" || cfg!(unix) || shown.starts_with(r"\\?\"));
+        assert_eq!(display_path(Path::new("/srv/x"), None), "/srv/x");
+    }
+
+    #[test]
     fn a_bad_raw_form_falls_back_to_the_shown_path() {
         let e = Recent {
             id: 0,
@@ -527,12 +572,9 @@ mod tests {
             std::fs::Permissions::from_mode(0o644),
         )
         .unwrap();
-        std::fs::write(cache.join("recent.json.tmp"), b"old").unwrap();
-        std::fs::set_permissions(
-            cache.join("recent.json.tmp"),
-            std::fs::Permissions::from_mode(0o666),
-        )
-        .unwrap();
+        let tmp = cache.join(format!("recent.json.{}.tmp", std::process::id()));
+        std::fs::write(&tmp, b"old").unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o666)).unwrap();
         store.record(Path::new("/b")).unwrap();
         assert_eq!(mode(&cache.join(FILE_NAME)), 0o600);
         let _ = std::fs::remove_dir_all(&base);

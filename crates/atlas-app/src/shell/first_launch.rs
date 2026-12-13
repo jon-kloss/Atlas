@@ -17,6 +17,8 @@ use crate::recent::RecentStore;
 pub(super) fn is_empty_start(options: &Options) -> bool {
     options.repo.is_none()
         && !options.overlay_check
+        && !options.self_test_capture
+        && !options.debug_opaque_page
         && options.bench.is_none()
         && options.buildings.is_none()
 }
