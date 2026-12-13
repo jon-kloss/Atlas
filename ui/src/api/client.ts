@@ -11,6 +11,7 @@ import type {
   MapMode,
   NavTarget,
   NodeId,
+  Overview,
   SaveOutcome,
   Snapshot,
   Theme,
@@ -24,6 +25,7 @@ import { inShell } from "../shell.ts";
 
 export type {
   ApiError,
+  Badge,
   ApiEvent,
   CameraSummary,
   ChangedFiles,
@@ -31,10 +33,13 @@ export type {
   Encoding,
   Envelope,
   ErrorCode,
+  FileKind,
   FileMeta,
+  FileOverview,
   IndexError,
   IndexState,
   LensId,
+  LensValue,
   LineEnding,
   LiveUpdates,
   Location,
@@ -43,10 +48,13 @@ export type {
   NavTarget,
   NodeId,
   NodeRef,
+  Overview,
   ReadOnlyReason,
   RepoInfo,
   SaveOutcome,
   Snapshot,
+  SymbolOverview,
+  SymbolRow,
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
@@ -106,6 +114,10 @@ export interface Api {
    * count. Binary, never JSON: the list can be long.
    */
   listParseProblems(): Promise<NodeListFrame>;
+  /** The inspector's overview of a file or symbol (#138). */
+  getOverview(node: NodeId): Promise<Overview>;
+  /** All symbols of a file as a node list (#138); see `symbolRowsOf`. */
+  listSymbols(file: NodeId): Promise<NodeListFrame>;
   readFile(node: NodeId): Promise<FileFrame>;
   openFile(node: NodeId): Promise<FileFrame>;
   closeFile(node: NodeId): Promise<void>;
@@ -142,6 +154,8 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
     listParseProblems: async () => (await backend).listParseProblems(),
+    getOverview: async (node) => (await backend).getOverview(node),
+    listSymbols: async (file) => (await backend).listSymbols(file),
     flyTo: async (target) => (await backend).flyTo(target),
     jumpToLevel: async (level) => (await backend).jumpToLevel(level),
     goUp: async () => (await backend).goUp(),
@@ -181,6 +195,8 @@ export const api: Api = createApi({
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
   listParseProblems: async () => (await backend()).listParseProblems(),
+  getOverview: async (node) => (await backend()).getOverview(node),
+  listSymbols: async (file) => (await backend()).listSymbols(file),
   flyTo: async (target) => (await backend()).flyTo(target),
   jumpToLevel: async (level) => (await backend()).jumpToLevel(level),
   goUp: async () => (await backend()).goUp(),

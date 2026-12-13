@@ -90,6 +90,12 @@ export const commands = {
 	 * file that is not open does nothing.
 	 */
 	closeFile: (node: NodeId, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("close_file", { node }, options)),
+	/**
+	 * The overview of a file or symbol for the inspector (#138), from the
+	 * graph in memory. `noRepository` before the first open, `notFound` for
+	 * another kind of node or while the index is not ready.
+	 */
+	getOverview: (node: NodeId, options?: InvokeOptions) => typedError<Overview, ApiError>(__TAURI_INVOKE("get_overview", { node }, options)),
 };
 
 /** Built-in Tauri events */
@@ -165,6 +171,17 @@ export type ApiEvent =
  *  started with `--show-frame-rate` (#136). `None` clears it.
  */
 { type: "frameStats"; fps?: number | null };
+
+/**  A note about how much Atlas could read of a file (SDD 17.3, 21). */
+export type Badge = 
+/**  The parser recovered from syntax errors. */
+"parseProblem" | 
+/**  No grammar for the language: the file is a building, with no floors. */
+"structureOnly" | 
+/**  Over 50,000 lines. */
+"veryLarge" | 
+/**  Listed but not parsed, for example over the size limit. */
+"notParsedTooLarge";
 
 /**  Metadata of a `Bytes` frame. */
 export type BytesMeta = {
@@ -263,6 +280,9 @@ export type ErrorCode =
 /**  A fault in Atlas itself. */
 "internal";
 
+/**  Kind of file (SDD 4.1), which also names the building's shape. */
+export type FileKind = "source" | "test" | "data" | "config" | "asset" | "doc" | "generated" | "vendored";
+
 /**
  *  Metadata of a `File` frame (#142). The payload is the editor text as
  *  UTF-8 (see [`crate::file`]); empty for a binary file and for a file too
@@ -296,6 +316,30 @@ export type FileMeta = {
 	 *  the next save.
 	 */
 	diskHash: string,
+};
+
+export type FileOverview = {
+	node: NodeRef,
+	kindOfFile: FileKind,
+	/**  Display name of the language; `None` when Atlas has none for it. */
+	language?: string | null,
+	/**
+	 *  Non-blank, non-comment lines (SDD 4.1). `None` for an asset or a
+	 *  file Atlas did not count.
+	 */
+	lines?: number | null,
+	/**  Size on disk in bytes, when the index recorded it. */
+	bytes?: number | null,
+	/**
+	 *  Side of the file's plot in cells, from its size bucket (SDD 4.3).
+	 *  The plot on the map can differ while the file is between buckets.
+	 */
+	plotCells: number,
+	badges: Badge[],
+	lensValues: LensValue[],
+	/**  At most [`INLINE_SYMBOLS`] rows. */
+	symbols: SymbolRow[],
+	symbolsTotal: number,
 };
 
 /**  What Atlas found when it looked for Git history. */
@@ -353,6 +397,16 @@ export type IndexState = {
  *  and M3.
  */
 export type LensId = "structure" | "size";
+
+/**
+ *  What the active lens reads from this file. In M1 the Structure lens has
+ *  no value (height is flat) and the Size lens reads lines of code, or
+ *  bytes for an asset.
+ */
+export type LensValue = {
+	lens: LensId,
+	value: number | null,
+};
 
 /**  The line endings of a file. */
 export type LineEnding = "lf" | "crLf" | "cr" | 
@@ -441,6 +495,13 @@ export type NodeRef = {
 	/**  Repository-relative path, when the node has one. */
 	path?: string | null,
 };
+
+/**  The overview of a selection, tagged by `kind`. */
+export type Overview = {
+	kind: "file",
+} & FileOverview | {
+	kind: "symbol",
+} & SymbolOverview;
 
 /**  Why a file opens read-only. */
 export type ReadOnlyReason = 
@@ -549,6 +610,42 @@ export type SpansMeta = {
 	skipped?: string | null,
 	/**  Names of the classes, indexed by a row's `class` byte. */
 	classNames: string[],
+};
+
+export type SymbolOverview = {
+	node: NodeRef,
+	/**  As [`SymbolRow::subkind`]. */
+	subkind: string,
+	/**
+	 *  The source text of the definition up to its body, whitespace
+	 *  collapsed, at most [`SIGNATURE_MAX_CHARS`] characters; `None` when
+	 *  the file cannot be read or no longer matches the index.
+	 */
+	signature?: string | null,
+	file: NodeRef,
+	/**  The containing class or similar, if any. */
+	parent?: NodeRef | null,
+	startLine: number,
+	endLine: number,
+};
+
+/**
+ *  One symbol of a file, in source order. Methods follow their class with
+ *  `depth` one deeper.
+ */
+export type SymbolRow = {
+	id: NodeId,
+	/**  Repository text. */
+	name: string,
+	/**
+	 *  The kind of symbol: `function`, `method`, `class`, `struct`,
+	 *  `trait`, `interface`, `enum`, `constant` or `type`.
+	 */
+	subkind: string,
+	startLine: number,
+	endLine: number,
+	/**  0 for a top-level symbol; at most 15. */
+	depth: number,
 };
 
 /**  The colour theme of the map and panels. */

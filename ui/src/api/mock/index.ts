@@ -9,6 +9,7 @@ import type { ApiEvent, CameraSummary, Envelope, Location, NodeRef, Snapshot, Zo
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
 import { INDEXING, SMALL_MODULE, SMALL_UNIT, problemNode, problemNodeOf, scenarios, type Scenario } from "./fixture.ts";
+import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 
 export { scenarios };
@@ -26,6 +27,9 @@ interface Place {
   camera: CameraSummary;
   selection: Snapshot["selection"];
 }
+
+/** The kinds of symbol in the order of the code in a symbol row's `flags`. */
+const SYMBOL_KINDS = ["function", "method", "class", "struct", "trait", "interface", "enum", "constant", "type"];
 
 const refused = (message: string) => new ApiFailure({ code: "refused", message: `mock: ${message}` });
 
@@ -104,6 +108,31 @@ export function createMockBackend(
         return { id: n.id, kind: n.kind, flags: 1, value: 0, name: n.path ?? n.name };
       });
       return { meta: { total: count, valueUnit: "" }, rows };
+    },
+    async getOverview(node) {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
+      const o = mockOverview(scenario.nodes.find((n) => n.id === node) ?? problemNodeOf(node));
+      if (!o) throw new ApiFailure({ code: "notFound", message: `mock: no overview for ${node}` });
+      return structuredClone(o);
+    },
+    async listSymbols(file) {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
+      const rows = mockSymbols(file);
+      if (!rows) throw new ApiFailure({ code: "notFound", message: `mock: no file ${file}` });
+      return {
+        meta: { total: rows.length, valueUnit: "line" },
+        rows: rows.map((r) => ({
+          id: r.id,
+          kind: "symbol" as const,
+          flags: Math.min(r.depth, 15) | (SYMBOL_KINDS.indexOf(r.subkind) << 4),
+          value: r.startLine,
+          name: r.name,
+        })),
+      };
     },
     readFile: files.readFile,
     openFile: files.openFile,

@@ -54,6 +54,7 @@ pub const API_COMMANDS: &[&str] = &[
     "history_forward",
     "stat_file",
     "close_file",
+    "get_overview",
 ];
 
 /// The tauri-specta builder holding every API command, for the invoke
@@ -82,6 +83,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             history_forward::<R>,
             files::stat_file::<R>,
             files::close_file::<R>,
+            get_overview::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
@@ -89,6 +91,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
         .typ::<atlas_api::frame::SpansMeta>()
         .typ::<atlas_api::frame::FileMeta>()
         .typ::<atlas_api::SaveOutcome>()
+        .typ::<atlas_api::overview::SymbolRow>()
         .typ::<atlas_api::NodeId>()
         .typ::<atlas_api::NodeKind>()
         .error_handling(ErrorHandlingMode::Result)
@@ -387,6 +390,19 @@ pub async fn history_back<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError>
 #[tauri::command]
 pub async fn history_forward<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
     on_backend(&app, |b| b.history_forward()).await
+}
+
+/// The overview of a file or symbol for the inspector (#138), from the
+/// graph in memory. `noRepository` before the first open, `notFound` for
+/// another kind of node or while the index is not ready.
+#[tauri::command]
+pub async fn get_overview<R: Runtime>(
+    app: AppHandle<R>,
+    node: NodeId,
+) -> Result<atlas_api::overview::Overview, ApiError> {
+    let id = node.parse()?;
+    let paths = node_paths(&app)?;
+    blocking(move || paths.overview(id)).await
 }
 
 /// Starts the hub with the default session state, the one

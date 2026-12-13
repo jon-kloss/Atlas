@@ -55,6 +55,14 @@ export const debugEchoFrame = (bytes: Uint8Array, mediaType = "application/octet
 export const listParseProblems = () =>
   call("list_parse_problems", undefined, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
 
+/**
+ * Every symbol of the file `file` names, in source order, as a `nodeList`
+ * frame (#138). Row `flags`: depth in the low four bits, kind of symbol in
+ * the high four; `value` is the start line.
+ */
+export const listSymbols = (file: NodeId) =>
+  call("list_symbols", { file }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
+
 /** Debug builds only: a `nodeList` frame of `count` made-up rows. */
 export const debugNodeListFrame = (count: number) =>
   call("debug_node_list_frame", { count }, undefined, decodeNodeList) as Promise<Result<NodeListFrame>>;
