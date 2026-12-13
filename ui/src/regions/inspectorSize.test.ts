@@ -121,3 +121,12 @@ test("layout.css: the container takes no pointer events and each region does", (
   assert.match(rule(".region"), /pointer-events:\s*auto/);
   assert.doesNotMatch(css, /backdrop-filter\s*:/);
 });
+
+test("a docked drag measures from where it started", async () => {
+  const { widthFromDrag } = await import("./inspectorSize.ts");
+  // 60 px to the left of the start: 60 px wider.
+  assert.equal(widthFromDrag(420, 1000, 940, 3200), 480);
+  assert.equal(widthFromDrag(420, 1000, 1200, 3200), 320, "never under the minimum");
+  assert.equal(widthFromDrag(420, 1000, -5000, 3200), 1600, "never over the maximum");
+  assert.equal(widthFromDrag(Number.NaN, 1000, 1000, 3200), 420);
+});

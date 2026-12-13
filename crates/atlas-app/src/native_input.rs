@@ -70,6 +70,9 @@ pub enum MapKey {
     Back,
     /// Alt+Right: forward through the view history.
     Forward,
+    /// Ctrl+Enter or Cmd+Enter: open the selection in the editor (#146).
+    /// Acts although Ctrl or Cmd is held; decoded from native keys only.
+    OpenInEditor,
 }
 
 impl MapKey {
@@ -86,6 +89,7 @@ impl MapKey {
                 | Self::Toggle2d
                 | Self::Back
                 | Self::Forward
+                | Self::OpenInEditor
         )
     }
 }
@@ -106,6 +110,8 @@ pub enum KeyAction {
     Clear,
     /// Switch between 3D and 2D (`2`).
     Toggle2d,
+    /// Open the selection in the editor (Ctrl+Enter or Cmd+Enter, #146).
+    OpenInEditor,
 }
 
 /// One input event, in physical pixels relative to the window's client area.
@@ -452,6 +458,7 @@ impl MapController {
             // History keys come decoded from Alt+arrow: Alt is held.
             MapInput::Key(MapKey::Back) => out.nav = Some(NavKey::Back),
             MapInput::Key(MapKey::Forward) => out.nav = Some(NavKey::Forward),
+            MapInput::Key(MapKey::OpenInEditor) => out.key = Some(KeyAction::OpenInEditor),
             MapInput::Key(_) if self.shortcut => {}
             MapInput::Key(key) => {
                 let (cx, cy) = map.centre();
@@ -495,7 +502,7 @@ impl MapController {
                     MapKey::Select => out.key = Some(KeyAction::Select),
                     MapKey::Up1 => out.key = Some(KeyAction::Up1),
                     MapKey::Toggle2d => out.key = Some(KeyAction::Toggle2d),
-                    MapKey::Back | MapKey::Forward => {}
+                    MapKey::Back | MapKey::Forward | MapKey::OpenInEditor => {}
                 }
                 out.moved = out.key.is_none() && key != MapKey::Fit;
             }
@@ -853,6 +860,26 @@ mod tests {
             ],
         );
         assert_ne!(cam, before);
+    }
+
+    #[test]
+    fn open_in_editor_acts_with_its_modifier_held() {
+        let (mut ctl, mut cam) = (MapController::default(), camera());
+        let before = cam;
+        let a = feed(
+            &mut ctl,
+            &mut cam,
+            &[
+                MapInput::Modifiers {
+                    shift: false,
+                    shortcut: true,
+                },
+                MapInput::Key(MapKey::OpenInEditor),
+            ],
+        );
+        assert_eq!(a.key, Some(KeyAction::OpenInEditor));
+        assert!(!a.moved && !a.fit);
+        assert_eq!(cam, before);
     }
 
     #[test]

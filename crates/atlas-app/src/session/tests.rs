@@ -418,6 +418,16 @@ fn generate_fixture() -> Fixture {
         }),
     )
     .unwrap();
+    s.set_docked_layout(true);
+    call(
+        &mut s,
+        &h,
+        SessionCommand::SetDockedSizes {
+            left: Some(352),
+            right: Some(0),
+        },
+    )
+    .unwrap();
     call(&mut s, &h, SessionCommand::SetLens(LensId::Structure)).unwrap();
     call(&mut s, &h, SessionCommand::ClearSelection).unwrap();
     call(&mut s, &h, SessionCommand::Select(id(43))).unwrap();
