@@ -32,6 +32,11 @@ export const commands = {
 	clearSelection: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("clear_selection", undefined, options)),
 	/** Sets the lens. */
 	setLens: (lens: LensId, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_lens", { lens }, options)),
+	/**
+	 * The lenses the map offers, each with what its colour and height mean
+	 * and, once the index is ready, the real range or the unit names.
+	 */
+	listLenses: (options?: InvokeOptions) => typedError<LensInfo[], ApiError>(__TAURI_INVOKE("list_lenses", undefined, options)),
 	/** Switches between the 3D map and the flat 2D plan. */
 	setMode: (mode: MapMode, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_mode", { mode }, options)),
 	/** Sets the colour theme. */
@@ -45,22 +50,6 @@ export const commands = {
 	 * open has started; `repoChanged` and `indexChanged` events follow.
 	 */
 	openRepository: (path: string, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("open_repository", { path }, options)),
-	/**
-	 * The recent repositories, newest first, at most 10. A folder that is
-	 * gone has `exists` false. Empty when the app has no cache folder.
-	 */
-	listRecent: (options?: InvokeOptions) => typedError<RecentEntry[], ApiError>(__TAURI_INVOKE("list_recent", undefined, options)),
-	/**
-	 * Opens the recent repository `id` as `open_repository` does, and puts it
-	 * first in the list. `notFound` for an id the list does not hold,
-	 * `refused` for a folder that is gone.
-	 */
-	openRecent: (id: number, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("open_recent", { id }, options)),
-	/**
-	 * Takes the recent repository `id` off the list. Its index stays in the
-	 * cache. `notFound` for an id the list does not hold.
-	 */
-	forgetRecent: (id: number, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("forget_recent", { id }, options)),
 	/**
 	 * Indexes the open repository again from scratch; the map keeps the last
 	 * good index until the new one is ready. Fails with `noRepository` when
@@ -112,6 +101,19 @@ export const commands = {
 	 * another kind of node or while the index is not ready.
 	 */
 	getOverview: (node: NodeId, options?: InvokeOptions) => typedError<Overview, ApiError>(__TAURI_INVOKE("get_overview", { node }, options)),
+	/**
+	 * Marks a file as having unsaved edits in the code panel, or not (#144).
+	 * The list arrives as an `unsavedChanged` event. Marking fails with
+	 * `notFound` for a node of another kind and `refused` past 20 files; an id
+	 * the index no longer has is accepted. Clearing always succeeds.
+	 */
+	setUnsaved: (node: NodeId, unsaved: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_unsaved", { node, unsaved }, options)),
+	/**
+	 * The answer to a `closeRequested` event (#144): closes the window when
+	 * `discard` is set or no file has unsaved edits any more; `refused`
+	 * otherwise, and when no close waits. Cancel sends nothing.
+	 */
+	confirmClose: (discard: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("confirm_close", { discard }, options)),
 	/**
 	 * Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless
 	 * `--editor` or `ATLAS_EDITOR` names another. A file opens at line 1, a
@@ -204,8 +206,13 @@ export type ApiEvent =
  *  started with `--show-frame-rate` (#136). `None` clears it.
  */
 { type: "frameStats"; fps?: number | null } | 
-/**  A drag entered or left the window, or a drop was refused (#137). */
-{ type: "dropChanged"; drop: DropState };
+/**  The files with unsaved edits in the code panel changed (#144). */
+{ type: "unsavedChanged"; unsaved: NodeId[] } | 
+/**
+ *  The window was asked to close while files had unsaved edits and
+ *  stays open until the page answers with `confirm_close` (#144).
+ */
+{ type: "closeRequested"; closeRequest: number };
 
 /**  A note about how much Atlas could read of a file (SDD 17.3, 21). */
 export type Badge = 
@@ -276,28 +283,6 @@ export type DiskChange = {
 	diskHash?: string | null,
 	/**  The file was deleted (or moved where Atlas does not follow). */
 	deleted: boolean,
-};
-
-/**  Why a drop opened nothing (#137). */
-export type DropNotice = 
-/**  More than one thing was dropped. */
-"several" | 
-/**  Not a folder or a file Atlas can open the folder of. */
-"notAFolder" | 
-/**  The folder could not be read. */
-"unreadable";
-
-/**
- *  What the drop target shows (#137, SDD 17.3). The page never receives a
- *  path: Rust takes the dropped folder itself.
- */
-export type DropState = {
-	/**  Something is being dragged over the window: highlight the target. */
-	hover: boolean,
-	/**  Why the last drop opened nothing; `None` until one was refused. */
-	notice?: DropNotice | null,
-	/**  Counts refused drops, so the same notice twice is two values. */
-	noticeCount: number,
 };
 
 /**  How the bytes on disk are encoded. */
@@ -450,10 +435,45 @@ export type IndexState = {
 };
 
 /**
+ *  One category of a categorical scale: a unit. Its colour is the
+ *  category colour of its position in the list (SDD 4.4), so entry `i` has
+ *  the colour of unit `i`. The name is repository text.
+ */
+export type LegendEntry = {
+	name: string,
+};
+
+/**
  *  A lens: what the map's colour shows. M1 has two; others arrive in M2
  *  and M3.
  */
 export type LensId = "structure" | "size";
+
+/**  A lens as the legend and the lens panel describe it. */
+export type LensInfo = {
+	id: LensId,
+	name: string,
+	/**  One sentence: what colour means. */
+	colourMeans: string,
+	/**  One sentence: what height means. */
+	heightMeans: string,
+	/**  A caveat to show under the legend, when the lens has one. */
+	note?: string | null,
+	scale: LensScale,
+};
+
+/**  How a lens colours the map. */
+export type LensScale = 
+/**
+ *  One colour per unit. `entries` holds at most
+ *  [`MAX_LEGEND_ENTRIES`] units, in unit order; `more` counts the units
+ *  after them.
+ */
+{ kind: "categorical"; entries: LegendEntry[]; more: number } | 
+/**  A ramp from the smallest to the largest real value, in `unit`. */
+{ kind: "sequential"; min: number | null; max: number | null; unit: string } | 
+/**  No values yet: no repository is open, or it is still being indexed. */
+{ kind: "none" };
 
 /**
  *  What the active lens reads from this file. In M1 the Structure lens has
@@ -596,21 +616,6 @@ export type ReadOnlyReason =
 /**  The file system does not let Atlas write it. */
 "notWritable";
 
-/**
- *  One remembered repository (#137). The page refers to it by `id`: no
- *  path string goes back to Rust.
- */
-export type RecentEntry = {
-	/**  Stable for the entry's life in the list. */
-	id: number,
-	/**  The folder's name. Repository text: insert as text. */
-	name: string,
-	/**  The folder's path for people, with the home folder as `~`. */
-	displayPath: string,
-	/**  The folder is still there. A missing one is shown disabled. */
-	exists: boolean,
-};
-
 /**  The open repository as the interface names it. */
 export type RepoInfo = {
 	/**  The repository's folder name. Repository text: insert as text. */
@@ -700,10 +705,16 @@ export type Snapshot = {
 	 */
 	frameRate?: number | null,
 	/**
-	 *  The first-launch drop target (#137): whether a drag is over the
-	 *  window, and the notice a refused drop leaves.
+	 *  The files open in the code panel with unsaved edits (#144), sorted,
+	 *  at most [`MAX_UNSAVED`]. The scene can mark their buildings.
 	 */
-	drop: DropState,
+	unsaved: NodeId[],
+	/**
+	 *  Counts the times the window was asked to close while files had
+	 *  unsaved edits (#144). The page that holds the code panel asks the
+	 *  user, then answers with `confirm_close`.
+	 */
+	closeRequest: number,
 };
 
 /**  Metadata of a `Spans` frame. */

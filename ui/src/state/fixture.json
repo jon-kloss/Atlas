@@ -73,11 +73,8 @@
       "bottom": 0
     },
     "frameRate": null,
-    "drop": {
-      "hover": false,
-      "notice": null,
-      "noticeCount": 0
-    }
+    "unsaved": [],
+    "closeRequest": 0
   },
   "snapshot": {
     "seq": 1,
@@ -153,11 +150,8 @@
       "bottom": 0
     },
     "frameRate": null,
-    "drop": {
-      "hover": false,
-      "notice": null,
-      "noticeCount": 0
-    }
+    "unsaved": [],
+    "closeRequest": 0
   },
   "envelopes": [
     {
@@ -335,10 +329,26 @@
           "deleted": false
         }
       }
+    },
+    {
+      "seq": 18,
+      "event": {
+        "type": "unsavedChanged",
+        "unsaved": [
+          "000000000000002b"
+        ]
+      }
+    },
+    {
+      "seq": 19,
+      "event": {
+        "type": "closeRequested",
+        "closeRequest": 1
+      }
     }
   ],
   "final": {
-    "seq": 17,
+    "seq": 19,
     "repo": null,
     "index": {
       "phase": "noRepo",
@@ -428,10 +438,9 @@
       "bottom": 0
     },
     "frameRate": null,
-    "drop": {
-      "hover": false,
-      "notice": null,
-      "noticeCount": 0
-    }
+    "unsaved": [
+      "000000000000002b"
+    ],
+    "closeRequest": 1
   }
 }

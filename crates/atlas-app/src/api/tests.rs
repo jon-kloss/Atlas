@@ -760,3 +760,188 @@ fn open_in_editor_launches_through_the_state_launcher() {
     assert_eq!(err["code"], "notFound");
     assert_eq!(recorder.launched.lock().unwrap().len(), 1);
 }
+
+/// The bytes on disk after the editor's exact output is saved through the
+/// real `save_file` command (#144): the cases in
+/// `ui/src/code/save-fixture.json`, whose editor side
+/// `ui/src/code/save.test.ts` checks with CodeMirror.
+#[test]
+fn editor_output_saves_exactly_through_save_file() {
+    use crate::files::resolve::tests::FakePaths;
+    use atlas_api::SaveOutcome;
+    use atlas_api::frame::{FileMeta, Frame};
+
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ui/src/code/save-fixture.json");
+    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let cases = fixture["cases"].as_array().unwrap();
+    assert!(cases.len() >= 3);
+
+    let (app, _) = app(true);
+    let w = webview(&app, "main");
+    let dir = tempfile::tempdir().unwrap();
+    let ids: Vec<(u64, String)> = (0..cases.len())
+        .map(|i| (i as u64 + 1, format!("f{i}.txt")))
+        .collect();
+    for ((_, name), c) in ids.iter().zip(cases) {
+        std::fs::write(dir.path().join(name), c["disk"].as_str().unwrap()).unwrap();
+    }
+    let refs: Vec<(u64, &str)> = ids.iter().map(|(i, n)| (*i, n.as_str())).collect();
+    let paths: Arc<dyn NodePaths> = Arc::new(FakePaths::new(dir.path(), &refs));
+    app.manage(paths);
+
+    for ((n, name), c) in ids.iter().zip(cases) {
+        let label = c["name"].as_str().unwrap();
+        let node = atlas_api::NodeId::from(atlas_core::NodeId(*n));
+        let out = invoke_raw(
+            &w,
+            "open_file",
+            InvokeBody::Json(json!({"node": node})),
+            &[],
+        )
+        .unwrap();
+        let f = Frame::<FileMeta>::decode(&out).unwrap();
+        assert_eq!(
+            std::str::from_utf8(&f.payload).unwrap(),
+            c["before"].as_str().unwrap(),
+            "{label}: editor text"
+        );
+        let saved = invoke_any(
+            &w,
+            "save_file",
+            InvokeBody::Raw(c["after"].as_str().unwrap().as_bytes().to_vec()),
+            &[
+                ("x-atlas-node", &node.0),
+                ("x-atlas-expected-hash", &f.meta.disk_hash),
+            ],
+        )
+        .unwrap()
+        .deserialize::<SaveOutcome>()
+        .unwrap();
+        assert!(matches!(saved, SaveOutcome::Saved { .. }), "{label}");
+        assert_eq!(
+            std::fs::read(dir.path().join(name)).unwrap(),
+            c["saved"].as_str().unwrap().as_bytes(),
+            "{label}: bytes on disk"
+        );
+        invoke(&w, "close_file", json!({"node": node})).unwrap();
+    }
+}
+
+/// What the test's main thread does with the session besides draining.
+type MainJob = Box<dyn FnOnce(&mut crate::session::Session) + Send>;
+
+/// A session on its own "main thread" with a lookup where ids 1 to 9 are
+/// files; `jobs` runs work on it as the shell would.
+fn with_file_session(
+    app: &App<MockRuntime>,
+) -> (
+    std::sync::mpsc::Sender<Option<MainJob>>,
+    std::thread::JoinHandle<()>,
+) {
+    use crate::session::{NodeLookup, Session};
+    struct Files;
+    impl NodeLookup for Files {
+        fn node(&self, id: &atlas_api::NodeId) -> Result<atlas_api::NodeRef, atlas_api::ApiError> {
+            let n = id.parse()?.0;
+            if (1..10).contains(&n) {
+                Ok(atlas_api::NodeRef {
+                    id: id.clone(),
+                    kind: atlas_api::NodeKind::File,
+                    name: format!("f{n}.rs"),
+                    path: None,
+                })
+            } else {
+                Err(atlas_api::ApiError::new(
+                    ErrorCode::NotFound,
+                    "no such node",
+                ))
+            }
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<Option<MainJob>>();
+    let wake = Mutex::new(tx.clone());
+    let (mut session, handle) = Session::new(
+        hub_of(app),
+        Arc::new(move || {
+            let _ = wake.lock().unwrap().send(None);
+        }),
+    );
+    session.set_lookup(Box::new(Files));
+    app.manage(handle);
+    let main = std::thread::spawn(move || {
+        while let Ok(job) = rx.recv() {
+            session.drain();
+            if let Some(job) = job {
+                job(&mut session);
+            }
+        }
+    });
+    (tx, main)
+}
+
+/// The close handshake (#144) through the real commands: the page marks a
+/// file unsaved, the shell's close is held and the page told, Cancel keeps
+/// the window, and `confirm_close` lets the shell close it.
+#[test]
+fn close_handshake_through_the_commands() {
+    let (app, seen) = app(true);
+    let (jobs, _main) = with_file_session(&app);
+    let on_main = |f: fn(&mut crate::session::Session) -> bool| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        jobs.send(Some(Box::new(move |s| tx.send(f(s)).unwrap())))
+            .unwrap();
+        rx.recv().unwrap()
+    };
+    let w = webview(&app, "main");
+    invoke(&w, "subscribe", json!({"channel": "__CHANNEL__:4"})).unwrap();
+    let node = "0000000000000003";
+    // Nothing unsaved: the window closes at once.
+    assert!(on_main(|s| s.request_close()));
+    invoke(&w, "set_unsaved", json!({"node": node, "unsaved": true})).unwrap();
+    // A malformed id is refused.
+    assert!(invoke(&w, "set_unsaved", json!({"node": "xyz", "unsaved": true})).is_err());
+    // A stray answer is refused.
+    assert_eq!(
+        invoke(&w, "confirm_close", json!({"discard": true})).unwrap_err()["code"],
+        "refused"
+    );
+    // The close is held; the page hears of it.
+    assert!(!on_main(|s| s.request_close()));
+    assert!(!on_main(|s| s.take_close()));
+    // Save all left the file unsaved: refused, still open.
+    assert_eq!(
+        invoke(&w, "confirm_close", json!({"discard": false})).unwrap_err()["code"],
+        "refused"
+    );
+    // Saved after all: the page clears the flag and confirms.
+    invoke(&w, "set_unsaved", json!({"node": node, "unsaved": false})).unwrap();
+    invoke(&w, "confirm_close", json!({"discard": false})).unwrap();
+    assert!(on_main(|s| s.take_close()));
+    assert!(on_main(|s| s.request_close()));
+    hub_of(&app).flush();
+    let events: Vec<ApiEvent> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(c, _, _)| *c == 4)
+        .map(|(_, _, e)| e.event.clone())
+        .filter(|e| {
+            matches!(
+                e,
+                ApiEvent::UnsavedChanged { .. } | ApiEvent::CloseRequested { .. }
+            )
+        })
+        .collect();
+    let id = atlas_api::NodeId(node.to_owned());
+    assert_eq!(
+        events,
+        [
+            ApiEvent::UnsavedChanged {
+                unsaved: vec![id.clone()]
+            },
+            ApiEvent::CloseRequested { close_request: 1 },
+            ApiEvent::UnsavedChanged { unsaved: vec![] },
+        ]
+    );
+}

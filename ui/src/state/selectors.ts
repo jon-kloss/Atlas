@@ -18,6 +18,7 @@ import type {
   Location,
   MapInsets,
   MapMode,
+  NodeId,
   NodeRef,
   RepoInfo,
   Snapshot,
@@ -31,6 +32,7 @@ import {
   type AtlasStore,
   type Connection,
   type LayoutState,
+  type ToolId,
 } from "./store.ts";
 
 function field<K extends keyof Snapshot>(key: K) {
@@ -56,6 +58,8 @@ const pick = {
   diskChange: field("diskChange"),
   frameRate: field("frameRate"),
   drop: field("drop"),
+  unsaved: field("unsaved"),
+  closeRequest: field("closeRequest"),
   seq: field("seq"),
 };
 
@@ -108,6 +112,10 @@ export const useFrameRate = (store: AtlasStore = atlasStore): number | null =>
   useStore(store, pick.frameRate) ?? null;
 /** The drop target's state (#137): a drag over the window, a refused drop. */
 export const useDrop = (store: AtlasStore = atlasStore): DropState => useStore(store, pick.drop);
+/** The files with unsaved edits in the code panel, as Rust knows them (#144). */
+export const useUnsaved = (store: AtlasStore = atlasStore): NodeId[] => useStore(store, pick.unsaved);
+/** Counts the window's close requests held back for unsaved edits (#144). */
+export const useCloseRequest = (store: AtlasStore = atlasStore): number => useStore(store, pick.closeRequest);
 /** The `seq` of the last event in the mirror. */
 export const useSeq = (store: AtlasStore = atlasStore): number => useStore(store, pick.seq);
 export const useConnection = (store: AtlasStore = atlasStore): Connection =>
@@ -116,3 +124,5 @@ export const useShellConfig = (store: AtlasStore = atlasStore): ShellConfig =>
   useStore(store, (s) => s.local.shell);
 export const useLayoutState = (store: AtlasStore = atlasStore): LayoutState =>
   useStore(store, (s) => s.local.layout);
+export const useOpenTool = (store: AtlasStore = atlasStore): ToolId | null =>
+  useStore(store, (s) => s.local.openTool);

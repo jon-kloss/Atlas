@@ -2,9 +2,10 @@
 //! tree-sitter and run one symbol query per parsed file.
 //!
 //! [`extract_file`] and [`parse_each`] return symbol records ([`Symbol`],
-//! [`FileParse`]); [`parse_file`] and [`parse_all`] only count, as in M0, and
-//! feed the index benchmark. Nothing is stored here; no references,
-//! complexity or error graph yet. Project code is never executed (SDD 20):
+//! [`FileParse`]), and with [`ThreadCtx::refs`] on ([`parse_each_refs`]) the
+//! raw imports and references of each file, unresolved; [`parse_file`] and
+//! [`parse_all`] only count, as in M0, and feed the index benchmark. Nothing
+//! is stored here; no complexity or error graph yet. Project code is never executed (SDD 20):
 //! only the grammars compiled into this binary run.
 
 pub mod cache;
@@ -14,14 +15,18 @@ pub mod highlight;
 pub mod lang;
 mod lines;
 mod problems;
+mod refs;
 mod symbols;
 
 pub use cache::{CacheKey, MemoryCache, ParseCache};
 pub use driver::{
-    LangStats, MAX_THREADS, ParseStats, default_threads, parse_all, parse_each, resolve_threads,
+    LangStats, MAX_THREADS, ParseStats, default_threads, parse_all, parse_each, parse_each_refs,
+    resolve_threads,
 };
 pub use extract::extract_file;
-pub use lang::{EXTRACT_FORMAT, LangSpec, Queries, ScopeName, language};
+pub use lang::{
+    EXTRACT_FORMAT, LangSpec, Queries, RawImport, RefMatch, RefState, ScopeName, language,
+};
 pub use lines::{
     LineCounts, VERY_LARGE_LINES, count_lines, count_lines_plain, count_lines_unparsed,
 };
@@ -104,6 +109,11 @@ pub struct ThreadCtx<'q> {
     /// Whether [`extract_file`] counts lines. On by default; off only to
     /// measure what counting costs.
     pub count_lines: bool,
+    /// Whether [`extract_file`] also extracts imports and references
+    /// ([`FileParse::refs`]). Off by default: the open path does not pay
+    /// for them. A caller that turns it on keys its parse cache with
+    /// [`Queries::fingerprint_with_refs`].
+    pub refs: bool,
 }
 
 /// Default per-file parse limit.
@@ -119,6 +129,7 @@ impl<'q> ThreadCtx<'q> {
             timeout: DEFAULT_TIMEOUT,
             max_nesting: MAX_NESTING,
             count_lines: true,
+            refs: false,
         }
     }
 

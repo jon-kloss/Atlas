@@ -10,6 +10,7 @@
 
 import { useEffect, useLayoutEffect, useState } from "react";
 import { ApiProbe } from "./ApiProbe";
+import { CodeGuard } from "./code/CodeGuard";
 import { InputSurface } from "./input/InputSurface";
 import { Inspector as InspectorContent } from "./inspector/Inspector";
 import { OpenInEditorKey } from "./editor/OpenInEditorKey";
@@ -18,7 +19,9 @@ import { Layout } from "./regions/Layout";
 import { Minimap } from "./regions/minimap/Minimap";
 import { SamplePanels } from "./regions/SamplePanels";
 import { type ShellConfig, inShell, reasonText, rootClasses } from "./shell";
-import { useActiveTheme, useShellConfig as useStoredShellConfig } from "./state/selectors";
+import { OpenToolPanel, RailButtons } from "./regions/rail/ToolRail";
+import { rail } from "./strings";
+import { useActiveTheme, useOpenTool, useShellConfig as useStoredShellConfig } from "./state/selectors";
 import { applyTheme } from "./theme";
 
 // The shell's configuration lives in the store's `local` part (#124);
@@ -35,19 +38,12 @@ function useShellConfig(): ShellConfig {
   return config;
 }
 
-const TOOLS = ["Lenses", "Flows", "Failure", "History", "Tours", "Agents"];
-
 function Rail() {
+  const open = useOpenTool();
   return (
-    <nav className="rail" aria-label="Tool rail">
-      {TOOLS.map((tool) => (
-        <span key={tool} className="rail-item">
-          <span className="rail-icon" aria-hidden="true">
-            {tool[0]}
-          </span>
-          {tool}
-        </span>
-      ))}
+    <nav className="rail" aria-label={rail.label}>
+      <RailButtons />
+      {open != null && <OpenToolPanel />}
     </nav>
   );
 }
@@ -89,7 +85,15 @@ export function App() {
     return <div className="selftest-patch" aria-hidden="true" />;
   }
   if (config.layout === "docked") {
-    return config.region === "rail" ? <Rail /> : <Inspector config={config} />;
+    // The code panel's events and prompts live with the inspector (#144).
+    return config.region === "rail" ? (
+      <Rail />
+    ) : (
+      <>
+        <Inspector config={config} />
+        <CodeGuard />
+      </>
+    );
   }
   // `--overlay-check` and `--bench shell-frame` measure the M0 page: the
   // two sample panels over the input surface, nothing else (#127).
@@ -105,6 +109,8 @@ export function App() {
     <>
       <OpenInEditorKey />
       <Layout />
+      {/* Mounted beside the regions, so a collapsed inspector still answers (#144). */}
+      <CodeGuard />
       {/* A plain browser with ?mock=...: show that the mock backend answers. */}
       {!inShell() && new URLSearchParams(window.location.search).has("mock") && <ApiProbe />}
     </>
