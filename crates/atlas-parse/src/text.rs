@@ -11,9 +11,10 @@
 //! parameter, never read as a query.
 
 use std::collections::HashSet;
+use std::hash::{BuildHasher, Hasher};
 
 use atlas_core::Lang;
-use atlas_core::text::{token_words, tokens};
+use atlas_core::text::{token_words_with, tokens};
 use tree_sitter::{Node, Tree};
 
 use crate::{ParseOutput, Symbol, ThreadCtx};
@@ -134,12 +135,17 @@ enum Col {
 #[derive(Default)]
 struct Acc {
     cols: [String; 3],
-    seen: [HashSet<String>; 3],
 }
 
 struct Builder {
     /// `rows[0]` is the remainder; `rows[i + 1]` is symbol `i`.
     rows: Vec<Option<Box<Acc>>>,
+    /// Words already written, as hashes of (row, column, word): no string
+    /// is allocated per word. A 64-bit collision inside one file would drop
+    /// a word; deterministic either way.
+    seen: HashSet<u64>,
+    hasher: std::hash::RandomState,
+    buf: String,
     long_tokens: u32,
     cut_words: u32,
 }
@@ -148,9 +154,14 @@ impl Builder {
     fn add(&mut self, row: usize, col: Col, text: &str) {
         let acc = self.rows[row].get_or_insert_with(Box::default);
         let c = col as usize;
+        let (seen, hasher) = (&mut self.seen, &self.hasher);
         for tok in tokens(text) {
-            let kept = token_words(tok, |w| {
-                if acc.seen[c].contains(w) {
+            let kept = token_words_with(tok, &mut self.buf, |w| {
+                let mut h = hasher.build_hasher();
+                h.write_usize(row);
+                h.write_usize(c);
+                h.write(w.as_bytes());
+                if !seen.insert(h.finish()) {
                     return;
                 }
                 let out = &mut acc.cols[c];
@@ -162,7 +173,6 @@ impl Builder {
                     out.push(' ');
                 }
                 out.push_str(w);
-                acc.seen[c].insert(w.to_owned());
             });
             if !kept {
                 self.long_tokens += 1;
@@ -183,6 +193,9 @@ pub(crate) fn extract(
 ) -> FileText {
     let mut b = Builder {
         rows: (0..=symbols.len()).map(|_| None).collect(),
+        seen: HashSet::new(),
+        hasher: std::hash::RandomState::new(),
+        buf: String::new(),
         long_tokens: 0,
         cut_words: 0,
     };

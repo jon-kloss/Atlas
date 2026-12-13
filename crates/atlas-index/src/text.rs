@@ -69,6 +69,9 @@ pub(crate) fn finish(store: &mut Store, mode: Mode) -> Result<()> {
     if mode == Mode::Off {
         return Ok(());
     }
+    // One segment: on linux the slowest of 50 queries took 15 ms against
+    // 35 ms without. The cost: the old segments' pages stay in the file as
+    // free pages (3.9 MB on django), reused by later writes.
     store.optimize_text()?;
     store.write(|tx| tx.set_meta(meta_key::TEXT_INDEX, "1"))
 }

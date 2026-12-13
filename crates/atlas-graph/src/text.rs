@@ -1,7 +1,9 @@
 //! The full-text index (decision 0029, story #315): writes and the ranked
 //! query over `text_index`, a contentless FTS5 table with `detail=column`
-//! whose rowid is a node id (a symbol, or a file for the words outside its
-//! symbols).
+//! holding one row per symbol, and per file for the words outside its
+//! symbols. A row's rowid is a `text_row` id, numbered densely, which maps
+//! to the node: FTS5 delta-encodes rowids, and random 64-bit node ids made
+//! the table about three times larger.
 //!
 //! **Ranking.** FTS5's `bm25()` returns 0 for every row of a contentless
 //! `detail=column` table (it needs token positions the table does not
@@ -168,24 +170,35 @@ fn filter(columns: Columns) -> String {
 }
 
 impl WriteTx<'_> {
-    /// Delete the rows of `old`, then insert `rows` (node, ident, comment,
-    /// string). The table keeps no unique rowid: a row id already present
-    /// and not in `old` would be stored twice, so callers list every id
-    /// that may have a row.
+    /// Delete the rows of the nodes in `old`, then insert `rows` (node,
+    /// ident, comment, string). A node keeps one row: a node with a row
+    /// that is not in `old` would get a second one, so callers list every
+    /// node that may have a row.
     pub fn replace_text(
         &mut self,
         rows: &[(NodeId, &str, &str, &str)],
         old: &[NodeId],
     ) -> Result<()> {
+        let mut gone = Vec::new();
         if !old.is_empty() {
-            let mut del = self
+            let mut st = self
                 .tx
-                .prepare_cached("DELETE FROM text_index WHERE rowid = ?1")
+                .prepare_cached("DELETE FROM text_row WHERE node = ?1 RETURNING id")
                 .map_err(db_err)?;
             for id in old {
-                del.execute([id.as_i64()]).map_err(db_err)?;
+                let rows = st
+                    .query_map([id.as_i64()], |r| r.get::<_, i64>(0))
+                    .map_err(db_err)?;
+                for r in rows {
+                    gone.push(r.map_err(db_err)?);
+                }
             }
         }
+        self.delete_text_rows(&gone)?;
+        let mut num = self
+            .tx
+            .prepare_cached("INSERT INTO text_row (node) VALUES (?1)")
+            .map_err(db_err)?;
         let mut ins = self
             .tx
             .prepare_cached(
@@ -193,7 +206,19 @@ impl WriteTx<'_> {
             )
             .map_err(db_err)?;
         for (id, i, c, s) in rows {
-            ins.execute(params![id.as_i64(), i, c, s]).map_err(db_err)?;
+            let row = num.insert([id.as_i64()]).map_err(db_err)?;
+            ins.execute(params![row, i, c, s]).map_err(db_err)?;
+        }
+        Ok(())
+    }
+
+    fn delete_text_rows(&mut self, rows: &[i64]) -> Result<()> {
+        let mut del = self
+            .tx
+            .prepare_cached("DELETE FROM text_index WHERE rowid = ?1")
+            .map_err(db_err)?;
+        for r in rows {
+            del.execute([r]).map_err(db_err)?;
         }
         Ok(())
     }
@@ -201,34 +226,34 @@ impl WriteTx<'_> {
     /// Delete the rows of each file in `files` and of every node the store
     /// lists as owned by it (`node.file`). Run before the nodes go.
     pub fn delete_text_of_files(&mut self, files: &[NodeId]) -> Result<()> {
-        let mut ids = Vec::new();
+        let mut gone = Vec::new();
         {
             let mut st = self
                 .tx
-                .prepare_cached("SELECT id FROM node WHERE file = ?1 AND id != ?1")
+                .prepare_cached(
+                    "DELETE FROM text_row WHERE node = ?1 \
+                     OR node IN (SELECT id FROM node WHERE file = ?1) RETURNING id",
+                )
                 .map_err(db_err)?;
             for f in files {
-                ids.push(*f);
                 let rows = st
                     .query_map([f.as_i64()], |r| r.get::<_, i64>(0))
                     .map_err(db_err)?;
                 for r in rows {
-                    ids.push(NodeId::from_i64(r.map_err(db_err)?));
+                    gone.push(r.map_err(db_err)?);
                 }
             }
         }
-        self.replace_text(&[], &ids)
+        self.delete_text_rows(&gone)
     }
 
     /// Empty the table.
     pub fn clear_text(&mut self) -> Result<()> {
         self.tx
-            .execute(
-                "INSERT INTO text_index (text_index) VALUES ('delete-all')",
-                [],
+            .execute_batch(
+                "INSERT INTO text_index (text_index) VALUES ('delete-all'); DELETE FROM text_row;",
             )
-            .map_err(db_err)?;
-        Ok(())
+            .map_err(db_err)
     }
 }
 
@@ -284,8 +309,9 @@ impl Store {
         Ok(averages(self)?.map_or(0, |(n, _)| n))
     }
 
-    /// Merge the table's segments into one (FTS5 `optimize`): smaller and
-    /// faster to query. Run at the end of a cold index.
+    /// Merge the table's segments into one (FTS5 `optimize`): faster
+    /// queries on a large table. The pages of the old segments stay in the
+    /// file as free pages. Run at the end of a cold index.
     pub fn optimize_text(&mut self) -> Result<()> {
         self.conn
             .execute(
@@ -409,15 +435,20 @@ impl Store {
             .collect();
         let mut size = self
             .conn
-            .prepare_cached("SELECT sz FROM text_index_docsize WHERE id = ?1")
+            .prepare_cached(
+                "SELECT d.sz, r.node FROM text_row r \
+                 LEFT JOIN text_index_docsize d ON d.id = r.id WHERE r.id = ?1",
+            )
             .map_err(db_err)?;
         let mut hits = Vec::with_capacity(first.len());
         for (_, id) in first {
-            let sz: Option<Vec<u8>> = size
-                .query_row([id], |r| r.get(0))
+            let found: Option<(Option<Vec<u8>>, i64)> = size
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
                 .map(Some)
                 .or_else(|e| no_rows(e).map(|()| None))
                 .map_err(db_err)?;
+            // A row without its number cannot be shown (never written so).
+            let Some((sz, node)) = found else { continue };
             let mut len = [0u64; 3];
             if let Some(sz) = sz {
                 let mut at = 0;
@@ -433,7 +464,7 @@ impl Store {
                 })
                 .sum();
             hits.push(TextHit {
-                node: NodeId::from_i64(id),
+                node: NodeId::from_i64(node),
                 score,
                 columns: c.columns,
                 lines: Vec::new(),

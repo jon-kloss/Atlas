@@ -54,27 +54,27 @@ fn class(c: char) -> Class {
 /// digits and anything else (`utf8Decode` gives `utf`, `8`, `Decode`).
 /// Calls `f` only when there are two or more.
 pub fn sub_words(token: &str, mut f: impl FnMut(&str)) {
-    let chars: Vec<(usize, Class)> = token.char_indices().map(|(i, c)| (i, class(c))).collect();
-    let mut cuts = Vec::new();
-    for k in 1..chars.len() {
-        let (prev, cur) = (chars[k - 1].1, chars[k].1);
-        let next = chars.get(k + 1).map(|x| x.1);
+    let mut chars = token.char_indices().map(|(i, c)| (i, class(c))).peekable();
+    let Some((_, mut prev)) = chars.next() else {
+        return;
+    };
+    let mut start = 0;
+    let mut cut_any = false;
+    while let Some((at, cur)) = chars.next() {
+        let next = chars.peek().map(|x| x.1);
         let cut = (prev == Class::Digit) != (cur == Class::Digit)
             || (prev == Class::Lower && cur == Class::Upper)
             || (prev == Class::Upper && cur == Class::Upper && next == Some(Class::Lower));
         if cut {
-            cuts.push(chars[k].0);
+            f(&token[start..at]);
+            start = at;
+            cut_any = true;
         }
+        prev = cur;
     }
-    if cuts.is_empty() {
-        return;
+    if cut_any {
+        f(&token[start..]);
     }
-    let mut start = 0;
-    for c in cuts {
-        f(&token[start..c]);
-        start = c;
-    }
-    f(&token[start..]);
 }
 
 /// Whether a lower-cased word is kept in the index.
@@ -85,21 +85,35 @@ pub fn keep(word: &str) -> bool {
 /// The indexed words of one token, lower-cased, in order: the token, then
 /// its sub-words. Nothing for a token over [`MAX_WORD_BYTES`]; returns
 /// false then, so the caller can count it as cut.
-pub fn token_words(token: &str, mut f: impl FnMut(&str)) -> bool {
-    let lower = token.to_lowercase();
-    if lower.len() > MAX_WORD_BYTES {
+pub fn token_words(token: &str, f: impl FnMut(&str)) -> bool {
+    token_words_with(token, &mut String::new(), f)
+}
+
+/// [`token_words`] with a scratch buffer the caller keeps between calls.
+pub fn token_words_with(token: &str, buf: &mut String, mut f: impl FnMut(&str)) -> bool {
+    lower_into(token, buf);
+    if buf.len() > MAX_WORD_BYTES {
         return false;
     }
-    if keep(&lower) {
-        f(&lower);
+    if keep(buf) {
+        f(buf);
     }
     sub_words(token, |w| {
-        let w = w.to_lowercase();
-        if keep(&w) {
-            f(&w);
+        lower_into(w, buf);
+        if keep(buf) {
+            f(buf);
         }
     });
     true
+}
+
+fn lower_into(s: &str, buf: &mut String) {
+    buf.clear();
+    if s.is_ascii() {
+        buf.extend(s.chars().map(|c| c.to_ascii_lowercase()));
+    } else {
+        buf.extend(s.chars().flat_map(char::to_lowercase));
+    }
 }
 
 #[cfg(test)]

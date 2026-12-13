@@ -175,7 +175,7 @@ fn main() -> ExitCode {
     let cache = (store.cache_entries().ok(), store.cache_bytes().ok());
     let text_bytes: Option<u64> = store.table_bytes().ok().map(|t| {
         t.iter()
-            .filter(|(n, _)| n.starts_with("text_index"))
+            .filter(|(n, _)| n.starts_with("text_"))
             .map(|(_, b)| b)
             .sum()
     });
@@ -199,7 +199,7 @@ fn main() -> ExitCode {
     );
     if let Some(b) = text_bytes {
         let share = b as f64 / summary.source_bytes.max(1) as f64 * 100.0;
-        println!("text index: {b} bytes, {share:.2}% of source");
+        println!("text index: {b} bytes, {share:.2}% of source (text_index and text_row tables)");
     }
     match peak_rss() {
         Some(b) => println!("peak memory: {:.1} MiB", b as f64 / (1024.0 * 1024.0)),
