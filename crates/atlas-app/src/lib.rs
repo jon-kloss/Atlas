@@ -21,6 +21,7 @@ pub mod input;
 mod input_plugin;
 pub mod insets;
 mod layout;
+mod layout_report;
 mod native_input;
 pub mod nav;
 mod orbit;
