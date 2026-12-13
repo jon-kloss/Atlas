@@ -52,13 +52,22 @@ export function CodeTab({ target, session: s = session }: Props) {
   // A banner choice removes the button that had focus: put focus back in the
   // editor once it is visible again (#360), so Ctrl+S keeps working.
   const viewRef = useRef<EditorView | null>(null);
-  const refocus = useRef(false);
+  const refocus = useRef<"resolved" | "compare" | null>(null);
+  const pending = refocus.current;
+  const bannerGone = snap.file?.conflict == null;
+  const editorShown = !snap.comparing || snap.file?.conflict?.diskText == null;
   useEffect(() => {
-    if (refocus.current && viewRef.current && !host.current?.hidden) {
-      refocus.current = false;
+    // Only once the choice has taken effect: the banner is gone, or Compare is closed.
+    const ready = pending === "resolved" ? bannerGone && editorShown : pending === "compare" && editorShown;
+    if (ready && viewRef.current) {
+      refocus.current = null;
       viewRef.current.focus();
     }
   });
+  // A flag left over from another file's choice must not pull focus later.
+  useEffect(() => {
+    refocus.current = null;
+  }, [snap.active]);
   const [windowWidth, setWindowWidth] = useState(window.innerWidth);
   useEffect(() => {
     const on = () => setWindowWidth(window.innerWidth);
@@ -119,8 +128,10 @@ export function CodeTab({ target, session: s = session }: Props) {
   // Edits made in Compare go back to the tab, unless a Reload replaced its text.
   const closeCompare = (node: string, base: string) => (changes: ChangeSet) => s.applyCompareEdits(node, base, changes);
   const reload = (node: string) => {
-    refocus.current = true;
-    void s.reload(node);
+    refocus.current = "resolved";
+    void s.reload(node).catch(() => {
+      refocus.current = null;
+    });
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -195,11 +206,11 @@ export function CodeTab({ target, session: s = session }: Props) {
           comparing={comparing}
           onReload={() => reload(active)}
           onKeepMine={() => {
-            refocus.current = true;
+            refocus.current = "resolved";
             s.keepMine(active);
           }}
           onCompare={(open) => {
-            refocus.current = !open;
+            refocus.current = open ? null : "compare";
             s.compare(open);
           }}
         />
