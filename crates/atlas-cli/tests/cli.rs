@@ -86,6 +86,11 @@ fn fresh_index_exits_zero_with_known_counts() {
     assert_eq!(j["files_parsed"], 2);
     assert!(j["symbols"].as_u64().unwrap() >= 3);
     assert_eq!(j["rebuilt"], false);
+    // Decision 0041: the parse cache apart, and the index without it.
+    let total = j["index_bytes"].as_u64().unwrap();
+    let cache = j["parse_cache_bytes"].as_u64().unwrap();
+    assert!(cache > 0 && cache < total, "{cache} of {total}");
+    assert_eq!(j["index_bytes_without_parse_cache"], total - cache);
     assert!(index_file(&e).is_file());
     // The one place the index path is named: the cache folder.
     assert!(
