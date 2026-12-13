@@ -8,6 +8,7 @@
 //! is stored here; no complexity or error graph yet. Project code is never executed (SDD 20):
 //! only the grammars compiled into this binary run.
 
+mod bindings;
 pub mod cache;
 mod driver;
 mod extract;
@@ -112,8 +113,8 @@ pub struct ThreadCtx<'q> {
     /// Whether [`extract_file`] counts lines. On by default; off only to
     /// measure what counting costs.
     pub count_lines: bool,
-    /// Whether [`extract_file`] also extracts imports and references
-    /// ([`FileParse::refs`]). Off by default: the open path does not pay
+    /// Whether [`extract_file`] also extracts imports, references and type
+    /// bindings ([`FileParse::refs`]). Off by default: the open path does not pay
     /// for them. A caller that turns it on keys its parse cache with
     /// [`Queries::fingerprint_with_refs`].
     pub refs: bool,

@@ -537,6 +537,47 @@ fn an_inherit_change_re_resolves_subclasses() {
     assert!(!st.resolved.contains(&file_id(&s, "lone.py")), "{st:?}");
 }
 
+/// Referrers by name, when a field's declared type changes (story #305:
+/// calls on a field resolve through its type).
+#[test]
+fn a_field_type_change_re_resolves_calls_through_the_field() {
+    let r = crate_repo(0, 0, 0);
+    put(
+        &r.root,
+        "src/lib.rs",
+        "pub mod a;\npub mod b;\npub mod x;\npub mod user;\npub mod util;\n",
+    );
+    put(
+        &r.root,
+        "src/a.rs",
+        "pub struct A;\n\nimpl A {\n    pub fn go(&self) {}\n}\n",
+    );
+    put(
+        &r.root,
+        "src/b.rs",
+        "pub struct B;\n\nimpl B {\n    pub fn go(&self) {}\n}\n",
+    );
+    put(
+        &r.root,
+        "src/x.rs",
+        "use crate::a::A;\n\npub struct Holder {\n    pub inner: A,\n}\n",
+    );
+    put(
+        &r.root,
+        "src/user.rs",
+        "use crate::x::Holder;\n\npub fn run(h: &Holder) {\n    h.inner.go();\n}\n",
+    );
+    let mut s = open(&r);
+    put(
+        &r.root,
+        "src/x.rs",
+        "use crate::b::B;\n\npub struct Holder {\n    pub inner: B,\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/x.rs"]), "field type changed");
+    let st = s.last_link_stats();
+    assert!(st.resolved.contains(&file_id(&s, "src/user.rs")), "{st:?}");
+}
+
 /// Referrers by path: a module moves, and files importing it by its old or
 /// new name are re-resolved.
 #[test]

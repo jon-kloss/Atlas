@@ -61,7 +61,8 @@ use std::time::Instant;
 
 use atlas_core::refs::name_key;
 use atlas_core::{
-    AtlasError, EdgeKind, FileRefs, Import, ImportForm, NodeId, NodeKind, RefKind, RepoPath, Result,
+    AtlasError, BindingKind, EdgeKind, FileRefs, Import, ImportForm, NodeId, NodeKind, RefKind,
+    RepoPath, Result,
 };
 use atlas_graph::{EdgeRow, NodeRow, SiteRow, Store, WriteTx};
 use atlas_parse::{FileParse, Queries, ThreadCtx};
@@ -375,10 +376,12 @@ fn sym_sig(symbols: &[SymbolIn]) -> SymSig {
     v
 }
 
-/// Imports and `Inherit` references, lines left out.
+/// Imports, `Inherit` references and `Field` type bindings, lines left
+/// out.
 type ImportSig = (
     Vec<(String, u8, u8, Vec<(String, Option<String>)>, Option<u32>)>,
     Vec<(String, String, Option<u32>)>,
+    Vec<(Option<u32>, String, String, String)>,
 );
 
 fn import_sig(refs: &FileRefs) -> ImportSig {
@@ -404,7 +407,39 @@ fn import_sig(refs: &FileRefs) -> ImportSig {
         .filter(|r| r.kind == RefKind::Inherit)
         .map(|r| (r.name.clone(), r.qualifier.clone(), r.scope))
         .collect();
-    (imports, inherits)
+    let fields = refs
+        .bindings
+        .iter()
+        .filter(|b| b.kind == BindingKind::Field)
+        .map(|b| {
+            (
+                b.scope,
+                b.name.clone(),
+                b.type_name.clone(),
+                b.type_qualifier.clone(),
+            )
+        })
+        .collect();
+    (imports, inherits, fields)
+}
+
+/// Names a change of `Field` bindings can matter to: the field, its type
+/// and the type holding it (story #305: calls on a field resolve through
+/// its declared type).
+fn field_names(refs: &FileRefs, symbols: &[SymbolIn], out: &mut BTreeSet<String>) {
+    for b in refs
+        .bindings
+        .iter()
+        .filter(|b| b.kind == BindingKind::Field)
+    {
+        out.insert(b.name.clone());
+        if !b.type_name.is_empty() {
+            out.insert(b.type_name.clone());
+        }
+        if let Some(s) = b.scope.and_then(|i| symbols.get(i as usize)) {
+            out.insert(s.name.clone());
+        }
+    }
 }
 
 /// Names an import binds or re-exports.
@@ -827,7 +862,12 @@ impl LinkState {
                         || of.unit != file.unit
                         || of.flags != file.flags
                         || oh.resolve != held.resolve;
-                    if import_sig(&oh.refs) != import_sig(&held.refs) {
+                    let (sig_a, sig_b) = (import_sig(&oh.refs), import_sig(&held.refs));
+                    if sig_a.2 != sig_b.2 {
+                        field_names(&oh.refs, &oh.symbols, &mut names);
+                        field_names(&held.refs, &held.symbols, &mut names);
+                    }
+                    if sig_a != sig_b {
                         let (ia, ib) = (&oh.refs.imports, &held.refs.imports);
                         let diff = ia
                             .iter()
@@ -1384,15 +1424,18 @@ mod tests {
         let a = FileRefs {
             imports: vec![import("crate::util", &["helper"], 1)],
             refs: vec![r(RefKind::Inherit, "Base", 3), r(RefKind::Call, "f", 5)],
+            bindings: Vec::new(),
         };
         let b = FileRefs {
             imports: vec![import("crate::util", &["helper"], 2)],
             refs: vec![r(RefKind::Inherit, "Base", 9), r(RefKind::Call, "g", 1)],
+            bindings: Vec::new(),
         };
         assert_eq!(import_sig(&a), import_sig(&b));
         let c = FileRefs {
             imports: vec![import("crate::util", &["other"], 1)],
             refs: Vec::new(),
+            bindings: Vec::new(),
         };
         assert_ne!(import_sig(&a), import_sig(&c));
         let mut names = BTreeSet::new();

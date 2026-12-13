@@ -3,6 +3,7 @@ mod util;
 pub mod prelude;
 mod cycle_a;
 mod cycle_b;
+pub mod receivers;
 
 macro_rules! cfg_hidden {
     ($($i:item)*) => { $($i)* };

@@ -866,6 +866,8 @@ const LINK_BODIES: &[&str] = &[
     "class Base:\n    def go(self):\n        pass\n\nclass Sub(Base):\n    def x(self):\n        self.go()\n",
     "import c1\n\ndef run():\n    return c1.f()\n",
     "export function start(): void { helper(); }\n",
+    "pub struct H {\n    pub s: S,\n}\nimpl H {\n    pub fn k(&self) { self.s.m(); }\n}\n",
+    "pub struct S;\nimpl S {\n    pub fn m(&self) {}\n}\npub fn use_h(h: &H) { h.s.m(); }\n",
 ];
 
 fn bodies() -> &'static [&'static str] {

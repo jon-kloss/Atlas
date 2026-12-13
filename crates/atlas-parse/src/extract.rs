@@ -126,6 +126,22 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
             // cached half done.
             None => refs_timed_out = true,
         }
+        if !refs_timed_out {
+            match crate::bindings::extract_bindings(
+                lang,
+                tree.root_node(),
+                bytes,
+                &symbols,
+                deadline,
+            ) {
+                Some(b) => found.refs.bindings = b,
+                // As above: no references at all rather than some.
+                None => {
+                    found = crate::refs::Found::default();
+                    refs_timed_out = true;
+                }
+            }
+        }
     }
     let has_test_marker = file.has_test_marker;
     let comment_ids = queries.get(lang).map_or(&[][..], |s| &s.comment_ids[..]);

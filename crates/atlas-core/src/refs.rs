@@ -43,6 +43,46 @@ numbered_enum! {
     }
 }
 
+numbered_enum! {
+    /// How a [`TypeBinding`] binds its name.
+    #[serde(rename_all = "snake_case")]
+    pub enum BindingKind: u8 {
+        /// A function or method parameter, `self`, `this` and `cls` included.
+        Param = 0,
+        /// A local variable: annotated, or with no type written.
+        Local = 1,
+        /// A field or property of a type (scope is the type).
+        Field = 2,
+        /// A local initialised by a constructor call (`Foo::new()`,
+        /// `Foo { .. }`, `new Foo()`, `Foo()`).
+        Constructed = 3,
+    }
+}
+
+/// A name bound in a file with the type written at the binding (SDD 18.3:
+/// "the receiver's declared or annotated type"). Nothing here is inferred.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TypeBinding {
+    /// Index of the enclosing symbol: the function for parameters and
+    /// locals, the type for fields (Python: the method holding `self.x =`).
+    pub scope: Option<u32>,
+    /// The bound name (`x`, `self`, `cache`).
+    pub name: String,
+    /// The last segment of the written type, wrappers removed (`Foo` for
+    /// `&mut Box<a::Foo<T>>`). Empty when no type is written: the binding
+    /// is kept so that a later binding of the same name hides an earlier
+    /// typed one.
+    pub type_name: String,
+    /// The path before [`TypeBinding::type_name`] as written (`a` for
+    /// `a::Foo`, `mod` for `mod.Foo`), or empty.
+    pub type_qualifier: String,
+    /// 1-based line of the name. A typed or constructed local holds only
+    /// after its statement: its line is the statement's last line, and it
+    /// applies to later lines.
+    pub line: u32,
+    pub kind: BindingKind,
+}
+
 /// The longest [`Reference::qualifier`] kept, in bytes. Longer qualifiers are
 /// cut at a character boundary by [`cap_qualifier`].
 pub const MAX_QUALIFIER_BYTES: usize = 256;
@@ -105,6 +145,9 @@ pub struct Import {
 pub struct FileRefs {
     pub imports: Vec<Import>,
     pub refs: Vec<Reference>,
+    /// Names with written types, in source order.
+    #[serde(default)]
+    pub bindings: Vec<TypeBinding>,
 }
 
 /// The key of a name in the reverse index `ref_name`: XXH3-64 of its bytes.
@@ -159,6 +202,22 @@ mod tests {
     }
 
     #[test]
+    fn binding_kind_values_are_pinned() {
+        let pinned = [
+            (BindingKind::Param, 0),
+            (BindingKind::Local, 1),
+            (BindingKind::Field, 2),
+            (BindingKind::Constructed, 3),
+        ];
+        assert_eq!(BindingKind::ALL, pinned.map(|(k, _)| k));
+        for (k, v) in pinned {
+            assert_eq!(k.value(), v);
+            assert_eq!(BindingKind::from_value(v), Some(k));
+        }
+        assert_eq!(BindingKind::from_value(4), None);
+    }
+
+    #[test]
     fn serde_round_trip() {
         for k in RefKind::ALL {
             let j = serde_json::to_string(&k).unwrap();
@@ -191,6 +250,14 @@ mod tests {
                 scope: Some(2),
                 line: 10,
                 col: 15,
+            }],
+            bindings: vec![TypeBinding {
+                scope: Some(2),
+                name: "x".into(),
+                type_name: "Foo".into(),
+                type_qualifier: "a".into(),
+                line: 9,
+                kind: BindingKind::Param,
             }],
         };
         let j = serde_json::to_string(&refs).unwrap();
