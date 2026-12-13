@@ -365,8 +365,11 @@ impl Prepared for RustPrepared<'_> {
         }
         let segs: Vec<String> = q.split("::").map(str::to_owned).collect();
         let qdefs = self.tree.path_from(self.repo, m, &segs, scope, &mut stack);
-        if r.kind == RefKind::Inherit && !qdefs.iter().all(|d| matches!(d, Def::Mod(_))) {
-            // `impl Trait for Type`: the qualifier is the implementing type.
+        if r.kind == RefKind::Inherit
+            && (qdefs.is_empty() || !qdefs.iter().all(|d| matches!(d, Def::Mod(_))))
+        {
+            // `impl Trait for Type`: the qualifier is the implementing type
+            // (or a supertrait path that did not lead to a module).
             let defs = self.tree.path_from(
                 self.repo,
                 m,
