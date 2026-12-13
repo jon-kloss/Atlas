@@ -23,6 +23,15 @@
 //! `flags: u8`, two zero bytes, `value: f32`), then one name per row in row
 //! order, each a `u16` byte length and that many UTF-8 bytes.
 //!
+//! # `Rects` payload
+//!
+//! `count` rows (from [`MinimapMeta`]) of 20 bytes each: `x: f32`, `y: f32`,
+//! `w: f32`, `h: f32`, `category: u16`, `kind: u8`, one zero byte. `x` and
+//! `y` are the south-west corner in cells east and north of
+//! `MinimapMeta::bounds`' south-west corner; `w` and `h` are the size in
+//! cells. `kind` is 0 for a region and 1 for a district. `category` is the
+//! index of the plate colour (`ui/src/theme.ts` `categoryColour`).
+//!
 //! # `Spans` payload
 //!
 //! `count` rows (from [`SpansMeta`]) of 12 bytes each: `start: u32`,
@@ -46,6 +55,8 @@ pub const HEADER_LEN: usize = 16;
 pub const ROW_LEN: usize = 16;
 /// Bytes per `Spans` row.
 pub const SPAN_LEN: usize = 12;
+/// Bytes per `Rects` row.
+pub const RECT_LEN: usize = 20;
 
 /// What a frame carries. Later stories add kinds; a number is never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -60,6 +71,9 @@ pub enum FrameKind {
     /// A file of the repository for the code panel, described by
     /// [`FileMeta`] (#142); the payload is the editor text as UTF-8.
     File = 4,
+    /// Rectangles of the city for the minimap, described by
+    /// [`MinimapMeta`] (#134).
+    Rects = 5,
 }
 
 impl FrameKind {
@@ -69,6 +83,7 @@ impl FrameKind {
             2 => Some(FrameKind::NodeList),
             3 => Some(FrameKind::Spans),
             4 => Some(FrameKind::File),
+            5 => Some(FrameKind::Rects),
             _ => None,
         }
     }
@@ -135,6 +150,24 @@ pub struct FileMeta {
     pub disk_hash: String,
 }
 
+/// Metadata of a `Rects` frame (#134): the city's outline for the minimap.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MinimapMeta {
+    /// The city in world cells: `[west, south, east, north]`, x east and y
+    /// north. Row positions are relative to its south-west corner.
+    pub bounds: [f64; 4],
+    /// Rows in the payload.
+    pub count: u32,
+    /// The `layoutGeneration` these rows were built for.
+    pub generation: u32,
+    /// The rows are regions (the project has more than 24 units) rather than
+    /// districts.
+    pub regions: bool,
+    /// Some rows were left out to stay within the row cap: the smallest.
+    pub simplified: bool,
+}
+
 /// Ties a metadata type to its frame kind.
 pub trait FrameMeta: Serialize + DeserializeOwned {
     const KIND: FrameKind;
@@ -150,6 +183,9 @@ impl FrameMeta for SpansMeta {
 }
 impl FrameMeta for FileMeta {
     const KIND: FrameKind = FrameKind::File;
+}
+impl FrameMeta for MinimapMeta {
+    const KIND: FrameKind = FrameKind::Rects;
 }
 
 /// Why a frame could not be read or written. The decoder never panics.
@@ -413,6 +449,59 @@ pub fn decode_spans(bytes: &[u8]) -> Result<(SpansMeta, Vec<SpanRow>), FrameErro
                 start: u32_at(c, 0),
                 end: u32_at(c, 4),
                 class: c[8],
+            }
+        })
+        .collect();
+    Ok((frame.meta, rows))
+}
+
+/// One row of a `Rects` frame, in cells.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RectRow {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub category: u16,
+    /// 0 for a region, 1 for a district.
+    pub kind: u8,
+}
+
+/// Encodes a `Rects` frame; `meta.count` is set from `rows`.
+pub fn encode_rects(meta: &MinimapMeta, rows: &[RectRow]) -> Result<Vec<u8>, FrameError> {
+    let mut meta = meta.clone();
+    meta.count = u32::try_from(rows.len()).map_err(|_| FrameError::TooLarge)?;
+    let mut payload = Vec::with_capacity(rows.len() * RECT_LEN);
+    for r in rows {
+        for v in [r.x, r.y, r.w, r.h] {
+            payload.extend_from_slice(&v.to_le_bytes());
+        }
+        payload.extend_from_slice(&r.category.to_le_bytes());
+        payload.extend_from_slice(&[r.kind, 0]);
+    }
+    Frame::new(meta, payload).encode()
+}
+
+/// Decodes a `Rects` frame.
+pub fn decode_rects(bytes: &[u8]) -> Result<(MinimapMeta, Vec<RectRow>), FrameError> {
+    let frame = Frame::<MinimapMeta>::decode(bytes)?;
+    let p = &frame.payload;
+    if (frame.meta.count as usize).checked_mul(RECT_LEN) != Some(p.len()) {
+        return Err(FrameError::BadPayload(
+            "payload length does not match the row count",
+        ));
+    }
+    let f = |c: &[u8], at: usize| f32::from_le_bytes(c[at..at + 4].try_into().unwrap());
+    let rows = (0..frame.meta.count as usize)
+        .map(|i| {
+            let c = &p[i * RECT_LEN..];
+            RectRow {
+                x: f(c, 0),
+                y: f(c, 4),
+                w: f(c, 8),
+                h: f(c, 12),
+                category: u16_at(c, 16),
+                kind: c[18],
             }
         })
         .collect();
