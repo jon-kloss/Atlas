@@ -87,12 +87,50 @@ fn committed_kit_passes() {
 }
 
 #[test]
-fn template_parses_as_results_for_p1() {
+fn unfilled_template_fails_and_filled_template_passes() {
     let d = copy("template");
     let t = std::fs::read_to_string(d.join("results/TEMPLATE.toml")).unwrap();
     write(&d, "P1.toml", &t);
+    let e = problems(&d);
+    assert!(e.contains("atlas_commit"), "{e}");
+    assert!(e.contains("is not YYYY-MM-DD"), "{e}");
+    assert!(e.contains("seconds 0 is outside"), "{e}");
+    let filled = t
+        .replace("atlas_commit = \"\"", "atlas_commit = \"2e7d256\"")
+        .replace("date = \"\"", "date = \"2026-12-20\"")
+        .replace("seconds = 0", "seconds = 42");
+    write(&d, "P1.toml", &filled);
     let s = findability::check(&d, None).unwrap();
     assert_eq!(s.recorded.len(), 1);
+}
+
+#[test]
+fn not_found_must_be_recorded_at_the_limit() {
+    let d = copy("notfound");
+    let mut a = p1_attempts();
+    a[0] = attempt("ripgrep", "ripgrep-file", "3d", false, 90);
+    write(&d, "P1.toml", &(header("P1", "") + &a.concat()));
+    assert!(problems(&d).contains("not found is recorded with seconds = 180"));
+}
+
+#[test]
+fn a_primary_set_never_run_in_one_mode_fails() {
+    let d = copy("pairing");
+    edit_tasks(
+        &d,
+        "participant = \"P2\"\norder = [{ set = \"ripgrep\", mode = \"2d\" }, { set = \"excalidraw\", mode = \"3d\" }]",
+        "participant = \"P2\"\norder = [{ set = \"excalidraw\", mode = \"2d\" }, { set = \"ripgrep\", mode = \"3d\" }]",
+    );
+    edit_tasks(
+        &d,
+        "participant = \"P3\"\norder = [{ set = \"excalidraw\", mode = \"3d\" }, { set = \"ripgrep\", mode = \"2d\" }]",
+        "participant = \"P3\"\norder = [{ set = \"ripgrep\", mode = \"3d\" }, { set = \"excalidraw\", mode = \"2d\" }]",
+    );
+    let e = problems(&d);
+    assert!(
+        e.contains("set excalidraw is run in 3d by 0 participant(s)"),
+        "{e}"
+    );
 }
 
 #[test]

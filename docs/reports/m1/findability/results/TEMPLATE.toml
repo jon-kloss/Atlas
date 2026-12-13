@@ -7,8 +7,8 @@ participant = "P1"
 # The machine's label, never its hostname (decision 0015), e.g. "m1-mac".
 host_label = "m1-mac"
 # `git rev-parse HEAD` of the Atlas build used.
-atlas_commit = "0000000"
-date = "2026-12-31"
+atlas_commit = ""
+date = ""
 # Task repositories the participant has worked in (screening, README step 6):
 # any of "ripgrep", "excalidraw", "tokio", "django". A block whose repository
 # is listed here uses the substitute set.
@@ -18,7 +18,8 @@ familiar_with = []
 knows_languages = []
 
 # Six attempts: the three targets of the 3D block and the three of the 2D
-# block, ids as on the sheet. `seconds` is 1 to 180; a target not found
+# block, ids as on the sheet. The blank values below (empty commit and
+# date, 0 seconds) fail the check until they are filled in. `seconds` is 1 to 180; a target not found
 # within 180 seconds is `found = false, seconds = 180`. `wrong_selections`
 # counts selections of something else before the target.
 
@@ -27,7 +28,7 @@ set = "ripgrep"
 target = "ripgrep-file"
 mode = "3d"
 found = true
-seconds = 1
+seconds = 0
 wrong_selections = 0
 note = ""
 
@@ -36,7 +37,7 @@ set = "ripgrep"
 target = "ripgrep-module"
 mode = "3d"
 found = true
-seconds = 1
+seconds = 0
 wrong_selections = 0
 note = ""
 
@@ -45,7 +46,7 @@ set = "ripgrep"
 target = "ripgrep-symbol"
 mode = "3d"
 found = true
-seconds = 1
+seconds = 0
 wrong_selections = 0
 note = ""
 
@@ -54,7 +55,7 @@ set = "excalidraw"
 target = "excalidraw-file"
 mode = "2d"
 found = true
-seconds = 1
+seconds = 0
 wrong_selections = 0
 note = ""
 
@@ -63,7 +64,7 @@ set = "excalidraw"
 target = "excalidraw-module"
 mode = "2d"
 found = true
-seconds = 1
+seconds = 0
 wrong_selections = 0
 note = ""
 
@@ -72,6 +73,6 @@ set = "excalidraw"
 target = "excalidraw-symbol"
 mode = "2d"
 found = true
-seconds = 1
+seconds = 0
 wrong_selections = 0
 note = ""

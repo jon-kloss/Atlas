@@ -503,6 +503,20 @@ fn check_slots(t: &Tasks, p: &mut Vec<String>) {
             p.push(format!("tasks.toml: slot {slot} is missing"));
         }
     }
+    for set in &primaries {
+        for mode in [Mode::ThreeD, Mode::TwoD] {
+            let n = t
+                .slots
+                .iter()
+                .filter(|s| s.order.iter().any(|b| b.set == *set && b.mode == mode))
+                .count();
+            if n < 2 {
+                p.push(format!(
+                    "tasks.toml: set {set} is run in {mode} by {n} participant(s); counterbalancing needs at least 2"
+                ));
+            }
+        }
+    }
     for mode in [Mode::ThreeD, Mode::TwoD] {
         let n = first.get(&mode).copied().unwrap_or(0);
         if n < 2 {
@@ -593,7 +607,8 @@ fn check_results(
     if let Err(e) = crate::validate_host_label(&r.host_label) {
         p.push(format!("{at}: {e}"));
     }
-    if !(7..=40).contains(&r.atlas_commit.len())
+    if r.atlas_commit.bytes().all(|b| b == b'0')
+        || !(7..=40).contains(&r.atlas_commit.len())
         || !r
             .atlas_commit
             .bytes()
@@ -683,6 +698,12 @@ fn check_results(
                 a.seconds, t.time_limit_seconds
             ));
         }
+        if !a.found && a.seconds != t.time_limit_seconds {
+            p.push(format!(
+                "{here}: a target not found is recorded with seconds = {} (the limit), not {}",
+                t.time_limit_seconds, a.seconds
+            ));
+        }
         if a.found {
             let o = outcome.entry(a.mode).or_insert(ModeOutcome { found: 0 });
             o.found += 1;
@@ -707,11 +728,21 @@ fn is_date(s: &str) -> bool {
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return false;
     }
-    let num = |r: std::ops::Range<usize>| -> Option<u32> { s.get(r)?.parse().ok() };
-    matches!(
-        (num(0..4), num(5..7), num(8..10)),
-        (Some(y), Some(m), Some(d)) if y >= 2026 && (1..=12).contains(&m) && (1..=31).contains(&d)
-    )
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    if !(digits(0..4) && digits(5..7) && digits(8..10)) {
+        return false;
+    }
+    let num = |r: std::ops::Range<usize>| -> u32 { s[r].parse().unwrap_or(0) };
+    let (y, m, d) = (num(0..4), num(5..7), num(8..10));
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    y >= 2026 && (1..=days).contains(&d)
 }
 
 /// Checks a set's targets against the repository at `root` (problems
@@ -765,7 +796,7 @@ pub fn check_repo(set: &TaskSet, root: &Path) -> Result<Vec<String>> {
                         .filter(|x| x.rsplit('/').next() == Some(base))
                         .count();
                     let parent = g.path.rsplit('/').nth(1);
-                    if same > 1 && !parent.is_some_and(|d| g.prompt.contains(d)) {
+                    if same > 1 && !parent.is_some_and(|d| contains_word(&g.prompt, d)) {
                         p.push(format!(
                             "{at}: {same} files are named {base}; the prompt must give the folder"
                         ));
@@ -785,7 +816,7 @@ pub fn check_repo(set: &TaskSet, root: &Path) -> Result<Vec<String>> {
 }
 
 fn parse_commit(hex: &str) -> Result<[u8; 20]> {
-    if hex.len() != 40 {
+    if hex.len() != 40 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("commit {hex:?} is not 40 hex digits");
     }
     let mut out = [0u8; 20];
@@ -823,6 +854,9 @@ mod tests {
         assert!(is_date("2026-12-20"));
         assert!(!is_date("2026-13-01"));
         assert!(!is_date("20-12-2026"));
+        assert!(!is_date("2026-+1-05"));
+        assert!(!is_date("2026-02-30"));
+        assert!(is_date("2028-02-29"));
     }
 
     #[test]
@@ -830,5 +864,7 @@ mod tests {
         assert!(parse_commit("669cb4c755db20b26c3af3d923c042ae224c7496").is_ok());
         assert!(parse_commit("669cb4c").is_err());
         assert!(parse_commit("zz9cb4c755db20b26c3af3d923c042ae224c7496").is_err());
+        // 40 bytes, not 40 characters: must not panic.
+        assert!(parse_commit("é69cb4c755db20b26c3af3d923c042ae224c749").is_err());
     }
 }

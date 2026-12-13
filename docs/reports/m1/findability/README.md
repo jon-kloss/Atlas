@@ -59,7 +59,7 @@ None of the targets is the biggest file in its repository or the first thing on 
    cargo run --release -p atlas-testrepos -- fetch ripgrep excalidraw tokio django
    ```
 
-3. Check the kit against them (prints "0 of 5 participants recorded" before the first session):
+3. Check the kit against them (the path is where `atlas-testrepos` fetches on macOS when `ATLAS_TEST_REPOS` is not set) (prints "0 of 5 participants recorded" before the first session):
 
    ```sh
    cargo run --release -p atlas-bench -- findability check --repos ~/Library/Caches/atlas-test-repos
