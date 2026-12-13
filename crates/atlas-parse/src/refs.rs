@@ -136,7 +136,11 @@ pub(crate) fn extract_refs(
         })
         .collect();
     Some(Found {
-        refs: FileRefs { imports, refs },
+        refs: FileRefs {
+            imports,
+            refs,
+            bindings: Vec::new(),
+        },
         macro_invocations,
     })
 }

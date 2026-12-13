@@ -8,6 +8,7 @@
 //! is stored here; no complexity or error graph yet. Project code is never executed (SDD 20):
 //! only the grammars compiled into this binary run.
 
+mod bindings;
 pub mod cache;
 mod driver;
 mod extract;

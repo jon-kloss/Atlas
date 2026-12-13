@@ -1,0 +1,82 @@
+//! Type bindings (SDD 18.3: "the receiver's declared or annotated type"):
+//! the names a file binds and the type written at each binding, for the
+//! resolver's receiver step. Run after the references, with the same
+//! deadline, by a tree walk per language. Nothing is inferred: a name whose
+//! type is not written is recorded with an empty type, so that a later
+//! binding of the same name hides an earlier typed one.
+//!
+//! Only Rust has a walker so far; other languages return no bindings.
+
+mod rust;
+
+use std::time::Instant;
+
+use atlas_core::{Lang, TypeBinding};
+use tree_sitter::Node;
+
+use crate::Symbol;
+
+/// How many nodes are visited between two looks at the clock.
+const DEADLINE_STRIDE: usize = 1024;
+
+/// One binding before its scope is known: the byte offset of its name.
+pub(crate) struct RawBinding {
+    pub at: usize,
+    pub binding: TypeBinding,
+}
+
+/// The bindings of one file, in source order, each with the innermost
+/// enclosing symbol as its scope. `None` when the walk ran past `deadline`.
+pub(crate) fn extract_bindings(
+    lang: Lang,
+    root: Node<'_>,
+    src: &[u8],
+    symbols: &[Symbol],
+    deadline: Instant,
+) -> Option<Vec<TypeBinding>> {
+    let mut raw = match lang {
+        Lang::Rust => rust::walk(root, src, deadline)?,
+        _ => return Some(Vec::new()),
+    };
+    raw.sort_by_key(|b| b.at);
+    let scopes = crate::refs::scopes(symbols, raw.iter().map(|b| b.at));
+    Some(
+        raw.into_iter()
+            .zip(scopes)
+            .map(|(r, s)| {
+                let mut b = r.binding;
+                b.scope = s;
+                b
+            })
+            .collect(),
+    )
+}
+
+/// Visit every node of `root` depth first, in source order, calling `f`;
+/// `None` when `deadline` passes first.
+pub(crate) fn visit<'t>(
+    root: Node<'t>,
+    deadline: Instant,
+    mut f: impl FnMut(Node<'t>),
+) -> Option<()> {
+    let mut cursor = root.walk();
+    let mut seen = 0usize;
+    loop {
+        f(cursor.node());
+        seen += 1;
+        if seen.is_multiple_of(DEADLINE_STRIDE) && Instant::now() >= deadline {
+            return None;
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return Some(());
+            }
+        }
+    }
+}

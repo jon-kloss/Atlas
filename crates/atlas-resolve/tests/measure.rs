@@ -82,6 +82,7 @@ fn table_and_throughput_at_one_million_symbols() {
         refs.push(FileRefs {
             imports: Vec::new(),
             refs: rs,
+            bindings: Vec::new(),
         });
     }
     let inputs: Vec<FileInput> = (0..FILES)

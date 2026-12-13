@@ -15,8 +15,8 @@
 //! many times: every integer is an unsigned LEB128 varint; the strings
 //! (modules, names, aliases, qualifiers) are written once each in a per-file
 //! table and referred to by index; lines are zigzag deltas from the record
-//! before. Then the imports, the references and the count of macro
-//! invocations. Enums are written by their pinned value
+//! before. Then the imports, the references, the type bindings and the
+//! count of macro invocations. Enums are written by their pinned value
 //! ([`ImportForm::value`], [`RefKind::value`]); a missing scope or alias is
 //! 0, anything else is its value plus one.
 
@@ -24,7 +24,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use atlas_core::{
-    FileRefs, Import, ImportForm, ImportedName, Lang, RefKind, Reference, SymbolKind,
+    BindingKind, FileRefs, Import, ImportForm, ImportedName, Lang, RefKind, Reference, SymbolKind,
+    TypeBinding,
 };
 use twox_hash::XxHash3_64;
 
@@ -32,7 +33,7 @@ use crate::{FileParse, LineCounts, ParseOutput, ParseProblem, Span, Symbol};
 
 /// Version of the byte layout below. Part of nothing else: a change here
 /// makes old payloads decode to `None`.
-pub const FORMAT: u8 = 3;
+pub const FORMAT: u8 = 4;
 
 const NO_PARENT: u32 = u32::MAX;
 const TRAILER: usize = 8;
@@ -44,6 +45,8 @@ const MIN_IMPORT: usize = 6;
 const MIN_NAME: usize = 2;
 /// Smallest encoded reference: kind, name, qualifier, scope, line, column.
 const MIN_REF: usize = 6;
+/// Smallest encoded type binding: kind, name, type, type path, scope, line.
+const MIN_BINDING: usize = 6;
 
 /// What a cached parse is looked up by: the BLAKE3 of the file's bytes, the
 /// language (the same bytes parse differently as `.ts` and `.tsx`) and the
@@ -354,6 +357,11 @@ fn encode_refs(refs: &FileRefs, macro_invocations: u32, out: &mut Vec<u8>) {
         t.add(&r.name);
         t.add(&r.qualifier);
     }
+    for b in &refs.bindings {
+        t.add(&b.name);
+        t.add(&b.type_name);
+        t.add(&b.type_qualifier);
+    }
     put_var(out, t.list.len() as u64);
     for s in &t.list {
         put_var(out, s.len() as u64);
@@ -384,6 +392,17 @@ fn encode_refs(refs: &FileRefs, macro_invocations: u32, out: &mut Vec<u8>) {
         put_var(out, zigzag(i64::from(r.line) - line));
         line = i64::from(r.line);
         put_var(out, u64::from(r.col));
+    }
+    put_var(out, refs.bindings.len() as u64);
+    let mut line = 0i64;
+    for b in &refs.bindings {
+        out.push(b.kind.value());
+        put_var(out, t.of(&b.name));
+        put_var(out, t.of(&b.type_name));
+        put_var(out, t.of(&b.type_qualifier));
+        put_var(out, opt_plus_one(b.scope));
+        put_var(out, zigzag(i64::from(b.line) - line));
+        line = i64::from(b.line);
     }
     put_var(out, u64::from(macro_invocations));
 }
@@ -445,8 +464,28 @@ fn decode_refs(r: &mut Reader<'_>, symbols: usize) -> Option<(FileRefs, u32)> {
             col: u32::try_from(r.var()?).ok()?,
         });
     }
+    let n = r.len(MIN_BINDING)?;
+    let mut bindings = Vec::with_capacity(n);
+    let mut line = 0i64;
+    for _ in 0..n {
+        bindings.push(TypeBinding {
+            kind: BindingKind::from_value(r.u8()?)?,
+            name: string(r)?,
+            type_name: string(r)?,
+            type_qualifier: string(r)?,
+            scope: scope(r)?,
+            line: next_line(r, &mut line)?,
+        });
+    }
     let macros = u32::try_from(r.var()?).ok()?;
-    Some((FileRefs { imports, refs }, macros))
+    Some((
+        FileRefs {
+            imports,
+            refs,
+            bindings,
+        },
+        macros,
+    ))
 }
 
 struct Reader<'a>(&'a [u8]);
