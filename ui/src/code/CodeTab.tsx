@@ -49,6 +49,16 @@ export function CodeTab({ target, session: s = session }: Props) {
   useLayoutEffect(() => {
     s.flushScroll();
   });
+  // A banner choice removes the button that had focus: put focus back in the
+  // editor once it is visible again (#360), so Ctrl+S keeps working.
+  const viewRef = useRef<EditorView | null>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (refocus.current && viewRef.current && !host.current?.hidden) {
+      refocus.current = false;
+      viewRef.current.focus();
+    }
+  });
   const [windowWidth, setWindowWidth] = useState(window.innerWidth);
   useEffect(() => {
     const on = () => setWindowWidth(window.innerWidth);
@@ -64,6 +74,7 @@ export function CodeTab({ target, session: s = session }: Props) {
       state: EditorState.create({ doc: "", extensions: editorExtensions() }),
     });
     s.attach(view);
+    viewRef.current = view;
     // Ctrl/Cmd+Enter in the editor opens this file at the cursor (#146).
     const unregister = registerCursorProvider(() => {
       const file = s.getSnapshot().active;
@@ -75,6 +86,7 @@ export function CodeTab({ target, session: s = session }: Props) {
     return () => {
       unregister();
       s.detach(view);
+      viewRef.current = null;
       view.destroy();
     };
   }, [s]);
@@ -106,7 +118,10 @@ export function CodeTab({ target, session: s = session }: Props) {
 
   // Edits made in Compare go back to the tab, unless a Reload replaced its text.
   const closeCompare = (node: string, base: string) => (changes: ChangeSet) => s.applyCompareEdits(node, base, changes);
-  const reload = (node: string) => void s.reload(node);
+  const reload = (node: string) => {
+    refocus.current = true;
+    void s.reload(node);
+  };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key.toLowerCase() !== "s" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
@@ -179,8 +194,14 @@ export function CodeTab({ target, session: s = session }: Props) {
           file={file}
           comparing={comparing}
           onReload={() => reload(active)}
-          onKeepMine={() => s.keepMine(active)}
-          onCompare={(open) => s.compare(open)}
+          onKeepMine={() => {
+            refocus.current = true;
+            s.keepMine(active);
+          }}
+          onCompare={(open) => {
+            refocus.current = !open;
+            s.compare(open);
+          }}
         />
       )}
       {noText && meta && <BinaryInfo meta={meta} />}
