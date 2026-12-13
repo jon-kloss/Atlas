@@ -215,21 +215,40 @@ test("the tab list is keyboard operable: one tab stop and visible roles", async 
   expect(screen.getByRole("tab", { name: "Code" }).getAttribute("aria-selected")).toBe("true");
 });
 
-test("unsaved edits stay when the selection goes (the file left the index or was deleted); Save writes it again (#352)", async () => {
-  const api = await open();
+/** Types into the open file's editor and returns its view. */
+async function editSelected(api: Api) {
   await select(api, id(1));
   fireEvent.click(await screen.findByRole("tab", { name: "Code" }));
-  await waitFor(() => expect(document.querySelector(".code-editor > .cm-editor")).not.toBeNull());
   await waitFor(() => expect(screen.getByTestId("code-tab").textContent).toContain("src/main.rs"));
   const { EditorView } = await import("@codemirror/view");
   const view = () => EditorView.findFromDOM(document.querySelector(".code-editor > .cm-editor") as HTMLElement)!;
   await act(async () => view().dispatch({ changes: { from: 0, insert: "mine " }, userEvent: "input.type" }));
-  // The file leaves the index: Rust clears the selection.
+  return view;
+}
+
+test("unsaved edits stay when the file leaves the index and the selection is cleared (#352)", async () => {
+  let gone = false;
+  const api = await open("inspector", (a) => ({
+    ...a,
+    getOverview: (n: string) => (gone ? Promise.reject(new Error("gone")) : a.getOverview(n)),
+  }));
+  const view = await editSelected(api);
+  gone = true;
   await act(async () => {
     await api.clearSelection();
-    await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 20));
   });
   expect(screen.getByTestId("code-tab")).toBeTruthy();
   expect(view().state.doc.toString().startsWith("mine ")).toBe(true);
   expect(screen.getByTestId("unsaved-dot")).toBeTruthy();
+});
+
+test("a plain deselect closes the panel even with unsaved edits (#352)", async () => {
+  const api = await open();
+  await editSelected(api);
+  await act(async () => {
+    await api.clearSelection();
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  expect(screen.queryByTestId("inspector-content")).toBeNull();
 });
