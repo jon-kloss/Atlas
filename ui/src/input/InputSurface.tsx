@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { runBench } from "./bench.ts";
 import { now, timerStep } from "./clock.ts";
 import { Forwarder } from "./forwarder.ts";
+import { Gestures, WebKitTwist } from "./gesture.ts";
 import { keyGoesToMap } from "./keyRule.ts";
 import { BUTTON_BACK, BUTTON_FORWARD, Key, keyOf } from "./message.ts";
 import { mapTakesTab, stopsDefault } from "./tabRule.ts";
@@ -29,6 +30,9 @@ export function stopSideNavigation(e: MouseEvent): void {
   if (e.button === BUTTON_BACK || e.button === BUTTON_FORWARD) e.preventDefault();
 }
 
+/** WebKit's trackpad gesture events (macOS). */
+const GESTURE_EVENTS = ["gesturestart", "gesturechange", "gestureend"] as const;
+
 /** Whether a building has the keyboard focus on the map (#132). */
 function mapFocused(): boolean {
   return (atlasStore.getState().mirror?.focus ?? null) !== null;
@@ -40,16 +44,37 @@ function mapFocused(): boolean {
  */
 export function attach(
   el: HTMLElement,
-  fwd: Pick<Forwarder, "pointer" | "wheel" | "key">,
+  fwd: Pick<Forwarder, "pointer" | "wheel" | "key" | "gesture">,
   focused: () => boolean = mapFocused,
 ): () => void {
   // Every handler reads the clock first: that is the start of the measured
   // span (decision 0006).
   // The map took the last key press and it was a Tab (#132).
   let tabTaken = false;
+  // Touch pointers go through the recogniser, never as raw pointer records
+  // (the map would take a finger for a mouse button): each touch event
+  // sends at most one gesture record (#133).
+  const touch = new Gestures();
+  const twist = new WebKitTwist();
+  const touched = (
+    t: number,
+    type: "down" | "move" | "up" | "cancel",
+    e: PointerEvent,
+  ) => {
+    const g =
+      type === "down"
+        ? touch.down(t, e.pointerId, e.clientX, e.clientY)
+        : type === "move"
+          ? touch.move(t, e.pointerId, e.clientX, e.clientY)
+          : type === "up"
+            ? touch.up(t, e.pointerId, e.clientX, e.clientY)
+            : touch.cancel(e.pointerId);
+    if (g) fwd.gesture(t, g, e);
+  };
   const down = (e: PointerEvent) => {
     const t = now();
-    fwd.pointer(t, "pointerdown", e);
+    if (e.pointerType === "touch") touched(t, "down", e);
+    else fwd.pointer(t, "pointerdown", e);
     tabTaken = false;
     if (e.button === 1) e.preventDefault(); // no auto-scroll on middle click
     if (e.isTrusted) {
@@ -60,11 +85,40 @@ export function attach(
       }
     }
   };
-  const move = (e: PointerEvent) => fwd.pointer(now(), "pointermove", e);
-  const up = (e: PointerEvent) => fwd.pointer(now(), "pointerup", e);
-  const cancel = (e: PointerEvent) => fwd.pointer(now(), "pointercancel", e);
-  // Onto a panel or out of the window: the hover target clears (#131).
-  const leave = (e: PointerEvent) => fwd.pointer(now(), "pointerleave", e);
+  const move = (e: PointerEvent) => {
+    const t = now();
+    if (e.pointerType === "touch") touched(t, "move", e);
+    else fwd.pointer(t, "pointermove", e);
+  };
+  const up = (e: PointerEvent) => {
+    const t = now();
+    if (e.pointerType === "touch") touched(t, "up", e);
+    else fwd.pointer(t, "pointerup", e);
+  };
+  const cancel = (e: PointerEvent) => {
+    const t = now();
+    if (e.pointerType === "touch") touched(t, "cancel", e);
+    else fwd.pointer(t, "pointercancel", e);
+  };
+  // Onto a panel or out of the window: the hover target clears (#131). A
+  // finger has no hover.
+  const leave = (e: PointerEvent) => {
+    const t = now();
+    if (e.pointerType !== "touch") fwd.pointer(t, "pointerleave", e);
+  };
+  // WebKit on macOS: a trackpad twist as non-standard gesture events. Only
+  // the rotation is used: the pinch also comes as a Ctrl wheel. Ignored
+  // while fingers touch a screen, which the recogniser already reads.
+  const gesture = (e: Event) => {
+    const t = now();
+    e.preventDefault(); // no page zoom
+    if (touch.count > 0) return;
+    const g = e as Event & { rotation?: number; clientX?: number; clientY?: number };
+    if (e.type === "gesturestart") twist.start();
+    if (e.type !== "gesturechange") return;
+    const r = twist.change(g.clientX ?? 0, g.clientY ?? 0, g.rotation ?? NaN);
+    if (r) fwd.gesture(t, r, e);
+  };
   const wheel = (e: WheelEvent) => {
     const t = now();
     e.preventDefault();
@@ -118,6 +172,7 @@ export function attach(
   // Not passive: the page must not scroll or zoom.
   el.addEventListener("wheel", wheel, { passive: false });
   el.addEventListener("contextmenu", menu);
+  for (const type of GESTURE_EVENTS) el.addEventListener(type, gesture, { passive: false });
   window.addEventListener("keydown", key);
   window.addEventListener("keyup", key);
   window.addEventListener("mouseup", stopSideNavigation);
@@ -133,6 +188,7 @@ export function attach(
     el.removeEventListener("lostpointercapture", cancel);
     el.removeEventListener("wheel", wheel);
     el.removeEventListener("contextmenu", menu);
+    for (const type of GESTURE_EVENTS) el.removeEventListener(type, gesture);
     window.removeEventListener("keydown", key);
     window.removeEventListener("keyup", key);
   };
@@ -149,7 +205,7 @@ export function InputSurface() {
       // The mock backend has no map: input goes nowhere, but the page keeps
       // the shell's rules (the Tab rule, no history navigation), so a
       // browser can check them.
-      const drop = { pointer: () => {}, wheel: () => {}, key: () => {} };
+      const drop = { pointer: () => {}, wheel: () => {}, key: () => {}, gesture: () => {} };
       return attach(el, drop);
     }
     let cancelled = false;

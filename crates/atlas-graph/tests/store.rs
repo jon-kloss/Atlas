@@ -33,6 +33,8 @@ fn row(id: u64, kind: NodeKind, path: &str, file: Option<u64>) -> NodeRow {
 fn expected_schema() -> Vec<(&'static str, Vec<&'static str>)> {
     vec![
         ("alias", vec!["old_path", "node"]),
+        ("author", vec!["id", "name", "email"]),
+        ("blame", vec!["file", "author", "lines"]),
         ("edge", vec!["src", "dst", "kind", "confidence", "count"]),
         ("edge_site", vec!["src", "dst", "kind", "file", "line"]),
         (
@@ -74,7 +76,9 @@ fn expected_schema() -> Vec<(&'static str, Vec<&'static str>)> {
             ],
         ),
         ("plot", vec!["node", "col", "row", "bucket"]),
+        ("ref_name", vec!["name", "file"]),
         ("summary", vec!["node", "depth", "content_hash", "body"]),
+        ("text_index", vec!["ident", "comment", "string"]),
         ("visit", vec!["node", "first_seen"]),
     ]
 }
@@ -90,7 +94,8 @@ fn schema_matches_sdd_18_4() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    tables.retain(|t| !t.starts_with("sqlite_"));
+    // FTS5 keeps its shadow tables beside `text_index`.
+    tables.retain(|t| !t.starts_with("sqlite_") && !t.starts_with("text_index_"));
     let want = expected_schema();
     assert_eq!(
         tables,

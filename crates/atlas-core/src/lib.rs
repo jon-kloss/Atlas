@@ -19,6 +19,7 @@ pub mod lang;
 pub mod metric;
 pub mod path;
 pub mod problem;
+pub mod refs;
 
 pub use config::{IndexConfig, KindOverride, RepoConfig};
 pub use edge::{Confidence, EdgeKind};
@@ -30,6 +31,7 @@ pub use lang::Lang;
 pub use metric::MetricKey;
 pub use path::RepoPath;
 pub use problem::ProblemKind;
+pub use refs::{FileRefs, Import, ImportForm, ImportedName, RefKind, Reference};
 
 /// The crate version, taken from the workspace package version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

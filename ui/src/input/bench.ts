@@ -31,10 +31,13 @@ export function syntheticEvent(i: number, width: number, height: number): Event 
         bubbles: true,
       });
     case 1:
-      // Alternating, so the zoom comes back where it was.
+      // Alternating, so the zoom comes back where it was. A sixteenth of a
+      // line is the same one pixel the bench always sent (the forwarder's
+      // 16 px per line), and lines read as a mouse wheel, so the bench
+      // still zooms rather than panning as a trackpad would (#133).
       return new WheelEvent("wheel", {
-        deltaY: turn % 2 === 0 ? 1 : -1,
-        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        deltaY: turn % 2 === 0 ? 1 / 16 : -1 / 16,
+        deltaMode: WheelEvent.DOM_DELTA_LINE,
         clientX: width / 2,
         clientY: height / 2,
         bubbles: true,

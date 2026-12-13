@@ -67,7 +67,10 @@ impl PartialEq for MetricColumn {
 
 impl MetricColumn {
     pub(crate) fn new(key: MetricKey, len: usize) -> MetricColumn {
-        if matches!(key, MetricKey::FirstCommitTime | MetricKey::Bytes) {
+        if matches!(
+            key,
+            MetricKey::FirstCommitTime | MetricKey::LastCommitTime | MetricKey::Bytes
+        ) {
             MetricColumn::F64(vec![f64::NAN; len])
         } else {
             MetricColumn::F32(vec![f32::NAN; len])
@@ -393,5 +396,26 @@ impl Graph {
             .collect();
         v.sort_unstable_by_key(|(id, _)| key(*id));
         self.sym_by_id = v;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_and_bytes_get_f64_columns() {
+        for k in MetricKey::ALL {
+            let wide = matches!(MetricColumn::new(k, 1), MetricColumn::F64(_));
+            let want = matches!(
+                k,
+                MetricKey::FirstCommitTime | MetricKey::LastCommitTime | MetricKey::Bytes
+            );
+            assert_eq!(wide, want, "{k:?}");
+        }
+        // Unix seconds survive the column unchanged.
+        let mut c = MetricColumn::new(MetricKey::LastCommitTime, 1);
+        c.set(0, Some(1_765_000_001.0));
+        assert_eq!(c.get(0), Some(1_765_000_001.0));
     }
 }
