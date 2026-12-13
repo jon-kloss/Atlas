@@ -19,6 +19,7 @@ pub mod overview;
 pub mod path;
 pub mod reach;
 pub mod scc;
+pub mod unused;
 
 use atlas_core::{Confidence, EdgeKind, NodeFlags, NodeKind};
 
