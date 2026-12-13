@@ -145,6 +145,8 @@ pub struct MapRenderer {
     labels: Option<crate::labels::MapLabels>,
     /// See [`MapRenderer::set_label_display_scale`].
     label_display_scale: f32,
+    /// See [`MapRenderer::set_label_steps`].
+    label_steps: Option<u32>,
     /// The caller's own text ([`MapRenderer::draw_text`]).
     text: Vec<crate::TextItem>,
     /// CPU copy of the floor table (#107), so floor labels sit on the
@@ -230,6 +232,7 @@ impl MapRenderer {
             picks: pick::MapPicks::default(),
             labels: None,
             label_display_scale: 1.0,
+            label_steps: None,
             text: Vec::new(),
             floor_words: Vec::new(),
             floors: Tween {
@@ -299,6 +302,15 @@ impl MapRenderer {
         } else {
             1.0
         };
+    }
+
+    /// Bounds label placement by candidates tried instead of the frame
+    /// clock: with `Some(n)`, each frame tries at most `n` candidates
+    /// whatever the time taken, so the labels drawn do not depend on how
+    /// fast this machine was (screenshots and tests, #286). `None`, the
+    /// default, is the 0.5 ms clock budget (SDD 18.5, 19).
+    pub fn set_label_steps(&mut self, steps: Option<u32>) {
+        self.label_steps = steps;
     }
 
     /// The selected and hovered nodes, by the label source's ids: their
@@ -812,9 +824,12 @@ impl MapRenderer {
                 };
                 let clock = Stopwatch::start();
                 let now_us = || (clock.ms() * 1000.0) as u64;
-                let budget = Budget::Clock {
-                    now_us: &now_us,
-                    limit_us: BUDGET_US_LABELS,
+                let budget = match self.label_steps {
+                    Some(n) => Budget::Steps(n),
+                    None => Budget::Clock {
+                        now_us: &now_us,
+                        limit_us: BUDGET_US_LABELS,
+                    },
                 };
                 let placed = labels.labeler.place(
                     &frame,
@@ -829,6 +844,11 @@ impl MapRenderer {
                     &mut labels.items,
                 );
                 labels.stats = labels.labeler.stats();
+                // A step budget reads no clock: time placement here so the
+                // stats still give it.
+                if self.label_steps.is_some() {
+                    labels.stats.elapsed_us = now_us();
+                }
                 if let Some(until) = labels.stats.fading_until {
                     self.animations.register(crate::labels::LABEL_FADE, until);
                 }
