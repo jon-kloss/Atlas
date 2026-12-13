@@ -51,7 +51,18 @@ pub struct Snapshot {
     /// Frames per second the map draws, measured over the last second.
     /// `None` unless the app started with `--show-frame-rate` (#136).
     pub frame_rate: Option<f32>,
+    /// The files open in the code panel with unsaved edits (#144), sorted,
+    /// at most [`MAX_UNSAVED`]. The scene can mark their buildings.
+    pub unsaved: Vec<NodeId>,
+    /// Counts the times the window was asked to close while files had
+    /// unsaved edits (#144). The page that holds the code panel asks the
+    /// user, then answers with `confirm_close`.
+    pub close_request: u32,
 }
+
+/// The most files the unsaved list holds: the code panel has 20 tabs
+/// (SDD 13.1).
+pub const MAX_UNSAVED: usize = 20;
 
 /// How far the panels reach into the map from each window edge, in CSS
 /// pixels (#127, SDD 17.6). The camera treats the rectangle left over as
@@ -121,6 +132,8 @@ impl Snapshot {
                 self.disk_change = disk_change.clone();
             }
             ApiEvent::FrameStats { fps } => self.frame_rate = *fps,
+            ApiEvent::UnsavedChanged { unsaved } => self.unsaved = unsaved.clone(),
+            ApiEvent::CloseRequested { close_request } => self.close_request = *close_request,
         }
     }
 }
@@ -340,7 +353,9 @@ mod tests {
                 "liveUpdates": {"on": false, "reason": null},
                 "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false},
                 "insets": {"left": 0, "top": 0, "right": 0, "bottom": 0},
-                "frameRate": null
+                "frameRate": null,
+                "unsaved": [],
+                "closeRequest": 0
             })
         );
         assert_eq!(

@@ -102,6 +102,19 @@ export const commands = {
 	 */
 	getOverview: (node: NodeId, options?: InvokeOptions) => typedError<Overview, ApiError>(__TAURI_INVOKE("get_overview", { node }, options)),
 	/**
+	 * Marks a file as having unsaved edits in the code panel, or not (#144).
+	 * The list arrives as an `unsavedChanged` event. Marking fails with
+	 * `notFound` for a node of another kind and `refused` past 20 files; an id
+	 * the index no longer has is accepted. Clearing always succeeds.
+	 */
+	setUnsaved: (node: NodeId, unsaved: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_unsaved", { node, unsaved }, options)),
+	/**
+	 * The answer to a `closeRequested` event (#144): closes the window when
+	 * `discard` is set or no file has unsaved edits any more; `refused`
+	 * otherwise, and when no close waits. Cancel sends nothing.
+	 */
+	confirmClose: (discard: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("confirm_close", { discard }, options)),
+	/**
 	 * Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless
 	 * `--editor` or `ATLAS_EDITOR` names another. A file opens at line 1, a
 	 * symbol at the first line of its span; `line` and `column` (1-based,
@@ -192,7 +205,14 @@ export type ApiEvent =
  *  The map's frame rate, at most once a second, and only when the app
  *  started with `--show-frame-rate` (#136). `None` clears it.
  */
-{ type: "frameStats"; fps?: number | null };
+{ type: "frameStats"; fps?: number | null } | 
+/**  The files with unsaved edits in the code panel changed (#144). */
+{ type: "unsavedChanged"; unsaved: NodeId[] } | 
+/**
+ *  The window was asked to close while files had unsaved edits and
+ *  stays open until the page answers with `confirm_close` (#144).
+ */
+{ type: "closeRequested"; closeRequest: number };
 
 /**  A note about how much Atlas could read of a file (SDD 17.3, 21). */
 export type Badge = 
@@ -684,6 +704,17 @@ export type Snapshot = {
 	 *  `None` unless the app started with `--show-frame-rate` (#136).
 	 */
 	frameRate?: number | null,
+	/**
+	 *  The files open in the code panel with unsaved edits (#144), sorted,
+	 *  at most [`MAX_UNSAVED`]. The scene can mark their buildings.
+	 */
+	unsaved: NodeId[],
+	/**
+	 *  Counts the times the window was asked to close while files had
+	 *  unsaved edits (#144). The page that holds the code panel asks the
+	 *  user, then answers with `confirm_close`.
+	 */
+	closeRequest: number,
 };
 
 /**  Metadata of a `Spans` frame. */

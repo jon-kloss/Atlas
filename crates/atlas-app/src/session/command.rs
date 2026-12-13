@@ -29,6 +29,15 @@ pub enum SessionCommand {
     RebuildIndex,
     /// Navigation (#129): applied with the camera on the main thread.
     Nav(crate::nav::NavCommand),
+    /// The code panel has, or no longer has, unsaved edits in a file (#144).
+    SetUnsaved {
+        node: NodeId,
+        unsaved: bool,
+    },
+    /// The page's answer to a held-back close (#144).
+    ConfirmClose {
+        discard: bool,
+    },
 }
 
 /// A command and where its answer goes.

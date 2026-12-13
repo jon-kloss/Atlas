@@ -13,7 +13,7 @@ export interface OpenTab {
   path: string | null;
   /** When the tab was last shown or opened (any increasing number). */
   lastUsed: number;
-  /** Unsaved changes (#144); always false in this story. */
+  /** Unsaved edits (#144): never closed to make room. */
   dirty: boolean;
 }
 

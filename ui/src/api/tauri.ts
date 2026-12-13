@@ -3,7 +3,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { commands, type Envelope } from "./bindings.ts";
 import { unwrap, type ApiBackend } from "./backend.ts";
-import { getMinimap, highlightFile, listParseProblems, listSymbols, openFile, readFile, saveFile } from "./binary.ts";
+import { getMinimap, highlightFile, highlightText, listParseProblems, listSymbols, openFile, readFile, saveFile } from "./binary.ts";
 
 export function createTauriBackend(): ApiBackend {
   return {
@@ -102,6 +102,15 @@ export function createTauriBackend(): ApiBackend {
     },
     async saveFile(node, expectedHash, text) {
       return unwrap(await saveFile(node, expectedHash, text));
+    },
+    async highlightText(node, text) {
+      return unwrap(await highlightText(node, text));
+    },
+    async setUnsaved(node, unsaved) {
+      unwrap(await commands.setUnsaved(node, unsaved));
+    },
+    async confirmClose(discard) {
+      unwrap(await commands.confirmClose(discard));
     },
   };
 }

@@ -64,6 +64,7 @@ export interface MockFiles {
   readFile(node: NodeId): Promise<FileFrame>;
   openFile(node: NodeId): Promise<FileFrame>;
   highlightFile(node: NodeId): Promise<SpansFrame>;
+  highlightText(node: NodeId, text: string): Promise<SpansFrame>;
   closeFile(node: NodeId): Promise<void>;
   statFile(node: NodeId): Promise<FileMeta>;
   saveFile(node: NodeId, expectedHash: string | null, text: string): Promise<SaveOutcome>;
@@ -135,6 +136,10 @@ export function createMockFiles(
     async highlightFile(id) {
       const n = node(id);
       return mockSpans(textOf(n) ?? "");
+    },
+    async highlightText(id, text) {
+      node(id);
+      return mockSpans(text);
     },
     async closeFile(id) {
       open.delete(id);

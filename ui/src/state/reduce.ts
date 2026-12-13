@@ -63,6 +63,10 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, diskChange: e.diskChange };
     case "frameStats":
       return { ...s, frameRate: e.fps ?? null };
+    case "unsavedChanged":
+      return { ...s, unsaved: e.unsaved };
+    case "closeRequested":
+      return { ...s, closeRequest: e.closeRequest };
     default:
       // An event this page does not know yet (a newer shell): ignored, so
       // an old page keeps working.
@@ -100,4 +104,6 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   liveUpdates: { on: false, reason: null },
   diskChange: { generation: 0, node: null, diskHash: null, deleted: false },
   frameRate: null,
+  unsaved: [],
+  closeRequest: 0,
 };
