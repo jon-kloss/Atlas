@@ -16,6 +16,7 @@ pub mod blobcache;
 pub mod memory;
 pub mod read;
 pub mod schema;
+pub mod search;
 pub mod store;
 pub mod write;
 

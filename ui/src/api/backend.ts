@@ -21,7 +21,7 @@ import type {
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
-import type { FileFrame, NodeListFrame, RectsFrame } from "./frame.ts";
+import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
 
 /** A command that came back with an `ApiError`. */
 export class ApiFailure extends Error {
@@ -97,6 +97,8 @@ export interface ApiBackend {
   readFile(node: NodeId): Promise<FileFrame>;
   /** As `readFile`, and changes on disk arrive as `fileChangedOnDisk`. */
   openFile(node: NodeId): Promise<FileFrame>;
+  /** Highlight spans of the file, read from disk by Rust (#140). */
+  highlightFile(node: NodeId): Promise<SpansFrame>;
   /** Stops watching the file. */
   closeFile(node: NodeId): Promise<void>;
   /** The file's metadata, without its text. */
