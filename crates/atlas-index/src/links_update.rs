@@ -81,8 +81,13 @@ pub const REFERRERS_NOW: usize = 200;
 /// instead of working per file.
 pub const FULL_RELINK_FILES: usize = 2_000;
 
-/// Files the background pass re-resolves per step (one transaction each).
-pub const STEP_FILES: usize = 2_000;
+/// Files the background pass re-resolves per chunk (one transaction each);
+/// a waiting update gets the store between chunks.
+pub const STEP_FILES: usize = 500;
+
+/// Files one background step re-resolves with one build of the symbol
+/// table and resolvers, in chunks, unless an update is waiting.
+pub const STEP_MAX_FILES: usize = 50_000;
 
 /// What a listener learns after each link update and each step of the
 /// background pass.
@@ -993,6 +998,21 @@ impl LinkState {
         if files.is_empty() {
             return Ok((Vec::new(), None));
         }
+        let mut out = None;
+        self.with_resolvers(stats, |r, stats| {
+            out = Some(r.rows(store, files, given, stats)?);
+            Ok(false)
+        })?;
+        Ok(out.unwrap_or_default())
+    }
+
+    /// Build the repository view, the symbol table and the prepared
+    /// resolvers once, and call `f` with them until it returns false.
+    fn with_resolvers(
+        &self,
+        stats: &mut LinkUpdateStats,
+        mut f: impl FnMut(&Resolving<'_, '_>, &mut LinkUpdateStats) -> Result<bool>,
+    ) -> Result<()> {
         let t = Instant::now();
         let inputs: Vec<FileInput<'_>> = self
             .files
@@ -1021,27 +1041,158 @@ impl LinkState {
             registry.register(r);
         }
         let prepared = registry.prepare(&repo);
-        stats.prepare_ms = ms(t);
+        stats.prepare_ms += ms(t);
         stats.state_bytes = self.held_bytes() + table.heap_bytes() as u64;
+        let r = Resolving {
+            state: self,
+            repo: &repo,
+            table: &table,
+            prepared: &prepared,
+        };
+        while f(&r, stats)? {}
+        Ok(())
+    }
 
+    /// One step of the background pass: read the inputs if needed, then
+    /// re-resolve queued files in chunks of [`STEP_FILES`], each written in
+    /// its own transaction, until `max_files` are done, the queue is empty,
+    /// or `stop` says an update is waiting. `None` when there was nothing
+    /// to do.
+    pub(crate) fn step(
+        &mut self,
+        store: &mut Store,
+        max_files: usize,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<LinkOutcome>> {
+        let r = self.step_inner(store, max_files, stop);
+        if r.is_err() {
+            self.invalidate();
+        }
+        r
+    }
+
+    fn step_inner(
+        &mut self,
+        store: &mut Store,
+        max_files: usize,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<LinkOutcome>> {
+        let started = Instant::now();
+        let mut stats = LinkUpdateStats {
+            background: true,
+            ..LinkUpdateStats::default()
+        };
+        let mut drop = Vec::new();
+        if !self.loaded {
+            let t = Instant::now();
+            drop = self.load(store, &mut stats)?;
+            stats.reloaded = true;
+            stats.plan_ms = ms(t);
+        }
+        if self.pending.is_empty() && drop.is_empty() {
+            return Ok(None);
+        }
+        if !drop.is_empty() {
+            let mut plan = LinkPlan {
+                rows: Vec::new(),
+                drop: std::mem::take(&mut drop),
+                cache: None,
+                stats: LinkUpdateStats::default(),
+            };
+            store.write(|tx| plan.write(tx))?;
+            drop = plan.drop;
+        }
+        let mut pending = std::mem::take(&mut self.pending);
+        let mut written: Vec<NodeId> = drop;
+        let mut resolved: Vec<NodeId> = Vec::new();
+        let mut write_ms = 0.0;
+        let result = self.with_resolvers(&mut stats, |r, stats| {
+            let mut chunk = BTreeSet::new();
+            while chunk.len() < STEP_FILES {
+                match pending.pop_first() {
+                    Some(f) => {
+                        chunk.insert(f);
+                    }
+                    None => break,
+                }
+            }
+            if chunk.is_empty() {
+                return Ok(false);
+            }
+            let (rows, cache) = r.rows(store, &chunk, &HashMap::new(), stats)?;
+            let mut plan = LinkPlan {
+                rows,
+                drop: Vec::new(),
+                cache,
+                stats: LinkUpdateStats::default(),
+            };
+            store.write(|tx| plan.write(tx))?;
+            write_ms += plan.stats.write_ms;
+            written.extend(plan.rows.iter().map(|x| x.file));
+            resolved.extend(chunk);
+            Ok(!pending.is_empty() && resolved.len() < max_files && !stop())
+        });
+        self.pending.append(&mut pending);
+        result?;
+        resolved.sort_unstable();
+        written.sort_unstable();
+        written.dedup();
+        stats.resolved = resolved;
+        stats.write_ms = write_ms;
+        stats.ms = ms(started);
+        stats.pending = self.pending_work() as u64;
+        stats.files_written = written.len() as u64;
+        Ok(Some(LinkOutcome {
+            written,
+            stats,
+            pending: self.pending_work() > 0,
+        }))
+    }
+
+    /// Files waiting for the background pass, plus one while the inputs
+    /// are still to be read.
+    pub(crate) fn pending_work(&self) -> usize {
+        self.pending.len() + usize::from(!self.loaded)
+    }
+}
+
+/// The resolvers built for the inputs as they are now.
+struct Resolving<'s, 'a> {
+    state: &'s LinkState,
+    repo: &'a Repo<'a>,
+    table: &'a SymbolTable<'a>,
+    prepared: &'a atlas_resolve::core::PreparedSet<'a>,
+}
+
+impl Resolving<'_, '_> {
+    /// Re-resolve `files` and return the rows that differ from the store's
+    /// (see [`LinkState::resolve`]).
+    fn rows(
+        &self,
+        store: &Store,
+        files: &BTreeSet<NodeId>,
+        given: &HashMap<NodeId, FileRefs>,
+        stats: &mut LinkUpdateStats,
+    ) -> Result<(Vec<FileRows>, Option<Cached>)> {
+        let st = self.state;
         let t = Instant::now();
-        let cache = self.parse_cache.then(|| StoreCache::open(store));
+        let cache = st.parse_cache.then(|| StoreCache::open(store));
         let reader = Reader {
-            root: &self.root,
-            queries: &self.queries,
+            root: &st.root,
+            queries: &st.queries,
             cache: cache.as_ref(),
         };
         let todo: Vec<usize> = files
             .iter()
-            .filter_map(|f| self.by_id.get(f).copied())
+            .filter_map(|f| st.by_id.get(f).copied())
             .collect();
         type Out = (Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>, Option<bool>);
-        let part: Vec<Out> = self.pool.install(|| {
+        let part: Vec<Out> = st.pool.install(|| {
             todo.par_iter()
                 .map_init(
-                    || self.new_ctx(),
+                    || st.new_ctx(),
                     |ctx, &idx| {
-                        let (f, h) = (&self.files[idx], &self.held[idx]);
+                        let (f, h) = (&st.files[idx], &st.held[idx]);
                         let empty = (Vec::new(), Vec::new(), Vec::new(), None);
                         if !h.resolve {
                             return empty;
@@ -1063,7 +1214,13 @@ impl LinkState {
                             },
                         };
                         let names = ref_names(refs);
-                        let fe = resolve_file_with(&repo, &table, &prepared, idx as u32, refs);
+                        let fe = resolve_file_with(
+                            self.repo,
+                            self.table,
+                            self.prepared,
+                            idx as u32,
+                            refs,
+                        );
                         let (edges, sites, _) = rows_of(fe);
                         (edges, sites, names, hit)
                     },
@@ -1077,7 +1234,7 @@ impl LinkState {
                 Some(false) => stats.cache_misses += 1,
                 None => {}
             }
-            let id = self.files[idx].id;
+            let id = st.files[idx].id;
             let (old_edges, old_sites, old_names) = stored_rows(store, id)?;
             let same_edges = old_edges == edges && old_sites == sites;
             let same_names = old_names == names;
@@ -1095,67 +1252,8 @@ impl LinkState {
                 }),
             });
         }
-        stats.resolve_ms = ms(t);
+        stats.resolve_ms += ms(t);
         Ok((out, cache.as_ref().map(StoreCache::drain)))
-    }
-
-    /// One step of the background pass: read the inputs if needed, then
-    /// re-resolve up to `max_files` queued files and write them in one
-    /// transaction. `None` when there was nothing to do.
-    pub(crate) fn step(
-        &mut self,
-        store: &mut Store,
-        max_files: usize,
-    ) -> Result<Option<LinkOutcome>> {
-        let started = Instant::now();
-        let mut stats = LinkUpdateStats {
-            background: true,
-            ..LinkUpdateStats::default()
-        };
-        let mut drop = Vec::new();
-        if !self.loaded {
-            let t = Instant::now();
-            drop = self.load(store, &mut stats)?;
-            stats.reloaded = true;
-            stats.plan_ms = ms(t);
-        }
-        if self.pending.is_empty() && drop.is_empty() {
-            return Ok(None);
-        }
-        let mut batch = BTreeSet::new();
-        while batch.len() < max_files.max(1) {
-            match self.pending.pop_first() {
-                Some(f) => {
-                    batch.insert(f);
-                }
-                None => break,
-            }
-        }
-        let (rows, cache) = match self.resolve(store, &batch, &HashMap::new(), &mut stats) {
-            Ok(r) => r,
-            Err(e) => {
-                self.invalidate();
-                return Err(e);
-            }
-        };
-        let mut plan = LinkPlan {
-            rows,
-            drop,
-            cache,
-            stats,
-        };
-        plan.stats.ms = ms(started);
-        if let Err(e) = store.write(|tx| plan.write(tx)) {
-            self.invalidate();
-            return Err(e);
-        }
-        Ok(Some(plan.outcome(self.pending_work())))
-    }
-
-    /// Files waiting for the background pass, plus one while the inputs
-    /// are still to be read.
-    pub(crate) fn pending_work(&self) -> usize {
-        self.pending.len() + usize::from(!self.loaded)
     }
 }
 

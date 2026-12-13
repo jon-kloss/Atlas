@@ -27,7 +27,7 @@ use atlas_walk::{ChangeBatch, WalkOptions, WalkRules, WatchError, WatchMode, Wat
 
 use crate::change::GraphChange;
 use crate::events::IndexEvent;
-use crate::links_update::{LinkChange, LinkOutcome, LinkState, LinkUpdateStats, STEP_FILES};
+use crate::links_update::{LinkChange, LinkOutcome, LinkState, LinkUpdateStats, STEP_MAX_FILES};
 use crate::update::{UpdateStats, Updater};
 use crate::{IndexOptions, index_cold};
 
@@ -128,6 +128,9 @@ struct Shared {
     on_links: Option<LinkListener>,
     last_links: Mutex<LinkUpdateStats>,
     last_background: Mutex<LinkUpdateStats>,
+    /// Updates waiting for the store: the background link pass lets them
+    /// go first.
+    updates_waiting: std::sync::atomic::AtomicUsize,
     link_threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -232,6 +235,7 @@ impl IndexSession {
             on_links: opts.on_links.clone(),
             last_links: Mutex::new(LinkUpdateStats::default()),
             last_background: Mutex::new(LinkUpdateStats::default()),
+            updates_waiting: std::sync::atomic::AtomicUsize::new(0),
             link_threads: Mutex::new(Vec::new()),
         });
         // Dropping `this` on an error stops the watcher and any history
@@ -381,7 +385,9 @@ impl Shared {
         let files = (batch.changed.len() + batch.removed.len() + batch.rescan.len()) as u64;
         (this.events)(IndexEvent::Updating { files });
         let outcome = {
+            this.updates_waiting.fetch_add(1, Ordering::SeqCst);
             let mut inner = lock(&this.inner);
+            this.updates_waiting.fetch_sub(1, Ordering::SeqCst);
             let inner = &mut *inner;
             let store = inner
                 .session
@@ -452,6 +458,12 @@ impl Shared {
             .name("atlas-links".into())
             .spawn(move || {
                 loop {
+                    // A save's update goes before the next step.
+                    while shared.updates_waiting.load(Ordering::SeqCst) > 0
+                        && !shared.cancel.load(Ordering::Relaxed)
+                    {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                     let done = {
                         let mut inner = lock(&shared.inner);
                         let inner = &mut *inner;
@@ -473,21 +485,28 @@ impl Shared {
                             inner.link_worker = false;
                             return;
                         };
-                        let step = state.step(store, STEP_FILES).and_then(|o| match o {
-                            Some(o) => {
-                                let delta = edge_delta(store, &o.written)?;
-                                let empty = atlas_graph::GraphChange::default();
-                                let changed = apply_or_reload(
-                                    &shared.graph,
-                                    store,
-                                    &empty,
-                                    Some(&delta),
-                                    true,
-                                )?;
-                                Ok(Some((o, changed)))
-                            }
-                            None => Ok(None),
-                        });
+                        let waiting = || {
+                            shared.updates_waiting.load(Ordering::SeqCst) > 0
+                                || shared.cancel.load(Ordering::Relaxed)
+                        };
+                        let step =
+                            state
+                                .step(store, STEP_MAX_FILES, &waiting)
+                                .and_then(|o| match o {
+                                    Some(o) => {
+                                        let delta = edge_delta(store, &o.written)?;
+                                        let empty = atlas_graph::GraphChange::default();
+                                        let changed = apply_or_reload(
+                                            &shared.graph,
+                                            store,
+                                            &empty,
+                                            Some(&delta),
+                                            true,
+                                        )?;
+                                        Ok(Some((o, changed)))
+                                    }
+                                    None => Ok(None),
+                                });
                         if step.is_err() {
                             inner.link_worker = false;
                         }

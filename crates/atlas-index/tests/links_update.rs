@@ -475,6 +475,126 @@ fn links_off_writes_no_links_and_keeps_no_edges_in_memory() {
     assert_eq!(s.last_link_stats(), Default::default());
 }
 
+/// Referrers by edge, when imports change: a re-export points elsewhere.
+#[test]
+fn an_import_change_re_resolves_files_that_import_through_it() {
+    let r = crate_repo(0, 0, 0);
+    put(
+        &r.root,
+        "src/lib.rs",
+        "pub mod util;\npub mod re;\npub mod a;\npub mod b;\n",
+    );
+    put(&r.root, "src/re.rs", "pub use crate::util::helper;\n");
+    put(
+        &r.root,
+        "src/a.rs",
+        "use crate::re::helper;\n\npub fn fa() -> u32 {\n    helper()\n}\n",
+    );
+    put(&r.root, "src/b.rs", "pub fn fb() -> u32 {\n    3\n}\n");
+    let mut s = open(&r);
+    put(
+        &r.root,
+        "src/re.rs",
+        "pub use crate::util::other as helper;\n",
+    );
+    step(&mut s, &r, changed(&["src/re.rs"]), "re-export changed");
+    let st = s.last_link_stats();
+    assert!(st.resolved.contains(&file_id(&s, "src/a.rs")), "{st:?}");
+    assert!(!st.resolved.contains(&file_id(&s, "src/b.rs")), "{st:?}");
+}
+
+/// Referrers by edge, when `Inherit` references change: a base class
+/// changes its own base.
+#[test]
+fn an_inherit_change_re_resolves_subclasses() {
+    let r = new_repo();
+    put(&r.root, "pyproject.toml", "[project]\nname = \"p\"\n");
+    put(
+        &r.root,
+        "base.py",
+        "class Base:\n    def go(self):\n        pass\n\nclass Other:\n    def go(self):\n        pass\n",
+    );
+    put(
+        &r.root,
+        "mid.py",
+        "from base import Base\n\nclass Mid(Base):\n    pass\n",
+    );
+    put(
+        &r.root,
+        "leaf.py",
+        "from mid import Mid\n\nclass Leaf(Mid):\n    def x(self):\n        self.go()\n",
+    );
+    put(&r.root, "lone.py", "def z():\n    return 1\n");
+    let mut s = open(&r);
+    put(
+        &r.root,
+        "mid.py",
+        "from base import Other\n\nclass Mid(Other):\n    pass\n",
+    );
+    step(&mut s, &r, changed(&["mid.py"]), "base changed");
+    let st = s.last_link_stats();
+    assert!(st.resolved.contains(&file_id(&s, "leaf.py")), "{st:?}");
+    assert!(!st.resolved.contains(&file_id(&s, "lone.py")), "{st:?}");
+}
+
+/// Referrers by path: a module moves, and files importing it by its old or
+/// new name are re-resolved.
+#[test]
+fn a_move_re_resolves_files_that_name_either_path() {
+    let r = new_repo();
+    put(&r.root, "pyproject.toml", "[project]\nname = \"p\"\n");
+    put(&r.root, "shapes.py", "def area():\n    return 1\n");
+    put(
+        &r.root,
+        "old_user.py",
+        "import shapes\n\ndef f():\n    return shapes.area()\n",
+    );
+    put(
+        &r.root,
+        "new_user.py",
+        "import forms\n\ndef g():\n    return forms.area()\n",
+    );
+    put(&r.root, "lone.py", "def z():\n    return 1\n");
+    let mut s = open(&r);
+    let id = file_id(&s, "shapes.py");
+    std::fs::rename(r.root.join("shapes.py"), r.root.join("forms.py")).unwrap();
+    step(
+        &mut s,
+        &r,
+        ChangeBatch {
+            changed: vec![rp("forms.py")],
+            removed: vec![rp("shapes.py")],
+            ..ChangeBatch::default()
+        },
+        "move",
+    );
+    assert_eq!(file_id(&s, "forms.py"), id);
+    let st = s.last_link_stats();
+    for p in ["old_user.py", "new_user.py"] {
+        assert!(st.resolved.contains(&file_id(&s, p)), "{p}: {st:?}");
+    }
+    assert!(!st.resolved.contains(&file_id(&s, "lone.py")), "{st:?}");
+}
+
+/// Referrers by path: adding a file another file already imports.
+#[test]
+fn an_added_file_re_resolves_files_that_imported_it_in_vain() {
+    let r = new_repo();
+    put(&r.root, "pyproject.toml", "[project]\nname = \"p\"\n");
+    put(
+        &r.root,
+        "user.py",
+        "import later\n\ndef f():\n    return later.thing()\n",
+    );
+    put(&r.root, "lone.py", "def z():\n    return 1\n");
+    let mut s = open(&r);
+    put(&r.root, "later.py", "def thing():\n    return 2\n");
+    step(&mut s, &r, changed(&["later.py"]), "add");
+    let st = s.last_link_stats();
+    assert!(st.resolved.contains(&file_id(&s, "user.py")), "{st:?}");
+    assert!(!st.resolved.contains(&file_id(&s, "lone.py")), "{st:?}");
+}
+
 // Timing (story #306): run with
 // `cargo test --release -p atlas-index --test links_update -- --ignored --nocapture`.
 

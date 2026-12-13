@@ -52,7 +52,9 @@ pub use history::{
 pub use links::{
     LinkEvent, LinkOptions, LinkPass, LinkSummary, clear_links, index_links, no_resolvers,
 };
-pub use links_update::{FULL_RELINK_FILES, LinkChange, LinkUpdateStats, REFERRERS_NOW, STEP_FILES};
+pub use links_update::{
+    FULL_RELINK_FILES, LinkChange, LinkUpdateStats, REFERRERS_NOW, STEP_FILES, STEP_MAX_FILES,
+};
 pub use nodes::should_parse;
 pub use session::{IndexSession, LinkListener, SessionOptions, StopTimes};
 pub use update::{FULL_WALK_PATHS, UpdateStats};
