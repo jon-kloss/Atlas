@@ -131,6 +131,36 @@ export const inspectorStrings = {
   parentLink: (name: string) => `Select ${name}`,
 } as const;
 
+/** The Code tab of the inspector (#143). */
+export const codeStrings = {
+  tabCode: "Code",
+  showCode: "Show code",
+  openFilesLabel: "Open files",
+  closeTab: (name: string) => `Close ${name}`,
+  widen: "Widen the inspector",
+  narrow: "Narrow the inspector",
+  editorLabel: (name: string) => `Source of ${name}`,
+  failed: "Could not open the file.",
+  allUnsaved: "All 20 tabs have unsaved changes. Save or close one to open another file.",
+  nothingOpen: "Select a file or a symbol to read its code.",
+  readOnly: {
+    tooLarge: "Read-only: the file is over 5 MB.",
+    tooManyLines: "Read-only: the file has over 100,000 lines.",
+    notUtf8: "Read-only: the file is not UTF-8 text.",
+    binary: "Binary file.",
+    notWritable: "Read-only: Atlas cannot write this file.",
+  },
+  binaryTitle: "Binary file",
+  binaryNote: "Atlas shows no text for this file.",
+  rowName: "Name",
+  rowSize: "Size on disk",
+  rowKind: "Kind",
+  kindBinary: "Binary",
+  kindTooBig: "Text, too large to show",
+  tooBig: (limit: string) => `The file is over ${limit}, so its text is not loaded.`,
+  size: (n: string) => `${n} bytes`,
+} as const;
+
 /** Tool rail and the Lenses panel (#135). */
 export const rail = {
   label: "Tool rail",

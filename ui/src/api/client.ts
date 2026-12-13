@@ -18,7 +18,7 @@ import type {
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
-import type { FileFrame, NodeListFrame, RectsFrame } from "./frame.ts";
+import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
 import type { ApiBackend } from "./backend.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
@@ -62,7 +62,7 @@ export type {
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
-export type { FileFrame, NodeListFrame, NodeRow, RectsFrame } from "./frame.ts";
+export type { FileFrame, NodeListFrame, NodeRow, RectsFrame, SpansFrame } from "./frame.ts";
 export { ApiFailure } from "./backend.ts";
 
 export interface Api {
@@ -131,6 +131,8 @@ export interface Api {
   listSymbols(file: NodeId): Promise<NodeListFrame>;
   readFile(node: NodeId): Promise<FileFrame>;
   openFile(node: NodeId): Promise<FileFrame>;
+  /** Highlight spans for the file (#140); `meta.skipped` says why there are none. */
+  highlightFile(node: NodeId): Promise<SpansFrame>;
   closeFile(node: NodeId): Promise<void>;
   statFile(node: NodeId): Promise<FileMeta>;
   saveFile(node: NodeId, expectedHash: string | null, text: string): Promise<SaveOutcome>;
@@ -180,6 +182,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     getMinimap: async () => (await backend).getMinimap(),
     readFile: async (node) => (await backend).readFile(node),
     openFile: async (node) => (await backend).openFile(node),
+    highlightFile: async (node) => (await backend).highlightFile(node),
     closeFile: async (node) => (await backend).closeFile(node),
     statFile: async (node) => (await backend).statFile(node),
     saveFile: async (node, hash, text) => (await backend).saveFile(node, hash, text),
@@ -223,6 +226,7 @@ export const api: Api = createApi({
   getMinimap: async () => (await backend()).getMinimap(),
   readFile: async (node) => (await backend()).readFile(node),
   openFile: async (node) => (await backend()).openFile(node),
+  highlightFile: async (node) => (await backend()).highlightFile(node),
   closeFile: async (node) => (await backend()).closeFile(node),
   statFile: async (node) => (await backend()).statFile(node),
   saveFile: async (node, hash, text) => (await backend()).saveFile(node, hash, text),

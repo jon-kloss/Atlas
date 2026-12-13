@@ -22,6 +22,26 @@
   /* Ends of the Size lens colour ramp (atlas-scene ThemeRamps::NIGHT). */
   --ramp-low: #10283A;
   --ramp-high: #5CC8FF;
+
+  /* Syntax colours (#143): the SDD's text and quiet-text colours and
+     Okabe-Ito hues. Comments are quiet and italic and keywords bold, so
+     colour is never the only cue (SDD 17.4). */
+  --tok-keyword: #CC79A7;
+  --tok-string: #3FD0B0;
+  --tok-comment: #93A3C4;
+  --tok-function: #5CC8FF;
+  --tok-type: #E69F00;
+  --tok-variable: #E9EFFB;
+  --tok-constant: #F0E442;
+  --tok-number: #F0E442;
+  --tok-operator: #E9EFFB;
+  --tok-punctuation: #93A3C4;
+  --tok-property: #56B4E9;
+  --tok-attribute: #CC79A7;
+  --tok-tag: #CC79A7;
+  --tok-module: #E69F00;
+  --tok-label: #FF7A6B;
+  --tok-escape: #FF7A6B;
 }
 
 :root[data-theme="blueprint"] {
@@ -37,6 +57,23 @@
   /* Ends of the Size lens colour ramp (atlas-scene ThemeRamps::BLUEPRINT). */
   --ramp-low: #D6E8F5;
   --ramp-high: #0072B2;
+
+  --tok-keyword: #9A3E78;
+  --tok-string: #00775A;
+  --tok-comment: #5B6678;
+  --tok-function: #0072B2;
+  --tok-type: #8A5600;
+  --tok-variable: #1B2433;
+  --tok-constant: #6F6100;
+  --tok-number: #6F6100;
+  --tok-operator: #1B2433;
+  --tok-punctuation: #5B6678;
+  --tok-property: #1F6F9F;
+  --tok-attribute: #9A3E78;
+  --tok-tag: #9A3E78;
+  --tok-module: #8A5600;
+  --tok-label: #B04A00;
+  --tok-escape: #B04A00;
 }
 
 /* Everything below is the same in both themes. */

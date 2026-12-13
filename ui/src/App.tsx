@@ -68,7 +68,7 @@ function Inspector({ config }: { config: ShellConfig }) {
       )}
       <InspectorContent />
       <p className="quiet">Layout reason: {reasonText(config)}</p>
-      {/* Bottom of the right column (#134); the compass is part of it. */}
+      {/* Bottom of the right column (#134). */}
       <div className="inspector-minimap">
         <Minimap />
       </div>

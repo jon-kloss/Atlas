@@ -487,3 +487,73 @@ fn layout_determinism_needs_a_repo() {
         .unwrap();
     assert!(!status.success());
 }
+
+#[test]
+fn blast_radius_smoke_writes_a_report() {
+    let out = temp_dir("blast");
+    let status = bin()
+        .args([
+            "blast-radius",
+            "--host-label",
+            "test",
+            "--files",
+            "2000",
+            "--queries",
+            "50",
+            "--out",
+        ])
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let text = std::fs::read_to_string(out.join("test-blast-radius.json")).unwrap();
+    let r: Report = serde_json::from_str(&text).unwrap();
+    assert_eq!(r.suite, "blast-radius");
+    assert_eq!(r.params["files"], 2000);
+    assert_eq!(r.params["depth"], 3);
+    let ids: Vec<&str> = r.measurements.iter().map(|m| m.id.as_str()).collect();
+    assert!(ids.contains(&"high_in_degree.p99_ms"));
+    assert!(ids.contains(&"random.p99_ms"));
+    // Not 100,000 files: no gate budget.
+    assert!(r.measurements.iter().all(|m| m.budget.is_none()));
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+#[test]
+fn blast_radius_edge_options_still_exit_zero() {
+    let out = temp_dir("blast-edge");
+    for extra in [["--depth", "0"], ["--depth", "4000000000"]] {
+        let status = bin()
+            .args([
+                "blast-radius",
+                "--host-label",
+                "test",
+                "--files",
+                "300",
+                "--queries",
+                "5",
+                "--out",
+            ])
+            .arg(&out)
+            .args(extra)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{extra:?}");
+    }
+    let status = bin()
+        .args([
+            "blast-radius",
+            "--host-label",
+            "test",
+            "--files",
+            "1",
+            "--queries",
+            "5",
+            "--out",
+        ])
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let _ = std::fs::remove_dir_all(&out);
+}

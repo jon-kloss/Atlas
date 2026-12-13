@@ -1,4 +1,4 @@
-/* The minimap and its compass (#134). Drawn inside the bottom-left corner
+/* The minimap (#134). Drawn inside the bottom-left corner
    region; the lens legend (#135) sits below it in the same region. */
 
 .minimap {
@@ -36,62 +36,40 @@
   pointer-events: none;
 }
 
-/* Top right of the minimap. */
-.compass {
+/* Top right of the minimap; absent from the page while the view is not rotated. */
+.reset-rotation {
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
   border: 1px solid var(--border);
-  border-radius: 50%;
+  border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--text);
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
-.compass:hover {
+.reset-rotation:hover {
   background: var(--hover);
 }
 
-.compass:focus-visible {
+.reset-rotation:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
-.compass-dial {
-  width: 26px;
-  height: 26px;
-  grid-area: 1 / 1;
-}
-
-.compass-ring {
+.reset-rotation-arc {
   fill: none;
-  stroke: var(--border);
-  stroke-width: 1;
+  stroke: currentColor;
+  stroke-width: 2;
 }
 
-.compass-north {
-  fill: var(--used-by);
-}
-
-.compass-south {
-  fill: var(--quiet-text);
-}
-
-/* The label sits just under the dial. */
-.compass-n {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 9px;
-  line-height: 1;
-  color: var(--quiet-text);
-  pointer-events: none;
+.reset-rotation-head {
+  fill: currentColor;
 }
 
 .minimap-hint {
