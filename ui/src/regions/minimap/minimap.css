@@ -1,0 +1,112 @@
+/* The minimap and its compass (#134). Drawn inside the bottom-left corner
+   region; the lens legend (#135) sits below it in the same region. */
+
+.minimap {
+  position: relative;
+  margin: var(--space-3);
+  height: var(--minimap-height, 104px);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.minimap-canvas {
+  display: block;
+  touch-action: none;
+  cursor: grab;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--ground) 55%, transparent);
+}
+
+.minimap-canvas:active {
+  cursor: grabbing;
+}
+
+.minimap-canvas:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.minimap-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--quiet-text);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}
+
+/* Top right of the minimap. */
+.compass {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.compass:hover {
+  background: var(--hover);
+}
+
+.compass:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.compass-dial {
+  width: 26px;
+  height: 26px;
+  grid-area: 1 / 1;
+}
+
+.compass-ring {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.compass-north {
+  fill: var(--used-by);
+}
+
+.compass-south {
+  fill: var(--quiet-text);
+}
+
+/* The label sits just under the dial. */
+.compass-n {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9px;
+  line-height: 1;
+  color: var(--quiet-text);
+  pointer-events: none;
+}
+
+.minimap-hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Docked layout: the bottom of the right column, with its own edge. */
+.inspector-minimap {
+  margin-top: var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+}

@@ -20,6 +20,7 @@ import {
   type Scenario,
 } from "./fixture.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
+import { mockRects } from "./minimap.ts";
 
 export { scenarios };
 
@@ -104,6 +105,10 @@ export function createMockBackend(
   );
 
   return {
+    async getMinimap() {
+      requireRepo();
+      return mockRects(scenario.units ?? 3, current().layoutGeneration);
+    },
     async listParseProblems() {
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
@@ -158,7 +163,7 @@ export function createMockBackend(
     async listLenses() {
       // Values only while a ready index is open, as in Rust.
       const ready = current().repo != null && current().index.phase === "ready";
-      return structuredClone(mockLenses(ready ? (scenario.units ?? SMALL_UNITS) : null));
+      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
     },
     async setMode(mode) {
       await change("mode", mode, { type: "modeChanged", mode });

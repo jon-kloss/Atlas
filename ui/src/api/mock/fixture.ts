@@ -19,7 +19,9 @@ export interface Scenario {
   /** The nodes `select` accepts. */
   nodes: NodeRef[];
   /** Unit names for the Structure legend, and the Size range. */
-  units?: MockUnits;
+  lensUnits?: MockUnits;
+  /** Units in the city the minimap shows (#134); default 3. Over 24 they are regions. */
+  units?: number;
   /** How many files `listParseProblems` names (made up, in path order). */
   problems?: number;
 }
@@ -145,7 +147,7 @@ export const scenarios: Record<string, Scenario> = {
       { seq: 7, event: { type: "lensChanged", lens: "size" } },
     ],
     nodes: SMALL_NODES,
-    units: SMALL_UNITS,
+    lensUnits: SMALL_UNITS,
   },
   // A repository opening (#125): the index state names each stage and a
   // count, ends ready, and a rebuild fails with the log path.
@@ -170,7 +172,20 @@ export const scenarios: Record<string, Scenario> = {
       },
     ],
     nodes: SMALL_NODES,
-    units: SMALL_UNITS,
+    lensUnits: SMALL_UNITS,
+  },
+  // A project with 30 units: the minimap shows regions (#134).
+  big: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: repo("big"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
+    },
+    script: [],
+    // Thirty files or more: the project opens at the Systems level.
+    nodes: Array.from({ length: 30 }, (_, i) => file(i + 1, `file${i + 1}.rs`, `src/file${i + 1}.rs`)),
+    units: 30,
   },
   // The index states of SDD 17.3 that have a screen (#136).
   updating: {
@@ -245,7 +260,7 @@ export const scenarios: Record<string, Scenario> = {
     nodes: SMALL_NODES,
   },
   // No repository is open: like Rust, everything works but `select`.
-  empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], units: SMALL_UNITS },
+  empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], lensUnits: SMALL_UNITS },
   // A jump in `seq`, to see the gap report.
   gap: {
     snapshot: { ...EMPTY_SNAPSHOT, seq: 1 },
@@ -254,7 +269,7 @@ export const scenarios: Record<string, Scenario> = {
       { seq: 9, event: { type: "hello", seq: 1 } },
     ],
     nodes: [],
-    units: SMALL_UNITS,
+    lensUnits: SMALL_UNITS,
   },
   // More units than the legend has chips for.
   many: {
@@ -266,6 +281,6 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: SMALL_NODES,
-    units: MANY_UNITS,
+    lensUnits: MANY_UNITS,
   },
 };

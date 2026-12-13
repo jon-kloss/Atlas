@@ -17,7 +17,7 @@ import type {
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
-import type { FileFrame, NodeListFrame } from "./frame.ts";
+import type { FileFrame, NodeListFrame, RectsFrame } from "./frame.ts";
 import type { ApiBackend } from "./backend.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
@@ -54,7 +54,7 @@ export type {
   Theme,
   ZoomLevel,
 } from "./bindings.ts";
-export type { FileFrame, NodeListFrame, NodeRow } from "./frame.ts";
+export type { FileFrame, NodeListFrame, NodeRow, RectsFrame } from "./frame.ts";
 export { ApiFailure } from "./backend.ts";
 
 export interface Api {
@@ -100,6 +100,11 @@ export interface Api {
   panTo(centre: [number, number]): Promise<void>;
   historyBack(): Promise<void>;
   historyForward(): Promise<void>;
+  /**
+   * The city's outline for the minimap (#134), as typed arrays. Fetch again
+   * when `layoutGeneration` moves; `noRepository` until a layout exists.
+   */
+  getMinimap(): Promise<RectsFrame>;
   /**
    * File commands (#142) for the code panel. `openFile` also asks Rust to
    * watch the file: a change on disk not made by Atlas arrives as
@@ -158,6 +163,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     panTo: async (centre) => (await backend).panTo(centre),
     historyBack: async () => (await backend).historyBack(),
     historyForward: async () => (await backend).historyForward(),
+    getMinimap: async () => (await backend).getMinimap(),
     readFile: async (node) => (await backend).readFile(node),
     openFile: async (node) => (await backend).openFile(node),
     closeFile: async (node) => (await backend).closeFile(node),
@@ -198,6 +204,7 @@ export const api: Api = createApi({
   panTo: async (centre) => (await backend()).panTo(centre),
   historyBack: async () => (await backend()).historyBack(),
   historyForward: async () => (await backend()).historyForward(),
+  getMinimap: async () => (await backend()).getMinimap(),
   readFile: async (node) => (await backend()).readFile(node),
   openFile: async (node) => (await backend()).openFile(node),
   closeFile: async (node) => (await backend()).closeFile(node),
