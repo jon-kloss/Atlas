@@ -497,6 +497,35 @@ Longest chain (13 stories): #60, #86, #88, #90, #91, #101, #106, #125, #129, #13
 
 Ready at the start (nothing blocks them): #60, #75, #119, #120, #145.
 
-## M2 to M6
+## M2 Links: back end
+
+Issues #296 to #317, written 2026-12-13 under decision 0037 (the M2 back end starts before the M1 gate). The interface half of M2 is written after the M1 gate. Overview, shared-file overlaps and start order: `m2-backend.md`. Open questions: `m2-open-questions.md`.
+
+| Story | Epic | Model | Size | Blocked by | Blocks |
+| --- | --- | --- | --- | --- | --- |
+| #296 store schema 3 and shared types for links: reference record… | Links store | opus | l | nothing | #297, #298, #300, #308, #314, #315 |
+| #297 in-memory edges: file-level projection on load and an incre… | Links store | opus | m | #296 | #306, #312 |
+| #298 reference extraction: the framework, the parse cache format… | References | opus | l | #296 | #299, #301, #302, #308, #315 |
+| #299 references for TypeScript, JavaScript and Python | References | sonnet | l | #298 | #303, #304 |
+| #300 resolver core in atlas-resolve: symbol table, the language … | Resolver | opus | m | #296 | #301, #302, #303, #304 |
+| #301 the resolve stage of the cold index, `atlas index --links`,… | Resolver | opus | m | #298, #300 | #306, #309, #312 |
+| #302 Rust resolver: module trees, `use` paths, crates of the wor… | Resolver | opus | l | #298, #300 | #305 |
+| #303 TypeScript and JavaScript resolver: relative imports, path … | Resolver | opus | l | #299, #300 | #305 |
+| #304 Python resolver: packages, relative imports, source roots a… | Resolver | sonnet | m | #299, #300 | #305 |
+| #305 method calls through the receiver's declared type, and inte… | Resolver | opus | l | #302, #303, #304 | #317 |
+| #306 incremental re-resolution after a save: the changed file, i… | Resolver | opus | l | #297, #301 | #317 |
+| #307 produce SCIP indexes for the TypeScript, Python and Rust te… | SCIP | sonnet | m | nothing | nothing |
+| #308 resolution accuracy harness: read a SCIP index, derive grou… | SCIP | opus | l | #296, #298 | #309 |
+| #309 SCIP import: definitions and references from an index file … | SCIP | sonnet | m | #301, #308 | #317 |
+| #310 blast radius and path between over the in-memory graph, a s… | Graph queries | sonnet | m | nothing | #311 |
+| #311 reach and landmarks, fan-in and fan-out, hubs, and cycles b… | Graph queries | opus | l | #310 | #312 |
+| #312 unused code, the measure stage that stores graph metrics, a… | Graph queries | sonnet | l | #297, #301, #311 | #317 |
+| #313 history walk with per-file line changes and authors, files … | Git history | opus | l | nothing | #314 |
+| #314 store git history: history rows, authors, blame, age and ch… | Git history | sonnet | m | #296, #313 | #317 |
+| #315 full-text index: words per symbol from the parse, the FTS5 … | Search | opus | l | #296, #298 | #317 |
+| #316 fuzzy name search over files and symbols, ranked by reach | Search | opus | m | nothing | nothing |
+| #317 golden link snapshots of the four test repositories, determ… | Gate | sonnet | m | #305, #306, #309, #312, #314, #315 | nothing |
+
+## M2 interface, M3 to M6
 
 Detailed when each milestone is next. See `backlog.md`.
