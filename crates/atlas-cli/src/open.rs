@@ -53,18 +53,18 @@ pub fn is_executable(p: &Path) -> bool {
     let Ok(m) = std::fs::metadata(p) else {
         return false;
     };
-    if !m.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        m.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    m.is_file() && has_exec_bit(&m)
+}
+
+#[cfg(unix)]
+fn has_exec_bit(m: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    m.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn has_exec_bit(_: &std::fs::Metadata) -> bool {
+    true
 }
 
 fn search_list() -> Vec<PathBuf> {
