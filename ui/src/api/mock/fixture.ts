@@ -3,6 +3,7 @@
 
 import type { Envelope, IndexStage, IndexState, NodeRef, Snapshot, ZoomLevel } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
+import { INSPECTOR_NODES } from "./overview.ts";
 
 export interface Scenario {
   /** What `getSnapshot` and `subscribe` return first. */
@@ -79,6 +80,18 @@ const indexing = (stage: IndexStage, done: number, total: number | null): Envelo
 });
 
 export const scenarios: Record<string, Scenario> = {
+  // The inspector's cases (#138): a file with a class and methods, one with
+  // 5,000 symbols, an asset, a file with a parse problem, and symbols.
+  inspector: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: { name: "small", branch: "main", rootLabel: "~/src/small", levels: SMALL_LEVELS, git: "full" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+    },
+    script: [],
+    nodes: [...SMALL_NODES, ...INSPECTOR_NODES],
+  },
   small: {
     snapshot: {
       ...EMPTY_SNAPSHOT,
