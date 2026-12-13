@@ -43,6 +43,15 @@ export function createTauriBackend(): ApiBackend {
     async rebuildIndex() {
       unwrap(await commands.rebuildIndex());
     },
+    async listRecent() {
+      return unwrap(await commands.listRecent());
+    },
+    async openRecent(id) {
+      unwrap(await commands.openRecent(id));
+    },
+    async forgetRecent(id) {
+      unwrap(await commands.forgetRecent(id));
+    },
     async listParseProblems() {
       return unwrap(await listParseProblems());
     },

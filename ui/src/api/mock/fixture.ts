@@ -7,6 +7,7 @@ import type {
   IndexState,
   LensInfo,
   NodeRef,
+  RecentEntry,
   Snapshot,
   ZoomLevel,
 } from "../bindings.ts";
@@ -26,7 +27,16 @@ export interface Scenario {
   units?: number;
   /** How many files `listParseProblems` names (made up, in path order). */
   problems?: number;
+  /** The recent repositories the mock starts with (#137); none by default. */
+  recent?: RecentEntry[];
 }
+
+/** Three recent repositories, one of them no longer on disk (#137). */
+export const RECENT: RecentEntry[] = [
+  { id: 3, name: "small", displayPath: "~/src/small", exists: true },
+  { id: 2, name: "tokio", displayPath: "~/src/tokio", exists: true },
+  { id: 1, name: "old-project", displayPath: "~/work/old-project", exists: false },
+];
 
 export interface MockUnits {
   names: string[];
@@ -157,7 +167,7 @@ export const scenarios: Record<string, Scenario> = {
       seq: 5,
       location: { level: "files" },
       repo: { name: "small", branch: "main", rootLabel: "~/src/small", levels: SMALL_LEVELS, git: "full" },
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 3 },
     },
     script: [
       // Already in the snapshot: the client must drop it.
@@ -200,7 +210,7 @@ export const scenarios: Record<string, Scenario> = {
       ...EMPTY_SNAPSHOT,
       seq: 5,
       repo: repo("big"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 100 },
     },
     script: [],
     // Thirty files or more: the project opens at the Systems level.
@@ -287,6 +297,20 @@ export const scenarios: Record<string, Scenario> = {
   },
   // No repository is open: like Rust, everything works but `select`.
   empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], lensUnits: SMALL_UNITS },
+  // First launch with a recent list (#137).
+  first: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], recent: RECENT },
+  // A repository with no files (SDD 21, #137): the drop target stays.
+  emptyrepo: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      repo: repo("blank"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 0 },
+    },
+    script: [],
+    nodes: [],
+    recent: RECENT,
+  },
   // A jump in `seq`, to see the gap report.
   gap: {
     snapshot: { ...EMPTY_SNAPSHOT, seq: 1 },
@@ -303,7 +327,7 @@ export const scenarios: Record<string, Scenario> = {
       ...EMPTY_SNAPSHOT,
       seq: 5,
       repo: { name: "many", branch: "main", rootLabel: "~/src/many", levels: SMALL_LEVELS, git: "full" },
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 100 },
     },
     script: [],
     nodes: SMALL_NODES,

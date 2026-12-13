@@ -18,10 +18,11 @@ mod minimap;
 
 use atlas_api::{
     ApiError, Backend, Envelope, ErrorCode, LensId, MapInsets, MapMode, NavTarget, NodeId,
-    Snapshot, Theme, ZoomLevel,
+    RecentEntry, Snapshot, Theme, ZoomLevel,
 };
 use specta_typescript::Typescript;
 use std::path::Path;
+use std::sync::Arc;
 use tauri::ipc::{Channel, Invoke};
 use tauri::{AppHandle, Manager, Runtime, Webview};
 use tauri_specta::{ErrorHandlingMode, collect_commands};
@@ -30,6 +31,7 @@ pub use binary::{BINARY_COMMANDS, FileEntry, NodePaths, node_paths, request_byte
 pub use hub::{EventHub, Sink};
 
 use crate::nav::NavCommand;
+use crate::recent::RecentStore;
 use crate::session::{SessionCommand, SessionHandle};
 
 /// The commands of the API, by the name Tauri routes them on. Every entry
@@ -45,6 +47,9 @@ pub const API_COMMANDS: &[&str] = &[
     "set_theme",
     "set_map_insets",
     "open_repository",
+    "list_recent",
+    "open_recent",
+    "forget_recent",
     "rebuild_index",
     "fly_to",
     "jump_to_level",
@@ -78,6 +83,9 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             set_theme::<R>,
             set_map_insets::<R>,
             open_repository::<R>,
+            list_recent::<R>,
+            open_recent::<R>,
+            forget_recent::<R>,
             rebuild_index::<R>,
             fly_to::<R>,
             jump_to_level::<R>,
@@ -102,6 +110,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
         .typ::<atlas_api::frame::FileMeta>()
         .typ::<atlas_api::frame::MinimapMeta>()
         .typ::<atlas_api::SaveOutcome>()
+        .typ::<atlas_api::DropNotice>()
         .typ::<atlas_api::overview::SymbolRow>()
         .typ::<atlas_api::NodeId>()
         .typ::<atlas_api::NodeKind>()
@@ -154,6 +163,9 @@ pub fn merge_handlers<R: Runtime>(
 pub struct AppBackend {
     pub hub: EventHub,
     pub session: SessionHandle,
+    /// The recent repositories (#137); `None` when there is no cache
+    /// folder to keep them in.
+    pub recent: Option<Arc<RecentStore>>,
 }
 
 impl Backend for AppBackend {
@@ -184,6 +196,26 @@ impl Backend for AppBackend {
         let root = crate::repo::validate_root(std::path::Path::new(&path))?;
         self.session
             .call(SessionCommand::OpenRepository { root, label: path })
+    }
+    fn list_recent(&self) -> Result<Vec<RecentEntry>, ApiError> {
+        let Some(store) = &self.recent else {
+            return Ok(Vec::new());
+        };
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from);
+        Ok(store.load().view(|p| p.is_dir(), home.as_deref()))
+    }
+    fn open_recent(&self, id: u32) -> Result<(), ApiError> {
+        let store = self.recent.as_ref().ok_or_else(no_recent)?;
+        let folder = store.folder(id)?;
+        let root = crate::repo::validate_root(&folder)?;
+        let label = crate::recent::display_path(&folder, None);
+        self.session
+            .call(SessionCommand::OpenRepository { root, label })
+    }
+    fn forget_recent(&self, id: u32) -> Result<(), ApiError> {
+        self.recent.as_ref().ok_or_else(no_recent)?.forget(id)
     }
     fn rebuild_index(&self) -> Result<(), ApiError> {
         self.session.call(SessionCommand::RebuildIndex)
@@ -230,6 +262,10 @@ impl AppBackend {
     }
 }
 
+fn no_recent() -> ApiError {
+    ApiError::new(ErrorCode::NotFound, "no such recent entry")
+}
+
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
@@ -252,6 +288,9 @@ fn backend<R: Runtime>(app: &AppHandle<R>) -> Result<AppBackend, ApiError> {
     Ok(AppBackend {
         hub: hub(app)?,
         session,
+        recent: app
+            .try_state::<Arc<RecentStore>>()
+            .map(|r| r.inner().clone()),
     })
 }
 
@@ -337,6 +376,28 @@ pub async fn set_map_insets<R: Runtime>(
 #[tauri::command]
 pub async fn open_repository<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), ApiError> {
     on_backend(&app, move |b| b.open_repository(path)).await
+}
+
+/// The recent repositories, newest first, at most 10. A folder that is
+/// gone has `exists` false. Empty when the app has no cache folder.
+#[tauri::command]
+pub async fn list_recent<R: Runtime>(app: AppHandle<R>) -> Result<Vec<RecentEntry>, ApiError> {
+    on_backend(&app, |b| b.list_recent()).await
+}
+
+/// Opens the recent repository `id` as `open_repository` does, and puts it
+/// first in the list. `notFound` for an id the list does not hold,
+/// `refused` for a folder that is gone.
+#[tauri::command]
+pub async fn open_recent<R: Runtime>(app: AppHandle<R>, id: u32) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.open_recent(id)).await
+}
+
+/// Takes the recent repository `id` off the list. Its index stays in the
+/// cache. `notFound` for an id the list does not hold.
+#[tauri::command]
+pub async fn forget_recent<R: Runtime>(app: AppHandle<R>, id: u32) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.forget_recent(id)).await
 }
 
 /// Indexes the open repository again from scratch; the map keeps the last

@@ -51,6 +51,9 @@ pub struct Snapshot {
     /// Frames per second the map draws, measured over the last second.
     /// `None` unless the app started with `--show-frame-rate` (#136).
     pub frame_rate: Option<f32>,
+    /// The first-launch drop target (#137): whether a drag is over the
+    /// window, and the notice a refused drop leaves.
+    pub drop: DropState,
     /// The files open in the code panel with unsaved edits (#144), sorted,
     /// at most [`MAX_UNSAVED`]. The scene can mark their buildings.
     pub unsaved: Vec<NodeId>,
@@ -58,6 +61,31 @@ pub struct Snapshot {
     /// unsaved edits (#144). The page that holds the code panel asks the
     /// user, then answers with `confirm_close`.
     pub close_request: u32,
+}
+
+/// What the drop target shows (#137, SDD 17.3). The page never receives a
+/// path: Rust takes the dropped folder itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DropState {
+    /// Something is being dragged over the window: highlight the target.
+    pub hover: bool,
+    /// Why the last drop opened nothing; `None` until one was refused.
+    pub notice: Option<DropNotice>,
+    /// Counts refused drops, so the same notice twice is two values.
+    pub notice_count: u32,
+}
+
+/// Why a drop opened nothing (#137).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DropNotice {
+    /// More than one thing was dropped.
+    Several,
+    /// Not a folder or a file Atlas can open the folder of.
+    NotAFolder,
+    /// The folder could not be read.
+    Unreadable,
 }
 
 /// The most files the unsaved list holds: the code panel has 20 tabs
@@ -132,6 +160,7 @@ impl Snapshot {
                 self.disk_change = disk_change.clone();
             }
             ApiEvent::FrameStats { fps } => self.frame_rate = *fps,
+            ApiEvent::DropChanged { drop } => self.drop = drop.clone(),
             ApiEvent::UnsavedChanged { unsaved } => self.unsaved = unsaved.clone(),
             ApiEvent::CloseRequested { close_request } => self.close_request = *close_request,
         }
@@ -354,6 +383,7 @@ mod tests {
                 "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false},
                 "insets": {"left": 0, "top": 0, "right": 0, "bottom": 0},
                 "frameRate": null,
+                "drop": {"hover": false, "notice": null, "noticeCount": 0},
                 "unsaved": [],
                 "closeRequest": 0
             })
@@ -420,6 +450,17 @@ mod tests {
             (
                 ApiEvent::FrameStats { fps: Some(60.0) },
                 json!({"type": "frameStats", "fps": 60.0}),
+            ),
+            (
+                ApiEvent::DropChanged {
+                    drop: DropState {
+                        hover: true,
+                        notice: Some(DropNotice::Several),
+                        notice_count: 2,
+                    },
+                },
+                json!({"type": "dropChanged",
+                       "drop": {"hover": true, "notice": "several", "noticeCount": 2}}),
             ),
             (
                 ApiEvent::SelectionChanged { selection: None },
@@ -515,6 +556,12 @@ mod tests {
                 },
             },
             ApiEvent::FrameStats { fps: Some(59.5) },
+            ApiEvent::DropChanged {
+                drop: DropState {
+                    hover: true,
+                    ..DropState::default()
+                },
+            },
         ];
         let base = serde_json::to_value(Snapshot::default()).unwrap();
         for event in &events {

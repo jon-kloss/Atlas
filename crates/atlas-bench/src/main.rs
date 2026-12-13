@@ -243,7 +243,58 @@ fn run_gate() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `atlas-bench findability check [--dir D] [--repos R]`
+#[derive(Parser)]
+#[command(
+    name = "atlas-bench findability",
+    about = "Check the M1 findability test kit: tasks, sheets and results"
+)]
+struct FindabilityCli {
+    /// Only `check` exists.
+    action: String,
+    /// The kit folder. Default: docs/reports/m1/findability in the workspace.
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// Folder the test repositories were fetched to (`atlas-testrepos fetch`):
+    /// also confirm every target exists at the pinned commit.
+    #[arg(long)]
+    repos: Option<PathBuf>,
+}
+
+fn run_findability() -> Result<()> {
+    let cli = FindabilityCli::parse_from(std::env::args().skip(1));
+    if cli.action != "check" {
+        bail!(
+            "unknown findability action {:?}; available: check",
+            cli.action
+        );
+    }
+    let dir = match cli.dir {
+        Some(d) => d,
+        None => {
+            atlas_bench::findability::default_dir(&std::env::current_dir()?).ok_or_else(|| {
+                anyhow::anyhow!("not inside the Atlas workspace; give the kit folder with --dir")
+            })?
+        }
+    };
+    let summary = atlas_bench::findability::check(&dir, cli.repos.as_deref())?;
+    for line in summary.lines() {
+        println!("{line}");
+    }
+    println!("findability kit OK");
+    Ok(())
+}
+
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("findability") {
+        return match run_findability() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if std::env::args().nth(1).as_deref() == Some("gate") {
         return match run_gate() {
             Ok(code) => code,

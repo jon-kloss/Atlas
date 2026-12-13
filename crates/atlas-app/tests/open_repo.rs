@@ -158,3 +158,45 @@ fn a_folder_without_git_opens_cold_then_warm_and_is_never_written() {
         "the opened folder was touched: {changed:?}"
     );
 }
+
+/// SDD 21, #137: a folder with no files reaches Ready with zero files and a
+/// city of one empty plot, so the map is never blank and the page can show
+/// the drop target over it.
+#[test]
+fn an_empty_folder_is_ready_with_zero_files_and_one_plot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("empty");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir_all(&root).unwrap();
+
+    let options = RepoOptions {
+        cache_root: cache,
+        pipeline: Arc::new(ColdIndex { threads: 2 }),
+        lens: LensId::Structure,
+        theme: atlas_api::Theme::Night,
+        live: Arc::new(atlas_app::repo::live::NoLive),
+    };
+    let mut repo = OpenRepo::open(validate_root(&root).unwrap(), options, Arc::new(|| {})).unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    let (mut ready, mut last, mut extent) = (None, None, None);
+    while ready.is_none() || last != Some(IndexPhase::Ready) {
+        assert!(Instant::now() < end, "not ready");
+        repo.drain(|u| match u {
+            RepoUpdate::Index(s) => {
+                assert_ne!(s.phase, IndexPhase::Error, "{:?}", s.error);
+                if s.phase == IndexPhase::Ready {
+                    ready = Some(s.done);
+                }
+                last = Some(s.phase);
+            }
+            RepoUpdate::City { extent: e, .. } => extent = Some(e),
+            _ => {}
+        });
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(ready, Some(0), "zero files");
+    let (w, h) = extent.expect("the city's extent was sent");
+    eprintln!("empty folder: extent {w}x{h}");
+    assert!(w >= 1 && h >= 1, "one plot of ground, not nothing");
+    assert!(repo.session.shutdown(SHUTDOWN_LIMIT));
+}
