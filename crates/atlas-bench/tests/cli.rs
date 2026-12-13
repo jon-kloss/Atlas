@@ -774,25 +774,25 @@ fn accuracy_refuses_bad_inputs_with_the_cause() {
     assert!(stderr(&o).contains("accuracy needs --scip"));
 }
 
-/// #389: a closed stderr pipe ends the run quietly, with no panic and a failing exit code.
-#[cfg(unix)]
+/// #389: a stderr that cannot be written (/dev/full, every write fails) ends the run quietly
+/// with 141, not a panic. Linux only; the failure is there from the first write, so no race.
+#[cfg(target_os = "linux")]
 #[test]
-fn closed_stderr_does_not_panic() {
+fn unwritable_stderr_does_not_panic() {
     use std::process::Stdio;
     let out = temp_dir("closed-stderr");
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
     // An unknown suite fails after printing its error to stderr.
-    let mut child = bin()
+    let res = bin()
         .args(["no-such-suite", "--host-label", "test", "--out"])
         .arg(&out)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(full)
+        .output()
         .unwrap();
-    drop(child.stderr.take());
-    let res = child.wait_with_output().unwrap();
-    let so = String::from_utf8_lossy(&res.stdout);
-    assert!(!so.contains("panicked"), "{so}");
-    assert!(!res.status.success());
-    assert_ne!(res.status.code(), Some(101));
+    assert_eq!(res.status.code(), Some(141));
     let _ = std::fs::remove_dir_all(&out);
 }

@@ -510,27 +510,27 @@ fn closed_stdout_does_not_panic() {
     assert_eq!(out.status.code(), Some(141), "{err}");
 }
 
-/// #389: a closed stderr pipe (progress lines) ends the command quietly, not with a panic.
-#[cfg(unix)]
+/// #389: a stderr that cannot be written (/dev/full, every write fails) ends the command
+/// quietly with 141, not a panic. Linux only; the failure is there from the first write, so no race.
+#[cfg(target_os = "linux")]
 #[test]
-fn closed_stderr_does_not_panic() {
+fn unwritable_stderr_does_not_panic() {
     use std::process::Stdio;
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::write(repo.join("a.rs"), "pub fn a() {}\n").unwrap();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_atlas"))
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_atlas"))
         .args(["index"])
         .arg(&repo)
         .arg("--cache-dir")
         .arg(tmp.path().join("cache"))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::from(full))
+        .output()
         .unwrap();
-    drop(child.stderr.take());
-    let out = child.wait_with_output().unwrap();
-    let so = String::from_utf8_lossy(&out.stdout);
-    assert!(!so.contains("panicked"), "{so}");
-    assert_ne!(out.status.code(), Some(101), "{so}");
+    assert_eq!(out.status.code(), Some(141));
 }
