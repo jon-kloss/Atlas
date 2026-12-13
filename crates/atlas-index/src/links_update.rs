@@ -49,6 +49,12 @@
 //! the store and re-resolves every file. Opening a session does the same,
 //! except on a store whose links came with a SCIP index.
 //!
+//! **Measures** (story #312): an update or background step that writes
+//! link rows bumps `links_version` in the same transaction, so measures
+//! computed from the old links read as stale (`measure::is_current` is
+//! false) until the next full run measures again. The session does not
+//! measure.
+//!
 //! **SCIP** (story #309): the session never reads a SCIP index. A file it
 //! re-resolves (an edited file, a referrer, every file after a full relink)
 //! gets the resolver's edges in place of its Exact ones; other files keep
@@ -188,6 +194,10 @@ pub(crate) struct LinkPlan {
     drop: Vec<NodeId>,
     cache: Option<Cached>,
     stats: LinkUpdateStats,
+    /// The store's `links_version` before the plan: bumped by the write
+    /// when it changes any row, so measures computed from the old links
+    /// read as stale (story #312) until the next full run measures again.
+    version: u64,
 }
 
 /// What a written plan leaves for the in-memory graph and listeners.
@@ -206,6 +216,12 @@ impl LinkPlan {
         let t = Instant::now();
         if let Some((entries, hits)) = &self.cache {
             flush(tx, entries, hits, now_secs())?;
+        }
+        if !self.rows.is_empty() || !self.drop.is_empty() {
+            tx.set_meta(
+                crate::measure::LINKS_VERSION,
+                &(self.version + 1).to_string(),
+            )?;
         }
         for &f in &self.drop {
             tx.replace_file_edges(f, &[], &[])?;
@@ -988,6 +1004,7 @@ impl LinkState {
         drop.sort_unstable();
         stats.ms = ms(started);
         Ok(LinkPlan {
+            version: crate::measure::links_version(store)?,
             rows,
             drop,
             cache,
@@ -1041,6 +1058,7 @@ impl LinkState {
         stats.plan_ms = ms(started);
         stats.ms = stats.plan_ms;
         Ok(LinkPlan {
+            version: crate::measure::links_version(store)?,
             rows,
             drop,
             cache: None,
@@ -1159,6 +1177,7 @@ impl LinkState {
         }
         if !drop.is_empty() {
             let mut plan = LinkPlan {
+                version: crate::measure::links_version(store)?,
                 rows: Vec::new(),
                 drop: std::mem::take(&mut drop),
                 cache: None,
@@ -1186,6 +1205,7 @@ impl LinkState {
             }
             let (rows, cache) = r.rows(store, &chunk, &HashMap::new(), stats)?;
             let mut plan = LinkPlan {
+                version: crate::measure::links_version(store)?,
                 rows,
                 drop: Vec::new(),
                 cache,

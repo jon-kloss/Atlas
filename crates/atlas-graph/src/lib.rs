@@ -23,6 +23,7 @@ pub mod store;
 pub mod synth;
 pub mod text;
 mod text_shadow;
+pub mod topic;
 pub mod write;
 
 #[cfg(not(target_arch = "wasm32"))]

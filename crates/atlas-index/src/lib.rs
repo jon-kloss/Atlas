@@ -35,10 +35,12 @@ mod golden;
 mod history;
 mod links;
 mod links_update;
+pub mod measure;
 mod nodes;
 mod scip_import;
 mod session;
 pub mod text;
+pub mod topic;
 mod update;
 
 pub use cache::MAX_IDLE_SECS;

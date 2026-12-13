@@ -51,8 +51,8 @@ impl TaskKind {
         TaskKind::Explain,
         TaskKind::FrontDoor,
         TaskKind::WhereToChange,
-        TaskKind::Predict,
         TaskKind::Recall,
+        TaskKind::Predict,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -336,12 +336,12 @@ pub struct BlockResult {
     /// Part ids drawn as boxes.
     pub recall_parts: Vec<String>,
     /// Lines drawn, as pairs of part ids.
-    pub recall_links: Vec<[String; 2]>,
+    pub recall_links: Vec<Vec<String>>,
     /// With Atlas only, as information and never scored: pairs of boxes
     /// the participant placed next to each other (did the geography stick).
     /// Empty in the control.
     #[serde(default)]
-    pub recall_neighbours: Vec<[String; 2]>,
+    pub recall_neighbours: Vec<Vec<String>>,
     #[serde(default)]
     pub note: String,
 }
@@ -606,6 +606,28 @@ fn check_set(s: &TaskSet, p: &mut Vec<String>) {
     for k in TaskKind::ALL {
         if s.prompt(k).trim().is_empty() {
             p.push(format!("{at}: the {k} prompt is empty"));
+        }
+    }
+    // Parts are scored in explain and recall. A prompt must not name a part
+    // that a later task scores; the order is TaskKind::ALL.
+    let scored: [TaskKind; 2] = [TaskKind::Explain, TaskKind::Recall];
+    for (i, k) in TaskKind::ALL.iter().enumerate() {
+        let prompt = s.prompt(*k).to_lowercase();
+        for later in scored {
+            let j = TaskKind::ALL.iter().position(|x| *x == later).unwrap_or(0);
+            if j <= i {
+                continue;
+            }
+            for x in &s.parts {
+                let id = x.id.to_lowercase();
+                let tail = id.rsplit('/').next().unwrap_or(&id);
+                if !id.is_empty() && (contains_word(&prompt, &id) || contains_word(&prompt, tail)) {
+                    p.push(format!(
+                        "{at}: the {k} prompt names part {}, which {later} scores later",
+                        x.id
+                    ));
+                }
+            }
         }
     }
     if !(4..=8).contains(&s.parts.len()) {
@@ -880,11 +902,20 @@ fn check_sheets(dir: &Path, t: &Tasks, p: &mut Vec<String>) {
             let Some(set) = t.sets.iter().find(|s| s.id == id) else {
                 continue;
             };
+            let mut last = 0;
             for k in TaskKind::ALL {
-                if !text.contains(set.prompt(k)) {
-                    p.push(format!(
+                match text.find(set.prompt(k)) {
+                    None => p.push(format!(
                         "{name}: the {k} prompt of set {id} differs from tasks.toml"
-                    ));
+                    )),
+                    Some(at) => {
+                        if at < last {
+                            p.push(format!(
+                                "{name}: the {k} prompt of set {id} is out of order; tasks run in the order of the README"
+                            ));
+                        }
+                        last = last.max(at);
+                    }
                 }
             }
         }
@@ -989,6 +1020,11 @@ fn check_results(
     if !is_date(&r.date) {
         p.push(format!("{at}: date {:?} is not YYYY-MM-DD", r.date));
     }
+    if r.knows_languages.iter().any(|l| looks_like_email(l)) {
+        p.push(format!(
+            "{at}: knows_languages holds something shaped like an e-mail address; remove it"
+        ));
+    }
     for repo in &r.familiar_with {
         if !t.sets.iter().any(|s| &s.repo == repo) {
             p.push(format!(
@@ -1039,6 +1075,49 @@ fn check_results(
     scores
 }
 
+/// A line or neighbour pair must be exactly two part ids.
+fn two_ids<'a>(
+    pair: &'a [String],
+    what: &str,
+    at: &str,
+    p: &mut Vec<String>,
+) -> Option<(&'a String, &'a String)> {
+    if let [x, y] = pair {
+        Some((x, y))
+    } else {
+        p.push(format!(
+            "{at}: {what} has an entry with {} part ids; each must be exactly two",
+            pair.len()
+        ));
+        None
+    }
+}
+
+/// True when `s` holds something shaped like an e-mail address. Light on
+/// purpose: a local part, `@`, then a dotted domain. Names cannot be found
+/// mechanically.
+pub fn looks_like_email(s: &str) -> bool {
+    let local = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
+    s.match_indices('@').any(|(i, _)| {
+        let before = s[..i].chars().next_back().is_some_and(local);
+        let dom: String = s[i + 1..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.')
+            .collect();
+        let dom = dom.trim_end_matches(['.', '-']).to_string();
+        let mut parts = dom.split('.');
+        let first = parts.next().unwrap_or("");
+        before
+            && !first.is_empty()
+            && parts.clone().count() >= 1
+            && parts.all(|x| !x.is_empty())
+            && dom
+                .rsplit('.')
+                .next()
+                .is_some_and(|t| t.len() >= 2 && t.chars().all(|c| c.is_ascii_alphabetic()))
+    })
+}
+
 fn check_block(
     b: &BlockResult,
     set: &TaskSet,
@@ -1066,6 +1145,14 @@ fn check_block(
             b.orientation_seconds, limits.orientation
         ));
     }
+    if [&b.note, &b.front_door_answer, &b.where_to_change_answer]
+        .iter()
+        .any(|x| looks_like_email(x))
+    {
+        p.push(format!(
+            "{at}: note holds something shaped like an e-mail address; remove it (participant numbers only)"
+        ));
+    }
     let ids = set.part_ids();
     let parts = |what: &str, list: &[String], p: &mut Vec<String>| -> usize {
         let mut seen = BTreeSet::new();
@@ -1085,7 +1172,10 @@ fn check_block(
     let recall_parts = parts("recall_parts", &b.recall_parts, p);
     let mut drawn = BTreeSet::new();
     let mut recall_links = 0;
-    for [x, y] in &b.recall_links {
+    for pair in &b.recall_links {
+        let Some((x, y)) = two_ids(pair, "recall_links", at, p) else {
+            continue;
+        };
         for end in [x, y] {
             if !b.recall_parts.contains(end) {
                 p.push(format!(
@@ -1108,7 +1198,10 @@ fn check_block(
             "{at}: recall_neighbours is recorded with Atlas only; leave it empty in the control"
         ));
     }
-    for [x, y] in &b.recall_neighbours {
+    for pair in &b.recall_neighbours {
+        let Some((x, y)) = two_ids(pair, "recall_neighbours", at, p) else {
+            continue;
+        };
         for end in [x, y] {
             if !b.recall_parts.contains(end) {
                 p.push(format!(

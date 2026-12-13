@@ -88,20 +88,20 @@ test("typing marks the tab unsaved and tells Rust; Ctrl+S saves exactly and clea
   expect(dot()).toBeNull();
   await type("// edited\n");
   expect(dot()?.getAttribute("aria-label")).toBe("unsaved");
-  await tick();
-  expect(mirror().unsaved).toEqual([MAIN.id]);
+  // The report to Rust is asynchronous and ordered: wait for it, not a fixed time.
+  await waitFor(() => expect(mirror().unsaved).toEqual([MAIN.id]));
   // Undo back to the text on disk: clean again.
   act(() => void undo(view()));
   expect(dot()).toBeNull();
-  await tick();
-  expect(mirror().unsaved).toEqual([]);
+  await waitFor(() => expect(mirror().unsaved).toEqual([]));
   await type("// edited\n");
+  await waitFor(() => expect(mirror().unsaved).toEqual([MAIN.id]));
   await act(async () => void saveKey(view().contentDOM));
   await tick();
   expect((await backend.readFile(MAIN.id)).text).toBe(`// edited\n${mockText(MAIN)}`);
   expect(dot()).toBeNull();
   expect(screen.getByTestId("code-note").textContent).toBe("Saved.");
-  expect(mirror().unsaved).toEqual([]);
+  await waitFor(() => expect(mirror().unsaved).toEqual([]));
 });
 
 test("Ctrl+S elsewhere in the panel saves too and is never passed on", async () => {

@@ -175,6 +175,13 @@ fn open(r: &Repo) -> IndexSession {
 fn full_dump(st: &Store) -> String {
     let mut d = dump_string(st).unwrap();
     if links_on() {
+        // `links_version` counts link writes, which differ between the two
+        // paths; the links themselves are compared.
+        d = d
+            .lines()
+            .filter(|l| !l.starts_with("meta links_version "))
+            .map(|l| format!("{l}\n"))
+            .collect();
         let mut q = st
             .raw_connection()
             .prepare("SELECT name, file FROM ref_name ORDER BY name, file")
@@ -201,6 +208,9 @@ fn cold_into(store: &mut Store, root: &Path) {
     if links_on() {
         let lo = LinkOptions {
             threads: 2,
+            // The session never measures (story #312): incremental link
+            // updates leave measures to the next full run.
+            measure: false,
             ..LinkOptions::new()
         };
         index_links(&lo, store, &|_| {}, &AtomicBool::new(false)).unwrap();

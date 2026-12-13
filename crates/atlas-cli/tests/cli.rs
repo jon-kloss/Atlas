@@ -256,8 +256,8 @@ fn control_characters_in_paths_are_not_printed_raw() {
 fn help_lists_only_working_commands() {
     let out = atlas().arg("--help").output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("index"));
-    for other in ["query", "diff", "snapshot", "mcp"] {
+    assert!(text.contains("index") && text.contains("query"));
+    for other in ["diff", "snapshot", "mcp"] {
         assert!(!text.contains(other), "{other}");
     }
 }
@@ -483,4 +483,29 @@ fn blame_needs_history() {
     let e = env();
     let out = index(&e, &["--blame"]);
     assert_eq!(out.status.code(), Some(2));
+}
+
+/// #378: a closed output pipe ends the command quietly, with no panic message.
+#[cfg(unix)]
+#[test]
+fn closed_stdout_does_not_panic() {
+    use std::process::Stdio;
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("a.rs"), "pub fn a() {}\n").unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_atlas"))
+        .args(["index", "--json"])
+        .arg(&repo)
+        .arg("--cache-dir")
+        .arg(tmp.path().join("cache"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("panicked"), "{err}");
+    assert_eq!(out.status.code(), Some(141), "{err}");
 }
