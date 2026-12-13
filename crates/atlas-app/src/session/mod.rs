@@ -784,30 +784,33 @@ impl Session {
         use pick::PointerAction as A;
         match action {
             A::Select(result) => {
+                let cleared = self.click_clears_focus();
                 let node = self.pick_node(&result);
                 if result != atlas_render::PickResult::Ground && node.is_none() {
                     // Something with no node id (the synthetic city).
-                    return false;
+                    return cleared;
                 }
                 if let Some(n) = &node {
                     self.remember_pick(n, result);
                 }
                 let event = self.select(node, nav);
-                self.publish(event)
+                self.publish(event) | cleared
             }
             A::ZoomInto(result) => {
+                let cleared = self.click_clears_focus();
                 let (Some(node), Some(ctx)) = (self.pick_node(&result), nav) else {
-                    return false;
+                    return cleared;
                 };
                 self.remember_pick(&node, result);
                 let into = crate::nav::NavCommand::ZoomInto(node.id);
-                self.run_nav(&into, ctx).is_ok()
+                self.run_nav(&into, ctx).is_ok() | cleared
             }
             A::GoUp => {
+                let cleared = self.click_clears_focus();
                 let Some(ctx) = nav else {
-                    return false;
+                    return cleared;
                 };
-                self.run_nav(&crate::nav::NavCommand::GoUp, ctx).is_ok()
+                self.run_nav(&crate::nav::NavCommand::GoUp, ctx).is_ok() | cleared
             }
             A::Hover(result) => {
                 let node = result.as_ref().and_then(|r| self.pick_node(r));
@@ -817,6 +820,13 @@ impl Session {
                 self.offer_hover(node, now_ms)
             }
         }
+    }
+
+    /// A click on the map starts the keyboard over (#339): the map focus
+    /// goes, so the next Tab begins at the selection and does not move on
+    /// to a panel. Returns whether the focus changed.
+    fn click_clears_focus(&mut self) -> bool {
+        self.focused().is_some() && self.set_focus(None)
     }
 
     /// A new hover target: published at once unless one went out less
