@@ -1361,8 +1361,10 @@ impl Resolving<'_, '_> {
     }
 }
 
-/// The rows of `file` without its edges (and sites) into `gone`; `None`
-/// when it has none.
+/// The rows of `file` without its edges (and sites) into or out of `gone`;
+/// `None` when it has none. A file the update changed can own edges out of
+/// its own lost symbols, which the update deletes before these rows are
+/// written (bug #393).
 fn kill_rows(
     store: &Store,
     file: NodeId,
@@ -1373,7 +1375,7 @@ fn kill_rows(
     let n = edges.len();
     let edges: Vec<EdgeRow> = edges
         .into_iter()
-        .filter(|e| !gone.contains(&e.dst))
+        .filter(|e| !gone.contains(&e.src) && !gone.contains(&e.dst))
         .collect();
     if edges.len() == n && !has_dangling_rows(store, file)? {
         return Ok(None);
@@ -1381,7 +1383,7 @@ fn kill_rows(
     stats.killed += (n - edges.len()) as u64;
     let sites = sites
         .into_iter()
-        .filter(|s| !gone.contains(&s.dst))
+        .filter(|s| !gone.contains(&s.src) && !gone.contains(&s.dst))
         .collect();
     Ok(Some(FileRows {
         file,
