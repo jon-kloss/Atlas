@@ -95,6 +95,7 @@ test("typing marks the tab unsaved and tells Rust; Ctrl+S saves exactly and clea
   expect(dot()).toBeNull();
   await waitFor(() => expect(mirror().unsaved).toEqual([]));
   await type("// edited\n");
+  await waitFor(() => expect(mirror().unsaved).toEqual([MAIN.id]));
   await act(async () => void saveKey(view().contentDOM));
   await tick();
   expect((await backend.readFile(MAIN.id)).text).toBe(`// edited\n${mockText(MAIN)}`);
