@@ -1,0 +1,146 @@
+# Findability test tasks for the M1 gate (#147, SDD 23.1 and 23.3).
+# Checked by: cargo run --release -p atlas-bench -- findability check
+# Commits must equal the pins in testdata/repos.toml.
+# A prompt is read aloud exactly as written. `skill` is for the facilitator
+# only: the M1 aid the target is meant to need. No target needs search,
+# edges, risk or history (none exist in M1).
+
+schema = 1
+# Seconds per target (decision 0028: three minutes).
+time_limit_seconds = 180
+
+[[set]]
+id = "ripgrep"
+repo = "ripgrep"
+commit = "669cb4c755db20b26c3af3d923c042ae224c7496"
+primary = true
+substitute = "tokio"
+
+[[set.target]]
+id = "ripgrep-file"
+kind = "file"
+path = "crates/searcher/src/searcher/glue.rs"
+prompt = "Find the file glue.rs. It is one of the biggest files in the searcher crate."
+skill = "Size lens: read the searcher district label, switch to Size and pick out the big buildings."
+
+[[set.target]]
+id = "ripgrep-module"
+kind = "module"
+path = "crates/core/flags/complete"
+prompt = "Find the folder complete. It is inside the flags folder of the core crate and writes shell completions."
+skill = "District labels and the breadcrumb: core, then flags, then complete."
+
+[[set.target]]
+id = "ripgrep-symbol"
+kind = "symbol"
+path = "crates/globset/src/glob.rs"
+symbol = "GlobMatcher"
+prompt = "Find the type GlobMatcher. It is somewhere in the globset crate."
+skill = "Floors: open the buildings of the globset district and read their symbol lists in the inspector."
+
+[[set]]
+id = "excalidraw"
+repo = "excalidraw"
+commit = "a2ec2889babf7d2295469c6d90ebe77fae57df84"
+primary = true
+substitute = "django"
+
+[[set.target]]
+id = "excalidraw-file"
+kind = "file"
+path = "packages/excalidraw/element/elbowArrow.ts"
+prompt = "Find the file elbowArrow.ts. It is one of the biggest files in the element folder of the excalidraw package."
+skill = "Size lens: go to the element folder, switch to Size and pick out the big buildings."
+
+[[set.target]]
+id = "excalidraw-module"
+kind = "module"
+path = "excalidraw-app/collab"
+prompt = "Find the folder collab. It is in the excalidraw-app district and holds the live collaboration code."
+skill = "District labels and the minimap: excalidraw-app is a separate district from the main package."
+
+[[set.target]]
+id = "excalidraw-symbol"
+kind = "symbol"
+path = "packages/excalidraw/data/encryption.ts"
+symbol = "generateEncryptionKey"
+prompt = "Find the function generateEncryptionKey. It is somewhere in the data folder of the excalidraw package."
+skill = "Floors: open the buildings of the data folder and read their symbol lists in the inspector."
+
+# Substitute for ripgrep, for a participant who has worked in ripgrep.
+[[set]]
+id = "tokio"
+repo = "tokio"
+commit = "b53b2001ed2ccfd9b87e32a0c6da1a1eebdc80b8"
+
+[[set.target]]
+id = "tokio-file"
+kind = "file"
+path = "tokio-util/src/time/delay_queue.rs"
+prompt = "Find the file delay_queue.rs. It is one of the biggest files in the tokio-util crate."
+skill = "Size lens: read the tokio-util district label, switch to Size and pick out the big buildings."
+
+[[set.target]]
+id = "tokio-module"
+kind = "module"
+path = "tokio/src/sync/mpsc"
+prompt = "Find the folder mpsc. It is inside the sync folder of the tokio crate."
+skill = "District labels and the breadcrumb: tokio, then sync, then mpsc."
+
+[[set.target]]
+id = "tokio-symbol"
+kind = "symbol"
+path = "tokio-stream/src/stream_map.rs"
+symbol = "StreamMap"
+prompt = "Find the type StreamMap. It is somewhere in the tokio-stream crate."
+skill = "Floors: open the buildings of the tokio-stream district and read their symbol lists in the inspector."
+
+# Substitute for excalidraw, for a participant who has worked in excalidraw.
+[[set]]
+id = "django"
+repo = "django"
+commit = "839abf0081a919cce3b73c11830df1a3482f2443"
+
+[[set.target]]
+id = "django-file"
+kind = "file"
+path = "django/contrib/admin/options.py"
+prompt = "Find the file options.py in the admin folder, under contrib. It is one of the biggest Python files there."
+skill = "Size lens: go to contrib, then admin, switch to Size and pick out the big buildings."
+
+[[set.target]]
+id = "django-module"
+kind = "module"
+path = "django/core/mail"
+prompt = "Find the folder mail. It is inside the core folder of the django package, not the one among the tests."
+skill = "District labels and the breadcrumb: django, then core, then mail."
+
+[[set.target]]
+id = "django-symbol"
+kind = "symbol"
+path = "django/utils/crypto.py"
+symbol = "get_random_string"
+prompt = "Find the function get_random_string. It is somewhere in the utils folder of the django package."
+skill = "Floors: open the buildings of the utils folder and read their symbol lists in the inspector."
+
+# Counterbalanced order (#147). Each mode goes first at least twice and each
+# primary repository is used in each mode. P5 repeats P1's row.
+[[slot]]
+participant = "P1"
+order = [{ set = "ripgrep", mode = "3d" }, { set = "excalidraw", mode = "2d" }]
+
+[[slot]]
+participant = "P2"
+order = [{ set = "ripgrep", mode = "2d" }, { set = "excalidraw", mode = "3d" }]
+
+[[slot]]
+participant = "P3"
+order = [{ set = "excalidraw", mode = "3d" }, { set = "ripgrep", mode = "2d" }]
+
+[[slot]]
+participant = "P4"
+order = [{ set = "excalidraw", mode = "2d" }, { set = "ripgrep", mode = "3d" }]
+
+[[slot]]
+participant = "P5"
+order = [{ set = "ripgrep", mode = "3d" }, { set = "excalidraw", mode = "2d" }]

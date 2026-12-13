@@ -1,0 +1,77 @@
+# Results of one findability session (#147). Copy to results/P1.toml (the
+# participant's number) and fill in. Participant numbers only: no names,
+# e-mail addresses or employers anywhere in this file, notes included.
+# Check with: cargo run --release -p atlas-bench -- findability check
+
+participant = "P1"
+# The machine's label, never its hostname (decision 0015), e.g. "m1-mac".
+host_label = "m1-mac"
+# `git rev-parse HEAD` of the Atlas build used.
+atlas_commit = "0000000"
+date = "2026-12-31"
+# Task repositories the participant has worked in (screening, README step 6):
+# any of "ripgrep", "excalidraw", "tokio", "django". A block whose repository
+# is listed here uses the substitute set.
+familiar_with = []
+# Languages of the task repositories the participant knows, e.g. ["Rust"].
+# Recorded only; knowing the language is allowed.
+knows_languages = []
+
+# Six attempts: the three targets of the 3D block and the three of the 2D
+# block, ids as on the sheet. `seconds` is 1 to 180; a target not found
+# within 180 seconds is `found = false, seconds = 180`. `wrong_selections`
+# counts selections of something else before the target.
+
+[[attempt]]
+set = "ripgrep"
+target = "ripgrep-file"
+mode = "3d"
+found = true
+seconds = 1
+wrong_selections = 0
+note = ""
+
+[[attempt]]
+set = "ripgrep"
+target = "ripgrep-module"
+mode = "3d"
+found = true
+seconds = 1
+wrong_selections = 0
+note = ""
+
+[[attempt]]
+set = "ripgrep"
+target = "ripgrep-symbol"
+mode = "3d"
+found = true
+seconds = 1
+wrong_selections = 0
+note = ""
+
+[[attempt]]
+set = "excalidraw"
+target = "excalidraw-file"
+mode = "2d"
+found = true
+seconds = 1
+wrong_selections = 0
+note = ""
+
+[[attempt]]
+set = "excalidraw"
+target = "excalidraw-module"
+mode = "2d"
+found = true
+seconds = 1
+wrong_selections = 0
+note = ""
+
+[[attempt]]
+set = "excalidraw"
+target = "excalidraw-symbol"
+mode = "2d"
+found = true
+seconds = 1
+wrong_selections = 0
+note = ""
