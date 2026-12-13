@@ -211,10 +211,10 @@ impl Summary {
             "{} of 1 required participants recorded (decision 0042)",
             usize::from(self.recorded.contains_key(SLOTS[0])),
         ));
-        if self.recorded.len() > 1 {
+        let extras = self.recorded.keys().filter(|k| *k != SLOTS[0]).count();
+        if extras > 0 {
             out.push(format!(
-                "{} extra participants recorded (not required)",
-                self.recorded.len() - 1
+                "{extras} extra participants recorded (not required)"
             ));
         }
         if !self.recorded.is_empty() {

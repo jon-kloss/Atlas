@@ -484,6 +484,7 @@ fn extra_participants_are_shown_and_never_required() {
     put_result(&d, "P2", "participant = \"P2\"\nthis is not toml");
     let g = build(&d);
     assert_eq!(total(&g), Status::Pass);
+    assert!(g.is_complete());
     assert!(m1::render(&g).contains("results/P2.toml: cannot be read"));
 }
 

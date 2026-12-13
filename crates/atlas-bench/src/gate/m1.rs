@@ -573,8 +573,13 @@ fn findability_rows(inputs: &Inputs, g: &mut Gate) {
     } else {
         r.detail = "no result file for P1".into();
     }
-    if !kit.is_empty() && !matches!(r.status, Status::Fail | Status::NotValid) {
-        r.status = Status::NotValid;
+    if !kit.is_empty() {
+        if !matches!(r.status, Status::Fail | Status::NotValid) {
+            r.status = Status::NotValid;
+        }
+        if !r.detail.is_empty() {
+            r.detail.push_str("; ");
+        }
         let _ = write!(
             r.detail,
             "the kit itself has problems: {}",

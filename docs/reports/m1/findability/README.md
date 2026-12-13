@@ -1,6 +1,6 @@
 # M1 findability test kit
 
-The M1 gate says: "Five developers each find three named things in an unfamiliar repo" (SDD 23.1). SDD 23.3 and 24 say the test is run in 3D and in 2D. This folder holds everything needed to run it the same way five times and keep the results as files.
+The M1 gate says: "Five developers each find three named things in an unfamiliar repo" (SDD 23.1). SDD 23.3 and 24 say the test is run in 3D and in 2D. This folder holds everything needed to run it the same way each time (once at M1, five times at M3) and keep the results as files.
 
 **Decision 0042 narrows M1 to one session:** participant P1, run by Jon on the Mac. The five-developer test moves to M3. Results for P2 to P5 stay valid and are shown, but are not required.
 
