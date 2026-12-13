@@ -24,6 +24,9 @@ pub struct Snapshot {
     pub index: IndexState,
     pub selection: Option<NodeRef>,
     pub hover: Option<NodeRef>,
+    /// The building the keyboard focus is on (#132): Tab puts it there and
+    /// the arrow keys move it. Not the selection.
+    pub focus: Option<NodeRef>,
     pub location: Location,
     pub camera: CameraSummary,
     pub lens: LensId,
@@ -99,6 +102,7 @@ impl Snapshot {
             ApiEvent::IndexChanged { index } => self.index = index.clone(),
             ApiEvent::SelectionChanged { selection } => self.selection = selection.clone(),
             ApiEvent::HoverChanged { hover } => self.hover = hover.clone(),
+            ApiEvent::FocusChanged { focus } => self.focus = focus.clone(),
             ApiEvent::LocationChanged { location } => self.location = (**location).clone(),
             ApiEvent::CameraChanged { camera } => self.camera = *camera,
             ApiEvent::LensChanged { lens } => self.lens = *lens,
@@ -322,6 +326,7 @@ mod tests {
                           "parseProblems": 0, "error": null},
                 "selection": null,
                 "hover": null,
+                "focus": null,
                 "location": {"level": "systems", "unit": null, "module": null,
                              "file": null, "symbol": null},
                 "camera": {"centre": [0.0, 0.0], "heading": 0.0, "tilt": 0.0,
@@ -406,6 +411,10 @@ mod tests {
                 json!({"type": "selectionChanged", "selection": null}),
             ),
             (
+                ApiEvent::FocusChanged { focus: None },
+                json!({"type": "focusChanged", "focus": null}),
+            ),
+            (
                 ApiEvent::IndexChanged {
                     index: IndexState {
                         phase: IndexPhase::Indexing,
@@ -449,6 +458,9 @@ mod tests {
             },
             ApiEvent::HoverChanged {
                 hover: Some(node(2)),
+            },
+            ApiEvent::FocusChanged {
+                focus: Some(node(4)),
             },
             ApiEvent::LocationChanged {
                 location: Box::new(Location {
