@@ -5,6 +5,7 @@
 
 import type { ReactNode } from "react";
 import { IdentityContent } from "./identity/IdentityContent";
+import "./identity/identity.css";
 
 interface Slot {
   children?: ReactNode;

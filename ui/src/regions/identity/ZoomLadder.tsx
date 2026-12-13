@@ -9,13 +9,14 @@ import { LEVELS, levelName, rungName } from "./crumbs";
 export function ZoomLadder() {
   const active = useLocation().level;
   const repo = useRepo();
-  // Until the page hears which levels exist, offer all five.
+  // An empty list means the page has not heard yet: offer all five.
   const has = repo?.levels && repo.levels.length > 0 ? repo.levels : LEVELS;
   return (
     <ol className="identity-ladder" aria-label="Zoom level">
       {LEVELS.map((level, i) => {
-        const disabled = !has.includes(level);
         const current = level === active;
+        // The level in view is never disabled, whatever the list says.
+        const disabled = !current && !has.includes(level);
         return (
           <li key={level}>
             <button

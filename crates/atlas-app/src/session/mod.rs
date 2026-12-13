@@ -201,6 +201,14 @@ impl Session {
 
     /// Sets and publishes the open repository.
     pub fn set_repo(&mut self, repo: Option<atlas_api::RepoInfo>) -> bool {
+        // The levels follow the laid-out city whoever sets the repository
+        // (a branch or Git update must not bring back a skipped level).
+        let repo = repo.map(|mut r| {
+            if self.nav.world().is_some() {
+                r.levels = crate::nav::level::levels_from(self.nav.floor());
+            }
+            r
+        });
         let event = self.state.set_repo(repo);
         self.publish(event)
     }
@@ -693,12 +701,11 @@ impl Session {
     /// Tells the page which zoom levels the project has (SDD 4.2: the ones
     /// coarser than its opening level are skipped).
     fn publish_levels(&mut self) {
-        let floor = self.nav.floor();
-        let Some(mut repo) = self.state.snapshot().repo.clone() else {
-            return;
-        };
-        repo.levels = crate::nav::level::levels_from(floor);
-        self.set_repo(Some(repo));
+        // `set_repo` fills in the levels; an unchanged value publishes nothing.
+        let repo = self.state.snapshot().repo.clone();
+        if repo.is_some() {
+            self.set_repo(repo);
+        }
     }
 
     /// [`Session::camera`] with the summary of the map camera.
