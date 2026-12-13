@@ -16,15 +16,15 @@ The M1 findability kit in `docs/reports/m1/findability/` is read by `atlas-bench
 
 ## The five tasks
 
-Each block runs them in this order, on one repository.
+Each block runs them in this order, on one repository. `recall` comes before `predict` because the predict prompt names two parts of the key; asked first, it would hand those parts to the recall sketch. No prompt may name a part that a later task scores (explain and recall score parts), and the check refuses one that does. Recall is still the last task that scores memory, after every task that shows the repository again.
 
 | Kind | What the participant does | Limit | What is recorded | Scored against |
 | --- | --- | --- | --- | --- |
 | `explain` | With the screen hidden, writes down the main parts and what each does | 5 min | The part ids the facilitator credits | The set's `part` list: 6 parts, each from the repository's own documents |
 | `front-door` | Shows the file where the program starts | 3 min | The file shown, seconds | The `front-door.answer` files |
 | `where-to-change` | Names the folder they would change first for a described change | 3 min | The folder named (or a file in it), seconds | The `where-to-change.answer` folders |
-| `predict` | Says yes or no: does one part use another, directly or indirectly? | 2 min | The answer, seconds | `predict.answer` |
 | `recall` | At the end of the block, with the screen hidden, sketches the main parts as boxes and draws a line between two parts when one uses the other | 5 min | The part ids drawn, the lines drawn | The `part` and `link` lists |
+| `predict` | Says yes or no: does one part use another, directly or indirectly? | 2 min | The answer, seconds | `predict.answer` |
 
 **Answer keys.** Every key item names the file in the repository it came from at the pinned commit (`source`) and a line of that file (`quote`, one line of at most 160 characters, never text at length); a "no" in `predict` is backed by a quote that must be absent (`absent = true`). The check below confirms each one against the fetched repository, so a key cannot drift from the code at the pin. Parts come from the repository's own words: ripgrep's crate descriptions and `crates/core/README.md`, tokio's crate documentation in `tokio/src/lib.rs`, excalidraw's `README.md` and package descriptions, and django's `docs/index.txt`.
 
@@ -89,8 +89,8 @@ Each block runs them in this order, on one repository.
 9. **Each task.** Read the prompt aloud exactly as printed, in the order printed. Start timing on the last word.
    - `explain`: hide the screen (close the lid or turn the display away). The participant writes for at most 5 minutes. Credit a part when the participant names it or its job in words the key's `accept` list or `does` line would recognise. Write the part ids.
    - `front-door` and `where-to-change`: the screen is back. The participant shows the file or names the folder, in Atlas by selecting it, in the control by opening it or naming its path. Stop the timer when they say "this one"; write the path relative to the repository root. At the limit, write nothing and the limit as seconds.
-   - `predict`: they answer yes or no. They may look. Write the answer and the seconds; nothing at the limit.
-   - `recall`: hide the screen again. The participant sketches boxes and lines on paper for at most 5 minutes. Write the part ids of the boxes that match key parts and the pairs of ids each line joins. With Atlas, also write the pairs of boxes drawn next to each other.
+   - `recall`: hide the screen again. The participant sketches boxes and lines on paper for at most 5 minutes. Write the part ids of the boxes that match key parts and the pairs of ids each line joins (exactly two ids per line). With Atlas, also write the pairs of boxes drawn next to each other.
+   - `predict`: the screen is back. They answer yes or no. They may look. Write the answer and the seconds; nothing at the limit.
 10. **What you may say.** Repeat a prompt word for word, say "time" at the limit, and for `explain` and `recall` "anything else?" once. You may not point, name a part, explain a control beyond what the build itself shows, or say whether an answer is right.
 
 ### After each participant
@@ -114,4 +114,6 @@ The participants are working developers Jon recruits, none of whom has contribut
 - It does not judge anything: there is no pass rule and no gate row until Jon sets one after the first five results (decision 0040).
 - Quotes and symbols are found by plain text search in the files at the pinned commit, not through Atlas's index. A "no" quote under a folder is searched in every file under it.
 - The "prompt gives away the answer" check is light: it refuses a prompt that names the answer's last path part or a file's name without extension as a word, not a near word ("field" for `fields`). Read new prompts with that in mind.
-- It cannot judge whether the facilitator credited an `explain` part fairly, and it cannot see names written into a `note`. Read the notes before committing.
+- It refuses a `note` (or `knows_languages`) that holds something shaped like an e-mail address, without printing it. It cannot see names, employers or other personal details, so it cannot find a name written into a `note`: read the notes before committing.
+- It cannot judge whether the facilitator credited an `explain` part fairly.
+- The giveaway check also refuses a prompt that names, as a word, the id of a part scored in a later task (the last part of an id such as `@scope/name` counts too). It does not catch a description of the part in other words.

@@ -697,3 +697,76 @@ fn missing_repository_is_an_error() {
         "{e:#}"
     );
 }
+
+#[test]
+fn a_three_part_link_fails() {
+    let d = copy("three");
+    write(
+        &d,
+        "P1.toml",
+        &p1().replacen(
+            "[\"core\", \"ignore\"], [\"globset\"",
+            "[\"core\", \"ignore\", \"globset\"], [\"globset\"",
+            1,
+        ),
+    );
+    let e = problems(&d);
+    assert!(
+        e.contains("recall_links has an entry with 3 part ids"),
+        "{e}"
+    );
+}
+
+#[test]
+fn an_email_in_a_note_fails_without_echo() {
+    let d = copy("email");
+    write(
+        &d,
+        "P1.toml",
+        &p1().replacen("note = \"\"", "note = \"mail pat.example@example.org\"", 1),
+    );
+    let e = problems(&d);
+    assert!(
+        e.contains("note holds something shaped like an e-mail"),
+        "{e}"
+    );
+    assert!(
+        !e.contains("pat.example") && !e.contains("example.org"),
+        "{e}"
+    );
+}
+
+#[test]
+fn email_shapes() {
+    assert!(teaching::looks_like_email("a.b@c.io"));
+    assert!(!teaching::looks_like_email("@excalidraw/math and a @ b"));
+    assert!(!teaching::looks_like_email("see x@localhost"));
+}
+
+#[test]
+fn recall_comes_before_predict() {
+    use teaching::TaskKind::*;
+    let at = |k| {
+        teaching::TaskKind::ALL
+            .iter()
+            .position(|x| *x == k)
+            .unwrap()
+    };
+    assert!(at(Recall) < at(Predict));
+}
+
+#[test]
+fn a_prompt_naming_a_later_scored_part_fails() {
+    let d = copy("later");
+    edit(
+        &d,
+        "tasks.toml",
+        "Where does the rg program start when you run it? Show me the file.",
+        "Where does the rg program start when you run it, past globset? Show me the file.",
+    );
+    let e = problems(&d);
+    assert!(
+        e.contains("the front-door prompt names part globset, which recall scores later"),
+        "{e}"
+    );
+}
