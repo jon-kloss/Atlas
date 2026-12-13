@@ -749,12 +749,14 @@ fn name_check_accepts_scip_typescript_numbered_names() {
     );
     dd.language = "typescript".into();
     let ix = ScipIndex::from_documents(&meta(), [dd].iter()).unwrap();
-    let text = b"const o = { title: 1,\n title: 2,\n let x1 = 0;\n function count2() {}\n v = 1\n"
-        .to_vec();
+    let text =
+        b"const o = { title: 1,\n title: 2,\n let x1 = 0;\n function count2() {}\n v = 1\n max\n"
+            .to_vec();
     let ok = check_names(&ix, |_| Some(text.as_slice()));
     assert_eq!((ok.checked, ok.matched), (5, 4));
     // The term `v3` is not stripped: only meta names are.
     let shifted = [b"\n".as_slice(), &text].concat();
     let bad = check_names(&ix, |_| Some(shifted.as_slice()));
-    assert!(bad.matched < ok.matched);
+    // Only `title1` still lands on a line with `title` (the first property).
+    assert_eq!(bad.matched, 1);
 }

@@ -253,6 +253,14 @@ fn plain_name(n: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
 }
 
+/// Whether `l` holds `n` as a whole identifier.
+fn has_word(l: &[u8], n: &str) -> bool {
+    let id = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    l.windows(n.len()).enumerate().any(|(i, w)| {
+        w == n.as_bytes() && (i == 0 || !id(l[i - 1])) && l.get(i + n.len()).is_none_or(|&b| !id(b))
+    })
+}
+
 /// The name of a numbered object-literal property with its counter removed.
 /// scip-typescript names a property assignment `<name><n>` as a meta
 /// descriptor (`title0`, `title1`: `n` counts per property name within the
@@ -294,10 +302,14 @@ pub fn check_doc_names(index: &ScipIndex, di: usize, t: &[u8]) -> NameCheck {
         }
         c.checked += 1;
         let has = |l: &[u8], n: &str| l.windows(n.len()).any(|w| w == n.as_bytes());
-        let stripped = counter_stripped(s);
+        let ts = matches!(
+            index.docs[di].language.as_str(),
+            "typescript" | "typescriptreact" | "javascript" | "javascriptreact"
+        );
+        let stripped = counter_stripped(s).filter(|_| ts);
         let ok = lines
             .get(o.line as usize - 1)
-            .is_some_and(|l| has(l, &s.name) || stripped.is_some_and(|n| has(l, n)));
+            .is_some_and(|l| has(l, &s.name) || stripped.is_some_and(|n| has_word(l, n)));
         c.matched += u64::from(ok);
     }
     c
