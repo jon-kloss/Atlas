@@ -1,10 +1,10 @@
 ## Summary
 
-15 required rows: 12 pass, 0 fail, 0 inconclusive, 0 not valid, 0 missing, 2 missing and accepted (decision 0017), 1 deferred (decision 0024).
+10 required rows: 7 pass, 0 fail, 0 inconclusive, 0 not valid, 0 missing, 2 missing and accepted (decision 0017), 1 deferred (decision 0024).
 
 Rows that read `missing` were not measured. They are not passing. Nothing is failing, inconclusive, not valid or missing, and every JSON file was read. Rows that are accepted gaps or deferred are still not passes.
 
-The M1 gate (SDD 23.1) is three things: byte-identical layout across two runs, a 500-commit replay that moves under 2% of plots per 100 commits, and five developers who each find three named things in an unfamiliar repository. The determinism row is judged on the M1 Mac only (decision 0001); Windows is deferred (decision 0024) and the Linux desktop and Intel laptop do not exist (decision 0017).
+The M1 gate (SDD 23.1) is three things: byte-identical layout across two runs, a 500-commit replay that moves under 2% of plots per 100 commits, and a developer who finds three named things in an unfamiliar repository (one session by Jon at M1, decision 0042; five developers at M3). The determinism row is judged on the M1 Mac only (decision 0001); Windows is deferred (decision 0024) and the Linux desktop and Intel laptop do not exist (decision 0017).
 
 ## Required rows
 
@@ -30,16 +30,13 @@ The M1 gate (SDD 23.1) is three things: byte-identical layout across two runs, a
 
 ### Findability, 3D
 
-Rule applied (decision 0028): the gate passes when all five participants find all three targets in 3D within 180 seconds per target. A participant who finds fewer than three fails the row. The 2D results are shown under Information and do not fail the gate.
+Rule applied (decisions 0028 and 0042): the gate passes when participant P1, one session run by Jon, finds all three targets in 3D within 180 seconds per target. Finding fewer than three fails the row. Results for P2 to P5 are shown under Information and are not required. The 2D results are shown under Information and do not fail the gate. Five participants are tested at M3.
+
+> **Risk stays open:** SDD 24 "3D is harder to read than 2D" is not closed by one participant who built the product. The session can show the map is unusable; it cannot show that strangers read 3D as well as 2D.
 
 | Measurement | Place | Budget | Value | Status | Detail | Machine facts | Commit | Report |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Targets found in 3D | P1 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) | 3 of 3, slowest 60 s | pass |  | host label m1-mac |  | `findability/results/P1.toml` |
-| Targets found in 3D | P2 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) | 3 of 3, slowest 60 s | pass |  | host label m1-mac |  | `findability/results/P2.toml` |
-| Targets found in 3D | P3 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) | 3 of 3, slowest 60 s | pass |  | host label m1-mac |  | `findability/results/P3.toml` |
-| Targets found in 3D | P4 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) | 3 of 3, slowest 60 s | pass |  | host label m1-mac |  | `findability/results/P4.toml` |
-| Targets found in 3D | P5 | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) | 3 of 3, slowest 60 s | pass |  | host label m1-mac |  | `findability/results/P5.toml` |
-| Targets found in 3D | All five participants | five participants each find three targets in 3D within the time limit (SDD 23.1, decision 0028) | 15 of 15 | pass | 5 of 5 participants recorded |  |  |  |
+| Targets found in 3D | P1 (1 participant, decision 0042; five at M3) | 1 participant finds three targets in 3D within the time limit (decision 0042; five at M3) | 3 of 3, slowest 60 s | pass |  | host label m1-mac |  | `findability/results/P1.toml` |
 
 ## Information (no verdict)
 
@@ -47,9 +44,13 @@ Rule applied (decision 0028): the gate passes when all five participants find al
 | --- | --- | --- | --- |
 | Findability, 2D (no verdict, decision 0028) | P1 | 3 of 3, slowest 75 s | `findability/results/P1.toml` |
 | Findability, 2D (no verdict, decision 0028) | P2 | 3 of 3, slowest 75 s | `findability/results/P2.toml` |
+| Findability, 3D, extra participant (not required, decision 0042) | P2 | 3 of 3, slowest 60 s | `findability/results/P2.toml` |
 | Findability, 2D (no verdict, decision 0028) | P3 | 3 of 3, slowest 75 s | `findability/results/P3.toml` |
+| Findability, 3D, extra participant (not required, decision 0042) | P3 | 3 of 3, slowest 60 s | `findability/results/P3.toml` |
 | Findability, 2D (no verdict, decision 0028) | P4 | 3 of 3, slowest 75 s | `findability/results/P4.toml` |
+| Findability, 3D, extra participant (not required, decision 0042) | P4 | 3 of 3, slowest 60 s | `findability/results/P4.toml` |
 | Findability, 2D (no verdict, decision 0028) | P5 | 3 of 3, slowest 75 s | `findability/results/P5.toml` |
+| Findability, 3D, extra participant (not required, decision 0042) | P5 | 3 of 3, slowest 60 s | `findability/results/P5.toml` |
 
 ## Files
 

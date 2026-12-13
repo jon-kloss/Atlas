@@ -137,7 +137,8 @@ pub struct LinkUpdateStats {
     pub pending: u64,
     /// Files whose edges, sites or names were written.
     pub files_written: u64,
-    /// Edges into a node that is gone, removed from files not re-resolved.
+    /// Edges into or out of a node that is gone, removed from files not
+    /// re-resolved.
     pub killed: u64,
     /// Files re-resolved as referrers whose references in the parse cache
     /// no longer match their stored symbols or imports: their stored rows
@@ -1039,11 +1040,15 @@ impl LinkState {
             gone.insert(r);
             gone.extend(store.symbols_of(r)?.into_iter().map(|s| s.id));
         }
+        // A written file that loses symbols can own edges out of them
+        // (bug #393): its rows are rewritten too.
+        let mut owners: BTreeSet<NodeId> = BTreeSet::new();
         for w in &t.written {
             if w.symbols.is_none() && !w.drop_symbols {
                 continue;
             }
             let keep: HashSet<NodeId> = w.symbols.unwrap_or(&[]).iter().map(|s| s.id).collect();
+            let before = gone.len();
             gone.extend(
                 store
                     .symbols_of(w.row.id)?
@@ -1051,8 +1056,10 @@ impl LinkState {
                     .map(|s| s.id)
                     .filter(|id| !keep.contains(id)),
             );
+            if gone.len() > before {
+                owners.insert(w.row.id);
+            }
         }
-        let mut owners: BTreeSet<NodeId> = BTreeSet::new();
         for &x in &gone {
             owners_of_edges_into(store, x, &mut owners)?;
         }
@@ -1361,8 +1368,10 @@ impl Resolving<'_, '_> {
     }
 }
 
-/// The rows of `file` without its edges (and sites) into `gone`; `None`
-/// when it has none.
+/// The rows of `file` without its edges (and sites) into or out of `gone`;
+/// `None` when it has none. A file the update changed can own edges out of
+/// its own lost symbols, which the update deletes before these rows are
+/// written (bug #393).
 fn kill_rows(
     store: &Store,
     file: NodeId,
@@ -1373,7 +1382,7 @@ fn kill_rows(
     let n = edges.len();
     let edges: Vec<EdgeRow> = edges
         .into_iter()
-        .filter(|e| !gone.contains(&e.dst))
+        .filter(|e| !gone.contains(&e.src) && !gone.contains(&e.dst))
         .collect();
     if edges.len() == n && !has_dangling_rows(store, file)? {
         return Ok(None);
@@ -1381,7 +1390,7 @@ fn kill_rows(
     stats.killed += (n - edges.len()) as u64;
     let sites = sites
         .into_iter()
-        .filter(|s| !gone.contains(&s.dst))
+        .filter(|s| !gone.contains(&s.src) && !gone.contains(&s.dst))
         .collect();
     Ok(Some(FileRows {
         file,
