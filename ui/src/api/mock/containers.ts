@@ -116,7 +116,7 @@ export function mockRepoOverview(all: readonly NodeRef[], name: string): Overvie
     lines: String(sum(files)),
     units: all.filter((n) => n.kind === "unit").length,
     languages: languages(files),
-    kinds: [{ kind: "source", files: files.length }],
+    kinds: files.length > 0 ? [{ kind: "source", files: files.length }] : [],
   };
 }
 
