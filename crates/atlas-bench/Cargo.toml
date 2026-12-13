@@ -23,6 +23,7 @@ atlas-index = { path = "../atlas-index" }
 atlas-git = { path = "../atlas-git" }
 atlas-layout = { path = "../atlas-layout" }
 atlas-parse = { path = "../atlas-parse" }
+atlas-resolve = { path = "../atlas-resolve" }
 atlas-render = { path = "../atlas-render" }
 atlas-scene = { path = "../atlas-scene" }
 atlas-testrepos = { path = "../atlas-testrepos" }

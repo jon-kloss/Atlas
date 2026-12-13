@@ -26,7 +26,7 @@ struct Cli {
     /// otherwise the current folder.
     #[arg(long)]
     out: Option<PathBuf>,
-    /// Repository folder to measure (`index`, `layout-replay`).
+    /// Repository folder to measure (`index`, `layout-replay`, `accuracy`).
     #[arg(long)]
     repo: Option<PathBuf>,
     /// Worker threads (`index`). 0 (the default) means cores minus one, at least
@@ -93,9 +93,23 @@ struct Cli {
     #[arg(long)]
     queries: Option<usize>,
     /// Measure the graph in this index store instead of the synthetic one
-    /// (`blast-radius`).
+    /// (`blast-radius`); compare the edges of this store instead of a fresh
+    /// cold index (`accuracy`).
     #[arg(long)]
     store: Option<PathBuf>,
+    /// SCIP index of the repository at the same commit (`accuracy`).
+    #[arg(long)]
+    scip: Option<PathBuf>,
+    /// Only this language: rust, python or typescript (`accuracy`).
+    #[arg(long)]
+    lang: Option<String>,
+    /// Write the first N false positives and false negatives per language
+    /// and kind to a text file beside the report (`accuracy`).
+    #[arg(long)]
+    misses: Option<usize>,
+    /// Largest SCIP index read, in bytes (`accuracy`). Default 2 GiB.
+    #[arg(long)]
+    scip_max_bytes: Option<u64>,
 }
 
 fn parse_buildings(v: &str) -> Result<u32, String> {
@@ -137,6 +151,10 @@ fn run() -> Result<()> {
         depth: cli.depth,
         queries: cli.queries,
         store: cli.store.clone(),
+        scip: cli.scip.clone(),
+        lang: cli.lang.clone(),
+        misses: cli.misses,
+        scip_max_bytes: cli.scip_max_bytes,
     };
     let Some(suite) = suites::find(&cli.suite) else {
         let names: Vec<_> = suites::all().iter().map(|s| s.name()).collect();
