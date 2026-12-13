@@ -129,7 +129,7 @@ fn is_damage(e: &rusqlite::Error) -> bool {
 
 /// Look at `path` without changing it. `Err` only when the look itself failed
 /// for a reason that says nothing about the file.
-fn detect(path: &Path) -> Result<(IndexState, Option<Store>)> {
+fn detect(path: &Path, open: fn(&Path) -> Result<Store>) -> Result<(IndexState, Option<Store>)> {
     use rusqlite::Error as E;
     fn judge<T>(r: rusqlite::Result<T>) -> Result<std::result::Result<T, String>> {
         match r {
@@ -142,7 +142,7 @@ fn detect(path: &Path) -> Result<(IndexState, Option<Store>)> {
         return Ok((IndexState::Missing, None));
     }
     // Opening is lazy, so an open error is an access problem, not damage.
-    let store = Store::open_read_only(path)?;
+    let store = open(path)?;
     let conn = store.raw_connection();
     let check = match judge(conn.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)))?
     {
@@ -214,11 +214,25 @@ impl Session {
         Ok(session)
     }
 
+    /// Look at a repository folder without changing it: no folder, lock file
+    /// or `-wal` and `-shm` files are created and nothing is removed.
+    /// Returns the state, a read-only store when there is one, and whether
+    /// another process holds the writer lock.
+    pub fn inspect(repo_dir: &Path) -> Result<(IndexState, Option<Store>, bool)> {
+        let lock = repo_dir.join(LOCK_FILE);
+        let writer_active = match File::open(&lock) {
+            Ok(f) => matches!(f.try_lock_shared(), Err(TryLockError::WouldBlock)),
+            Err(_) => false,
+        };
+        let (state, store) = detect(&index_file(repo_dir), Store::open_immutable)?;
+        Ok((state, store, writer_active))
+    }
+
     fn load(&mut self) -> Result<()> {
         self.current = None;
         self.state = IndexState::Missing;
         let path = index_file(&self.dir);
-        let (state, store) = detect(&path)?;
+        let (state, store) = detect(&path, Store::open_read_only)?;
         let store = match (&state, self.role, store) {
             (IndexState::Current, Role::Writer, Some(ro)) => {
                 drop(ro);
