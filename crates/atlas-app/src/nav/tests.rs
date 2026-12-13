@@ -652,3 +652,55 @@ fn back_after_an_unrecorded_pan_returns_to_the_last_place() {
     rig.fly();
     assert_eq!(rig.nav.history().forward_len(), 3);
 }
+
+#[test]
+fn laying_out_a_city_publishes_the_levels_it_has() {
+    let (mut s, _h, _hub, _log) = session();
+    s.set_repo(Some(atlas_api::RepoInfo {
+        name: "r".into(),
+        branch: None,
+        root_label: "r".into(),
+        levels: Vec::new(),
+        git: atlas_api::GitState::None,
+    }));
+    s.set_nav_world(Arc::new(world()));
+    let levels = s.state().snapshot().repo.clone().unwrap().levels;
+    let floor = opening_level(world().file_count());
+    assert_eq!(levels, super::level::levels_from(floor));
+    assert_eq!(
+        levels.len(),
+        5,
+        "a city of 30 files or more has every level"
+    );
+}
+
+#[test]
+fn small_projects_skip_the_coarse_levels() {
+    use super::level::levels_from;
+    use atlas_api::ZoomLevel as L;
+    assert_eq!(levels_from(opening_level(1)), [L::Symbols, L::Code]);
+    assert_eq!(
+        levels_from(opening_level(29)),
+        [L::Files, L::Symbols, L::Code]
+    );
+    assert_eq!(levels_from(opening_level(30)).len(), 5);
+}
+
+#[test]
+fn a_later_repository_update_keeps_the_levels_of_the_laid_out_city() {
+    let (mut s, _h, _hub, _log) = session();
+    let mut info = atlas_api::RepoInfo {
+        name: "r".into(),
+        branch: None,
+        root_label: "r".into(),
+        levels: atlas_api::RepoInfo::all_levels(),
+        git: atlas_api::GitState::None,
+    };
+    s.set_repo(Some(info.clone()));
+    s.set_nav_world(Arc::new(world()));
+    let want = super::level::levels_from(opening_level(world().file_count()));
+    info.git = atlas_api::GitState::Full;
+    info.levels = Vec::new();
+    s.set_repo(Some(info));
+    assert_eq!(s.state().snapshot().repo.clone().unwrap().levels, want);
+}

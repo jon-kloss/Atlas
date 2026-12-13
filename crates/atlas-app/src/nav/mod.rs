@@ -137,7 +137,7 @@ impl Navigator {
     }
 
     /// The project's opening level (SDD 4.2).
-    fn floor(&self) -> ZoomLevel {
+    pub(crate) fn floor(&self) -> ZoomLevel {
         self.world
             .as_ref()
             .map_or(ZoomLevel::Systems, |w| opening_level(w.file_count()))

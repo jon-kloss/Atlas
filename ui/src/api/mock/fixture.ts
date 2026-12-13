@@ -8,6 +8,7 @@ import type {
   LensInfo,
   NodeRef,
   Snapshot,
+  ZoomLevel,
 } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 
@@ -92,10 +93,14 @@ export function problemNodeOf(id: string): NodeRef | undefined {
   return /^[0-9a-f]{16}$/.test(id) && i >= 0 && i < 1_000_000 ? problemNode(i) : undefined;
 }
 
+/** A project of under 30 files opens at Files: Systems and Modules are skipped (SDD 4.2). */
+export const SMALL_LEVELS: ZoomLevel[] = ["files", "symbols", "code"];
+
 const repo = (name: string, git: "none" | "shallow" | "full" = "full") => ({
   name,
   branch: git === "none" ? null : "main",
   rootLabel: `~/src/${name}`,
+  levels: SMALL_LEVELS,
   git,
 });
 
@@ -137,7 +142,8 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 5,
-      repo: { name: "small", branch: "main", rootLabel: "~/src/small", git: "full" },
+      location: { level: "files" },
+      repo: { name: "small", branch: "main", rootLabel: "~/src/small", levels: SMALL_LEVELS, git: "full" },
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
     },
     script: [
@@ -155,7 +161,8 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
-      repo: { name: "small", branch: "main", rootLabel: "~/src/small", git: "full" },
+      location: { level: "files" },
+      repo: { name: "small", branch: "main", rootLabel: "~/src/small", levels: SMALL_LEVELS, git: "full" },
       index: { ...INDEXING },
     },
     script: [
@@ -192,6 +199,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("small"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "updating", done: 120 },
     },
@@ -202,6 +210,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("small"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120, parseProblems: 5 },
     },
@@ -214,6 +223,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("big"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 80_000, parseProblems: 50_000 },
     },
@@ -225,6 +235,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("small"),
       index: {
         ...EMPTY_SNAPSHOT.index,
@@ -242,6 +253,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("plain", "none"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 12 },
     },
@@ -252,6 +264,7 @@ export const scenarios: Record<string, Scenario> = {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
+      location: { level: "files" },
       repo: repo("small"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
       lowPower: true,

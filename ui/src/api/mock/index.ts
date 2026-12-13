@@ -184,7 +184,13 @@ export function createMockBackend(
       }
       if (path === "") throw new ApiFailure({ code: "refused", message: "mock: no such folder" });
       const name = path.split(/[\\/]/).filter((p) => p !== "").pop() ?? "repository";
-      const repo = { name, branch: null, rootLabel: path, git: "none" as const };
+      const repo = {
+        name,
+        branch: null,
+        rootLabel: path,
+        levels: LEVELS.slice(LEVELS.indexOf(opening())),
+        git: "none" as const,
+      };
       publish({ type: "repoChanged", repo });
       publish({ type: "indexChanged", index: { ...INDEXING } });
       publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null } });
@@ -273,7 +279,9 @@ export function createMockBackend(
     return i < 0 ? [0, 0] : [10 * (i + 1), -10 * (i + 1)];
   }
 
-  function navigate(node: NodeRef, level: ZoomLevel) {
+  function navigate(node: NodeRef, asked: ZoomLevel) {
+    // A level the project skips gives the nearest one it has, as in Rust.
+    const level = LEVELS[Math.max(LEVELS.indexOf(asked), LEVELS.indexOf(opening()))];
     const location: Location = {
       level,
       unit: SMALL_UNIT,

@@ -186,6 +186,14 @@ pub fn sanity(shot: &Shot) -> Vec<String> {
     if shot.scene.labels && r.glyphs == 0 {
         problems.push("labels on but no glyph drawn".into());
     }
+    // Placement cut off by a budget would leave labels out by machine
+    // speed, not by the scene (#286).
+    if shot.labels.cut_off {
+        problems.push(format!(
+            "label placement cut off after {} of {} candidates",
+            shot.labels.tried, shot.labels.candidates
+        ));
+    }
     problems
 }
 
