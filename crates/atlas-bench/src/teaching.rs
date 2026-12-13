@@ -33,6 +33,9 @@ use crate::findability::{Problems, SLOTS, contains_word, is_date, parse_commit, 
 /// The only schema version this check reads.
 pub const SCHEMA: u32 = 1;
 
+/// Longest quote a key may cite: a line or less, never text at length.
+pub const MAX_QUOTE: usize = 160;
+
 /// The five kinds of teaching task, in the order they are run in a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TaskKind {
@@ -300,6 +303,9 @@ pub struct Results {
     /// Languages of the task repositories the participant knows (recorded).
     #[serde(default)]
     pub knows_languages: Vec<String>,
+    /// The pair run: the slot's, or its substitute for a participant who has
+    /// worked in one of its repositories. Lets results be read per pair.
+    pub pair: String,
     #[serde(default, rename = "block")]
     pub blocks: Vec<BlockResult>,
 }
@@ -331,6 +337,11 @@ pub struct BlockResult {
     pub recall_parts: Vec<String>,
     /// Lines drawn, as pairs of part ids.
     pub recall_links: Vec<[String; 2]>,
+    /// With Atlas only, as information and never scored: pairs of boxes
+    /// the participant placed next to each other (did the geography stick).
+    /// Empty in the control.
+    #[serde(default)]
+    pub recall_neighbours: Vec<[String; 2]>,
     #[serde(default)]
     pub note: String,
 }
@@ -347,6 +358,8 @@ pub struct BlockScore {
     pub recall_parts: usize,
     pub recall_links: usize,
     pub key_links: usize,
+    /// Neighbouring boxes recorded (Atlas only, information, not scored).
+    pub recall_neighbours: usize,
 }
 
 /// What a successful check found.
@@ -359,6 +372,8 @@ pub struct Summary {
     pub repos_checked: Vec<String>,
     /// Participant to the score per condition.
     pub recorded: BTreeMap<String, BTreeMap<Condition, BlockScore>>,
+    /// Participant to the pair run.
+    pub pairs: BTreeMap<String, String>,
 }
 
 impl Summary {
@@ -401,6 +416,21 @@ impl Summary {
                     sum(|b| b.key_links),
                 ));
             }
+            let mut per_pair: BTreeMap<&str, usize> = BTreeMap::new();
+            for pair in self.pairs.values() {
+                *per_pair.entry(pair.as_str()).or_default() += 1;
+            }
+            let pairs: Vec<String> = per_pair.iter().map(|(k, n)| format!("{k} {n}")).collect();
+            out.push(format!("pairs run: {}", pairs.join(", ")));
+            let neighbours: usize = self
+                .recorded
+                .values()
+                .filter_map(|m| m.get(&Condition::Atlas))
+                .map(|b| b.recall_neighbours)
+                .sum();
+            out.push(format!(
+                "atlas: {neighbours} neighbouring boxes recorded (information, not scored)"
+            ));
         }
         out.push("no pass rule yet (decision 0040): recorded only".into());
         out
@@ -471,6 +501,7 @@ pub fn check_all(dir: &Path, repos: Option<&Path>) -> Result<(Summary, Vec<Strin
                     let scores = check_results(&r, &name, &tasks, &mut p);
                     if p.len() == before {
                         summary.recorded.insert(r.participant.clone(), scores);
+                        summary.pairs.insert(r.participant.clone(), r.pair.clone());
                     }
                 }
                 Err(e) => p.push(format!("results/{name}: cannot be read: {e:#}")),
@@ -687,8 +718,10 @@ fn check_set(s: &TaskSet, p: &mut Vec<String>) {
         if c.quote.trim().is_empty() {
             p.push(format!("{here}: the quote is empty"));
         }
-        if c.quote.contains('\n') {
-            p.push(format!("{here}: the quote must be one line"));
+        if c.quote.contains('\n') || c.quote.chars().count() > MAX_QUOTE {
+            p.push(format!(
+                "{here}: the quote must be one line of at most {MAX_QUOTE} characters"
+            ));
         }
     }
 }
@@ -855,7 +888,7 @@ fn expected_sets<'a>(
     t: &'a Tasks,
     slot: &Slot,
     familiar: &[String],
-) -> std::result::Result<Vec<(&'a TaskSet, Condition)>, String> {
+) -> std::result::Result<(&'a str, Vec<(&'a TaskSet, Condition)>), String> {
     let pair = t
         .pairs
         .iter()
@@ -902,7 +935,7 @@ fn expected_sets<'a>(
             .ok_or_else(|| format!("{id} is not a set"))?;
         out.push((set, blk.condition));
     }
-    Ok(out)
+    Ok((use_pair.id.as_str(), out))
 }
 
 fn check_results(
@@ -956,7 +989,15 @@ fn check_results(
         return scores;
     };
     let expect = match expected_sets(t, slot, &r.familiar_with) {
-        Ok(e) => e,
+        Ok((pair, e)) => {
+            if r.pair != pair {
+                p.push(format!(
+                    "{at}: pair {:?} is not the pair run, {pair:?} (the sheet's, or its substitute)",
+                    r.pair
+                ));
+            }
+            e
+        }
         Err(e) => {
             p.push(format!("{at}: {e}"));
             return scores;
@@ -997,7 +1038,7 @@ fn check_block(
         p.push(format!("{at}: ai {:?} is not \"on\" or \"off\"", b.ai));
     }
     let tours: &[&str] = match b.condition {
-        Condition::Atlas => &["taken", "skipped"],
+        Condition::Atlas => &["taken", "skipped", "not available"],
         Condition::Control => &["none"],
     };
     if !tours.contains(&b.tour.as_str()) {
@@ -1047,6 +1088,27 @@ fn check_block(
             ));
         } else if set.has_link(x, y) {
             recall_links += 1;
+        }
+    }
+    let mut neighbours = BTreeSet::new();
+    if b.condition == Condition::Control && !b.recall_neighbours.is_empty() {
+        p.push(format!(
+            "{at}: recall_neighbours is recorded with Atlas only; leave it empty in the control"
+        ));
+    }
+    for [x, y] in &b.recall_neighbours {
+        for end in [x, y] {
+            if !b.recall_parts.contains(end) {
+                p.push(format!(
+                    "{at}: recall_neighbours has {x} - {y}, but {end} is not in recall_parts"
+                ));
+            }
+        }
+        let key = if x <= y { (x, y) } else { (y, x) };
+        if x == y || !neighbours.insert(key) {
+            p.push(format!(
+                "{at}: recall_neighbours has {x} - {y} twice or to itself"
+            ));
         }
     }
     let timed = |k: TaskKind, answer: &str, seconds: u32, p: &mut Vec<String>| {
@@ -1112,6 +1174,7 @@ fn check_block(
         recall_parts,
         recall_links,
         key_links: set.links.len(),
+        recall_neighbours: neighbours.len(),
     }
 }
 

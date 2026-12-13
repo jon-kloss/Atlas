@@ -51,9 +51,9 @@ fn edit(d: &Path, file: &str, from: &str, to: &str) {
     std::fs::write(p, t.replacen(from, to, 1)).unwrap();
 }
 
-fn header(p: &str, familiar: &str) -> String {
+fn header(p: &str, familiar: &str, pair: &str) -> String {
     format!(
-        "participant = \"{p}\"\nhost_label = \"m1-mac\"\natlas_commit = \"2e7d256\"\ndate = \"2027-03-02\"\nfamiliar_with = [{familiar}]\nknows_languages = [\"Rust\"]\n\n"
+        "participant = \"{p}\"\nhost_label = \"m1-mac\"\natlas_commit = \"2e7d256\"\ndate = \"2027-03-02\"\nfamiliar_with = [{familiar}]\nknows_languages = [\"Rust\"]\npair = \"{pair}\"\n\n"
     )
 }
 
@@ -81,7 +81,7 @@ fn block(
 
 /// P1 as on the sheet: ripgrep with Atlas, then tokio in the control.
 fn p1() -> String {
-    header("P1", "")
+    header("P1", "", "rust")
         + &block(
             "ripgrep",
             "atlas",
@@ -269,7 +269,7 @@ fn substitute_pair_is_used_for_a_familiar_repository() {
     let d = copy("sub");
     // P1's pair is ripgrep and tokio; a participant who knows tokio runs
     // excalidraw with Atlas and django in the control instead.
-    let text = header("P1", "\"tokio\"")
+    let text = header("P1", "\"tokio\"", "apps")
         + &block(
             "excalidraw",
             "atlas",
@@ -308,6 +308,75 @@ fn substitute_pair_is_used_for_a_familiar_repository() {
         e.contains("the sheet runs set excalidraw with Atlas"),
         "{e}"
     );
+}
+
+#[test]
+fn pair_must_be_the_pair_run() {
+    let d = copy("pair");
+    write(
+        &d,
+        "P1.toml",
+        &p1().replacen("pair = \"rust\"", "pair = \"apps\"", 1),
+    );
+    let e = problems(&d);
+    assert!(
+        e.contains("pair \"apps\" is not the pair run, \"rust\""),
+        "{e}"
+    );
+}
+
+#[test]
+fn neighbours_are_recorded_with_atlas_only() {
+    let d = copy("neigh");
+    let with = p1().replacen(
+        "note = \"\"",
+        "recall_neighbours = [[\"core\", \"ignore\"], [\"ignore\", \"globset\"]]\nnote = \"\"",
+        1,
+    );
+    write(&d, "P1.toml", &with);
+    let s = teaching::check(&d, None).unwrap();
+    assert_eq!(s.recorded["P1"][&Condition::Atlas].recall_neighbours, 2);
+    let lines = s.lines().join("\n");
+    assert!(lines.contains("pairs run: rust 1"), "{lines}");
+    assert!(
+        lines.contains("atlas: 2 neighbouring boxes recorded (information, not scored)"),
+        "{lines}"
+    );
+    // In the control block (the second note) it is refused.
+    let i = p1().rfind("note = \"\"").unwrap();
+    let mut control = p1();
+    control.replace_range(
+        i..i + 9,
+        "recall_neighbours = [[\"time\", \"runtime\"]]\nnote = \"\"",
+    );
+    write(&d, "P1.toml", &control);
+    let e = problems(&d);
+    assert!(e.contains("recorded with Atlas only"), "{e}");
+}
+
+#[test]
+fn tour_not_available_is_accepted_with_atlas() {
+    let d = copy("notour");
+    write(
+        &d,
+        "P1.toml",
+        &p1().replacen("tour = \"taken\"", "tour = \"not available\"", 1),
+    );
+    teaching::check(&d, None).unwrap();
+}
+
+#[test]
+fn a_long_quote_fails() {
+    let d = copy("quote");
+    let long = "x".repeat(200);
+    edit(
+        &d,
+        "tasks.toml",
+        "quote = \"Defines all of the flags available in ripgrep.\"",
+        &format!("quote = \"{long}\""),
+    );
+    let e = problems(&d);
+    assert!(e.contains("one line of at most 160 characters"), "{e}");
 }
 
 #[test]

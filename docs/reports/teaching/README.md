@@ -26,9 +26,9 @@ Each block runs them in this order, on one repository.
 | `predict` | Says yes or no: does one part use another, directly or indirectly? | 2 min | The answer, seconds | `predict.answer` |
 | `recall` | At the end of the block, with the screen hidden, sketches the main parts as boxes and draws a line between two parts when one uses the other | 5 min | The part ids drawn, the lines drawn | The `part` and `link` lists |
 
-**Answer keys.** Every key item names the file in the repository it came from at the pinned commit (`source`) and a line of that file (`quote`); a "no" in `predict` is backed by a quote that must be absent (`absent = true`). The check below confirms each one against the fetched repository, so a key cannot drift from the code at the pin. Parts come from the repository's own words: ripgrep's crate descriptions and `crates/core/README.md`, tokio's crate documentation in `tokio/src/lib.rs`, excalidraw's `README.md` and package descriptions, and django's `docs/index.txt`.
+**Answer keys.** Every key item names the file in the repository it came from at the pinned commit (`source`) and a line of that file (`quote`, one line of at most 160 characters, never text at length); a "no" in `predict` is backed by a quote that must be absent (`absent = true`). The check below confirms each one against the fetched repository, so a key cannot drift from the code at the pin. Parts come from the repository's own words: ripgrep's crate descriptions and `crates/core/README.md`, tokio's crate documentation in `tokio/src/lib.rs`, excalidraw's `README.md` and package descriptions, and django's `docs/index.txt`.
 
-**Recall lines, not neighbours on the map.** The research proposed scoring "correct neighbours against the layout". The control has no map, and the layout is not a document of the repository, so a line counts when the key's `link` list says one part uses the other (cited from manifests or imports), in either direction. Where the boxes were placed is not scored; a photo of the sketch may be kept off the repository.
+**Recall lines, not neighbours on the map.** The research proposed scoring "correct neighbours against the layout". The control has no map, and the layout is not a document of the repository, so a line counts when the key's `link` list says one part uses the other (cited from manifests or imports), in either direction. Where the boxes were placed is not scored. With Atlas only, the facilitator also records which boxes the participant placed next to each other (`recall_neighbours`), as information on whether the map's geography stuck; it is not scored and not compared with the control. A photo of the sketch may be kept off the repository.
 
 **The check scores; the facilitator records.** The facilitator writes down what the participant showed or said. The check works out whether it matches the key, so the scoring is the same for every session.
 
@@ -36,10 +36,10 @@ Each block runs them in this order, on one repository.
 
 - **Atlas**: the repository open in Atlas, starting at the whole-city view. The briefing and the tour are offered as the build offers them; the participant may take or skip the tour.
 - **Control**: the same repository open in the participant's own editor, with its README. Atlas stays closed.
-- **Matched pairs.** Each participant does one repository of a pair with Atlas and the other in the control: `ripgrep` and `tokio` (both Rust workspaces), or `excalidraw` and `django` (both large applications; the languages differ, TypeScript and Python, which is a known weakness of the match).
+- **Matched pairs.** Each participant does one repository of a pair with Atlas and the other in the control: `ripgrep` and `tokio` (both Rust workspaces), or `excalidraw` and `django` (both large applications). **Limit of the comparison:** excalidraw and django differ in language (TypeScript and Python), kind (a drawing app and a web framework) and size, so the second pair is matched less well than the first. Each results file records its `pair`, so results can be read per pair and the rust pair can be read alone.
 - **Counterbalanced.** Atlas goes first for P1, P3 and P5 and the control for P2 and P4, and every repository is run in both conditions across the five (the `Order:` line on each sheet).
 - **Substitutes.** A participant who has worked in either repository of their pair does the other pair, same positions, same conditions, same order. One who has worked in a repository of both pairs cannot take that slot.
-- **Recorded variables**: AI on or off, the tour taken or skipped, and the seconds spent looking before the first task (at most 5 minutes).
+- **Recorded variables** (from the research): AI on or off, the tour taken or skipped (or "not available" while the build has no tour), and the seconds spent looking before the first task (at most 5 minutes).
 
 ## Protocol
 
@@ -85,17 +85,17 @@ Each block runs them in this order, on one repository.
 
 6. **Screening.** Ask: "Have you ever worked in the code of ripgrep, excalidraw, tokio or django: written, reviewed or debugged it?" Record each yes in `familiar_with`. Ask which of Rust, TypeScript and Python they know; record that in `knows_languages`. Someone who took part in the M1 findability test has seen ripgrep and excalidraw in Atlas: record that in the notes.
 7. **Substitutes.** If they have worked in either repository of the sheet's pair, tick the box and use the substitute pair.
-8. **Each block.** Set up the condition the sheet names. Read aloud: "You have up to five minutes to get to know this project. Say 'ready' when you want to start the questions." Start timing; stop at "ready" or at 5 minutes. Write the seconds down as `orientation_seconds`. Note whether an AI assistant was available (`ai`) and, with Atlas, whether the participant took the tour (`tour`).
+8. **Each block.** Set up the condition the sheet names. Read aloud: "You have up to five minutes to get to know this project. Say 'ready' when you want to start the questions." Start timing; stop at "ready" or at 5 minutes. Write the seconds down as `orientation_seconds`. Note whether an AI assistant was available (`ai`) and, with Atlas, whether the participant took the tour (`tour`; "not available" when the build has none).
 9. **Each task.** Read the prompt aloud exactly as printed, in the order printed. Start timing on the last word.
    - `explain`: hide the screen (close the lid or turn the display away). The participant writes for at most 5 minutes. Credit a part when the participant names it or its job in words the key's `accept` list or `does` line would recognise. Write the part ids.
    - `front-door` and `where-to-change`: the screen is back. The participant shows the file or names the folder, in Atlas by selecting it, in the control by opening it or naming its path. Stop the timer when they say "this one"; write the path relative to the repository root. At the limit, write nothing and the limit as seconds.
    - `predict`: they answer yes or no. They may look. Write the answer and the seconds; nothing at the limit.
-   - `recall`: hide the screen again. The participant sketches boxes and lines on paper for at most 5 minutes. Write the part ids of the boxes that match key parts and the pairs of ids each line joins.
+   - `recall`: hide the screen again. The participant sketches boxes and lines on paper for at most 5 minutes. Write the part ids of the boxes that match key parts and the pairs of ids each line joins. With Atlas, also write the pairs of boxes drawn next to each other.
 10. **What you may say.** Repeat a prompt word for word, say "time" at the limit, and for `explain` and `recall` "anything else?" once. You may not point, name a part, explain a control beyond what the build itself shows, or say whether an answer is right.
 
 ### After each participant
 
-11. Copy `results/TEMPLATE.toml` to `results/P1.toml` (the sheet's number) and fill it from the sheet. Set `host_label` to the label of the Mac (`m1-mac`) and `atlas_commit` to the commit from step 1.
+11. Copy `results/TEMPLATE.toml` to `results/P1.toml` (the sheet's number) and fill it from the sheet. Set `pair` to the pair run (the sheet's, or its substitute), `host_label` to the label of the Mac (`m1-mac`) and `atlas_commit` to the commit from step 1.
 12. Check it:
 
     ```sh

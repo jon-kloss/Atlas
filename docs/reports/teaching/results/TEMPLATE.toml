@@ -15,15 +15,21 @@ date = ""
 familiar_with = []
 # Languages of the task repositories the participant knows, e.g. ["Rust"].
 knows_languages = []
+# The pair run: the sheet's ("rust" for P1), or its substitute ("apps") when
+# familiar_with names a repository of the sheet's pair.
+pair = "rust"
 
 # Two blocks, in the order run, as on the sheet. The blank values below
 # (empty commit and date, 0 seconds) fail the check until filled in.
 #
 # - ai: "on" or "off", whether an AI assistant was available in the block.
-# - tour: "taken" or "skipped" with Atlas; "none" in the control.
+# - tour: "taken", "skipped" or "not available" (the build has no tour yet)
+#   with Atlas; "none" in the control.
 # - orientation_seconds: time spent looking before task 1 (limit in tasks.toml).
 # - explain_parts, recall_parts: part ids from the set's key in tasks.toml.
 # - recall_links: lines drawn between two boxes, as pairs of part ids.
+# - recall_neighbours: with Atlas only, pairs of boxes placed next to each
+#   other on the sketch; information, not scored. Empty in the control.
 # - front_door_answer, where_to_change_answer: the path shown or named,
 #   relative to the repository root ("" when none within the limit, with
 #   seconds at the limit).
@@ -45,6 +51,7 @@ predict_answer = ""
 predict_seconds = 0
 recall_parts = []
 recall_links = []
+recall_neighbours = []
 note = ""
 
 [[block]]
