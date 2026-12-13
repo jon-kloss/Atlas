@@ -158,7 +158,10 @@ impl ReachPlan {
         (0..k.div_ceil(BLOCK_BITS)).map(move |b| b * BLOCK_BITS..((b + 1) * BLOCK_BITS).min(k))
     }
 
-    /// A zeroed accumulator for [`reach_blocks`]: one count per component.
+    /// A zeroed accumulator for [`reach_blocks`]: one `u32` per component,
+    /// so 4 bytes per component (at most 4 MB at 1,000,000 files). A caller
+    /// that runs blocks on several threads keeps one per thread, with one
+    /// [`ReachScratch`] each (64 bytes per component plus 64 KB).
     pub fn accumulator(&self) -> Vec<u32> {
         vec![0; self.comps.len()]
     }
