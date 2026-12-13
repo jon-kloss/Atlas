@@ -382,6 +382,19 @@ fn bindings_follow_re_export_chains_to_definitions() {
         call("packages/app/src/Button.tsx#Button"),
         Some(Confidence::Likely)
     );
+    // An import is not hidden by a method of the same name.
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            "packages/app/src/main.tsx#Report.loadConfig",
+            "packages/app/src/config.ts#loadConfig",
+            EdgeKind::Calls
+        ),
+        Some(Confidence::Resolved)
+    );
+    // A static method wins over a top-level function of the same name.
+    assert_eq!(call("packages/core/src/widget.ts#create"), None);
     // Through `paths` and `baseUrl`.
     assert_eq!(
         call("packages/app/src/utils/strings.ts#trim"),

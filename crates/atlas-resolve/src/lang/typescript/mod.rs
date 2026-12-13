@@ -137,7 +137,8 @@ enum Src {
 #[derive(Debug, Default)]
 struct FileExports {
     named: Vec<(String, Src)>,
-    stars: Vec<FileIdx>,
+    /// `None` for an `export *` from outside the repository.
+    stars: Vec<Option<FileIdx>>,
 }
 
 /// What an exported name leads to.
@@ -274,6 +275,14 @@ fn is_global(name: &str) -> bool {
     )
 }
 
+/// Whether `s` is a member of a type (a method, a field): not visible by
+/// its bare name, so it does not hide an import.
+fn is_member(file: &FileInput, s: &crate::core::SymbolIn) -> bool {
+    s.parent
+        .and_then(|p| file.symbols.get(p as usize))
+        .is_some_and(|p| compatible(atlas_core::RefKind::TypeUse, p.kind))
+}
+
 /// The first segment of a qualifier when it is a plain dotted path.
 fn first_segment(q: &str) -> Option<(&str, Vec<&str>)> {
     let segs: Vec<&str> = q.split('.').collect();
@@ -370,7 +379,7 @@ impl<'a> TsPrepared<'a> {
                 _ => continue,
             };
             if imp.names.is_empty() {
-                out.stars.extend(target);
+                out.stars.push(target);
                 continue;
             }
             for n in &imp.names {
@@ -440,7 +449,11 @@ impl<'a> TsPrepared<'a> {
         }
         // `export *` does not pass on `default`.
         for &t in &ex.stars {
-            self.lookup_in(t, name, depth + 1, seen, out);
+            match t {
+                Some(t) => self.lookup_in(t, name, depth + 1, seen, out),
+                // May come from the outside package.
+                None => out.push(Found::Outside),
+            }
         }
     }
 
@@ -563,7 +576,7 @@ impl<'a> TsPrepared<'a> {
         if file
             .symbols
             .iter()
-            .any(|s| s.name == r.name && compatible(r.kind, s.kind))
+            .any(|s| s.name == r.name && compatible(r.kind, s.kind) && !is_member(file, s))
         {
             return Resolution::None;
         }
@@ -664,10 +677,11 @@ impl Prepared for TsPrepared<'_> {
         let bound = b.get(first);
         // A name the file defines is the core's, unless it is the constant
         // an import binds (`const m = require('./m')`).
-        let defined = file
-            .symbols
-            .iter()
-            .any(|s| s.name == first && !(s.kind == SymbolKind::Constant && !bound.is_empty()));
+        let defined = file.symbols.iter().any(|s| {
+            s.name == first
+                && !is_member(file, s)
+                && !(s.kind == SymbolKind::Constant && !bound.is_empty())
+        });
         if matches!(first, "this" | "super") || defined {
             return Resolution::None;
         }
@@ -688,28 +702,28 @@ impl Prepared for TsPrepared<'_> {
         if let [Binding::File(t)] = b.get(&format!("{DEFAULT_KEY}{first}")) {
             // `import m from './m'; m.f()`: a CommonJS object or a
             // namespace-like default.
-            return match self.through_file(*t, &rest, r) {
-                // `import Foo from './Foo'; Foo.create()`: a member of the
-                // exported symbol of that name.
-                Resolution::None if rest.is_empty() => {
-                    let f = self.repo.file(*t);
-                    match f
-                        .symbols
-                        .iter()
-                        .position(|s| s.exported && s.parent.is_none() && s.name == first)
-                    {
-                        Some(i) => self.members(
-                            SymRef {
-                                file: *t,
-                                sym: i as u32,
-                            },
-                            r,
-                        ),
-                        None => Resolution::None,
+            // `import Foo from './Foo'; Foo.create()`: a member of the
+            // exported symbol of that name first.
+            if rest.is_empty() {
+                let f = self.repo.file(*t);
+                if let Some(i) = f
+                    .symbols
+                    .iter()
+                    .position(|s| s.exported && s.parent.is_none() && s.name == first)
+                {
+                    let m = self.members(
+                        SymRef {
+                            file: *t,
+                            sym: i as u32,
+                        },
+                        r,
+                    );
+                    if m != Resolution::None {
+                        return m;
                     }
                 }
-                x => x,
-            };
+            }
+            return self.through_file(*t, &rest, r);
         }
         if is_global(first) {
             return Resolution::Outside;
@@ -775,7 +789,7 @@ mod tests {
     #[test]
     fn re_export_chains_and_cycles() {
         use atlas_core::{FileRefs, NodeId, NodeKind, RepoPath};
-        let paths: Vec<RepoPath> = ["a.ts", "b.ts", "c.ts", "d.ts", "x.ts", "y.ts"]
+        let paths: Vec<RepoPath> = ["a.ts", "b.ts", "c.ts", "d.ts", "x.ts", "y.ts", "z.ts"]
             .iter()
             .map(|p| RepoPath::try_from(*p).unwrap())
             .collect();
@@ -805,6 +819,11 @@ mod tests {
                 imports: vec![import("./x", ImportForm::ReExport, &[])],
                 refs: vec![],
             },
+            // z: `export * from 'lodash-es'`.
+            FileRefs {
+                imports: vec![import("lodash-es", ImportForm::ReExport, &[])],
+                refs: vec![],
+            },
         ];
         let d_syms = vec![sym("f")];
         let files = paths
@@ -832,7 +851,9 @@ mod tests {
         assert_eq!(p.lookup(1, "default"), vec![Found::Default(1)]);
         // A cycle with a missing name terminates.
         assert!(p.lookup(4, "nope").is_empty());
-        assert_eq!(p.survey.imports, 5);
+        // A name that may come from an outside `export *`.
+        assert_eq!(p.lookup(6, "debounce"), vec![Found::Outside]);
+        assert_eq!(p.survey.imports, 6);
         assert_eq!(p.survey.by_rule[&Rule::Relative], 5);
     }
 }

@@ -14,6 +14,12 @@ import logo from "./logo.svg";
 const legacy = require("./legacy");
 const { pad } = require("./legacy");
 
+export class Report {
+  loadConfig(): void {
+    loadConfig();
+  }
+}
+
 export function App(): JSX.Element {
   add(1, 2);
   mul(2, 3);

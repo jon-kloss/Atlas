@@ -81,7 +81,9 @@ impl Effective {
     /// as repository paths; `None` when no rule matches. TypeScript's
     /// choice: an exact pattern first, else the longest prefix; the first
     /// written among equals.
-    pub(crate) fn path_candidates(&self, spec: &str) -> Option<Vec<Vec<u8>>> {
+    /// The flag is true for a catch-all pattern (`*` alone or with a
+    /// suffix only), which does not mark a specifier as an alias.
+    pub(crate) fn path_candidates(&self, spec: &str) -> Option<(Vec<Vec<u8>>, bool)> {
         let (rules, _) = self.paths.as_ref()?;
         let base = self.paths_base()?;
         let mut best: Option<(&PathRule, &str)> = None;
@@ -100,12 +102,14 @@ impl Effective {
             }
         }
         let (rule, cap) = best?;
-        Some(
+        let catch_all = rule.suffix.is_some() && rule.prefix.is_empty();
+        Some((
             rule.targets
                 .iter()
                 .filter_map(|t| join(base, &t.replacen('*', cap, 1)))
                 .collect(),
-        )
+            catch_all,
+        ))
     }
 }
 
@@ -191,6 +195,13 @@ struct Builder<'m> {
     memo: HashMap<Vec<u8>, Option<Effective>>,
     stack: Vec<Vec<u8>>,
     counts: ConfigCounts,
+    /// Configs already counted; a config computed again (after a cycle)
+    /// is not counted twice.
+    seen: std::collections::HashSet<Vec<u8>>,
+    /// Nonzero while computing a config again: counts are left alone.
+    quiet: u32,
+    /// Cycles met so far.
+    cycles: u64,
 }
 
 impl Builder<'_> {
@@ -202,7 +213,7 @@ impl Builder<'_> {
     /// The file an `extends` entry of the config in `dir` names.
     fn extends_target(&mut self, dir: &[u8], e: &str) -> Option<Vec<u8>> {
         if !(e.starts_with("./") || e.starts_with("../")) {
-            self.counts.extends_package += 1;
+            self.count(|c| c.extends_package += 1);
             return None;
         }
         let mut cands = Vec::new();
@@ -216,9 +227,15 @@ impl Builder<'_> {
             .filter_map(|c| join(dir, c))
             .find(|p| self.text(p).is_some());
         if found.is_none() {
-            self.counts.extends_missing += 1;
+            self.count(|c| c.extends_missing += 1);
         }
         found
+    }
+
+    fn count(&mut self, f: impl FnOnce(&mut ConfigCounts)) {
+        if self.quiet == 0 {
+            f(&mut self.counts);
+        }
     }
 
     fn effective(&mut self, path: &[u8]) -> Option<Effective> {
@@ -226,16 +243,30 @@ impl Builder<'_> {
             return e.clone();
         }
         if self.stack.iter().any(|p| p == path) {
-            self.counts.extends_missing += 1;
+            self.cycles += 1;
+            self.count(|c| c.extends_missing += 1);
             return None;
         }
+        let again = !self.seen.insert(path.to_vec());
+        if again {
+            self.quiet += 1;
+        }
+        let e = self.compute(path);
+        if again {
+            self.quiet -= 1;
+        }
+        e
+    }
+
+    fn compute(&mut self, path: &[u8]) -> Option<Effective> {
+        let cycles_before = self.cycles;
         let parsed = self.text(path).and_then(raw);
         let Some(r) = parsed else {
-            self.counts.malformed += 1;
+            self.count(|c| c.malformed += 1);
             self.memo.insert(path.to_vec(), None);
             return None;
         };
-        self.counts.read += 1;
+        self.count(|c| c.read += 1);
         self.stack.push(path.to_vec());
         let dir = dir_of(path).to_vec();
         let mut eff = Effective::default();
@@ -244,7 +275,7 @@ impl Builder<'_> {
                 continue;
             };
             if let Some(p) = self.effective(&t) {
-                self.counts.extends_followed += 1;
+                self.count(|c| c.extends_followed += 1);
                 if p.base_url.is_some() {
                     eff.base_url = p.base_url;
                 }
@@ -264,7 +295,11 @@ impl Builder<'_> {
                 .collect();
             eff.paths = Some((rules, dir));
         }
-        self.memo.insert(path.to_vec(), Some(eff.clone()));
+        // A result that met a cycle while an outer config was still open
+        // is partial: computed again when it is asked for on its own.
+        if self.cycles == cycles_before || self.stack.is_empty() {
+            self.memo.insert(path.to_vec(), Some(eff.clone()));
+        }
         Some(eff)
     }
 }
@@ -277,6 +312,9 @@ impl Configs {
             memo: HashMap::new(),
             stack: Vec::new(),
             counts: ConfigCounts::default(),
+            seen: Default::default(),
+            quiet: 0,
+            cycles: 0,
         };
         // (folder, rank, path), so `tsconfig.json` wins over `jsconfig.json`.
         let mut gov: Vec<(Vec<u8>, u8, Vec<u8>)> = manifests
@@ -330,7 +368,7 @@ mod tests {
     }
 
     fn cands(e: &Effective, spec: &str) -> Option<Vec<String>> {
-        e.path_candidates(spec).map(|v| {
+        e.path_candidates(spec).map(|(v, _)| {
             v.into_iter()
                 .map(|b| String::from_utf8(b).unwrap())
                 .collect()
@@ -417,6 +455,18 @@ mod tests {
         assert!(c.governing(b"a/x.ts").is_some());
         assert!(c.governing(b"b/x.ts").is_some());
         assert!(c.counts.extends_missing >= 1);
+        assert_eq!(c.counts.read, 2);
+        // Each sees the other's `paths`, whichever is built first.
+        let m = manifests(&[
+            (
+                "a/tsconfig.json",
+                r#"{"extends": "../b/tsconfig.json", "compilerOptions": {"paths": {"@a/*": ["*"]}}}"#,
+            ),
+            ("b/tsconfig.json", r#"{"extends": "../a/tsconfig.json"}"#),
+        ]);
+        let c = Configs::build(&m);
+        assert!(c.governing(b"a/x.ts").unwrap().paths.is_some());
+        assert!(c.governing(b"b/x.ts").unwrap().paths.is_some());
     }
 
     #[test]

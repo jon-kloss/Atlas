@@ -163,6 +163,16 @@ fn is_asset(spec: &str) -> bool {
         || extension(clean).is_some_and(|e| ASSETS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// The rule for a hit found by [`Resolver::probe`] under `outer`: a folder
+/// entry mapped back from a build output stays Likely.
+fn via(probed: Rule, outer: Rule) -> Rule {
+    if probed == Rule::PackageMapped {
+        probed
+    } else {
+        outer
+    }
+}
+
 /// Resolves specifiers against one repository.
 pub(crate) struct Resolver<'r> {
     pub(crate) repo: &'r Repo<'r>,
@@ -236,7 +246,18 @@ impl Resolver<'_> {
             vec![sub.to_owned()]
         };
         let paths: Vec<Vec<u8>> = cands.iter().filter_map(|c| join(&p.root, c)).collect();
-        for c in &paths {
+        // Implementation files before declarations (`types` comes first
+        // among the conditions, but edges should land on code).
+        let decl = |c: &Vec<u8>| {
+            [&b".d.ts"[..], b".d.mts", b".d.cts"]
+                .iter()
+                .any(|e| c.ends_with(e))
+        };
+        for c in paths
+            .iter()
+            .filter(|c| !decl(c))
+            .chain(paths.iter().filter(|c| decl(c)))
+        {
             if let Some((f, _)) = self.probe(c, false) {
                 return Some((f, Rule::Package));
             }
@@ -254,8 +275,15 @@ impl Resolver<'_> {
                 }
             }
         }
+        // The mapped path keeps at least the segments the subpath named.
+        let keep = sub
+            .trim_start_matches('.')
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .count()
+            .max(1);
         for c in &paths {
-            if let Some(f) = self.map_back(&p.root, c) {
+            if let Some(f) = self.map_back(&p.root, c, keep) {
                 return Some((f, Rule::PackageMapped));
             }
         }
@@ -264,8 +292,10 @@ impl Resolver<'_> {
 
     /// A build output path under `root` mapped back to a source file: drop
     /// the output extension, then leading folders one at a time, trying
-    /// `src/<rest>` and `<rest>` with source extensions.
-    fn map_back(&self, root: &[u8], path: &[u8]) -> Option<FileIdx> {
+    /// `src/<rest>` and `<rest>` with source extensions. At least `keep`
+    /// trailing segments stay, so a subpath never lands on an unrelated
+    /// file with the same last name.
+    fn map_back(&self, root: &[u8], path: &[u8], keep: usize) -> Option<FileIdx> {
         let rel = path.strip_prefix(root)?;
         let rel = rel.strip_prefix(b"/").unwrap_or(rel);
         let mut rel = rel.to_vec();
@@ -287,7 +317,7 @@ impl Resolver<'_> {
             .split(|&b| b == b'/')
             .filter(|s| !s.is_empty())
             .collect();
-        for k in 0..segs.len() {
+        for k in 0..=segs.len().saturating_sub(keep) {
             let rest = segs[k..].join(&b'/');
             for pre in [&b"src/"[..], b""] {
                 let mut base = root.to_vec();
@@ -315,7 +345,7 @@ impl Resolver<'_> {
         let dir = dir_of(from);
         if spec == "." || spec == ".." || spec.starts_with("./") || spec.starts_with("../") {
             return match join(dir, spec).and_then(|p| self.probe(&p, true)) {
-                Some((f, _)) => Spec::File(f, Rule::Relative),
+                Some((f, r)) => Spec::File(f, via(r, Rule::Relative)),
                 None => Spec::Unresolved(Miss::Path),
             };
         }
@@ -328,19 +358,20 @@ impl Resolver<'_> {
         }
         let mut paths_matched = false;
         if let Some(cfg) = self.configs.governing(from) {
-            if let Some(cands) = cfg.path_candidates(spec) {
-                paths_matched = true;
+            if let Some((cands, catch_all)) = cfg.path_candidates(spec) {
+                // A catch-all `*` pattern also covers outside packages.
+                paths_matched = !catch_all;
                 for c in cands {
-                    if let Some((f, _)) = self.probe(&c, true) {
-                        return Spec::File(f, Rule::Paths);
+                    if let Some((f, r)) = self.probe(&c, true) {
+                        return Spec::File(f, via(r, Rule::Paths));
                     }
                 }
             }
             if let Some(base) = &cfg.base_url
                 && let Some(p) = join(base, spec)
-                && let Some((f, _)) = self.probe(&p, true)
+                && let Some((f, r)) = self.probe(&p, true)
             {
-                return Spec::File(f, Rule::BaseUrl);
+                return Spec::File(f, via(r, Rule::BaseUrl));
             }
         }
         if let Some((p, sub)) = self.packages.find(spec) {
@@ -553,6 +584,52 @@ mod tests {
                     Some(("p/d/real.ts".into(), Rule::Relative))
                 );
                 assert_eq!(r.packages.malformed, 1);
+            },
+        );
+    }
+
+    #[test]
+    fn review_cases() {
+        with_repo(
+            &[
+                "core/src/index.ts",
+                "q/src/index.ts",
+                "q/types.d.ts",
+                "q/index.js",
+                "q/index.d.ts",
+            ],
+            &[
+                (
+                    "core/package.json",
+                    r#"{"name": "core", "main": "dist/index.js"}"#,
+                ),
+                (
+                    "q/package.json",
+                    r#"{"name": "q", "exports": {".": {"types": "./index.d.ts", "default": "./index.js"}, "./feat/*": "./dist/feat/*.js"}}"#,
+                ),
+                (
+                    "tsconfig.json",
+                    r#"{"compilerOptions": {"paths": {"*": ["types/*"]}}}"#,
+                ),
+            ],
+            |r| {
+                // A folder import through a package's mapped main is Likely.
+                assert_eq!(
+                    path_of(r, r.resolve(b"app/x.ts", "../core")),
+                    Some(("core/src/index.ts".into(), Rule::PackageMapped))
+                );
+                // A catch-all `paths` entry leaves outside packages outside.
+                assert_eq!(r.resolve(b"app/x.ts", "react"), Spec::Outside);
+                // Code before declarations, whatever the condition order.
+                assert_eq!(
+                    path_of(r, r.resolve(b"app/x.ts", "q")),
+                    Some(("q/index.js".into(), Rule::Package))
+                );
+                // A subpath is not mapped back onto an unrelated `index`.
+                assert_eq!(
+                    r.resolve(b"app/x.ts", "q/feat/index"),
+                    Spec::Unresolved(Miss::Package)
+                );
             },
         );
     }
