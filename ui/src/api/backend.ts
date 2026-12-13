@@ -125,6 +125,16 @@ export interface ApiBackend {
    * `expectedHash` (`null`: the file was deleted and is saved again).
    */
   saveFile(node: NodeId, expectedHash: string | null, text: string): Promise<SaveOutcome>;
+  /** Highlight spans of `text`, exactly what the editor holds, in the file's language (#144). */
+  highlightText(node: NodeId, text: string): Promise<SpansFrame>;
+  // The code panel's unsaved edits (#144).
+  /** Marks the file as having unsaved edits, or not; `unsavedChanged` follows. */
+  setUnsaved(node: NodeId, unsaved: boolean): Promise<void>;
+  /**
+   * The answer to `closeRequested`: the window closes when `discard` is set
+   * or nothing is unsaved any more; `refused` otherwise.
+   */
+  confirmClose(discard: boolean): Promise<void>;
 }
 
 /** Unwraps a generated command result: data, or throws `ApiFailure`. */

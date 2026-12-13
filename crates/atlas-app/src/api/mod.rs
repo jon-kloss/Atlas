@@ -59,6 +59,8 @@ pub const API_COMMANDS: &[&str] = &[
     "close_file",
     "get_overview",
     "get_repo_overview",
+    "set_unsaved",
+    "confirm_close",
     "open_in_editor",
 ];
 
@@ -91,6 +93,8 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             files::close_file::<R>,
             get_overview::<R>,
             get_repo_overview::<R>,
+            set_unsaved::<R>,
+            confirm_close::<R>,
             open_in_editor::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
@@ -212,6 +216,13 @@ impl Backend for AppBackend {
     }
     fn history_forward(&self) -> Result<(), ApiError> {
         self.nav(NavCommand::HistoryForward)
+    }
+    fn set_unsaved(&self, node: NodeId, unsaved: bool) -> Result<(), ApiError> {
+        self.session
+            .call(SessionCommand::SetUnsaved { node, unsaved })
+    }
+    fn confirm_close(&self, discard: bool) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::ConfirmClose { discard })
     }
 }
 
@@ -399,6 +410,27 @@ pub async fn history_back<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError>
 #[tauri::command]
 pub async fn history_forward<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
     on_backend(&app, |b| b.history_forward()).await
+}
+
+/// Marks a file as having unsaved edits in the code panel, or not (#144).
+/// The list arrives as an `unsavedChanged` event. Marking fails with
+/// `notFound` for a node of another kind and `refused` past 20 files; an id
+/// the index no longer has is accepted. Clearing always succeeds.
+#[tauri::command]
+pub async fn set_unsaved<R: Runtime>(
+    app: AppHandle<R>,
+    node: NodeId,
+    unsaved: bool,
+) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.set_unsaved(node, unsaved)).await
+}
+
+/// The answer to a `closeRequested` event (#144): closes the window when
+/// `discard` is set or no file has unsaved edits any more; `refused`
+/// otherwise, and when no close waits. Cancel sends nothing.
+#[tauri::command]
+pub async fn confirm_close<R: Runtime>(app: AppHandle<R>, discard: bool) -> Result<(), ApiError> {
+    on_backend(&app, move |b| b.confirm_close(discard)).await
 }
 
 /// The overview of a file or symbol for the inspector (#138), from the

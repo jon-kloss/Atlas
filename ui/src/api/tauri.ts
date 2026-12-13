@@ -6,6 +6,7 @@ import { unwrap, type ApiBackend } from "./backend.ts";
 import {
   getMinimap,
   highlightFile,
+  highlightText,
   listParseProblems,
   listRankedFiles,
   listSymbols,
@@ -117,6 +118,15 @@ export function createTauriBackend(): ApiBackend {
     },
     async saveFile(node, expectedHash, text) {
       return unwrap(await saveFile(node, expectedHash, text));
+    },
+    async highlightText(node, text) {
+      return unwrap(await highlightText(node, text));
+    },
+    async setUnsaved(node, unsaved) {
+      unwrap(await commands.setUnsaved(node, unsaved));
+    },
+    async confirmClose(discard) {
+      unwrap(await commands.confirmClose(discard));
     },
   };
 }

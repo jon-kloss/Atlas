@@ -435,6 +435,17 @@ fn generate_fixture() -> Fixture {
             deleted: false,
         },
     });
+    // The code panel's unsaved edits and a held-back close (#144).
+    call(
+        &mut s,
+        &h,
+        SessionCommand::SetUnsaved {
+            node: id(43),
+            unsaved: true,
+        },
+    )
+    .unwrap();
+    assert!(!s.request_close());
     hub.flush();
     let envelopes = log.lock().unwrap().clone();
     Fixture {
@@ -468,6 +479,64 @@ fn shared_fixture_is_fresh_and_consistent() {
         "ui/src/state/fixture.json is stale or missing. Regenerate it with\n\n    \
          ATLAS_WRITE_FIXTURE=1 cargo test -p atlas-app --lib session\n\nand commit the result."
     );
+}
+
+/// The close handshake (#144) through the command queue, as the page and
+/// the shell drive it.
+#[test]
+fn close_with_unsaved_edits_waits_for_the_page() {
+    let (mut s, h, hub) = session();
+    let unsaved = |node: u64, unsaved: bool| SessionCommand::SetUnsaved {
+        node: id(node),
+        unsaved,
+    };
+    // Nothing unsaved: the window closes at once and nothing is published.
+    assert!(s.request_close());
+    call(&mut s, &h, unsaved(3, true)).unwrap();
+    call(&mut s, &h, unsaved(1, true)).unwrap();
+    // An id the index no longer has (deleted on disk) is kept, and cleared.
+    call(&mut s, &h, unsaved(500, true)).unwrap();
+    call(&mut s, &h, unsaved(500, false)).unwrap();
+    hub.flush();
+    assert_eq!(hub.snapshot().unwrap().unsaved, [id(1), id(3)]);
+    // A close is held and the page told.
+    assert!(!s.request_close());
+    assert!(!s.take_close());
+    hub.flush();
+    assert_eq!(hub.snapshot().unwrap().close_request, 1);
+    // "Save all" saved one of the two: refused, the window stays open.
+    call(&mut s, &h, unsaved(1, false)).unwrap();
+    let confirm = |discard| SessionCommand::ConfirmClose { discard };
+    assert_eq!(
+        call(&mut s, &h, confirm(false)).unwrap_err().code,
+        ErrorCode::Refused
+    );
+    assert!(!s.take_close());
+    // Cancel is no answer: closing again asks again.
+    assert!(!s.request_close());
+    hub.flush();
+    assert_eq!(hub.snapshot().unwrap().close_request, 2);
+    // "Discard all": the shell closes the window, and its close passes.
+    call(&mut s, &h, confirm(true)).unwrap();
+    assert!(s.take_close());
+    assert!(s.request_close());
+}
+
+#[test]
+fn unsaved_needs_a_repository() {
+    let hub = spawn_hub().unwrap();
+    let (mut s, h) = Session::new(hub, Arc::new(|| {}));
+    let err = call(
+        &mut s,
+        &h,
+        SessionCommand::SetUnsaved {
+            node: id(1),
+            unsaved: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NoRepository);
+    assert!(s.request_close());
 }
 
 #[test]
