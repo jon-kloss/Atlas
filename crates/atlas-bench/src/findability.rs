@@ -165,6 +165,8 @@ pub struct Attempt {
 pub struct ModeOutcome {
     /// Targets found within the time limit, of three.
     pub found: usize,
+    /// The longest time of a found target, in seconds; 0 when none was found.
+    pub slowest_seconds: u32,
 }
 
 /// What a successful check found.
@@ -176,6 +178,10 @@ pub struct Summary {
     pub repos_checked: Vec<String>,
     /// Participant label to outcome per mode.
     pub recorded: BTreeMap<String, BTreeMap<Mode, ModeOutcome>>,
+    /// Participant label to the host label of the session.
+    pub hosts: BTreeMap<String, String>,
+    /// Seconds a participant has for one target.
+    pub time_limit_seconds: u32,
 }
 
 impl Summary {
@@ -245,6 +251,20 @@ pub fn default_dir(start: &Path) -> Option<PathBuf> {
 /// Checks the kit in `dir`. With `repos`, also checks every target against
 /// the repository fetched to `repos/<repo>` at the pinned commit.
 pub fn check(dir: &Path, repos: Option<&Path>) -> Result<Summary> {
+    let (summary, problems) = check_all(dir, repos)?;
+    if problems.is_empty() {
+        Ok(summary)
+    } else {
+        Err(Problems(problems).into())
+    }
+}
+
+/// Like [`check`], but a problem does not discard what was read: the summary
+/// holds every participant file that passed, and the problems are returned
+/// beside it, one per line, each starting with the file it is about
+/// (`results/P1.toml: ...`, `tasks.toml: ...`, `sheets/...`). An unreadable kit
+/// folder is still an error.
+pub fn check_all(dir: &Path, repos: Option<&Path>) -> Result<(Summary, Vec<String>)> {
     let pins = pins()?;
     let tasks_path = dir.join("tasks.toml");
     let text = std::fs::read_to_string(&tasks_path)
@@ -257,6 +277,7 @@ pub fn check(dir: &Path, repos: Option<&Path>) -> Result<Summary> {
     let mut summary = Summary {
         sets: tasks.sets.len(),
         targets: tasks.sets.iter().map(|s| s.targets.len()).sum(),
+        time_limit_seconds: tasks.time_limit_seconds,
         ..Summary::default()
     };
     if let Some(repos) = repos {
@@ -287,6 +308,9 @@ pub fn check(dir: &Path, repos: Option<&Path>) -> Result<Summary> {
                     let before = p.len();
                     let outcome = check_results(&r, &name, &tasks, &mut p);
                     if p.len() == before {
+                        summary
+                            .hosts
+                            .insert(r.participant.clone(), r.host_label.clone());
                         summary.recorded.insert(r.participant.clone(), outcome);
                     }
                 }
@@ -294,11 +318,7 @@ pub fn check(dir: &Path, repos: Option<&Path>) -> Result<Summary> {
             }
         }
     }
-    if p.is_empty() {
-        Ok(summary)
-    } else {
-        Err(Problems(p).into())
-    }
+    Ok((summary, p))
 }
 
 /// Pinned commits by repository name, from `testdata/repos.toml`.
@@ -705,8 +725,12 @@ fn check_results(
             ));
         }
         if a.found {
-            let o = outcome.entry(a.mode).or_insert(ModeOutcome { found: 0 });
+            let o = outcome.entry(a.mode).or_insert(ModeOutcome {
+                found: 0,
+                slowest_seconds: 0,
+            });
             o.found += 1;
+            o.slowest_seconds = o.slowest_seconds.max(a.seconds);
         }
     }
     for (mode, set) in &expect {
@@ -718,7 +742,10 @@ fn check_results(
                 ));
             }
         }
-        outcome.entry(*mode).or_insert(ModeOutcome { found: 0 });
+        outcome.entry(*mode).or_insert(ModeOutcome {
+            found: 0,
+            slowest_seconds: 0,
+        });
     }
     outcome
 }

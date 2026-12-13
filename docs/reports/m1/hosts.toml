@@ -1,0 +1,23 @@
+# Which role each host label plays in the M1 gate report
+# (`atlas-bench gate --milestone m1`). Labels are the `--host-label` values,
+# never real hostnames (decision 0015). A label that is not listed here fills
+# no determinism row.
+#
+# role = "m1-reference"  Jon's M1 Mac: the only host whose layout-determinism
+#                        reports fill the required row (decisions 0001, 0017)
+# role = "other"         any other machine: shown for information, never counted
+
+[[host]]
+label = "m1-mac"
+role = "m1-reference"
+description = "Jon's M1 Mac."
+
+[[host]]
+label = "cloud-linux"
+role = "other"
+description = "The cloud container (4-core Intel Xeon, no GPU), CI-like Linux. Determinism reports from it are shown for information."
+
+[[host]]
+label = "linux-cloud"
+role = "other"
+description = "The same cloud container under the label the replay reports use."
