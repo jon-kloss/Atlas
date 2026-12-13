@@ -30,6 +30,22 @@ struct Step {
     after: ZoomLevel,
 }
 
+/// Whether two probes are the same bit for bit (a measure may be NaN).
+fn same_bits(a: &ZoomProbe, b: &ZoomProbe) -> bool {
+    let f = |p: &ZoomProbe| {
+        [
+            p.centre_district_px,
+            p.median_building_px,
+            p.centre_building_px,
+            p.centre_facade_px,
+            p.view_short_px,
+            p.view_h_px,
+        ]
+        .map(f64::to_bits)
+    };
+    f(a) == f(b)
+}
+
 /// Milliseconds at frame `i` of a 60 frames per second run.
 fn ms(i: usize) -> f64 {
     i as f64 * 1000.0 / 60.0
@@ -183,7 +199,7 @@ fn scripted_path_levels_go_in_and_back_out_without_flicker() {
         steps
             .iter()
             .zip(&again)
-            .all(|(a, b)| a.after == b.after && a.probe == b.probe)
+            .all(|(a, b)| a.after == b.after && same_bits(&a.probe, &b.probe))
     );
     assert_eq!(hash, PINNED, "level sequence hash is {hash:#018x}");
 }
