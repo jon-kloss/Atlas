@@ -1191,7 +1191,7 @@ fn kill_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_core::{ImportedName, Reference};
+    use atlas_core::{ImportedName, Reference, SymbolKind};
 
     fn rp(s: &str) -> RepoPath {
         RepoPath::from_bytes(s.as_bytes().to_vec()).unwrap()
