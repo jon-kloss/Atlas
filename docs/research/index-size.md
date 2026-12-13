@@ -110,9 +110,9 @@ Baselines, as written and then vacuumed: ripgrep 118.6 → 109.5, tokio 182.1 �
 
 | Saving | ripgrep | tokio | django | excalidraw | linux | What it costs |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| **VACUUM after a cold index** (against as written) | 9.2 | 14.6 | 9.1 | 1.0 | 0.47 | VACUUM time: 16 ms (ripgrep), 70 ms (tokio), 222 ms (django), 33 ms (excalidraw), linux LINUX_VAC. It needs free disk the size of the file while it runs. Writing rows in key order would give most of it for free, but that was not measured. |
-| **Dense node numbers** (1..N in every id column; the 64-bit id kept once as `hash` with a unique index) | 24.3 | 33.8 | 19.9 | 2.3 | 0.37 | A schema change touching every id column. Turning a 64-bit id into a number is one index lookup, 5 µs (django). Loading all edges took 89 ms against 95 ms today, or 113 ms when mapped back to 64-bit ids (django, 147,725 edges). Numbers are local to one store, and anything leaving the store (lock file, API, snapshots) keeps using the 64-bit id. |
-| + full-text rowid = node number, `text_row` dropped | 26.3 | 36.8 | 21.9 | 2.5 | LINUX_DFT | As above. The FTS5 rowids stay dense, which story #315 found to be what keeps the postings small. |
+| **VACUUM after a cold index** (against as written) | 9.2 | 14.6 | 9.1 | 1.0 | 0.47 | VACUUM time: 16 ms (ripgrep), 70 ms (tokio), 222 ms (django), 33 ms (excalidraw), linux 600 ms. It needs free disk the size of the file while it runs. Writing rows in key order would give most of it for free, but that was not measured. |
+| **Dense node numbers** (1..N in every id column; the 64-bit id kept once as `hash` with a unique index) | 24.3 | 33.8 | 19.9 | 2.3 | 0.37 | A schema change touching every id column. Turning a 64-bit id into a number is one index lookup, 5 µs (django). Loading all edges: django (147,725 edges) 89 ms against 95 ms today, 113 ms mapped back to 64-bit ids; linux (22,114 edges) 15 ms against 9 ms, 24 ms mapped back; nodes on linux 77 against 69 ms. Mixed, and in the tens of milliseconds either way. Numbers are local to one store, and anything leaving the store (lock file, API, snapshots) keeps using the 64-bit id. |
+| + full-text rowid = node number, `text_row` dropped | 26.3 | 36.8 | 21.9 | 2.5 | 0.32 | As above. The FTS5 rowids stay dense, which story #315 found to be what keeps the postings small. |
 | Drop `edge_dst` | 8.9 | 11.7 | 7.5 | 0.7 | 0.03 | `Store::edges_to` scans: 4.4 ms instead of 9 µs (django). It has no caller outside tests today, because inbound queries (fan, blast radius) run on the in-memory graph. |
 | Drop `node_path` | 4.9 | 7.6 | 6.0 | 0.5 | 0.41 | `Store::node_by_path` scans: 2.2 ms instead of 9 µs (django). It has no caller outside tests today. |
 | `node_path` partial, `WHERE kind != 4` (symbols out) | 4.4 | 6.8 | 4.7 | 0.4 | 0.05 | None measured: 8 µs with the query adding `kind != 4`. |
@@ -121,33 +121,33 @@ Baselines, as written and then vacuumed: ripgrep 118.6 → 109.5, tokio 182.1 �
 | `ref_name` as one row per file with packed keys (reverse map built in memory) | 5.5 | 12.6 | 4.2 | 0.9 | 0.07 | The name-to-files lookup moves into memory. The build time and heap at open were not measured. |
 | `ref_name` keys cut to 32 bits | 1.0 | 2.2 | 0.7 | 0.2 | 0.01 | Each false hit re-resolves one extra file. The collision rate was not measured. |
 | `content_hash` cut to 16 bytes | 0.0 | 0.3 | 0.2 | 0.0 | 0.10 | A weaker change check; 128 bits is still far beyond any collision risk here. |
-| Parse cache compressed, lz4 | 8.0 | 10.8 | 7.9 | 0.7 | LINUX_LZ4 | Decoding every payload: 1 to 5 ms. Needs a new dependency. |
-| Parse cache compressed, zstd level 3 | 11.6 | 18.5 | 11.5 | 1.3 | LINUX_Z3 | Payloads shrink to 0.42–0.50 of their size. Compressing every payload took 6 to 54 ms and decoding 2 to 19 ms (django: 2,329 payloads, 54 and 19 ms) through the C zstd library on one thread. Needs a new dependency: the `zstd` crate is MIT and libzstd is BSD; both still need a `cargo deny` check. |
-| Parse cache compressed, zstd level 19 | 12.9 | 20.0 | 12.1 | 1.4 | LINUX_Z19 | Compressing is 40 to 45 times slower than level 3 (django: 2.4 s), for about 1 point more. |
-| Parse cache outside the index (or not counted) | 24.1 | 46.9 | 23.0 | 3.1 | LINUX_NC | None to queries. A cold run after the cache file is lost re-parses. The SDD would need to say the cache is not "index". |
+| Parse cache compressed, lz4 | 8.0 | 10.8 | 7.9 | 0.7 | 0.01 | Decoding every payload: 1 to 5 ms. Needs a new dependency. |
+| Parse cache compressed, zstd level 3 | 11.6 | 18.5 | 11.5 | 1.3 | 0.11 | Payloads shrink to 0.42–0.50 of their size (0.72 on linux, whose C payloads hold no symbols). Compressing every payload took 6 to 54 ms and decoding 2 to 19 ms (django: 2,329 payloads, 54 and 19 ms) through the C zstd library on one thread. Needs a new dependency: the `zstd` crate is MIT and libzstd is BSD; both still need a `cargo deny` check. |
+| Parse cache compressed, zstd level 19 | 12.9 | 20.0 | 12.1 | 1.4 | 0.11 | Compressing is 40 to 45 times slower than level 3 (django: 2.4 s), for about 1 point more. |
+| Parse cache outside the index (or not counted) | 24.1 | 46.9 | 23.0 | 3.1 | 0.64 | None to queries. A cold run after the cache file is lost re-parses. The SDD would need to say the cache is not "index". |
 | Edge sites: one per edge per file (`edge.count` keeps the total) | 4.3 | 4.0 | 4.0 | 0.7 | 0.02 | The inspector lists one site per file instead of every line. |
 | Edge sites: only Calls and Imports | 3.5 | 4.1 | 0.7 | 0.4 | 0.02 | No sites for type uses or inheritance. |
 | Edge sites: none (re-derived per file from the parse cache) | 17.8 | 21.5 | 15.4 | 1.8 | 0.06 | Showing sites means re-resolving the file at view time. That was not built or timed. |
-| FTS5 `columnsize=0` | 1.5 | 2.1 | 1.4 | 0.1 | LINUX_CS | **Breaks ranking and deletes.** `search_text` computes BM25 from `text_index_docsize`; SQLite refuses `columnsize=0` with `contentless_delete=1` ("incompatible"), so rows could no longer be deleted (measured without it). |
-| FTS5 `detail=none` | 6.2 | 9.8 | 4.9 | 0.7 | LINUX_DN | **Breaks column filters and ranking.** A `{ident}:` query fails with "column queries are not supported (detail=none)". |
-| FTS5 `detail=none, columnsize=0` | 7.9 | 12.1 | 6.5 | 0.8 | LINUX_DNCS | As both rows above. |
+| FTS5 `columnsize=0` | 1.5 | 2.1 | 1.4 | 0.1 | not run | **Breaks ranking and deletes.** `search_text` computes BM25 from `text_index_docsize`; SQLite refuses `columnsize=0` with `contentless_delete=1` ("incompatible"), so rows could no longer be deleted (measured without it). |
+| FTS5 `detail=none` | 6.2 | 9.8 | 4.9 | 0.7 | not run | **Breaks column filters and ranking.** A `{ident}:` query fails with "column queries are not supported (detail=none)". |
+| FTS5 `detail=none, columnsize=0` | 7.9 | 12.1 | 6.5 | 0.8 | not run | As both rows above. |
 | FTS5 `optimize` | 0 | 0 | 0 | 0 | 0 | The cold index already leaves one merged segment. |
-| FTS5 without `contentless_delete` | 0.1 | 0.3 | 0.2 | 0.0 | LINUX_NCD | Rows could no longer be deleted, which incremental updates need. |
+| FTS5 without `contentless_delete` | 0.1 | 0.3 | 0.2 | 0.0 | not run | Rows could no longer be deleted, which incremental updates need. |
 | Page size 1 KiB | 4.4 | 11.1 | 2.5 | 0.6 | −0.17 | Helps small stores, because about 30 schema objects each take at least one page. Costs on linux. Larger pages cost more everywhere: 8 KiB is −7.6 to −0.02, 64 KiB is −64 to −0.07. |
-| Text index off | 17.2 | 23.9 | 13.2 | 1.9 | LINUX_NT | Loses full-text search (decision 0029). Shown for scale only. |
+| Text index off | 17.2 | 23.9 | 13.2 | 1.9 | 3.67 | Loses full-text search (decision 0029). Shown for scale only. |
 
 ## 6. Packages, measured as a whole (% of source, VACUUM included)
 
 | Package | ripgrep | tokio | django | excalidraw | linux |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | As written today | 118.6 | 182.1 | 108.9 | 12.8 | 7.20 |
-| A: VACUUM, `node_path` partial, `node_parent` dropped | 102.4 | 157.0 | 92.4 | 11.3 | LINUX_A |
-| B: A + dense node numbers + FTS rowid = node number | 78.2 | 123.0 | 72.4 | 8.9 | LINUX_B |
-| C: B + symbol path from the file node | 75.2 | 118.3 | 69.0 | 8.7 | LINUX_C |
-| **D: C + parse cache zstd level 3** | **63.7** | **99.8** | **57.6** | **7.4** | **LINUX_D** |
-| E: D + one site per edge per file | 61.6 | 97.9 | 55.5 | 7.0 | LINUX_E |
-| F: D with 8 KiB pages | 69.0 | 101.9 | 58.0 | 7.4 | LINUX_F |
-| **G: C with the parse cache outside the index** | **51.1** | **71.5** | **46.0** | **5.6** | **LINUX_G** |
+| A: VACUUM, `node_path` partial, `node_parent` dropped | 102.4 | 157.0 | 92.4 | 11.3 | 6.51 |
+| B: A + dense node numbers + FTS rowid = node number | 78.2 | 123.0 | 72.4 | 8.9 | not run |
+| C: B + symbol path from the file node | 75.2 | 118.3 | 69.0 | 8.7 | not run |
+| **D: C + parse cache zstd level 3** | **63.7** | **99.8** | **57.6** | **7.4** | **6.13** |
+| E: D + one site per edge per file | 61.6 | 97.9 | 55.5 | 7.0 | not run |
+| F: D with 8 KiB pages | 69.0 | 101.9 | 58.0 | 7.4 | not run |
+| **G: C with the parse cache outside the index** | **51.1** | **71.5** | **46.0** | **5.6** | **5.60** |
 
 What remains after G (django, % of source): `node` 10.0 (82 bytes per row, now mostly names), `text_index_data` 8.4, `edge_site` 7.9 (18 bytes per row), `edge` 4.7, `edge_dst` 3.9, `node_hash` 2.0, `ref_name` and its index 4.0, `docsize` 1.6, everything else under 1.3 each. On tokio, the text postings alone are 16.5% of source.
 
@@ -178,8 +178,8 @@ Low risk means no lost feature and no schema meaning changed. Medium risk means 
    - A symbol's path read from its file node.
    - The parse cache compressed with zstd level 3.
 
-   Measured on scratch copies, this takes ripgrep to 63.7%, tokio to 99.8%, django to 57.6%, excalidraw to 7.4% and linux to LINUX_D of source. That is 42 to 68% less index on the dense three. It loses no feature, and no lookup measured here got slower by more than 0.1 ms.
-2. **Jon decides whether the parse cache counts toward the 15%.** If it does not, or it moves to its own file (package G), the numbers become 51.1, 71.5, 46.0, 5.6 and LINUX_G.
+   Measured on scratch copies, this takes ripgrep to 63.7%, tokio to 99.8%, django to 57.6%, excalidraw to 7.4% and linux to 6.13 of source. That is 42 to 68% less index on the dense three. It loses no feature, and no lookup measured here got slower by more than 0.1 ms.
+2. **Jon decides whether the parse cache counts toward the 15%.** If it does not, or it moves to its own file (package G), the numbers become 51.1, 71.5, 46.0, 5.6 and 5.60.
 3. **Jon decides what the 15% is judged on.** Even package G misses 15% by a factor of 3 to 5 on small, code-dense repositories. The bytes that remain are names, edges and postings, each a few tens of bytes per symbol or reference, and they scale with code density, not with file count. The options are:
    - (a) Judge the budget on the pinned linux checkout, the repository M0 used for the index time budget. It is 7.2% today, but **estimate** about 45% once C symbols and links exist.
    - (b) Keep 15% for repositories over a size, for example 100 MB of source, and an absolute ceiling below it.
@@ -199,4 +199,5 @@ Low risk means no lost feature and no schema meaning changed. Medium risk means 
 - **Rust-side compression cost:** the zstd and lz4 timings went through Python bindings to the C libraries, so they are not measured in Rust. They are a fair guide but not Atlas's numbers.
 - **Linux numbers have no C symbols and no C links.** The linux projection in sections 4.1 and 8 is an estimate.
 - **History depth:** history was measured at depth 2,500 only, and blame not at all.
-- **Timing conditions:** query timings for django ran while another experiment used one of the four cores.
+- **Timing conditions:** query timings for django ran while another experiment used one of the four cores. The linux timings ran alone: the scans cost 4.6 ms (`node_by_path`), 7.8 ms (`children`) and 0.8 ms (`edges_to`, few edges) against 7 to 21 µs with the index.
+- **Linux experiments not run:** the FTS option rows and packages B, C, E and F. Each rebuild of linux's text index from its terms took too long in Python, and that run was stopped. Those cells say "not run".
