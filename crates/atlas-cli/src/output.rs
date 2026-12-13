@@ -278,6 +278,24 @@ fn links_json(l: &LinkSummary, bytes: &[(String, u64)], source_bytes: u64) -> Va
             "write": l.write_ms,
             "total": l.total_ms,
         },
+        "measure": l.measure.as_ref().map(|m| json!({
+            "files": m.files,
+            "cycles": m.cycles,
+            "hubs": m.hubs,
+            "unused_files": m.unused_files,
+            "possibly_unused_files": m.possibly_unused_files,
+            "unused_symbols": m.unused_symbols,
+            "possibly_unused_symbols": m.possibly_unused_symbols,
+            "threads": m.threads,
+            "peak_kb": m.peak_kb,
+            "ms": {
+                "load": m.load_ms,
+                "reach": m.reach_ms,
+                "cycles": m.cycles_ms,
+                "unused": m.unused_ms,
+                "write": m.write_ms,
+            },
+        })),
     })
 }
 
@@ -337,6 +355,21 @@ pub fn to_text(r: &Report) -> String {
             l.unresolved,
             l.stale,
             l.total_ms / 1e3
+        );
+    }
+    if let Some(m) = r.links.and_then(|(l, _)| l.measure.as_ref()) {
+        o += &format!(
+            "measure:     {} cycles, {} hubs, {} unused files, {} unused symbols \
+             (load {:.2} s, reach {:.2} s, cycles {:.2} s, unused {:.2} s, write {:.2} s)\n",
+            m.cycles,
+            m.hubs,
+            m.unused_files,
+            m.unused_symbols,
+            m.load_ms / 1e3,
+            m.reach_ms / 1e3,
+            m.cycles_ms / 1e3,
+            m.unused_ms / 1e3,
+            m.write_ms / 1e3
         );
     }
     if let Some(e) = &s.history_error {

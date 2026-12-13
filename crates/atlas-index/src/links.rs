@@ -90,6 +90,9 @@ pub struct LinkOptions {
     /// Read parse results from the parse cache and store the ones parsed
     /// again. Off only to measure.
     pub parse_cache: bool,
+    /// Run the measure stage ([`crate::measure`]) after the resolve stage
+    /// and report it in [`LinkSummary::measure`].
+    pub measure: bool,
 }
 
 impl LinkOptions {
@@ -101,6 +104,7 @@ impl LinkOptions {
             resolvers: atlas_resolve::lang::all,
             batch_files: BATCH_FILES,
             parse_cache: true,
+            measure: true,
         }
     }
 }
@@ -187,6 +191,8 @@ pub struct LinkSummary {
     pub total_ms: f64,
     /// Per language and reference kind.
     pub stats: ResolveStats,
+    /// The measure stage, when [`LinkOptions::measure`] was on.
+    pub measure: Option<Box<crate::measure::MeasureSummary>>,
 }
 
 impl LinkSummary {
@@ -217,7 +223,16 @@ pub fn index_links(
     events: &dyn Fn(LinkEvent),
     cancel: &AtomicBool,
 ) -> Result<LinkSummary> {
-    match run(opts, store, events, cancel) {
+    let result = run(opts, store, events, cancel).and_then(|mut s| {
+        if s.files_written > 0 || s.deleted_files > 0 {
+            crate::measure::bump_links_version(store)?;
+        }
+        if opts.measure {
+            s.measure = Some(Box::new(crate::measure::measure(store, opts.threads)?));
+        }
+        Ok(s)
+    });
+    match result {
         Ok(s) => {
             events(LinkEvent::Finished(s.clone()));
             Ok(s)
@@ -534,6 +549,7 @@ pub fn clear_links(store: &mut Store) -> Result<u64> {
     owned.sort_unstable();
     owned.dedup();
     drop_rows_of(store, &owned)?;
+    crate::measure::clear(store)?;
     Ok(owned.len() as u64)
 }
 

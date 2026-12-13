@@ -1,0 +1,474 @@
+//! `atlas query <tool>`: read-only questions about an existing index with
+//! links, answered as one JSON object on stdout (SDD 18.7, story #312).
+//!
+//! It never indexes. Exit codes: 0 done, 1 no index or no links (or the
+//! index cannot be read), 2 usage (a target that is not in the index, a
+//! path outside the repository, a bad folder).
+//!
+//! Shapes (open question Q27, an assumption; they are meant to match what
+//! the MCP tools return later): every path is repository-relative; lists
+//! are sorted; a path that is not UTF-8 is written with `\xNN` escapes as
+//! the dump does. Blast radius answers at file grain (open question Q17).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use atlas_core::{MetricKey, NodeId, NodeKind, RepoPath};
+use atlas_graph::Store;
+use atlas_graph::location::{cache_root_from_env, index_path, repo_dir};
+use atlas_graph::memory::{Graph, Ix, Load};
+use atlas_graph::query::cycles::{file_cycles, module_cycles};
+use atlas_graph::query::path::{DEFAULT_MAX_PATHS, paths_between};
+use atlas_graph::query::{EdgeFilter, Scratch, blast::blast_radius, district_of};
+use atlas_graph::schema::{SCHEMA_VERSION, meta_key};
+use atlas_index::measure;
+use clap::{Args, Subcommand};
+use serde_json::{Value, json};
+
+use crate::output::{clean, clean_path};
+
+const FAILED: u8 = 1;
+const USAGE: u8 = 2;
+
+/// Shown with every `unused` answer until entry points exist (SDD 6.5, M3).
+const PROVISIONAL_NOTE: &str = "Provisional until entry points and adapters exist (M3): main \
+    functions, test runners, framework handlers and scripts can look unused. Files with an \
+    exported symbol, entry-named files (lib.rs, main.rs, build.rs, src/bin, __init__.py, \
+    __main__.py) and test files are never listed.";
+
+#[derive(Args, Debug)]
+pub struct QueryArgs {
+    #[command(subcommand)]
+    pub tool: Tool,
+}
+
+#[derive(Args, Debug)]
+pub struct Common {
+    /// The repository folder (default: the current folder)
+    pub folder: Option<PathBuf>,
+    /// Cache folder root instead of the OS cache folder
+    #[arg(long, value_name = "DIR", env = "ATLAS_CACHE_DIR")]
+    pub cache_dir: Option<PathBuf>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Tool {
+    /// What depends on a file or folder: `<path>[#symbol]`, to a depth
+    BlastRadius {
+        /// Repository-relative path of a file or folder; `#symbol` names a
+        /// symbol of the file and is answered for the file
+        target: String,
+        /// Layers of dependants to follow
+        #[arg(long, default_value_t = 2)]
+        depth: u32,
+        /// Also follow Possible edges
+        #[arg(long)]
+        include_possible: bool,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Shortest dependency paths between two files or folders
+    Path {
+        from: String,
+        to: String,
+        /// Most paths to list
+        #[arg(long, default_value_t = DEFAULT_MAX_PATHS)]
+        max: usize,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Dependency cycles, largest first
+    Cycles {
+        /// Cycles between modules instead of files
+        #[arg(long)]
+        modules: bool,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// Files and symbols nothing depends on (provisional)
+    Unused {
+        /// Also list symbols
+        #[arg(long)]
+        symbols: bool,
+        /// Also list possibly unused code (only Possible edges point at it)
+        #[arg(long)]
+        include_possible: bool,
+        #[command(flatten)]
+        common: Common,
+    },
+    /// The ten files with the highest reach
+    Landmarks {
+        #[command(flatten)]
+        common: Common,
+    },
+}
+
+struct Fail(u8, String);
+
+impl Fail {
+    fn failed(msg: impl Into<String>) -> Fail {
+        Fail(FAILED, msg.into())
+    }
+    fn usage(msg: impl Into<String>) -> Fail {
+        Fail(USAGE, msg.into())
+    }
+}
+
+pub fn run(args: &QueryArgs) -> ExitCode {
+    match answer(&args.tool) {
+        Ok(v) => {
+            println!("{v}");
+            ExitCode::SUCCESS
+        }
+        Err(Fail(code, msg)) => {
+            eprintln!("atlas: query: {}", clean(&msg));
+            ExitCode::from(code)
+        }
+    }
+}
+
+fn common(t: &Tool) -> &Common {
+    match t {
+        Tool::BlastRadius { common, .. }
+        | Tool::Path { common, .. }
+        | Tool::Cycles { common, .. }
+        | Tool::Unused { common, .. }
+        | Tool::Landmarks { common } => common,
+    }
+}
+
+/// The opened index: its repository root and the read-only store.
+struct Index {
+    root: PathBuf,
+    store: Store,
+}
+
+fn open(c: &Common) -> Result<Index, Fail> {
+    let given = c.folder.clone().unwrap_or_else(|| PathBuf::from("."));
+    let root = match std::fs::metadata(&given) {
+        Ok(m) if m.is_dir() => std::fs::canonicalize(&given)
+            .map_err(|e| Fail::usage(format!("{}: {e}", clean_path(&given))))?,
+        Ok(_) => return Err(Fail::usage(format!("{}: not a folder", clean_path(&given)))),
+        Err(e) => return Err(Fail::usage(format!("{}: {e}", clean_path(&given)))),
+    };
+    let cache = c
+        .cache_dir
+        .clone()
+        .map(Ok)
+        .unwrap_or_else(cache_root_from_env)
+        .map_err(|e| Fail::failed(e.to_string()))?;
+    let file = index_path(&repo_dir(&cache, &root));
+    let hint = format!("run `atlas index --links {}` first", clean_path(&given));
+    if !file.is_file() {
+        return Err(Fail::failed(format!(
+            "no index for {}; {hint}",
+            clean_path(&root)
+        )));
+    }
+    let store = Store::open_read_only(&file)
+        .map_err(|e| Fail::failed(format!("the index cannot be read: {e}")))?;
+    let version = store
+        .meta(meta_key::SCHEMA_VERSION)
+        .map_err(|e| Fail::failed(format!("the index cannot be read: {e}")))?;
+    if version.as_deref() != Some(SCHEMA_VERSION.to_string().as_str()) {
+        return Err(Fail::failed(format!(
+            "the index was written with another schema version; {hint}"
+        )));
+    }
+    let measured = store
+        .meta(measure::MEASURED_FOR)
+        .map_err(|e| Fail::failed(e.to_string()))?
+        .unwrap_or_default();
+    if measured.is_empty() {
+        return Err(Fail::failed(format!("the index has no links; {hint}")));
+    }
+    if !measure::is_current(&store).unwrap_or(false) {
+        eprintln!("atlas: query: warning: the stored metrics are older than the links; {hint}");
+    }
+    Ok(Index { root, store })
+}
+
+/// A path as JSON text: UTF-8 as is, anything else escaped.
+fn text(path: &[u8]) -> String {
+    match std::str::from_utf8(path) {
+        Ok(s) if !s.chars().any(char::is_control) => s.to_string(),
+        _ => path.escape_ascii().to_string(),
+    }
+}
+
+fn answer(tool: &Tool) -> Result<Value, Fail> {
+    let idx = open(common(tool))?;
+    match tool {
+        Tool::BlastRadius {
+            target,
+            depth,
+            include_possible,
+            ..
+        } => blast(&idx, target, *depth, *include_possible),
+        Tool::Path { from, to, max, .. } => paths(&idx, from, to, *max),
+        Tool::Cycles { modules, .. } => cycles(&idx, *modules),
+        Tool::Unused {
+            symbols,
+            include_possible,
+            ..
+        } => unused(&idx, *symbols, *include_possible),
+        Tool::Landmarks { .. } => landmarks(&idx),
+    }
+}
+
+fn graph(idx: &Index) -> Result<Graph, Fail> {
+    Graph::load(&idx.store, Load::Structure).map_err(|e| Fail::failed(e.to_string()))
+}
+
+/// Structure nodes by path, live files, modules and units.
+fn by_path(g: &Graph) -> HashMap<Vec<u8>, Ix> {
+    let mut m = HashMap::new();
+    for n in 0..g.structure_len() as Ix {
+        if g.is_live(n) && !g.path(n).is_empty() {
+            m.entry(g.path(n).to_vec()).or_insert(n);
+        }
+    }
+    m
+}
+
+/// Turn a user's path into the repository-relative bytes the index uses.
+fn relative(idx: &Index, given: &str) -> Result<Vec<u8>, Fail> {
+    let p = Path::new(given);
+    let rel: PathBuf = if p.is_absolute() {
+        p.strip_prefix(&idx.root)
+            .map_err(|_| {
+                Fail::usage(format!(
+                    "{}: outside the repository {}",
+                    clean(given),
+                    clean_path(&idx.root)
+                ))
+            })?
+            .to_path_buf()
+    } else {
+        p.to_path_buf()
+    };
+    let mut parts = Vec::new();
+    for c in rel.components() {
+        match c {
+            std::path::Component::Normal(s) => parts.push(s.to_owned()),
+            std::path::Component::CurDir => {}
+            _ => {
+                return Err(Fail::usage(format!(
+                    "{}: not a path inside the repository",
+                    clean(given)
+                )));
+            }
+        }
+    }
+    let rel: PathBuf = parts.iter().collect();
+    RepoPath::from_rel_os(&rel)
+        .map(|r| r.as_bytes().to_vec())
+        .map_err(|e| Fail::usage(format!("{}: {e}", clean(given))))
+}
+
+fn find(idx: &Index, g: &Graph, paths: &HashMap<Vec<u8>, Ix>, given: &str) -> Result<Ix, Fail> {
+    let rel = relative(idx, given)?;
+    paths
+        .get(&rel)
+        .copied()
+        .ok_or_else(|| {
+            Fail::usage(format!(
+                "{}: not in the index (a path is relative to the repository, like src/lib.rs)",
+                clean(given)
+            ))
+        })
+        .inspect(|&n| debug_assert!(g.is_live(n)))
+}
+
+fn filter(include_possible: bool) -> EdgeFilter {
+    let f = EdgeFilter::dependencies();
+    if include_possible {
+        f.including_possible()
+    } else {
+        f
+    }
+}
+
+fn blast(idx: &Index, target: &str, depth: u32, possible: bool) -> Result<Value, Fail> {
+    let (path, symbol) = match target.rsplit_once('#') {
+        Some((p, s)) if !s.is_empty() => (p, Some(s)),
+        _ => (target, None),
+    };
+    let g = graph(idx)?;
+    let paths = by_path(&g);
+    let start = find(idx, &g, &paths, path)?;
+    if let Some(name) = symbol {
+        if g.kind(start) != NodeKind::File {
+            return Err(Fail::usage(format!(
+                "{}: a symbol needs a file",
+                clean(path)
+            )));
+        }
+        let syms = idx
+            .store
+            .symbols_of(g.id(start))
+            .map_err(|e| Fail::failed(e.to_string()))?;
+        if !syms.iter().any(|s| s.name == name) {
+            return Err(Fail::usage(format!(
+                "{}: no symbol {} in the file",
+                clean(path),
+                clean(name)
+            )));
+        }
+    }
+    let mut scratch = Scratch::new();
+    let b = blast_radius(&g, &[start], depth, &filter(possible), &mut scratch);
+    let mut files: Vec<(u8, Vec<u8>)> = b
+        .nodes
+        .iter()
+        .map(|&(n, d)| (d, g.path(n).to_vec()))
+        .collect();
+    files.sort();
+    let mut districts: Vec<(u32, Vec<u8>)> = b
+        .per_district
+        .iter()
+        .map(|&(d, c)| (c, g.path(district_of(&g, d)).to_vec()))
+        .collect();
+    districts.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut out = json!({
+        "target": text(g.path(start)),
+        "grain": "file",
+        "depth": depth,
+        "count": b.nodes.len(),
+        "per_district": districts
+            .iter()
+            .map(|(c, d)| json!({ "district": text(d), "count": c }))
+            .collect::<Vec<_>>(),
+        "files": files
+            .iter()
+            .map(|(d, p)| json!({ "path": text(p), "depth": d }))
+            .collect::<Vec<_>>(),
+    });
+    if let (Some(name), Some(m)) = (symbol, out.as_object_mut()) {
+        m.insert("symbol".into(), json!(name));
+    }
+    Ok(out)
+}
+
+fn paths(idx: &Index, from: &str, to: &str, max: usize) -> Result<Value, Fail> {
+    let g = graph(idx)?;
+    let map = by_path(&g);
+    let a = find(idx, &g, &map, from)?;
+    let b = find(idx, &g, &map, to)?;
+    let f = filter(false);
+    let mut scratch = Scratch::new();
+    let mut direction = "from_to";
+    let mut found = paths_between(&g, a, b, &f, max, &mut scratch);
+    if found.is_empty() {
+        found = paths_between(&g, b, a, &f, max, &mut scratch);
+        direction = if found.is_empty() { "none" } else { "to_from" };
+    }
+    Ok(json!({
+        "direction": direction,
+        "paths": found
+            .iter()
+            .map(|p| p.iter().map(|&n| text(g.path(n))).collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+    }))
+}
+
+fn cycles(idx: &Index, modules: bool) -> Result<Value, Fail> {
+    let g = graph(idx)?;
+    let f = filter(false);
+    let found = if modules {
+        module_cycles(&g, &f)
+    } else {
+        let comps = atlas_graph::query::scc::components(&g, &f);
+        file_cycles(&g, &comps)
+    };
+    let list: Vec<Value> = found
+        .iter()
+        .map(|c| {
+            let mut members: Vec<&[u8]> = c.members.iter().map(|&n| g.path(n)).collect();
+            members.sort();
+            json!({
+                "size": c.size(),
+                "members": members.iter().map(|p| text(p)).collect::<Vec<_>>(),
+                "loop": c.loop_path.iter().map(|&n| text(g.path(n))).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(json!({ "cycles": list }))
+}
+
+fn level(v: f64) -> Option<&'static str> {
+    match v as u8 {
+        2 => Some("unused"),
+        1 => Some("possibly_unused"),
+        _ => None,
+    }
+}
+
+fn unused(idx: &Index, symbols: bool, possible: bool) -> Result<Value, Fail> {
+    let db = |e: atlas_core::AtlasError| Fail::failed(e.to_string());
+    let loc: HashMap<NodeId, f64> = idx
+        .store
+        .metrics(MetricKey::Loc)
+        .map_err(db)?
+        .into_iter()
+        .collect();
+    let mut files: Vec<(Vec<u8>, &str, u64)> = Vec::new();
+    let mut syms: Vec<(Vec<u8>, String, u32, &str)> = Vec::new();
+    for (id, v) in idx.store.metrics(MetricKey::Unused).map_err(db)? {
+        let Some(l) = level(v) else { continue };
+        if l == "possibly_unused" && !possible {
+            continue;
+        }
+        let Some(n) = idx.store.node(id).map_err(db)? else {
+            continue;
+        };
+        match n.kind {
+            NodeKind::File => files.push((
+                n.path.as_bytes().to_vec(),
+                l,
+                loc.get(&id).copied().unwrap_or(0.0) as u64,
+            )),
+            NodeKind::Symbol if symbols => {
+                syms.push((n.path.as_bytes().to_vec(), n.name, n.start_line, l));
+            }
+            _ => {}
+        }
+    }
+    files.sort();
+    syms.sort();
+    Ok(json!({
+        "provisional": true,
+        "note": PROVISIONAL_NOTE,
+        "files": files
+            .iter()
+            .map(|(p, l, n)| json!({ "path": text(p), "level": l, "lines": n }))
+            .collect::<Vec<_>>(),
+        "symbols": syms
+            .iter()
+            .map(|(p, name, line, l)| json!({
+                "path": text(p), "name": name, "line": line, "level": l
+            }))
+            .collect::<Vec<_>>(),
+    }))
+}
+
+fn landmarks(idx: &Index) -> Result<Value, Fail> {
+    let db = |e: atlas_core::AtlasError| Fail::failed(e.to_string());
+    let reach: HashMap<NodeId, f64> = idx
+        .store
+        .metrics(MetricKey::Reach)
+        .map_err(db)?
+        .into_iter()
+        .collect();
+    let mut out = Vec::new();
+    for id in measure::stored_landmarks(&idx.store).map_err(db)? {
+        if let Some(n) = idx.store.node(id).map_err(db)? {
+            out.push(json!({
+                "path": text(n.path.as_bytes()),
+                "reach": reach.get(&id).copied().unwrap_or(0.0) as u64,
+            }));
+        }
+    }
+    Ok(json!({ "landmarks": out }))
+}

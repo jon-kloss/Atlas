@@ -1,0 +1,270 @@
+//! `atlas query` end to end against a temporary repository and cache.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+fn atlas() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_atlas"))
+}
+
+struct Env {
+    _tmp: tempfile::TempDir,
+    repo: PathBuf,
+    cache: PathBuf,
+}
+
+fn env() -> Env {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    let w = |p: &str, s: &str| fs::write(repo.join(p), s).unwrap();
+    w(
+        "Cargo.toml",
+        "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
+    );
+    w(
+        "src/lib.rs",
+        "mod a;\nmod b;\nmod c;\npub fn top() { a::alpha(); b::beta(); c::gamma(); }\n",
+    );
+    w("src/a.rs", "pub fn alpha() { crate::b::beta(); }\n");
+    w("src/b.rs", "pub fn beta() { crate::c::gamma(); }\n");
+    w("src/c.rs", "pub fn gamma() { crate::b::beta(); }\n");
+    w("lone.py", "def _quiet():\n    pass\n");
+    let cache = tmp.path().join("cache");
+    Env {
+        _tmp: tmp,
+        repo,
+        cache,
+    }
+}
+
+fn index(e: &Env, links: bool) {
+    let mut c = atlas();
+    c.arg("index")
+        .arg(&e.repo)
+        .arg("--cache-dir")
+        .arg(&e.cache)
+        .arg("--quiet");
+    if links {
+        c.arg("--links");
+    }
+    let out = c.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn query(e: &Env, args: &[&str]) -> Output {
+    let mut c = atlas();
+    c.arg("query").args(args).arg("--cache-dir").arg(&e.cache);
+    // The folder is the last positional; flags may follow it.
+    c.output().unwrap()
+}
+
+fn q(e: &Env, tool: &str, args: &[&str]) -> Value {
+    let repo = e.repo.to_str().unwrap();
+    let mut all = vec![tool];
+    all.extend_from_slice(args);
+    all.push(repo);
+    let out = query(e, &all);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{tool}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    serde_json::from_str(text.trim_end()).expect("one JSON object")
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn blast_radius_answers_at_file_grain() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "blast-radius", &["src/b.rs"]);
+    assert_eq!(v["target"], "src/b.rs");
+    assert_eq!(v["grain"], "file");
+    assert_eq!(v["depth"], 2);
+    let files: Vec<(String, u64)> = v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["path"].as_str().unwrap().into(),
+                f["depth"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    // a, c and lib depend on b directly.
+    assert_eq!(
+        files,
+        [
+            ("src/a.rs".to_string(), 1),
+            ("src/c.rs".to_string(), 1),
+            ("src/lib.rs".to_string(), 1)
+        ]
+    );
+    assert_eq!(v["count"], 3);
+    assert_eq!(v["per_district"][0]["count"], 3);
+    // Identical across runs.
+    assert_eq!(v, q(&e, "blast-radius", &["src/b.rs"]));
+    // A symbol answers for its file and says so; a folder stands for its files.
+    let s = q(&e, "blast-radius", &["src/b.rs#beta", "--depth", "1"]);
+    assert_eq!(s["symbol"], "beta");
+    assert_eq!(s["grain"], "file");
+    assert_eq!(s["count"], 3);
+    let d = q(&e, "blast-radius", &["src"]);
+    assert_eq!(d["count"], 0, "everything under src is inside the target");
+}
+
+#[test]
+fn path_tries_both_directions() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "path", &["src/a.rs", "src/c.rs"]);
+    assert_eq!(v["direction"], "from_to");
+    let p: Vec<Vec<String>> = v["paths"].as_array().unwrap().iter().map(strings).collect();
+    assert_eq!(p, [["src/a.rs", "src/b.rs", "src/c.rs"]]);
+    let back = q(&e, "path", &["src/lib.rs", "src/a.rs"]);
+    assert_eq!(back["direction"], "from_to");
+    let rev = q(&e, "path", &["src/a.rs", "src/lib.rs"]);
+    assert_eq!(rev["direction"], "to_from");
+    let none = q(&e, "path", &["lone.py", "src/a.rs"]);
+    assert_eq!(none["direction"], "none");
+    assert_eq!(none["paths"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn cycles_lists_the_cycle() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "cycles", &[]);
+    let c = &v["cycles"].as_array().unwrap();
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0]["size"], 2);
+    assert_eq!(strings(&c[0]["members"]), ["src/b.rs", "src/c.rs"]);
+    assert_eq!(
+        strings(&c[0]["loop"]),
+        ["src/b.rs", "src/c.rs"],
+        "each depends on the next"
+    );
+    assert_eq!(v, q(&e, "cycles", &[]));
+    assert_eq!(
+        q(&e, "cycles", &["--modules"])["cycles"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn unused_is_provisional_and_sorted() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "unused", &[]);
+    assert_eq!(v["provisional"], true);
+    assert!(v["note"].as_str().unwrap().contains("Provisional"));
+    assert_eq!(v["files"][0]["path"], "lone.py");
+    assert_eq!(v["files"][0]["level"], "unused");
+    assert_eq!(v["files"][0]["lines"], 2);
+    assert_eq!(v["symbols"].as_array().unwrap().len(), 0, "not asked for");
+    let s = q(&e, "unused", &["--symbols", "--include-possible"]);
+    let names: Vec<&str> = s["symbols"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["_quiet"]);
+    assert_eq!(s["symbols"][0]["line"], 1);
+    assert_eq!(s, q(&e, "unused", &["--symbols", "--include-possible"]));
+}
+
+#[test]
+fn landmarks_lists_files_by_reach() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "landmarks", &[]);
+    let l = v["landmarks"].as_array().unwrap();
+    assert!(l.len() <= 10 && !l.is_empty());
+    // b and c are reached through each other and by lib and a.
+    assert_eq!(l[0]["reach"], 3);
+    assert_eq!(l[0]["path"], "src/b.rs");
+    assert_eq!(l[1]["path"], "src/c.rs");
+}
+
+#[test]
+fn a_missing_index_or_missing_links_exits_one() {
+    let e = env();
+    let repo = e.repo.to_str().unwrap();
+    for tool in ["landmarks", "cycles", "unused"] {
+        let out = query(&e, &[tool, repo]);
+        assert_eq!(out.status.code(), Some(1), "{tool}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("no index"), "{err}");
+        assert!(out.stdout.is_empty());
+    }
+    index(&e, false);
+    let out = query(&e, &["landmarks", repo]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no links"));
+    let out = query(&e, &["blast-radius", "src/a.rs", repo]);
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn bad_targets_exit_two() {
+    let e = env();
+    index(&e, true);
+    let repo = e.repo.to_str().unwrap();
+    for args in [
+        vec!["blast-radius", "src/nope.rs", repo],
+        vec!["blast-radius", "src/a.rs#nosuch", repo],
+        vec!["blast-radius", "../outside", repo],
+        vec!["blast-radius", "/etc/passwd", repo],
+        vec!["path", "src/a.rs", "nope", repo],
+        vec!["landmarks", "/no/such/folder"],
+    ] {
+        let out = query(&e, &args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"));
+    }
+}
+
+#[test]
+fn index_prints_the_measure_line_and_json() {
+    let e = env();
+    let out = atlas()
+        .args(["index", "--links", "--json", "--cache-dir"])
+        .arg(&e.cache)
+        .arg(&e.repo)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["links"]["measure"]["cycles"], 1);
+    assert_eq!(v["links"]["measure"]["unused_files"], 1);
+    let text = atlas()
+        .args(["index", "--links", "--cache-dir"])
+        .arg(&e.cache)
+        .arg(&e.repo)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&text.stdout).contains("measure:     1 cycles"));
+}

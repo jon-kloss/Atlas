@@ -21,6 +21,8 @@ pub enum Command {
     Index(IndexArgs),
     /// Report what Atlas can see on this machine
     Doctor(DoctorArgs),
+    /// Ask an indexed repository: blast radius, paths, cycles, unused code
+    Query(crate::query::QueryArgs),
 }
 
 #[derive(clap::Args, Debug)]

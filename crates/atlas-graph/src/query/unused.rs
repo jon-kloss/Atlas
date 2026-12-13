@@ -1,0 +1,371 @@
+//! Unused code (SDD 6.5, open question Q14).
+//!
+//! SDD 6.5 exempts entry points and things named by an adapter; both arrive
+//! in M3, so the result is **provisional**. Until then these stand-ins
+//! apply, and every caller prints the result as provisional.
+//!
+//! **Files.** A live source file (file kind `Source`) is *unused* when no
+//! other file has a dependency edge into it at `Likely` or better, and
+//! *possibly unused* when only `Possible` edges point at it. Exempt:
+//! test, generated, vendored, minified and unparsed files; files flagged
+//! `ENTRY_POINT`; files with an exported symbol (SDD 5.2 public surface; the
+//! caller says which); and files by entry-point name: `lib.rs`, `main.rs`,
+//! `build.rs`, anything under `src/bin/`, `__init__.py` and `__main__.py`.
+//! Package `exports` and `main` targets need the manifests and are not read
+//! here.
+//!
+//! **Symbols** ([`Store::unused_symbols`], SQL over `edge` and `node`). A
+//! symbol is unused when no *other* node has a dependency edge into it at
+//! `Likely` or better, possibly unused when only `Possible` ones do. A call
+//! from a sibling in the same file counts; a self edge does not. Exempt:
+//! exported and test symbols, entry points, symbols in test, generated or
+//! vendored files, symbols named `main`, dunder names (`__init__`), and
+//! methods whose enclosing symbol is on either end of an `Inherits` edge
+//! (overrides and implementations are called through the base).
+
+use std::collections::HashSet;
+
+use atlas_core::{Confidence, EdgeKind, FileKind, NodeFlags, NodeId, NodeKind, Result, SymbolKind};
+
+use crate::db_err;
+use crate::memory::{Graph, Ix};
+use crate::store::Store;
+use crate::write::WriteTx;
+
+/// How sure Atlas is that code is dead. The value is what the `Unused`
+/// metric stores; a node with no value is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UnusedLevel {
+    /// Only `Possible` edges point at it.
+    PossiblyUnused = 1,
+    /// Nothing points at it.
+    Unused = 2,
+}
+
+impl UnusedLevel {
+    /// The metric value.
+    pub fn value(self) -> f64 {
+        f64::from(self as u8)
+    }
+}
+
+/// Flags that take a file or symbol out of the question.
+const EXEMPT: NodeFlags = NodeFlags(
+    NodeFlags::TEST.0
+        | NodeFlags::GENERATED.0
+        | NodeFlags::VENDORED.0
+        | NodeFlags::MINIFIED.0
+        | NodeFlags::NOT_PARSED.0
+        | NodeFlags::ENTRY_POINT.0,
+);
+
+/// Whether the file at `path` is an entry point by its name (the M2
+/// stand-in for SDD 6.5's entry points).
+pub fn is_entry_path(path: &[u8]) -> bool {
+    let name = path.rsplit(|&b| b == b'/').next().unwrap_or(path);
+    if matches!(
+        name,
+        b"lib.rs" | b"main.rs" | b"build.rs" | b"__init__.py" | b"__main__.py"
+    ) {
+        return true;
+    }
+    path.starts_with(b"src/bin/") || path.windows(9).any(|w| w == b"/src/bin/")
+}
+
+/// The files that look unused, by ascending index. `exported(f)` says
+/// whether file `f` holds an exported symbol (exempt). Edges come from the
+/// in-memory graph, which joins file ends: an edge from a symbol of file
+/// `A` to file `B` is an edge `A -> B`.
+pub fn unused_files(g: &Graph, exported: impl Fn(Ix) -> bool) -> Vec<(Ix, UnusedLevel)> {
+    let mut out = Vec::new();
+    for n in 0..g.structure_len() as Ix {
+        if !g.is_live(n) || g.kind(n) != NodeKind::File {
+            continue;
+        }
+        if g.subkind(n).file_kind(NodeKind::File) != Some(FileKind::Source)
+            || g.flags(n).bits() & EXEMPT.bits() != 0
+            || is_entry_path(g.path(n))
+            || exported(n)
+        {
+            continue;
+        }
+        let mut level = Some(UnusedLevel::Unused);
+        for i in g.inc.row(n) {
+            let src = g.inc.target[i];
+            let kind = g.inc.kind[i];
+            if src == n || !g.is_live(src) || !kind.is_dependency() {
+                continue;
+            }
+            if g.inc.confidence[i] >= Confidence::Likely {
+                level = None;
+                break;
+            }
+            level = Some(UnusedLevel::PossiblyUnused);
+        }
+        if let Some(l) = level {
+            out.push((n, l));
+        }
+    }
+    out
+}
+
+impl Store {
+    /// The files that own at least one exported symbol.
+    pub fn files_with_exported_symbols(&self) -> Result<HashSet<NodeId>> {
+        let mut st = self
+            .conn
+            .prepare(&format!(
+                "SELECT DISTINCT file FROM node WHERE kind = {} AND flags & {} != 0 \
+                 AND file IS NOT NULL",
+                NodeKind::Symbol.value(),
+                NodeFlags::EXPORTED.bits()
+            ))
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([], |r| r.get::<_, i64>(0).map(NodeId::from_i64))
+            .map_err(db_err)?;
+        rows.map(|r| r.map_err(db_err)).collect()
+    }
+
+    /// The symbols that look unused (rules in the module docs), by id as
+    /// signed integers.
+    pub fn unused_symbols(&self) -> Result<Vec<(NodeId, UnusedLevel)>> {
+        let dep: Vec<String> = EdgeKind::ALL
+            .into_iter()
+            .filter(|k| k.is_dependency())
+            .map(|k| k.value().to_string())
+            .collect();
+        let sql = format!(
+            "SELECT n.id, MAX(CASE WHEN e.src IS NULL THEN 0 \
+                                  WHEN e.confidence >= {likely} THEN 2 ELSE 1 END) AS best \
+             FROM node n \
+             JOIN node f ON f.id = n.file \
+             LEFT JOIN edge e ON e.dst = n.id AND e.src != n.id AND e.kind IN ({kinds}) \
+             WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
+               AND n.name NOT IN ('main') \
+               AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\') \
+               AND NOT (n.subkind = {method} AND EXISTS ( \
+                    SELECT 1 FROM edge i WHERE i.kind = {inherits} \
+                      AND (i.src = n.parent OR i.dst = n.parent))) \
+             GROUP BY n.id HAVING best < 2 ORDER BY n.id",
+            likely = Confidence::Likely.value(),
+            kinds = dep.join(","),
+            symbol = NodeKind::Symbol.value(),
+            exempt = (NodeFlags::EXPORTED.bits()
+                | NodeFlags::TEST.bits()
+                | NodeFlags::ENTRY_POINT.bits()),
+            exempt_file =
+                (NodeFlags::TEST.bits() | NodeFlags::GENERATED.bits() | NodeFlags::VENDORED.bits()),
+            method = u16::from(SymbolKind::Method.value()),
+            inherits = EdgeKind::Inherits.value(),
+        );
+        let mut st = self.conn.prepare(&sql).map_err(db_err)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok((NodeId::from_i64(r.get(0)?), r.get::<_, i64>(1)?))
+            })
+            .map_err(db_err)?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (id, best) = r.map_err(db_err)?;
+            let level = if best == 0 {
+                UnusedLevel::Unused
+            } else {
+                UnusedLevel::PossiblyUnused
+            };
+            out.push((id, level));
+        }
+        Ok(out)
+    }
+}
+
+impl WriteTx<'_> {
+    /// Delete every row of the metrics in `keys`, for every node.
+    pub fn delete_metric_keys(&mut self, keys: &[atlas_core::MetricKey]) -> Result<()> {
+        let mut st = self
+            .tx
+            .prepare_cached("DELETE FROM metric WHERE key = ?1")
+            .map_err(db_err)?;
+        for k in keys {
+            st.execute([k.value()]).map_err(db_err)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use atlas_core::{Confidence::*, EdgeKind::*, FileKind, Lang, NodeKind::*, RepoPath, Subkind};
+
+    use super::*;
+    use crate::query::hand::build;
+    use crate::write::{EdgeRow, NodeRow};
+
+    #[test]
+    fn path_rules() {
+        for p in [
+            "src/lib.rs",
+            "main.rs",
+            "a/__init__.py",
+            "x/src/bin/t.rs",
+            "src/bin/t.rs",
+        ] {
+            assert!(is_entry_path(p.as_bytes()), "{p}");
+        }
+        assert!(!is_entry_path(b"src/binary.rs") && !is_entry_path(b"src/util.rs"));
+    }
+
+    #[test]
+    fn files_unused_possible_and_used() {
+        // 0 module; 1 used (Likely from 4); 2 unused; 3 possibly (Possible
+        // from 4); 4 caller (nobody calls it: unused too); 5 only a self
+        // edge; 6 only a Tests edge.
+        let nodes = [
+            (Module, None),
+            (File, Some(0)),
+            (File, Some(0)),
+            (File, Some(0)),
+            (File, Some(0)),
+            (File, Some(0)),
+            (File, Some(0)),
+        ];
+        let edges = [
+            (4, 1, Calls, Likely),
+            (4, 3, Calls, Possible),
+            (5, 5, Calls, Exact),
+            (4, 6, Tests, Exact),
+        ];
+        let (g, ix) = build(&nodes, &edges);
+        let got: Vec<(Ix, UnusedLevel)> = unused_files(&g, |_| false);
+        let want = |l: usize, lv| (ix[l], lv);
+        let mut expect = vec![
+            want(2, UnusedLevel::Unused),
+            want(3, UnusedLevel::PossiblyUnused),
+            want(4, UnusedLevel::Unused),
+            want(5, UnusedLevel::Unused),
+            want(6, UnusedLevel::Unused),
+        ];
+        expect.sort();
+        assert_eq!(got, expect);
+    }
+
+    #[test]
+    fn files_exemptions() {
+        let nodes = [
+            (Module, None),
+            (File, Some(0)),
+            (File, Some(0)),
+            (File, Some(0)),
+        ];
+        let (mut g, ix) = build(&nodes, &[]);
+        // 1 exported, 2 test, 3 config file.
+        g.s.flags[ix[2] as usize] = NodeFlags::TEST;
+        g.s.subkind[ix[3] as usize] = Subkind(FileKind::Config.value().into());
+        let got = unused_files(&g, |f| f == ix[1]);
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    fn row(id: u64, kind: atlas_core::NodeKind, sub: u16, name: &str, flags: NodeFlags) -> NodeRow {
+        NodeRow {
+            id: NodeId(id),
+            parent: None,
+            kind,
+            subkind: Subkind(sub),
+            name: name.into(),
+            path: RepoPath::try_from("f.rs").unwrap(),
+            file: if kind == Symbol {
+                Some(NodeId(1))
+            } else {
+                None
+            },
+            start_line: 1,
+            end_line: 1,
+            lang: Lang::Other,
+            flags,
+            content_hash: None,
+        }
+    }
+
+    fn edge(src: u64, dst: u64, kind: EdgeKind, confidence: Confidence) -> EdgeRow {
+        EdgeRow {
+            src: NodeId(src),
+            dst: NodeId(dst),
+            kind,
+            confidence,
+            count: 1,
+        }
+    }
+
+    #[test]
+    fn symbol_rules() {
+        let f = SymbolKind::Function.value() as u16;
+        let m = SymbolKind::Method.value() as u16;
+        let c = SymbolKind::Class.value() as u16;
+        let none = NodeFlags::EMPTY;
+        let mut store = Store::in_memory().unwrap();
+        let file = row(1, File, 0, "f.rs", none);
+        let mut nodes = vec![file];
+        // 10 private, no callers: unused. 11 only Possible callers.
+        // 12 called Likely. 13 exported. 14 test. 15 `main`. 16 `__init__`.
+        // 17 only a self edge. 18 called by a sibling in the same file
+        // through a Resolved edge. 19 caller of 18 (unused).
+        for (id, name, fl) in [
+            (10, "a", none),
+            (11, "b", none),
+            (12, "c", none),
+            (13, "d", NodeFlags::EXPORTED),
+            (14, "e", NodeFlags::TEST),
+            (15, "main", none),
+            (16, "__init__", none),
+            (17, "g", none),
+            (18, "h", none),
+            (19, "i", none),
+        ] {
+            nodes.push(row(id, Symbol, f, name, fl));
+        }
+        // 20 class with an Inherits edge; 21 its method (exempt); 22 a class
+        // without one; 23 its method (unused); 24 inherits' target class.
+        nodes.push(row(20, Symbol, c, "K", NodeFlags::EXPORTED));
+        let mut m21 = row(21, Symbol, m, "K::run", none);
+        m21.parent = Some(NodeId(20));
+        nodes.push(m21);
+        nodes.push(row(22, Symbol, c, "L", NodeFlags::EXPORTED));
+        let mut m23 = row(23, Symbol, m, "L::run", none);
+        m23.parent = Some(NodeId(22));
+        nodes.push(m23);
+        nodes.push(row(24, Symbol, c, "Base", NodeFlags::EXPORTED));
+        // A symbol in a test file is exempt.
+        nodes.push(row(2, File, 1, "t.rs", NodeFlags::TEST));
+        let mut s30 = row(30, Symbol, f, "in_test_file", none);
+        s30.file = Some(NodeId(2));
+        nodes.push(s30);
+        store.write(|w| w.upsert_nodes(&nodes)).unwrap();
+        store
+            .write(|w| {
+                w.upsert_edges(&[
+                    edge(1, 11, Calls, Possible),
+                    edge(1, 12, Calls, Likely),
+                    edge(17, 17, Calls, Exact),
+                    edge(19, 18, Calls, Resolved),
+                    edge(20, 24, Inherits, Resolved),
+                    edge(1, 10, Tests, Exact),
+                ])
+            })
+            .unwrap();
+        let got: Vec<(u64, UnusedLevel)> = store
+            .unused_symbols()
+            .unwrap()
+            .into_iter()
+            .map(|(i, l)| (i.0, l))
+            .collect();
+        let mut want = vec![
+            (10, UnusedLevel::Unused),
+            (11, UnusedLevel::PossiblyUnused),
+            (17, UnusedLevel::Unused),
+            (19, UnusedLevel::Unused),
+            (23, UnusedLevel::Unused),
+        ];
+        want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
+        assert_eq!(got, want);
+    }
+}

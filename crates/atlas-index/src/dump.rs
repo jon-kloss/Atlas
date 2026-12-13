@@ -69,7 +69,11 @@ pub fn dump_graph(store: &Store, out: &mut dyn Write) -> Result<()> {
         .map_err(|e| AtlasError::Store(e.to_string()))?;
     meta.sort();
     for (k, v) in meta {
-        if k == meta_key::ROOT || k == meta_key::ATLAS_VERSION {
+        if k == meta_key::ROOT
+            || k == meta_key::ATLAS_VERSION
+            || k == crate::measure::LINKS_VERSION
+            || k == crate::measure::MEASURED_FOR
+        {
             continue;
         }
         writeln!(out, "meta {k} {}", quoted(v.as_bytes())).map_err(io)?;
