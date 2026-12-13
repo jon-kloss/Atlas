@@ -11,6 +11,7 @@ import { api } from "../api/client";
 import { InputSurface } from "../input/InputSurface";
 import { setLayout } from "../state/store";
 import { useLayoutState } from "../state/selectors";
+import { Inspector } from "../inspector/Inspector";
 import { HoverCard } from "./HoverCard";
 import { InspectorFrame } from "./InspectorFrame";
 import { Minimap } from "./minimap/Minimap";
@@ -87,7 +88,9 @@ export function Layout() {
           collapsed={inspectorCollapsed}
           onWidth={(px) => setLayout({ inspectorWidth: px })}
           onCollapsed={(collapsed) => setLayout({ inspectorCollapsed: collapsed })}
-        />
+        >
+          <Inspector />
+        </InspectorFrame>
         <StatusRegion />
       </div>
       {/* What is under the pointer (#131); takes no pointer events. */}

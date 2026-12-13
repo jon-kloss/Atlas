@@ -11,6 +11,7 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { ApiProbe } from "./ApiProbe";
 import { InputSurface } from "./input/InputSurface";
+import { Inspector as InspectorContent } from "./inspector/Inspector";
 import { HoverLine } from "./regions/HoverCard";
 import { Layout } from "./regions/Layout";
 import { Minimap } from "./regions/minimap/Minimap";
@@ -70,11 +71,7 @@ function Inspector({ config }: { config: ShellConfig }) {
           </button>
         </div>
       )}
-      <h2>Inspector</h2>
-      <p>Docked layout: this panel is opaque and sits beside the map.</p>
-      <p className="quiet">
-        Drag, scroll, right-drag and the arrow keys over the map move the camera.
-      </p>
+      <InspectorContent />
       <p className="quiet">Layout reason: {reasonText(config)}</p>
       {/* Bottom of the right column (#134); the compass is part of it. */}
       <div className="inspector-minimap">

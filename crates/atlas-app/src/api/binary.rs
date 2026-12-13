@@ -38,6 +38,7 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "highlight_file",
     "highlight_text",
     "list_parse_problems",
+    "list_symbols",
     "read_file",
     "open_file",
     "save_file",
@@ -48,6 +49,7 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "highlight_file",
     "highlight_text",
     "list_parse_problems",
+    "list_symbols",
     "read_file",
     "open_file",
     "save_file",
@@ -144,6 +146,21 @@ pub trait NodePaths: Send + Sync {
     /// index is ready.
     fn parse_problems(&self) -> Vec<(atlas_core::NodeId, String)> {
         Vec::new()
+    }
+    /// The overview of a file or symbol (#138); `notFound` until an index is
+    /// ready.
+    fn overview(
+        &self,
+        _node: atlas_core::NodeId,
+    ) -> Result<atlas_api::overview::Overview, ApiError> {
+        Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
+    }
+    /// All symbols of a file in source order (#138).
+    fn list_symbols(
+        &self,
+        _file: atlas_core::NodeId,
+    ) -> Result<Vec<atlas_api::overview::SymbolRow>, ApiError> {
+        Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
     }
 }
 
@@ -309,6 +326,45 @@ pub async fn list_parse_problems<R: Runtime>(
     Ok(Response::new(bytes))
 }
 
+/// The symbols of a file as a `nodeList` frame (#138): `flags` holds the
+/// depth in its low four bits and the kind of symbol in its high four
+/// (`atlas_api::overview::pack_symbol_flags`), `value` the start line.
+fn symbols_frame(rows: &[atlas_api::overview::SymbolRow]) -> Result<Vec<u8>, ApiError> {
+    let out: Vec<NodeRow> = rows
+        .iter()
+        .map(|r| {
+            Ok(NodeRow {
+                id: r.id.parse()?.0,
+                kind: atlas_api::NodeKind::Symbol,
+                flags: atlas_api::overview::pack_symbol_flags(r.depth, &r.subkind),
+                value: r.start_line as f32,
+                name: r.name.clone(),
+            })
+        })
+        .collect::<Result<_, ApiError>>()?;
+    let meta = NodeListMeta {
+        total: u32::try_from(rows.len()).unwrap_or(u32::MAX),
+        value_unit: "line".into(),
+    };
+    encode_node_list(&meta, &out).map_err(internal)
+}
+
+/// Answers with a `nodeList` frame of every symbol of the file `file`, in
+/// source order.
+#[tauri::command]
+pub async fn list_symbols<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    file: NodeId,
+) -> Result<Response, ApiError> {
+    let id = file.parse()?;
+    let paths = node_paths(&app)?;
+    let bytes =
+        tauri::async_runtime::spawn_blocking(move || symbols_frame(&paths.list_symbols(id)?))
+            .await
+            .map_err(internal)??;
+    Ok(Response::new(bytes))
+}
+
 /// The handler for [`BINARY_COMMANDS`].
 #[cfg(debug_assertions)]
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
@@ -319,6 +375,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         highlight_file,
         highlight_text,
         list_parse_problems,
+        list_symbols,
         super::files::read_file,
         super::files::open_file,
         super::files::save_file
@@ -332,6 +389,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         highlight_file,
         highlight_text,
         list_parse_problems,
+        list_symbols,
         super::files::read_file,
         super::files::open_file,
         super::files::save_file
@@ -356,6 +414,39 @@ mod tests {
         assert_eq!(rows[1].flags, 1);
         let (meta, rows) = decode_node_list(&parse_problems_frame(&[]).unwrap()).unwrap();
         assert_eq!((meta.total, rows.len()), (0, 0));
+    }
+
+    #[test]
+    fn symbols_frame_packs_depth_kind_and_line() {
+        use atlas_api::overview::SymbolRow;
+        let rows = vec![
+            SymbolRow {
+                id: NodeId::from(atlas_core::NodeId(1 << 60)),
+                name: "Counter".into(),
+                subkind: "struct".into(),
+                start_line: 1,
+                end_line: 3,
+                depth: 0,
+            },
+            SymbolRow {
+                id: NodeId::from(atlas_core::NodeId(7)),
+                name: "bump".into(),
+                subkind: "method".into(),
+                start_line: 6,
+                end_line: 12,
+                depth: 1,
+            },
+        ];
+        let (meta, out) = decode_node_list(&symbols_frame(&rows).unwrap()).unwrap();
+        assert_eq!(meta.total, 2);
+        assert_eq!(
+            (out[0].id, out[0].flags, out[0].value),
+            (1 << 60, 3 << 4, 1.0)
+        );
+        assert_eq!(
+            (out[1].name.as_str(), out[1].flags, out[1].value),
+            ("bump", 1 | (1 << 4), 6.0)
+        );
     }
 
     fn hl(p: &std::path::Path, cancel: &AtomicUsize) -> Result<Vec<u8>, ApiError> {
