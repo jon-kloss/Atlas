@@ -191,25 +191,32 @@ pub fn has_relationships(index: &ScipIndex) -> bool {
 
 /// The edges a covered file stores: the resolver's edges of kinds SCIP does
 /// not express, and the SCIP edges. `Imports`, `Calls` and `UsesType` of the
-/// resolver are dropped; so is `Inherits` when `scip_inherits` (the index has
-/// relationships). Edges and sites are ordered as [`FileEdges`] documents.
-pub fn merge_file_edges(resolver: FileEdges, scip: FileEdges, scip_inherits: bool) -> FileEdges {
-    let keep = |k: EdgeKind| match k {
+/// resolver are dropped; a resolver `Inherits` edge is dropped only where
+/// SCIP gave an `Inherits` edge from the same source. Edges and sites are
+/// ordered as [`FileEdges`] documents.
+pub fn merge_file_edges(resolver: FileEdges, scip: FileEdges) -> FileEdges {
+    let covered: std::collections::HashSet<NodeId> = scip
+        .edges
+        .iter()
+        .filter(|e| e.kind == EdgeKind::Inherits)
+        .map(|e| e.src)
+        .collect();
+    let keep = |k: EdgeKind, src: NodeId| match k {
         EdgeKind::Imports | EdgeKind::Calls | EdgeKind::UsesType => false,
-        EdgeKind::Inherits => !scip_inherits,
+        EdgeKind::Inherits => !covered.contains(&src),
         _ => true,
     };
     let mut edges: Vec<EdgeOut> = resolver
         .edges
         .into_iter()
-        .filter(|e| keep(e.kind))
+        .filter(|e| keep(e.kind, e.src))
         .chain(scip.edges)
         .collect();
     edges.sort_unstable_by_key(|e| (e.src.as_i64(), e.dst.as_i64(), e.kind.value()));
     let mut sites: Vec<SiteOut> = resolver
         .sites
         .into_iter()
-        .filter(|s| keep(s.kind))
+        .filter(|s| keep(s.kind, s.src))
         .chain(scip.sites)
         .collect();
     sites.sort_unstable_by_key(|s| (s.line, s.src.as_i64(), s.dst.as_i64(), s.kind.value()));

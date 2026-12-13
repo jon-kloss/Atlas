@@ -74,7 +74,6 @@ pub struct CoverFile<'a> {
 /// summary.
 pub struct Plan {
     pub by_file: Vec<Option<ScipFile>>,
-    pub inherits: bool,
     pub summary: ScipSummary,
 }
 
@@ -157,12 +156,12 @@ pub fn plan(
                 if *blake3::hash(&bytes).as_bytes() != hash {
                     return Some((fi, Verdict::Stale));
                 }
-                let fresh = match d.text_hash {
-                    Some(t) => t == hash,
-                    None => check_doc_names(index, di, &bytes)
+                // The indexer's stored text can differ in line endings from the
+                // checkout; then the names on their lines decide.
+                let fresh = d.text_hash == Some(hash)
+                    || check_doc_names(index, di, &bytes)
                         .rate()
-                        .is_none_or(|r| r >= MIN_DOC_NAMES),
-                };
+                        .is_none_or(|r| r >= MIN_DOC_NAMES);
                 if !fresh {
                     return Some((fi, Verdict::Stale));
                 }
@@ -193,8 +192,7 @@ pub fn plan(
     // Files whose document is not used are left out of the mapping, so no
     // symbol defined there maps to a node by a stale line.
     let used: std::collections::HashSet<usize> = ok.iter().map(|&(_, f)| f).collect();
-    for (di, d) in index.docs.iter().enumerate() {
-        let _ = di;
+    for d in &index.docs {
         if let Some(&fi) = by_path.get(d.path.as_str())
             && !used.contains(&fi)
         {
@@ -242,7 +240,6 @@ pub fn plan(
     s.import_ms = started.elapsed().as_secs_f64() * 1e3;
     Ok(Plan {
         by_file,
-        inherits: s.inherits_from_index,
         summary: s,
     })
 }

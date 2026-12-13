@@ -544,6 +544,7 @@ pub fn clear_links(store: &mut Store) -> Result<u64> {
     owned.sort_unstable();
     owned.dedup();
     drop_rows_of(store, &owned)?;
+    delete_scip_meta(store)?;
     Ok(owned.len() as u64)
 }
 
@@ -902,7 +903,7 @@ fn run(
                     if let Some(p) = &scip
                         && let Some(sf) = &p.by_file[idx]
                     {
-                        fe = merge_file_edges(fe, sf.edges.clone(), p.inherits);
+                        fe = merge_file_edges(fe, sf.edges.clone());
                     }
                     let (edges, sites, st) = rows_of(fe);
                     out.edges = edges;
@@ -1036,16 +1037,21 @@ fn set_scip_meta(store: &mut Store, s: Option<&ScipSummary>) -> Result<()> {
             }
             Ok(())
         }),
-        None => {
-            for k in keys {
-                store
-                    .raw_connection()
-                    .execute("DELETE FROM meta WHERE key = ?1", [k])
-                    .map_err(db)?;
-            }
-            Ok(())
-        }
+        None => delete_scip_meta(store),
     }
+}
+
+/// Removes the record of an imported SCIP index.
+fn delete_scip_meta(store: &Store) -> Result<()> {
+    use scip_import::meta::{SCIP_BLAKE3, SCIP_DOCUMENTS, SCIP_TOOL};
+    store
+        .raw_connection()
+        .execute(
+            "DELETE FROM meta WHERE key IN (?1, ?2, ?3)",
+            [SCIP_BLAKE3, SCIP_TOOL, SCIP_DOCUMENTS],
+        )
+        .map_err(db)?;
+    Ok(())
 }
 
 /// What pass 1 keeps of a file's references for the whole run: every

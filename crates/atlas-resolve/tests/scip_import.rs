@@ -217,8 +217,8 @@ fn merging_drops_resolver_edges_of_the_kinds_scip_gave() {
             (10, 21, EdgeKind::UsesType, Confidence::Exact, 2),
         ],
     );
-    // Without relationships the resolver keeps Inherits.
-    let m = merge_file_edges(resolver.clone(), scip.clone(), false);
+    // No SCIP Inherits from that source: the resolver keeps its own.
+    let m = merge_file_edges(resolver.clone(), scip.clone());
     let kinds: Vec<_> = m.edges.iter().map(|e| (e.kind, e.confidence)).collect();
     assert_eq!(
         kinds,
@@ -231,7 +231,21 @@ fn merging_drops_resolver_edges_of_the_kinds_scip_gave() {
     );
     assert_eq!(m.sites.len(), 4);
     assert!(m.sites.windows(2).all(|w| w[0].line <= w[1].line));
-    // With relationships the resolver's Inherits goes too.
-    let m = merge_file_edges(resolver, scip, true);
-    assert!(!m.edges.iter().any(|e| e.kind == EdgeKind::Inherits));
+    // SCIP gave an Inherits edge from the same source: the resolver's goes.
+    let mut scip = scip;
+    scip.edges.push(EdgeOut {
+        src: id(11),
+        dst: id(21),
+        kind: EdgeKind::Inherits,
+        confidence: Confidence::Exact,
+        count: 1,
+    });
+    let m = merge_file_edges(resolver, scip);
+    let inh: Vec<_> = m
+        .edges
+        .iter()
+        .filter(|e| e.kind == EdgeKind::Inherits)
+        .collect();
+    assert_eq!(inh.len(), 1);
+    assert_eq!(inh[0].confidence, Confidence::Exact);
 }
