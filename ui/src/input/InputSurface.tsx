@@ -1,7 +1,9 @@
 // The full-window input surface (SDD 18.8). It lies under the panels: a
 // panel takes its own pointer events, and everything that lands on the
 // surface goes to the renderer. Keys go too, but only while focus is on the
-// surface or on nothing (the page body), never inside a panel (#127).
+// surface or on nothing (the page body), never inside a panel (#127). The
+// surface is in the tab order first: Tab from it enters the map's keyboard
+// focus, then moves on to the panels, and Shift+Tab comes back (#132).
 
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -9,7 +11,10 @@ import { runBench } from "./bench.ts";
 import { now, timerStep } from "./clock.ts";
 import { Forwarder } from "./forwarder.ts";
 import { keyGoesToMap } from "./keyRule.ts";
-import { BUTTON_BACK, BUTTON_FORWARD } from "./message.ts";
+import { BUTTON_BACK, BUTTON_FORWARD, Key, keyOf } from "./message.ts";
+import { mapTakesTab, stopsDefault } from "./tabRule.ts";
+import { atlasStore } from "../state/store.ts";
+import { mapStrings } from "../strings.ts";
 import { inShell, openTransport, type InputConfig } from "./transport.ts";
 
 
@@ -24,13 +29,28 @@ export function stopSideNavigation(e: MouseEvent): void {
   if (e.button === BUTTON_BACK || e.button === BUTTON_FORWARD) e.preventDefault();
 }
 
-/** Wires the surface and the window to `fwd`; returns the undo. */
-function attach(el: HTMLElement, fwd: Forwarder): () => void {
+/** Whether a building has the keyboard focus on the map (#132). */
+function mapFocused(): boolean {
+  return (atlasStore.getState().mirror?.focus ?? null) !== null;
+}
+
+/**
+ * Wires the surface and the window to `fwd`; returns the undo. `focused`
+ * says whether a building has the map's keyboard focus.
+ */
+export function attach(
+  el: HTMLElement,
+  fwd: Pick<Forwarder, "pointer" | "wheel" | "key">,
+  focused: () => boolean = mapFocused,
+): () => void {
   // Every handler reads the clock first: that is the start of the measured
   // span (decision 0006).
+  // The map took the last key press and it was a Tab (#132).
+  let tabTaken = false;
   const down = (e: PointerEvent) => {
     const t = now();
     fwd.pointer(t, "pointerdown", e);
+    tabTaken = false;
     if (e.button === 1) e.preventDefault(); // no auto-scroll on middle click
     if (e.isTrusted) {
       try {
@@ -66,8 +86,24 @@ function attach(el: HTMLElement, fwd: Forwarder): () => void {
         others: [document.documentElement, document],
       })
     ) {
+      tabTaken = false;
       return;
     }
+    const k = keyOf(e);
+    if (k === Key.tab) {
+      // A Tab the map does not take is the browser's: focus moves on.
+      if (e.repeat || !mapTakesTab(e, focused(), tabTaken)) {
+        tabTaken = false;
+        return;
+      }
+      tabTaken = true;
+      // From the body, the surface takes DOM focus so the next Tab moves on
+      // from it to the first panel.
+      if (document.activeElement !== el) el.focus();
+    } else {
+      tabTaken = false;
+    }
+    if (stopsDefault(k, e)) e.preventDefault();
     held.add(e.code);
     fwd.key(t, "keydown", e);
   };
@@ -108,7 +144,14 @@ export function InputSurface() {
 
   useEffect(() => {
     const el = ref.current;
-    if (!el || !inShell()) return;
+    if (!el) return;
+    if (!inShell()) {
+      // The mock backend has no map: input goes nowhere, but the page keeps
+      // the shell's rules (the Tab rule, no history navigation), so a
+      // browser can check them.
+      const drop = { pointer: () => {}, wheel: () => {}, key: () => {} };
+      return attach(el, drop);
+    }
     let cancelled = false;
     let undo = () => {};
     (async () => {
@@ -151,7 +194,13 @@ export function InputSurface() {
 
   return (
     <>
-      <div ref={ref} className="input-surface" tabIndex={-1} aria-hidden="true" />
+      <div
+        ref={ref}
+        className="input-surface"
+        tabIndex={0}
+        role="application"
+        aria-label={mapStrings.surfaceLabel}
+      />
       {status && (
         <section className="panel bench-status" aria-live="polite">
           {status}

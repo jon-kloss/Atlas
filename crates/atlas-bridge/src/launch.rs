@@ -91,8 +91,8 @@ mod tests {
         fs::write(
             &script,
             format!(
-                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\n",
-                out.display()
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{o}.tmp' && mv '{o}.tmp' '{o}'\n",
+                o = out.display()
             ),
         )
         .unwrap();
@@ -109,13 +109,17 @@ mod tests {
         };
         SystemLauncher.launch(&launch).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
-        while !out.exists() || fs::read_to_string(&out).unwrap().is_empty() {
+        // The script writes a temporary file and renames it, so the output
+        // appears whole or not at all (a plain redirect shows partial lines).
+        while !out.exists() {
             assert!(Instant::now() < end, "script did not run");
             std::thread::sleep(Duration::from_millis(20));
         }
+        let received = fs::read_to_string(&out).unwrap();
         assert_eq!(
-            fs::read_to_string(&out).unwrap(),
-            format!("--x\n{hostile}\n")
+            received,
+            format!("--x\n{hostile}\n"),
+            "arguments received by the script: {received:?}"
         );
         assert!(!pwned.exists());
     }
