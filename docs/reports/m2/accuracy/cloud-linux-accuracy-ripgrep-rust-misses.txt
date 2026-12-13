@@ -1,0 +1,115 @@
+# Accuracy misses: ripgrep at 669cb4c755db20b26c3af3d923c042ae224c7496, edges at Resolved or better, first 40 of each
+# FP: Atlas edge not in the SCIP truth. FN: truth edge Atlas lacks (its Atlas confidence, if lower, in brackets).
+
+## rust imports: 9 false positives, 23 false negatives
+FP crates/core/flags/doc/version.rs:58  crates/core/flags/doc/version.rs -> crates/pcre2/src/lib.rs [resolved]
+FP crates/grep/src/lib.rs:15  crates/grep/src/lib.rs -> crates/cli/src/lib.rs [resolved]
+FP crates/grep/src/lib.rs:16  crates/grep/src/lib.rs -> crates/matcher/src/lib.rs [resolved]
+FP crates/grep/src/lib.rs:18  crates/grep/src/lib.rs -> crates/pcre2/src/lib.rs [resolved]
+FP crates/grep/src/lib.rs:19  crates/grep/src/lib.rs -> crates/printer/src/lib.rs [resolved]
+FP crates/grep/src/lib.rs:20  crates/grep/src/lib.rs -> crates/regex/src/lib.rs [resolved]
+FP crates/grep/src/lib.rs:21  crates/grep/src/lib.rs -> crates/searcher/src/lib.rs [resolved]
+FP crates/printer/src/json.rs:15  crates/printer/src/json.rs -> crates/printer/src/jsont.rs [resolved]
+FP crates/regex/src/config.rs:11  crates/regex/src/config.rs -> crates/regex/src/ban.rs [resolved]
+FN crates/cli/src/decompress.rs:9  crates/cli/src/decompress.rs -> crates/globset/benches/bench.rs
+FN crates/core/flags/doc/version.rs:58  crates/core/flags/doc/version.rs -> crates/grep/examples/simplegrep.rs
+FN crates/core/flags/hiargs.rs:14  crates/core/flags/hiargs.rs -> crates/printer/src/lib.rs
+FN crates/core/flags/lowargs.rs:12  crates/core/flags/lowargs.rs -> crates/printer/src/lib.rs
+FN crates/core/main.rs:7  crates/core/main.rs -> crates/ignore/benches/workloads.rs
+FN crates/core/messages.rs:175  crates/core/messages.rs -> crates/ignore/benches/workloads.rs
+FN crates/globset/src/glob.rs:6  crates/globset/src/glob.rs -> crates/globset/benches/bench.rs
+FN crates/globset/src/lib.rs:707  crates/globset/src/lib.rs -> crates/globset/benches/bench.rs
+FN crates/grep/examples/simplegrep.rs:6  crates/grep/examples/simplegrep.rs -> crates/printer/src/lib.rs
+FN crates/grep/examples/simplegrep.rs:7  crates/grep/examples/simplegrep.rs -> crates/regex/src/lib.rs
+FN crates/grep/examples/simplegrep.rs:8  crates/grep/examples/simplegrep.rs -> crates/searcher/examples/search-stdin.rs
+FN crates/ignore/examples/walk.rs:31  crates/ignore/examples/walk.rs -> crates/ignore/benches/workloads.rs
+FN crates/ignore/src/gitignore.rs:18  crates/ignore/src/gitignore.rs -> crates/globset/benches/bench.rs
+FN crates/ignore/src/types.rs:90  crates/ignore/src/types.rs -> crates/globset/benches/bench.rs
+FN crates/printer/src/json.rs:10  crates/printer/src/json.rs -> crates/searcher/examples/search-stdin.rs
+FN crates/printer/src/json.rs:944  crates/printer/src/json.rs -> crates/regex/src/lib.rs
+FN crates/printer/src/standard.rs:1759  crates/printer/src/standard.rs -> crates/regex/src/lib.rs
+FN crates/printer/src/standard.rs:1760  crates/printer/src/standard.rs -> crates/searcher/examples/search-stdin.rs
+FN crates/printer/src/summary.rs:11  crates/printer/src/summary.rs -> crates/searcher/examples/search-stdin.rs
+FN crates/printer/src/summary.rs:802  crates/printer/src/summary.rs -> crates/regex/src/lib.rs
+FN crates/searcher/examples/search-stdin.rs:6  crates/searcher/examples/search-stdin.rs -> crates/regex/src/lib.rs
+FN crates/searcher/src/searcher/glue.rs:1618  crates/searcher/src/searcher/glue.rs -> crates/regex/src/lib.rs
+FN crates/searcher/src/searcher/glue.rs:1620  crates/searcher/src/searcher/glue.rs -> crates/searcher/examples/search-stdin.rs
+
+## rust calls: 37 false positives, 1287 false negatives
+FP crates/core/flags/hiargs.rs:432  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::new [resolved]
+FP crates/core/flags/hiargs.rs:433  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::fixed_strings [resolved]
+FP crates/core/flags/hiargs.rs:433  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::multi_line [resolved]
+FP crates/core/flags/hiargs.rs:435  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::caseless [resolved]
+FP crates/core/flags/hiargs.rs:437  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::case_smart [resolved]
+FP crates/core/flags/hiargs.rs:441  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::whole_line [resolved]
+FP crates/core/flags/hiargs.rs:442  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::word [resolved]
+FP crates/core/flags/hiargs.rs:449  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::jit_if_available [resolved]
+FP crates/core/flags/hiargs.rs:453  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::max_jit_stack_size [resolved]
+FP crates/core/flags/hiargs.rs:456  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::ucp [resolved]
+FP crates/core/flags/hiargs.rs:456  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::utf [resolved]
+FP crates/core/flags/hiargs.rs:459  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::dotall [resolved]
+FP crates/core/flags/hiargs.rs:462  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::crlf [resolved]
+FP crates/core/flags/hiargs.rs:464  crates/core/flags/hiargs.rs::matcher_pcre2 -> crates/pcre2/src/matcher.rs::build_many [resolved]
+FP crates/core/messages.rs:80  crates/core/messages.rs -> crates/core/messages.rs::messages [resolved]
+FP crates/core/messages.rs:91  crates/core/messages.rs -> crates/core/messages.rs::set_errored [resolved]
+FP crates/core/messages.rs:101  crates/core/messages.rs -> crates/core/messages.rs::ignore_messages [resolved]
+FP crates/globset/src/glob.rs:1228  crates/globset/src/glob.rs -> crates/globset/src/glob.rs::new [resolved]
+FP crates/globset/src/glob.rs:1251  crates/globset/src/glob.rs -> crates/globset/src/glob.rs::new [resolved]
+FP crates/globset/src/glob.rs:1268  crates/globset/src/glob.rs -> crates/globset/src/lib.rs::build [resolved]
+FP crates/globset/src/glob.rs:1297  crates/globset/src/glob.rs -> crates/globset/src/lib.rs::add [resolved]
+FP crates/globset/src/glob.rs:1297  crates/globset/src/glob.rs -> crates/globset/src/lib.rs::new [resolved]
+FP crates/globset/src/pathutil.rs:92  crates/globset/src/pathutil.rs -> crates/globset/src/pathutil.rs::file_name [resolved]
+FP crates/globset/src/pathutil.rs:108  crates/globset/src/pathutil.rs -> crates/globset/src/pathutil.rs::file_name_ext [resolved]
+FP crates/globset/src/pathutil.rs:125  crates/globset/src/pathutil.rs -> crates/globset/src/pathutil.rs::normalize_path [resolved]
+FP crates/ignore/benches/workloads.rs:164  crates/ignore/benches/workloads.rs -> crates/ignore/benches/workloads.rs::new [resolved]
+FP crates/ignore/benches/workloads.rs:166  crates/ignore/benches/workloads.rs -> crates/ignore/benches/workloads.rs::walk [resolved]
+FP crates/ignore/src/gitignore.rs:811  crates/ignore/src/gitignore.rs -> crates/ignore/src/gitignore.rs::gi_from_str [resolved]
+FP crates/ignore/src/pathutil.rs:70  crates/ignore/src/pathutil.rs::imp -> crates/ignore/src/walk.rs::metadata [resolved]
+FP crates/ignore/src/pathutil.rs:75  crates/ignore/src/pathutil.rs::imp -> crates/ignore/src/walk.rs::path [resolved]
+FP crates/ignore/src/types.rs:516  crates/ignore/src/types.rs -> crates/ignore/src/types.rs::new [resolved]
+FP crates/ignore/src/walk.rs:1206  crates/ignore/src/walk.rs::skip_entry -> crates/ignore/src/walk.rs::filter [resolved]
+FP crates/matcher/src/interpolate.rs:153  crates/matcher/src/interpolate.rs -> crates/matcher/src/interpolate.rs::find_cap_ref [resolved]
+FP crates/matcher/src/interpolate.rs:215  crates/matcher/src/interpolate.rs -> crates/matcher/src/interpolate.rs::interpolate_string [resolved]
+FP crates/printer/src/hyperlink/mod.rs:876  crates/printer/src/hyperlink/mod.rs::from_path -> crates/printer/src/hyperlink/mod.rs::encode [resolved]
+FP tests/macros.rs:6  tests/macros.rs -> tests/util.rs::setup [resolved]
+FP tests/macros.rs:10  tests/macros.rs -> tests/util.rs::setup_pcre2 [resolved]
+FN crates/cli/src/decompress.rs:491  crates/cli/src/decompress.rs::close -> crates/cli/src/process.rs::close [possible]
+FN crates/cli/src/decompress.rs:500  crates/cli/src/decompress.rs::read -> crates/cli/src/process.rs::read [possible]
+FN crates/cli/src/decompress.rs:501  crates/cli/src/decompress.rs::read -> crates/cli/src/decompress.rs::read [possible]
+FN crates/cli/src/decompress.rs:675  crates/cli/src/decompress.rs::matches_associated_extensions -> crates/cli/src/decompress.rs::has_command [likely]
+FN crates/cli/src/decompress.rs:679  crates/cli/src/decompress.rs::matches_associated_extensions -> crates/cli/src/decompress.rs::command [likely]
+FN crates/cli/src/decompress.rs:694  crates/cli/src/decompress.rs::ignores_unassociated_extensions -> crates/cli/src/decompress.rs::has_command [likely]
+FN crates/cli/src/decompress.rs:697  crates/cli/src/decompress.rs::ignores_unassociated_extensions -> crates/cli/src/decompress.rs::command [likely]
+FN crates/cli/src/decompress.rs:709  crates/cli/src/decompress.rs::matching_uses_full_extension_not_substring -> crates/cli/src/decompress.rs::has_command [likely]
+FN crates/cli/src/decompress.rs:719  crates/cli/src/decompress.rs::empty_matcher_without_defaults_matches_nothing -> crates/cli/src/decompress.rs::has_command [likely]
+FN crates/cli/src/decompress.rs:720  crates/cli/src/decompress.rs::empty_matcher_without_defaults_matches_nothing -> crates/cli/src/decompress.rs::command [likely]
+FN crates/cli/src/decompress.rs:734  crates/cli/src/decompress.rs::last_matching_command_takes_precedence -> crates/cli/src/decompress.rs::command [likely]
+FN crates/cli/src/pattern.rs:168  crates/cli/src/pattern.rs::bytes -> crates/cli/src/pattern.rs::valid_up_to [likely]
+FN crates/cli/src/pattern.rs:179  crates/cli/src/pattern.rs::os -> crates/cli/src/pattern.rs::valid_up_to [likely]
+FN crates/cli/src/process.rs:238  crates/cli/src/process.rs::close -> crates/cli/src/process.rs::is_empty [likely]
+FN crates/cli/src/process.rs:241  crates/cli/src/process.rs::close -> crates/cli/src/process.rs::from
+FN crates/core/flags/complete/bash.rs:67  crates/core/flags/complete/bash.rs::generate -> crates/core/flags/mod.rs::name_long
+FN crates/core/flags/complete/bash.rs:69  crates/core/flags/complete/bash.rs::generate -> crates/core/flags/mod.rs::name_short
+FN crates/core/flags/complete/bash.rs:74  crates/core/flags/complete/bash.rs::generate -> crates/core/flags/mod.rs::name_negated
+FN crates/core/flags/complete/bash.rs:84  crates/core/flags/complete/bash.rs::generate -> crates/core/flags/mod.rs::doc_choices
+FN crates/core/flags/complete/fish.rs:18  crates/core/flags/complete/fish.rs::generate -> crates/core/flags/mod.rs::name_short
+FN crates/core/flags/complete/fish.rs:22  crates/core/flags/complete/fish.rs::generate -> crates/core/flags/mod.rs::name_long
+FN crates/core/flags/complete/fish.rs:23  crates/core/flags/complete/fish.rs::generate -> crates/core/flags/mod.rs::doc_short
+FN crates/core/flags/complete/fish.rs:29  crates/core/flags/complete/fish.rs::generate -> crates/core/flags/mod.rs::completion_type
+FN crates/core/flags/complete/fish.rs:46  crates/core/flags/complete/fish.rs::generate -> crates/core/flags/mod.rs::doc_choices
+FN crates/core/flags/complete/fish.rs:51  crates/core/flags/complete/fish.rs::generate -> crates/core/flags/mod.rs::is_switch
+FN crates/core/flags/complete/fish.rs:60  crates/core/flags/complete/fish.rs::generate -> crates/core/flags/mod.rs::name_negated
+FN crates/core/flags/complete/nushell.rs:31  crates/core/flags/complete/nushell.rs::generate -> crates/core/flags/mod.rs::doc_short
+FN crates/core/flags/complete/nushell.rs:32  crates/core/flags/complete/nushell.rs::generate -> crates/core/flags/mod.rs::name_short
+FN crates/core/flags/complete/nushell.rs:36  crates/core/flags/complete/nushell.rs::generate -> crates/core/flags/mod.rs::name_long
+FN crates/core/flags/complete/nushell.rs:39  crates/core/flags/complete/nushell.rs::generate -> crates/core/flags/mod.rs::is_switch
+FN crates/core/flags/complete/nushell.rs:40  crates/core/flags/complete/nushell.rs::generate -> crates/core/flags/mod.rs::completion_type
+FN crates/core/flags/complete/nushell.rs:45  crates/core/flags/complete/nushell.rs::generate -> crates/core/flags/mod.rs::doc_choices
+FN crates/core/flags/complete/nushell.rs:67  crates/core/flags/complete/nushell.rs::generate -> crates/core/flags/mod.rs::name_negated
+FN crates/core/flags/complete/powershell.rs:46  crates/core/flags/complete/powershell.rs::generate -> crates/core/flags/mod.rs::doc_short
+FN crates/core/flags/complete/powershell.rs:48  crates/core/flags/complete/powershell.rs::generate -> crates/core/flags/mod.rs::name_long
+FN crates/core/flags/complete/powershell.rs:61  crates/core/flags/complete/powershell.rs::generate -> crates/core/flags/mod.rs::name_short
+FN crates/core/flags/complete/powershell.rs:73  crates/core/flags/complete/powershell.rs::generate -> crates/core/flags/mod.rs::name_negated
+FN crates/core/flags/complete/zsh.rs:25  crates/core/flags/complete/zsh.rs::generate -> crates/printer/src/hyperlink/mod.rs::description
+FN crates/core/flags/complete/zsh.rs:25  crates/core/flags/complete/zsh.rs::generate -> crates/printer/src/hyperlink/mod.rs::name
+FN crates/core/flags/defs.rs:201  crates/core/flags/defs.rs::test_after_context -> crates/core/flags/lowargs.rs::set_after [likely]

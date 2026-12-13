@@ -1,0 +1,318 @@
+{
+  "schema_version": 3,
+  "atlas_commit": "413596c3c3d3614b19b0737c7d65b7a95348b03d",
+  "suite": "accuracy",
+  "host_label": "cloud-linux",
+  "started_utc": "2026-12-13T17:45:20Z",
+  "host": {
+    "os_name": "Ubuntu",
+    "os_version": "Linux (Ubuntu 24.04)",
+    "kernel": "6.18.44-fc-v1607",
+    "arch": "x86_64",
+    "cpu_brand": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "physical_cores": 4,
+    "logical_cores": 4,
+    "memory_bytes": 16868585472
+  },
+  "gpu": null,
+  "params": {
+    "atlas_import_and_call_edges": 138359,
+    "documents_unmatched": 0,
+    "files_left_out": 0,
+    "import_lines_available": {
+      "python": true
+    },
+    "language": "python",
+    "mapping": {
+      "python": {
+        "atlas_symbols": 45360,
+        "atlas_symbols_without_scip_definition": {
+          "class": 55,
+          "function": 304,
+          "method": 41
+        },
+        "documents": 2921,
+        "documents_matched": 2921,
+        "scip_definitions": {
+          "meta": {
+            "mapped": 2921,
+            "total": 2921
+          },
+          "method": {
+            "mapped": 32272,
+            "total": 32272
+          },
+          "namespace": {
+            "mapped": 4,
+            "total": 4
+          },
+          "parameter": {
+            "mapped": 28,
+            "total": 48346
+          },
+          "term": {
+            "mapped": 1658,
+            "total": 19721
+          },
+          "type": {
+            "mapped": 11022,
+            "total": 11022
+          }
+        }
+      }
+    },
+    "name_check": {
+      "checked": 112104,
+      "matched": 112104
+    },
+    "repository": "django",
+    "repository_commit": "839abf0081a919cce3b73c11830df1a3482f2443",
+    "rules": "truth per open question Q6 default (a); population per Q8 default: both ends in the repository and mapped on both sides; targets for Resolved or better (SDD 18.3)",
+    "scip_blake3": "df8f47afeb676534dba161135f228705dd80fbf616fe8c164332f092cc50b4ce",
+    "scip_bytes": 82446596,
+    "scip_documents": 2921,
+    "scip_occurrences": 525571,
+    "scip_tool": "scip-python",
+    "scip_tool_version": "0.6.8",
+    "scores": {
+      "python.calls": {
+        "atlas_not_comparable": 23813,
+        "levels": {
+          "any": {
+            "atlas_edges": 104199,
+            "precision": 0.27674929701820555,
+            "recall": 0.7001651046472103,
+            "true_positives": 28837
+          },
+          "likely": {
+            "atlas_edges": 32330,
+            "precision": 0.769811320754717,
+            "recall": 0.6042830087893944,
+            "true_positives": 24888
+          },
+          "resolved": {
+            "atlas_edges": 16345,
+            "precision": 0.992903028449067,
+            "recall": 0.3940416646433254,
+            "true_positives": 16229
+          }
+        },
+        "truth_edges": 41186,
+        "truth_not_comparable": 0
+      },
+      "python.imports": {
+        "atlas_not_comparable": 0,
+        "levels": {
+          "any": {
+            "atlas_edges": 9934,
+            "precision": 0.9648681296557278,
+            "recall": 0.8209146968139774,
+            "true_positives": 9585
+          },
+          "likely": {
+            "atlas_edges": 9934,
+            "precision": 0.9648681296557278,
+            "recall": 0.8209146968139774,
+            "true_positives": 9585
+          },
+          "resolved": {
+            "atlas_edges": 9934,
+            "precision": 0.9648681296557278,
+            "recall": 0.8209146968139774,
+            "true_positives": 9585
+          }
+        },
+        "truth_edges": 11676,
+        "truth_not_comparable": 0
+      }
+    },
+    "store": "given"
+  },
+  "measurements": [
+    {
+      "id": "python.mapping.documents_matched_rate",
+      "unit": "ratio",
+      "value": 1.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.mapping.callable_rate",
+      "unit": "ratio",
+      "value": 1.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.imports.precision_resolved",
+      "unit": "ratio",
+      "value": 0.9648681296557278,
+      "budget": {
+        "limit": 0.99,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "fail"
+    },
+    {
+      "id": "python.imports.recall_resolved",
+      "unit": "ratio",
+      "value": 0.8209146968139774,
+      "budget": {
+        "limit": 0.99,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "fail"
+    },
+    {
+      "id": "python.imports.precision_likely",
+      "unit": "ratio",
+      "value": 0.9648681296557278,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.imports.recall_likely",
+      "unit": "ratio",
+      "value": 0.8209146968139774,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.imports.precision_any",
+      "unit": "ratio",
+      "value": 0.9648681296557278,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.imports.recall_any",
+      "unit": "ratio",
+      "value": 0.8209146968139774,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.imports.truth_edges",
+      "unit": "count",
+      "value": 11676.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.imports.truth_not_comparable",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.imports.atlas_not_comparable",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.calls.precision_resolved",
+      "unit": "ratio",
+      "value": 0.992903028449067,
+      "budget": {
+        "limit": 0.9,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "python.calls.recall_resolved",
+      "unit": "ratio",
+      "value": 0.3940416646433254,
+      "budget": {
+        "limit": 0.8,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "fail"
+    },
+    {
+      "id": "python.calls.precision_likely",
+      "unit": "ratio",
+      "value": 0.769811320754717,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.calls.recall_likely",
+      "unit": "ratio",
+      "value": 0.6042830087893944,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.calls.precision_any",
+      "unit": "ratio",
+      "value": 0.27674929701820555,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.calls.recall_any",
+      "unit": "ratio",
+      "value": 0.7001651046472103,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.calls.truth_edges",
+      "unit": "count",
+      "value": 41186.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.calls.truth_not_comparable",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "python.calls.atlas_not_comparable",
+      "unit": "count",
+      "value": 23813.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "index.name_check_rate",
+      "unit": "ratio",
+      "value": 1.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    }
+  ],
+  "notes": []
+}

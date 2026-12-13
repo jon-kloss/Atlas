@@ -1,0 +1,166 @@
+# Accuracy misses: django at 839abf0081a919cce3b73c11830df1a3482f2443, edges at Resolved or better, first 40 of each
+# FP: Atlas edge not in the SCIP truth. FN: truth edge Atlas lacks (its Atlas confidence, if lower, in brackets).
+
+## python imports: 349 false positives, 2091 false negatives
+FP django/contrib/admin/migrations/0001_initial.py:3  django/contrib/admin/migrations/0001_initial.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/admin/migrations/0002_logentry_remove_auto_add.py:1  django/contrib/admin/migrations/0002_logentry_remove_auto_add.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/admin/migrations/0003_logentry_add_action_flag_choices.py:1  django/contrib/admin/migrations/0003_logentry_add_action_flag_choices.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/admin/options.py:19  django/contrib/admin/options.py -> django/contrib/admin/formfields.py [resolved]
+FP django/contrib/admin/options.py:19  django/contrib/admin/options.py -> django/contrib/admin/helpers.py [resolved]
+FP django/contrib/admin/options.py:49  django/contrib/admin/options.py -> django/db/models/__init__.py [resolved]
+FP django/contrib/admin/sites.py:262  django/contrib/admin/sites.py -> django/contrib/contenttypes/views.py [resolved]
+FP django/contrib/admin/templatetags/admin_list.py:26  django/contrib/admin/templatetags/admin_list.py -> django/utils/formats.py [resolved]
+FP django/contrib/admin/utils.py:17  django/contrib/admin/utils.py -> django/utils/formats.py [resolved]
+FP django/contrib/auth/admin.py:2  django/contrib/auth/admin.py -> django/contrib/admin/__init__.py [resolved]
+FP django/contrib/auth/management/__init__.py:15  django/contrib/auth/management/__init__.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/auth/management/__init__.py:273  django/contrib/auth/management/__init__.py -> django/contrib/auth/models.py [resolved]
+FP django/contrib/auth/migrations/0001_initial.py:3  django/contrib/auth/migrations/0001_initial.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/auth/migrations/0002_alter_permission_name_max_length.py:1  django/contrib/auth/migrations/0002_alter_permission_name_max_length.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/auth/migrations/0003_alter_user_email_max_length.py:1  django/contrib/auth/migrations/0003_alter_user_email_max_length.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/auth/migrations/0004_alter_user_username_opts.py:2  django/contrib/auth/migrations/0004_alter_user_username_opts.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/auth/migrations/0005_alter_user_last_login_null.py:1  django/contrib/auth/migrations/0005_alter_user_last_login_null.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/auth/migrations/0007_alter_validators_add_error_messages.py:2  django/contrib/auth/migrations/0007_alter_validators_add_error_messages.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/auth/migrations/0008_alter_user_username_max_length.py:2  django/contrib/auth/migrations/0008_alter_user_username_max_length.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/auth/migrations/0009_alter_user_last_name_max_length.py:1  django/contrib/auth/migrations/0009_alter_user_last_name_max_length.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/auth/migrations/0010_alter_group_name_max_length.py:1  django/contrib/auth/migrations/0010_alter_group_name_max_length.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/auth/migrations/0011_update_proxy_permissions.py:4  django/contrib/auth/migrations/0011_update_proxy_permissions.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/auth/migrations/0012_alter_user_first_name_max_length.py:1  django/contrib/auth/migrations/0012_alter_user_first_name_max_length.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/contenttypes/management/__init__.py:4  django/contrib/contenttypes/management/__init__.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/contenttypes/migrations/0001_initial.py:2  django/contrib/contenttypes/migrations/0001_initial.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/contenttypes/migrations/0002_remove_content_type_name.py:1  django/contrib/contenttypes/migrations/0002_remove_content_type_name.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/flatpages/migrations/0001_initial.py:1  django/contrib/flatpages/migrations/0001_initial.py -> django/db/migrations/__init__.py [resolved]
+FP django/contrib/gis/apps.py:2  django/contrib/gis/apps.py -> django/core/checks/__init__.py [resolved]
+FP django/contrib/gis/checks.py:2  django/contrib/gis/checks.py -> django/core/checks/messages.py [resolved]
+FP django/contrib/gis/db/models/fields.py:3  django/contrib/gis/db/models/fields.py -> django/contrib/gis/forms/__init__.py [resolved]
+FP django/contrib/gis/forms/__init__.py:1  django/contrib/gis/forms/__init__.py -> django/forms/__init__.py [resolved]
+FP django/contrib/gis/gdal/datasource.py:42  django/contrib/gis/gdal/datasource.py -> django/contrib/gis/gdal/prototypes/ds.py [resolved]
+FP django/contrib/gis/gdal/driver.py:6  django/contrib/gis/gdal/driver.py -> django/contrib/gis/gdal/prototypes/ds.py [resolved]
+FP django/contrib/gis/gdal/feature.py:5  django/contrib/gis/gdal/feature.py -> django/contrib/gis/gdal/prototypes/ds.py [resolved]
+FP django/contrib/gis/gdal/feature.py:6  django/contrib/gis/gdal/feature.py -> django/contrib/gis/gdal/prototypes/geom.py [resolved]
+FP django/contrib/gis/gdal/field.py:6  django/contrib/gis/gdal/field.py -> django/contrib/gis/gdal/prototypes/ds.py [resolved]
+FP django/contrib/gis/gdal/geometries.py:55  django/contrib/gis/gdal/geometries.py -> django/contrib/gis/gdal/prototypes/geom.py [resolved]
+FP django/contrib/gis/gdal/geometries.py:56  django/contrib/gis/gdal/geometries.py -> django/contrib/gis/gdal/prototypes/srs.py [resolved]
+FP django/contrib/gis/gdal/layer.py:10  django/contrib/gis/gdal/layer.py -> django/contrib/gis/gdal/prototypes/ds.py [resolved]
+FP django/contrib/gis/gdal/layer.py:11  django/contrib/gis/gdal/layer.py -> django/contrib/gis/gdal/prototypes/geom.py [resolved]
+FN django/__init__.py:14  django/__init__.py -> django/apps/__init__.py
+FN django/__init__.py:16  django/__init__.py -> django/urls/__init__.py
+FN django/conf/__init__.py:232  django/conf/__init__.py -> django/urls/__init__.py
+FN django/conf/urls/__init__.py:1  django/conf/urls/__init__.py -> django/urls/__init__.py
+FN django/conf/urls/i18n.py:4  django/conf/urls/i18n.py -> django/urls/__init__.py
+FN django/conf/urls/static.py:6  django/conf/urls/static.py -> django/urls/__init__.py
+FN django/contrib/admin/apps.py:1  django/contrib/admin/apps.py -> django/apps/__init__.py
+FN django/contrib/admin/checks.py:4  django/contrib/admin/checks.py -> django/apps/__init__.py
+FN django/contrib/admin/checks.py:1048  django/contrib/admin/checks.py -> django/contrib/admin/__init__.py
+FN django/contrib/admin/decorators.py:108  django/contrib/admin/decorators.py -> django/contrib/admin/__init__.py
+FN django/contrib/admin/formfields.py:2  django/contrib/admin/formfields.py -> django/forms/__init__.py
+FN django/contrib/admin/helpers.py:20  django/contrib/admin/helpers.py -> django/urls/__init__.py
+FN django/contrib/admin/models.py:7  django/contrib/admin/models.py -> django/urls/__init__.py
+FN django/contrib/admin/options.py:16  django/contrib/admin/options.py -> django/apps/__init__.py
+FN django/contrib/admin/options.py:61  django/contrib/admin/options.py -> django/http/__init__.py
+FN django/contrib/admin/options.py:64  django/contrib/admin/options.py -> django/urls/__init__.py
+FN django/contrib/admin/options.py:85  django/contrib/admin/options.py -> django/views/generic/__init__.py
+FN django/contrib/admin/sites.py:4  django/contrib/admin/sites.py -> django/apps/__init__.py
+FN django/contrib/admin/sites.py:14  django/contrib/admin/sites.py -> django/http/__init__.py
+FN django/contrib/admin/sites.py:16  django/contrib/admin/sites.py -> django/urls/__init__.py
+FN django/contrib/admin/sites.py:262  django/contrib/admin/sites.py -> django/contrib/contenttypes/__init__.py
+FN django/contrib/admin/templatetags/admin_list.py:22  django/contrib/admin/templatetags/admin_list.py -> django/template/__init__.py
+FN django/contrib/admin/templatetags/admin_list.py:25  django/contrib/admin/templatetags/admin_list.py -> django/urls/__init__.py
+FN django/contrib/admin/templatetags/admin_urls.py:5  django/contrib/admin/templatetags/admin_urls.py -> django/urls/__init__.py
+FN django/contrib/admin/tests.py:4  django/contrib/admin/tests.py -> django/test/__init__.py
+FN django/contrib/admin/utils.py:16  django/contrib/admin/utils.py -> django/urls/__init__.py
+FN django/contrib/admin/views/autocomplete.py:1  django/contrib/admin/views/autocomplete.py -> django/apps/__init__.py
+FN django/contrib/admin/views/autocomplete.py:4  django/contrib/admin/views/autocomplete.py -> django/http/__init__.py
+FN django/contrib/admin/views/main.py:6  django/contrib/admin/views/main.py -> django/contrib/admin/__init__.py
+FN django/contrib/admin/views/main.py:32  django/contrib/admin/views/main.py -> django/db/models/__init__.py
+FN django/contrib/admin/views/main.py:35  django/contrib/admin/views/main.py -> django/urls/__init__.py
+FN django/contrib/admin/widgets.py:12  django/contrib/admin/widgets.py -> django/db/models/__init__.py
+FN django/contrib/admin/widgets.py:14  django/contrib/admin/widgets.py -> django/urls/__init__.py
+FN django/contrib/admin/widgets.py:205  django/contrib/admin/widgets.py -> django/contrib/admin/views/main.py
+FN django/contrib/admindocs/apps.py:1  django/contrib/admindocs/apps.py -> django/apps/__init__.py
+FN django/contrib/admindocs/middleware.py:3  django/contrib/admindocs/middleware.py -> django/http/__init__.py
+FN django/contrib/admindocs/urls.py:2  django/contrib/admindocs/urls.py -> django/urls/__init__.py
+FN django/contrib/admindocs/utils.py:8  django/contrib/admindocs/utils.py -> django/urls/__init__.py
+FN django/contrib/admindocs/views.py:6  django/contrib/admindocs/views.py -> django/apps/__init__.py
+FN django/contrib/admindocs/views.py:23  django/contrib/admindocs/views.py -> django/http/__init__.py
+
+## python calls: 116 false positives, 24957 false negatives
+FP django/contrib/admin/actions.py:53  django/contrib/admin/actions.py::delete_selected -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:300  django/contrib/admin/options.py::formfield_for_choice_field -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:344  django/contrib/admin/options.py::formfield_for_foreignkey -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:395  django/contrib/admin/options.py::formfield_for_manytomany -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:1078  django/contrib/admin/options.py::action_checkbox -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:1626  django/contrib/admin/options.py::response_add -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:1757  django/contrib/admin/options.py::response_change -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:1903  django/contrib/admin/options.py::response_action -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:1955  django/contrib/admin/options.py::response_delete -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:2057  django/contrib/admin/options.py::_get_obj_does_not_exist_redirect -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:2210  django/contrib/admin/options.py::_changeform_view -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:2350  django/contrib/admin/options.py::changelist_view -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:2557  django/contrib/admin/options.py::_delete_view -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:2617  django/contrib/admin/options.py::history_view -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/options.py:2816  django/contrib/admin/options.py::hand_clean_DELETE -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/sites.py:435  django/contrib/admin/sites.py::login -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/sites.py:586  django/contrib/admin/sites.py::app_index -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/templatetags/admin_list.py:104  django/contrib/admin/templatetags/admin_list.py::result_headers -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/templatetags/admin_list.py:456  django/contrib/admin/templatetags/admin_list.py::date_hierarchy -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/tests.py:170  django/contrib/admin/tests.py::admin_login -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/views/main.py:111  django/contrib/admin/views/main.py::__init__ -> django/contrib/messages/api.py::error [resolved]
+FP django/contrib/admin/widgets.py:111  django/contrib/admin/widgets.py::get_context -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/widgets.py:182  django/contrib/admin/widgets.py::get_context -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admin/widgets.py:423  django/contrib/admin/widgets.py::get_context -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admindocs/views.py:87  django/contrib/admindocs/views.py::get_context_data -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admindocs/views.py:124  django/contrib/admindocs/views.py::get_context_data -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admindocs/views.py:195  django/contrib/admindocs/views.py::get_context_data -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admindocs/views.py:240  django/contrib/admindocs/views.py::get_context_data -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/admindocs/views.py:507  django/contrib/admindocs/views.py::extract_views_from_urlpatterns -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/auth/admin.py:176  django/contrib/auth/admin.py::user_change_password -> django/contrib/messages/api.py::error [resolved]
+FP django/contrib/auth/admin.py:186  django/contrib/auth/admin.py::user_change_password -> django/contrib/messages/api.py::success [resolved]
+FP django/contrib/auth/hashers.py:355  django/contrib/auth/hashers.py::safe_summary -> django/utils/translation/__init__.py::gettext_noop [resolved]
+FP django/contrib/auth/hashers.py:448  django/contrib/auth/hashers.py::safe_summary -> django/utils/translation/__init__.py::gettext_noop [resolved]
+FP django/contrib/auth/hashers.py:539  django/contrib/auth/hashers.py::safe_summary -> django/utils/translation/__init__.py::gettext_noop [resolved]
+FP django/contrib/auth/hashers.py:634  django/contrib/auth/hashers.py::safe_summary -> django/utils/translation/__init__.py::gettext_noop [resolved]
+FP django/contrib/auth/hashers.py:685  django/contrib/auth/hashers.py::safe_summary -> django/utils/translation/__init__.py::gettext_noop [resolved]
+FP django/contrib/auth/password_validation.py:216  django/contrib/auth/password_validation.py::get_error_message -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/auth/password_validation.py:219  django/contrib/auth/password_validation.py::get_help_text -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/auth/password_validation.py:258  django/contrib/auth/password_validation.py::get_error_message -> django/utils/translation/__init__.py::gettext [resolved]
+FP django/contrib/auth/password_validation.py:261  django/contrib/auth/password_validation.py::get_help_text -> django/utils/translation/__init__.py::gettext [resolved]
+FN django/__init__.py:24  django/__init__.py::setup -> django/apps/registry.py::populate [possible]
+FN django/apps/config.py:69  django/apps/config.py::_is_default_auto_field_overridden -> django/apps/config.py::default_auto_field
+FN django/apps/registry.py:376  django/apps/registry.py::clear_cache -> django/apps/registry.py::get_swappable_settings_name
+FN django/apps/registry.py:379  django/apps/registry.py::clear_cache -> django/apps/registry.py::get_models [possible]
+FN django/conf/__init__.py:181  django/conf/__init__.py::__setattr__ -> django/utils/functional.py::__setattr__ [possible]
+FN django/conf/__init__.py:185  django/conf/__init__.py::__delattr__ -> django/utils/functional.py::__delattr__ [possible]
+FN django/conf/__init__.py:198  django/conf/__init__.py::__dir__ -> django/conf/__init__.py::is_overridden [possible]
+FN django/conf/urls/__init__.py:6  django/conf/urls/__init__.py -> django/views/defaults.py::bad_request
+FN django/conf/urls/__init__.py:7  django/conf/urls/__init__.py -> django/views/defaults.py::permission_denied
+FN django/conf/urls/__init__.py:8  django/conf/urls/__init__.py -> django/views/defaults.py::page_not_found
+FN django/conf/urls/__init__.py:9  django/conf/urls/__init__.py -> django/views/defaults.py::server_error
+FN django/conf/urls/i18n.py:31  django/conf/urls/i18n.py::is_language_prefix_patterns_used -> django/urls/resolvers.py::url_patterns
+FN django/conf/urls/i18n.py:38  django/conf/urls/i18n.py -> django/views/i18n.py::set_language
+FN django/conf/urls/static.py:10  django/conf/urls/static.py::static -> django/views/static.py::serve
+FN django/contrib/admin/apps.py:16  django/contrib/admin/apps.py::ready -> django/contrib/admin/checks.py::check_dependencies
+FN django/contrib/admin/apps.py:17  django/contrib/admin/apps.py::ready -> django/contrib/admin/checks.py::check_admin_app
+FN django/contrib/admin/apps.py:26  django/contrib/admin/apps.py::ready -> django/contrib/admin/apps.py::ready
+FN django/contrib/admin/checks.py:62  django/contrib/admin/checks.py::check_dependencies -> django/apps/registry.py::is_installed [likely]
+FN django/contrib/admin/checks.py:79  django/contrib/admin/checks.py::check_dependencies -> django/template/utils.py::all [possible]
+FN django/contrib/admin/checks.py:851  django/contrib/admin/checks.py::check -> django/contrib/admin/checks.py::check
+FN django/contrib/admin/checks.py:1003  django/contrib/admin/checks.py::_check_list_display_links -> django/contrib/admin/options.py::get_list_display
+FN django/contrib/admin/checks.py:1292  django/contrib/admin/checks.py::check -> django/contrib/admin/checks.py::check
+FN django/contrib/admin/checks.py:1304  django/contrib/admin/checks.py::_check_exclude_of_parent_model -> django/contrib/admin/checks.py::_check_exclude [likely]
+FN django/contrib/admin/decorators.py:124  django/contrib/admin/decorators.py::_model_admin_wrapper -> django/contrib/admin/sites.py::register [possible]
+FN django/contrib/admin/decorators.py:128  django/contrib/admin/decorators.py::register -> django/contrib/admin/decorators.py::_model_admin_wrapper
+FN django/contrib/admin/filters.py:97  django/contrib/admin/filters.py::__init__ -> django/contrib/admin/filters.py::__init__
+FN django/contrib/admin/filters.py:139  django/contrib/admin/filters.py::get_facet_counts -> django/contrib/admin/filters.py::queryset
+FN django/contrib/admin/filters.py:150  django/contrib/admin/filters.py::choices -> django/contrib/admin/filters.py::get_facet_queryset [likely]
+FN django/contrib/admin/filters.py:180  django/contrib/admin/filters.py::__init__ -> django/contrib/admin/filters.py::__init__
+FN django/contrib/admin/filters.py:181  django/contrib/admin/filters.py::__init__ -> django/contrib/admin/filters.py::expected_parameters
+FN django/contrib/admin/filters.py:231  django/contrib/admin/filters.py::__init__ -> django/contrib/admin/filters.py::__init__
+FN django/contrib/admin/filters.py:249  django/contrib/admin/filters.py::has_output -> django/contrib/admin/filters.py::include_empty_choice
+FN django/contrib/admin/filters.py:282  django/contrib/admin/filters.py::get_facet_counts -> django/contrib/admin/filters.py::include_empty_choice
+FN django/contrib/admin/filters.py:290  django/contrib/admin/filters.py::choices -> django/contrib/admin/filters.py::get_facet_queryset [likely]
+FN django/contrib/admin/filters.py:312  django/contrib/admin/filters.py::choices -> django/contrib/admin/filters.py::include_empty_choice
+FN django/contrib/admin/filters.py:334  django/contrib/admin/filters.py::__init__ -> django/contrib/admin/filters.py::__init__
+FN django/contrib/admin/filters.py:363  django/contrib/admin/filters.py::choices -> django/contrib/admin/filters.py::get_facet_queryset [likely]
+FN django/contrib/admin/filters.py:407  django/contrib/admin/filters.py::__init__ -> django/contrib/admin/filters.py::__init__
+FN django/contrib/admin/filters.py:427  django/contrib/admin/filters.py::choices -> django/contrib/admin/filters.py::get_facet_queryset [likely]
+FN django/contrib/admin/filters.py:527  django/contrib/admin/filters.py::__init__ -> django/contrib/admin/filters.py::__init__

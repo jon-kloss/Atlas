@@ -1052,3 +1052,194 @@ fn measure_open_on_test_repositories() {
         }
     }
 }
+
+/// Small deterministic generator for the seeded edits below.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        self.0 >> 33
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Source files of the copy (Rust, Python, TypeScript, JavaScript), as
+/// repository-relative paths with `/`, sorted; `.git` and vendored folders
+/// are skipped. Files over 200 KB are left alone.
+fn edit_candidates(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if p.is_dir() {
+                if name != ".git" && name != "node_modules" {
+                    walk(&p, root, out);
+                }
+            } else if ["rs", "py", "ts", "tsx", "js"]
+                .iter()
+                .any(|x| name.ends_with(&format!(".{x}")))
+                && e.metadata().is_ok_and(|m| m.len() < 200_000)
+            {
+                let rel = p.strip_prefix(root).unwrap();
+                out.push(
+                    rel.components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                );
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+fn ext_of(p: &str) -> &str {
+    p.rsplit('.').next().unwrap_or("")
+}
+
+/// One seeded batch of one to three edits on the copy: splice lines of a
+/// same-language file onto a file, cut a file to its first half, delete,
+/// add (a copy of another file under a new name) or rename. `files` is kept
+/// current.
+fn seeded_batch(rng: &mut Lcg, root: &Path, files: &mut Vec<String>, k: &mut usize) -> ChangeBatch {
+    let mut b = ChangeBatch::default();
+    for _ in 0..=rng.below(3) {
+        if files.len() < 10 {
+            break;
+        }
+        let f = files[rng.below(files.len())].clone();
+        let same: Vec<&String> = files.iter().filter(|g| ext_of(g) == ext_of(&f)).collect();
+        let other = same[rng.below(same.len())].clone();
+        let body = std::fs::read_to_string(root.join(&f)).unwrap_or_default();
+        let donor = std::fs::read_to_string(root.join(&other)).unwrap_or_default();
+        *k += 1;
+        match rng.below(7) {
+            0..=2 => {
+                let take: String = donor.lines().take(40).map(|l| format!("{l}\n")).collect();
+                put(root, &f, &format!("{body}\n{take}"));
+                b.changed.push(rp(&f));
+            }
+            3 => {
+                let n = body.lines().count() / 2;
+                let cut: String = body.lines().take(n).map(|l| format!("{l}\n")).collect();
+                put(root, &f, &cut);
+                b.changed.push(rp(&f));
+            }
+            4 => {
+                std::fs::remove_file(root.join(&f)).unwrap();
+                files.retain(|g| *g != f);
+                b.removed.push(rp(&f));
+            }
+            5 => {
+                let to = format!("atlas_edit/n{k}.{}", ext_of(&f));
+                put(root, &to, &donor);
+                files.push(to.clone());
+                b.changed.push(rp(&to));
+            }
+            _ => {
+                let dir = f.rsplit_once('/').map_or("", |(d, _)| d);
+                let to = format!(
+                    "{}{}r{k}.{}",
+                    dir,
+                    if dir.is_empty() { "" } else { "/" },
+                    ext_of(&f)
+                );
+                std::fs::rename(root.join(&f), root.join(&to)).unwrap();
+                files.retain(|g| *g != f);
+                files.push(to.clone());
+                b.removed.push(rp(&f));
+                b.changed.push(rp(&to));
+            }
+        }
+        files.sort();
+        files.dedup();
+    }
+    b.changed.sort();
+    b.changed.dedup();
+    b.removed.sort();
+    b.removed.dedup();
+    b
+}
+
+/// 200 seeded edits through `IndexSession::apply_batch` with links on, on a
+/// copy of each test repository (story #317). Every tenth batch is compared
+/// with the cold index plus resolve stage run on the store as it was just
+/// before (`step`), and the end state is compared with the same on the
+/// store as it was before the first edit, so the 200 edits are checked
+/// together. Needs `ATLAS_TEST_REPOS` and `ATLAS_EDIT_REPOS` (default
+/// `ripgrep,django`); `ATLAS_EDITS` changes the count.
+#[test]
+#[ignore]
+fn seeded_edits_match_the_cold_index_on_test_repositories() {
+    let Ok(dir) = std::env::var("ATLAS_TEST_REPOS") else {
+        eprintln!("ATLAS_TEST_REPOS not set; skipped");
+        return;
+    };
+    let total: usize = std::env::var("ATLAS_EDITS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(200);
+    let names = std::env::var("ATLAS_EDIT_REPOS").unwrap_or_else(|_| "ripgrep,django".into());
+    for name in names.split(',') {
+        let src = Path::new(&dir).join(name);
+        if !src.is_dir() {
+            eprintln!("{name}: not fetched; skipped");
+            continue;
+        }
+        let r = new_repo();
+        let status = Command::new("cp")
+            .arg("-a")
+            .arg(format!("{}/.", src.display()))
+            .arg(&r.root)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mut s = open(&r);
+        let start = snapshot(&s, &r.scratch);
+        let mut files = edit_candidates(&r.root);
+        let mut rng = Lcg(0x317_0001);
+        let (mut edits, mut batches, mut k) = (0, 0, 0usize);
+        while edits < total {
+            let b = seeded_batch(&mut rng, &r.root, &mut files, &mut k);
+            let n = b.changed.len().max(b.removed.len());
+            if n == 0 {
+                continue;
+            }
+            edits += n;
+            batches += 1;
+            let what = format!("{name}: batch {batches} ({edits} edits)");
+            if std::env::var_os("ATLAS_EDIT_TRACE").is_some() {
+                eprintln!("{what}: changed {:?} removed {:?}", b.changed, b.removed);
+            }
+            if batches % 10 == 0 {
+                step(&mut s, &r, b, &what);
+            } else {
+                s.apply_batch(b).expect(&what);
+                s.wait_for_history();
+                s.wait_for_links();
+            }
+        }
+        let mut cold = Store::open(&start).unwrap();
+        cold_into(&mut cold, &r.root);
+        assert_same(
+            &s.with_store(full_dump).unwrap(),
+            &full_dump(&cold),
+            &format!("{name}: after {edits} edits in {batches} batches"),
+        );
+        assert_edges_match_store(&s, name);
+        eprintln!("{name}: {edits} seeded edits in {batches} batches end equal to the cold index");
+    }
+}

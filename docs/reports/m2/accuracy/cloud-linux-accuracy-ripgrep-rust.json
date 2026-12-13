@@ -1,0 +1,315 @@
+{
+  "schema_version": 3,
+  "atlas_commit": "413596c3c3d3614b19b0737c7d65b7a95348b03d",
+  "suite": "accuracy",
+  "host_label": "cloud-linux",
+  "started_utc": "2026-12-13T17:45:07Z",
+  "host": {
+    "os_name": "Ubuntu",
+    "os_version": "Linux (Ubuntu 24.04)",
+    "kernel": "6.18.44-fc-v1607",
+    "arch": "x86_64",
+    "cpu_brand": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "physical_cores": 4,
+    "logical_cores": 4,
+    "memory_bytes": 16868585472
+  },
+  "gpu": null,
+  "params": {
+    "atlas_import_and_call_edges": 9137,
+    "documents_unmatched": 0,
+    "files_left_out": 0,
+    "import_lines_available": {
+      "rust": true
+    },
+    "language": "rust",
+    "mapping": {
+      "rust": {
+        "atlas_symbols": 3541,
+        "atlas_symbols_without_scip_definition": {
+          "constant": 6,
+          "function": 17,
+          "method": 10,
+          "struct": 1
+        },
+        "documents": 103,
+        "documents_matched": 103,
+        "scip_definitions": {
+          "macro": {
+            "mapped": 0,
+            "total": 37
+          },
+          "method": {
+            "mapped": 2995,
+            "total": 3838
+          },
+          "namespace": {
+            "mapped": 141,
+            "total": 141
+          },
+          "term": {
+            "mapped": 82,
+            "total": 862
+          },
+          "type": {
+            "mapped": 430,
+            "total": 701
+          }
+        }
+      }
+    },
+    "name_check": {
+      "checked": 5450,
+      "matched": 5450
+    },
+    "repository": "ripgrep",
+    "repository_commit": "669cb4c755db20b26c3af3d923c042ae224c7496",
+    "rules": "truth per open question Q6 default (a); population per Q8 default: both ends in the repository and mapped on both sides; targets for Resolved or better (SDD 18.3)",
+    "scip_blake3": "2254306b7e50a8356c131a79540faffface3164e94813b75735fbcd4d2cdb250",
+    "scip_bytes": 8731891,
+    "scip_documents": 103,
+    "scip_occurrences": 58865,
+    "scip_tool": "rust-analyzer",
+    "scip_tool_version": "1.97.0 (2d8144b 2026-07-07)",
+    "scores": {
+      "rust.calls": {
+        "atlas_not_comparable": 233,
+        "levels": {
+          "any": {
+            "atlas_edges": 8618,
+            "precision": 0.6513112090972384,
+            "recall": 0.9531329597554763,
+            "true_positives": 5613
+          },
+          "likely": {
+            "atlas_edges": 5280,
+            "precision": 0.937689393939394,
+            "recall": 0.8407199864153506,
+            "true_positives": 4951
+          },
+          "resolved": {
+            "atlas_edges": 4639,
+            "precision": 0.9920241431342962,
+            "recall": 0.7814569536423841,
+            "true_positives": 4602
+          }
+        },
+        "truth_edges": 5889,
+        "truth_not_comparable": 0
+      },
+      "rust.imports": {
+        "atlas_not_comparable": 4,
+        "levels": {
+          "any": {
+            "atlas_edges": 282,
+            "precision": 0.9680851063829787,
+            "recall": 0.9222972972972973,
+            "true_positives": 273
+          },
+          "likely": {
+            "atlas_edges": 282,
+            "precision": 0.9680851063829787,
+            "recall": 0.9222972972972973,
+            "true_positives": 273
+          },
+          "resolved": {
+            "atlas_edges": 282,
+            "precision": 0.9680851063829787,
+            "recall": 0.9222972972972973,
+            "true_positives": 273
+          }
+        },
+        "truth_edges": 296,
+        "truth_not_comparable": 0
+      }
+    },
+    "store": "given"
+  },
+  "measurements": [
+    {
+      "id": "rust.mapping.documents_matched_rate",
+      "unit": "ratio",
+      "value": 1.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.mapping.callable_rate",
+      "unit": "ratio",
+      "value": 0.7803543512245962,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.imports.precision_resolved",
+      "unit": "ratio",
+      "value": 0.9680851063829787,
+      "budget": {
+        "limit": 0.99,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "fail"
+    },
+    {
+      "id": "rust.imports.recall_resolved",
+      "unit": "ratio",
+      "value": 0.9222972972972973,
+      "budget": {
+        "limit": 0.99,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "fail"
+    },
+    {
+      "id": "rust.imports.precision_likely",
+      "unit": "ratio",
+      "value": 0.9680851063829787,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.imports.recall_likely",
+      "unit": "ratio",
+      "value": 0.9222972972972973,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.imports.precision_any",
+      "unit": "ratio",
+      "value": 0.9680851063829787,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.imports.recall_any",
+      "unit": "ratio",
+      "value": 0.9222972972972973,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.imports.truth_edges",
+      "unit": "count",
+      "value": 296.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.imports.truth_not_comparable",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.imports.atlas_not_comparable",
+      "unit": "count",
+      "value": 4.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.calls.precision_resolved",
+      "unit": "ratio",
+      "value": 0.9920241431342962,
+      "budget": {
+        "limit": 0.9,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "rust.calls.recall_resolved",
+      "unit": "ratio",
+      "value": 0.7814569536423841,
+      "budget": {
+        "limit": 0.8,
+        "comparison": "ge",
+        "source": "SDD 18.3"
+      },
+      "stats": null,
+      "verdict": "fail"
+    },
+    {
+      "id": "rust.calls.precision_likely",
+      "unit": "ratio",
+      "value": 0.937689393939394,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.calls.recall_likely",
+      "unit": "ratio",
+      "value": 0.8407199864153506,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.calls.precision_any",
+      "unit": "ratio",
+      "value": 0.6513112090972384,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.calls.recall_any",
+      "unit": "ratio",
+      "value": 0.9531329597554763,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.calls.truth_edges",
+      "unit": "count",
+      "value": 5889.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.calls.truth_not_comparable",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "rust.calls.atlas_not_comparable",
+      "unit": "count",
+      "value": 233.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "index.name_check_rate",
+      "unit": "ratio",
+      "value": 1.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    }
+  ],
+  "notes": []
+}

@@ -1,0 +1,100 @@
+{
+  "schema_version": 3,
+  "atlas_commit": "413596c3c3d3614b19b0737c7d65b7a95348b03d",
+  "suite": "links-determinism",
+  "host_label": "cloud-linux",
+  "started_utc": "2026-12-13T17:40:07Z",
+  "host": {
+    "os_name": "Ubuntu",
+    "os_version": "Linux (Ubuntu 24.04)",
+    "kernel": "6.18.44-fc-v1607",
+    "arch": "x86_64",
+    "cpu_brand": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "physical_cores": 4,
+    "logical_cores": 4,
+    "memory_bytes": 16868585472
+  },
+  "gpu": null,
+  "params": {
+    "dump_blake3": "7df25c0d97deef24dee7d9680902e2cba8aefea35096855a401f2a2e592b7768",
+    "dump_blake3_b": "7df25c0d97deef24dee7d9680902e2cba8aefea35096855a401f2a2e592b7768",
+    "repo": "tokio",
+    "repo_head": "b53b2001ed2ccfd9b87e32a0c6da1a1eebdc80b8",
+    "threads_a": 1,
+    "threads_b": 4
+  },
+  "measurements": [
+    {
+      "id": "dump_identical",
+      "unit": "bool",
+      "value": 1.0,
+      "budget": {
+        "limit": 1.0,
+        "comparison": "ge",
+        "source": "SDD 23.3: two cold runs with links give a byte-identical graph dump"
+      },
+      "stats": null,
+      "verdict": "pass"
+    },
+    {
+      "id": "dump_bytes",
+      "unit": "bytes",
+      "value": 7441549.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "files",
+      "unit": "count",
+      "value": 886.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "edges",
+      "unit": "count",
+      "value": 36109.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "sites",
+      "unit": "count",
+      "value": 48616.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "unresolved",
+      "unit": "count",
+      "value": 12619.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "cycles",
+      "unit": "count",
+      "value": 11.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    },
+    {
+      "id": "unused_files",
+      "unit": "count",
+      "value": 0.0,
+      "budget": null,
+      "stats": null,
+      "verdict": "no_budget"
+    }
+  ],
+  "notes": [
+    "dump_blake3 (run A) = 7df25c0d97deef24dee7d9680902e2cba8aefea35096855a401f2a2e592b7768",
+    "Two cold index runs with links and measures, each in its own empty cache folder, at different thread counts. The dump is the one `atlas index --dump` writes; the history stage is not run. Equal hashes in reports from two systems at the same commit and history depth are the cross-system evidence."
+  ]
+}
