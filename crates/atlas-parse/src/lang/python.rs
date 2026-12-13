@@ -24,7 +24,7 @@
 use atlas_core::{Lang, SymbolKind};
 use tree_sitter::Node;
 
-use super::{FileState, LangSpec, plain_scope_name, text};
+use super::{FileState, LangSpec, no_imports, plain_refine, plain_scope_name, text};
 use crate::Symbol;
 
 pub static SPEC: LangSpec = LangSpec {
@@ -36,6 +36,10 @@ pub static SPEC: LangSpec = LangSpec {
     decorate,
     skip,
     scan_file,
+    // References: issue #299.
+    refs_query: None,
+    imports: no_imports,
+    refine: plain_refine,
 };
 
 /// Modules whose import marks a file as a test (SDD 4.1 kind rule 3).
