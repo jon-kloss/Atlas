@@ -255,6 +255,7 @@ dependencies = [
  "anyhow",
  "atlas-api",
  "atlas-bench",
+ "atlas-bridge",
  "atlas-core",
  "atlas-git",
  "atlas-graph",
