@@ -36,10 +36,11 @@ fn same_references_on_every_run_and_thread_count() {
 }
 
 #[test]
-fn other_languages_keep_their_symbols_and_have_no_references() {
+fn symbols_do_not_change_with_references_and_the_fingerprint_does() {
     let q = Queries::new().unwrap();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut seen = 0;
+    let mut with_refs = std::collections::HashSet::new();
     for sub in ["js", "ts", "py"] {
         for e in std::fs::read_dir(dir.join(sub)).unwrap() {
             let path = e.unwrap().path();
@@ -55,13 +56,18 @@ fn other_languages_keep_their_symbols_and_have_no_references() {
             let mut on = ThreadCtx::new(&q);
             on.refs = true;
             let a = extract_file(&mut off, lang, &bytes);
-            let b = extract_file(&mut on, lang, &bytes);
+            let mut b = extract_file(&mut on, lang, &bytes);
+            assert!(a.refs.imports.is_empty() && a.refs.refs.is_empty());
+            if !b.refs.imports.is_empty() || !b.refs.refs.is_empty() {
+                with_refs.insert(lang);
+            }
+            b.refs = Default::default();
             assert_eq!(a, b, "{}", path.display());
-            assert!(b.refs.imports.is_empty() && b.refs.refs.is_empty());
-            assert!(!q.extracts_refs(lang));
+            assert!(q.extracts_refs(lang));
             assert_ne!(q.fingerprint(lang), q.fingerprint_with_refs(lang));
             seen += 1;
         }
     }
     assert!(seen >= 10, "{seen} fixtures");
+    assert_eq!(with_refs.len(), 4, "{with_refs:?}");
 }

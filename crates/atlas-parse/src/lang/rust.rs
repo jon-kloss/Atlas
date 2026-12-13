@@ -163,7 +163,7 @@ fn keep_bare_type(n: Node<'_>, src: &[u8], state: &mut RefState) -> bool {
 }
 
 /// Every generic parameter list in the file that holds `n`, by one walk.
-fn generics(n: Node<'_>, src: &[u8]) -> Generics {
+pub(super) fn generics(n: Node<'_>, src: &[u8]) -> Generics {
     let mut root = n;
     while let Some(p) = root.parent() {
         root = p;
