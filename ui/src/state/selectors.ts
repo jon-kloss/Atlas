@@ -11,6 +11,7 @@ import type {
   CameraSummary,
   ChangedFiles,
   DiskChange,
+  DropState,
   IndexState,
   LensId,
   LiveUpdates,
@@ -56,6 +57,7 @@ const pick = {
   liveUpdates: field("liveUpdates"),
   diskChange: field("diskChange"),
   frameRate: field("frameRate"),
+  drop: field("drop"),
   unsaved: field("unsaved"),
   closeRequest: field("closeRequest"),
   seq: field("seq"),
@@ -108,6 +110,8 @@ export const useDiskChange = (store: AtlasStore = atlasStore): DiskChange =>
 /** The map's frame rate, once a second, only with `--show-frame-rate` (#136). */
 export const useFrameRate = (store: AtlasStore = atlasStore): number | null =>
   useStore(store, pick.frameRate) ?? null;
+/** The drop target's state (#137): a drag over the window, a refused drop. */
+export const useDrop = (store: AtlasStore = atlasStore): DropState => useStore(store, pick.drop);
 /** The files with unsaved edits in the code panel, as Rust knows them (#144). */
 export const useUnsaved = (store: AtlasStore = atlasStore): NodeId[] => useStore(store, pick.unsaved);
 /** Counts the window's close requests held back for unsaved edits (#144). */

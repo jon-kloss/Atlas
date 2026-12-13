@@ -5,7 +5,17 @@
 // a state command that changes a value sends one event to each, and a
 // command that changes nothing sends none.
 
-import type { ApiEvent, CameraSummary, Envelope, Location, NodeRef, Snapshot, ZoomLevel } from "../bindings.ts";
+import type {
+  ApiEvent,
+  CameraSummary,
+  DropState,
+  Envelope,
+  Location,
+  NodeRef,
+  RecentEntry,
+  Snapshot,
+  ZoomLevel,
+} from "../bindings.ts";
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
 import {
@@ -79,7 +89,12 @@ export function createMockBackend(
   name: string | Scenario = "small",
   /** How events are delivered; the default is a macrotask per envelope. */
   schedule: (run: () => void) => void = (run) => void setTimeout(run, 0),
-): ApiBackend & Pick<MockFiles, "simulateDiskChange"> & MockClose {
+): ApiBackend &
+  Pick<MockFiles, "simulateDiskChange"> &
+  MockClose & {
+    /** What the native shell does on a drag or a refused drop (#137). */
+    simulateDrop(update: Partial<DropState>): void;
+  } {
   const scenario = typeof name === "string" ? (scenarios[name] ?? scenarios.small) : name;
   // The state is the scenario's snapshot with its script applied. Until a
   // command changes something, `subscribe` replays the scenario (snapshot,
@@ -116,6 +131,15 @@ export function createMockBackend(
     if (JSON.stringify(current()[field]) !== JSON.stringify(value)) publish(event);
   };
 
+  // The mock's recent list (#137): newest first, at most 10, as Rust keeps it.
+  const recent: RecentEntry[] = structuredClone(scenario.recent ?? []);
+  const touchRecent = (path: string) => {
+    const name = path.split(/[\\/]/).filter((p) => p !== "").pop() ?? "repository";
+    const i = recent.findIndex((r) => r.displayPath === path);
+    const entry = i >= 0 ? recent.splice(i, 1)[0] : { id: Math.max(0, ...recent.map((r) => r.id)) + 1, name, displayPath: path, exists: true };
+    recent.unshift(entry);
+    recent.length = Math.min(recent.length, 10);
+  };
   // The close handshake (#144), as crates/atlas-app/src/session/close.rs.
   let closePending = false;
   let closeConfirmed = false;
@@ -289,7 +313,9 @@ export function createMockBackend(
     },
     // The mock indexes instantly: indexing, then ready.
     async openRepository(path) {
-      if (current().repo != null) {
+      // As Rust: one repository per window, but an empty one is replaced (#137).
+      const empty = current().index.phase === "ready" && current().index.done === 0;
+      if (current().repo != null && !empty) {
         throw new ApiFailure({ code: "refused", message: "mock: a repository is already open" });
       }
       if (path === "") throw new ApiFailure({ code: "refused", message: "mock: no such folder" });
@@ -303,7 +329,28 @@ export function createMockBackend(
       };
       publish({ type: "repoChanged", repo });
       publish({ type: "indexChanged", index: { ...INDEXING } });
-      publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null } });
+      publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null, done: 120 } });
+      touchRecent(path);
+    },
+    async listRecent() {
+      return structuredClone(recent);
+    },
+    async openRecent(id) {
+      const entry = recent.find((r) => r.id === id);
+      if (!entry) throw new ApiFailure({ code: "notFound", message: "mock: no such recent entry" });
+      if (!entry.exists) throw refused("no such folder");
+      await this.openRepository(entry.displayPath);
+    },
+    async forgetRecent(id) {
+      const i = recent.findIndex((r) => r.id === id);
+      if (i < 0) throw new ApiFailure({ code: "notFound", message: "mock: no such recent entry" });
+      recent.splice(i, 1);
+    },
+    simulateDrop(update) {
+      // As Rust: the page only hears the hover and the refusal.
+      const drop = { ...current().drop, ...update };
+      if (update.notice != null) drop.noticeCount = current().drop.noticeCount + 1;
+      publish({ type: "dropChanged", drop });
     },
     async rebuildIndex() {
       if (current().repo == null) {

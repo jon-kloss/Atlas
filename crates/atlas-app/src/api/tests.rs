@@ -651,6 +651,71 @@ fn file_commands_read_save_and_watch() {
     invoke(&w, "close_file", json!({"node": node})).unwrap();
 }
 
+fn temp_folder(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("atlas-api-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::canonicalize(dir).unwrap()
+}
+
+#[test]
+fn recent_commands_list_open_and_forget_by_id() {
+    let (app, _seen) = app(true);
+    let cache = temp_folder("recent-cache");
+    let _ = std::fs::remove_file(cache.join("recent.json"));
+    let store = Arc::new(crate::recent::RecentStore::new(&cache));
+    let here = temp_folder("recent-here");
+    let gone = cache.join("never-made");
+    store.record(&gone).unwrap();
+    store.record(&here).unwrap();
+    app.manage(store.clone());
+    let _main = with_session(&app, true);
+    let w = webview(&app, "main");
+
+    let list = invoke(&w, "list_recent", json!({})).unwrap();
+    let rows = list.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["exists"], true);
+    assert_eq!(
+        rows[1]["exists"], false,
+        "a missing folder is listed, not dropped"
+    );
+    assert!(
+        rows[0].get("path").is_none(),
+        "no raw path goes to the page"
+    );
+    let (id_here, id_gone) = (rows[0]["id"].clone(), rows[1]["id"].clone());
+
+    // A folder that is gone is refused; an id the list lacks is not found.
+    let err = invoke(&w, "open_recent", json!({"id": id_gone})).unwrap_err();
+    assert_eq!(err["code"], "refused");
+    let err = invoke(&w, "open_recent", json!({"id": 999})).unwrap_err();
+    assert_eq!(err["code"], "notFound");
+    assert_eq!(
+        invoke(&w, "open_recent", json!({"id": id_here})).unwrap(),
+        Value::Null
+    );
+
+    assert_eq!(
+        invoke(&w, "forget_recent", json!({"id": id_gone})).unwrap(),
+        Value::Null
+    );
+    let err = invoke(&w, "forget_recent", json!({"id": id_gone})).unwrap_err();
+    assert_eq!(err["code"], "notFound");
+    let list = invoke(&w, "list_recent", json!({})).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+#[test]
+fn recent_commands_without_a_cache_folder_list_nothing() {
+    let (app, _seen) = app(true);
+    let _main = with_session(&app, true);
+    let w = webview(&app, "main");
+    assert_eq!(invoke(&w, "list_recent", json!({})).unwrap(), json!([]));
+    let err = invoke(&w, "open_recent", json!({"id": 0})).unwrap_err();
+    assert_eq!(err["code"], "notFound");
+}
+
 #[test]
 fn open_in_editor_launches_through_the_state_launcher() {
     use crate::editor::SharedLauncher;

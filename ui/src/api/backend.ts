@@ -16,6 +16,7 @@ import type {
   MapMode,
   NavTarget,
   NodeId,
+  RecentEntry,
   Overview,
   SaveOutcome,
   Snapshot,
@@ -60,6 +61,14 @@ export interface ApiBackend {
   openRepository(path: string): Promise<void>;
   /** Indexes the open repository again; `noRepository` when none is. */
   rebuildIndex(): Promise<void>;
+  // Recent repositories (#137). The page names an entry by `id`; no path
+  // goes back to Rust.
+  /** The list, newest first, at most 10. */
+  listRecent(): Promise<RecentEntry[]>;
+  /** Opens entry `id`; `notFound` for an unknown id, `refused` for a folder that is gone. */
+  openRecent(id: number): Promise<void>;
+  /** Takes entry `id` off the list; its index stays. `notFound` for an unknown id. */
+  forgetRecent(id: number): Promise<void>;
   // Navigation (#129). Each resolves once the move started; the camera
   // flies and the change arrives as `cameraChanged` and `locationChanged`.
   /** Flies to a node; `notFound` for an unknown one. */
