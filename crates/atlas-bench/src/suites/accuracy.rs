@@ -288,6 +288,15 @@ fn measurements(c: &Comparison, map: &ScipMap, report: &mut Report) {
         if !c.scores.keys().any(|(cg, _)| cg == g) {
             continue;
         }
+        if s.docs > 0 {
+            report.measurements.push(Measurement::new(
+                &format!("{}.mapping.documents_matched_rate", g.label()),
+                "ratio",
+                s.docs_matched as f64 / s.docs as f64,
+                None,
+                None,
+            ));
+        }
         if let Some(r) = s.callable_rate() {
             report.measurements.push(Measurement::new(
                 &format!("{}.mapping.callable_rate", g.label()),
@@ -497,6 +506,33 @@ impl Suite for Accuracy {
             "rules": "truth per open question Q6 default (a); population per Q8 default: both ends in the repository and mapped on both sides; targets for Resolved or better (SDD 18.3)",
         });
         measurements(&cmp, &map, &mut report);
+        if edges.is_empty() {
+            report.notes.push(
+                "no edges in store: the store holds no import or call edges, so every recall is 0 and precision has no edges".to_string(),
+            );
+            println!("accuracy: no edges in store: every recall is 0");
+        }
+        if let Some(r) = names.rate() {
+            report.measurements.push(Measurement::new(
+                "index.name_check_rate",
+                "ratio",
+                r,
+                None,
+                None,
+            ));
+        }
+        for (g, s) in &map.groups {
+            if only.is_none_or(|o| o == *g) {
+                println!(
+                    "accuracy: {}: {} of {} documents match a file, {} of {} function and method definitions map to a symbol",
+                    g.label(),
+                    s.docs_matched,
+                    s.docs,
+                    s.definitions.get("method").map_or(0, |d| d.1),
+                    s.definitions.get("method").map_or(0, |d| d.0),
+                );
+            }
+        }
         if !imports_available.values().all(|v| v == &json!(true)) {
             report.notes.push(
                 "import truth is not available for a language whose files have no import records in Atlas yet; its imports are not scored".to_string(),

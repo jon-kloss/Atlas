@@ -635,6 +635,13 @@ fn accuracy_on_a_store_with_no_edges_reports_recall_zero() {
         assert!(get(&format!("rust.{kind}.truth_not_comparable")).is_some());
     }
     assert_eq!(get("rust.mapping.callable_rate").unwrap().value, 1.0);
+    assert_eq!(
+        get("rust.mapping.documents_matched_rate").unwrap().value,
+        1.0
+    );
+    assert_eq!(get("index.name_check_rate").unwrap().value, 1.0);
+    assert!(r.notes.iter().any(|n| n.starts_with("no edges in store")));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("3 of 3 documents match a file"));
     assert_eq!(r.params["repository"], "rust");
     assert_eq!(r.params["scip_tool"], "rust-analyzer");
     assert_eq!(r.params["scip_bytes"], 5345);
