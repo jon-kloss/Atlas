@@ -170,6 +170,8 @@ pub struct Doc {
     pub occs: Vec<Occ>,
     /// Occurrences of local symbols, counted and dropped.
     pub locals: u64,
+    /// BLAKE3 of the document's `text`, when the indexer stored it.
+    pub text_hash: Option<[u8; 32]>,
 }
 
 /// Facts from the index metadata. The project root is kept for the caller
@@ -188,6 +190,10 @@ pub struct ScipIndex {
     pub meta: IndexMeta,
     pub docs: Vec<Doc>,
     pub symbols: Vec<SymInfo>,
+    /// `(implementing, implemented)` pairs from the `is_implementation`
+    /// relationships of global symbols, sorted and distinct. Empty when
+    /// the indexer does not fill relationships.
+    pub implementations: Vec<(SymId, SymId)>,
 }
 
 /// Builds a [`ScipIndex`] one decoded document at a time.
@@ -257,12 +263,29 @@ impl Builder {
             });
         }
         occs.sort_unstable();
+        for info in &d.symbols {
+            if info.symbol.is_empty() || scip::symbol::is_local_symbol(&info.symbol) {
+                continue;
+            }
+            for r in &info.relationships {
+                if r.is_implementation
+                    && !r.symbol.is_empty()
+                    && !scip::symbol::is_local_symbol(&r.symbol)
+                {
+                    let a = self.intern(&info.symbol);
+                    let b = self.intern(&r.symbol);
+                    self.index.implementations.push((a, b));
+                }
+            }
+        }
+        let text_hash = (!d.text.is_empty()).then(|| *blake3::hash(d.text.as_bytes()).as_bytes());
         self.index.docs.push(Doc {
             path: d.relative_path.clone(),
             language: d.language.clone(),
             encoding,
             occs,
             locals,
+            text_hash,
         });
         Ok(())
     }
@@ -270,6 +293,8 @@ impl Builder {
     /// The finished index, documents ordered by path.
     pub fn finish(mut self) -> ScipIndex {
         self.index.docs.sort_by(|a, b| a.path.cmp(&b.path));
+        self.index.implementations.sort_unstable();
+        self.index.implementations.dedup();
         self.index
     }
 }

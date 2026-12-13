@@ -267,6 +267,26 @@ fn links_json(l: &LinkSummary, bytes: &[(String, u64)], source_bytes: u64) -> Va
             "resolved": c(2),
             "exact": c(3),
         },
+        "scip": l.scip.as_ref().map(|c| json!({
+            "blake3": c.blake3,
+            "tool": c.tool,
+            "tool_version": c.tool_version,
+            "documents": c.documents,
+            "used": c.used,
+            "stale": c.stale,
+            "unusable": c.unusable,
+            "unmatched": c.unmatched,
+            "exact_edges": c.exact_edges,
+            "by_kind": {
+                "imports": c.by_kind[0],
+                "calls": c.by_kind[1],
+                "uses_type": c.by_kind[2],
+                "inherits": c.by_kind[3],
+            },
+            "not_stored": c.not_stored,
+            "inherits_from_index": c.inherits_from_index,
+            "ms": { "read": c.read_ms, "import": c.import_ms },
+        })),
         "unresolved": l.unresolved,
         "resolved_or_better_pct": l.resolved_or_better_pct(),
         "cache_hits": l.cache_hits,
@@ -356,6 +376,20 @@ pub fn to_text(r: &Report) -> String {
             l.stale,
             l.total_ms / 1e3
         );
+        if let Some(c) = &l.scip {
+            o += &format!(
+                "scip:        {} documents used, {} skipped, {} exact edges\n",
+                c.used,
+                c.stale + c.unusable + c.unmatched,
+                c.exact_edges
+            );
+            if c.stale > 0 {
+                o += &format!(
+                    "             {} skipped as stale (file differs from the index)\n",
+                    c.stale
+                );
+            }
+        }
     }
     if let Some(m) = r.links.and_then(|(l, _)| l.measure.as_ref()) {
         o += &format!(
