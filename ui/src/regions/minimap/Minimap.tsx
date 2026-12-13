@@ -1,12 +1,11 @@
-// The minimap (#134, SDD 10, 17.1): the whole city from above, north up,
-// with the current view drawn as a frame. Drag the frame to move; a press
+// The minimap (#134, SDD 10, 17.1): the whole city from above,
+// with the current view drawn as a frame (the minimap keeps one fixed orientation). Drag the frame to move; a press
 // outside it recentres there. It is layout data (district or region
 // rectangles), not the scene, so it may cross to the web layer (SDD 18.8).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type RectsFrame } from "../../api/client";
 import { useActiveTheme, useCamera, useLayoutGeneration, useRepo } from "../../state/selectors";
-import { Compass } from "./Compass";
 import { PALETTE_SIZE, drawCity, drawView, resolvePalette, type Palette } from "./draw";
 import {
   clipFrame,
@@ -20,6 +19,7 @@ import {
   type Bounds,
   type Vec,
 } from "./geometry";
+import { ResetRotation } from "./ResetRotation";
 import { MINIMAP } from "./strings";
 import "./minimap.css";
 
@@ -199,7 +199,7 @@ export function Minimap() {
         {MINIMAP.hint}
       </span>
       {!rects && <span className="minimap-empty">{MINIMAP.empty}</span>}
-      <Compass />
+      <ResetRotation />
     </div>
   );
 }

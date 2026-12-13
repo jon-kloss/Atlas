@@ -130,6 +130,15 @@ pub struct Options {
     pub features: Option<suites::frame::features::FeatureSet>,
     /// Also run each feature off, offscreen (`frame`).
     pub ablate: bool,
+    /// Synthetic graph size in files (`blast-radius`). Default 100,000.
+    pub files: Option<u32>,
+    /// Dependency depth (`blast-radius`). Default 3.
+    pub depth: Option<u32>,
+    /// Queries per group (`blast-radius`). Default 1,000.
+    pub queries: Option<usize>,
+    /// A graph store written by the indexer, instead of the synthetic graph
+    /// (`blast-radius`).
+    pub store: Option<std::path::PathBuf>,
 }
 
 /// Inputs every suite receives.
