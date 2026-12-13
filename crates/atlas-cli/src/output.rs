@@ -4,7 +4,7 @@
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 
-use atlas_index::{IndexEvent, IndexSummary, Stage};
+use atlas_index::{HistoryEvent, HistorySummary, IndexEvent, IndexSummary, Stage};
 use serde_json::{Value, json};
 
 /// Replace control characters (escape sequences, newlines) with `?`.
@@ -69,6 +69,27 @@ impl Progress {
         }
     }
 
+    pub fn history_event(&mut self, e: &HistoryEvent) {
+        if self.quiet || !self.tty {
+            return;
+        }
+        match e {
+            HistoryEvent::Progress { commits } => {
+                eprint!("\r\x1b[2Khistory: {commits} commits");
+            }
+            HistoryEvent::BlameProgress { done, total } => {
+                eprint!("\r\x1b[2Kblame: {done} / {total} files");
+            }
+            HistoryEvent::Finished(_) | HistoryEvent::Failed(_) => {
+                self.end_line();
+                return;
+            }
+            HistoryEvent::Started => return,
+        }
+        let _ = std::io::stderr().flush();
+        self.open_line = true;
+    }
+
     pub fn event(&mut self, e: &IndexEvent) {
         if self.quiet {
             return;
@@ -121,11 +142,27 @@ pub struct Report<'a> {
     pub index_bytes: u64,
     pub rebuilt: bool,
     pub rebuild_reason: Option<&'a str>,
+    /// Set when `--history` ran.
+    pub git_history: Option<&'a HistorySummary>,
+}
+
+fn history_json(h: &HistorySummary) -> Value {
+    json!({
+        "run": format!("{:?}", h.run),
+        "commits": h.commits,
+        "rows": h.rows,
+        "authors": h.authors,
+        "pairs": h.pairs,
+        "blamed_files": h.blamed_files,
+        "complete": h.complete,
+        "oldest_time": h.oldest_time,
+        "ms": { "walk": h.walk_ms, "write": h.write_ms, "blame": h.blame_ms },
+    })
 }
 
 pub fn to_json(r: &Report) -> Value {
     let s = r.summary;
-    json!({
+    let mut out = json!({
         "root": r.root.to_string_lossy(),
         "index": r.index.to_string_lossy(),
         "index_bytes": r.index_bytes,
@@ -158,7 +195,11 @@ pub fn to_json(r: &Report) -> Value {
             "parse": s.parse_ms,
             "total": s.total_ms,
         },
-    })
+    });
+    if let (Some(h), Some(map)) = (r.git_history, out.as_object_mut()) {
+        map.insert("git_history".into(), history_json(h));
+    }
+    out
 }
 
 pub fn to_text(r: &Report) -> String {
@@ -210,6 +251,33 @@ pub fn to_text(r: &Report) -> String {
     );
     if let Some(e) = &s.history_error {
         o += &format!("history:     failed ({})\n", clean(e));
+    }
+    if let Some(h) = r.git_history {
+        if h.run == atlas_index::HistoryRun::NoGit {
+            o += "git history: none (no git history to read)\n";
+        } else if h.run == atlas_index::HistoryRun::UpToDate {
+            o += &format!(
+                "git history: up to date ({} rows, {} authors, {} changes-with pairs, {} files blamed)\n",
+                h.rows, h.authors, h.pairs, h.blamed_files
+            );
+        } else {
+            o += &format!(
+                "git history: {} commits, {} rows, {} authors, {} changes-with pairs, {} files blamed{} ({:.2}s walk, {:.2}s write, {:.2}s blame)\n",
+                h.commits,
+                h.rows,
+                h.authors,
+                h.pairs,
+                h.blamed_files,
+                if h.complete {
+                    ""
+                } else {
+                    ", incomplete (shallow or partial)"
+                },
+                h.walk_ms / 1e3,
+                h.write_ms / 1e3,
+                h.blame_ms / 1e3,
+            );
+        }
     }
     if s.very_large {
         o += "note: very large repository\n";

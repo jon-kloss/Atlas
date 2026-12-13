@@ -306,3 +306,102 @@ fn golden_write_check_and_mismatch() {
     let both = index(&e, &["--check-golden", "a", "--write-golden", "b"]);
     assert_eq!(both.status.code(), Some(2));
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", null)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "Ann")
+        .env("GIT_AUTHOR_EMAIL", "ann@example.com")
+        .env("GIT_COMMITTER_NAME", "Ann")
+        .env("GIT_COMMITTER_EMAIL", "ann@example.com")
+        .output();
+    match out {
+        Ok(o) => assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        ),
+        Err(_) => panic!("git missing"),
+    }
+}
+
+fn git_available() -> bool {
+    Command::new("git")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn history_on_a_folder_with_no_git_says_none() {
+    let e = env();
+    let out = index(&e, &["--json", "--history"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let j = json(&out);
+    assert_eq!(j["git_history"]["run"], "NoGit");
+    assert_eq!(j["git_history"]["rows"], 0);
+    // Without the flag there is no such key.
+    let plain = json(&index(&e, &["--json"]));
+    assert!(plain.get("git_history").is_none());
+}
+
+#[test]
+fn history_and_blame_on_a_repository() {
+    if !git_available() {
+        eprintln!("skipped: the git binary is not available");
+        return;
+    }
+    let e = env();
+    git(&e.repo, &["init", "-q"]);
+    git(&e.repo, &["add", "-A"]);
+    git(&e.repo, &["commit", "-q", "-m", "one"]);
+    fs::write(e.repo.join("src/util.rs"), "pub struct S;\npub struct T;\n").unwrap();
+    git(&e.repo, &["add", "-A"]);
+    git(&e.repo, &["commit", "-q", "-m", "two"]);
+
+    let out = index(&e, &["--json", "--history", "--blame"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let j = json(&out);
+    let h = &j["git_history"];
+    assert_eq!(h["run"], "Full");
+    assert_eq!(h["commits"], 2);
+    assert_eq!(h["authors"], 1);
+    assert_eq!(h["complete"], true);
+    assert!(h["blamed_files"].as_u64().unwrap() >= 3);
+
+    // The dump has counts and no author names or emails.
+    let dump = e.cache.join("dump.txt");
+    let out = index(&e, &["--history", "--dump", dump.to_str().unwrap()]);
+    assert!(out.status.success());
+    let text = fs::read_to_string(&dump).unwrap();
+    assert!(text.contains("history rows "), "{text}");
+    assert!(text.contains("authors 1"));
+    assert!(!text.contains("ann@example.com") && !text.contains("Ann"));
+    let text_out = String::from_utf8(out.stdout).unwrap();
+    assert!(text_out.contains("git history: up to date"), "{text_out}");
+}
+
+#[test]
+fn blame_needs_history() {
+    let e = env();
+    let out = index(&e, &["--blame"]);
+    assert_eq!(out.status.code(), Some(2));
+}
