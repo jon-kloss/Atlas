@@ -43,6 +43,7 @@ fn fresh(tmp: &Path, threads: usize) -> atlas_index::Golden {
     let mut store = Store::in_memory().unwrap();
     let opts = IndexOptions {
         threads,
+        text: true,
         ..IndexOptions::new(&root)
     };
     index_cold(&opts, &mut store, &|_| {}, &AtomicBool::new(false)).expect("index");

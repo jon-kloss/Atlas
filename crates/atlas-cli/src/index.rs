@@ -79,6 +79,7 @@ pub fn run(args: &IndexArgs) -> ExitCode {
     let cancel = AtomicBool::new(false);
     let opts = IndexOptions {
         threads,
+        text: true,
         ..IndexOptions::new(&root)
     };
 

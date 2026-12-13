@@ -2,7 +2,10 @@
 //! and peak memory.
 //!
 //! cargo run --release -p atlas-index --example index -- <folder>
-//!     [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N]
+//!     [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N] [--no-text]
+//!
+//! `--no-text` leaves the full-text index empty (it is filled by default,
+//! as by `atlas index`); the size of its tables is printed either way.
 //!
 //! `--problems N` prints the share of parsed files with syntax errors and
 //! the first N files with a parse problem (all if N is 0).
@@ -21,7 +24,7 @@ use atlas_index::{IndexEvent, IndexOptions, dump_graph, index_cold};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: index <folder> [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N]"
+        "usage: index <folder> [--threads N] [--store FILE] [--dump FILE] [--no-cache] [--problems N] [--no-text]"
     );
     ExitCode::from(2)
 }
@@ -52,6 +55,7 @@ fn main() -> ExitCode {
     let mut dump_path: Option<PathBuf> = None;
     let mut parse_cache = true;
     let mut problems: Option<usize> = None;
+    let mut text = true;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--threads" => match args.next().and_then(|v| v.parse().ok()) {
@@ -63,6 +67,7 @@ fn main() -> ExitCode {
                 None => return usage(),
             },
             "--no-cache" => parse_cache = false,
+            "--no-text" => text = false,
             "--dump" => match args.next() {
                 Some(v) => dump_path = Some(v.into()),
                 None => return usage(),
@@ -111,6 +116,7 @@ fn main() -> ExitCode {
     let opts = IndexOptions {
         threads,
         parse_cache,
+        text,
         ..IndexOptions::new(&folder)
     };
     let events = |e: IndexEvent| {
@@ -167,6 +173,12 @@ fn main() -> ExitCode {
     }
     let counts = store.counts().ok();
     let cache = (store.cache_entries().ok(), store.cache_bytes().ok());
+    let text_bytes: Option<u64> = store.table_bytes().ok().map(|t| {
+        t.iter()
+            .filter(|(n, _)| n.starts_with("text_index"))
+            .map(|(_, b)| b)
+            .sum()
+    });
     drop(store);
     let size = file_size(&db);
     println!("{summary:#?}");
@@ -185,6 +197,10 @@ fn main() -> ExitCode {
         "index size: {size} bytes, {share:.1}% of {} source bytes",
         summary.source_bytes
     );
+    if let Some(b) = text_bytes {
+        let share = b as f64 / summary.source_bytes.max(1) as f64 * 100.0;
+        println!("text index: {b} bytes, {share:.2}% of source");
+    }
     match peak_rss() {
         Some(b) => println!("peak memory: {:.1} MiB", b as f64 / (1024.0 * 1024.0)),
         None => println!("peak memory: not measured on this OS"),

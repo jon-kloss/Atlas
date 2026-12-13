@@ -9,7 +9,7 @@
 //! of 2^63 and above.
 //!
 //! The text index of decision 0029 (a contentless FTS5 table keyed by node
-//! id) is created with the schema; its writes and reads have their own story.
+//! id) is created with the schema; [`text`] writes and queries it.
 
 pub mod blobcache;
 pub mod edges;
@@ -20,6 +20,7 @@ pub mod schema;
 pub mod search;
 pub mod store;
 pub mod synth;
+pub mod text;
 pub mod write;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -32,6 +33,7 @@ pub use edges::SiteRow;
 pub use memory::{Graph, GraphChange, Ix, Load};
 pub use read::{Counts, KnownFile, ProblemRow};
 pub use store::Store;
+pub use text::{Columns, TextHit, TextQuery};
 pub use write::{EdgeRow, NodeRow, WriteTx};
 
 pub(crate) fn db_err(e: rusqlite::Error) -> atlas_core::AtlasError {

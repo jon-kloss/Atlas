@@ -16,6 +16,7 @@ files = 16
 units = 4
 modules = 8
 symbols = 21
+text_rows = 29
 generated = 1
 vendored = 0
 symlink = 0

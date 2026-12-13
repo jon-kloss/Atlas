@@ -76,4 +76,8 @@ pub struct FileParse {
     /// Macro invocations whose bodies were not read for references (SDD 21:
     /// parsed as written). Counted with references only.
     pub macro_invocations: u32,
+    /// The words of the full-text index, by symbol. Empty unless
+    /// [`crate::ThreadCtx::text`] was on. Not part of the cache encoding:
+    /// a decoded parse has none.
+    pub text: crate::FileText,
 }

@@ -15,6 +15,9 @@ pub mod meta_key {
     pub const REPO_ID: &str = "repo_id";
     pub const LAST_INDEXED_COMMIT: &str = "last_indexed_commit";
     pub const ROOT: &str = "root";
+    /// `1` while `text_index` holds the words of every parsed file (story
+    /// #315); absent when the last cold index ran without it.
+    pub const TEXT_INDEX: &str = "text_index";
 }
 
 /// The tables of SDD 18.4, with `text_index` in the layout of decision 0029,

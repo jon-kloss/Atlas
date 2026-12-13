@@ -1,0 +1,372 @@
+//! The full-text index's place in the pipeline (story #315): which rows a
+//! parsed file gives, keeping `text_index` in step with the node rows, and
+//! the query with its check against the files.
+//!
+//! The table is filled only by a cold index run with
+//! [`crate::IndexOptions::text`] on. The meta key `text_index` is `1` while
+//! it holds the words of every parsed file; the incremental update keeps it
+//! current only then. A cold index with the switch off empties it, so it
+//! never holds words of an older parse.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use atlas_core::text::{sub_words, tokens};
+use atlas_core::{NodeId, NodeKind, Result};
+use atlas_graph::schema::meta_key;
+use atlas_graph::text::{TextHit, TextQuery};
+use atlas_graph::{Store, WriteTx};
+use atlas_parse::FileParse;
+
+/// What a cold run does with the table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Not filled; emptied if it held anything.
+    Off,
+    /// Emptied, then filled: no file has rows yet.
+    Fresh,
+    /// Complete before the run: each file's rows are replaced.
+    Keep,
+}
+
+/// Whether the table holds the words of every parsed file.
+pub(crate) fn complete(store: &Store) -> Result<bool> {
+    Ok(store.meta(meta_key::TEXT_INDEX)?.as_deref() == Some("1"))
+}
+
+/// The mode of a cold run that has the switch `on`.
+pub(crate) fn cold_mode(store: &Store, on: bool) -> Result<Mode> {
+    Ok(match (on, complete(store)?) {
+        (false, _) => Mode::Off,
+        (true, false) => Mode::Fresh,
+        (true, true) => Mode::Keep,
+    })
+}
+
+/// The start of a cold run, in its first transaction (before any node is
+/// deleted): empty the table unless its rows are kept, mark it incomplete
+/// until the run ends, and when kept drop the rows of the files in `gone`
+/// (removed, or no longer parsed).
+pub(crate) fn begin(tx: &mut WriteTx<'_>, mode: Mode, rows: u64, gone: &[&[NodeId]]) -> Result<()> {
+    match mode {
+        Mode::Keep => {
+            for ids in gone {
+                tx.delete_text_of_files(ids)?;
+            }
+            Ok(())
+        }
+        Mode::Off | Mode::Fresh => {
+            if rows > 0 {
+                tx.clear_text()?;
+            }
+            tx.set_meta(meta_key::TEXT_INDEX, "0")
+        }
+    }
+}
+
+/// The end of a cold run that filled the table.
+pub(crate) fn finish(store: &mut Store, mode: Mode) -> Result<()> {
+    if mode == Mode::Off {
+        return Ok(());
+    }
+    store.optimize_text()?;
+    store.write(|tx| tx.set_meta(meta_key::TEXT_INDEX, "1"))
+}
+
+/// Rows to write in one transaction, and the files whose old rows go first.
+#[derive(Default)]
+pub(crate) struct Batch {
+    pub forget: Vec<NodeId>,
+    pub rows: Vec<(NodeId, String, String, String)>,
+}
+
+impl Batch {
+    /// The rows of one parsed file: `ids` are its symbols' node ids, in
+    /// the order of `fp.symbols`.
+    pub(crate) fn add(&mut self, file: NodeId, fp: &FileParse, ids: &[NodeId]) {
+        for r in &fp.text.rows {
+            let id = match r.symbol {
+                None => Some(file),
+                Some(i) => ids.get(i as usize).copied(),
+            };
+            if let Some(id) = id {
+                self.rows
+                    .push((id, r.ident.clone(), r.comment.clone(), r.string.clone()));
+            }
+        }
+    }
+
+    pub(crate) fn len(&self) -> u64 {
+        self.rows.len() as u64
+    }
+}
+
+/// Write `b` in the caller's transaction, before any node of a forgotten
+/// file is deleted (its symbols are found through `node.file`).
+pub(crate) fn write(tx: &mut WriteTx<'_>, b: &Batch) -> Result<()> {
+    tx.delete_text_of_files(&b.forget)?;
+    let rows: Vec<(NodeId, &str, &str, &str)> = b
+        .rows
+        .iter()
+        .map(|(id, i, c, s)| (*id, i.as_str(), c.as_str(), s.as_str()))
+        .collect();
+    tx.replace_text(&rows, &[])
+}
+
+/// The file of the last hit: id, bytes, and its symbols' line ranges.
+type OpenFile = (NodeId, Vec<u8>, Vec<(u32, u32, NodeId)>);
+
+/// Lines of a hit shown at most.
+pub const MAX_LINES: usize = 3;
+
+/// Query `store` and fill each hit's lines from the files under `root`.
+///
+/// Double-quoted parts of `q.text` are phrases: their words must follow
+/// one another in the file (punctuation and line breaks between them are
+/// allowed, and a camel-case name counts as its words in order). The table
+/// keeps no positions, so a phrase is checked against the file: candidates
+/// are read until `q.limit` hits are confirmed or [`PHRASE_CANDIDATES`]
+/// have been looked at. A hit's lines are those holding a phrase's first
+/// word, or without phrases any of the query's words, inside the hit's own
+/// lines (a symbol's lines without those of symbols nested in it; for a
+/// file, the lines outside its symbols).
+pub fn search(store: &Store, root: &Path, q: &TextQuery) -> Result<Vec<TextHit>> {
+    let phrases = phrases(&q.text);
+    let wanted = q.limit as usize;
+    let mut asked = q.clone();
+    if !phrases.is_empty() {
+        asked.limit = PHRASE_CANDIDATES;
+    }
+    let words = query_words(&q.text);
+    let mut out = Vec::new();
+    let mut files: Option<OpenFile> = None;
+    for mut hit in store.search_text(&asked)? {
+        if out.len() == wanted {
+            break;
+        }
+        let Some(node) = store.node(hit.node)? else {
+            continue;
+        };
+        let file = node.file.unwrap_or(node.id);
+        if files.as_ref().map(|f| f.0) != Some(file) {
+            let Some(frow) = store.node(file)? else {
+                continue;
+            };
+            let bytes = read_regular(&frow.path.to_os(root));
+            let spans = store
+                .symbols_of(file)?
+                .into_iter()
+                .map(|s| (s.start_line, s.end_line, s.id))
+                .collect();
+            files = Some((file, bytes, spans));
+        }
+        let Some((_, bytes, spans)) = files.as_ref() else {
+            continue;
+        };
+        let own = own_lines(&node, spans);
+        let stream = word_stream(bytes, &own);
+        let lines = if phrases.is_empty() {
+            word_lines(&stream, &words)
+        } else {
+            match phrase_lines(&stream, &phrases) {
+                Some(l) => l,
+                None => continue,
+            }
+        };
+        hit.lines = lines;
+        out.push(hit);
+    }
+    Ok(out)
+}
+
+/// The bytes of a regular file; nothing for a link, a folder or an error
+/// (a file replaced by a link since the index is never followed).
+fn read_regular(path: &Path) -> Vec<u8> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_file() => std::fs::read(path).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Candidates read at most for a query with phrases.
+pub const PHRASE_CANDIDATES: u32 = 2_000;
+
+/// The phrases of a query: double-quoted parts with two or more words, as
+/// lower-cased word sequences (camel-case names split into their words).
+fn phrases(text: &str) -> Vec<Vec<String>> {
+    text.split('"')
+        .skip(1)
+        .step_by(2)
+        .map(split_words)
+        .filter(|p| p.len() >= 2)
+        .collect()
+}
+
+/// Lower-cased words in order, a camel-case token as its sub-words.
+fn split_words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in tokens(s) {
+        let mut parts = Vec::new();
+        sub_words(t, |w| parts.push(w.to_lowercase()));
+        if parts.is_empty() {
+            out.push(t.to_lowercase());
+        } else {
+            out.extend(parts);
+        }
+    }
+    out
+}
+
+fn query_words(text: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for t in tokens(text) {
+        out.insert(t.to_lowercase());
+        sub_words(t, |w| {
+            out.insert(w.to_lowercase());
+        });
+    }
+    out
+}
+
+/// The 1-based line ranges that belong to `node`'s row.
+fn own_lines(node: &atlas_graph::NodeRow, spans: &[(u32, u32, NodeId)]) -> Vec<(u32, u32)> {
+    let (lo, hi) = if node.kind == NodeKind::File {
+        (1, u32::MAX)
+    } else {
+        (node.start_line, node.end_line)
+    };
+    // Symbols inside this range (other than itself) are cut out.
+    let mut holes: Vec<(u32, u32)> = spans
+        .iter()
+        .filter(|(s, e, id)| *id != node.id && *s >= lo && *e <= hi && (*s, *e) != (lo, hi))
+        .map(|(s, e, _)| (*s, *e))
+        .collect();
+    holes.sort_unstable();
+    let mut out = Vec::new();
+    let mut at = lo;
+    for (s, e) in holes {
+        if s > at {
+            out.push((at, s - 1));
+        }
+        at = at.max(e.saturating_add(1));
+    }
+    if at <= hi {
+        out.push((at, hi));
+    }
+    out
+}
+
+/// Every word of the given lines with its line, in order; a camel-case
+/// token as its sub-words.
+fn word_stream(bytes: &[u8], ranges: &[(u32, u32)]) -> Vec<(String, u32)> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out = Vec::new();
+    for (i, line) in text.split('\n').enumerate() {
+        let n = u32::try_from(i + 1).unwrap_or(u32::MAX);
+        if !ranges.iter().any(|(s, e)| *s <= n && n <= *e) {
+            continue;
+        }
+        for t in tokens(line) {
+            let lower = t.to_lowercase();
+            let mut parts = Vec::new();
+            sub_words(t, |w| parts.push(w.to_lowercase()));
+            if parts.is_empty() {
+                out.push((lower, n));
+            } else {
+                out.extend(parts.into_iter().map(|p| (p, n)));
+            }
+        }
+    }
+    out
+}
+
+fn push_line(lines: &mut Vec<u32>, n: u32) {
+    if lines.len() < MAX_LINES && !lines.contains(&n) {
+        lines.push(n);
+    }
+}
+
+fn word_lines(stream: &[(String, u32)], words: &HashSet<String>) -> Vec<u32> {
+    let mut lines = Vec::new();
+    for (w, n) in stream {
+        if words.contains(w) {
+            push_line(&mut lines, *n);
+        }
+    }
+    lines
+}
+
+/// Lines where every phrase occurs, `None` when one does not.
+fn phrase_lines(stream: &[(String, u32)], phrases: &[Vec<String>]) -> Option<Vec<u32>> {
+    let mut lines = Vec::new();
+    for p in phrases {
+        let mut found = false;
+        for start in 0..stream.len() {
+            if stream.len() - start < p.len() {
+                break;
+            }
+            if p.iter().zip(&stream[start..]).all(|(a, (b, _))| a == b) {
+                found = true;
+                push_line(&mut lines, stream[start].1);
+            }
+        }
+        if !found {
+            return None;
+        }
+    }
+    lines.sort_unstable();
+    Some(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phrases_are_quoted_runs_of_two_words_or_more() {
+        assert_eq!(
+            phrases(r#"a "query set" b "one" "parseJson file""#),
+            vec![vec!["query", "set"], vec!["parse", "json", "file"]]
+        );
+        assert!(phrases(r#"no "quotes"#).is_empty());
+    }
+
+    #[test]
+    fn phrase_lines_need_adjacent_words() {
+        let s = word_stream(
+            b"let x = queryset;\nfilter(rows)\nquery set\nQuerySet\n",
+            &[(1, 9)],
+        );
+        let p = vec![vec!["query".to_owned(), "set".to_owned()]];
+        assert_eq!(phrase_lines(&s, &p), Some(vec![3, 4]));
+        let p = vec![vec!["queryset".to_owned(), "filter".to_owned()]];
+        // Across a line break.
+        assert_eq!(phrase_lines(&s, &p), Some(vec![1]));
+        let p = vec![vec!["set".to_owned(), "filter".to_owned()]];
+        assert_eq!(phrase_lines(&s, &p), None);
+    }
+
+    #[test]
+    fn own_lines_cut_out_nested_symbols() {
+        let n = |id: u64, s: u32, e: u32| (s, e, NodeId(id));
+        let spans = vec![n(1, 2, 10), n(2, 4, 5), n(3, 7, 7)];
+        let mut node = atlas_graph::NodeRow {
+            id: NodeId(1),
+            parent: None,
+            kind: NodeKind::Symbol,
+            subkind: atlas_core::Subkind(0),
+            name: String::new(),
+            path: atlas_core::RepoPath::root(),
+            file: Some(NodeId(9)),
+            start_line: 2,
+            end_line: 10,
+            lang: atlas_core::Lang::Rust,
+            flags: atlas_core::NodeFlags::default(),
+            content_hash: None,
+        };
+        assert_eq!(own_lines(&node, &spans), [(2, 3), (6, 6), (8, 10)]);
+        node.kind = NodeKind::File;
+        node.id = NodeId(9);
+        assert_eq!(own_lines(&node, &spans), [(1, 1), (11, u32::MAX)]);
+    }
+}
