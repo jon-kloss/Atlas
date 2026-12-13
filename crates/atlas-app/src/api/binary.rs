@@ -34,6 +34,7 @@ use tauri::{Manager, Runtime};
 pub const BINARY_COMMANDS: &[&str] = &[
     "debug_echo_frame",
     "debug_node_list_frame",
+    "get_minimap",
     "highlight_file",
     "highlight_text",
     "list_parse_problems",
@@ -43,6 +44,7 @@ pub const BINARY_COMMANDS: &[&str] = &[
 ];
 #[cfg(not(debug_assertions))]
 pub const BINARY_COMMANDS: &[&str] = &[
+    "get_minimap",
     "highlight_file",
     "highlight_text",
     "list_parse_problems",
@@ -313,6 +315,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     tauri::generate_handler![
         debug_echo_frame,
         debug_node_list_frame,
+        super::minimap::get_minimap,
         highlight_file,
         highlight_text,
         list_parse_problems,
@@ -325,6 +328,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
 #[cfg(not(debug_assertions))]
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+        super::minimap::get_minimap,
         highlight_file,
         highlight_text,
         list_parse_problems,

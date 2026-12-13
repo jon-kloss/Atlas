@@ -11,6 +11,8 @@ export interface Scenario {
   script: Envelope[];
   /** The nodes `select` accepts. */
   nodes: NodeRef[];
+  /** Units in the city the minimap shows (#134); default 3. Over 24 they are regions. */
+  units?: number;
   /** How many files `listParseProblems` names (made up, in path order). */
   problems?: number;
 }
@@ -117,6 +119,19 @@ export const scenarios: Record<string, Scenario> = {
       },
     ],
     nodes: SMALL_NODES,
+  },
+  // A project with 30 units: the minimap shows regions (#134).
+  big: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: repo("big"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready" },
+    },
+    script: [],
+    // Thirty files or more: the project opens at the Systems level.
+    nodes: Array.from({ length: 30 }, (_, i) => file(i + 1, `file${i + 1}.rs`, `src/file${i + 1}.rs`)),
+    units: 30,
   },
   // The index states of SDD 17.3 that have a screen (#136).
   updating: {

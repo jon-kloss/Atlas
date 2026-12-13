@@ -3,16 +3,17 @@
 // against frame.fixture.json. No dependencies, and no non-erasable
 // TypeScript, so Node's test runner loads it (the ui/src/shell.ts rule).
 
-import type { BytesMeta, FileMeta, NodeId, NodeKind, NodeListMeta, SpansMeta } from "./bindings.ts";
+import type { BytesMeta, FileMeta, MinimapMeta, NodeId, NodeKind, NodeListMeta, SpansMeta } from "./bindings.ts";
 
 export const MAGIC = [0x41, 0x54, 0x4c, 0x46]; // "ATLF"
 export const VERSION = 1;
 export const HEADER_LEN = 16;
 export const ROW_LEN = 16;
 export const SPAN_LEN = 12;
+export const RECT_LEN = 20;
 
 /** Frame kinds, as the numbers in the header. */
-export const FrameKind = { bytes: 1, nodeList: 2, spans: 3, file: 4 } as const;
+export const FrameKind = { bytes: 1, nodeList: 2, spans: 3, file: 4, rects: 5 } as const;
 export type FrameKindValue = (typeof FrameKind)[keyof typeof FrameKind];
 
 // In the order of atlas_core::NodeKind's numbers.
@@ -61,7 +62,7 @@ export function decodeFrame(input: ArrayBuffer | Uint8Array): Decoded<RawFrame> 
   const version = v.getUint16(4, true);
   if (version !== VERSION) return fail(`unsupported frame version ${version}`);
   const kind = v.getUint16(6, true);
-  if (kind !== FrameKind.bytes && kind !== FrameKind.nodeList && kind !== FrameKind.spans && kind !== FrameKind.file) {
+  if (kind !== FrameKind.bytes && kind !== FrameKind.nodeList && kind !== FrameKind.spans && kind !== FrameKind.file && kind !== FrameKind.rects) {
     return fail(`unknown frame kind ${kind}`);
   }
   const m = v.getUint32(8, true);
@@ -268,4 +269,75 @@ export function encodeNodeList(meta: NodeListMeta, rows: readonly NodeRow[]): Ui
     at += 2 + nm.length;
   }
   return encodeFrame(FrameKind.nodeList, meta, out);
+}
+
+/** The city's outline for the minimap (#134): rows as parallel typed arrays. */
+export type RectsMeta = Omit<MinimapMeta, "bounds"> & {
+  /** West, south, east, north in world cells; the decoder checks they are finite. */
+  bounds: [number, number, number, number];
+};
+
+export interface RectsFrame {
+  meta: RectsMeta;
+  /** South-west corner and size in cells, east and north of the bounds' south-west corner. */
+  x: Float32Array;
+  y: Float32Array;
+  w: Float32Array;
+  h: Float32Array;
+  /** Plate colour index: `categoryColour(category)`. */
+  category: Uint16Array;
+  /** 0 for a region, 1 for a district. */
+  kind: Uint8Array;
+}
+
+/** A `rects` frame. Never throws. */
+export function decodeRects(input: ArrayBuffer | Uint8Array): Decoded<RectsFrame> {
+  const f = decodeFrame(input);
+  if (!f.ok) return f;
+  if (f.value.kind !== FrameKind.rects) return fail("expected a rects frame");
+  const m = f.value.meta as Partial<MinimapMeta> | null;
+  if (
+    typeof m !== "object" || m === null || !Number.isInteger(m.count) || !Number.isInteger(m.generation) ||
+    !Array.isArray(m.bounds) || m.bounds.length !== 4 || !m.bounds.every((b) => typeof b === "number" && Number.isFinite(b)) ||
+    typeof m.regions !== "boolean" || typeof m.simplified !== "boolean"
+  ) {
+    return fail("bad frame metadata");
+  }
+  const p = f.value.payload;
+  const n = m.count as number;
+  if (n < 0 || n * RECT_LEN !== p.length) return fail("bad payload: length does not match the row count");
+  const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
+  const out: RectsFrame = {
+    meta: m as RectsMeta,
+    x: new Float32Array(n),
+    y: new Float32Array(n),
+    w: new Float32Array(n),
+    h: new Float32Array(n),
+    category: new Uint16Array(n),
+    kind: new Uint8Array(n),
+  };
+  for (let i = 0; i < n; i++) {
+    const at = i * RECT_LEN;
+    out.x[i] = v.getFloat32(at, true);
+    out.y[i] = v.getFloat32(at + 4, true);
+    out.w[i] = v.getFloat32(at + 8, true);
+    out.h[i] = v.getFloat32(at + 12, true);
+    out.category[i] = v.getUint16(at + 16, true);
+    out.kind[i] = p[at + 18];
+  }
+  return { ok: true, value: out };
+}
+
+/** Builds a `rects` frame (tests and mocks); `count` is set from the rows. */
+export function encodeRects(meta: Omit<RectsMeta, "count">, rows: readonly (readonly number[])[]): Uint8Array {
+  const out = new Uint8Array(rows.length * RECT_LEN);
+  const v = new DataView(out.buffer);
+  rows.forEach((r, i) => {
+    const at = i * RECT_LEN;
+    for (let k = 0; k < 4; k++) v.setFloat32(at + 4 * k, r[k], true);
+    v.setUint16(at + 16, r[4], true);
+    out[at + 18] = r[5];
+  });
+  const { bounds, generation, regions, simplified } = meta;
+  return encodeFrame(FrameKind.rects, { bounds, count: rows.length, generation, regions, simplified }, out);
 }

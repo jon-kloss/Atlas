@@ -10,6 +10,8 @@ import {
   decodeFile,
   decodeFrame,
   decodeNodeList,
+  decodeRects,
+  encodeRects,
   decodeSpans,
   encodeFrame,
   encodeSpans,
@@ -20,7 +22,7 @@ import type { FileMeta, SpansMeta } from "./bindings.ts";
 
 interface Case {
   name: string;
-  kind: "bytes" | "nodeList" | "spans" | "file";
+  kind: "bytes" | "nodeList" | "spans" | "file" | "rects";
   meta: { mediaType?: string; total?: number; valueUnit?: string; count?: number; skipped?: string | null; classNames?: string[] } | FileMeta;
   text?: string;
   hex: string;
@@ -47,6 +49,17 @@ for (const c of fixture.cases) {
       assert.ok(r.ok);
       assert.deepEqual(r.value.meta, c.meta);
       assert.equal(r.value.text, (c.meta as FileMeta).hasText ? c.text : null);
+    } else if (c.kind === "rects") {
+      const r = decodeRects(bytes);
+      assert.ok(r.ok);
+      assert.deepEqual(r.value.meta, c.meta);
+      const rows = c.rows as number[][];
+      assert.deepEqual(Array.from(r.value.x), rows.map((x) => x[0]));
+      assert.deepEqual(Array.from(r.value.y), rows.map((x) => x[1]));
+      assert.deepEqual(Array.from(r.value.w), rows.map((x) => x[2]));
+      assert.deepEqual(Array.from(r.value.h), rows.map((x) => x[3]));
+      assert.deepEqual(Array.from(r.value.category), rows.map((x) => x[4]));
+      assert.deepEqual(Array.from(r.value.kind), rows.map((x) => x[5]));
     } else if (c.kind === "spans") {
       const r = decodeSpans(bytes);
       assert.ok(r.ok);
@@ -65,7 +78,9 @@ for (const c of fixture.cases) {
 
   // The page never sends a file frame (and serde writes `len` as `31.0`,
   // JavaScript as `31`): decoding is what matters there.
-  if (c.kind === "file") continue;
+  // Rust writes the bounds as `0.0`, JavaScript as `0`: a rects frame is compared
+  // after decoding too.
+  if (c.kind === "file" || c.kind === "rects") continue;
   test(`encodes: ${c.name}`, () => {
     const rows = c.rows as number[][];
     const out =
@@ -193,4 +208,23 @@ test("bad spans frames return an error value and never throw", () => {
   const meta = { count: 2, skipped: null, classNames: ["a"] };
   assert.equal(decodeSpans(encodeFrame(FrameKind.spans, meta, new Uint8Array(12))).ok, false); // count vs payload
   assert.equal(decodeSpans(encodeFrame(FrameKind.spans, { ...meta, classNames: [1] }, new Uint8Array(24))).ok, false);
+});
+
+test("encodeRects round-trips through decodeRects", () => {
+  const meta = { bounds: [0, -30, 100, 20] as [number, number, number, number], generation: 3, regions: true, simplified: false };
+  const r = decodeRects(encodeRects(meta, [[1, 2, 3.5, 4, 9, 0]]));
+  assert.ok(r.ok);
+  assert.deepEqual(r.value.meta, { ...meta, count: 1 });
+  assert.deepEqual([r.value.x[0], r.value.y[0], r.value.w[0], r.value.h[0], r.value.category[0], r.value.kind[0]], [1, 2, 3.5, 4, 9, 0]);
+});
+
+test("bad rects frames return an error value and never throw", () => {
+  const good = unhex(fixture.cases.find((c) => c.kind === "rects" && c.rows!.length > 0)!.hex);
+  for (let cut = 0; cut < good.length; cut++) assert.equal(decodeRects(good.subarray(0, cut)).ok, false, `${cut}`);
+  assert.equal(decodeRects(Uint8Array.of(...good, 0)).ok, false);
+  assert.equal(decodeRects(unhex(fixture.cases[0].hex)).ok, false); // wrong kind
+  const meta = { bounds: [0, 0, 1, 1], count: 2, generation: 0, regions: false, simplified: false };
+  assert.equal(decodeRects(encodeFrame(FrameKind.rects, meta, new Uint8Array(20))).ok, false); // count vs payload
+  assert.equal(decodeRects(encodeFrame(FrameKind.rects, { ...meta, bounds: [0, 0, 1] }, new Uint8Array(40))).ok, false);
+  assert.equal(decodeRects(encodeFrame(FrameKind.rects, { ...meta, bounds: [0, 0, 1, null] }, new Uint8Array(40))).ok, false);
 });
