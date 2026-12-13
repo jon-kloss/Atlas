@@ -15,17 +15,19 @@
 //! many times: every integer is an unsigned LEB128 varint; the strings
 //! (modules, names, aliases, qualifiers) are written once each in a per-file
 //! table and referred to by index; lines are zigzag deltas from the record
-//! before. Then the imports, the references, the type bindings and the
-//! count of macro invocations. Enums are written by their pinned value
-//! ([`ImportForm::value`], [`RefKind::value`]); a missing scope or alias is
+//! before. Then the imports, the references, the type bindings, the inline
+//! modules (name, line as a delta, end line as lines after the start), the
+//! mentions (string indexes) and the count of macro invocations. Enums are
+//! written by their pinned value ([`ImportForm::value`],
+//! [`RefKind::value`]); a missing scope or alias is
 //! 0, anything else is its value plus one.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use atlas_core::{
-    BindingKind, FileRefs, Import, ImportForm, ImportedName, Lang, RefKind, Reference, SymbolKind,
-    TypeBinding,
+    BindingKind, FileRefs, Import, ImportForm, ImportedName, Lang, ModuleSpan, RefKind, Reference,
+    SymbolKind, TypeBinding,
 };
 use twox_hash::XxHash3_64;
 
@@ -33,7 +35,7 @@ use crate::{FileParse, LineCounts, ParseOutput, ParseProblem, Span, Symbol};
 
 /// Version of the byte layout below. Part of nothing else: a change here
 /// makes old payloads decode to `None`.
-pub const FORMAT: u8 = 5;
+pub const FORMAT: u8 = 6;
 
 const NO_PARENT: u32 = u32::MAX;
 const TRAILER: usize = 8;
@@ -47,6 +49,10 @@ const MIN_NAME: usize = 2;
 const MIN_REF: usize = 6;
 /// Smallest encoded type binding: kind, name, type, type path, scope, line.
 const MIN_BINDING: usize = 6;
+/// Smallest encoded inline module: a string index and two lines.
+const MIN_MODULE: usize = 3;
+/// Smallest encoded mention: a string index.
+const MIN_MENTION: usize = 1;
 
 /// What a cached parse is looked up by: the BLAKE3 of the file's bytes, the
 /// language (the same bytes parse differently as `.ts` and `.tsx`) and the
@@ -363,6 +369,12 @@ fn encode_refs(refs: &FileRefs, macro_invocations: u32, out: &mut Vec<u8>) {
         t.add(&b.type_name);
         t.add(&b.type_qualifier);
     }
+    for m in &refs.modules {
+        t.add(&m.name);
+    }
+    for m in &refs.mentions {
+        t.add(m);
+    }
     put_var(out, t.list.len() as u64);
     for s in &t.list {
         put_var(out, s.len() as u64);
@@ -404,6 +416,18 @@ fn encode_refs(refs: &FileRefs, macro_invocations: u32, out: &mut Vec<u8>) {
         put_var(out, opt_plus_one(b.scope));
         put_var(out, zigzag(i64::from(b.line) - line));
         line = i64::from(b.line);
+    }
+    put_var(out, refs.modules.len() as u64);
+    let mut line = 0i64;
+    for m in &refs.modules {
+        put_var(out, t.of(&m.name));
+        put_var(out, zigzag(i64::from(m.line) - line));
+        put_var(out, u64::from(m.end_line.saturating_sub(m.line)));
+        line = i64::from(m.line);
+    }
+    put_var(out, refs.mentions.len() as u64);
+    for m in &refs.mentions {
+        put_var(out, t.of(m));
     }
     put_var(out, u64::from(macro_invocations));
 }
@@ -478,12 +502,32 @@ fn decode_refs(r: &mut Reader<'_>, symbols: usize) -> Option<(FileRefs, u32)> {
             line: next_line(r, &mut line)?,
         });
     }
+    let n = r.len(MIN_MODULE)?;
+    let mut modules = Vec::with_capacity(n);
+    let mut line = 0i64;
+    for _ in 0..n {
+        let name = string(r)?;
+        let start = next_line(r, &mut line)?;
+        let end_line = start.checked_add(u32::try_from(r.var()?).ok()?)?;
+        modules.push(ModuleSpan {
+            name,
+            line: start,
+            end_line,
+        });
+    }
+    let n = r.len(MIN_MENTION)?;
+    let mut mentions = Vec::with_capacity(n);
+    for _ in 0..n {
+        mentions.push(string(r)?);
+    }
     let macros = u32::try_from(r.var()?).ok()?;
     Some((
         FileRefs {
             imports,
             refs,
             bindings,
+            modules,
+            mentions,
         },
         macros,
     ))

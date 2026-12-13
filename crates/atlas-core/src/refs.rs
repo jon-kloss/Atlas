@@ -156,6 +156,43 @@ pub struct FileRefs {
     /// Names with written types, in source order.
     #[serde(default)]
     pub bindings: Vec<TypeBinding>,
+    /// Inline modules (`mod a { ... }` in Rust), in source order, so the
+    /// resolver can tell which module a `use` inside one belongs to (an
+    /// inline module is not a symbol). Empty for other languages.
+    #[serde(default)]
+    pub modules: Vec<ModuleSpan>,
+    /// Names that may use a function or method where no reference is
+    /// resolved (bug #395): the last segment of a path or name written as a
+    /// value outside a call (`.map(Foo::parse)`), and the name of each
+    /// method called on a value (`x.f()`). Distinct, ascending. Only the
+    /// unused-code rule reads them, through [`mention_key`]; they give no
+    /// edge. Empty for languages that do not fill them.
+    #[serde(default)]
+    pub mentions: Vec<String>,
+}
+
+/// The names of the inline modules in `mods` whose lines hold `line`,
+/// outermost first, joined by `::`; empty when none does.
+pub fn module_path_at(mods: &[ModuleSpan], line: u32) -> String {
+    let mut held: Vec<&ModuleSpan> = mods
+        .iter()
+        .filter(|m| m.line <= line && line <= m.end_line)
+        .collect();
+    held.sort_by_key(|m| (m.line, std::cmp::Reverse(m.end_line)));
+    held.iter()
+        .map(|m| m.name.as_str())
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+/// One inline module and its lines.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ModuleSpan {
+    pub name: String,
+    /// 1-based line of the `mod` keyword's item.
+    pub line: u32,
+    /// 1-based last line of the item, inclusive.
+    pub end_line: u32,
 }
 
 /// The key of a name in the reverse index `ref_name`: XXH3-64 of its bytes.
@@ -163,6 +200,16 @@ pub struct FileRefs {
 /// in SQLite as the `i64` bit cast ([`name_key_i64`]).
 pub fn name_key(name: &str) -> u64 {
     XxHash3_64::oneshot(name.as_bytes())
+}
+
+/// The key under which a [`FileRefs::mentions`] name is kept in the name
+/// index: [`name_key`] of the name after a NUL byte, so it never equals the
+/// key of a referenced name (no identifier holds a NUL).
+pub fn mention_key(name: &str) -> u64 {
+    let mut b = Vec::with_capacity(name.len() + 1);
+    b.push(0);
+    b.extend_from_slice(name.as_bytes());
+    XxHash3_64::oneshot(&b)
 }
 
 /// [`name_key`] bit-cast to `i64`, as stored.
@@ -269,6 +316,12 @@ mod tests {
                 line: 9,
                 kind: BindingKind::Param,
             }],
+            modules: vec![ModuleSpan {
+                name: "inner".into(),
+                line: 3,
+                end_line: 8,
+            }],
+            mentions: vec!["parse".into()],
         };
         let j = serde_json::to_string(&refs).unwrap();
         assert_eq!(serde_json::from_str::<FileRefs>(&j).unwrap(), refs);
@@ -281,6 +334,8 @@ mod tests {
         assert_eq!(name_key(""), 0x2d06_8005_38d3_94c2);
         assert_eq!(name_key_i64("get"), name_key("get") as i64);
         assert_ne!(name_key("get"), name_key("set"));
+        assert_ne!(mention_key("get"), name_key("get"));
+        assert_eq!(mention_key("get"), name_key("\0get"));
     }
 
     #[test]

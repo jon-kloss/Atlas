@@ -7,7 +7,7 @@ use std::ops::ControlFlow;
 use std::time::Instant;
 
 use atlas_core::refs::cap_qualifier;
-use atlas_core::{FileRefs, Reference};
+use atlas_core::{FileRefs, ModuleSpan, Reference};
 use tree_sitter::{Node, QueryCursor, QueryCursorOptions, StreamingIterator};
 
 use crate::Symbol;
@@ -41,6 +41,10 @@ pub(crate) fn extract_refs(
     let mut refs: Vec<(usize, Reference)> = Vec::new();
     let mut imports: Vec<RawImport> = Vec::new();
     let mut macro_invocations = 0u32;
+    let mut modules: Vec<ModuleSpan> = Vec::new();
+    let mut mentions: Vec<String> = Vec::new();
+    let mut bare: Vec<(usize, String)> = Vec::new();
+    let mut locals: Vec<(usize, String)> = Vec::new();
     let mut timed_out = false;
     {
         let mut progress = |_: &tree_sitter::QueryCursorState| {
@@ -86,6 +90,22 @@ pub(crate) fn extract_refs(
                             f(c.node, src, &mut state, &mut refs);
                         }
                     }
+                    Some(RefRole::Module) => {
+                        if let Some(n) = c.node.child_by_field_name("name") {
+                            modules.push(ModuleSpan {
+                                name: text(n, src),
+                                line: u32_of(c.node.start_position().row + 1),
+                                end_line: u32_of(c.node.end_position().row + 1),
+                            });
+                        }
+                    }
+                    Some(RefRole::Mention { bare: false }) => mentions.push(text(c.node, src)),
+                    Some(RefRole::Mention { bare: true }) => {
+                        bare.push((c.node.start_byte(), text(c.node, src)));
+                    }
+                    Some(RefRole::Local) => {
+                        locals.push((c.node.start_byte(), text(c.node, src)));
+                    }
                     Some(RefRole::Other) | None => {}
                 }
             }
@@ -126,6 +146,29 @@ pub(crate) fn extract_refs(
     // Stable: the imports of one node stay in the order the walker gave.
     imports.sort_by_key(|i| i.at);
     imports.dedup();
+    modules.sort_by_key(|m| (m.line, std::cmp::Reverse(m.end_line)));
+    modules.dedup();
+    mentions.append(&mut state.mentions);
+    // A bare name that is also bound in the file is most likely the local
+    // (and the index stays small); a path or a method call is kept.
+    // (Per enclosing symbol: a local of another function does not hide it.)
+    bare.append(&mut state.bare_mentions);
+    bare.sort_unstable();
+    locals.sort_unstable();
+    let local_scopes = scopes(symbols, locals.iter().map(|(at, _)| *at));
+    let bound_here: std::collections::HashSet<(Option<u32>, &str)> = local_scopes
+        .into_iter()
+        .zip(&locals)
+        .map(|(s, (_, n))| (s, n.as_str()))
+        .collect();
+    let bare_scopes = scopes(symbols, bare.iter().map(|(at, _)| *at));
+    for (s, (_, n)) in bare_scopes.into_iter().zip(&bare) {
+        if !bound_here.contains(&(s, n.as_str())) {
+            mentions.push(n.clone());
+        }
+    }
+    mentions.sort_unstable();
+    mentions.dedup();
 
     let ref_scopes = scopes(symbols, refs.iter().map(|(at, _)| *at));
     let import_scopes = scopes(symbols, imports.iter().map(|i| i.at));
@@ -137,7 +180,7 @@ pub(crate) fn extract_refs(
             r
         })
         .collect();
-    let imports = imports
+    let imports: Vec<_> = imports
         .into_iter()
         .zip(import_scopes)
         .map(|(i, s)| {
@@ -146,11 +189,37 @@ pub(crate) fn extract_refs(
             i
         })
         .collect();
+    // A name bound by more than one import of one scope: alternatives of
+    // which one is compiled (`#[cfg(linux)] use imp_linux::f;`,
+    // `#[cfg(macos)] use imp_macos::f;`); a call through it may name more
+    // definitions than the resolver keeps (bug #395).
+    if roles.contains(&RefRole::Mention { bare: false }) {
+        // The imported names are kept, not the alias: the unused rule
+        // matches a definition's own name.
+        let mut bound: Vec<(Option<u32>, String, &str, &str)> = Vec::new();
+        for i in &imports {
+            let module = atlas_core::refs::module_path_at(&modules, i.line);
+            for n in &i.names {
+                let local = n.alias.as_deref().unwrap_or(&n.name);
+                bound.push((i.scope, module.clone(), local, &n.name));
+            }
+        }
+        bound.sort_unstable();
+        for g in bound.chunk_by(|a, b| (a.0, &a.1, a.2) == (b.0, &b.1, b.2)) {
+            if g.len() > 1 && g[0].2 != "_" {
+                mentions.extend(g.iter().map(|b| b.3.to_owned()));
+            }
+        }
+        mentions.sort_unstable();
+        mentions.dedup();
+    }
     Some(Found {
         refs: FileRefs {
             imports,
             refs,
             bindings: Vec::new(),
+            modules,
+            mentions,
         },
         macro_invocations,
     })

@@ -44,7 +44,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use atlas_core::identity::SymbolKey;
-use atlas_core::refs::name_key;
+use atlas_core::refs::{mention_key, name_key};
 use atlas_core::{
     AtlasError, Confidence, FileRefs, Lang, NodeFlags, NodeId, NodeKind, RepoPath, Result,
     SymbolKind,
@@ -179,7 +179,8 @@ pub struct LinkSummary {
     /// Edges and sites the run's files own (written or already stored).
     pub edges: u64,
     pub sites: u64,
-    /// Name index rows (distinct names per file).
+    /// Name index rows (distinct names per file): referenced and imported
+    /// names, and mentions under `mention_key` (bug #395).
     pub ref_names: u64,
     /// References that gave at least one edge, by the confidence of the
     /// step that answered, indexed by [`Confidence::value`].
@@ -697,7 +698,8 @@ pub(crate) fn has_dangling_rows(store: &Store, file: NodeId) -> Result<bool> {
 }
 
 /// The name index keys of a file: each reference's name and each imported
-/// name (not its alias), distinct, ascending as `i64`.
+/// name (not its alias), and under [`mention_key`] each mention (bug #395:
+/// what the unused rule reads), distinct, ascending as `i64`.
 pub(crate) fn ref_names(refs: &FileRefs) -> Vec<i64> {
     let mut v: Vec<i64> = refs
         .refs
@@ -708,6 +710,7 @@ pub(crate) fn ref_names(refs: &FileRefs) -> Vec<i64> {
                 .iter()
                 .flat_map(|i| i.names.iter().map(|n| name_key(&n.name) as i64)),
         )
+        .chain(refs.mentions.iter().map(|m| mention_key(m) as i64))
         .collect();
     v.sort_unstable();
     v.dedup();
@@ -1138,6 +1141,7 @@ pub(crate) fn kept_for_prepare(mut refs: FileRefs) -> FileRefs {
     refs.bindings
         .retain(|b| matches!(b.kind, K::Field | K::Return | K::ReturnTry));
     refs.bindings.shrink_to_fit();
+    refs.mentions = Vec::new();
     refs
 }
 
@@ -1329,9 +1333,14 @@ mod tests {
                 line: 1,
             }],
             refs: vec![r("get"), r("Store"), r("get")],
-            bindings: Vec::new(),
+            mentions: vec!["parse".into()],
+            ..FileRefs::default()
         };
-        let mut want = vec![name_key("get") as i64, name_key("Store") as i64];
+        let mut want = vec![
+            name_key("get") as i64,
+            name_key("Store") as i64,
+            mention_key("parse") as i64,
+        ];
         want.sort_unstable();
         assert_eq!(ref_names(&refs), want);
         assert!(ref_names(&FileRefs::default()).is_empty());

@@ -137,6 +137,17 @@ fn large_values_round_trip() {
         scope: None,
         line: u32::MAX,
     });
+    fp.refs.modules.push(atlas_core::ModuleSpan {
+        name: "inner".into(),
+        line: 7,
+        end_line: u32::MAX,
+    });
+    fp.refs.modules.push(atlas_core::ModuleSpan {
+        name: "é".repeat(100),
+        line: 1,
+        end_line: 1,
+    });
+    fp.refs.mentions = vec!["m".into(), "q".into(), "wake".into()];
     fp.macro_invocations = u32::MAX;
     assert_eq!(FileParse::decode(&encoded(&fp)), Some(fp));
 }
@@ -144,12 +155,13 @@ fn large_values_round_trip() {
 #[test]
 fn bad_enum_or_scope_decodes_to_none() {
     // The default parse with one reference. From the end: checksum (8),
-    // macro count, binding count, then the record's column, line, scope,
-    // qualifier, name and kind, one byte each.
+    // macro count, mention count, inline module count, binding count, then
+    // the record's column, line, scope, qualifier, name and kind, one byte
+    // each.
     let fp = with_one_ref();
     let good = encoded(&fp);
     assert_eq!(FileParse::decode(&good), Some(fp));
-    let kind = good.len() - 8 - 2 - 6;
+    let kind = good.len() - 8 - 4 - 6;
     assert_eq!(good[kind], atlas_core::RefKind::Inherit.value());
     // Kind 3 is no RefKind.
     let mut b = good.clone();
@@ -178,9 +190,10 @@ fn bad_enum_or_scope_decodes_to_none() {
         line: 1,
     });
     let mut b = encoded(&fp);
-    // From the end: checksum, macro count, binding count, reference
-    // count, then the import's line, scope, name count, level and form.
-    let at = b.len() - 8 - 3 - 5;
+    // From the end: checksum, macro count, mention count, inline module
+    // count, binding count, reference count, then the import's line, scope,
+    // name count, level and form.
+    let at = b.len() - 8 - 5 - 5;
     assert_eq!(b[at], atlas_core::ImportForm::Require.value());
     b[at] = 8;
     resum(&mut b);
@@ -203,8 +216,9 @@ fn bindings_round_trip_and_bad_kind_decodes_to_none() {
     }
     let good = encoded(&fp);
     assert_eq!(FileParse::decode(&good), Some(fp));
-    // One binding: from the end, checksum, macro count, then its line,
-    // scope, type path, type, name and kind.
+    // One binding: from the end, checksum, macro count, mention count,
+    // inline module count, then its line, scope, type path, type, name and
+    // kind.
     let mut fp = FileParse::default();
     fp.refs.bindings.push(TypeBinding {
         scope: None,
@@ -215,7 +229,7 @@ fn bindings_round_trip_and_bad_kind_decodes_to_none() {
         kind: BindingKind::Constructed,
     });
     let good = encoded(&fp);
-    let kind = good.len() - 8 - 1 - 6;
+    let kind = good.len() - 8 - 3 - 6;
     assert_eq!(good[kind], BindingKind::Constructed.value());
     let mut b = good.clone();
     b[kind] = 6;

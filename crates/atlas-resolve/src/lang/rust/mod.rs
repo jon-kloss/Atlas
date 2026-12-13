@@ -137,7 +137,7 @@ struct RustPrepared<'a> {
 
 /// Names of the standard prelude and primitive types: outside when nothing
 /// in scope defines them.
-fn is_prelude(name: &str) -> bool {
+pub(crate) fn is_prelude(name: &str) -> bool {
     matches!(
         name,
         "Option"
@@ -379,6 +379,7 @@ impl<'a> RustPrepared<'a> {
         match d {
             Def::Sym(s) => Some(s.file),
             Def::Mod(m) => self.tree.modules[m as usize].file,
+            Def::Impls(k) => self.tree.impl_types.get(k as usize).map(|t| t.0),
             Def::Outside => None,
         }
     }
@@ -528,6 +529,16 @@ impl Prepared for RustPrepared<'_> {
                 return res;
             }
         }
+        // `Self::m` inside `impl T` where `T` has no symbol (made inside a
+        // macro invocation): the core's same-file step cannot see the type.
+        if q == "Self"
+            && let Some(k) = self.tree.impl_only_of(file, idx, r.scope)
+        {
+            let defs = self.tree.impls_assoc(self.repo, k, &r.name);
+            if !defs.is_empty() {
+                return self.choose(r.kind, &defs);
+            }
+        }
         if !is_path(q) || q == "Self" || (q == "self" && Self::in_impl(file, r.scope)) {
             return Resolution::None;
         }
@@ -550,6 +561,16 @@ impl Prepared for RustPrepared<'_> {
                 x => x,
             };
         }
+        // A symbol-less type with no method of that name: as if not found.
+        let qdefs = if qdefs.iter().all(|d| matches!(d, Def::Impls(_)))
+            && qdefs.iter().all(|&d| match d {
+                Def::Impls(k) => self.tree.impls_assoc(self.repo, k, &r.name).is_empty(),
+                _ => true,
+            }) {
+            Vec::new()
+        } else {
+            qdefs
+        };
         if qdefs.is_empty() {
             return if is_prelude(&segs[0]) {
                 Resolution::Outside
@@ -562,6 +583,7 @@ impl Prepared for RustPrepared<'_> {
             match *d {
                 Def::Mod(x) => defs.extend(self.tree.lookup(self.repo, x, &r.name, &mut stack)),
                 Def::Sym(t) => defs.extend(self.tree.assoc(self.repo, t, &r.name)),
+                Def::Impls(k) => defs.extend(self.tree.impls_assoc(self.repo, k, &r.name)),
                 Def::Outside => defs.push(Def::Outside),
             }
         }

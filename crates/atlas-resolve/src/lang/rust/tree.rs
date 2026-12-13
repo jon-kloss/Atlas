@@ -5,11 +5,16 @@
 //! `mod` hidden inside a macro, a module inferred from the file's path
 //! (open question Q24). Names in a module are its items (top-level symbols
 //! of its file under its prefix), its child modules, its `use` leaves and
-//! its globs. Lookup follows `use` and `pub use` chains through other
+//! its globs, and, when none of those has the name, a type known only by
+//! its `impl` blocks in the module's file (a type defined inside a macro
+//! invocation, such as `pin_project! { struct F }`, is not a symbol; bug
+//! #395). An inline module and the `use` items in it are placed by the
+//! module's lines ([`atlas_core::FileRefs::modules`]). Lookup follows `use` and `pub use` chains through other
 //! modules; a stack of (module, name) pairs and a depth bound stop cycles.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use atlas_core::refs::module_path_at as span_prefix;
 use atlas_core::{ImportForm, Lang, RepoPath, SymbolKind};
 
 use super::crates::{CrateKind, Crates, Extern, join, text};
@@ -26,6 +31,9 @@ const MAX_DEPTH: usize = 24;
 pub(crate) enum Def {
     Mod(ModId),
     Sym(SymRef),
+    /// A type with no symbol, known by the methods of its `impl` blocks in
+    /// one file: index into [`Tree::impl_types`].
+    Impls(u32),
     /// Out of the workspace: the standard library or a crate from a registry.
     Outside,
 }
@@ -56,6 +64,12 @@ pub(crate) struct Module {
     pub items: HashMap<String, Vec<u32>>,
     pub uses: Vec<Use>,
     pub globs: Vec<Use>,
+    /// Type names of `impl` blocks in `file` at this module whose type is
+    /// no item here, to their index in [`Tree::impl_types`].
+    pub impl_only: HashMap<String, u32>,
+    /// For an inline module, a module inferred from a file at its path,
+    /// whose names it falls back to.
+    pub shadow: Option<ModId>,
     /// Inferred from the file path, not declared by a visible `mod`.
     pub inferred: bool,
 }
@@ -73,6 +87,9 @@ pub(crate) struct Tree {
     /// (type short name, method name) to methods defined in `impl` blocks
     /// whose type is not in the same file.
     pub impls: HashMap<(String, String), Vec<SymRef>>,
+    /// Types with no symbol: the file, the type name and the indexes of the
+    /// methods of its `impl` blocks there ([`Def::Impls`]).
+    pub impl_types: Vec<(FileIdx, String, Vec<u32>)>,
     /// Files whose module was inferred from their path.
     pub inferred_files: usize,
     /// Per declaring file, the files whose module was inferred under it.
@@ -106,13 +123,19 @@ pub(crate) fn segments(q: &str) -> Vec<&str> {
 
 /// The type an `impl` names in a qualified segment: `Foo` for `Foo`,
 /// `<Foo as Trait>`, `Foo<T>`, `a::Foo`.
-fn impl_type(seg: &str) -> &str {
+pub(crate) fn impl_type(seg: &str) -> &str {
+    let s = impl_path(seg);
+    s.rsplit("::").next().unwrap_or(s).trim()
+}
+
+/// The type path an `impl` names in a qualified segment, without generics:
+/// `a::Foo` for `<a::Foo<T> as Trait>`.
+fn impl_path(seg: &str) -> &str {
     let s = seg
         .strip_prefix('<')
         .and_then(|s| s.split(" as ").next())
         .unwrap_or(seg);
-    let s = s.split('<').next().unwrap_or(s);
-    s.rsplit("::").next().unwrap_or(s).trim()
+    s.split('<').next().unwrap_or(s)
 }
 
 /// The inline-module prefix of root symbol `s` (no parent): its qualified
@@ -125,7 +148,7 @@ fn root_prefix(s: &crate::core::SymbolIn) -> String {
 }
 
 /// The symbol at the root of `s`'s parent chain.
-fn root_of(f: &FileInput, mut s: u32) -> u32 {
+pub(crate) fn root_of(f: &FileInput, mut s: u32) -> u32 {
     for _ in 0..=f.symbols.len() {
         match f.symbols[s as usize].parent {
             Some(p) if (p as usize) < f.symbols.len() => s = p,
@@ -136,11 +159,15 @@ fn root_of(f: &FileInput, mut s: u32) -> u32 {
 }
 
 /// The inline prefix for code of `f` at `scope`, or, with no scope, at
-/// `line`: the prefix of the next root symbol after the line (an
-/// approximation, since inline modules are not symbols and have no span).
+/// `line`: the inline modules holding the line. A file with no inline
+/// module lines (input not from the parser) takes the prefix of the next
+/// root symbol after the line, an approximation.
 pub(crate) fn prefix_at(f: &FileInput, scope: Option<u32>, line: u32) -> String {
     if let Some(s) = scope.filter(|&s| (s as usize) < f.symbols.len()) {
         return root_prefix(&f.symbols[root_of(f, s) as usize]);
+    }
+    if !f.refs.modules.is_empty() {
+        return span_prefix(&f.refs.modules, line);
     }
     f.symbols
         .iter()
@@ -148,6 +175,15 @@ pub(crate) fn prefix_at(f: &FileInput, scope: Option<u32>, line: u32) -> String 
         .min_by_key(|s| s.start_line)
         .map(root_prefix)
         .unwrap_or_default()
+}
+
+/// Whether line `l` of `f` is inside a function or method body.
+fn in_function(f: &FileInput, l: u32) -> bool {
+    f.symbols.iter().any(|s| {
+        matches!(s.kind, SymbolKind::Function | SymbolKind::Method)
+            && s.start_line < l
+            && l <= s.end_line
+    })
 }
 
 fn is_type(k: SymbolKind) -> bool {
@@ -243,6 +279,21 @@ impl Tree {
                 for (n, seg) in segs.iter().enumerate() {
                     let last = n + 1 == segs.len();
                     let next = match t.modules[cur as usize].children.get(seg) {
+                        // An inline module of that name already: the file
+                        // (typically reached by a `#[path]` module that a
+                        // glob in the inline one re-exports, which is not
+                        // followed) shadows it.
+                        Some(&c)
+                            if last
+                                && t.modules[c as usize].file.is_some()
+                                && t.modules[c as usize].file == t.modules[cur as usize].file
+                                && t.modules[c as usize].shadow.is_none() =>
+                        {
+                            let d = join(&t.modules[cur as usize].dir, seg).unwrap_or_default();
+                            let s = t.new_module(repo, k, Some(cur), None, d, true);
+                            t.modules[c as usize].shadow = Some(s);
+                            s
+                        }
                         Some(&c) => c,
                         None => {
                             let d = join(&t.modules[cur as usize].dir, seg).unwrap_or_default();
@@ -344,6 +395,8 @@ impl Tree {
             items: HashMap::new(),
             uses: Vec::new(),
             globs: Vec::new(),
+            impl_only: HashMap::new(),
+            shadow: None,
             inferred,
         });
         if let Some(f) = file {
@@ -377,6 +430,53 @@ impl Tree {
                 .entry(s.name.clone())
                 .or_default()
                 .push(i as u32);
+        }
+        // Inline modules by their lines, also those with no item (only
+        // `use` items, like `mod sync { pub use a::B; }`). One inside a
+        // function body is not a module of the tree.
+        for span in &fi.refs.modules {
+            if is_ident(&span.name) && !in_function(fi, span.line) {
+                let prefix = span_prefix(&fi.refs.modules, span.line);
+                self.inline(m, &prefix, krate, &dir, inferred, true);
+            }
+        }
+        // `impl T` methods whose type `T` is no item of their module (a type
+        // made inside a macro invocation).
+        for (i, s) in fi.symbols.iter().enumerate() {
+            if s.kind != SymbolKind::Method || s.parent.is_some() {
+                continue;
+            }
+            let segs = segments(&s.qualified);
+            if segs.len() < 2 {
+                continue;
+            }
+            let seg = segs[segs.len() - 2];
+            let ty = impl_type(seg);
+            // `impl Trait for other::T` and `impl Trait for Box<T>` name a
+            // type from elsewhere; `impl<T> Trait for T` a generic.
+            if !is_ident(ty)
+                || impl_path(seg).contains("::")
+                || super::is_prelude(ty)
+                || (ty.len() == 1 && ty.starts_with(|c: char| c.is_ascii_uppercase()))
+            {
+                continue;
+            }
+            let prefix = root_prefix(s);
+            let im = self.inline(m, &prefix, krate, &dir, inferred, false);
+            if self.modules[im as usize].file != Some(f)
+                || self.modules[im as usize].items.contains_key(ty)
+            {
+                continue;
+            }
+            let next = self.impl_types.len() as u32;
+            let k = *self.modules[im as usize]
+                .impl_only
+                .entry(ty.to_owned())
+                .or_insert(next);
+            if k == next {
+                self.impl_types.push((f, ty.to_owned(), Vec::new()));
+            }
+            self.impl_types[k as usize].2.push(i as u32);
         }
         let has_inline = self.modules[m as usize]
             .children
@@ -463,6 +563,8 @@ impl Tree {
                         items: HashMap::new(),
                         uses: Vec::new(),
                         globs: Vec::new(),
+                        impl_only: HashMap::new(),
+                        shadow: None,
                         inferred,
                     });
                     self.modules[cur as usize]
@@ -643,9 +745,20 @@ impl Tree {
                     match d {
                         Def::Mod(gm) => out.extend(self.lookup(repo, gm, name, stack)),
                         Def::Outside => outside = true,
-                        Def::Sym(_) => {}
+                        Def::Sym(_) | Def::Impls(_) => {}
                     }
                 }
+            }
+            // A type made in a macro: no item, but `impl` blocks here.
+            if out.is_empty()
+                && let Some(&k) = md.impl_only.get(name)
+            {
+                out.push(Def::Impls(k));
+            }
+            if out.is_empty()
+                && let Some(sm) = md.shadow
+            {
+                out.extend(self.lookup(repo, sm, name, stack));
             }
             // Found nowhere in the workspace, and a glob from outside it
             // (`use std::io::prelude::*`) may bring it.
@@ -767,6 +880,7 @@ impl Tree {
                         next.extend(self.assoc(repo, t, seg));
                     }
                     Def::Sym(_) => {}
+                    Def::Impls(k) => next.extend(self.impls_assoc(repo, k, seg)),
                     Def::Outside => next.push(Def::Outside),
                 }
             }
@@ -776,6 +890,56 @@ impl Tree {
             }
         }
         cur
+    }
+
+    /// For code inside `impl T` of file `f` where `T` is a type with no
+    /// symbol ([`Def::Impls`]): that type, so `Self::m` finds `m`. `None`
+    /// when the code is not in such an `impl`.
+    pub(crate) fn impl_only_of(
+        &self,
+        f: &FileInput,
+        idx: FileIdx,
+        scope: Option<u32>,
+    ) -> Option<u32> {
+        let s = scope.filter(|&s| (s as usize) < f.symbols.len())?;
+        let root = &f.symbols[root_of(f, s) as usize];
+        if root.kind != SymbolKind::Method || root.parent.is_some() {
+            return None;
+        }
+        let segs = segments(&root.qualified);
+        let ty = impl_type(segs.get(segs.len().checked_sub(2)?)?);
+        let m = self.module_of(f, idx, Some(s), root.start_line)?;
+        self.modules[m as usize].impl_only.get(ty).copied()
+    }
+
+    /// The methods named `name` of the symbol-less type `impl_types[k]`:
+    /// those of its `impl` blocks in its file, else of `impl` blocks of a
+    /// type of that name elsewhere in the file's unit.
+    pub(crate) fn impls_assoc(&self, repo: &Repo, k: u32, name: &str) -> Vec<Def> {
+        let Some((file, ty, methods)) = self.impl_types.get(k as usize) else {
+            return Vec::new();
+        };
+        let f = repo.file(*file);
+        let own: Vec<Def> = methods
+            .iter()
+            .filter(|&&i| f.symbols.get(i as usize).is_some_and(|s| s.name == name))
+            .map(|&i| {
+                Def::Sym(SymRef {
+                    file: *file,
+                    sym: i,
+                })
+            })
+            .collect();
+        if !own.is_empty() {
+            return own;
+        }
+        self.impls
+            .get(&(ty.clone(), name.to_owned()))
+            .into_iter()
+            .flatten()
+            .filter(|r| repo.file(r.file).unit == f.unit)
+            .map(|&r| Def::Sym(r))
+            .collect()
     }
 
     /// An associated item `name` of type `t`: a member in its own file,

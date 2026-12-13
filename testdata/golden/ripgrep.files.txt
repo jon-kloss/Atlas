@@ -1,6 +1,6 @@
 atlas-golden-files 1
 ceee1c6f 
-7cd67cf9 #edges
+6d278e64 #edges
 f2df9904 #meta
 0ae47b8e #sites
 eecd79e5 .cargo
@@ -141,7 +141,7 @@ b4a8d33c crates/globset/benches/bench.rs
 bb114872 crates/globset/src
 7eec19be crates/globset/src/fnv.rs
 da972c96 crates/globset/src/glob.rs
-6c27e2af crates/globset/src/lib.rs
+2f74c7b2 crates/globset/src/lib.rs
 39edaca7 crates/globset/src/pathutil.rs
 194acd18 crates/globset/src/serde_impl.rs
 16e1f404 crates/grep
@@ -164,11 +164,11 @@ f8f2ad84 crates/ignore/LICENSE-MIT
 cef64bfd crates/ignore/benches/README.md
 7db7e429 crates/ignore/benches/workloads.rs
 8557223d crates/ignore/examples
-8e26a881 crates/ignore/examples/walk.rs
+a2a6e5a8 crates/ignore/examples/walk.rs
 8815595b crates/ignore/src
 e3613240 crates/ignore/src/default_types.rs
-6cf99a8c crates/ignore/src/dir.rs
-50eff4b0 crates/ignore/src/gitignore.rs
+c8c5a666 crates/ignore/src/dir.rs
+c7bbf1fa crates/ignore/src/gitignore.rs
 bd141b7e crates/ignore/src/incremental.rs
 2b7d5e52 crates/ignore/src/lib.rs
 a3ea878a crates/ignore/src/overrides.rs
@@ -186,7 +186,7 @@ b343cf12 crates/matcher/Cargo.toml
 fd451171 crates/matcher/README.md
 cd5aaa18 crates/matcher/UNLICENSE
 fa4c8791 crates/matcher/src
-d4b6882e crates/matcher/src/interpolate.rs
+acedcd51 crates/matcher/src/interpolate.rs
 b6c8450c crates/matcher/src/lib.rs
 b79fda05 crates/matcher/tests
 66b9c377 crates/matcher/tests/test_matcher.rs
@@ -198,7 +198,7 @@ ed096052 crates/pcre2/LICENSE-MIT
 bae71c60 crates/pcre2/README.md
 02aa8fd9 crates/pcre2/UNLICENSE
 4246d00b crates/pcre2/src
-d8f2405e crates/pcre2/src/error.rs
+d66dfcbd crates/pcre2/src/error.rs
 a9ebb555 crates/pcre2/src/lib.rs
 8686029d crates/pcre2/src/matcher.rs
 d227c22f crates/printer
@@ -207,13 +207,13 @@ ee50799e crates/printer/LICENSE-MIT
 795da653 crates/printer/README.md
 beb31594 crates/printer/UNLICENSE
 bfc671cd crates/printer/src
-06a160b8 crates/printer/src/color.rs
+2418dfb9 crates/printer/src/color.rs
 41c923e7 crates/printer/src/counter.rs
 9c8fee27 crates/printer/src/hyperlink
 b87899e4 crates/printer/src/hyperlink/aliases.rs
 3e8152d4 crates/printer/src/hyperlink/mod.rs
 e4ac8261 crates/printer/src/json.rs
-fad70741 crates/printer/src/jsont.rs
+2cb64003 crates/printer/src/jsont.rs
 ac0bdc22 crates/printer/src/lib.rs
 7c30f8a0 crates/printer/src/macros.rs
 57b82d75 crates/printer/src/path.rs
@@ -230,9 +230,9 @@ eacb199a crates/printer/src/standard.rs
 070970b1 crates/regex/src/ast.rs
 33f76efd crates/regex/src/ban.rs
 7b5ae41b crates/regex/src/config.rs
-d0a30deb crates/regex/src/error.rs
+e4686f6e crates/regex/src/error.rs
 01dbeea4 crates/regex/src/lib.rs
-33b81214 crates/regex/src/literal.rs
+928d13cf crates/regex/src/literal.rs
 b4a2d120 crates/regex/src/matcher.rs
 38f67644 crates/regex/src/non_matching.rs
 76c9e426 crates/regex/src/strip.rs
@@ -254,7 +254,7 @@ a9d228fb crates/searcher/src/macros.rs
 3e5badec crates/searcher/src/searcher/mmap.rs
 ec688928 crates/searcher/src/searcher/mod.rs
 22217746 crates/searcher/src/sink.rs
-165fd321 crates/searcher/src/testutil.rs
+6d343dc1 crates/searcher/src/testutil.rs
 24416fe4 fuzz
 206c7f08 fuzz/.gitignore
 cd33cd54 fuzz/Cargo.lock

@@ -54,7 +54,7 @@ use crate::Symbol;
 /// Version of what [`crate::extract_file`] produces from the same tree. Bump
 /// it whenever extraction changes its output for the same query, so cached
 /// parses ([`Queries::fingerprint`]) are thrown away.
-pub const EXTRACT_FORMAT: u32 = 8;
+pub const EXTRACT_FORMAT: u32 = 9;
 
 /// The tree-sitter and grammar crate versions compiled in, as pinned in
 /// `Cargo.toml` (a test keeps the two in step). Part of every fingerprint, so
@@ -174,6 +174,11 @@ pub struct RefState {
     /// byte offset of it inside the `@name` node (a dotted name inside a
     /// string annotation). Taken by the caller after each `refine`.
     pub(crate) rename: Option<(String, u32)>,
+    /// Mentions found by `macro_refs` in token trees (bug #395), taken by
+    /// the caller at the end of the file: method names and path ends, then
+    /// bare names (dropped when a local of that name is bound).
+    pub(crate) mentions: Vec<String>,
+    pub(crate) bare_mentions: Vec<(usize, String)>,
 }
 
 /// Every generic parameter list of a file: the names, and for each list the
@@ -332,6 +337,16 @@ pub(crate) enum RefRole {
     Import,
     Macro,
     MacroDef,
+    /// An inline module item (`@module`): its name and lines.
+    Module,
+    /// A name that may use a function or method (`@mention`), or a bare
+    /// name that does unless a local of that name is bound
+    /// (`@mention.bare`).
+    Mention {
+        bare: bool,
+    },
+    /// A name bound in code (`@local`).
+    Local,
     Other,
 }
 
@@ -342,6 +357,10 @@ fn ref_role(capture: &str) -> Result<RefRole, String> {
         "import" => RefRole::Import,
         "macro" => RefRole::Macro,
         "macro.def" => RefRole::MacroDef,
+        "module" => RefRole::Module,
+        "mention" => RefRole::Mention { bare: false },
+        "mention.bare" => RefRole::Mention { bare: true },
+        "local" => RefRole::Local,
         "ref.call" => RefRole::Ref(RefKind::Call),
         "ref.type" => RefRole::Ref(RefKind::TypeUse),
         "ref.inherit" => RefRole::Ref(RefKind::Inherit),
