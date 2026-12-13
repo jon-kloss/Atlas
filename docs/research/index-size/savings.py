@@ -104,7 +104,8 @@ def experiment(name, sql_or_fn, note=""):
         note = (note + " " + extra).strip()
     report(name, b, BASE, (note + f" [apply {ms:.0f} ms]").strip())
     c.close()
-    os.remove(dst)
+    if not os.environ.get("ATLAS_KEEP"):  # keep the copy for breakdown.py
+        os.remove(dst)
     return b
 
 
@@ -364,3 +365,30 @@ experiment(
         + ["UPDATE node SET path = NULL WHERE kind = 4;", compress_cache("zstd", 3)]
     ),
 )
+experiment(
+    "package_G_C_plus_vacuum_no_cache",
+    package(
+        [lambda c: dense_ids(c, drop_text_row=True)]
+        + SAFE[:2]
+        + ["UPDATE node SET path = NULL WHERE kind = 4;", "DELETE FROM parse_cache;"]
+    ),
+    "package C with the parse cache outside the index",
+)
+
+
+# --------------------------------------------------------------- VACUUM time
+def vacuum_time():
+    if not wanted("vacuum_time"):
+        return
+    dst, c = copy_base("vt")
+    c.close()
+    shutil.copy(DB, dst)
+    c = sqlite3.connect(dst, isolation_level=None)
+    t = time.perf_counter()
+    c.execute("VACUUM")
+    print(f"{'vacuum_time':34} VACUUM of the store as written: {(time.perf_counter() - t) * 1e3:.0f} ms", flush=True)
+    c.close()
+    os.remove(dst)
+
+
+vacuum_time()
