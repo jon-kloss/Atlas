@@ -177,8 +177,9 @@ fn locked_version(lock: &str, name: &str) -> String {
 #[test]
 fn grammar_table_matches_cargo_lock() {
     let e = env();
-    let lock =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock")).unwrap();
+    let lock = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"))
+        .unwrap()
+        .replace("\r\n", "\n");
     let j = doctor_json(&e);
     let list = j["grammars"]["grammars"].as_array().unwrap();
     let names: Vec<&str> = list
