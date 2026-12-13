@@ -38,6 +38,7 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "highlight_file",
     "highlight_text",
     "list_parse_problems",
+    "list_ranked_files",
     "list_symbols",
     "read_file",
     "open_file",
@@ -49,6 +50,7 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "highlight_file",
     "highlight_text",
     "list_parse_problems",
+    "list_ranked_files",
     "list_symbols",
     "read_file",
     "open_file",
@@ -153,6 +155,19 @@ pub trait NodePaths: Send + Sync {
         &self,
         _node: atlas_core::NodeId,
     ) -> Result<atlas_api::overview::Overview, ApiError> {
+        Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
+    }
+    /// The overview of the whole repository, for nothing selected (#139).
+    fn repo_overview(&self) -> Result<atlas_api::overview::Overview, ApiError> {
+        Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
+    }
+    /// The files below a module, district or region ranked for `lens`, and
+    /// how many files it has (#139).
+    fn ranked_files(
+        &self,
+        _container: atlas_core::NodeId,
+        _lens: atlas_api::LensId,
+    ) -> Result<(Vec<crate::repo::overview::containers::Ranked>, u32), ApiError> {
         Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
     }
     /// All symbols of a file in source order (#138).
@@ -349,6 +364,54 @@ fn symbols_frame(rows: &[atlas_api::overview::SymbolRow]) -> Result<Vec<u8>, Api
     encode_node_list(&meta, &out).map_err(internal)
 }
 
+/// The files of a container as a `nodeList` frame (#139): `name` is the
+/// path, `value` the lens value, sorted by value descending then path;
+/// `total` is the number of files the container has, which can exceed the
+/// rows sent.
+fn ranked_frame(
+    rows: &[crate::repo::overview::containers::Ranked],
+    total: u32,
+    lens: atlas_api::LensId,
+) -> Result<Vec<u8>, ApiError> {
+    let out: Vec<NodeRow> = rows
+        .iter()
+        .map(|r| NodeRow {
+            id: r.id.0,
+            kind: atlas_api::NodeKind::File,
+            flags: 0,
+            value: r.value,
+            name: r.path.clone(),
+        })
+        .collect();
+    let meta = NodeListMeta {
+        total,
+        value_unit: match lens {
+            atlas_api::LensId::Size => "lines".into(),
+            atlas_api::LensId::Structure => String::new(),
+        },
+    };
+    encode_node_list(&meta, &out).map_err(internal)
+}
+
+/// Answers with a `nodeList` frame of the files below `container`, ranked
+/// by `lens`.
+#[tauri::command]
+pub async fn list_ranked_files<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    container: NodeId,
+    lens: atlas_api::LensId,
+) -> Result<Response, ApiError> {
+    let id = container.parse()?;
+    let paths = node_paths(&app)?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let (rows, total) = paths.ranked_files(id, lens)?;
+        ranked_frame(&rows, total, lens)
+    })
+    .await
+    .map_err(internal)??;
+    Ok(Response::new(bytes))
+}
+
 /// Answers with a `nodeList` frame of every symbol of the file `file`, in
 /// source order.
 #[tauri::command]
@@ -375,6 +438,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         highlight_file,
         highlight_text,
         list_parse_problems,
+        list_ranked_files,
         list_symbols,
         super::files::read_file,
         super::files::open_file,
@@ -389,6 +453,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         highlight_file,
         highlight_text,
         list_parse_problems,
+        list_ranked_files,
         list_symbols,
         super::files::read_file,
         super::files::open_file,
@@ -414,6 +479,33 @@ mod tests {
         assert_eq!(rows[1].flags, 1);
         let (meta, rows) = decode_node_list(&parse_problems_frame(&[]).unwrap()).unwrap();
         assert_eq!((meta.total, rows.len()), (0, 0));
+    }
+
+    #[test]
+    fn ranked_frame_carries_path_value_and_the_true_total() {
+        use crate::repo::overview::containers::Ranked;
+        let rows = vec![
+            Ranked {
+                id: atlas_core::NodeId(1 << 60),
+                path: "a/b.rs".into(),
+                value: 120.0,
+            },
+            Ranked {
+                id: atlas_core::NodeId(7),
+                path: "c.py".into(),
+                value: 0.0,
+            },
+        ];
+        let f = ranked_frame(&rows, 5000, atlas_api::LensId::Size).unwrap();
+        let (meta, out) = decode_node_list(&f).unwrap();
+        assert_eq!((meta.total, meta.value_unit.as_str()), (5000, "lines"));
+        assert_eq!(
+            (out[0].id, out[0].name.as_str(), out[0].value),
+            (1 << 60, "a/b.rs", 120.0)
+        );
+        assert_eq!(out[1].kind, atlas_api::NodeKind::File);
+        let f = ranked_frame(&[], 0, atlas_api::LensId::Structure).unwrap();
+        assert_eq!(decode_node_list(&f).unwrap().0.value_unit, "");
     }
 
     #[test]

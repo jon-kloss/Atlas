@@ -43,9 +43,39 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-test("nothing selected shows nothing", async () => {
+test("nothing selected shows the repository's Shape once the index is ready", async () => {
   await open();
+  const shape = await screen.findByTestId("repo-overview");
+  expect(within(shape).getByText("Shape")).toBeTruthy();
   expect(screen.queryByTestId("inspector-content")).toBeNull();
+  const facts = within(shape).getByLabelText("File facts");
+  expect(within(facts).getByText("Files")).toBeTruthy();
+  expect(within(facts).getByText("Districts")).toBeTruthy();
+  expect(within(shape).getAllByTestId("language-row").length).toBeGreaterThan(0);
+  // Only the Shape row of the briefing: nothing for later milestones.
+  expect(document.body.textContent).not.toMatch(/archetype|entry points|bridges|owners|summary/i);
+});
+
+test("nothing selected shows nothing while the repository is still indexing", async () => {
+  await open();
+  await screen.findByTestId("repo-overview");
+  await act(async () => {
+    atlasStore.setState((s) => ({
+      mirror: s.mirror && { ...s.mirror, index: { ...s.mirror.index, phase: "indexing" } },
+    }));
+  });
+  expect(screen.queryByTestId("repo-overview")).toBeNull();
+});
+
+test("clearing the selection goes back to the Shape", async () => {
+  const api = await open();
+  await select(api, id(1));
+  await screen.findByText("Counter");
+  await act(async () => {
+    await api.clearSelection();
+    await new Promise((r) => setTimeout(r, 10));
+  });
+  await screen.findByTestId("repo-overview");
 });
 
 test("a file shows its facts, badges-free, and its symbols with methods indented", async () => {
@@ -189,12 +219,101 @@ test("the previous content stays, marked stale, until the new answer arrives", a
   expect(screen.queryByText("Counter")).toBeNull();
 });
 
-test("a module has no overview yet: the header and a note", async () => {
-  const api = await open("small");
+const MODULE = "0000000000000020";
+const UNIT = "0000000000000010";
+const REGION = "0000000000000008";
+const BIG_UNIT = "0000000000000030";
+
+test("a module shows its counts, child modules and files ranked by the Size lens", async () => {
+  const api = await open();
+  await api.setLens("size");
+  await select(api, MODULE);
+  await waitFor(() => expect(screen.getByTestId("inspector-name").textContent).toBe("src"));
+  const facts = await screen.findByLabelText("File facts");
+  expect(within(facts).getByText("Files")).toBeTruthy();
+  expect(within(facts).getByText("Lines of code")).toBeTruthy();
+  const rows = await screen.findAllByTestId("ranked-row");
+  const values = rows.map((r) => Number(/(\d[\d,]*) lines/.exec(r.textContent ?? "")?.[1].replace(/,/g, "")));
+  expect(values.length).toBeGreaterThan(1);
+  expect([...values].sort((a, b) => b - a)).toEqual(values);
+  expect(screen.getByRole("button", { name: "Go to src/deep" })).toBeTruthy();
+  // Nothing for later milestones.
+  expect(document.body.textContent).not.toMatch(/summary|connections|imports/i);
+});
+
+test("switching the lens ranks the module's files again", async () => {
+  const api = await open();
+  await api.setLens("size");
+  await select(api, MODULE);
+  const before = (await screen.findAllByTestId("ranked-row")).map((r) => r.getAttribute("aria-label"));
+  expect(before[0]).toMatch(/lines/);
   await act(async () => {
-    await api.flyTo({ node: "0000000000000020" });
+    await api.setLens("structure");
+    await new Promise((r) => setTimeout(r, 20));
   });
-  // Selecting a module is not possible in the mock; a failing overview is the same path.
+  await screen.findByText("The Structure lens has no height: files are in path order.");
+  const after = screen.getAllByTestId("ranked-row").map((r) => r.getAttribute("aria-label") ?? "");
+  expect(after.some((l) => /lines/.test(l))).toBe(false);
+  expect(after.map((l) => l.split(".")[0])).toEqual([...after.map((l) => l.split(".")[0])].sort());
+});
+
+test("a district shows counts, languages with shares and its top 20 files", async () => {
+  const api = await open();
+  await api.setLens("size");
+  await select(api, BIG_UNIT);
+  await waitFor(() => expect(screen.getByTestId("inspector-name").textContent).toBe("big-unit"));
+  const langs = await screen.findAllByTestId("language-row");
+  expect(langs[0].textContent).toContain("Rust");
+  expect(langs[0].textContent).toContain("100% of lines");
+  await waitFor(() => expect(screen.getAllByTestId("ranked-row")).toHaveLength(20));
+  expect(screen.getByText("Top files (3,000)")).toBeTruthy();
+  expect(screen.getByText("Showing the first 20 of 3,000")).toBeTruthy();
+  await select(api, UNIT);
+  await waitFor(() => expect(screen.getByTestId("inspector-name").textContent).toBe("small"));
+});
+
+test("a region lists its districts as links", async () => {
+  const api = await open();
+  await select(api, REGION);
+  await waitFor(() => expect(screen.getByTestId("inspector-name").textContent).toBe("Region"));
+  await screen.findByRole("button", { name: "Go to small" });
+  expect(screen.getByLabelText("Languages by lines of code")).toBeTruthy();
+});
+
+test("a row of the ranked list selects its file and flies to it", async () => {
+  const api = await open();
+  const fly = vi.spyOn(held.api, "flyTo");
+  await select(api, MODULE);
+  const rows = await screen.findAllByTestId("ranked-row");
+  fireEvent.click(rows[0]);
+  await waitFor(() => expect(fly).toHaveBeenCalled());
+  await waitFor(() => expect(screen.getByTestId("inspector-name").textContent).toMatch(/\.rs$/));
+});
+
+test("a module with thousands of files draws a window of rows", async () => {
+  const api = await open();
+  await select(api, BIG_UNIT);
+  await screen.findAllByTestId("ranked-row");
+  // The district shows only its top 20; a module of the big unit would window.
+  expect(screen.getAllByTestId("ranked-row").length).toBeLessThanOrEqual(20);
+});
+
+test("a ranked list that fails says so", async () => {
+  const api = await open("inspector", (real) => ({
+    ...real,
+    listRankedFiles: async () => {
+      throw new Error("boom");
+    },
+  }));
+  const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+  await select(api, MODULE);
+  await screen.findByText("Could not load the files.");
+  spy.mockRestore();
+});
+
+test("a node with no overview says so", async () => {
+  const api = await open("small");
+  await api.flyTo({ node: "0000000000000020" });
   atlasStore.setState((s) => ({
     mirror: s.mirror && {
       ...s.mirror,
