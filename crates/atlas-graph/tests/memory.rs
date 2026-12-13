@@ -1130,11 +1130,9 @@ fn apply_edges_that_fails_changes_nothing() {
     };
     let (a, b) = (t.files[0], t.files[1]);
     let bad = [
-        // Unknown source, unknown destination, a symbol as either end.
+        // Unknown source, a symbol as source.
         vec![(NodeId(0xdead), vec![])],
-        vec![(NodeId(a), vec![fe(0xbeef, EdgeKind::Calls)])],
         vec![(NodeId(syms[&a][0]), vec![])],
-        vec![(NodeId(a), vec![fe(syms[&b][0], EdgeKind::Calls)])],
         // To itself.
         vec![(NodeId(a), vec![fe(a, EdgeKind::Calls)])],
         // Twice.
@@ -1155,6 +1153,45 @@ fn apply_edges_that_fails_changes_nothing() {
         assert!(g.apply_edges(&d).is_err(), "{d:?}");
         assert_eq!(g, before);
     }
+}
+
+#[test]
+fn apply_edges_leaves_out_a_dangling_destination_like_a_load() {
+    let t = tree(10, 2, 37);
+    let syms = symbols_by_file(&t);
+    let mut st = store_of(&t);
+    for f in &t.files {
+        let edges = owned_edges(&t, &syms, *f, 4, *f ^ 1);
+        rewrite(&mut st, &syms, *f, &edges);
+    }
+    let a = t.files[0];
+    let mut g = Graph::load(&st, Load::Structure).unwrap();
+    assert_eq!(g.dropped_edges(), 0);
+    // A save of A leaves an edge to an id the store does not hold (a
+    // deleted symbol) and one to a symbol of another file.
+    let mut v = current(&st, &syms, a);
+    v.push(e(a, 0xdead_5ec7, EdgeKind::Calls, Confidence::Likely, 1));
+    v.push(e(
+        syms[&a][0],
+        syms[&t.files[3]][1],
+        EdgeKind::UsesType,
+        Confidence::Exact,
+        2,
+    ));
+    rewrite(&mut st, &syms, a, &v);
+    let delta = delta_of(&st, &[a]);
+    assert!(delta.files[0].1.iter().any(|x| x.dst.0 == 0xdead_5ec7));
+    g.apply_edges(&delta).unwrap();
+    let fresh = Graph::load(&st, Load::Structure).unwrap();
+    assert_eq!(fresh.dropped_edges(), 1);
+    assert_eq!((&g.out, &g.inc), (&fresh.out, &fresh.inc));
+    // Symbols and unknown ids are never a destination in the rows.
+    assert!(
+        g.out
+            .target
+            .iter()
+            .all(|t| g.is_live(*t) && t & atlas_graph::memory::SYMBOL_BIT == 0)
+    );
 }
 
 #[test]

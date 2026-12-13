@@ -42,6 +42,11 @@ impl From<EdgeRow> for FileEdge {
 /// Each entry is the *complete* new outgoing file-grain list of one source
 /// (usually a file): edges of that source that are not listed are gone. An
 /// empty list removes every outgoing edge of the source.
+///
+/// Only the listed sources change. When a save removes or renames a symbol,
+/// edges into it from other files change too (they now end nowhere, or the
+/// resolver points them elsewhere): the caller lists those files as well
+/// (the store's `edge_dst` index finds them).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EdgeDelta {
     pub files: Vec<(NodeId, Vec<FileEdge>)>,
@@ -57,13 +62,18 @@ impl Graph {
     /// [`Graph::load_edges`] would build from a store holding the new
     /// edges. Checked first: on an error nothing has changed.
     ///
-    /// Refused: a source or destination that is not a live structure node,
-    /// a source given twice, a (destination, kind) given twice in one list,
-    /// and an edge from a node to itself (the load leaves those out).
-    /// [`Graph::dropped_edges`] is left as it is: a delta holds no dropped
-    /// edges.
+    /// An edge whose destination is not a live structure node is left out,
+    /// as [`Graph::load_edges`] leaves it out. Refused: a source that is not
+    /// a live structure node, a source given twice, a (destination, kind)
+    /// given twice in one list, and an edge from a node to itself (the load
+    /// leaves those out). [`Graph::dropped_edges`] is not changed: it
+    /// counts what the last full load dropped.
     ///
-    /// Cost: one copy of each CSR's columns, plus sorting the touched rows.
+    /// Cost: in place ([`Csr`](super::Csr) `replace_rows`): the entries
+    /// between touched rows shift by the size change before them, so up to
+    /// both CSRs' columns move when a row grows or shrinks, none when every
+    /// touched row keeps its length; plus sorting each touched row, which
+    /// is long for a hub's incoming row.
     pub fn apply_edges(&mut self, delta: &EdgeDelta) -> Result<()> {
         // Validate and turn ids into indexes.
         let mut srcs: Vec<(Ix, Vec<Entry>)> = Vec::with_capacity(delta.files.len());
@@ -73,12 +83,9 @@ impl Graph {
                 .ok_or_else(|| invalid(format!("edges from unknown node {:016x}", src.0)))?;
             let mut row = Vec::with_capacity(list.len());
             for e in list {
-                let d = self.structure_ix(e.dst).ok_or_else(|| {
-                    invalid(format!(
-                        "edge {:016x} -> unknown node {:016x}",
-                        src.0, e.dst.0
-                    ))
-                })?;
+                let Some(d) = self.structure_ix(e.dst) else {
+                    continue;
+                };
                 if d == s {
                     return Err(invalid(format!("edge from {:016x} to itself", src.0)));
                 }

@@ -196,6 +196,14 @@ impl Store {
     /// memory cost more than the sort at 1,000,000 files. Memory while it
     /// runs: about 24 bytes per symbol and 24 per stored edge.
     pub fn for_each_file_edge(&self, f: impl FnMut(EdgeRow)) -> Result<u64> {
+        // No edges: skip the scan of every symbol.
+        let any: bool = self
+            .conn
+            .query_row("SELECT EXISTS (SELECT 1 FROM edge)", [], |r| r.get(0))
+            .map_err(db_err)?;
+        if !any {
+            return Ok(0);
+        }
         let mut owner: Vec<(i64, Option<i64>)> = Vec::new();
         {
             let mut st = self
@@ -532,6 +540,109 @@ mod tests {
             .query_map(params_from_iter(&args[..n]), |r| r.get::<_, String>(3))
             .unwrap();
         rows.map(|r| r.unwrap()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The full projection as one SQL join (the plan's first form), merged
+    /// the same way.
+    fn by_join(st: &Store) -> (Vec<EdgeRow>, u64) {
+        let sql = format!("{PROJECT} FROM edge e {PROJECT_JOIN}");
+        let mut q = st.conn.prepare(&sql).unwrap();
+        let mut rows = q.query([NodeKind::Symbol.value()]).unwrap();
+        let mut out = Projection::default();
+        while let Some(r) = rows.next().unwrap() {
+            out.push(
+                r.get(0).unwrap(),
+                r.get(1).unwrap(),
+                r.get(2).unwrap(),
+                r.get(3).unwrap(),
+                r.get(4).unwrap(),
+            );
+        }
+        let mut v = Vec::new();
+        let dropped = out.emit(|e| v.push(e)).unwrap();
+        (v, dropped)
+    }
+
+    #[test]
+    fn two_scans_equal_the_sql_join() {
+        use crate::write::NodeRow;
+        use atlas_core::{Lang, NodeFlags, RepoPath, Subkind};
+        let mix = |mut x: u64| {
+            x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            x ^ (x >> 31)
+        };
+        let row = |id: u64, kind: NodeKind, file: Option<u64>| NodeRow {
+            id: NodeId(id),
+            parent: None,
+            kind,
+            subkind: Subkind(0),
+            name: format!("n{id:x}"),
+            path: RepoPath::try_from("p").unwrap(),
+            file: file.map(NodeId),
+            start_line: 0,
+            end_line: 0,
+            lang: Lang::Rust,
+            flags: NodeFlags::EMPTY,
+            content_hash: None,
+        };
+        let mut st = Store::in_memory().unwrap();
+        // Ids spread over the whole signed range; 30 files with 4 symbols
+        // each, a module, and two symbols with no file.
+        let files: Vec<u64> = (0..30).map(mix).collect();
+        let mut nodes = vec![row(mix(1000), NodeKind::Module, None)];
+        let mut ends = vec![mix(1000), mix(2000), mix(2001), mix(3000)];
+        for (i, f) in files.iter().enumerate() {
+            nodes.push(row(*f, NodeKind::File, Some(*f)));
+            ends.push(*f);
+            for k in 0..4 {
+                let s = mix(i as u64 * 16 + k + 100);
+                nodes.push(row(s, NodeKind::Symbol, Some(*f)));
+                ends.push(s);
+            }
+        }
+        nodes.push(row(mix(2000), NodeKind::Symbol, None));
+        nodes.push(row(mix(2001), NodeKind::Symbol, None));
+        // mix(3000) is in no table: it passes through as an unknown id.
+        let mut edges = std::collections::BTreeMap::new();
+        for i in 0..2000u64 {
+            let r = |k: u64| mix(i << 8 ^ k ^ 0x297);
+            let (src, dst) = (
+                ends[(r(1) % ends.len() as u64) as usize],
+                ends[(r(2) % ends.len() as u64) as usize],
+            );
+            let kind = EdgeKind::ALL[(r(3) % 4) as usize];
+            edges.insert(
+                (src, dst, kind),
+                EdgeRow {
+                    src: NodeId(src),
+                    dst: NodeId(dst),
+                    kind,
+                    confidence: Confidence::ALL[(r(4) % 4) as usize],
+                    count: 1 + (r(5) % 7) as u32,
+                },
+            );
+        }
+        let edges: Vec<EdgeRow> = edges.into_values().collect();
+        st.write(|w| {
+            w.upsert_nodes(&nodes)?;
+            w.upsert_edges(&edges)
+        })
+        .unwrap();
+        let mut got = Vec::new();
+        let dropped = st.for_each_file_edge(|e| got.push(e)).unwrap();
+        let (want, want_dropped) = by_join(&st);
+        assert!(
+            want.len() > 500 && want_dropped > 0,
+            "{} {want_dropped}",
+            want.len()
+        );
+        assert_eq!(got, want);
+        assert_eq!(dropped, want_dropped);
+        // And with no edges at all.
+        st.raw_connection().execute("DELETE FROM edge", []).unwrap();
+        assert_eq!(st.for_each_file_edge(|_| panic!("no edges")).unwrap(), 0);
+        assert_eq!(by_join(&st), (vec![], 0));
     }
 
     #[test]
