@@ -739,6 +739,8 @@ fn an_email_in_a_note_fails_without_echo() {
 #[test]
 fn email_shapes() {
     assert!(teaching::looks_like_email("a.b@c.io"));
+    assert!(teaching::looks_like_email("mail x@y.io."));
+    assert!(teaching::looks_like_email("x@y.io, thanks"));
     assert!(!teaching::looks_like_email("@excalidraw/math and a @ b"));
     assert!(!teaching::looks_like_email("see x@localhost"));
 }
@@ -767,6 +769,26 @@ fn a_prompt_naming_a_later_scored_part_fails() {
     let e = problems(&d);
     assert!(
         e.contains("the front-door prompt names part globset, which recall scores later"),
+        "{e}"
+    );
+}
+
+#[test]
+fn sheet_with_tasks_out_of_order_fails() {
+    let d = copy("order");
+    let p = d.join("sheets/P1.md");
+    let text = std::fs::read_to_string(&p).unwrap();
+    let mut rows: Vec<&str> = text.lines().collect();
+    let r = rows
+        .iter()
+        .position(|l| l.starts_with("| 4 | Recall"))
+        .unwrap();
+    rows.swap(r, r + 1);
+    std::fs::write(&p, rows.join("\n")).unwrap();
+    let e = problems(&d);
+    assert!(
+        e.contains("sheets/P1.md: the predict prompt of set ripgrep is out of order")
+            || e.contains("out of order"),
         "{e}"
     );
 }

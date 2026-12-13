@@ -902,11 +902,20 @@ fn check_sheets(dir: &Path, t: &Tasks, p: &mut Vec<String>) {
             let Some(set) = t.sets.iter().find(|s| s.id == id) else {
                 continue;
             };
+            let mut last = 0;
             for k in TaskKind::ALL {
-                if !text.contains(set.prompt(k)) {
-                    p.push(format!(
+                match text.find(set.prompt(k)) {
+                    None => p.push(format!(
                         "{name}: the {k} prompt of set {id} differs from tasks.toml"
-                    ));
+                    )),
+                    Some(at) => {
+                        if at < last {
+                            p.push(format!(
+                                "{name}: the {k} prompt of set {id} is out of order; tasks run in the order of the README"
+                            ));
+                        }
+                        last = last.max(at);
+                    }
                 }
             }
         }
@@ -1095,6 +1104,7 @@ pub fn looks_like_email(s: &str) -> bool {
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.')
             .collect();
+        let dom = dom.trim_end_matches(['.', '-']).to_string();
         let mut parts = dom.split('.');
         let first = parts.next().unwrap_or("");
         before
@@ -1135,7 +1145,10 @@ fn check_block(
             b.orientation_seconds, limits.orientation
         ));
     }
-    if looks_like_email(&b.note) {
+    if [&b.note, &b.front_door_answer, &b.where_to_change_answer]
+        .iter()
+        .any(|x| looks_like_email(x))
+    {
         p.push(format!(
             "{at}: note holds something shaped like an e-mail address; remove it (participant numbers only)"
         ));
