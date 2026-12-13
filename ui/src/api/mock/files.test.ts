@@ -53,3 +53,24 @@ test("no repository: noRepository", async () => {
   const b = createMockBackend("empty", (run) => run());
   await assert.rejects(b.readFile(main.id), (e: unknown) => e instanceof ApiFailure && e.error.code === "noRepository");
 });
+
+test("unsaved files and the close handshake follow Rust's rules (#144)", async () => {
+  const b = createMockBackend("small", (run) => run());
+  const seen: Envelope[] = [];
+  await b.subscribe((e) => seen.push(e));
+  assert.equal(b.simulateCloseRequest(), true);
+  await b.setUnsaved(main.id, true);
+  await b.setUnsaved(main.id, true);
+  assert.deepEqual((await b.getSnapshot()).unsaved, [main.id]);
+  await assert.rejects(b.setUnsaved("00000000000000ff", true), (e: unknown) => e instanceof ApiFailure && e.error.code === "notFound");
+  await assert.rejects(b.confirmClose(true), (e: unknown) => e instanceof ApiFailure && e.error.code === "refused");
+  assert.equal(b.simulateCloseRequest(), false);
+  assert.equal((await b.getSnapshot()).closeRequest, 1);
+  await assert.rejects(b.confirmClose(false), (e: unknown) => e instanceof ApiFailure && e.error.code === "refused");
+  await b.setUnsaved(main.id, false);
+  await b.confirmClose(false);
+  assert.equal(b.closedCount(), 1);
+  assert.equal(b.simulateCloseRequest(), true);
+  const types = seen.map((e) => e.event.type).filter((t) => t === "unsavedChanged" || t === "closeRequested");
+  assert.deepEqual(types, ["unsavedChanged", "closeRequested", "unsavedChanged"]);
+});

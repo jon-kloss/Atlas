@@ -16,6 +16,21 @@ import { mockRects } from "./minimap.ts";
 
 export { scenarios };
 
+/** Test helpers for the close handshake (#144). */
+export interface MockClose {
+  /**
+   * The window is asked to close, as the shell does: `true` when it closes
+   * at once; with unsaved files it stays open and `closeRequested` is
+   * published.
+   */
+  simulateCloseRequest(): boolean;
+  /** How many times the window was closed after the page confirmed. */
+  closedCount(): number;
+}
+
+/** The most files the unsaved list holds (Rust's `MAX_UNSAVED`). */
+const MAX_UNSAVED = 20;
+
 /** The five zoom levels, coarse to fine. */
 const LEVELS: ZoomLevel[] = ["systems", "modules", "files", "symbols", "code"];
 /** Half the width of the ground the fake camera sees at each level, cells. */
@@ -53,7 +68,7 @@ export function createMockBackend(
   name: string | Scenario = "small",
   /** How events are delivered; the default is a macrotask per envelope. */
   schedule: (run: () => void) => void = (run) => void setTimeout(run, 0),
-): ApiBackend & Pick<MockFiles, "simulateDiskChange"> {
+): ApiBackend & Pick<MockFiles, "simulateDiskChange"> & MockClose {
   const scenario = typeof name === "string" ? (scenarios[name] ?? scenarios.small) : name;
   // The state is the scenario's snapshot with its script applied. Until a
   // command changes something, `subscribe` replays the scenario (snapshot,
@@ -89,6 +104,11 @@ export function createMockBackend(
   const change = async <K extends keyof Snapshot>(field: K, value: Snapshot[K], event: ApiEvent) => {
     if (JSON.stringify(current()[field]) !== JSON.stringify(value)) publish(event);
   };
+
+  // The close handshake (#144), as crates/atlas-app/src/session/close.rs.
+  let closePending = false;
+  let closeConfirmed = false;
+  let closed = 0;
 
   const files = createMockFiles(
     () => scenario.nodes,
@@ -144,6 +164,34 @@ export function createMockBackend(
     statFile: files.statFile,
     saveFile: files.saveFile,
     simulateDiskChange: files.simulateDiskChange,
+    highlightText: files.highlightText,
+    async setUnsaved(node, unsaved) {
+      requireRepo();
+      // As Rust: clearing always works.
+      if (unsaved && !scenario.nodes.some((n) => n.id === node && n.kind === "file")) {
+        throw new ApiFailure({ code: "notFound", message: `mock: no file ${node}` });
+      }
+      const now = current().unsaved;
+      const has = now.includes(node);
+      if (has === unsaved) return;
+      if (unsaved && now.length >= MAX_UNSAVED) throw refused("too many unsaved files");
+      const list = unsaved ? [...now, node].sort() : now.filter((n) => n !== node);
+      publish({ type: "unsavedChanged", unsaved: list });
+    },
+    async confirmClose(discard) {
+      if (!closePending) throw refused("no close of the window is waiting");
+      if (!discard && current().unsaved.length > 0) throw refused("files still have unsaved edits");
+      closePending = false;
+      closeConfirmed = true;
+      closed += 1;
+    },
+    simulateCloseRequest() {
+      if (closeConfirmed || current().unsaved.length === 0) return true;
+      closePending = true;
+      publish({ type: "closeRequested", closeRequest: current().closeRequest + 1 });
+      return false;
+    },
+    closedCount: () => closed,
     async getSnapshot() {
       return structuredClone(current());
     },

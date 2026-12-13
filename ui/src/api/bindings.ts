@@ -96,6 +96,18 @@ export const commands = {
 	 * another kind of node or while the index is not ready.
 	 */
 	getOverview: (node: NodeId, options?: InvokeOptions) => typedError<Overview, ApiError>(__TAURI_INVOKE("get_overview", { node }, options)),
+	/**
+	 * Marks a file as having unsaved edits in the code panel, or not (#144).
+	 * The list arrives as an `unsavedChanged` event. `notFound` for a node
+	 * that is not a file of the open repository, `refused` past 20 files.
+	 */
+	setUnsaved: (node: NodeId, unsaved: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("set_unsaved", { node, unsaved }, options)),
+	/**
+	 * The answer to a `closeRequested` event (#144): closes the window when
+	 * `discard` is set or no file has unsaved edits any more; `refused`
+	 * otherwise, and when no close waits. Cancel sends nothing.
+	 */
+	confirmClose: (discard: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("confirm_close", { discard }, options)),
 };
 
 /** Built-in Tauri events */
@@ -175,7 +187,14 @@ export type ApiEvent =
  *  The map's frame rate, at most once a second, and only when the app
  *  started with `--show-frame-rate` (#136). `None` clears it.
  */
-{ type: "frameStats"; fps?: number | null };
+{ type: "frameStats"; fps?: number | null } | 
+/**  The files with unsaved edits in the code panel changed (#144). */
+{ type: "unsavedChanged"; unsaved: NodeId[] } | 
+/**
+ *  The window was asked to close while files had unsaved edits and
+ *  stays open until the page answers with `confirm_close` (#144).
+ */
+{ type: "closeRequested"; closeRequest: number };
 
 /**  A note about how much Atlas could read of a file (SDD 17.3, 21). */
 export type Badge = 
@@ -632,6 +651,17 @@ export type Snapshot = {
 	 *  `None` unless the app started with `--show-frame-rate` (#136).
 	 */
 	frameRate?: number | null,
+	/**
+	 *  The files open in the code panel with unsaved edits (#144), sorted,
+	 *  at most [`MAX_UNSAVED`]. The scene can mark their buildings.
+	 */
+	unsaved: NodeId[],
+	/**
+	 *  Counts the times the window was asked to close while files had
+	 *  unsaved edits (#144). The page that holds the code panel asks the
+	 *  user, then answers with `confirm_close`.
+	 */
+	closeRequest: number,
 };
 
 /**  Metadata of a `Spans` frame. */

@@ -81,14 +81,14 @@ mod state;
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use state::{
     CameraSummary, ChangedFiles, GitState, IndexError, IndexPhase, IndexStage, IndexState, LensId,
-    LiveUpdates, Location, MapInsets, MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
+    LiveUpdates, Location, MAX_UNSAVED, MapInsets, MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
 ///
 /// The 64-bit id cannot be a JavaScript number, so the API carries it as a
 /// string. Convert with `From<atlas_core::NodeId>` and [`NodeId::parse`].
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
 #[serde(transparent)]
 pub struct NodeId(pub String);
 
@@ -311,6 +311,15 @@ pub enum ApiEvent {
     FrameStats {
         fps: Option<f32>,
     },
+    /// The files with unsaved edits in the code panel changed (#144).
+    UnsavedChanged {
+        unsaved: Vec<NodeId>,
+    },
+    /// The window was asked to close while files had unsaved edits and
+    /// stays open until the page answers with `confirm_close` (#144).
+    CloseRequested {
+        close_request: u32,
+    },
 }
 
 /// One event on a webview's stream. `seq` comes from one counter for the
@@ -388,6 +397,19 @@ pub trait Backend: Send + Sync {
     fn history_back(&self) -> Result<(), ApiError>;
     /// Forward again after `history_back`; nothing when there is none.
     fn history_forward(&self) -> Result<(), ApiError>;
+
+    // The code panel's unsaved edits (#144).
+
+    /// Marks the file `node` as having unsaved edits in the code panel, or
+    /// not. Marking fails with `notFound` for a node that is not a file of
+    /// the open repository, `noRepository` when none is open, and `refused`
+    /// past [`MAX_UNSAVED`] files; clearing always succeeds.
+    fn set_unsaved(&self, node: NodeId, unsaved: bool) -> Result<(), ApiError>;
+    /// The page's answer to `closeRequested`: the window closes when
+    /// `discard` is set or no file has unsaved edits any more; otherwise
+    /// `refused` and the window stays open. Not answering (Cancel) keeps
+    /// it open too.
+    fn confirm_close(&self, discard: bool) -> Result<(), ApiError>;
 }
 
 #[cfg(test)]

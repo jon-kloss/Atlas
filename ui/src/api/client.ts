@@ -130,6 +130,15 @@ export interface Api {
   closeFile(node: NodeId): Promise<void>;
   statFile(node: NodeId): Promise<FileMeta>;
   saveFile(node: NodeId, expectedHash: string | null, text: string): Promise<SaveOutcome>;
+  /** Highlight spans of the editor's text (#144); a newer request stops an older one. */
+  highlightText(node: NodeId, text: string): Promise<SpansFrame>;
+  /**
+   * The code panel's unsaved edits (#144): `setUnsaved` tells Rust a file has
+   * (or no longer has) unsaved edits; the list comes back as `unsavedChanged`.
+   * `confirmClose` answers a `closeRequested` event.
+   */
+  setUnsaved(node: NodeId, unsaved: boolean): Promise<void>;
+  confirmClose(discard: boolean): Promise<void>;
 }
 
 async function load(): Promise<ApiBackend> {
@@ -179,6 +188,9 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     closeFile: async (node) => (await backend).closeFile(node),
     statFile: async (node) => (await backend).statFile(node),
     saveFile: async (node, hash, text) => (await backend).saveFile(node, hash, text),
+    highlightText: async (node, text) => (await backend).highlightText(node, text),
+    setUnsaved: async (node, unsaved) => (await backend).setUnsaved(node, unsaved),
+    confirmClose: async (discard) => (await backend).confirmClose(discard),
   };
 }
 
@@ -222,4 +234,17 @@ export const api: Api = createApi({
   closeFile: async (node) => (await backend()).closeFile(node),
   statFile: async (node) => (await backend()).statFile(node),
   saveFile: async (node, hash, text) => (await backend()).saveFile(node, hash, text),
+  highlightText: async (node, text) => (await backend()).highlightText(node, text),
+  setUnsaved: async (node, unsaved) => (await backend()).setUnsaved(node, unsaved),
+  confirmClose: async (discard) => (await backend()).confirmClose(discard),
 });
+
+/**
+ * Tests in a plain browser only: the mock backend the page uses, for its
+ * test helpers (`simulateDiskChange`, `simulateCloseRequest`). `null` inside
+ * the shell.
+ */
+export async function mockBackendForTests(): Promise<unknown> {
+  if (inShell()) return null;
+  return backend();
+}

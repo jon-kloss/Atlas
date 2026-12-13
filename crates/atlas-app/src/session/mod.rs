@@ -13,6 +13,7 @@
 //! #125, #129 and #131; this module only holds and publishes the state.
 
 pub mod camera;
+pub mod close;
 pub mod command;
 pub mod focus;
 pub mod frame_rate;
@@ -114,6 +115,8 @@ pub struct Session {
     /// The pick results the pointer last selected and hovered, by node,
     /// so the highlight needs no search (#131).
     recent_picks: Vec<(NodeId, atlas_render::PickResult)>,
+    /// Closing the window with unsaved edits (#144).
+    close: close::CloseGuard,
 }
 
 /// Most `hoverChanged` events a second (#131).
@@ -157,6 +160,7 @@ impl Session {
             hover_sent_ms: None,
             hover_held: None,
             recent_picks: Vec::new(),
+            close: close::CloseGuard::default(),
         };
         (session, handle)
     }
@@ -234,6 +238,26 @@ impl Session {
     pub fn set_live_updates(&mut self, live: atlas_api::LiveUpdates) -> bool {
         let event = self.state.set_live_updates(live);
         self.publish(event)
+    }
+
+    /// The window was asked to close (#144): `true` lets it close now.
+    /// With unsaved edits in the code panel it answers `false`, and the
+    /// page is asked through `closeRequested`; the shell keeps the window
+    /// open and closes it once [`Session::take_close`] says so.
+    pub fn request_close(&mut self) -> bool {
+        let s = self.state.snapshot();
+        if self.close.request(!s.unsaved.is_empty()) {
+            return true;
+        }
+        let n = s.close_request.wrapping_add(1);
+        let event = self.state.set_close_request(n);
+        self.publish(event);
+        false
+    }
+
+    /// True once after the page confirmed a held-back close (#144).
+    pub fn take_close(&mut self) -> bool {
+        self.close.take_close()
     }
 
     /// Publishes the frame rate, or hides it with `None` (#136).
@@ -502,6 +526,20 @@ impl Session {
                 }
                 self.repo_requests.push(RepoRequest::Open { root, label });
                 None
+            }
+            SessionCommand::SetUnsaved { node, unsaved } => {
+                // Clearing always works, even for a file the repository no
+                // longer has (deleted on disk while its tab had edits).
+                if unsaved && self.lookup.node(&node)?.kind != atlas_api::NodeKind::File {
+                    return Err(ApiError::new(ErrorCode::NotFound, "not a file"));
+                }
+                let list = close::with_unsaved(&self.state.snapshot().unsaved, node, unsaved)?;
+                self.state.set_unsaved(list)
+            }
+            SessionCommand::ConfirmClose { discard } => {
+                self.close
+                    .confirm(discard, self.state.snapshot().unsaved.is_empty())?;
+                return Ok(true);
             }
             SessionCommand::RebuildIndex => {
                 if self.state.snapshot().repo.is_none() {

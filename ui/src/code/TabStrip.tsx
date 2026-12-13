@@ -1,5 +1,7 @@
 // The open files as tabs (#143, SDD 13.1). Names are repository text, shown
-// as text; the full path is the title. Roving focus with the arrow keys.
+// as text; the full path is the title. Roving focus with the arrow keys. A
+// tab with unsaved edits shows a dot, named "unsaved" for screen readers
+// (#144).
 
 import { useRef, type KeyboardEvent } from "react";
 import { codeStrings as t } from "../strings.ts";
@@ -43,6 +45,11 @@ export function TabStrip({ tabs, active, onSelect, onClose }: Props) {
             onClick={() => onSelect(tab.node)}
           >
             {tab.name}
+            {tab.dirty && (
+              <span className="code-tab-dot" role="img" aria-label={t.unsaved} data-testid="unsaved-dot">
+                ●
+              </span>
+            )}
           </button>
           <button
             type="button"

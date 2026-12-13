@@ -1,10 +1,12 @@
-// The inspector's Code tab (#143, SDD 13.1): the selected file's source in
-// CodeMirror 6, read-only, with the open files as tabs. One `EditorView` is
-// drawn for the tab's life; the files' states live in the session, so a tab
-// switch keeps scroll and selection.
+// The inspector's Code tab (#143, #144, SDD 13.1): the selected file's source
+// in CodeMirror 6 with the open files as tabs, editable unless Rust marked
+// the file read-only. One `EditorView` is drawn for the tab's life; the
+// files' states live in the session, so a tab switch keeps scroll,
+// selection, edits and undo history. Ctrl+S or Cmd+S saves while focus is
+// anywhere in the panel and never reaches the system or the map.
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { EditorState } from "@codemirror/state";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { EditorState, type ChangeSet } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { api, type NodeRef } from "../api/client.ts";
 import { setLayout } from "../state/store.ts";
@@ -12,8 +14,9 @@ import { useLayoutState } from "../state/selectors.ts";
 import { DEFAULT_WIDTH, maxWidth } from "../regions/inspectorSize.ts";
 import { codeStrings as t } from "../strings.ts";
 import { BinaryInfo } from "./BinaryInfo.tsx";
+import { CompareView } from "./CompareView.tsx";
 import { editorExtensions } from "./editorSetup.ts";
-import { codeSession as session, type CodeSession } from "./session.ts";
+import { codeSession as session, type ActiveFile, type CodeSession, type FileNote } from "./session.ts";
 import { TabStrip } from "./TabStrip.tsx";
 import "./code.css";
 
@@ -91,16 +94,53 @@ export function CodeTab({ target, session: s = session }: Props) {
     }
   };
 
+  // Edits made in Compare go back to the tab, unless the user reloaded.
+  const dropCompareEdits = useRef(false);
+  const closeCompare = (node: string) => (changes: ChangeSet) => {
+    if (!dropCompareEdits.current) s.applyCompareEdits(node, changes);
+    dropCompareEdits.current = false;
+  };
+  const reload = (node: string) => {
+    dropCompareEdits.current = snap.comparing;
+    void s.reload(node);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key.toLowerCase() !== "s" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    // The editor's own Ctrl/Cmd+S already saved; elsewhere in the panel save here.
+    if (!e.defaultPrevented) void s.save();
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   const meta = snap.meta;
+  const file = snap.file;
   const noText = meta != null && !meta.hasText;
   const reason = meta?.readOnly && meta.hasText ? t.readOnly[meta.readOnly] : null;
+  const active = snap.active;
+  const comparing = snap.comparing && file?.conflict?.diskText != null && active != null;
   return (
-    <div className="code-tab-body" data-testid="code-tab" data-open-ms={snap.openMs?.toFixed(1)}>
+    <div className="code-tab-body" data-testid="code-tab" data-open-ms={snap.openMs?.toFixed(1)} onKeyDown={onKeyDown}>
       <div className="code-toolbar">
         {snap.tabs.length > 0 ? (
-          <TabStrip tabs={snap.tabs} active={snap.active} onSelect={(n) => s.activate(n)} onClose={(n) => s.close(n)} />
+          <TabStrip
+            tabs={snap.tabs}
+            active={snap.active}
+            onSelect={(n) => s.activate(n)}
+            onClose={(n) => s.requestClose(n)}
+          />
         ) : (
           <p className="quiet code-empty">{t.nothingOpen}</p>
+        )}
+        {file?.editable && (
+          <button
+            type="button"
+            className="code-save"
+            disabled={file.saving || !(file.dirty || file.deleted)}
+            onClick={() => void s.save()}
+          >
+            {file.saving ? t.saving : t.save}
+          </button>
         )}
         <button
           type="button"
@@ -123,14 +163,81 @@ export function CodeTab({ target, session: s = session }: Props) {
           {reason}
         </p>
       )}
+      {file?.editable && !file.conflict && (
+        <p className="code-help" data-testid="code-help">
+          {t.editHelp}
+        </p>
+      )}
+      <p className="code-note" role="status" data-testid="code-note">
+        {file?.note ? noteText(file.note) : ""}
+      </p>
+      {file?.conflict && active != null && (
+        <ConflictBar
+          file={file}
+          comparing={comparing}
+          onReload={() => reload(active)}
+          onKeepMine={() => s.keepMine(active)}
+          onCompare={(open) => s.compare(open)}
+        />
+      )}
       {noText && meta && <BinaryInfo meta={meta} />}
+      {comparing && file?.conflict?.diskText != null && active != null && (
+        <CompareView disk={file.conflict.diskText} mine={s.activeText() ?? ""} onClose={closeCompare(active)} />
+      )}
       <div
         ref={host}
         className="code-editor"
-        hidden={noText || snap.active == null}
+        hidden={noText || snap.active == null || comparing}
         role="region"
         aria-label={meta ? t.editorLabel(meta.name) : undefined}
       />
+    </div>
+  );
+}
+
+function noteText(note: FileNote): string {
+  switch (note.kind) {
+    case "saved":
+      return t.saved;
+    case "reloaded":
+      return t.reloaded;
+    case "deletedOnDisk":
+      return t.deletedOnDisk;
+    case "saveFailed":
+      return t.saveFailed;
+    case "refused":
+      return t.refused[note.reason];
+  }
+}
+
+interface BarProps {
+  file: ActiveFile;
+  comparing: boolean;
+  onReload: () => void;
+  onKeepMine: () => void;
+  onCompare: (open: boolean) => void;
+}
+
+/** Reload, keep mine or compare: nothing is overwritten until one is chosen (SDD 13.1). */
+function ConflictBar({ file, comparing, onReload, onKeepMine, onCompare }: BarProps) {
+  const c = file.conflict;
+  if (!c) return null;
+  return (
+    <div className="code-bar" role="alert" data-testid="code-conflict">
+      <p>{c.deleted ? t.deletedWithEdits : t.changedOnDisk}</p>
+      {!c.deleted && (
+        <button type="button" title={t.reloadHint} onClick={onReload}>
+          {t.reload}
+        </button>
+      )}
+      <button type="button" title={t.keepMineHint} onClick={onKeepMine}>
+        {t.keepMine}
+      </button>
+      {!c.deleted && (
+        <button type="button" disabled={c.diskText == null} onClick={() => onCompare(!comparing)}>
+          {comparing ? t.closeCompare : c.diskText == null ? t.compareLoading : t.compare}
+        </button>
+      )}
     </div>
   );
 }

@@ -35,7 +35,7 @@ function meta(node: string, name: string, text: string, over: Partial<FileMeta> 
 }
 
 /** A session on a fake backend: file `n` holds `text(n)`. */
-function fake(text: (id: string) => string = (id) => `// ${id}\nfn main() {}\n`) {
+function fake(text: (id: string) => string = (id) => `// ${id}\nfn main() {}\n`, over: Partial<FileMeta> = {}) {
   const closed: string[] = [];
   const spansFor = (_id: string): SpansFrame => ({
     meta: { count: 1, skipped: null, classNames: ["keyword", "comment"] },
@@ -43,10 +43,16 @@ function fake(text: (id: string) => string = (id) => `// ${id}\nfn main() {}\n`)
     ends: Uint32Array.of(2),
     classes: Uint8Array.of(1),
   });
+  const frame = (id: string): FileFrame => ({ meta: meta(id, `f${id}`, text(id), over), text: text(id) });
   const api = {
-    openFile: async (id: string): Promise<FileFrame> => ({ meta: meta(id, `f${id}`, text(id)), text: text(id) }),
+    openFile: async (id: string) => frame(id),
+    readFile: async (id: string) => frame(id),
     closeFile: async (id: string) => void closed.push(id),
     highlightFile: async (id: string) => spansFor(id),
+    highlightText: async (id: string) => spansFor(id),
+    saveFile: async () => ({ type: "saved", diskHash: "1".repeat(64) }),
+    setUnsaved: async () => undefined,
+    confirmClose: async () => undefined,
   };
   return { session: new CodeSession(api as never), closed, api };
 }
@@ -103,8 +109,8 @@ test("bad rows are skipped, not thrown on", () => {
   expect(seen).toEqual([[0, 2]]);
 });
 
-test("a view shows its text, keeps `\\r`, and refuses edits", async () => {
-  const { session } = fake(() => "a\r\nb\rc\n");
+test("a read-only file shows its text, keeps `\\r`, and refuses edits", async () => {
+  const { session } = fake(() => "a\r\nb\rc\n", { readOnly: "tooManyLines" });
   mount(session);
   await act(async () => session.show(ref(1)));
   const content = document.querySelector(".cm-content") as HTMLElement;

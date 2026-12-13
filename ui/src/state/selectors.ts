@@ -17,6 +17,7 @@ import type {
   Location,
   MapInsets,
   MapMode,
+  NodeId,
   NodeRef,
   RepoInfo,
   Snapshot,
@@ -54,6 +55,8 @@ const pick = {
   liveUpdates: field("liveUpdates"),
   diskChange: field("diskChange"),
   frameRate: field("frameRate"),
+  unsaved: field("unsaved"),
+  closeRequest: field("closeRequest"),
   seq: field("seq"),
 };
 
@@ -104,6 +107,10 @@ export const useDiskChange = (store: AtlasStore = atlasStore): DiskChange =>
 /** The map's frame rate, once a second, only with `--show-frame-rate` (#136). */
 export const useFrameRate = (store: AtlasStore = atlasStore): number | null =>
   useStore(store, pick.frameRate) ?? null;
+/** The files with unsaved edits in the code panel, as Rust knows them (#144). */
+export const useUnsaved = (store: AtlasStore = atlasStore): NodeId[] => useStore(store, pick.unsaved);
+/** Counts the window's close requests held back for unsaved edits (#144). */
+export const useCloseRequest = (store: AtlasStore = atlasStore): number => useStore(store, pick.closeRequest);
 /** The `seq` of the last event in the mirror. */
 export const useSeq = (store: AtlasStore = atlasStore): number => useStore(store, pick.seq);
 export const useConnection = (store: AtlasStore = atlasStore): Connection =>
