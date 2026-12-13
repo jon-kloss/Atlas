@@ -467,8 +467,8 @@ fn version_2_store_is_rebuilt_not_migrated() {
     assert_eq!(s.state, IndexState::Current);
     let store = s.current().unwrap();
     assert_eq!(
-        store.meta(meta_key::SCHEMA_VERSION).unwrap().as_deref(),
-        Some("4")
+        store.meta(meta_key::SCHEMA_VERSION).unwrap(),
+        Some(SCHEMA_VERSION.to_string())
     );
     assert_eq!(marker(&s).as_deref(), Some("new"));
     let names: Vec<String> = s
@@ -485,9 +485,34 @@ fn version_2_store_is_rebuilt_not_migrated() {
         "blame",
         "text_index_data",
         "edge_dst",
-        "text_row",
-        "text_row_node",
+        "node_hash",
     ] {
         assert!(names.iter().any(|n| n == t), "{t} missing from {names:?}");
+    }
+}
+
+#[test]
+fn version_4_store_is_rebuilt_not_migrated() {
+    // Schema 5 numbered nodes and dropped `text_row` and `node_parent`
+    // (story #385).
+    const { assert!(SCHEMA_VERSION >= 5) };
+    let t = tempfile::tempdir().unwrap();
+    make_store(&t.path().join(INDEX_FILE), "4");
+    let mut s = Session::open(t.path()).unwrap();
+    assert_eq!(s.state, IndexState::WrongVersion { found: Some(4) });
+    build_new(&mut s);
+    assert_eq!(s.state, IndexState::Current);
+    assert_eq!(marker(&s).as_deref(), Some("new"));
+    let names: Vec<String> = s
+        .current()
+        .unwrap()
+        .table_bytes()
+        .unwrap()
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    assert!(names.iter().any(|n| n == "node_hash"), "{names:?}");
+    for gone in ["text_row", "text_row_node", "node_parent"] {
+        assert!(!names.iter().any(|n| n == gone), "{gone} in {names:?}");
     }
 }

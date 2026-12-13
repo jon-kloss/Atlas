@@ -333,25 +333,15 @@ fn changed(paths: &[&str]) -> ChangeBatch {
     }
 }
 
-/// Every `text_row` names a stored node and has exactly one row in the
-/// text index, and the other way round.
+/// Every row of the text index is numbered as a stored node (its rowid is
+/// the node number, story #385); one row per node holds by construction.
 fn assert_rows_consistent(st: &Store) {
     let c = st.raw_connection();
     let q = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(
-        q("SELECT count(*) FROM text_row WHERE node NOT IN (SELECT id FROM node)"),
+        q("SELECT count(*) FROM text_index_docsize WHERE id NOT IN (SELECT id FROM node)"),
         0,
         "text rows of deleted nodes"
-    );
-    assert_eq!(
-        q("SELECT count(*) FROM text_row"),
-        q("SELECT count(*) FROM text_index_docsize"),
-        "text_row and text_index differ"
-    );
-    assert_eq!(
-        q("SELECT count(*) FROM (SELECT node FROM text_row GROUP BY node HAVING count(*) > 1)"),
-        0,
-        "a node with two text rows"
     );
 }
 

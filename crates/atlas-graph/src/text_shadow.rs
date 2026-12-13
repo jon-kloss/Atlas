@@ -83,7 +83,28 @@ mod tests {
             (NodeId(1), "a1 b1 c1", "d1", ""),
             (NodeId(2), "e1", "", "f1 g1 h1 i1"),
         ];
-        s.write(|tx| tx.replace_text(&rows, &[])).unwrap();
+        let nodes: Vec<crate::NodeRow> = rows
+            .iter()
+            .map(|r| crate::NodeRow {
+                id: r.0,
+                parent: None,
+                kind: atlas_core::NodeKind::File,
+                subkind: atlas_core::Subkind(0),
+                name: String::new(),
+                path: atlas_core::RepoPath::try_from(format!("f{}", r.0.0).as_str()).unwrap(),
+                file: None,
+                start_line: 0,
+                end_line: 0,
+                lang: atlas_core::Lang::Rust,
+                flags: atlas_core::NodeFlags::EMPTY,
+                content_hash: None,
+            })
+            .collect();
+        s.write(|tx| {
+            tx.upsert_nodes(&nodes)?;
+            tx.replace_text(&rows, &[])
+        })
+        .unwrap();
         assert_eq!(averages(&s).unwrap(), Some((2, [4, 1, 4])));
         let blobs: Vec<Vec<u8>> = s
             .conn

@@ -2,12 +2,53 @@
 
 use atlas_core::refs::name_key;
 use atlas_core::{Confidence, EdgeKind, NodeId};
-use atlas_graph::{EdgeRow, SiteRow, Store};
+use atlas_core::{Lang, NodeFlags, NodeKind, RepoPath, Subkind};
+use atlas_graph::{EdgeRow, NodeRow, SiteRow, Store};
 
 const A: NodeId = NodeId(0xA000);
 const B: NodeId = NodeId(0xB000);
 // Above i64::MAX: negative in SQL.
 const C: NodeId = NodeId(0xC000_0000_0000_0000);
+
+/// Every node the tests name: rows of other tables need their nodes stored
+/// (story #385).
+const IDS: [u64; 7] = [
+    0xA000,
+    0xB000,
+    0xC000_0000_0000_0000,
+    0xA001,
+    0xA002,
+    0xB001,
+    0xB002,
+];
+
+fn add_nodes(s: &mut Store, ids: impl IntoIterator<Item = u64>) {
+    let rows: Vec<NodeRow> = ids
+        .into_iter()
+        .map(|id| NodeRow {
+            id: NodeId(id),
+            parent: None,
+            kind: NodeKind::File,
+            subkind: Subkind(0),
+            name: String::new(),
+            path: RepoPath::try_from(format!("n{id:x}").as_str()).unwrap(),
+            file: None,
+            start_line: 0,
+            end_line: 0,
+            lang: Lang::Rust,
+            flags: NodeFlags::EMPTY,
+            content_hash: None,
+        })
+        .collect();
+    s.write(|tx| tx.upsert_nodes(&rows)).unwrap();
+}
+
+/// An in-memory store holding the nodes of [`IDS`].
+fn store() -> Store {
+    let mut s = Store::in_memory().unwrap();
+    add_nodes(&mut s, IDS);
+    s
+}
 
 fn edge(src: u64, dst: u64, kind: EdgeKind) -> EdgeRow {
     EdgeRow {
@@ -55,7 +96,7 @@ fn fill(s: &mut Store) -> (Vec<EdgeRow>, Vec<SiteRow>) {
 
 #[test]
 fn replacing_one_file_leaves_the_other_untouched() {
-    let mut s = Store::in_memory().unwrap();
+    let mut s = store();
     fill(&mut s);
     let before = tables(&s);
     let b_edges: Vec<_> = before
@@ -94,7 +135,7 @@ fn replacing_one_file_leaves_the_other_untouched() {
 
 #[test]
 fn replacing_twice_is_idempotent_and_order_free() {
-    let mut s = Store::in_memory().unwrap();
+    let mut s = store();
     let (a_edges, a_sites) = fill(&mut s);
     let once = tables(&s);
     s.write(|tx| tx.replace_file_edges(A, &a_edges, &a_sites))
@@ -102,7 +143,7 @@ fn replacing_twice_is_idempotent_and_order_free() {
     assert_eq!(tables(&s), once);
 
     // The same rows given in another order, with a repeated site.
-    let mut other = Store::in_memory().unwrap();
+    let mut other = store();
     let b1 = edge(0xB001, 0xA001, EdgeKind::Calls);
     let mut e = a_edges.clone();
     e.reverse();
@@ -120,7 +161,7 @@ fn replacing_twice_is_idempotent_and_order_free() {
 
 #[test]
 fn ownership_is_checked() {
-    let mut s = Store::in_memory().unwrap();
+    let mut s = store();
     let a1 = edge(0xA001, 0xB001, EdgeKind::Calls);
     // A site in another file.
     let err = s.write(|tx| tx.replace_file_edges(A, &[a1], &[site(&a1, B, 1)]));
@@ -141,7 +182,7 @@ fn ownership_is_checked() {
 
 #[test]
 fn lookups_by_end_point_and_sites() {
-    let mut s = Store::in_memory().unwrap();
+    let mut s = store();
     let (a_edges, a_sites) = fill(&mut s);
     let out = s.edges_from(NodeId(0xA001)).unwrap();
     assert_eq!(out, a_edges);
@@ -162,7 +203,7 @@ fn lookups_by_end_point_and_sites() {
 
 #[test]
 fn siteless_edges_are_replaced_by_kind() {
-    let mut s = Store::in_memory().unwrap();
+    let mut s = store();
     fill(&mut s);
     let cw = edge(0xA000, 0xB000, EdgeKind::ChangesWith);
     s.write(|tx| tx.upsert_edges(&[cw])).unwrap();
@@ -177,7 +218,7 @@ fn siteless_edges_are_replaced_by_kind() {
 
 #[test]
 fn name_index_replace_and_lookup() {
-    let mut s = Store::in_memory().unwrap();
+    let mut s = store();
     let get = name_key("get");
     let set = name_key("set");
     s.write(|tx| {
@@ -212,7 +253,7 @@ fn ref_rows(s: &Store) -> Vec<(i64, i64)> {
 fn name_index_write_paths_agree() {
     let [x, y, z] = [name_key("x"), name_key("y"), name_key("z")];
     // By file (needs ref_name_file).
-    let mut by_file = Store::in_memory().unwrap();
+    let mut by_file = store();
     by_file
         .write(|tx| {
             tx.replace_ref_names(A, &[x, y])?;
@@ -221,7 +262,7 @@ fn name_index_write_paths_agree() {
         })
         .unwrap();
     // Cold insert, then by primary key from the previous names.
-    let mut by_key = Store::in_memory().unwrap();
+    let mut by_key = store();
     by_key
         .write(|tx| {
             tx.insert_ref_names(A, &[x, y, x])?;
@@ -258,6 +299,7 @@ fn measure_ref_name_index() {
         let t = tempfile::tempdir().unwrap();
         let path = t.path().join("index.sqlite");
         let mut s = Store::create(&path).unwrap();
+        add_nodes(&mut s, (0..FILES).map(|f| f * 0x9e37_79b9));
         if !with_index {
             s.raw_connection()
                 .execute_batch("DROP INDEX ref_name_file")
@@ -370,6 +412,7 @@ fn table_bytes_covers_every_table_and_sums_to_the_file() {
     let t = tempfile::tempdir().unwrap();
     let path = t.path().join("index.sqlite");
     let mut s = Store::create(&path).unwrap();
+    add_nodes(&mut s, IDS);
     fill(&mut s);
     s.write(|tx| tx.replace_ref_names(A, &[name_key("get")]))
         .unwrap();
@@ -440,11 +483,13 @@ fn measure_bytes_per_row() {
         x
     };
     let syms: Vec<u64> = (0..500_000).map(|_| rng()).collect();
+    let files: Vec<u64> = (0..10_000).map(|_| rng()).collect();
+    add_nodes(&mut s, syms.iter().chain(&files).copied());
     let started = std::time::Instant::now();
     s.write(|tx| {
         // 10,000 files, 100 sites each; sources are the file's 50 symbols.
-        for f in 0..10_000usize {
-            let file = NodeId(rng());
+        for (f, &file) in files.iter().enumerate() {
+            let file = NodeId(file);
             let mut edges = Vec::new();
             let mut sites = Vec::new();
             for j in 0..100u64 {

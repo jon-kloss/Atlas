@@ -99,6 +99,17 @@ impl Store {
             .map_err(db_err)
     }
 
+    /// Rewrite the database packed (SQLite `VACUUM`): no free pages, every
+    /// page filled in key order. Then the write-ahead log is checkpointed
+    /// and truncated. Needs free disk about the size of the file while it
+    /// runs; must not be called inside a transaction (story #385).
+    pub fn vacuum(&mut self) -> Result<()> {
+        self.conn.execute_batch("VACUUM;").map_err(db_err)?;
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .map_err(db_err)
+    }
+
     /// The database file, or `None` for an in-memory store.
     pub fn file_path(&self) -> Option<std::path::PathBuf> {
         self.conn

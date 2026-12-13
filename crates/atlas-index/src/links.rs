@@ -558,6 +558,7 @@ pub(crate) fn drop_rows_of(store: &mut Store, files: &[NodeId]) -> Result<()> {
 /// outlives the files it described. Returns the number of files that owned
 /// rows.
 pub fn clear_links(store: &mut Store) -> Result<u64> {
+    let orphans = store.write(|tx| tx.delete_orphans())?;
     let mut owned = owners(store, "edge_site")?;
     owned.extend(owners(store, "ref_name")?);
     owned.sort_unstable();
@@ -565,34 +566,42 @@ pub fn clear_links(store: &mut Store) -> Result<u64> {
     drop_rows_of(store, &owned)?;
     crate::measure::clear(store)?;
     delete_scip_meta(store)?;
-    Ok(owned.len() as u64)
+    Ok(owned.len() as u64 + orphans)
 }
 
-/// Ids of files that own rows in `table` (`edge_site` or `ref_name`).
+/// Ids of stored files that own rows in `table` (`edge_site` or
+/// `ref_name`). Rows of deleted files are found by
+/// [`atlas_graph::WriteTx::delete_orphans`].
 pub(crate) fn owners(store: &Store, table: &str) -> Result<Vec<NodeId>> {
     let mut st = store
         .raw_connection()
-        .prepare(&format!("SELECT DISTINCT file FROM {table} ORDER BY file"))
+        .prepare(&format!(
+            "SELECT DISTINCT n.hash FROM {table} t JOIN node n ON n.id = t.file ORDER BY n.hash"
+        ))
         .map_err(db)?;
     let rows = st.query_map([], |r| r.get::<_, i64>(0)).map_err(db)?;
     rows.map(|r| r.map(NodeId::from_i64).map_err(db)).collect()
 }
 
+/// What a file owns in the store, as [`stored_rows`] reads it.
+pub(crate) type StoredRows = (Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>);
+
 /// The rows `file` owns now: edges, sites and names (sorted as
-/// [`FileEdges`] sorts them, names ascending as `i64`).
-pub(crate) fn stored_rows(
-    store: &Store,
-    file: NodeId,
-) -> Result<(Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>)> {
+/// [`FileEdges`] sorts them, names ascending as `i64`). Edges and sites
+/// with an end whose node is gone are left out: then the rows read are
+/// never "the same" as anything, so the file's rows are written again
+/// without them (story #385). See [`has_dangling_rows`].
+pub(crate) fn stored_rows(store: &Store, file: NodeId) -> Result<StoredRows> {
     let c = store.raw_connection();
     let f = file.as_i64();
     let mut st = c
         .prepare_cached(
-            "SELECT src, dst, kind, line FROM edge_site WHERE file = ?1 \
-             ORDER BY line, src, dst, kind",
+            "SELECT a.hash, b.hash, s.kind, s.line FROM edge_site s \
+             JOIN node a ON a.id = s.src JOIN node b ON b.id = s.dst \
+             WHERE s.file = (SELECT id FROM node WHERE hash = ?1)",
         )
         .map_err(db)?;
-    let sites = st
+    let mut sites = st
         .query_map([f], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
@@ -604,6 +613,8 @@ pub(crate) fn stored_rows(
         .map_err(db)?
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(db)?;
+    // Line, then ids as signed integers.
+    sites.sort_unstable_by_key(|&(s, d, k, line)| (line, s, d, k));
     let mut sites_out = Vec::with_capacity(sites.len());
     for (s, d, k, line) in sites {
         let Some(kind) = atlas_core::EdgeKind::from_value(k) else {
@@ -619,11 +630,13 @@ pub(crate) fn stored_rows(
     }
     let mut st = c
         .prepare_cached(
-            "SELECT src, dst, kind, confidence, count FROM edge WHERE (src, dst, kind) IN \
-             (SELECT src, dst, kind FROM edge_site WHERE file = ?1) ORDER BY src, dst, kind",
+            "SELECT a.hash, b.hash, e.kind, e.confidence, e.count FROM edge e \
+             JOIN node a ON a.id = e.src JOIN node b ON b.id = e.dst \
+             WHERE (e.src, e.dst, e.kind) IN (SELECT src, dst, kind FROM edge_site \
+             WHERE file = (SELECT id FROM node WHERE hash = ?1))",
         )
         .map_err(db)?;
-    let edges = st
+    let mut edges = st
         .query_map([f], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
@@ -636,6 +649,7 @@ pub(crate) fn stored_rows(
         .map_err(db)?
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(db)?;
+    edges.sort_unstable_by_key(|&(s, d, k, _, _)| (s, d, k));
     let mut edges_out = Vec::with_capacity(edges.len());
     for (s, d, k, conf, count) in edges {
         let (Some(kind), Some(confidence)) = (
@@ -655,7 +669,10 @@ pub(crate) fn stored_rows(
         });
     }
     let mut st = c
-        .prepare_cached("SELECT name FROM ref_name WHERE file = ?1 ORDER BY name")
+        .prepare_cached(
+            "SELECT name FROM ref_name WHERE file = (SELECT id FROM node WHERE hash = ?1) \
+             ORDER BY name",
+        )
         .map_err(db)?;
     let names = st
         .query_map([f], |r| r.get::<_, i64>(0))
@@ -663,6 +680,20 @@ pub(crate) fn stored_rows(
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(db)?;
     Ok((edges_out, sites_out, names))
+}
+
+/// Whether `file` owns a site (and so an edge) with an end whose node
+/// number is no longer stored: an edge into a deleted symbol or file.
+pub(crate) fn has_dangling_rows(store: &Store, file: NodeId) -> Result<bool> {
+    store
+        .raw_connection()
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM edge_site s \
+             WHERE s.file = (SELECT id FROM node WHERE hash = ?1) \
+             AND (s.src NOT IN (SELECT id FROM node) OR s.dst NOT IN (SELECT id FROM node)))",
+        )
+        .and_then(|mut st| st.query_row([file.as_i64()], |r| r.get(0)))
+        .map_err(db)
 }
 
 /// The name index keys of a file: each reference's name and each imported
@@ -744,7 +775,16 @@ fn run(
     sum.files = files.len() as u64;
     events(LinkEvent::Started { files: sum.files });
 
-    // Rows of files that are gone: one transaction before anything else.
+    // A first link pass packs the file at the end (story #385).
+    let had_no_links: bool = store
+        .raw_connection()
+        .query_row("SELECT NOT EXISTS (SELECT 1 FROM edge_site)", [], |r| {
+            r.get(0)
+        })
+        .map_err(db)?;
+    // Rows of files that are gone, deleted (numbers no longer stored) or
+    // not files any more: before anything else.
+    let orphans = store.write(|tx| tx.delete_orphans())?;
     let present: HashSet<NodeId> = files.iter().map(|f| f.id).collect();
     let mut gone: Vec<NodeId> = owners(store, "edge_site")?;
     gone.extend(owners(store, "ref_name")?);
@@ -752,7 +792,7 @@ fn run(
     gone.dedup();
     gone.retain(|id| !present.contains(id));
     drop_rows_of(store, &gone)?;
-    sum.deleted_files = gone.len() as u64;
+    sum.deleted_files = gone.len() as u64 + orphans;
     check(cancel)?;
 
     let cache = opts.parse_cache.then(|| StoreCache::open(store));
@@ -957,7 +997,8 @@ fn run(
             sum.sites += r.sites.len() as u64;
             sum.ref_names += r.names.len() as u64;
             let (old_edges, old_sites, old_names) = stored_rows(store, f.id)?;
-            let same_edges = old_edges == r.edges && old_sites == r.sites;
+            let same_edges =
+                old_edges == r.edges && old_sites == r.sites && !has_dangling_rows(store, f.id)?;
             let same_names = old_names == r.names;
             if !(same_edges && same_names) {
                 writes.push((f.id, r, same_edges, same_names, old_names));
@@ -996,6 +1037,12 @@ fn run(
     sum.stats = stats;
     set_scip_meta(store, scip.as_ref().map(|p| &p.summary))?;
     sum.scip = scip.map(|p| Box::new(p.summary));
+    // Packed, as at the end of a cold index (story #385), when this run
+    // wrote the links of a store that had none or freed many pages; a
+    // failure leaves a correct, larger file. Counted in `total_ms` only.
+    if !cancel.load(Ordering::Relaxed) && crate::cold::worth_vacuum(store, had_no_links) {
+        let _ = store.vacuum();
+    }
     sum.total_ms = ms(started);
     Ok(sum)
 }

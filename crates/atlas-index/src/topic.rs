@@ -354,7 +354,7 @@ fn imports(
         let hit = match (row.content_hash, fingerprint) {
             (Some(h), f) if f != 0 => store
                 .cache_get(&h, row.lang, f)?
-                .and_then(|p| FileParse::decode(&p)),
+                .and_then(|p| crate::cache::decode_payload(&p)),
             _ => None,
         };
         match hit {

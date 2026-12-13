@@ -1,9 +1,10 @@
 //! The full-text index (decision 0029, story #315): writes and the ranked
 //! query over `text_index`, a contentless FTS5 table with `detail=column`
 //! holding one row per symbol, and per file for the words outside its
-//! symbols. A row's rowid is a `text_row` id, numbered densely, which maps
-//! to the node: FTS5 delta-encodes rowids, and random 64-bit node ids made
-//! the table about three times larger.
+//! symbols. A row's rowid is the node's number in the store (story #385),
+//! dense: FTS5 delta-encodes rowids, and random 64-bit node ids made the
+//! table about three times larger. Whether a node has a row is read from
+//! `text_index_docsize`, which holds one row per rowid.
 //!
 //! **Ranking.** FTS5's `bm25()` returns 0 for every row of a contentless
 //! `detail=column` table (it needs token positions the table does not
@@ -254,54 +255,55 @@ fn filter(columns: Columns) -> String {
 
 impl WriteTx<'_> {
     /// Delete the rows of the nodes in `old`, then insert `rows` (node,
-    /// ident, comment, string). A node keeps one row: a node with a row
-    /// that is not in `old` would get a second one, so callers list every
-    /// node that may have a row.
+    /// ident, comment, string). A node keeps one row: a row given for a node
+    /// that has one replaces it. Every node of `rows` must be stored (write
+    /// the nodes first); a node of `old` that is not stored has no row.
     pub fn replace_text(
         &mut self,
         rows: &[(NodeId, &str, &str, &str)],
         old: &[NodeId],
     ) -> Result<()> {
-        let mut gone = Vec::new();
-        if !old.is_empty() {
-            let mut st = self
-                .tx
-                .prepare_cached("DELETE FROM text_row WHERE node = ?1 RETURNING id")
-                .map_err(db_err)?;
-            for id in old {
-                let rows = st
-                    .query_map([id.as_i64()], |r| r.get::<_, i64>(0))
-                    .map_err(db_err)?;
-                for r in rows {
-                    gone.push(r.map_err(db_err)?);
-                }
+        let mut gone = Vec::with_capacity(old.len());
+        for id in old {
+            if let Some(n) = self.num_opt(*id)? {
+                gone.push(n);
             }
         }
         self.delete_text_rows(&gone)?;
-        let mut num = self
-            .tx
-            .prepare_cached("INSERT INTO text_row (node) VALUES (?1)")
-            .map_err(db_err)?;
-        let mut ins = self
-            .tx
+        let tx = self.tx;
+        let mut ins = tx
             .prepare_cached(
                 "INSERT INTO text_index (rowid, ident, comment, string) VALUES (?1, ?2, ?3, ?4)",
             )
             .map_err(db_err)?;
-        for (id, i, c, s) in rows {
-            let row = num.insert([id.as_i64()]).map_err(db_err)?;
+        let mut nums = Vec::with_capacity(rows.len());
+        for (id, ..) in rows {
+            nums.push(self.num(*id, "text row node")?);
+        }
+        // A node keeps one row: one written again without its old row in
+        // `old` replaces it, rather than leaving postings no delete reaches.
+        self.delete_text_rows(&nums)?;
+        for (row, (_, i, c, s)) in nums.into_iter().zip(rows) {
             ins.execute(params![row, i, c, s]).map_err(db_err)?;
         }
         Ok(())
     }
 
+    /// Delete the rows numbered `rows` that exist (FTS5 must not be told to
+    /// delete a row it does not hold).
     fn delete_text_rows(&mut self, rows: &[i64]) -> Result<()> {
+        let mut has = self
+            .tx
+            .prepare_cached("SELECT 1 FROM text_index_docsize WHERE id = ?1")
+            .map_err(db_err)?;
         let mut del = self
             .tx
             .prepare_cached("DELETE FROM text_index WHERE rowid = ?1")
             .map_err(db_err)?;
         for r in rows {
-            del.execute([r]).map_err(db_err)?;
+            if has.exists([r]).map_err(db_err)? {
+                del.execute([r]).map_err(db_err)?;
+            }
         }
         Ok(())
     }
@@ -310,21 +312,18 @@ impl WriteTx<'_> {
     /// lists as owned by it (`node.file`). Run before the nodes go.
     pub fn delete_text_of_files(&mut self, files: &[NodeId]) -> Result<()> {
         let mut gone = Vec::new();
-        {
+        for f in files {
+            let Some(n) = self.num_opt(*f)? else {
+                continue;
+            };
+            gone.push(n);
             let mut st = self
                 .tx
-                .prepare_cached(
-                    "DELETE FROM text_row WHERE node = ?1 \
-                     OR node IN (SELECT id FROM node WHERE file = ?1) RETURNING id",
-                )
+                .prepare_cached("SELECT id FROM node WHERE file = ?1 AND id != ?1")
                 .map_err(db_err)?;
-            for f in files {
-                let rows = st
-                    .query_map([f.as_i64()], |r| r.get::<_, i64>(0))
-                    .map_err(db_err)?;
-                for r in rows {
-                    gone.push(r.map_err(db_err)?);
-                }
+            let rows = st.query_map([n], |r| r.get::<_, i64>(0)).map_err(db_err)?;
+            for r in rows {
+                gone.push(r.map_err(db_err)?);
             }
         }
         self.delete_text_rows(&gone)
@@ -333,9 +332,7 @@ impl WriteTx<'_> {
     /// Empty the table.
     pub fn clear_text(&mut self) -> Result<()> {
         self.tx
-            .execute_batch(
-                "INSERT INTO text_index (text_index) VALUES ('delete-all'); DELETE FROM text_row;",
-            )
+            .execute_batch("INSERT INTO text_index (text_index) VALUES ('delete-all');")
             .map_err(db_err)
     }
 }
@@ -351,7 +348,9 @@ impl Store {
     /// Rows of the table.
     pub fn text_rows(&self) -> Result<u64> {
         self.conn
-            .query_row("SELECT count(*) FROM text_row", [], |r| r.get::<_, i64>(0))
+            .query_row("SELECT count(*) FROM text_index_docsize", [], |r| {
+                r.get::<_, i64>(0)
+            })
             .map(|n| n.max(0) as u64)
             .map_err(db_err)
     }
@@ -541,8 +540,8 @@ impl Store {
         let mut size = self
             .conn
             .prepare_cached(
-                "SELECT d.sz, r.node FROM text_row r \
-                 LEFT JOIN text_index_docsize d ON d.id = r.id WHERE r.id = ?1",
+                "SELECT d.sz, n.hash FROM node n \
+                 LEFT JOIN text_index_docsize d ON d.id = n.id WHERE n.id = ?1",
             )
             .map_err(db_err)?;
         let mut hits = Vec::with_capacity(first.len());
@@ -552,7 +551,7 @@ impl Store {
                 .map(Some)
                 .or_else(|e| no_rows(e).map(|()| None))
                 .map_err(db_err)?;
-            // A row without its number cannot be shown (never written so).
+            // A row whose node is gone cannot be shown (never written so).
             let Some((sz, node)) = found else { continue };
             // A row whose length is unknown counts as of mean length.
             let len = sz.as_deref().and_then(lengths);

@@ -1,7 +1,7 @@
 atlas-graph-dump 2
 meta landmarks "d79b2ae459848150,3122c352b5703839,5e0251488ad33408,7821df9c85dadf0a,bc7921b3b355dd4f"
 meta repo_id "rust"
-meta schema_version "4"
+meta schema_version "5"
 meta scip_blake3 "3aaa99dbf1e3d7622c097c77b03677cf88f8f940d36ca57de7d35771719ada35"
 meta scip_documents_used "3"
 meta scip_tool "rust-analyzer 1.97.0 (2d8144b 2026-07-07)"

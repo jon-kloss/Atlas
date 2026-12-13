@@ -22,12 +22,14 @@ impl Graph {
             .into_iter()
             .filter(|k| *k != NodeKind::Symbol)
             .collect();
-        let mut raw: Vec<(Option<NodeId>, Option<NodeId>)> = Vec::new();
-        store.for_each_node(&kinds, |row| {
+        // Rows arrive in the store's number order: sorted here by id.
+        let (mut rows, by_num) = store.nodes_with_numbers(&kinds)?;
+        rows.sort_unstable_by_key(|r| key(r.id));
+        let mut raw: Vec<(Option<NodeId>, Option<NodeId>)> = Vec::with_capacity(rows.len());
+        for row in rows {
             g.s.push(&row, NONE, NONE);
             raw.push((row.parent, row.file));
-        })?;
-        // Rows arrive in the store's id order: ids are unique and sorted.
+        }
         debug_assert!(g.s.ids.windows(2).all(|w| key(w[0]) < key(w[1])));
         g.by_id =
             g.s.ids
@@ -48,7 +50,7 @@ impl Graph {
         g.dead = vec![0; g.s.len().div_ceil(64)];
         g.rebuild_children();
         g.load_edges(store)?;
-        g.load_metrics(store)?;
+        g.load_metrics(store, &by_num)?;
         if what == Load::Everything {
             let roots: Vec<Ix> = g.roots().collect();
             for r in roots {
@@ -99,22 +101,36 @@ impl Graph {
         Ok(())
     }
 
-    fn load_metrics(&mut self, store: &Store) -> Result<()> {
-        let mut cols = Vec::new();
-        for key in MetricKey::ALL {
-            let rows = store.metrics(key)?;
-            let mut col = MetricColumn::new(key, self.s.len());
-            let mut any = false;
-            for (id, v) in rows {
-                if let Some(ix) = self.structure_ix(id) {
-                    col.set(ix as usize, Some(v));
-                    any = true;
-                }
-            }
-            if any {
-                cols.push((key, col));
-            }
-        }
+    /// `by_num` maps the structure nodes' store numbers to their ids: a
+    /// value of any other node (a symbol) is left out, as before. One pass
+    /// over `metric`.
+    fn load_metrics(
+        &mut self,
+        store: &Store,
+        by_num: &std::collections::HashMap<i64, NodeId>,
+    ) -> Result<()> {
+        let ix_of: std::collections::HashMap<i64, Ix> = by_num
+            .iter()
+            .filter_map(|(n, id)| self.structure_ix(*id).map(|ix| (*n, ix)))
+            .collect();
+        let len = self.s.len();
+        let mut cols: Vec<Option<MetricColumn>> = MetricKey::ALL.iter().map(|_| None).collect();
+        store.for_each_metric_by_number(|num, key, v| {
+            let (Some(ix), Some(k)) = (
+                ix_of.get(&num),
+                MetricKey::ALL.iter().position(|k| k.value() == key),
+            ) else {
+                return;
+            };
+            cols[k]
+                .get_or_insert_with(|| MetricColumn::new(MetricKey::ALL[k], len))
+                .set(*ix as usize, Some(v));
+        })?;
+        let mut cols: Vec<(MetricKey, MetricColumn)> = MetricKey::ALL
+            .into_iter()
+            .zip(cols)
+            .filter_map(|(k, c)| c.map(|c| (k, c)))
+            .collect();
         cols.sort_by_key(|(k, _)| *k);
         self.metrics = cols;
         Ok(())

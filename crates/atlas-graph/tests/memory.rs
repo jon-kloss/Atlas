@@ -36,6 +36,12 @@ fn node(id: u64, parent: Option<u64>, kind: NodeKind, name: &str, path: &str) ->
     }
 }
 
+/// A node written only so rows can name it, deleted again by the caller:
+/// a number the store no longer holds (story #385).
+fn gone(id: u64) -> NodeRow {
+    node(id, None, NodeKind::Module, "gone", &format!("gone{id:x}"))
+}
+
 struct Tree {
     rows: Vec<NodeRow>,
     files: Vec<u64>,
@@ -262,6 +268,7 @@ fn csr_forward_and_backward_agree() {
     let sym = t.rows.iter().find(|r| r.kind == NodeKind::Symbol).unwrap();
     assert_eq!(sym.file, Some(NodeId(t.files[0])));
     st.write(|w| {
+        w.upsert_nodes(&[gone(0x5eed)])?;
         w.upsert_edges(&[
             EdgeRow {
                 src: NodeId(t.files[0]),
@@ -277,7 +284,8 @@ fn csr_forward_and_backward_agree() {
                 confidence: Confidence::Exact,
                 count: 1,
             },
-        ])
+        ])?;
+        w.delete_nodes(&[NodeId(0x5eed)])
     })
     .unwrap();
     let g = Graph::load(&st, Load::Structure).unwrap();
@@ -463,9 +471,28 @@ fn everything_equals_structure_plus_blocks() {
 #[test]
 fn load_rejects_dangling_parent() {
     let mut st = Store::in_memory().unwrap();
-    st.write(|w| w.upsert_nodes(&[node(5, Some(99), NodeKind::File, "a", "a")]))
+    // The store refuses a parent it does not hold...
+    let refused = st.write(|w| w.upsert_nodes(&[node(5, Some(99), NodeKind::File, "a", "a")]));
+    assert!(refused.is_err());
+    assert_eq!(st.counts().unwrap().nodes, 0);
+    // ...and one deleted under its child is an error when read.
+    st.write(|w| {
+        w.upsert_nodes(&[
+            node(99, None, NodeKind::Module, "m", "m"),
+            node(5, Some(99), NodeKind::File, "a", "m/a"),
+        ])
+    })
+    .unwrap();
+    st.raw_connection()
+        .execute("DELETE FROM node WHERE hash = 99", [])
         .unwrap();
     assert!(Graph::load(&st, Load::Structure).is_err());
+    // The plain read (the cold run's and the updater's, which repair the
+    // store) gives the row with no parent.
+    let mut rows = Vec::new();
+    st.for_each_node(&[], |r| rows.push(r)).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].parent, None);
 }
 
 // ---- apply ----
@@ -545,6 +572,17 @@ fn assert_same(a: &Graph, b: &Graph) {
 }
 
 fn commit(st: &mut Store, c: &GraphChange) {
+    // Edges of removed nodes go first: once a node is deleted its number
+    // can no longer be found from its id.
+    for n in &c.removed {
+        st.raw_connection()
+            .execute(
+                "DELETE FROM edge WHERE src = (SELECT id FROM node WHERE hash = ?1) \
+                 OR dst = (SELECT id FROM node WHERE hash = ?1)",
+                [n.as_i64()],
+            )
+            .unwrap();
+    }
     st.write(|w| {
         w.delete_nodes(&c.removed)?;
         w.upsert_nodes(&c.upserted)?;
@@ -564,19 +602,11 @@ fn commit(st: &mut Store, c: &GraphChange) {
         if v.is_none() {
             st.raw_connection()
                 .execute(
-                    "DELETE FROM metric WHERE node = ?1 AND key = ?2",
+                    "DELETE FROM metric WHERE node = (SELECT id FROM node WHERE hash = ?1) AND key = ?2",
                     rusqlite_params(n.as_i64(), k.value()),
                 )
                 .unwrap();
         }
-    }
-    for n in &c.removed {
-        st.raw_connection()
-            .execute("DELETE FROM edge WHERE src = ?1 OR dst = ?1", [n.as_i64()])
-            .unwrap();
-        st.raw_connection()
-            .execute("DELETE FROM metric WHERE node = ?1", [n.as_i64()])
-            .unwrap();
     }
 }
 
@@ -807,7 +837,10 @@ fn owned_edges(
 fn rewrite(st: &mut Store, syms: &BTreeMap<u64, Vec<u64>>, f: u64, edges: &[EdgeRow]) {
     for src in ends(syms, f) {
         st.raw_connection()
-            .execute("DELETE FROM edge WHERE src = ?1", [NodeId(src).as_i64()])
+            .execute(
+                "DELETE FROM edge WHERE src = (SELECT id FROM node WHERE hash = ?1)",
+                [NodeId(src).as_i64()],
+            )
             .unwrap();
     }
     st.write(|w| w.upsert_edges(edges)).unwrap();
@@ -928,7 +961,7 @@ fn an_end_in_no_file_is_dropped_and_counted() {
     let mut loose = node(0x1005e, Some(t.files[1]), NodeKind::Symbol, "loose", "x");
     loose.file = None;
     st.write(|w| {
-        w.upsert_nodes(&[loose.clone()])?;
+        w.upsert_nodes(&[loose.clone(), gone(0x0b5e55ed)])?;
         w.upsert_edges(&[
             e(
                 t.files[0],
@@ -958,12 +991,14 @@ fn an_end_in_no_file_is_dropped_and_counted() {
                 Confidence::Exact,
                 1,
             ),
-        ])
+        ])?;
+        w.delete_nodes(&[NodeId(0x0b5e55ed)])
     })
     .unwrap();
+    // Both ends of the loose symbol and the number no longer stored.
     let mut n = 0;
-    assert_eq!(st.for_each_file_edge(|_| n += 1).unwrap(), 2);
-    assert_eq!(n, 2);
+    assert_eq!(st.for_each_file_edge(|_| n += 1).unwrap(), 3);
+    assert_eq!(n, 1);
     let g = Graph::load(&st, Load::Structure).unwrap();
     assert_eq!(g.dropped_edges(), 3);
     assert_eq!(g.out.len(), 1);
@@ -1170,6 +1205,7 @@ fn apply_edges_leaves_out_a_dangling_destination_like_a_load() {
     // A save of A leaves an edge to an id the store does not hold (a
     // deleted symbol) and one to a symbol of another file.
     let mut v = current(&st, &syms, a);
+    st.write(|w| w.upsert_nodes(&[gone(0xdead_5ec7)])).unwrap();
     v.push(e(a, 0xdead_5ec7, EdgeKind::Calls, Confidence::Likely, 1));
     v.push(e(
         syms[&a][0],
@@ -1179,8 +1215,11 @@ fn apply_edges_leaves_out_a_dangling_destination_like_a_load() {
         2,
     ));
     rewrite(&mut st, &syms, a, &v);
+    st.write(|w| w.delete_nodes(&[NodeId(0xdead_5ec7)]))
+        .unwrap();
+    // The store leaves out an end it no longer holds, as a load does.
     let delta = delta_of(&st, &[a]);
-    assert!(delta.files[0].1.iter().any(|x| x.dst.0 == 0xdead_5ec7));
+    assert!(!delta.files[0].1.iter().any(|x| x.dst.0 == 0xdead_5ec7));
     g.apply_edges(&delta).unwrap();
     let fresh = Graph::load(&st, Load::Structure).unwrap();
     assert_eq!(fresh.dropped_edges(), 1);
@@ -1222,7 +1261,7 @@ fn removed_file_loses_its_edges_both_ways() {
     for s in ends(&syms, victim) {
         st.raw_connection()
             .execute(
-                "DELETE FROM edge WHERE src = ?1 OR dst = ?1",
+                "DELETE FROM edge WHERE src = (SELECT id FROM node WHERE hash = ?1) OR dst = (SELECT id FROM node WHERE hash = ?1)",
                 [NodeId(s).as_i64()],
             )
             .unwrap();

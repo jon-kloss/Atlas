@@ -106,10 +106,16 @@ impl Batch {
     }
 }
 
-/// Write `b` in the caller's transaction, before any node of a forgotten
-/// file is deleted (its symbols are found through `node.file`).
-pub(crate) fn write(tx: &mut WriteTx<'_>, b: &Batch) -> Result<()> {
-    tx.delete_text_of_files(&b.forget)?;
+/// The first half of writing `b` in the caller's transaction: drop the
+/// rows of the forgotten files, before any of their nodes is deleted (their
+/// symbols are found through `node.file`).
+pub(crate) fn forget(tx: &mut WriteTx<'_>, b: &Batch) -> Result<()> {
+    tx.delete_text_of_files(&b.forget)
+}
+
+/// The second half: insert `b`'s rows, once their nodes are written (a
+/// row's rowid is its node's number, story #385).
+pub(crate) fn insert(tx: &mut WriteTx<'_>, b: &Batch) -> Result<()> {
     let rows: Vec<(NodeId, &str, &str, &str)> = b
         .rows
         .iter()

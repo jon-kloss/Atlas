@@ -5,6 +5,10 @@
 //! are queued here and written by the writer thread in the transaction of the
 //! batch they belong to, so this type never writes. A store with no file (in
 //! memory) has no reader: every lookup misses, writes still happen.
+//!
+//! Payloads are stored compressed with zstd at level 3 (story #385,
+//! docs/research/index-size.md): 0.42 to 0.50 of their size on the dense test
+//! repositories. A payload that does not decompress or decode is a miss.
 
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,6 +17,24 @@ use atlas_core::{Lang, Result};
 use atlas_graph::Store;
 use atlas_graph::blobcache::CacheRow;
 use atlas_parse::{CacheKey, FileParse, ParseCache};
+
+/// zstd level of stored payloads: level 19 saved about one point of source
+/// more for 40 times the time (docs/research/index-size.md section 5).
+pub const PAYLOAD_LEVEL: i32 = 3;
+
+/// A parse as stored in the cache: encoded, then compressed.
+pub(crate) fn encode_payload(value: &FileParse) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    value.encode(&mut bytes);
+    zstd::bulk::compress(&bytes, PAYLOAD_LEVEL).ok()
+}
+
+/// A stored payload back to a parse; `None` (a miss) for one that does not
+/// decompress or decode.
+pub(crate) fn decode_payload(payload: &[u8]) -> Option<FileParse> {
+    let bytes = zstd::stream::decode_all(payload).ok()?;
+    FileParse::decode(&bytes)
+}
 
 /// Entries unused for this long are dropped when the cache is larger than
 /// the node data (SDD is silent: assumption of story #80).
@@ -74,7 +96,7 @@ impl ParseCache for StoreCache {
             .ok()??;
         // A payload that does not decode is a miss; the fresh parse then
         // overwrites it.
-        let fp = FileParse::decode(&payload)?;
+        let fp = decode_payload(&payload)?;
         if let Ok(mut h) = self.hits.lock() {
             h.push((key.content_hash, key.lang));
         }
@@ -85,8 +107,9 @@ impl ParseCache for StoreCache {
         if !value.cacheable() {
             return;
         }
-        let mut bytes = Vec::new();
-        value.encode(&mut bytes);
+        let Some(bytes) = encode_payload(value) else {
+            return;
+        };
         if let Ok(mut p) = self.pending.lock() {
             p.push((*key, bytes));
         }
@@ -148,6 +171,21 @@ mod tests {
                 )
             })
             .unwrap();
+    }
+
+    #[test]
+    fn payloads_round_trip_compressed_and_bad_ones_miss() {
+        let mut fp = FileParse::default();
+        fp.lines.code = 12;
+        let stored = encode_payload(&fp).unwrap();
+        assert_eq!(&stored[..4], &[0x28, 0xb5, 0x2f, 0xfd], "zstd frame");
+        assert_eq!(decode_payload(&stored), Some(fp.clone()));
+        // An uncompressed payload (an older store) and junk are misses.
+        let mut plain = Vec::new();
+        fp.encode(&mut plain);
+        assert_eq!(decode_payload(&plain), None);
+        assert_eq!(decode_payload(&stored[..stored.len() - 1]), None);
+        assert_eq!(decode_payload(&[]), None);
     }
 
     #[test]

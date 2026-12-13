@@ -173,6 +173,9 @@ pub struct Report<'a> {
     pub root: &'a Path,
     pub index: &'a Path,
     pub index_bytes: u64,
+    /// Pages of the parse cache inside the index (decision 0041: reported
+    /// apart, not counted toward the budget); `None` when not read.
+    pub parse_cache_bytes: Option<u64>,
     pub rebuilt: bool,
     pub rebuild_reason: Option<&'a str>,
     /// Set when `--history` ran.
@@ -199,6 +202,10 @@ pub fn to_json(r: &Report) -> Value {
         "root": r.root.to_string_lossy(),
         "index": r.index.to_string_lossy(),
         "index_bytes": r.index_bytes,
+        "parse_cache_bytes": r.parse_cache_bytes,
+        "index_bytes_without_parse_cache": r
+            .parse_cache_bytes
+            .map(|c| r.index_bytes.saturating_sub(c)),
         "rebuilt": r.rebuilt,
         "rebuild_reason": r.rebuild_reason,
         "files": s.files,
@@ -331,6 +338,13 @@ pub fn to_text(r: &Report) -> String {
         clean_path(r.index),
         r.index_bytes
     );
+    if let Some(c) = r.parse_cache_bytes {
+        o += &format!(
+            "index size:  {} bytes without the parse cache, parse cache {} bytes\n",
+            r.index_bytes.saturating_sub(c),
+            c
+        );
+    }
     o += &format!(
         "files:       {} ({} source bytes)\nunits:       {}\nmodules:     {}\nsymbols:     {}\n",
         s.files, s.source_bytes, s.units, s.modules, s.symbols

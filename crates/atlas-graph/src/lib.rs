@@ -2,14 +2,18 @@
 //! OS cache folder, with a typed, batched API to write and read nodes,
 //! metrics, aliases and meta values.
 //!
-//! Node ids go to SQLite as `i64` bit casts ([`atlas_core::NodeId::as_i64`]),
-//! so an id above `i64::MAX` is negative in SQL: never order or range-query
-//! by id and expect numeric meaning. Every "ordered by id" read uses the
-//! signed SQL order, which differs from `NodeId`'s unsigned order for ids
-//! of 2^63 and above.
+//! Inside the store a node is named by its number, 1..N in insertion order
+//! (story #385, see [`schema`]); its 64-bit id is kept once, in `node.hash`,
+//! as an `i64` bit cast ([`atlas_core::NodeId::as_i64`]). The typed API
+//! takes and gives `NodeId`s only. An id above `i64::MAX` is negative in
+//! SQL, and every "ordered by id" read uses that signed order, which
+//! differs from `NodeId`'s unsigned order for ids of 2^63 and above. A row
+//! that names a node (an edge, a metric, a text row) can only be written
+//! once the node is stored.
 //!
-//! The text index of decision 0029 (a contentless FTS5 table keyed by node
-//! id) is created with the schema; [`text`] writes and queries it.
+//! The text index of decision 0029 (a contentless FTS5 table whose rowid is
+//! the node number) is created with the schema; [`text`] writes and queries
+//! it.
 
 pub mod blobcache;
 pub mod edges;
