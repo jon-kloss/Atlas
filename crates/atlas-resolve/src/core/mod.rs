@@ -98,6 +98,11 @@ pub fn resolve_file(
 /// never, and passes each file's full [`FileRefs`] when it resolves it
 /// (story #301). `refs.imports` should equal what `repo` holds for the
 /// file, which [`Registry::prepare`] saw.
+///
+/// The index's resolve stage builds `repo` with each file's imports and its
+/// `Inherit` references only (calls and type uses are passed here per
+/// batch), so [`LangResolver::prepare`] may read imports and `Inherit`
+/// references of every file, and nothing else of [`FileInput::refs`].
 pub fn resolve_file_with(
     repo: &Repo,
     table: &SymbolTable,

@@ -14,16 +14,18 @@
 //!    by its stored content hash (the entry with references, which the cold
 //!    index writes when [`crate::IndexOptions::refs`] is on), or is parsed
 //!    again on a miss. Its symbols get their stored ids by identity key,
-//!    as the cold index gave them. Only the symbols and the imports are
-//!    kept, for the symbol table and the language resolvers.
+//!    as the cold index gave them. Only the symbols, the imports and the
+//!    `Inherit` references are kept, for the symbol table and the language
+//!    resolvers' `prepare`.
 //! 2. **Resolve and write.** Each batch's references are read again, the
 //!    files are resolved on the worker pool, and the rows are written in
 //!    one transaction per batch, in file order. A file whose rows are
 //!    already what the store holds is not written, so a second run on an
 //!    unchanged store changes no row.
 //!
-//! So at most one batch of references is in memory at a time; symbols and
-//! imports of every file are held for the whole run.
+//! So at most one batch of calls and type uses is in memory at a time;
+//! symbols, imports and `Inherit` references of every file are held for the
+//! whole run.
 //!
 //! References always come from the content the index stored: the cache
 //! entry is looked up by the stored hash, so a file edited since the index
@@ -257,7 +259,9 @@ struct FileRow {
 #[derive(Default)]
 struct Held {
     symbols: Vec<SymbolIn>,
-    /// Imports only; references are read again in pass 2.
+    /// Imports and `Inherit` references only (what [`Registry::prepare`]
+    /// may read of every file, see [`kept_for_prepare`]); the rest is read
+    /// again in pass 2.
     refs: FileRefs,
     /// Pass 2 reads this file's references.
     resolve: bool,
@@ -734,7 +738,7 @@ fn run(
         ctx
     };
 
-    // Pass 1: symbols and imports of every file.
+    // Pass 1: symbols, imports and Inherit references of every file.
     let read_started = Instant::now();
     let mut held: Vec<Held> = Vec::with_capacity(files.len());
     let total = files.len() as u64;
@@ -767,7 +771,7 @@ fn run(
                     }
                     let loaded = reader.load(ctx, f).map(|(fp, hit)| {
                         let symbols = symbols_from_parse(f.lang, &fp, &mut stored);
-                        (symbols, fp.refs.imports, hit)
+                        (symbols, kept_for_prepare(fp.refs), hit)
                     });
                     match loaded {
                         Some((None, _, hit)) => (
@@ -778,13 +782,10 @@ fn run(
                             },
                             Some(hit),
                         ),
-                        Some((Some(symbols), imports, hit)) => (
+                        Some((Some(symbols), refs, hit)) => (
                             Held {
                                 symbols,
-                                refs: FileRefs {
-                                    imports,
-                                    refs: Vec::new(),
-                                },
+                                refs,
                                 resolve: true,
                                 stale: false,
                                 unmatched: false,
@@ -820,7 +821,8 @@ fn run(
     }
     sum.read_ms = ms(read_started);
 
-    // The repository as the resolvers see it: every symbol, imports only.
+    // The repository as the resolvers see it: every symbol, imports and
+    // Inherit references only.
     let inputs: Vec<FileInput<'_>> = files
         .iter()
         .zip(&held)
@@ -952,7 +954,18 @@ fn run(
     Ok(sum)
 }
 
+/// What pass 1 keeps of a file's references for the whole run: every
+/// import and every `Inherit` reference (`impl Trait for T`, base classes),
+/// which language resolvers read for all files in `prepare`. Calls and type
+/// uses are read again per batch.
+fn kept_for_prepare(mut refs: FileRefs) -> FileRefs {
+    refs.refs.retain(|r| r.kind == atlas_core::RefKind::Inherit);
+    refs.refs.shrink_to_fit();
+    refs
+}
+
 /// Manifest files the language resolvers read, by name.
+/// Add a name here when a language resolver needs another manifest.
 const MANIFEST_NAMES: [&[u8]; 3] = [b"Cargo.toml", b"package.json", b"pyproject.toml"];
 
 /// Manifests larger than this are left out.
