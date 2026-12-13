@@ -18,6 +18,21 @@ Every feature teaches on three levels:
 
 On top of these sits **the repository learning section** (the briefing, the first tour, reading order, learning mode: SDD 11). It takes those features and concepts and combines them to teach the user their repository. It is the place that ties the features together, not the only place where teaching happens.
 
+## Guardrails (added the same day, approved by Jon)
+
+Jon asked that the principle be held to what the research supports, not adopted because it was his idea. Checked against `docs/research/teaching-big-picture.md`:
+
+- **Supported.** Programmers learn large code opportunistically, switching between top-down and bottom-up (von Mayrhauser and Vans, Letovsky), so one directed flow is not enough. Level 1 is progressive disclosure and answers the "too many features at first" complaint about CodeScene. Level 2 is teaching at first contact. Level 3 matches the evidence that people learn code by asking specific questions (Sillito), which is also what the code-city experiments measured. The research had proposed parts of levels 2 and 3 before Jon stated the principle (coach marks at first contact, a reading order from any focus point).
+- **Not proven.** No study was found of per-feature teaching in a code tool. That each feature teaches the repository is an extension of the evidence, to be measured with teaching tasks in the test kit (research question 4).
+
+Three guardrails follow from the evidence:
+
+1. **The first-open rule still holds.** A few big pieces first; features introduce themselves one at a time, when reached, never all at once.
+2. **Every introduction can be skipped.**
+3. **Help fades once used.** Guidance that helps a newcomer slows an experienced user (the expertise reversal effect), so a feature's introduction is shown once and then stays out of the way.
+
+Level 3 is not forced where it does not fit. A feature with no question about the repository to answer (a setting, saving a file) says so in its story and carries no teaching text for it.
+
 ## What this does not decide
 
 - The six questions in section 6 of the research document (briefing at the end of M2, the no-AI tour, the first-open rule, teaching tasks in the test kit, coach marks at first contact, the repository's own architecture documents) are still open with Jon. This decision shapes how they are built if approved.
