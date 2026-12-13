@@ -19,28 +19,42 @@ export interface WheelFacts {
   /** `WheelEvent.deltaMode`: 0 pixels, 1 lines, 2 pages. */
   deltaMode: number;
   ctrlKey: boolean;
+  /**
+   * The non-standard `wheelDeltaY` WebKit and Chromium still send: a mouse
+   * notch is a multiple of 120 there, while a trackpad's is `-3 * deltaY`.
+   */
+  wheelDeltaY?: number;
 }
 
 /**
- * A pixel-mode vertical delta at least this large, whole and with nothing
- * sideways, is one notch of a mouse wheel (Chromium and WebView2 send 100
- * or more per notch at 100% scale). A trackpad sends many small,
- * often fractional deltas and moves both axes.
+ * A pixel-mode delta on one axis at least this large and whole is one
+ * notch of a mouse wheel (Chromium and WebView2 send 100 or more per notch
+ * at 100% scale; with Shift, Chromium moves it to `deltaX`). A trackpad
+ * sends many small, often fractional deltas and moves both axes.
  */
 export const MOUSE_NOTCH_PX = 50;
 
+/** Whether the event looks like a mouse wheel's notch. */
+function mouseNotch(e: WheelFacts): boolean {
+  if (e.deltaMode !== 0) return true;
+  const w = e.wheelDeltaY;
+  // WebKit on macOS sends small pixel deltas for a mouse wheel too; its
+  // wheelDeltaY tells them apart from a trackpad's.
+  if (w !== undefined && w !== 0 && w % 120 === 0 && w !== -3 * e.deltaY) return true;
+  if (e.deltaX !== 0 && e.deltaY !== 0) return false;
+  const d = Math.abs(e.deltaX !== 0 ? e.deltaX : e.deltaY);
+  return d >= MOUSE_NOTCH_PX && Number.isInteger(d);
+}
+
 /**
  * Which control a wheel event is (SDD 17.2): a heuristic, so its cases are
- * a table in `gesture.test.ts`. Pinch and Ctrl + scroll zoom; line and
- * page deltas are a mouse wheel and zoom; pixel deltas pan unless they look
- * like a mouse notch.
+ * a table in `gesture.test.ts`. A mouse wheel zooms, with or without Ctrl,
+ * at the wheel's own rate; a Ctrl wheel that is no mouse notch is a pinch;
+ * other pixel deltas are a trackpad's scroll and pan.
  */
 export function classifyWheel(e: WheelFacts): WheelClassName {
+  if (mouseNotch(e)) return "zoom";
   if (e.ctrlKey) return "pinch";
-  if (e.deltaMode !== 0) return "zoom";
-  if (e.deltaX !== 0) return "pan";
-  const dy = Math.abs(e.deltaY);
-  if (dy >= MOUSE_NOTCH_PX && Number.isInteger(dy)) return "zoom";
   return "pan";
 }
 

@@ -37,9 +37,13 @@ const PAGE = 2;
  * | Trackpad scroll, sideways only | pixel | 12 | 0 | no | pan |
  * | Trackpad momentum tail | pixel | 0 | 0.5 | no | pan |
  * | Trackpad pinch (Chromium, WebView2, WebKit: ctrlKey set) | pixel | 0 | -3.2 | yes | pinch |
- * | Ctrl + mouse wheel | pixel | 0 | 100 | yes | pinch |
- * | Ctrl + mouse wheel in lines | line | 0 | 3 | yes | pinch |
- * | Synthetic bench wheel (#50) | pixel | 0 | 1 | no | pan |
+ * | Ctrl + mouse wheel (zooms at the wheel's rate) | pixel | 0 | 100 | yes | zoom |
+ * | Ctrl + mouse wheel in lines | line | 0 | 3 | yes | zoom |
+ * | Shift + mouse wheel, Chromium (moved to deltaX) | pixel | 100 | 0 | no | zoom (dy 0: nothing, as before) |
+ * | Mouse wheel, WebKit macOS, slow (wheelDeltaY 120) | pixel | 0 | -4 | no | zoom |
+ * | Trackpad, Chromium macOS (wheelDeltaY = -3 deltaY) | pixel | 0 | 40 | no | pan |
+ * | Trackpad pinch with wheelDeltaY = -3 deltaY | pixel | 0 | -3 | yes | pinch |
+ * | Synthetic bench wheel (#50), a sixteenth of a line | line | 0 | 0.0625 | no | zoom |
  */
 const WHEEL_TABLE: [string, WheelFacts, string][] = [
   ["mouse notch, lines", { deltaMode: LINE, deltaX: 0, deltaY: 3, ctrlKey: false }, "zoom"],
@@ -54,9 +58,25 @@ const WHEEL_TABLE: [string, WheelFacts, string][] = [
   ["trackpad, sideways", { deltaMode: PIXEL, deltaX: 12, deltaY: 0, ctrlKey: false }, "pan"],
   ["trackpad, momentum tail", { deltaMode: PIXEL, deltaX: 0, deltaY: 0.5, ctrlKey: false }, "pan"],
   ["trackpad pinch", { deltaMode: PIXEL, deltaX: 0, deltaY: -3.2, ctrlKey: true }, "pinch"],
-  ["Ctrl + mouse wheel", { deltaMode: PIXEL, deltaX: 0, deltaY: 100, ctrlKey: true }, "pinch"],
-  ["Ctrl + wheel, lines", { deltaMode: LINE, deltaX: 0, deltaY: 3, ctrlKey: true }, "pinch"],
-  ["bench wheel", { deltaMode: PIXEL, deltaX: 0, deltaY: 1, ctrlKey: false }, "pan"],
+  ["Ctrl + mouse wheel", { deltaMode: PIXEL, deltaX: 0, deltaY: 100, ctrlKey: true }, "zoom"],
+  ["Ctrl + wheel, lines", { deltaMode: LINE, deltaX: 0, deltaY: 3, ctrlKey: true }, "zoom"],
+  ["Shift + mouse wheel, Chromium", { deltaMode: PIXEL, deltaX: 100, deltaY: 0, ctrlKey: false }, "zoom"],
+  [
+    "mouse, WebKit slow",
+    { deltaMode: PIXEL, deltaX: 0, deltaY: -4, ctrlKey: false, wheelDeltaY: 120 },
+    "zoom",
+  ],
+  [
+    "trackpad, Chromium macOS",
+    { deltaMode: PIXEL, deltaX: 0, deltaY: 40, ctrlKey: false, wheelDeltaY: -120 },
+    "pan",
+  ],
+  [
+    "trackpad pinch, wheelDelta",
+    { deltaMode: PIXEL, deltaX: 0, deltaY: -3, ctrlKey: true, wheelDeltaY: 9 },
+    "pinch",
+  ],
+  ["bench wheel", { deltaMode: LINE, deltaX: 0, deltaY: 1 / 16, ctrlKey: false }, "zoom"],
 ];
 
 test("classifyWheel follows the table", () => {

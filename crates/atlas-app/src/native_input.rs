@@ -182,6 +182,9 @@ pub const PIXELS_PER_LINE: f64 = 40.0;
 /// Logical pixels of pinch wheel delta (Ctrl wheel) per factor of e in
 /// zoom: a pinch's many small deltas zoom smoothly (#133).
 pub const PINCH_PIXELS_PER_E: f64 = 100.0;
+/// Most radians the tilt moves toward the follow-zoom curve in one zoom
+/// step (#133): about 5 degrees.
+pub const FOLLOW_STEP: f64 = 0.09;
 /// Radians of heading per pixel of right-drag.
 pub const ROTATE_PER_PIXEL: f64 = 0.005;
 /// Radians of tilt per pixel of shift + right-drag.
@@ -342,7 +345,12 @@ impl MapController {
         if let Some(curve) = self.auto_tilt()
             && camera.projection == atlas_render::Projection::Perspective
         {
-            tilt_about(camera, at, curve.tilt_for(camera.distance));
+            // Eased: one zoom step moves the tilt at most this far toward
+            // the curve, so a view at another tilt (Code's facade, a
+            // history step) does not lurch on the first wheel notch.
+            let want = curve.tilt_for(camera.distance);
+            let step = (want - camera.tilt).clamp(-FOLLOW_STEP, FOLLOW_STEP);
+            tilt_about(camera, at, camera.tilt + step);
         }
     }
 
@@ -503,7 +511,9 @@ impl MapController {
             }
             MapInput::PanPixels { dx, dy, at } => {
                 let d = DVec2::new(dx, dy);
-                if d.is_finite() && d != DVec2::ZERO && inside(map, at) {
+                // No map check: a gesture keeps going over a panel while
+                // the surface holds the pointer, as a drag does.
+                if d.is_finite() && d != DVec2::ZERO && at.is_finite() {
                     camera.pan_screen(at - d, at);
                     out.moved = true;
                 }
@@ -513,14 +523,14 @@ impl MapController {
                 return self.apply(MapInput::Pinch { scale, at }, camera, map, now_ms);
             }
             MapInput::Pinch { scale, at } => {
-                if scale.is_finite() && scale > 0.0 && scale != 1.0 && inside(map, at) {
+                if scale.is_finite() && scale > 0.0 && scale != 1.0 && at.is_finite() {
                     camera.zoom_about(at, 1.0 / scale);
                     self.follow_zoom(camera, at);
                     out.moved = true;
                 }
             }
             MapInput::Twist { radians, at } => {
-                if radians.is_finite() && radians != 0.0 && inside(map, at) {
+                if radians.is_finite() && radians != 0.0 && at.is_finite() {
                     // The ground under the fingers stays under them.
                     let before = camera.ground_point(at);
                     camera.rotate(-radians);
@@ -1179,14 +1189,23 @@ mod tests {
         );
         assert!(a.moved);
         assert!((cam.ground_point(spot()).unwrap() - from).length() < 1e-6);
-        // Outside the map, or nothing to move: nothing.
+        // Nothing to move: nothing. Over a panel it keeps panning (the
+        // surface holds the pointer).
         let before = cam;
+        assert!(
+            feed(
+                &mut ctl,
+                &mut cam,
+                &[MapInput::PanPixels {
+                    dx: 5.0,
+                    dy: 0.0,
+                    at: DVec2::new(10.0, 10.0),
+                }]
+            )
+            .moved
+        );
+        cam = before;
         for i in [
-            MapInput::PanPixels {
-                dx: 5.0,
-                dy: 0.0,
-                at: DVec2::new(10.0, 10.0),
-            },
             MapInput::PanPixels {
                 dx: 0.0,
                 dy: 0.0,
@@ -1390,12 +1409,28 @@ mod tests {
             &[MapInput::PointerMoved { x: p.x, y: p.y }],
         );
         for z in zooms {
+            let before = cam.tilt;
             feed(&mut ctl, &mut cam, &[z]);
+            let want = CURVE.tilt_for(cam.distance);
+            // Toward the curve, at most one step per zoom.
+            assert!((cam.tilt - before).abs() <= FOLLOW_STEP + 1e-12, "{z:?}");
             assert!(
-                (cam.tilt - CURVE.tilt_for(cam.distance)).abs() < 1e-12,
+                (cam.tilt - want).abs() <= (before - want).abs() + 1e-12,
                 "{z:?}"
             );
         }
+        // Small steps settle on the curve.
+        for _ in 0..40 {
+            feed(
+                &mut ctl,
+                &mut cam,
+                &[MapInput::Pinch {
+                    scale: 1.0001,
+                    at: p,
+                }],
+            );
+        }
+        assert!((cam.tilt - CURVE.tilt_for(cam.distance)).abs() < 1e-3);
         // Closer is lower (more tilted away from straight down).
         let far_tilt = cam.tilt;
         feed(&mut ctl, &mut cam, &[MapInput::WheelLines(10.0)]);

@@ -100,6 +100,9 @@ pub struct Navigator {
     /// The curve last computed, the city it was for (held, so another
     /// city can never share its address) and the rest it depends on.
     curve: Option<(Arc<NavWorld>, CurveKey, Option<TiltCurve>)>,
+    /// The median file width of that city: the one pass over every file,
+    /// kept while only the view changes (a window resize).
+    median: Option<(Arc<NavWorld>, Option<f64>)>,
 }
 
 /// What the tilt curve depends on besides the city: the view and the lens
@@ -148,7 +151,15 @@ impl Navigator {
         {
             return *c;
         }
-        let c = TiltCurve::for_world(world, camera, view);
+        let median = match &self.median {
+            Some((w, m)) if Arc::ptr_eq(w, world) => *m,
+            _ => {
+                let m = auto_tilt::median_file_width(world);
+                self.median = Some((Arc::clone(world), m));
+                m
+            }
+        };
+        let c = median.and_then(|m| TiltCurve::for_world(world, m, camera, view));
         self.curve = Some((Arc::clone(world), key, c));
         c
     }
@@ -292,7 +303,8 @@ impl Navigator {
             && ctx.camera.projection == atlas_render::Projection::Perspective
             && (to.tilt - here.tilt).abs() <= 1e-9
         {
-            to.tilt = curve.tilt_for(to.distance).clamp(0.0, pose::MAX_TILT);
+            let tilt = curve.tilt_for(to.distance).clamp(0.0, pose::MAX_TILT);
+            to = auto_tilt::retilt(to, tilt, ctx.camera, ctx.view);
         }
         // A navigation cut short by another still visited its place.
         if let Some((cut, Purpose::Navigate)) = self.flight
@@ -356,7 +368,8 @@ impl Navigator {
             && ctx.camera.projection == atlas_render::Projection::Perspective
             && (pose.tilt - ctx.camera.tilt).abs() <= 1e-9
         {
-            pose.tilt = curve.tilt_for(pose.distance).clamp(0.0, pose::MAX_TILT);
+            let tilt = curve.tilt_for(pose.distance).clamp(0.0, pose::MAX_TILT);
+            pose = auto_tilt::retilt(pose, tilt, ctx.camera, ctx.view);
         }
         pose
     }

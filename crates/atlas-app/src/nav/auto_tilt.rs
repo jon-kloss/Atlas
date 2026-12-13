@@ -10,7 +10,8 @@
 use atlas_render::MapCamera;
 use glam::DVec2;
 
-use super::target::pose_for_rect;
+use super::pose::Pose;
+use super::target::{pose_for_rect, view_centre};
 use super::world::{NavWorld, Slot, world_rect};
 use crate::layout::PxRect;
 
@@ -50,27 +51,50 @@ impl TiltCurve {
     }
 
     /// The curve for `world` seen by `camera` in `view`: the distance that
-    /// frames the whole city, and the distance at which the median file
-    /// plot is drawn [`SYMBOLS_START_PX`] wide at the target.
+    /// frames the whole city, and the distance at which a file plot
+    /// `median_width` cells wide (drawn width, [`median_file_width`]) is
+    /// drawn [`SYMBOLS_START_PX`] wide at the target.
     #[must_use]
-    pub fn for_world(world: &NavWorld, camera: &MapCamera, view: PxRect) -> Option<TiltCurve> {
+    pub fn for_world(
+        world: &NavWorld,
+        median_width: f64,
+        camera: &MapCamera,
+        view: PxRect,
+    ) -> Option<TiltCurve> {
         let (min, max) = world_rect(world.city_rect());
         let far = pose_for_rect(min, max, camera, view).distance;
-        let mut widths: Vec<f64> = (0..world.file_count())
-            .filter_map(|i| u32::try_from(i).ok())
-            .filter_map(|i| world.rect(Slot::File(i)))
-            .map(|r| f64::from(r.w) * (1.0 - 2.0 * f64::from(atlas_scene::PLOT_INSET)))
-            .filter(|w| *w > 0.0)
-            .collect();
-        if widths.is_empty() {
-            return None;
-        }
-        let mid = widths.len() / 2;
-        let (_, median, _) = widths.select_nth_unstable_by(mid, f64::total_cmp);
-        let near = *median * px_per_cell_at_one(camera) / SYMBOLS_START_PX;
+        let near = median_width * px_per_cell_at_one(camera) / SYMBOLS_START_PX;
         (far.is_finite() && near.is_finite() && far > 0.0 && near > 0.0)
             .then_some(TiltCurve { far, near })
     }
+}
+
+/// The median drawn width of the file plots of `world`, cells; `None`
+/// with no files. One pass over every file: computed once per city.
+#[must_use]
+pub fn median_file_width(world: &NavWorld) -> Option<f64> {
+    let mut widths: Vec<f64> = (0..world.file_count())
+        .filter_map(|i| u32::try_from(i).ok())
+        .filter_map(|i| world.rect(Slot::File(i)))
+        .map(|r| f64::from(r.w) * (1.0 - 2.0 * f64::from(atlas_scene::PLOT_INSET)))
+        .filter(|w| *w > 0.0)
+        .collect();
+    if widths.is_empty() {
+        return None;
+    }
+    let mid = widths.len() / 2;
+    let (_, median, _) = widths.select_nth_unstable_by(mid, f64::total_cmp);
+    Some(*median)
+}
+
+/// The pose with its tilt set to `tilt`, keeping the ground at the centre
+/// of `view` where it was (so a pose framed for one tilt stays framed).
+#[must_use]
+pub fn retilt(pose: Pose, tilt: f64, camera: &MapCamera, view: PxRect) -> Pose {
+    let mut c = pose.on(camera);
+    let (cx, cy) = view_centre(&c, view);
+    tilt_about(&mut c, DVec2::new(cx, cy), tilt);
+    Pose::of(&c)
 }
 
 /// Physical pixels per cell at the target of `camera` one cell away.
@@ -149,12 +173,33 @@ mod tests {
             width: 1280,
             height: 800,
         };
-        let c = TiltCurve::for_world(&world, &cam, view).expect("files");
+        let w = median_file_width(&world).expect("files");
+        let c = TiltCurve::for_world(&world, w, &cam, view).expect("a curve");
         assert!(c.far > c.near, "{c:?}");
         // The fit-all view of the fixture is at FAR_TILT.
         let (min, max) = world_rect(world.city_rect());
         let fit = pose_for_rect(min, max, &cam, view);
         assert_eq!(c.tilt_for(fit.distance), FAR_TILT);
+    }
+
+    #[test]
+    fn retilting_a_pose_keeps_the_view_centre() {
+        let mut cam = MapCamera::default();
+        cam.set_viewport(1600, 1000);
+        let view = PxRect {
+            x: 300,
+            y: 60,
+            width: 1300,
+            height: 940,
+        };
+        cam.set_tilt(1.0);
+        let p = pose_for_rect(DVec2::ZERO, DVec2::new(500.0, 400.0), &cam, view);
+        let (cx, cy) = view_centre(&cam, view);
+        let at = DVec2::new(cx, cy);
+        let g = p.on(&cam).ground_point(at).unwrap();
+        let q = retilt(p, 0.2, &cam, view);
+        assert!((q.tilt - 0.2).abs() < 1e-12);
+        assert!((q.on(&cam).ground_point(at).unwrap() - g).length() < 1e-6);
     }
 
     #[test]

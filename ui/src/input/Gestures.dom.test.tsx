@@ -2,7 +2,8 @@
 // fingers go through the recogniser and are sent as gesture records, never
 // as raw pointer records; the mouse and the wheel are forwarded as before.
 import { afterEach, expect, test } from "vitest";
-import type { Gesture } from "./gesture";
+import { syntheticEvent } from "./bench";
+import { classifyWheel, type Gesture } from "./gesture";
 import { attach } from "./InputSurface";
 
 interface Sent {
@@ -91,4 +92,13 @@ test("WebKit gesture events twist and keep the page from zooming", () => {
   expect(s.sent.map((x) => x.what)).toEqual(["gestureTwist"]);
   expect(s.sent[0].g).toMatchObject({ x: 300, y: 200 });
   expect((s.sent[0].g as { radians: number }).radians).toBeCloseTo(Math.PI / 6);
+});
+
+test("the input bench's wheels still read as a mouse wheel of one pixel", () => {
+  for (const i of [1, 4]) {
+    const e = syntheticEvent(i, 800, 600) as WheelEvent;
+    expect(e.type).toBe("wheel");
+    expect(classifyWheel(e)).toBe("zoom");
+    expect(Math.abs(e.deltaY) * 16).toBe(1); // the forwarder's 16 px per line
+  }
 });

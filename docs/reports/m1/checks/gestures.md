@@ -20,6 +20,8 @@ SDD 17.2, "Trackpad or touch" column, and "Tilt follows zoom automatically, stee
 | Any zoom | The tilt follows the distance: 20 degrees from straight down at the fit-all view, 60 degrees where Symbols level begins (the median file 240 px wide), linear in the logarithm of the distance between. Flights land on the same curve | `crates/atlas-app/src/nav/auto_tilt.rs` |
 | Any tilt by hand (R, F, Shift + right-drag, Shift + scroll, two-finger vertical drag) | Tilt stops following zoom for the rest of the run | |
 
+Assumed for M1 and to check by hand: pinch and twist cannot happen in one two-finger move on a touch screen; the first to pass its threshold holds until a finger lifts. The input bench's synthetic wheels are sent as a sixteenth of a line, the same one pixel as before, so they still zoom.
+
 A tap is all fingers down and up within 250 ms and 10 px. A double tap is a second one-finger tap within 500 ms and 30 px.
 
 ## Steps for Jon (Mac)
@@ -66,7 +68,7 @@ Docked layout takes native window events (decision 0009), which this story does 
 
 ### Input latency
 
-The bench sends pointer, wheel and key events only; gestures add no records to it. One input bench run to confirm the counts and the wheel p99 are as before, steps in `docs/reports/m0/input-run.md`.
+The bench sends pointer, wheel and key events only; gestures add no records to it, and its wheels still zoom. One input bench run to confirm the counts and the wheel p99 are as before, steps in `docs/reports/m0/input-run.md`.
 
 ## Not verified in the Linux container
 
