@@ -99,3 +99,31 @@ ATLAS_REQUIRE_ADAPTER=1 cargo run --release -p atlas-bench -- frame --host-label
 ```
 
 CI runs the first offscreen form with `--features all` as a smoke test (decision 0011).
+
+# M1 gate report (#148)
+
+`docs/reports/m1/GATE.md` is the page Jon reads to decide whether M1 is done. It is written from the result files in this folder and shows anything missing as missing.
+
+```
+cargo run --release -p atlas-bench -- gate --milestone m1
+```
+
+Only the part between the `gate:begin` and `gate:end` markers is rewritten; the sections after it (what was not verified, deviations, recommendation, Jon's decision) are written by hand and survive. `--require-complete` exits non-zero while any required row is failing, inconclusive, not valid or missing. Accepted gaps and the deferred Windows row do not block it and are never passes. `gate` without `--milestone` still writes the M0 page from `docs/reports/m0`.
+
+## Inputs
+
+| Row group | File | Produced by |
+| --- | --- | --- |
+| Layout determinism | `<label>-layout-determinism-<repo>.json`, one per repository ripgrep, tokio, excalidraw, django, bevy, from the M1 Mac (`m1-mac`) | `docs/reports/m1/layout-determinism-run.md` |
+| Layout stability | `<label>-layout-replay-<repo>-500.json`, one per repository, 500 commits, window 100 | `docs/reports/m1/layout-replay.md` |
+| Findability, 3D | `findability/results/P1.toml` to `P5.toml` | `docs/reports/m1/findability/README.md` |
+| Information only | findability 2D (same files), determinism reports from other hosts, and any other report in the folder | the same commands |
+
+`hosts.toml` maps host labels to roles. A determinism report counts only from a macOS arm64 host whose label has role `m1-reference`. Reports from the cloud container are shown as "not counted". Replay reports count from any host (a replay is not a timing); the host label is printed beside each row.
+
+## Rules the page applies
+
+- **Determinism:** pass when the Mac has a report for each of the five repositories and every one has two runs with equal lock hashes and `lock_identical` true. One run, or hashes and flag that disagree, is not valid. Different hashes fail. A cross-system hash comparison is shown when two systems have the same repository commit; a difference is shown, never failed (SDD 5.1).
+- **Stability:** per repository, the worst window of 100 commits over at least 500 commits. Judged on the counts (`moved * 100 < 2 * plots`), so 1.99% passes and 2.00% fails; the percentage is cut, not rounded. Fewer than 500 commits, a window other than 100, or a report whose counts and `gate_windows_over_budget` disagree is not valid.
+- **Findability:** each participant's row passes with 3 of 3 targets found in 3D within the limit (decision 0028). The total passes with 15 of 15. A participant file that fails `atlas-bench findability check` makes its row, and the total, not valid, with the file named. A missing participant is missing. 2D is information.
+- **Places:** Windows x64 is deferred (decision 0024); Linux desktop and Intel laptop are accepted gaps (decision 0017). None is a pass.

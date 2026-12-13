@@ -241,6 +241,8 @@ pub enum Status {
     Missing,
     /// Missing, and accepted as missing for M0 (decision 0017).
     AcceptedMissing,
+    /// Not asked for in this milestone (Windows, decision 0024). Not a pass.
+    Deferred,
 }
 
 impl Status {
@@ -252,6 +254,15 @@ impl Status {
             Status::NotValid => "**NOT VALID**",
             Status::Missing => "**MISSING**",
             Status::AcceptedMissing => ACCEPTED,
+            Status::Deferred => "deferred (decision 0024)",
+        }
+    }
+
+    /// The text in the M1 page, whose accepted gaps are not "for M0".
+    fn text_m1(self) -> &'static str {
+        match self {
+            Status::AcceptedMissing => "missing (accepted, decision 0017)",
+            other => other.text(),
         }
     }
 }
@@ -305,6 +316,8 @@ pub struct Counts {
     pub not_valid: usize,
     pub missing: usize,
     pub accepted_missing: usize,
+    /// Rows deferred by a decision (M1: Windows, decision 0024).
+    pub deferred: usize,
 }
 
 // ------------------------------------------------------------------- render

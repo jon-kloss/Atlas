@@ -41,6 +41,7 @@ impl Gate {
                 Status::NotValid => c.not_valid += 1,
                 Status::Missing => c.missing += 1,
                 Status::AcceptedMissing => c.accepted_missing += 1,
+                Status::Deferred => c.deferred += 1,
             }
         }
         c
@@ -369,7 +370,7 @@ fn judge_input(report: &Report) -> Outcome {
 
 // --------------------------------------------------------------- the machine
 
-fn machine_text(r: &Report) -> String {
+pub(super) fn machine_text(r: &Report) -> String {
     let gib = r.host.memory_bytes as f64 / f64::from(1u32 << 30);
     let mut s = format!(
         "{} {}, {}, {} threads, {gib:.0} GiB",

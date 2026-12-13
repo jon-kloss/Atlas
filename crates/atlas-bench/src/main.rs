@@ -174,14 +174,18 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-/// `atlas-bench gate [--dir D] [--out F] [--hosts F] [--require-complete]`
+/// `atlas-bench gate [--milestone m0|m1] [--dir D] [--out F] [--hosts F] [--require-complete]`
 #[derive(Parser)]
 #[command(
     name = "atlas-bench gate",
-    about = "Write the M0 gate report from the report files"
+    about = "Write the M0 or M1 gate report from the report files"
 )]
 struct GateCli {
-    /// Folder with the report files. Default: docs/reports/m0 in the workspace.
+    /// Which gate: m0 (default) or m1.
+    #[arg(long, value_enum, default_value = "m0")]
+    milestone: Milestone,
+    /// Folder with the report files. Default: docs/reports/m0 (or m1 with
+    /// `--milestone m1`) in the workspace.
     #[arg(long)]
     dir: Option<PathBuf>,
     /// Output file; its folder must exist. Default: GATE.md inside --dir.
@@ -196,11 +200,26 @@ struct GateCli {
     require_complete: bool,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Milestone {
+    M0,
+    M1,
+}
+
 fn run_gate() -> Result<ExitCode> {
     let cli = GateCli::parse_from(std::env::args().skip(1));
     let dir = match cli.dir {
         Some(d) => d,
-        None => atlas_bench::default_out(&std::env::current_dir()?),
+        None => {
+            let m0 = atlas_bench::default_out(&std::env::current_dir()?);
+            match cli.milestone {
+                Milestone::M0 => m0,
+                Milestone::M1 if m0.ends_with("docs/reports/m0") => m0.with_file_name("m1"),
+                Milestone::M1 => anyhow::bail!(
+                    "not inside the Atlas workspace; give the report folder with --dir"
+                ),
+            }
+        }
     };
     let out = cli.out.unwrap_or_else(|| dir.join("GATE.md"));
     if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty())
@@ -208,15 +227,29 @@ fn run_gate() -> Result<ExitCode> {
     {
         anyhow::bail!("the folder for --out does not exist: {}", parent.display());
     }
-    let inputs = atlas_bench::gate::load(&dir, cli.hosts.as_deref())?;
-    let gate = atlas_bench::gate::build(&inputs);
-    for w in gate.warnings() {
-        eprintln!("WARNING: {w}");
-    }
-    atlas_bench::gate::write(&gate, &out)?;
-    println!("{}", gate.summary());
+    let (complete, summary) = match cli.milestone {
+        Milestone::M0 => {
+            let inputs = atlas_bench::gate::load(&dir, cli.hosts.as_deref())?;
+            let gate = atlas_bench::gate::build(&inputs);
+            for w in gate.warnings() {
+                eprintln!("WARNING: {w}");
+            }
+            atlas_bench::gate::write(&gate, &out)?;
+            (gate.is_complete(), gate.summary())
+        }
+        Milestone::M1 => {
+            let inputs = atlas_bench::gate::m1::load(&dir, cli.hosts.as_deref())?;
+            let gate = atlas_bench::gate::m1::build(&inputs);
+            for w in gate.warnings() {
+                eprintln!("WARNING: {w}");
+            }
+            atlas_bench::gate::m1::write(&gate, &out)?;
+            (gate.is_complete(), gate.summary())
+        }
+    };
+    println!("{summary}");
     println!("wrote {}", out.display());
-    if cli.require_complete && !gate.is_complete() {
+    if cli.require_complete && !complete {
         eprintln!(
             "gate is not complete: failing, inconclusive, not valid or missing rows or unreadable report files remain"
         );
