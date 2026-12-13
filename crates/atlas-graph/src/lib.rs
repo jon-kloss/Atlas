@@ -13,6 +13,7 @@
 
 pub mod blobcache;
 pub mod edges;
+pub mod history;
 pub mod memory;
 pub mod query;
 pub mod read;
@@ -29,6 +30,7 @@ pub mod location;
 pub mod session;
 
 pub use edges::SiteRow;
+pub use history::{AuthorRow, HistoryRow};
 pub use memory::{EdgeDelta, FileEdge, Graph, GraphChange, Ix, Load};
 pub use read::{Counts, KnownFile, ProblemRow};
 pub use store::Store;

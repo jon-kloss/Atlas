@@ -8,6 +8,7 @@ use atlas_core::RepoPath;
 
 use crate::core::LangResolver;
 
+pub mod python;
 pub mod rust;
 pub mod typescript;
 
@@ -24,6 +25,7 @@ pub type Manifests = BTreeMap<RepoPath, String>;
 pub fn all(manifests: Arc<Manifests>) -> Vec<Box<dyn LangResolver>> {
     vec![
         Box::new(rust::RustResolver::new(manifests.clone())),
+        Box::new(python::PythonResolver::new(manifests.clone())),
         Box::new(typescript::TsResolver::new(manifests)),
     ]
 }

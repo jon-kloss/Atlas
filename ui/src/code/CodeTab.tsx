@@ -49,6 +49,25 @@ export function CodeTab({ target, session: s = session }: Props) {
   useLayoutEffect(() => {
     s.flushScroll();
   });
+  // A banner choice removes the button that had focus: put focus back in the
+  // editor once it is visible again (#360), so Ctrl+S keeps working.
+  const viewRef = useRef<EditorView | null>(null);
+  const refocus = useRef<"resolved" | "compare" | null>(null);
+  const pending = refocus.current;
+  const bannerGone = snap.file?.conflict == null;
+  const editorShown = !snap.comparing || snap.file?.conflict?.diskText == null;
+  useEffect(() => {
+    // Only once the choice has taken effect: the banner is gone, or Compare is closed.
+    const ready = pending === "resolved" ? bannerGone && editorShown : pending === "compare" && editorShown;
+    if (ready && viewRef.current) {
+      refocus.current = null;
+      viewRef.current.focus();
+    }
+  });
+  // A flag left over from another file's choice must not pull focus later.
+  useEffect(() => {
+    refocus.current = null;
+  }, [snap.active]);
   const [windowWidth, setWindowWidth] = useState(window.innerWidth);
   useEffect(() => {
     const on = () => setWindowWidth(window.innerWidth);
@@ -64,6 +83,7 @@ export function CodeTab({ target, session: s = session }: Props) {
       state: EditorState.create({ doc: "", extensions: editorExtensions() }),
     });
     s.attach(view);
+    viewRef.current = view;
     // Ctrl/Cmd+Enter in the editor opens this file at the cursor (#146).
     const unregister = registerCursorProvider(() => {
       const file = s.getSnapshot().active;
@@ -75,6 +95,7 @@ export function CodeTab({ target, session: s = session }: Props) {
     return () => {
       unregister();
       s.detach(view);
+      viewRef.current = null;
       view.destroy();
     };
   }, [s]);
@@ -106,7 +127,12 @@ export function CodeTab({ target, session: s = session }: Props) {
 
   // Edits made in Compare go back to the tab, unless a Reload replaced its text.
   const closeCompare = (node: string, base: string) => (changes: ChangeSet) => s.applyCompareEdits(node, base, changes);
-  const reload = (node: string) => void s.reload(node);
+  const reload = (node: string) => {
+    refocus.current = "resolved";
+    void s.reload(node).catch(() => {
+      refocus.current = null;
+    });
+  };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key.toLowerCase() !== "s" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
@@ -179,8 +205,14 @@ export function CodeTab({ target, session: s = session }: Props) {
           file={file}
           comparing={comparing}
           onReload={() => reload(active)}
-          onKeepMine={() => s.keepMine(active)}
-          onCompare={(open) => s.compare(open)}
+          onKeepMine={() => {
+            refocus.current = "resolved";
+            s.keepMine(active);
+          }}
+          onCompare={(open) => {
+            refocus.current = open ? null : "compare";
+            s.compare(open);
+          }}
         />
       )}
       {noText && meta && <BinaryInfo meta={meta} />}

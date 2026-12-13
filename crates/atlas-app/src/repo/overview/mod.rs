@@ -6,6 +6,8 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+pub mod containers;
+
 use atlas_api::overview::{
     Badge, FileKind, FileOverview, INLINE_SYMBOLS, LensValue, Overview, SIGNATURE_MAX_CHARS,
     SYMBOL_KIND_NAMES, SymbolOverview, SymbolRow,
@@ -220,7 +222,8 @@ fn symbol_overview(g: &Graph, root: &Path, ix: Ix) -> Result<SymbolOverview, Api
 }
 
 /// The overview of the file or symbol `id`. `notFound` for any other node
-/// in M1 (#139 adds modules and districts).
+/// in M1; modules, districts and regions are answered by
+/// [`containers::container_overview`].
 pub fn overview(g: &Graph, root: &Path, id: atlas_core::NodeId) -> Result<Overview, ApiError> {
     let ix = g.ix(id).ok_or_else(not_found)?;
     if ix & SYMBOL_BIT != 0 {
