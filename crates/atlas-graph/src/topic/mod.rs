@@ -307,8 +307,8 @@ pub fn resolve(table: &TopicTable, text: &str) -> Option<(Topic, bool)> {
 }
 
 /// The lower-cased index words of a name: each token and its sub-words.
-/// A token that looks like a hash (16 bytes or more, digits and letters
-/// mixed: `cb17fc3db95f`) gives nothing: its digit splits make false words.
+/// A token that looks like a hash ([`hash_like`]) gives nothing: its digit
+/// splits make false words (`cb17fc3db95f` would give `db`).
 fn name_words(name: &str, out: &mut Vec<String>) {
     out.clear();
     for t in tokens(name) {
@@ -320,10 +320,21 @@ fn name_words(name: &str, out: &mut Vec<String>) {
     }
 }
 
+/// 16 bytes or more and either all hex digits with at least one digit, or
+/// two or more runs of digits: `cb17fc3db95f6d13`, `WBtRtedDbYEF8RXi4EwQ`.
+/// `getOauth2AccessToken` (one run) is a name.
 fn hash_like(t: &str) -> bool {
-    t.len() >= 16
-        && t.bytes().any(|b| b.is_ascii_digit())
-        && t.bytes().any(|b| b.is_ascii_alphabetic())
+    if t.len() < 16 {
+        return false;
+    }
+    let b = t.as_bytes();
+    let hex = b.iter().all(u8::is_ascii_hexdigit) && b.iter().any(u8::is_ascii_digit);
+    let runs = b
+        .iter()
+        .enumerate()
+        .filter(|(i, c)| c.is_ascii_digit() && (*i == 0 || !b[i - 1].is_ascii_digit()))
+        .count();
+    hex || runs >= 2
 }
 
 /// Reasons gathered per file.
@@ -406,6 +417,12 @@ impl<'a> TopicSearch<'a> {
         let r = self.store.meta(meta_key::TEXT_INDEX)?.as_deref() == Some("1");
         self.text_ready = Some(r);
         Ok(r)
+    }
+
+    /// Whether `file` is generated or vendored and so left out of the
+    /// result (known after [`TopicSearch::kinds`]).
+    pub fn is_excluded(&self, file: NodeId) -> bool {
+        self.excluded.contains(&file)
     }
 
     /// Whether `file` already has kind-of-file evidence (Strong).
@@ -514,7 +531,10 @@ impl<'a> TopicSearch<'a> {
                     found.push((id, Reason::new(Evidence::Folder(l), id)));
                 }
             }
-            let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+            // `.env` is named `env`; `.pre-commit-config.yaml` is
+            // `pre-commit-config`.
+            let base = file.strip_prefix('.').unwrap_or(file);
+            let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
             name_words(stem, &mut words);
             let mut seen: Vec<&str> = Vec::new();
             for w in &words {
@@ -651,6 +671,9 @@ impl<'a> TopicSearch<'a> {
                     }
                 };
                 let Some(file) = file else { continue };
+                if self.excluded.contains(&file) {
+                    continue;
+                }
                 for (col, ev) in [
                     (Columns::IDENT, Evidence::Ident(w.clone())),
                     (Columns::COMMENT, Evidence::Comment(w.clone())),
@@ -703,6 +726,13 @@ impl<'a> TopicSearch<'a> {
             if strength == Strength::Mentioned && !self.opts.mentioned {
                 continue;
             }
+            // Sorted first, so the score is summed in one order whatever
+            // the order evidence arrived in.
+            reasons.sort_by(|a, b| {
+                strength_of(a)
+                    .cmp(&strength_of(b))
+                    .then_with(|| a.order().cmp(&b.order()))
+            });
             let mut words: Vec<&str> = reasons.iter().map(|r| r.evidence.word()).collect();
             words.sort_unstable();
             words.dedup();
@@ -714,11 +744,6 @@ impl<'a> TopicSearch<'a> {
                 })
                 .sum::<f64>()
                 + 0.5 * (words.len().saturating_sub(1).min(6)) as f64;
-            reasons.sort_by(|a, b| {
-                strength_of(a)
-                    .cmp(&strength_of(b))
-                    .then_with(|| a.order().cmp(&b.order()))
-            });
             let more = reasons.len().saturating_sub(self.opts.max_reasons);
             reasons.truncate(self.opts.max_reasons);
             all.push(TopicMatch {
@@ -771,4 +796,24 @@ pub fn search(
     let mut s = TopicSearch::new(store, names, topic, fallback, opts);
     s.run_store()?;
     s.finish().map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hashes_give_no_words_but_names_with_one_number_do() {
+        assert!(hash_like("cb17fc3db95f6d139afc9d31a8e93293"));
+        assert!(hash_like("WBtRtedDbYEF8RXi4EwQ"));
+        assert!(!hash_like("getOauth2AccessToken"));
+        assert!(!hash_like("OAuth2LoginController"));
+        assert!(!hash_like("abcdefabcdefabcdef"));
+        assert!(!hash_like("a1b2c3"));
+        let mut w = Vec::new();
+        name_words("getOauth2AccessToken", &mut w);
+        assert!(w.contains(&"oauth".to_owned()));
+        name_words("Xiaolai-Regular-cb17fc3db95f6d139afc9d31a8e93293", &mut w);
+        assert!(!w.contains(&"db".to_owned()));
+    }
 }

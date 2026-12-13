@@ -41,6 +41,7 @@ fn fixture() -> Store {
         file(14, "vendor/sqlalchemy/engine.py", FileKind::Source),
         file(15, "tests/test_db.py", FileKind::Test),
         file(16, "app/Database.py", FileKind::Source),
+        file(17, ".env", FileKind::Config),
         // Negative as i64: crosses the signed order.
         file(u64::MAX - 1, "app/store/repo_db.py", FileKind::Source),
         node(100, NodeKind::Symbol, "app/debug.py", "dbg", Some(12)),
@@ -151,11 +152,21 @@ fn order_does_not_depend_on_the_name_index_order() {
         .unwrap();
     rows.reverse();
     let b = NameIndex::build(rows);
-    for q in ["database", "tests", "db", "connection"] {
+    for q in ["database", "tests", "db", "connection", "config"] {
         let x = run(&store, &a, q);
         assert_eq!(x, run(&store, &a, q), "{q} repeats");
         assert_eq!(x, run(&store, &b, q), "{q} in another entry order");
     }
+}
+
+#[test]
+fn a_dotfile_is_named_by_what_follows_the_dot() {
+    let store = fixture();
+    let names = NameIndex::from_store(&store).unwrap();
+    let r = run(&store, &names, "config");
+    let env = r.matches.iter().find(|m| m.path == ".env").unwrap();
+    let ev: Vec<String> = env.reasons.iter().map(|x| x.evidence.describe()).collect();
+    assert_eq!(ev, ["configuration file", "file name has env"]);
 }
 
 #[test]

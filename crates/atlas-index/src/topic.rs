@@ -94,8 +94,16 @@ pub fn load_table(root: &Path) -> Loaded {
         return refuse(format!("larger than {MAX_FILE_BYTES} bytes"));
     }
     let mut bytes = Vec::new();
-    let read = std::fs::File::open(&path)
-        .and_then(|f| f.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes));
+    let file = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) => return refuse(e.to_string()),
+    };
+    // The file opened must be the one checked: a link swapped in between
+    // would be followed by `open`.
+    if !same_file(&meta, &file) {
+        return refuse("changed while being read (links are not followed)".into());
+    }
+    let read = file.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes);
     if let Err(e) = read {
         return refuse(e.to_string());
     }
@@ -112,6 +120,25 @@ pub fn load_table(root: &Path) -> Loaded {
             error: None,
         },
         Err(e) => refuse(e.0),
+    }
+}
+
+/// Whether the open `file` is the one `checked` described.
+fn same_file(checked: &std::fs::Metadata, file: &std::fs::File) -> bool {
+    let Ok(m) = file.metadata() else {
+        return false;
+    };
+    if !m.file_type().is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        m.dev() == checked.dev() && m.ino() == checked.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        m.len() == checked.len()
     }
 }
 
@@ -286,12 +313,12 @@ fn imports(
                 }
             };
             let Some(row) = row else { continue };
+            if Ecosystem::of(row.lang) != Some(*eco) || s.is_excluded(row.id) {
+                continue;
+            }
             // Already Strong by its kind: parsing it adds no strength.
             if s.has_kind(row.id) {
                 skipped.insert(row.id.as_i64());
-                continue;
-            }
-            if Ecosystem::of(row.lang) != Some(*eco) {
                 continue;
             }
             if !cands.contains_key(&file.as_i64()) && cands.len() >= MAX_IMPORT_FILES {
