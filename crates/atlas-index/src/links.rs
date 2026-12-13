@@ -1142,6 +1142,31 @@ mod tests {
     use super::*;
     use atlas_core::{Import, ImportForm, ImportedName, RefKind, Reference};
 
+    #[test]
+    fn prepare_keeps_field_and_return_bindings_only() {
+        use atlas_core::{BindingKind, TypeBinding};
+        let mut refs = FileRefs::default();
+        for kind in BindingKind::ALL {
+            refs.bindings.push(TypeBinding {
+                scope: Some(0),
+                name: format!("{kind:?}"),
+                type_name: "Foo".into(),
+                type_qualifier: String::new(),
+                line: 1,
+                kind,
+            });
+        }
+        let kept: Vec<BindingKind> = kept_for_prepare(refs)
+            .bindings
+            .iter()
+            .map(|b| b.kind)
+            .collect();
+        assert_eq!(
+            kept,
+            [BindingKind::Field, BindingKind::Return, BindingKind::ReturnTry]
+        );
+    }
+
     fn row(id: u64, parent: Option<u64>, subkind: u16, name: &str, line: u32) -> NodeRow {
         NodeRow {
             id: NodeId(id),
