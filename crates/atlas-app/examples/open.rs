@@ -85,7 +85,7 @@ fn main() {
                 RepoUpdate::Links(l) => {
                     let ms = started.elapsed().as_secs_f64() * 1e3;
                     if l.phase == atlas_api::LinksPhase::Off {
-                        if started_live || started.elapsed() > OFF_GRACE {
+                        if !links || started_live || started.elapsed() > OFF_GRACE {
                             fail("the connections are off");
                         }
                     } else {

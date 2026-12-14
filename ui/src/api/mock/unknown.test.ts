@@ -8,6 +8,8 @@ test("an unknown scenario warns and falls back to small", (t) => {
   createMockBackend("no-such-scenario");
   assert.equal(warn.mock.callCount(), 1);
   assert.match(String(warn.mock.calls[0]?.arguments[0]), /no-such-scenario.*small/);
+  createMockBackend("constructor");
+  assert.equal(warn.mock.callCount(), 2);
   createMockBackend("small");
-  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(warn.mock.callCount(), 2);
 });
