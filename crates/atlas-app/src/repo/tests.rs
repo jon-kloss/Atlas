@@ -1508,5 +1508,68 @@ fn highways_follow_the_connections_and_the_zoom_level() {
         },
         |m| m.ribbons.last().is_some_and(|r| r.ribbons.len() == 1),
     );
-    m.repo.session.shutdown(SHUTDOWN_LIMIT);
+    // The repository closes: the ribbon thread ends with the driver, so
+    // every sender of the updates is gone.
+    assert!(m.repo.session.shutdown(SHUTDOWN_LIMIT));
+    let end = Instant::now() + LIMIT;
+    loop {
+        match m.repo.rx.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+            _ => {
+                assert!(
+                    Instant::now() < end,
+                    "the ribbon thread outlived the driver"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}
+
+/// #454: the shell passes the zoom level's grain every frame; only a
+/// change reaches the driver, one message per change of level.
+#[test]
+fn the_grain_is_sent_once_per_change() {
+    use atlas_scene::ribbons::Grain;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (_out, out_rx) = std::sync::mpsc::channel();
+    let session = RepoSession {
+        tx: Some(tx),
+        stop: Arc::new(AtomicBool::new(false)),
+        cancel: Arc::new(Mutex::new(Arc::new(AtomicBool::new(false)))),
+        join: None,
+    };
+    let mut repo = OpenRepo {
+        session,
+        rx: out_rx,
+        held: None,
+        lens: LensId::Structure,
+        theme: atlas_api::Theme::Night,
+        grain: None,
+        dead: false,
+        timing: None,
+        update_timing: None,
+    };
+    // A camera move over many frames: Systems, then Modules, then closer.
+    let frames = [
+        None,
+        Some(Grain::District),
+        Some(Grain::District),
+        Some(Grain::District),
+        Some(Grain::Module),
+        Some(Grain::Module),
+        None,
+        None,
+    ];
+    for g in frames {
+        repo.set_grain(g);
+    }
+    let sent: Vec<Option<Grain>> = rx
+        .try_iter()
+        .filter_map(|m| match m {
+            driver::Msg::Grain(g) => Some(g),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [Some(Grain::District), Some(Grain::Module), None]);
 }

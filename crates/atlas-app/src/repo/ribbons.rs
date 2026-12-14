@@ -176,7 +176,13 @@ impl Highways {
     /// What the main thread should hold now, when it differs from what it
     /// holds; builds the view if needed.
     pub fn output(&mut self, timing: &mut StepTiming) -> Option<RibbonsShown> {
-        let want: Arc<[Ribbon]> = match (self.grain, &self.basis) {
+        let want = self.want(timing);
+        self.offer(want)
+    }
+
+    /// The highways to show now; builds the view if it is not kept.
+    fn want(&mut self, timing: &mut StepTiming) -> Arc<[Ribbon]> {
+        match (self.grain, &self.basis) {
             (Some(g), Some((_, input, table))) => {
                 let view = &mut self.views[slot(g)];
                 match view {
@@ -190,7 +196,7 @@ impl Highways {
                                 ..ViewParams::default()
                             },
                         );
-                        timing.view_ms = Some(ms(t));
+                        timing.view_ms = sum(timing.view_ms, Some(ms(t)));
                         let v: Arc<[Ribbon]> = set.ribbons.into();
                         *view = Some(v.clone());
                         v
@@ -198,7 +204,12 @@ impl Highways {
                 }
             }
             _ => Arc::from(Vec::new()),
-        };
+        }
+    }
+
+    /// `want` as an update for the main thread, when it differs from what
+    /// the main thread holds (which it then is).
+    fn offer(&mut self, want: Arc<[Ribbon]>) -> Option<RibbonsShown> {
         // At most 150 records: compared whole, so a patch that changes no
         // highway (an edge inside a module) sends nothing.
         let same = match &self.sent {
@@ -227,20 +238,71 @@ fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1e3
 }
 
-/// Runs the ribbon thread until every sender is gone.
+/// The messages waiting on `rx`: `Err` when every sender is gone.
+fn waiting(rx: &Receiver<RibbonMsg>) -> Result<Vec<RibbonMsg>, ()> {
+    let mut msgs = Vec::new();
+    loop {
+        match rx.try_recv() {
+            Ok(m) => msgs.push(m),
+            Err(TryRecvError::Empty) => return Ok(msgs),
+            Err(TryRecvError::Disconnected) => return Err(()),
+        }
+    }
+}
+
+impl Highways {
+    /// One step of the thread: takes `msgs`, builds what to show, then asks
+    /// `more` for messages that came meanwhile. If there are any, the view
+    /// just built is stale (an older table or grain): it is never sent, and
+    /// the new messages are taken in turn. Returns the update to send, the
+    /// timing of the steps, and the stale views dropped; `None` for the
+    /// update when the senders are gone.
+    pub fn step(
+        &mut self,
+        mut msgs: Vec<RibbonMsg>,
+        more: &mut dyn FnMut() -> Result<Vec<RibbonMsg>, ()>,
+    ) -> Option<(Option<RibbonsShown>, StepTiming, u32)> {
+        let mut timing = StepTiming::default();
+        let mut stale = 0;
+        loop {
+            let t = self.take(msgs);
+            timing.table_ms = sum(timing.table_ms, t.table_ms);
+            timing.patched = match (timing.patched, t.patched) {
+                (Some((a, x)), Some((b, y))) => Some((a + b, x + y)),
+                (a, b) => a.or(b),
+            };
+            let want = self.want(&mut timing);
+            let next = more().ok()?;
+            if next.is_empty() {
+                return Some((self.offer(want), timing, stale));
+            }
+            stale += 1;
+            msgs = next;
+        }
+    }
+}
+
+fn sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a + b),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Runs the ribbon thread until every sender is gone: the driver holds the
+/// only one, so the thread ends with it (a repository closed, the session
+/// stopped, or the driver gone), after the step in progress.
 pub fn run(rx: &Receiver<RibbonMsg>, out: &Sender<RepoUpdate>, wake: &Waker) {
     let mut h = Highways::default();
     while let Ok(first) = rx.recv() {
-        let mut msgs = vec![first];
-        loop {
-            match rx.try_recv() {
-                Ok(m) => msgs.push(m),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return,
-            }
-        }
-        let mut timing = h.take(msgs);
-        if let Some(shown) = h.output(&mut timing) {
+        let Ok(mut msgs) = waiting(rx) else {
+            return;
+        };
+        msgs.insert(0, first);
+        let Some((shown, timing, _)) = h.step(msgs, &mut || waiting(rx)) else {
+            return;
+        };
+        if let Some(shown) = shown {
             if timing.table_ms.is_some() || timing.view_ms.is_some() {
                 eprintln!("{}", line(&shown, &timing));
             }
@@ -291,7 +353,35 @@ mod tests {
 
     /// A synthetic graph with edges, laid out by its folders.
     fn city(files: u32) -> (Arc<Graph>, Arc<OwnedSceneInput>) {
-        let graph = atlas_graph::synth::synth_graph(files, 3);
+        lay_out(atlas_graph::synth::synth_graph(files, 3))
+    }
+
+    /// `testdata/fixture-repo` indexed with links, laid out by its folders.
+    fn fixture() -> (Arc<Graph>, Arc<OwnedSceneInput>) {
+        use std::sync::atomic::AtomicBool;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/fixture-repo")
+            .canonicalize()
+            .unwrap();
+        let mut store = atlas_graph::Store::in_memory().unwrap();
+        let opts = atlas_index::IndexOptions {
+            threads: 2,
+            refs: true,
+            ..atlas_index::IndexOptions::new(&root)
+        };
+        atlas_index::index_cold(&opts, &mut store, &|_| {}, &AtomicBool::new(false)).unwrap();
+        let s = atlas_index::index_links(
+            &atlas_index::LinkOptions::new(),
+            &mut store,
+            &|_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(s.edges > 0);
+        lay_out(Graph::load(&store, atlas_graph::Load::Structure).unwrap())
+    }
+
+    fn lay_out(graph: Graph) -> (Arc<Graph>, Arc<OwnedSceneInput>) {
         let mut units = Vec::new();
         let mut fs = Vec::new();
         for ix in graph.nodes() {
@@ -507,12 +597,216 @@ mod tests {
             &shown.ribbons[..],
             &view(&graph, &input, Grain::District)[..]
         );
-        assert!(woke.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+        // The wake follows the send.
+        let end = Instant::now() + std::time::Duration::from_secs(30);
+        while woke.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < end, "the main thread was not woken");
+            std::thread::yield_now();
+        }
         // Every sender gone: the thread ends and drops its sender.
         drop(tx);
         assert!(matches!(
             rx.recv_timeout(std::time::Duration::from_secs(30)),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
         ));
+    }
+
+    /// What the ribbon thread costs at 100,000 and 1,000,000 synthetic files
+    /// (`ATLAS_HIGHWAY_FILES` takes a list): table build, one view per
+    /// grain, and a save that changes one file's edges (the compare of
+    /// every out-row, the patch and the new view). Printed, not asserted.
+    #[test]
+    #[ignore = "measurement; run with --release --ignored --nocapture"]
+    fn measure_highway_steps() {
+        let sizes: Vec<u32> = std::env::var("ATLAS_HIGHWAY_FILES")
+            .ok()
+            .map(|v| v.split(',').filter_map(|n| n.trim().parse().ok()).collect())
+            .unwrap_or_else(|| vec![100_000, 1_000_000]);
+        for n in sizes {
+            let t = Instant::now();
+            let (graph, input) = city(n);
+            let setup = ms(t);
+            let mut h = Highways::default();
+            let mut t = h.take(vec![RibbonMsg::Source {
+                graph: graph.clone(),
+                input: input.clone(),
+            }]);
+            let mut views = Vec::new();
+            for g in [Grain::District, Grain::Module] {
+                h.take(vec![RibbonMsg::Grain(Some(g))]);
+                let shown = h.want(&mut t);
+                views.push((shown.len(), t.view_ms.take().unwrap_or(0.0)));
+            }
+            let (a, b) = far_pair(&graph, &input);
+            let mut next = (*graph).clone();
+            next.apply_edges(&EdgeDelta {
+                files: vec![(
+                    a,
+                    vec![FileEdge {
+                        dst: b,
+                        kind: EdgeKind::Imports,
+                        confidence: Confidence::Exact,
+                        count: 1,
+                    }],
+                )],
+            })
+            .unwrap();
+            let next = Arc::new(next);
+            let t0 = Instant::now();
+            let mut step = h.take(vec![RibbonMsg::Edges(next)]);
+            let _ = h.output(&mut step);
+            let save = ms(t0);
+            let (rows, patch) = step.patched.unwrap();
+            let table_mb = h.table().unwrap().heap_bytes() as f64 / 1e6;
+            println!(
+                "{n} files (setup {setup:.0} ms): table {:.1} ms; district view {} ribbons {:.1} ms; \
+                 module view {} ribbons {:.1} ms; save: {rows} rows changed, compare and patch \
+                 {patch:.1} ms, module view {:.1} ms, total {save:.1} ms; table heap {table_mb:.1} MB",
+                t.table_ms.unwrap(),
+                views[0].0,
+                views[0].1,
+                views[1].0,
+                views[1].1,
+                step.view_ms.unwrap_or(0.0),
+            );
+        }
+    }
+
+    /// A small seeded generator (no dependency for one test).
+    struct Seeded(u64);
+
+    impl Seeded {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) % n as u64) as usize
+        }
+    }
+
+    /// `rounds` seeded saves on `graph`: each replaces the outgoing edges of
+    /// one to three files with a random list (empty, kinds, confidences
+    /// and counts mixed). After every save the patched table must equal a
+    /// table built fresh from the new graph, and the view its view.
+    fn seeded_edits(graph: Arc<Graph>, input: Arc<OwnedSceneInput>, rounds: u32, seed: u64) {
+        let mut rng = Seeded(seed);
+        let files: Vec<atlas_core::NodeId> =
+            input.graph_ix.iter().map(|&ix| graph.id(ix)).collect();
+        let mut h = Highways::default();
+        h.take(vec![
+            RibbonMsg::Source {
+                graph: graph.clone(),
+                input: input.clone(),
+            },
+            RibbonMsg::Grain(Some(Grain::Module)),
+        ]);
+        let mut now = graph;
+        let mut patched_rows = 0;
+        for round in 0..rounds {
+            let mut delta = EdgeDelta::default();
+            for _ in 0..=rng.below(3) {
+                let src = files[rng.below(files.len())];
+                if delta.files.iter().any(|(f, _)| *f == src) {
+                    continue;
+                }
+                let mut list: Vec<FileEdge> = Vec::new();
+                for _ in 0..rng.below(6) {
+                    let dst = files[rng.below(files.len())];
+                    let kind = EdgeKind::ALL[rng.below(EdgeKind::ALL.len())];
+                    if dst == src || list.iter().any(|e| e.dst == dst && e.kind == kind) {
+                        continue;
+                    }
+                    list.push(FileEdge {
+                        dst,
+                        kind,
+                        confidence: Confidence::ALL[rng.below(Confidence::ALL.len())],
+                        count: 1 + rng.below(20) as u32,
+                    });
+                }
+                delta.files.push((src, list));
+            }
+            let mut next = (*now).clone();
+            next.apply_edges(&delta).unwrap();
+            let next = Arc::new(next);
+            let mut t = h.take(vec![RibbonMsg::Edges(next.clone())]);
+            patched_rows += t.patched.map_or(0, |p| p.0);
+            assert_eq!(
+                h.table(),
+                Some(&table_from_graph(&next, &input, &[])),
+                "round {round}: the patched table is off a fresh build"
+            );
+            let _ = h.output(&mut t);
+            assert_eq!(
+                h.sent.as_deref().unwrap_or(&[]),
+                &view(&next, &input, Grain::Module)[..],
+                "round {round}"
+            );
+            now = next;
+        }
+        assert!(patched_rows > 0, "the edits changed nothing");
+    }
+
+    #[test]
+    fn seeded_edits_patch_like_a_fresh_build_on_the_fixture() {
+        let (graph, input) = fixture();
+        seeded_edits(graph, input, 200, 11);
+    }
+
+    #[test]
+    fn seeded_edits_patch_like_a_fresh_build_on_a_synthetic_city() {
+        let (graph, input) = city(3_000);
+        seeded_edits(graph, input, 200, 12);
+    }
+
+    /// A view built while newer messages came is stale and never sent.
+    #[test]
+    fn a_stale_view_is_dropped_not_shown() {
+        let (graph, input) = city(2_000);
+        let (other, other_input) = city(2_500);
+        let mut h = Highways::default();
+        // The grain moved on while the district view was built.
+        let mut later = vec![vec![RibbonMsg::Grain(Some(Grain::Module))], Vec::new()].into_iter();
+        let (shown, _, stale) = h
+            .step(
+                vec![
+                    RibbonMsg::Source {
+                        graph: graph.clone(),
+                        input: input.clone(),
+                    },
+                    RibbonMsg::Grain(Some(Grain::District)),
+                ],
+                &mut || Ok(later.next().unwrap()),
+            )
+            .unwrap();
+        assert_eq!(stale, 1);
+        let shown = shown.unwrap();
+        assert_eq!(shown.grain, Some(Grain::Module));
+        assert_eq!(&shown.ribbons[..], &view(&graph, &input, Grain::Module)[..]);
+        // A newer city came while the view of the old one was built.
+        let mut later = vec![
+            vec![RibbonMsg::Source {
+                graph: other.clone(),
+                input: other_input.clone(),
+            }],
+            Vec::new(),
+        ]
+        .into_iter();
+        let (shown, timing, stale) = h
+            .step(vec![RibbonMsg::Grain(Some(Grain::District))], &mut || {
+                Ok(later.next().unwrap())
+            })
+            .unwrap();
+        assert_eq!(stale, 1);
+        assert!(timing.table_ms.is_some());
+        assert_eq!(
+            &shown.unwrap().ribbons[..],
+            &view(&other, &other_input, Grain::District)[..]
+        );
+        // The senders went away meanwhile: nothing is sent.
+        assert!(
+            h.step(vec![RibbonMsg::Grain(Some(Grain::Module))], &mut || Err(()))
+                .is_none()
+        );
     }
 }
