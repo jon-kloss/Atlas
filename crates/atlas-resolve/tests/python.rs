@@ -301,15 +301,16 @@ fn relative_levels_one_and_two_and_submodule() {
 }
 
 #[test]
-fn symbol_through_an_init_reexport_goes_to_the_defining_file() {
+fn symbol_through_an_init_reexport_imports_the_defining_file_and_the_package() {
     let e = edges_of(&[
         ("pkg/__init__.py", "from .impl import thing\n"),
         ("pkg/impl.py", "def thing():\n    pass\n"),
         ("use.py", "from pkg import thing\n\ndef u():\n    thing()\n"),
     ]);
     assert!(has(&e, "Imports Resolved use.py -> pkg/impl.py"), "{e:#?}");
+    // The statement also runs the package it names (story #405).
     assert!(
-        !has(&e, "Imports Resolved use.py -> pkg/__init__.py"),
+        has(&e, "Imports Resolved use.py -> pkg/__init__.py"),
         "{e:#?}"
     );
     assert!(
@@ -780,4 +781,55 @@ fn name_that_leads_out_of_the_repository_still_imports_the_module() {
         ("u.py", "from pkg.compat import dumps\n"),
     ]);
     assert!(has(&e, "Imports Resolved u.py -> pkg/compat.py"), "{e:#?}");
+}
+
+#[test]
+fn module_global_through_an_alias_uses_the_defined_name() {
+    let e = edges_of(&[
+        ("m.py", TWO_GETS),
+        ("g.py", "from m import A, B\n\none = A()\nc = B()\n"),
+        ("u.py", "from g import one as c\n\ndef h():\n    c.get()\n"),
+    ]);
+    assert!(resolved(&e, "u.py#h", "m.py#A.get"), "{e:#?}");
+    assert!(!resolved(&e, "u.py#h", "m.py#B.get"), "{e:#?}");
+}
+
+#[test]
+fn an_outside_class_is_not_a_same_named_nested_class() {
+    let src = "\
+from ext import Serializer
+
+
+class Outer:
+    class Serializer:
+        def save(self):
+            pass
+
+
+def h(s: Serializer):
+    s.save()
+";
+    let e = edges_of(&[("u.py", src)]);
+    assert!(
+        !resolved(&e, "u.py#h", "u.py#Outer.Serializer.save"),
+        "{e:#?}"
+    );
+}
+
+#[test]
+fn a_class_named_like_its_imported_base_inherits_from_it() {
+    let e = edges_of(&[
+        (
+            "base.py",
+            "class Field:\n    def clean(self):\n        pass\n",
+        ),
+        (
+            "f.py",
+            "from base import Field\n\n\nclass Field(Field):\n    def h(self):\n        self.clean()\n",
+        ),
+    ]);
+    assert!(
+        resolved(&e, "f.py#Field.h", "base.py#Field.clean"),
+        "{e:#?}"
+    );
 }

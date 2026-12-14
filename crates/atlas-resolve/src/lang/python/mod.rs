@@ -18,7 +18,9 @@
 //!   package `m`, else a top-level symbol, else a name `m` imports (`from`,
 //!   `import`, or a star import of another module), with a depth limit of
 //!   20 and cycle detection. The `Imports` edge goes to the defining file,
-//!   with no second edge to `__init__.py`. A name `m` defines that is not a
+//!   and a second edge to `m` itself when that is another file (the
+//!   statement runs `m`: `from pkg import f` imports `pkg/__init__.py` and
+//!   the file defining `f`). A name `m` defines that is not a
 //!   symbol (a lower-case variable) gives an edge to `m`, and so does a
 //!   name that leads out of the repository through `m` (`m` imports it from
 //!   an installed package).
@@ -556,6 +558,15 @@ impl<'a> PyPrepared<'a> {
     }
 }
 
+/// The file a name's definition is in, if any.
+fn def_file(d: &Def) -> Option<FileIdx> {
+    match d {
+        Def::Sym(s) => Some(s.file),
+        Def::Mod(g) | Def::Missing(g) => Some(*g),
+        _ => None,
+    }
+}
+
 fn binding(d: &Def) -> Binding {
     match d {
         Def::Sym(s) => Binding::Symbol(*s),
@@ -647,7 +658,18 @@ impl Prepared for PyPrepared<'_> {
                             // through a module of it: the file still
                             // depends on that module.
                             (Def::Outside, M::File(g)) => out.import_file_as(*g, imp.line, conf),
-                            _ => self.edges(&d, imp.line, out),
+                            _ => {
+                                self.edges(&d, imp.line, out);
+                                // The statement also imports the module it
+                                // names (`from django.urls import include`
+                                // runs `django/urls/__init__.py`): a second
+                                // edge when the name is defined elsewhere.
+                                if let M::File(g) = target
+                                    && def_file(&d).is_some_and(|f| f != g)
+                                {
+                                    out.import_file_as(g, imp.line, conf);
+                                }
+                            }
                         }
                     }
                 }

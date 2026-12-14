@@ -52,24 +52,32 @@ Calls Resolved typed/use.py#f -> typed/models.py#Store.put x1
 Calls Resolved typed/use.py#f -> typed/registry.py#Registry.register x1
 Imports Likely consumer.py -> common.py x1
 Imports Likely src/lib/core.py -> src/common.py x1
+Imports Resolved consumer.py -> cycle_a/__init__.py x1
 Imports Resolved consumer.py -> cycle_b/__init__.py x1
 Imports Resolved consumer.py -> flat/__init__.py x1
 Imports Resolved consumer.py -> flat/a.py x1
 Imports Resolved consumer.py -> src/lib/__init__.py x2
 Imports Resolved consumer.py -> src/lib/core.py x1
 Imports Resolved consumer.py -> src/lib/nspkg/thing.py x2
+Imports Resolved consumer.py -> src/lib/sub/__init__.py x1
 Imports Resolved consumer.py -> src/lib/sub/deep.py x1
+Imports Resolved cycle_a/__init__.py -> cycle_b/__init__.py x1
+Imports Resolved cycle_b/__init__.py -> cycle_a/__init__.py x1
 Imports Resolved flat/__init__.py -> flat/a.py x1
+Imports Resolved flat/b.py -> flat/__init__.py x1
 Imports Resolved flat/b.py -> flat/a.py x3
 Imports Resolved flat/b.py -> src/lib/util.py x1
 Imports Resolved src/lib/__init__.py -> src/lib/core.py x1
+Imports Resolved src/lib/__init__.py -> src/lib/sub/__init__.py x1
 Imports Resolved src/lib/__init__.py -> src/lib/sub/deep.py x1
 Imports Resolved src/lib/__init__.py -> src/lib/util.py x1
 Imports Resolved src/lib/sub/__init__.py -> src/lib/sub/deep.py x1
+Imports Resolved src/lib/sub/deep.py -> src/lib/__init__.py x1
 Imports Resolved src/lib/sub/deep.py -> src/lib/core.py x1
 Imports Resolved src/lib/sub/deep.py -> src/lib/util.py x1
 Imports Resolved src/lib/util.py -> src/lib/core.py x1
 Imports Resolved typed/__init__.py -> typed/registry.py x1
+Imports Resolved typed/use.py -> typed/__init__.py x1
 Imports Resolved typed/use.py -> typed/ext.py x1
 Imports Resolved typed/use.py -> typed/models.py x1
 Imports Resolved typed/use.py -> typed/registry.py x2
@@ -87,4 +95,4 @@ UsesType Resolved typed/use.py#f -> typed/models.py#Store x1
 refs python call: seen=66 resolved=43 likely=6 possible=5 unresolved=2 capped=0 outside=10 self=0
 refs python typeuse: seen=6 resolved=5 likely=0 possible=0 unresolved=0 capped=0 outside=1 self=0
 refs python inherit: seen=6 resolved=5 likely=0 possible=0 unresolved=0 capped=0 outside=1 self=0
-imports python: seen=37 edges=23 outside=8 unresolved=1
+imports python: seen=37 edges=31 outside=8 unresolved=1

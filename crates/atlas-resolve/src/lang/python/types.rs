@@ -27,7 +27,7 @@ use std::collections::HashMap;
 
 use atlas_core::{BindingKind, RefKind, Reference, SymbolKind, TypeBinding};
 
-use super::{Def, PyPrepared, Stack};
+use super::{BindKind, Def, M, PyPrepared, Stack};
 use crate::core::receiver::{Bound, binding_at, receiver_path, split_chain};
 use crate::core::{FileIdx, FileInput, Repo, Resolution, SymRef, Target};
 
@@ -121,7 +121,14 @@ impl<'a> PyPrepared<'a> {
                 if r.qualifier.is_empty() && r.name == "object" {
                     continue;
                 }
+                let own = SymRef { file: fi, sym: c };
                 let b = match self.type_named(fi, &r.qualifier, &r.name, Some(c)) {
+                    // `class Field(Field)`: the base is the imported name the
+                    // class shadows.
+                    Some(s) if s == own => match self.imported_class(fi, &r.name) {
+                        Some(s) => Mro::Class(s),
+                        None => Mro::Unknown,
+                    },
                     Some(s) => Mro::Class(s),
                     None => Mro::Unknown,
                 };
@@ -255,7 +262,9 @@ impl<'a> PyPrepared<'a> {
                 let mut st = Stack::new();
                 match self.name_def(i, name, scope, &mut st) {
                     Def::Sym(s) => Some(s),
-                    _ => {
+                    // Imported from outside, a module: not a class here.
+                    Def::Outside | Def::Mod(_) | Def::Ns(_) => None,
+                    Def::Missing(_) | Def::Unresolved => {
                         let v: Vec<u32> = f
                             .symbols
                             .iter()
@@ -386,14 +395,75 @@ impl<'a> PyPrepared<'a> {
             return Ok(None);
         }
         // A function-local import, or a module-level name.
-        let mut st = Stack::new();
-        match self.name_def(i, name, r.scope, &mut st) {
-            Def::Missing(g) => Ok(self.global_type(g, name)),
-            Def::Sym(s) if self.repo.symbol(s).kind == SymbolKind::Constant => {
-                Ok(self.global_type(s.file, name))
-            }
-            _ => Ok(None),
+        Ok(self
+            .global_of(i, name, r.scope, 0)
+            .and_then(|(g, n)| self.global_type(g, &n)))
+    }
+
+    /// The module-level name `name` stands for in file `f` at `scope`: the
+    /// file and the name as that file binds it, followed through
+    /// `from m import n [as x]` (aliases included) and module-level
+    /// constants. `None` for anything else (a star import, a module, a
+    /// symbol that is not a constant).
+    fn global_of(
+        &self,
+        f: FileIdx,
+        name: &str,
+        scope: Option<u32>,
+        depth: usize,
+    ) -> Option<(FileIdx, String)> {
+        if depth > 20 {
+            return None;
         }
+        let pf = self.pf(f)?;
+        let file = self.repo.file(f);
+        if let Some(&i) = pf.top.get(name) {
+            return (file.symbols[i as usize].kind == SymbolKind::Constant)
+                .then(|| (f, name.to_owned()));
+        }
+        if let Some(bs) = pf.binds.get(name) {
+            for b in bs {
+                let visible = match b.scope {
+                    None => true,
+                    Some(s) => Self::encloses(file, s, scope),
+                };
+                if !visible {
+                    continue;
+                }
+                let BindKind::Name(ni) = b.kind else {
+                    return None;
+                };
+                let imp = &file.refs.imports[b.imp as usize];
+                let mr = self.module_of(f, imp);
+                let (Some(M::File(g)), false) = (mr.target, mr.likely) else {
+                    return None;
+                };
+                return self.global_of(g, &imp.names[ni as usize].name, None, depth + 1);
+            }
+        }
+        self.types
+            .globals
+            .get(f as usize)?
+            .contains_key(name)
+            .then(|| (f, name.to_owned()))
+    }
+
+    /// The class an import of `name` at module level of file `f` leads to
+    /// (for `class Field(Field)`).
+    fn imported_class(&self, f: FileIdx, name: &str) -> Option<SymRef> {
+        let mut st = Stack::new();
+        for b in self
+            .pf(f)?
+            .binds
+            .get(name)?
+            .iter()
+            .filter(|b| b.scope.is_none())
+        {
+            if let Def::Sym(s) = self.eval(f, b, &mut st) {
+                return is_class(self.repo.symbol(s).kind).then_some(s);
+            }
+        }
+        None
     }
 
     fn global_type(&self, g: FileIdx, name: &str) -> Option<SymRef> {
