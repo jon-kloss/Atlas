@@ -89,6 +89,9 @@ pub struct ThemeRamps {
     pub low: [u8; 3],
     /// sRGB at the 99th percentile and above.
     pub high: [u8; 3],
+    /// The theme's ground (SDD 4.4 tokens): what files outside a highlight
+    /// set dim toward ([`Lit`]).
+    pub ground: [u8; 3],
 }
 
 impl ThemeRamps {
@@ -96,11 +99,13 @@ impl ThemeRamps {
     pub const NIGHT: ThemeRamps = ThemeRamps {
         low: [0x10, 0x28, 0x3A],
         high: [0x5C, 0xC8, 0xFF],
+        ground: [0x07, 0x0B, 0x18],
     };
     /// Blueprint: light to dark ink, ending on "Depends on" `#0072B2`.
     pub const BLUEPRINT: ThemeRamps = ThemeRamps {
         low: [0xD6, 0xE8, 0xF5],
         high: [0x00, 0x72, 0xB2],
+        ground: [0xF4, 0xF1, 0xEA],
     };
 }
 
@@ -234,6 +239,28 @@ fn desaturate(rgb: [u8; 3], k: f32) -> [u8; 3] {
     lin.map(|c| to_srgb(y + k * (c - y)))
 }
 
+/// Saturation a file outside a highlight set keeps (#348; SDD 6.5 says
+/// "dim the rest" without a value: an assumption).
+pub const DIM_SATURATION: f32 = 0.3;
+/// How far a file outside a highlight set moves toward the theme ground, in
+/// linear light (#348 assumption, as [`DIM_SATURATION`]).
+pub const DIM_TOWARD_GROUND: f32 = 0.75;
+
+/// `rgb` as drawn outside a highlight set (decision 0038): desaturated to
+/// [`DIM_SATURATION`], then mixed [`DIM_TOWARD_GROUND`] of the way to the
+/// theme's `ground` in linear light. On Night it darkens, on Blueprint it
+/// fades toward the paper.
+#[must_use]
+pub fn dim_colour(rgb: [u8; 3], ground: [u8; 3]) -> [u8; 3] {
+    let d = desaturate(rgb, DIM_SATURATION).map(to_linear);
+    let g = ground.map(to_linear);
+    std::array::from_fn(|i| to_srgb(d[i] + DIM_TOWARD_GROUND * (g[i] - d[i])))
+}
+
+fn dim_table<const N: usize>(table: &[u32; N], ground: [u8; 3]) -> [u32; N] {
+    std::array::from_fn(|i| pack(dim_colour(unpack(table[i]), ground)))
+}
+
 /// The 16 category colours: the eight Okabe-Ito colours, then the same at
 /// 60% saturation.
 fn category_table() -> [u32; 16] {
@@ -290,12 +317,21 @@ fn metric_values(input: &SceneInput<'_>, v: &[f32]) -> Vec<f32> {
 }
 
 fn check(input: &SceneInput<'_>, values: &LensValues<'_>) -> Result<(), LensError> {
+    check_lit(input, values, None)
+}
+
+fn check_lit(
+    input: &SceneInput<'_>,
+    values: &LensValues<'_>,
+    lit: Option<&[bool]>,
+) -> Result<(), LensError> {
     let expected = input.files.len();
     let colour_len = match values.colour {
         ColourSource::Category(c) => c.len(),
         ColourSource::Sequential(c) => c.len(),
     };
-    for got in [values.height.len(), colour_len] {
+    let lit_len = lit.map_or(expected, <[bool]>::len);
+    for got in [values.height.len(), colour_len, lit_len] {
         if got != expected {
             return Err(LensError::LengthMismatch { expected, got });
         }
@@ -568,6 +604,8 @@ struct Scale {
     /// colour is categorical or the height values.
     denom_c: f32,
     ramps: Option<ThemeRamps>,
+    /// Built with a highlight set: the files outside it are dimmed.
+    lit: bool,
 }
 
 /// Height and colour of everything the renderer draws, laid out like
@@ -654,6 +692,11 @@ struct Looks<'a> {
     ramp: [u32; RAMP_STEPS],
     /// The colour follows the height values (the Size lens).
     same: bool,
+    /// The highlight set, one per file: files outside it take the dimmed
+    /// tables.
+    lit: Option<&'a [bool]>,
+    dim_category: [u32; 16],
+    dim_ramp: [u32; RAMP_STEPS],
 }
 
 fn t_of(v: f32, denom: f32) -> f32 {
@@ -676,19 +719,25 @@ fn lut_of(table: &[u32; RAMP_STEPS], t: f32) -> u32 {
 impl Looks<'_> {
     fn of(&self, file: usize, shape: Shape) -> (f32, u32) {
         let v = self.values.height[file];
+        let dim = self.lit.is_some_and(|m| !m[file]);
+        let (category, ramp) = if dim {
+            (&self.dim_category, &self.dim_ramp)
+        } else {
+            (&self.category, &self.ramp)
+        };
         match self.values.colour {
             ColourSource::Category(units) => (
                 height_of(t_of(v, self.denom_h), shape),
-                self.category[category_index(units[file])],
+                category[category_index(units[file])],
             ),
             ColourSource::Sequential(c) => {
                 if self.same {
                     let t = t_of(v, self.denom_h);
-                    (height_of(t, shape), lut_of(&self.ramp, t))
+                    (height_of(t, shape), lut_of(ramp, t))
                 } else {
                     (
                         height_of(t_of(v, self.denom_h), shape),
-                        lut_of(&self.ramp, t_of(c[file], self.denom_c)),
+                        lut_of(ramp, t_of(c[file], self.denom_c)),
                     )
                 }
             }
@@ -883,12 +932,35 @@ pub fn rebuild_lens_set(
     values: &LensValues<'_>,
     ramps: ThemeRamps,
 ) -> Result<LensSet, LensError> {
+    rebuild_lens_set_lit(reuse, input, plan, data, values, None, ramps)
+}
+
+/// Like [`rebuild_lens_set`], with a highlight set (#348, decision 0038):
+/// `lit` holds one entry per file, and the files outside it take their
+/// lens colour dimmed toward the theme ground ([`dim_colour`]); the files
+/// in it keep theirs. Heights are the lens's own. Merged blocks average
+/// their buildings as always, so a block glows by the share of its area
+/// that is lit. With `reuse`, `dirty` must also name every chunk whose
+/// files changed membership, and `prev` is taken only when it was built
+/// with a highlight set too (or without, for `None`).
+///
+/// # Errors
+/// As [`build_lens_set`]; also when `lit` is not one per file.
+pub fn rebuild_lens_set_lit(
+    reuse: Reuse<'_>,
+    input: &SceneInput<'_>,
+    plan: &LensPlan,
+    data: &SceneData,
+    values: &LensValues<'_>,
+    lit: Option<&[bool]>,
+    ramps: ThemeRamps,
+) -> Result<LensSet, LensError> {
     let Reuse {
         prev,
         dirty,
         percentiles,
     } = reuse;
-    check(input, values)?;
+    check_lit(input, values, lit)?;
     if plan.chunks.len() != data.chunks.len()
         || plan
             .chunks
@@ -924,14 +996,28 @@ pub fn rebuild_lens_set(
         denom_h,
         denom_c,
         ramps: Some(ramps),
+        lit: lit.is_some(),
+    };
+    let category = category_table();
+    let ramp = ramp_table(ramps);
+    let (dim_category, dim_ramp) = if lit.is_some() {
+        (
+            dim_table(&category, ramps.ground),
+            dim_table(&ramp, ramps.ground),
+        )
+    } else {
+        (category, ramp)
     };
     let looks = Looks {
         values,
         denom_h,
         denom_c,
-        category: category_table(),
-        ramp: ramp_table(ramps),
+        category,
+        ramp,
         same,
+        lit,
+        dim_category,
+        dim_ramp,
     };
     let prev = prev.filter(|p| p.scale == scale);
     let chunks: Vec<Arc<ChunkLens>> = data

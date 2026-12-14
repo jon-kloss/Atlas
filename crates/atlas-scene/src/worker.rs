@@ -38,11 +38,12 @@ use crate::data::{
     BlockRecord, BuildingRecord, FLAT_HEIGHT, Grid, SceneData, TOP_CHUNK, shape_height,
 };
 use crate::diff::{ArrayId, ArrayKind, DiffBatch, SceneDiff, SceneSnapshot, SceneStage, Slot};
+use crate::highlight::HighlightSet;
 use crate::ids::{BuildingIds, FREE};
 use crate::input::{BuildingFlags, FileIn, SceneInput, Shape};
 use crate::lens::{
     ColourSource, LensError, LensId, LensPlan, LensSet, LensValues, Reuse, ThemeRamps,
-    rebuild_lens_set, unit_colour_index, unit_colour_table,
+    rebuild_lens_set_lit, unit_colour_index, unit_colour_table,
 };
 use crate::paged::Paged;
 use crate::record::{
@@ -140,6 +141,10 @@ pub enum SceneMsg {
     },
     /// Time passed: end the pulse, start a switch that waited for a blend.
     Tick,
+    /// Light a set of files and dim the rest (#348), or `None` to light
+    /// everything again. Once measured, the map blends to it like a lens
+    /// switch; the set is kept across lens switches and updates.
+    Highlight(Option<HighlightSet>),
 }
 
 /// Fixed settings of a worker.
@@ -202,6 +207,9 @@ pub struct SceneWorker {
     last_error: Option<LensError>,
     /// What the last update did, for measurement.
     last_update: UpdateStats,
+    /// The highlight set, and its mask over `source` (one per file).
+    highlight: Option<HighlightSet>,
+    lit: Option<Arc<[bool]>>,
 }
 
 /// The 99th percentiles (height, colour) a lens set may keep.
@@ -883,7 +891,32 @@ impl SceneWorker {
             top_stale: BTreeSet::new(),
             last_error: None,
             last_update: UpdateStats::default(),
+            highlight: None,
+            lit: None,
         }
+    }
+
+    /// The highlight set in force (#348).
+    #[must_use]
+    pub fn highlight(&self) -> Option<&HighlightSet> {
+        self.highlight.as_ref()
+    }
+
+    /// The source of the last build or update.
+    #[must_use]
+    pub fn source(&self) -> Option<&SceneSource> {
+        self.source.as_ref()
+    }
+
+    /// The highlight's mask over the current source, one per file.
+    #[must_use]
+    pub fn lit(&self) -> Option<&Arc<[bool]>> {
+        self.lit.as_ref()
+    }
+
+    /// The highlight's mask over `source`.
+    fn mask_of(&self, source: &SceneSource) -> Option<Arc<[bool]>> {
+        self.highlight.as_ref().map(|h| h.mask(&source.city).into())
     }
 
     /// Sets the sequential lens ramp of later lens sets: the theme changed
@@ -996,6 +1029,7 @@ impl SceneWorker {
                 strips,
             } => self.floors(offset, words, &strips, emit),
             SceneMsg::Tick => self.tick(now_ms, emit),
+            SceneMsg::Highlight(set) => self.set_highlight(set, now_ms, emit),
         }
     }
 
@@ -1276,12 +1310,13 @@ impl SceneWorker {
             self.plan = Some(LensPlan::new(&input, &data));
         }
         let plan = self.plan.as_ref().expect("plan");
-        match rebuild_lens_set(
+        match rebuild_lens_set_lit(
             reuse,
             &input,
             plan,
             &data,
             &lens.values(),
+            self.lit.as_deref(),
             self.config.ramps,
         ) {
             Ok(set) => Some(Arc::new(set)),
@@ -1301,6 +1336,7 @@ impl SceneWorker {
     ) {
         let input = source.input();
         let ground = SceneData::ground(&input, self.config.leaf_cells);
+        self.lit = self.mask_of(&source);
         self.source = Some(source.clone());
         self.data = Some(Arc::new(ground));
         self.plan = None;
@@ -1377,6 +1413,31 @@ impl SceneWorker {
         diffs.push(SceneDiff::Stage(SceneStage::Measured));
         let b = self.batch(diffs);
         emit(b);
+    }
+
+    /// Keeps `set` and blends the shown lens to it (#348). Before the
+    /// measured stage, or with no lens, it is only kept for the next one.
+    fn set_highlight(
+        &mut self,
+        set: Option<HighlightSet>,
+        now_ms: u64,
+        emit: &mut dyn FnMut(DiffBatch),
+    ) {
+        if set == self.highlight {
+            return;
+        }
+        self.highlight = set;
+        self.lit = self.source.as_ref().and_then(|s| self.mask_of(s));
+        if self.stage != Some(SceneStage::Measured) {
+            return;
+        }
+        // A switch waiting for a blend takes the new set when it runs.
+        if self.pending.is_some() {
+            return;
+        }
+        if let Some(lens) = self.lens.clone() {
+            self.switch(lens, now_ms, emit);
+        }
     }
 
     fn switch(&mut self, lens: LensInput, now_ms: u64, emit: &mut dyn FnMut(DiffBatch)) {
@@ -1522,6 +1583,23 @@ impl SceneWorker {
             .filter(|&f| (f as usize) < n)
             .collect();
         keys_of_list(&source.city, &grid, &pulsing, &mut encode);
+        // The highlight's mask over the new files, and the new files whose
+        // membership changed (or that are new): their chunks' lens values
+        // are built again.
+        let old_lit = self.lit.take();
+        self.lit = self.mask_of(&source);
+        let lit_changed: Vec<u32> = match (&old_lit, &self.lit) {
+            (Some(a), Some(b)) => b
+                .iter()
+                .enumerate()
+                .filter(|&(j, &now)| {
+                    let i = follow.map.as_ref().map_or(j as u32, |m| m[j]);
+                    i == FREE || a.get(i as usize).is_none_or(|&was| was != now)
+                })
+                .map(|(j, _)| j as u32)
+                .collect(),
+            _ => Vec::new(),
+        };
         self.source = Some(source);
         self.strips.clear();
 
@@ -1558,6 +1636,7 @@ impl SceneWorker {
             let mask = lens_changes(old, l, n, follow.map.as_deref())?;
             let mut keys: BTreeSet<u32> = dirty.iter().copied().collect();
             keys_of_list(&src.city, &grid, &mask, &mut keys);
+            keys_of_list(&src.city, &grid, &lit_changed, &mut keys);
             let held = shown_set.as_ref().map(|s| s.percentiles()).filter(|&p| {
                 (ghosts_same && percentiles_hold(old, l, &mask, &src.files, p))
                     || l.height.len() == n
