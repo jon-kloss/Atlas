@@ -675,6 +675,7 @@ fn same_input_same_bytes() {
             assert_eq!(bytes, y.to_bytes());
             assert_eq!(x.stats, y.stats);
             assert_eq!(bytes.len(), x.ribbons.len() * RIBBON_BYTES);
+            assert_eq!(RIBBON_BYTES, 84);
             assert_eq!(x.ribbons.len(), MAX_RIBBONS, "{grain:?}");
             hashes.push(fnv(&bytes));
         }

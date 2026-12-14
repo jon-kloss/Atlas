@@ -284,7 +284,7 @@ pub const RIBBON_RECORD_VERSION: u32 = 1;
 pub const RIBBON_BYTES: usize = 4 + 4 + 16 + 8 * MAX_CONTROLS + 4 + 4 + 4;
 
 impl RibbonSet {
-    /// The ribbons as little-endian bytes, [`RIBBON_BYTES`] (88) each, in
+    /// The ribbons as little-endian bytes, [`RIBBON_BYTES`] (84) each, in
     /// [`Ribbon`] field order:
     ///
     /// | offset | bytes | field |
@@ -520,6 +520,13 @@ impl RibbonTable {
     /// Replace one source's edges: `old` are the edges the table was built
     /// or last patched with for the sources being changed, `new` their
     /// replacements. Checked first: on an error nothing has changed.
+    ///
+    /// The table keeps counts per module pair, not per file, so the check
+    /// catches only an `old` list that would take a row or a total below
+    /// zero. An old edge the table never held, on a row whose count is
+    /// large enough, is not caught and leaves the table off a fresh build:
+    /// callers must pass the edges they built or last patched with
+    /// ([`graph::apply_delta`] reads them from the graph before it changes).
     pub fn apply(
         &mut self,
         city: &City,
@@ -567,8 +574,19 @@ impl RibbonTable {
         ];
         for i in 0..4 {
             if i128::from(totals[i]) + stats[i] < 0 {
+                // Name an old edge of the total that went below zero.
+                let of_total = |e: &&RibbonEdge| {
+                    let at = match self.place(city, e) {
+                        Some(Place::Row(_)) => 0,
+                        Some(Place::Inside) => 1,
+                        Some(Place::Unplaced) | None => 2,
+                        Some(Place::SelfEdge) => 3,
+                    };
+                    at == i
+                };
                 let e = old
-                    .first()
+                    .iter()
+                    .find(of_total)
                     .copied()
                     .expect("a negative total comes from an old edge");
                 return Err(RibbonError::NotInTable(e));

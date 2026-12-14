@@ -99,13 +99,20 @@ fn main() {
     while let Some(a) = args.next() {
         match a.as_str() {
             "--store" => store_path = args.next().map(PathBuf::from),
-            "--synthetic" => synth = args.next().and_then(|v| v.parse::<usize>().ok()),
-            "--synth-graph" => synth_graph = args.next().and_then(|v| v.parse::<u32>().ok()),
+            "--synthetic" => synth = Some(number(args.next(), USAGE)),
+            "--synth-graph" => synth_graph = Some(number(args.next(), USAGE)),
             _ => {
                 eprintln!("{USAGE}");
                 std::process::exit(2);
             }
         }
+    }
+    let sources = usize::from(store_path.is_some())
+        + usize::from(synth.is_some())
+        + usize::from(synth_graph.is_some());
+    if sources != 1 {
+        eprintln!("{USAGE}");
+        std::process::exit(2);
     }
     let t = Instant::now();
     let store = match (&store_path, synth, synth_graph) {
@@ -277,6 +284,17 @@ fn ribbons(graph: &Graph, out: &OwnedSceneInput) {
                 set.ribbons.len(),
                 cross as f64 * 100.0 / set.ribbons.len().max(1) as f64
             );
+        }
+    }
+}
+
+/// A number argument, or the usage message and exit 2.
+fn number<T: std::str::FromStr>(v: Option<String>, usage: &str) -> T {
+    match v.and_then(|v| v.parse().ok()) {
+        Some(n) => n,
+        None => {
+            eprintln!("{usage}");
+            std::process::exit(2);
         }
     }
 }
