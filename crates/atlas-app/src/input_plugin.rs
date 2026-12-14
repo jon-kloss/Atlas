@@ -145,7 +145,9 @@ fn map_input(
 }
 
 /// A tao wheel delta: positive `x` scrolls right and positive `y` scrolls
-/// up (away from the user), as the tao docs give it.
+/// up (away from the user), as the tao docs give it, except that tao 0.38's
+/// GTK backend negates GDK's `x` too, so on Linux positive `x` scrolls left
+/// ([`wheel_input`] turns it back).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Wheel {
     /// `LineDelta`: a mouse wheel on macOS; every wheel on Windows and
@@ -170,23 +172,30 @@ pub enum WheelClass {
     Pan,
 }
 
+/// The least whole number of lines a Windows or Linux `LineDelta` needs
+/// to read as a mouse notch ([`classify_wheel_on`]).
+pub const NOTCH_MIN_LINES: f64 = 1.5;
+
 /// [`WheelClass`] of `delta` on the system `os` (`std::env::consts::OS`).
 ///
 /// From tao 0.38's source: macOS sends `PixelDelta` when the event has
 /// precise deltas (trackpad, Magic Mouse) and `LineDelta` otherwise (a
 /// wheel mouse). Windows sends only `LineDelta`, the wheel units over 120
 /// times the system's lines per notch: a notch is a whole number of lines
-/// on one axis, a precision touchpad's deltas are mostly fractions. A
-/// touchpad delta that lands on a whole line reads as one notch, as a
-/// large whole pixel delta does in the page; a high-resolution mouse
-/// wheel's fractions read as a pan there too.
+/// on one axis, a precision touchpad's deltas are mostly fractions. Like
+/// the page's `MOUSE_NOTCH_PX` (50 px, half a 100 px notch), a whole delta
+/// counts as a notch only from [`NOTCH_MIN_LINES`] (half of Windows'
+/// default 3 lines): a touchpad delta of 40 wheel units (1 line) pans,
+/// one of 80 or more that lands on a whole line still zooms one step, and
+/// with the system set to 1 line per notch a mouse wheel pans. A
+/// high-resolution wheel's fractions pan, as in the page.
 #[must_use]
 pub fn classify_wheel_on(os: &str, delta: Wheel, ctrl: bool) -> WheelClass {
     let notch = match delta {
         Wheel::Pixels(..) => false,
         Wheel::Lines(..) if os == "macos" => true,
         Wheel::Lines(x, y) => {
-            let whole = |v: f64| v != 0.0 && v.fract() == 0.0;
+            let whole = |v: f64| v.abs() >= NOTCH_MIN_LINES && v.fract() == 0.0;
             (x == 0.0 && whole(y)) || (y == 0.0 && whole(x))
         }
     };
@@ -218,6 +227,8 @@ pub fn wheel_input(
             if class == WheelClass::Zoom {
                 return (y != 0.0 && y.is_finite()).then_some(MapInput::WheelLines(y));
             }
+            // GTK's x comes negated (see [`Wheel`]).
+            let x = if os == "linux" { -x } else { x };
             (x * PIXELS_PER_LINE, -y * PIXELS_PER_LINE)
         }
         Wheel::Pixels(x, y) => (x, -y),
@@ -456,10 +467,14 @@ mod tests {
             ("windows", Wheel::Lines(0.0, -6.0), true, Zoom),
             ("windows", Wheel::Lines(3.0, 0.0), false, Zoom),
             ("windows", Wheel::Lines(0.0, 0.25), false, Pan),
+            // A touchpad's 40 units are one whole line: still a pan.
+            ("windows", Wheel::Lines(0.0, 1.0), false, Pan),
+            ("windows", Wheel::Lines(0.0, -1.0), true, Pinch),
+            ("windows", Wheel::Lines(0.0, 2.0), false, Zoom),
             ("windows", Wheel::Lines(-0.475, 0.0), false, Pan),
             ("windows", Wheel::Lines(0.0, -0.1), true, Pinch),
             ("linux", Wheel::Lines(0.5, 0.25), false, Pan),
-            ("linux", Wheel::Lines(0.0, -1.0), false, Zoom),
+            ("linux", Wheel::Lines(0.0, -3.0), false, Zoom),
         ];
         for (os, delta, ctrl, class) in cases {
             assert_eq!(
@@ -555,6 +570,34 @@ mod tests {
                 dy: 0.5 * PIXELS_PER_LINE,
                 at: AT
             })
+        );
+    }
+
+    #[test]
+    fn linux_horizontal_scroll_pans_the_same_way_as_elsewhere() {
+        let none = ModifiersState::empty();
+        // Scroll right: tao gives +x on Windows and -x on Linux (GTK).
+        let right = Some(MapInput::PanPixels {
+            dx: -0.5 * PIXELS_PER_LINE,
+            dy: 0.0,
+            at: AT,
+        });
+        assert_eq!(
+            wheel_input("windows", Wheel::Lines(0.5, 0.0), none, Some(AT)),
+            right
+        );
+        assert_eq!(
+            wheel_input("linux", Wheel::Lines(-0.5, 0.0), none, Some(AT)),
+            right
+        );
+        assert_eq!(
+            wheel_input(
+                "linux",
+                Wheel::Lines(-0.5, 0.0),
+                ModifiersState::SHIFT,
+                Some(AT)
+            ),
+            Some(MapInput::TiltPixels(0.5 * PIXELS_PER_LINE))
         );
     }
 
