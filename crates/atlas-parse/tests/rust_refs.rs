@@ -626,6 +626,7 @@ fn f() {
         type Op = Thing<u8>;
         Op::start();
         Op::<u8>::start();
+        Op::start::<u8>();
     }
     Op::start();
     Top::new();
@@ -637,6 +638,14 @@ mod m {
         Top::new();
     }
 }
+struct Item;
+impl Iterator for X {
+    type Item = u32;
+    fn next(&mut self) -> Option<u32> {
+        Item::new();
+        None
+    }
+}
 ";
     let fp = extract(src, true);
     let uses: Vec<(String, u32)> = fp
@@ -644,17 +653,19 @@ mod m {
         .refs
         .iter()
         .filter(|r| r.kind == RefKind::TypeUse && r.qualifier.is_empty())
-        .filter(|r| matches!(r.name.as_str(), "Op" | "Top" | "Thing" | "io") && r.line > 4)
+        .filter(|r| matches!(r.name.as_str(), "Op" | "Top" | "Thing" | "io" | "Item") && r.line > 4)
         .map(|r| (r.name.clone(), r.line))
         .collect();
-    // Line 7 is outside the block that declares `Op`; `mod m` (line 15) is
-    // another module, which does not see the file's `Top`.
+    // Line 9 is outside the block that declares `Op`; `mod m` (line 16) is
+    // another module, which does not see the file's `Top`; an associated
+    // type (`Item`, line 24) is not named by a bare `Item::`.
     assert_eq!(
         uses,
         vec![
             ("Op".to_owned(), 5),
             ("Op".to_owned(), 6),
-            ("Top".to_owned(), 9),
+            ("Op".to_owned(), 7),
+            ("Top".to_owned(), 10),
         ]
     );
 }

@@ -542,6 +542,17 @@ impl Prepared for RustPrepared<'_> {
         if !is_path(q) || q == "Self" || (q == "self" && Self::in_impl(file, r.scope)) {
             return Resolution::None;
         }
+        // `Trait::m(x)` with a trait declared in a function body, which the
+        // module tree does not hold; it shadows any outer item of that name.
+        if r.kind == RefKind::Call
+            && !q.contains("::")
+            && let Some(t) = self.local_trait(file, idx, r.scope, q)
+        {
+            let own = self.own_methods(t, &r.name);
+            if let [method] = own.as_slice() {
+                return self.through_trait(t, *method);
+            }
+        }
         let segs: Vec<String> = q.split("::").map(str::to_owned).collect();
         let qdefs = self.tree.path_from(self.repo, m, &segs, scope, &mut stack);
         if r.kind == RefKind::Inherit
@@ -572,17 +583,6 @@ impl Prepared for RustPrepared<'_> {
             qdefs
         };
         if qdefs.is_empty() {
-            // `Trait::m(x)` with a trait declared in a function body, which
-            // the module tree does not hold.
-            if r.kind == RefKind::Call
-                && let [one] = segs.as_slice()
-                && let Some(t) = self.local_trait(file, idx, r.scope, one)
-            {
-                let own = self.own_methods(t, &r.name);
-                if let [method] = own.as_slice() {
-                    return self.through_trait(t, *method);
-                }
-            }
             return if is_prelude(&segs[0]) {
                 Resolution::Outside
             } else {
@@ -645,8 +645,9 @@ impl RustPrepared<'_> {
     /// Possible the same-named method of each implementation, as for a
     /// call on a value of the trait's type (SDD 18.3): the types the type
     /// graph says implement it or a subtrait, and the `impl Trait for X`
-    /// blocks beside the trait (same file and enclosing items), whatever
-    /// `X` is (a type from outside the workspace has no symbol).
+    /// blocks beside the trait (same file and enclosing items, the trait
+    /// written by its bare name), whatever `X` is (a type from outside the
+    /// workspace has no symbol).
     fn through_trait(&self, t: SymRef, method: SymRef) -> Resolution {
         let name = self.repo.symbol(method).name.as_str();
         let mut impls = Vec::new();
@@ -678,7 +679,7 @@ impl RustPrepared<'_> {
             let n = segs.len();
             if n >= 2
                 && &segs[..n - 2] == prefix
-                && impl_trait_name(segs[n - 2]) == Some(tr.name.as_str())
+                && impl_trait_path(segs[n - 2]) == Some(tr.name.as_str())
             {
                 impls.push(SymRef {
                     file: t.file,
@@ -811,6 +812,14 @@ fn impl_trait_name(seg: &str) -> Option<&str> {
     Some(tr.rsplit("::").next().unwrap_or(tr))
 }
 
+/// The trait path as written in an `impl` scope name, without generics:
+/// `a::Area` for `<Circle as a::Area<T>>`.
+fn impl_trait_path(seg: &str) -> Option<&str> {
+    let inner = seg.strip_prefix('<')?.strip_suffix('>')?;
+    let (_, tr) = inner.split_once(" as ")?;
+    Some(tr.split('<').next()?.trim())
+}
+
 impl RustPrepared<'_> {
     /// `Imports` edges for the defs of one `use` leaf or glob.
     fn edges(&self, defs: &[Def], line: u32, glob: bool, out: &mut Bindings) {
@@ -856,6 +865,8 @@ mod tests {
         assert_eq!(impl_trait_name("<Circle as Area>"), Some("Area"));
         assert_eq!(impl_trait_name("<Circle as a::Area<T>>"), Some("Area"));
         assert_eq!(impl_trait_name("Circle"), None);
+        assert_eq!(impl_trait_path("<Circle as a::Area<T>>"), Some("a::Area"));
+        assert_eq!(impl_trait_path("<Circle as Area>"), Some("Area"));
     }
 
     #[test]

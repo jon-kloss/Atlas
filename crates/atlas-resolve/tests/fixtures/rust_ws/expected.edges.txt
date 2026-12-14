@@ -6,29 +6,41 @@ Calls Likely core-lib/src/receivers.rs#shadowed -> core-lib/src/receivers.rs#Squ
 Calls Likely core-lib/src/receivers.rs#shadowed -> core-lib/src/shapes/circle.rs#Circle::radius x1
 Calls Likely core-lib/src/receivers.rs#unknown_type -> core-lib/src/receivers.rs#Square::side x1
 Calls Possible core-lib/src/chains.rs#Args::untyped_receiver -> core-lib/src/chains.rs#Args::jobs x1
+Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/local_items.rs#shadowed::<Rename as crate::shapes::Area>::area x1
 Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/receivers.rs#<Square as Area>::area x1
 Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/receivers.rs#<Tri as Area>::area x1
 Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/shapes/circle.rs#<Circle as Area>::area x1
 Calls Possible core-lib/src/local_items.rs#local_alias -> core-lib/src/local_items.rs#Op::start x1
 Calls Possible core-lib/src/local_items.rs#local_alias -> core-lib/src/made.rs#Made::start x1
 Calls Possible core-lib/src/local_items.rs#local_trait -> core-lib/src/local_items.rs#local_trait::<u8 as Probe>::probe x1
+Calls Possible core-lib/src/local_items.rs#qualified_trait_call -> core-lib/src/local_items.rs#shadowed::<Rename as crate::shapes::Area>::area x1
 Calls Possible core-lib/src/local_items.rs#qualified_trait_call -> core-lib/src/receivers.rs#<Square as Area>::area x1
 Calls Possible core-lib/src/local_items.rs#qualified_trait_call -> core-lib/src/receivers.rs#<Tri as Area>::area x1
 Calls Possible core-lib/src/local_items.rs#qualified_trait_call -> core-lib/src/shapes/circle.rs#<Circle as Area>::area x1
+Calls Possible core-lib/src/local_items.rs#shadowed -> core-lib/src/local_items.rs#shadowed::<u16 as Area>::area x1
+Calls Possible core-lib/src/receivers.rs#Holder::through_trait_field -> core-lib/src/local_items.rs#shadowed::<Rename as crate::shapes::Area>::area x1
 Calls Possible core-lib/src/receivers.rs#Holder::through_trait_field -> core-lib/src/receivers.rs#<Square as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#Holder::through_trait_field -> core-lib/src/receivers.rs#<Tri as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#Holder::through_trait_field -> core-lib/src/shapes/circle.rs#<Circle as Area>::area x1
+Calls Possible core-lib/src/receivers.rs#inner_block -> core-lib/src/local_items.rs#shadowed::<Rename as crate::shapes::Area>::area x1
+Calls Possible core-lib/src/receivers.rs#inner_block -> core-lib/src/local_items.rs#shadowed::<u16 as Area>::area x1
+Calls Possible core-lib/src/receivers.rs#inner_block -> core-lib/src/local_items.rs#shadowed::Area::area x1
 Calls Possible core-lib/src/receivers.rs#inner_block -> core-lib/src/receivers.rs#<Square as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#inner_block -> core-lib/src/receivers.rs#<Tri as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#inner_block -> core-lib/src/receivers.rs#Tri::area x1
 Calls Possible core-lib/src/receivers.rs#inner_block -> core-lib/src/shapes/circle.rs#<Circle as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#inner_block -> core-lib/src/shapes/mod.rs#Area::area x1
+Calls Possible core-lib/src/receivers.rs#through_bound -> core-lib/src/local_items.rs#shadowed::<Rename as crate::shapes::Area>::area x1
 Calls Possible core-lib/src/receivers.rs#through_bound -> core-lib/src/receivers.rs#<Square as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#through_bound -> core-lib/src/receivers.rs#<Tri as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#through_bound -> core-lib/src/shapes/circle.rs#<Circle as Area>::area x1
+Calls Possible core-lib/src/receivers.rs#through_trait -> core-lib/src/local_items.rs#shadowed::<Rename as crate::shapes::Area>::area x1
 Calls Possible core-lib/src/receivers.rs#through_trait -> core-lib/src/receivers.rs#<Square as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#through_trait -> core-lib/src/receivers.rs#<Tri as Area>::area x1
 Calls Possible core-lib/src/receivers.rs#through_trait -> core-lib/src/shapes/circle.rs#<Circle as Area>::area x1
+Calls Possible core-lib/src/shapes/mod.rs#Shape::size -> core-lib/src/local_items.rs#shadowed::<Rename as crate::shapes::Area>::area x1
+Calls Possible core-lib/src/shapes/mod.rs#Shape::size -> core-lib/src/local_items.rs#shadowed::<u16 as Area>::area x1
+Calls Possible core-lib/src/shapes/mod.rs#Shape::size -> core-lib/src/local_items.rs#shadowed::Area::area x1
 Calls Possible core-lib/src/shapes/mod.rs#Shape::size -> core-lib/src/receivers.rs#<Square as Area>::area x1
 Calls Possible core-lib/src/shapes/mod.rs#Shape::size -> core-lib/src/receivers.rs#<Tri as Area>::area x1
 Calls Possible core-lib/src/shapes/mod.rs#Shape::size -> core-lib/src/receivers.rs#Tri::area x1
@@ -81,6 +93,7 @@ Calls Resolved core-lib/src/lib.rs#version -> core-lib/src/util.rs#helper x1
 Calls Resolved core-lib/src/local_items.rs#Op::start -> core-lib/src/local_items.rs#Op x1
 Calls Resolved core-lib/src/local_items.rs#local_trait -> core-lib/src/local_items.rs#local_trait::Probe::probe x1
 Calls Resolved core-lib/src/local_items.rs#qualified_trait_call -> core-lib/src/shapes/mod.rs#Area::area x1
+Calls Resolved core-lib/src/local_items.rs#shadowed -> core-lib/src/local_items.rs#shadowed::Area::area x1
 Calls Resolved core-lib/src/made.rs#Made::twice -> core-lib/src/made.rs#Made::start x1
 Calls Resolved core-lib/src/made.rs#make -> core-lib/src/made.rs#Made::new x1
 Calls Resolved core-lib/src/made.rs#make -> core-lib/src/made/unix.rs#from_file x1
@@ -153,6 +166,7 @@ Imports Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/circle.rs x2
 Imports Resolved core-lib/src/util.rs -> core-lib/src/util/inner.rs x2
 Imports Resolved tools/src/main.rs -> tools/src/cmd.rs x1
 Inherits Likely core-lib/src/local_items.rs#local_trait -> core-lib/src/local_items.rs#local_trait::Probe x1
+Inherits Resolved core-lib/src/local_items.rs#shadowed -> core-lib/src/shapes/mod.rs#Area x2
 Inherits Resolved core-lib/src/receivers.rs -> core-lib/src/receivers.rs#Named x1
 Inherits Resolved core-lib/src/receivers.rs -> core-lib/src/shapes/mod.rs#Area x2
 Inherits Resolved core-lib/src/shapes/circle.rs -> core-lib/src/shapes/mod.rs#Area x1
@@ -176,6 +190,7 @@ UsesType Resolved core-lib/src/local_items.rs#local_alias -> core-lib/src/local_
 UsesType Resolved core-lib/src/local_items.rs#local_alias::RenameOp -> core-lib/src/local_items.rs#Op x1
 UsesType Resolved core-lib/src/local_items.rs#local_alias::RenameOp -> core-lib/src/local_items.rs#Rename x1
 UsesType Resolved core-lib/src/local_items.rs#qualified_trait_call -> core-lib/src/receivers.rs#Square x1
+UsesType Resolved core-lib/src/local_items.rs#shadowed -> core-lib/src/local_items.rs#Rename x1
 UsesType Resolved core-lib/src/made_outside.rs -> core-lib/src/shapes/circle.rs#Circle x1
 UsesType Resolved core-lib/src/receivers.rs -> core-lib/src/receivers.rs#Holder x1
 UsesType Resolved core-lib/src/receivers.rs -> core-lib/src/receivers.rs#Square x2
@@ -203,7 +218,7 @@ UsesType Resolved core-lib/src/shapes/circle.rs#Circle::new -> core-lib/src/shap
 UsesType Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/mod.rs#Shape x1
 UsesType Resolved core-lib/src/shapes/mod.rs#Shape -> core-lib/src/shapes/circle.rs#Circle x1
 
-refs rust call: seen=103 resolved=84 likely=7 possible=4 unresolved=4 capped=0 outside=4 self=0
-refs rust typeuse: seen=65 resolved=50 likely=0 possible=0 unresolved=4 capped=0 outside=11 self=0
-refs rust inherit: seen=5 resolved=4 likely=1 possible=0 unresolved=0 capped=0 outside=0 self=0
+refs rust call: seen=104 resolved=85 likely=7 possible=4 unresolved=4 capped=0 outside=4 self=0
+refs rust typeuse: seen=66 resolved=51 likely=0 possible=0 unresolved=4 capped=0 outside=11 self=0
+refs rust inherit: seen=7 resolved=6 likely=1 possible=0 unresolved=0 capped=0 outside=0 self=0
 imports rust: seen=43 edges=37 outside=2 unresolved=2

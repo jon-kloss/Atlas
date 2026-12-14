@@ -39,5 +39,28 @@ pub fn local_trait() -> u32 {
 /// A workspace trait called as `Trait::m(x)`: the trait's method, and each
 /// implementation at Possible.
 pub fn qualified_trait_call(s: &Square) -> f64 {
-    Area::area(s)
+    Area::area(&2u16)
+}
+
+/// A trait declared in the body shadows the imported `Area`; an `impl`
+/// beside it that names another `Area` by path is not one of its
+/// implementations.
+pub fn shadowed() -> f64 {
+    trait Area {
+        fn area(&self) -> f64;
+    }
+
+    impl Area for u16 {
+        fn area(&self) -> f64 {
+            2.0
+        }
+    }
+
+    impl crate::shapes::Area for Rename {
+        fn area(&self) -> f64 {
+            0.0
+        }
+    }
+
+    Area::area(&2u16)
 }

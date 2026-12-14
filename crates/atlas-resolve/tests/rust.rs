@@ -644,3 +644,30 @@ fn local_items_and_trait_paths() {
         None
     );
 }
+
+/// Bug #414 review: a trait declared in the body shadows an imported one,
+/// and an `impl` that names another trait by path is not its
+/// implementation.
+#[test]
+fn local_trait_shadows_and_paths() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let out = resolve_all(&repo, &l.registry(), 1);
+    let f = "core-lib/src/local_items.rs";
+    let e = |to: &str| edge(&repo, &out, &format!("{f}#shadowed"), to, EdgeKind::Calls);
+    assert_eq!(
+        e(&format!("{f}#shadowed::Area::area")),
+        Some(Confidence::Resolved)
+    );
+    assert_eq!(
+        e(&format!("{f}#shadowed::<u16 as Area>::area")),
+        Some(Confidence::Possible)
+    );
+    assert_eq!(e("core-lib/src/shapes/mod.rs#Area::area"), None);
+    assert_eq!(
+        e(&format!(
+            "{f}#shadowed::<Rename as crate::shapes::Area>::area"
+        )),
+        None
+    );
+}

@@ -287,9 +287,14 @@ pub(super) fn generics(n: Node<'_>, src: &[u8]) -> Generics {
                 g.owners.push((owner.start_byte(), owner.end_byte(), names));
             }
         }
+        // Not an associated type of an `impl` (only `Self::Item` names it).
         if c.node().kind() == "type_item"
             && let (Some(name), Some(holder)) =
                 (c.node().child_by_field_name("name"), c.node().parent())
+            && !(holder.kind() == "declaration_list"
+                && holder
+                    .parent()
+                    .is_some_and(|p| matches!(p.kind(), "impl_item" | "trait_item")))
         {
             g.aliases
                 .push((text(name, src), holder.start_byte(), holder.end_byte()));
