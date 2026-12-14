@@ -26,7 +26,10 @@ use std::sync::Arc;
 
 use atlas_core::{FileKind, MetricKey, NodeId, NodeKind, Result};
 use atlas_graph::{Graph, Store};
-use atlas_index::{GraphChange, IndexEvent, IndexSession, Moved, SessionOptions, StopTimes};
+use atlas_index::measure::MeasureSummary;
+use atlas_index::{
+    GraphChange, IndexEvent, IndexSession, LinkListener, Moved, SessionOptions, StopTimes,
+};
 use atlas_layout::model::{ContainerIn, Measure};
 use atlas_layout::{Change, LiveLayout};
 
@@ -41,6 +44,15 @@ pub const LIVE_OFF_NOTICE: &str =
 /// Where events of a live index go: any thread.
 pub type LiveEvents = Box<dyn Fn(IndexEvent) + Send + Sync>;
 
+/// Where a live index with links says which files' connections changed
+/// (#422): after each link update and each step of its background pass, on
+/// the thread that ran it.
+pub type LiveLinks = LinkListener;
+
+/// What a background measure run tells: its summary, `None` when the
+/// measures were current already.
+pub type MeasureDone = Box<dyn FnOnce(Result<Option<MeasureSummary>>) + Send>;
+
 /// An index that follows the files on disk: the real one is
 /// [`IndexSession`]; tests use a fake.
 pub trait LiveIndex: Send {
@@ -53,19 +65,31 @@ pub trait LiveIndex: Send {
     /// Stops watching and releases the index. Returns how long each part
     /// took.
     fn shutdown(self: Box<Self>) -> StopTimes;
+    /// Measures again in the background when the stored measures are stale
+    /// (#422); `done` is called once, from any thread. An index without
+    /// links has nothing to measure.
+    fn measure(&self, done: MeasureDone) {
+        done(Ok(None));
+    }
 }
 
 /// Starts a [`LiveIndex`] for a repository whose index is current.
 pub trait LiveStarter: Send + Sync + 'static {
     /// Opens the live index of the canonical `root`, its index in the
     /// cache folder under `cache_root`. Blocks while it catches up with the
-    /// disk; `events` gets its events from then on, from any thread.
+    /// disk; `events` gets its events from then on, from any thread, and
+    /// `links` hears of connection changes when the index keeps them.
     fn start(
         &self,
         root: &Path,
         cache_root: &Path,
         events: LiveEvents,
+        links: LiveLinks,
     ) -> Result<Box<dyn LiveIndex>>;
+    /// Whether the indexes it starts find and keep connections (#422).
+    fn links(&self) -> bool {
+        false
+    }
 }
 
 impl LiveIndex for IndexSession {
@@ -80,13 +104,29 @@ impl LiveIndex for IndexSession {
     fn shutdown(self: Box<Self>) -> StopTimes {
         IndexSession::shutdown(*self)
     }
+
+    fn measure(&self, done: MeasureDone) {
+        self.measure_in_background(done);
+    }
 }
 
 /// The real live index: `IndexSession` with its file watcher.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct Watching {
     /// Parse workers; 0 is the core count minus one (SDD 18.6).
     pub threads: usize,
+    /// Keep connections current and hold them in the graph (#422). On by
+    /// default.
+    pub links: bool,
+}
+
+impl Default for Watching {
+    fn default() -> Self {
+        Watching {
+            threads: 0,
+            links: true,
+        }
+    }
 }
 
 impl LiveStarter for Watching {
@@ -95,11 +135,18 @@ impl LiveStarter for Watching {
         root: &Path,
         cache_root: &Path,
         events: LiveEvents,
+        links: LiveLinks,
     ) -> Result<Box<dyn LiveIndex>> {
         let mut opts = SessionOptions::new(root);
         opts.threads = self.threads;
         opts.cache_root = Some(cache_root.to_path_buf());
+        opts.links = self.links;
+        opts.on_links = self.links.then_some(links);
         Ok(Box::new(IndexSession::open(&opts, events)?))
+    }
+
+    fn links(&self) -> bool {
+        self.links
     }
 }
 
@@ -109,7 +156,7 @@ impl LiveStarter for Watching {
 pub struct NoLive;
 
 impl LiveStarter for NoLive {
-    fn start(&self, _: &Path, _: &Path, _: LiveEvents) -> Result<Box<dyn LiveIndex>> {
+    fn start(&self, _: &Path, _: &Path, _: LiveEvents, _: LiveLinks) -> Result<Box<dyn LiveIndex>> {
         Err(atlas_core::AtlasError::Invalid(
             "live updates are not enabled".into(),
         ))

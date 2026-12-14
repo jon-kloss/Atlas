@@ -53,6 +53,8 @@ export type {
   LegendEntry,
   LensValue,
   LineEnding,
+  Links,
+  LinksPhase,
   LiveUpdates,
   Location,
   MapInsets,

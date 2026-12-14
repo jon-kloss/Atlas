@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use atlas_core::{AtlasError, NodeFlags, NodeKind};
 use atlas_graph::session::{BUILDING_FILE, IndexState as StoreState, Role, Session};
 use atlas_graph::{Graph, Load, Store};
-use atlas_index::{GraphChange, IndexEvent, IndexSummary, StopTimes, is_cancelled};
+use atlas_index::measure::MeasureSummary;
+use atlas_index::{GraphChange, IndexEvent, IndexSummary, LinkChange, StopTimes, is_cancelled};
 use atlas_layout::model::{ContainerIn, Layout};
 use atlas_layout::{BatchReport, LiveLayout};
 use atlas_scene::from_graph::{OwnedSceneInput, lens_values, load_symbols, scene_input};
@@ -23,13 +24,23 @@ use super::nodes::RepoNodes;
 use super::pipeline::Pipeline;
 use super::place::{self, Placed};
 use super::progress::Progress;
-use super::{LiveChange, LiveStatus, OpenMode, OpenTiming, RepoUpdate, Waker, scene_lens};
+use super::{
+    LinksUpdate, LiveChange, LiveStatus, OpenMode, OpenTiming, RepoUpdate, Waker, scene_lens,
+};
 
 /// The longest the driver sleeps without looking at the stop flag.
 const POLL: Duration = Duration::from_millis(50);
 
 /// The log file in the repository's cache folder.
 pub const LOG_FILE: &str = "index.log";
+
+/// Link updates must have been quiet this long before the measures are
+/// computed again (#422, open point A of the M2 interface plan).
+pub const MEASURE_QUIET: Duration = Duration::from_secs(2);
+
+/// Measure runs tried in a row before the measures stay stale until the
+/// next change of the connections.
+const MEASURE_TRIES: u32 = 3;
 
 /// A close that takes at least this long writes where its time went to
 /// the log (#270).
@@ -51,6 +62,10 @@ pub(super) enum Msg {
     Live(u64, IndexEvent),
     /// The live index `epoch` opened, or could not.
     LiveOpened(u64, atlas_core::Result<Box<dyn LiveIndex>>),
+    /// Connections of the live index `epoch` changed (#422).
+    Links(u64, LinkChange),
+    /// A measure run of the live index `epoch` ended (#422).
+    Measured(u64, atlas_core::Result<Option<MeasureSummary>>),
 }
 
 /// The cancel flag of the run in progress, shared with the handle so that
@@ -154,6 +169,14 @@ struct State {
     /// Times the rules for change could not follow a change and the city
     /// was placed again from the lock (never silent: logged and published).
     replaced: u32,
+    /// The connections as last published (#422).
+    links: LinksUpdate,
+    /// When to measure again, once link updates are quiet.
+    measure_due: Option<Instant>,
+    /// A measure run of the live index is under way.
+    measuring: bool,
+    /// Measure runs that failed in a row.
+    measure_failures: u32,
     /// The highlight set asked for and last published (#348).
     highlight: super::highlight::HighlightState,
 }
@@ -192,6 +215,15 @@ impl Driver {
             last_floors: None,
             lock_due: false,
             replaced: 0,
+            links: LinksUpdate {
+                phase: atlas_api::LinksPhase::Off,
+                measures_current: false,
+                files: None,
+                edges: 0,
+            },
+            measure_due: None,
+            measuring: false,
+            measure_failures: 0,
             highlight: super::highlight::HighlightState::default(),
             d: self,
         };
@@ -321,7 +353,16 @@ impl State {
         if let Some(d) = self.scene.next_deadline() {
             t = t.min((d as f64 - now).max(0.0));
         }
-        Duration::from_secs_f64(t / 1e3)
+        let mut wait = Duration::from_secs_f64(t / 1e3);
+        // A measure that waits for the background pass or for a run in
+        // progress is looked at again when their messages come.
+        if let Some(due) = self.measure_due
+            && !self.measuring
+            && !self.links_busy()
+        {
+            wait = wait.min(due.saturating_duration_since(Instant::now()));
+        }
+        wait
     }
 
     fn main(&mut self) {
@@ -337,6 +378,8 @@ impl State {
         let branch = info.and_then(|i| i.branch);
         self.emit(RepoUpdate::Branch(branch));
         self.emit(RepoUpdate::Git(git));
+        // A repository opened before this one: its connections are gone.
+        self.publish_links(atlas_api::LinksPhase::Off, None);
         self.start();
         self.flush();
         'run: while !self.stopping() {
@@ -365,6 +408,7 @@ impl State {
                 }
             }
             self.live_run();
+            self.maybe_measure();
             self.refresh_highlight();
             if self
                 .scene
@@ -449,6 +493,8 @@ impl State {
             Msg::Done(id, store, r) => self.done(id, *store, r),
             Msg::Live(epoch, e) => self.live_event(epoch, e),
             Msg::LiveOpened(epoch, r) => self.live_opened(epoch, r),
+            Msg::Links(epoch, change) => self.links_changed(epoch, &change),
+            Msg::Measured(epoch, r) => self.measured(epoch, r),
         }
         false
     }
@@ -489,10 +535,26 @@ impl State {
             .as_ref()
             .and_then(Session::current)
             .ok_or_else(|| AtlasError::Invalid("no index".into()))?;
+        // The load reads the stored file-grain edges with the nodes.
         let graph = Graph::load(store, Load::Structure)?;
+        // Links were written, or measured (a store of no connections).
+        let linked = atlas_index::measure::links_version(store)? > 0
+            || store
+                .meta(atlas_index::measure::MEASURED_FOR)?
+                .is_some_and(|v| !v.is_empty());
+        let measured = linked && atlas_index::measure::is_current(store)?;
         let placed = place::place(&graph, &self.name, &self.d.root, &self.repo_dir, true)
             .ok_or_else(|| AtlasError::Invalid("no layout".into()))?;
         self.progress.start();
+        (self.links.phase, self.links.measures_current) = if !self.d.live.links() {
+            // Nothing keeps them current: shown as off.
+            (atlas_api::LinksPhase::Off, false)
+        } else if linked {
+            (atlas_api::LinksPhase::Ready, measured)
+        } else {
+            // An index from before links were on: the live index finds them.
+            (atlas_api::LinksPhase::Resolving, false)
+        };
         self.show(graph, placed, OpenMode::Warm, None, None);
         Ok(())
     }
@@ -721,6 +783,14 @@ impl State {
             .and_then(Session::current)
             .ok_or_else(|| AtlasError::Invalid("the new index did not open".into()))?;
         let graph = Graph::load(store, Load::Structure)?;
+        // A new index holds no connections: the live index finds them once
+        // the city is shown (#422).
+        self.links.phase = if self.d.live.links() {
+            atlas_api::LinksPhase::Resolving
+        } else {
+            atlas_api::LinksPhase::Off
+        };
+        self.links.measures_current = false;
         let placed = match run.placed {
             Some(p) => p,
             None => place::place(&graph, &self.name, &self.d.root, &self.repo_dir, true)
@@ -800,6 +870,7 @@ impl State {
             .iter()
             .filter(|&&ix| graph.flags(ix).contains(NodeFlags::PARSE_ERRORS))
             .count() as u64;
+        self.links.edges = graph.out.target.len() as u64;
         let graph = Arc::new(graph);
         let nodes = Arc::new(RepoNodes::new(self.d.root.clone(), graph.clone()));
         self.shown = Some(Shown {
@@ -826,6 +897,8 @@ impl State {
             eprintln!("{}", timing.line());
         }
         self.emit(RepoUpdate::Ready { nodes, timing });
+        let phase = self.links.phase;
+        self.publish_links(phase, None);
         self.start_live();
     }
 
@@ -866,6 +939,7 @@ impl State {
         let epoch = self.live_epoch;
         let tx = self.d.tx.clone();
         let events_tx = std::sync::Mutex::new(self.d.tx.clone());
+        let links_tx = std::sync::Mutex::new(self.d.tx.clone());
         let starter = self.d.live.clone();
         let root = self.d.root.clone();
         let cache = self.d.cache_root.clone();
@@ -878,8 +952,14 @@ impl State {
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let _ = tx.send(Msg::Live(epoch, e));
                 });
+                let links: live::LiveLinks = Arc::new(move |c: &LinkChange| {
+                    let tx = links_tx
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let _ = tx.send(Msg::Links(epoch, c.clone()));
+                });
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    starter.start(&root, &cache, events)
+                    starter.start(&root, &cache, events, links)
                 }))
                 .unwrap_or_else(|_| {
                     Err(AtlasError::Invalid(
@@ -917,6 +997,9 @@ impl State {
         match r {
             Ok(li) if !self.rebuild_after && !self.stopping() => {
                 self.live = LiveMode::On(li);
+                // Stored measures from older links are measured again.
+                let quiet = Instant::now() + MEASURE_QUIET;
+                self.measure_due = Some(self.measure_due.map_or(quiet, |d| d.min(quiet)));
                 self.emit(RepoUpdate::Live(LiveStatus {
                     on: true,
                     reason: None,
@@ -952,11 +1035,16 @@ impl State {
         self.delivered = None;
         self.batch_files = 0;
         self.catch_up = false;
+        self.measure_due = None;
+        self.measuring = false;
         self.progress.settled();
         self.emit(RepoUpdate::Live(LiveStatus {
             on: false,
             reason: Some(reason),
         }));
+        // Nothing finds, follows or measures the connections now.
+        self.links.measures_current = false;
+        self.publish_links(atlas_api::LinksPhase::Off, None);
     }
 
     /// Stops the live index, if one runs, and drops what it had not shown.
@@ -976,6 +1064,8 @@ impl State {
         }
         // Events still on their way belong to the old index.
         self.live_epoch += 1;
+        self.measure_due = None;
+        self.measuring = false;
         self.pending = None;
         self.outstanding = 0;
         self.delivered = None;
@@ -1031,6 +1121,130 @@ impl State {
             IndexEvent::Failed(e) => self.fail(&e, "the index could not follow the disk"),
             // First-commit times after a `HEAD` move: plots stay put.
             _ => {}
+        }
+    }
+
+    // ------------------------------------------------------- links (#422)
+
+    /// Publishes the connections' state, with the files whose connections
+    /// changed when there are any.
+    fn publish_links(
+        &mut self,
+        phase: atlas_api::LinksPhase,
+        files: Option<(Vec<atlas_api::NodeId>, bool)>,
+    ) {
+        self.links.phase = phase;
+        self.links.files = files;
+        if let LiveMode::On(li) = &self.live {
+            self.links.edges = li.snapshot().out.target.len() as u64;
+        }
+        let update = self.links.clone();
+        self.emit(RepoUpdate::Links(update));
+    }
+
+    /// A link update or a step of the live index's background pass: the
+    /// connections changed, and the measures wait for a quiet moment.
+    fn links_changed(&mut self, epoch: u64, change: &LinkChange) {
+        if epoch != self.live_epoch {
+            return;
+        }
+        let phase = if change.stats.pending > 0 {
+            atlas_api::LinksPhase::Updating
+        } else {
+            atlas_api::LinksPhase::Ready
+        };
+        let wrote = !change.files.is_empty() || change.stats.files_written > 0;
+        // The first pass after the city was shown: measured as soon as it
+        // ends, not after a quiet time.
+        let found = self.links.phase == atlas_api::LinksPhase::Resolving;
+        if wrote || found {
+            self.links.measures_current = false;
+            self.measure_due = Some(if found {
+                Instant::now()
+            } else {
+                Instant::now() + MEASURE_QUIET
+            });
+        }
+        let phase = if found && change.stats.pending > 0 {
+            atlas_api::LinksPhase::Resolving
+        } else {
+            phase
+        };
+        let files = (!change.files.is_empty()).then(|| {
+            let more = change.files.len() > live::MAX_CHANGED_NODES;
+            let named = change
+                .files
+                .iter()
+                .take(live::MAX_CHANGED_NODES)
+                .map(|&id| atlas_api::NodeId::from(id))
+                .collect();
+            (named, more)
+        });
+        if files.is_some() || phase != self.links.phase || wrote {
+            self.publish_links(phase, files);
+        }
+    }
+
+    /// The live index has link work queued: measuring now would measure
+    /// connections about to change.
+    fn links_busy(&self) -> bool {
+        matches!(
+            self.links.phase,
+            atlas_api::LinksPhase::Updating | atlas_api::LinksPhase::Resolving
+        )
+    }
+
+    /// Measures again once link updates have been quiet for
+    /// [`MEASURE_QUIET`] and the background pass has nothing left.
+    fn maybe_measure(&mut self) {
+        let Some(due) = self.measure_due else {
+            return;
+        };
+        if self.measuring || Instant::now() < due || self.links_busy() || self.stopping() {
+            return;
+        }
+        let LiveMode::On(li) = &self.live else {
+            return;
+        };
+        self.measure_due = None;
+        self.measuring = true;
+        let epoch = self.live_epoch;
+        let tx = std::sync::Mutex::new(self.d.tx.clone());
+        li.measure(Box::new(move |r| {
+            let tx = tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = tx.send(Msg::Measured(epoch, r));
+        }));
+    }
+
+    fn measured(&mut self, epoch: u64, r: atlas_core::Result<Option<MeasureSummary>>) {
+        if epoch != self.live_epoch {
+            return;
+        }
+        self.measuring = false;
+        if r.is_ok() {
+            self.measure_failures = 0;
+        }
+        match r {
+            // Current unless connections changed while it ran (or there
+            // are none to measure).
+            Ok(_)
+                if self.measure_due.is_none() && self.links.phase != atlas_api::LinksPhase::Off =>
+            {
+                if !self.links.measures_current {
+                    self.links.measures_current = true;
+                    let phase = self.links.phase;
+                    self.publish_links(phase, None);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                self.log(&format!("could not measure the connections: {e}"));
+                // Tried again after a quiet time, a few times.
+                self.measure_failures += 1;
+                if self.measure_failures < MEASURE_TRIES && self.measure_due.is_none() {
+                    self.measure_due = Some(Instant::now() + MEASURE_QUIET);
+                }
+            }
         }
     }
 

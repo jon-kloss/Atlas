@@ -83,9 +83,9 @@ pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use lens::{LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 pub use state::{
     CameraSummary, ChangedFiles, DockedSizes, DropNotice, DropState, GitState, Highlight,
-    IndexError, IndexPhase, IndexStage, IndexState, LensId, LiveUpdates, Location,
-    MAX_HIGHLIGHT_LABEL, MAX_HIGHLIGHT_NODES, MAX_UNSAVED, MapInsets, MapMode, RepoInfo, Snapshot,
-    Theme, ZoomLevel,
+    IndexError, IndexPhase, IndexStage, IndexState, LensId, Links, LinksPhase, LiveUpdates,
+    Location, MAX_HIGHLIGHT_LABEL, MAX_HIGHLIGHT_NODES, MAX_UNSAVED, MapInsets, MapMode, RepoInfo,
+    Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -324,6 +324,11 @@ pub enum ApiEvent {
     /// Live updates started, or stopped with a reason (#141).
     LiveUpdatesChanged {
         live_updates: LiveUpdates,
+    },
+    /// The connections of the open repository were found, changed, or
+    /// their measures went stale or current again (#422).
+    LinksChanged {
+        links: Links,
     },
     /// A file open in the code panel changed on disk, not by Atlas (#142).
     FileChangedOnDisk {

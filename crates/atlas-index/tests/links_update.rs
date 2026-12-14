@@ -1656,3 +1656,145 @@ fn run_seeded(seed: u64, batch: BatchFn) {
         }
     }
 }
+
+/// Story #422: the session measures again on request, after link writes
+/// made the stored measures stale, and the in-memory graph then holds the
+/// stored values; a second request with nothing new does nothing.
+#[test]
+fn measuring_in_the_background_refreshes_the_graph() {
+    use atlas_core::MetricKey;
+    let measure = |s: &IndexSession| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.measure_in_background(move |r| tx.send(r.map(|o| o.is_some())).unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap()
+            .unwrap()
+    };
+    let graph_matches_store = |s: &IndexSession, what: &str| {
+        let g = s.snapshot();
+        s.with_store(|st| {
+            assert!(atlas_index::measure::is_current(st).unwrap(), "{what}");
+            for key in atlas_index::measure::KEYS {
+                let stored: std::collections::BTreeMap<NodeId, f64> = st
+                    .metrics(key)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|(id, _)| g.ix(*id).is_some_and(|ix| ix & (1 << 31) == 0))
+                    .collect();
+                let held: std::collections::BTreeMap<NodeId, f64> = g
+                    .nodes()
+                    .filter_map(|ix| g.metric(key, ix).map(|v| (g.id(ix), v)))
+                    .collect();
+                assert_eq!(held, stored, "{what}: {key:?}");
+            }
+        })
+        .unwrap();
+    };
+    let r = crate_repo(3, 1, 1);
+    let mut s = open(&r);
+    // Opening relinked: the measures are stale until measured.
+    assert!(measure(&s), "first measure");
+    graph_matches_store(&s, "after open");
+    assert!(!measure(&s), "nothing changed since");
+    let util = file_id(&s, "src/util.rs");
+    let fan_in = |s: &IndexSession| {
+        let g = s.snapshot();
+        g.metric(MetricKey::FanIn, g.ix(util).unwrap())
+    };
+    let before = fan_in(&s);
+    // `assist` now exists in util.rs: w0 links to it too.
+    put(
+        &r.root,
+        "src/util.rs",
+        "pub fn helper() -> u32 {\n    1\n}\n\npub fn assist() -> u32 {\n    2\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/util.rs"]), "add assist");
+    s.wait_for_links();
+    assert!(measure(&s), "stale after the save");
+    graph_matches_store(&s, "after the save");
+    assert!(fan_in(&s) > before, "{before:?} -> {:?}", fan_in(&s));
+    s.shutdown();
+}
+
+/// Story #422: how long a background measure holds the store, and a body
+/// save's time to `Changed` alone and while a measure runs, on the
+/// synthetic crate (`ATLAS_LINK_FILES`, first value, default 100,000).
+#[test]
+#[ignore]
+fn measure_lock_and_saves_during_a_measure() {
+    let files: usize = std::env::var("ATLAS_LINK_FILES")
+        .ok()
+        .and_then(|v| v.split(',').next().and_then(|x| x.trim().parse().ok()))
+        .unwrap_or(100_000);
+    let r = synthetic_repo(files, 0);
+    let opts = SessionOptions {
+        threads: 0,
+        cache_root: Some(r.cache.clone()),
+        watch: false,
+        links: true,
+        ..SessionOptions::new(&r.root)
+    };
+    let mut s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    s.wait_for_history();
+    s.wait_for_links();
+    let path = "src/m1/f1.rs";
+    let body = std::fs::read_to_string(r.root.join(path)).unwrap();
+    let mut k = 0u32;
+    let mut called = false;
+    // `relink` adds or drops a call, so the links change and the measures
+    // go stale; otherwise only a body changes (the call stays as it was).
+    let mut save = |s: &mut IndexSession, relink: bool| {
+        k += 1;
+        called ^= relink;
+        let mut text = body.replace("y * 2", &format!("y * 2 + {k}"));
+        if called {
+            text = text.replace("(2)\n}", "(2) + fc1(3)\n}");
+        }
+        put(&r.root, path, &text);
+        let t = Instant::now();
+        s.apply_batch(changed(&[path])).unwrap();
+        t.elapsed().as_secs_f64() * 1e3
+    };
+    let measure = |s: &IndexSession| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.measure_in_background(move |r| tx.send(r.map(|o| o.is_some())).unwrap());
+        rx
+    };
+    // The first measure after the open (everything relinked).
+    let t = Instant::now();
+    assert!(measure(&s).recv().unwrap().unwrap());
+    let first = t.elapsed().as_secs_f64() * 1e3;
+    let first_lock = s.last_measure_lock_ms();
+    let alone: Vec<f64> = (0..20).map(|_| save(&mut s, false)).collect();
+    let mut during = Vec::new();
+    let mut locks = Vec::new();
+    for _ in 0..5 {
+        save(&mut s, false);
+        save(&mut s, true);
+        s.wait_for_links();
+        let rx = measure(&s);
+        // Let the measure take the store, then save.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        during.push(save(&mut s, false));
+        assert!(rx.recv().unwrap().unwrap(), "the links changed: measured");
+        locks.push(s.last_measure_lock_ms());
+    }
+    let med = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let max = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
+    eprintln!(
+        "{files} files: first measure {first:.0} ms (store held {first_lock:.0} ms); \
+         measure after a link change: store held median {:.1} ms, max {:.1} ms; \
+         body save to Changed alone median {:.1} ms, max {:.1} ms; \
+         with a measure running median {:.0} ms, max {:.0} ms",
+        med(&mut locks.clone()),
+        max(&locks),
+        med(&mut alone.clone()),
+        max(&alone),
+        med(&mut during.clone()),
+        max(&during),
+    );
+    s.shutdown();
+}

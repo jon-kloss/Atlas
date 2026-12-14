@@ -123,6 +123,26 @@ pub fn measure(store: &mut Store, threads: usize) -> Result<MeasureSummary> {
 /// [`measure`] over a graph the caller already holds (it must be loaded from
 /// `store` as it is now).
 pub fn measure_graph(store: &mut Store, g: &Graph, threads: usize) -> Result<MeasureSummary> {
+    let version = links_version(store)?;
+    let (m, mut sum) = measure_rows(store, g, threads)?;
+    sum.write_ms = write_measures(store, &m, version)?;
+    Ok(sum)
+}
+
+/// The metric rows and landmarks of one measure run, not yet written.
+pub struct Measured {
+    rows: Vec<(atlas_core::NodeId, MetricKey, f64)>,
+    landmarks: Vec<String>,
+}
+
+/// Compute the measures of `g` without writing (story #422): `store` is
+/// only read, so a second, read-only connection serves while the writer
+/// is free. Write them with [`write_measures`].
+pub fn measure_rows(
+    store: &Store,
+    g: &Graph,
+    threads: usize,
+) -> Result<(Measured, MeasureSummary)> {
     let threads = atlas_parse::resolve_threads(threads).map_err(AtlasError::Invalid)?;
     let filter = EdgeFilter::dependencies();
     let mut sum = MeasureSummary {
@@ -216,18 +236,87 @@ pub fn measure_graph(store: &mut Store, g: &Graph, threads: usize) -> Result<Mea
             UnusedLevel::PossiblyUnused => sum.possibly_unused_symbols += 1,
         }
     }
-    let landmark_ids: Vec<String> = top.iter().map(|&n| format!("{:016x}", g.id(n).0)).collect();
-    let version = links_version(store)?.to_string();
+    let landmarks: Vec<String> = top.iter().map(|&n| format!("{:016x}", g.id(n).0)).collect();
+    Ok((Measured { rows, landmarks }, sum))
+}
 
+impl Measured {
+    /// Every value, by node and key.
+    pub fn rows(&self) -> &[(atlas_core::NodeId, MetricKey, f64)] {
+        &self.rows
+    }
+
+    /// What must change in `stored` (read with [`stored_measures`]) for it
+    /// to hold these values: rows to set and (node, key) pairs to delete.
+    pub fn diff(&self, stored: &StoredMeasures) -> MeasureDiff {
+        let mut left = stored.0.clone();
+        let mut set = Vec::new();
+        for &(id, key, v) in &self.rows {
+            match left.remove(&(id, key)) {
+                Some(old) if old.to_bits() == v.to_bits() => {}
+                _ => set.push((id, key, v)),
+            }
+        }
+        let mut delete: Vec<(atlas_core::NodeId, MetricKey)> = left.into_keys().collect();
+        delete.sort_unstable_by_key(|&(id, k)| (id, k.value()));
+        MeasureDiff {
+            set,
+            delete,
+            landmarks: self.landmarks.join(","),
+        }
+    }
+}
+
+/// The stored values of the measure keys.
+#[derive(Clone, Debug, Default)]
+pub struct StoredMeasures(std::collections::HashMap<(atlas_core::NodeId, MetricKey), f64>);
+
+/// Read the stored values of [`KEYS`].
+pub fn stored_measures(store: &Store) -> Result<StoredMeasures> {
+    let mut out = std::collections::HashMap::new();
+    for key in KEYS {
+        for (id, v) in store.metrics(key)? {
+            out.insert((id, key), v);
+        }
+    }
+    Ok(StoredMeasures(out))
+}
+
+/// The writes that bring stored measures to a new run's values.
+#[derive(Clone, Debug, Default)]
+pub struct MeasureDiff {
+    pub set: Vec<(atlas_core::NodeId, MetricKey, f64)>,
+    pub delete: Vec<(atlas_core::NodeId, MetricKey)>,
+    landmarks: String,
+}
+
+/// Write `d`, computed from the links at `version`: the store then holds
+/// what [`write_measures`] of the same run would write. Returns the write
+/// time, ms.
+pub fn write_measure_diff(store: &mut Store, d: &MeasureDiff, version: u64) -> Result<f64> {
+    let t = Instant::now();
+    store.write(|w| {
+        for &(id, key) in &d.delete {
+            w.delete_metrics(&[id], &[key])?;
+        }
+        w.set_metrics(&d.set)?;
+        w.set_meta(MEASURED_FOR, &version.to_string())?;
+        w.set_meta(LANDMARKS, &d.landmarks)
+    })?;
+    Ok(ms(t))
+}
+
+/// Replace the stored measures with `m`, computed from the links at
+/// `version` of [`links_version`]. Returns the write time, ms.
+pub fn write_measures(store: &mut Store, m: &Measured, version: u64) -> Result<f64> {
     let t = Instant::now();
     store.write(|w| {
         w.delete_metric_keys(&KEYS)?;
-        w.set_metrics(&rows)?;
-        w.set_meta(MEASURED_FOR, &version)?;
-        w.set_meta(LANDMARKS, &landmark_ids.join(","))
+        w.set_metrics(&m.rows)?;
+        w.set_meta(MEASURED_FOR, &version.to_string())?;
+        w.set_meta(LANDMARKS, &m.landmarks.join(","))
     })?;
-    sum.write_ms = ms(t);
-    Ok(sum)
+    Ok(ms(t))
 }
 
 /// The ten landmark file ids the last run stored, best first.
