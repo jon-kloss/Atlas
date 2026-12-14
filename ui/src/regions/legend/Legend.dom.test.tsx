@@ -1,0 +1,89 @@
+// The legend's first line while a set is lit (#348, usability ideas 5.4).
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { Highlight, LensInfo } from "../../api/client";
+import { api } from "../../api/client";
+import { SMALL_NODES, mockLenses, SMALL_UNITS } from "../../api/mock/fixture";
+import { atlasStore, connect } from "../../state/store";
+import { Legend, LegendView } from "./Legend";
+
+const structure: LensInfo = mockLenses(SMALL_UNITS)[0];
+const lit = (over: Partial<Highlight> = {}): Highlight => ({
+  label: "Search: database (topic)",
+  lit: 38,
+  districts: 3,
+  notOnMap: 0,
+  generation: 1,
+  ...over,
+});
+
+beforeEach(() => {
+  atlasStore.setState({ mirror: null });
+});
+afterEach(cleanup);
+
+test("nothing is lit: no first line, but the live region is there to announce one", () => {
+  const { container } = render(<LegendView lens={structure} active="structure" />);
+  const live = container.querySelector('[aria-live="polite"]');
+  expect(live).toBeTruthy();
+  expect(live!.textContent).toBe("");
+  expect(screen.queryByRole("button", { name: /clear/i })).toBeNull();
+});
+
+test("the first line says what is lit and what is dimmed, before the lens", () => {
+  render(<LegendView lens={structure} active="structure" highlight={lit()} />);
+  const legend = screen.getByRole("group", { name: "Legend" });
+  const line = within(legend).getByTestId("legend-highlight");
+  expect(line.textContent).toContain("Search: database (topic). Lit: 38 files in 3 districts. Dimmed: everything else.");
+  // Before the lens title.
+  const title = within(legend).getByText("Structure");
+  expect(line.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const live = line.querySelector('[aria-live="polite"]');
+  expect(live?.getAttribute("aria-atomic")).toBe("true");
+  expect(live?.textContent).toContain("Lit: 38 files");
+});
+
+test("singular forms, thousands and the ids not on the map", () => {
+  const { rerender } = render(
+    <LegendView lens={structure} active="structure" highlight={lit({ lit: 1, districts: 1 })} />,
+  );
+  expect(screen.getByTestId("legend-highlight").textContent).toContain("Lit: 1 file in 1 district. Dimmed");
+  rerender(<LegendView lens={structure} active="structure" highlight={lit({ lit: 2400, districts: 12, notOnMap: 2 })} />);
+  expect(screen.getByTestId("legend-highlight").textContent).toContain(
+    "Lit: 2,400 files in 12 districts, 2 not on the map. Dimmed: everything else.",
+  );
+});
+
+test("the label is repository text: inserted as text, never as markup", () => {
+  render(<LegendView lens={structure} active="structure" highlight={lit({ label: "Search: <b>x</b>" })} />);
+  const line = screen.getByTestId("legend-highlight");
+  expect(line.querySelector("b")).toBeNull();
+  expect(line.textContent).toContain("Search: <b>x</b>.");
+});
+
+test("Clear has an accessible name and calls back", () => {
+  const onClear = vi.fn();
+  render(<LegendView lens={structure} active="structure" highlight={lit()} onClearHighlight={onClear} />);
+  const button = screen.getByRole("button", { name: "Clear highlight" });
+  expect(button.textContent).toBe("Clear");
+  fireEvent.click(button);
+  expect(onClear).toHaveBeenCalledTimes(1);
+});
+
+test("over the mock: lighting a set shows the line, Clear sends clear_highlight and the line goes", async () => {
+  await connect(api, atlasStore);
+  render(<Legend />);
+  expect(screen.queryByRole("button", { name: "Clear highlight" })).toBeNull();
+  await act(() => api.setHighlight("Search: lib", [SMALL_NODES[1].id, "00000000000fffff"]));
+  await waitFor(() =>
+    expect(screen.getByTestId("legend-highlight").textContent).toContain(
+      "Search: lib. Lit: 1 file in 1 district, 1 not on the map.",
+    ),
+  );
+  const clear = vi.spyOn(api, "clearHighlight");
+  fireEvent.click(screen.getByRole("button", { name: "Clear highlight" }));
+  expect(clear).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Clear highlight" })).toBeNull());
+  expect(atlasStore.getState().mirror?.highlight).toBeNull();
+  expect(screen.getByTestId("legend-highlight").textContent).toBe("");
+});

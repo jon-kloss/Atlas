@@ -134,3 +134,52 @@ export async function saveFile(node: NodeId, expectedHash: string | null, text: 
     return { status: "error", error: asError(e) };
   }
 }
+
+/** The header `set_highlight` reads the label from. */
+export const LABEL_HEADER = "x-atlas-label";
+
+/**
+ * Node ids as `set_highlight`'s body (#348): each id (16 lowercase hex
+ * digits) as an unsigned 64-bit little-endian integer, 8 bytes each, in the
+ * order given. Throws on an id that is not 16 hex digits.
+ */
+export function encodeNodeIds(nodes: readonly NodeId[]): Uint8Array {
+  const out = new Uint8Array(nodes.length * 8);
+  const v = new DataView(out.buffer);
+  nodes.forEach((id, i) => {
+    if (!/^[0-9a-fA-F]{16}$/.test(id)) throw new Error(`not a node id: ${JSON.stringify(id)}`);
+    v.setBigUint64(i * 8, BigInt(`0x${id}`), true);
+  });
+  return out;
+}
+
+/**
+ * Lights the files (and the files of the symbols) `nodes` names and dims
+ * everything else (#348). The label (repository text may be in it) goes in
+ * the `x-atlas-label` header, percent-encoded. Resolves once Rust queued the
+ * request; what is lit arrives as `highlightChanged`.
+ */
+export async function setHighlight(label: string, nodes: readonly NodeId[]): Promise<Result<null>> {
+  let body: Uint8Array;
+  try {
+    body = encodeNodeIds(nodes);
+  } catch (e) {
+    return { status: "error", error: { code: "refused", message: e instanceof Error ? e.message : String(e) } };
+  }
+  try {
+    await invoke("set_highlight", body, { headers: { [LABEL_HEADER]: encodeURIComponent(label) } });
+    return { status: "ok", data: null };
+  } catch (e) {
+    return { status: "error", error: asError(e) };
+  }
+}
+
+/**
+ * The lit buildings for the minimap (#348), as a `rects` frame in the
+ * minimap's coordinates: kind 2 is one building, kind 3 a district with lit
+ * files (when more than 2,000 are lit, `meta.simplified`), its `category`
+ * the lit share of its files in thousandths. `notFound` while nothing is
+ * lit. Fetch again when `highlight.generation` moves.
+ */
+export const getHighlightMarks = () =>
+  call("get_highlight_marks", undefined, undefined, decodeRects) as Promise<Result<RectsFrame>>;

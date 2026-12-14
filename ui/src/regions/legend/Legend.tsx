@@ -1,11 +1,12 @@
 // The basic legend (#135, SDD 9 "Legend: always on screen"): the active
 // lens, what colour and height mean, and the colour scale with real units.
 // Nothing is told by colour alone: every category chip carries its name.
-// The words come from Rust as it words them; the legend adds none.
+// The lens words come from Rust as it words them. While a set is lit
+// (#348) a first line says what is lit and what is dimmed.
 
-import type { LensInfo, LensScale } from "../../api/client";
+import { api, type Highlight, type LensInfo, type LensScale } from "../../api/client";
 import { categoryColour } from "../../theme";
-import { useLens } from "../../state/selectors";
+import { useHighlight, useLens } from "../../state/selectors";
 import * as text from "../../strings";
 import { useLensInfos } from "../lensInfo";
 import { ShapeKey } from "./ShapeKey";
@@ -61,10 +62,61 @@ function ScaleView({ scale, lens }: { scale: LensScale; lens: LensInfo }) {
   }
 }
 
+/** "Lit: 12 files in 3 districts, 1 not on the map. Dimmed: everything else." */
+export function highlightSummary(h: Highlight): string {
+  const lit = text.highlight.lit(number.format(h.lit), h.lit, number.format(h.districts), h.districts);
+  const missing = h.notOnMap > 0 ? `, ${text.highlight.notOnMap(number.format(h.notOnMap))}` : "";
+  return `${lit}${missing}. ${text.highlight.dimmed}.`;
+}
+
+/**
+ * The first line while a set is lit (#348): what is lit, what is dimmed, and
+ * Clear. The text sits in a polite live region that is always present, so
+ * its appearing and each change are announced.
+ */
+function HighlightLine({ highlight, onClear }: { highlight: Highlight | null; onClear: () => void }) {
+  return (
+    <div className="legend-highlight" data-active={highlight ? "true" : "false"} data-testid="legend-highlight">
+      <p className="legend-highlight-text" aria-live="polite" aria-atomic="true">
+        {highlight && (
+          <>
+            {/* Repository text: inserted as text, never as markup. */}
+            <strong className="legend-highlight-label">{highlight.label}</strong>
+            {". "}
+            <span>{highlightSummary(highlight)}</span>
+          </>
+        )}
+      </p>
+      {highlight && (
+        <button type="button" className="legend-clear" aria-label={text.highlight.clearLabel} onClick={onClear}>
+          {text.highlight.clear}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function clearHighlight() {
+  api.clearHighlight().catch((e: unknown) => {
+    console.error("atlas: could not clear the highlight", e);
+  });
+}
+
 /** The legend of `lens` (null while the descriptions load). Pure: the tests draw it directly. */
-export function LegendView({ lens, active }: { lens: LensInfo | undefined; active: string }) {
+export function LegendView({
+  lens,
+  active,
+  highlight = null,
+  onClearHighlight = clearHighlight,
+}: {
+  lens: LensInfo | undefined;
+  active: string;
+  highlight?: Highlight | null;
+  onClearHighlight?: () => void;
+}) {
   return (
     <div className="legend" aria-label={text.legend.label} role="group">
+      <HighlightLine highlight={highlight} onClear={onClearHighlight} />
       {lens ? (
         <>
           <p className="legend-title">
@@ -89,6 +141,7 @@ export function LegendView({ lens, active }: { lens: LensInfo | undefined; activ
 
 export function Legend() {
   const active = useLens();
+  const highlight = useHighlight();
   const { lenses } = useLensInfos();
-  return <LegendView lens={lenses.find((l) => l.id === active)} active={active} />;
+  return <LegendView lens={lenses.find((l) => l.id === active)} active={active} highlight={highlight} />;
 }
