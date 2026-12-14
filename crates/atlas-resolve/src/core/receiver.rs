@@ -140,24 +140,37 @@ impl TypeGraph {
                 .iter()
                 .filter(|b| b.kind == BindingKind::Field)
             {
-                let Some(owner) = field_owner(f, b.scope) else {
-                    continue;
-                };
-                let owner = SymRef {
-                    file: fi as FileIdx,
-                    sym: owner,
-                };
-                let ty = hooks.type_of(f, b);
-                self.fields
-                    .entry((owner, b.name.clone()))
-                    .and_modify(|t| {
-                        if *t != ty {
-                            *t = None;
-                        }
-                    })
-                    .or_insert(ty);
+                self.add_field(fi as FileIdx, f, b, || hooks.type_of(f, b));
             }
         }
+    }
+
+    /// Record one field binding `b` of file `f` (index `file`), with the
+    /// type `ty` gives, as [`TypeGraph::add_fields`] does: for a language
+    /// whose types resolve with more than the file at hand.
+    pub fn add_field(
+        &mut self,
+        file: FileIdx,
+        f: &FileInput,
+        b: &TypeBinding,
+        ty: impl FnOnce() -> Option<SymRef>,
+    ) {
+        if b.kind != BindingKind::Field {
+            return;
+        }
+        let Some(owner) = field_owner(f, b.scope) else {
+            return;
+        };
+        let owner = SymRef { file, sym: owner };
+        let ty = ty();
+        self.fields
+            .entry((owner, b.name.clone()))
+            .and_modify(|t| {
+                if *t != ty {
+                    *t = None;
+                }
+            })
+            .or_insert(ty);
     }
 
     /// Sort every list by node id and drop repeats, so lookups do not
@@ -241,8 +254,10 @@ fn field_owner(f: &FileInput, scope: Option<u32>) -> Option<u32> {
     is_type(f.symbols[p as usize].kind).then_some(p)
 }
 
-/// A plain name segment of a receiver path (`x`, `self`, `0`, `$el`).
+/// A plain name segment of a receiver path (`x`, `self`, `0`, `$el`, a
+/// TypeScript private `#store`).
 fn is_segment(s: &str) -> bool {
+    let s = s.strip_prefix('#').unwrap_or(s);
     !s.is_empty()
         && s.chars()
             .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
@@ -256,7 +271,7 @@ pub fn receiver_path(q: &str) -> Option<Vec<&str>> {
 }
 
 /// The scope `s` and its parents, innermost first.
-fn scope_chain(f: &FileInput, s: Option<u32>) -> Vec<u32> {
+pub fn scope_chain(f: &FileInput, s: Option<u32>) -> Vec<u32> {
     let mut v = Vec::new();
     let mut cur = s;
     while let Some(c) = cur.filter(|&c| (c as usize) < f.symbols.len()) {
@@ -341,6 +356,26 @@ pub fn resolve_receiver(
         return Resolution::None;
     };
     let Bound::Typed(b) = binding_at(f, r, segs[0]) else {
+        return Resolution::None;
+    };
+    resolve_receiver_from(repo, hooks, graph, f, r, b)
+}
+
+/// Steps 3 to 6 of the receiver step for call `r` of file `f` whose
+/// receiver (the first segment of its qualifier) has binding `b`, found
+/// by the language's own rule (TypeScript looks at the top level too).
+pub fn resolve_receiver_from(
+    repo: &Repo,
+    hooks: &dyn ReceiverHooks,
+    graph: &TypeGraph,
+    f: &FileInput,
+    r: &Reference,
+    b: &TypeBinding,
+) -> Resolution {
+    if r.kind != RefKind::Call {
+        return Resolution::None;
+    }
+    let Some(segs) = receiver_path(&r.qualifier) else {
         return Resolution::None;
     };
     let Some(mut ty) = hooks.type_of(f, b) else {

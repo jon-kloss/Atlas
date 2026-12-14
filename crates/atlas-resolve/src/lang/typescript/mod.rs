@@ -8,7 +8,11 @@
 //!   ([`specifier`]). Each import that reaches a file gives one `Imports`
 //!   edge to it: Resolved, or Likely when a package entry was mapped back
 //!   from a build output to source. Re-exports (`export ... from`) give
-//!   edges from the re-exporting file too. Packages outside the
+//!   edges from the re-exporting file too. A named import or re-export
+//!   whose name is defined in another file (a symbol, or a default export
+//!   when that file exports a symbol of the name or only one), reached through
+//!   re-exports, also gives an edge to that file, at the same line and confidence (a
+//!   barrel `index.ts` and the file behind it). Packages outside the
 //!   repository are counted outside, assets (`./a.css`) as assets.
 //! - Bindings: a named import is the export of that name in the target,
 //!   followed through `export {a as b} from`, `export * from` and
@@ -23,18 +27,20 @@
 //!   (Likely) when the file exports a symbol of that name, or is Possible
 //!   for the file's only exported symbol of a fitting kind; otherwise it is
 //!   not decided.
-//! - A name the file defines is left to the core's same-file step; `this.x`
-//!   and calls on values to the fallbacks (and story #305). Unbound names
+//! - A name the file defines is left to the core's same-file step. Calls
+//!   on `this` and on typed values go through the receiver step first
+//!   ([`receiver`], story #406), then to the fallbacks. Unbound names
 //!   of the language and platform (`console.log`, `setTimeout`, `Math`) are
 //!   outside.
 //! - Not handled: declaration merging, module augmentation, `declare
 //!   module`, triple-slash references, bundler aliases defined in code,
-//!   `package.json` `imports` (`#x`), `export { a }` of an imported name
-//!   without `from`.
+//!   `package.json` `imports` (`#x`). (`export { a }` of an imported name
+//!   without `from` is a `ReExport` record from the parse.)
 
 mod config;
 mod jsonc;
 mod packages;
+mod receiver;
 pub mod specifier;
 
 use std::collections::BTreeMap;
@@ -304,6 +310,8 @@ struct TsPrepared<'a> {
     specs: Vec<Vec<Spec>>,
     exports: Vec<FileExports>,
     survey: TsSurvey,
+    /// Supertypes, field and return types for the receiver step.
+    types: receiver::Types,
 }
 
 impl<'a> TsPrepared<'a> {
@@ -351,12 +359,15 @@ impl<'a> TsPrepared<'a> {
             .zip(&specs)
             .map(|(f, s)| Self::file_exports(f, s))
             .collect();
-        TsPrepared {
+        let mut p = TsPrepared {
             repo,
             specs,
             exports,
             survey,
-        }
+            types: receiver::Types::default(),
+        };
+        p.types = p.types();
+        p
     }
 
     fn file_exports(f: &FileInput, specs: &[Spec]) -> FileExports {
@@ -473,6 +484,51 @@ impl<'a> TsPrepared<'a> {
                 }
                 Found::Outside => out.bind(local, Binding::Unknown),
             }
+        }
+    }
+
+    /// Whether file `d`'s default export, imported as `name`, is likely a
+    /// symbol of `d`: it exports a top-level symbol named `name`, or exactly
+    /// one top-level symbol (`export default MainMenu`). A default export
+    /// of an expression (`React.memo(..)`) exports no symbol.
+    fn default_is_symbol(&self, d: FileIdx, name: &str) -> bool {
+        let mut exported = self
+            .repo
+            .file(d)
+            .symbols
+            .iter()
+            .filter(|s| s.exported && s.parent.is_none());
+        let first = exported.next();
+        first.is_some_and(|f| f.name == name)
+            || exported.clone().any(|s| s.name == name)
+            || (first.is_some() && exported.next().is_none())
+    }
+
+    /// An `Imports` edge to each file other than `t` that defines a name
+    /// the import of `t` found through re-exports: a symbol, or a default
+    /// export that is likely a symbol ([`TsPrepared::default_is_symbol`]).
+    fn defining_files(
+        &self,
+        t: FileIdx,
+        name: &str,
+        found: &[Found],
+        line: u32,
+        c: Confidence,
+        out: &mut Bindings,
+    ) {
+        let mut files: Vec<FileIdx> = found
+            .iter()
+            .filter_map(|f| match *f {
+                Found::Sym(s) => Some(s.file),
+                Found::Default(d) if self.default_is_symbol(d, name) => Some(d),
+                _ => None,
+            })
+            .filter(|&d| d != t)
+            .collect();
+        files.sort_unstable();
+        files.dedup();
+        for d in files {
+            out.import_file_as(d, line, c);
         }
     }
 
@@ -635,11 +691,14 @@ impl Prepared for TsPrepared<'_> {
                             out.see_file(t);
                         }
                         for n in imp.names.iter().filter(|n| n.name != "*") {
-                            for f in self.lookup(t, &n.name) {
-                                if let Found::Sym(s) = f {
+                            let found = self.lookup(t, &n.name);
+                            for f in &found {
+                                if let Found::Sym(s) = *f {
                                     out.see_file(s.file);
                                 }
                             }
+                            let as_name = n.alias.as_deref().unwrap_or(&n.name);
+                            self.defining_files(t, as_name, &found, imp.line, c, out);
                         }
                         continue;
                     }
@@ -649,6 +708,7 @@ impl Prepared for TsPrepared<'_> {
                             out.bind(local, Binding::File(t));
                         } else {
                             let found = self.lookup(t, &n.name);
+                            self.defining_files(t, &n.name, &found, imp.line, c, out);
                             self.bind(local, &found, out);
                         }
                     }
@@ -668,6 +728,10 @@ impl Prepared for TsPrepared<'_> {
     }
 
     fn resolve_ref(&self, file: &FileInput, r: &Reference, b: &Bindings) -> Resolution {
+        let res = self.receiver_call(file, r, b);
+        if res != Resolution::None {
+            return res;
+        }
         if r.qualifier.is_empty() {
             return self.unqualified(file, r, b);
         }

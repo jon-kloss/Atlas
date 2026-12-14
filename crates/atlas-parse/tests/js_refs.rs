@@ -116,6 +116,25 @@ fn non_literal_specifiers_record_nothing() {
 }
 
 #[test]
+fn export_of_an_imported_name_is_a_re_export() {
+    // `export { .. }` with no source: only the imported names, grouped by
+    // module, as imported there.
+    let src = "import D from './d';\nimport { a as b, c } from './m';\nimport * as ns from './n';\nconst own = 1;\nexport { D, b as bee, own, ns, c };\nexport { missing };\n";
+    let fp = extract(Lang::JavaScript, src.as_bytes());
+    assert_eq!(
+        imports(&fp),
+        [
+            r#"1 Default 0 "./d" [default as D] in -"#,
+            r#"2 Named 0 "./m" [a as b, c] in -"#,
+            r#"3 Namespace 0 "./n" [* as ns] in -"#,
+            r#"5 ReExport 0 "./d" [default as D] in -"#,
+            r#"5 ReExport 0 "./m" [a as bee, c as c] in -"#,
+            r#"5 ReExport 0 "./n" [* as ns] in -"#,
+        ]
+    );
+}
+
+#[test]
 fn require_binding_forms() {
     let src = "const a = require('a');\nlet b = require('b');\nvar {c, d: e} = require('c');\nconst [f] = require('f');\nconst g = require('g').h;\nconst i = require('i')();\nuse(require('j'));\n";
     let fp = extract(Lang::JavaScript, src.as_bytes());

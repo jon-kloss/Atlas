@@ -748,12 +748,20 @@ fn name_check_accepts_scip_typescript_numbered_names() {
         ],
     );
     dd.language = "typescript".into();
-    let ix = ScipIndex::from_documents(&meta(), [dd].iter()).unwrap();
+    let ix = ScipIndex::from_documents(&meta(), [dd.clone()].iter()).unwrap();
     let text =
         b"const o = { title: 1,\n title: 2,\n let x1 = 0;\n function count2() {}\n v = 1\n max\n"
             .to_vec();
     let ok = check_names(&ix, |_| Some(text.as_slice()));
     assert_eq!((ok.checked, ok.matched), (5, 4));
+    // scip-typescript 0.6.2 writes the language capitalised (#406).
+    for lang in ["TypeScript", "TypeScriptReact", "JavaScriptReact"] {
+        let mut d2 = dd.clone();
+        d2.language = lang.into();
+        let ix2 = ScipIndex::from_documents(&meta(), [d2].iter()).unwrap();
+        let c = check_names(&ix2, |_| Some(text.as_slice()));
+        assert_eq!((c.checked, c.matched), (5, 4), "{lang}");
+    }
     // The term `v3` is not stripped: only meta names are.
     let shifted = [b"\n".as_slice(), &text].concat();
     let bad = check_names(&ix, |_| Some(shifted.as_slice()));

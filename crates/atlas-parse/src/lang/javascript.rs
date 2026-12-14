@@ -27,6 +27,9 @@
 //!   `import 'm'` is `SideEffect`. `import d, {a}` gives two records, in that
 //!   order. TypeScript `import type` is the same as `import`.
 //! - `export {a as b} from 'm'` is `ReExport` with `a` as `b`;
+//!   `export {a as b}` with no source, where `a` is bound by an `import` of
+//!   the same module body, is `ReExport` from that import's module, with
+//!   the name as imported there (`default`, `*`, or its own) as `b`;
 //!   `export * from 'm'` is `ReExport` with no names; `export * as q from 'm'`
 //!   has `*` as `q`.
 //! - `require('m')` is `Require`: with `*` as `x` when it is the value of a
@@ -614,6 +617,7 @@ pub(super) fn imports(node: Node<'_>, src: &[u8], out: &mut Vec<RawImport>) {
                 .child_by_field_name("source")
                 .and_then(|s| specifier(s, src))
             else {
+                local_reexports(node, src, out);
                 return;
             };
             let mut names = Vec::new();
@@ -655,6 +659,61 @@ pub(super) fn imports(node: Node<'_>, src: &[u8], out: &mut Vec<RawImport>) {
             }
         }
         _ => {}
+    }
+}
+
+/// `export { a, b as c }` with no source, for the names an `import` of the
+/// same module body binds: a `ReExport` record per imported module, with
+/// the name as imported (`default`, `*` or the export's own name) and the
+/// exported name as alias, in the order of the clause. Names the file
+/// defines itself are left out.
+fn local_reexports(node: Node<'_>, src: &[u8], out: &mut Vec<RawImport>) {
+    let mut c = node.walk();
+    let Some(clause) = node
+        .named_children(&mut c)
+        .find(|n| n.kind() == "export_clause")
+    else {
+        return;
+    };
+    let Some(body) = node.parent() else {
+        return;
+    };
+    // Local name to (module, imported name), from the imports beside it.
+    let mut bound: Vec<(String, String, String)> = Vec::new();
+    let mut bc = body.walk();
+    for st in body.named_children(&mut bc) {
+        if st.kind() != "import_statement" {
+            continue;
+        }
+        let mut raw = Vec::new();
+        imports(st, src, &mut raw);
+        for r in raw {
+            if matches!(r.import.form, ImportForm::SideEffect | ImportForm::Require) {
+                continue;
+            }
+            for n in r.import.names {
+                let local = n.alias.clone().unwrap_or_else(|| n.name.clone());
+                bound.push((local, r.import.module.clone(), n.name));
+            }
+        }
+    }
+    let mut by_module: Vec<(String, Vec<ImportedName>)> = Vec::new();
+    for n in clause_names(clause, src) {
+        let Some((_, module, imported)) = bound.iter().find(|(l, _, _)| *l == n.name) else {
+            continue;
+        };
+        let exported = n.alias.clone().unwrap_or_else(|| n.name.clone());
+        let name = ImportedName {
+            name: imported.clone(),
+            alias: Some(exported),
+        };
+        match by_module.iter_mut().find(|(m, _)| m == module) {
+            Some((_, v)) => v.push(name),
+            None => by_module.push((module.clone(), vec![name])),
+        }
+    }
+    for (module, names) in by_module {
+        push(out, node, &module, ImportForm::ReExport, names);
     }
 }
 

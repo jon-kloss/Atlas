@@ -64,7 +64,7 @@ node d7c40702b342165b File/Config path="examples/with-script-in-browser/.codesan
 node bef648f0c5d587b1 File/Config path="examples/with-script-in-browser/vercel.json" name="vercel.json" parent=5658d4b0d948c5b5 file=- lines=0-0 lang=Other flags=- hash=23bdfa89922b11f98f43c95becf40a3146a560ecd2c636e0f16620260f86a388
   metrics Loc=5 Bytes=122 TotalLines=5 FirstCommitTime=1702360971 SymbolCount=0 Reach=0
 node f1bd16b64f7d8eb7 File/Source path="excalidraw-app/components/AppFooter.tsx" name="AppFooter.tsx" parent=cfbb9db478368f5e file=- lines=0-0 lang=Tsx flags=- hash=3b1c5ab6d074506a8ad0eeab1a4a401b21c86ab5324157c929d61ca912ef696b
-  metrics Loc=28 Bytes=849 TotalLines=29 FirstCommitTime=1675169600 SymbolCount=1 Reach=2 FanIn=1 FanOut=5
+  metrics Loc=28 Bytes=849 TotalLines=29 FirstCommitTime=1675169600 SymbolCount=1 Reach=2 FanIn=1 FanOut=6
 node e99c2daa47bec09f Symbol/Constant path="excalidraw-app/components/AppFooter.tsx" name="AppFooter" parent=f1bd16b64f7d8eb7 file=f1bd16b64f7d8eb7 lines=8-29 lang=Tsx flags=EXPORTED hash=-
 node c0638fb073297f09 File/Source path="excalidraw-app/components/TopErrorBoundary.tsx" name="TopErrorBoundary.tsx" parent=cfbb9db478368f5e file=- lines=0-0 lang=Tsx flags=- hash=eae93445a86d48be08979ca485e76c64b57ce574d97056361a2fb22ff80faea5
   metrics Loc=136 Bytes=4223 TotalLines=146 FirstCommitTime=1598872414 SymbolCount=7 Reach=2 FanIn=1 FanOut=2
@@ -102,7 +102,7 @@ node bad2ca305cabb05d Symbol/Function path="packages/excalidraw/actions/actionEl
 node fd81b729ee2e4d6d Symbol/Constant path="packages/excalidraw/actions/actionElementLock.ts" name="actionToggleElementLock" parent=b677c5cb61f86964 file=b677c5cb61f86964 lines=14-84 lang=TypeScript flags=EXPORTED hash=-
 node 4a9c90bd97a40fc5 Symbol/Constant path="packages/excalidraw/actions/actionElementLock.ts" name="actionUnlockAllElements" parent=b677c5cb61f86964 file=b677c5cb61f86964 lines=86-119 lang=TypeScript flags=EXPORTED hash=-
 node 5361136e1984f240 File/Source path="packages/excalidraw/actions/actionToggleGridMode.tsx" name="actionToggleGridMode.tsx" parent=a79534051c8cf19f file=- lines=0-0 lang=Tsx flags=- hash=de3558c1080098cf60fbf9a0641c952f43c615394aa1b8c1fb8a9b56d468a231
-  metrics Loc=31 Bytes=960 TotalLines=32 FirstCommitTime=1611774677 SymbolCount=1 Reach=329 FanIn=1 FanOut=5 CycleSize=295
+  metrics Loc=31 Bytes=960 TotalLines=32 FirstCommitTime=1611774677 SymbolCount=1 Reach=329 FanIn=2 FanOut=5 CycleSize=295
 node 4ca45d1efe63ff69 Symbol/Constant path="packages/excalidraw/actions/actionToggleGridMode.tsx" name="actionToggleGridMode" parent=5361136e1984f240 file=5361136e1984f240 lines=7-32 lang=Tsx flags=EXPORTED hash=-
 node 9c0266b0b89698ed File/Source path="packages/excalidraw/actions/shortcuts.ts" name="shortcuts.ts" parent=a79534051c8cf19f file=- lines=0-0 lang=TypeScript flags=- hash=c6183e4e3e956b62485d38c56e445ec1c8141903642a5e27e2f101f75b564147
   metrics Loc=121 Bytes=3933 TotalLines=125 FirstCommitTime=1607810638 SymbolCount=3 Reach=329 FanIn=7 FanOut=5 CycleSize=295
@@ -196,10 +196,10 @@ node 19bf7d22d65489fc File/Source path="packages/excalidraw/components/Scrollabl
 node 670ca0efbf4edf3a File/Source path="packages/excalidraw/components/Sidebar/Sidebar.scss" name="Sidebar.scss" parent=03eeeefca072db37 file=- lines=0-0 lang=Other flags=STRUCTURE_ONLY hash=c90ffd81a766578dedfd995af8244e620a7e12e4eb976533683b6f217645e941
   metrics Loc=145 Bytes=3924 TotalLines=176 FirstCommitTime=1666002324 SymbolCount=0 Reach=0
 node 01830035e236f918 File/Test path="packages/excalidraw/components/Sidebar/Sidebar.test.tsx" name="Sidebar.test.tsx" parent=03eeeefca072db37 file=- lines=0-0 lang=Tsx flags=TEST hash=faba0efb1fc1816f6295a309dce3bb37861d974fca8d27fc34e191574601b492
-  metrics Loc=322 Bytes=12230 TotalLines=393 FirstCommitTime=1666002324 SymbolCount=1 Reach=0 FanOut=5
+  metrics Loc=322 Bytes=12230 TotalLines=393 FirstCommitTime=1666002324 SymbolCount=1 Reach=0 FanOut=6
 node c637f1c7dfb43e5a Symbol/Function path="packages/excalidraw/components/Sidebar/Sidebar.test.tsx" name="toggleSidebar" parent=01830035e236f918 file=01830035e236f918 lines=19-25 lang=Tsx flags=- hash=-
 node 200fa20b639d38c1 File/Source path="packages/excalidraw/components/Sidebar/Sidebar.tsx" name="Sidebar.tsx" parent=03eeeefca072db37 file=- lines=0-0 lang=Tsx flags=- hash=a472abd7f294b72e3ab73a5e0ffccfe4bc666f0fe6dc195166042ee7ea259a9a
-  metrics Loc=161 Bytes=7100 TotalLines=213 FirstCommitTime=1666002324 SymbolCount=3 Reach=329 FanIn=4 FanOut=16 CycleSize=295
+  metrics Loc=161 Bytes=7100 TotalLines=213 FirstCommitTime=1666002324 SymbolCount=3 Reach=329 FanIn=5 FanOut=16 CycleSize=295
 node 9e5729963cc078f3 Symbol/Constant path="packages/excalidraw/components/Sidebar/Sidebar.tsx" name="isSidebarDockedAtom" parent=200fa20b639d38c1 file=200fa20b639d38c1 lines=38-38 lang=Tsx flags=EXPORTED hash=-
 node 86e49aa8d82e9d73 Symbol/Constant path="packages/excalidraw/components/Sidebar/Sidebar.tsx" name="SidebarInner" parent=200fa20b639d38c1 file=200fa20b639d38c1 lines=40-147 lang=Tsx flags=EXPORTED hash=-
 node 2667b2ad321c499c Symbol/Constant path="packages/excalidraw/components/Sidebar/Sidebar.tsx" name="Sidebar" parent=200fa20b639d38c1 file=200fa20b639d38c1 lines=150-212 lang=Tsx flags=EXPORTED hash=-
@@ -277,7 +277,7 @@ node 5f4ea0f89133d574 File/Source path="packages/excalidraw/components/dropdownM
 node b45b6ea32d2c9d59 Symbol/Function path="packages/excalidraw/components/dropdownMenu/dropdownMenuUtils.ts" name="getMenuTriggerComponent" parent=5f4ea0f89133d574 file=5f4ea0f89133d574 lines=3-18 lang=TypeScript flags=EXPORTED hash=-
 node 80cb184ae61d19db Symbol/Function path="packages/excalidraw/components/dropdownMenu/dropdownMenuUtils.ts" name="getMenuContentComponent" parent=5f4ea0f89133d574 file=5f4ea0f89133d574 lines=20-35 lang=TypeScript flags=EXPORTED hash=-
 node dd01916bd8504cd8 File/Source path="packages/excalidraw/components/footer/FooterCenter.tsx" name="FooterCenter.tsx" parent=35ec2e0bc9ee0161 file=- lines=0-0 lang=Tsx flags=- hash=4f3794705406fad4c869f8be0a746a5c43fdd49739663e7c96adec6a7c7af2f3
-  metrics Loc=22 Bytes=698 TotalLines=24 FirstCommitTime=1671613146 SymbolCount=1 Reach=329 FanIn=1 FanOut=2 CycleSize=295
+  metrics Loc=22 Bytes=698 TotalLines=24 FirstCommitTime=1671613146 SymbolCount=1 Reach=329 FanIn=3 FanOut=2 CycleSize=295
 node d80f14e5fef58c5e Symbol/Function path="packages/excalidraw/components/footer/FooterCenter.tsx" name="FooterCenter" parent=dd01916bd8504cd8 file=dd01916bd8504cd8 lines=6-21 lang=Tsx flags=EXPORTED hash=-
 node 2af1753dfbea08cd File/Source path="packages/excalidraw/components/hyperlink/Hyperlink.tsx" name="Hyperlink.tsx" parent=5cdd264a87aa40b5 file=- lines=0-0 lang=Tsx flags=- hash=c65546bb290347f7e679aa43f9af4b8e287a5dba6a35978dc2b4d6c0cff82733
   metrics Loc=442 Bytes=13817 TotalLines=480 FirstCommitTime=1643900699 SymbolCount=13 Reach=329 FanIn=2 FanOut=27 CycleSize=295
@@ -335,7 +335,7 @@ node d5a5ae0bed77744c Symbol/Function path="packages/excalidraw/element/distance
 node 35406d228e6532ea Symbol/Function path="packages/excalidraw/element/distance.ts" name="distanceToDiamondElement" parent=4748c2e8b16bd894 file=4748c2e8b16bd894 lines=79-100 lang=TypeScript flags=- hash=-
 node b98ffd6847b11e45 Symbol/Function path="packages/excalidraw/element/distance.ts" name="distanceToEllipseElement" parent=4748c2e8b16bd894 file=4748c2e8b16bd894 lines=110-123 lang=TypeScript flags=- hash=-
 node 7cfe51fcb73cb950 File/Test path="packages/excalidraw/element/elbowArrow.test.tsx" name="elbowArrow.test.tsx" parent=2b6be88fbe4a6cc5 file=- lines=0-0 lang=Tsx flags=TEST hash=03f3819eb9505a96bac16ce49fd3d876477e62d22d9ac63573ff9e5bca0e0de0
-  metrics Loc=351 Bytes=9675 TotalLines=408 FirstCommitTime=1722530343 SymbolCount=1 Reach=0 FanOut=16
+  metrics Loc=351 Bytes=9675 TotalLines=408 FirstCommitTime=1722530343 SymbolCount=1 Reach=0 FanOut=17
 node cf983d340b38855b Symbol/Constant path="packages/excalidraw/element/elbowArrow.test.tsx" name="mouse" parent=7cfe51fcb73cb950 file=7cfe51fcb73cb950 lines=28-28 lang=Tsx flags=- hash=-
 node f40cabe1a0e8f237 File/Source path="packages/excalidraw/element/embeddable.ts" name="embeddable.ts" parent=2b6be88fbe4a6cc5 file=- lines=0-0 lang=TypeScript flags=- hash=742ba8c7e31b7c347edc0bc3cf065b52e98013bde5df080b8ff18889e255048d
   metrics Loc=387 Bytes=12654 TotalLines=444 FirstCommitTime=1690210313 SymbolCount=23 Reach=329 FanIn=4 FanOut=12 CycleSize=295
@@ -493,7 +493,6 @@ node 7dc9478ef72bed00 Symbol/Method path="packages/excalidraw/history.ts" name="
 node 9590f3d052537783 Symbol/Method path="packages/excalidraw/history.ts" name="History.isRedoStackEmpty" parent=561d66180e35c43d file=b6618320c1f4597d lines=28-30 lang=TypeScript flags=- hash=-
   metrics Unused=2
 node 11b3b128b72cbc1c Symbol/Method path="packages/excalidraw/history.ts" name="History.clear" parent=561d66180e35c43d file=b6618320c1f4597d lines=32-35 lang=TypeScript flags=- hash=-
-  metrics Unused=2
 node fd1a9e0212dc85ff Symbol/Method path="packages/excalidraw/history.ts" name="History.record" parent=561d66180e35c43d file=b6618320c1f4597d lines=40-61 lang=TypeScript flags=- hash=-
 node dcb6d3a4ec91692c Symbol/Method path="packages/excalidraw/history.ts" name="History.undo" parent=561d66180e35c43d file=b6618320c1f4597d lines=63-75 lang=TypeScript flags=- hash=-
   metrics Unused=1
@@ -507,11 +506,9 @@ node 9746628e33c63b36 Symbol/Method path="packages/excalidraw/history.ts" name="
   metrics Unused=2
 node 3afa4b61262e02e2 Symbol/Method path="packages/excalidraw/history.ts" name="HistoryEntry.create" parent=1c19600c34588704 file=b6618320c1f4597d lines=166-171 lang=TypeScript flags=- hash=-
 node 2ce139810658dba2 Symbol/Method path="packages/excalidraw/history.ts" name="HistoryEntry.inverse" parent=1c19600c34588704 file=b6618320c1f4597d lines=173-178 lang=TypeScript flags=- hash=-
-  metrics Unused=1
 node e7fa55ea569635dc Symbol/Method path="packages/excalidraw/history.ts" name="HistoryEntry.applyTo" parent=1c19600c34588704 file=b6618320c1f4597d lines=180-195 lang=TypeScript flags=- hash=-
   metrics Unused=1
 node 6c21d7c57822852b Symbol/Method path="packages/excalidraw/history.ts" name="HistoryEntry.applyLatestChanges" parent=1c19600c34588704 file=b6618320c1f4597d lines=200-205 lang=TypeScript flags=- hash=-
-  metrics Unused=1
 node 1f30430dd700fff2 Symbol/Method path="packages/excalidraw/history.ts" name="HistoryEntry.isEmpty" parent=1c19600c34588704 file=b6618320c1f4597d lines=207-209 lang=TypeScript flags=- hash=-
   metrics Unused=1
 node 6fb2ff131967129c File/Source path="packages/excalidraw/hooks/useOutsideClick.ts" name="useOutsideClick.ts" parent=70c21ec4f1290a3c file=- lines=0-0 lang=TypeScript flags=- hash=a5a6b2a11bd275f1d90ac7b407c24ca87c0c5b6466a52bfc1c8fb89c3c89b4e5
@@ -560,7 +557,6 @@ node 9a54dafb88544751 Symbol/Type path="packages/excalidraw/queue.ts" name="Queu
 node bc246b8aba4e579e Symbol/Class path="packages/excalidraw/queue.ts" name="Queue" parent=a80e58a7cb5f1b05 file=a80e58a7cb5f1b05 lines=13-46 lang=TypeScript flags=EXPORTED hash=-
 node 2d048bf78ded4b02 Symbol/Method path="packages/excalidraw/queue.ts" name="Queue.tick" parent=bc246b8aba4e579e file=a80e58a7cb5f1b05 lines=17-33 lang=TypeScript flags=- hash=-
 node e88e26197c4cffde Symbol/Method path="packages/excalidraw/queue.ts" name="Queue.push" parent=bc246b8aba4e579e file=a80e58a7cb5f1b05 lines=35-45 lang=TypeScript flags=- hash=-
-  metrics Unused=1
 node a2bd804a6913413a File/Source path="packages/excalidraw/renderer/staticSvgScene.ts" name="staticSvgScene.ts" parent=c02afe2fff6f8cd9 file=- lines=0-0 lang=TypeScript flags=- hash=ab05522f710ef0a127e5bfe6dd92a5681ee4dd51de49f095f1710adb57c6ccfb
   metrics Loc=660 Bytes=23920 TotalLines=744 FirstCommitTime=1709010464 SymbolCount=4 Reach=329 FanIn=1 FanOut=21 CycleSize=295
 node b20825c2416db20b Symbol/Function path="packages/excalidraw/renderer/staticSvgScene.ts" name="roughSVGDrawWithPrecision" parent=a2bd804a6913413a file=a2bd804a6913413a lines=42-56 lang=TypeScript flags=- hash=-
@@ -582,7 +578,7 @@ node 661cdb17498fcfa9 File/Generated path="packages/excalidraw/tests/__snapshots
 node 916c24bba5cc5c5d File/Test path="packages/excalidraw/tests/charts.test.tsx" name="charts.test.tsx" parent=abe590b14484606a file=- lines=0-0 lang=Tsx flags=TEST hash=bc3ec9123d3ef5106e03d69aacfbecd8106ed2acbd5acab830f8adc7cf144795
   metrics Loc=12 Bytes=326 TotalLines=13 FirstCommitTime=1608466102 SymbolCount=0 Reach=0 FanOut=1
 node 83f08e60dde194b4 File/Test path="packages/excalidraw/tests/cropElement.test.tsx" name="cropElement.test.tsx" parent=abe590b14484606a file=- lines=0-0 lang=Tsx flags=TEST hash=7c5bb9a4eacaf1c2a0a123fae031aa5ec8875190d21d5ad40d96d6549148be70
-  metrics Loc=272 Bytes=11396 TotalLines=342 FirstCommitTime=1729542412 SymbolCount=3 Reach=0 FanOut=13
+  metrics Loc=272 Bytes=11396 TotalLines=342 FirstCommitTime=1729542412 SymbolCount=3 Reach=0 FanOut=14
 node 36cdd050daced446 Symbol/Constant path="packages/excalidraw/tests/cropElement.test.tsx" name="mouse" parent=83f08e60dde194b4 file=83f08e60dde194b4 lines=15-15 lang=Tsx flags=- hash=-
 node 25390a61cfcd6eba Symbol/Function path="packages/excalidraw/tests/cropElement.test.tsx" name="generateRandomNaturalWidthAndHeight" parent=83f08e60dde194b4 file=83f08e60dde194b4 lines=44-54 lang=Tsx flags=- hash=-
 node 639ba10d5a4af7ce Symbol/Function path="packages/excalidraw/tests/cropElement.test.tsx" name="compareCrops" parent=83f08e60dde194b4 file=83f08e60dde194b4 lines=56-63 lang=Tsx flags=- hash=-
@@ -595,13 +591,13 @@ node 929bd105a2d12aea Symbol/Function path="packages/excalidraw/tests/data/recon
 node 0e91ca705b65135e Symbol/Function path="packages/excalidraw/tests/data/reconcile.test.ts" name="idsToElements" parent=05fa1328c938451b file=05fa1328c938451b lines=44-63 lang=TypeScript flags=- hash=-
 node bb546d193685eb6c Symbol/Function path="packages/excalidraw/tests/data/reconcile.test.ts" name="test" parent=05fa1328c938451b file=05fa1328c938451b lines=65-133 lang=TypeScript flags=- hash=-
 node 6f3d2e1f552b8407 File/Test path="packages/excalidraw/tests/excalidraw.test.tsx" name="excalidraw.test.tsx" parent=abe590b14484606a file=- lines=0-0 lang=Tsx flags=TEST hash=e52062f3a5b575bb5cb1d84e34cbfb479977b63e1f1cca85b656d0e4d5380ed6
-  metrics Loc=345 Bytes=14616 TotalLines=409 FirstCommitTime=1612626748 SymbolCount=0 Reach=0 FanOut=6
+  metrics Loc=345 Bytes=14616 TotalLines=409 FirstCommitTime=1612626748 SymbolCount=0 Reach=0 FanOut=7
 node b878c00c7ca5bd6f File/Test path="packages/excalidraw/tests/fixtures/smiley_embedded_v2.png" name="smiley_embedded_v2.png" parent=417ee8ab50ca4047 file=- lines=0-0 lang=Other flags=TEST hash=ac651c9e102beb7043ec05d17d84025a7488cae7f483d2ba0dd8668851375995
   metrics Loc=0 Bytes=2097 TotalLines=0 FirstCommitTime=1602790281 SymbolCount=0 Reach=0
 node 00e8faf0961ba88d File/Test path="packages/excalidraw/tests/fixtures/test_embedded_v1.png" name="test_embedded_v1.png" parent=417ee8ab50ca4047 file=- lines=0-0 lang=Other flags=TEST hash=4f7e91880b48849b0e91afb3c884338c41399b44dd8447ed91c0b3ef2d63a083
   metrics Loc=0 Bytes=1768 TotalLines=0 FirstCommitTime=1602790281 SymbolCount=0 Reach=0
 node 09b64463d9af5aed File/Test path="packages/excalidraw/tests/flip.test.tsx" name="flip.test.tsx" parent=abe590b14484606a file=- lines=0-0 lang=Tsx flags=TEST hash=8b030bc8e8463efd7c19d9461e7ea9d4796292615a51fdab08e884d2929f61b5
-  metrics Loc=746 Bytes=27862 TotalLines=895 FirstCommitTime=1616773508 SymbolCount=19 Reach=0 FanOut=19
+  metrics Loc=746 Bytes=27862 TotalLines=895 FirstCommitTime=1616773508 SymbolCount=19 Reach=0 FanOut=20
 node 35f78ae044719548 Symbol/Constant path="packages/excalidraw/tests/flip.test.tsx" name="mouse" parent=09b64463d9af5aed file=09b64463d9af5aed lines=34-34 lang=Tsx flags=- hash=-
 node f74da5a23de5a1c0 Symbol/Function path="packages/excalidraw/tests/flip.test.tsx" name="createAndSelectOneRectangle" parent=09b64463d9af5aed file=09b64463d9af5aed lines=64-72 lang=Tsx flags=- hash=-
 node 256a75b9af47760f Symbol/Function path="packages/excalidraw/tests/flip.test.tsx" name="createAndSelectOneDiamond" parent=09b64463d9af5aed file=09b64463d9af5aed lines=74-82 lang=Tsx flags=- hash=-
@@ -626,7 +622,7 @@ node d9cc3894a11f241b File/Test path="packages/excalidraw/tests/helpers/colorize
 node 60aba8bdabb73b6c Symbol/Function path="packages/excalidraw/tests/helpers/colorize.ts" name="yellow" parent=d9cc3894a11f241b file=d9cc3894a11f241b lines=1-1 lang=TypeScript flags=EXPORTED hash=-
 node 2df86d365a41f96b Symbol/Function path="packages/excalidraw/tests/helpers/colorize.ts" name="red" parent=d9cc3894a11f241b file=d9cc3894a11f241b lines=2-2 lang=TypeScript flags=EXPORTED hash=-
 node 9db3a9a84b542568 File/Test path="packages/excalidraw/tests/history.test.tsx" name="history.test.tsx" parent=abe590b14484606a file=- lines=0-0 lang=Tsx flags=TEST hash=f33d2eef5466c49c4c58ad549e85a5e05e53c4d3f31cf2df9e3a05b1ff206115
-  metrics Loc=4262 Bytes=160947 TotalLines=4938 FirstCommitTime=1599678486 SymbolCount=11 Reach=0 FanOut=24
+  metrics Loc=4262 Bytes=160947 TotalLines=4938 FirstCommitTime=1599678486 SymbolCount=11 Reach=0 FanOut=25
 node cbef0aab68055640 Symbol/Constant path="packages/excalidraw/tests/history.test.tsx" name="mouse" parent=9db3a9a84b542568 file=9db3a9a84b542568 lines=55-55 lang=Tsx flags=- hash=-
 node 9717c0d6511272d4 Symbol/Function path="packages/excalidraw/tests/history.test.tsx" name="checkpoint" parent=9db3a9a84b542568 file=9db3a9a84b542568 lines=57-77 lang=Tsx flags=- hash=-
 node 3b56e23003ac4a5a Symbol/Constant path="packages/excalidraw/tests/history.test.tsx" name="renderStaticScene" parent=9db3a9a84b542568 file=9db3a9a84b542568 lines=79-79 lang=Tsx flags=- hash=-
@@ -678,7 +674,7 @@ node 75f0ae782345cfd5 File/Source path="packages/math/global.d.ts" name="global.
 node 9dd69386fa2b5526 File/Test path="packages/math/line.test.ts" name="line.test.ts" parent=2634e85a8af3d22f file=- lines=0-0 lang=TypeScript flags=TEST hash=b1d18cdeb44c9dde29b2c54d536216071661764d93b97e9af50589a45f803b46
   metrics Loc=28 Bytes=857 TotalLines=31 FirstCommitTime=1740520326 SymbolCount=0 Reach=0 FanOut=2
 node e5938d9d4cdf061a File/Source path="packages/math/line.ts" name="line.ts" parent=2634e85a8af3d22f file=- lines=0-0 lang=TypeScript flags=- hash=65d0c6df41b67c5ad6a67a24b8f768631e192ae532080d506a3dd0203a5eec2a
-  metrics Loc=21 Bytes=976 TotalLines=38 FirstCommitTime=1725315818 SymbolCount=2 Reach=333 FanIn=6 FanOut=2
+  metrics Loc=21 Bytes=976 TotalLines=38 FirstCommitTime=1725315818 SymbolCount=2 Reach=333 FanIn=5 FanOut=2
 node 74a61449e3eebfcb Symbol/Function path="packages/math/line.ts" name="line" parent=e5938d9d4cdf061a file=e5938d9d4cdf061a lines=10-12 lang=TypeScript flags=EXPORTED hash=-
 node 875f6803edc83c52 Symbol/Function path="packages/math/line.ts" name="linesIntersectAt" parent=e5938d9d4cdf061a file=e5938d9d4cdf061a lines=22-38 lang=TypeScript flags=EXPORTED hash=-
 node dfe1932f7f594ca5 File/Source path="packages/math/range.ts" name="range.ts" parent=2634e85a8af3d22f file=- lines=0-0 lang=TypeScript flags=- hash=427b5467ae0be7b78706cf913a1e4c8f4beff0047eb7059750555565b132f4e7
