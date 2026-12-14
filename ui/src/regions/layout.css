@@ -375,6 +375,10 @@
   display: none;
 }
 
+.hover-class {
+  font-size: var(--text-xs);
+}
+
 .hover-name {
   font-weight: 600;
   overflow-wrap: anywhere;

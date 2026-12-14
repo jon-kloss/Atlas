@@ -147,7 +147,8 @@ fn a_file_lists_its_facts_and_symbols_with_methods_under_their_class() {
         o.lens_values,
         vec![LensValue {
             lens: LensId::Size,
-            value: 12.0
+            value: 12.0,
+            class: None,
         }]
     );
     let rows: Vec<_> = o
@@ -517,6 +518,32 @@ mod containers_tests {
             (rows[0].path.as_str(), rows[0].value),
             ("app/src/z.rs", 2.0)
         );
+    }
+
+    /// Once measured, a file's overview lists the graph lenses' values and
+    /// names its class under Cycles and Unused (#444): colour is never the
+    /// only signal.
+    #[test]
+    fn a_measured_file_names_its_classes() {
+        let g = graph_with(&[
+            (NodeId(11), MetricKey::Reach, 3.0),
+            (NodeId(11), MetricKey::CycleSize, 2.0),
+            (NodeId(11), MetricKey::Unused, 1.0),
+        ]);
+        let o = super::super::file_overview(&g, g.ix(NodeId(11)).unwrap());
+        let get = |l: LensId| o.lens_values.iter().find(|v| v.lens == l).cloned().unwrap();
+        assert_eq!(get(LensId::Structure).value, 3.0);
+        assert_eq!(get(LensId::Cycles).class.as_deref(), Some("In a cycle"));
+        assert_eq!(
+            get(LensId::Unused).class.as_deref(),
+            Some("Possibly unused")
+        );
+        assert_eq!(get(LensId::Unused).value, 40.0);
+        assert_eq!(get(LensId::Dependencies).class, None);
+        // Not measured: Size only.
+        let g = graph();
+        let o = super::super::file_overview(&g, g.ix(NodeId(11)).unwrap());
+        assert_eq!(o.lens_values.len(), 1);
     }
 
     #[test]

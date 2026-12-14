@@ -166,14 +166,35 @@ fn file_overview(g: &Graph, ix: Ix) -> FileOverview {
     } else {
         loc.map(f64::from)
     };
-    let lens_values = size_value
-        .map(|value| {
-            vec![LensValue {
-                lens: LensId::Size,
-                value,
-            }]
+    let mut lens_values: Vec<LensValue> = size_value
+        .map(|value| LensValue {
+            lens: LensId::Size,
+            value,
+            class: None,
         })
-        .unwrap_or_default();
+        .into_iter()
+        .collect();
+    // The graph lenses, once the connections are measured (reach is
+    // written for every parsed file then).
+    if g.metric(atlas_core::MetricKey::Reach, ix).is_some() {
+        for lens in crate::repo::lenses::LENSES {
+            let def = crate::repo::scene_lens(lens).def();
+            if !def.uses_connections {
+                continue;
+            }
+            let class = match def.colour {
+                atlas_scene::ColourDef::Classes { classes, class } => classes
+                    .get(usize::from(class(g, ix)))
+                    .map(|c| c.name.to_owned()),
+                _ => None,
+            };
+            lens_values.push(LensValue {
+                lens,
+                value: f64::from((def.height)(g, ix)),
+                class,
+            });
+        }
+    }
     let mut symbols = symbol_rows(g, ix);
     let symbols_total = u32::try_from(symbols.len()).unwrap_or(u32::MAX);
     symbols.truncate(INLINE_SYMBOLS);

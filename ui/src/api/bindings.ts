@@ -624,13 +624,19 @@ export type LensScale =
 { kind: "none" };
 
 /**
- *  What the active lens reads from this file. In M1 the Structure lens has
- *  no value (height is flat) and the Size lens reads lines of code, or
- *  bytes for an asset.
+ *  What a lens reads from this file: its height value (Size: lines of
+ *  code, or bytes for an asset). The lenses built on the connections are
+ *  listed once the connections are measured (#444); a class lens also names
+ *  the file's class, so colour is never the only signal.
  */
 export type LensValue = {
 	lens: LensId,
 	value: number | null,
+	/**
+	 *  The class the file is in, for a lens that colours by class (Cycles,
+	 *  Unused).
+	 */
+	class?: string | null,
 };
 
 /**  The line endings of a file. */

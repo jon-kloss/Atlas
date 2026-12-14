@@ -154,6 +154,18 @@ export const inspectorStrings = {
   },
   lensSizeLines: (n: string) => `${n} lines of code`,
   lensSizeBytes: (n: string) => `${n} on disk`,
+  /** A graph lens's value (#444), e.g. "Structure: 12 files that depend on it". */
+  lensGraphValue: (lens: string, n: string, unit: string) => `${lens}: ${n} ${unit}`,
+  /** A class lens's value, e.g. "Unused: Possibly unused, 40 lines that could be removed". */
+  lensClassValue: (lens: string, cls: string, n: string, unit: string) => `${lens}: ${cls}, ${n} ${unit}`,
+  /** The height unit of each lens, as the lens table names it. */
+  lensHeightUnit: {
+    structure: "files that depend on it",
+    size: "lines",
+    dependencies: "files that need it",
+    cycles: "files in the cycle",
+    unused: "lines that could be removed",
+  },
   symbolsTitle: (n: string) => `Symbols (${n})`,
   symbolsLabel: "Symbols in source order",
   symbolsNone: "No symbols found.",
