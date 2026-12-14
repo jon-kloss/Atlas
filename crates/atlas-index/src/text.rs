@@ -383,7 +383,7 @@ fn phrase_lines(stream: &[(String, u32)], phrases: &[Vec<String>]) -> Option<Vec
 
 /// Files read, parsed and written in one batch of a background fill. The
 /// store is held only for the write of a batch.
-pub const FILL_BATCH_FILES: usize = 128;
+pub const FILL_BATCH_FILES: usize = 64;
 
 /// What a background fill did (story #436).
 #[derive(Clone, Debug, Default, PartialEq)]

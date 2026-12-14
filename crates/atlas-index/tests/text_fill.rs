@@ -277,6 +277,90 @@ fn a_cancelled_fill_is_done_again_by_the_next_session() {
     s.shutdown();
 }
 
+#[test]
+fn a_failed_fill_leaves_the_table_incomplete_and_the_session_working() {
+    let n = 3 * text::FILL_BATCH_FILES;
+    let (tmp, root) = repo(n);
+    let cache = tmp.path().join("cache");
+    cold_without_text(&root, &cache, false);
+    let opts = SessionOptions {
+        threads: 2,
+        cache_root: Some(cache.clone()),
+        watch: false,
+        text: true,
+        text_fail_after: Some(1),
+        ..SessionOptions::new(&root)
+    };
+    let failed = Arc::new(Mutex::new(false));
+    let f = Arc::clone(&failed);
+    let mut s = IndexSession::open(
+        &opts,
+        Box::new(move |e| {
+            if matches!(e, atlas_index::IndexEvent::Failed(_)) {
+                *f.lock().unwrap() = true;
+            }
+        }),
+    )
+    .unwrap();
+    s.wait_for_text();
+    assert!(s.text_fill_error().is_some());
+    assert!(s.text_fill_stats().is_none());
+    assert!(!*failed.lock().unwrap(), "not reported as an index failure");
+    assert_eq!(flag(&s).as_deref(), Some("0"));
+    // Saves still work, and no longer write words.
+    put(
+        &root,
+        "pkg/m3/mod3.py",
+        &module(3).replace("spare3", "fresh vault"),
+    );
+    s.apply_batch(changed("pkg/m3/mod3.py")).unwrap();
+    assert_eq!(flag(&s).as_deref(), Some("0"));
+    s.shutdown();
+    // The next session fills it.
+    let s = open(&root, &cache, true, false);
+    s.wait_for_text();
+    assert_eq!(flag(&s).as_deref(), Some("1"));
+    assert_eq!(session_results(&s, &root), cold_results(&root));
+    s.shutdown();
+}
+
+#[test]
+fn link_work_during_the_fill_goes_first_and_the_table_ends_equal() {
+    let n = 3 * text::FILL_BATCH_FILES;
+    let (tmp, root) = repo(n);
+    let cache = tmp.path().join("cache");
+    cold_without_text(&root, &cache, true);
+    let mut s = open(&root, &cache, true, true);
+    s.wait_for_links();
+    let (tx, rx) = std::sync::mpsc::channel();
+    s.measure_in_background(move |r| {
+        let _ = tx.send(r.is_ok());
+    });
+    assert!(rx.recv().unwrap());
+    // The fill has started or is about to: saves that queue link work and
+    // a measure while it runs.
+    for round in 0..6 {
+        let i = round * 50;
+        let rel = format!("pkg/m{}/mod{i}.py", i % 20);
+        put(
+            &root,
+            &rel,
+            &format!("{}\nfrom pkg import helper{}\n", module(i), i + 1),
+        );
+        s.apply_batch(changed(&rel)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.measure_in_background(move |r| {
+            let _ = tx.send(r.is_ok());
+        });
+        assert!(rx.recv().unwrap());
+    }
+    s.wait_for_links();
+    s.wait_for_text();
+    assert_eq!(flag(&s).as_deref(), Some("1"));
+    assert_eq!(session_results(&s, &root), cold_results(&root));
+    s.shutdown();
+}
+
 fn copy_tree(from: &Path, to: &Path) {
     for e in std::fs::read_dir(from).unwrap() {
         let e = e.unwrap();
@@ -381,7 +465,7 @@ fn measure_fill_on_test_repositories() {
             s.apply_batch(changed(&target)).unwrap();
             during.push(t.elapsed().as_secs_f64() * 1e3);
             k += 1;
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(250));
         }
         s.wait_for_links();
         s.wait_for_text();
@@ -389,6 +473,42 @@ fn measure_fill_on_test_repositories() {
         s.apply_batch(changed(&target)).unwrap();
         let stats = s.text_fill_stats().expect("a fill ran");
         assert_eq!(flag(&s).as_deref(), Some("1"));
+        // Saves once the table is complete: each also writes its words.
+        let mut after = Vec::new();
+        for k in 0..20 {
+            put(&root, &target, &format!("{body}\n// after {k}\n"));
+            let t = std::time::Instant::now();
+            s.apply_batch(changed(&target)).unwrap();
+            after.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+        put(&root, &target, &body);
+        s.apply_batch(changed(&target)).unwrap();
+        // Same ranked answers as a cold index with the table on, after the
+        // saves during the fill.
+        let t = std::time::Instant::now();
+        let got = session_results(&s, &root);
+        let want = cold_results(&root);
+        assert_eq!(got, want, "{name}: answers differ from a cold index");
+        eprintln!(
+            "{name}: {} queries give the same ranked hits as a cold index ({} rows; checked in {:.0} ms)",
+            QUERIES.len(),
+            got.0,
+            t.elapsed().as_secs_f64() * 1e3
+        );
+        eprintln!(
+            "{name}: save to Changed after the fill: {}",
+            ms_stats(after)
+        );
+        let (source, cache_bytes) = s
+            .with_store(|st| {
+                let mut b = 0u64;
+                st.for_each_node(&[atlas_core::NodeKind::File], |n| {
+                    b += std::fs::metadata(n.path.to_os(&root)).map_or(0, |m| m.len());
+                })
+                .unwrap();
+                (b, st.cache_bytes().unwrap())
+            })
+            .unwrap();
         s.shutdown();
         let with = index_bytes(&cache, &root);
         eprintln!("{name}: fill {stats:?}");
@@ -397,10 +517,15 @@ fn measure_fill_on_test_repositories() {
             ms_stats(during)
         );
         eprintln!(
-            "{name}: index {:.1} MB without the table, {:.1} MB with it (+{:.1} MB)",
+            "{name}: index {:.1} MB without the table, {:.1} MB with it (+{:.1} MB); \
+             source {:.1} MB; parse cache {:.1} MB; index without the parse cache {:.1} MB = {:.0}% of source",
             without as f64 / 1e6,
             with as f64 / 1e6,
-            (with as f64 - without as f64) / 1e6
+            (with as f64 - without as f64) / 1e6,
+            source as f64 / 1e6,
+            cache_bytes as f64 / 1e6,
+            with.saturating_sub(cache_bytes) as f64 / 1e6,
+            100.0 * with.saturating_sub(cache_bytes) as f64 / source as f64
         );
     }
 }

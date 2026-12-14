@@ -67,6 +67,10 @@ pub struct SessionOptions {
     /// (story #436): once the session is open and, with `links`, once the
     /// connections are found and measured. Off by default.
     pub text: bool,
+    /// Tests only: the text fill fails as a full disk would after this
+    /// many batches.
+    #[doc(hidden)]
+    pub text_fail_after: Option<u64>,
 }
 
 impl std::fmt::Debug for SessionOptions {
@@ -97,11 +101,16 @@ impl SessionOptions {
             on_links: None,
             link_check: std::env::var("ATLAS_LINK_CHECK").as_deref() == Ok("1"),
             text: false,
+            text_fail_after: None,
         }
     }
 }
 
 type Events = Arc<dyn Fn(IndexEvent) + Send + Sync>;
+
+/// How long after an update the background text fill waits before it reads
+/// or writes its next batch: saves in a row are not held up by it.
+const TEXT_QUIET: Duration = Duration::from_millis(100);
 
 struct Inner {
     /// Holds the writer lock and the store.
@@ -146,6 +155,10 @@ struct Shared {
     /// Callers waiting for the store (updates, `with_store`, history): the
     /// background link pass lets them go first.
     updates_waiting: std::sync::atomic::AtomicUsize,
+    /// Background measures running: the text fill waits for them.
+    measuring: std::sync::atomic::AtomicUsize,
+    /// When the last update ended: the text fill waits for a quiet moment.
+    last_update: Mutex<Instant>,
     link_threads: Mutex<Vec<JoinHandle<()>>>,
     /// How long the last background measure held the store to write, ms.
     measure_lock_ms: Mutex<f64>,
@@ -156,6 +169,8 @@ struct Shared {
     parse_cache: bool,
     text_stats: Mutex<Option<crate::text::FillStats>>,
     text_thread: Mutex<Option<JoinHandle<()>>>,
+    text_error: Mutex<Option<String>>,
+    text_fail_after: Option<u64>,
 }
 
 /// How long each part of [`IndexSession::shutdown`] took (#270).
@@ -262,6 +277,8 @@ impl IndexSession {
             last_links: Mutex::new(LinkUpdateStats::default()),
             last_background: Mutex::new(LinkUpdateStats::default()),
             updates_waiting: std::sync::atomic::AtomicUsize::new(0),
+            measuring: std::sync::atomic::AtomicUsize::new(0),
+            last_update: Mutex::new(Instant::now()),
             link_threads: Mutex::new(Vec::new()),
             measure_lock_ms: Mutex::new(0.0),
             index_file: atlas_graph::location::index_path(&dir),
@@ -269,6 +286,8 @@ impl IndexSession {
             parse_cache: opts.parse_cache,
             text_stats: Mutex::new(None),
             text_thread: Mutex::new(None),
+            text_error: Mutex::new(None),
+            text_fail_after: opts.text_fail_after,
         });
         // Dropping `this` on an error stops the watcher and any history
         // walk, so the writer lock is released.
@@ -368,7 +387,9 @@ impl IndexSession {
         let spawned = std::thread::Builder::new()
             .name("atlas-measure".into())
             .spawn(move || {
+                shared.measuring.fetch_add(1, Ordering::SeqCst);
                 let r = shared.measure();
+                shared.measuring.fetch_sub(1, Ordering::SeqCst);
                 if let Some(f) = lock(&to_call).take() {
                     f(r);
                 }
@@ -402,6 +423,12 @@ impl IndexSession {
         if let Some(h) = lock(&self.shared.text_thread).take() {
             let _ = h.join();
         }
+    }
+
+    /// Why the background text fill stopped, if it failed. The table then
+    /// stays incomplete and the next session fills it again.
+    pub fn text_fill_error(&self) -> Option<String> {
+        lock(&self.shared.text_error).clone()
     }
 
     /// What the background text fill did, once it has ended; `None` before
@@ -493,6 +520,12 @@ impl Shared {
     }
 
     fn handle(this: &Arc<Shared>, batch: &ChangeBatch) -> Result<GraphChange> {
+        let r = Shared::handle_inner(this, batch);
+        *lock(&this.last_update) = Instant::now();
+        r
+    }
+
+    fn handle_inner(this: &Arc<Shared>, batch: &ChangeBatch) -> Result<GraphChange> {
         let files = (batch.changed.len() + batch.removed.len() + batch.rescan.len()) as u64;
         (this.events)(IndexEvent::Updating { files });
         let outcome = {
@@ -741,10 +774,35 @@ impl Shared {
             .name("atlas-text".into())
             .spawn(move || match shared.fill_text() {
                 Ok(stats) => *lock(&shared.text_stats) = stats,
-                Err(e) => (shared.events)(IndexEvent::Failed(e)),
+                // Not an index failure: the table stays incomplete (flag
+                // 0), search says so, and the next session fills it again.
+                Err(e) => {
+                    *lock(&shared.text_error) = Some(e.to_string());
+                    let mut inner = lock(&shared.inner);
+                    let inner = &mut *inner;
+                    if let Some(store) = inner.session.current_mut() {
+                        let _ = inner.updater.set_text_fill(false, store);
+                    }
+                }
             });
         if let Ok(h) = spawned {
             *lock(&this.text_thread) = Some(h);
+        }
+    }
+
+    /// Wait while saves wait for the store or came less than
+    /// [`TEXT_QUIET`] ago, the link pass has work or a measure runs: the
+    /// fill comes after all of them (story #436).
+    fn give_way(&self) {
+        while !self.cancel.load(Ordering::Relaxed) {
+            let busy = self.updates_waiting.load(Ordering::SeqCst) > 0
+                || lock(&self.last_update).elapsed() < TEXT_QUIET
+                || self.measuring.load(Ordering::SeqCst) > 0
+                || lock(&self.inner).link_worker;
+            if !busy {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 
@@ -782,11 +840,7 @@ impl Shared {
         // Run `f` on the store once waiting saves have gone first. Returns
         // how long it held the store, ms; `None` when cancelled.
         let held = |f: &mut dyn FnMut(&mut Inner) -> Result<()>| -> Result<Option<f64>> {
-            while self.updates_waiting.load(Ordering::SeqCst) > 0
-                && !self.cancel.load(Ordering::Relaxed)
-            {
-                std::thread::sleep(Duration::from_millis(1));
-            }
+            self.give_way();
             if self.cancel.load(Ordering::Relaxed) {
                 return Ok(None);
             }
@@ -799,6 +853,10 @@ impl Shared {
         for ids in fill.files.chunks(crate::text::FILL_BATCH_FILES) {
             if self.cancel.load(Ordering::Relaxed) {
                 return Ok(None);
+            }
+            self.give_way();
+            if self.text_fail_after == Some(stats.batches) {
+                return Err(AtlasError::Store("database or disk is full".into()));
             }
             let done = fill.read(&reader, &self.root, ids)?;
             let mut rows = 0;
