@@ -816,6 +816,13 @@ fn rust_file_list_changes_patch_or_rebuild_like_a_fresh_build() {
     assert!(scenario("declared-add", &base, &added));
     // The same taken away again, and renamed: in place.
     assert!(scenario("declared-remove", &added, &base));
+    // The file deleted and its `mod` line kept: the line finds nothing.
+    let dangling = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib2),
+        ("src/a.rs", a),
+    ];
+    assert!(scenario("declared-remove-line-kept", &added, &dangling));
     let lib3 = lib2.replace("b::", "c::").replace("mod b;", "mod c;");
     let renamed = [
         ("Cargo.toml", CARGO),
