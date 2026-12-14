@@ -16,11 +16,15 @@
 //!    the language did not find ([`Prepared::value_receiver`]) that
 //!    matches only a method of the type the call sits in is Possible, not
 //!    Likely: the name alone says nothing about the receiver's type
-//!    (`builder.threads()` inside `impl Args` is not `Args::threads`). A
-//!    language may rule out definitions its scoping never lets the
-//!    reference reach by name ([`Prepared::fallback_target`]);
+//!    (`builder.threads()` inside `impl Args` is not `Args::threads`);
 //! 4. candidates: 2 to [`CANDIDATE_CAP`] compatible visible definitions,
 //!    each Possible; more records nothing and is counted.
+//!
+//! In steps 3 and 4 the target's language may rule out definitions its
+//! scoping never lets a reference reach by name
+//! ([`Prepared::fallback_target`]): such a definition is never a target,
+//! but it still counts, so no other match becomes unique by its removal
+//! (it stays Possible) and the cap counts it.
 //!
 //! SCIP (step 0 in the SDD) is applied by the caller, outside this module.
 //!
@@ -254,7 +258,11 @@ pub fn resolve_file_as(
         }
         if answer.is_none() {
             answer = match fallback::by_name(repo, table, file, r, lang.map(|_| &bindings), |d| {
-                lang.is_none_or(|p| p.fallback_target(f, r, d))
+                // The target's language decides: its scoping is what hides
+                // the definition, whatever file the reference is in.
+                prepared
+                    .for_lang(repo.file(d.file).lang)
+                    .is_none_or(|p| p.fallback_target(f, r, d))
             }) {
                 NameMatch::Nothing => None,
                 NameMatch::Unique(s) => {

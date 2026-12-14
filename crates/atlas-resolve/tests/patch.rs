@@ -951,3 +951,66 @@ fn python_nested_function_rule_holds_on_a_kept_state() {
     let steps = sequence("py-nested", &[&a, &b, &a, &c, &a]);
     assert!(steps.iter().all(|&in_place| in_place), "{steps:?}");
 }
+
+/// Issue #461: a Python function or class local to a function is no
+/// unique-name target, also for a reference from a file of another
+/// language in the same unit (the target's language decides). A method
+/// of a local class still is.
+#[test]
+fn python_locals_are_no_fallback_target_from_any_language() {
+    let queries = Queries::new().expect("queries compile");
+    let mut ctx = ThreadCtx::new(&queries);
+    ctx.refs = true;
+    let root = tree(
+        "py-locals-mixed",
+        &[
+            ("pyproject.toml", "[project]\nname = \"w\"\n"),
+            (
+                "w/forms.py",
+                "def make():\n    class Handler:\n        def run_local(self):\n            pass\n\n    def save_m2m():\n        pass\n\n    return Handler, save_m2m\n",
+            ),
+            (
+                "w/use.py",
+                "from w import forms\n\n\ndef h(form, x):\n    form.save_m2m()\n    Handler()\n    x.run_local()\n",
+            ),
+            (
+                "w/admin.js",
+                "export function go(form) {\n  form.save_m2m();\n}\n",
+            ),
+        ],
+    );
+    let l = load(&root, &mut ctx, usize::MAX);
+    let r = repo(&l.files, &l.units);
+    let mut registry = Registry::baseline();
+    for x in lang::all(Arc::clone(&l.manifests)) {
+        registry.register(x);
+    }
+    let units: Vec<_> = r.files().iter().map(|f| f.unit).collect();
+    assert!(
+        units.iter().all(|u| u.is_some() && *u == units[0]),
+        "{units:?}"
+    );
+    let id = |q: &str| {
+        r.files()
+            .iter()
+            .flat_map(|f| f.symbols)
+            .find(|s| s.qualified == q)
+            .map(|s| s.id)
+            .unwrap_or_else(|| panic!("no symbol {q}"))
+    };
+    let (save, handler, run) = (
+        id("make.save_m2m"),
+        id("make.Handler"),
+        id("make.Handler.run_local"),
+    );
+    let table = SymbolTable::build(&r);
+    let states = registry.states(&r);
+    let view = states.view(&registry, &r);
+    let dsts: Vec<NodeId> = (0..r.files().len() as FileIdx)
+        .flat_map(|fi| resolve_file(&r, &table, &view, fi).edges)
+        .map(|e| e.dst)
+        .collect();
+    assert!(!dsts.contains(&save), "nested function reached");
+    assert!(!dsts.contains(&handler), "local class reached");
+    assert!(dsts.contains(&run), "a local class's method stays a target");
+}

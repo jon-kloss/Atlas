@@ -306,8 +306,10 @@ pub trait Prepared: Sync + Send {
     }
 
     /// Whether `target`, a definition named like `r`, may answer `r` in the
-    /// unique-name and candidates steps. A language rules out definitions
-    /// its scoping never lets the reference reach by name. By default true.
+    /// unique-name and candidates steps. Asked of the target's language,
+    /// which rules out definitions its scoping never lets any reference
+    /// reach by name; `file` is the referencing file, of any language. By
+    /// default true.
     fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
         let _ = (file, r, target);
         true

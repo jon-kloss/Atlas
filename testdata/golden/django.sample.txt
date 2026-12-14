@@ -1014,7 +1014,7 @@ node 24bfbaad50f1aecc File/Doc path="docs/releases/6.0.7.txt" name="6.0.7.txt" p
 node ee3ee41a5c2621c9 File/Doc path="docs/topics/install.txt" name="install.txt" parent=ba1ec41b8eef193c file=- lines=0-0 lang=Other flags=- hash=276bbb40554a1b87ae7b900b9dcd457a6ef740d1eace6da7d1db963cb510d084
   metrics Loc=182 Bytes=10260 TotalLines=247 FirstCommitTime=1705522552 SymbolCount=0 Reach=0
 node 4006b0f827fc5573 File/Test path="js_tests/admin/core.test.js" name="core.test.js" parent=6a8cb8e1156bf26d file=- lines=0-0 lang=JavaScript flags=TEST hash=593f73762258c4f866f763555497748cf09b3ce9df0f3f057c520fad0f442add
-  metrics Loc=149 Bytes=6066 TotalLines=181 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=4 Reach=0 FanOut=2
+  metrics Loc=149 Bytes=6066 TotalLines=181 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=4 Reach=0 FanOut=1
 node b727002fcbe793ac File/Test path="tests/admin_autodiscover/admin.py" name="admin.py" parent=5a7002a87ebf4536 file=- lines=0-0 lang=Python flags=TEST hash=6678a3c7c635e8ecabc8816af587983066cd518db0c28de796ec43189646d0b5
   metrics Loc=4 Bytes=124 TotalLines=6 FirstCommitTime=1705522552 SymbolCount=0 FileComplexity=0 Reach=0 FanOut=3
 node b78dd0c17a2151fd File/Test path="tests/admin_scripts/broken_app/__init__.py" name="__init__.py" parent=255db9c075fd6a47 file=- lines=0-0 lang=Python flags=TEST hash=af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262
