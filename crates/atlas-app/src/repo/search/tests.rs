@@ -107,6 +107,44 @@ fn no_repository_then_not_ready_then_answers() {
 }
 
 #[test]
+fn a_closed_repository_answers_no_repository_never_the_old_index() {
+    let f = fixture();
+    assert!(
+        !f.service
+            .search_names("Shape".into(), 5)
+            .unwrap()
+            .hits
+            .is_empty()
+    );
+    f.service.close();
+    for e in [
+        f.service.search_names("Shape".into(), 5).unwrap_err(),
+        f.service.search_text("really".into(), 5).unwrap_err(),
+        f.service.search_topic("tests".into(), 5).unwrap_err(),
+    ] {
+        assert_eq!(e.code, ErrorCode::NoRepository);
+    }
+    // Another repository opens: not ready until its index is read, and
+    // feed work queued for the closed one is dropped.
+    f.service.opening();
+    f.service.measured();
+    f.service.settle();
+    assert_eq!(
+        f.service.search_names("Shape".into(), 5).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    f.service.open(f.root.clone(), f.store.clone());
+    f.service.settle();
+    assert!(
+        !f.service
+            .search_names("Shape".into(), 5)
+            .unwrap()
+            .hits
+            .is_empty()
+    );
+}
+
+#[test]
 fn names_on_the_fixture_repository() {
     let f = fixture();
     let a = f.service.search_names("Shape".into(), 10).unwrap();
@@ -136,6 +174,15 @@ fn names_on_the_fixture_repository() {
     assert_eq!(a.hits.len(), 3);
     assert!(a.truncated);
     assert!(a.hits.windows(2).all(|w| w[0].rank >= w[1].rank));
+
+    // The total counts every match, the sent ones included.
+    let a = f.service.search_names("s".into(), 2).unwrap();
+    assert_eq!(a.hits.len(), 2);
+    assert!(a.total > 2 && !a.total_capped, "{a:?}");
+    assert!(a.truncated);
+    let all = f.service.search_names("s".into(), 50).unwrap();
+    assert_eq!(all.total as usize, all.hits.len());
+    assert!(!all.truncated);
 
     // Nothing matches: no error.
     let a = f.service.search_names("zzqqxx".into(), 10).unwrap();
@@ -180,6 +227,15 @@ fn text_hits_carry_their_lines() {
     assert_eq!(hit.lines.len(), 1);
     assert_eq!(hit.lines[0].text, "// Not really an area.");
     assert_eq!(hit.lines[0].line, 16);
+    assert!(a.total as usize >= a.hits.len() && !a.total_capped);
+    // A phrase counts only what the files confirm.
+    let p = f
+        .service
+        .search_text("\"really an area\"".into(), 10)
+        .unwrap();
+    assert_eq!((p.hits.len(), p.total), (1, 1), "{p:?}");
+    let p = f.service.search_text("\"an really\"".into(), 10).unwrap();
+    assert_eq!((p.hits.len(), p.total), (0, 0), "{p:?}");
     // As you type: the last word is a prefix.
     let a = f.service.search_text("rea".into(), 10).unwrap();
     assert!(a.hits.iter().any(|h| h.name.ends_with("area")), "{a:?}");
@@ -191,6 +247,10 @@ fn topics_group_files_with_reasons() {
     let a = f.service.search_topic("tests".into(), 50).unwrap();
     assert_eq!(a.topic.as_deref(), Some("Tests"));
     assert!(a.counts.strong >= 2, "{a:?}");
+    assert_eq!(
+        a.total,
+        a.counts.strong + a.counts.likely + a.counts.mentioned
+    );
     let strong: Vec<&str> = a
         .hits
         .iter()

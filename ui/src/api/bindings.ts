@@ -691,6 +691,16 @@ export type NameAnswer = {
 	cancelled: boolean,
 	/**  More hits were found than sent. */
 	truncated: boolean,
+	/**
+	 *  Matches found, the sent hits included, counted up to
+	 *  [`MAX_COUNTED`]; `total - hits.len()` is how many more there are.
+	 */
+	total: number,
+	/**
+	 *  There may be more matches than `total` (the count stopped at
+	 *  [`MAX_COUNTED`], or a phrase was not checked past it).
+	 */
+	totalCapped: boolean,
 	/**  Time spent searching, ms. */
 	ms: number | null,
 };
@@ -1017,6 +1027,16 @@ export type TextAnswer = {
 	cancelled: boolean,
 	truncated: boolean,
 	/**
+	 *  Matches found, the sent hits included, counted up to
+	 *  [`MAX_COUNTED`]; `total - hits.len()` is how many more there are.
+	 */
+	total: number,
+	/**
+	 *  There may be more matches than `total` (the count stopped at
+	 *  [`MAX_COUNTED`], or a phrase was not checked past it).
+	 */
+	totalCapped: boolean,
+	/**
 	 *  Why hits may be missing, for people ("no text index"). Empty when
 	 *  the search ran in full.
 	 */
@@ -1061,6 +1081,16 @@ export type TopicAnswer = {
 	counts: StrengthCounts,
 	cancelled: boolean,
 	truncated: boolean,
+	/**
+	 *  Matches found, the sent hits included, counted up to
+	 *  [`MAX_COUNTED`]; `total - hits.len()` is how many more there are.
+	 */
+	total: number,
+	/**
+	 *  There may be more matches than `total` (the count stopped at
+	 *  [`MAX_COUNTED`], or a phrase was not checked past it).
+	 */
+	totalCapped: boolean,
 	/**
 	 *  Evidence that could not be looked at, or was capped, for people
 	 *  ("no text index"). Empty when every source ran in full.

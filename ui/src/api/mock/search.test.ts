@@ -29,6 +29,7 @@ test("names: files and symbols, a path query, HTML stays text", async () => {
   const few = await s.searchNames("", 1);
   assert.equal(few.hits.length, 1);
   assert.equal(few.truncated, true);
+  assert.ok(few.total > 1);
 });
 
 test("text and topics: a newer request cancels the older", async () => {

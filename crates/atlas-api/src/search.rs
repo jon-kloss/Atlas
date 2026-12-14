@@ -42,6 +42,9 @@ pub const MAX_NAME_HITS: u32 = 50;
 pub const MAX_TEXT_HITS: u32 = 50;
 /// Most topic matches per answer.
 pub const MAX_TOPIC_HITS: u32 = 100;
+/// Name and text matches are counted up to this many; topic matches are
+/// counted in full.
+pub const MAX_COUNTED: u32 = 200;
 /// Lines shown per text hit at most.
 pub const MAX_TEXT_LINES: usize = 3;
 /// Characters kept of a line shown with a text hit or a reason.
@@ -108,6 +111,12 @@ pub struct NameAnswer {
     pub cancelled: bool,
     /// More hits were found than sent.
     pub truncated: bool,
+    /// Matches found, the sent hits included, counted up to
+    /// [`MAX_COUNTED`]; `total - hits.len()` is how many more there are.
+    pub total: u32,
+    /// There may be more matches than `total` (the count stopped at
+    /// [`MAX_COUNTED`], or a phrase was not checked past it).
+    pub total_capped: bool,
     /// Time spent searching, ms.
     pub ms: f32,
 }
@@ -158,6 +167,12 @@ pub struct TextAnswer {
     pub hits: Vec<TextHit>,
     pub cancelled: bool,
     pub truncated: bool,
+    /// Matches found, the sent hits included, counted up to
+    /// [`MAX_COUNTED`]; `total - hits.len()` is how many more there are.
+    pub total: u32,
+    /// There may be more matches than `total` (the count stopped at
+    /// [`MAX_COUNTED`], or a phrase was not checked past it).
+    pub total_capped: bool,
     /// Why hits may be missing, for people ("no text index"). Empty when
     /// the search ran in full.
     pub notes: Vec<String>,
@@ -226,6 +241,12 @@ pub struct TopicAnswer {
     pub counts: StrengthCounts,
     pub cancelled: bool,
     pub truncated: bool,
+    /// Matches found, the sent hits included, counted up to
+    /// [`MAX_COUNTED`]; `total - hits.len()` is how many more there are.
+    pub total: u32,
+    /// There may be more matches than `total` (the count stopped at
+    /// [`MAX_COUNTED`], or a phrase was not checked past it).
+    pub total_capped: bool,
     /// Evidence that could not be looked at, or was capped, for people
     /// ("no text index"). Empty when every source ran in full.
     pub notes: Vec<String>,
@@ -296,6 +317,8 @@ mod tests {
             }],
             cancelled: false,
             truncated: false,
+            total: 1,
+            total_capped: false,
             ms: 0.5,
         };
         let v = serde_json::to_value(&a).unwrap();
@@ -333,6 +356,8 @@ mod tests {
             },
             cancelled: false,
             truncated: false,
+            total: 1,
+            total_capped: false,
             notes: vec![],
             ms: 1.0,
         };

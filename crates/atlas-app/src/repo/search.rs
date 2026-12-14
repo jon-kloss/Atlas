@@ -35,10 +35,10 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use atlas_api::search::{
-    self as api, HitLine, MAX_ANSWER_BYTES, MAX_LINE_CHARS, MAX_NAME_HITS, MAX_REASONS,
-    MAX_TEXT_HITS, MAX_TEXT_LINES, MAX_TOPIC_HITS, MatchTier, NameAnswer, NameField, SearchBackend,
-    StrengthCounts, TextAnswer, TextColumn, TopicAnswer, TopicHit, TopicReason, clip_line,
-    text_cost,
+    self as api, HitLine, MAX_ANSWER_BYTES, MAX_COUNTED, MAX_LINE_CHARS, MAX_NAME_HITS,
+    MAX_REASONS, MAX_TEXT_HITS, MAX_TEXT_LINES, MAX_TOPIC_HITS, MatchTier, NameAnswer, NameField,
+    SearchBackend, StrengthCounts, TextAnswer, TextColumn, TopicAnswer, TopicHit, TopicReason,
+    clip_line, text_cost,
 };
 use atlas_api::{ApiError, ErrorCode, NodeId, NodeKind};
 use atlas_core::MetricKey;
@@ -379,17 +379,21 @@ impl SearchService {
         let ix = read(&repo.names);
         let q = Query::new(&query, SearchOpts::default());
         let stale = || !self.is_current(Lane::Names, ticket);
-        // One more than asked for, to know there are more.
-        let Some(top) = self.top_hits(&ix, &q, limit + 1, &stale) else {
+        // One more than counted, to know the count stopped.
+        let counted = MAX_COUNTED as usize;
+        let Some(top) = self.top_hits(&ix, &q, counted.max(limit) + 1, &stale) else {
             return Ok(NameAnswer {
                 query,
                 hits: Vec::new(),
                 cancelled: true,
                 truncated: false,
+                total: 0,
+                total_capped: false,
                 ms: ms(start),
             });
         };
         let found = finish(&ix, &q, top);
+        let (total, total_capped) = count(found.len());
         let mut truncated = found.len() > limit;
         let mut budget = Budget::default();
         let mut hits = Vec::with_capacity(found.len().min(limit));
@@ -433,6 +437,8 @@ impl SearchService {
             hits,
             cancelled: false,
             truncated,
+            total,
+            total_capped,
             ms: ms(start),
         })
     }
@@ -502,6 +508,8 @@ impl SearchService {
             hits: Vec::new(),
             cancelled: true,
             truncated: false,
+            total: 0,
+            total_capped: false,
             notes: Vec::new(),
             ms: 0.0,
         };
@@ -521,6 +529,17 @@ impl SearchService {
         if !self.is_current(Lane::Text, ticket) {
             return Ok(cancelled(query));
         }
+        // Without a phrase the store's rows are the matches: count them
+        // there, without reading files. A phrase is checked against files,
+        // so only the confirmed ones count.
+        let (total, total_capped) = if query.contains('"') {
+            let (n, capped) = count(found.len());
+            (n, capped || found.len() > limit as usize)
+        } else {
+            let mut all = q.clone();
+            all.limit = MAX_COUNTED + 1;
+            count(store.search_text(&all).map_err(internal)?.len())
+        };
         let mut truncated = found.len() > limit as usize;
         let mut files = FileCache::new(&repo.root);
         let mut budget = Budget::default();
@@ -573,6 +592,8 @@ impl SearchService {
             hits,
             cancelled: false,
             truncated,
+            total,
+            total_capped,
             notes,
             ms: ms(start),
         })
@@ -593,6 +614,8 @@ impl SearchService {
             counts: StrengthCounts::default(),
             cancelled: true,
             truncated: false,
+            total: 0,
+            total_capped: false,
             notes: Vec::new(),
             ms: 0.0,
         };
@@ -629,6 +652,8 @@ impl SearchService {
                 counts: StrengthCounts::default(),
                 cancelled: false,
                 truncated: false,
+                total: 0,
+                total_capped: false,
                 notes,
                 ms: ms(start),
             });
@@ -703,6 +728,8 @@ impl SearchService {
             counts,
             cancelled: false,
             truncated,
+            total: u32::try_from(total).unwrap_or(u32::MAX),
+            total_capped: false,
             notes,
             ms: ms(start),
         })
@@ -746,6 +773,16 @@ fn strength(s: Strength) -> api::Strength {
         Strength::Likely => api::Strength::Likely,
         Strength::Mentioned => api::Strength::Mentioned,
     }
+}
+
+/// The count to report for `n` matches found when at most
+/// [`MAX_COUNTED`] + 1 were looked for.
+fn count(n: usize) -> (u32, bool) {
+    let capped = n > MAX_COUNTED as usize;
+    (
+        u32::try_from(n).unwrap_or(u32::MAX).min(MAX_COUNTED),
+        capped,
+    )
 }
 
 /// `n` entries in about `parts` ranges.

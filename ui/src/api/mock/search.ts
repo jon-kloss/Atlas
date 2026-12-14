@@ -25,6 +25,11 @@ const SYMBOLS: Record<string, string[]> = {
   "lib.rs": ["Counter", "Counter::bump", "parse_args"],
 };
 
+/** As `MAX_COUNTED`: name and text matches are counted up to this many. */
+export const MAX_COUNTED = 200;
+
+const counted = (n: number) => ({ total: Math.min(n, MAX_COUNTED), totalCapped: n > MAX_COUNTED });
+
 export interface MockSearch {
   searchNames(query: string, limit: number): Promise<NameAnswer>;
   searchText(query: string, limit: number): Promise<TextAnswer>;
@@ -113,7 +118,7 @@ export function createMockSearch(
       }
       const order = ["exact", "prefix", "wordStart", "other"];
       found.sort((a, b) => order.indexOf(a.tier) - order.indexOf(b.tier) || (b.rank ?? 0) - (a.rank ?? 0) || a.text.localeCompare(b.text));
-      return { query, hits: found.slice(0, max), cancelled: false, truncated: found.length > max, ms: 0.1 };
+      return { query, hits: found.slice(0, max), cancelled: false, truncated: found.length > max, ...counted(found.length), ms: 0.1 };
     },
 
     async searchText(query, limit) {
@@ -121,7 +126,7 @@ export function createMockSearch(
       const failure = notReady(hasRepo());
       if (failure) throw failure;
       if (!(await pause("text", ticket))) {
-        return { query, hits: [], cancelled: true, truncated: false, notes: [], ms: 0 };
+        return { query, hits: [], cancelled: true, truncated: false, total: 0, totalCapped: false, notes: [], ms: 0 };
       }
       const words = query.toLowerCase().replaceAll('"', " ").split(/\s+/).filter((w) => w !== "");
       const hits: TextHit[] = [];
@@ -139,7 +144,7 @@ export function createMockSearch(
         });
       }
       const max = Math.max(1, Math.min(limit, MAX_HITS.text));
-      return { query, hits: hits.slice(0, max), cancelled: false, truncated: hits.length > max, notes: [], ms: 2 };
+      return { query, hits: hits.slice(0, max), cancelled: false, truncated: hits.length > max, ...counted(hits.length), notes: [], ms: 2 };
     },
 
     async searchTopic(query, limit) {
@@ -154,6 +159,8 @@ export function createMockSearch(
           counts: { strong: 0, likely: 0, mentioned: 0 },
           cancelled: true,
           truncated: false,
+          total: 0,
+          totalCapped: false,
           notes: [],
           ms: 0,
         };
@@ -187,6 +194,8 @@ export function createMockSearch(
         counts: { strong: count("strong"), likely: count("likely"), mentioned: count("mentioned") },
         cancelled: false,
         truncated: hits.length > max,
+        total: hits.length,
+        totalCapped: false,
         notes: [],
         ms: 30,
       };
