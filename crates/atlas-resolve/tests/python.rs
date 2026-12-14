@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use atlas_core::{FileRefs, Lang, NodeId, NodeKind, RefKind, RepoPath};
+use atlas_core::{FileRefs, Lang, NodeFlags, NodeId, NodeKind, RefKind, RepoPath};
 use atlas_parse::{Queries, ThreadCtx, extract_file};
 use atlas_resolve::core::{
     FileEdges, FileInput, Registry, Repo, SymbolIn, UnitIn, resolve_all, total_stats,
@@ -53,14 +53,17 @@ fn collect(dir: &Path, rel: &str, out: &mut Vec<(String, PathBuf)>) {
 }
 
 fn load_disk(root: &Path) -> Loaded {
+    load(&read_disk(root))
+}
+
+fn read_disk(root: &Path) -> Vec<(String, String)> {
     let mut paths = Vec::new();
     collect(root, "", &mut paths);
-    let files: Vec<(String, String)> = paths
+    paths
         .into_iter()
         .filter(|(r, _)| r.ends_with(".py") || r.ends_with(".pyi") || r.ends_with("pyproject.toml"))
         .filter_map(|(r, p)| std::fs::read_to_string(p).ok().map(|s| (r, s)))
-        .collect();
-    load(&files)
+        .collect()
 }
 
 /// Units come from `pyproject.toml` and `setup.py` files, as the walk does.
@@ -126,6 +129,11 @@ fn load(sources: &[(String, String)]) -> Loaded {
 
 impl Loaded {
     fn repo(&self, reverse: bool) -> Repo<'_> {
+        self.repo_flagged(reverse, NodeFlags::EMPTY)
+    }
+
+    /// Every file with `flags`.
+    fn repo_flagged(&self, reverse: bool, flags: NodeFlags) -> Repo<'_> {
         let mut files: Vec<FileInput> = self
             .files
             .iter()
@@ -134,7 +142,7 @@ impl Loaded {
                 path: p,
                 lang: Lang::Python,
                 unit: *u,
-                flags: Default::default(),
+                flags,
                 symbols: s,
                 refs: r,
             })
@@ -244,6 +252,42 @@ fn same_output_for_any_thread_count_and_input_order() {
         let b = render(&repo, &resolve_all(&repo, &l.registry(), threads));
         assert_eq!(a, b, "threads {threads}, reversed {reverse}");
     }
+}
+
+/// Story #438: the Python types are built in parallel when the state is
+/// prepared on a rayon pool. Eight copies of the fixture (over the files a
+/// parallel task takes), prepared on this thread and on pools of 2 and 4
+/// threads, resolve the same.
+#[test]
+fn prepared_on_a_pool_resolves_as_prepared_on_one_thread() {
+    let one = read_disk(&fixture());
+    let many: Vec<(String, String)> = (0..8)
+        .flat_map(|k| one.iter().map(move |(p, t)| (format!("c{k}/{p}"), t.clone())))
+        .collect();
+    let l = load(&many);
+    let repo = l.repo(false);
+    let a = render(&repo, &resolve_all(&repo, &l.registry(), 1));
+    for threads in [2, 4] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let b = pool.install(|| render(&repo, &resolve_all(&repo, &l.registry(), 1)));
+        assert_eq!(a, b, "a pool of {threads}");
+    }
+}
+
+/// Story #438: no resolver reads a file's flags (`atlas-index` keeps its
+/// resolver state across a change of flags on that ground): every flag set
+/// on every file resolves as none.
+#[test]
+fn file_flags_change_no_edge() {
+    let l = load_disk(&fixture());
+    let plain = l.repo(false);
+    let a = render(&plain, &resolve_all(&plain, &l.registry(), 1));
+    let flagged = l.repo_flagged(false, NodeFlags(u32::MAX));
+    let b = render(&flagged, &resolve_all(&flagged, &l.registry(), 1));
+    assert_eq!(a, b);
 }
 
 #[test]
