@@ -44,6 +44,13 @@
 //!   [`LowPower`] holds the setting and the reason and switches the map to
 //!   2D, no bloom, no MSAA and 30 frames per second, and back.
 //!
+//! - Ribbons (#437): [`Renderer::set_ribbons`] draws the highway records
+//!   of `atlas_scene::ribbons` as strips along curves evaluated in the
+//!   vertex shader, coloured by kind, styled by confidence, with direction
+//!   pulses ([`Renderer::set_ribbon_pulses`]) that become static arrows
+//!   under reduced motion. [`synthetic::synthetic_ribbons`] is the seeded
+//!   workload.
+//!
 //! - [`Animations`], the one clock every map animation runs from, and
 //!   [`FramePacer`], the frame-rate cap: with nothing moving the loop stops
 //!   drawing (SDD 18.5 "Idle"; [`Renderer::needs_frame`]).
@@ -79,7 +86,7 @@ pub use camera::{MapCamera, Projection};
 pub use clock::{
     AnimId, Animations, FLAT_TWEEN_MS, LENS_TWEEN_MS, MonotonicClock, Tween, ease_in_out,
 };
-pub use governor::{Governor, GovernorEvent, QualityLevel};
+pub use governor::{Governor, GovernorEvent, QualityLevel, RibbonDetail};
 pub use instance::{
     BlockInstance, BlockRole, BuildingInstance, PLOT_INSET, building_flags, pack_rgba,
 };
@@ -95,9 +102,11 @@ pub use pacer::{FrameCap, FramePacer};
 pub use renderer::{
     AcquiredSurface, AntiAliasing, BLOOM_INTENSITY, BLOOM_KNEE, BLOOM_THRESHOLD, Bloom, BufferId,
     BuildingBatch, FrameSkip, FrameStats, HDR_FORMAT, KNEE, MSAA_SAMPLES, PICK_MAX_DRAWS,
-    PICK_SLOTS, PhysicalSize, PickMode, PresentFrame, PresentModePref, QualityListener, RawPick,
-    RenderCaps, RenderError, RenderQuality, RenderTarget, RenderWindow, Renderer, RendererOptions,
-    SurfaceLink, ToneMap, bloom_bytes, level_sizes, pick_matrix, target_bytes, tone_map,
+    PICK_SLOTS, PhysicalSize, PickMode, PresentFrame, PresentModePref, QualityListener,
+    RIBBON_FLAT_OPACITY, RIBBON_MAX_DRAWS, RIBBON_SEGMENTS, RIBBON_VERTICES, RawPick, RenderCaps,
+    RenderError, RenderQuality, RenderTarget, RenderWindow, Renderer, RendererOptions,
+    RibbonLayout, SurfaceLink, ToneMap, bloom_bytes, level_sizes, pick_matrix, ribbon_is_broken,
+    target_bytes, tone_map,
 };
 pub use surface_state::{SurfaceAction, SurfaceStatus, surface_action};
 pub use text::{FontFace, TextAlign, TextAnchor, TextItem};

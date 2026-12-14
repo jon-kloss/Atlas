@@ -237,6 +237,11 @@ impl Renderer {
             pick: None,
             highlight: [0, 0],
             frames_drawn: 0,
+            ribbons: None,
+            ribbon_pulses: false,
+            ribbon_motion: true,
+            clock_ms: 0.0,
+            ribbons_offered: 0,
         })
     }
 

@@ -54,13 +54,15 @@ use std::time::Instant;
 use anyhow::{Context as _, Result, bail};
 use atlas_layout::SyntheticParams;
 use atlas_render::synthetic::{
-    LEAF_CELLS, SyntheticScene, synthetic_floors, synthetic_scene, synthetic_source,
+    LEAF_CELLS, SyntheticScene, synthetic_floors, synthetic_ribbons, synthetic_scene,
+    synthetic_source,
 };
 use atlas_render::{
     AdapterInfo, FrameSkip, Governor, GovernorEvent, MapCamera, MapRenderer, PhysicalSize,
     PickMode, Projection, QualityLevel, RenderError, RenderQuality, RenderTarget, Renderer,
-    RendererOptions,
+    RendererOptions, RibbonDetail,
 };
+use atlas_scene::ribbons::{Grain, Ribbon};
 use atlas_scene::{
     DEFAULT_FRAMES, DiffBatch, FileIn, LodParams, SceneData, SceneMsg, SceneStage, SceneWorker,
     Shape, WorkerConfig, path_hash, poses,
@@ -352,6 +354,17 @@ impl Pass {
         match g.on_frame(self.governor_clock_ms, frame_ms) {
             Some(GovernorEvent::StepDown(_)) => t.steps_down += 1,
             Some(GovernorEvent::StepUp(_)) => t.steps_up += 1,
+            Some(GovernorEvent::Ribbons(d)) => {
+                t.ribbon_steps += 1;
+                let lowest = t.lowest_ribbons.as_deref().and_then(|n| {
+                    [RibbonDetail::Full, RibbonDetail::Calm, RibbonDetail::Thin]
+                        .into_iter()
+                        .find(|x| x.name() == n)
+                });
+                if lowest.is_none_or(|l| d < l) {
+                    t.lowest_ribbons = Some(d.name().to_string());
+                }
+            }
             Some(GovernorEvent::ProposeLowPower) => t.proposed_low_power = true,
             None => {}
         }
@@ -383,10 +396,14 @@ impl Pass {
             self.index = 0;
             self.forget = true;
             self.last_start = None;
-            self.governor = self
-                .options
-                .observe_governor
-                .then(|| Governor::new(QualityLevel::Full, QualityLevel::NoAa));
+            let ribbons = map.renderer().ribbon_count() > 0;
+            self.governor = self.options.observe_governor.then(|| {
+                let mut g = Governor::new(QualityLevel::Full, QualityLevel::NoAa);
+                // Ribbons drawn: they would give way first (#437).
+                g.set_ribbons_shown(ribbons);
+                g.set_pulses_wanted(ribbons);
+                g
+            });
             return self.step(map, before_present);
         }
         if std::mem::take(&mut self.forget) {
@@ -441,6 +458,9 @@ impl Pass {
             x.post_draws.push(stats.post_draw_calls);
             x.bloom_draws.push(stats.bloom_draw_calls);
             x.pick_draws.push(stats.pick_draw_calls);
+            let ribbons = stats.ribbons.max(map.renderer().ribbons_offered());
+            x.ribbons.push(ribbons);
+            x.ribbon_draws.push(stats.ribbon_draw_calls);
             x.fades.push(frame.selection.fades);
             x.fades_started += u64::from(frame.selection.fades_started);
             x.popped += u64::from(frame.selection.popped);
@@ -463,6 +483,14 @@ impl Pass {
                     DRAW_CALL_CAP,
                 ),
                 (labels > gate::LABEL_CAP, "labels", labels, gate::LABEL_CAP),
+                // The renderer cuts a set to 150; what it was handed is
+                // checked too, so an oversized set fails the run.
+                (
+                    ribbons > gate::RIBBON_CAP,
+                    "ribbons",
+                    ribbons,
+                    gate::RIBBON_CAP,
+                ),
             ];
             let broke: Vec<String> = over
                 .iter()
@@ -502,6 +530,9 @@ pub struct Prepared {
     pub build_ms: f64,
     pub instance_bytes: u64,
     pub shapes: bool,
+    /// The seeded highways (#437), when the run plan needs them: 150
+    /// district highways, as many as a frame holds.
+    pub ribbons: Vec<Ribbon>,
 }
 
 impl Prepared {
@@ -526,8 +557,14 @@ fn towers_only(files: &[FileIn]) -> std::sync::Arc<[FileIn]> {
 
 /// The synthetic city with the M1 kind mix (`shapes`) or with every file a
 /// tower, as in M0, built like [`synthetic_scene`], with stand-in symbols
-/// for floors when asked.
-pub fn prepare_city(buildings: u32, seed: u64, shapes: bool, floors: bool) -> Prepared {
+/// for floors when asked, and the seeded highways when asked (#437).
+pub fn prepare_city(
+    buildings: u32,
+    seed: u64,
+    shapes: bool,
+    floors: bool,
+    ribbons: bool,
+) -> Prepared {
     let mut built: SyntheticScene = if shapes {
         synthetic_scene(buildings, seed)
     } else {
@@ -564,7 +601,13 @@ pub fn prepare_city(buildings: u32, seed: u64, shapes: bool, floors: bool) -> Pr
     } else {
         Vec::new()
     };
+    let ribbons = if ribbons {
+        synthetic_ribbons(&built.source.city, seed, Grain::District).ribbons
+    } else {
+        Vec::new()
+    };
     Prepared {
+        ribbons,
         instance_bytes: built.worker.data().map_or(0, |d| instance_bytes(d)),
         batches: built.batches,
         floors: floor_batches,
@@ -576,9 +619,14 @@ pub fn prepare_city(buildings: u32, seed: u64, shapes: bool, floors: bool) -> Pr
 }
 
 /// Sets a loaded map up as `features` ask: the theme, labels with made-up
-/// names, and cross-fades or cuts. The quality was set when the renderer
-/// started.
-pub fn configure(map: &mut MapRenderer, features: &FeatureSet) {
+/// names, cross-fades or cuts, and the highways with moving pulses (#437:
+/// the ribbon pass's worst case, drawn on every frame of the path). The
+/// quality was set when the renderer started.
+pub fn configure(map: &mut MapRenderer, features: &FeatureSet, ribbons: &[Ribbon]) {
+    if features.ribbons {
+        map.set_ribbons(ribbons);
+        map.set_ribbon_pulses(true);
+    }
     map.renderer_mut().set_theme(&features.theme.theme());
     map.set_label_source(
         features
@@ -659,7 +707,7 @@ fn run_offscreen(
         Ok(m) => m,
         Err(e) => return Ok(ModeRun::aborted(e)),
     };
-    configure(&mut map, features);
+    configure(&mut map, features, &prepared.ribbons);
     let render = Some(render_info(map.renderer(), Some(quality)));
     let mut facts = facts_of(&map);
     let mut run = ModeRun {
@@ -756,6 +804,7 @@ impl Suite for Frame {
             // run builds another only when its shapes setting differs.
             if city.as_ref().is_none_or(|c| c.shapes != shapes) {
                 let floors = plan.iter().any(|(_, f)| f.shapes == shapes && f.floors);
+                let ribbons = plan.iter().any(|(_, f)| f.shapes == shapes && f.ribbons);
                 eprintln!(
                     "generating {} buildings (shapes {}, floors {})",
                     s.buildings,
@@ -764,7 +813,7 @@ impl Suite for Frame {
                 );
                 // Free the old city before building the next.
                 drop(city.take());
-                city = Some(prepare_city(s.buildings, s.seed, shapes, floors));
+                city = Some(prepare_city(s.buildings, s.seed, shapes, floors, ribbons));
             }
             let Some(built) = city.as_ref() else {
                 bail!("no city");
@@ -776,6 +825,7 @@ impl Suite for Frame {
                 let batches: Vec<&DiffBatch> = built.list(features.floors).collect();
                 Some(window::run_window(
                     &batches,
+                    &built.ribbons,
                     built.extent,
                     s.frames,
                     s.size,
@@ -936,7 +986,7 @@ mod tests {
     #[test]
     fn offscreen_smoke() {
         let _gpu = gpu_lock();
-        let city = prepare_city(2_000, 7, true, true);
+        let city = prepare_city(2_000, 7, true, true, true);
         let cams = cameras(city.extent, (64, 36), 12);
         let run = run_offscreen(&city, &FeatureSet::ALL, cams, (64, 36), None).unwrap();
         match &run.outcome {
@@ -987,7 +1037,7 @@ mod tests {
     #[test]
     fn m0_features_draw_the_m0_workload() {
         let _gpu = gpu_lock();
-        let city = prepare_city(2_000, 7, false, false);
+        let city = prepare_city(2_000, 7, false, false, false);
         assert!(city.floors.is_empty() && !city.shapes);
         let cams = cameras(city.extent, (64, 36), 8);
         let run = run_offscreen(&city, &FeatureSet::M0, cams, (64, 36), None).unwrap();
@@ -1023,8 +1073,8 @@ mod tests {
             assert_eq!(b.shape, Shape::Tower);
             assert_eq!((b.node, b.flags, b.unit), (f.node, f.flags, f.unit));
         }
-        let mixed = prepare_city(3_000, 7, true, false);
-        let flat = prepare_city(3_000, 7, false, false);
+        let mixed = prepare_city(3_000, 7, true, false, false);
+        let flat = prepare_city(3_000, 7, false, false, false);
         assert_eq!(mixed.extent, flat.extent, "the same city");
         assert!(mixed.floors.is_empty() && flat.floors.is_empty());
         assert!(mixed.instance_bytes > 0 && flat.instance_bytes > 0);
@@ -1036,7 +1086,7 @@ mod tests {
     #[test]
     fn low_quality_is_the_m0_path_and_the_report_says_so() {
         let _gpu = gpu_lock();
-        let city = prepare_city(2_000, 7, true, false);
+        let city = prepare_city(2_000, 7, true, false, false);
         let size = (64, 36);
         // HDR, MSAA and bloom on, nothing else, so the draws differ only by
         // the post passes.

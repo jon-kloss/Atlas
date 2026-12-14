@@ -37,6 +37,7 @@ import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
 import { createMockLinks } from "./links.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
+import { createMockSearch } from "./search.ts";
 
 export { scenarios };
 
@@ -268,6 +269,7 @@ export function createMockBackend(
     saveFile: files.saveFile,
     simulateDiskChange: files.simulateDiskChange,
     highlightText: files.highlightText,
+    ...createMockSearch(() => scenario.nodes, () => current().repo != null, undefined, () => current().index.phase !== "indexing"),
     async setUnsaved(node, unsaved) {
       // As Rust: clearing always works.
       if (unsaved) requireRepo();

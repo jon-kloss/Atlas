@@ -100,6 +100,15 @@ export function createTauriBackend(): ApiBackend {
     async listRankedFiles(container, lens) {
       return unwrap(await listRankedFiles(container, lens));
     },
+    async searchNames(query, limit) {
+      return unwrap(await commands.searchNames(query, limit));
+    },
+    async searchText(query, limit) {
+      return unwrap(await commands.searchText(query, limit));
+    },
+    async searchTopic(query, limit) {
+      return unwrap(await commands.searchTopic(query, limit));
+    },
     async flyTo(target) {
       unwrap(await commands.flyTo(target));
     },

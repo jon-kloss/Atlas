@@ -95,7 +95,7 @@ test("a file shows its facts, badges-free, and its symbols with methods indented
   expect(rows[0].style.paddingLeft).toContain("0 *");
   expect(rows[3].className).toContain("is-group-start");
   // Nothing for later milestones: the Overview and Code tabs only.
-  expect(document.body.textContent).not.toMatch(/imports|used by|callers|risk|summary/i);
+  expect(document.body.textContent).not.toMatch(/risk|summary/i);
   expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Code"]);
 });
 
@@ -238,7 +238,7 @@ test("a module shows its counts, child modules and files ranked by the Size lens
   expect([...values].sort((a, b) => b - a)).toEqual(values);
   expect(screen.getByRole("button", { name: "Go to src/deep" })).toBeTruthy();
   // Nothing for later milestones.
-  expect(document.body.textContent).not.toMatch(/summary|connections|imports/i);
+  expect(document.body.textContent).not.toMatch(/summary/i);
 });
 
 test("switching the lens ranks the module's files again", async () => {
@@ -370,4 +370,40 @@ test("a plain deselect closes the panel even with unsaved edits (#352)", async (
     await new Promise((r) => setTimeout(r, 20));
   });
   expect(screen.queryByTestId("inspector-content")).toBeNull();
+});
+
+test("a file lists what it imports and what uses it; a row selects and flies (#447)", async () => {
+  const api = await open();
+  const fly = vi.spyOn(held.api, "flyTo");
+  await select(api, id(1));
+  await screen.findByText("Counter");
+  const imports = await screen.findByTestId("edges-imports");
+  const used = screen.getByTestId("edges-usedBy");
+  expect(within(imports).getByText(/^Imports \(/)).toBeTruthy();
+  expect(within(used).getByText(/^Used by \(/)).toBeTruthy();
+  const rows = [...within(imports).queryAllByTestId("edge-row"), ...within(used).queryAllByTestId("edge-row")];
+  expect(rows.length).toBeGreaterThan(0);
+  // Confidence is a word, not colour alone.
+  expect(document.body.textContent).toMatch(/resolved|likely|exact|possible/);
+  expect(rows.length).toBeLessThanOrEqual(40);
+  fireEvent.click(rows[0]);
+  await waitFor(() => expect(fly).toHaveBeenCalled());
+});
+
+test("a symbol lists callers and callees; a module lists connections in and out (#447)", async () => {
+  const api = await open();
+  await select(api, id(0x102));
+  await waitFor(() => expect(screen.getByTestId("inspector-name").textContent).toBe("bump"));
+  await screen.findByTestId("edges-callers");
+  expect(screen.getByTestId("edges-callees")).toBeTruthy();
+  await select(api, MODULE);
+  await screen.findByTestId("edges-out");
+  expect(screen.getByTestId("edges-in")).toBeTruthy();
+});
+
+test("no Show all button while the Connections tab does not exist (#447)", async () => {
+  const api = await open();
+  await select(api, id(1));
+  await screen.findByTestId("edges-imports");
+  expect(screen.queryByTestId("edges-show-all")).toBeNull();
 });

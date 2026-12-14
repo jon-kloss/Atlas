@@ -5,12 +5,15 @@
 import { api, type SymbolOverview as SymbolData } from "../api/client.ts";
 import { inspectorStrings as t } from "../strings.ts";
 import { formatCount } from "./overview.ts";
+import { EdgeRows } from "./overview/EdgeRows.tsx";
+import { useConnections } from "./overview/useConnections.ts";
 
 function select(id: string) {
   void api.select(id).catch((e: unknown) => console.error("atlas: could not select", e));
 }
 
-export function SymbolOverview({ data }: { data: SymbolData }) {
+export function SymbolOverview({ data, onShowAll }: { data: SymbolData; onShowAll?: () => void }) {
+  const connections = useConnections(data.node, data.file.id);
   const kind = t.symbolKind[data.subkind as keyof typeof t.symbolKind] ?? data.subkind;
   const length = Math.max(data.endLine - data.startLine + 1, 1);
   return (
@@ -53,6 +56,8 @@ export function SymbolOverview({ data }: { data: SymbolData }) {
           </button>
         </dd>
       </dl>
+      <EdgeRows section="callers" title={t.callersTitle} state={connections} onShowAll={onShowAll} />
+      <EdgeRows section="callees" title={t.calleesTitle} state={connections} onShowAll={onShowAll} />
     </div>
   );
 }

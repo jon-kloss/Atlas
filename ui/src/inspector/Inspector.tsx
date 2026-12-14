@@ -31,6 +31,10 @@ const TABS: readonly TabSpec[] = [
   { id: "code", label: codeStrings.tabCode },
 ];
 
+// "Show all" in the Overview rows (#447) opens the Connections tab once it is
+// in TABS (#448); until then the rows offer no button.
+const CONNECTIONS_TAB = "connections";
+
 const readable = (n: NodeRef | null | undefined): n is NodeRef => n?.kind === "file" || n?.kind === "symbol";
 
 export function Inspector({ actions }: { actions?: ReactNode }) {
@@ -63,6 +67,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   const [chosen, setTab] = useState("overview");
   const tab = held ? "code" : chosen;
   const prefix = useId();
+  const showAll = TABS.some((x) => x.id === CONNECTIONS_TAB) ? () => setTab(CONNECTIONS_TAB) : undefined;
   // At the Code zoom level the panel opens on the code at the symbol in view
   // (SDD 4.2 level 5), until the selection moves to something else.
   const location = useLocation();
@@ -110,9 +115,9 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
           </button>
         )}
         {tab === "overview" && failed && !pending && <p className="quiet">{t.noOverview}</p>}
-        {tab === "overview" && shown?.overview.kind === "file" && <FileOverview data={shown.overview} />}
-        {tab === "overview" && shown?.overview.kind === "symbol" && <SymbolOverview data={shown.overview} />}
-        {tab === "overview" && shown?.overview.kind === "module" && <ModuleOverview data={shown.overview} />}
+        {tab === "overview" && shown?.overview.kind === "file" && <FileOverview data={shown.overview} onShowAll={showAll} />}
+        {tab === "overview" && shown?.overview.kind === "symbol" && <SymbolOverview data={shown.overview} onShowAll={showAll} />}
+        {tab === "overview" && shown?.overview.kind === "module" && <ModuleOverview data={shown.overview} onShowAll={showAll} />}
         {tab === "overview" && shown?.overview.kind === "unit" && <UnitOverview data={shown.overview} />}
         {tab === "overview" && shown?.overview.kind === "region" && <RegionOverview data={shown.overview} />}
         {tab === "overview" && shown == null && pending && <p className="quiet">{t.loading}</p>}
