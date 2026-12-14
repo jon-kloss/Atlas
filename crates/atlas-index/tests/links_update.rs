@@ -1585,6 +1585,9 @@ fn run_seeded(seed: u64, batch: BatchFn) {
         // states built again by a patch.
         let (mut kept, mut rebuilt, mut full, mut checked) = (0, 0, 0, 0);
         let (mut patched, mut states_rebuilt) = (0, 0);
+        // Story #418: per language, states updated in place and built again
+        // by a patch.
+        let mut by_lang: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
         while edits < total {
             let b = batch(&mut rng, &r.root, &mut files, &mut k);
             let n = b.changed.len().max(b.removed.len());
@@ -1616,6 +1619,12 @@ fn run_seeded(seed: u64, batch: BatchFn) {
                 kept += 1;
                 patched += usize::from(st.patched > 0);
                 states_rebuilt += st.states_rebuilt;
+                for l in &st.states_updated_langs {
+                    by_lang.entry(format!("{l:?}")).or_default().0 += 1;
+                }
+                for l in &st.states_rebuilt_langs {
+                    by_lang.entry(format!("{l:?}")).or_default().1 += 1;
+                }
             }
             if batches % 10 != 0 {
                 s.wait_for_history();
@@ -1642,5 +1651,8 @@ fn run_seeded(seed: u64, batch: BatchFn) {
              {states_rebuilt} language states built again), built again in {rebuilt}, \
              full relink queued in {full}; {checked} resolves checked against a fresh build"
         );
+        for (l, (u, b)) in &by_lang {
+            eprintln!("{name}: {l} state updated in place {u}, built again {b}");
+        }
     }
 }

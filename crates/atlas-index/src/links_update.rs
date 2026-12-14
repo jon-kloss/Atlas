@@ -77,7 +77,8 @@ use std::time::Instant;
 
 use atlas_core::refs::name_key;
 use atlas_core::{
-    AtlasError, EdgeKind, FileRefs, Import, ImportForm, NodeId, NodeKind, RefKind, RepoPath, Result,
+    AtlasError, EdgeKind, FileRefs, Import, ImportForm, Lang, NodeId, NodeKind, RefKind, RepoPath,
+    Result,
 };
 use atlas_graph::{EdgeRow, NodeRow, SiteRow, Store, WriteTx};
 use atlas_parse::{FileParse, Queries, ThreadCtx};
@@ -179,6 +180,10 @@ pub struct LinkUpdateStats {
     /// Of the language resolvers' states, those built again by a patch
     /// (a change one could not take in place).
     pub states_rebuilt: u32,
+    /// The first language of each state updated in place by a patch, and
+    /// of each built again (story #418).
+    pub states_updated_langs: Vec<Lang>,
+    pub states_rebuilt_langs: Vec<Lang>,
     /// Resolves on the kept state compared with a fresh build
     /// ([`crate::SessionOptions::link_check`]); a difference fails the
     /// update.
@@ -1442,6 +1447,8 @@ impl LinkState {
                 self.kept_sum = kept.table_bytes();
                 stats.patched = (changed.len() + rs.added.len() + rs.removed.len()) as u64;
                 stats.states_rebuilt = up.rebuilt;
+                stats.states_updated_langs = up.updated_langs;
+                stats.states_rebuilt_langs = up.rebuilt_langs;
                 self.dirty.clear();
             }
             Some(kept) if !self.dirty.is_empty() => {
@@ -1456,6 +1463,8 @@ impl LinkState {
                 self.kept_sum = kept.table_bytes();
                 stats.patched = changed.len() as u64;
                 stats.states_rebuilt = up.rebuilt;
+                stats.states_updated_langs = up.updated_langs;
+                stats.states_rebuilt_langs = up.rebuilt_langs;
                 self.dirty.clear();
             }
             Some(_) => return Ok(()),

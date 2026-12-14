@@ -1665,6 +1665,31 @@ mod tests {
     }
 
     #[test]
+    fn dead_modules_past_a_quarter_rebuild() {
+        let mut t = Tree::default();
+        t.modules = vec![
+            t.modules.first().cloned().unwrap_or(Module {
+                krate: 0,
+                parent: None,
+                file: None,
+                dir: String::new(),
+                children: Default::default(),
+                items: Default::default(),
+                uses: Vec::new(),
+                globs: Vec::new(),
+                impl_only: Default::default(),
+                shadow: None,
+                inferred: false,
+            });
+            20_000
+        ];
+        t.dead_modules = 6_000;
+        assert!(!t.too_many_dead());
+        t.dead_modules = 6_025;
+        assert!(t.too_many_dead());
+    }
+
+    #[test]
     fn idents() {
         assert!(is_ident("abc_1"));
         assert!(is_ident("r#type"));

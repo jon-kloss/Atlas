@@ -370,7 +370,7 @@ pub struct StateSet {
 }
 
 /// What [`StateSet::update`] did, per resolver state.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StateUpdate {
     /// States none of the changed files' languages feed.
     pub kept: u32,
@@ -378,6 +378,10 @@ pub struct StateUpdate {
     pub updated: u32,
     /// States prepared again.
     pub rebuilt: u32,
+    /// The first language of each state updated in place, and of each
+    /// prepared again (story #418: the split per language).
+    pub updated_langs: Vec<Lang>,
+    pub rebuilt_langs: Vec<Lang>,
 }
 
 impl StateSet {
@@ -421,7 +425,8 @@ impl StateSet {
             .iter()
             .flat_map(|&i| [old.file(i).lang, new.file(i).lang])
             .collect();
-        for s in &mut self.slots {
+        let first: Vec<Option<Lang>> = (0..self.slots.len()).map(|i| self.first_lang(i)).collect();
+        for (i, s) in self.slots.iter_mut().enumerate() {
             let Some(state) = &mut s.state else {
                 continue;
             };
@@ -429,9 +434,11 @@ impl StateSet {
                 out.kept += 1;
             } else if state.update(old, new, changed) {
                 out.updated += 1;
+                out.updated_langs.extend(first[i]);
             } else {
                 s.state = registry.resolvers[s.resolver].state(new);
                 out.rebuilt += 1;
+                out.rebuilt_langs.extend(first[i]);
             }
         }
         out
@@ -454,18 +461,26 @@ impl StateSet {
             return self.update(registry, old, new, changed);
         }
         let mut out = StateUpdate::default();
-        for s in &mut self.slots {
+        let first: Vec<Option<Lang>> = (0..self.slots.len()).map(|i| self.first_lang(i)).collect();
+        for (i, s) in self.slots.iter_mut().enumerate() {
             let Some(state) = &mut s.state else {
                 continue;
             };
             if state.update_files(old, new, map, changed) {
                 out.updated += 1;
+                out.updated_langs.extend(first[i]);
             } else {
                 s.state = registry.resolvers[s.resolver].state(new);
                 out.rebuilt += 1;
+                out.rebuilt_langs.extend(first[i]);
             }
         }
         out
+    }
+
+    /// The first language state `i` was registered for.
+    fn first_lang(&self, i: usize) -> Option<Lang> {
+        self.by_lang.iter().find(|(_, s)| *s == i).map(|(l, _)| *l)
     }
 
     /// Whether every state equals `other`'s ([`LangState::same`]), `other`
