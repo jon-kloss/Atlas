@@ -3,7 +3,7 @@
 //! patched in place when files change without the file list changing
 //! (story #416).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::mem::size_of;
 
@@ -153,6 +153,19 @@ impl SymbolTable {
             ..SymbolTable::default()
         };
         t.defs.reserve_exact(all.len());
+        // Room for every distinct name up front: patches grow these by a
+        // 32nd, which would be slow for a whole build.
+        let mut distinct = 0;
+        let mut bytes = 0;
+        for (i, (name, _)) in all.iter().enumerate() {
+            if i == 0 || all[i - 1].0 != *name {
+                distinct += 1;
+                bytes += name.len();
+            }
+        }
+        t.groups.reserve_exact(distinct);
+        t.names.reserve_exact(bytes);
+        t.index.reserve(distinct);
         let mut i = 0;
         while i < all.len() {
             let name = all[i].0;
@@ -252,7 +265,8 @@ impl SymbolTable {
         changed.sort_unstable();
         changed.dedup();
         // Per name, the new definitions of the changed files.
-        let mut by_name: HashMap<&str, Vec<SymRef>> = HashMap::new();
+        // Sorted, so the layout a patch leaves does not depend on hash order.
+        let mut by_name: BTreeMap<&str, Vec<SymRef>> = BTreeMap::new();
         for &fi in &changed {
             for (name, _) in file_defs(old, fi).0 {
                 by_name.entry(name).or_default();
@@ -360,6 +374,10 @@ impl SymbolTable {
         self.free.clear();
         self.live_groups = 0;
         self.defs.reserve_exact(self.live_defs);
+        self.groups.reserve_exact(live.len());
+        self.names
+            .reserve_exact(live.iter().map(|(_, n)| n.len()).sum::<usize>());
+        self.index.reserve(live.len());
         for (g, name) in &live {
             let grp = old_groups[*g as usize];
             let start = self.defs.len() as u32;

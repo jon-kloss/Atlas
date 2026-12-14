@@ -158,9 +158,21 @@ Cloud container (Intel Xeon at 2.10 GHz, 4 cores), `measure_link_updates`; "befo
 | 10,000 files, same | 207 ms (link part 168 ms), 340 ms | 148 ms (link part 77 ms), 278 ms |
 | 100,000 files, 200 body saves: link part median / p95; `apply_batch` | 0.5 / 0.7 ms; 8.0 / 10.3 ms | 3.4 / 4.5 ms; 10.3 / 12.9 ms |
 | 100,000 files, 200 saves that move lines | 0.9 / 1.2 ms; 9.7 / 13.7 ms | 3.5 / 4.2 ms; 11.2 / 13.1 ms |
-| Resolver state counted (`state_bytes`), 100,000 files, after the 100 structural saves | 174.0 MB | 173.6 MB |
-| Peak resident memory of the test process, 100,000 files | 768 MB | 775 MB |
+| 100,000 files, a file added with its `mod` line (falls back: state built again) | not run | `apply_batch` 1,618 ms, link part 1,275 ms (state built in 984 ms): **over the 100 ms goal** |
+| Resolver state counted (`state_bytes`), 100,000 files | 174.0 MB (`main` this session) | 172.9 MB; 173.6 MB after the 100 structural saves |
+| Peak resident memory of the test process, 100,000 files, before any rebuild | 758 MB (`main` this session) | 775 MB; 993 MB once the added file built the state again (section 6.1 reported 984 MB when every structural save rebuilt) |
 | Symbol table at 1,000,000 symbols (`atlas-resolve --test measure`): build, bytes per symbol | 531 ms, 23.4 | 538 ms, 29.0 |
+
+Cold index with links, `main` against this branch, same container, 3 runs each alternated, 4 threads, fresh cache (`atlas index <repo> --links --json`): resolve stage median, links stage total median, peak resident; edges equal.
+
+| | `main` | this branch |
+| --- | --- | --- |
+| ripgrep | 26 ms, 412 ms, 69-71 MB | 24 ms, 412 ms, 70 MB |
+| tokio | 56 ms, 647 ms, 86-90 MB | 54 ms, 645 ms, 86-91 MB |
+| django | 298 ms, 1,791 ms, 169-170 MB | 305 ms, 1,800 ms, 168-177 MB |
+| excalidraw | 25 ms, 463 ms, 108-111 MB | 23 ms, 461 ms, 110-111 MB |
+
+Within run-to-run noise on all four, including django, where Python's per-file tables now own their names.
 
 Split of the rebuild at 100,000 synthetic files, measured for the sign-off (instrumented build, not committed): symbol table 311-325 ms; Rust crates 25 ms, module tree 466-519 ms (allocation work, about 5 us per file), type graph 31 ms, returns 3.5 ms; Python and TypeScript under 12 ms (no files). On the test repositories a full rebuild costs ripgrep 5 ms, tokio 17-19 ms, excalidraw 10 ms and django 126-139 ms (Python types 97-103 ms).
 
@@ -182,7 +194,8 @@ Proof:
 
 Notes:
 
-- The 100 ms goal holds for content-only structural saves at 100,000 synthetic files: 49.2 ms median. Saves that add, remove or move a file still build the state again (about 1.1 s at 100,000 files).
+- The 100 ms goal holds for content-only structural saves at 100,000 synthetic files: 49.2 ms median. Saves that add, remove or move a file still build the state again: a file added at 100,000 files takes 1,275 ms in the link part, over the goal.
+- Nothing a resolve gives depends on a map's iteration order: the table's patches apply names in sorted order and the states' maps are only looked up.
 - Body saves now pay about 3 ms at 100,000 files for the repository view built per resolve (they were 0.5 ms); still far under the budget.
 - The rest of `apply_batch` for a structural save at 100,000 files (about 50 ms) is the index update, not the link part.
 - Python types and the Rust and TypeScript type graphs are built again on each patch; patching them is a possible follow-up (django's Python types are about 100 ms).

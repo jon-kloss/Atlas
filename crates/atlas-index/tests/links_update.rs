@@ -977,6 +977,29 @@ fn measure(files: usize) {
             state as f64 / 1e6
         );
     }
+    // A file added (story #416: the file list changes, so the state is
+    // built again): a new module with its `mod` line.
+    {
+        put(
+            &r.root,
+            "src/m1/added.rs",
+            "use crate::m0::f0::wide;\n\npub fn fresh() -> u32 {\n    wide()\n}\n",
+        );
+        let mut m1 = std::fs::read_to_string(r.root.join("src/m1/mod.rs")).unwrap();
+        m1.push_str("pub mod added;\n");
+        put(&r.root, "src/m1/mod.rs", &m1);
+        let t = Instant::now();
+        s.apply_batch(changed(&["src/m1/added.rs", "src/m1/mod.rs"]))
+            .unwrap();
+        let now = t.elapsed().as_secs_f64() * 1e3;
+        let st = s.last_link_stats();
+        eprintln!(
+            "{files} files, a file added with its `mod` line: apply_batch {now:.0} ms (link part \
+             {:.0} ms, state built again {}, built in {:.0} ms, full relink {})",
+            st.ms, st.rebuilt, st.prepare_ms, st.full
+        );
+        s.wait_for_links();
+    }
     if let Some(mb) = peak_rss_mb() {
         eprintln!("{files} files: peak resident memory of the test process {mb:.0} MB");
     }
