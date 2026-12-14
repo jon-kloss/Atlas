@@ -2,6 +2,12 @@
 //!
 //! `cargo run --release -p atlas-scene --example scene_stats -- --store <index.sqlite>`
 //! `cargo run --release -p atlas-scene --example scene_stats -- --synthetic 100000`
+//! `cargo run --release -p atlas-scene --example scene_stats -- --synth-graph 100000`
+//!
+//! `--synth-graph` uses `atlas_graph::synth`, which has file-to-file edges;
+//! `--synthetic` has none. With `--store`, the edges of a store written
+//! with `atlas index --links` are loaded. Ribbons are then counted per zoom
+//! level that shows highways (Systems: districts, Modules: modules).
 //!
 //! The layout is planned and surveyed here from the graph (units from Unit
 //! nodes, files with their line counts); the app will use its lock file.
@@ -14,8 +20,9 @@ use atlas_graph::{Graph, Load, NodeRow, Store};
 use atlas_layout::districts::{Grouping, UnitRef};
 use atlas_layout::model::{FileIn, Measure};
 use atlas_layout::{plan_tree_named, survey};
-use atlas_scene::from_graph::{lens_values, names, scene_input};
-use atlas_scene::{LensId, SceneData, Shape};
+use atlas_scene::from_graph::{OwnedSceneInput, lens_values, names, scene_input};
+use atlas_scene::ribbons::{Grain, ViewParams, graph::table_from_graph};
+use atlas_scene::{LensId, SceneData, Shape, ZoomLevel};
 
 fn synthetic(n: usize) -> Store {
     let mut store = Store::in_memory().expect("store");
@@ -86,32 +93,47 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut store_path = None;
     let mut synth = None;
+    let mut synth_graph = None;
+    const USAGE: &str =
+        "usage: scene_stats (--store <index.sqlite> | --synthetic <files> | --synth-graph <files>)";
     while let Some(a) = args.next() {
         match a.as_str() {
             "--store" => store_path = args.next().map(PathBuf::from),
             "--synthetic" => synth = args.next().and_then(|v| v.parse::<usize>().ok()),
+            "--synth-graph" => synth_graph = args.next().and_then(|v| v.parse::<u32>().ok()),
             _ => {
-                eprintln!("usage: scene_stats (--store <index.sqlite> | --synthetic <files>)");
+                eprintln!("{USAGE}");
                 std::process::exit(2);
             }
         }
     }
     let t = Instant::now();
-    let store = match (store_path, synth) {
-        (Some(p), _) => match Store::open_read_only(&p) {
-            Ok(s) => s,
+    let store = match (&store_path, synth, synth_graph) {
+        (Some(p), _, _) => match Store::open_read_only(p) {
+            Ok(s) => Some(s),
             Err(e) => {
                 eprintln!("cannot open store {}: {e}", p.display());
                 std::process::exit(1);
             }
         },
-        (None, Some(n)) => synthetic(n),
+        (None, Some(n), _) => Some(synthetic(n)),
+        (None, None, Some(_)) => None,
         _ => {
-            eprintln!("usage: scene_stats (--store <index.sqlite> | --synthetic <files>)");
+            eprintln!("{USAGE}");
             std::process::exit(2);
         }
     };
-    let graph = Graph::load(&store, Load::Structure).expect("load graph");
+    let graph = match (&store, synth_graph) {
+        (Some(store), _) => {
+            let mut g = Graph::load(store, Load::Structure).expect("load graph");
+            if let Err(e) = g.load_edges(store) {
+                println!("edges: not available: {e}");
+            }
+            g
+        }
+        (None, Some(n)) => atlas_graph::synth::synth_graph(n, 1),
+        (None, None) => unreachable!("checked above"),
+    };
     println!("graph load      {:>9.1} ms", ms(t));
 
     let t = Instant::now();
@@ -193,12 +215,55 @@ fn main() {
         table.modules.len(),
         table.files.len()
     );
+    ribbons(&graph, &out);
     let max = |v: &[f32]| v.iter().copied().fold(0.0f32, f32::max);
     println!(
         "size lens: max {} lines; structure reach max {}",
         max(&size.height),
         max(&structure.height)
     );
+}
+
+/// Ribbons per zoom level that shows highways, Possible edges off and on.
+fn ribbons(graph: &Graph, out: &OwnedSceneInput) {
+    let t = Instant::now();
+    let table = table_from_graph(graph, out, &[]);
+    let s = table.stats();
+    println!(
+        "ribbon table    {:>9.1} ms, {} rows; edge count between modules {}, inside modules {}, unplaced {}",
+        ms(t),
+        table.rows(),
+        s.between,
+        s.inside,
+        s.unplaced
+    );
+    let city = &out.source.city;
+    for level in ZoomLevel::ALL {
+        let Some(grain) = Grain::for_level(level) else {
+            continue;
+        };
+        for include_possible in [false, true] {
+            let t = Instant::now();
+            let set = table.view(
+                city,
+                &ViewParams {
+                    grain,
+                    include_possible,
+                    ..ViewParams::default()
+                },
+            );
+            let st = set.stats;
+            println!(
+                "  ribbons {level:?} ({grain:?} grain, possible {}): {} of {} pairs, {} merged up, {} dropped; {:.1} ms",
+                if include_possible { "on" } else { "off" },
+                set.ribbons.len(),
+                st.pairs,
+                st.merged_pairs,
+                st.dropped_pairs,
+                ms(t)
+            );
+        }
+    }
 }
 
 fn ms(t: Instant) -> f64 {

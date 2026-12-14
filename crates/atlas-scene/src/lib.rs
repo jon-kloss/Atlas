@@ -52,6 +52,7 @@ pub mod lens;
 mod paged;
 pub mod pick;
 pub mod record;
+pub mod ribbons;
 mod select;
 mod view;
 pub mod worker;
