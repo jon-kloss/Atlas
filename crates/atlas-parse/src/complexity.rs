@@ -15,7 +15,8 @@
 //! - Python comprehension clauses (`for` and `if` inside `[...]`, `{...}`,
 //!   `(...)`).
 //!
-//! Not counted: `?` (Rust try), `?.`, `else`, `try`, `finally`, `break`,
+//! Not counted: anything inside a Rust macro invocation (tree-sitter reads
+//! its arguments as a token tree, so `assert!(a && b)` adds nothing), `?` (Rust try), `?.`, `else`, `try`, `finally`, `break`,
 //! `continue`, `return`, `await`, `assert`, `with`, and the arms of a
 //! `match` or `switch` that has only one.
 //!

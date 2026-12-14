@@ -1038,6 +1038,12 @@ impl Updater {
                 }
             }
             for (n, k, v) in &w.metrics {
+                // A function's complexity lives in the store only: the
+                // in-memory graph holds structure nodes, and `apply`
+                // refuses a metric for any other node.
+                if *k == MetricKey::Complexity {
+                    continue;
+                }
                 gc.metrics.push((*n, *k, Some(*v)));
                 if *k == MetricKey::Loc && !added_set.contains(n) {
                     let old = graph

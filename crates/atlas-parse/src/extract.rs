@@ -118,16 +118,9 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
             Some(m.file)
         }
         Some(None) => None,
-        // The walk ran past the deadline: report none, as above.
-        None => {
-            outcome.timed_out = true;
-            return FileParse {
-                problem: Some(ParseProblem::TimedOut),
-                outcome,
-                lines: count_lines_plain(bytes),
-                ..FileParse::default()
-            };
-        }
+        // The walk ran past the deadline: keep the symbols, without a
+        // complexity (the file is not marked timed out).
+        None => None,
     };
     let mut found = crate::refs::Found::default();
     let mut refs_timed_out = false;

@@ -307,3 +307,20 @@ fn comments_between_arms_do_not_hide_the_first_arm() {
     );
     assert_eq!(of(&fp, "f"), 2);
 }
+
+#[test]
+fn attributes_decorators_and_exports_do_not_hide_a_function() {
+    let rs = run(
+        Lang::Rust,
+        "#[inline]\npub fn f(a: bool) -> u8 { if a { 1 } else { 0 } }\n",
+    );
+    assert_eq!(of(&rs, "f"), 2);
+    let ts = run(
+        Lang::TypeScript,
+        "export function g(a: boolean) { return a ? 1 : 2; }\nexport default class K { @dec() m(a: boolean) { return a && 1; } }\n",
+    );
+    assert_eq!(of(&ts, "g"), 2);
+    assert_eq!(of(&ts, "K.m"), 2);
+    let py = run(Lang::Python, "@deco\ndef h(a):\n    return 1 if a else 2\n");
+    assert_eq!(of(&py, "h"), 2);
+}
