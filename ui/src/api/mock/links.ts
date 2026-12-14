@@ -192,15 +192,17 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean):
         return path;
       };
       const [x, y] = [a.at[0], b.at[0]];
-      let path = x !== undefined && y !== undefined && x !== y && maxPaths !== 0 ? shortest(x, y) : null;
+      // As Rust: `null` or 0 asks for the default (at most 20); the mock has one path at most.
+      void maxPaths;
+      let path = x !== undefined && y !== undefined && x !== y ? shortest(x, y) : null;
       let direction: "fromTo" | "toFrom" | "none" = "fromTo";
-      if (!path && x !== undefined && y !== undefined && x !== y && maxPaths !== 0) {
+      if (!path && x !== undefined && y !== undefined && x !== y) {
         path = shortest(y, x);
         direction = path ? "toFrom" : "none";
       } else if (!path) {
         direction = "none";
       }
-      const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), depth: step }));
+      const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), count: step }));
       return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: path ? 1 : 0 }, false);
     },
     async listCycles(modules, includePossible) {

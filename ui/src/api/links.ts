@@ -27,16 +27,17 @@ export interface LinksApi {
    */
   getBlastRadius(node: NodeId, depth: number | null, includePossible: boolean): Promise<LinksFrame>;
   /**
-   * The shortest dependency paths between two nodes (`null`: at most 20):
-   * rows grouped by path in `group`, step in `depth`. The summary's
-   * `direction` says which way they run.
+   * The shortest dependency paths between two nodes (`null` or 0: at most
+   * 20): rows grouped by path in `group`, step in `count`. The summary's
+   * `direction` says which way they run. Two nodes of one file are linked by
+   * their own edge (grain `symbol`).
    */
   getPathsBetween(from: NodeId, to: NodeId, maxPaths: number | null): Promise<LinksFrame>;
   /** Cycles, largest first: members by `group`, `count` the place on the drawn loop. */
   listCycles(modules: boolean, includePossible: boolean): Promise<LinksFrame>;
   /** Unused files then symbols (provisional; the summary's `note` says why). */
   listUnused(includePossible: boolean): Promise<LinksFrame>;
-  /** Hub files, most depended on first; `count` is their direct dependants. */
+  /** Hub files, most depended on first; `count` is their direct non-test dependants. */
   listHubs(includePossible: boolean): Promise<LinksFrame>;
 }
 

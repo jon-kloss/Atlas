@@ -519,7 +519,7 @@ fn node_ref_of(g: &Graph, ix: Ix) -> NodeRef {
 /// What depends on `node`, to `depth` layers (at most
 /// [`MAX_BLAST_DEPTH`]). For a symbol, layer 1 is the files whose edges
 /// point at the symbol (its own file left out), and the layers after it are
-/// at file grain.
+/// at file grain (where its own file can appear).
 fn blast(
     g: &Graph,
     store: Option<&Store>,
@@ -571,13 +571,11 @@ fn blast(
             &f,
             &mut scratch,
         );
+        // The symbol's own file is no first-hop dependant (a sibling's call
+        // stays inside the file), but it is one when it depends on a file
+        // that depends on the symbol, at that layer.
         let mut all: Vec<(Ix, u32)> = first.iter().map(|&n| (n, 1)).collect();
-        all.extend(
-            rest.nodes
-                .into_iter()
-                .filter(|&(n, _)| Some(n) != own)
-                .map(|(n, d)| (n, u32::from(d) + 1)),
-        );
+        all.extend(rest.nodes.into_iter().map(|(n, d)| (n, u32::from(d) + 1)));
         (all, Grain::Symbol)
     } else {
         return Err(not_found("node"));
@@ -644,6 +642,9 @@ fn paths(
         return Err(not_found("node"));
     };
     let f = filter(false);
+    if ai == bi && a.id != b.id {
+        return same_file_path(store, &a, &b);
+    }
     let mut scratch = Scratch::new();
     let mut direction = PathDirection::FromTo;
     let mut found = atlas_graph::query::path::paths_between(g, ai, bi, &f, max, &mut scratch);
@@ -660,7 +661,7 @@ fn paths(
         for (step, &n) in p.iter().enumerate() {
             let mut r = Names::of_ix(g, n).row();
             r.group = i as u32;
-            r.depth = u8::try_from(step).unwrap_or(u8::MAX);
+            r.count = step as u32;
             rows.push(r);
         }
     }
@@ -673,6 +674,54 @@ fn paths(
             to: b.node_ref(),
             direction,
             paths: found.len() as u32,
+        },
+    ))
+}
+
+/// Two nodes in one file (a symbol and its file, or two of its symbols):
+/// the file-grain search has nothing to walk, so the answer is a direct
+/// dependency edge between them in the store, either way, or none. Grain
+/// `symbol`.
+fn same_file_path(store: Option<&Store>, a: &Named, b: &Named) -> Result<Answer, ApiError> {
+    let store = need(store)?;
+    let f = filter(false);
+    let linked = |x: &Named, y: &Named| -> Result<bool, ApiError> {
+        Ok(store
+            .edges_from(x.id)
+            .map_err(db)?
+            .iter()
+            .any(|e| e.dst == y.id && f.accepts(e.kind, e.confidence)))
+    };
+    let (direction, path) = if linked(a, b)? {
+        (PathDirection::FromTo, vec![a, b])
+    } else if linked(b, a)? {
+        (PathDirection::ToFrom, vec![b, a])
+    } else {
+        (PathDirection::None, vec![])
+    };
+    let rows = path
+        .iter()
+        .enumerate()
+        .map(|(step, n)| {
+            let mut r = n.row();
+            r.count = step as u32;
+            r.line = if n.kind == NodeKind::Symbol {
+                n.line
+            } else {
+                0
+            };
+            r
+        })
+        .collect();
+    Ok(finish(
+        rows,
+        Grain::Symbol,
+        false,
+        LinksSummary::Paths {
+            from: a.node_ref(),
+            to: b.node_ref(),
+            direction,
+            paths: u32::from(!path.is_empty()),
         },
     ))
 }
@@ -785,16 +834,33 @@ fn unused(g: &Graph, store: &Store, include_possible: bool) -> Result<Answer, Ap
     ))
 }
 
-/// The hub files, most depended on first; `count` is how many files depend
-/// on each directly.
+/// The hub files, most depended on first; `count` is how many non-test
+/// files depend on each directly (the number the hub rule judges).
 fn hubs(g: &Graph, include_possible: bool) -> Answer {
     let f = filter(include_possible);
-    let fan = atlas_graph::query::fan::fan_in(g, &f);
+    // The distinct live non-test files that depend on `n`: what makes a hub.
+    let dependants = |n: Ix| {
+        let mut srcs: Vec<Ix> = g
+            .inc
+            .row(n)
+            .filter(|&i| f.accepts(g.inc.kind[i], g.inc.confidence[i]))
+            .map(|i| g.inc.target[i])
+            .filter(|&m| {
+                m != n
+                    && g.is_live(m)
+                    && g.kind(m) == NodeKind::File
+                    && !g.flags(m).contains(NodeFlags::TEST)
+            })
+            .collect();
+        srcs.sort_unstable();
+        srcs.dedup();
+        srcs.len() as u32
+    };
     let mut rows: Vec<LinkRow> = atlas_graph::query::fan::hubs(g, &f)
         .into_iter()
         .map(|n| {
             let mut r = Names::of_ix(g, n).row();
-            r.count = fan[n as usize];
+            r.count = dependants(n);
             r
         })
         .collect();

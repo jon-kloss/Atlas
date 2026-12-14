@@ -152,7 +152,7 @@ export const getEdgeSites = (src: NodeId, dst: NodeId, kind: EdgeKind) =>
 export const getBlastRadius = (node: NodeId, depth: number | null, includePossible: boolean) =>
   call("get_blast_radius", { node, depth, includePossible }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
 
-/** The shortest dependency paths between two nodes (`null`: at most 20). */
+/** The shortest dependency paths between two nodes (`null` or 0: at most 20). */
 export const getPathsBetween = (from: NodeId, to: NodeId, maxPaths: number | null) =>
   call("get_paths_between", { from, to, maxPaths }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
 

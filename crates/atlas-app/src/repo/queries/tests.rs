@@ -493,8 +493,8 @@ fn blast_radius_of_a_symbol_takes_the_first_hop_from_the_store() {
     assert_eq!(meta.grain, Grain::Symbol);
     // beta (two.rs) calls alpha and gamma (three.rs) inherits it; t.rs only
     // tests it (not a dependency) and calls the file, not alpha. Layer 2:
-    // four.rs calls beta; one.rs is alpha's own file and is left out.
-    assert_eq!(depths(&rows), vec![(A2, 1), (B1, 1), (B2, 2)]);
+    // four.rs calls beta, and one.rs, alpha's own file, imports three.rs.
+    assert_eq!(depths(&rows), vec![(A2, 1), (B1, 1), (A1, 2), (B2, 2)]);
     // A Possible edge counts only when asked: epsilon's caller.
     let (_, rows) = ask(
         &g,
@@ -539,7 +539,7 @@ fn paths_between_files_and_symbols() {
         else {
             panic!()
         };
-        let steps: Vec<(u32, u8, u64)> = rows.iter().map(|r| (r.group, r.depth, r.id)).collect();
+        let steps: Vec<(u32, u32, u64)> = rows.iter().map(|r| (r.group, r.count, r.id)).collect();
         (meta.grain, direction, paths, steps)
     };
     assert_eq!(
@@ -1048,4 +1048,105 @@ fn measure_queries_on_a_synthetic_store() {
             times[1], times[0], times[2]
         );
     }
+}
+
+#[test]
+fn two_symbols_of_one_file_are_linked_by_their_own_edge() {
+    let mut s = Store::in_memory().unwrap();
+    let rows = vec![
+        row(UNIT, None, NodeKind::Unit, "demo", ""),
+        file(A1, UNIT, "a.rs"),
+        sym(ALPHA, A1, "a.rs", "foo", 1),
+        sym(BETA, A1, "a.rs", "bar", 5),
+        sym(GAMMA, A1, "a.rs", "baz", 9),
+    ];
+    let call = edge(ALPHA, BETA, EdgeKind::Calls, Confidence::Resolved, 1);
+    s.write(|w| {
+        w.upsert_nodes(&rows)?;
+        w.replace_file_edges(NodeId(A1), &[call], &[site(&call, A1, 2)])
+    })
+    .unwrap();
+    let g = graph(&s);
+    let paths = |from, to| {
+        let (meta, rows) = ask(
+            &g,
+            &s,
+            Query::Paths {
+                from: NodeId(from),
+                to: NodeId(to),
+                max: 0,
+            },
+        );
+        let LinksSummary::Paths {
+            direction, paths, ..
+        } = meta.summary
+        else {
+            panic!()
+        };
+        let steps: Vec<(u32, u64)> = rows.iter().map(|r| (r.count, r.id)).collect();
+        (meta.grain, direction, paths, steps)
+    };
+    assert_eq!(
+        paths(ALPHA, BETA),
+        (
+            Grain::Symbol,
+            PathDirection::FromTo,
+            1,
+            vec![(0, ALPHA), (1, BETA)]
+        )
+    );
+    assert_eq!(
+        paths(BETA, ALPHA),
+        (
+            Grain::Symbol,
+            PathDirection::ToFrom,
+            1,
+            vec![(0, ALPHA), (1, BETA)]
+        )
+    );
+    assert_eq!(paths(ALPHA, GAMMA).1, PathDirection::None);
+}
+
+#[test]
+fn a_hub_counts_its_non_test_dependants() {
+    let mut s = Store::in_memory().unwrap();
+    let mut rows = vec![
+        row(UNIT, None, NodeKind::Unit, "demo", ""),
+        file(A1, UNIT, "hub.rs"),
+    ];
+    let mut edges = Vec::new();
+    for i in 0..30u64 {
+        let mut f = file(1000 + i, UNIT, &format!("f{i:02}.rs"));
+        if i >= 22 {
+            f.flags = NodeFlags::TEST;
+        }
+        rows.push(f);
+        edges.push(edge(1000 + i, A1, EdgeKind::Imports, Confidence::Likely, 1));
+    }
+    s.write(|w| {
+        w.upsert_nodes(&rows)?;
+        for e in &edges {
+            w.replace_file_edges(e.src, &[*e], &[site(e, e.src.0, 1)])?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let g = graph(&s);
+    let (meta, rows) = run(
+        &g,
+        None,
+        &Query::Hubs {
+            include_possible: false,
+        },
+    )
+    .unwrap();
+    // 22 non-test dependants of 23 non-test files; the 8 tests do not count.
+    assert_eq!(
+        rows.iter().map(|r| (r.id, r.count)).collect::<Vec<_>>(),
+        vec![(A1, 22)]
+    );
+    assert!(matches!(
+        meta.summary,
+        LinksSummary::Hubs { non_test_files: 23 }
+    ));
 }

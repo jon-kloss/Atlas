@@ -49,10 +49,11 @@ test("sites, blast radius, paths, cycles, unused and hubs", async () => {
   assert.deepEqual(withPossible.rows.map((r) => [r.id, r.depth]), [[main.id, 1], [lib.id, 2]]);
   assert.equal((await b.getBlastRadius(bold.id, 2, false)).rows.length, 0);
   const paths = await b.getPathsBetween(lib.id, bold.id, null);
-  assert.deepEqual(paths.rows.map((r) => [r.id, r.depth]), []);
+  assert.deepEqual(paths.rows.map((r) => [r.id, r.count]), []);
   assert.equal(paths.meta.summary.query === "paths" && paths.meta.summary.direction, "none");
   const back = await b.getPathsBetween(main.id, lib.id, null);
-  assert.deepEqual(back.rows.map((r) => r.id), [main.id, lib.id]);
+  assert.deepEqual(back.rows.map((r) => [r.id, r.count]), [[main.id, 0], [lib.id, 1]]);
+  assert.deepEqual((await b.getPathsBetween(main.id, lib.id, 0)).rows.length, 2);
   const cycles = await b.listCycles(false, false);
   assert.deepEqual(cycles.rows.map((r) => r.id).sort(), [main.id, lib.id].sort());
   assert.deepEqual(cycles.meta.summary.query === "cycles" && cycles.meta.summary.sizes, [2]);

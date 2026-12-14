@@ -387,10 +387,10 @@ export interface LinkRow {
   direction: Direction | null;
   edgeKind: EdgeKind | null;
   confidence: Confidence | null;
-  /** Blast radius layer (1 is a direct dependant), or a path's step. */
+  /** Blast radius layer (1 is a direct dependant). */
   depth: number;
   level: UnusedLevel | null;
-  /** References, a file's lines, a hub's dependants or a place on a cycle's loop. */
+  /** References, a file's lines, a hub's dependants, a path's step or a place on a cycle's loop. */
   count: number;
   /** A path's or a cycle's number. */
   group: number;
@@ -477,7 +477,8 @@ export function decodeLinks(input: ArrayBuffer | Uint8Array): Decoded<LinksFrame
 
 /**
  * Builds a `links` frame (tests and mocks). Throws RangeError on a bad id, an
- * unknown kind or a name or path over 65,535 bytes.
+ * unknown kind, a number out of its field's range or a name or path over
+ * 65,535 bytes.
  */
 export function encodeLinks(meta: LinksMeta, rows: readonly LinkRow[]): Uint8Array {
   const enc = new TextEncoder();
@@ -500,6 +501,11 @@ export function encodeLinks(meta: LinksMeta, rows: readonly LinkRow[]): Uint8Arr
   rows.forEach((r, i) => {
     const at = 4 + i * LINK_ROW_LEN;
     if (!/^[0-9a-f]{16}$/.test(r.id)) throw new RangeError("node id is not 16 lowercase hex digits");
+    const whole = (x: number, max: number) => Number.isInteger(x) && x >= 0 && x <= max;
+    if (!whole(r.depth, 0xff)) throw new RangeError("depth is not a byte");
+    if (!whole(r.count, 0xffffffff) || !whole(r.group, 0xffffffff) || !whole(r.line, 0xffffffff)) {
+      throw new RangeError("count, group or line is not a u32");
+    }
     v.setUint32(at, parseInt(r.id.slice(8), 16), true);
     v.setUint32(at + 4, parseInt(r.id.slice(0, 8), 16), true);
     out[at + 8] = index(NODE_KINDS, r.kind, "node kind");

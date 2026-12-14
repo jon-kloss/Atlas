@@ -275,4 +275,6 @@ test("bad links payloads return an error value", () => {
   const row = (c.rows as LinkRow[])[0];
   assert.throws(() => encodeLinks(meta, [{ ...row, id: "xyz" }]), RangeError);
   assert.throws(() => encodeLinks(meta, [{ ...row, edgeKind: "nope" as LinkRow["edgeKind"] }]), RangeError);
+  assert.throws(() => encodeLinks(meta, [{ ...row, depth: 256 }]), RangeError);
+  assert.throws(() => encodeLinks(meta, [{ ...row, count: -1 }]), RangeError);
 });
