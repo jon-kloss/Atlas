@@ -1138,6 +1138,12 @@ impl State {
         if let LiveMode::On(li) = &self.live {
             self.links.edges = li.snapshot().out.target.len() as u64;
         }
+        // Read by the session with the connections (#457).
+        let scip = match &self.live {
+            LiveMode::On(li) => li.scip().as_ref().map(super::scip::status_of),
+            _ => None,
+        };
+        super::scip::publish(scip);
         let update = self.links.clone();
         self.emit(RepoUpdate::Links(update));
     }

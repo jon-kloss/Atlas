@@ -111,7 +111,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   changedFiles: { generation: 0, nodes: [], more: false },
   layoutGeneration: 0,
   liveUpdates: { on: false, reason: null },
-  links: { phase: "off", measuresCurrent: false, generation: 0, nodes: [], more: false },
+  links: { phase: "off", measuresCurrent: false, generation: 0, nodes: [], more: false, scip: null },
   diskChange: { generation: 0, node: null, diskHash: null, deleted: false },
   frameRate: null,
   highlight: null,

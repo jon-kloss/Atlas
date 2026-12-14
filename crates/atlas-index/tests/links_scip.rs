@@ -321,3 +321,244 @@ fn a_session_keeps_exact_edges_until_their_file_is_re_resolved() {
     rest.remove(&edited);
     assert_eq!(after, rest);
 }
+
+/// Story #457: a session given a SCIP index.
+mod session_with_scip {
+    use super::*;
+    use atlas_index::{IndexSession, ScipReport, SessionOptions};
+
+    fn options(root: &Path, cache: &Path, scip: Option<PathBuf>) -> SessionOptions {
+        SessionOptions {
+            threads: 2,
+            cache_root: Some(cache.to_path_buf()),
+            watch: false,
+            links: true,
+            scip,
+            ..SessionOptions::new(root)
+        }
+    }
+
+    fn open(opts: &SessionOptions) -> IndexSession {
+        let s = IndexSession::open(opts, Box::new(|_| {})).unwrap();
+        s.wait_for_links();
+        s
+    }
+
+    fn session_edges(s: &IndexSession) -> Vec<(String, String, EdgeKind, Confidence)> {
+        let mut e = s.with_store(edges).unwrap();
+        e.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+        e
+    }
+
+    fn report(s: &IndexSession) -> ScipReport {
+        s.scip_report().expect("a report")
+    }
+
+    fn meta(s: &IndexSession) -> Option<String> {
+        s.with_store(|st| st.meta("scip_blake3").unwrap()).unwrap()
+    }
+
+    /// The edges `atlas index --links --scip` stores for fixture `name`.
+    fn cli_edges(dir: &Path, name: &str) -> Vec<(String, String, EdgeKind, Confidence)> {
+        let (_, mut store) = indexed(&dir.join("cli"), name, 2);
+        links(&mut store, 2, Some(&fixture(name).join("index.scip"))).unwrap();
+        let mut e = edges(&store);
+        e.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+        e
+    }
+
+    #[test]
+    fn opening_with_an_index_stores_what_the_resolve_stage_stores() {
+        for name in ["rust", "python", "typescript"] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join(name);
+            copy_tree(&fixture(name), &root);
+            let index = fixture(name).join("index.scip");
+            let s = open(&options(&root, &dir.path().join("cache"), Some(index)));
+            let got = session_edges(&s);
+            assert!(got.iter().any(|e| e.3 == Confidence::Exact), "{name}");
+            assert_eq!(got, cli_edges(dir.path(), name), "{name}");
+            let r = report(&s);
+            let sum = r.summary.clone().expect("summary");
+            assert!(sum.used >= 2 && sum.stale == 0, "{name}: {r:?}");
+            assert!(
+                r.done && r.refused.is_none() && r.replaced == 0,
+                "{name}: {r:?}"
+            );
+            assert_eq!(meta(&s), Some(sum.blake3), "{name}");
+            s.shutdown();
+        }
+    }
+
+    #[test]
+    fn a_save_replaces_that_files_exact_edges_and_reopening_imports_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("rust");
+        copy_tree(&fixture("rust"), &root);
+        let cache = dir.path().join("cache");
+        let opts = options(&root, &cache, Some(fixture("rust").join("index.scip")));
+        let exact = |s: &IndexSession| -> std::collections::BTreeMap<String, usize> {
+            let mut m = std::collections::BTreeMap::new();
+            for (src, _, _, c) in session_edges(s) {
+                if c == Confidence::Exact {
+                    *m.entry(src.split('#').next().unwrap().to_owned())
+                        .or_default() += 1;
+                }
+            }
+            m
+        };
+        let mut s = open(&opts);
+        let before = exact(&s);
+        assert!(before.len() >= 2, "{before:?}");
+        let edited = before.keys().next().unwrap().clone();
+        let text = std::fs::read_to_string(root.join(&edited)).unwrap();
+        std::fs::write(root.join(&edited), format!("{text}\n// edited\n")).unwrap();
+        let path = atlas_core::RepoPath::from_bytes(edited.as_bytes().to_vec()).unwrap();
+        s.apply_batch(atlas_walk::ChangeBatch {
+            changed: vec![path],
+            ..Default::default()
+        })
+        .unwrap();
+        s.wait_for_links();
+        let after = exact(&s);
+        assert!(!after.contains_key(&edited), "{after:?}");
+        let mut rest = before.clone();
+        rest.remove(&edited);
+        assert_eq!(after, rest);
+        assert_eq!(report(&s).replaced, 1);
+        s.shutdown();
+
+        // Opened again: the edit moved no definition, so the document
+        // still describes the file and its Exact edges come back.
+        let s = open(&opts);
+        let r = report(&s);
+        assert_eq!(r.summary.as_ref().unwrap().stale, 0, "{r:?}");
+        assert_eq!(exact(&s), before);
+        s.shutdown();
+    }
+
+    #[test]
+    fn exact_edges_into_a_symbol_that_is_gone_go_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("rust");
+        copy_tree(&fixture("rust"), &root);
+        let mut s = open(&options(
+            &root,
+            &dir.path().join("cache"),
+            Some(fixture("rust").join("index.scip")),
+        ));
+        let into_circle = |s: &IndexSession| {
+            session_edges(s)
+                .into_iter()
+                .filter(|e| e.0.starts_with("src/util.rs") && e.3 == Confidence::Exact)
+                .map(|e| e.1)
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            into_circle(&s).iter().any(|d| d.ends_with("#Shape")),
+            "{:?}",
+            into_circle(&s)
+        );
+        // `Shape` is renamed: util.rs is a referrer and keeps its document,
+        // but no edge may point at the symbol that is gone (the edge list
+        // looks every end up by id).
+        let p = root.join("src/shape.rs");
+        let text = std::fs::read_to_string(&p)
+            .unwrap()
+            .replace("trait Shape", "trait Form")
+            .replace("impl Shape", "impl Form");
+        std::fs::write(&p, text).unwrap();
+        s.apply_batch(atlas_walk::ChangeBatch {
+            changed: vec![atlas_core::RepoPath::from_bytes(b"src/shape.rs".to_vec()).unwrap()],
+            ..Default::default()
+        })
+        .unwrap();
+        s.wait_for_links();
+        let now = into_circle(&s);
+        assert!(!now.iter().any(|d| d.contains("#Shape")), "{now:?}");
+        assert!(now.iter().any(|d| d.ends_with("#shape.rs")), "{now:?}");
+        assert_eq!(report(&s).replaced, 1);
+        s.shutdown();
+    }
+
+    #[test]
+    fn a_refused_index_leaves_the_resolvers_edges_and_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("rust");
+        copy_tree(&fixture("rust"), &root);
+        let cache = dir.path().join("cache");
+        let plain = {
+            let s = open(&options(&root, &cache, None));
+            let e = session_edges(&s);
+            s.shutdown();
+            e
+        };
+        // Import first, then open with another repository's index: the
+        // Exact edges of the first go.
+        let s = open(&options(
+            &root,
+            &cache,
+            Some(fixture("rust").join("index.scip")),
+        ));
+        assert!(meta(&s).is_some());
+        s.shutdown();
+        let s = open(&options(
+            &root,
+            &cache,
+            Some(fixture("python").join("index.scip")),
+        ));
+        let r = report(&s);
+        assert!(r.summary.is_none(), "{r:?}");
+        assert!(r.refused.as_deref().unwrap().contains("refused"), "{r:?}");
+        assert_eq!(session_edges(&s), plain);
+        assert_eq!(meta(&s), None);
+        s.shutdown();
+        // A file that is not there is refused too.
+        let s = open(&options(&root, &cache, Some(dir.path().join("none.scip"))));
+        assert!(report(&s).refused.unwrap().contains("SCIP"));
+        s.shutdown();
+    }
+
+    #[test]
+    fn a_full_relink_drops_every_exact_edge_and_the_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("rust");
+        copy_tree(&fixture("rust"), &root);
+        let mut s = open(&options(
+            &root,
+            &dir.path().join("cache"),
+            Some(fixture("rust").join("index.scip")),
+        ));
+        assert!(session_edges(&s).iter().any(|e| e.3 == Confidence::Exact));
+        // A manifest change relinks every file.
+        let toml = root.join("Cargo.toml");
+        let text = std::fs::read_to_string(&toml).unwrap();
+        std::fs::write(&toml, format!("{text}\n# edited\n")).unwrap();
+        s.apply_batch(atlas_walk::ChangeBatch {
+            changed: vec![atlas_core::RepoPath::from_bytes(b"Cargo.toml".to_vec()).unwrap()],
+            ..Default::default()
+        })
+        .unwrap();
+        s.wait_for_links();
+        assert!(!session_edges(&s).iter().any(|e| e.3 == Confidence::Exact));
+        assert!(report(&s).dropped);
+        assert_eq!(meta(&s), None);
+        s.shutdown();
+    }
+
+    #[test]
+    fn without_links_or_an_index_there_is_no_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("rust");
+        copy_tree(&fixture("rust"), &root);
+        let cache = dir.path().join("cache");
+        let s = open(&options(&root, &cache, None));
+        assert_eq!(s.scip_report(), None);
+        s.shutdown();
+        let mut o = options(&root, &cache, Some(fixture("rust").join("index.scip")));
+        o.links = false;
+        let s = open(&o);
+        assert_eq!(s.scip_report(), None);
+        s.shutdown();
+    }
+}

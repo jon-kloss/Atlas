@@ -65,7 +65,8 @@
       "measuresCurrent": false,
       "generation": 0,
       "nodes": [],
-      "more": false
+      "more": false,
+      "scip": null
     },
     "diskChange": {
       "generation": 0,
@@ -159,7 +160,8 @@
       "measuresCurrent": false,
       "generation": 0,
       "nodes": [],
-      "more": false
+      "more": false,
+      "scip": null
     },
     "diskChange": {
       "generation": 0,
@@ -373,7 +375,8 @@
           "nodes": [
             "000000000000002b"
           ],
-          "more": false
+          "more": false,
+          "scip": null
         }
       }
     },
@@ -388,7 +391,8 @@
           "nodes": [
             "000000000000002b"
           ],
-          "more": false
+          "more": false,
+          "scip": null
         }
       }
     },
@@ -519,7 +523,8 @@
       "nodes": [
         "000000000000002b"
       ],
-      "more": false
+      "more": false,
+      "scip": null
     },
     "diskChange": {
       "generation": 1,

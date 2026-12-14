@@ -73,6 +73,9 @@ export function createTauriBackend(): ApiBackend {
     async rebuildIndex() {
       unwrap(await commands.rebuildIndex());
     },
+    async useScipIndex(path) {
+      unwrap(await commands.useScipIndex(path));
+    },
     async listRecent() {
       return unwrap(await commands.listRecent());
     },

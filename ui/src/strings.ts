@@ -38,6 +38,29 @@ export const statusStrings = {
     updating: "updating connections",
     measuring: "measuring connections",
   },
+  /**
+   * A SCIP index given for the repository (#457, SDD 18.3): what it gave,
+   * or why it is not used. `file` is the index file's name.
+   */
+  scip: {
+    reading: (file: string) => `SCIP: reading ${file}`,
+    importing: (file: string) => `SCIP: using ${file}`,
+    used: (used: string, documents: string, stale: string, n: number) =>
+      `SCIP: ${used} of ${documents} ${n === 1 ? "document" : "documents"} used, ${stale} stale`,
+    replaced: (files: string, n: number) =>
+      `${files} ${n === 1 ? "file" : "files"} changed since, found by static analysis`,
+    refused: (reason: string) => `SCIP not used: ${reason}`,
+    dropped: "SCIP: replaced after a large change; read again at the next open",
+    /** The hover text: where the numbers come from. */
+    title: (file: string) =>
+      `${file}: exact connections from a SCIP index for the files it covers; stale documents keep the connections found by static analysis.`,
+  },
+  /**
+   * Its introduction at first contact (decision 0039), shown by story 30's
+   * mechanism; nothing shows it yet.
+   */
+  scipIntro:
+    "Connections come from static analysis. Point Atlas at a SCIP index of this repository and the files it covers get exact connections; the status area says how many documents were used.",
   updating: "Updating",
   indexError: "Index error",
   problemCount: (count: string, n: number) =>

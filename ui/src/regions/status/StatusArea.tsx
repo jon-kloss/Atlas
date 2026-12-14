@@ -16,7 +16,8 @@ import {
 import { StatusArea as StatusFrame } from "../Regions.tsx";
 import { Notices } from "./Notices.tsx";
 import { ParseProblems } from "./ParseProblems.tsx";
-import { activeNotices, frameRateLabel, problemsLabel, statusLine } from "./status.ts";
+import { activeNotices, frameRateLabel, problemsLabel, scipLabel, statusLine } from "./status.ts";
+import { statusStrings } from "../../strings.ts";
 
 export function StatusRegion() {
   const index = useIndex();
@@ -28,6 +29,7 @@ export function StatusRegion() {
   const [listOpen, setListOpen] = useState(false);
 
   const line = statusLine(index, repo, links);
+  const scip = index.phase === "ready" ? scipLabel(links) : null;
   const problems = problemsLabel(index.parseProblems);
   const open = listOpen && problems != null;
   // The list closes for good when the last problem goes, so a later one does
@@ -71,6 +73,16 @@ export function StatusRegion() {
             >
               {problems}
             </button>
+          )}
+          {scip != null && (
+            <span
+              className="status-scip"
+              data-testid="status-scip"
+              data-phase={links.scip?.phase}
+              title={statusStrings.scip.title(links.scip?.file ?? "")}
+            >
+              {scip}
+            </span>
           )}
           {fps != null && (
             <span className="status-fps" data-testid="status-fps">

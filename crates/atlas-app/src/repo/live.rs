@@ -71,6 +71,10 @@ pub trait LiveIndex: Send {
     fn measure(&self, done: MeasureDone) {
         done(Ok(None));
     }
+    /// What its SCIP index gave so far (#457); `None` without one.
+    fn scip(&self) -> Option<atlas_index::ScipReport> {
+        None
+    }
 }
 
 /// Starts a [`LiveIndex`] for a repository whose index is current.
@@ -108,6 +112,10 @@ impl LiveIndex for IndexSession {
     fn measure(&self, done: MeasureDone) {
         self.measure_in_background(done);
     }
+
+    fn scip(&self) -> Option<atlas_index::ScipReport> {
+        self.scip_report()
+    }
 }
 
 /// The real live index: `IndexSession` with its file watcher.
@@ -142,6 +150,8 @@ impl LiveStarter for Watching {
         opts.cache_root = Some(cache_root.to_path_buf());
         opts.links = self.links;
         opts.on_links = self.links.then_some(links);
+        // A SCIP index asked for or remembered (#457); links read it.
+        opts.scip = super::scip::for_open(cache_root, root).filter(|_| self.links);
         Ok(Box::new(IndexSession::open(&opts, events)?))
     }
 
