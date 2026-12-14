@@ -714,3 +714,183 @@ fn added_deleted_and_renamed_files_patch_like_a_fresh_build_on_test_repositories
         eprintln!("{name}: {files} source files, {t:?}");
     }
 }
+
+/// Write `files` under a fresh folder `name` in the test temp folder.
+fn tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("patch418")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    for (p, text) in files {
+        let at = root.join(p);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    root
+}
+
+/// One change of a small workspace from `before` to `after` (paths and
+/// texts; a path in both with another text changed, one in `before` only
+/// removed, one in `after` only added), patched with
+/// [`StateSet::update_files`]: the states must equal fresh ones and every
+/// file resolve the same. Returns whether they were updated in place.
+fn scenario(name: &str, before: &[(&str, &str)], after: &[(&str, &str)]) -> bool {
+    let queries = Queries::new().expect("queries compile");
+    let mut ctx = ThreadCtx::new(&queries);
+    ctx.refs = true;
+    let a = load(&tree(&format!("{name}-a"), before), &mut ctx, usize::MAX);
+    let b = load(&tree(&format!("{name}-b"), after), &mut ctx, usize::MAX);
+    let mut registry = Registry::baseline();
+    for r in lang::all(Arc::clone(&a.manifests)) {
+        registry.register(r);
+    }
+    let old = repo(&a.files, &a.units);
+    let new = repo(&b.files, &b.units);
+    let text = |l: &Loaded, p: &RepoPath| {
+        l.files
+            .iter()
+            .find(|f| &f.path == p)
+            .map(|f| f.text.clone())
+    };
+    let removed: Vec<FileIdx> = (0..old.files().len() as FileIdx)
+        .filter(|&o| text(&b, old.file(o).path).is_none())
+        .collect();
+    let map = FileMap::by_path(&old, &new, &removed).expect("map");
+    let changed: Vec<FileIdx> = (0..new.files().len() as FileIdx)
+        .filter(|&n| {
+            map.old_of(n)
+                .is_some_and(|o| text(&a, old.file(o).path) != text(&b, new.file(n).path))
+        })
+        .collect();
+    let mut table = SymbolTable::build(&old);
+    let mut states = registry.states(&old);
+    table.patch_files(&old, &new, &map, &changed);
+    let up = states.update_files(&registry, &old, &new, &map, &changed);
+    let fresh_table = SymbolTable::build(&new);
+    let fresh = registry.states(&new);
+    assert!(table.same(&fresh_table), "{name}: table");
+    assert!(states.same(&fresh), "{name}: states, {up:?}");
+    let (x, y) = (states.view(&registry, &new), fresh.view(&registry, &new));
+    for fi in 0..new.files().len() as FileIdx {
+        let p = resolve_file(&new, &table, &x, fi);
+        let q = resolve_file(&new, &fresh_table, &y, fi);
+        assert_eq!(p.edges, q.edges, "{name}: edges of file {fi}");
+    }
+    up.rebuilt == 0
+}
+
+const CARGO: &str = "[package]\nname = \"w\"\nedition = \"2021\"\n";
+
+/// Each case of the Rust tree patch across a file-list change (story
+/// #418), in place or built again, against a fresh build.
+#[test]
+fn rust_file_list_changes_patch_or_rebuild_like_a_fresh_build() {
+    let lib = "pub mod a;\npub fn top() -> u32 { a::f() }\n";
+    let a = "pub fn f() -> u32 { 1 }\n";
+    let base = [("Cargo.toml", CARGO), ("src/lib.rs", lib), ("src/a.rs", a)];
+    // A file added with its `mod` line, used from the root: in place.
+    let lib2 = "pub mod a;\npub mod b;\npub fn top() -> u32 { a::f() + b::g() }\n";
+    let b = "pub fn g() -> u32 { crate::a::f() }\nmod inner { pub fn h() {} }\n";
+    let added = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib2),
+        ("src/a.rs", a),
+        ("src/b.rs", b),
+    ];
+    assert!(scenario("declared-add", &base, &added));
+    // The same taken away again, and renamed: in place.
+    assert!(scenario("declared-remove", &added, &base));
+    let lib3 = lib2.replace("b::", "c::").replace("mod b;", "mod c;");
+    let renamed = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib3.as_str()),
+        ("src/a.rs", a),
+        ("src/c.rs", b),
+    ];
+    assert!(scenario("declared-rename", &added, &renamed));
+    // A file outside any package, and one in a package no rule infers
+    // (under `src/bin/x/`, not a target): in place.
+    let mut loose = base.to_vec();
+    loose.push(("scripts/tool.rs", "pub fn t() {}\n"));
+    assert!(scenario("unpackaged-add", &base, &loose));
+    let mut detached = base.to_vec();
+    detached.push(("other/x.rs", "pub fn x() -> u32 { crate::a::f() }\n"));
+    assert!(scenario("detached-add", &base, &detached));
+    assert!(scenario("detached-remove", &detached, &base));
+    // Built again: a file a rule infers (a lib's file no `mod` names).
+    let mut inferred = base.to_vec();
+    inferred.push(("src/z.rs", "pub fn z() {}\n"));
+    assert!(!scenario("inferred-add", &base, &inferred));
+    // `a.rs` removed while `a/mod.rs` is there: the `mod a;` now finds it.
+    let mut both = base.to_vec();
+    both.push(("src/a/mod.rs", "pub fn f() -> u32 { 2 }\n"));
+    let only_dir = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/a/mod.rs", "pub fn f() -> u32 { 2 }\n"),
+    ];
+    assert!(!scenario("mod-rs-takes-over", &both, &only_dir));
+    // A file two modules declare (one file in a library and a binary).
+    let shared = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", "pub mod util;\n"),
+        ("src/main.rs", "mod util;\nfn main() { util::u(); }\n"),
+        ("src/util.rs", "pub mod deep;\npub fn u() {}\n"),
+    ];
+    let mut shared2 = shared.to_vec();
+    shared2.push(("src/util/deep.rs", "pub fn d() {}\n"));
+    assert!(!scenario("two-owners", &shared, &shared2));
+    // A `mod` line taken away while its file stays (and a file added, so
+    // the list changes): the file is no longer declared.
+    let dropped = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", "pub fn top() -> u32 { 1 }\n"),
+        ("src/a.rs", a),
+        ("other/x.rs", "pub fn x() {}\n"),
+        ("scripts/t.rs", "pub fn t() {}\n"),
+    ];
+    assert!(!scenario("mod-line-dropped", &detached, &dropped));
+    // An added file whose own `mod` finds a file that had a module of its
+    // own (detached): the new module claims it.
+    let claimed_before = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/a.rs", a),
+        ("src/q/r.rs", "pub fn r() {}\n"),
+        ("src/q/r/s.rs", "pub fn s() {}\n"),
+    ];
+    let claimed_after = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", "pub mod a;\npub mod q;\n"),
+        ("src/a.rs", a),
+        ("src/q.rs", "pub mod r;\n"),
+        ("src/q/r.rs", "pub fn r() {}\n"),
+        ("src/q/r/s.rs", "pub fn s() {}\n"),
+    ];
+    assert!(!scenario(
+        "claims-existing",
+        &claimed_before,
+        &claimed_after
+    ));
+    // The same where the claimed file was detached (outside `src`).
+    let detached_claim_before = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/a.rs", a),
+        ("other/x.rs", "pub fn x() {}\n"),
+        ("other/x/y/z.rs", "pub fn z() {}\n"),
+    ];
+    let detached_claim_after = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/a.rs", a),
+        ("other/x.rs", "pub mod y;\npub fn x() {}\n"),
+        ("other/x/y.rs", "pub mod z;\n"),
+        ("other/x/y/z.rs", "pub fn z() {}\n"),
+    ];
+    assert!(!scenario(
+        "claims-detached",
+        &detached_claim_before,
+        &detached_claim_after
+    ));
+}
