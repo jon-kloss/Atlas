@@ -11,9 +11,9 @@
 //! updates (story #410, [`crate::links_kept`]) while every file an update
 //! wrote reads the same to them once line numbers are ranked (a save inside
 //! a body); any other change builds them again ([`LinkUpdateStats::rebuilt`]).
-//! With `ATLAS_LINK_CHECK=1` (the default in debug builds; `0` turns it
-//! off) every resolve on a kept state is compared with one on a state built
-//! afresh, and a difference fails the update.
+//! With [`crate::SessionOptions::link_check`] every resolve on a kept state
+//! is compared with one on a state built afresh, and a difference fails the
+//! update.
 //!
 //! The rule that keeps this honest is the incremental update's own: after
 //! every update and every background step has run, the store holds what
@@ -159,7 +159,8 @@ pub struct LinkUpdateStats {
     /// update or step, not kept from an earlier one (story #410).
     pub rebuilt: bool,
     /// Resolves on the kept state compared with a fresh build
-    /// (`ATLAS_LINK_CHECK`); a difference fails the update.
+    /// ([`crate::SessionOptions::link_check`]); a difference fails the
+    /// update.
     pub checked: u64,
     pub resolve_ms: f64,
     /// Writing rows (inside the update's transaction).
@@ -307,6 +308,11 @@ pub(crate) struct LinkState {
     kept: Option<Kept>,
     /// Compare resolves on a kept state with a fresh build.
     check: bool,
+    /// [`held_bytes`] of every file, kept as files change.
+    held_sum: u64,
+    /// Bytes of the kept state beyond the inputs: its rows, pointers and
+    /// symbol table, and the old inputs of files edited since it was built.
+    kept_sum: u64,
     by_id: HashMap<NodeId, usize>,
     units: Units,
     /// The unit of every unit and module row.
@@ -576,6 +582,7 @@ impl LinkState {
         threads: usize,
         parse_cache: bool,
         resolvers: Resolvers,
+        check: bool,
     ) -> Result<LinkState> {
         let queries = Queries::new().map_err(AtlasError::Parse)?;
         let pool = rayon::ThreadPoolBuilder::new()
@@ -593,11 +600,9 @@ impl LinkState {
             files: Vec::new(),
             held: Vec::new(),
             kept: None,
-            check: match std::env::var("ATLAS_LINK_CHECK").as_deref() {
-                Ok("1") => true,
-                Ok("0") => false,
-                _ => cfg!(debug_assertions),
-            },
+            check,
+            held_sum: 0,
+            kept_sum: 0,
             by_id: HashMap::new(),
             units: Units { rows: Vec::new() },
             unit_of: HashMap::new(),
@@ -628,34 +633,10 @@ impl LinkState {
             .iter()
             .map(|(p, t)| p.as_bytes().len() + t.capacity())
             .sum();
-        let kept = self.kept.as_ref().map_or(0, |k| {
-            let s = k.snapshot();
-            let rows: usize = s
-                .files
-                .iter()
-                .map(|f| std::mem::size_of::<FileRow>() + f.path.as_bytes().len())
-                .sum();
-            // Old inputs of files edited since the build.
-            let old: u64 = s
-                .files
-                .iter()
-                .zip(&s.held)
-                .zip(&self.held)
-                .filter(|((_, a), b)| !Arc::ptr_eq(a, b))
-                .map(|((f, a), _)| held_bytes(f, a))
-                .sum();
-            (rows + s.held.capacity() * std::mem::size_of::<Arc<Held>>()) as u64
-                + old
-                + k.table_bytes()
-        });
-        self.files
-            .iter()
-            .zip(&self.held)
-            .map(|(f, h)| held_bytes(f, h))
-            .sum::<u64>()
+        self.held_sum
             + (self.files.capacity() * std::mem::size_of::<FileRow>()
                 + self.held.capacity() * std::mem::size_of::<Arc<Held>>()) as u64
-            + kept
+            + self.kept.as_ref().map_or(0, |_| self.kept_sum)
             + (self.by_id.capacity() * 24) as u64
             + (self.unit_of.capacity() * 32) as u64
             + manifests as u64
@@ -784,6 +765,7 @@ impl LinkState {
         gone.dedup();
         gone.retain(|id| !present.contains(id));
         self.manifests = Arc::new(read_manifests(&self.root, &files));
+        self.held_sum = files.iter().zip(&held).map(|(f, h)| held_bytes(f, h)).sum();
         self.files = files;
         self.held = held;
         self.kept = None;
@@ -868,6 +850,7 @@ impl LinkState {
             gone.extend(h.symbols.iter().map(|s| s.id));
             path_tokens(&self.files[i].path, &mut segs);
             declaring_candidates(&self.files[i].path, &mut declaring);
+            self.held_sum -= held_bytes(&self.files[i], h);
             remove.insert(i);
             reorder = true;
         }
@@ -911,6 +894,7 @@ impl LinkState {
                     names.extend(held.symbols.iter().map(|s| s.name.clone()));
                     path_tokens(&file.path, &mut segs);
                     declaring_candidates(&file.path, &mut declaring);
+                    self.held_sum += held_bytes(&file, &held);
                     added.push((file, Arc::new(held)));
                     reorder = true;
                 }
@@ -988,6 +972,14 @@ impl LinkState {
                         into.insert(id);
                         into.extend(oh.symbols.iter().map(|s| s.id));
                     }
+                    // The kept state now holds the file's old inputs alone.
+                    if let Some(k) = &self.kept
+                        && Arc::ptr_eq(&k.snapshot().held[i], &self.held[i])
+                    {
+                        self.kept_sum += held_bytes(&self.files[i], &self.held[i]);
+                    }
+                    self.held_sum -= held_bytes(&self.files[i], &self.held[i]);
+                    self.held_sum += held_bytes(&file, &held);
                     self.files[i] = file;
                     self.held[i] = Arc::new(held);
                 }
@@ -1187,7 +1179,16 @@ impl LinkState {
     fn ensure_kept(&mut self, stats: &mut LinkUpdateStats) -> Result<()> {
         if self.kept.is_none() {
             let t = Instant::now();
-            self.kept = Some(self.build_state()?);
+            let kept = self.build_state()?;
+            let s = kept.snapshot();
+            let rows: usize = s
+                .files
+                .iter()
+                .map(|f| std::mem::size_of::<FileRow>() + f.path.as_bytes().len())
+                .sum();
+            self.kept_sum = (rows + s.held.capacity() * std::mem::size_of::<Arc<Held>>()) as u64
+                + kept.table_bytes();
+            self.kept = Some(kept);
             stats.prepare_ms += ms(t);
             stats.rebuilt = true;
         }

@@ -98,6 +98,9 @@ fn open_with(r: &Repo, on_links: Option<atlas_index::LinkListener>) -> IndexSess
         watch: false,
         links: true,
         on_links,
+        // Story #410: every resolve on the kept resolver state is compared
+        // with a fresh build, in every test here and in release runs too.
+        link_check: true,
         ..SessionOptions::new(&r.root)
     };
     let s = IndexSession::open(&opts, Box::new(|_| {})).expect("open");
@@ -1367,6 +1370,7 @@ fn seeded_edits_match_the_cold_index_on_test_repositories() {
 /// One seeded batch of one to three saves that add a blank line or a
 /// comment line at a random place in a file (story #410): most keep every
 /// symbol and import and move only lines, so the resolver state is kept.
+#[allow(clippy::ptr_arg)] // Same signature as `seeded_batch` ([`BatchFn`]).
 fn seeded_line_batch(
     rng: &mut Lcg,
     root: &Path,

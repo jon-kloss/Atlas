@@ -163,6 +163,9 @@ fn open(r: &Repo) -> IndexSession {
         cache_root: Some(r.cache.clone()),
         watch: false,
         links: links_on(),
+        // Story #410: with links, compare every resolve on the kept
+        // resolver state with a fresh build.
+        link_check: links_on(),
         ..SessionOptions::new(&r.root)
     };
     let s = IndexSession::open(&opts, Box::new(|_| {})).expect("open");

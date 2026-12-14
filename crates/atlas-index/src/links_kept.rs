@@ -132,6 +132,8 @@ impl Kept {
 /// import, a binding or a module span does not match and the state is
 /// built again.
 pub(crate) fn same_for_prepare(a: &Held, b: &Held) -> bool {
+    let read = |h: &Held| h.symbols.iter().all(|s| prepare_reads_symbol(s.kind));
+    debug_assert!(read(a) && read(b));
     a.resolve == b.resolve
         && a.stale == b.stale
         && a.unmatched == b.unmatched
@@ -141,6 +143,26 @@ pub(crate) fn same_for_prepare(a: &Held, b: &Held) -> bool {
         && a.refs.bindings.len() == b.refs.bindings.len()
         && a.refs.modules.len() == b.refs.modules.len()
         && ranked(&a.symbols, &a.refs) == ranked(&b.symbols, &b.refs)
+}
+
+/// Whether some resolver's `prepare` reads symbols of this kind of every
+/// file. All are: the symbol table holds every symbol, and the module trees
+/// and export lists are built from them. [`same_for_prepare`] compares
+/// every symbol in full either way; the match has no wildcard arm so that a
+/// new kind is looked at here (story #410).
+fn prepare_reads_symbol(k: atlas_core::SymbolKind) -> bool {
+    use atlas_core::SymbolKind as K;
+    match k {
+        K::Function
+        | K::Method
+        | K::Class
+        | K::Struct
+        | K::Trait
+        | K::Interface
+        | K::Enum
+        | K::Constant
+        | K::Type => true,
+    }
 }
 
 /// The inputs with every line number replaced by its rank among the
