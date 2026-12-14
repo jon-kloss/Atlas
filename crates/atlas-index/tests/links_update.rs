@@ -98,6 +98,9 @@ fn open_with(r: &Repo, on_links: Option<atlas_index::LinkListener>) -> IndexSess
         watch: false,
         links: true,
         on_links,
+        // Story #410: every resolve on the kept resolver state is compared
+        // with a fresh build, in every test here and in release runs too.
+        link_check: true,
         ..SessionOptions::new(&r.root)
     };
     let s = IndexSession::open(&opts, Box::new(|_| {})).expect("open");
@@ -286,6 +289,73 @@ fn a_body_only_save_re_resolves_that_file_alone() {
     assert_eq!(st.resolved, vec![util], "{st:?}");
     assert_eq!(st.referrers, 0);
     assert!(!st.full && st.deferred == 0 && st.pending == 0, "{st:?}");
+}
+
+/// Story #410: a save that only moves lines inside bodies keeps the symbol
+/// table and the prepared resolvers; a save that changes what they read
+/// builds them again. Each step is compared with a cold index, and every
+/// resolve on the kept state with one on a fresh build (`link_check`).
+#[test]
+fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
+    let r = crate_repo(3, 0, 2);
+    put(
+        &r.root,
+        "src/nest.rs",
+        "use crate::util::other;\n\nmod inner {\n    use crate::util::helper;\n\n    pub fn z() -> u32 {\n        helper()\n    }\n}\n\npub fn y() -> u32 {\n    inner::z() + other()\n}\n",
+    );
+    let mut lib = std::fs::read_to_string(r.root.join("src/lib.rs")).unwrap();
+    lib.push_str("pub mod nest;\n");
+    put(&r.root, "src/lib.rs", &lib);
+    let mut s = open(&r);
+    s.wait_for_links();
+    let kept = |s: &IndexSession, what: &str, want_kept: bool| {
+        let st = s.last_link_stats();
+        assert!(!st.full, "{what}: {st:?}");
+        assert_eq!(!st.rebuilt, want_kept, "{what}: {st:?}");
+        if want_kept {
+            assert!(st.checked >= 1, "{what}: {st:?}");
+        }
+    };
+    // Lines added inside a body: `other` moves down.
+    put(
+        &r.root,
+        "src/util.rs",
+        "pub fn helper() -> u32 {\n    let x = 40;\n\n    x + 2\n}\n\npub fn other() -> u32 {\n    2\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/util.rs"]), "util body");
+    kept(&s, "util body", true);
+    // Lines added above an inline module and inside its function.
+    put(
+        &r.root,
+        "src/nest.rs",
+        "use crate::util::other;\n\n\nmod inner {\n    use crate::util::helper;\n\n    pub fn z() -> u32 {\n        let k = 1;\n        helper() + k\n    }\n}\n\npub fn y() -> u32 {\n    inner::z() + other()\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/nest.rs"]), "nest body");
+    kept(&s, "nest body", true);
+    // The `use` moves out of the inline module: rebuilt.
+    put(
+        &r.root,
+        "src/nest.rs",
+        "use crate::util::other;\nuse crate::util::helper;\n\nmod inner {\n    pub fn z() -> u32 {\n        super::helper()\n    }\n}\n\npub fn y() -> u32 {\n    inner::z() + other()\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/nest.rs"]), "nest use moved");
+    kept(&s, "nest use moved", false);
+    // A body save again: kept.
+    put(
+        &r.root,
+        "src/nest.rs",
+        "use crate::util::other;\nuse crate::util::helper;\n\nmod inner {\n    pub fn z() -> u32 {\n        super::helper() + 1\n    }\n}\n\n\npub fn y() -> u32 {\n    inner::z() + other()\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/nest.rs"]), "nest body again");
+    kept(&s, "nest body again", true);
+    // A new function: rebuilt.
+    put(
+        &r.root,
+        "src/util.rs",
+        "pub fn helper() -> u32 {\n    1\n}\n\npub fn other() -> u32 {\n    2\n}\n\npub fn third() -> u32 {\n    helper()\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/util.rs"]), "new function");
+    kept(&s, "new function", false);
 }
 
 #[test]
@@ -747,12 +817,15 @@ fn synthetic_repo(files: usize, wide_users: usize) -> Repo {
     r
 }
 
-/// A 300-line file body for save `k`: same functions, bodies vary.
-fn big_file(k: usize) -> String {
+/// A 300-line file body for save `k`: same functions, bodies vary. With
+/// `shift`, each body has one to three more lines, so the functions after
+/// it move (story #410).
+fn big_file(k: usize, shift: bool) -> String {
     let mut s = String::from("use crate::m0::f0::wide;\n\n");
     for f in 0..30 {
         s.push_str(&format!("pub fn big{f}(x: u32) -> u32 {{\n"));
-        for l in 0..8 {
+        let extra = if shift { 1 + (k + f) % 3 } else { 0 };
+        for l in 0..8 + extra {
             s.push_str(&format!("    let v{l} = x + {};\n", f + l + k));
         }
         s.push_str("    wide()\n}\n");
@@ -763,7 +836,7 @@ fn big_file(k: usize) -> String {
 fn measure(files: usize) {
     let wide_users = 1_000.min(files / 2);
     let r = synthetic_repo(files, wide_users);
-    put(&r.root, "src/m1/big.rs", &big_file(0));
+    put(&r.root, "src/m1/big.rs", &big_file(0, false));
     let mut m1 = std::fs::read_to_string(r.root.join("src/m1/mod.rs")).unwrap();
     m1.push_str("pub mod big;\n");
     put(&r.root, "src/m1/mod.rs", &m1);
@@ -785,39 +858,67 @@ fn measure(files: usize) {
         open_stats.state_bytes as f64 / 1e6
     );
 
-    let mut link = Vec::new();
-    let mut whole = Vec::new();
-    let mut update = Vec::new();
-    let mut prepare = Vec::new();
-    let mut state = 0;
-    for k in 1..=200 {
-        put(&r.root, "src/m1/big.rs", &big_file(k));
-        let t = Instant::now();
-        s.apply_batch(changed(&["src/m1/big.rs"])).unwrap();
-        whole.push(t.elapsed().as_secs_f64() * 1e3);
-        let st = s.last_link_stats();
-        assert_eq!(st.resolved.len(), 1, "{st:?}");
-        link.push(st.ms);
-        prepare.push(st.prepare_ms);
-        update.push(s.last_stats().ms);
-        state = st.state_bytes;
+    for shift in [false, true] {
+        let mut link = Vec::new();
+        let mut whole = Vec::new();
+        let mut update = Vec::new();
+        let mut prepare = Vec::new();
+        let mut plan = Vec::new();
+        let mut resolve = Vec::new();
+        let mut write = Vec::new();
+        let (mut rebuilt, mut checked) = (0, 0);
+        let mut state = 0;
+        for k in 1..=200 {
+            put(&r.root, "src/m1/big.rs", &big_file(k, shift));
+            let t = Instant::now();
+            s.apply_batch(changed(&["src/m1/big.rs"])).unwrap();
+            whole.push(t.elapsed().as_secs_f64() * 1e3);
+            let st = s.last_link_stats();
+            assert_eq!(st.resolved.len(), 1, "{st:?}");
+            link.push(st.ms);
+            prepare.push(st.prepare_ms);
+            plan.push(st.plan_ms);
+            resolve.push(st.resolve_ms);
+            write.push(st.write_ms);
+            rebuilt += usize::from(st.rebuilt);
+            checked += st.checked;
+            update.push(s.last_stats().ms);
+            state = st.state_bytes;
+        }
+        for v in [
+            &mut link,
+            &mut whole,
+            &mut update,
+            &mut prepare,
+            &mut plan,
+            &mut resolve,
+            &mut write,
+        ] {
+            v.sort_by(f64::total_cmp);
+        }
+        eprintln!(
+            "{files} files, 200 saves of a 300-line file{}: link part median {:.1} ms p95 {:.1} ms \
+             (plan {:.1}, symbol table and resolvers built {:.1}, resolve {:.1}, write {:.1}; \
+             state built in {rebuilt} of 200 saves, {checked} resolves checked); update with links \
+             median {:.1} ms p95 {:.1} ms; apply_batch median {:.1} ms p95 {:.1} ms; resolver \
+             state {:.1} MB",
+            if shift { ", lines moved" } else { "" },
+            percentile(&link, 0.5),
+            percentile(&link, 0.95),
+            percentile(&plan, 0.5),
+            percentile(&prepare, 0.5),
+            percentile(&resolve, 0.5),
+            percentile(&write, 0.5),
+            percentile(&update, 0.5),
+            percentile(&update, 0.95),
+            percentile(&whole, 0.5),
+            percentile(&whole, 0.95),
+            state as f64 / 1e6
+        );
     }
-    for v in [&mut link, &mut whole, &mut update, &mut prepare] {
-        v.sort_by(f64::total_cmp);
+    if let Some(mb) = peak_rss_mb() {
+        eprintln!("{files} files: peak resident memory of the test process {mb:.0} MB");
     }
-    eprintln!(
-        "{files} files, 200 saves of a 300-line file: link part median {:.1} ms p95 {:.1} ms \
-         (symbol table and resolvers rebuilt: median {:.1} ms); update with links median {:.1} ms \
-         p95 {:.1} ms; apply_batch median {:.1} ms p95 {:.1} ms; resolver state {:.1} MB",
-        percentile(&link, 0.5),
-        percentile(&link, 0.95),
-        percentile(&prepare, 0.5),
-        percentile(&update, 0.5),
-        percentile(&update, 0.95),
-        percentile(&whole, 0.5),
-        percentile(&whole, 0.95),
-        state as f64 / 1e6
-    );
 
     // Rename `wide`, used by `wide_users` files.
     let f0 = std::fs::read_to_string(r.root.join("src/m0/f0.rs")).unwrap();
@@ -834,10 +935,11 @@ fn measure(files: usize) {
     let all = t.elapsed().as_secs_f64() * 1e3;
     eprintln!(
         "{files} files, rename of a function used by {} files: save {now:.0} ms \
-         (link part {:.0} ms, {} re-resolved, {} deferred, {} dead edges dropped); \
+         (link part {:.0} ms, state built {}, {} re-resolved, {} deferred, {} dead edges dropped); \
          background pass done after {all:.0} ms",
         wide_users - 1,
         st.ms,
+        st.rebuilt,
         st.resolved.len(),
         st.deferred,
         st.killed
@@ -1259,6 +1361,58 @@ fn seeded_batch(rng: &mut Lcg, root: &Path, files: &mut Vec<String>, k: &mut usi
 #[test]
 #[ignore]
 fn seeded_edits_match_the_cold_index_on_test_repositories() {
+    run_seeded(0x317_0001, seeded_batch);
+}
+
+/// One seeded batch of one to three saves that add a blank line or a
+/// comment line at a random place in a file (story #410): most keep every
+/// symbol and import and move only lines, so the resolver state is kept.
+#[allow(clippy::ptr_arg)] // Same signature as `seeded_batch` ([`BatchFn`]).
+fn seeded_line_batch(
+    rng: &mut Lcg,
+    root: &Path,
+    files: &mut Vec<String>,
+    _k: &mut usize,
+) -> ChangeBatch {
+    let mut b = ChangeBatch::default();
+    for _ in 0..=rng.below(3) {
+        if files.is_empty() {
+            break;
+        }
+        let f = files[rng.below(files.len())].clone();
+        let body = std::fs::read_to_string(root.join(&f)).unwrap_or_default();
+        let lines: Vec<&str> = body.lines().collect();
+        let at = rng.below(lines.len() + 1);
+        let comment = if ext_of(&f) == "py" {
+            "# edit"
+        } else {
+            "// edit"
+        };
+        let add = if rng.below(2) == 0 { "" } else { comment };
+        let mut out: Vec<&str> = lines[..at].to_vec();
+        out.push(add);
+        out.extend(&lines[at..]);
+        put(root, &f, &format!("{}\n", out.join("\n")));
+        b.changed.push(rp(&f));
+    }
+    b.changed.sort();
+    b.changed.dedup();
+    b
+}
+
+/// [`seeded_edits_match_the_cold_index_on_test_repositories`] with saves
+/// that add a line ([`seeded_line_batch`]): the kept resolver state (story
+/// #410) is checked against the cold index the same way, and every resolve
+/// on a kept state against a fresh build.
+#[test]
+#[ignore]
+fn seeded_line_edits_match_the_cold_index_on_test_repositories() {
+    run_seeded(0x410_0001, seeded_line_batch);
+}
+
+type BatchFn = fn(&mut Lcg, &Path, &mut Vec<String>, &mut usize) -> ChangeBatch;
+
+fn run_seeded(seed: u64, batch: BatchFn) {
     let Ok(dir) = std::env::var("ATLAS_TEST_REPOS") else {
         eprintln!("ATLAS_TEST_REPOS not set; skipped");
         return;
@@ -1285,10 +1439,13 @@ fn seeded_edits_match_the_cold_index_on_test_repositories() {
         let mut s = open(&r);
         let start = snapshot(&s, &r.scratch);
         let mut files = edit_candidates(&r.root);
-        let mut rng = Lcg(0x317_0001);
+        let mut rng = Lcg(seed);
         let (mut edits, mut batches, mut k) = (0, 0, 0usize);
+        // Story #410: updates that resolved on the kept state, that built
+        // it again, and that queued a full relink; resolves checked.
+        let (mut kept, mut rebuilt, mut full, mut checked) = (0, 0, 0, 0);
         while edits < total {
-            let b = seeded_batch(&mut rng, &r.root, &mut files, &mut k);
+            let b = batch(&mut rng, &r.root, &mut files, &mut k);
             let n = b.changed.len().max(b.removed.len());
             assert!(
                 n > 0 || files.len() >= 10,
@@ -1307,6 +1464,17 @@ fn seeded_edits_match_the_cold_index_on_test_repositories() {
                 step(&mut s, &r, b, &what);
             } else {
                 s.apply_batch(b).expect(&what);
+            }
+            let st = s.last_link_stats();
+            checked += st.checked;
+            if st.full {
+                full += 1;
+            } else if st.rebuilt {
+                rebuilt += 1;
+            } else if !st.resolved.is_empty() {
+                kept += 1;
+            }
+            if batches % 10 != 0 {
                 s.wait_for_history();
                 s.wait_for_links();
             }
@@ -1326,5 +1494,9 @@ fn seeded_edits_match_the_cold_index_on_test_repositories() {
         );
         assert_edges_match_store(&s, name);
         eprintln!("{name}: {edits} seeded edits in {batches} batches end equal to the cold index");
+        eprintln!(
+            "{name}: resolver state kept in {kept} updates, built again in {rebuilt}, \
+             full relink queued in {full}; {checked} resolves checked against a fresh build"
+        );
     }
 }

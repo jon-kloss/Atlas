@@ -272,6 +272,7 @@ fn db(e: impl std::fmt::Display) -> AtlasError {
 }
 
 /// One file row, as the stage needs it.
+#[derive(Clone)]
 pub(crate) struct FileRow {
     pub(crate) id: NodeId,
     pub(crate) path: RepoPath,
@@ -447,6 +448,7 @@ pub(crate) fn manifest_rank(name: &[u8]) -> Option<u8> {
 }
 
 /// Units with their manifest names.
+#[derive(Clone)]
 pub(crate) struct Units {
     pub(crate) rows: Vec<(NodeId, RepoPath, String, String)>,
 }
@@ -1136,7 +1138,7 @@ fn delete_scip_meta(store: &Store) -> Result<()> {
 /// which language resolvers read for all files in `prepare`. Calls, type
 /// uses and the other bindings are read again per batch.
 pub(crate) fn kept_for_prepare(mut refs: FileRefs) -> FileRefs {
-    refs.refs.retain(|r| r.kind == atlas_core::RefKind::Inherit);
+    refs.refs.retain(|r| prepare_reads_ref(r.kind));
     refs.refs.shrink_to_fit();
     refs.bindings.retain(prepare_binding);
     refs.bindings.shrink_to_fit();
@@ -1148,7 +1150,30 @@ pub(crate) fn kept_for_prepare(mut refs: FileRefs) -> FileRefs {
 /// [`kept_for_prepare`]).
 pub(crate) fn prepare_binding(b: &atlas_core::TypeBinding) -> bool {
     use atlas_core::BindingKind as K;
-    matches!(b.kind, K::Field | K::Return | K::ReturnTry) || b.scope.is_none()
+    // No wildcard arm (story #410): a new kind must be placed here, since
+    // the kept resolver state is only compared on what this keeps.
+    match b.kind {
+        // Field types, and return types for chained calls (stories #305,
+        // bug #386), are read for every file.
+        K::Field | K::Return | K::ReturnTry => true,
+        // Module-level names are read for every file; inside a function
+        // they matter to that file's own references only.
+        K::Param | K::Local | K::Constructed => b.scope.is_none(),
+    }
+}
+
+/// Whether the resolvers read references of this kind for every file in
+/// `prepare` (see [`kept_for_prepare`]). No wildcard arm (story #410): a
+/// new kind must be placed here, since the kept resolver state is only
+/// compared on what this keeps.
+pub(crate) fn prepare_reads_ref(k: atlas_core::RefKind) -> bool {
+    use atlas_core::RefKind as K;
+    match k {
+        // Supertypes: the type graphs.
+        K::Inherit => true,
+        // Resolved per file, from the file's own references.
+        K::Call | K::TypeUse => false,
+    }
 }
 
 /// Manifest files the language resolvers read, by name.

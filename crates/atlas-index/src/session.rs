@@ -58,6 +58,11 @@ pub struct SessionOptions {
     pub links: bool,
     /// Told which files' edges changed, when `links` is on.
     pub on_links: Option<LinkListener>,
+    /// Compare every resolve on the kept resolver state with one on a
+    /// state built afresh, and fail the update on a difference (story
+    /// #410). Costs a full build per update; for tests. Off unless
+    /// `ATLAS_LINK_CHECK=1`.
+    pub link_check: bool,
 }
 
 impl std::fmt::Debug for SessionOptions {
@@ -70,6 +75,7 @@ impl std::fmt::Debug for SessionOptions {
             .field("watch", &self.watch)
             .field("links", &self.links)
             .field("on_links", &self.on_links.as_ref().map(|_| "listener"))
+            .field("link_check", &self.link_check)
             .finish()
     }
 }
@@ -84,6 +90,7 @@ impl SessionOptions {
             watch: true,
             links: false,
             on_links: None,
+            link_check: std::env::var("ATLAS_LINK_CHECK").as_deref() == Ok("1"),
         }
     }
 }
@@ -211,6 +218,7 @@ impl IndexSession {
                 threads,
                 opts.parse_cache,
                 atlas_resolve::lang::all,
+                opts.link_check,
             )?);
         }
         let mut graph = Graph::load(store, Load::Structure)?;
