@@ -6,9 +6,14 @@
 //! [`LinkState`] holds what the resolve stage's first pass reads
 //! ([`crate::index_links`]): every file's row, symbols, imports and
 //! `Inherit` references, the units and the manifests. Per update it is
-//! patched with the files the update wrote, and the symbol table and the
-//! language resolvers' prepared state are built again from it (a rebuild,
-//! not a patch: `atlas-resolve` has no update entry point).
+//! patched with the files the update wrote. The symbol table and the
+//! language resolvers' prepared state built from it are kept between
+//! updates (story #410, [`crate::links_kept`]) while every file an update
+//! wrote reads the same to them once line numbers are ranked (a save inside
+//! a body); any other change builds them again ([`LinkUpdateStats::rebuilt`]).
+//! With `ATLAS_LINK_CHECK=1` (the default in debug builds; `0` turns it
+//! off) every resolve on a kept state is compared with one on a state built
+//! afresh, and a difference fails the update.
 //!
 //! The rule that keeps this honest is the incremental update's own: after
 //! every update and every background step has run, the store holds what
@@ -71,9 +76,7 @@ use atlas_core::{
 };
 use atlas_graph::{EdgeRow, NodeRow, SiteRow, Store, WriteTx};
 use atlas_parse::{FileParse, Queries, ThreadCtx};
-use atlas_resolve::core::{
-    FileInput, LangResolver, Registry, Repo, SymbolIn, SymbolTable, resolve_file_with,
-};
+use atlas_resolve::core::{FileInput, LangResolver, Registry, SymbolIn, resolve_file_as};
 use atlas_resolve::lang::Manifests;
 use rayon::prelude::*;
 
@@ -84,6 +87,7 @@ use crate::links::{
     load_rows, manifest_rank, owners, prepare_binding, read_manifests, ref_names, rows_of,
     stored_rows, symbols_from_parse, symbols_from_rows,
 };
+use crate::links_kept::{Kept, Snapshot, same_for_prepare};
 
 /// Referrers re-resolved inside the update; more are queued for the
 /// background pass (open question Q25: 200).
@@ -148,15 +152,24 @@ pub struct LinkUpdateStats {
     pub cache_misses: u64,
     /// Patching the inputs and finding referrers.
     pub plan_ms: f64,
-    /// Building the symbol table and the prepared resolvers.
+    /// Building the symbol table and the prepared resolvers (0 when the
+    /// kept ones were used).
     pub prepare_ms: f64,
+    /// The symbol table and the prepared resolvers were built in this
+    /// update or step, not kept from an earlier one (story #410).
+    pub rebuilt: bool,
+    /// Resolves on the kept state compared with a fresh build
+    /// (`ATLAS_LINK_CHECK`); a difference fails the update.
+    pub checked: u64,
     pub resolve_ms: f64,
     /// Writing rows (inside the update's transaction).
     pub write_ms: f64,
     /// All of the above.
     pub ms: f64,
-    /// Heap bytes of the resolver state: inputs held between updates plus
-    /// the symbol table built for this one (0 when nothing was resolved).
+    /// Heap bytes of the resolver state: inputs held between updates, the
+    /// kept snapshot's rows and pointers, the old inputs it still holds and
+    /// the symbol table (0 when nothing was resolved). The language
+    /// resolvers' prepared state is not counted.
     pub state_bytes: u64,
 }
 
@@ -287,7 +300,13 @@ pub(crate) struct LinkState {
     loaded: bool,
     /// Sorted by path; `held` parallel.
     files: Vec<FileRow>,
-    held: Vec<Held>,
+    held: Vec<Arc<Held>>,
+    /// The symbol table and prepared resolvers built from inputs that read
+    /// the same to them as `files` and `held` (see the module notes), in the
+    /// same order; `None` when they must be built again.
+    kept: Option<Kept>,
+    /// Compare resolves on a kept state with a fresh build.
+    check: bool,
     by_id: HashMap<NodeId, usize>,
     units: Units,
     /// The unit of every unit and module row.
@@ -573,6 +592,12 @@ impl LinkState {
             loaded: false,
             files: Vec::new(),
             held: Vec::new(),
+            kept: None,
+            check: match std::env::var("ATLAS_LINK_CHECK").as_deref() {
+                Ok("1") => true,
+                Ok("0") => false,
+                _ => cfg!(debug_assertions),
+            },
             by_id: HashMap::new(),
             units: Units { rows: Vec::new() },
             unit_of: HashMap::new(),
@@ -593,6 +618,7 @@ impl LinkState {
     pub(crate) fn invalidate(&mut self) {
         self.loaded = false;
         self.pending.clear();
+        self.kept = None;
     }
 
     /// Approximate heap bytes of the inputs held between updates.
@@ -602,11 +628,34 @@ impl LinkState {
             .iter()
             .map(|(p, t)| p.as_bytes().len() + t.capacity())
             .sum();
+        let kept = self.kept.as_ref().map_or(0, |k| {
+            let s = k.snapshot();
+            let rows: usize = s
+                .files
+                .iter()
+                .map(|f| std::mem::size_of::<FileRow>() + f.path.as_bytes().len())
+                .sum();
+            // Old inputs of files edited since the build.
+            let old: u64 = s
+                .files
+                .iter()
+                .zip(&s.held)
+                .zip(&self.held)
+                .filter(|((_, a), b)| !Arc::ptr_eq(a, b))
+                .map(|((f, a), _)| held_bytes(f, a))
+                .sum();
+            (rows + s.held.capacity() * std::mem::size_of::<Arc<Held>>()) as u64
+                + old
+                + k.table_bytes()
+        });
         self.files
             .iter()
             .zip(&self.held)
             .map(|(f, h)| held_bytes(f, h))
             .sum::<u64>()
+            + (self.files.capacity() * std::mem::size_of::<FileRow>()
+                + self.held.capacity() * std::mem::size_of::<Arc<Held>>()) as u64
+            + kept
             + (self.by_id.capacity() * 24) as u64
             + (self.unit_of.capacity() * 32) as u64
             + manifests as u64
@@ -717,7 +766,7 @@ impl LinkState {
                 Some(false) => stats.cache_misses += 1,
                 None => {}
             }
-            held.push(h);
+            held.push(Arc::new(h));
         }
         if let Some(c) = &cache {
             let (entries, hits) = c.drain();
@@ -737,6 +786,7 @@ impl LinkState {
         self.manifests = Arc::new(read_manifests(&self.root, &files));
         self.files = files;
         self.held = held;
+        self.kept = None;
         self.units = units;
         self.unit_of = unit_of;
         self.reindex();
@@ -821,7 +871,7 @@ impl LinkState {
             remove.insert(i);
             reorder = true;
         }
-        let mut added: Vec<(FileRow, Held)> = Vec::new();
+        let mut added: Vec<(FileRow, Arc<Held>)> = Vec::new();
         for w in &t.written {
             let id = w.row.id;
             let file = FileRow {
@@ -861,11 +911,19 @@ impl LinkState {
                     names.extend(held.symbols.iter().map(|s| s.name.clone()));
                     path_tokens(&file.path, &mut segs);
                     declaring_candidates(&file.path, &mut declaring);
-                    added.push((file, held));
+                    added.push((file, Arc::new(held)));
                     reorder = true;
                 }
                 Some(i) => {
                     let (of, oh) = (&self.files[i], &self.held[i]);
+                    if of.path != file.path
+                        || of.lang != file.lang
+                        || of.unit != file.unit
+                        || of.flags != file.flags
+                        || !same_for_prepare(oh, &held)
+                    {
+                        self.kept = None;
+                    }
                     if of.path != file.path {
                         path_tokens(&of.path, &mut segs);
                         path_tokens(&file.path, &mut segs);
@@ -931,12 +989,13 @@ impl LinkState {
                         into.extend(oh.symbols.iter().map(|s| s.id));
                     }
                     self.files[i] = file;
-                    self.held[i] = held;
+                    self.held[i] = Arc::new(held);
                 }
             }
         }
         if reorder {
-            let mut rows: Vec<(FileRow, Held)> = std::mem::take(&mut self.files)
+            self.kept = None;
+            let mut rows: Vec<(FileRow, Arc<Held>)> = std::mem::take(&mut self.files)
                 .into_iter()
                 .zip(std::mem::take(&mut self.held))
                 .enumerate()
@@ -1104,7 +1163,7 @@ impl LinkState {
     /// references of files the update parsed; the others are read from the
     /// parse cache by their stored hash (parsed again on a miss).
     fn resolve(
-        &self,
+        &mut self,
         store: &Store,
         files: &BTreeSet<NodeId>,
         given: &HashMap<NodeId, FileRefs>,
@@ -1115,6 +1174,7 @@ impl LinkState {
             return Ok((Vec::new(), None));
         }
         let mut out = None;
+        self.ensure_kept(stats)?;
         self.with_resolvers(stats, |r, stats| {
             out = Some(r.rows(store, files, given, stats)?);
             Ok(false)
@@ -1122,48 +1182,65 @@ impl LinkState {
         Ok(out.unwrap_or_default())
     }
 
-    /// Build the repository view, the symbol table and the prepared
-    /// resolvers once, and call `f` with them until it returns false.
-    fn with_resolvers(
-        &self,
-        stats: &mut LinkUpdateStats,
-        mut f: impl FnMut(&Resolving<'_, '_>, &mut LinkUpdateStats) -> Result<bool>,
-    ) -> Result<()> {
-        let t = Instant::now();
-        let inputs: Vec<FileInput<'_>> = self
-            .files
-            .iter()
-            .zip(&self.held)
-            .map(|(f, h)| FileInput {
-                file: f.id,
-                path: &f.path,
-                lang: f.lang,
-                unit: f.unit,
-                flags: f.flags,
-                symbols: &h.symbols,
-                refs: &h.refs,
-            })
-            .collect();
-        let repo = Repo::new(inputs, self.units.as_input())?;
-        debug_assert!(
-            repo.files()
-                .iter()
-                .zip(&self.files)
-                .all(|(a, b)| a.file == b.id)
-        );
-        let table = SymbolTable::build(&repo);
+    /// Build the symbol table and the prepared resolvers from the inputs
+    /// as they are now, unless the kept ones still hold.
+    fn ensure_kept(&mut self, stats: &mut LinkUpdateStats) -> Result<()> {
+        if self.kept.is_none() {
+            let t = Instant::now();
+            self.kept = Some(self.build_state()?);
+            stats.prepare_ms += ms(t);
+            stats.rebuilt = true;
+        }
+        Ok(())
+    }
+
+    /// A state built afresh from the inputs as they are now.
+    fn build_state(&self) -> Result<Kept> {
         let mut registry = Registry::baseline();
         for r in (self.resolvers)(Arc::clone(&self.manifests)) {
             registry.register(r);
         }
-        let prepared = registry.prepare(&repo);
-        stats.prepare_ms += ms(t);
-        stats.state_bytes = self.held_bytes() + table.heap_bytes() as u64;
+        Kept::build(
+            Snapshot {
+                files: self.files.clone(),
+                held: self.held.clone(),
+                units: self.units.clone(),
+            },
+            &registry,
+        )
+    }
+
+    /// Call `f` with the kept resolvers ([`LinkState::ensure_kept`] first)
+    /// until it returns false. With the check on and a state that was not
+    /// built in this update, a fresh state is built to compare with.
+    fn with_resolvers(
+        &self,
+        stats: &mut LinkUpdateStats,
+        mut f: impl FnMut(&Resolving<'_>, &mut LinkUpdateStats) -> Result<bool>,
+    ) -> Result<()> {
+        let kept = self
+            .kept
+            .as_ref()
+            .ok_or_else(|| AtlasError::Invalid("link state not built".into()))?;
+        debug_assert!(
+            kept.snapshot().files.len() == self.files.len()
+                && kept
+                    .snapshot()
+                    .files
+                    .iter()
+                    .zip(&self.files)
+                    .all(|(a, b)| a.id == b.id)
+        );
+        let fresh = if self.check && !stats.rebuilt {
+            Some(self.build_state()?)
+        } else {
+            None
+        };
+        stats.state_bytes = self.held_bytes();
         let r = Resolving {
             state: self,
-            repo: &repo,
-            table: &table,
-            prepared: &prepared,
+            kept,
+            fresh: fresh.as_ref(),
         };
         while f(&r, stats)? {}
         Ok(())
@@ -1223,6 +1300,10 @@ impl LinkState {
         let mut written: Vec<NodeId> = drop;
         let mut resolved: Vec<NodeId> = Vec::new();
         let mut write_ms = 0.0;
+        if let Err(e) = self.ensure_kept(&mut stats) {
+            self.pending.append(&mut pending);
+            return Err(e);
+        }
         let result = self.with_resolvers(&mut stats, |r, stats| {
             let mut chunk = BTreeSet::new();
             while chunk.len() < STEP_FILES {
@@ -1274,15 +1355,36 @@ impl LinkState {
     }
 }
 
-/// The resolvers built for the inputs as they are now.
-struct Resolving<'s, 'a> {
+/// The resolvers for the inputs as they are now.
+struct Resolving<'s> {
     state: &'s LinkState,
-    repo: &'a Repo<'a>,
-    table: &'a SymbolTable<'a>,
-    prepared: &'a atlas_resolve::core::PreparedSet<'a>,
+    kept: &'s Kept,
+    /// A state built afresh, to compare with (`ATLAS_LINK_CHECK`).
+    fresh: Option<&'s Kept>,
 }
 
-impl Resolving<'_, '_> {
+/// One file's resolved rows.
+type Resolved = (Vec<EdgeRow>, Vec<SiteRow>);
+
+impl Resolving<'_> {
+    /// Resolve file `idx` with its own inputs on `kept`.
+    fn resolve_on(kept: &Kept, f: &FileRow, h: &Held, idx: usize, refs: &FileRefs) -> Resolved {
+        kept.with(|repo, table, prepared| {
+            let input = FileInput {
+                file: f.id,
+                path: &f.path,
+                lang: f.lang,
+                unit: f.unit,
+                flags: f.flags,
+                symbols: &h.symbols,
+                refs,
+            };
+            let fe = resolve_file_as(repo, table, prepared, idx as u32, &input);
+            let (edges, sites, _) = rows_of(fe);
+            (edges, sites)
+        })
+    }
+
     /// Re-resolve `files` and return the rows that differ from the store's
     /// (see [`LinkState::resolve`]).
     fn rows(
@@ -1304,7 +1406,7 @@ impl Resolving<'_, '_> {
             .iter()
             .filter_map(|f| st.by_id.get(f).copied())
             .collect();
-        type Out = (Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>, Option<bool>);
+        type Out = (Vec<EdgeRow>, Vec<SiteRow>, Vec<i64>, Option<bool>, bool);
         let part: Vec<Option<Out>> = st.pool.install(|| {
             todo.par_iter()
                 .map_init(
@@ -1312,7 +1414,7 @@ impl Resolving<'_, '_> {
                     |ctx, &idx| {
                         let (f, h) = (&st.files[idx], &st.held[idx]);
                         if !h.resolve {
-                            return Some((Vec::new(), Vec::new(), Vec::new(), None));
+                            return Some((Vec::new(), Vec::new(), Vec::new(), None, true));
                         }
                         let loaded;
                         let (refs, hit): (&FileRefs, Option<bool>) = match given.get(&f.id) {
@@ -1335,25 +1437,31 @@ impl Resolving<'_, '_> {
                             },
                         };
                         let names = ref_names(refs);
-                        let fe = resolve_file_with(
-                            self.repo,
-                            self.table,
-                            self.prepared,
-                            idx as u32,
-                            refs,
-                        );
-                        let (edges, sites, _) = rows_of(fe);
-                        Some((edges, sites, names, hit))
+                        let (edges, sites) = Self::resolve_on(self.kept, f, h, idx, refs);
+                        let same = self.fresh.is_none_or(|fresh| {
+                            let (e, s) = Self::resolve_on(fresh, f, h, idx, refs);
+                            e == edges && s == sites
+                        });
+                        Some((edges, sites, names, hit, same))
                     },
                 )
                 .collect()
         });
         let mut out = Vec::new();
         for (&idx, row) in todo.iter().zip(part) {
-            let Some((edges, sites, names, hit)) = row else {
+            let Some((edges, sites, names, hit, same)) = row else {
                 stats.skipped += 1;
                 continue;
             };
+            if self.fresh.is_some() {
+                stats.checked += 1;
+            }
+            if !same {
+                return Err(AtlasError::Invalid(format!(
+                    "link state check: {} resolves differently on the kept resolver state",
+                    st.files[idx].path.display()
+                )));
+            }
             match hit {
                 Some(true) => stats.cache_hits += 1,
                 Some(false) => stats.cache_misses += 1,

@@ -272,6 +272,7 @@ fn db(e: impl std::fmt::Display) -> AtlasError {
 }
 
 /// One file row, as the stage needs it.
+#[derive(Clone)]
 pub(crate) struct FileRow {
     pub(crate) id: NodeId,
     pub(crate) path: RepoPath,
@@ -447,6 +448,7 @@ pub(crate) fn manifest_rank(name: &[u8]) -> Option<u8> {
 }
 
 /// Units with their manifest names.
+#[derive(Clone)]
 pub(crate) struct Units {
     pub(crate) rows: Vec<(NodeId, RepoPath, String, String)>,
 }

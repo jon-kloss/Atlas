@@ -14,8 +14,9 @@ use super::input::{FileIdx, Repo, SymRef};
 /// the [`Repo`] and stores `u32` indexes, so it costs about 24 bytes per
 /// symbol plus one map entry per distinct name (see [`SymbolTable::heap_bytes`]).
 ///
-/// Its content does not depend on input order or hash order: definitions are
-/// sorted by (name, file, symbol) before use and the map is only looked up.
+/// Its content does not depend on input order or hash order: each name's
+/// definitions are in (file, symbol) order, the groups are laid out in order
+/// of first appearance, and the map is only looked up.
 #[derive(Debug)]
 pub struct SymbolTable<'a> {
     /// Short name to a range of `defs`.
@@ -65,19 +66,25 @@ impl<'a> SymbolTable<'a> {
             }
         }
         export_start.push(exported.len() as u32);
-        // Keys are unique, so an unstable sort is deterministic.
-        all.sort_unstable();
-        let mut by_name = HashMap::new();
-        let mut defs = Vec::with_capacity(all.len());
-        let mut i = 0;
-        while i < all.len() {
-            let name = all[i].0;
-            let start = i;
-            while i < all.len() && all[i].0 == name {
-                defs.push(all[i].1);
-                i += 1;
+        // Group by name without sorting (story #410): count each name, then
+        // lay the groups out in order of first appearance and fill them in
+        // file order, so each group is in (file, symbol) order and nothing
+        // depends on hash order.
+        let mut by_name: HashMap<&'a str, (u32, u32)> = HashMap::with_capacity(all.len());
+        for &(name, _) in &all {
+            by_name.entry(name).or_insert((u32::MAX, 0)).1 += 1;
+        }
+        let mut defs = vec![SymRef { file: 0, sym: 0 }; all.len()];
+        let mut next = 0u32;
+        for &(name, r) in &all {
+            let e = by_name.get_mut(name).expect("counted above");
+            if e.0 == u32::MAX {
+                e.0 = next;
+                next += e.1;
+                e.1 = 0;
             }
-            by_name.insert(name, (start as u32, (i - start) as u32));
+            defs[(e.0 + e.1) as usize] = r;
+            e.1 += 1;
         }
         by_name.shrink_to_fit();
         exported.shrink_to_fit();
@@ -135,5 +142,81 @@ impl<'a> SymbolTable<'a> {
             + self.defs.capacity() * size_of::<SymRef>()
             + self.export_start.capacity() * size_of::<u32>()
             + self.exported.capacity() * size_of::<u32>()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::input::{FileInput, SymbolIn};
+    use atlas_core::{FileRefs, Lang, NodeFlags, NodeId, RepoPath, SymbolKind};
+
+    #[test]
+    fn groups_hold_every_definition_in_file_order() {
+        let names = ["a", "b", "a", "c", "b", "a", "d"];
+        let paths: Vec<RepoPath> = (0..5)
+            .map(|i| RepoPath::from_bytes(format!("f{i}.rs").into_bytes()).unwrap())
+            .collect();
+        let syms: Vec<Vec<SymbolIn>> = (0..5)
+            .map(|fi| {
+                (0..7)
+                    .map(|si| {
+                        let n = names[(fi * 3 + si) % names.len()];
+                        SymbolIn {
+                            id: NodeId((fi * 10 + si + 1) as u64),
+                            name: n.into(),
+                            // Every third one repeats the qualified name and
+                            // kind of an earlier one: a `cfg` variant.
+                            qualified: if si % 3 == 2 {
+                                n.into()
+                            } else {
+                                format!("{n}{si}")
+                            },
+                            kind: SymbolKind::Function,
+                            parent: None,
+                            exported: si % 2 == 0,
+                            start_line: si as u32,
+                            end_line: si as u32,
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let refs = FileRefs::default();
+        let inputs = paths
+            .iter()
+            .zip(&syms)
+            .enumerate()
+            .map(|(i, (p, s))| FileInput {
+                file: NodeId(1000 + i as u64),
+                path: p,
+                lang: Lang::Rust,
+                unit: None,
+                flags: NodeFlags::default(),
+                symbols: s,
+                refs: &refs,
+            })
+            .collect();
+        let repo = Repo::new(inputs, Vec::new()).unwrap();
+        let t = SymbolTable::build(&repo);
+        let mut total = 0;
+        for name in ["a", "b", "c", "d", "e"] {
+            let mut want = Vec::new();
+            for (fi, f) in repo.files().iter().enumerate() {
+                let first = first_of_duplicates(f.symbols);
+                for (si, s) in f.symbols.iter().enumerate() {
+                    if first[si] && s.name == name {
+                        want.push(SymRef {
+                            file: fi as FileIdx,
+                            sym: si as u32,
+                        });
+                    }
+                }
+            }
+            total += want.len();
+            assert_eq!(t.defs(name), want.as_slice(), "{name}");
+        }
+        assert_eq!(t.len(), total);
+        assert_eq!(t.names(), 4);
     }
 }
