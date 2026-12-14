@@ -16,7 +16,9 @@
 //!    the language did not find ([`Prepared::value_receiver`]) that
 //!    matches only a method of the type the call sits in is Possible, not
 //!    Likely: the name alone says nothing about the receiver's type
-//!    (`builder.threads()` inside `impl Args` is not `Args::threads`);
+//!    (`builder.threads()` inside `impl Args` is not `Args::threads`). A
+//!    language may rule out definitions its scoping never lets the
+//!    reference reach by name ([`Prepared::name_target`]);
 //! 4. candidates: 2 to [`CANDIDATE_CAP`] compatible visible definitions,
 //!    each Possible; more records nothing and is counted.
 //!
@@ -251,7 +253,9 @@ pub fn resolve_file_as(
             };
         }
         if answer.is_none() {
-            answer = match fallback::by_name(repo, table, file, r, lang.map(|_| &bindings)) {
+            answer = match fallback::by_name(repo, table, file, r, lang.map(|_| &bindings), |d| {
+                lang.is_none_or(|p| p.name_target(f, r, d))
+            }) {
                 NameMatch::Nothing => None,
                 NameMatch::Unique(s) => {
                     let own_method = lang.is_some_and(|p| p.value_receiver(f, r))

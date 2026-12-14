@@ -880,3 +880,66 @@ fn a_class_named_like_its_imported_base_inherits_from_it() {
         "{e:#?}"
     );
 }
+
+/// Issue #461: a function nested in a method and assigned to an attribute
+/// (django `BaseModelFormSet.save.save_m2m`) is no unique-name target for
+/// calls elsewhere; a call inside its enclosing function still reaches it.
+#[test]
+fn a_nested_function_is_not_a_unique_name_target() {
+    let forms = "\
+class FormSet:
+    def save(self, commit=True):
+        def save_m2m():
+            for form in self.forms:
+                form.save_m2m()
+
+        def run():
+            save_m2m()
+
+        self.save_m2m = save_m2m
+        run()
+";
+    let admin = "\
+import forms
+
+
+def save_related(form):
+    form.save_m2m()
+
+
+class UserForm:
+    def save(self):
+        self.save_m2m()
+";
+    let e = edges_of(&[("forms.py", forms), ("admin.py", admin)]);
+    assert!(
+        !e.iter()
+            .any(|l| l.ends_with("-> forms.py#FormSet.save.save_m2m")
+                && !l.starts_with("Calls Resolved forms.py#FormSet.save.run ")),
+        "{e:#?}"
+    );
+    assert!(
+        resolved(
+            &e,
+            "forms.py#FormSet.save.run",
+            "forms.py#FormSet.save.save_m2m"
+        ),
+        "{e:#?}"
+    );
+
+    // A nested function still makes the name ambiguous: the other match is
+    // Possible, not Likely.
+    let e = edges_of(&[
+        ("a.py", "def view():\n    pass\n"),
+        (
+            "b.py",
+            "def make():\n    def view():\n        pass\n    return view\n",
+        ),
+        ("c.py", "import a\nimport b\n\n\ndef h(v):\n    v.view()\n"),
+    ]);
+    assert!(has(&e, "Calls Possible c.py#h -> a.py#view"), "{e:#?}");
+    assert!(
+        !e.iter().any(|l| l.ends_with("-> b.py#make.view")),
+        "{e:#?}"
+    );
+}

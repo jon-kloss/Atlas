@@ -38,6 +38,8 @@
 //!   in the class's method resolution order. When it gives up, `self.x()`
 //!   and `cls.x()` resolve to a member of the nearest enclosing class of
 //!   the same file, and other calls go on to the core's fallbacks.
+//!   A function defined inside a function or method is never a target
+//!   of those fallbacks (issue #461): only the same-file step reaches it.
 //! - An import inside a function binds only in that function and its
 //!   nested definitions. `if TYPE_CHECKING:` and `try/except ImportError`
 //!   imports bind like any other; with the same name bound twice the first
@@ -354,6 +356,10 @@ impl LangState for PyState {
 
     fn value_receiver(&self, repo: &Repo, file: &FileInput, r: &Reference) -> bool {
         PyPrepared { repo, st: self }.value_receiver(file, r)
+    }
+
+    fn name_target(&self, repo: &Repo, file: &FileInput, r: &Reference, target: SymRef) -> bool {
+        PyPrepared { repo, st: self }.name_target(file, r, target)
     }
 
     /// Only Python files: the module index comes from paths and manifests,
@@ -800,6 +806,25 @@ impl Prepared for PyPrepared<'_> {
                 _ => out.import_unresolved(),
             }
         }
+    }
+
+    /// A function defined inside a function or method is a local of it:
+    /// no name reaches it from outside, and inside, the core's same-file
+    /// step finds it first. Not even through an attribute it was assigned
+    /// to (`self.save_m2m = save_m2m`): the attribute is not typed, so the
+    /// call on a value is not known to reach it (issue #461).
+    fn name_target(&self, _file: &FileInput, _r: &Reference, target: SymRef) -> bool {
+        let f = self.repo.file(target.file);
+        let Some(s) = f.symbols.get(target.sym as usize) else {
+            return true;
+        };
+        let parent = s
+            .parent
+            .and_then(|p| f.symbols.get(p as usize))
+            .map(|p| p.kind);
+        !(f.lang == Lang::Python
+            && s.kind == SymbolKind::Function
+            && matches!(parent, Some(SymbolKind::Function | SymbolKind::Method)))
     }
 
     fn resolve_ref(&self, file: &FileInput, r: &Reference, _bindings: &Bindings) -> Resolution {
