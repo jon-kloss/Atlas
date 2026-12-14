@@ -1,0 +1,116 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { LinkRow, LinksFrame } from "../api/frame";
+import { atlasStore, createAtlasStore } from "../state/store";
+import { ConnectionsTab } from "./ConnectionsTab";
+
+const held = vi.hoisted(() => ({
+  connections: undefined as unknown as (id: string) => Promise<unknown>,
+  sites: undefined as unknown as (a: string, b: string, k: string) => Promise<unknown>,
+}));
+vi.mock("../api/client", async (original) => ({
+  ...(await original<typeof import("../api/client")>()),
+  api: {
+    getConnections: (id: string) => held.connections(id),
+    getEdgeSites: (a: string, b: string, k: string) => held.sites(a, b, k),
+  },
+}));
+
+const id = (n: number) => n.toString(16).padStart(16, "0");
+const row = (n: number, over: Partial<LinkRow> = {}): LinkRow => ({
+  id: id(n), kind: "file", direction: "out", edgeKind: "imports", confidence: "resolved",
+  depth: 0, level: null, count: 1, group: 0, line: 0, name: `f${n}.rs`, path: `src/f${n}.rs`, ...over,
+});
+const frame = (rows: LinkRow[]): LinksFrame =>
+  ({ meta: { total: rows.length, grain: "file", includePossible: true, summary: { query: "connections" } }, rows }) as unknown as LinksFrame;
+const sel = { id: id(0), kind: "file", name: "a.rs", path: "src/a.rs" } as const;
+
+beforeEach(() => {
+  atlasStore.setState(createAtlasStore().getState());
+  const mirror = atlasStore.getState().mirror;
+  void mirror;
+  held.sites = async () => frame([]);
+});
+afterEach(cleanup);
+
+function ready() {
+  const s = atlasStore.getState();
+  const links = { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false };
+  atlasStore.setState({ mirror: { ...(s.mirror ?? ({} as never)), links } as never });
+}
+
+test("five thousand rows draw only the rows in view, and Possible stays off", async () => {
+  ready();
+  const rows = Array.from({ length: 5000 }, (_, i) => row(i + 1, { count: 5000 - i, confidence: i % 10 === 0 ? "possible" : "resolved" }));
+  held.connections = async () => frame(rows);
+  render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
+  await screen.findAllByTestId("connections-row");
+  expect(screen.getAllByTestId("connections-row").length).toBeLessThan(40);
+  expect(screen.getByTestId("connections-hidden").textContent).toBe("500 possible hidden");
+  expect(screen.getAllByTestId("connections-group")[0].textContent).toContain("4,500 files");
+  const list = screen.getByTestId("connections-list");
+  Object.defineProperty(list, "scrollTop", { value: 30 * 3000, configurable: true });
+  fireEvent.scroll(list);
+  await waitFor(() => expect(screen.getAllByTestId("connections-row")[0].textContent).not.toContain("f1.rs"));
+  fireEvent.click(screen.getByTestId("connections-possible"));
+  await waitFor(() => expect(screen.queryByTestId("connections-hidden")).toBeNull());
+});
+
+test("a row opens the code at its first site; an incoming row looks in the other file", async () => {
+  ready();
+  held.connections = async () => frame([row(1), row(2, { direction: "in", edgeKind: "calls" })]);
+  const calls: string[][] = [];
+  held.sites = async (a, b, k) => {
+    calls.push([a, b, k]);
+    return frame([row(a === sel.id ? 0 : 2, { line: 42 })]);
+  };
+  const open = vi.fn();
+  render(<ConnectionsTab selection={sel} onOpenCode={open} />);
+  const rows = await screen.findAllByTestId("connections-row");
+  await act(async () => fireEvent.click(rows[1]));
+  await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+  expect(calls[0]).toEqual([id(2), sel.id, "calls"]);
+  expect(open.mock.calls[0][0]).toMatchObject({ id: id(2), line: 42, path: "src/f2.rs" });
+});
+
+test("a connection with no site opens the other file; none at all says so", async () => {
+  ready();
+  held.connections = async () => frame([row(1, { edgeKind: "changesWith" })]);
+  const open = vi.fn();
+  render(<ConnectionsTab selection={sel} onOpenCode={open} />);
+  const one = await screen.findByTestId("connections-row");
+  await act(async () => fireEvent.click(one));
+  await waitFor(() => expect(open).toHaveBeenCalled());
+  expect(open.mock.calls[0][0]).toMatchObject({ id: id(1), path: "src/f1.rs" });
+  expect(open.mock.calls[0][0].line).toBeUndefined();
+});
+
+test("repository text is text, not HTML", async () => {
+  ready();
+  held.connections = async () => frame([row(1, { path: "<img src=x onerror=alert(1)>.rs" })]);
+  render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
+  await screen.findByTestId("connections-row");
+  expect(document.querySelector("img")).toBeNull();
+});
+
+test("before the connections are found it says so and asks for nothing", async () => {
+  const ask = vi.fn(async () => frame([]));
+  held.connections = ask;
+  render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
+  expect(await screen.findByText("Connections are not found yet.")).toBeTruthy();
+  expect(ask).not.toHaveBeenCalled();
+});
+
+test("an empty answer and a failed answer", async () => {
+  ready();
+  held.connections = async () => frame([]);
+  render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
+  expect(await screen.findByText("No connections found.")).toBeTruthy();
+  cleanup();
+  held.connections = async () => {
+    throw new Error("no");
+  };
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
+  expect(await screen.findByText("Could not load the connections.")).toBeTruthy();
+});

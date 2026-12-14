@@ -96,7 +96,7 @@ test("a file shows its facts, badges-free, and its symbols with methods indented
   expect(rows[3].className).toContain("is-group-start");
   // Nothing for later milestones: the Overview and Code tabs only.
   expect(document.body.textContent).not.toMatch(/imports|used by|callers|risk|summary/i);
-  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Code"]);
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Code", "Connections"]);
 });
 
 test("a file with no symbols says so; an asset has size and no lines", async () => {
@@ -238,7 +238,7 @@ test("a module shows its counts, child modules and files ranked by the Size lens
   expect([...values].sort((a, b) => b - a)).toEqual(values);
   expect(screen.getByRole("button", { name: "Go to src/deep" })).toBeTruthy();
   // Nothing for later milestones.
-  expect(document.body.textContent).not.toMatch(/summary|connections|imports/i);
+  expect(document.body.textContent).not.toMatch(/summary|imports/i);
 });
 
 test("switching the lens ranks the module's files again", async () => {

@@ -254,3 +254,97 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* The Connections tab (#448). */
+.connections-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.connections-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.connections-list.is-windowed {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 6px);
+}
+
+.connections-list.is-stale {
+  opacity: 0.6;
+}
+
+.connections-direction,
+.connections-group {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.connections-direction h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.connections-group {
+  background: var(--hover);
+}
+
+.connections-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  width: 100%;
+  height: 100%;
+  min-height: 28px;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  padding: var(--space-2) var(--space-4);
+  text-align: left;
+  cursor: pointer;
+}
+
+.connections-row:hover {
+  background: var(--hover);
+}
+
+.connections-path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connections-confidence {
+  font-size: var(--text-xs, 0.75rem);
+}
+
+.connections-confidence.is-possible {
+  font-style: italic;
+}
+
+.connections-count {
+  min-width: 2ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

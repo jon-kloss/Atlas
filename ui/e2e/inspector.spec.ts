@@ -29,7 +29,7 @@ test("a file fills the inspector: header, one tab, facts and symbols in source o
   const inspector = page.locator('[data-region="inspector"]');
   await expect(inspector.getByTestId("inspector-name")).toHaveText("main.rs");
   await expect(inspector.getByTestId("inspector-path")).toHaveText("src/main.rs");
-  await expect(inspector.getByRole("tab")).toHaveText(["Overview", "Code"]);
+  await expect(inspector.getByRole("tab")).toHaveText(["Overview", "Code", "Connections"]);
   await expect(inspector.getByLabel("File facts")).toContainText("Source, tower");
   await expect(inspector.getByLabel("File facts")).toContainText("4 x 4 cells");
   const names = await inspector.getByTestId("symbol-row").locator(".symbol-name").allTextContents();
