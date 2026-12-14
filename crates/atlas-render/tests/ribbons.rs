@@ -313,8 +313,9 @@ fn at_most_150_ribbons_in_two_draws() {
 }
 
 /// Steps the renderer's governor down with slow frames until the ribbon
-/// detail is `want`.
+/// detail is `want`, with motion on, so pulses would move.
 fn step_ribbons_to(r: &mut Renderer, want: RibbonDetail, now: &mut f64) {
+    r.apply_animations(&Animations::new(), *now);
     while r.governor().ribbon_detail() > want {
         *now += 25.0;
         r.note_frame(*now, 25.0);
@@ -331,15 +332,25 @@ fn arrows_show_at_every_ribbon_detail() {
     let cam = camera_2d();
     r.set_ribbons(&[ribbon(LEN, 512, ConfidenceClass::Solid, EdgeKind::Calls)]);
     let mut now = 0.0;
+    // Without pulses: full, then (Calm skipped, it would change nothing)
+    // straight to Thin.
+    let (plain_full, _, _) = draw(&mut r, &cam, 0.0, true);
+    step_ribbons_to(&mut r, RibbonDetail::Thin, &mut now);
+    let (plain_thin, _, _) = draw(&mut r, &cam, 0.0, true);
+    // Turning pulses on starts at full detail again (a new focus).
+    r.set_ribbon_pulses(true);
+    assert_eq!(r.governor().ribbon_detail(), RibbonDetail::Full);
     for detail in [RibbonDetail::Full, RibbonDetail::Calm, RibbonDetail::Thin] {
         step_ribbons_to(&mut r, detail, &mut now);
-        r.set_ribbon_pulses(false);
-        let (plain, _, _) = draw(&mut r, &cam, 0.0, true);
-        r.set_ribbon_pulses(true);
+        let plain = if detail == RibbonDetail::Thin {
+            &plain_thin
+        } else {
+            &plain_full
+        };
         // Reduced motion: arrows, standing still.
         let (a, _, _) = draw(&mut r, &cam, 0.0, true);
         let (b, _, _) = draw(&mut r, &cam, 900.0, true);
-        assert!(a.differs(&plain) > 0, "{detail:?}: arrows drawn");
+        assert!(a.differs(plain) > 0, "{detail:?}: arrows drawn");
         assert_eq!(a.differs(&b), 0, "{detail:?}: arrows stand still");
         // With motion, pulses move only at full detail; below it they are
         // the same static arrows and ask for no frames.

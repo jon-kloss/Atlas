@@ -255,6 +255,8 @@ pub struct Governor {
     ribbons: RibbonDetail,
     /// Whether ribbons are drawn, so their steps change the picture.
     ribbons_shown: bool,
+    /// Whether pulses would move at full detail.
+    pulses_wanted: bool,
 }
 
 impl Default for Governor {
@@ -281,6 +283,7 @@ impl Governor {
             low_power_proposed: false,
             ribbons: RibbonDetail::Full,
             ribbons_shown: false,
+            pulses_wanted: false,
         }
     }
 
@@ -294,6 +297,37 @@ impl Governor {
     /// down or up. The detail reached is kept while none are drawn.
     pub fn set_ribbons_shown(&mut self, shown: bool) {
         self.ribbons_shown = shown;
+    }
+
+    /// Whether pulses would move at full detail (asked for, motion not
+    /// reduced). When they would not, `Calm` draws what `Full` draws, so
+    /// steps skip it and go between `Full` and `Thin` directly.
+    pub fn set_pulses_wanted(&mut self, wanted: bool) {
+        self.pulses_wanted = wanted;
+    }
+
+    /// Puts the ribbon detail back to full: a new ribbon set or a new
+    /// focus starts with everything, so pulses stopped by an earlier slow
+    /// spell do not stay stopped for good (the loop goes idle once they
+    /// stand still, and an idle loop never earns a step up).
+    pub fn reset_ribbons(&mut self) {
+        self.ribbons = RibbonDetail::Full;
+    }
+
+    /// The ribbon step below the detail in force that changes the picture.
+    fn ribbon_down(&self) -> Option<RibbonDetail> {
+        match self.ribbons.down()? {
+            RibbonDetail::Calm if !self.pulses_wanted => Some(RibbonDetail::Thin),
+            d => Some(d),
+        }
+    }
+
+    /// The ribbon step above that changes the picture.
+    fn ribbon_up(&self) -> Option<RibbonDetail> {
+        match self.ribbons.up()? {
+            RibbonDetail::Calm if !self.pulses_wanted => Some(RibbonDetail::Full),
+            d => Some(d),
+        }
     }
 
     /// The rung in force.
@@ -330,9 +364,10 @@ impl Governor {
 
     /// Starts again at the top of the range with no history, as at start.
     pub fn reset(&mut self) {
-        let shown = self.ribbons_shown;
+        let (shown, wanted) = (self.ribbons_shown, self.pulses_wanted);
         *self = Self::new(self.ceiling, self.floor);
         self.ribbons_shown = shown;
+        self.pulses_wanted = wanted;
     }
 
     /// The target was resized or the quality changed from outside: ignore
@@ -388,7 +423,7 @@ impl Governor {
             }
             if now_ms - since >= STEP_DOWN_AFTER_MS {
                 if self.ribbons_shown
-                    && let Some(down) = self.ribbons.down()
+                    && let Some(down) = self.ribbon_down()
                 {
                     self.ribbons = down;
                     self.last_down_ms = Some(now_ms);
@@ -437,7 +472,7 @@ impl Governor {
             && self.ribbons_shown
             && self.above_ms >= STEP_UP_AFTER_MS
             && settled
-            && let Some(up) = self.ribbons.up()
+            && let Some(up) = self.ribbon_up()
         {
             self.ribbons = up;
             self.low_power_proposed = false;
@@ -714,6 +749,7 @@ mod tests {
     fn ribbons_give_way_first_and_come_back_last() {
         let (mut g, mut now) = settled();
         g.set_ribbons_shown(true);
+        g.set_pulses_wanted(true);
         let ev = run(&mut g, &mut now, 40.0, 20.0);
         assert_eq!(
             ev[..3],
@@ -762,6 +798,30 @@ mod tests {
         );
         assert_eq!(g.ribbon_detail(), RibbonDetail::Full);
         assert_eq!(g.level(), QualityLevel::Full);
+    }
+
+    /// Highways at rest (no pulses wanted): `Calm` would draw what `Full`
+    /// draws, so the first ribbon step goes straight to `Thin`, and back.
+    #[test]
+    fn calm_is_skipped_when_no_pulses_move() {
+        let (mut g, mut now) = settled();
+        g.set_ribbons_shown(true);
+        let ev = run(&mut g, &mut now, 40.0, 6.0);
+        assert_eq!(
+            ev[..2],
+            [
+                GovernorEvent::Ribbons(RibbonDetail::Thin),
+                GovernorEvent::StepDown(QualityLevel::BloomHalf),
+            ]
+        );
+        let ev = run(&mut g, &mut now, 60.0, 200.0);
+        assert_eq!(ev.last(), Some(&GovernorEvent::Ribbons(RibbonDetail::Full)));
+        assert!(!ev.contains(&GovernorEvent::Ribbons(RibbonDetail::Calm)));
+        g.set_pulses_wanted(true);
+        run(&mut g, &mut now, 40.0, 2.5);
+        assert_eq!(g.ribbon_detail(), RibbonDetail::Calm);
+        g.reset_ribbons();
+        assert_eq!(g.ribbon_detail(), RibbonDetail::Full);
     }
 
     #[test]

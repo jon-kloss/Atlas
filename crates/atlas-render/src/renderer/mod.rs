@@ -272,6 +272,8 @@ pub struct Renderer {
     ribbon_motion: bool,
     /// The animation clock of the frame, ms: the pulses' time value.
     clock_ms: f64,
+    /// Ribbons handed to the last `set_ribbons`, before the cut to 150.
+    ribbons_offered: u32,
 }
 
 impl fmt::Debug for Renderer {
@@ -432,6 +434,8 @@ impl Renderer {
     /// [`Renderer::note_idle`] instead.
     pub fn note_frame(&mut self, now_ms: f64, frame_ms: f64) -> Option<GovernorEvent> {
         self.governor.set_ribbons_shown(self.ribbon_count() > 0);
+        self.governor
+            .set_pulses_wanted(self.ribbon_pulses && self.ribbon_motion);
         let event = self.governor.on_frame(now_ms, frame_ms)?;
         if let GovernorEvent::StepDown(level) | GovernorEvent::StepUp(level) = event {
             self.apply_quality();
@@ -602,8 +606,18 @@ impl Renderer {
         let pass = self
             .ribbons
             .get_or_insert_with(|| RibbonPass::new(device, format, samples));
+        self.ribbons_offered = ribbons.len() as u32;
         pass.set(&self.device, &self.queue, RibbonLayout::new(ribbons));
         self.governor.set_ribbons_shown(self.ribbon_count() > 0);
+        // A new set starts at full detail.
+        self.governor.reset_ribbons();
+    }
+
+    /// Ribbons handed to the last [`Renderer::set_ribbons`], before the cut
+    /// to 150: what the frame benchmark checks against the cap.
+    #[must_use]
+    pub fn ribbons_offered(&self) -> u32 {
+        self.ribbons_offered
     }
 
     /// The ribbons held, in the order drawn (solid, then dashed and dotted).
@@ -637,6 +651,10 @@ impl Renderer {
     /// still draws nothing. They move with the animation clock; with
     /// reduced motion they are static arrows and ask for no frames.
     pub fn set_ribbon_pulses(&mut self, on: bool) {
+        if on && !self.ribbon_pulses {
+            // A new focus starts with moving pulses.
+            self.governor.reset_ribbons();
+        }
         self.ribbon_pulses = on;
     }
 

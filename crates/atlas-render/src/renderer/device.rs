@@ -241,6 +241,7 @@ impl Renderer {
             ribbon_pulses: false,
             ribbon_motion: true,
             clock_ms: 0.0,
+            ribbons_offered: 0,
         })
     }
 

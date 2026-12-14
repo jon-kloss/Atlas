@@ -401,6 +401,7 @@ impl Pass {
                 let mut g = Governor::new(QualityLevel::Full, QualityLevel::NoAa);
                 // Ribbons drawn: they would give way first (#437).
                 g.set_ribbons_shown(ribbons);
+                g.set_pulses_wanted(ribbons);
                 g
             });
             return self.step(map, before_present);
@@ -457,7 +458,8 @@ impl Pass {
             x.post_draws.push(stats.post_draw_calls);
             x.bloom_draws.push(stats.bloom_draw_calls);
             x.pick_draws.push(stats.pick_draw_calls);
-            x.ribbons.push(stats.ribbons);
+            let ribbons = stats.ribbons.max(map.renderer().ribbons_offered());
+            x.ribbons.push(ribbons);
             x.ribbon_draws.push(stats.ribbon_draw_calls);
             x.fades.push(frame.selection.fades);
             x.fades_started += u64::from(frame.selection.fades_started);
@@ -481,10 +483,12 @@ impl Pass {
                     DRAW_CALL_CAP,
                 ),
                 (labels > gate::LABEL_CAP, "labels", labels, gate::LABEL_CAP),
+                // The renderer cuts a set to 150; what it was handed is
+                // checked too, so an oversized set fails the run.
                 (
-                    stats.ribbons > gate::RIBBON_CAP,
+                    ribbons > gate::RIBBON_CAP,
                     "ribbons",
-                    stats.ribbons,
+                    ribbons,
                     gate::RIBBON_CAP,
                 ),
             ];

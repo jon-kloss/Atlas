@@ -239,7 +239,8 @@ pub fn synthetic_ribbon_table(
         // Edges inside one district take their kind per module pair, so
         // module highways there differ too.
         let (a, b) = if district(src) == district(dst) {
-            let m = |x: u64| u64::from(city.buildings[x as usize].module) | 1 << 40;
+            // Bit 31 marks a module id; it survives the shift below.
+            let m = |x: u64| u64::from(city.buildings[x as usize].module) | 1 << 31;
             (m(src), m(dst))
         } else {
             (district(src), district(dst))
