@@ -60,7 +60,8 @@ use atlas_core::{Confidence, Import, ImportForm, Lang, RefKind, Reference, Symbo
 
 use super::Manifests;
 use crate::core::{
-    Binding, Bindings, FileIdx, FileInput, LangResolver, Prepared, Repo, Resolution, SymRef, Target,
+    Binding, Bindings, FileIdx, FileInput, FileMap, LangResolver, Prepared, Repo, Resolution,
+    SymRef, Target,
 };
 use index::{Index, M, ModRes};
 use types::Types;
@@ -170,7 +171,9 @@ struct PyFile {
 #[derive(Debug, PartialEq)]
 struct PyState {
     ix: Index,
-    files: Vec<Option<PyFile>>,
+    /// Boxed: most files of a mixed repository are not Python, and the list
+    /// moves whole when files come or go (story #418).
+    files: Vec<Option<Box<PyFile>>>,
     types: Types,
 }
 
@@ -322,7 +325,7 @@ impl PyState {
         let files = repo
             .files()
             .iter()
-            .map(|f| (f.lang == Lang::Python).then(|| PyPrepared::file_tables(f)))
+            .map(|f| (f.lang == Lang::Python).then(|| Box::new(PyPrepared::file_tables(f))))
             .collect();
         let mut st = PyState {
             ix,
@@ -369,10 +372,42 @@ impl LangState for PyState {
                 return false;
             }
             if f.lang == Lang::Python {
-                self.files[fi as usize] = Some(PyPrepared::file_tables(f));
+                self.files[fi as usize] = Some(Box::new(PyPrepared::file_tables(f)));
             }
         }
         // As in `new`: built with no types.
+        self.types = Types::default();
+        self.types = PyPrepared {
+            repo: new,
+            st: self,
+        }
+        .build_types();
+        true
+    }
+
+    /// The module index moved or built again from the paths
+    /// ([`Index::moved`]), each file's tables moved, the added and changed
+    /// files' tables made again, the types built again.
+    fn update_files(&mut self, old: &Repo, new: &Repo, map: &FileMap, changed: &[FileIdx]) -> bool {
+        let ix = std::mem::replace(&mut self.ix, Index::empty());
+        self.ix = ix.moved(old, new, map);
+        let files = std::mem::take(&mut self.files);
+        self.files = map.remap_vec(files, || None);
+        for fi in map.added() {
+            let f = new.file(fi);
+            self.files[fi as usize] =
+                (f.lang == Lang::Python).then(|| Box::new(PyPrepared::file_tables(f)));
+        }
+        for &fi in changed {
+            let f = new.file(fi);
+            let Some(o) = map.old_of(fi) else { continue };
+            if (f.lang == Lang::Python) != (old.file(o).lang == Lang::Python) {
+                return false;
+            }
+            if f.lang == Lang::Python {
+                self.files[fi as usize] = Some(Box::new(PyPrepared::file_tables(f)));
+            }
+        }
         self.types = Types::default();
         self.types = PyPrepared {
             repo: new,
@@ -440,7 +475,7 @@ impl<'a> PyPrepared<'a> {
     }
 
     fn pf(&self, f: FileIdx) -> Option<&'a PyFile> {
-        self.st.files[f as usize].as_ref()
+        self.st.files[f as usize].as_deref()
     }
 
     fn module_of(&self, f: FileIdx, imp: &Import) -> ModRes {

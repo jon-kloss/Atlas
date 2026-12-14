@@ -853,6 +853,9 @@ fn big_file(k: usize, shift: bool) -> String {
     s
 }
 
+/// Adds, renames and deletes measured per size (story #418).
+const SET_CHANGES: usize = 10;
+
 fn measure(files: usize) {
     let wide_users = 1_000.min(files / 2);
     let r = synthetic_repo(files, wide_users);
@@ -977,28 +980,78 @@ fn measure(files: usize) {
             state as f64 / 1e6
         );
     }
-    // A file added (story #416: the file list changes, so the state is
-    // built again): a new module with its `mod` line.
+    // Files added, deleted and renamed with their `mod` lines (stories
+    // #416 and #418): the file list changes.
     {
-        put(
-            &r.root,
-            "src/m1/added.rs",
-            "use crate::m0::f0::wide;\n\npub fn fresh() -> u32 {\n    wide()\n}\n",
-        );
         let mut m1 = std::fs::read_to_string(r.root.join("src/m1/mod.rs")).unwrap();
-        m1.push_str("pub mod added;\n");
-        put(&r.root, "src/m1/mod.rs", &m1);
-        let t = Instant::now();
-        s.apply_batch(changed(&["src/m1/added.rs", "src/m1/mod.rs"]))
+        let mut set_changes =
+            |what: &str, edit: &mut dyn FnMut(usize, &mut String) -> ChangeBatch| {
+                let (mut link, mut whole, mut prep) = (Vec::new(), Vec::new(), Vec::new());
+                let (mut plan, mut res) = (Vec::new(), Vec::new());
+                let (mut rebuilt, mut full, mut states, mut refs) = (0, 0, 0, 0);
+                for k in 0..SET_CHANGES {
+                    let b = edit(k, &mut m1);
+                    put(&r.root, "src/m1/mod.rs", &m1);
+                    let t = Instant::now();
+                    s.apply_batch(b).unwrap();
+                    whole.push(t.elapsed().as_secs_f64() * 1e3);
+                    let st = s.last_link_stats();
+                    link.push(st.ms);
+                    prep.push(st.prepare_ms);
+                    plan.push(st.plan_ms);
+                    res.push(st.resolve_ms);
+                    refs += st.resolved.len();
+                    states += st.states_rebuilt;
+                    rebuilt += usize::from(st.rebuilt);
+                    full += usize::from(st.full);
+                    s.wait_for_links();
+                }
+                for v in [&mut link, &mut whole, &mut prep, &mut plan, &mut res] {
+                    v.sort_by(f64::total_cmp);
+                }
+                eprintln!(
+                    "{files} files, {SET_CHANGES} {what}: link part median {:.1} ms max {:.1} ms \
+                 (plan {:.1}, state built or patched {:.1}, resolve {:.1} median; {refs} files \
+                 resolved; built again {rebuilt}, language states built again {states}, full \
+                 relink {full}); apply_batch median {:.1} ms max {:.1} ms",
+                    percentile(&link, 0.5),
+                    link[link.len() - 1],
+                    percentile(&plan, 0.5),
+                    percentile(&prep, 0.5),
+                    percentile(&res, 0.5),
+                    percentile(&whole, 0.5),
+                    whole[whole.len() - 1],
+                );
+            };
+        set_changes("files added with their `mod` lines", &mut |k, m1| {
+            put(
+                &r.root,
+                &format!("src/m1/added{k}.rs"),
+                "use crate::m0::f0::wide;\n\npub fn fresh() -> u32 {\n    wide()\n}\n",
+            );
+            m1.push_str(&format!("pub mod added{k};\n"));
+            changed(&[&format!("src/m1/added{k}.rs"), "src/m1/mod.rs"])
+        });
+        set_changes("files renamed with their `mod` lines", &mut |k, m1| {
+            let (from, to) = (format!("added{k}"), format!("moved{k}"));
+            std::fs::rename(
+                r.root.join(format!("src/m1/{from}.rs")),
+                r.root.join(format!("src/m1/{to}.rs")),
+            )
             .unwrap();
-        let now = t.elapsed().as_secs_f64() * 1e3;
-        let st = s.last_link_stats();
-        eprintln!(
-            "{files} files, a file added with its `mod` line: apply_batch {now:.0} ms (link part \
-             {:.0} ms, state built again {}, built in {:.0} ms, full relink {})",
-            st.ms, st.rebuilt, st.prepare_ms, st.full
-        );
-        s.wait_for_links();
+            *m1 = m1.replace(&format!("pub mod {from};\n"), &format!("pub mod {to};\n"));
+            let mut b = changed(&[&format!("src/m1/{to}.rs"), "src/m1/mod.rs"]);
+            b.removed.push(rp(&format!("src/m1/{from}.rs")));
+            b
+        });
+        set_changes("files deleted with their `mod` lines", &mut |k, m1| {
+            let name = format!("moved{k}");
+            std::fs::remove_file(r.root.join(format!("src/m1/{name}.rs"))).unwrap();
+            *m1 = m1.replace(&format!("pub mod {name};\n"), "");
+            let mut b = changed(&["src/m1/mod.rs"]);
+            b.removed.push(rp(&format!("src/m1/{name}.rs")));
+            b
+        });
     }
     if let Some(mb) = peak_rss_mb() {
         eprintln!("{files} files: peak resident memory of the test process {mb:.0} MB");

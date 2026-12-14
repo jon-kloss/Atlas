@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use atlas_core::{Lang, RepoPath};
 
 use super::Manifests;
-use crate::core::{FileIdx, Repo};
+use crate::core::{FileIdx, FileMap, Repo};
 
 /// What a module name leads to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +44,10 @@ pub(super) struct Index {
     dir_of: Vec<String>,
     is_pkg: Vec<bool>,
     pub python_files: usize,
+    /// Each `pyproject.toml`'s folder and the source folders it names, read
+    /// once from the manifests, so the index can be built again from paths
+    /// alone (story #418).
+    pyprojects: Vec<(String, Vec<String>)>,
 }
 
 pub(super) fn path_str(p: &RepoPath) -> String {
@@ -68,6 +72,33 @@ fn parent(dir: &str) -> Option<&str> {
 
 impl Index {
     pub fn build(repo: &Repo, manifests: &Manifests) -> Index {
+        let pyprojects = manifests
+            .iter()
+            .filter(|(p, _)| p.file_name() == Some(b"pyproject.toml"))
+            .map(|(p, text)| {
+                let root = p.parent().map(|p| path_str(&p)).unwrap_or_default();
+                (root, pyproject_dirs(text))
+            })
+            .collect();
+        Index::from_paths(repo, pyprojects)
+    }
+
+    /// An index of nothing, to swap in while one is moved.
+    pub fn empty() -> Index {
+        Index {
+            mods: HashMap::new(),
+            pkgs: HashMap::new(),
+            dirs: HashSet::new(),
+            roots: Vec::new(),
+            dir_of: Vec::new(),
+            is_pkg: Vec::new(),
+            python_files: 0,
+            pyprojects: Vec::new(),
+        }
+    }
+
+    /// [`Index::build`] with the manifests already read.
+    fn from_paths(repo: &Repo, pyprojects: Vec<(String, Vec<String>)>) -> Index {
         let n = repo.files().len();
         let mut ix = Index {
             mods: HashMap::new(),
@@ -77,6 +108,7 @@ impl Index {
             dir_of: vec![String::new(); n],
             is_pkg: vec![false; n],
             python_files: 0,
+            pyprojects,
         };
         // Files are sorted by path, so `a.py` comes before `a.pyi`: the
         // first one in stays.
@@ -109,14 +141,32 @@ impl Index {
                 ix.mods.entry(join(dir, stem)).or_insert(i as FileIdx);
             }
         }
-        ix.roots = ix.find_roots(repo, manifests);
+        ix.roots = ix.find_roots(repo);
+        ix
+    }
+
+    /// The index for `new` after the file list changed from `old` by `map`
+    /// (story #418). Built again from the paths when a Python file came or
+    /// went (the module maps, folders and source roots depend on them);
+    /// otherwise every file index moves and nothing else changes.
+    pub fn moved(self, old: &Repo, new: &Repo, map: &FileMap) -> Index {
+        let python = |r: &Repo, f: FileIdx| r.file(f).lang == Lang::Python;
+        if map.removed().any(|f| python(old, f)) || map.added().any(|f| python(new, f)) {
+            return Index::from_paths(new, self.pyprojects);
+        }
+        let mv = |f: &mut FileIdx| *f = map.new_of(*f).expect("Python files are kept");
+        let mut ix = self;
+        ix.mods.values_mut().for_each(mv);
+        ix.pkgs.values_mut().for_each(mv);
+        ix.dir_of = map.remap_vec(ix.dir_of, String::new);
+        ix.is_pkg = map.remap_vec(ix.is_pkg, || false);
         ix
     }
 
     /// Source roots, in the order of the story's rule: units' own folders,
     /// `src` under them, folders a `pyproject.toml` names, the repository
     /// root, and the parent of every top-level package.
-    fn find_roots(&self, repo: &Repo, manifests: &Manifests) -> Vec<String> {
+    fn find_roots(&self, repo: &Repo) -> Vec<String> {
         let mut roots: BTreeSet<String> = BTreeSet::new();
         roots.insert(String::new());
         let mut unit_roots: BTreeSet<String> = BTreeSet::new();
@@ -125,17 +175,14 @@ impl Index {
                 unit_roots.insert(path_str(u.root));
             }
         }
-        for (p, text) in manifests {
-            if p.file_name() == Some(b"pyproject.toml") {
-                let root = p.parent().map(|p| path_str(&p)).unwrap_or_default();
-                for d in pyproject_dirs(text) {
-                    let r = join(&root, &d);
-                    if self.dirs.contains(&r) {
-                        roots.insert(r);
-                    }
+        for (root, dirs) in &self.pyprojects {
+            for d in dirs {
+                let r = join(root, d);
+                if self.dirs.contains(&r) {
+                    roots.insert(r);
                 }
-                unit_roots.insert(root);
             }
+            unit_roots.insert(root.clone());
         }
         for u in &unit_roots {
             if self.dirs.contains(u) {

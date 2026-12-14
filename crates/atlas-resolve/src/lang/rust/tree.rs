@@ -18,7 +18,7 @@ use atlas_core::refs::module_path_at as span_prefix;
 use atlas_core::{ImportForm, Lang, RepoPath, SymbolKind};
 
 use super::crates::{CrateKind, Crates, Extern, join, text};
-use crate::core::{FileIdx, FileInput, Repo, SymRef};
+use crate::core::{FileIdx, FileInput, FileMap, Repo, SymRef};
 
 /// Index of a module in [`Tree::modules`].
 pub(crate) type ModId = u32;
@@ -272,50 +272,19 @@ impl Tree {
         // Inferred modules: Rust files of the package under the library's
         // folder (or a binary's, without a library) that no `mod` reached.
         for k in 0..t.crates.crates.len() {
-            let kind = t.crates.crates[k].kind;
-            let pkg = t.crates.crates[k].package;
-            let has_lib = t
-                .crates
-                .crates
-                .iter()
-                .any(|c| c.package == pkg && c.kind == CrateKind::Lib);
-            let infer = kind == CrateKind::Lib || (kind == CrateKind::Bin && !has_lib);
-            if !infer || (kind == CrateKind::Bin && t.crates.crates[k].root != t.main_of(repo, pkg))
-            {
+            if !t.infers(repo, k) {
                 continue;
             }
             let m = t.crate_root[k];
-            let dir = t.modules[m as usize].dir.clone();
+            let pkg = t.crates.crates[k].package;
             let mut cands: Vec<(usize, FileIdx, Vec<String>)> = Vec::new();
             for &i in &t.crates.files[pkg] {
                 if !t.file_mods[i as usize].is_empty() {
                     continue;
                 }
-                let Some(p) = text(repo.file(i).path) else {
-                    continue;
-                };
-                let Some(rel) = (if dir.is_empty() {
-                    Some(p)
-                } else {
-                    p.strip_prefix(dir.as_str())
-                        .and_then(|r| r.strip_prefix('/'))
-                }) else {
-                    continue;
-                };
-                if rel.starts_with("bin/") {
-                    continue;
+                if let Some(segs) = t.infer_segs(repo, k, i) {
+                    cands.push((segs.len(), i, segs));
                 }
-                let Some(stem) = rel.strip_suffix(".rs") else {
-                    continue;
-                };
-                let mut segs: Vec<String> = stem.split('/').map(str::to_owned).collect();
-                if segs.last().is_some_and(|s| s == "mod") {
-                    segs.pop();
-                }
-                if segs.is_empty() || segs.iter().any(|s| !is_ident(s)) {
-                    continue;
-                }
-                cands.push((segs.len(), i, segs));
             }
             cands.sort();
             for (_, f, segs) in cands {
@@ -379,39 +348,83 @@ impl Tree {
     /// package's first crate, so `crate::` and extern crate paths in them
     /// still resolve.
     fn detach_rest(&mut self, repo: &Repo) {
-        for (i, f) in repo.files().iter().enumerate() {
-            if f.lang != Lang::Rust || !self.file_mods[i].is_empty() {
-                continue;
+        for i in 0..repo.files().len() {
+            if let Some(m) = self.detach(repo, i as FileIdx) {
+                self.walk(repo, m);
             }
-            let Some(p) = text(f.path) else { continue };
-            // The crate whose root folder holds the file most closely (a
-            // test crate for `tests/support/x.rs`), else the package's first.
-            let Some(n) = self.crates.file_pkg[i] else {
-                continue;
-            };
-            let k = self
-                .crates
-                .crates
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.package == n)
-                .map(|(k, c)| {
-                    let root = text(repo.file(c.root).path).unwrap_or_default();
-                    let d = root.rfind('/').map_or("", |j| &root[..j]);
-                    let holds = d.is_empty() || p.starts_with(&format!("{d}/"));
-                    (k, if holds { d.len() + 1 } else { 0 })
-                })
-                .max_by_key(|&(k, depth)| (depth, std::cmp::Reverse(k)))
-                .map(|(k, _)| k);
-            let Some(k) = k else { continue };
-            let dir = match p.strip_suffix("/mod.rs") {
-                Some(d) => d.to_owned(),
-                None => p.strip_suffix(".rs").unwrap_or(p).to_owned(),
-            };
-            let m = self.new_module(repo, k, None, Some(i as FileIdx), dir, false);
-            self.detached_files += 1;
-            self.walk(repo, m);
         }
+    }
+
+    /// [`Tree::detach_rest`] for file `i`, without the walk: its module,
+    /// when it is a Rust file of a package with no module yet.
+    fn detach(&mut self, repo: &Repo, i: FileIdx) -> Option<ModId> {
+        let f = repo.file(i);
+        if f.lang != Lang::Rust || !self.file_mods[i as usize].is_empty() {
+            return None;
+        }
+        let p = text(f.path)?;
+        // The crate whose root folder holds the file most closely (a
+        // test crate for `tests/support/x.rs`), else the package's first.
+        let n = self.crates.file_pkg[i as usize]?;
+        let k = self
+            .crates
+            .crates
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.package == n)
+            .map(|(k, c)| {
+                let root = text(repo.file(c.root).path).unwrap_or_default();
+                let d = root.rfind('/').map_or("", |j| &root[..j]);
+                let holds = d.is_empty() || p.starts_with(&format!("{d}/"));
+                (k, if holds { d.len() + 1 } else { 0 })
+            })
+            .max_by_key(|&(k, depth)| (depth, std::cmp::Reverse(k)))
+            .map(|(k, _)| k)?;
+        let dir = match p.strip_suffix("/mod.rs") {
+            Some(d) => d.to_owned(),
+            None => p.strip_suffix(".rs").unwrap_or(p).to_owned(),
+        };
+        let m = self.new_module(repo, k, None, Some(i), dir, false);
+        self.detached_files += 1;
+        Some(m)
+    }
+
+    /// Whether crate `k` takes inferred modules: a library, or a binary at
+    /// `src/main.rs` of a package without one.
+    fn infers(&self, repo: &Repo, k: usize) -> bool {
+        let kind = self.crates.crates[k].kind;
+        let pkg = self.crates.crates[k].package;
+        let has_lib = self
+            .crates
+            .crates
+            .iter()
+            .any(|c| c.package == pkg && c.kind == CrateKind::Lib);
+        let infer = kind == CrateKind::Lib || (kind == CrateKind::Bin && !has_lib);
+        infer && (kind != CrateKind::Bin || self.crates.crates[k].root == self.main_of(repo, pkg))
+    }
+
+    /// The module path crate `k` ([`Tree::infers`]) would infer for its
+    /// package's file `i` from where it sits under the crate's folder.
+    fn infer_segs(&self, repo: &Repo, k: usize, i: FileIdx) -> Option<Vec<String>> {
+        let dir = &self.modules[self.crate_root[k] as usize].dir;
+        let p = text(repo.file(i).path)?;
+        let rel = if dir.is_empty() {
+            p
+        } else {
+            p.strip_prefix(dir.as_str())?.strip_prefix('/')?
+        };
+        if rel.starts_with("bin/") {
+            return None;
+        }
+        let stem = rel.strip_suffix(".rs")?;
+        let mut segs: Vec<String> = stem.split('/').map(str::to_owned).collect();
+        if segs.last().is_some_and(|s| s == "mod") {
+            segs.pop();
+        }
+        if segs.is_empty() || segs.iter().any(|s| !is_ident(s)) {
+            return None;
+        }
+        Some(segs)
     }
 
     /// `src/main.rs` of a package, or `u32::MAX`.
@@ -820,6 +833,309 @@ impl Tree {
         !r.failed && self.modules.len() == modules && r.visited == owned && r.impl_seen == impls
     }
 
+    /// [`Tree::inline`] without making a module: the deepest inline module
+    /// of `m`'s file at `prefix`.
+    fn find_inline(&self, m: ModId, prefix: &str) -> ModId {
+        if prefix.is_empty() {
+            return m;
+        }
+        let file = self.modules[m as usize].file;
+        let mut cur = m;
+        for seg in prefix.split("::") {
+            match self.modules[cur as usize].children.get(seg) {
+                Some(&c) if self.modules[c as usize].file == file => cur = c,
+                _ => return cur,
+            }
+        }
+        cur
+    }
+
+    /// The file of each `mod x;` of module `m` (or of its inline modules)
+    /// that [`Tree::walk`] would follow in `repo`: (owner module, name,
+    /// the file found, if any), in the file's order.
+    fn decl_targets(&self, repo: &Repo, m: ModId) -> Vec<(ModId, String, Option<FileIdx>)> {
+        let Some(f) = self.modules[m as usize].file else {
+            return Vec::new();
+        };
+        let fi = repo.file(f);
+        let mut out = Vec::new();
+        for (name, prefix) in mod_decls(fi) {
+            let owner = self.find_inline(m, &prefix);
+            if self.modules[owner as usize].file != Some(f) {
+                continue;
+            }
+            let base = join(&self.modules[owner as usize].dir, &name).unwrap_or_default();
+            let found = [format!("{base}.rs"), format!("{base}/mod.rs")]
+                .into_iter()
+                .filter_map(|p| RepoPath::from_bytes(p).ok())
+                .find_map(|p| repo.file_index(&p));
+            out.push((owner, name, found));
+        }
+        out
+    }
+
+    /// Take Rust file `o` of `old` out of the tree before the file list
+    /// changes (story #418), as [`Tree::build`] on `new` (without it)
+    /// would leave the rest: when each of its modules is a declared child
+    /// or a detached root, not inferred, with no other file's module under
+    /// it and no module inferred under the file, and no `x/mod.rs` takes
+    /// over the `mod x;` an `x.rs` leaves. The modules are unlinked and
+    /// left in the list with no file. False, with the tree left part-way,
+    /// otherwise.
+    pub(crate) fn remove_file(&mut self, old: &Repo, new: &Repo, o: FileIdx) -> bool {
+        if self.path_mods.contains_key(&o) {
+            return false;
+        }
+        let Some(p) = text(old.file(o).path) else {
+            return false;
+        };
+        if let Some(stem) = p.strip_suffix(".rs")
+            && !p.ends_with("/mod.rs")
+            && p != "mod.rs"
+            && RepoPath::from_bytes(format!("{stem}/mod.rs"))
+                .is_ok_and(|alt| new.file_index(&alt).is_some())
+        {
+            return false;
+        }
+        for m in std::mem::take(&mut self.file_mods[o as usize]) {
+            let md = &self.modules[m as usize];
+            if md.inferred || self.crate_root.contains(&m) {
+                return false;
+            }
+            // The module and the file's inline modules under it, and nothing
+            // else.
+            let mut sub = vec![m];
+            let mut i = 0;
+            while i < sub.len() {
+                let x = sub[i];
+                for &c in self.modules[x as usize].children.values() {
+                    if self.modules[c as usize].file != Some(o) {
+                        return false;
+                    }
+                    sub.push(c);
+                }
+                if self.modules[x as usize].shadow.is_some() {
+                    return false;
+                }
+                i += 1;
+            }
+            match self.modules[m as usize].parent {
+                Some(pm) => self.modules[pm as usize].children.retain(|_, c| *c != m),
+                None => self.detached_files -= 1,
+            }
+            for x in sub {
+                let md = &mut self.modules[x as usize];
+                md.file = None;
+                md.parent = None;
+                md.children.clear();
+                md.items.clear();
+                md.uses.clear();
+                md.globs.clear();
+                md.impl_only.clear();
+            }
+        }
+        true
+    }
+
+    /// Move every file index by `map` (story #418): files removed (taken
+    /// out by [`Tree::remove_file`] first) leave, files added come in with
+    /// no module.
+    pub(crate) fn moved(&mut self, new: &Repo, map: &FileMap) {
+        self.crates.moved(new, map);
+        for md in &mut self.modules {
+            md.file = md.file.and_then(|f| map.new_of(f));
+        }
+        let file_mods = std::mem::take(&mut self.file_mods);
+        self.file_mods = map.remap_vec(file_mods, Vec::new);
+        for t in &mut self.impl_types {
+            t.0 = map.new_of(t.0).unwrap_or(FileIdx::MAX);
+        }
+        let path_mods = std::mem::take(&mut self.path_mods);
+        self.path_mods = path_mods
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let v: Vec<FileIdx> = v.into_iter().filter_map(|f| map.new_of(f)).collect();
+                Some((map.new_of(k)?, v))
+            })
+            .collect();
+        self.impls.retain(|_, v| {
+            v.retain_mut(|r| match map.new_of(r.file) {
+                Some(n) => {
+                    r.file = n;
+                    true
+                }
+                None => false,
+            });
+            !v.is_empty()
+        });
+    }
+
+    /// [`Tree::patch_file`] after the file list changed (story #418), with
+    /// the file's old inputs `old_f` and its new index `f` in `new`; the
+    /// tree has been moved ([`Tree::moved`]). Its `mod x;` lines may differ
+    /// from before by lines that find no file, that find a file added in
+    /// this change (`added`, attached later by [`Tree::add_file`]), or
+    /// whose file was removed. False otherwise.
+    pub(crate) fn patch_moved(
+        &mut self,
+        old_f: &FileInput,
+        new: &Repo,
+        f: FileIdx,
+        added: &[FileIdx],
+    ) -> bool {
+        if mod_decls(old_f) != mod_decls(new.file(f)) {
+            let [m] = self.file_mods[f as usize][..] else {
+                return false;
+            };
+            // The `mod` lines as owner and name, before and after; the
+            // inline modules are the same or the replay below fails.
+            let fi = new.file(f);
+            let keyed = |input: &FileInput| -> Vec<(ModId, String)> {
+                let mut v: Vec<(ModId, String)> = mod_decls(input)
+                    .into_iter()
+                    .map(|(name, prefix)| (self.find_inline(m, &prefix), name))
+                    .filter(|(o, _)| self.modules[*o as usize].file == Some(f))
+                    .collect();
+                v.sort();
+                v.dedup();
+                v
+            };
+            let (before, after) = (keyed(old_f), keyed(fi));
+            let targets = self.decl_targets(new, m);
+            for (o, name) in &after {
+                if before.contains(&(*o, name.clone()))
+                    || self.modules[*o as usize].children.contains_key(name)
+                {
+                    continue;
+                }
+                let found = targets
+                    .iter()
+                    .find(|(x, n, _)| x == o && n == name)
+                    .and_then(|t| t.2);
+                if found.is_some_and(|t| added.binary_search(&t).is_err()) {
+                    return false;
+                }
+            }
+            for (o, name) in &before {
+                if after.contains(&(*o, name.clone())) {
+                    continue;
+                }
+                if let Some(&c) = self.modules[*o as usize].children.get(name)
+                    && self.modules[c as usize].file != Some(f)
+                {
+                    return false;
+                }
+            }
+        }
+        for m in self.file_mods[f as usize].clone() {
+            if !self.reattach(new, m, f) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Put Rust file `f`, added to `new`, in the tree (story #418), as
+    /// [`Tree::build`] on `new` would: a child of the one module whose
+    /// `mod x;` finds it (not an inferred one), with no child of that name
+    /// yet; or, when no module declares it, a module of its own (detached)
+    /// when no rule infers it, or none outside a package. Its own `mod`
+    /// lines must find no file. False, with the tree left part-way,
+    /// otherwise.
+    pub(crate) fn add_file(&mut self, new: &Repo, f: FileIdx) -> bool {
+        let Some(p) = text(new.file(f).path) else {
+            return false;
+        };
+        let base = p
+            .strip_suffix("/mod.rs")
+            .or_else(|| p.strip_suffix(".rs"))
+            .unwrap_or(p);
+        let (pdir, name) = base.rsplit_once('/').unwrap_or(("", base));
+        let mut owners: Vec<(ModId, String)> = Vec::new();
+        if is_ident(name) && base != p {
+            // A `mod x;` finds `<owner folder>/x.rs` or `x/mod.rs`: only
+            // modules with that folder can own it.
+            let at: Vec<ModId> = (0..self.modules.len() as ModId)
+                .filter(|&m| {
+                    let md = &self.modules[m as usize];
+                    md.file.is_some() && md.dir == pdir
+                })
+                .collect();
+            let mut files: Vec<FileIdx> = at
+                .iter()
+                .filter_map(|&m| self.modules[m as usize].file)
+                .collect();
+            files.sort_unstable();
+            files.dedup();
+            for g in files {
+                for fm in self.file_mods[g as usize].clone() {
+                    for (o, n, found) in self.decl_targets(new, fm) {
+                        if found == Some(f) && n == name && at.contains(&o) {
+                            owners.push((o, n));
+                        }
+                    }
+                }
+            }
+        }
+        owners.sort();
+        owners.dedup();
+        let m = match owners[..] {
+            [] => {
+                if self.crates.file_pkg[f as usize].is_none() {
+                    return true;
+                }
+                let pkg = self.crates.file_pkg[f as usize];
+                let inferable = (0..self.crates.crates.len()).any(|k| {
+                    Some(self.crates.crates[k].package) == pkg
+                        && self.infers(new, k)
+                        && self.infer_segs(new, k, f).is_some()
+                });
+                if inferable {
+                    return false;
+                }
+                match self.detach(new, f) {
+                    Some(m) => m,
+                    None => return false,
+                }
+            }
+            [(o, ref n)] => {
+                let od = &self.modules[o as usize];
+                if od.inferred || od.children.contains_key(n) {
+                    return false;
+                }
+                // In a detached tree, a rule that infers the file comes
+                // first.
+                let mut root = o;
+                while let Some(up) = self.modules[root as usize].parent {
+                    root = up;
+                }
+                if !self.crate_root.contains(&root) {
+                    let k = self.modules[o as usize].krate;
+                    let pkg = self.crates.crates[k].package;
+                    if self.crates.file_pkg[f as usize] == Some(pkg)
+                        && (0..self.crates.crates.len()).any(|k| {
+                            self.crates.crates[k].package == pkg
+                                && self.infers(new, k)
+                                && self.infer_segs(new, k, f).is_some()
+                        })
+                    {
+                        return false;
+                    }
+                }
+                let krate = self.modules[o as usize].krate;
+                let d = join(&self.modules[o as usize].dir, n).unwrap_or_default();
+                let c = self.new_module(new, krate, Some(o), Some(f), d, false);
+                self.modules[o as usize].children.insert(n.clone(), c);
+                c
+            }
+            _ => return false,
+        };
+        // Its own `mod` lines find nothing, so the walk would add nothing.
+        self.decl_targets(new, m).iter().all(|(o, n, found)| {
+            found.is_none() || self.modules[*o as usize].children.contains_key(n)
+        })
+    }
+
     /// The impls index after the Rust files `files` changed from their
     /// inputs in `old` to those in `new`, as [`Tree::index_impls`] on `new`
     /// would leave it.
@@ -838,6 +1154,127 @@ impl Tree {
         for &fi in files {
             self.index_file_impls(new, fi);
         }
+    }
+
+    /// [`Tree::patch_impls`] after the file list changed (story #418), the
+    /// tree moved: `changed` are new indexes of files in both, with their
+    /// old inputs in `old` at `map`'s old indexes; `map`'s added files come
+    /// in. Removed files left in [`Tree::moved`].
+    pub(crate) fn patch_impls_moved(
+        &mut self,
+        old: &Repo,
+        new: &Repo,
+        map: &FileMap,
+        changed: &[FileIdx],
+    ) {
+        for &fi in changed {
+            let Some(o) = map.old_of(fi) else { continue };
+            for s in old.file(o).symbols {
+                let Some(key) = impl_key(s) else { continue };
+                if let Some(v) = self.impls.get_mut(&key) {
+                    v.retain(|x| x.file != fi);
+                    if v.is_empty() {
+                        self.impls.remove(&key);
+                    }
+                }
+            }
+        }
+        for fi in changed.iter().copied().chain(map.added()) {
+            self.index_file_impls(new, fi);
+        }
+    }
+
+    /// Whether `other` holds the same tree up to module numbering: a patch
+    /// across a change of the file list (story #418) appends the modules it
+    /// makes and leaves those it takes out unlinked, so the numbers differ
+    /// from a fresh build while every lookup gives the same answer. Modules
+    /// are matched from the crate roots and each file's modules along
+    /// parents, children and shadows, one to one; matched modules must
+    /// agree in everything else, impl-only types compared by content.
+    pub(crate) fn same(&self, other: &Tree) -> bool {
+        if self.crates != other.crates
+            || self.crate_root.len() != other.crate_root.len()
+            || self.file_mods.len() != other.file_mods.len()
+            || self.impls != other.impls
+            || self.inferred_files != other.inferred_files
+            || self.detached_files != other.detached_files
+            || self.path_mods != other.path_mods
+        {
+            return false;
+        }
+        let mut fwd: HashMap<ModId, ModId> = HashMap::new();
+        let mut back: HashMap<ModId, ModId> = HashMap::new();
+        let mut queue: Vec<(ModId, ModId)> = Vec::new();
+        let mut pair = |a: ModId, b: ModId, q: &mut Vec<(ModId, ModId)>| -> bool {
+            match fwd.get(&a) {
+                Some(&x) => x == b,
+                None => {
+                    if back.insert(b, a).is_some() {
+                        return false;
+                    }
+                    fwd.insert(a, b);
+                    q.push((a, b));
+                    true
+                }
+            }
+        };
+        for (&a, &b) in self.crate_root.iter().zip(&other.crate_root) {
+            if !pair(a, b, &mut queue) {
+                return false;
+            }
+        }
+        for (va, vb) in self.file_mods.iter().zip(&other.file_mods) {
+            if va.len() != vb.len() {
+                return false;
+            }
+            for (&a, &b) in va.iter().zip(vb) {
+                if !pair(a, b, &mut queue) {
+                    return false;
+                }
+            }
+        }
+        while let Some((a, b)) = queue.pop() {
+            let (x, y) = (&self.modules[a as usize], &other.modules[b as usize]);
+            if x.krate != y.krate
+                || x.file != y.file
+                || x.dir != y.dir
+                || x.items != y.items
+                || x.uses != y.uses
+                || x.globs != y.globs
+                || x.inferred != y.inferred
+                || x.children.len() != y.children.len()
+                || x.impl_only.len() != y.impl_only.len()
+            {
+                return false;
+            }
+            let linked = match (x.parent, y.parent) {
+                (None, None) => true,
+                (Some(p), Some(q)) => pair(p, q, &mut queue),
+                _ => false,
+            } && match (x.shadow, y.shadow) {
+                (None, None) => true,
+                (Some(p), Some(q)) => pair(p, q, &mut queue),
+                _ => false,
+            };
+            if !linked {
+                return false;
+            }
+            for (name, &c) in &x.children {
+                match y.children.get(name) {
+                    Some(&d) if pair(c, d, &mut queue) => {}
+                    _ => return false,
+                }
+            }
+            for (ty, &k) in &x.impl_only {
+                let same = y.impl_only.get(ty).is_some_and(|&l| {
+                    self.impl_types.get(k as usize) == other.impl_types.get(l as usize)
+                });
+                if !same {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     /// The module code of file `f` at `scope` (or `line`) belongs to, in

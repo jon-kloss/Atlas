@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use atlas_core::{Confidence, Lang, Reference};
 
-use super::input::{FileIdx, FileInput, Repo, SymRef};
+use super::input::{FileIdx, FileInput, FileMap, Repo, SymRef};
 
 /// What a reference or binding points at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -190,6 +190,22 @@ pub trait LangState: Send + Sync + Any {
     /// `new` ([`LangState::same`]). By default false.
     fn update(&mut self, old: &Repo, new: &Repo, changed: &[FileIdx]) -> bool {
         let _ = (old, new, changed);
+        false
+    }
+
+    /// [`LangState::update`] across a change of the file list (story
+    /// #418): `map` says which files of `old` were removed, which of `new`
+    /// were added, and where every other file moved (its index changes by
+    /// the files added and removed before it; its path, language, unit and
+    /// flags do not). Of the files in both, those at `changed` (new
+    /// indexes, sorted, no repeats) changed their inputs, the rest did not.
+    /// Every state holds something per file, so this is called whatever
+    /// the languages involved. Returns false when the state cannot be
+    /// updated exactly, and is then left in any state: the caller prepares
+    /// it again. When true, the state must answer as one prepared from
+    /// `new` ([`LangState::same`]). By default false.
+    fn update_files(&mut self, old: &Repo, new: &Repo, map: &FileMap, changed: &[FileIdx]) -> bool {
+        let _ = (old, new, map, changed);
         false
     }
 
@@ -412,6 +428,37 @@ impl StateSet {
             if !langs.iter().any(|&l| state.reads(l)) {
                 out.kept += 1;
             } else if state.update(old, new, changed) {
+                out.updated += 1;
+            } else {
+                s.state = registry.resolvers[s.resolver].state(new);
+                out.rebuilt += 1;
+            }
+        }
+        out
+    }
+
+    /// [`StateSet::update`] across a change of the file list (see
+    /// [`LangState::update_files`]). With no file added or removed, the
+    /// same as [`StateSet::update`]. Otherwise every state is updated or
+    /// prepared again: none is kept as it is, since each holds something
+    /// per file.
+    pub fn update_files(
+        &mut self,
+        registry: &Registry,
+        old: &Repo,
+        new: &Repo,
+        map: &FileMap,
+        changed: &[FileIdx],
+    ) -> StateUpdate {
+        if map.is_identity() {
+            return self.update(registry, old, new, changed);
+        }
+        let mut out = StateUpdate::default();
+        for s in &mut self.slots {
+            let Some(state) = &mut s.state else {
+                continue;
+            };
+            if state.update_files(old, new, map, changed) {
                 out.updated += 1;
             } else {
                 s.state = registry.resolvers[s.resolver].state(new);

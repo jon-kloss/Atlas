@@ -44,7 +44,7 @@ use atlas_core::{Confidence, EdgeKind, FileRefs, NodeId, RefKind};
 
 pub use edges::{EdgeOut, FileEdges, SiteOut};
 pub use fallback::{CANDIDATE_CAP, compatible};
-pub use input::{FileIdx, FileInput, Repo, SymRef, SymbolIn, UnitIn};
+pub use input::{FileIdx, FileInput, FileMap, Repo, SymRef, SymbolIn, UnitIn};
 pub use receiver::{ReceiverHooks, TypeGraph, resolve_chain, resolve_receiver};
 pub use resolver::{
     Binding, Bindings, LangResolver, LangState, Owned, Prepared, PreparedSet, Registry, Resolution,

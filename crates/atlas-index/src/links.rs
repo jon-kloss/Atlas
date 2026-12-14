@@ -296,6 +296,10 @@ pub(crate) struct Held {
     /// The parse has symbols the store does not (the store is older than
     /// the extractor): no references.
     pub(crate) unmatched: bool,
+    /// A filter of the words of the imports (story #418), made on first use
+    /// from `refs`, which never change once held: see
+    /// [`crate::links_update`]'s path scan.
+    pub(crate) words: std::sync::OnceLock<[u64; 4]>,
 }
 
 /// The parse cache entry key of a file, with references.
@@ -869,6 +873,7 @@ fn run(
                                 resolve: true,
                                 stale: false,
                                 unmatched: false,
+                                words: Default::default(),
                             },
                             Some(hit),
                         ),
