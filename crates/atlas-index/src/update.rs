@@ -824,7 +824,7 @@ impl Updater {
                     words.add(id, &fp, &sa.ids);
                     let mut rows = Vec::with_capacity(fp.symbols.len());
                     symbol_rows(&row, &fp, &sa.ids, &mut rows);
-                    parse_metrics(id, &fp, len, &mut metrics);
+                    parse_metrics(id, &fp, &sa.ids, len, &mut metrics);
                     let mut a = old.clone();
                     let mut b = rows.clone();
                     a.sort_by_key(|r| r.id);

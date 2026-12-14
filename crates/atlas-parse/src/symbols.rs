@@ -47,6 +47,10 @@ pub struct Symbol {
     pub doc: Option<Span>,
     pub exported: bool,
     pub test: bool,
+    /// Cyclomatic complexity of a function or method: 1 plus its decision
+    /// points (see [`crate::complexity`]). 0 for any other symbol, and for
+    /// every symbol of a language that is not measured.
+    pub complexity: u32,
     /// Position among the symbols of this file with the same `qualified`
     /// and `kind`, in source order (two `cfg` variants of one function get 0 and 1).
     pub ordinal: u16,
@@ -77,6 +81,10 @@ pub struct FileParse {
     /// written, never expanded (SDD 21), in Rust. Counted with references
     /// only.
     pub macro_invocations: u32,
+    /// Cyclomatic complexity of the whole file: its functions' complexities
+    /// plus the decision points outside any function. `None` for a language
+    /// that is not measured and for a file that did not parse.
+    pub complexity: Option<u32>,
     /// The words of the full-text index, by symbol. Empty unless
     /// [`crate::ThreadCtx::text`] was on. Not part of the cache encoding:
     /// a decoded parse has none.
