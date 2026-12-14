@@ -52,8 +52,15 @@ export function BlastRadius() {
     void api.clearHighlight().catch((e: unknown) => console.warn("atlas: could not clear the highlight", e));
   };
 
-  // Clear what the tool lit when the panel closes.
-  useEffect(() => release, []);
+  // Clear what the tool lit when the panel closes, and drop any answer
+  // still on its way, so it cannot light the map after the panel is gone.
+  useEffect(
+    () => () => {
+      asked.current += 1;
+      release();
+    },
+    [],
+  );
 
   const selectedId = selection?.id ?? null;
   const selectionRef = useRef(selection);
@@ -67,7 +74,9 @@ export function BlastRadius() {
       release();
       return;
     }
-    setAnswer((a) => ({ status: "loading", frame: a.status === "ok" ? a.frame : null }));
+    // The last answer stays on screen (marked busy) only for the same node:
+    // another node's dependants must never show as this one's.
+    setAnswer((a) => ({ status: "loading", frame: a.status === "ok" && a.node.id === node.id ? a.frame : null }));
     api.getBlastRadius(node.id, depth, possible).then(
       (frame) => {
         if (n !== asked.current) return;
@@ -207,6 +216,11 @@ function BlastAnswer({ answer }: { answer: Answer }) {
           {frame.rows.length > MAX_LISTED || files > frame.rows.length ? (
             <p className="quiet tool-note">
               {text.tools.shown(number.format(Math.min(MAX_LISTED, frame.rows.length)), number.format(files))}
+            </p>
+          ) : null}
+          {files > frame.rows.length ? (
+            <p className="quiet tool-note" data-testid="blast-partial">
+              {text.tools.partlyLit(number.format(frame.rows.length))}
             </p>
           ) : null}
         </>

@@ -388,6 +388,8 @@ export const tools = {
   flyTo: (path: string): string => `Fly to ${path}`,
   /** Under a cut list: "Showing 200 of 4,180 files." */
   shown: (shown: string, total: string): string => `Showing ${shown} of ${total} files.`,
+  /** Rust sends at most 100,000 rows: only those are lit. */
+  partlyLit: (n: string): string => `Only the first ${n} files are lit on the map.`,
   /** The legend's label for what the tool lit. */
   label: (name: string, depth: number): string => `Blast radius: ${name}, depth ${depth}`,
   /** Level 1 (decision 0039): the search box's command, once it exists (story 05). */

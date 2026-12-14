@@ -146,3 +146,35 @@ test("a failed query says so", async () => {
   const panel = openTools();
   expect((await within(panel).findByRole("alert")).textContent).toBe("Open a repository to use the tools.");
 });
+
+test("an answer that arrives after the panel closed lights nothing", async () => {
+  let answer: (f: Awaited<ReturnType<typeof api.getBlastRadius>>) => void = () => {};
+  const real = api.getBlastRadius.bind(api);
+  const frame = await real(main.id, 2, false);
+  vi.spyOn(api, "getBlastRadius").mockImplementation(() => new Promise((r) => (answer = r)));
+  const light = vi.spyOn(api, "setHighlight");
+  await select(main.id);
+  openTools();
+  await waitFor(() => expect(api.getBlastRadius).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  await act(async () => answer(frame));
+  expect(light).not.toHaveBeenCalled();
+});
+
+test("while a new selection loads, the old node's answer is not shown; a cut answer says so", async () => {
+  await select(main.id);
+  const panel = openTools();
+  await waitFor(() => expect(summary()).toMatch(/^1 file/));
+  const real = api.getBlastRadius.bind(api);
+  const frame = await real(main.id, 2, false);
+  vi.spyOn(api, "getBlastRadius").mockImplementation(() => new Promise(() => {}));
+  await select(lib.id);
+  await waitFor(() => expect(within(panel).queryByTestId("blast-answer")).toBeNull());
+  expect(within(panel).getByText("Following the connections…")).toBeTruthy();
+  // As Rust does past 100,000 rows: the total is larger than the rows sent.
+  vi.mocked(api.getBlastRadius).mockResolvedValue({ ...frame, meta: { ...frame.meta, total: 5 } });
+  await select(main.id);
+  expect((await within(panel).findByTestId("blast-partial")).textContent).toBe(
+    "Only the first 1 files are lit on the map.",
+  );
+});
