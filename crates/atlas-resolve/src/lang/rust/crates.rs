@@ -538,9 +538,13 @@ impl Crates {
     /// Move every file index by `map` (story #418), with the Rust files
     /// `added` (new indexes) put in their packages. The roots must all be
     /// kept ([`Crates::may_root`]).
-    pub(crate) fn moved(&mut self, new: &Repo, map: &FileMap) {
+    /// False, with nothing moved, when a crate root is gone.
+    pub(crate) fn moved(&mut self, new: &Repo, map: &FileMap) -> bool {
+        if self.crates.iter().any(|k| map.new_of(k.root).is_none()) {
+            return false;
+        }
         for k in &mut self.crates {
-            k.root = map.new_of(k.root).expect("crate roots are kept");
+            k.root = map.new_of(k.root).expect("checked above");
         }
         let file_pkg = std::mem::take(&mut self.file_pkg);
         self.file_pkg = map.remap_vec(file_pkg, || None);
@@ -566,6 +570,7 @@ impl Crates {
                 v.insert(at, a);
             }
         }
+        true
     }
 }
 

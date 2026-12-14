@@ -100,6 +100,8 @@ pub(crate) struct Tree {
     /// #418): no index reaches them, and the Rust state is built again once
     /// they pass [`Tree::too_many_dead`]. Not compared by [`Tree::same`].
     pub dead_modules: usize,
+    /// Impl-only types of those modules, left in `impl_types` the same way.
+    pub dead_impls: usize,
 }
 
 /// What a replay of [`Tree::attach`] saw ([`Tree::patch_file`]).
@@ -928,6 +930,10 @@ impl Tree {
                 None => self.detached_files -= 1,
             }
             self.dead_modules += sub.len();
+            self.dead_impls += sub
+                .iter()
+                .map(|&x| self.modules[x as usize].impl_only.len())
+                .sum::<usize>();
             for x in sub {
                 let md = &mut self.modules[x as usize];
                 md.file = None;
@@ -942,18 +948,23 @@ impl Tree {
         true
     }
 
-    /// Whether unlinked modules are a quarter of the list or more (and over
+    /// Whether unlinked modules (or their impl-only types) are a quarter of
+    /// their list or more (and over
     /// a few thousand): a long session then builds the Rust state again
     /// rather than let them grow.
     pub(crate) fn too_many_dead(&self) -> bool {
         self.dead_modules * 4 > self.modules.len() + 4_096
+            || self.dead_impls * 4 > self.impl_types.len() + 4_096
     }
 
     /// Move every file index by `map` (story #418): files removed (taken
     /// out by [`Tree::remove_file`] first) leave, files added come in with
     /// no module.
-    pub(crate) fn moved(&mut self, new: &Repo, map: &FileMap) {
-        self.crates.moved(new, map);
+    /// False, with the tree left part-way, when a crate root is gone.
+    pub(crate) fn moved(&mut self, new: &Repo, map: &FileMap) -> bool {
+        if !self.crates.moved(new, map) {
+            return false;
+        }
         for md in &mut self.modules {
             md.file = md.file.and_then(|f| map.new_of(f));
         }
@@ -980,6 +991,7 @@ impl Tree {
             });
             !v.is_empty()
         });
+        true
     }
 
     /// [`Tree::patch_file`] after the file list changed (story #418), with

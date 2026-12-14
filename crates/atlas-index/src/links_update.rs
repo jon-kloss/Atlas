@@ -430,8 +430,6 @@ fn declaring_candidates(path: &RepoPath, out: &mut Vec<RepoPath>) {
     }
 }
 
-/// Identifier-like segments of an import's module text (`crate::a::b`,
-/// `a.b`, `./a/b`).
 /// The two bits of a word in an import filter ([`import_words`]): FNV-1a,
 /// fixed, so the filter does not depend on the process.
 fn word_bits(w: &str) -> [u8; 2] {
@@ -472,6 +470,8 @@ fn import_words(h: &Held) -> &[u64; 4] {
     })
 }
 
+/// Identifier-like segments of an import's module text (`crate::a::b`,
+/// `a.b`, `./a/b`).
 fn module_segments(module: &str) -> impl Iterator<Item = &str> {
     module
         .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == '$'))
@@ -1161,6 +1161,16 @@ impl LinkState {
                 self.by_id.insert(f.id, i);
             }
             debug_assert_eq!(self.by_id.len(), self.files.len());
+            // Past what a patch takes, drop the state now rather than hold
+            // the removed files' inputs until the next resolve.
+            let reshaped = self
+                .reshape
+                .as_ref()
+                .map_or(0, |r| r.removed.len() + r.added.len());
+            if self.kept.is_some() && dirty.len() + reshaped > PATCH_FILES {
+                self.drop_kept();
+                dirty.clear();
+            }
             self.dirty = dirty
                 .into_iter()
                 .map(|(id, h)| (self.by_id[&id], h))

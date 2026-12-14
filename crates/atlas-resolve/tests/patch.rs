@@ -921,4 +921,16 @@ fn rust_file_list_changes_patch_or_rebuild_like_a_fresh_build() {
         ),
         [true, true, true, true, true]
     );
+    // A target path naming a file of another language (review of #421):
+    // deleting it changes the crates, so the Rust state is built again
+    // (it panicked before).
+    let odd = "[package]\nname = \"w\"\nedition = \"2021\"\nbuild = \"gen.py\"\n";
+    let with_gen = [
+        ("Cargo.toml", odd),
+        ("src/lib.rs", lib),
+        ("src/a.rs", a),
+        ("gen.py", "x = 1\n"),
+    ];
+    let without = [("Cargo.toml", odd), ("src/lib.rs", lib), ("src/a.rs", a)];
+    assert!(!scenario("odd-target-removed", &with_gen, &without));
 }

@@ -382,8 +382,10 @@ impl LangState for RustState {
         let may_root = |r: &Repo, f: FileIdx| {
             crates::text(r.file(f).path).is_none_or(|p| self.tree.crates.may_root(p))
         };
-        if removed.iter().any(|&o| may_root(old, o))
-            || added.iter().any(|&a| may_root(new, a))
+        // Every file that comes or goes, whatever its language: a target
+        // path may name any file (`build = "build.rs.in"`).
+        if map.removed().any(|o| may_root(old, o))
+            || map.added().any(|a| may_root(new, a))
             || self.tree.too_many_dead()
         {
             return false;
@@ -393,7 +395,9 @@ impl LangState for RustState {
                 return false;
             }
         }
-        self.tree.moved(new, map);
+        if !self.tree.moved(new, map) {
+            return false;
+        }
         let mut changed_rust = Vec::new();
         for &f in changed {
             let Some(o) = map.old_of(f) else { continue };
