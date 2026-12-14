@@ -220,6 +220,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("cache");
         let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
         let idx = dir.path().join("index.scip");
         request(Some(a.clone()), Some(idx.clone()));
         // Another repository leaves it.

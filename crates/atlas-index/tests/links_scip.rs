@@ -358,13 +358,21 @@ mod session_with_scip {
         s.with_store(|st| st.meta("scip_blake3").unwrap()).unwrap()
     }
 
-    /// The edges `atlas index --links --scip` stores for fixture `name`.
-    fn cli_edges(dir: &Path, name: &str) -> Vec<(String, String, EdgeKind, Confidence)> {
+    /// The edges `atlas index --links --scip` stores for fixture `name`,
+    /// and the store's dump without measures (the session does not
+    /// measure; the app measures afterwards).
+    fn cli_edges(dir: &Path, name: &str) -> (Vec<(String, String, EdgeKind, Confidence)>, String) {
         let (_, mut store) = indexed(&dir.join("cli"), name, 2);
-        links(&mut store, 2, Some(&fixture(name).join("index.scip"))).unwrap();
+        let opts = LinkOptions {
+            threads: 2,
+            measure: false,
+            scip: Some(fixture(name).join("index.scip")),
+            ..LinkOptions::new()
+        };
+        index_links(&opts, &mut store, &|_| {}, &AtomicBool::new(false)).unwrap();
         let mut e = edges(&store);
         e.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
-        e
+        (e, dump_string(&store).unwrap())
     }
 
     #[test]
@@ -377,7 +385,11 @@ mod session_with_scip {
             let s = open(&options(&root, &dir.path().join("cache"), Some(index)));
             let got = session_edges(&s);
             assert!(got.iter().any(|e| e.3 == Confidence::Exact), "{name}");
-            assert_eq!(got, cli_edges(dir.path(), name), "{name}");
+            let (want, want_dump) = cli_edges(dir.path(), name);
+            assert_eq!(got, want, "{name}");
+            // The whole store, sites and names included.
+            let dump = s.with_store(|st| dump_string(st).unwrap()).unwrap();
+            assert_eq!(dump, want_dump, "{name}: dumps differ");
             let r = report(&s);
             let sum = r.summary.clone().expect("summary");
             assert!(sum.used >= 2 && sum.stale == 0, "{name}: {r:?}");
@@ -543,6 +555,72 @@ mod session_with_scip {
         assert!(!session_edges(&s).iter().any(|e| e.3 == Confidence::Exact));
         assert!(report(&s).dropped);
         assert_eq!(meta(&s), None);
+        s.shutdown();
+    }
+
+    /// Every update's resolves are compared with a fresh build while a
+    /// SCIP plan is held (`link_check`): saves of a covered file, of a file
+    /// the index does not cover and of a referrer of a covered file.
+    #[test]
+    fn link_checked_saves_pass_with_a_plan_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("rust");
+        copy_tree(&fixture("rust"), &root);
+        std::fs::write(
+            root.join("src/extra.rs"),
+            "use crate::shape::Shape;\n\npub fn extra(s: &dyn Shape) -> f64 {\n    s.area()\n}\n",
+        )
+        .unwrap();
+        let lib = root.join("src/lib.rs");
+        let text = std::fs::read_to_string(&lib).unwrap();
+        std::fs::write(&lib, format!("{text}pub mod extra;\n")).unwrap();
+        let mut opts = options(
+            &root,
+            &dir.path().join("cache"),
+            Some(fixture("rust").join("index.scip")),
+        );
+        opts.link_check = true;
+        let mut s = open(&opts);
+        assert!(report(&s).summary.unwrap().used >= 2);
+        let save = |s: &mut IndexSession, path: &str, text: String| {
+            std::fs::write(root.join(path), text).unwrap();
+            s.apply_batch(atlas_walk::ChangeBatch {
+                changed: vec![atlas_core::RepoPath::from_bytes(path.as_bytes().to_vec()).unwrap()],
+                ..Default::default()
+            })
+            .unwrap();
+            s.wait_for_links();
+        };
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        // Uncovered file, body only.
+        save(&mut s, "src/extra.rs", read("src/extra.rs") + "// x\n");
+        // Covered file that util.rs refers to: `Shape` renamed, so util.rs
+        // is re-resolved as a referrer with its own document kept.
+        save(
+            &mut s,
+            "src/shape.rs",
+            read("src/shape.rs")
+                .replace("trait Shape", "trait Form")
+                .replace("impl Shape", "impl Form"),
+        );
+        assert!(
+            s.last_link_stats().resolved.len() > 1,
+            "a referrer was re-resolved: {:?}",
+            s.last_link_stats()
+        );
+        // Covered referrer itself.
+        save(&mut s, "src/util.rs", read("src/util.rs") + "// y\n");
+        let r = report(&s);
+        assert_eq!(r.replaced, 2, "{r:?}");
+        assert!(r.refused.is_none(), "{r:?}");
+        let exact: Vec<_> = session_edges(&s)
+            .into_iter()
+            .filter(|e| e.3 == Confidence::Exact)
+            .collect();
+        assert!(
+            exact.iter().all(|e| e.0.starts_with("src/lib.rs")),
+            "only lib.rs keeps its document: {exact:?}"
+        );
         s.shutdown();
     }
 

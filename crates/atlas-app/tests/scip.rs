@@ -95,6 +95,23 @@ fn a_scip_index_is_remembered_imported_and_reported() {
     let s = open_and_wait(&root, &cache, &[ScipPhase::Used]).expect("a status");
     assert!(s.used >= 2, "{s:?}");
 
+    // The remembered file goes away: the next open says so in the status
+    // and the connections are the resolver's; the open does not fail.
+    let copy = tmp.path().join("copy.scip");
+    std::fs::copy(&index, &copy).unwrap();
+    scip::request(None, Some(scip::check_file(&copy).unwrap()));
+    open_and_wait(&root, &cache, &[ScipPhase::Used]).expect("a status");
+    std::fs::remove_file(&copy).unwrap();
+    let s = open_and_wait(&root, &cache, &[ScipPhase::Refused]).expect("a status");
+    assert!(
+        s.reason.as_deref().unwrap().contains("cannot read"),
+        "{s:?}"
+    );
+    // Changed into something that is not an index: refused the same way.
+    std::fs::write(&copy, b"not an index").unwrap();
+    let s = open_and_wait(&root, &cache, &[ScipPhase::Refused]).expect("a status");
+    assert!(s.reason.is_some(), "{s:?}");
+
     // Another repository's index: refused with the reason, nothing used.
     let other = scip::check_file(
         &fixture()
