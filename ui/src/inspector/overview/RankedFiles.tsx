@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type NodeListFrame } from "../../api/client.ts";
 import { goToNode } from "../../regions/status/goto.ts";
 import { visibleWindow } from "../../regions/status/status.ts";
-import { useChangedFiles, useLens } from "../../state/selectors.ts";
+import { useChangedFiles, useLens, useLinks } from "../../state/selectors.ts";
 import { inspectorStrings as t } from "../../strings.ts";
 import { createLatest, formatCount, middleEllipsis, rankedRowsOf, type RankedRow } from "../overview.ts";
 
@@ -53,6 +53,7 @@ function Row({ row, unit, style }: { row: RankedRow; unit: string; style?: React
 export function RankedFiles({ container, limit, title }: Props) {
   const lens = useLens();
   const changed = useChangedFiles();
+  const links = useLinks();
   const [state, setState] = useState<{ key: string; frame: NodeListFrame } | null>(null);
   const [failed, setFailed] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
@@ -91,6 +92,11 @@ export function RankedFiles({ container, limit, title }: Props) {
   return (
     <section className="overview-ranked" aria-label={t.rankedLabel(t.lensName[lens])} aria-busy={shown == null && !failed}>
       <h3>{title(formatCount(total))}</h3>
+      {lens !== "size" && !links.measuresCurrent && (
+        <p className="quiet" data-testid="ranked-not-measured">
+          {t.rankedNotMeasured}
+        </p>
+      )}
       {failed && <p className="quiet">{t.rankedFailed}</p>}
       {shown != null && rows.length === 0 && <p className="quiet">{t.rankedNone}</p>}
       {shown == null && !failed && <p className="quiet">{t.loading}</p>}

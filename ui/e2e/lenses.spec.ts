@@ -126,7 +126,7 @@ test("while connections are followed after a change, a graph lens says its value
   await open("links");
   await page.evaluate(`(async () => { await import("/e2eApi.js"); await window.__atlasApi.setLens("cycles"); })()`);
   await expect(legend(page).getByTestId("legend-connections")).toHaveText(
-    "Updating: these values are from before the last change.",
+    "Waiting for the connections to be measured: values may be missing or from before the last change.",
   );
   await page.evaluate(`(async () => { await window.__atlasApi.setLens("size"); })()`);
   await expect(legend(page).getByText("Height shows lines of code.")).toBeVisible();

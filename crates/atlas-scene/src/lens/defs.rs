@@ -179,7 +179,7 @@ pub const FINDING: [u8; 3] = [0xD5, 0x5E, 0x00];
 pub const WEAK_FINDING: [u8; 3] = [0xEA, 0xAE, 0x7F];
 
 /// Cycles: not in a cycle, in one.
-pub const CYCLE_CLASSES: [ClassDef; 2] = [
+pub static CYCLE_CLASSES: [ClassDef; 2] = [
     ClassDef {
         name: "Not in a cycle",
         colour: ClassColour::Quiet,
@@ -192,7 +192,7 @@ pub const CYCLE_CLASSES: [ClassDef; 2] = [
 
 /// Unused: in use, possibly unused (only uncertain connections reach it),
 /// unused.
-pub const UNUSED_CLASSES: [ClassDef; 3] = [
+pub static UNUSED_CLASSES: [ClassDef; 3] = [
     ClassDef {
         name: "In use",
         colour: ClassColour::Quiet,

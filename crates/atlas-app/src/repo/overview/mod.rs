@@ -174,9 +174,17 @@ fn file_overview(g: &Graph, ix: Ix) -> FileOverview {
         })
         .into_iter()
         .collect();
-    // The graph lenses, once the connections are measured (reach is
-    // written for every parsed file then).
-    if g.metric(atlas_core::MetricKey::Reach, ix).is_some() {
+    // The graph lenses, once the connections are measured: reach is
+    // written for every parsed file then, fan-in and fan-out also for a
+    // file too large to parse.
+    let measured = [
+        atlas_core::MetricKey::Reach,
+        atlas_core::MetricKey::FanIn,
+        atlas_core::MetricKey::FanOut,
+    ]
+    .into_iter()
+    .any(|k| g.metric(k, ix).is_some());
+    if measured {
         for lens in crate::repo::lenses::LENSES {
             let def = crate::repo::scene_lens(lens).def();
             if !def.uses_connections {

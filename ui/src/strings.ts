@@ -231,6 +231,7 @@ export const inspectorStrings = {
   rankedNone: "No files here.",
   rankedFailed: "Could not load the files.",
   rankedPartial: (shown: string, total: string) => `Showing the first ${shown} of ${total}`,
+  rankedNotMeasured: "The connections are not measured yet: values may be 0 or out of date.",
   fileLink: (name: string) => `Select file ${name}`,
   parentLink: (name: string) => `Select ${name}`,
 } as const;
@@ -343,7 +344,7 @@ export const legend = {
   /** Notes for a lens whose values come from the connections (#444). */
   connectionsOff: "Needs the connections between files, which are not available yet: every file shows 0.",
   connectionsResolving: "The connections between files are being found: values appear when they are measured.",
-  connectionsStale: "Updating: these values are from before the last change.",
+  connectionsStale: "Waiting for the connections to be measured: values may be missing or from before the last change.",
   shapes: "Shapes",
 };
 

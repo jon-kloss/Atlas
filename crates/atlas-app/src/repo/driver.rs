@@ -1256,8 +1256,9 @@ impl State {
     /// New measures are in the live index's graph (#444): the lenses that
     /// read them (Structure's reach, Dependencies, Cycles, Unused) are sent
     /// again, and their legends. A change still waiting to be shown brings
-    /// them with it instead, and so does the next change when the files of
-    /// the graph moved since the city was shown.
+    /// them with it instead; when the graph's file indexes moved since the
+    /// city was shown, an empty change is queued, so the next pass builds
+    /// the scene input from the new graph and brings them.
     fn measures_arrived(&mut self) {
         if self.pending.is_some() {
             return;
@@ -1278,6 +1279,7 @@ impl State {
             .zip(&s.input.graph_ix)
             .all(|(f, &ix)| graph.ix(f.node) == Some(ix));
         if !same {
+            self.pending = Some(GraphChange::default());
             return;
         }
         s.graph = Arc::clone(&graph);

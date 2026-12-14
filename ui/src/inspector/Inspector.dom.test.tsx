@@ -256,6 +256,8 @@ test("switching the lens ranks the module's files again", async () => {
   await waitFor(() =>
     expect(screen.getAllByTestId("ranked-row")[0].getAttribute("aria-label")).toMatch(/0 files that depend on it/),
   );
+  // The mock's connections are not measured: the list says so.
+  expect(screen.getByTestId("ranked-not-measured")).toBeTruthy();
   const after = screen.getAllByTestId("ranked-row").map((r) => r.getAttribute("aria-label") ?? "");
   expect(after.some((l) => /lines/.test(l))).toBe(false);
   expect(after.map((l) => l.split(".")[0])).toEqual([...after.map((l) => l.split(".")[0])].sort());
