@@ -72,9 +72,12 @@ numbered_enum! {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TypeBinding {
     /// Index of the enclosing symbol: the function for parameters and
-    /// locals, the type for fields (Python: the method holding `self.x =`).
+    /// locals, the type for fields (Python: the method holding `self.x =`);
+    /// `None` at the top level of a file (TypeScript `const x = new Foo()`).
     pub scope: Option<u32>,
-    /// The bound name (`x`, `self`, `cache`).
+    /// The bound name (`x`, `self`, `cache`). Empty for a TypeScript and
+    /// JavaScript body mark, which binds nothing (`atlas-parse`
+    /// `bindings/typescript.rs`).
     pub name: String,
     /// The last segment of the written type, wrappers removed (`Foo` for
     /// `&mut Box<a::Foo<T>>`). Empty when no type is written: the binding

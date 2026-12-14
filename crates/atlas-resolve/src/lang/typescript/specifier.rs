@@ -18,7 +18,10 @@
 //! A candidate path is tried as written, then (for a `.js`, `.jsx`, `.mjs`
 //! or `.cjs` specifier) with the TypeScript extension, then with each of
 //! [`EXTENSIONS`], then, for a folder that is a package, its main entry,
-//! then as a folder's `index` with each extension. Implementation files
+//! then as a folder's `index` with each extension (also when the folder is
+//! a package whose main entry is not in the repository: TypeScript falls
+//! back to `index` when the entry file is missing; only a package with no
+//! `index` of its own is mapped back). Implementation files
 //! come before `.d.ts`, so edges land on code.
 
 use atlas_core::RepoPath;
@@ -219,8 +222,20 @@ impl Resolver<'_> {
             && let Some(p) = self.packages.at(base)
             && let Some(hit) = self.package_entry(p, ".")
         {
+            // An entry that is not in the repository (a build output not
+            // built): TypeScript falls back to the folder's `index`.
+            if hit.1 == Rule::PackageMapped
+                && let Some(f) = self.folder_index(base)
+            {
+                return Some((f, Rule::Relative));
+            }
             return Some(hit);
         }
+        self.folder_index(base).map(|f| (f, Rule::Relative))
+    }
+
+    /// The folder's `index` file, with each extension in turn.
+    fn folder_index(&self, base: &[u8]) -> Option<FileIdx> {
         for e in EXTENSIONS {
             let mut p = base.to_vec();
             if !p.is_empty() {
@@ -229,7 +244,7 @@ impl Resolver<'_> {
             p.extend_from_slice(b"index");
             p.extend_from_slice(e.as_bytes());
             if let Some(f) = self.file(&p) {
-                return Some((f, Rule::Relative));
+                return Some(f);
             }
         }
         None
@@ -597,6 +612,10 @@ mod tests {
                 "q/types.d.ts",
                 "q/index.js",
                 "q/index.d.ts",
+                "lib/index.ts",
+                "lib/src/index.ts",
+                "lib/a.ts",
+                "lib/x/b.ts",
             ],
             &[
                 (
@@ -611,6 +630,10 @@ mod tests {
                     "tsconfig.json",
                     r#"{"compilerOptions": {"paths": {"*": ["types/*"]}}}"#,
                 ),
+                (
+                    "lib/package.json",
+                    r#"{"name": "lib", "types": "./dist/types/index.d.ts", "main": "./dist/index.js"}"#,
+                ),
             ],
             |r| {
                 // A folder import through a package's mapped main is Likely.
@@ -624,6 +647,16 @@ mod tests {
                 assert_eq!(
                     path_of(r, r.resolve(b"app/x.ts", "q")),
                     Some(("q/index.js".into(), Rule::Package))
+                );
+                // A folder package whose entry is not built: its own
+                // `index`, Resolved, before the mapped-back entry.
+                assert_eq!(
+                    path_of(r, r.resolve(b"lib/a.ts", ".")),
+                    Some(("lib/index.ts".into(), Rule::Relative))
+                );
+                assert_eq!(
+                    path_of(r, r.resolve(b"lib/x/b.ts", "..")),
+                    Some(("lib/index.ts".into(), Rule::Relative))
                 );
                 // A subpath is not mapped back onto an unrelated `index`.
                 assert_eq!(
