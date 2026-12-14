@@ -1,0 +1,172 @@
+// First open in the inspector (#367): the first view, the briefing's short
+// form and fold, and the tour from start to finish, skip and explore.
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { createApi, type Api } from "../api/client";
+import { createMockBackend } from "../api/mock/index";
+import type { FirstOpen } from "../api/bindings";
+import { atlasStore, createAtlasStore } from "../state/store";
+import { applyEvent } from "../state/reduce";
+import { Inspector } from "../inspector/Inspector";
+import { tourStore, createTourStore } from "./store";
+
+const held = vi.hoisted(() => ({ api: undefined as unknown as Api }));
+vi.mock("../api/client", async (original) => ({
+  ...(await original<typeof import("../api/client")>()),
+  api: new Proxy({}, { get: (_t, k) => (held.api as never)[k] }),
+}));
+
+const settle = () =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+
+async function open(scenario = "briefing") {
+  const api = createApi(createMockBackend(scenario));
+  held.api = api;
+  const snapshot = await api.subscribe((envelope) => {
+    // An earlier test's backend may still send: only this one's events count.
+    if (held.api !== api) return;
+    const mirror = atlasStore.getState().mirror;
+    if (mirror) atlasStore.setState({ mirror: applyEvent(mirror, envelope) });
+  });
+  atlasStore.setState({ mirror: snapshot, connection: "live" });
+  await settle();
+  render(<Inspector />);
+  await settle();
+  return api;
+}
+
+const recorded = () => (globalThis as { __atlasFirstOpen?: FirstOpen }).__atlasFirstOpen;
+
+beforeEach(() => {
+  atlasStore.setState(createAtlasStore().getState());
+  tourStore.setState(createTourStore().getState());
+  delete (globalThis as { __atlasFirstOpen?: FirstOpen }).__atlasFirstOpen;
+});
+afterEach(cleanup);
+
+test("the first open is recorded once and never changes a lens the user chose", async () => {
+  const api = createApi(createMockBackend("briefing"));
+  await api.setLens("size");
+  held.api = api;
+  const snapshot = await api.subscribe((envelope) => {
+    if (held.api !== api) return;
+    const mirror = atlasStore.getState().mirror;
+    if (mirror) atlasStore.setState({ mirror: applyEvent(mirror, envelope) });
+  });
+  atlasStore.setState({ mirror: snapshot, connection: "live" });
+  await settle();
+  render(<Inspector />);
+  await screen.findByTestId("briefing");
+  await waitFor(() => expect(recorded()?.firstViewDone).toBe(true));
+  expect(atlasStore.getState().mirror?.lens).toBe("size");
+  expect(atlasStore.getState().mirror?.location.level).toBe("files");
+});
+
+test("while connections are found the briefing says so, and refreshes when they are", async () => {
+  const api = await open();
+  await screen.findByTestId("briefing");
+  expect(screen.queryByTestId("briefing-pending")).toBeNull();
+  const mirror = atlasStore.getState().mirror!;
+  act(() => {
+    atlasStore.setState({ mirror: { ...mirror, links: { ...mirror.links, phase: "resolving" } } });
+  });
+  expect(await screen.findByTestId("briefing-pending")).toBeTruthy();
+  let asked = 0;
+  const getBriefing = api.getBriefing;
+  held.api = { ...api, getBriefing: () => ((asked += 1), getBriefing()) };
+  act(() => {
+    const m = atlasStore.getState().mirror!;
+    atlasStore.setState({ mirror: { ...m, links: { ...m.links, phase: "ready", generation: m.links.generation + 1 } } });
+  });
+  await settle();
+  expect(asked).toBe(1);
+  expect(screen.queryByTestId("briefing-pending")).toBeNull();
+});
+
+test("the briefing shows three lines, folds the rest, and inserts repository text as text", async () => {
+  await open();
+  const b = await screen.findByTestId("briefing");
+  const shown = [...b.querySelectorAll(".briefing-row")].filter((r) => !r.closest("[hidden]"));
+  expect(shown.map((r) => r.getAttribute("data-row"))).toEqual(["whatThisIs", "parts", "frontDoor"]);
+  // The quote holds markup: it is text.
+  expect(within(b).getByText(/A small <b>made-up<\/b> tool/)).toBeTruthy();
+  expect(b.querySelector("blockquote b")).toBeNull();
+  expect(within(b).getByText("From README.md, lines 3 to 4")).toBeTruthy();
+  const fold = within(b).getByRole("button", { name: "More about this repository" });
+  expect(fold.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(fold);
+  expect(fold.getAttribute("aria-expanded")).toBe("true");
+  expect(within(b).getByRole("region", { name: "Landmarks" })).toBeTruthy();
+  expect(within(b).getByText("The command-line front end.")).toBeTruthy();
+  expect(within(b).queryByText(/who to ask/i)).toBeNull();
+  // A place flies there: a file arrives at Files, not at its floors.
+  fireEvent.click(within(b).getByRole("button", { name: "Fly to core/src/lib.rs" }));
+  await waitFor(() => expect(atlasStore.getState().mirror?.location.level).toBe("files"));
+});
+
+test("Show me around walks six stops, lights each, and finishing clears the light", async () => {
+  await open();
+  const start = await screen.findByRole("button", { name: "Show me around (6 stops, about 3 minutes)" });
+  fireEvent.click(start);
+  const card = await screen.findByTestId("tour-card");
+  expect(within(card).getByText("Stop 1 of 6")).toBeTruthy();
+  expect(within(card).getByRole("heading", { name: "The city" })).toBeTruthy();
+  // The city stop names districts: nothing is dimmed, the whole city is framed.
+  expect(atlasStore.getState().mirror?.highlight ?? null).toBeNull();
+  expect(screen.queryByTestId("briefing")).toBeNull();
+  // Stop 2: the front door, with its code hand-off; blast radius is not in this build.
+  fireEvent.click(within(card).getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(within(screen.getByTestId("tour-card")).getByText("Stop 2 of 6")).toBeTruthy());
+  await settle();
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Tour: The front door"));
+  expect(within(screen.getByTestId("tour-card")).getByRole("button", { name: "Show this file" })).toBeTruthy();
+  fireEvent.click(within(screen.getByTestId("tour-card")).getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(within(screen.getByTestId("tour-card")).getByText("Stop 1 of 6")).toBeTruthy());
+  for (let i = 0; i < 5; i++) fireEvent.click(screen.getByTestId("tour-next"));
+  const last = screen.getByTestId("tour-card");
+  expect(within(last).getByText("Stop 6 of 6")).toBeTruthy();
+  expect(within(last).queryByRole("button", { name: "Find something" })).toBeNull();
+  fireEvent.click(within(last).getByRole("button", { name: "Finish" }));
+  await settle();
+  expect(screen.queryByTestId("tour-card")).toBeNull();
+  expect(atlasStore.getState().mirror?.highlight).toBeNull();
+  expect(recorded()?.tour).toBe("done");
+  expect(screen.getByRole("button", { name: "Show me around again" })).toBeTruthy();
+});
+
+test("Skip records the tour as skipped and leaves a quiet way back", async () => {
+  await open();
+  const offer = await screen.findByTestId("tour-offer");
+  fireEvent.click(within(offer).getByRole("button", { name: "Skip" }));
+  await settle();
+  expect(recorded()?.tour).toBe("skipped");
+  expect(screen.getByRole("button", { name: "Show me around again" })).toBeTruthy();
+});
+
+test("Explore from here pauses, and the briefing offers to return to the same stop", async () => {
+  await open();
+  fireEvent.click(await screen.findByRole("button", { name: /Show me around/ }));
+  await screen.findByTestId("tour-card");
+  fireEvent.click(screen.getByTestId("tour-next"));
+  fireEvent.click(screen.getByTestId("tour-next"));
+  fireEvent.click(within(screen.getByTestId("tour-card")).getByRole("button", { name: "Explore from here" }));
+  await settle();
+  expect(recorded()).toMatchObject({ tour: "paused", stop: 2 });
+  const back = await screen.findByRole("button", { name: "Return to the tour (stop 3 of 6)" });
+  fireEvent.click(back);
+  expect(within(await screen.findByTestId("tour-card")).getByText("Stop 3 of 6")).toBeTruthy();
+  // Escape closes it.
+  fireEvent.keyDown(screen.getByTestId("tour-card"), { key: "Escape" });
+  await settle();
+  expect(screen.queryByTestId("tour-card")).toBeNull();
+});
+
+test("a repository whose first open was seen gets no first view and no offer to start", async () => {
+  await open("small");
+  await screen.findByTestId("repo-overview");
+  expect(screen.queryByTestId("briefing")).toBeNull();
+  expect(screen.queryByTestId("tour-offer")).toBeNull();
+  expect(recorded()).toBeUndefined();
+});

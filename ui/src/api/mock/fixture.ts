@@ -2,7 +2,9 @@
 // to a Rust type breaks this file at compile time. Plain data, no behaviour.
 
 import type {
+  Briefing,
   Envelope,
+  FirstOpen,
   IndexStage,
   IndexState,
   LensInfo,
@@ -14,6 +16,7 @@ import type {
 } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 import { INSPECTOR_NODES } from "./overview.ts";
+import { BRIEFING_NODES, FIRST_OPEN_UNSEEN, MOCK_BRIEFING } from "./briefing.ts";
 
 export interface Scenario {
   /** What `getSnapshot` and `subscribe` return first. */
@@ -32,6 +35,10 @@ export interface Scenario {
   recent?: RecentEntry[];
   /** A highlight set lit from the start (#348): its label and node ids. */
   highlight?: { label: string; nodes: NodeId[] };
+  /** The briefing `getBriefing` answers (#367); none (`notFound`) by default. */
+  briefing?: Briefing;
+  /** What the user has seen of the first open (#367); already seen by default. */
+  firstOpen?: FirstOpen;
 }
 
 /** Three recent repositories, one of them no longer on disk (#137). */
@@ -337,6 +344,23 @@ export const scenarios: Record<string, Scenario> = {
     },
   },
   // No repository is open: like Rust, everything works but `select`.
+  // First open (#367): a repository of two districts opened for the first
+  // time, with its briefing and tour, in the default (first) view.
+  briefing: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      location: { level: "files" },
+      repo: { name: "notes", branch: "main", rootLabel: "~/src/notes", levels: ["systems", "modules", "files", "symbols", "code"], git: "full" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 6 },
+    },
+    script: [],
+    nodes: BRIEFING_NODES,
+    units: 2,
+    lensUnits: { names: ["app", "core"], minLines: 4, maxLines: 310 },
+    briefing: MOCK_BRIEFING,
+    firstOpen: FIRST_OPEN_UNSEEN,
+  },
   empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], lensUnits: SMALL_UNITS },
   // First launch with a recent list (#137).
   first: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], recent: RECENT },

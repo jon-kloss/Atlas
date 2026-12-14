@@ -1,0 +1,20 @@
+// The tour's state in this webview (#367): where the tour stands and what
+// the user has seen of the first open. Interface-only state, kept out of
+// the shared store (state/store.ts): the tour lives in the inspector's
+// webview and talks to Rust only through commands.
+
+import { createStore } from "zustand/vanilla";
+import type { FirstOpen } from "../api/bindings.ts";
+import { TOUR_OFF, type TourState } from "./tour.ts";
+
+export interface TourStore {
+  tour: TourState;
+  /** What the user has seen of the open repository's first open; null until read. */
+  seen: FirstOpen | null;
+  /** The repository the state belongs to. */
+  repo: string | null;
+}
+
+export const createTourStore = () => createStore<TourStore>()(() => ({ tour: TOUR_OFF, seen: null, repo: null }));
+
+export const tourStore = createTourStore();

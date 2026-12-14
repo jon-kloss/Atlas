@@ -11,6 +11,7 @@
 //! the API: they are a shell-private transport measured by decision 0006.
 
 mod binary;
+mod briefing;
 mod files;
 pub mod highlight;
 mod hub;
@@ -28,6 +29,12 @@ use std::sync::Arc;
 use tauri::ipc::{Channel, Invoke};
 use tauri::{AppHandle, Manager, Runtime, Webview};
 use tauri_specta::{ErrorHandlingMode, collect_commands};
+
+/// The size of the `get_briefing` frame for `b`, for measurements.
+#[must_use]
+pub fn briefing_frame_len(b: &atlas_api::briefing::Briefing) -> usize {
+    briefing::briefing_frame(b).map_or(0, |f| f.len())
+}
 
 pub use binary::{BINARY_COMMANDS, FileEntry, NodePaths, node_paths, request_bytes};
 pub use hub::{EventHub, Sink};
@@ -71,6 +78,8 @@ pub const API_COMMANDS: &[&str] = &[
     "set_unsaved",
     "confirm_close",
     "open_in_editor",
+    "get_first_open",
+    "set_first_open",
 ];
 
 /// The tauri-specta builder holding every API command, for the invoke
@@ -110,6 +119,8 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             set_unsaved::<R>,
             confirm_close::<R>,
             open_in_editor::<R>,
+            briefing::get_first_open::<R>,
+            briefing::set_first_open::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
@@ -125,6 +136,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
         .typ::<atlas_api::overview::SymbolRow>()
         .typ::<atlas_api::NodeId>()
         .typ::<atlas_api::NodeKind>()
+        .typ::<atlas_api::briefing::Briefing>()
         .error_handling(ErrorHandlingMode::Result)
         // One shape per type: every API type has the same wire form in both
         // directions, so the `*_Serialize`/`*_Deserialize` split is noise.

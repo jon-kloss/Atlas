@@ -37,6 +37,7 @@ import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
 import { createMockLinks } from "./links.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
+import { createMockBriefing } from "./briefing.ts";
 
 export { scenarios };
 
@@ -169,6 +170,7 @@ export function createMockBackend(
 
   return {
     ...createMockLinks(() => scenario.nodes, () => current().repo != null),
+    ...createMockBriefing(() => scenario.briefing, scenario.firstOpen, () => current().repo != null),
     async getMinimap() {
       requireRepo();
       return mockRects(units, current().layoutGeneration);

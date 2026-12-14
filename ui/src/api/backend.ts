@@ -25,6 +25,7 @@ import type {
 } from "./bindings.ts";
 import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
 import type { LinksApi } from "./links.ts";
+import type { BriefingApi } from "./briefing.ts";
 
 /** What `setDockedSizes` asks for (#128): one side or both. */
 export interface DockedSizeRequest {
@@ -42,7 +43,7 @@ export class ApiFailure extends Error {
   }
 }
 
-export interface ApiBackend extends LinksApi {
+export interface ApiBackend extends LinksApi, BriefingApi {
   /** The current state, with the `seq` of the last event it reflects. */
   getSnapshot(): Promise<Snapshot>;
   /**
