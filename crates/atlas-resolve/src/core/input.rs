@@ -36,6 +36,10 @@ pub struct FileInput<'a> {
     pub lang: Lang,
     /// The unit (crate, package, app) the file belongs to, if any.
     pub unit: Option<NodeId>,
+    /// Carried for callers; no resolver reads it, and `atlas-index` keeps
+    /// its resolver state across a change of flags on that ground (story
+    /// #438). A resolver that starts to read a flag must have it added to
+    /// `atlas-index`'s `link_flags`.
     pub flags: NodeFlags,
     pub symbols: &'a [SymbolIn],
     pub refs: &'a FileRefs,

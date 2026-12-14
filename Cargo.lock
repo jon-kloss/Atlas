@@ -274,6 +274,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "raw-window-handle",
+ "rusqlite",
  "serde",
  "serde_json",
  "specta",
@@ -439,6 +440,7 @@ name = "atlas-render"
 version = "0.0.0"
 dependencies = [
  "ab_glyph",
+ "atlas-core",
  "atlas-layout",
  "atlas-scene",
  "bytemuck",
@@ -459,6 +461,7 @@ dependencies = [
  "atlas-walk",
  "blake3",
  "protobuf",
+ "rayon",
  "scip",
  "serde_json",
  "toml",

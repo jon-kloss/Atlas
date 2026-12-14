@@ -1,0 +1,239 @@
+// Mock answers for the connection and tool queries (#423), so interface
+// stories can be built before the app holds edges. Made up from a scenario's
+// files, the same way every time. With files f0 … f(n-1):
+//
+// - f(i) imports f(i+1) (Resolved) along f0 … f(n-2);
+// - f(n-2) calls f0 (Likely, twice): f0 … f(n-2) are one cycle;
+// - f0 uses a type of f(n-1) (Possible only): f(n-1) is possibly unused;
+// - f1 changes with f0 (no sites).
+//
+// A module, unit or region stands for every file; a symbol for the first file.
+// Rust's rules are in crates/atlas-app/src/repo/queries.rs.
+
+import type { Confidence, EdgeKind, LinksMeta, LinksSummary, NodeId, NodeRef } from "../bindings.ts";
+import { ApiFailure } from "../backend.ts";
+import type { LinkRow, LinksFrame } from "../frame.ts";
+import type { LinksApi } from "../links.ts";
+
+interface MockEdge {
+  src: number;
+  dst: number;
+  kind: EdgeKind;
+  confidence: Confidence;
+  count: number;
+}
+
+const DEPENDENCY: readonly EdgeKind[] = ["imports", "calls", "usesType", "inherits"];
+const RANK: readonly Confidence[] = ["possible", "likely", "resolved", "exact"];
+const KIND_ORDER: readonly EdgeKind[] = [
+  "imports",
+  "calls",
+  "usesType",
+  "inherits",
+  "reads",
+  "writes",
+  "sends",
+  "receives",
+  "loads",
+  "configuredBy",
+  "tests",
+  "generates",
+  "changesWith",
+];
+
+/** The edges of `n` files, as above. */
+export function mockEdges(n: number): MockEdge[] {
+  const out: MockEdge[] = [];
+  for (let i = 0; i + 1 < n - 1; i++) out.push({ src: i, dst: i + 1, kind: "imports", confidence: "resolved", count: 1 });
+  if (n >= 3) out.push({ src: n - 2, dst: 0, kind: "calls", confidence: "likely", count: 2 });
+  if (n >= 2) out.push({ src: 0, dst: n - 1, kind: "usesType", confidence: "possible", count: 1 });
+  if (n >= 2) out.push({ src: 1, dst: 0, kind: "changesWith", confidence: "likely", count: 4 });
+  return out;
+}
+
+const row = (n: NodeRef): LinkRow => ({
+  id: n.id,
+  kind: n.kind,
+  direction: null,
+  edgeKind: null,
+  confidence: null,
+  depth: 0,
+  level: null,
+  count: 0,
+  group: 0,
+  line: 0,
+  name: n.name,
+  path: n.path ?? "",
+});
+
+const frame = (rows: LinkRow[], summary: LinksSummary, includePossible: boolean, grain: LinksMeta["grain"] = "file"): LinksFrame => ({
+  meta: { total: rows.length, grain, includePossible, summary },
+  rows,
+});
+
+const accepts = (e: MockEdge, includePossible: boolean) =>
+  DEPENDENCY.includes(e.kind) && (includePossible || e.confidence !== "possible");
+
+/**
+ * The link queries over `nodes()`. `hasRepo()` false answers `noRepository`,
+ * as Rust does before the first open.
+ */
+export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean): LinksApi {
+  const files = () => nodes().filter((n) => n.kind === "file");
+  const fail = (code: "noRepository" | "notFound", message: string) => new ApiFailure({ code, message: `mock: ${message}` });
+  const ready = () => {
+    if (!hasRepo()) throw fail("noRepository", "no repository is open");
+    const f = files();
+    return { f, edges: mockEdges(f.length) };
+  };
+  /** The node, and the file indexes it stands for. */
+  const find = (f: NodeRef[], id: NodeId): { node: NodeRef; at: number[] } => {
+    const node = nodes().find((n) => n.id === id);
+    if (!node) throw fail("notFound", `no node ${id}`);
+    if (node.kind === "file") return { node, at: [f.indexOf(node)] };
+    if (node.kind === "symbol") return { node, at: f.length > 0 ? [0] : [] };
+    return { node, at: f.map((_, i) => i) };
+  };
+  /** Files that depend on each file. */
+  const dependants = (edges: MockEdge[], possible: boolean, i: number) =>
+    edges.filter((e) => e.dst === i && e.src !== i && accepts(e, possible)).map((e) => e.src);
+
+  return {
+    async getConnections(id) {
+      const { f, edges } = ready();
+      const { node, at } = find(f, id);
+      const inside = new Set(at);
+      const rows: LinkRow[] = [];
+      for (const e of edges) {
+        const out = inside.has(e.src) && !inside.has(e.dst);
+        const inn = inside.has(e.dst) && !inside.has(e.src);
+        if (!out && !inn) continue;
+        rows.push({
+          ...row(f[out ? e.dst : e.src]),
+          direction: out ? "out" : "in",
+          edgeKind: e.kind,
+          confidence: e.confidence,
+          count: e.count,
+        });
+      }
+      rows.sort(
+        (a, b) =>
+          (a.direction === b.direction ? 0 : a.direction === "out" ? -1 : 1) ||
+          KIND_ORDER.indexOf(a.edgeKind!) - KIND_ORDER.indexOf(b.edgeKind!) ||
+          RANK.indexOf(b.confidence!) - RANK.indexOf(a.confidence!) ||
+          b.count - a.count ||
+          a.path.localeCompare(b.path),
+      );
+      const groups: Extract<LinksSummary, { query: "connections" }>["groups"] = [];
+      for (const r of rows) {
+        const last = groups[groups.length - 1];
+        if (last && last.direction === r.direction && last.kind === r.edgeKind && last.confidence === r.confidence) {
+          last.nodes += 1;
+          last.references += r.count;
+        } else {
+          groups.push({ direction: r.direction!, kind: r.edgeKind!, confidence: r.confidence!, nodes: 1, references: r.count });
+        }
+      }
+      return frame(rows, { query: "connections", node, groups }, true, node.kind === "symbol" ? "symbol" : "file");
+    },
+    async getEdgeSites(src, dst, kind) {
+      const { f, edges } = ready();
+      const a = find(f, src);
+      const b = find(f, dst);
+      const e = edges.find((x) => a.at.includes(x.src) && b.at.includes(x.dst) && x.kind === kind);
+      const rows =
+        e && kind !== "changesWith"
+          ? Array.from({ length: e.count }, (_, k) => ({ ...row(f[e.src]), edgeKind: kind, line: 3 + 4 * k }))
+          : [];
+      return frame(rows, { query: "sites", src, dst, kind }, true);
+    },
+    async getBlastRadius(id, depth, includePossible) {
+      const { f, edges } = ready();
+      const { node, at } = find(f, id);
+      const d = Math.min(Math.max(0, depth ?? 2), 16);
+      const seen = new Set(at);
+      let frontier = at;
+      const rows: LinkRow[] = [];
+      const perDepth: number[] = [];
+      for (let layer = 1; layer <= d && frontier.length > 0; layer++) {
+        const next = [...new Set(frontier.flatMap((i) => dependants(edges, includePossible, i)))].filter((i) => !seen.has(i)).sort((x, y) => x - y);
+        next.forEach((i) => seen.add(i));
+        if (next.length > 0) perDepth.push(next.length);
+        for (const i of next) rows.push({ ...row(f[i]), depth: layer });
+        frontier = next;
+      }
+      rows.sort((a, b) => a.depth - b.depth || a.path.localeCompare(b.path));
+      const district = nodes().find((n) => n.kind === "unit") ?? { id: "0000000000000010" as NodeId, kind: "unit" as const, name: "mock", path: null };
+      const perDistrict = rows.length > 0 ? [{ district, count: rows.length }] : [];
+      return frame(rows, { query: "blastRadius", node, depth: d, perDepth, perDistrict }, includePossible, node.kind === "symbol" ? "symbol" : "file");
+    },
+    async getPathsBetween(from, to, maxPaths) {
+      const { f, edges } = ready();
+      const a = find(f, from);
+      const b = find(f, to);
+      const shortest = (x: number, y: number): number[] | null => {
+        const prev = new Map<number, number>([[x, -1]]);
+        let frontier = [x];
+        while (frontier.length > 0 && !prev.has(y)) {
+          const next: number[] = [];
+          for (const n of frontier) {
+            for (const e of edges) {
+              if (e.src === n && accepts(e, false) && !prev.has(e.dst)) {
+                prev.set(e.dst, n);
+                next.push(e.dst);
+              }
+            }
+          }
+          frontier = next;
+        }
+        if (!prev.has(y)) return null;
+        const path = [y];
+        while (path[0] !== x) path.unshift(prev.get(path[0])!);
+        return path;
+      };
+      const [x, y] = [a.at[0], b.at[0]];
+      // As Rust: `null` or 0 asks for the default (at most 20); the mock has one path at most.
+      void maxPaths;
+      let path = x !== undefined && y !== undefined && x !== y ? shortest(x, y) : null;
+      let direction: "fromTo" | "toFrom" | "none" = "fromTo";
+      if (!path && x !== undefined && y !== undefined && x !== y) {
+        path = shortest(y, x);
+        direction = path ? "toFrom" : "none";
+      } else if (!path) {
+        direction = "none";
+      }
+      const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), count: step }));
+      return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: path ? 1 : 0 }, false);
+    },
+    async listCycles(modules, includePossible) {
+      const { f } = ready();
+      const size = f.length - 1;
+      if (modules || size < 2) return frame([], { query: "cycles", modules, sizes: [] }, includePossible);
+      const rows = f.slice(0, size).map((n, i) => ({ ...row(n), count: i + 1 }));
+      rows.sort((a, b) => a.path.localeCompare(b.path));
+      return frame(rows, { query: "cycles", modules, sizes: [size] }, includePossible);
+    },
+    async listUnused(includePossible) {
+      const { f } = ready();
+      const last = f.length >= 2 ? f[f.length - 1] : undefined;
+      const rows = last && includePossible ? [{ ...row(last), level: "possiblyUnused" as const, count: 40 }] : [];
+      return frame(
+        rows,
+        {
+          query: "unused",
+          files: 0,
+          possiblyUnusedFiles: last ? 1 : 0,
+          symbols: 0,
+          possiblyUnusedSymbols: 0,
+          note: "Found by static analysis and provisional (mock).",
+        },
+        includePossible,
+        "symbol",
+      );
+    },
+    async listHubs(includePossible) {
+      const { f } = ready();
+      return frame([], { query: "hubs", nonTestFiles: f.length }, includePossible);
+    },
+  };
+}

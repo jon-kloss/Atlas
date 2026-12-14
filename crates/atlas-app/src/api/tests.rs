@@ -1026,3 +1026,99 @@ fn close_handshake_through_the_commands() {
         ]
     );
 }
+
+/// The connection and tool commands (#423) under the mock runtime, on the
+/// queries' fixture store: each answers a `links` frame.
+#[test]
+fn link_commands_answer_links_frames() {
+    use crate::repo::queries::{Answer, Query, run, tests as fx};
+    use atlas_api::links::{Grain, LinksSummary, decode_links};
+    use std::sync::Arc;
+
+    struct Fixture {
+        graph: atlas_graph::Graph,
+        store: Mutex<atlas_graph::Store>,
+    }
+    impl NodePaths for Fixture {
+        fn file(&self, _: atlas_core::NodeId) -> Option<FileEntry> {
+            None
+        }
+        fn link_query(&self, q: &Query) -> Result<Answer, atlas_api::ApiError> {
+            run(&self.graph, Some(&self.store.lock().unwrap()), q)
+        }
+    }
+
+    let (app, _) = app(true);
+    let w = webview(&app, "main");
+    let id = |n| atlas_api::NodeId::from(atlas_core::NodeId(n));
+    let err = invoke_raw(
+        &w,
+        "list_hubs",
+        InvokeBody::Json(json!({"includePossible": false})),
+        &[],
+    );
+    assert_eq!(err.unwrap_err()["code"], "noRepository");
+    let store = fx::store();
+    let graph = atlas_graph::Graph::load(&store, atlas_graph::Load::Structure).unwrap();
+    let paths: Arc<dyn NodePaths> = Arc::new(Fixture {
+        graph,
+        store: Mutex::new(store),
+    });
+    app.manage(paths);
+    let ask = |cmd: &str, args: Value| {
+        let out = invoke_raw(&w, cmd, InvokeBody::Json(args), &[]).unwrap();
+        decode_links(&out).unwrap()
+    };
+    let (meta, rows) = ask("get_connections", json!({"node": id(fx::ALPHA)}));
+    assert_eq!((meta.grain, rows.len()), (Grain::Symbol, 4));
+    let (_, rows) = ask(
+        "get_edge_sites",
+        json!({"src": id(fx::A1), "dst": id(fx::B1), "kind": "calls"}),
+    );
+    assert_eq!(
+        rows.iter().map(|r| r.line).collect::<Vec<_>>(),
+        vec![10, 12]
+    );
+    // Depth left out: 2.
+    let (meta, rows) = ask(
+        "get_blast_radius",
+        json!({"node": id(fx::A1), "includePossible": false}),
+    );
+    assert!(matches!(
+        meta.summary,
+        LinksSummary::BlastRadius { depth: 2, .. }
+    ));
+    assert_eq!(rows.len(), 4);
+    let (meta, _) = ask(
+        "get_paths_between",
+        json!({"from": id(fx::A1), "to": id(fx::B1)}),
+    );
+    assert!(matches!(meta.summary, LinksSummary::Paths { paths: 1, .. }));
+    let (meta, _) = ask(
+        "list_cycles",
+        json!({"modules": true, "includePossible": false}),
+    );
+    assert!(matches!(
+        meta.summary,
+        LinksSummary::Cycles { modules: true, .. }
+    ));
+    let (meta, rows) = ask("list_unused", json!({"includePossible": true}));
+    assert_eq!((meta.total, rows.len()), (3, 3));
+    let (meta, rows) = ask("list_hubs", json!({"includePossible": false}));
+    assert!(rows.is_empty() && matches!(meta.summary, LinksSummary::Hubs { .. }));
+    // A bad id and an unknown node.
+    let bad = invoke_raw(
+        &w,
+        "get_connections",
+        InvokeBody::Json(json!({"node": "xyz"})),
+        &[],
+    );
+    assert_eq!(bad.unwrap_err()["code"], "notFound");
+    let gone = invoke_raw(
+        &w,
+        "get_connections",
+        InvokeBody::Json(json!({"node": id(999)})),
+        &[],
+    );
+    assert_eq!(gone.unwrap_err()["code"], "notFound");
+}

@@ -26,10 +26,39 @@
 use std::collections::HashMap;
 
 use atlas_core::{BindingKind, RefKind, Reference, SymbolKind, TypeBinding};
+use rayon::prelude::*;
 
 use super::{BindKind, Def, M, PyPrepared, Stack};
 use crate::core::receiver::{Bound, binding_at, receiver_path, split_chain};
 use crate::core::{FileIdx, FileInput, Repo, Resolution, SymRef, Target};
+
+/// Files per parallel task when building [`Types`].
+const MIN_FILES: usize = 64;
+
+/// `f` of every file index below `n`, in order: in parallel when called on
+/// a rayon pool's thread (the caller's pool: `atlas-index` runs the link
+/// stage's builds and patches inside its own), else on this thread alone,
+/// never on rayon's global pool (story #438).
+fn per_file<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync + Send) -> Vec<T> {
+    if rayon::current_thread_index().is_some() {
+        (0..n)
+            .into_par_iter()
+            .with_min_len(MIN_FILES)
+            .map(f)
+            .collect()
+    } else {
+        (0..n).map(f).collect()
+    }
+}
+
+/// What one file gives to [`Types`] ([`PyPrepared::file_types`]).
+#[derive(Default)]
+struct FileTypes {
+    classes: Vec<SymRef>,
+    bases: Vec<(SymRef, Mro)>,
+    returns: Vec<(SymRef, u32)>,
+    globals: HashMap<String, u32>,
+}
 
 /// The most links of a chain followed (as the core's chain step).
 const MAX_CHAIN: usize = 64;
@@ -89,79 +118,35 @@ fn c3(c: Mro, mut seqs: Vec<Vec<Mro>>) -> Option<Vec<Mro>> {
 
 impl<'a> PyPrepared<'a> {
     /// Build [`Types`] from the files' bindings and base classes. Runs once,
-    /// after the module index.
+    /// after the module index. The per-file parts run in parallel on the
+    /// caller's rayon pool (story #438) and are merged in file order, so
+    /// the result is the same on any number of threads.
     pub(super) fn build_types(&self) -> Types {
         let repo: &'a Repo<'a> = self.repo;
+        let n = repo.files().len();
         let mut t = Types {
-            globals: vec![HashMap::new(); repo.files().len()],
+            globals: vec![HashMap::new(); n],
             ..Types::default()
         };
         // Written bases, in order.
+        let files: Vec<Option<FileTypes>> = per_file(n, |fi| {
+            self.files[fi]
+                .as_ref()
+                .map(|_| self.file_types(fi as FileIdx))
+        });
         let mut bases: HashMap<SymRef, Vec<Mro>> = HashMap::new();
-        for (fi, f) in repo.files().iter().enumerate() {
-            if self.files[fi].is_none() {
-                continue;
+        for (fi, ft) in files.into_iter().enumerate() {
+            let Some(ft) = ft else { continue };
+            for c in ft.classes {
+                bases.entry(c).or_default();
             }
-            let fi = fi as FileIdx;
-            for (si, s) in f.symbols.iter().enumerate() {
-                if is_class(s.kind) {
-                    bases
-                        .entry(SymRef {
-                            file: fi,
-                            sym: si as u32,
-                        })
-                        .or_default();
-                }
+            for (c, b) in ft.bases {
+                bases.entry(c).or_default().push(b);
             }
-            for r in f.refs.refs.iter().filter(|r| r.kind == RefKind::Inherit) {
-                let Some(c) = r.scope.filter(|&s| (s as usize) < f.symbols.len()) else {
-                    continue;
-                };
-                if !is_class(f.symbols[c as usize].kind) {
-                    continue;
-                }
-                if r.qualifier.is_empty() && r.name == "object" {
-                    continue;
-                }
-                let own = SymRef { file: fi, sym: c };
-                let b = match self.type_named(fi, &r.qualifier, &r.name, Some(c)) {
-                    // `class Field(Field)`: the base is the imported name the
-                    // class shadows.
-                    Some(s) if s == own => match self.imported_class(fi, &r.name) {
-                        Some(s) => Mro::Class(s),
-                        None => Mro::Unknown,
-                    },
-                    Some(s) => Mro::Class(s),
-                    None => Mro::Unknown,
-                };
-                bases
-                    .entry(SymRef { file: fi, sym: c })
-                    .or_default()
-                    .push(b);
+            for (s, bi) in ft.returns {
+                t.returns.entry(s).or_insert(bi);
             }
-            // Returns and module-level names.
-            let mut seen: HashMap<&'a str, Option<u32>> = HashMap::new();
-            for (bi, b) in f.refs.bindings.iter().enumerate() {
-                let bi = bi as u32;
-                if b.kind == BindingKind::Return {
-                    if let Some(s) = b.scope.filter(|&s| (s as usize) < f.symbols.len()) {
-                        t.returns.entry(SymRef { file: fi, sym: s }).or_insert(bi);
-                    }
-                    continue;
-                }
-                if matches!(b.kind, BindingKind::Param | BindingKind::Field)
-                    || !module_level(f, b.scope)
-                {
-                    continue;
-                }
-                seen.entry(b.name.as_str())
-                    .and_modify(|x| *x = None)
-                    .or_insert((!b.type_name.is_empty()).then_some(bi));
-            }
-            t.globals[fi as usize] = seen
-                .into_iter()
-                .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
-                .collect();
+            t.globals[fi] = ft.globals;
         }
         // Orders, bases first (iteratively, with a guard against cycles).
         let mut keys: Vec<SymRef> = bases.keys().copied().collect();
@@ -169,36 +154,99 @@ impl<'a> PyPrepared<'a> {
         for &k in &keys {
             self.mro_of(k, &bases, &mut t.mro, &mut Vec::new());
         }
-        // Fields.
-        for (fi, f) in repo.files().iter().enumerate() {
+        // Fields: typed per file in parallel, merged in file order.
+        let fields: Vec<Vec<(SymRef, String, Option<SymRef>)>> = per_file(n, |fi| {
             if self.files[fi].is_none() {
-                continue;
+                return Vec::new();
             }
-            for b in f
-                .refs
+            let f = repo.file(fi as FileIdx);
+            f.refs
                 .bindings
                 .iter()
                 .filter(|b| b.kind == BindingKind::Field)
-            {
-                let Some(owner) = field_owner(f, b.scope) else {
-                    continue;
-                };
-                let owner = SymRef {
-                    file: fi as FileIdx,
-                    sym: owner,
-                };
-                let ty = self.type_of(f, b);
-                t.fields
-                    .entry((owner, b.name.clone()))
-                    .and_modify(|x| {
-                        if *x != ty {
-                            *x = None;
-                        }
-                    })
-                    .or_insert(ty);
-            }
+                .filter_map(|b| {
+                    let owner = field_owner(f, b.scope)?;
+                    let owner = SymRef {
+                        file: fi as FileIdx,
+                        sym: owner,
+                    };
+                    Some((owner, b.name.clone(), self.type_of(f, b)))
+                })
+                .collect()
+        });
+        for (owner, name, ty) in fields.into_iter().flatten() {
+            t.fields
+                .entry((owner, name))
+                .and_modify(|x| {
+                    if *x != ty {
+                        *x = None;
+                    }
+                })
+                .or_insert(ty);
         }
         t
+    }
+
+    /// The parts of [`Types`] one file gives: its classes, their written
+    /// bases in order, the `Return` bindings and the module-level names.
+    fn file_types(&self, fi: FileIdx) -> FileTypes {
+        let f = self.repo.file(fi);
+        let mut out = FileTypes::default();
+        for (si, s) in f.symbols.iter().enumerate() {
+            if is_class(s.kind) {
+                out.classes.push(SymRef {
+                    file: fi,
+                    sym: si as u32,
+                });
+            }
+        }
+        for r in f.refs.refs.iter().filter(|r| r.kind == RefKind::Inherit) {
+            let Some(c) = r.scope.filter(|&s| (s as usize) < f.symbols.len()) else {
+                continue;
+            };
+            if !is_class(f.symbols[c as usize].kind) {
+                continue;
+            }
+            if r.qualifier.is_empty() && r.name == "object" {
+                continue;
+            }
+            let own = SymRef { file: fi, sym: c };
+            let b = match self.type_named(fi, &r.qualifier, &r.name, Some(c)) {
+                // `class Field(Field)`: the base is the imported name the
+                // class shadows.
+                Some(s) if s == own => match self.imported_class(fi, &r.name) {
+                    Some(s) => Mro::Class(s),
+                    None => Mro::Unknown,
+                },
+                Some(s) => Mro::Class(s),
+                None => Mro::Unknown,
+            };
+            out.bases.push((own, b));
+        }
+        // Returns and module-level names.
+        let mut seen: HashMap<&str, Option<u32>> = HashMap::new();
+        for (bi, b) in f.refs.bindings.iter().enumerate() {
+            let bi = bi as u32;
+            if b.kind == BindingKind::Return {
+                if let Some(s) = b.scope.filter(|&s| (s as usize) < f.symbols.len()) {
+                    out.returns.push((SymRef { file: fi, sym: s }, bi));
+                }
+                continue;
+            }
+            if matches!(b.kind, BindingKind::Param | BindingKind::Field)
+                || !module_level(f, b.scope)
+            {
+                continue;
+            }
+            seen.entry(b.name.as_str())
+                .and_modify(|x| *x = None)
+                .or_insert((!b.type_name.is_empty()).then_some(bi));
+        }
+        out.globals = seen
+            .into_iter()
+            .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
+            .collect();
+        out
     }
 
     fn mro_of(

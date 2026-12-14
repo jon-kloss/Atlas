@@ -178,6 +178,101 @@ pub fn synthetic_floors(scene: &mut SyntheticScene, seed: u64) -> Vec<DiffBatch>
     )
 }
 
+/// The seeded ribbon workload (#437): edges between the buildings of
+/// `city`, every kind and confidence, through a ribbon table and one view
+/// at `grain` with Possible edges counted, so solid, thinner, dashed and
+/// dotted highways all appear. Most edges join nearby files and the rest
+/// go anywhere, so highways have the spread of counts real ones have. For
+/// the frame benchmark and the viewer until real links reach the map
+/// (story 09); with enough districts the view holds exactly 150, the cap.
+/// Deterministic for a city and seed.
+#[must_use]
+pub fn synthetic_ribbons(
+    city: &atlas_layout::City,
+    seed: u64,
+    grain: atlas_scene::ribbons::Grain,
+) -> atlas_scene::ribbons::RibbonSet {
+    synthetic_ribbon_table(city, seed).view(
+        city,
+        &atlas_scene::ribbons::ViewParams {
+            grain,
+            include_possible: true,
+            ..atlas_scene::ribbons::ViewParams::default()
+        },
+    )
+}
+
+/// The ribbon table [`synthetic_ribbons`] views: about three seeded edges
+/// per building (at most 3,000,000). Deterministic for a city and seed.
+#[must_use]
+pub fn synthetic_ribbon_table(
+    city: &atlas_layout::City,
+    seed: u64,
+) -> atlas_scene::ribbons::RibbonTable {
+    use atlas_core::{Confidence, EdgeKind};
+    use atlas_scene::ribbons::{RibbonEdge, RibbonTable};
+    let len = city.buildings.len() as u64;
+    if len < 2 {
+        return RibbonTable::build(city, [], &[]);
+    }
+    let mut rng = Mix(seed ^ 0x0123_4567_89AB_CDEF);
+    // Kinds weighted towards dependency edges, as real repositories are;
+    // one past the end is changes-with.
+    const KINDS: [u8; 20] = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 4, 5, 6, 8, 9, 10, 11];
+    // A highway takes the kind and confidence most of its edges have, so
+    // both are drawn per pair of districts, with a little noise, and every
+    // kind and class shows up among the highways.
+    let district = |b: u64| {
+        let m = city.buildings[b as usize].module;
+        city.modules
+            .get(m as usize)
+            .map_or(u64::from(m), |m| u64::from(m.parent))
+    };
+    let mut edges = Vec::with_capacity((len * 3).min(3_000_000) as usize);
+    for _ in 0..(len * 3).min(3_000_000) {
+        let src = rng.below(len);
+        let dst = if rng.below(3) == 0 {
+            rng.below(len)
+        } else {
+            (src + 1 + rng.below(len.min(2_000))) % len
+        };
+        // Edges inside one district take their kind per module pair, so
+        // module highways there differ too.
+        let (a, b) = if district(src) == district(dst) {
+            // Bit 31 marks a module id; it survives the shift below.
+            let m = |x: u64| u64::from(city.buildings[x as usize].module) | 1 << 31;
+            (m(src), m(dst))
+        } else {
+            (district(src), district(dst))
+        };
+        let pair = a.min(b) << 32 ^ a.max(b);
+        let mut pick = Mix(pair ^ seed);
+        let (mut kind, mut conf) = (pick.below(KINDS.len() as u64 + 1), pick.below(10));
+        if rng.below(5) == 0 {
+            (kind, conf) = (rng.below(KINDS.len() as u64 + 1), rng.below(10));
+        }
+        let kind = KINDS
+            .get(kind as usize)
+            .and_then(|&k| EdgeKind::from_value(k))
+            .unwrap_or(EdgeKind::ChangesWith);
+        let confidence = Confidence::from_value(match conf {
+            0 | 1 => 0,
+            2 | 3 => 1,
+            4..=8 => 2,
+            _ => 3,
+        })
+        .unwrap_or(Confidence::Resolved);
+        edges.push(RibbonEdge {
+            src: src as u32,
+            dst: dst as u32,
+            kind,
+            confidence,
+            count: 1 + rng.below(4) as u32,
+        });
+    }
+    RibbonTable::build(city, edges, &[])
+}
+
 /// splitmix64: a small seeded generator for the stand-in symbols.
 struct Mix(u64);
 

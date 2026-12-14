@@ -20,6 +20,7 @@ Besides the settled scenes there are:
 
 - six frames of the scripted fly-over (`path-0000` to `path-3000`, frames of 3,600 of `atlas_scene::camera_path`, which carries the camera through every zoom level), settled, Night;
 - `Moment` scenes drawn with motion on at fixed clock times, from a fresh map: a cross-fade 40 ms and 120 ms in (`fade-out-early`, `fade-out-mid`: street level back out to the district view, where the near buildings merge into blocks), the switch to the 2D map 150 ms in (`mode-switch-mid`), the lens blend from Size to Structure 200 ms in (`lens-switch-mid`) and a selected tower (`night-highlight`, #109);
+- ribbons (#437), from seeded synthetic links (`synthetic_ribbon_table`): the district highways at the whole-city view in Night (`night-highways`: solid, thinner, dashed and dotted side by side) and over the flat 2D map in Blueprint (`blueprint-highways-2d`, drawn see-through over the plates), and a focused tower's module highways with direction pulses kept at a fixed clock time (`night-ribbons-focus`) and as static arrows with reduced motion (`night-ribbons-still`);
 - quality rungs (#114): `night-highlight-no-bloom` and `night-district-no-aa`. The half-resolution bloom rung differs from the full one by at most 9 in any channel on these scenes, under the tolerance, so it has no reference of its own.
 
 Not covered: hover highlight (only the selection is drawn), the governor's own stepping (it needs real frame times), low-power mode (#116).
@@ -73,4 +74,4 @@ This is the command a failing run names (`REGENERATE` in `src/lib.rs`).
 
 ## Adding a scene
 
-Add an entry to `SCENES` in `src/scenes.rs` (at most 28; each reference is 15 to 195 KB, 2.3 MB in all), run `update --only <name>` and commit the new PNG.
+Add an entry to `SCENES` in `src/scenes.rs` (at most 32, #437; each reference is 15 to 195 KB, 2.3 MB in all before the ribbon scenes), run `update --only <name>` and commit the new PNG.

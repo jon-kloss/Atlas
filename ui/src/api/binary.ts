@@ -4,15 +4,17 @@
 // Rust side: crates/atlas-app/src/api/binary.rs. Frame format: frame.ts.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { ApiError, BytesMeta, LensId, NodeId, SaveOutcome } from "./bindings.ts";
+import type { ApiError, BytesMeta, EdgeKind, LensId, NodeId, SaveOutcome } from "./bindings.ts";
 import {
   decodeBytes,
   decodeFile,
+  decodeLinks,
   decodeNodeList,
   decodeRects,
   decodeSpans,
   type Decoded,
   type FileFrame,
+  type LinksFrame,
   type NodeListFrame,
   type RectsFrame,
   type SpansFrame,
@@ -134,6 +136,37 @@ export async function saveFile(node: NodeId, expectedHash: string | null, text: 
     return { status: "error", error: asError(e) };
   }
 }
+
+// Connection and tool queries (#423): each answers a `links` frame, whose
+// `meta.summary.query` says which. Row fields per query: frame.ts `LinkRow`.
+
+/** Everything in and out of `node`, every kind and confidence, grouped in the summary. */
+export const getConnections = (node: NodeId) =>
+  call("get_connections", { node }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
+
+/** The code sites of one edge, by path then line. */
+export const getEdgeSites = (src: NodeId, dst: NodeId, kind: EdgeKind) =>
+  call("get_edge_sites", { src, dst, kind }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
+
+/** What depends on `node`, to `depth` layers (`null`: 2), by layer. */
+export const getBlastRadius = (node: NodeId, depth: number | null, includePossible: boolean) =>
+  call("get_blast_radius", { node, depth, includePossible }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
+
+/** The shortest dependency paths between two nodes (`null` or 0: at most 20). */
+export const getPathsBetween = (from: NodeId, to: NodeId, maxPaths: number | null) =>
+  call("get_paths_between", { from, to, maxPaths }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
+
+/** Every dependency cycle between files, or between modules, largest first. */
+export const listCycles = (modules: boolean, includePossible: boolean) =>
+  call("list_cycles", { modules, includePossible }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
+
+/** Unused files, then unused symbols (provisional). */
+export const listUnused = (includePossible: boolean) =>
+  call("list_unused", { includePossible }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
+
+/** The hub files, most depended on first. */
+export const listHubs = (includePossible: boolean) =>
+  call("list_hubs", { includePossible }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
 
 /** The header `set_highlight` reads the label from. */
 export const LABEL_HEADER = "x-atlas-label";
