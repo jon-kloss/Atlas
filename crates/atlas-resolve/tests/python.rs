@@ -262,7 +262,10 @@ fn same_output_for_any_thread_count_and_input_order() {
 fn prepared_on_a_pool_resolves_as_prepared_on_one_thread() {
     let one = read_disk(&fixture());
     let many: Vec<(String, String)> = (0..8)
-        .flat_map(|k| one.iter().map(move |(p, t)| (format!("c{k}/{p}"), t.clone())))
+        .flat_map(|k| {
+            one.iter()
+                .map(move |(p, t)| (format!("c{k}/{p}"), t.clone()))
+        })
         .collect();
     let l = load(&many);
     let repo = l.repo(false);
