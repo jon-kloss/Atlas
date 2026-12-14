@@ -208,7 +208,7 @@ pub(crate) fn measure(
     'walk: loop {
         let node = cursor.node();
         visited += 1;
-        if visited % DEADLINE_STRIDE == 0 && Instant::now() >= deadline {
+        if visited.is_multiple_of(DEADLINE_STRIDE) && Instant::now() >= deadline {
             return None;
         }
         let (start, end) = (node.start_byte() as u32, node.end_byte() as u32);

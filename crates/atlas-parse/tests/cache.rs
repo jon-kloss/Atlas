@@ -368,8 +368,10 @@ fn fingerprint_depends_on_language() {
 
 #[test]
 fn complexity_round_trips_and_none_stays_none() {
-    let mut fp = FileParse::default();
-    fp.complexity = Some(0);
+    let mut fp = FileParse {
+        complexity: Some(0),
+        ..FileParse::default()
+    };
     assert_eq!(
         FileParse::decode(&encoded(&fp)).unwrap().complexity,
         Some(0)
