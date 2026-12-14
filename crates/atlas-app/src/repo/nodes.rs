@@ -135,6 +135,45 @@ impl RepoNodes {
         super::overview::list_symbols(&self.graph, id)
     }
 
+    /// A connection or tool query (#423) over this graph, reading the index
+    /// store where the answer needs it (symbols, sites, unused). The store is
+    /// opened read-only for the call, where the shell keeps it: the cache
+    /// folder `ATLAS_CACHE_DIR` or the OS one names.
+    pub fn link_query(
+        &self,
+        query: &super::queries::Query,
+    ) -> Result<super::queries::Answer, ApiError> {
+        let cache = atlas_graph::location::cache_root_from_env().ok();
+        self.link_query_in(cache.as_deref(), query)
+    }
+
+    /// The live file at the repository path `path`, if the graph has one.
+    #[must_use]
+    pub fn file_id_by_path(&self, path: &str) -> Option<atlas_core::NodeId> {
+        let g = &self.graph;
+        g.nodes()
+            .find(|&ix| {
+                ix & SYMBOL_BIT == 0
+                    && g.is_live(ix)
+                    && g.kind(ix) == atlas_core::NodeKind::File
+                    && g.path(ix) == path.as_bytes()
+            })
+            .map(|ix| g.id(ix))
+    }
+
+    /// As [`RepoNodes::link_query`], with the index under the cache folder
+    /// `cache_root` (`None`: answered without the store).
+    pub fn link_query_in(
+        &self,
+        cache_root: Option<&Path>,
+        query: &super::queries::Query,
+    ) -> Result<super::queries::Answer, ApiError> {
+        let index = cache_root.map(|c| {
+            atlas_graph::location::index_path(&atlas_graph::location::repo_dir(c, &self.root))
+        });
+        super::queries::run_on_index(&self.graph, index.as_deref(), query)
+    }
+
     /// The file entry for a file node of this repository (#142).
     #[must_use]
     pub fn file(&self, id: atlas_core::NodeId) -> Option<FileEntry> {
@@ -241,5 +280,12 @@ impl NodePaths for SharedPaths {
         lens: atlas_api::LensId,
     ) -> Result<(Vec<crate::repo::overview::containers::Ranked>, u32), ApiError> {
         self.nodes()?.ranked_files(container, lens)
+    }
+
+    fn link_query(
+        &self,
+        query: &super::queries::Query,
+    ) -> Result<super::queries::Answer, ApiError> {
+        self.nodes()?.link_query(query)
     }
 }

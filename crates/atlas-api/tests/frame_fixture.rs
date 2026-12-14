@@ -7,6 +7,10 @@ use atlas_api::frame::{
     BytesMeta, FileMeta, Frame, MinimapMeta, NodeListMeta, NodeRow, RectRow, SpanRow, SpansMeta,
     decode_node_list, decode_rects, decode_spans, encode_node_list, encode_rects, encode_spans,
 };
+use atlas_api::links::{
+    Confidence, ConnectionGroup, Direction, EdgeKind, Grain, LinkRow, LinksMeta, LinksSummary,
+    UnusedLevel, decode_links, encode_links,
+};
 use serde_json::{Value, json};
 
 const PATH: &str = concat!(
@@ -53,6 +57,125 @@ fn row_from_json(v: &Value) -> NodeRow {
         value: v["value"].as_f64().unwrap() as f32,
         name: v["name"].as_str().unwrap().into(),
     }
+}
+
+fn link_row_json(r: &LinkRow) -> Value {
+    json!({
+        "id": format!("{:016x}", r.id),
+        "kind": r.kind,
+        "direction": r.direction,
+        "edgeKind": r.edge_kind,
+        "confidence": r.confidence,
+        "depth": r.depth,
+        "level": r.level,
+        "count": r.count,
+        "group": r.group,
+        "line": r.line,
+        "name": r.name,
+        "path": r.path,
+    })
+}
+
+fn link_row_from_json(v: &Value) -> LinkRow {
+    fn field<T: serde::de::DeserializeOwned>(v: &Value, k: &str) -> T {
+        serde_json::from_value(v[k].clone()).unwrap()
+    }
+    LinkRow {
+        id: u64::from_str_radix(v["id"].as_str().unwrap(), 16).unwrap(),
+        kind: field(v, "kind"),
+        direction: field(v, "direction"),
+        edge_kind: field(v, "edgeKind"),
+        confidence: field(v, "confidence"),
+        depth: field(v, "depth"),
+        level: field(v, "level"),
+        count: field(v, "count"),
+        group: field(v, "group"),
+        line: field(v, "line"),
+        name: field(v, "name"),
+        path: field(v, "path"),
+    }
+}
+
+fn links_cases() -> Vec<Value> {
+    let case = |name: &str, meta: LinksMeta, rows: Vec<LinkRow>| {
+        json!({
+            "name": name,
+            "kind": "links",
+            "meta": serde_json::to_value(&meta).unwrap(),
+            "rows": rows.iter().map(link_row_json).collect::<Vec<_>>(),
+            "hex": hex(&encode_links(&meta, &rows).unwrap()),
+        })
+    };
+    let node = atlas_api::NodeRef {
+        id: atlas_api::NodeId::from(atlas_core::NodeId(0x8000_0000_0000_0010)),
+        kind: NodeKind::File,
+        name: "größe.rs".into(),
+        path: Some("src/größe.rs".into()),
+    };
+    let link = |id: u64, kind: NodeKind, name: &str, path: &str| {
+        LinkRow::node(id, kind, name.into(), path.into())
+    };
+    let mut out_calls = link((1 << 53) + 1, NodeKind::Symbol, "日本語 😀", "src/b.rs");
+    out_calls.direction = Some(Direction::Out);
+    out_calls.edge_kind = Some(EdgeKind::Calls);
+    out_calls.confidence = Some(Confidence::Resolved);
+    out_calls.count = 3;
+    out_calls.line = 42;
+    let mut in_changes = link(u64::MAX, NodeKind::File, "<b>x</b>.py", "a/<b>x</b>.py");
+    in_changes.direction = Some(Direction::In);
+    in_changes.edge_kind = Some(EdgeKind::ChangesWith);
+    in_changes.confidence = Some(Confidence::Possible);
+    in_changes.count = 4_000_000_000;
+    let mut unused = link(7, NodeKind::Symbol, "delta", "src/d.rs");
+    unused.level = Some(UnusedLevel::PossiblyUnused);
+    unused.depth = 255;
+    unused.group = u32::MAX;
+    unused.line = 9;
+    vec![
+        case(
+            "links empty",
+            LinksMeta {
+                total: 0,
+                grain: Grain::File,
+                include_possible: false,
+                summary: LinksSummary::Hubs { non_test_files: 0 },
+            },
+            vec![],
+        ),
+        case(
+            "links connections with every field",
+            LinksMeta {
+                total: 5,
+                grain: Grain::Symbol,
+                include_possible: true,
+                summary: LinksSummary::Connections {
+                    node: node.clone(),
+                    groups: vec![
+                        ConnectionGroup {
+                            direction: Direction::Out,
+                            kind: EdgeKind::Calls,
+                            confidence: Confidence::Resolved,
+                            nodes: 1,
+                            references: 3,
+                        },
+                        ConnectionGroup {
+                            direction: Direction::In,
+                            kind: EdgeKind::ChangesWith,
+                            confidence: Confidence::Possible,
+                            nodes: 1,
+                            references: 4_000_000_000,
+                        },
+                    ],
+                },
+            },
+            vec![
+                out_calls,
+                in_changes,
+                unused,
+                link(0, NodeKind::Region, "", ""),
+            ],
+        ),
+    ]
 }
 
 fn generate() -> Value {
@@ -157,7 +280,7 @@ fn generate() -> Value {
     };
     json!({
         "_comment": "Written by crates/atlas-api/tests/frame_fixture.rs (ATLAS_WRITE_FIXTURE=1); read by it and by ui/src/api/frame.test.ts.",
-        "cases": [
+        "cases": (vec![
             bytes_case("bytes empty", "application/octet-stream", &[]),
             bytes_case("bytes text with multi-byte characters", "text/utf-8",
                 "fn größe() { /* 日本語 😀 */ }\n".as_bytes()),
@@ -190,7 +313,7 @@ fn generate() -> Value {
             rects_case("rects regions", true, vec![rect(0.0, 0.0, 100.0, 50.0, 65535, 0)]),
             file_case("file with editor text", file_meta(false), "fn größe() {}\n// 😀\n"),
             file_case("file binary without text", file_meta(true), ""),
-        ],
+        ].into_iter().chain(links_cases()).collect::<Vec<_>>()),
     })
 }
 
@@ -244,6 +367,17 @@ fn rust_and_fixture_agree() {
                         category: r[4].as_u64().unwrap() as u16,
                         kind: r[5].as_u64().unwrap() as u8,
                     })
+                    .collect();
+                assert_eq!(rows, expect);
+            }
+            "links" => {
+                let (meta, rows) = decode_links(&bytes).unwrap();
+                assert_eq!(serde_json::to_value(&meta).unwrap(), case["meta"]);
+                let expect: Vec<LinkRow> = case["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(link_row_from_json)
                     .collect();
                 assert_eq!(rows, expect);
             }

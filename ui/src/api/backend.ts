@@ -27,6 +27,7 @@ import type {
   ZoomLevel,
 } from "./bindings.ts";
 import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
+import type { LinksApi } from "./links.ts";
 
 /** What `setDockedSizes` asks for (#128): one side or both. */
 export interface DockedSizeRequest {
@@ -44,7 +45,7 @@ export class ApiFailure extends Error {
   }
 }
 
-export interface ApiBackend {
+export interface ApiBackend extends LinksApi {
   /** The current state, with the `seq` of the last event it reflects. */
   getSnapshot(): Promise<Snapshot>;
   /**
