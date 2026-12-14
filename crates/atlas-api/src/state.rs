@@ -246,7 +246,8 @@ pub enum HistoryPhase {
 #[serde(rename_all = "camelCase")]
 pub struct History {
     pub phase: HistoryPhase,
-    /// Commits read so far (all of them once the phase is past Reading).
+    /// Commits read so far (all of them once the phase is past Reading; 0
+    /// when a warm open found the stored history current).
     pub commits: u32,
     /// Files blamed so far, and files to blame; 0 until blame starts.
     pub blame_done: u32,

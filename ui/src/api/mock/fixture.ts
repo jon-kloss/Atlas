@@ -241,9 +241,31 @@ export const scenarios: Record<string, Scenario> = {
     lensUnits: SMALL_UNITS,
   },
   // The git history being read after the city is shown (#443): blame under
-  // way on a shallow clone that goes back to 14 November 2023 (SDD 17.3).
-  // No author appears anywhere: the state holds counts only.
+  // way. No author appears anywhere: the state holds counts only.
   history: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      history: {
+        phase: "blaming",
+        commits: 250,
+        blameDone: 30,
+        blameTotal: 90,
+        complete: true,
+        oldestTime: 1_600_000_000,
+        generation: 1,
+      },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
+  },
+  // A shallow clone whose history is read: it goes back to 14 November 2023
+  // (SDD 17.3).
+  "history-short": {
     snapshot: {
       ...EMPTY_SNAPSHOT,
       seq: 2,
@@ -251,13 +273,13 @@ export const scenarios: Record<string, Scenario> = {
       repo: repo("small", "shallow"),
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
       history: {
-        phase: "blaming",
+        phase: "ready",
         commits: 250,
-        blameDone: 30,
+        blameDone: 90,
         blameTotal: 90,
         complete: false,
         oldestTime: 1_700_000_000,
-        generation: 1,
+        generation: 2,
       },
     },
     script: [],

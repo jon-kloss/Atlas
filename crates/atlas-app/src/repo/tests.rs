@@ -1326,7 +1326,7 @@ fn history_events_reach_the_interface() {
                 c.history(E::Progress { commits: n });
             }
         },
-        |m| m.history.last().is_some_and(|h| h.phase == P::Reading),
+        |m| m.history.last().is_some_and(|h| h.commits == 1999),
     );
     let published = m.history.len() - before;
     assert!(published < 100, "{published} updates for 2,000 counts");

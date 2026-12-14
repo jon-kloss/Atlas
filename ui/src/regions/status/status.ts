@@ -127,10 +127,11 @@ export function historyDate(seconds: number): string {
 
 /**
  * SDD 17.3: the history of a shallow or partial clone stops early. True
- * once it has been read and is not whole.
+ * once the run has ended and the history is not whole.
  */
 export function historyIsShort(history: History | undefined): boolean {
-  return history != null && (history.phase === "blaming" || history.phase === "ready") && !history.complete;
+  // `complete` is only known when the run ends: not while blame is under way.
+  return history != null && history.phase === "ready" && !history.complete;
 }
 
 /**

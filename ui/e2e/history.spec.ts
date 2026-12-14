@@ -12,13 +12,19 @@ test("ready says that history is being read, and a short history says how far ba
   await expect(page.getByTestId("status-text")).toHaveText(
     "Ready: 120 files, reading history: blame 30 of 90 files",
   );
-  await expect(page.locator('[data-notice="short-history"]')).toContainText(
-    "History is short: it goes back to 2023-11-14.",
-  );
+  // Completeness is unknown until the run ends: no notice yet.
+  await expect(page.locator('[data-notice="short-history"]')).toHaveCount(0);
   const state = await page.evaluate(`(async () => {
     await import("/e2eApi.js");
     const s = await window.__atlasApi.getSnapshot();
     return s.history.phase + " " + s.history.blameDone + "/" + s.history.blameTotal + " " + s.history.generation;
   })()`);
   expect(state).toBe("blaming 30/90 1");
+});
+
+test("a shallow history says how far back it goes once it is read", async ({ page, open }) => {
+  await open("history-short");
+  await expect(page.locator('[data-notice="short-history"]')).toContainText(
+    "History is short: it goes back to 2023-11-14.",
+  );
 });

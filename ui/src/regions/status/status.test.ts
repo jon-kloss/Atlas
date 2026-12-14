@@ -117,7 +117,7 @@ test("a short history says so once it has been read, and only with git (#443)", 
   const ids = (hist: History, git: RepoInfo["git"] = "shallow") =>
     activeNotices({ ...base, phase: "ready", done: 3 }, repo(git), false, hist);
   assert.deepEqual(ids(h("ready", false)), ["short-history"]);
-  assert.deepEqual(ids(h("blaming", false)), ["short-history"]);
+  assert.deepEqual(ids(h("blaming", false)), [], "completeness is known when the run ends");
   assert.deepEqual(ids(h("reading", false)), [], "not known until the walk is done");
   assert.deepEqual(ids(h("ready", true)), []);
   assert.deepEqual(ids(h("noGit", false)), []);

@@ -506,7 +506,10 @@ export type Highlight = {
  */
 export type History = {
 	phase: HistoryPhase,
-	/**  Commits read so far (all of them once the phase is past Reading). */
+	/**
+	 *  Commits read so far (all of them once the phase is past Reading; 0
+	 *  when a warm open found the stored history current).
+	 */
 	commits: number,
 	/**  Files blamed so far, and files to blame; 0 until blame starts. */
 	blameDone: number,

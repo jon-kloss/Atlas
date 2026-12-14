@@ -748,11 +748,18 @@ impl Shared {
             threads: (self.threads / 2).max(1),
             blame: BlameMode::All,
         };
+        // Once the graph could not take the history, the run is reported as
+        // failed and nothing after it is.
+        let broke = std::cell::Cell::new(false);
         let events = |e: HistoryEvent| {
+            if broke.get() {
+                return;
+            }
             match &e {
                 // The history rows and metrics are stored; blame follows.
                 HistoryEvent::BlameProgress { done: 0, .. } | HistoryEvent::Finished(_) => {
                     if let Err(err) = self.refresh_history_metrics() {
+                        broke.set(true);
                         return say(&HistoryEvent::Failed(err));
                     }
                 }

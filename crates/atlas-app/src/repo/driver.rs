@@ -1278,8 +1278,6 @@ impl State {
             }
         }
         let now = self.now_ms();
-        // What was held back and not yet published still counts.
-        h.data_changed |= self.history_held && self.history.data_changed;
         self.history = h;
         if urgent || now - self.history_ms >= HISTORY_GAP_MS {
             self.publish_history();
