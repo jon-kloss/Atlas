@@ -12,6 +12,14 @@ use super::input::{FileIdx, Repo, SymRef};
 /// No group: the end of a chain.
 const NONE: u32 = u32::MAX;
 
+/// Make room for `add` more items in `v`, growing by a 32nd of its length
+/// rather than doubling: patches add a little at a time to a large table.
+fn room<T>(v: &mut Vec<T>, add: usize) {
+    if v.capacity() - v.len() < add {
+        v.reserve_exact(add + v.len() / 32);
+    }
+}
+
 /// One short name: its text in [`SymbolTable::names`], its definitions in
 /// [`SymbolTable::defs`], and the next group whose name has the same hash.
 #[derive(Clone, Copy, Debug)]
@@ -183,6 +191,9 @@ impl SymbolTable {
     /// Add a group for `name` (not in the table) over `defs[start..start + len]`.
     fn add_group(&mut self, name: &str, start: u32, len: u32) {
         let off = self.names.len() as u32;
+        if self.names.capacity() - self.names.len() < name.len() {
+            self.names.reserve_exact(name.len() + self.names.len() / 32);
+        }
         self.names.push_str(name);
         let h = name_hash(name);
         let next = self.index.get(&h).copied().unwrap_or(NONE);
@@ -198,6 +209,7 @@ impl SymbolTable {
                 g
             }
             None => {
+                room(&mut self.groups, 1);
                 self.groups.push(grp);
                 (self.groups.len() - 1) as u32
             }
@@ -260,6 +272,7 @@ impl SymbolTable {
                 self.exported[start as usize..start as usize + ex.len()].copy_from_slice(&ex);
             } else {
                 let at = self.exported.len() as u32;
+                room(&mut self.exported, ex.len());
                 self.exported.extend_from_slice(&ex);
                 self.exports[fi as usize].0 = at;
             }
@@ -319,6 +332,7 @@ impl SymbolTable {
     fn put_defs(&mut self, start: u32, defs: &[SymRef]) {
         let s = start as usize;
         if s == self.defs.len() {
+            room(&mut self.defs, defs.len());
             self.defs.extend_from_slice(defs);
         } else {
             self.defs[s..s + defs.len()].copy_from_slice(defs);

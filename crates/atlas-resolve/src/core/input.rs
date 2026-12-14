@@ -74,7 +74,10 @@ impl<'a> Repo<'a> {
         if u32::try_from(files.len()).is_err() {
             return Err(AtlasError::Invalid("too many files to resolve".into()));
         }
-        files.sort_by(|a, b| a.path.cmp(b.path));
+        // Callers that keep their files sorted (the index) pay one pass.
+        if !files.windows(2).all(|w| w[0].path < w[1].path) {
+            files.sort_by(|a, b| a.path.cmp(b.path));
+        }
         if let Some(w) = files.windows(2).find(|w| w[0].path == w[1].path) {
             return Err(AtlasError::Invalid(format!(
                 "file given twice to the resolver: {}",
