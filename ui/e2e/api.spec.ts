@@ -58,3 +58,16 @@ test("gap: events arrive and the jump in seq is reported once per subscription",
   // Once per subscription: the page's own store (#124) subscribes too.
   expect(warnings.filter((w) => /gap/i.test(w))).toHaveLength(2);
 });
+
+test("small: a connection query answers a links frame through the page's client", async ({ page }) => {
+  const r = await run<{ query: string; grain: string; rows: [string, string, string][] }>(
+    page,
+    "small",
+    `const f = await api.getConnections("0000000000000001");
+     return { query: f.meta.summary.query, grain: f.meta.grain,
+              rows: f.rows.map((x) => [x.path, x.direction, x.edgeKind]) };`,
+  );
+  expect(r.query).toBe("connections");
+  expect(r.grain).toBe("file");
+  expect(r.rows[0]).toEqual(["src/lib.rs", "out", "imports"]);
+});

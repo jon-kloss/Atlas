@@ -3,7 +3,20 @@
 // against frame.fixture.json. No dependencies, and no non-erasable
 // TypeScript, so Node's test runner loads it (the ui/src/shell.ts rule).
 
-import type { BytesMeta, FileMeta, MinimapMeta, NodeId, NodeKind, NodeListMeta, SpansMeta } from "./bindings.ts";
+import type {
+  BytesMeta,
+  Confidence,
+  Direction,
+  EdgeKind,
+  FileMeta,
+  LinksMeta,
+  MinimapMeta,
+  NodeId,
+  NodeKind,
+  NodeListMeta,
+  SpansMeta,
+  UnusedLevel,
+} from "./bindings.ts";
 
 export const MAGIC = [0x41, 0x54, 0x4c, 0x46]; // "ATLF"
 export const VERSION = 1;
@@ -11,9 +24,10 @@ export const HEADER_LEN = 16;
 export const ROW_LEN = 16;
 export const SPAN_LEN = 12;
 export const RECT_LEN = 20;
+export const LINK_ROW_LEN = 28;
 
 /** Frame kinds, as the numbers in the header. */
-export const FrameKind = { bytes: 1, nodeList: 2, spans: 3, file: 4, rects: 5 } as const;
+export const FrameKind = { bytes: 1, nodeList: 2, spans: 3, file: 4, rects: 5, links: 6 } as const;
 export type FrameKindValue = (typeof FrameKind)[keyof typeof FrameKind];
 
 // In the order of atlas_core::NodeKind's numbers.
@@ -62,7 +76,7 @@ export function decodeFrame(input: ArrayBuffer | Uint8Array): Decoded<RawFrame> 
   const version = v.getUint16(4, true);
   if (version !== VERSION) return fail(`unsupported frame version ${version}`);
   const kind = v.getUint16(6, true);
-  if (kind !== FrameKind.bytes && kind !== FrameKind.nodeList && kind !== FrameKind.spans && kind !== FrameKind.file && kind !== FrameKind.rects) {
+  if (kind < FrameKind.bytes || kind > FrameKind.links) {
     return fail(`unknown frame kind ${kind}`);
   }
   const m = v.getUint32(8, true);
@@ -340,4 +354,177 @@ export function encodeRects(meta: Omit<RectsMeta, "count">, rows: readonly (read
   });
   const { bounds, generation, regions, simplified } = meta;
   return encodeFrame(FrameKind.rects, { bounds, count: rows.length, generation, regions, simplified }, out);
+}
+
+// In the order of atlas_core::EdgeKind's and Confidence's numbers.
+const EDGE_KINDS: readonly EdgeKind[] = [
+  "imports",
+  "calls",
+  "usesType",
+  "inherits",
+  "reads",
+  "writes",
+  "sends",
+  "receives",
+  "loads",
+  "configuredBy",
+  "tests",
+  "generates",
+  "changesWith",
+];
+const CONFIDENCES: readonly Confidence[] = ["possible", "likely", "resolved", "exact"];
+const DIRECTIONS: readonly (Direction | null)[] = [null, "out", "in"];
+const LEVELS: readonly (UnusedLevel | null)[] = [null, "possiblyUnused", "unused"];
+
+/**
+ * One row of a `links` frame (#423). What each field means depends on the
+ * query (`meta.summary.query`); the table is in crates/atlas-api/src/links.rs.
+ * Unused fields are zero or `null`.
+ */
+export interface LinkRow {
+  id: NodeId;
+  kind: NodeKind;
+  direction: Direction | null;
+  edgeKind: EdgeKind | null;
+  confidence: Confidence | null;
+  /** Blast radius layer (1 is a direct dependant). */
+  depth: number;
+  level: UnusedLevel | null;
+  /** References, a file's lines, a hub's dependants, a path's step or a place on a cycle's loop. */
+  count: number;
+  /** A path's or a cycle's number. */
+  group: number;
+  /** A site's line, or a symbol's first line (1-based; 0 when unused). */
+  line: number;
+  /** Repository text: insert as text, never as HTML. */
+  name: string;
+  /** Repository-relative path (a symbol's file); empty when none. */
+  path: string;
+}
+
+export interface LinksFrame {
+  meta: LinksMeta;
+  rows: LinkRow[];
+}
+
+/** A `links` frame as rows. Never throws. */
+export function decodeLinks(input: ArrayBuffer | Uint8Array): Decoded<LinksFrame> {
+  const f = decodeFrame(input);
+  if (!f.ok) return f;
+  if (f.value.kind !== FrameKind.links) return fail("expected a links frame");
+  const mt = f.value.meta as Partial<LinksMeta> | null;
+  if (
+    typeof mt !== "object" || mt === null || !Number.isInteger(mt.total) || typeof mt.grain !== "string" ||
+    typeof mt.includePossible !== "boolean" || typeof mt.summary !== "object" || mt.summary === null ||
+    typeof (mt.summary as { query?: unknown }).query !== "string"
+  ) {
+    return fail("bad frame metadata");
+  }
+  const p = f.value.payload;
+  if (p.length < 4) return fail("bad payload: no row count");
+  const v = new DataView(p.buffer, p.byteOffset, p.byteLength);
+  const n = v.getUint32(0, true);
+  if (n * LINK_ROW_LEN + 4 > p.length) return fail("bad payload: rows exceed the payload");
+  const text = new TextDecoder("utf-8", { fatal: true });
+  let at = 4 + n * LINK_ROW_LEN;
+  const string = (): string | undefined => {
+    if (at + 2 > p.length) return undefined;
+    const len = v.getUint16(at, true);
+    at += 2;
+    if (at + len > p.length) return undefined;
+    const s = text.decode(p.subarray(at, at + len));
+    at += len;
+    return s;
+  };
+  const rows: LinkRow[] = new Array(n);
+  try {
+    for (let i = 0; i < n; i++) {
+      const r = 4 + i * LINK_ROW_LEN;
+      const kind = NODE_KINDS[p[r + 8]];
+      const direction = DIRECTIONS[p[r + 9]];
+      const edgeKind = p[r + 10] === 0 ? null : EDGE_KINDS[p[r + 10] - 1];
+      const confidence = p[r + 11] === 0 ? null : CONFIDENCES[p[r + 11] - 1];
+      const level = LEVELS[p[r + 13]];
+      if (kind === undefined) return fail("bad payload: unknown node kind");
+      if (direction === undefined) return fail("bad payload: unknown direction");
+      if (edgeKind === undefined) return fail("bad payload: unknown edge kind");
+      if (confidence === undefined) return fail("bad payload: unknown confidence");
+      if (level === undefined) return fail("bad payload: unknown unused level");
+      const name = string();
+      const path = name === undefined ? undefined : string();
+      if (name === undefined || path === undefined) return fail("bad payload: names exceed the payload");
+      rows[i] = {
+        id: idHex(v, r),
+        kind,
+        direction,
+        edgeKind,
+        confidence,
+        depth: p[r + 12],
+        level,
+        count: v.getUint32(r + 16, true),
+        group: v.getUint32(r + 20, true),
+        line: v.getUint32(r + 24, true),
+        name,
+        path,
+      };
+    }
+  } catch {
+    return fail("bad payload: name is not UTF-8");
+  }
+  if (at !== p.length) return fail("bad payload: bytes after the last name");
+  return { ok: true, value: { meta: mt as LinksMeta, rows } };
+}
+
+/**
+ * Builds a `links` frame (tests and mocks). Throws RangeError on a bad id, an
+ * unknown kind, a number out of its field's range or a name or path over
+ * 65,535 bytes.
+ */
+export function encodeLinks(meta: LinksMeta, rows: readonly LinkRow[]): Uint8Array {
+  const enc = new TextEncoder();
+  const strings = rows.map((r) => [enc.encode(r.name), enc.encode(r.path)]);
+  let size = 4 + rows.length * LINK_ROW_LEN;
+  for (const pair of strings) {
+    for (const s of pair) {
+      if (s.length > 0xffff) throw new RangeError("name or path over 65535 bytes");
+      size += 2 + s.length;
+    }
+  }
+  const out = new Uint8Array(size);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, rows.length, true);
+  const index = <T>(list: readonly T[], value: T, what: string) => {
+    const i = list.indexOf(value);
+    if (i < 0) throw new RangeError(`unknown ${what}`);
+    return i;
+  };
+  rows.forEach((r, i) => {
+    const at = 4 + i * LINK_ROW_LEN;
+    if (!/^[0-9a-f]{16}$/.test(r.id)) throw new RangeError("node id is not 16 lowercase hex digits");
+    const whole = (x: number, max: number) => Number.isInteger(x) && x >= 0 && x <= max;
+    if (!whole(r.depth, 0xff)) throw new RangeError("depth is not a byte");
+    if (!whole(r.count, 0xffffffff) || !whole(r.group, 0xffffffff) || !whole(r.line, 0xffffffff)) {
+      throw new RangeError("count, group or line is not a u32");
+    }
+    v.setUint32(at, parseInt(r.id.slice(8), 16), true);
+    v.setUint32(at + 4, parseInt(r.id.slice(0, 8), 16), true);
+    out[at + 8] = index(NODE_KINDS, r.kind, "node kind");
+    out[at + 9] = index(DIRECTIONS, r.direction, "direction");
+    out[at + 10] = r.edgeKind === null ? 0 : index(EDGE_KINDS, r.edgeKind, "edge kind") + 1;
+    out[at + 11] = r.confidence === null ? 0 : index(CONFIDENCES, r.confidence, "confidence") + 1;
+    out[at + 12] = r.depth;
+    out[at + 13] = index(LEVELS, r.level, "unused level");
+    v.setUint32(at + 16, r.count, true);
+    v.setUint32(at + 20, r.group, true);
+    v.setUint32(at + 24, r.line, true);
+  });
+  let at = 4 + rows.length * LINK_ROW_LEN;
+  for (const pair of strings) {
+    for (const s of pair) {
+      v.setUint16(at, s.length, true);
+      out.set(s, at + 2);
+      at += 2 + s.length;
+    }
+  }
+  return encodeFrame(FrameKind.links, meta, out);
 }

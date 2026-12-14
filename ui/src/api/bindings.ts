@@ -317,6 +317,30 @@ export type ChangedFiles = {
 };
 
 /**
+ *  How sure Atlas is of an edge (SDD 6.2), lowest first. Mirrors
+ *  `atlas_core::Confidence`.
+ */
+export type Confidence = "possible" | "likely" | "resolved" | "exact";
+
+/**  One group of a node's connections: same direction, kind and confidence. */
+export type ConnectionGroup = {
+	direction: Direction,
+	kind: EdgeKind,
+	confidence: Confidence,
+	/**  Rows (distinct other nodes) in the group. */
+	nodes: number,
+	/**  References behind them: the sum of the rows' `count`. */
+	references: number,
+};
+
+/**  Which way a connection runs, seen from the node asked about. */
+export type Direction = 
+/**  The node depends on, calls or otherwise points at the other end. */
+"out" | 
+/**  The other end points at the node. */
+"in";
+
+/**
  *  A file open in the code panel changed on disk, by something other than
  *  Atlas's own save (#142). `generation` counts these changes since the app
  *  started, so the same file changing twice is two values.
@@ -329,6 +353,12 @@ export type DiskChange = {
 	diskHash?: string | null,
 	/**  The file was deleted (or moved where Atlas does not follow). */
 	deleted: boolean,
+};
+
+/**  How many results lie in one district. */
+export type DistrictCount = {
+	district: NodeRef,
+	count: number,
 };
 
 /**
@@ -364,6 +394,12 @@ export type DropState = {
 	/**  Counts refused drops, so the same notice twice is two values. */
 	noticeCount: number,
 };
+
+/**
+ *  The kind of a connection (SDD 6.1). Mirrors `atlas_core::EdgeKind`; the
+ *  conversions match exhaustively.
+ */
+export type EdgeKind = "imports" | "calls" | "usesType" | "inherits" | "reads" | "writes" | "sends" | "receives" | "loads" | "configuredBy" | "tests" | "generates" | "changesWith";
 
 /**  How the bytes on disk are encoded. */
 export type Encoding = 
@@ -472,6 +508,13 @@ export type GitState =
 "shallow" | 
 /**  A Git repository with its full history. */
 "full";
+
+/**  The grain an answer was computed at (Q17). */
+export type Grain = 
+/**  Every edge used joins files (symbol ends mapped to their file). */
+"file" | 
+/**  Some edges used join symbols (read from the store). */
+"symbol";
 
 /**
  *  What is lit on the map (#348): the legend's first line, "Search:
@@ -637,6 +680,19 @@ export type Links = {
 	more: boolean,
 };
 
+/**  Metadata of a `links` frame. */
+export type LinksMeta = {
+	/**
+	 *  Rows the whole answer has; at least the rows in this frame (at most
+	 *  [`MAX_LINK_ROWS`] are sent).
+	 */
+	total: number,
+	grain: Grain,
+	/**  Possible edges were followed (the toggle of SDD 6.2). */
+	includePossible: boolean,
+	summary: LinksSummary,
+};
+
 /**
  *  Where the connections of the open repository are (#422, SDD 17.3
  *  "buildings, then connections").
@@ -653,6 +709,55 @@ export type LinksPhase =
  *  as they were before it.
  */
 "updating";
+
+/**
+ *  What a `links` frame answers, with the totals the rows alone cannot
+ *  give. Tagged by `query` on the wire.
+ */
+export type LinksSummary = 
+/**
+ *  Everything in and out of `node`. A module, district or region stands
+ *  for the files under it; edges between them are left out.
+ */
+{ query: "connections"; node: NodeRef; 
+/**
+ *  Ordered by direction (out first), kind, then confidence from
+ *  highest.
+ */
+groups: ConnectionGroup[] } | 
+/**
+ *  The code sites of the edge `src` to `dst` of `kind`. Between files,
+ *  the sites of every symbol edge the file edge stands for.
+ */
+{ query: "sites"; src: NodeId; dst: NodeId; kind: EdgeKind } | 
+/**  What depends on `node`, to `depth` layers. */
+{ query: "blastRadius"; node: NodeRef; depth: number; 
+/**  Dependants per layer: element 0 is layer 1. */
+perDepth: number[]; 
+/**  Dependants per district, most first, then by path. */
+perDistrict: DistrictCount[] } | 
+/**  The shortest dependency paths between two nodes. */
+{ query: "paths"; from: NodeRef; to: NodeRef; direction: PathDirection; 
+/**  Paths found (rows are grouped by path). */
+paths: number } | 
+/**
+ *  Dependency cycles, largest first (open question Q11: one per
+ *  strongly connected component).
+ */
+{ query: "cycles"; 
+/**  Between modules rather than files. */
+modules: boolean; 
+/**  The member count of each cycle, by `group`. */
+sizes: number[] } | 
+/**  Files and symbols nothing depends on (provisional). */
+{ query: "unused"; files: number; possiblyUnusedFiles: number; symbols: number; possiblyUnusedSymbols: number; 
+/**  For people: why the list is provisional. */
+note: string } | 
+/**
+ *  Files more than 5% of the non-test files depend on directly, and at
+ *  least 20 (SDD 6.3).
+ */
+{ query: "hubs"; nonTestFiles: number };
 
 /**  Whether the open repository follows the files on disk (#141). */
 export type LiveUpdates = {
@@ -780,6 +885,15 @@ export type Overview = {
 } & RegionOverview | {
 	kind: "repo",
 } & RepoOverview;
+
+/**  Which way the paths of `get_paths_between` run. */
+export type PathDirection = 
+/**  `from` depends on `to` through each path. */
+"fromTo" | 
+/**  No path from `from` to `to`; `to` depends on `from` through each. */
+"toFrom" | 
+/**  No path either way. */
+"none";
 
 /**  Why a file opens read-only. */
 export type ReadOnlyReason = 
@@ -1016,6 +1130,13 @@ export type UnitOverview = {
 	/**  Most lines first. */
 	languages: LanguageShare[],
 };
+
+/**  How sure the unused tool is (SDD 6.5). */
+export type UnusedLevel = 
+/**  Only Possible edges point at it. */
+"possiblyUnused" | 
+/**  Nothing points at it. */
+"unused";
 
 /**  The five zoom levels of the map (SDD 4.2). */
 export type ZoomLevel = "systems" | "modules" | "files" | "symbols" | "code";

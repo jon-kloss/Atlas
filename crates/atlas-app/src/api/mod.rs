@@ -15,6 +15,7 @@ mod files;
 pub mod highlight;
 mod hub;
 pub mod lenses;
+mod links;
 mod minimap;
 
 use atlas_api::{
@@ -116,6 +117,9 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
         .typ::<atlas_api::frame::SpansMeta>()
         .typ::<atlas_api::frame::FileMeta>()
         .typ::<atlas_api::frame::MinimapMeta>()
+        .typ::<atlas_api::links::LinksMeta>()
+        .typ::<atlas_api::links::EdgeKind>()
+        .typ::<atlas_api::links::UnusedLevel>()
         .typ::<atlas_api::SaveOutcome>()
         .typ::<atlas_api::DropNotice>()
         .typ::<atlas_api::overview::SymbolRow>()
