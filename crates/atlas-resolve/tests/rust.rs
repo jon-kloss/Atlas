@@ -577,3 +577,97 @@ fn chain_cases() {
     );
     assert_eq!(calls("Args::self_receiver", "Args::jobs"), resolved);
 }
+
+/// Bug #414: a `type` alias declared in a function body and used only as a
+/// call's qualifier, and calls written `Trait::m(x)`.
+#[test]
+fn local_items_and_trait_paths() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let out = resolve_all(&repo, &l.registry(), 1);
+    let f = "core-lib/src/local_items.rs";
+    let e = |from: &str, to: &str, k| edge(&repo, &out, &format!("{f}#{from}"), to, k);
+    // `RenameOp::start(..)` uses the alias.
+    assert_eq!(
+        e(
+            "local_alias",
+            &format!("{f}#local_alias::RenameOp"),
+            EdgeKind::UsesType
+        ),
+        Some(Confidence::Resolved)
+    );
+    // A trait declared in the body: its method, and its implementation for
+    // a type with no symbol, at Possible.
+    assert_eq!(
+        e(
+            "local_trait",
+            &format!("{f}#local_trait::Probe::probe"),
+            EdgeKind::Calls
+        ),
+        Some(Confidence::Resolved)
+    );
+    assert_eq!(
+        e(
+            "local_trait",
+            &format!("{f}#local_trait::<u8 as Probe>::probe"),
+            EdgeKind::Calls
+        ),
+        Some(Confidence::Possible)
+    );
+    // A workspace trait: never above Possible for an implementation.
+    assert_eq!(
+        e(
+            "qualified_trait_call",
+            "core-lib/src/shapes/mod.rs#Area::area",
+            EdgeKind::Calls
+        ),
+        Some(Confidence::Resolved)
+    );
+    for imp in [
+        "core-lib/src/receivers.rs#<Square as Area>::area",
+        "core-lib/src/receivers.rs#<Tri as Area>::area",
+        "core-lib/src/shapes/circle.rs#<Circle as Area>::area",
+    ] {
+        assert_eq!(
+            e("qualified_trait_call", imp, EdgeKind::Calls),
+            Some(Confidence::Possible),
+            "{imp}"
+        );
+    }
+    // The inherent `Tri::area` is not an implementation of `Area`.
+    assert_eq!(
+        e(
+            "qualified_trait_call",
+            "core-lib/src/receivers.rs#Tri::area",
+            EdgeKind::Calls
+        ),
+        None
+    );
+}
+
+/// Bug #414 review: a trait declared in the body shadows an imported one,
+/// and an `impl` that names another trait by path is not its
+/// implementation.
+#[test]
+fn local_trait_shadows_and_paths() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let out = resolve_all(&repo, &l.registry(), 1);
+    let f = "core-lib/src/local_items.rs";
+    let e = |to: &str| edge(&repo, &out, &format!("{f}#shadowed"), to, EdgeKind::Calls);
+    assert_eq!(
+        e(&format!("{f}#shadowed::Area::area")),
+        Some(Confidence::Resolved)
+    );
+    assert_eq!(
+        e(&format!("{f}#shadowed::<u16 as Area>::area")),
+        Some(Confidence::Possible)
+    );
+    assert_eq!(e("core-lib/src/shapes/mod.rs#Area::area"), None);
+    assert_eq!(
+        e(&format!(
+            "{f}#shadowed::<Rename as crate::shapes::Area>::area"
+        )),
+        None
+    );
+}

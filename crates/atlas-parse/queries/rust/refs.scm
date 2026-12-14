@@ -49,6 +49,17 @@
   path: (_) @qualifier
   name: (type_identifier) @name) @ref.type
 
+; A call's one-segment path qualifier (`Alias::f()`): a type use when it
+; names a `type` alias declared in a block, module or file that holds the
+; call; `refine` drops the rest (bug #414: an alias used only that way).
+(call_expression
+  function: (scoped_identifier
+    path: (identifier) @name)) @ref.type
+(call_expression
+  function: (generic_function
+    function: (scoped_identifier
+      path: (identifier) @name))) @ref.type
+
 ; Inherit: `impl Trait for Type` (the qualifier is the implementing type)
 ; and supertraits `trait A: B + c::D` (the qualifier is the trait's path).
 (impl_item

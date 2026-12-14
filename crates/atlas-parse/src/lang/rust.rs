@@ -132,6 +132,11 @@ fn refine(m: &RefMatch<'_>, src: &[u8], state: &mut RefState) -> Option<String> 
         }
         RefKind::TypeUse => {
             let n = m.node;
+            if n.kind() == "call_expression" {
+                // `Alias::f()`: the one-segment qualifier is kept as a type
+                // use only when it names a `type` alias in scope (bug #414).
+                return alias_in_scope(m.name, src, state).then(String::new);
+            }
             if n.kind() == "type_identifier" && !keep_bare_type(n, src, state) {
                 return None;
             }
@@ -245,7 +250,25 @@ fn keep_bare_type(n: Node<'_>, src: &[u8], state: &mut RefState) -> bool {
         .any(|(s, e, names)| (*s..*e).contains(&at) && names.iter().any(|x| x == name))
 }
 
-/// Every generic parameter list in the file that holds `n`, by one walk.
+/// Whether `n` (a call's one-segment path qualifier) names a `type` alias
+/// declared in a block, module body or file that holds it, with no inline
+/// module between the two.
+fn alias_in_scope(n: Node<'_>, src: &[u8], state: &mut RefState) -> bool {
+    let g = state.generics.get_or_insert_with(|| generics(n, src));
+    let name = &src[n.byte_range()];
+    let at = n.start_byte();
+    g.aliases.iter().any(|(a, s, e)| {
+        a.as_bytes() == name
+            && (*s..*e).contains(&at)
+            && !g
+                .modules
+                .iter()
+                .any(|&(ms, me)| *s < ms && me <= *e && (ms..me).contains(&at))
+    })
+}
+
+/// Every generic parameter list in the file that holds `n`, and every
+/// `type` alias with the range that declares it, by one walk.
 pub(super) fn generics(n: Node<'_>, src: &[u8]) -> Generics {
     let mut root = n;
     while let Some(p) = root.parent() {
@@ -263,6 +286,23 @@ pub(super) fn generics(n: Node<'_>, src: &[u8]) -> Generics {
                 g.names.extend(names.iter().cloned());
                 g.owners.push((owner.start_byte(), owner.end_byte(), names));
             }
+        }
+        // Not an associated type of an `impl` (only `Self::Item` names it).
+        if c.node().kind() == "type_item"
+            && let (Some(name), Some(holder)) =
+                (c.node().child_by_field_name("name"), c.node().parent())
+            && !(holder.kind() == "declaration_list"
+                && holder
+                    .parent()
+                    .is_some_and(|p| matches!(p.kind(), "impl_item" | "trait_item")))
+        {
+            g.aliases
+                .push((text(name, src), holder.start_byte(), holder.end_byte()));
+        }
+        if c.node().kind() == "mod_item"
+            && let Some(body) = c.node().child_by_field_name("body")
+        {
+            g.modules.push((body.start_byte(), body.end_byte()));
         }
         if c.goto_first_child() {
             continue;
