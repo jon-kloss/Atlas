@@ -6,6 +6,9 @@
 import type {
   Envelope,
   FileMeta,
+  NameAnswer,
+  TextAnswer,
+  TopicAnswer,
   LensId,
   LensInfo,
   MapInsets,
@@ -30,6 +33,19 @@ export type { DockedSizeRequest } from "./backend.ts";
 export type {
   ApiError,
   Badge,
+  HitLine,
+  MatchTier,
+  NameAnswer,
+  NameField,
+  NameHit,
+  Strength,
+  StrengthCounts,
+  TextAnswer,
+  TextColumn,
+  TextHit,
+  TopicAnswer,
+  TopicHit,
+  TopicReason,
   ApiEvent,
   CameraSummary,
   ChangedFiles,
@@ -184,6 +200,15 @@ export interface Api extends LinksApi {
   getRepoOverview(): Promise<Overview>;
   /** The files below a container ranked for `lens` (#139); see `rankedRowsOf`. */
   listRankedFiles(container: NodeId, lens: LensId): Promise<NodeListFrame>;
+  /**
+   * Search (#424): names on every keystroke; text and topics after a 150 ms
+   * pause. A newer request of a kind answers instead of the older one, which
+   * resolves with `cancelled` set: drop it. Names, paths, lines and reasons
+   * are repository text.
+   */
+  searchNames(query: string, limit: number): Promise<NameAnswer>;
+  searchText(query: string, limit: number): Promise<TextAnswer>;
+  searchTopic(query: string, limit: number): Promise<TopicAnswer>;
   readFile(node: NodeId): Promise<FileFrame>;
   openFile(node: NodeId): Promise<FileFrame>;
   /** Highlight spans for the file (#140); `meta.skipped` says why there are none. */
@@ -243,6 +268,9 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     listSymbols: async (file) => (await backend).listSymbols(file),
     getRepoOverview: async () => (await backend).getRepoOverview(),
     listRankedFiles: async (container, lens) => (await backend).listRankedFiles(container, lens),
+    searchNames: async (query, limit) => (await backend).searchNames(query, limit),
+    searchText: async (query, limit) => (await backend).searchText(query, limit),
+    searchTopic: async (query, limit) => (await backend).searchTopic(query, limit),
     flyTo: async (target) => (await backend).flyTo(target),
     jumpToLevel: async (level) => (await backend).jumpToLevel(level),
     goUp: async () => (await backend).goUp(),
@@ -302,6 +330,9 @@ export const api: Api = createApi({
   listSymbols: async (file) => (await backend()).listSymbols(file),
   getRepoOverview: async () => (await backend()).getRepoOverview(),
   listRankedFiles: async (container, lens) => (await backend()).listRankedFiles(container, lens),
+  searchNames: async (query, limit) => (await backend()).searchNames(query, limit),
+  searchText: async (query, limit) => (await backend()).searchText(query, limit),
+  searchTopic: async (query, limit) => (await backend()).searchTopic(query, limit),
   flyTo: async (target) => (await backend()).flyTo(target),
   jumpToLevel: async (level) => (await backend()).jumpToLevel(level),
   goUp: async () => (await backend()).goUp(),

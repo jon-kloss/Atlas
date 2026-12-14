@@ -33,6 +33,7 @@ pub mod place;
 pub mod progress;
 pub mod queries;
 pub mod scip;
+pub mod search;
 
 #[cfg(test)]
 mod tests;
