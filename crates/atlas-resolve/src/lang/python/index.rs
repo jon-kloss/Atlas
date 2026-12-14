@@ -30,6 +30,7 @@ pub(super) struct ModRes {
     pub outside: bool,
 }
 
+#[derive(Debug, PartialEq)]
 pub(super) struct Index {
     /// Module files by path without extension (`a/b/c`).
     mods: HashMap<String, FileIdx>,

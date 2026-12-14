@@ -39,7 +39,7 @@ pub(crate) enum Def {
 }
 
 /// One `use` leaf or glob of a module.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Use {
     /// The name it binds; empty for a glob.
     pub local: String,
@@ -50,7 +50,7 @@ pub(crate) struct Use {
     pub scope: Option<u32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Module {
     pub krate: usize,
     pub parent: Option<ModId>,
@@ -75,7 +75,7 @@ pub(crate) struct Module {
 }
 
 /// Every crate's module tree.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct Tree {
     pub crates: Crates,
     pub modules: Vec<Module>,

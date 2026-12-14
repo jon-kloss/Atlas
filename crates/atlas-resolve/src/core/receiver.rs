@@ -101,7 +101,7 @@ fn is_type(k: SymbolKind) -> bool {
 
 /// Supertypes, implementations and field types of a whole run, built once
 /// in a language resolver's `prepare`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub struct TypeGraph {
     supers: HashMap<SymRef, Vec<SymRef>>,
     subs: HashMap<SymRef, Vec<SymRef>>,

@@ -47,7 +47,8 @@ pub use fallback::{CANDIDATE_CAP, compatible};
 pub use input::{FileIdx, FileInput, Repo, SymRef, SymbolIn, UnitIn};
 pub use receiver::{ReceiverHooks, TypeGraph, resolve_chain, resolve_receiver};
 pub use resolver::{
-    Binding, Bindings, LangResolver, Prepared, PreparedSet, Registry, Resolution, Target,
+    Binding, Bindings, LangResolver, LangState, Owned, Prepared, PreparedSet, Registry,
+    Resolution, StateSet, StateUpdate, Target,
 };
 pub use stats::{ImportCounts, RefCounts, ResolveStats};
 pub use table::SymbolTable;

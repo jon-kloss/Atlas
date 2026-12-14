@@ -41,7 +41,7 @@ fn is_type(k: SymbolKind) -> bool {
 }
 
 /// What the receiver step knows of the run, built once in `prepare`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub(super) struct Types {
     pub graph: TypeGraph,
     /// Each function's or method's declared return type, resolved.
