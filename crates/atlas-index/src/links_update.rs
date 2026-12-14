@@ -7,13 +7,18 @@
 //! ([`crate::index_links`]): every file's row, symbols, imports and
 //! `Inherit` references, the units and the manifests. Per update it is
 //! patched with the files the update wrote. The symbol table and the
-//! language resolvers' prepared state built from it are kept between
-//! updates (story #410, [`crate::links_kept`]) while every file an update
-//! wrote reads the same to them once line numbers are ranked (a save inside
-//! a body); any other change builds them again ([`LinkUpdateStats::rebuilt`]).
-//! With [`crate::SessionOptions::link_check`] (tests) every resolve on a kept state
-//! is compared with one on a state built afresh, and a difference fails the
-//! update.
+//! language resolvers' states built from it are kept between updates
+//! (story #410, [`crate::links_kept`]) while every file an update wrote
+//! reads the same to them once line numbers are ranked (a save inside a
+//! body). A file whose symbols or imports changed, with the file list,
+//! paths, languages, units and flags as they were, is patched into them
+//! (story #416, [`LinkUpdateStats::patched`]): the table per file, each
+//! language's state in place where it can ([`atlas_resolve::core::LangState::update`])
+//! or built again alone. Any other change builds them all again
+//! ([`LinkUpdateStats::rebuilt`]). With
+//! [`crate::SessionOptions::link_check`] (tests) a kept or patched state is
+//! compared with one built afresh, and so is every resolve on it; a
+//! difference fails the update.
 //!
 //! The rule that keeps this honest is the incremental update's own: after
 //! every update and every background step has run, the store holds what
@@ -161,8 +166,8 @@ pub struct LinkUpdateStats {
     pub cache_misses: u64,
     /// Patching the inputs and finding referrers.
     pub plan_ms: f64,
-    /// Building the symbol table and the prepared resolvers (0 when the
-    /// kept ones were used).
+    /// Building or patching the symbol table and the resolvers' states (0
+    /// when the kept ones were used as they were).
     pub prepare_ms: f64,
     /// The symbol table and the prepared resolvers were built in this
     /// update or step, not kept from an earlier one (story #410).
@@ -184,9 +189,9 @@ pub struct LinkUpdateStats {
     /// All of the above.
     pub ms: f64,
     /// Heap bytes of the resolver state: inputs held between updates, the
-    /// kept snapshot's rows and pointers, the old inputs it still holds and
-    /// the symbol table (0 when nothing was resolved). The language
-    /// resolvers' prepared state is not counted.
+    /// old inputs of files not yet patched in and the symbol table (0 when
+    /// nothing was resolved). The language resolvers' states are not
+    /// counted.
     pub state_bytes: u64,
 }
 

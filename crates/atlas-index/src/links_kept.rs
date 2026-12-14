@@ -106,8 +106,8 @@ impl Kept {
 /// equal once each line is replaced by its rank among all the lines of
 /// that file's inputs give the same state. A save that adds or removes
 /// lines inside a body keeps the order; one that changes a symbol, an
-/// import, a binding or a module span does not match and the state is
-/// built again.
+/// import, a binding or a module span does not match, and the file is
+/// patched in ([`Kept::patch`]) before the next resolve.
 pub(crate) fn same_for_prepare(a: &Held, b: &Held) -> bool {
     let read = |h: &Held| h.symbols.iter().all(|s| prepare_reads_symbol(s.kind));
     debug_assert!(read(a) && read(b));

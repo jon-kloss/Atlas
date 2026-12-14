@@ -825,6 +825,18 @@ fn synthetic_repo(files: usize, wide_users: usize) -> Repo {
     r
 }
 
+/// [`big_file`] with a structural change for save `k` (story #416): a
+/// function renamed (`big0` to `big0_k`), one added, and every other save
+/// one more `use`.
+fn big_file_structural(k: usize) -> String {
+    let mut s = big_file(k, false).replacen("pub fn big0(", &format!("pub fn big0_{k}("), 1);
+    if k % 2 == 1 {
+        s = format!("use crate::m0::f0::fa0;\n{s}");
+    }
+    s.push_str(&format!("\npub fn added{k}() -> u32 {{\n    wide()\n}}\n"));
+    s
+}
+
 /// A 300-line file body for save `k`: same functions, bodies vary. With
 /// `shift`, each body has one to three more lines, so the functions after
 /// it move (story #410).
@@ -924,6 +936,47 @@ fn measure(files: usize) {
             state as f64 / 1e6
         );
     }
+    // Structural saves (story #416): symbols renamed and added, a `use`
+    // added and removed.
+    {
+        let mut link = Vec::new();
+        let mut whole = Vec::new();
+        let mut prepare = Vec::new();
+        let mut resolve = Vec::new();
+        let (mut rebuilt, mut patched, mut states_rebuilt) = (0, 0, 0);
+        let mut state = 0;
+        for k in 1..=100 {
+            put(&r.root, "src/m1/big.rs", &big_file_structural(k));
+            let t = Instant::now();
+            s.apply_batch(changed(&["src/m1/big.rs"])).unwrap();
+            whole.push(t.elapsed().as_secs_f64() * 1e3);
+            let st = s.last_link_stats();
+            link.push(st.ms);
+            prepare.push(st.prepare_ms);
+            resolve.push(st.resolve_ms);
+            rebuilt += usize::from(st.rebuilt);
+            patched += usize::from(st.patched > 0);
+            states_rebuilt += st.states_rebuilt;
+            state = st.state_bytes;
+        }
+        for v in [&mut link, &mut whole, &mut prepare, &mut resolve] {
+            v.sort_by(f64::total_cmp);
+        }
+        eprintln!(
+            "{files} files, 100 structural saves of a 300-line file (a function renamed and one \
+             added, a `use` added or removed): link part median {:.1} ms p95 {:.1} ms (state \
+             patched {:.1}, resolve {:.1}; patched in {patched}, built again in {rebuilt} of 100, \
+             language states built again {states_rebuilt}); apply_batch median {:.1} ms p95 \
+             {:.1} ms; resolver state {:.1} MB",
+            percentile(&link, 0.5),
+            percentile(&link, 0.95),
+            percentile(&prepare, 0.5),
+            percentile(&resolve, 0.5),
+            percentile(&whole, 0.5),
+            percentile(&whole, 0.95),
+            state as f64 / 1e6
+        );
+    }
     if let Some(mb) = peak_rss_mb() {
         eprintln!("{files} files: peak resident memory of the test process {mb:.0} MB");
     }
@@ -943,11 +996,12 @@ fn measure(files: usize) {
     let all = t.elapsed().as_secs_f64() * 1e3;
     eprintln!(
         "{files} files, rename of a function used by {} files: save {now:.0} ms \
-         (link part {:.0} ms, state built {}, {} re-resolved, {} deferred, {} dead edges dropped); \
-         background pass done after {all:.0} ms",
+         (link part {:.0} ms, state built {}, files patched {}, {} re-resolved, {} deferred, {} \
+         dead edges dropped); background pass done after {all:.0} ms",
         wide_users - 1,
         st.ms,
         st.rebuilt,
+        st.patched,
         st.resolved.len(),
         st.deferred,
         st.killed
