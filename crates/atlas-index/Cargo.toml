@@ -18,7 +18,6 @@ blake3 = "1.8"
 rayon = "1.12"
 # Holds the resolver state built from the link inputs between updates
 # (story #410). Apache-2.0 (or GPL-2.0, not used); no dependencies.
-self_cell = "1.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2"

@@ -308,6 +308,8 @@ fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
     put(&r.root, "src/lib.rs", &lib);
     let mut s = open(&r);
     s.wait_for_links();
+    // `want_kept`: the state was kept as it was or patched (story #416),
+    // not built again; `patched`: it was patched.
     let kept = |s: &IndexSession, what: &str, want_kept: bool| {
         let st = s.last_link_stats();
         assert!(!st.full, "{what}: {st:?}");
@@ -315,6 +317,12 @@ fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
         if want_kept {
             assert!(st.checked >= 1, "{what}: {st:?}");
         }
+    };
+    let patched = |s: &IndexSession, what: &str| {
+        let st = s.last_link_stats();
+        kept(s, what, true);
+        assert_eq!(st.patched, 1, "{what}: {st:?}");
+        assert_eq!(st.states_rebuilt, 0, "{what}: {st:?}");
     };
     // Lines added inside a body: `other` moves down.
     put(
@@ -332,14 +340,14 @@ fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
     );
     step(&mut s, &r, changed(&["src/nest.rs"]), "nest body");
     kept(&s, "nest body", true);
-    // The `use` moves out of the inline module: rebuilt.
+    // The `use` moves out of the inline module: patched.
     put(
         &r.root,
         "src/nest.rs",
         "use crate::util::other;\nuse crate::util::helper;\n\nmod inner {\n    pub fn z() -> u32 {\n        super::helper()\n    }\n}\n\npub fn y() -> u32 {\n    inner::z() + other()\n}\n",
     );
     step(&mut s, &r, changed(&["src/nest.rs"]), "nest use moved");
-    kept(&s, "nest use moved", false);
+    patched(&s, "nest use moved");
     // A body save again: kept.
     put(
         &r.root,
@@ -348,14 +356,14 @@ fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
     );
     step(&mut s, &r, changed(&["src/nest.rs"]), "nest body again");
     kept(&s, "nest body again", true);
-    // A new function: rebuilt.
+    // A new function: patched.
     put(
         &r.root,
         "src/util.rs",
         "pub fn helper() -> u32 {\n    1\n}\n\npub fn other() -> u32 {\n    2\n}\n\npub fn third() -> u32 {\n    helper()\n}\n",
     );
     step(&mut s, &r, changed(&["src/util.rs"]), "new function");
-    kept(&s, "new function", false);
+    patched(&s, "new function");
 }
 
 #[test]
