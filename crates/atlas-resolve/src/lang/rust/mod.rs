@@ -382,7 +382,10 @@ impl LangState for RustState {
         let may_root = |r: &Repo, f: FileIdx| {
             crates::text(r.file(f).path).is_none_or(|p| self.tree.crates.may_root(p))
         };
-        if removed.iter().any(|&o| may_root(old, o)) || added.iter().any(|&a| may_root(new, a)) {
+        if removed.iter().any(|&o| may_root(old, o))
+            || added.iter().any(|&a| may_root(new, a))
+            || self.tree.too_many_dead()
+        {
             return false;
         }
         for &o in &removed {

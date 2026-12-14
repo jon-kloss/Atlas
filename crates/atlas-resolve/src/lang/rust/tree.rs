@@ -96,6 +96,10 @@ pub(crate) struct Tree {
     pub path_mods: BTreeMap<FileIdx, Vec<FileIdx>>,
     /// Files in no tree, given a module with no parent.
     pub detached_files: usize,
+    /// Modules [`Tree::remove_file`] unlinked and left in `modules` (story
+    /// #418): no index reaches them, and the Rust state is built again once
+    /// they pass [`Tree::too_many_dead`]. Not compared by [`Tree::same`].
+    pub dead_modules: usize,
 }
 
 /// What a replay of [`Tree::attach`] saw ([`Tree::patch_file`]).
@@ -923,6 +927,7 @@ impl Tree {
                 Some(pm) => self.modules[pm as usize].children.retain(|_, c| *c != m),
                 None => self.detached_files -= 1,
             }
+            self.dead_modules += sub.len();
             for x in sub {
                 let md = &mut self.modules[x as usize];
                 md.file = None;
@@ -935,6 +940,13 @@ impl Tree {
             }
         }
         true
+    }
+
+    /// Whether unlinked modules are a quarter of the list or more (and over
+    /// a few thousand): a long session then builds the Rust state again
+    /// rather than let them grow.
+    pub(crate) fn too_many_dead(&self) -> bool {
+        self.dead_modules * 4 > self.modules.len() + 4_096
     }
 
     /// Move every file index by `map` (story #418): files removed (taken

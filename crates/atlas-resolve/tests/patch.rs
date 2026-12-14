@@ -735,48 +735,64 @@ fn tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
 /// [`StateSet::update_files`]: the states must equal fresh ones and every
 /// file resolve the same. Returns whether they were updated in place.
 fn scenario(name: &str, before: &[(&str, &str)], after: &[(&str, &str)]) -> bool {
+    sequence(name, &[before, after])[0]
+}
+
+/// [`scenario`] through several stages on one kept state: each step
+/// patched from the one before, compared with a fresh build. Whether each
+/// step was in place.
+fn sequence(name: &str, stages: &[&[(&str, &str)]]) -> Vec<bool> {
     let queries = Queries::new().expect("queries compile");
     let mut ctx = ThreadCtx::new(&queries);
     ctx.refs = true;
-    let a = load(&tree(&format!("{name}-a"), before), &mut ctx, usize::MAX);
-    let b = load(&tree(&format!("{name}-b"), after), &mut ctx, usize::MAX);
+    let loaded: Vec<Loaded> = stages
+        .iter()
+        .enumerate()
+        .map(|(i, s)| load(&tree(&format!("{name}-{i}"), s), &mut ctx, usize::MAX))
+        .collect();
     let mut registry = Registry::baseline();
-    for r in lang::all(Arc::clone(&a.manifests)) {
+    for r in lang::all(Arc::clone(&loaded[0].manifests)) {
         registry.register(r);
     }
-    let old = repo(&a.files, &a.units);
-    let new = repo(&b.files, &b.units);
+    let first = repo(&loaded[0].files, &loaded[0].units);
+    let mut table = SymbolTable::build(&first);
+    let mut states = registry.states(&first);
     let text = |l: &Loaded, p: &RepoPath| {
         l.files
             .iter()
             .find(|f| &f.path == p)
             .map(|f| f.text.clone())
     };
-    let removed: Vec<FileIdx> = (0..old.files().len() as FileIdx)
-        .filter(|&o| text(&b, old.file(o).path).is_none())
-        .collect();
-    let map = FileMap::by_path(&old, &new, &removed).expect("map");
-    let changed: Vec<FileIdx> = (0..new.files().len() as FileIdx)
-        .filter(|&n| {
-            map.old_of(n)
-                .is_some_and(|o| text(&a, old.file(o).path) != text(&b, new.file(n).path))
-        })
-        .collect();
-    let mut table = SymbolTable::build(&old);
-    let mut states = registry.states(&old);
-    table.patch_files(&old, &new, &map, &changed);
-    let up = states.update_files(&registry, &old, &new, &map, &changed);
-    let fresh_table = SymbolTable::build(&new);
-    let fresh = registry.states(&new);
-    assert!(table.same(&fresh_table), "{name}: table");
-    assert!(states.same(&fresh), "{name}: states, {up:?}");
-    let (x, y) = (states.view(&registry, &new), fresh.view(&registry, &new));
-    for fi in 0..new.files().len() as FileIdx {
-        let p = resolve_file(&new, &table, &x, fi);
-        let q = resolve_file(&new, &fresh_table, &y, fi);
-        assert_eq!(p.edges, q.edges, "{name}: edges of file {fi}");
+    let mut out = Vec::new();
+    for (step, w) in loaded.windows(2).enumerate() {
+        let (a, b) = (&w[0], &w[1]);
+        let old = repo(&a.files, &a.units);
+        let new = repo(&b.files, &b.units);
+        let removed: Vec<FileIdx> = (0..old.files().len() as FileIdx)
+            .filter(|&o| text(b, old.file(o).path).is_none())
+            .collect();
+        let map = FileMap::by_path(&old, &new, &removed).expect("map");
+        let changed: Vec<FileIdx> = (0..new.files().len() as FileIdx)
+            .filter(|&n| {
+                map.old_of(n)
+                    .is_some_and(|o| text(a, old.file(o).path) != text(b, new.file(n).path))
+            })
+            .collect();
+        table.patch_files(&old, &new, &map, &changed);
+        let up = states.update_files(&registry, &old, &new, &map, &changed);
+        let fresh_table = SymbolTable::build(&new);
+        let fresh = registry.states(&new);
+        assert!(table.same(&fresh_table), "{name} step {step}: table");
+        assert!(states.same(&fresh), "{name} step {step}: states, {up:?}");
+        let (x, y) = (states.view(&registry, &new), fresh.view(&registry, &new));
+        for fi in 0..new.files().len() as FileIdx {
+            let p = resolve_file(&new, &table, &x, fi);
+            let q = resolve_file(&new, &fresh_table, &y, fi);
+            assert_eq!(p.edges, q.edges, "{name} step {step}: edges of file {fi}");
+        }
+        out.push(up.rebuilt == 0);
     }
-    up.rebuilt == 0
+    out
 }
 
 const CARGO: &str = "[package]\nname = \"w\"\nedition = \"2021\"\n";
@@ -893,4 +909,13 @@ fn rust_file_list_changes_patch_or_rebuild_like_a_fresh_build() {
         &detached_claim_before,
         &detached_claim_after
     ));
+    // Added, then deleted, then added again on one kept state: the dead
+    // modules the delete leaves stay out of every lookup.
+    assert_eq!(
+        sequence(
+            "add-delete-add",
+            &[&base, &added, &base, &added, &renamed, &base]
+        ),
+        [true, true, true, true, true]
+    );
 }
