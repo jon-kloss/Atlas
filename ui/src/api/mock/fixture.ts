@@ -240,6 +240,30 @@ export const scenarios: Record<string, Scenario> = {
     nodes: SMALL_NODES,
     lensUnits: SMALL_UNITS,
   },
+  // The git history being read after the city is shown (#443): blame under
+  // way on a shallow clone that goes back to 14 November 2023 (SDD 17.3).
+  // No author appears anywhere: the state holds counts only.
+  history: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small", "shallow"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      history: {
+        phase: "blaming",
+        commits: 250,
+        blameDone: 30,
+        blameTotal: 90,
+        complete: false,
+        oldestTime: 1_700_000_000,
+        generation: 1,
+      },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
+  },
   // The index states of SDD 17.3 that have a screen (#136).
   updating: {
     snapshot: {

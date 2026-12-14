@@ -186,6 +186,7 @@ pub(super) struct Main {
     nodes_updates: usize,
     lenses: Vec<Vec<atlas_api::LensInfo>>,
     links: Vec<LinksUpdate>,
+    history: Vec<super::HistoryUpdate>,
     highlights: Vec<Option<crate::session::HighlightShown>>,
 }
 
@@ -224,6 +225,7 @@ fn open_live(
         nodes_updates: 0,
         lenses: Vec::new(),
         links: Vec::new(),
+        history: Vec::new(),
         highlights: Vec::new(),
     }
 }
@@ -260,6 +262,7 @@ impl Main {
                 RepoUpdate::Nodes(_) => self.nodes_updates += 1,
                 RepoUpdate::Lenses(l) => self.lenses.push(l),
                 RepoUpdate::Links(l) => self.links.push(l),
+                RepoUpdate::History(h) => self.history.push(h),
                 RepoUpdate::Highlight(h) => self.highlights.push(h),
             }
         }
@@ -606,13 +609,16 @@ mod live_fake {
     use atlas_graph::{Graph, Load, WriteTx};
     use atlas_index::GraphChange;
 
-    use super::super::live::{LiveEvents, LiveIndex, LiveLinks, LiveStarter, MeasureDone};
+    use super::super::live::{
+        LiveEvents, LiveHistory, LiveIndex, LiveLinks, LiveStarter, MeasureDone,
+    };
     use super::*;
 
     struct Inner {
         session: Session,
         events: LiveEvents,
         links: LiveLinks,
+        history: Option<LiveHistory>,
     }
 
     #[derive(Default)]
@@ -648,6 +654,34 @@ mod live_fake {
             events: LiveEvents,
             links: LiveLinks,
         ) -> atlas_core::Result<Box<dyn LiveIndex>> {
+            self.open(root, cache_root, events, links, None)
+        }
+
+        fn start_with_history(
+            &self,
+            root: &Path,
+            cache_root: &Path,
+            events: LiveEvents,
+            links: LiveLinks,
+            history: LiveHistory,
+        ) -> atlas_core::Result<Box<dyn LiveIndex>> {
+            self.open(root, cache_root, events, links, Some(history))
+        }
+
+        fn links(&self) -> bool {
+            self.0.links_on.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Starter {
+        fn open(
+            &self,
+            root: &Path,
+            cache_root: &Path,
+            events: LiveEvents,
+            links: LiveLinks,
+            history: Option<LiveHistory>,
+        ) -> atlas_core::Result<Box<dyn LiveIndex>> {
             let delay = *self.0.open_delay.lock().unwrap();
             std::thread::sleep(delay);
             if let Some(r) = self.0.refuse.lock().unwrap().clone() {
@@ -667,15 +701,12 @@ mod live_fake {
                 session,
                 events,
                 links,
+                history,
             });
             self.0.starts.fetch_add(1, Ordering::SeqCst);
             Ok(Box::new(Handle {
                 ctl: self.0.clone(),
             }))
-        }
-
-        fn links(&self) -> bool {
-            self.0.links_on.load(Ordering::SeqCst)
         }
     }
 
@@ -709,6 +740,13 @@ mod live_fake {
     impl Ctl {
         pub fn running(&self) -> bool {
             self.inner.lock().unwrap().is_some()
+        }
+
+        /// One event of the history run as the index reports it (#443).
+        pub fn history(&self, e: atlas_index::HistoryEvent) {
+            let guard = self.inner.lock().unwrap();
+            let inner = guard.as_ref().expect("live index running");
+            (inner.history.as_ref().expect("started with history"))(&e);
         }
 
         /// A link update or background step as the index reports it
@@ -1223,6 +1261,75 @@ fn the_buildings_never_wait_for_the_connections() {
     let mut m = open(&root, &cache, Fake::new(4, 0));
     m.until(LIMIT, |m| !m.ready.is_empty() && !m.links.is_empty());
     assert_eq!(m.links.last().unwrap().phase, atlas_api::LinksPhase::Off);
+}
+
+/// #443: the history run's events become the status the interface shows:
+/// reading, then blame against its total, then ready with whether the
+/// history is whole and how far back it goes; data changes are flagged
+/// once the rows reach the graph and again when the run ends.
+#[test]
+fn history_events_reach_the_interface() {
+    use atlas_api::HistoryPhase as P;
+    use atlas_index::{HistoryEvent as E, HistoryRun, HistorySummary};
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.history(E::Started);
+            c.history(E::Progress { commits: 40 });
+        },
+        |m| m.history.last().is_some_and(|h| h.commits == 40),
+    );
+    assert_eq!(m.history.last().unwrap().phase, P::Reading);
+    assert!(m.history.iter().all(|h| !h.data_changed));
+    // Blame starts: the history rows are in the graph.
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || c.history(E::BlameProgress { done: 0, total: 12 }),
+        |m| m.history.last().is_some_and(|h| h.phase == P::Blaming),
+    );
+    let h = m.history.last().unwrap().clone();
+    assert_eq!((h.blame_done, h.blame_total, h.data_changed), (0, 12, true));
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.history(E::BlameProgress {
+                done: 12,
+                total: 12,
+            });
+            c.history(E::Finished(HistorySummary {
+                run: HistoryRun::Full,
+                commits: 55,
+                complete: false,
+                oldest_time: 1_700_000_000,
+                ..HistorySummary::default()
+            }));
+        },
+        |m| m.history.last().is_some_and(|h| h.phase == P::Ready),
+    );
+    let h = m.history.last().unwrap();
+    assert_eq!((h.commits, h.blame_done, h.blame_total), (55, 12, 12));
+    assert!(!h.complete);
+    assert_eq!(h.oldest_time, Some(1_700_000_000.0));
+    assert!(h.data_changed);
+    // A fast stream of counts is published a few times a second.
+    let before = m.history.len();
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || {
+            c.history(E::Started);
+            for n in 0..2000 {
+                c.history(E::Progress { commits: n });
+            }
+        },
+        |m| m.history.last().is_some_and(|h| h.phase == P::Reading),
+    );
+    let published = m.history.len() - before;
+    assert!(published < 100, "{published} updates for 2,000 counts");
 }
 
 /// #422, open point A: link updates reach the interface with the files

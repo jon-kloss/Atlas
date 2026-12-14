@@ -210,6 +210,8 @@ pub enum RepoUpdate {
     /// Where the connections are, and which files' connections changed
     /// (#422).
     Links(LinksUpdate),
+    /// How reading the git history and blame goes (#443).
+    History(HistoryUpdate),
     /// What is lit on the map now (#348); its scene diff went out just
     /// before.
     Highlight(Option<crate::session::HighlightShown>),
@@ -227,6 +229,47 @@ pub struct LinksUpdate {
     pub files: Option<(Vec<atlas_api::NodeId>, bool)>,
     /// File-to-file connections in the live index's graph, as last read.
     pub edges: u64,
+}
+
+/// The git history of the open repository, for the interface (#443). Counts
+/// only: no author name is ever in it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryUpdate {
+    pub phase: atlas_api::HistoryPhase,
+    pub commits: u32,
+    pub blame_done: u32,
+    pub blame_total: u32,
+    pub complete: bool,
+    pub oldest_time: Option<f64>,
+    /// History data in the map's graph changed (commit counts, last
+    /// changes, authors, blame lines): lenses and panels that show it
+    /// refresh.
+    pub data_changed: bool,
+}
+
+impl HistoryUpdate {
+    /// Nothing reads the history.
+    #[must_use]
+    pub fn off() -> Self {
+        HistoryUpdate {
+            phase: atlas_api::HistoryPhase::Off,
+            commits: 0,
+            blame_done: 0,
+            blame_total: 0,
+            complete: false,
+            oldest_time: None,
+            data_changed: false,
+        }
+    }
+
+    /// The history run started.
+    #[must_use]
+    pub fn reading() -> Self {
+        HistoryUpdate {
+            phase: atlas_api::HistoryPhase::Reading,
+            ..Self::off()
+        }
+    }
 }
 
 /// Whether changes on disk reach the map, and why not.

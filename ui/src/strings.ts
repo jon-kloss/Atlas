@@ -38,6 +38,22 @@ export const statusStrings = {
     updating: "updating connections",
     measuring: "measuring connections",
   },
+  /** Ready, while the git history is read after the city is shown (#443). */
+  history: {
+    reading: (commits: string) => `reading history: ${commits} commits`,
+    readingStart: "reading history",
+    blame: (done: string, total: string) => `reading history: blame ${done} of ${total} files`,
+    blameStart: "reading history: blame",
+    failed: "history could not be read",
+  },
+  /**
+   * SDD 17.3 "Shallow clone": the history stops at `date`, so the lenses
+   * that use it (SDD 9) only cover what is there.
+   */
+  shortHistory: (date: string) =>
+    `History is short: it goes back to ${date}. Lenses that use git history cover only that.`,
+  shortHistoryUnknown:
+    "This repository needs more git history: lenses that use it cover only what is there.",
   updating: "Updating",
   indexError: "Index error",
   problemCount: (count: string, n: number) =>
