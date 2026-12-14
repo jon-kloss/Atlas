@@ -4,6 +4,8 @@
 import { useEffect, useState } from "react";
 import { api, type FileOverview as FileData, type SymbolRow } from "../api/client.ts";
 import { inspectorStrings as t } from "../strings.ts";
+import { EdgeRows } from "./overview/EdgeRows.tsx";
+import { useConnections } from "./overview/useConnections.ts";
 import { SymbolList } from "./SymbolList.tsx";
 import {
   formatBytes,
@@ -13,8 +15,9 @@ import {
   symbolRowsOf,
 } from "./overview.ts";
 
-export function FileOverview({ data }: { data: FileData }) {
+export function FileOverview({ data, onShowAll }: { data: FileData; onShowAll?: () => void }) {
   const id = data.node.id;
+  const connections = useConnections(data.node);
   const [all, setAll] = useState<{ data: FileData; rows: SymbolRow[] } | null>(null);
   const partial = data.symbolsTotal > data.symbols.length;
 
@@ -83,6 +86,8 @@ export function FileOverview({ data }: { data: FileData }) {
           ))}
         </dl>
       )}
+      <EdgeRows section="imports" title={t.importsTitle} state={connections} onShowAll={onShowAll} />
+      <EdgeRows section="usedBy" title={t.usedByTitle} state={connections} onShowAll={onShowAll} />
       <section className="overview-symbols" aria-label={t.symbolsLabel}>
         <h3>{t.symbolsTitle(formatCount(data.symbolsTotal))}</h3>
         {data.symbolsTotal === 0 ? (

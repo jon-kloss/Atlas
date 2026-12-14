@@ -34,7 +34,7 @@ test("a file fills the inspector: header, one tab, facts and symbols in source o
   await expect(inspector.getByLabel("File facts")).toContainText("4 x 4 cells");
   const names = await inspector.getByTestId("symbol-row").locator(".symbol-name").allTextContents();
   expect(names).toEqual(["Counter", "new", "bump", "Config", "load", "main"]);
-  await expect(inspector).not.toContainText(/imports|used by|callers|risk markers|summary/i);
+  await expect(inspector).not.toContainText(/risk markers|summary/i);
   await shot("inspector-file-night");
   await page.evaluate(`(async () => {
     await import("/e2eApi.js");
@@ -107,4 +107,16 @@ test("the inspector works from the keyboard", async ({ page, open }) => {
   await row.focus();
   await page.keyboard.press("Enter");
   await expect(inspector.getByTestId("inspector-name")).toHaveText("Config");
+});
+
+test("a file's Overview lists imports and used by; a row selects its file (#447)", async ({ page, open }) => {
+  await open("inspector");
+  await select(page, id(1));
+  const inspector = page.locator('[data-region="inspector"]');
+  await expect(inspector.getByTestId("edges-imports")).toContainText("Imports (");
+  await expect(inspector.getByTestId("edges-usedBy")).toContainText("Used by (");
+  const row = inspector.getByTestId("edge-row").first();
+  const name = (await row.innerText()).trim();
+  await row.click();
+  await expect.poll(() => selected(page)).toBe(name.split("/").pop());
 });
