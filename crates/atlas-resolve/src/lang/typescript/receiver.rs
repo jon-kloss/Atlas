@@ -16,15 +16,18 @@
 //!   whole value (`type A = { scene: Scene }`, story #419); any other
 //!   alias has no fields or methods, so a call through it gives up.
 //! - An indexed access type `A["x"]["y"]` (story #419) is the type of
-//!   field `x` of `A` (on `A` or its nearest supertype that declares it),
-//!   then of field `y` of that, each written in the source. A field whose
+//!   field `x` of `A`, then of field `y` of that, each written in the
+//!   source; a key is looked up on the type, then level by level on its
+//!   supertypes, and the nearest level that declares it (a field or a
+//!   method) must declare it once. A field whose
 //!   written type is an indexed access ending in a method of the base
 //!   (`scrollToContent: App["scrollToContent"]`) is that method: a call of
 //!   the field calls it. Field types of this kind are found once every
 //!   plain field is known, in node id order, following other such fields
-//!   (a cycle, a step deeper than [`MAX_LOOKUP`] fields of this kind, an
-//!   unknown key or two declarations that disagree leave the field
-//!   unknown). A parameter's, local's or return type written this way
+//!   (a cycle, an unknown key or two declarations that disagree leave the
+//!   field unknown; a lookup more than [`MAX_LOOKUP`] fields of this kind
+//!   deep gives up without deciding the fields on its way, so each is
+//!   tried again from its own start). A parameter's, local's or return type written this way
 //!   follows plain and such fields alike, but never ends in a method.
 //! - `this` has the class whose body holds it.
 //! - Supertypes: every `extends` and `implements` of a class and `extends`
@@ -123,6 +126,9 @@ impl TsPrepared<'_> {
         let mut t = Types::default();
         // Indexed access fields, by (owner, name), in declaration order.
         let mut pending: HashMap<(SymRef, String), Vec<Pending>> = HashMap::new();
+        // Return types in declaration order; an indexed access one is
+        // followed once the fields are known.
+        let mut returns: Vec<(SymRef, Result<SymRef, Pending>)> = Vec::new();
         for (fi, f) in repo.files().iter().enumerate() {
             if !is_js(f.lang) {
                 continue;
@@ -190,8 +196,18 @@ impl TsPrepared<'_> {
                         {
                             continue;
                         }
-                        if let Some(ty) = h.type_of(f, b) {
-                            t.returns.entry(SymRef { file: fi, sym: s }).or_insert(ty);
+                        let at = SymRef { file: fi, sym: s };
+                        if let Some(keys) = lookup_keys(&b.type_name) {
+                            let (q, name) = lookup_base(&b.type_qualifier);
+                            returns.push((
+                                at,
+                                Err(Pending {
+                                    base: h.resolve_type(q, name, true),
+                                    keys: keys.into_iter().map(str::to_owned).collect(),
+                                }),
+                            ));
+                        } else if let Some(ty) = h.type_of(f, b) {
+                            returns.push((at, Ok(ty)));
                         }
                     }
                     _ => {}
@@ -200,6 +216,20 @@ impl TsPrepared<'_> {
         }
         t.graph.finish(repo);
         self.lookup_fields(&mut t, pending);
+        for (f, ty) in returns {
+            let ty = match ty {
+                Ok(ty) => Some(ty),
+                Err(p) => p.base.and_then(|mut ty| {
+                    for k in &p.keys {
+                        ty = t.graph.field(ty, k)?;
+                    }
+                    Some(ty)
+                }),
+            };
+            if let Some(ty) = ty {
+                t.returns.entry(f).or_insert(ty);
+            }
+        }
         t
     }
 
@@ -223,7 +253,7 @@ impl TsPrepared<'_> {
         let found: Vec<((SymRef, String), Member)> = keys
             .into_iter()
             .map(|k| {
-                let m = l.pending_member(&k, 0);
+                let m = l.pending_member(&k, 0, &mut false);
                 (k, m)
             })
             .collect();
@@ -313,27 +343,31 @@ impl Lookups<'_, '_> {
     /// What pending field `k` is: every declaration's lookup must agree
     /// with the others and with a plain field of the same name on the
     /// same type. `depth` counts the pending fields followed to get here.
-    fn pending_member(&mut self, k: &(SymRef, String), depth: usize) -> Member {
+    /// A lookup cut off at [`MAX_LOOKUP`] sets `cut`; then neither it nor
+    /// any field waiting on it is marked, so from another start (in node id
+    /// order, the next key) it is looked up again.
+    fn pending_member(&mut self, k: &(SymRef, String), depth: usize, cut: &mut bool) -> Member {
         match self.marks.get(k) {
             Some(Mark::Done(m)) => return *m,
             Some(Mark::Busy) => return Member::Unknown,
             None => {}
         }
         if depth > MAX_LOOKUP {
-            // Not marked: from another start it may be within reach.
+            *cut = true;
             return Member::Unknown;
         }
         let Some(decls) = self.pending.get(k) else {
             return Member::Unknown;
         };
         self.marks.insert(k.clone(), Mark::Busy);
+        let mut mine = false;
         let mut all: Vec<Member> = Vec::new();
         if let Some(plain) = self.graph.own_field(k.0, &k.1) {
             all.push(plain.map_or(Member::Unknown, Member::Type));
         }
         for d in decls {
             let m = match d.base {
-                Some(base) => self.walk(base, &d.keys, depth),
+                Some(base) => self.walk(base, &d.keys, depth, &mut mine),
                 None => Member::Unknown,
             };
             all.push(m);
@@ -342,66 +376,55 @@ impl Lookups<'_, '_> {
             Some((first, rest)) if rest.iter().all(|x| x == first) => *first,
             _ => Member::Unknown,
         };
-        self.marks.insert(k.clone(), Mark::Done(m));
+        if mine {
+            *cut = true;
+            self.marks.remove(k);
+        } else {
+            self.marks.insert(k.clone(), Mark::Done(m));
+        }
         m
     }
 
     /// The member `keys` reach from type `t`: each key but the last must
     /// be a field with a known type.
-    fn walk(&mut self, mut t: SymRef, keys: &[String], depth: usize) -> Member {
+    fn walk(&mut self, mut t: SymRef, keys: &[String], depth: usize, cut: &mut bool) -> Member {
         let Some((last, path)) = keys.split_last() else {
             return Member::Unknown;
         };
         for k in path {
-            match self.member(t, k, depth) {
+            match self.member(t, k, depth, cut) {
                 Member::Type(n) => t = n,
                 _ => return Member::Unknown,
             }
         }
-        self.member(t, last, depth)
+        self.member(t, last, depth, cut)
     }
 
-    /// Member `name` of `t`: the field on `t` or its nearest supertype that
-    /// declares one (plain or pending), else its method found as a call's
-    /// is (one at the nearest level that has any).
-    fn member(&mut self, t: SymRef, name: &str, depth: usize) -> Member {
+    /// Member `name` of `t`: at the nearest level of `t` and its
+    /// supertypes that declares the name, its field (plain or pending) or
+    /// its one method; two declarations at that level give up.
+    fn member(&mut self, t: SymRef, name: &str, depth: usize, cut: &mut bool) -> Member {
         let mut seen = std::collections::HashSet::from([t]);
         let mut level = vec![t];
         for _ in 0..=MAX_DEPTH {
+            let mut here: Vec<Member> = Vec::new();
             for &x in &level {
                 let k = (x, name.to_owned());
                 if self.pending.contains_key(&k) {
-                    return self.pending_member(&k, depth + 1);
+                    here.push(self.pending_member(&k, depth + 1, cut));
+                } else if let Some(plain) = self.graph.own_field(x, name) {
+                    here.push(plain.map_or(Member::Unknown, Member::Type));
                 }
-                if let Some(plain) = self.graph.own_field(x, name) {
-                    return plain.map_or(Member::Unknown, Member::Type);
-                }
+                here.extend(
+                    symbol_methods(self.p.repo, x, name)
+                        .into_iter()
+                        .map(Member::Method),
+                );
             }
-            let mut n = Vec::new();
-            for &x in &level {
-                for &y in self.graph.supers(x) {
-                    if seen.insert(y) {
-                        n.push(y);
-                    }
-                }
-            }
-            if n.is_empty() {
-                break;
-            }
-            level = n;
-        }
-        let mut seen = std::collections::HashSet::from([t]);
-        let mut level = vec![t];
-        for _ in 0..=MAX_DEPTH {
-            let mut here: Vec<SymRef> = level
-                .iter()
-                .flat_map(|&x| symbol_methods(self.p.repo, x, name))
-                .collect();
-            here.sort_unstable();
             here.dedup();
             match here.as_slice() {
                 [] => {}
-                [m] => return Member::Method(*m),
+                [m] => return *m,
                 _ => return Member::Unknown,
             }
             let mut n = Vec::new();
@@ -586,7 +609,7 @@ impl Hooks<'_, '_> {
                 return one(syms);
             }
             if let [Binding::File(t)] = self.bindings.get(&format!("{DEFAULT_KEY}{name}")) {
-                return self.default_type(*t, name);
+                return self.default_type(*t, name, alias);
             }
             return None;
         }
@@ -613,8 +636,30 @@ impl Hooks<'_, '_> {
     }
 
     /// The class or interface a default import of file `t` named `name`
-    /// gives: its exported type of that name, else its only exported type.
-    fn default_type(&self, t: FileIdx, name: &str) -> Option<SymRef> {
+    /// gives: its exported type of that name, else its only exported type;
+    /// with `alias` and no such type, its type alias of that name.
+    fn default_type(&self, t: FileIdx, name: &str, alias: bool) -> Option<SymRef> {
+        if let Some(s) = self.default_class(t, name) {
+            return Some(s);
+        }
+        let f = self.repo().file(t);
+        if !alias {
+            return None;
+        }
+        let v: Vec<u32> = f
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.parent.is_none() && s.kind == SymbolKind::Type && s.name == name)
+            .map(|(i, _)| i as u32)
+            .collect();
+        match v.as_slice() {
+            [i] => Some(SymRef { file: t, sym: *i }),
+            _ => None,
+        }
+    }
+
+    fn default_class(&self, t: FileIdx, name: &str) -> Option<SymRef> {
         let f = self.repo().file(t);
         let types: Vec<u32> = f
             .symbols

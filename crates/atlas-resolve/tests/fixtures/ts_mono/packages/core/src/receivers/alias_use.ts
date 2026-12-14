@@ -28,3 +28,16 @@ export function negatives(l: LoopA, r: Renamed): void {
   l.a.get("k");
   r.stop();
 }
+
+import Defaulted from "./alias";
+import { engineStore, type JobProps } from "./alias";
+
+export function more(j: JobProps, d: Defaulted): void {
+  // SubJob.run, not BaseJob's field.
+  j.r();
+  j.base.go();
+  // Through the return type `Engine["store"]`.
+  engineStore().put();
+  // A type alias through a default import.
+  d.engine.start();
+}
