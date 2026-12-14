@@ -366,6 +366,86 @@ fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
     patched(&s, "new function");
 }
 
+/// Story #438: a save whose only change for links is a flag no resolver
+/// reads (here `PARSE_ERRORS`, a line that is a syntax error and gives no
+/// symbol, import or reference) keeps the resolver state as it was and
+/// re-resolves that file alone, in Python (whose types a patch builds
+/// again) and in Rust. Each step is compared with a cold index, and every
+/// resolve on the kept state with one on a fresh build (`link_check`).
+#[test]
+fn a_parse_error_alone_keeps_the_resolver_state() {
+    let r = crate_repo(3, 0, 1);
+    put(&r.root, "py/pkg/__init__.py", "");
+    let util_py = "class Helper:\n    def run(self):\n        return 1\n\n\ndef helper():\n    return Helper()\n";
+    put(&r.root, "py/pkg/util.py", util_py);
+    for i in 0..3 {
+        put(
+            &r.root,
+            &format!("py/pkg/u{i}.py"),
+            "from pkg.util import Helper, helper\n\n\nclass Sub(Helper):\n    pass\n\n\ndef f():\n    h: Helper = helper()\n    return h.run()\n",
+        );
+    }
+    let mut s = open(&r);
+    let flagged = |s: &IndexSession, path: &str| {
+        s.with_store(|st| {
+            st.node_by_path(&rp(path), NodeKind::File)
+                .unwrap()
+                .unwrap()
+                .flags
+                .contains(atlas_core::NodeFlags::PARSE_ERRORS)
+        })
+        .unwrap()
+    };
+    let kept_alone = |s: &IndexSession, id: NodeId, what: &str| {
+        let st = s.last_link_stats();
+        assert!(!st.full && !st.rebuilt, "{what}: {st:?}");
+        assert_eq!(st.patched, 0, "{what}: {st:?}");
+        assert_eq!(st.resolved, vec![id], "{what}: {st:?}");
+        assert_eq!(st.referrers, 0, "{what}: {st:?}");
+        assert!(st.checked >= 1, "{what}: {st:?}");
+    };
+    let py = file_id(&s, "py/pkg/util.py");
+    let util_rs = std::fs::read_to_string(r.root.join("src/util.rs")).unwrap();
+    let rs = file_id(&s, "src/util.rs");
+    for (path, id, body, bad) in [
+        ("py/pkg/util.py", py, util_py, "\n// not python\n"),
+        ("src/util.rs", rs, util_rs.as_str(), "\n# not rust\n"),
+    ] {
+        put(&r.root, path, &format!("{body}{bad}"));
+        step(&mut s, &r, changed(&[path]), "syntax error");
+        assert!(flagged(&s, path), "{path}: the flag is set");
+        kept_alone(&s, id, path);
+        put(&r.root, path, body);
+        step(&mut s, &r, changed(&[path]), "syntax error gone");
+        assert!(!flagged(&s, path), "{path}: the flag is cleared");
+        kept_alone(&s, id, path);
+    }
+    // A flag links read (`GENERATED`, one of `UNPARSED`: the parse no
+    // longer reads the file) still patches the state and re-resolves the
+    // files with an edge into it, both ways.
+    for (body, generated) in [
+        (format!("// @generated\n{util_rs}"), true),
+        (util_rs, false),
+    ] {
+        put(&r.root, "src/util.rs", &body);
+        step(&mut s, &r, changed(&["src/util.rs"]), "generated");
+        let g = s
+            .with_store(|st| {
+                st.node_by_path(&rp("src/util.rs"), NodeKind::File)
+                    .unwrap()
+                    .unwrap()
+                    .flags
+                    .contains(atlas_core::NodeFlags::GENERATED)
+            })
+            .unwrap();
+        assert_eq!(g, generated, "the flag follows the header");
+        let st = s.last_link_stats();
+        assert!(!st.full, "{st:?}");
+        assert!(st.rebuilt || st.patched == 1, "{st:?}");
+        assert!(st.referrers >= 3, "{st:?}");
+    }
+}
+
 #[test]
 fn renaming_a_function_re_resolves_exactly_its_referrers() {
     let r = crate_repo(6, 3, 4);
