@@ -187,6 +187,8 @@ struct State {
     ribbons: Option<Sender<RibbonMsg>>,
     /// The highway grain asked for, passed on when the thread starts.
     grain: Option<atlas_scene::ribbons::Grain>,
+    /// Feeds the search service (#424).
+    search: super::search::SearchFeed,
 }
 
 impl Driver {
@@ -235,8 +237,11 @@ impl Driver {
             highlight: super::highlight::HighlightState::default(),
             ribbons: None,
             grain: None,
+            // Search (#424): not ready until an index is shown.
+            search: super::search::shared().attach(),
             d: self,
         };
+        // Dropping `s` closes the search feed, also on a panic.
         s.main();
     }
 }
@@ -911,6 +916,10 @@ impl State {
             self.reported = true;
             eprintln!("{}", timing.line());
         }
+        self.search.open(
+            self.d.root.clone(),
+            self.repo_dir.join(atlas_graph::location::INDEX_FILE),
+        );
         self.emit(RepoUpdate::Ready { nodes, timing });
         let phase = self.links.phase;
         self.publish_links(phase, None);
@@ -1291,6 +1300,10 @@ impl State {
         if r.is_ok() {
             self.measure_failures = 0;
         }
+        // New reach values: names rank by them (#424).
+        if matches!(r, Ok(Some(_))) {
+            self.search.measured();
+        }
         match r {
             // Current unless connections changed while it ran (or there
             // are none to measure).
@@ -1335,6 +1348,7 @@ impl State {
         let Some(change) = self.pending.take() else {
             return;
         };
+        self.search.changed(&change);
         let started = Instant::now();
         let graph = match &self.live {
             LiveMode::On(li) => li.snapshot(),
