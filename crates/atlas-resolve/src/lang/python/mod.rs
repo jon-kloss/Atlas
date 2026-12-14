@@ -18,8 +18,12 @@
 //!   package `m`, else a top-level symbol, else a name `m` imports (`from`,
 //!   `import`, or a star import of another module), with a depth limit of
 //!   20 and cycle detection. The `Imports` edge goes to the defining file,
-//!   with no second edge to `__init__.py`. A name `m` defines that is not a
-//!   symbol (a lower-case variable) gives an edge to `m`.
+//!   and a second edge to `m` itself when that is another file (the
+//!   statement runs `m`: `from pkg import f` imports `pkg/__init__.py` and
+//!   the file defining `f`). A name `m` defines that is not a
+//!   symbol (a lower-case variable) gives an edge to `m`, and so does a
+//!   name that leads out of the repository through `m` (`m` imports it from
+//!   an installed package).
 //! - `from m import *`: an edge to `m`. Names reach a file through it when
 //!   `m`'s `exported` flag is set: a literal `__all__` list is honoured by
 //!   the parser's flag, with no literal every name not starting with `_` is
@@ -27,9 +31,13 @@
 //! - `import a.b.c` binds `a`; `import a.b as x` binds `x` to `a.b`. A
 //!   qualifier (`a.b.c.f()`) is walked through packages, then the name is
 //!   looked up in the module. `Class.method()` resolves to the member
-//!   `Class.method`; `self.x()` and `cls.x()` to a member of the nearest
-//!   enclosing class of the same file. Inherited members and calls on other
-//!   values are left to the core (story #305 and the fallbacks).
+//!   `Class.method`.
+//! - Calls on values (`self.x()`, `x.f()`, `self.cache.get()`,
+//!   `super().f()`, `a.b().c()`) go first through the receiver step
+//!   ([`types`], story #405): the receiver's written type, then the method
+//!   in the class's method resolution order. When it gives up, `self.x()`
+//!   and `cls.x()` resolve to a member of the nearest enclosing class of
+//!   the same file, and other calls go on to the core's fallbacks.
 //! - An import inside a function binds only in that function and its
 //!   nested definitions. `if TYPE_CHECKING:` and `try/except ImportError`
 //!   imports bind like any other; with the same name bound twice the first
@@ -42,6 +50,7 @@
 //!   `__getattr__`, `__all__` built dynamically, string references.
 
 mod index;
+mod types;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -53,6 +62,7 @@ use crate::core::{
     Binding, Bindings, FileIdx, FileInput, LangResolver, Prepared, Repo, Resolution, SymRef, Target,
 };
 use index::{Index, M, ModRes};
+use types::Types;
 
 /// The Python resolver. Holds the manifest texts of the run.
 pub struct PythonResolver {
@@ -151,6 +161,7 @@ struct PyPrepared<'a> {
     repo: &'a Repo<'a>,
     ix: Index,
     files: Vec<Option<PyFile<'a>>>,
+    types: Types<'a>,
 }
 
 /// A stack of (file, name) lookups under way, for cycles and depth.
@@ -289,7 +300,14 @@ impl<'a> PyPrepared<'a> {
             .iter()
             .map(|f| (f.lang == Lang::Python).then(|| Self::file_tables(f)))
             .collect();
-        PyPrepared { repo, ix, files }
+        let mut p = PyPrepared {
+            repo,
+            ix,
+            files,
+            types: Types::default(),
+        };
+        p.types = p.build_types();
+        p
     }
 
     fn file_tables(f: &'a FileInput<'a>) -> PyFile<'a> {
@@ -540,6 +558,15 @@ impl<'a> PyPrepared<'a> {
     }
 }
 
+/// The file a name's definition is in, if any.
+fn def_file(d: &Def) -> Option<FileIdx> {
+    match d {
+        Def::Sym(s) => Some(s.file),
+        Def::Mod(g) | Def::Missing(g) => Some(*g),
+        _ => None,
+    }
+}
+
 fn binding(d: &Def) -> Binding {
     match d {
         Def::Sym(s) => Binding::Symbol(*s),
@@ -626,7 +653,24 @@ impl Prepared for PyPrepared<'_> {
                         }
                         let d = self.member(&target, &n.name, &mut st);
                         out.bind(local, binding(&d));
-                        self.edges(&d, imp.line, out);
+                        match (&d, &target) {
+                            // A name that leads out of the repository
+                            // through a module of it: the file still
+                            // depends on that module.
+                            (Def::Outside, M::File(g)) => out.import_file_as(*g, imp.line, conf),
+                            _ => {
+                                self.edges(&d, imp.line, out);
+                                // The statement also imports the module it
+                                // names (`from django.urls import include`
+                                // runs `django/urls/__init__.py`): a second
+                                // edge when the name is defined elsewhere.
+                                if let M::File(g) = target
+                                    && def_file(&d).is_some_and(|f| f != g)
+                                {
+                                    out.import_file_as(g, imp.line, conf);
+                                }
+                            }
+                        }
                     }
                 }
                 ImportForm::Glob => match target {
@@ -645,6 +689,17 @@ impl Prepared for PyPrepared<'_> {
         let Some(i) = self.idx(file) else {
             return Resolution::None;
         };
+        if let Some(m) = self.resolve_typed_call(i, file, r) {
+            return Resolution::One(Target::Symbol(m));
+        }
+        self.resolve_qualified(i, file, r)
+    }
+}
+
+impl PyPrepared<'_> {
+    /// A reference by its qualifier's names: imports, modules, a class's
+    /// own members, `self.x()` on the enclosing class.
+    fn resolve_qualified(&self, i: FileIdx, file: &FileInput, r: &Reference) -> Resolution {
         let mut st = Stack::new();
         let q = r.qualifier.trim();
         if q.is_empty() {

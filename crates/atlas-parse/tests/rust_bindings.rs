@@ -215,6 +215,10 @@ fn other_languages_have_none_yet() {
     let q = Queries::new().unwrap();
     let mut ctx = ThreadCtx::new(&q);
     ctx.refs = true;
-    let fp = extract_file(&mut ctx, Lang::Python, b"def f(x: Foo):\n    y = Foo()\n");
+    let fp = extract_file(
+        &mut ctx,
+        Lang::C,
+        b"void f(struct foo *x) { struct foo y; }\n",
+    );
     assert!(fp.refs.bindings.is_empty());
 }
