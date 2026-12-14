@@ -5,10 +5,10 @@ name = "django"
 commit = "839abf0081a919cce3b73c11830df1a3482f2443"
 atlas_version = "0.0.0"
 dump_format = "atlas-graph-dump 2"
-extract_format = 13
-digest = "blake3:fdaf5f374598a9f7472d5d013dc586899ac1e01648185af055b14ba1b36aae97"
-dump_lines = 407689
-dump_bytes = 33994619
+extract_format = 14
+digest = "blake3:5d2d51efe70957440df3b8f803bd118fb63c9791239c065ce948d33d0b00ca17"
+dump_lines = 440137
+dump_bytes = 34796004
 sample_files = 200
 
 [counts]
@@ -50,9 +50,9 @@ NoGrammar = 1440
 SyntaxErrors = 3
 
 [extractor_fingerprints]
-C = "e31a8f3ad4d01915"
-Rust = "0cafa91867ddd332"
-Python = "1206557a8b30c627"
-TypeScript = "9089b92d30109fb6"
-Tsx = "9089b92d30109fb6"
-JavaScript = "aae2b078a5d05db4"
+C = "42c64b3933976979"
+Rust = "abcef146c08dddc5"
+Python = "95ff6db7c4bf0cb4"
+TypeScript = "110aba2ce56b3208"
+Tsx = "110aba2ce56b3208"
+JavaScript = "0fe4eeea85478fa4"

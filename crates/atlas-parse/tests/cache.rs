@@ -320,6 +320,7 @@ fn smallest_symbol_round_trips() {
         doc: None,
         exported: false,
         test: false,
+        complexity: 0,
         ordinal: 0,
     });
     assert_eq!(FileParse::decode(&encoded(&fp)), Some(fp));
@@ -363,4 +364,40 @@ fn fingerprint_depends_on_language() {
     let q = Queries::new().unwrap();
     assert_ne!(q.fingerprint(Lang::Rust), q.fingerprint(Lang::Python));
     assert_eq!(q.fingerprint(Lang::Other), 0);
+}
+
+#[test]
+fn complexity_round_trips_and_none_stays_none() {
+    let mut fp = FileParse {
+        complexity: Some(0),
+        ..FileParse::default()
+    };
+    assert_eq!(
+        FileParse::decode(&encoded(&fp)).unwrap().complexity,
+        Some(0)
+    );
+    fp.complexity = Some(70_000);
+    fp.symbols.push(atlas_parse::Symbol {
+        name: "f".into(),
+        qualified: "f".into(),
+        kind: atlas_core::SymbolKind::Function,
+        parent: None,
+        start_line: 1,
+        end_line: 1,
+        bytes: (0, 1),
+        sig: (0, 1),
+        sig_lines: (1, 1),
+        doc: None,
+        exported: false,
+        test: false,
+        complexity: 300,
+        ordinal: 0,
+    });
+    assert_eq!(FileParse::decode(&encoded(&fp)), Some(fp));
+    assert_eq!(
+        FileParse::decode(&encoded(&FileParse::default()))
+            .unwrap()
+            .complexity,
+        None
+    );
 }

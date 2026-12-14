@@ -20,6 +20,13 @@ numbered_enum! {
         ParseErrorCount = 6,
         /// Line of the first parse error, 1-based.
         FirstErrorLine = 7,
+        /// Cyclomatic complexity of a function or method (a symbol node):
+        /// 1 plus its decision points (SDD 9). Absent for other symbols.
+        Complexity = 8,
+        /// Cyclomatic complexity of a file: its functions' complexities plus
+        /// the decision points outside any function. Absent for a language
+        /// that is not measured.
+        FileComplexity = 9,
         /// Nodes reachable through dependency edges (SDD 9.1, Structure lens).
         Reach = 100,
         /// Distinct nodes with a dependency edge into this one.
@@ -62,6 +69,8 @@ mod tests {
             (MetricKey::SymbolCount, 5),
             (MetricKey::ParseErrorCount, 6),
             (MetricKey::FirstErrorLine, 7),
+            (MetricKey::Complexity, 8),
+            (MetricKey::FileComplexity, 9),
             (MetricKey::Reach, 100),
             (MetricKey::FanIn, 101),
             (MetricKey::FanOut, 102),
@@ -80,7 +89,7 @@ mod tests {
             assert_eq!(MetricKey::from_value(v), Some(k));
         }
         assert_eq!(MetricKey::from_value(0), None);
-        assert_eq!(MetricKey::from_value(8), None);
+        assert_eq!(MetricKey::from_value(10), None);
         assert_eq!(MetricKey::from_value(106), None);
         assert_eq!(MetricKey::from_value(125), None);
         assert_eq!(
