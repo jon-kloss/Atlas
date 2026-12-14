@@ -252,7 +252,13 @@ fn compile(pat: &str, owners: Vec<String>) -> Option<Rule> {
     if !anchored {
         segs.push("**".to_string());
     }
-    segs.extend(core.split('/').filter(|s| !s.is_empty()).map(String::from));
+    for seg in core.split('/').filter(|s| !s.is_empty()) {
+        // A run of `**` means the same as one.
+        if seg == "**" && segs.last().is_some_and(|l| l == "**") {
+            continue;
+        }
+        segs.push(seg.to_string());
+    }
     let last = segs.last()?.clone();
     let covers_below = dir_only || last == "**" || !anchored || !last.contains(['*', '?']);
     Some(Rule {
@@ -293,19 +299,35 @@ fn rule_matches(r: &Rule, path: &[&str]) -> bool {
 }
 
 fn match_segs(pat: &[String], path: &[&str]) -> bool {
-    match pat.split_first() {
-        None => path.is_empty(),
-        // A final `**` stands for something inside the folder, so it needs
-        // at least one segment.
-        Some((p, rest)) if p == "**" && rest.is_empty() => !path.is_empty(),
-        Some((p, rest)) if p == "**" => {
-            (0..=path.len()).any(|skip| match_segs(rest, &path[skip..]))
+    // Positions in `path` reachable after each pattern segment; the work is
+    // pattern length times path length whatever the pattern holds.
+    let n = path.len();
+    let mut cur = vec![false; n + 1];
+    cur[0] = true;
+    for (i, p) in pat.iter().enumerate() {
+        if p == "**" {
+            // A final `**` stands for something inside the folder, so it
+            // needs at least one segment.
+            if i + 1 == pat.len() {
+                return cur[..n].iter().any(|&b| b);
+            }
+            if let Some(first) = cur.iter().position(|&b| b) {
+                cur[first..].fill(true);
+            }
+        } else {
+            let mut next = vec![false; n + 1];
+            for k in 0..n {
+                if cur[k] && glob(p.as_bytes(), path[k].as_bytes()) {
+                    next[k + 1] = true;
+                }
+            }
+            cur = next;
         }
-        Some((p, rest)) => match path.split_first() {
-            Some((s, tail)) => glob(p.as_bytes(), s.as_bytes()) && match_segs(rest, tail),
-            None => false,
-        },
+        if !cur.iter().any(|&b| b) {
+            return false;
+        }
     }
+    cur[n]
 }
 
 /// `*` any run of characters, `?` one character; everything else literal.
@@ -352,6 +374,9 @@ impl TeamMap {
         let mut by_member = BTreeMap::new();
         for (team, members) in teams {
             for m in members {
+                if m.trim().is_empty() {
+                    continue;
+                }
                 by_member
                     .entry(m.trim().to_lowercase())
                     .or_insert_with(|| team.clone());
@@ -426,6 +451,40 @@ mod tests {
         assert_eq!(owner(&co, "docs"), None);
         assert_eq!(owner(&co, "src/fxoabc.rs").as_deref(), Some("@c"));
         assert_eq!(owner(&co, "src/sub/fxo.rs"), None);
+    }
+
+    #[test]
+    fn many_double_stars_stay_fast() {
+        let path = vec!["d"; 31].join("/");
+        let shapes = [
+            format!("{} @a", vec!["**"; 40].join("/") + "/x"),
+            format!("/{} @a", vec!["**/a"; 20].join("/") + "/x"),
+            format!("{} @a", vec!["**/a"; 20].join("/") + "/x"),
+        ];
+        let t = std::time::Instant::now();
+        for r in &shapes {
+            let co = Codeowners::parse(r);
+            assert_eq!(co.owner_of(&path), None);
+            let deep = vec!["a"; 60].join("/") + "/y";
+            assert_eq!(co.owner_of(&deep), None);
+        }
+        assert!(t.elapsed().as_millis() < 1000, "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn empty_team_member_maps_nothing() {
+        let mut t = BTreeMap::new();
+        t.insert(
+            "core".to_string(),
+            vec![
+                "".to_string(),
+                " ".to_string(),
+                "a@example.invalid".to_string(),
+            ],
+        );
+        let m = TeamMap::new(&t);
+        assert_eq!(m.team_of(""), None);
+        assert_eq!(m.team_of("a@example.invalid"), Some("core"));
     }
 
     #[test]
