@@ -465,6 +465,12 @@ impl OpenRepo {
         }
     }
 
+    /// The highway grain last passed on (#454).
+    #[must_use]
+    pub fn grain(&self) -> Option<atlas_scene::ribbons::Grain> {
+        self.grain
+    }
+
     /// Passes the zoom level's highway grain on when it changed (#454).
     pub fn set_grain(&mut self, grain: Option<atlas_scene::ribbons::Grain>) {
         if grain != self.grain {

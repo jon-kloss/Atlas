@@ -531,9 +531,47 @@ mod tests {
         let count = |s: &[Ribbon]| s.iter().map(|r| u64::from(r.count)).sum::<u64>();
         assert_ne!(count(&before.ribbons), count(&after.ribbons));
         // The same graph again: nothing to do.
-        let mut t = h.take(vec![RibbonMsg::Edges(next)]);
+        let mut t = h.take(vec![RibbonMsg::Edges(next.clone())]);
         assert!(t.patched.is_none());
         assert!(h.output(&mut t).is_none());
+        // An import inside one module: the table's inside count changes,
+        // the highways do not, and nothing is sent.
+        let city = &input.source.city;
+        let (x, y) = (0..city.buildings.len())
+            .flat_map(|x| (x + 1..city.buildings.len()).map(move |y| (x, y)))
+            .find(|&(x, y)| city.buildings[x].module == city.buildings[y].module)
+            .expect("two files in one module");
+        let (xi, y) = (input.graph_ix[x], next.id(input.graph_ix[y]));
+        // Its other edges stay; one more to a file of its own module.
+        let mut row: Vec<FileEdge> = next
+            .out
+            .row(xi)
+            .map(|i| FileEdge {
+                dst: next.id(next.out.target[i]),
+                kind: next.out.kind[i],
+                confidence: next.out.confidence[i],
+                count: next.out.count[i],
+            })
+            .filter(|e| !(e.dst == y && e.kind == EdgeKind::Imports))
+            .collect();
+        row.push(FileEdge {
+            dst: y,
+            kind: EdgeKind::Imports,
+            confidence: Confidence::Exact,
+            count: 7,
+        });
+        let mut inside = (*next).clone();
+        inside
+            .apply_edges(&EdgeDelta {
+                files: vec![(next.id(xi), row)],
+            })
+            .unwrap();
+        let mut t = h.take(vec![RibbonMsg::Edges(Arc::new(inside))]);
+        assert!(t.patched.is_some_and(|p| p.0 == 1));
+        assert!(
+            h.output(&mut t).is_none(),
+            "an edge inside a module sent highways"
+        );
     }
 
     #[test]

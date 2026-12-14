@@ -57,8 +57,6 @@ impl MainThreadState {
         self.record_recent(&root);
         if let Some(map) = self.map.as_mut() {
             map.clear();
-            // No highways from the last city (#454).
-            map.renderer_mut().set_ribbons(&[]);
         }
         // Another city: no places, flights or layout from the last one,
         // and nothing lit (#348).
@@ -199,13 +197,37 @@ impl MainThreadState {
         };
         open.set_lens(self.session.state().snapshot().lens);
         open.set_theme(self.session.state().snapshot().theme);
-        // Highways at Systems and Modules level only (#454).
-        let level = self.map.as_ref().and_then(MapRenderer::zoom_level);
-        open.set_grain(level.and_then(atlas_scene::ribbons::Grain::for_level));
         let now = self.now_ms();
         changed |= open.drain(|u| self.repo_update(u, now));
         self.repo.open = Some(open);
+        self.repo_grain();
         changed
+    }
+
+    /// Highways at Systems and Modules level only (#454): passes the zoom
+    /// level's grain on when it changed (one small compare a frame). Going
+    /// closer clears the map's highways at once, without waiting for the
+    /// repository threads.
+    pub(super) fn repo_grain(&mut self) {
+        let grain = self
+            .map
+            .as_ref()
+            .and_then(MapRenderer::zoom_level)
+            .and_then(atlas_scene::ribbons::Grain::for_level);
+        let Some(open) = self.repo.open.as_mut() else {
+            return;
+        };
+        if open.grain() == grain {
+            return;
+        }
+        open.set_grain(grain);
+        if grain.is_none()
+            && let Some(map) = self.map.as_mut()
+            && map.renderer().ribbon_count() > 0
+        {
+            map.set_ribbons(&[]);
+            self.dirty = true;
+        }
     }
 
     fn repo_update(&mut self, update: RepoUpdate, now_ms: f64) {
@@ -308,8 +330,12 @@ impl MainThreadState {
                 self.session.set_highlight(shown.as_ref());
             }
             RepoUpdate::Ribbons(shown) => {
-                if let Some(map) = self.map.as_mut() {
-                    map.renderer_mut().set_ribbons(&shown.ribbons);
+                // Highways of a grain the map has left are stale (the level
+                // changed while they were built): never shown.
+                let current = self.repo.open.as_ref().map(OpenRepo::grain);
+                let stale = !shown.ribbons.is_empty() && current.is_some_and(|g| g != shown.grain);
+                if !stale && let Some(map) = self.map.as_mut() {
+                    map.set_ribbons(&shown.ribbons);
                 }
             }
             RepoUpdate::Nodes(nodes) => {

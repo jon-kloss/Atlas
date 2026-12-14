@@ -922,29 +922,46 @@ impl State {
     /// Sends the ribbon thread a message, starting it first if needed. A
     /// thread that cannot start leaves the map without highways (logged).
     fn send_ribbons(&mut self, msg: RibbonMsg) {
-        if self.ribbons.is_none() {
-            // A grain alone waits for the first city.
-            if matches!(msg, RibbonMsg::Grain(_)) {
+        let msg = match &self.ribbons {
+            None => msg,
+            Some(tx) => match tx.send(msg) {
+                Ok(()) => return,
+                Err(std::sync::mpsc::SendError(m)) => {
+                    // It stopped (a panic): started again below.
+                    self.log("the highway thread stopped; starting it again");
+                    self.ribbons = None;
+                    // The map keeps nothing the new thread does not know.
+                    self.emit(RepoUpdate::Ribbons(ribbons::RibbonsShown {
+                        ribbons: Arc::from(Vec::new()),
+                        grain: None,
+                    }));
+                    m
+                }
+            },
+        };
+        // A grain alone waits for the first city.
+        if self.shown.is_none() && matches!(msg, RibbonMsg::Grain(_)) {
+            return;
+        }
+        let tx = match ribbons::spawn(self.d.out.clone(), self.d.wake.clone()) {
+            Ok(tx) => tx,
+            Err(e) => {
+                self.log(&format!("could not start the highway thread: {e}"));
                 return;
             }
-            let wake = self.d.wake.clone();
-            match ribbons::spawn(self.d.out.clone(), wake) {
-                Ok(tx) => {
-                    let _ = tx.send(RibbonMsg::Grain(self.grain));
-                    self.ribbons = Some(tx);
-                }
-                Err(e) => {
-                    self.log(&format!("could not start the highway thread: {e}"));
-                    return;
-                }
-            }
-        }
-        if let Some(tx) = &self.ribbons
-            && tx.send(msg).is_err()
+        };
+        let _ = tx.send(RibbonMsg::Grain(self.grain));
+        // A new thread knows no city: the one on screen first.
+        if !matches!(msg, RibbonMsg::Source { .. })
+            && let Some(s) = &self.shown
         {
-            self.ribbons = None;
-            self.log("the highway thread stopped");
+            let _ = tx.send(RibbonMsg::Source {
+                graph: s.graph.clone(),
+                input: s.input.clone(),
+            });
         }
+        let _ = tx.send(msg);
+        self.ribbons = Some(tx);
     }
 
     /// Loads the symbols of every file, one group per top-level node (a
