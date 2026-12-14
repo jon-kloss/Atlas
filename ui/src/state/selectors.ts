@@ -15,6 +15,7 @@ import type {
   DropState,
   IndexState,
   LensId,
+  Links,
   LiveUpdates,
   Location,
   MapInsets,
@@ -57,6 +58,7 @@ const pick = {
   changedFiles: field("changedFiles"),
   layoutGeneration: field("layoutGeneration"),
   liveUpdates: field("liveUpdates"),
+  links: field("links"),
   diskChange: field("diskChange"),
   frameRate: field("frameRate"),
   drop: field("drop"),
@@ -106,6 +108,12 @@ export const useLayoutGeneration = (store: AtlasStore = atlasStore): number =>
 /** Whether changes on disk reach the map, and why not. */
 export const useLiveUpdates = (store: AtlasStore = atlasStore): LiveUpdates =>
   useStore(store, pick.liveUpdates);
+/**
+ * The connections of the open repository (#422): where they are, whether
+ * their measures are current, and the files whose connections changed last
+ * (`generation` moves with them: refresh panels that show connections).
+ */
+export const useLinks = (store: AtlasStore = atlasStore): Links => useStore(store, pick.links);
 /**
  * The last change on disk to a file open in the code panel, not by Atlas
  * (#142): the panel offers reload, keep mine, or compare.

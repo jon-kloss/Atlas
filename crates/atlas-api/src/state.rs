@@ -43,6 +43,8 @@ pub struct Snapshot {
     pub layout_generation: u32,
     /// Whether changes on disk reach the map (#141).
     pub live_updates: LiveUpdates,
+    /// The connections of the open repository and their measures (#422).
+    pub links: Links,
     /// The last change on disk to a file open in the code panel (#142).
     pub disk_change: DiskChange,
     /// The part of the window the panels cover, in CSS pixels (#127). The
@@ -146,6 +148,44 @@ pub struct ChangedFiles {
     pub more: bool,
 }
 
+/// Where the connections of the open repository are (#422, SDD 17.3
+/// "buildings, then connections").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum LinksPhase {
+    /// No repository is open, or its connections are not loaded yet.
+    #[default]
+    Off,
+    /// The resolve stage of an index run is finding them.
+    Resolving,
+    /// Loaded and current with the files on disk.
+    Ready,
+    /// A change on disk is being followed: some connections may still be
+    /// as they were before it.
+    Updating,
+}
+
+/// The connections of the open repository (#422). `generation` counts the
+/// changes of connections since the app started, so panels that show
+/// connections refresh when it moves; `nodes` is shaped like
+/// [`ChangedFiles::nodes`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Links {
+    pub phase: LinksPhase,
+    /// Reach, fan-in, fan-out, cycle size, hubs and unused marks were
+    /// computed from the connections as they are. False while they wait to
+    /// be measured again after a change: values based on them are marked
+    /// "updating".
+    pub measures_current: bool,
+    pub generation: u32,
+    /// At most 100 files, sorted, whose outgoing or incoming connections
+    /// changed last.
+    pub nodes: Vec<NodeId>,
+    /// The change touched more files than `nodes` lists: refresh anyway.
+    pub more: bool,
+}
+
 /// Whether the open repository follows the files on disk (#141).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -183,6 +223,7 @@ impl Snapshot {
             ApiEvent::LiveUpdatesChanged { live_updates } => {
                 self.live_updates = live_updates.clone();
             }
+            ApiEvent::LinksChanged { links } => self.links = links.clone(),
             ApiEvent::FileChangedOnDisk { disk_change } => {
                 self.disk_change = disk_change.clone();
             }
@@ -407,6 +448,8 @@ mod tests {
                 "changedFiles": {"generation": 0, "nodes": [], "more": false},
                 "layoutGeneration": 0,
                 "liveUpdates": {"on": false, "reason": null},
+                "links": {"phase": "off", "measuresCurrent": false, "generation": 0,
+                          "nodes": [], "more": false},
                 "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false},
                 "insets": {"left": 0, "top": 0, "right": 0, "bottom": 0},
                 "docked": {"left": 72, "right": 420},
@@ -478,6 +521,20 @@ mod tests {
             (
                 ApiEvent::FrameStats { fps: Some(60.0) },
                 json!({"type": "frameStats", "fps": 60.0}),
+            ),
+            (
+                ApiEvent::LinksChanged {
+                    links: Links {
+                        phase: LinksPhase::Updating,
+                        measures_current: true,
+                        generation: 5,
+                        nodes: vec![NodeId::from(atlas_core::NodeId(10))],
+                        more: false,
+                    },
+                },
+                json!({"type": "linksChanged",
+                       "links": {"phase": "updating", "measuresCurrent": true, "generation": 5,
+                                 "nodes": ["000000000000000a"], "more": false}}),
             ),
             (
                 ApiEvent::DropChanged {
@@ -584,6 +641,12 @@ mod tests {
                 },
             },
             ApiEvent::FrameStats { fps: Some(59.5) },
+            ApiEvent::LinksChanged {
+                links: Links {
+                    phase: LinksPhase::Ready,
+                    ..Links::default()
+                },
+            },
             ApiEvent::DropChanged {
                 drop: DropState {
                     hover: true,

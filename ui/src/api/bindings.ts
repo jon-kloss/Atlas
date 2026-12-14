@@ -230,6 +230,11 @@ export type ApiEvent =
 { type: "layoutChanged"; layoutGeneration: number } | 
 /**  Live updates started, or stopped with a reason (#141). */
 { type: "liveUpdatesChanged"; liveUpdates: LiveUpdates } | 
+/**
+ *  The connections of the open repository were found, changed, or
+ *  their measures went stale or current again (#422).
+ */
+{ type: "linksChanged"; links: Links } | 
 /**  A file open in the code panel changed on disk, not by Atlas (#142). */
 { type: "fileChangedOnDisk"; diskChange: DiskChange } | 
 /**
@@ -576,6 +581,48 @@ export type LineEnding = "lf" | "crLf" | "cr" |
 /**  No line ending at all. */
 "none";
 
+/**
+ *  The connections of the open repository (#422). `generation` counts the
+ *  changes of connections since the app started, so panels that show
+ *  connections refresh when it moves; `nodes` is shaped like
+ *  [`ChangedFiles::nodes`].
+ */
+export type Links = {
+	phase: LinksPhase,
+	/**
+	 *  Reach, fan-in, fan-out, cycle size, hubs and unused marks were
+	 *  computed from the connections as they are. False while they wait to
+	 *  be measured again after a change: values based on them are marked
+	 *  "updating".
+	 */
+	measuresCurrent: boolean,
+	generation: number,
+	/**
+	 *  At most 100 files, sorted, whose outgoing or incoming connections
+	 *  changed last.
+	 */
+	nodes: NodeId[],
+	/**  The change touched more files than `nodes` lists: refresh anyway. */
+	more: boolean,
+};
+
+/**
+ *  Where the connections of the open repository are (#422, SDD 17.3
+ *  "buildings, then connections").
+ */
+export type LinksPhase = 
+/**  No repository is open, or its connections are not loaded yet. */
+"off" | 
+/**  The resolve stage of an index run is finding them. */
+"resolving" | 
+/**  Loaded and current with the files on disk. */
+"ready" | 
+/**
+ *  A change on disk is being followed: some connections may still be
+ *  as they were before it.
+ */
+"updating";
+
 /**  Whether the open repository follows the files on disk (#141). */
 export type LiveUpdates = {
 	/**  Changes on disk reach the map. False before a repository is ready. */
@@ -834,6 +881,8 @@ export type Snapshot = {
 	layoutGeneration: number,
 	/**  Whether changes on disk reach the map (#141). */
 	liveUpdates: LiveUpdates,
+	/**  The connections of the open repository and their measures (#422). */
+	links: Links,
 	/**  The last change on disk to a file open in the code panel (#142). */
 	diskChange: DiskChange,
 	/**

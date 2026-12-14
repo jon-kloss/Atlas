@@ -26,6 +26,10 @@ export const statusStrings = {
   indexingDone: (stage: string, done: string) => `Indexing: ${stage}, ${done}`,
   ready: (files: string, n: number) => `Ready: ${files} ${n === 1 ? "file" : "files"}`,
   readyEmpty: "Ready",
+  /** Ready, while a change on disk is still being followed through the connections (#422). */
+  readyLinksUpdating: (files: string, n: number) =>
+    `Ready: ${files} ${n === 1 ? "file" : "files"}, updating connections`,
+  linksUpdating: "Updating connections",
   updating: "Updating",
   indexError: "Index error",
   problemCount: (count: string, n: number) =>

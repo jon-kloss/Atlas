@@ -12,11 +12,11 @@ use atlas_core::{
     AtlasError, FileKind, Lang, MetricKey, NodeFlags, NodeId, NodeKind, RepoPath, Subkind,
 };
 use atlas_graph::{NodeRow, Store};
-use atlas_index::{CANCELLED, IndexEvent, IndexSummary, Stage};
+use atlas_index::{CANCELLED, IndexEvent, IndexSummary, LinkEvent, LinkPass, LinkSummary, Stage};
 use atlas_scene::SceneStage;
 use atlas_scene::diff::SceneDiff;
 
-use super::pipeline::Pipeline;
+use super::pipeline::{Pipeline, PipelineEvent, RunSummary};
 use super::*;
 
 /// Settings of the fake, changeable between runs.
@@ -26,6 +26,8 @@ struct FakeCfg {
     sleep_ms: u64,
     /// Fail when this stage starts.
     fail_at: Option<Stage>,
+    /// Report the resolve and measure stages after the parse (#422).
+    links: bool,
 }
 
 /// Writes a small repository's files straight into the store and reports
@@ -43,10 +45,15 @@ impl Fake {
             cfg: Mutex::new(FakeCfg {
                 sleep_ms,
                 fail_at: None,
+                links: false,
             }),
             runs: AtomicUsize::new(0),
             files,
         })
+    }
+
+    fn set_links(&self, on: bool) {
+        self.cfg.lock().unwrap().links = on;
     }
 
     fn set_fail(&self, at: Option<Stage>) {
@@ -70,14 +77,15 @@ impl Pipeline for Fake {
         &self,
         _root: &Path,
         store: &mut Store,
-        events: &dyn Fn(IndexEvent),
+        pipeline_events: &dyn Fn(PipelineEvent),
         cancel: &AtomicBool,
-    ) -> atlas_core::Result<IndexSummary> {
+    ) -> atlas_core::Result<RunSummary> {
         self.runs.fetch_add(1, Ordering::SeqCst);
-        let (sleep, fail_at) = {
+        let (sleep, fail_at, links) = {
             let c = self.cfg.lock().unwrap();
-            (c.sleep_ms, c.fail_at)
+            (c.sleep_ms, c.fail_at, c.links)
         };
+        let events = |e: IndexEvent| pipeline_events(PipelineEvent::Index(e));
         let result: atlas_core::Result<IndexSummary> = (|| {
             let stage = |s: Stage| -> atlas_core::Result<()> {
                 if fail_at == Some(s) {
@@ -162,7 +170,30 @@ impl Pipeline for Fake {
             Ok(s) => events(IndexEvent::Finished(s.clone())),
             Err(e) => events(IndexEvent::Failed(e.clone())),
         }
-        result
+        let mut run = RunSummary {
+            index: result?,
+            ..RunSummary::default()
+        };
+        if links {
+            let files = self.files as u64;
+            let link = |e| pipeline_events(PipelineEvent::Links(e));
+            link(LinkEvent::Started { files });
+            for pass in [LinkPass::Read, LinkPass::Resolve] {
+                link(LinkEvent::Progress {
+                    pass,
+                    done: files,
+                    total: files,
+                });
+                nap(sleep / 2, cancel)?;
+            }
+            link(LinkEvent::Finished(LinkSummary::default()));
+            pipeline_events(PipelineEvent::Measuring);
+            nap(sleep / 2, cancel)?;
+            run.links = Some(Ok(LinkSummary::default()));
+            run.measure = Some(Default::default());
+            run.links_ms = 1.0;
+        }
+        Ok(run)
     }
 }
 
@@ -185,6 +216,7 @@ pub(super) struct Main {
     changes: Vec<LiveChange>,
     nodes_updates: usize,
     lenses: Vec<Vec<atlas_api::LensInfo>>,
+    links: Vec<LinksUpdate>,
 }
 
 fn open(root: &Path, cache: &Path, pipeline: Arc<dyn Pipeline>) -> Main {
@@ -221,6 +253,7 @@ fn open_live(
         changes: Vec::new(),
         nodes_updates: 0,
         lenses: Vec::new(),
+        links: Vec::new(),
     }
 }
 
@@ -255,6 +288,7 @@ impl Main {
                 RepoUpdate::Changed(c) => self.changes.push(c),
                 RepoUpdate::Nodes(_) => self.nodes_updates += 1,
                 RepoUpdate::Lenses(l) => self.lenses.push(l),
+                RepoUpdate::Links(l) => self.links.push(l),
             }
         }
     }
@@ -600,12 +634,13 @@ mod live_fake {
     use atlas_graph::{Graph, Load, WriteTx};
     use atlas_index::GraphChange;
 
-    use super::super::live::{LiveEvents, LiveIndex, LiveStarter};
+    use super::super::live::{LiveEvents, LiveIndex, LiveLinks, LiveStarter, MeasureDone};
     use super::*;
 
     struct Inner {
         session: Session,
         events: LiveEvents,
+        links: LiveLinks,
     }
 
     #[derive(Default)]
@@ -621,6 +656,8 @@ mod live_fake {
         /// A change the catch-up found while opening, sent as an update
         /// before the live index is handed over (#273).
         pub catch_up: Mutex<Option<GraphChange>>,
+        /// Measure runs asked for (#422), and when each was asked.
+        pub measures: Mutex<Vec<Instant>>,
     }
 
     pub struct Starter(pub Arc<Ctl>);
@@ -635,6 +672,7 @@ mod live_fake {
             root: &Path,
             cache_root: &Path,
             events: LiveEvents,
+            links: LiveLinks,
         ) -> atlas_core::Result<Box<dyn LiveIndex>> {
             let delay = *self.0.open_delay.lock().unwrap();
             std::thread::sleep(delay);
@@ -651,7 +689,11 @@ mod live_fake {
                 events(IndexEvent::Changed(change));
                 events(IndexEvent::Updated);
             }
-            *self.0.inner.lock().unwrap() = Some(Inner { session, events });
+            *self.0.inner.lock().unwrap() = Some(Inner {
+                session,
+                events,
+                links,
+            });
             self.0.starts.fetch_add(1, Ordering::SeqCst);
             Ok(Box::new(Handle {
                 ctl: self.0.clone(),
@@ -674,6 +716,11 @@ mod live_fake {
             Ok(())
         }
 
+        fn measure(&self, done: MeasureDone) {
+            self.ctl.measures.lock().unwrap().push(Instant::now());
+            done(Ok(Some(Default::default())));
+        }
+
         fn shutdown(self: Box<Self>) -> atlas_index::StopTimes {
             *self.ctl.inner.lock().unwrap() = None;
             self.ctl.stops.fetch_add(1, Ordering::SeqCst);
@@ -684,6 +731,21 @@ mod live_fake {
     impl Ctl {
         pub fn running(&self) -> bool {
             self.inner.lock().unwrap().is_some()
+        }
+
+        /// A link update or background step as the index reports it
+        /// (#422): `files` changed connections, `pending` files wait.
+        pub fn links(&self, files: Vec<NodeId>, pending: u64) {
+            let guard = self.inner.lock().unwrap();
+            let inner = guard.as_ref().expect("live index running");
+            (inner.links)(&atlas_index::LinkChange {
+                stats: atlas_index::LinkUpdateStats {
+                    files_written: files.len() as u64,
+                    pending,
+                    ..Default::default()
+                },
+                files,
+            });
         }
 
         /// One update as the watcher thread runs it: `Updating`, `delay`
@@ -1122,4 +1184,128 @@ fn the_lens_list_is_the_same_for_the_same_graph() {
     let mut second = open(&root, &cache, Fake::new(10, 0));
     second.until(LIMIT, |m| !m.ready.is_empty() && !m.lenses.is_empty());
     assert_eq!(&a, second.lenses.last().unwrap());
+}
+
+/// #422, SDD 17.3 "buildings, then connections": the resolve and measure
+/// stages follow the parse in the status line, the connections go from
+/// resolving to ready with current measures, and the open's timing has the
+/// link time.
+#[test]
+fn connections_are_a_stage_after_the_buildings() {
+    let (_tmp, root, cache) = dirs();
+    let fake = Fake::new(40, 60);
+    fake.set_links(true);
+    let mut m = open(&root, &cache, fake.clone());
+    m.until(LIMIT, |m| {
+        !m.ready.is_empty() && m.phase() == Some(IndexPhase::Ready)
+    });
+    let mut named: Vec<IndexStage> = m.index.iter().filter_map(|s| s.stage).collect();
+    named.dedup();
+    assert_eq!(
+        named,
+        [
+            IndexStage::Walk,
+            IndexStage::Place,
+            IndexStage::Parse,
+            IndexStage::Resolve,
+            IndexStage::Measure
+        ]
+    );
+    let phases: Vec<_> = m.links.iter().map(|l| l.phase).collect();
+    assert_eq!(
+        phases,
+        [
+            atlas_api::LinksPhase::Resolving,
+            atlas_api::LinksPhase::Ready
+        ]
+    );
+    assert!(m.links.last().unwrap().measures_current);
+    assert!(m.links.iter().all(|l| l.files.is_none()));
+    assert_eq!(m.ready[0].links_ms, Some(1.0));
+    // Without links the connections are off.
+    let (_tmp, root, cache) = dirs();
+    let mut m = open(&root, &cache, Fake::new(4, 0));
+    m.until(LIMIT, |m| !m.ready.is_empty() && !m.links.is_empty());
+    assert_eq!(m.links.last().unwrap().phase, atlas_api::LinksPhase::Off);
+    assert_eq!(m.ready[0].links_ms, None);
+}
+
+/// #422, open point A: link updates reach the interface with the files
+/// they changed; measures go stale and are computed again only once the
+/// background pass is done and updates have been quiet for
+/// [`driver::MEASURE_QUIET`].
+#[test]
+fn link_changes_reach_the_interface_and_measures_wait_for_quiet() {
+    let quiet = super::driver::MEASURE_QUIET;
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    // The fake pipeline has no links: the live index's first step brings
+    // them (an index made before links were on).
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || c.links(Vec::new(), 0),
+        |m| {
+            m.links
+                .last()
+                .is_some_and(|l| l.phase == atlas_api::LinksPhase::Ready)
+        },
+    );
+    // Opening asks for one measure once quiet (stored measures may be old).
+    m.until(LIMIT, |m| {
+        m.links.last().is_some_and(|l| l.measures_current)
+    });
+    assert_eq!(ctl.measures.lock().unwrap().len(), 1);
+    let id = row(&fake_path(4)).id;
+
+    // A save rewrote connections; 5 referrers wait for the background pass.
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || c.links(vec![id], 5),
+        |m| m.links.last().is_some_and(|l| l.files.is_some()),
+    );
+    let l = m.links.last().unwrap().clone();
+    assert_eq!(l.phase, atlas_api::LinksPhase::Updating);
+    assert!(!l.measures_current);
+    assert_eq!(l.files, Some((vec![atlas_api::NodeId::from(id)], false)));
+    // Past the quiet time, still updating: no measure.
+    let end = Instant::now() + quiet + Duration::from_millis(300);
+    while Instant::now() < end {
+        m.frame();
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert_eq!(ctl.measures.lock().unwrap().len(), 1, "not while updating");
+    // The background pass ends: measured at once (quiet long enough).
+    let done_at = Instant::now();
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || c.links(Vec::new(), 0),
+        |m| m.links.last().is_some_and(|l| l.measures_current),
+    );
+    {
+        let asked = ctl.measures.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert!(asked[1] >= done_at);
+    }
+    assert_eq!(m.links.last().unwrap().phase, atlas_api::LinksPhase::Ready);
+
+    // A body save: the measure waits for the quiet time after it.
+    let saved_at = Instant::now();
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || c.links(vec![id], 0),
+        |m| m.links.last().is_some_and(|l| !l.measures_current),
+    );
+    m.until(LIMIT, |m| {
+        m.links.last().is_some_and(|l| l.measures_current)
+    });
+    let asked = ctl.measures.lock().unwrap();
+    assert_eq!(asked.len(), 3);
+    assert!(
+        asked[2].duration_since(saved_at) >= quiet,
+        "measured after {:?}",
+        asked[2].duration_since(saved_at)
+    );
 }

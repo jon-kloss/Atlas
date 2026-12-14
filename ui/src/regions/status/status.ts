@@ -2,7 +2,7 @@
 // SDD 17.1 and 17.3). No React, so Node's test runner loads it directly.
 // Strings come from strings.ts; repository text is never built in here.
 
-import type { IndexStage, IndexState, RepoInfo } from "../../api/bindings.ts";
+import type { IndexStage, IndexState, Links, RepoInfo } from "../../api/bindings.ts";
 import { statusStrings as t } from "../../strings.ts";
 
 /** A number with thousands separators, the same on every machine. */
@@ -28,7 +28,11 @@ export function stageName(stage: IndexStage): string {
   return t.stage[stage];
 }
 
-export function statusLine(index: IndexState, repo: RepoInfo | null): StatusLine {
+/**
+ * The status line. `links` (#422) adds "updating connections" to Ready while
+ * a change on disk is still being followed through the connections.
+ */
+export function statusLine(index: IndexState, repo: RepoInfo | null, links?: Links): StatusLine {
   switch (index.phase) {
     case "noRepo":
       return { kind: "none", text: repo ? t.indexing : t.noRepository, announce: "" };
@@ -48,6 +52,13 @@ export function statusLine(index: IndexState, repo: RepoInfo | null): StatusLine
     }
     case "ready": {
       // Ready ends with the file count in `done`; a state with none says Ready.
+      if (links?.phase === "updating" && index.done > 0) {
+        return {
+          kind: "ready",
+          text: t.readyLinksUpdating(formatCount(index.done), index.done),
+          announce: t.linksUpdating,
+        };
+      }
       const text = index.done > 0 ? t.ready(formatCount(index.done), index.done) : t.readyEmpty;
       return { kind: "ready", text, announce: t.readyEmpty };
     }

@@ -3,7 +3,9 @@
 //! [`IndexState`] to publish out, throttled to [`MAX_UPDATES_PER_SEC`].
 
 use atlas_api::{IndexError, IndexPhase, IndexStage, IndexState};
-use atlas_index::{IndexEvent, Stage};
+use atlas_index::{IndexEvent, LinkEvent, LinkPass, Stage};
+
+use super::pipeline::PipelineEvent;
 
 /// Most progress-only updates a second (#125). A change of phase, stage or
 /// error is published at once.
@@ -32,7 +34,9 @@ fn rank(stage: IndexStage) -> u8 {
         IndexStage::Walk => 0,
         IndexStage::Place => 1,
         IndexStage::Parse => 2,
-        _ => 3,
+        IndexStage::Resolve => 3,
+        IndexStage::Measure => 4,
+        _ => 5,
     }
 }
 
@@ -98,6 +102,42 @@ impl Progress {
             IndexEvent::OrderReady { .. } | IndexEvent::Finished(_) | IndexEvent::Failed(_) => {}
             // Live updates (#141): the driver calls `updating` and `ready`.
             IndexEvent::Updating { .. } | IndexEvent::Changed(_) | IndexEvent::Updated => {}
+        }
+    }
+
+    /// Takes one pipeline event (#422): the cold index's as [`Self::event`],
+    /// then the resolve stage ("connections"), whose count is its resolve
+    /// pass (the read pass before it shows the stage with no count), then
+    /// the measure stage.
+    pub fn pipeline_event(&mut self, event: &PipelineEvent) {
+        match event {
+            PipelineEvent::Index(e) => self.event(e),
+            PipelineEvent::Links(e) => self.link_event(e),
+            PipelineEvent::Measuring => self.enter(IndexStage::Measure),
+        }
+    }
+
+    fn enter(&mut self, stage: IndexStage) {
+        let s = &mut self.state;
+        if s.stage != Some(stage) && s.stage.is_none_or(|cur| rank(stage) >= rank(cur)) {
+            s.stage = Some(stage);
+            s.done = 0;
+            s.total = None;
+        }
+    }
+
+    fn link_event(&mut self, event: &LinkEvent) {
+        match event {
+            LinkEvent::Started { .. } => self.enter(IndexStage::Resolve),
+            LinkEvent::Progress { pass, done, total } => {
+                self.enter(IndexStage::Resolve);
+                let s = &mut self.state;
+                if *pass == LinkPass::Resolve && s.stage == Some(IndexStage::Resolve) {
+                    s.done = count(*done);
+                    s.total = Some(count(*total));
+                }
+            }
+            LinkEvent::Finished(_) | LinkEvent::Failed(_) => {}
         }
     }
 
@@ -208,6 +248,42 @@ mod tests {
         assert_eq!(p.state().done, 0);
         p.event(&progress(Stage::Parse, 7));
         assert_eq!((p.state().done, p.state().total), (7, Some(100)));
+    }
+
+    #[test]
+    fn connections_then_heights_follow_the_parse() {
+        use atlas_index::LinkSummary;
+        let mut p = Progress::default();
+        p.start();
+        p.event(&IndexEvent::StageStarted(Stage::Parse));
+        p.event(&progress(Stage::Parse, 100));
+        p.pipeline_event(&PipelineEvent::Links(LinkEvent::Started { files: 40 }));
+        assert_eq!(p.state().stage, Some(IndexStage::Resolve));
+        assert_eq!((p.state().done, p.state().total), (0, None));
+        // The read pass shows the stage without a count.
+        p.pipeline_event(&PipelineEvent::Links(LinkEvent::Progress {
+            pass: LinkPass::Read,
+            done: 20,
+            total: 40,
+        }));
+        assert_eq!((p.state().done, p.state().total), (0, None));
+        p.pipeline_event(&PipelineEvent::Links(LinkEvent::Progress {
+            pass: LinkPass::Resolve,
+            done: 30,
+            total: 40,
+        }));
+        assert_eq!((p.state().done, p.state().total), (30, Some(40)));
+        // A late parse count does not take the line back.
+        p.event(&progress(Stage::Parse, 100));
+        assert_eq!(p.state().stage, Some(IndexStage::Resolve));
+        p.pipeline_event(&PipelineEvent::Links(LinkEvent::Finished(
+            LinkSummary::default(),
+        )));
+        p.pipeline_event(&PipelineEvent::Measuring);
+        assert_eq!(p.state().stage, Some(IndexStage::Measure));
+        assert_eq!((p.state().done, p.state().total), (0, None));
+        p.pipeline_event(&PipelineEvent::Links(LinkEvent::Started { files: 1 }));
+        assert_eq!(p.state().stage, Some(IndexStage::Measure));
     }
 
     #[test]

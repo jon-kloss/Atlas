@@ -5,7 +5,14 @@
 
 import { useState } from "react";
 import "./status.css";
-import { useChangedFiles, useFrameRate, useIndex, useLowPower, useRepo } from "../../state/selectors.ts";
+import {
+  useChangedFiles,
+  useFrameRate,
+  useIndex,
+  useLinks,
+  useLowPower,
+  useRepo,
+} from "../../state/selectors.ts";
 import { StatusArea as StatusFrame } from "../Regions.tsx";
 import { Notices } from "./Notices.tsx";
 import { ParseProblems } from "./ParseProblems.tsx";
@@ -17,9 +24,10 @@ export function StatusRegion() {
   const lowPower = useLowPower();
   const fps = useFrameRate();
   const generation = useChangedFiles().generation;
+  const links = useLinks();
   const [listOpen, setListOpen] = useState(false);
 
-  const line = statusLine(index, repo);
+  const line = statusLine(index, repo, links);
   const problems = problemsLabel(index.parseProblems);
   const open = listOpen && problems != null;
   // The list closes for good when the last problem goes, so a later one does

@@ -319,6 +319,50 @@ impl IndexSession {
         }
     }
 
+    /// Measure again on a background thread (story #422): when the stored
+    /// measures ([`crate::measure::KEYS`]) were computed from older links,
+    /// [`crate::measure::measure_graph`] runs on the graph as it is, under
+    /// the store (updates wait for it), and the new values replace the old
+    /// ones in the in-memory graph. `done` gets the run's summary, `None`
+    /// when the measures were current already or the session is shutting
+    /// down. The thread is joined by [`IndexSession::shutdown`] and by
+    /// [`IndexSession::wait_for_links`]. Requires `links`; without it
+    /// `done` gets `None`.
+    pub fn measure_in_background(
+        &self,
+        done: impl FnOnce(Result<Option<crate::measure::MeasureSummary>>) + Send + 'static,
+    ) {
+        if !self.shared.links || self.shared.cancel.load(Ordering::Relaxed) {
+            return done(Ok(None));
+        }
+        type Done = Box<dyn FnOnce(Result<Option<crate::measure::MeasureSummary>>) + Send>;
+        let done: Arc<Mutex<Option<Done>>> = Arc::new(Mutex::new(Some(Box::new(done))));
+        let shared = Arc::clone(&self.shared);
+        let to_call = Arc::clone(&done);
+        let spawned = std::thread::Builder::new()
+            .name("atlas-measure".into())
+            .spawn(move || {
+                let r = shared.measure();
+                if let Some(f) = lock(&to_call).take() {
+                    f(r);
+                }
+            });
+        match spawned {
+            Ok(h) => {
+                let mut threads = lock(&self.shared.link_threads);
+                threads.retain(|t| !t.is_finished());
+                threads.push(h);
+            }
+            Err(e) => {
+                if let Some(f) = lock(&done).take() {
+                    f(Err(AtlasError::Invalid(format!(
+                        "could not start the measure thread: {e}"
+                    ))));
+                }
+            }
+        }
+    }
+
     /// Wait until every history walk started so far has stored its times.
     pub fn wait_for_history(&self) {
         loop {
@@ -453,6 +497,24 @@ impl Shared {
         }
         (this.events)(IndexEvent::Updated);
         Ok(outcome.change)
+    }
+
+    /// The body of [`IndexSession::measure_in_background`].
+    fn measure(&self) -> Result<Option<crate::measure::MeasureSummary>> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let mut inner = self.lock_inner();
+        let store = inner.store()?;
+        if crate::measure::is_current(store)? {
+            return Ok(None);
+        }
+        let g = Arc::clone(&self.graph.read().unwrap_or_else(|e| e.into_inner()));
+        let summary = crate::measure::measure_graph(store, &g, self.threads)?;
+        let change = measure_change(store, &g)?;
+        drop(g);
+        apply_or_reload(&self.graph, store, &change, None, self.links)?;
+        Ok(Some(summary))
     }
 
     /// Record a link update and tell the listener.
@@ -622,6 +684,35 @@ fn edge_delta(store: &Store, files: &[atlas_core::NodeId]) -> Result<atlas_graph
         }
     }
     Ok(delta)
+}
+
+/// The measure metrics of `store` set or cleared on the structure nodes of
+/// `g` where they differ from what `g` holds. Symbols' values stay in the
+/// store (the graph does not hold symbol metrics).
+fn measure_change(store: &Store, g: &Graph) -> Result<atlas_graph::GraphChange> {
+    let mut change = atlas_graph::GraphChange::default();
+    for key in crate::measure::KEYS {
+        let mut new: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+        for (id, v) in store.metrics(key)? {
+            if let Some(ix) = g.ix(id)
+                && ix & atlas_graph::memory::SYMBOL_BIT == 0
+            {
+                new.insert(ix, v);
+            }
+        }
+        for ix in g.nodes() {
+            let old = g.metric(key, ix);
+            let now = new.remove(&ix);
+            if old.map(f64::to_bits) != now.map(f64::to_bits) {
+                change.metrics.push((g.id(ix), key, now));
+            }
+        }
+        // Values for nodes `nodes()` did not visit (none expected).
+        for (ix, v) in new {
+            change.metrics.push((g.id(ix), key, Some(v)));
+        }
+    }
+    Ok(change)
 }
 
 /// The ids of every node `sources` have an edge to in `g`.

@@ -8,10 +8,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use atlas_api::{IndexPhase, LensId};
-use atlas_app::repo::live::{LiveEvents, LiveIndex, LiveStarter, Watching};
+use atlas_app::repo::live::{LiveEvents, LiveIndex, LiveLinks, LiveStarter, Watching};
 use atlas_app::repo::pipeline::ColdIndex;
 use atlas_app::repo::{
-    LOG_FILE, LiveChange, OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validate_root,
+    LOG_FILE, LinksUpdate, LiveChange, OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT,
+    validate_root,
 };
 use atlas_core::{NodeId, NodeKind, RepoPath};
 use atlas_graph::Store;
@@ -38,6 +39,7 @@ struct Main {
     live: Option<bool>,
     changes: Vec<LiveChange>,
     scenes: usize,
+    links: Vec<LinksUpdate>,
 }
 
 impl Main {
@@ -50,6 +52,7 @@ impl Main {
                 RepoUpdate::Scene(_) => self.scenes += 1,
                 RepoUpdate::Live(l) => self.live = Some(l.on),
                 RepoUpdate::Changed(c) => self.changes.push(c),
+                RepoUpdate::Links(l) => self.links.push(l),
                 _ => {}
             }
         }
@@ -134,10 +137,16 @@ fn live_round() -> (bool, Duration, String) {
     let root = validate_root(&root).unwrap();
     let options = RepoOptions {
         cache_root: cache.clone(),
-        pipeline: Arc::new(ColdIndex { threads: 2 }),
+        pipeline: Arc::new(ColdIndex {
+            threads: 2,
+            links: true,
+        }),
         lens: LensId::Structure,
         theme: atlas_api::Theme::Night,
-        live: Arc::new(Watching { threads: 2 }),
+        live: Arc::new(Watching {
+            threads: 2,
+            links: true,
+        }),
     };
     let repo = OpenRepo::open(root.clone(), options, Arc::new(|| {})).unwrap();
     let mut m = Main {
@@ -146,6 +155,7 @@ fn live_round() -> (bool, Duration, String) {
         live: None,
         changes: Vec::new(),
         scenes: 0,
+        links: Vec::new(),
     };
     m.until("live updates", |m| m.live.is_some() && m.ready());
     assert_eq!(m.live, Some(true), "the watcher started");
@@ -236,16 +246,24 @@ impl<F: Fn(&Path, &Path) + Send + Sync + 'static> LiveStarter for Gap<F> {
         root: &Path,
         cache_root: &Path,
         events: LiveEvents,
+        links: LiveLinks,
     ) -> atlas_core::Result<Box<dyn LiveIndex>> {
         (self.gap)(root, cache_root);
-        Watching { threads: 2 }.start(root, cache_root, events)
+        Watching {
+            threads: 2,
+            links: true,
+        }
+        .start(root, cache_root, events, links)
     }
 }
 
 fn open_with(root: &Path, cache: &Path, live: Arc<dyn LiveStarter>) -> Main {
     let options = RepoOptions {
         cache_root: cache.to_path_buf(),
-        pipeline: Arc::new(ColdIndex { threads: 2 }),
+        pipeline: Arc::new(ColdIndex {
+            threads: 2,
+            links: true,
+        }),
         lens: LensId::Structure,
         theme: atlas_api::Theme::Night,
         live,
@@ -256,6 +274,7 @@ fn open_with(root: &Path, cache: &Path, live: Arc<dyn LiveStarter>) -> Main {
         live: None,
         changes: Vec::new(),
         scenes: 0,
+        links: Vec::new(),
     }
 }
 
@@ -311,4 +330,61 @@ fn another_process_taking_the_index_in_the_gap_turns_live_updates_off() {
     });
     drop(held.lock().unwrap().take());
     assert!(m.repo.session.shutdown(SHUTDOWN_LIMIT));
+}
+
+/// #422: with links on, a save that changes what a file calls reaches the
+/// interface as changed connections, and the measures, stale after it, are
+/// computed again once link updates are quiet.
+#[test]
+fn a_save_changes_connections_and_the_measures_follow() {
+    let (_tmp, root, cache) = temp_repo();
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"linked\"\n").unwrap();
+    std::fs::write(src.join("lib.rs"), "pub mod a;\npub mod util;\n").unwrap();
+    std::fs::write(
+        src.join("util.rs"),
+        "pub fn helper() -> u32 {\n    1\n}\n\npub fn assist() -> u32 {\n    2\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("a.rs"),
+        "use crate::util::helper;\n\npub fn a() -> u32 {\n    helper()\n}\n",
+    )
+    .unwrap();
+    let root = validate_root(&root).unwrap();
+    let mut m = open_with(
+        &root,
+        &cache,
+        Arc::new(Watching {
+            threads: 2,
+            links: true,
+        }),
+    );
+    let current = |m: &Main| {
+        m.links
+            .last()
+            .is_some_and(|l| l.measures_current && l.phase == atlas_api::LinksPhase::Ready)
+    };
+    m.until("connections measured after the open", |m| {
+        m.live == Some(true) && m.ready() && current(m)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let a = file_id(&cache, &root, "src/a.rs").expect("indexed");
+    m.links.clear();
+    std::fs::write(
+        src.join("a.rs"),
+        "use crate::util::assist;\n\npub fn a() -> u32 {\n    assist()\n}\n",
+    )
+    .unwrap();
+    m.until("the changed connections", |m| {
+        m.links.iter().any(|l| {
+            l.files
+                .as_ref()
+                .is_some_and(|(f, _)| f.contains(&atlas_api::NodeId::from(a)))
+        })
+    });
+    assert!(m.links.iter().any(|l| !l.measures_current), "{:?}", m.links);
+    m.until("measured again", current);
+    assert!(m.repo.session.shutdown(LIMIT));
 }

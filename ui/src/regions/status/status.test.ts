@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { IndexState, RepoInfo } from "../../api/bindings.ts";
+import type { IndexState, Links, RepoInfo } from "../../api/bindings.ts";
 import {
   activeNotices,
   formatCount,
@@ -48,6 +48,23 @@ test("ready shows the file count; updating, error and no repository have words",
   assert.equal(statusLine({ ...base, phase: "updating" }, repo()).text, "Updating");
   assert.equal(statusLine({ ...base, phase: "error" }, repo()).text, "Index error");
   assert.equal(statusLine(base, null).text, "No repository open");
+});
+
+test("connections: resolve and measure are stages, and ready says when they are updating (#422)", () => {
+  const stage = (stage: IndexState["stage"], done = 0, total: number | null = null) =>
+    statusLine({ ...base, phase: "indexing", stage, done, total }, repo()).text;
+  assert.equal(stage("resolve", 30, 120), "Indexing: connections, 30 of 120");
+  assert.equal(stage("measure"), "Indexing: heights");
+  const links = (phase: Links["phase"]): Links => ({ phase, measuresCurrent: false, generation: 1, nodes: [], more: false });
+  const ready = { ...base, phase: "ready" as const, done: 120 };
+  const updating = statusLine(ready, repo(), links("updating"));
+  assert.equal(updating.text, "Ready: 120 files, updating connections");
+  assert.equal(updating.kind, "ready");
+  assert.equal(updating.announce, "Updating connections");
+  for (const phase of ["off", "ready", "resolving"] as const) {
+    assert.equal(statusLine(ready, repo(), links(phase)).text, "Ready: 120 files");
+  }
+  assert.equal(statusLine({ ...ready, done: 0 }, repo(), links("updating")).text, "Ready");
 });
 
 test("the problem count is singular for one and absent for none", () => {

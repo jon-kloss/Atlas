@@ -217,6 +217,21 @@ export const scenarios: Record<string, Scenario> = {
     nodes: Array.from({ length: 30 }, (_, i) => file(i + 1, `file${i + 1}.rs`, `src/file${i + 1}.rs`)),
     units: 30,
   },
+  // Connections being followed after a change on disk, then current with
+  // their measures again (#422).
+  links: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      links: { phase: "updating", measuresCurrent: false, generation: 3, nodes: [], more: false },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
+  },
   // The index states of SDD 17.3 that have a screen (#136).
   updating: {
     snapshot: {

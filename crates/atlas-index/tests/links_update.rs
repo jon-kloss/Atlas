@@ -1656,3 +1656,62 @@ fn run_seeded(seed: u64, batch: BatchFn) {
         }
     }
 }
+
+/// Story #422: the session measures again on request, after link writes
+/// made the stored measures stale, and the in-memory graph then holds the
+/// stored values; a second request with nothing new does nothing.
+#[test]
+fn measuring_in_the_background_refreshes_the_graph() {
+    use atlas_core::MetricKey;
+    let measure = |s: &IndexSession| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.measure_in_background(move |r| tx.send(r.map(|o| o.is_some())).unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap()
+            .unwrap()
+    };
+    let graph_matches_store = |s: &IndexSession, what: &str| {
+        let g = s.snapshot();
+        s.with_store(|st| {
+            assert!(atlas_index::measure::is_current(st).unwrap(), "{what}");
+            for key in atlas_index::measure::KEYS {
+                let stored: std::collections::BTreeMap<NodeId, f64> = st
+                    .metrics(key)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|(id, _)| g.ix(*id).is_some_and(|ix| ix & (1 << 31) == 0))
+                    .collect();
+                let held: std::collections::BTreeMap<NodeId, f64> = g
+                    .nodes()
+                    .filter_map(|ix| g.metric(key, ix).map(|v| (g.id(ix), v)))
+                    .collect();
+                assert_eq!(held, stored, "{what}: {key:?}");
+            }
+        })
+        .unwrap();
+    };
+    let r = crate_repo(3, 1, 1);
+    let mut s = open(&r);
+    // Opening relinked: the measures are stale until measured.
+    assert!(measure(&s), "first measure");
+    graph_matches_store(&s, "after open");
+    assert!(!measure(&s), "nothing changed since");
+    let util = file_id(&s, "src/util.rs");
+    let fan_in = |s: &IndexSession| {
+        let g = s.snapshot();
+        g.metric(MetricKey::FanIn, g.ix(util).unwrap())
+    };
+    let before = fan_in(&s);
+    // `assist` now exists in util.rs: w0 links to it too.
+    put(
+        &r.root,
+        "src/util.rs",
+        "pub fn helper() -> u32 {\n    1\n}\n\npub fn assist() -> u32 {\n    2\n}\n",
+    );
+    step(&mut s, &r, changed(&["src/util.rs"]), "add assist");
+    s.wait_for_links();
+    assert!(measure(&s), "stale after the save");
+    graph_matches_store(&s, "after the save");
+    assert!(fan_in(&s) > before, "{before:?} -> {:?}", fan_in(&s));
+    s.shutdown();
+}

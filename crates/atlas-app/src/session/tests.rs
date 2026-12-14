@@ -436,6 +436,13 @@ fn generate_fixture() -> Fixture {
         reason: None,
     });
     s.files_changed(Some(Box::new(Fake)), vec![id(43)], false, true, &[]);
+    // Connections changed, then measured again (#422).
+    s.links_changed(
+        atlas_api::LinksPhase::Updating,
+        false,
+        Some((vec![id(43)], false)),
+    );
+    s.links_changed(atlas_api::LinksPhase::Ready, true, None);
     // Published by the file service (#142), not the session.
     hub.publish(atlas_api::ApiEvent::FileChangedOnDisk {
         disk_change: atlas_api::DiskChange {
@@ -730,4 +737,32 @@ fn a_new_city_reaches_the_minimap_slot_before_layout_changed() {
     // A live change that moves plots carries its generation to the slot.
     s.files_changed(None, vec![id(1)], false, true, &[]);
     assert_eq!(h.minimap.get().unwrap().generation, 2);
+}
+
+/// #422: `linksChanged` moves the generation only when files changed; a
+/// phase or measures change keeps the last files.
+#[test]
+fn links_changed_moves_the_generation_with_files_only() {
+    let (mut s, _h, _hub) = session();
+    use atlas_api::LinksPhase;
+    assert!(s.links_changed(LinksPhase::Ready, true, None));
+    assert_eq!(s.state().snapshot().links.generation, 0);
+    assert!(s.links_changed(LinksPhase::Updating, false, Some((vec![id(5)], true))));
+    let l = s.state().snapshot().links.clone();
+    assert_eq!(
+        (l.generation, l.nodes.clone(), l.more),
+        (1, vec![id(5)], true)
+    );
+    assert!(s.links_changed(LinksPhase::Ready, false, None));
+    let l = s.state().snapshot().links.clone();
+    assert_eq!(
+        (l.phase, l.generation, l.nodes),
+        (LinksPhase::Ready, 1, vec![id(5)])
+    );
+    assert!(
+        !s.links_changed(LinksPhase::Ready, false, None),
+        "nothing new"
+    );
+    assert!(s.links_changed(LinksPhase::Ready, false, Some((vec![id(6)], false))));
+    assert_eq!(s.state().snapshot().links.generation, 2);
 }

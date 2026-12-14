@@ -285,6 +285,10 @@ impl MainThreadState {
                     c.set(lenses);
                 }
             }
+            RepoUpdate::Links(links) => {
+                self.session
+                    .links_changed(links.phase, links.measures_current, links.files);
+            }
             RepoUpdate::Nodes(nodes) => {
                 self.session.set_nodes(Box::new(Lookup(nodes.clone())));
                 if let Some(p) = &self.repo.paths {
