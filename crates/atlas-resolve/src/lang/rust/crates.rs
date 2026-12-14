@@ -22,7 +22,7 @@ pub(crate) enum CrateKind {
 }
 
 /// One crate: a root file and the names it can use for other crates.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Crate {
     /// The crate name (hyphens as underscores).
     pub name: String,
@@ -41,7 +41,7 @@ pub(crate) enum Extern {
 }
 
 /// One package (a `Cargo.toml` with `[package]`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Package {
     /// The folder holding the manifest, without a trailing `/`; empty at the
     /// repository root.
@@ -63,7 +63,7 @@ pub(crate) struct Package {
 type Dep = (String, Option<String>, bool);
 
 /// Every crate of the workspace and their extern preludes.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct Crates {
     pub packages: Vec<Package>,
     pub crates: Vec<Crate>,

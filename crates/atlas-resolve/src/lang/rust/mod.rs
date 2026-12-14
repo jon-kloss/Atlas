@@ -66,8 +66,8 @@ use atlas_core::{
 use super::Manifests;
 use crate::core::receiver::{Bound, binding_at, receiver_path};
 use crate::core::{
-    Binding, Bindings, FileIdx, FileInput, LangResolver, Prepared, ReceiverHooks, Repo, Resolution,
-    SymRef, Target, TypeGraph, resolve_chain, resolve_receiver,
+    Binding, Bindings, FileIdx, FileInput, LangResolver, LangState, Owned, Prepared, ReceiverHooks,
+    Repo, Resolution, SymRef, Target, TypeGraph, resolve_chain, resolve_receiver,
 };
 use tree::{Def, ModId, Tree};
 
@@ -88,7 +88,14 @@ impl LangResolver for RustResolver {
     }
 
     fn prepare<'a>(&self, repo: &'a Repo<'a>) -> Box<dyn Prepared + 'a> {
-        Box::new(RustPrepared::new(repo, &self.manifests))
+        Box::new(Owned::new(
+            Box::new(RustState::new(repo, &self.manifests)),
+            repo,
+        ))
+    }
+
+    fn state(&self, repo: &Repo) -> Option<Box<dyn LangState>> {
+        Some(Box::new(RustState::new(repo, &self.manifests)))
     }
 }
 
@@ -111,7 +118,7 @@ pub struct RustSurvey {
 
 /// Survey the crates and module trees of `repo`.
 pub fn survey(repo: &Repo, manifests: &Manifests) -> RustSurvey {
-    let p = RustPrepared::new(repo, manifests);
+    let p = RustState::new(repo, manifests);
     let t = &p.tree;
     let rust = repo.files().iter().filter(|f| f.lang == Lang::Rust).count();
     let in_tree = t.file_mods.iter().filter(|m| !m.is_empty()).count();
@@ -126,13 +133,30 @@ pub fn survey(repo: &Repo, manifests: &Manifests) -> RustSurvey {
     }
 }
 
-struct RustPrepared<'a> {
-    repo: &'a Repo<'a>,
+/// The Rust resolver's state for one run: owned, so it is kept between
+/// edits (story #416).
+#[derive(Debug, PartialEq)]
+pub(crate) struct RustState {
     tree: Tree,
     /// Traits each type implements, supertraits, and field types.
     graph: TypeGraph,
-    /// Each function's declared return type binding: `[Return, ReturnTry]`.
-    returns: HashMap<SymRef, [Option<&'a TypeBinding>; 2]>,
+    /// Each function's declared return type binding, by index in its
+    /// file's bindings: `[Return, ReturnTry]`.
+    returns: HashMap<SymRef, [Option<u32>; 2]>,
+}
+
+/// [`RustState`] bound to the repository it answers for.
+struct RustPrepared<'a> {
+    repo: &'a Repo<'a>,
+    st: &'a RustState,
+}
+
+impl std::ops::Deref for RustPrepared<'_> {
+    type Target = RustState;
+
+    fn deref(&self) -> &RustState {
+        self.st
+    }
 }
 
 /// Names of the standard prelude and primitive types: outside when nothing
@@ -239,49 +263,123 @@ fn is_path(q: &str) -> bool {
     q.split("::").all(|s| tree::is_ident(s) || s.is_empty())
 }
 
-impl<'a> RustPrepared<'a> {
-    fn new(repo: &'a Repo<'a>, manifests: &Manifests) -> Self {
+impl RustState {
+    fn new(repo: &Repo, manifests: &Manifests) -> Self {
         let crates = crates::discover(repo, manifests);
-        let mut p = RustPrepared {
-            repo,
+        let mut st = RustState {
             tree: Tree::build(repo, crates),
             graph: TypeGraph::default(),
             returns: HashMap::new(),
         };
-        p.graph = p.type_graph();
-        p.returns = Self::returns(repo);
-        p
+        // Built with no type graph and no return types, as before.
+        st.graph = RustPrepared { repo, st: &st }.type_graph();
+        st.returns = Self::returns(repo);
+        st
     }
 
     /// The `Return` and `ReturnTry` bindings of every Rust function, by
     /// function. Two for one function (a parse oddity) keep the first.
-    fn returns(repo: &'a Repo<'a>) -> HashMap<SymRef, [Option<&'a TypeBinding>; 2]> {
-        let mut out: HashMap<SymRef, [Option<&'a TypeBinding>; 2]> = HashMap::new();
+    fn returns(repo: &Repo) -> HashMap<SymRef, [Option<u32>; 2]> {
+        let mut out = HashMap::new();
         for (fi, f) in repo.files().iter().enumerate() {
-            if f.lang != Lang::Rust {
-                continue;
-            }
-            for b in &f.refs.bindings {
-                let slot = match b.kind {
-                    BindingKind::Return => 0,
-                    BindingKind::ReturnTry => 1,
-                    _ => continue,
-                };
-                let Some(sym) = b.scope.filter(|&s| (s as usize) < f.symbols.len()) else {
-                    continue;
-                };
-                let e = out
-                    .entry(SymRef {
-                        file: fi as FileIdx,
-                        sym,
-                    })
-                    .or_default();
-                e[slot].get_or_insert(b);
-            }
+            Self::file_returns(fi as FileIdx, f, &mut out);
         }
         out
     }
 
+    /// [`RustState::returns`] of one file.
+    fn file_returns(fi: FileIdx, f: &FileInput, out: &mut HashMap<SymRef, [Option<u32>; 2]>) {
+        if f.lang != Lang::Rust {
+            return;
+        }
+        for (bi, b) in f.refs.bindings.iter().enumerate() {
+            let slot = match b.kind {
+                BindingKind::Return => 0,
+                BindingKind::ReturnTry => 1,
+                _ => continue,
+            };
+            let Some(sym) = b.scope.filter(|&s| (s as usize) < f.symbols.len()) else {
+                continue;
+            };
+            let e = out.entry(SymRef { file: fi, sym }).or_default();
+            e[slot].get_or_insert(bi as u32);
+        }
+    }
+}
+
+impl LangState for RustState {
+    fn resolve_imports(&self, repo: &Repo, file: &FileInput, out: &mut Bindings) {
+        RustPrepared { repo, st: self }.resolve_imports(file, out);
+    }
+
+    fn resolve_ref(
+        &self,
+        repo: &Repo,
+        file: &FileInput,
+        r: &Reference,
+        bindings: &Bindings,
+    ) -> Resolution {
+        RustPrepared { repo, st: self }.resolve_ref(file, r, bindings)
+    }
+
+    fn value_receiver(&self, repo: &Repo, file: &FileInput, r: &Reference) -> bool {
+        RustPrepared { repo, st: self }.value_receiver(file, r)
+    }
+
+    /// Only Rust files: the crates come from manifests and paths, the
+    /// trees, impls, type graph and returns from Rust files.
+    fn reads(&self, lang: Lang) -> bool {
+        lang == Lang::Rust
+    }
+
+    /// The crates are kept (manifests and paths do not change here); each
+    /// changed file's part of the module tree is replayed when its place in
+    /// the tree is the same ([`Tree::patch_file`]), else nothing is updated;
+    /// the impls index and the return types are patched per file; the type
+    /// graph, which resolves supertypes and field types through the trees,
+    /// is built again.
+    fn update(&mut self, old: &Repo, new: &Repo, changed: &[FileIdx]) -> bool {
+        let rust: Vec<FileIdx> = changed
+            .iter()
+            .copied()
+            .filter(|&f| old.file(f).lang == Lang::Rust || new.file(f).lang == Lang::Rust)
+            .collect();
+        for &f in &rust {
+            if old.file(f).lang != new.file(f).lang || !self.tree.patch_file(old, new, f) {
+                return false;
+            }
+        }
+        self.tree.patch_impls(old, new, &rust);
+        for &f in &rust {
+            for b in &old.file(f).refs.bindings {
+                if let Some(sym) = b.scope {
+                    self.returns.remove(&SymRef { file: f, sym });
+                }
+            }
+            Self::file_returns(f, new.file(f), &mut self.returns);
+        }
+        // As in `new`: the graph is built with no graph and no returns.
+        let returns = std::mem::take(&mut self.returns);
+        self.graph = TypeGraph::default();
+        self.graph = RustPrepared {
+            repo: new,
+            st: self,
+        }
+        .type_graph();
+        self.returns = returns;
+        true
+    }
+
+    fn same(&self, other: &dyn LangState) -> bool {
+        other.as_any().downcast_ref::<RustState>() == Some(self)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl<'a> RustPrepared<'a> {
     /// Supertypes from every `impl Trait for Type` and supertrait bound,
     /// and the types of struct fields.
     fn type_graph(&self) -> TypeGraph {
@@ -781,7 +879,8 @@ impl ReceiverHooks for RustPrepared<'_> {
     /// use in its file.
     fn return_type(&self, f: SymRef, after_try: bool) -> Option<SymRef> {
         let b = self.returns.get(&f)?[usize::from(after_try)]?;
-        self.type_of(self.repo.file(f.file), b)
+        let file = self.repo.file(f.file);
+        self.type_of(file, file.refs.bindings.get(b as usize)?)
     }
 
     /// For a type: only methods of its `impl Trait for Type` blocks of that

@@ -50,8 +50,8 @@ use atlas_core::{Confidence, ImportForm, Lang, Reference, SymbolKind};
 
 use super::Manifests;
 use crate::core::{
-    Binding, Bindings, FileIdx, FileInput, LangResolver, Prepared, Repo, Resolution, SymRef,
-    Target, compatible,
+    Binding, Bindings, FileIdx, FileInput, LangResolver, LangState, Owned, Prepared, Repo,
+    Resolution, SymRef, Target, compatible,
 };
 pub use config::ConfigCounts;
 use config::Configs;
@@ -82,7 +82,14 @@ impl LangResolver for TsResolver {
     }
 
     fn prepare<'a>(&self, repo: &'a Repo<'a>) -> Box<dyn Prepared + 'a> {
-        Box::new(TsPrepared::new(repo, &self.manifests))
+        Box::new(Owned::new(
+            Box::new(TsState::new(repo, &self.manifests)),
+            repo,
+        ))
+    }
+
+    fn state(&self, repo: &Repo) -> Option<Box<dyn LangState>> {
+        Some(Box::new(TsState::new(repo, &self.manifests)))
     }
 }
 
@@ -118,7 +125,7 @@ impl TsSurvey {
 
 /// Survey the configs, packages and specifiers of `repo`.
 pub fn survey(repo: &Repo, manifests: &Manifests) -> TsSurvey {
-    TsPrepared::new(repo, manifests).survey
+    TsState::new(repo, manifests).survey
 }
 
 fn is_js(l: Lang) -> bool {
@@ -140,7 +147,7 @@ enum Src {
 
 /// One file's exports: by exported name (sorted, stable), and the files
 /// of its `export * from`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 struct FileExports {
     named: Vec<(String, Src)>,
     /// `None` for an `export *` from outside the repository.
@@ -304,8 +311,12 @@ fn first_segment(q: &str) -> Option<(&str, Vec<&str>)> {
     }
 }
 
-struct TsPrepared<'a> {
-    repo: &'a Repo<'a>,
+/// The TypeScript and JavaScript resolver's state for one run: owned, so
+/// it is kept between edits (story #416).
+#[derive(Debug, PartialEq)]
+struct TsState {
+    /// What specifiers resolve against.
+    lookup: Lookup,
     /// Per file, per import record: where the specifier leads.
     specs: Vec<Vec<Spec>>,
     exports: Vec<FileExports>,
@@ -314,8 +325,132 @@ struct TsPrepared<'a> {
     types: receiver::Types,
 }
 
-impl<'a> TsPrepared<'a> {
-    fn new(repo: &'a Repo<'a>, manifests: &Manifests) -> Self {
+/// The configs and packages specifiers resolve against. They come from
+/// manifests and paths, which an update never changes, so two states'
+/// lookups count as equal.
+struct Lookup {
+    configs: Configs,
+    packages: Packages,
+}
+
+impl std::fmt::Debug for Lookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Lookup")
+    }
+}
+
+impl PartialEq for Lookup {
+    fn eq(&self, _: &Lookup) -> bool {
+        true
+    }
+}
+
+/// Add (`by` 1) or take away (`by` -1) one file's specifiers from the
+/// survey; a count that reaches 0 leaves its map, as a fresh survey has no
+/// such entry.
+fn tally(survey: &mut TsSurvey, v: &[Spec], by: i64) {
+    fn add<K: Ord>(m: &mut BTreeMap<K, u64>, k: K, by: i64) {
+        let n = m.entry(k).or_default();
+        *n = n.wrapping_add_signed(by);
+        m.retain(|_, n| *n != 0);
+    }
+    survey.files = survey.files.wrapping_add_signed(by as isize);
+    for s in v {
+        survey.imports = survey.imports.wrapping_add_signed(by);
+        match *s {
+            Spec::File(_, rule) => add(&mut survey.by_rule, rule, by),
+            Spec::Outside => survey.outside = survey.outside.wrapping_add_signed(by),
+            Spec::Asset => survey.assets = survey.assets.wrapping_add_signed(by),
+            Spec::Unresolved(m) => add(&mut survey.unresolved, m, by),
+        }
+    }
+}
+
+/// [`TsState`] bound to the repository it answers for.
+struct TsPrepared<'a> {
+    repo: &'a Repo<'a>,
+    st: &'a TsState,
+}
+
+impl std::ops::Deref for TsPrepared<'_> {
+    type Target = TsState;
+
+    fn deref(&self) -> &TsState {
+        self.st
+    }
+}
+
+impl LangState for TsState {
+    fn resolve_imports(&self, repo: &Repo, file: &FileInput, out: &mut Bindings) {
+        TsPrepared { repo, st: self }.resolve_imports(file, out);
+    }
+
+    fn resolve_ref(
+        &self,
+        repo: &Repo,
+        file: &FileInput,
+        r: &Reference,
+        bindings: &Bindings,
+    ) -> Resolution {
+        TsPrepared { repo, st: self }.resolve_ref(file, r, bindings)
+    }
+
+    fn value_receiver(&self, repo: &Repo, file: &FileInput, r: &Reference) -> bool {
+        TsPrepared { repo, st: self }.value_receiver(file, r)
+    }
+
+    /// Only TypeScript and JavaScript files: configs and packages come from
+    /// manifests and paths, specifiers from paths, exports and types from
+    /// these files.
+    fn reads(&self, lang: Lang) -> bool {
+        is_js(lang)
+    }
+
+    /// Each changed file's specifiers and exports again; the configs and
+    /// packages are kept; the types, which follow imports and exports
+    /// across files, are built again.
+    fn update(&mut self, old: &Repo, new: &Repo, changed: &[FileIdx]) -> bool {
+        let _ = old;
+        for &fi in changed {
+            let f = new.file(fi);
+            if is_js(f.lang) != is_js(old.file(fi).lang) {
+                return false;
+            }
+            if !is_js(f.lang) {
+                continue;
+            }
+            let r = specifier::Resolver {
+                repo: new,
+                configs: &self.lookup.configs,
+                packages: &self.lookup.packages,
+            };
+            let v = file_specs(&r, f);
+            tally(&mut self.survey, &self.specs[fi as usize], -1);
+            tally(&mut self.survey, &v, 1);
+            self.exports[fi as usize] = TsPrepared::file_exports(f, &v);
+            self.specs[fi as usize] = v;
+        }
+        // As in `new`: built with no types.
+        self.types = receiver::Types::default();
+        self.types = TsPrepared {
+            repo: new,
+            st: self,
+        }
+        .types();
+        true
+    }
+
+    fn same(&self, other: &dyn LangState) -> bool {
+        other.as_any().downcast_ref::<TsState>() == Some(self)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl TsState {
+    fn new(repo: &Repo, manifests: &Manifests) -> Self {
         let configs = Configs::build(manifests);
         let packages = Packages::build(repo, manifests);
         let r = specifier::Resolver {
@@ -335,41 +470,38 @@ impl<'a> TsPrepared<'a> {
                 specs.push(Vec::new());
                 continue;
             }
-            survey.files += 1;
-            let v: Vec<Spec> = f
-                .refs
-                .imports
-                .iter()
-                .map(|i| r.resolve(f.path.as_bytes(), &i.module))
-                .collect();
-            for s in &v {
-                survey.imports += 1;
-                match *s {
-                    Spec::File(_, rule) => *survey.by_rule.entry(rule).or_default() += 1,
-                    Spec::Outside => survey.outside += 1,
-                    Spec::Asset => survey.assets += 1,
-                    Spec::Unresolved(m) => *survey.unresolved.entry(m).or_default() += 1,
-                }
-            }
+            let v = file_specs(&r, f);
+            tally(&mut survey, &v, 1);
             specs.push(v);
         }
         let exports = repo
             .files()
             .iter()
             .zip(&specs)
-            .map(|(f, s)| Self::file_exports(f, s))
+            .map(|(f, s)| TsPrepared::file_exports(f, s))
             .collect();
-        let mut p = TsPrepared {
-            repo,
+        let mut st = TsState {
+            lookup: Lookup { configs, packages },
             specs,
             exports,
             survey,
             types: receiver::Types::default(),
         };
-        p.types = p.types();
-        p
+        st.types = TsPrepared { repo, st: &st }.types();
+        st
     }
+}
 
+/// Where each import record of `f` leads.
+fn file_specs(r: &specifier::Resolver, f: &FileInput) -> Vec<Spec> {
+    f.refs
+        .imports
+        .iter()
+        .map(|i| r.resolve(f.path.as_bytes(), &i.module))
+        .collect()
+}
+
+impl TsPrepared<'_> {
     fn file_exports(f: &FileInput, specs: &[Spec]) -> FileExports {
         let mut out = FileExports::default();
         if !is_js(f.lang) {
@@ -905,7 +1037,11 @@ mod tests {
             })
             .collect();
         let repo = Repo::new(files, Vec::new()).unwrap();
-        let p = TsPrepared::new(&repo, &Manifests::new());
+        let st = TsState::new(&repo, &Manifests::new());
+        let p = TsPrepared {
+            repo: &repo,
+            st: &st,
+        };
         let d_f = Found::Sym(SymRef { file: 3, sym: 0 });
         // Three steps: a -> b -> c -> d.
         assert_eq!(p.lookup(0, "g"), vec![d_f]);

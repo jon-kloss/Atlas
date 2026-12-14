@@ -1,6 +1,7 @@
 //! The trait each language resolver implements (SDD 18.3 step 2), what it
 //! fills and returns, and the registry that picks one per language.
 
+use std::any::Any;
 use std::collections::{HashMap, HashSet};
 
 use atlas_core::{Confidence, Lang, Reference};
@@ -135,6 +136,116 @@ pub trait LangResolver: Sync {
 
     /// Build the per-run state.
     fn prepare<'a>(&self, repo: &'a Repo<'a>) -> Box<dyn Prepared + 'a>;
+
+    /// Build the per-run state as a [`LangState`], which borrows nothing
+    /// from `repo` and so can be kept, and updated, between edits (story
+    /// #416). `None` (the default) for a resolver that has only
+    /// [`LangResolver::prepare`]: a [`StateSet`] then prepares it again for
+    /// every view.
+    fn state(&self, repo: &Repo) -> Option<Box<dyn LangState>> {
+        let _ = repo;
+        None
+    }
+}
+
+/// A language resolver's per-run state that owns its data: symbols and
+/// files are held by index ([`SymRef`], [`FileIdx`]), never borrowed, so it
+/// answers for any [`Repo`] built from the inputs it was prepared from (or
+/// last updated with). The methods are [`Prepared`]'s with that repository
+/// passed in; [`StateSet::view`] pairs the two.
+pub trait LangState: Send + Sync + Any {
+    /// [`Prepared::resolve_imports`].
+    fn resolve_imports(&self, repo: &Repo, file: &FileInput, out: &mut Bindings);
+
+    /// [`Prepared::resolve_ref`].
+    fn resolve_ref(
+        &self,
+        repo: &Repo,
+        file: &FileInput,
+        r: &Reference,
+        bindings: &Bindings,
+    ) -> Resolution;
+
+    /// [`Prepared::value_receiver`].
+    fn value_receiver(&self, repo: &Repo, file: &FileInput, r: &Reference) -> bool {
+        let _ = (repo, file, r);
+        false
+    }
+
+    /// Whether the state reads anything of the files of language `lang`
+    /// beyond their paths. A state that does not is kept as it is when only
+    /// such files change ([`StateSet::update`]). By default true.
+    fn reads(&self, lang: Lang) -> bool {
+        let _ = lang;
+        true
+    }
+
+    /// Bring the state up to date after the files `changed` (sorted, no
+    /// repeats) changed from their inputs in `old` to those in `new`. The
+    /// two repositories hold the same files, in the same order, with the
+    /// same path, language and unit; only symbols, references and flags
+    /// differ, and only at `changed`. Returns false when the state cannot
+    /// be updated in place, and is then left in any state: the caller
+    /// prepares it again. When true, the state must equal one prepared from
+    /// `new` ([`LangState::same`]). By default false.
+    fn update(&mut self, old: &Repo, new: &Repo, changed: &[FileIdx]) -> bool {
+        let _ = (old, new, changed);
+        false
+    }
+
+    /// Whether `other`, a state of the same resolver, holds the same
+    /// lookups: the check that an updated state equals a fresh one.
+    fn same(&self, other: &dyn LangState) -> bool;
+
+    /// `self`, for [`LangState::same`].
+    fn as_any(&self) -> &dyn Any;
+}
+
+/// A [`LangState`] paired with the repository it answers for.
+struct Bound<'a> {
+    state: &'a dyn LangState,
+    repo: &'a Repo<'a>,
+}
+
+impl Prepared for Bound<'_> {
+    fn resolve_imports(&self, file: &FileInput, out: &mut Bindings) {
+        self.state.resolve_imports(self.repo, file, out);
+    }
+
+    fn resolve_ref(&self, file: &FileInput, r: &Reference, bindings: &Bindings) -> Resolution {
+        self.state.resolve_ref(self.repo, file, r, bindings)
+    }
+
+    fn value_receiver(&self, file: &FileInput, r: &Reference) -> bool {
+        self.state.value_receiver(self.repo, file, r)
+    }
+}
+
+/// A [`LangState`] owned with the repository it answers for: what
+/// [`LangResolver::prepare`] returns for a resolver built on states.
+pub struct Owned<'a> {
+    state: Box<dyn LangState>,
+    repo: &'a Repo<'a>,
+}
+
+impl<'a> Owned<'a> {
+    pub fn new(state: Box<dyn LangState>, repo: &'a Repo<'a>) -> Self {
+        Owned { state, repo }
+    }
+}
+
+impl Prepared for Owned<'_> {
+    fn resolve_imports(&self, file: &FileInput, out: &mut Bindings) {
+        self.state.resolve_imports(self.repo, file, out);
+    }
+
+    fn resolve_ref(&self, file: &FileInput, r: &Reference, bindings: &Bindings) -> Resolution {
+        self.state.resolve_ref(self.repo, file, r, bindings)
+    }
+
+    fn value_receiver(&self, file: &FileInput, r: &Reference) -> bool {
+        self.state.value_receiver(self.repo, file, r)
+    }
 }
 
 /// A language resolver's per-run state. Called from several threads at
@@ -179,25 +290,151 @@ impl Registry {
         self
     }
 
-    /// Run every resolver's [`LangResolver::prepare`] for `repo`.
-    pub fn prepare<'a>(&self, repo: &'a Repo<'a>) -> PreparedSet<'a> {
-        let mut by_lang = Vec::new();
-        let mut prepared = Vec::new();
-        for r in &self.resolvers {
+    /// The resolvers in use, each with the languages it claims (a language
+    /// claimed by an earlier resolver is left out).
+    fn claims(&self) -> Vec<(usize, Vec<Lang>)> {
+        let mut seen: Vec<Lang> = Vec::new();
+        let mut out = Vec::new();
+        for (i, r) in self.resolvers.iter().enumerate() {
             let langs: Vec<Lang> = r
                 .lang()
                 .iter()
                 .copied()
-                .filter(|l| !by_lang.iter().any(|(x, _)| x == l))
+                .filter(|l| !seen.contains(l))
                 .collect();
             if langs.is_empty() {
                 continue;
             }
+            seen.extend(&langs);
+            out.push((i, langs));
+        }
+        out
+    }
+
+    /// Run every resolver's [`LangResolver::prepare`] for `repo`.
+    pub fn prepare<'a>(&self, repo: &'a Repo<'a>) -> PreparedSet<'a> {
+        let mut by_lang = Vec::new();
+        let mut prepared = Vec::new();
+        for (i, langs) in self.claims() {
             let idx = prepared.len();
-            prepared.push(r.prepare(repo));
+            prepared.push(self.resolvers[i].prepare(repo));
             by_lang.extend(langs.into_iter().map(|l| (l, idx)));
         }
         PreparedSet { by_lang, prepared }
+    }
+
+    /// Every resolver's [`LangResolver::state`] for `repo`, to keep between
+    /// edits ([`StateSet`]).
+    pub fn states(&self, repo: &Repo) -> StateSet {
+        let mut by_lang = Vec::new();
+        let mut slots = Vec::new();
+        for (i, langs) in self.claims() {
+            let idx = slots.len();
+            slots.push(Slot {
+                resolver: i,
+                state: self.resolvers[i].state(repo),
+            });
+            by_lang.extend(langs.into_iter().map(|l| (l, idx)));
+        }
+        StateSet { by_lang, slots }
+    }
+}
+
+/// One resolver's kept state, or `None` for a resolver without
+/// [`LangResolver::state`].
+struct Slot {
+    resolver: usize,
+    state: Option<Box<dyn LangState>>,
+}
+
+/// The [`LangState`]s of a [`Registry`], kept between edits (story #416).
+pub struct StateSet {
+    by_lang: Vec<(Lang, usize)>,
+    slots: Vec<Slot>,
+}
+
+/// What [`StateSet::update`] did, per resolver state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StateUpdate {
+    /// States none of the changed files' languages feed.
+    pub kept: u32,
+    /// States updated in place.
+    pub updated: u32,
+    /// States prepared again.
+    pub rebuilt: u32,
+}
+
+impl StateSet {
+    /// The resolvers of `registry` (the one the set was made with) bound to
+    /// `repo`, which must hold the inputs the states were prepared from or
+    /// last updated with. A resolver without a state is prepared here.
+    pub fn view<'a>(&'a self, registry: &'a Registry, repo: &'a Repo<'a>) -> PreparedSet<'a> {
+        let prepared = self
+            .slots
+            .iter()
+            .map(|s| -> Box<dyn Prepared + 'a> {
+                match &s.state {
+                    Some(state) => Box::new(Bound {
+                        state: state.as_ref(),
+                        repo,
+                    }),
+                    None => registry.resolvers[s.resolver].prepare(repo),
+                }
+            })
+            .collect();
+        PreparedSet {
+            by_lang: self.by_lang.clone(),
+            prepared,
+        }
+    }
+
+    /// Bring every state up to date after the files `changed` changed from
+    /// their inputs in `old` to those in `new` (see [`LangState::update`]
+    /// for what may differ). A state that reads none of the changed files'
+    /// languages is kept; one that cannot update in place is prepared
+    /// again from `new` with `registry`.
+    pub fn update(
+        &mut self,
+        registry: &Registry,
+        old: &Repo,
+        new: &Repo,
+        changed: &[FileIdx],
+    ) -> StateUpdate {
+        let mut out = StateUpdate::default();
+        let langs: Vec<Lang> = changed
+            .iter()
+            .flat_map(|&i| [old.file(i).lang, new.file(i).lang])
+            .collect();
+        for s in &mut self.slots {
+            let Some(state) = &mut s.state else {
+                continue;
+            };
+            if !langs.iter().any(|&l| state.reads(l)) {
+                out.kept += 1;
+            } else if state.update(old, new, changed) {
+                out.updated += 1;
+            } else {
+                s.state = registry.resolvers[s.resolver].state(new);
+                out.rebuilt += 1;
+            }
+        }
+        out
+    }
+
+    /// Whether every state equals `other`'s ([`LangState::same`]), `other`
+    /// made with the same registry.
+    pub fn same(&self, other: &StateSet) -> bool {
+        self.by_lang == other.by_lang
+            && self.slots.len() == other.slots.len()
+            && self
+                .slots
+                .iter()
+                .zip(&other.slots)
+                .all(|(a, b)| match (&a.state, &b.state) {
+                    (Some(x), Some(y)) => x.same(y.as_ref()),
+                    (None, None) => true,
+                    _ => false,
+                })
     }
 }
 

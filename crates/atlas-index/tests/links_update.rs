@@ -308,6 +308,8 @@ fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
     put(&r.root, "src/lib.rs", &lib);
     let mut s = open(&r);
     s.wait_for_links();
+    // `want_kept`: the state was kept as it was or patched (story #416),
+    // not built again; `patched`: it was patched.
     let kept = |s: &IndexSession, what: &str, want_kept: bool| {
         let st = s.last_link_stats();
         assert!(!st.full, "{what}: {st:?}");
@@ -315,6 +317,12 @@ fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
         if want_kept {
             assert!(st.checked >= 1, "{what}: {st:?}");
         }
+    };
+    let patched = |s: &IndexSession, what: &str| {
+        let st = s.last_link_stats();
+        kept(s, what, true);
+        assert_eq!(st.patched, 1, "{what}: {st:?}");
+        assert_eq!(st.states_rebuilt, 0, "{what}: {st:?}");
     };
     // Lines added inside a body: `other` moves down.
     put(
@@ -332,14 +340,14 @@ fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
     );
     step(&mut s, &r, changed(&["src/nest.rs"]), "nest body");
     kept(&s, "nest body", true);
-    // The `use` moves out of the inline module: rebuilt.
+    // The `use` moves out of the inline module: patched.
     put(
         &r.root,
         "src/nest.rs",
         "use crate::util::other;\nuse crate::util::helper;\n\nmod inner {\n    pub fn z() -> u32 {\n        super::helper()\n    }\n}\n\npub fn y() -> u32 {\n    inner::z() + other()\n}\n",
     );
     step(&mut s, &r, changed(&["src/nest.rs"]), "nest use moved");
-    kept(&s, "nest use moved", false);
+    patched(&s, "nest use moved");
     // A body save again: kept.
     put(
         &r.root,
@@ -348,14 +356,14 @@ fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
     );
     step(&mut s, &r, changed(&["src/nest.rs"]), "nest body again");
     kept(&s, "nest body again", true);
-    // A new function: rebuilt.
+    // A new function: patched.
     put(
         &r.root,
         "src/util.rs",
         "pub fn helper() -> u32 {\n    1\n}\n\npub fn other() -> u32 {\n    2\n}\n\npub fn third() -> u32 {\n    helper()\n}\n",
     );
     step(&mut s, &r, changed(&["src/util.rs"]), "new function");
-    kept(&s, "new function", false);
+    patched(&s, "new function");
 }
 
 #[test]
@@ -817,6 +825,18 @@ fn synthetic_repo(files: usize, wide_users: usize) -> Repo {
     r
 }
 
+/// [`big_file`] with a structural change for save `k` (story #416): a
+/// function renamed (`big0` to `big0_k`), one added, and every other save
+/// one more `use`.
+fn big_file_structural(k: usize) -> String {
+    let mut s = big_file(k, false).replacen("pub fn big0(", &format!("pub fn big0_{k}("), 1);
+    if k % 2 == 1 {
+        s = format!("use crate::m0::f0::fa0;\n{s}");
+    }
+    s.push_str(&format!("\npub fn added{k}() -> u32 {{\n    wide()\n}}\n"));
+    s
+}
+
 /// A 300-line file body for save `k`: same functions, bodies vary. With
 /// `shift`, each body has one to three more lines, so the functions after
 /// it move (story #410).
@@ -916,6 +936,70 @@ fn measure(files: usize) {
             state as f64 / 1e6
         );
     }
+    // Structural saves (story #416): symbols renamed and added, a `use`
+    // added and removed.
+    {
+        let mut link = Vec::new();
+        let mut whole = Vec::new();
+        let mut prepare = Vec::new();
+        let mut resolve = Vec::new();
+        let (mut rebuilt, mut patched, mut states_rebuilt) = (0, 0, 0);
+        let mut state = 0;
+        for k in 1..=100 {
+            put(&r.root, "src/m1/big.rs", &big_file_structural(k));
+            let t = Instant::now();
+            s.apply_batch(changed(&["src/m1/big.rs"])).unwrap();
+            whole.push(t.elapsed().as_secs_f64() * 1e3);
+            let st = s.last_link_stats();
+            link.push(st.ms);
+            prepare.push(st.prepare_ms);
+            resolve.push(st.resolve_ms);
+            rebuilt += usize::from(st.rebuilt);
+            patched += usize::from(st.patched > 0);
+            states_rebuilt += st.states_rebuilt;
+            state = st.state_bytes;
+        }
+        for v in [&mut link, &mut whole, &mut prepare, &mut resolve] {
+            v.sort_by(f64::total_cmp);
+        }
+        eprintln!(
+            "{files} files, 100 structural saves of a 300-line file (a function renamed and one \
+             added, a `use` added or removed): link part median {:.1} ms p95 {:.1} ms (state \
+             patched {:.1}, resolve {:.1}; patched in {patched}, built again in {rebuilt} of 100, \
+             language states built again {states_rebuilt}); apply_batch median {:.1} ms p95 \
+             {:.1} ms; resolver state {:.1} MB",
+            percentile(&link, 0.5),
+            percentile(&link, 0.95),
+            percentile(&prepare, 0.5),
+            percentile(&resolve, 0.5),
+            percentile(&whole, 0.5),
+            percentile(&whole, 0.95),
+            state as f64 / 1e6
+        );
+    }
+    // A file added (story #416: the file list changes, so the state is
+    // built again): a new module with its `mod` line.
+    {
+        put(
+            &r.root,
+            "src/m1/added.rs",
+            "use crate::m0::f0::wide;\n\npub fn fresh() -> u32 {\n    wide()\n}\n",
+        );
+        let mut m1 = std::fs::read_to_string(r.root.join("src/m1/mod.rs")).unwrap();
+        m1.push_str("pub mod added;\n");
+        put(&r.root, "src/m1/mod.rs", &m1);
+        let t = Instant::now();
+        s.apply_batch(changed(&["src/m1/added.rs", "src/m1/mod.rs"]))
+            .unwrap();
+        let now = t.elapsed().as_secs_f64() * 1e3;
+        let st = s.last_link_stats();
+        eprintln!(
+            "{files} files, a file added with its `mod` line: apply_batch {now:.0} ms (link part \
+             {:.0} ms, state built again {}, built in {:.0} ms, full relink {})",
+            st.ms, st.rebuilt, st.prepare_ms, st.full
+        );
+        s.wait_for_links();
+    }
     if let Some(mb) = peak_rss_mb() {
         eprintln!("{files} files: peak resident memory of the test process {mb:.0} MB");
     }
@@ -935,11 +1019,12 @@ fn measure(files: usize) {
     let all = t.elapsed().as_secs_f64() * 1e3;
     eprintln!(
         "{files} files, rename of a function used by {} files: save {now:.0} ms \
-         (link part {:.0} ms, state built {}, {} re-resolved, {} deferred, {} dead edges dropped); \
-         background pass done after {all:.0} ms",
+         (link part {:.0} ms, state built {}, files patched {}, {} re-resolved, {} deferred, {} \
+         dead edges dropped); background pass done after {all:.0} ms",
         wide_users - 1,
         st.ms,
         st.rebuilt,
+        st.patched,
         st.resolved.len(),
         st.deferred,
         st.killed
@@ -1442,8 +1527,11 @@ fn run_seeded(seed: u64, batch: BatchFn) {
         let mut rng = Lcg(seed);
         let (mut edits, mut batches, mut k) = (0, 0, 0usize);
         // Story #410: updates that resolved on the kept state, that built
-        // it again, and that queued a full relink; resolves checked.
+        // it again, and that queued a full relink; resolves checked. Story
+        // #416: of the kept, those that patched files in, and language
+        // states built again by a patch.
         let (mut kept, mut rebuilt, mut full, mut checked) = (0, 0, 0, 0);
+        let (mut patched, mut states_rebuilt) = (0, 0);
         while edits < total {
             let b = batch(&mut rng, &r.root, &mut files, &mut k);
             let n = b.changed.len().max(b.removed.len());
@@ -1473,6 +1561,8 @@ fn run_seeded(seed: u64, batch: BatchFn) {
                 rebuilt += 1;
             } else if !st.resolved.is_empty() {
                 kept += 1;
+                patched += usize::from(st.patched > 0);
+                states_rebuilt += st.states_rebuilt;
             }
             if batches % 10 != 0 {
                 s.wait_for_history();
@@ -1495,7 +1585,8 @@ fn run_seeded(seed: u64, batch: BatchFn) {
         assert_edges_match_store(&s, name);
         eprintln!("{name}: {edits} seeded edits in {batches} batches end equal to the cold index");
         eprintln!(
-            "{name}: resolver state kept in {kept} updates, built again in {rebuilt}, \
+            "{name}: resolver state kept in {kept} updates ({patched} of them patched, \
+             {states_rebuilt} language states built again), built again in {rebuilt}, \
              full relink queued in {full}; {checked} resolves checked against a fresh build"
         );
     }

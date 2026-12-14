@@ -43,18 +43,20 @@ pub(super) enum Mro {
 }
 
 /// What the receiver step knows about a run's classes.
-#[derive(Default)]
-pub(super) struct Types<'a> {
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Types {
     /// Method resolution order of each class of the repository, itself
     /// first; `None` when C3 fails.
     pub mro: HashMap<SymRef, Option<Vec<Mro>>>,
     /// (class, attribute) to the attribute's type; `None` when two typed
     /// assignments disagree or the type is unknown.
     pub fields: HashMap<(SymRef, String), Option<SymRef>>,
-    /// The `Return` binding of each function.
-    pub returns: HashMap<SymRef, &'a TypeBinding>,
-    /// Per file, module-level names bound exactly once with a written type.
-    pub globals: Vec<HashMap<&'a str, &'a TypeBinding>>,
+    /// The `Return` binding of each function, by index in its file's
+    /// bindings.
+    pub returns: HashMap<SymRef, u32>,
+    /// Per file, module-level names bound exactly once with a written type,
+    /// to the binding's index.
+    pub globals: Vec<HashMap<String, u32>>,
 }
 
 fn is_class(k: SymbolKind) -> bool {
@@ -88,7 +90,7 @@ fn c3(c: Mro, mut seqs: Vec<Vec<Mro>>) -> Option<Vec<Mro>> {
 impl<'a> PyPrepared<'a> {
     /// Build [`Types`] from the files' bindings and base classes. Runs once,
     /// after the module index.
-    pub(super) fn build_types(&self) -> Types<'a> {
+    pub(super) fn build_types(&self) -> Types {
         let repo: &'a Repo<'a> = self.repo;
         let mut t = Types {
             globals: vec![HashMap::new(); repo.files().len()],
@@ -138,11 +140,12 @@ impl<'a> PyPrepared<'a> {
                     .push(b);
             }
             // Returns and module-level names.
-            let mut seen: HashMap<&'a str, Option<&'a TypeBinding>> = HashMap::new();
-            for b in &f.refs.bindings {
+            let mut seen: HashMap<&'a str, Option<u32>> = HashMap::new();
+            for (bi, b) in f.refs.bindings.iter().enumerate() {
+                let bi = bi as u32;
                 if b.kind == BindingKind::Return {
                     if let Some(s) = b.scope.filter(|&s| (s as usize) < f.symbols.len()) {
-                        t.returns.entry(SymRef { file: fi, sym: s }).or_insert(b);
+                        t.returns.entry(SymRef { file: fi, sym: s }).or_insert(bi);
                     }
                     continue;
                 }
@@ -153,11 +156,11 @@ impl<'a> PyPrepared<'a> {
                 }
                 seen.entry(b.name.as_str())
                     .and_modify(|x| *x = None)
-                    .or_insert((!b.type_name.is_empty()).then_some(b));
+                    .or_insert((!b.type_name.is_empty()).then_some(bi));
             }
             t.globals[fi as usize] = seen
                 .into_iter()
-                .filter_map(|(k, v)| v.map(|v| (k, v)))
+                .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
                 .collect();
         }
         // Orders, bases first (iteratively, with a guard against cycles).
@@ -467,8 +470,9 @@ impl<'a> PyPrepared<'a> {
     }
 
     fn global_type(&self, g: FileIdx, name: &str) -> Option<SymRef> {
-        let b = self.types.globals.get(g as usize)?.get(name)?;
-        self.type_of(self.repo.file(g), b)
+        let b = *self.types.globals.get(g as usize)?.get(name)?;
+        let file = self.repo.file(g);
+        self.type_of(file, file.refs.bindings.get(b as usize)?)
     }
 
     /// The receiver step for call `r` (see the module text). `None` when
@@ -556,8 +560,9 @@ impl<'a> PyPrepared<'a> {
         let ty = match sym.kind {
             SymbolKind::Class => target,
             SymbolKind::Function | SymbolKind::Method => {
-                let b = self.types.returns.get(&target)?;
-                self.type_of(self.repo.file(target.file), b)?
+                let b = *self.types.returns.get(&target)?;
+                let file = self.repo.file(target.file);
+                self.type_of(file, file.refs.bindings.get(b as usize)?)?
             }
             _ => return None,
         };

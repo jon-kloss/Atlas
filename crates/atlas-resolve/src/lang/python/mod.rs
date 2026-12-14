@@ -52,6 +52,7 @@
 mod index;
 mod types;
 
+use crate::core::{LangState, Owned};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -81,7 +82,14 @@ impl LangResolver for PythonResolver {
     }
 
     fn prepare<'a>(&self, repo: &'a Repo<'a>) -> Box<dyn Prepared + 'a> {
-        Box::new(PyPrepared::new(repo, &self.manifests))
+        Box::new(Owned::new(
+            Box::new(PyState::new(repo, &self.manifests)),
+            repo,
+        ))
+    }
+
+    fn state(&self, repo: &Repo) -> Option<Box<dyn LangState>> {
+        Some(Box::new(PyState::new(repo, &self.manifests)))
     }
 }
 
@@ -130,7 +138,7 @@ impl Def {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum BindKind {
     /// `from m import names[i]`.
     Name(u32),
@@ -139,7 +147,7 @@ enum BindKind {
     Mod { upto: u8 },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Bind {
     /// Enclosing symbol of the import; `None` at module level.
     scope: Option<u32>,
@@ -147,21 +155,37 @@ struct Bind {
     kind: BindKind,
 }
 
-#[derive(Default)]
-struct PyFile<'a> {
+#[derive(Debug, Default, PartialEq)]
+struct PyFile {
     /// Top-level symbols by name, the first by index.
-    top: HashMap<&'a str, u32>,
-    by_qual: HashMap<&'a str, u32>,
-    binds: HashMap<&'a str, Vec<Bind>>,
+    top: HashMap<String, u32>,
+    by_qual: HashMap<String, u32>,
+    binds: HashMap<String, Vec<Bind>>,
     /// Indexes of star imports.
     globs: Vec<u32>,
 }
 
+/// The Python resolver's state for one run: owned, so it is kept between
+/// edits (story #416).
+#[derive(Debug, PartialEq)]
+struct PyState {
+    ix: Index,
+    files: Vec<Option<PyFile>>,
+    types: Types,
+}
+
+/// [`PyState`] bound to the repository it answers for.
 struct PyPrepared<'a> {
     repo: &'a Repo<'a>,
-    ix: Index,
-    files: Vec<Option<PyFile<'a>>>,
-    types: Types<'a>,
+    st: &'a PyState,
+}
+
+impl std::ops::Deref for PyPrepared<'_> {
+    type Target = PyState;
+
+    fn deref(&self) -> &PyState {
+        self.st
+    }
 }
 
 /// A stack of (file, name) lookups under way, for cycles and depth.
@@ -292,30 +316,88 @@ fn is_builtin(name: &str) -> bool {
     )
 }
 
-impl<'a> PyPrepared<'a> {
-    fn new(repo: &'a Repo<'a>, manifests: &Manifests) -> Self {
+impl PyState {
+    fn new(repo: &Repo, manifests: &Manifests) -> Self {
         let ix = Index::build(repo, manifests);
         let files = repo
             .files()
             .iter()
-            .map(|f| (f.lang == Lang::Python).then(|| Self::file_tables(f)))
+            .map(|f| (f.lang == Lang::Python).then(|| PyPrepared::file_tables(f)))
             .collect();
-        let mut p = PyPrepared {
-            repo,
+        let mut st = PyState {
             ix,
             files,
             types: Types::default(),
         };
-        p.types = p.build_types();
-        p
+        st.types = PyPrepared { repo, st: &st }.build_types();
+        st
+    }
+}
+
+impl LangState for PyState {
+    fn resolve_imports(&self, repo: &Repo, file: &FileInput, out: &mut Bindings) {
+        PyPrepared { repo, st: self }.resolve_imports(file, out);
     }
 
-    fn file_tables(f: &'a FileInput<'a>) -> PyFile<'a> {
+    fn resolve_ref(
+        &self,
+        repo: &Repo,
+        file: &FileInput,
+        r: &Reference,
+        bindings: &Bindings,
+    ) -> Resolution {
+        PyPrepared { repo, st: self }.resolve_ref(file, r, bindings)
+    }
+
+    fn value_receiver(&self, repo: &Repo, file: &FileInput, r: &Reference) -> bool {
+        PyPrepared { repo, st: self }.value_receiver(file, r)
+    }
+
+    /// Only Python files: the module index comes from paths and manifests,
+    /// the tables and types from Python files.
+    fn reads(&self, lang: Lang) -> bool {
+        lang == Lang::Python
+    }
+
+    /// Each changed file's tables again; the module index (paths and
+    /// manifests) is kept; the types, which follow bases and imports across
+    /// files, are built again.
+    fn update(&mut self, old: &Repo, new: &Repo, changed: &[FileIdx]) -> bool {
+        for &fi in changed {
+            let f = new.file(fi);
+            if (f.lang == Lang::Python) != (old.file(fi).lang == Lang::Python) {
+                return false;
+            }
+            if f.lang == Lang::Python {
+                self.files[fi as usize] = Some(PyPrepared::file_tables(f));
+            }
+        }
+        // As in `new`: built with no types.
+        self.types = Types::default();
+        self.types = PyPrepared {
+            repo: new,
+            st: self,
+        }
+        .build_types();
+        true
+    }
+
+    fn same(&self, other: &dyn LangState) -> bool {
+        other.as_any().downcast_ref::<PyState>() == Some(self)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl<'a> PyPrepared<'a> {
+    fn file_tables(f: &FileInput) -> PyFile {
         let mut t = PyFile::default();
         for (i, s) in f.symbols.iter().enumerate() {
-            t.by_qual.entry(s.qualified.as_str()).or_insert(i as u32);
+            t.by_qual.entry(s.qualified.clone()).or_insert(i as u32);
             if s.parent.is_none_or(|p| p as usize >= f.symbols.len()) {
-                t.top.entry(s.name.as_str()).or_insert(i as u32);
+                t.top.entry(s.name.clone()).or_insert(i as u32);
             }
         }
         for (ii, imp) in f.refs.imports.iter().enumerate() {
@@ -325,7 +407,7 @@ impl<'a> PyPrepared<'a> {
                 ImportForm::Named => {
                     for (ni, n) in imp.names.iter().enumerate() {
                         let local = n.alias.as_deref().unwrap_or(&n.name);
-                        t.binds.entry(local).or_default().push(Bind {
+                        t.binds.entry(local.to_owned()).or_default().push(Bind {
                             scope,
                             imp: ii,
                             kind: BindKind::Name(ni as u32),
@@ -339,7 +421,7 @@ impl<'a> PyPrepared<'a> {
                         None => (imp.module.split('.').next().unwrap_or(""), 1),
                     };
                     if !local.is_empty() {
-                        t.binds.entry(local).or_default().push(Bind {
+                        t.binds.entry(local.to_owned()).or_default().push(Bind {
                             scope,
                             imp: ii,
                             kind: BindKind::Mod { upto },
@@ -357,8 +439,8 @@ impl<'a> PyPrepared<'a> {
         self.repo.file_index(f.path)
     }
 
-    fn pf(&self, f: FileIdx) -> Option<&PyFile<'a>> {
-        self.files[f as usize].as_ref()
+    fn pf(&self, f: FileIdx) -> Option<&'a PyFile> {
+        self.st.files[f as usize].as_ref()
     }
 
     fn module_of(&self, f: FileIdx, imp: &Import) -> ModRes {

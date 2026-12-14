@@ -1,116 +1,93 @@
-//! The resolver state kept between link updates (story #410).
+//! The resolver state kept between link updates (stories #410, #416).
 //!
 //! Building the symbol table and the language resolvers' prepared state
 //! for every file is most of the cost of a link update on a large
-//! repository (about 750 ms at 100,000 files). [`Kept`] holds them, with a
-//! snapshot of the inputs they were built from, until an update changes
-//! what they read: see [`same_for_prepare`].
-//!
-//! The snapshot shares each file's held inputs with the link state through
-//! an [`Arc`], so keeping it costs the file rows, the units and the
-//! pointers, plus the old inputs of the files edited since the build.
-
-use std::sync::Arc;
+//! repository (about 750 ms at 100,000 files). [`Kept`] holds them. They
+//! own their data (story #416): a [`Repo`] built from the inputs of the
+//! moment is bound to them for each batch of resolves. An update whose
+//! files read the same to them ([`same_for_prepare`]) keeps them as they
+//! are; one that changes what some files give them, with the file list as
+//! it was, patches them ([`Kept::patch`]); anything else builds them again.
 
 use atlas_core::{FileRefs, Result};
-use atlas_resolve::core::{FileInput, PreparedSet, Registry, Repo, SymbolIn, SymbolTable};
-use self_cell::self_cell;
+use atlas_resolve::core::{
+    FileIdx, FileInput, PreparedSet, Registry, Repo, StateSet, StateUpdate, SymbolIn, SymbolTable,
+};
 
 use crate::links::{FileRow, Held, Units};
 
-/// The inputs a [`Kept`] state was built from.
-pub(crate) struct Snapshot {
-    pub(crate) files: Vec<FileRow>,
-    pub(crate) held: Vec<Arc<Held>>,
-    pub(crate) units: Units,
-}
-
-self_cell!(
-    struct RepoCell {
-        owner: Snapshot,
-        #[covariant]
-        dependent: Repo,
-    }
-);
-
-/// The symbol table and prepared resolvers of one build.
-pub(crate) struct Built<'a> {
-    table: SymbolTable<'a>,
-    prepared: PreparedSet<'a>,
-}
-
-self_cell!(
-    struct KeptCell {
-        owner: RepoCell,
-        #[not_covariant]
-        dependent: Built,
-    }
-);
-
-/// A built resolver state and the inputs it borrows.
+/// The symbol table and the language resolvers' states.
 pub(crate) struct Kept {
-    cell: KeptCell,
-    /// Heap bytes of the symbol table.
-    table_bytes: u64,
+    table: SymbolTable,
+    states: StateSet,
+}
+
+/// The repository view of `files` and `held` (parallel, sorted by path).
+pub(crate) fn repo_of<'a, H: std::ops::Deref<Target = Held>>(
+    files: &'a [FileRow],
+    held: &'a [H],
+    units: &'a Units,
+) -> Result<Repo<'a>> {
+    let inputs: Vec<FileInput<'a>> = files
+        .iter()
+        .zip(held)
+        .map(|(f, h)| FileInput {
+            file: f.id,
+            path: &f.path,
+            lang: f.lang,
+            unit: f.unit,
+            flags: f.flags,
+            symbols: &h.symbols,
+            refs: &h.refs,
+        })
+        .collect();
+    let repo = Repo::new(inputs, units.as_input())?;
+    debug_assert!(repo.files().iter().zip(files).all(|(a, b)| a.file == b.id));
+    Ok(repo)
 }
 
 impl Kept {
-    /// Build the repository view, the symbol table and the prepared
-    /// resolvers of `registry` for `snap`.
-    pub(crate) fn build(snap: Snapshot, registry: &Registry) -> Result<Kept> {
-        let repo = RepoCell::try_new(snap, |s| {
-            let inputs: Vec<FileInput<'_>> = s
-                .files
-                .iter()
-                .zip(&s.held)
-                .map(|(f, h)| FileInput {
-                    file: f.id,
-                    path: &f.path,
-                    lang: f.lang,
-                    unit: f.unit,
-                    flags: f.flags,
-                    symbols: &h.symbols,
-                    refs: &h.refs,
-                })
-                .collect();
-            Repo::new(inputs, s.units.as_input())
-        })?;
-        debug_assert!(
-            repo.borrow_dependent()
-                .files()
-                .iter()
-                .zip(&repo.borrow_owner().files)
-                .all(|(a, b)| a.file == b.id)
-        );
-        let cell = KeptCell::new(repo, |rc| {
-            let repo = rc.borrow_dependent();
-            Built {
-                table: SymbolTable::build(repo),
-                prepared: registry.prepare(repo),
-            }
-        });
-        let table_bytes = cell.with_dependent(|_, b| b.table.heap_bytes() as u64);
-        Ok(Kept { cell, table_bytes })
+    /// Build the symbol table and the states of `registry` for `repo`.
+    pub(crate) fn build(repo: &Repo, registry: &Registry) -> Kept {
+        Kept {
+            table: SymbolTable::build(repo),
+            states: registry.states(repo),
+        }
     }
 
-    /// Call `f` with the repository view, the symbol table and the prepared
-    /// resolvers.
-    pub(crate) fn with<R>(
-        &self,
-        f: impl for<'a> FnOnce(&'a Repo<'a>, &'a SymbolTable<'a>, &'a PreparedSet<'a>) -> R,
-    ) -> R {
-        self.cell
-            .with_dependent(|rc, b| f(rc.borrow_dependent(), &b.table, &b.prepared))
+    /// The symbol table, and the resolvers of `registry` (the one the state
+    /// was built with) bound to `repo`, which must hold the inputs the
+    /// state was built from or last patched with.
+    pub(crate) fn view<'a>(
+        &'a self,
+        registry: &'a Registry,
+        repo: &'a Repo<'a>,
+    ) -> (&'a SymbolTable, PreparedSet<'a>) {
+        (&self.table, self.states.view(registry, repo))
     }
 
-    /// The inputs the state was built from.
-    pub(crate) fn snapshot(&self) -> &Snapshot {
-        self.cell.borrow_owner().borrow_owner()
+    /// Bring the table and the states up to date after the files `changed`
+    /// changed from their inputs in `old` to those in `new` (same files,
+    /// paths, languages and units).
+    pub(crate) fn patch(
+        &mut self,
+        registry: &Registry,
+        old: &Repo,
+        new: &Repo,
+        changed: &[FileIdx],
+    ) -> StateUpdate {
+        self.table.patch(old, new, changed);
+        self.states.update(registry, old, new, changed)
+    }
+
+    /// Whether `other` holds the same table and states.
+    pub(crate) fn same(&self, other: &Kept) -> bool {
+        self.table.same(&other.table) && self.states.same(&other.states)
     }
 
     /// Heap bytes of the symbol table.
     pub(crate) fn table_bytes(&self) -> u64 {
-        self.table_bytes
+        self.table.heap_bytes() as u64
     }
 }
 
@@ -129,8 +106,8 @@ impl Kept {
 /// equal once each line is replaced by its rank among all the lines of
 /// that file's inputs give the same state. A save that adds or removes
 /// lines inside a body keeps the order; one that changes a symbol, an
-/// import, a binding or a module span does not match and the state is
-/// built again.
+/// import, a binding or a module span does not match, and the file is
+/// patched in ([`Kept::patch`]) before the next resolve.
 pub(crate) fn same_for_prepare(a: &Held, b: &Held) -> bool {
     let read = |h: &Held| h.symbols.iter().all(|s| prepare_reads_symbol(s.kind));
     debug_assert!(read(a) && read(b));

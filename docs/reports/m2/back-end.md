@@ -145,6 +145,62 @@ Cloud container, 4 threads, `measure_link_updates`; "before" is `main` at dbb685
 - `links_random_edits_ten_minutes` (982 edits, check on) passed; `links-determinism` on ripgrep at 1 and 4 threads gave equal dumps.
 - Memory: `state_bytes` now also counts the kept snapshot's rows and pointers, the old inputs of files edited since the last build and the symbol table; the prepared resolvers' heap is not counted. The peak fell because a save no longer builds a second table and prepared state beside the held inputs. 1,000,000 files: not measured.
 
+### 6.2 Structural saves patched into the kept state (story #416)
+
+Cloud container (Intel Xeon at 2.10 GHz, 4 cores), `measure_link_updates`; "before" is section 6.1 and the instrumented runs of the sign-off request on the same container. The symbol table and the language resolvers' states now own their data (names, files and symbols by index; nothing borrowed from the inputs), so a file whose symbols, imports or flags changed is patched in: the table per file, and each language's state in place where it can (`LangState::update`) or built again alone. Every update and background step resolves on a repository view built from the inputs of the moment.
+
+| Measure | Before | After |
+| --- | --- | --- |
+| 100,000 files, 100 structural saves of a 300-line file (a function renamed and one added, a `use` added or removed): link part median / p95 | about 1,100-1,260 ms (state built again) | 49.2 / 55.0 ms (state patched in 42.0 ms median; patched in 100 of 100, no state built again) |
+| same, `apply_batch` median / p95 | not run | 99.0 / 109.1 ms |
+| 10,000 files, same: link part median / p95; `apply_batch` | not run | 6.3 / 7.8 ms; 44.4 / 51.3 ms |
+| 100,000 files, rename of a function used by 999 files: save, link part, background done | 1,197 ms, 1,116 ms, 1,417 ms | 279 ms, 155 ms, 498 ms |
+| 10,000 files, same | 207 ms (link part 168 ms), 340 ms | 148 ms (link part 77 ms), 278 ms |
+| 100,000 files, 200 body saves: link part median / p95; `apply_batch` | 0.5 / 0.7 ms; 8.0 / 10.3 ms | 3.4 / 4.5 ms; 10.3 / 12.9 ms |
+| 100,000 files, 200 saves that move lines | 0.9 / 1.2 ms; 9.7 / 13.7 ms | 3.5 / 4.2 ms; 11.2 / 13.1 ms |
+| 100,000 files, a file added with its `mod` line (falls back: state built again) | not run | `apply_batch` 1,618 ms, link part 1,275 ms (state built in 984 ms): **over the 100 ms goal** |
+| Resolver state counted (`state_bytes`), 100,000 files | 174.0 MB (`main` this session) | 172.9 MB; 173.6 MB after the 100 structural saves |
+| Peak resident memory of the test process, 100,000 files, before any rebuild | 758 MB (`main` this session) | 775 MB; 993 MB once the added file built the state again (section 6.1 reported 984 MB when every structural save rebuilt) |
+| Symbol table at 1,000,000 symbols (`atlas-resolve --test measure`): build, bytes per symbol | 531 ms, 23.4 | 538 ms, 29.0 |
+
+Cold index with links, `main` against this branch, same container, 3 runs each alternated, 4 threads, fresh cache (`atlas index <repo> --links --json`): resolve stage median, links stage total median, peak resident; edges equal.
+
+| | `main` | this branch |
+| --- | --- | --- |
+| ripgrep | 26 ms, 412 ms, 69-71 MB | 24 ms, 412 ms, 70 MB |
+| tokio | 56 ms, 647 ms, 86-90 MB | 54 ms, 645 ms, 86-91 MB |
+| django | 298 ms, 1,791 ms, 169-170 MB | 305 ms, 1,800 ms, 168-177 MB |
+| excalidraw | 25 ms, 463 ms, 108-111 MB | 23 ms, 461 ms, 110-111 MB |
+
+Within run-to-run noise on all four, including django, where Python's per-file tables now own their names.
+
+Split of the rebuild at 100,000 synthetic files, measured for the sign-off (instrumented build, not committed): symbol table 311-325 ms; Rust crates 25 ms, module tree 466-519 ms (allocation work, about 5 us per file), type graph 31 ms, returns 3.5 ms; Python and TypeScript under 12 ms (no files). On the test repositories a full rebuild costs ripgrep 5 ms, tokio 17-19 ms, excalidraw 10 ms and django 126-139 ms (Python types 97-103 ms).
+
+What is patched and what falls back:
+
+- The symbol table: always patched per changed file (it owns its names; runs a patch leaves behind are compacted when they pass the live size).
+- Rust: crates kept; each changed file's modules replayed (items, `use` leaves, globs, impl-only types) when its place in the tree is the same: the same `mod x;` declarations held by the same modules, and the same inline modules made in the same order (checked by the replay, which must make and drop no module); the impls index and return types patched per file; the type graph built again (about 31 ms at 100,000 files). A changed place builds the Rust state again (`states_rebuilt`).
+- Python: per-file tables patched, module index kept, types built again (on django that is most of the rebuild).
+- TypeScript and JavaScript: per-file specifiers and exports patched, configs and packages kept, types built again.
+- A state none of the changed files' languages feeds is kept as it is.
+- The whole state is built again when a file is added, removed or moved, its path, language or unit changes, more than 256 files changed since the last build (`PATCH_FILES`), or a full relink was queued (manifests, containers, over 2,000 files).
+
+Proof:
+
+- The #410 check (`ATLAS_LINK_CHECK`, always on in the edit tests) now also compares the kept or patched state with a fresh build by equality (`Kept::same`: every name's definitions, every file's exports, each language state's lookups), before every resolve on it is compared too.
+- `cargo test -p atlas-resolve --test patch`: 150 seeded batches on each fixture (lines spliced, a file cut, a function added, a symbol renamed, lines deleted or doubled, an import or `mod` copied in, an inline module added); each patched table and state equals a fresh one and every file resolves the same. rust_ws: Rust updated in place in 87 batches, built again in 63; py_pkg and ts_mono: updated in place in all 150. Two deliberate faults (the impls patch skipped; the replay's module order check dropped) and one in TypeScript (exports not patched) each failed the test. The ignored variant on the test repositories (200 batches each, changed files and a sample resolved): Rust in place in 125 on ripgrep and 139 on tokio (the rest built again), Python in place in all 204 state updates on django, TypeScript in all 200 on excalidraw; all equal.
+- Seeded structural edits (`seeded_edits_...`, 200 per repository, check on): ripgrep 116 batches, kept or patched in 39 (38 patched, 13 language states built again), built again in 67, full relink in 10; tokio 38 (38), 67, 7; django 37 (35), 64, 10; excalidraw 38 (38), 75, 1. The rest add, delete or rename files. All four end equal to the cold index; no check failed. Seeded line edits: kept in every update on all four, all equal.
+- `links_random_edits_ten_minutes` (871 edits, check on) passed; `atlas index --links --check-golden` passed for ripgrep, tokio, django and excalidraw; `links-determinism` on ripgrep at 1 and 4 threads gave equal dumps, equal to the golden digest.
+
+Notes:
+
+- The 100 ms goal holds for content-only structural saves at 100,000 synthetic files: 49.2 ms median. Saves that add, remove or move a file still build the state again: a file added at 100,000 files takes 1,275 ms in the link part, over the goal.
+- Nothing a resolve gives depends on a map's iteration order: the table's patches apply names in sorted order and the states' maps are only looked up.
+- Body saves now pay about 3 ms at 100,000 files for the repository view built per resolve (they were 0.5 ms); still far under the budget.
+- The rest of `apply_batch` for a structural save at 100,000 files (about 50 ms) is the index update, not the link part.
+- Python types and the Rust and TypeScript type graphs are built again on each patch; patching them is a possible follow-up (django's Python types are about 100 ms).
+- Not measured: 1,000,000 files; the M1 Mac (Jon's machines).
+
 ## 7. Queries and search
 
 Wall time of the whole process (start, load the graph from the stored index, answer, print), from `atlas query` on the stores of section 1, in ms (two runs of blast radius at depth 3 on one file each: the second is listed after the slash):
