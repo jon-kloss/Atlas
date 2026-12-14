@@ -34,6 +34,7 @@ import { mockContainerOverview, mockRankedFiles, mockRepoOverview } from "./cont
 import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
+import { createMockLinks } from "./links.ts";
 
 export { scenarios };
 
@@ -152,6 +153,7 @@ export function createMockBackend(
   );
 
   return {
+    ...createMockLinks(() => scenario.nodes, () => current().repo != null),
     async getMinimap() {
       requireRepo();
       return mockRects(scenario.units ?? 3, current().layoutGeneration);

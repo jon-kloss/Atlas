@@ -135,6 +135,29 @@ impl RepoNodes {
         super::overview::list_symbols(&self.graph, id)
     }
 
+    /// A connection or tool query (#423) over this graph, reading the index
+    /// store where the answer needs it (symbols, sites, unused). The store is
+    /// opened read-only for the call, where the shell keeps it: the cache
+    /// folder `ATLAS_CACHE_DIR` or the OS one names.
+    pub fn link_query(
+        &self,
+        query: &super::queries::Query,
+    ) -> Result<super::queries::Answer, ApiError> {
+        let store = if query.wants_store() {
+            atlas_graph::location::cache_root_from_env()
+                .ok()
+                .map(|c| {
+                    atlas_graph::location::index_path(&atlas_graph::location::repo_dir(
+                        &c, &self.root,
+                    ))
+                })
+                .and_then(|p| atlas_graph::Store::open_read_only(&p).ok())
+        } else {
+            None
+        };
+        super::queries::run(&self.graph, store.as_ref(), query)
+    }
+
     /// The file entry for a file node of this repository (#142).
     #[must_use]
     pub fn file(&self, id: atlas_core::NodeId) -> Option<FileEntry> {
@@ -241,5 +264,12 @@ impl NodePaths for SharedPaths {
         lens: atlas_api::LensId,
     ) -> Result<(Vec<crate::repo::overview::containers::Ranked>, u32), ApiError> {
         self.nodes()?.ranked_files(container, lens)
+    }
+
+    fn link_query(
+        &self,
+        query: &super::queries::Query,
+    ) -> Result<super::queries::Answer, ApiError> {
+        self.nodes()?.link_query(query)
     }
 }

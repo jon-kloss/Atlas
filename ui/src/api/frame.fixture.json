@@ -268,6 +268,114 @@
       },
       "name": "file binary without text",
       "text": ""
+    },
+    {
+      "hex": "41544c46010006005e000000040000007b22746f74616c223a302c22677261696e223a2266696c65222c22696e636c756465506f737369626c65223a66616c73652c2273756d6d617279223a7b227175657279223a2268756273222c226e6f6e5465737446696c6573223a307d7d00000000",
+      "kind": "links",
+      "meta": {
+        "grain": "file",
+        "includePossible": false,
+        "summary": {
+          "nonTestFiles": 0,
+          "query": "hubs"
+        },
+        "total": 0
+      },
+      "name": "links empty",
+      "rows": []
+    },
+    {
+      "hex": "41544c460100060071010000bf0000007b22746f74616c223a352c22677261696e223a2273796d626f6c222c22696e636c756465506f737369626c65223a747275652c2273756d6d617279223a7b227175657279223a22636f6e6e656374696f6e73222c226e6f6465223a7b226964223a2238303030303030303030303030303130222c226b696e64223a2266696c65222c226e616d65223a226772c3b6c39f652e7273222c2270617468223a227372632f6772c3b6c39f652e7273227d2c2267726f757073223a5b7b22646972656374696f6e223a226f7574222c226b696e64223a2263616c6c73222c22636f6e666964656e6365223a227265736f6c766564222c226e6f646573223a312c227265666572656e636573223a337d2c7b22646972656374696f6e223a22696e222c226b696e64223a226368616e67657357697468222c22636f6e666964656e6365223a22706f737369626c65222c226e6f646573223a312c227265666572656e636573223a343030303030303030307d5d7d7d040000000100000000002000040102030000000003000000000000002a000000ffffffffffffffff03020d010000000000286bee0000000000000000070000000000000004000000ff01000000000000ffffffff09000000000000000000000000000000000000000000000000000000000000000e00e697a5e69cace8aa9e20f09f988008007372632f622e72730b003c623e783c2f623e2e70790d00612f3c623e783c2f623e2e7079050064656c746108007372632f642e727300000000",
+      "kind": "links",
+      "meta": {
+        "grain": "symbol",
+        "includePossible": true,
+        "summary": {
+          "groups": [
+            {
+              "confidence": "resolved",
+              "direction": "out",
+              "kind": "calls",
+              "nodes": 1,
+              "references": 3
+            },
+            {
+              "confidence": "possible",
+              "direction": "in",
+              "kind": "changesWith",
+              "nodes": 1,
+              "references": 4000000000
+            }
+          ],
+          "node": {
+            "id": "8000000000000010",
+            "kind": "file",
+            "name": "größe.rs",
+            "path": "src/größe.rs"
+          },
+          "query": "connections"
+        },
+        "total": 5
+      },
+      "name": "links connections with every field",
+      "rows": [
+        {
+          "confidence": "resolved",
+          "count": 3,
+          "depth": 0,
+          "direction": "out",
+          "edgeKind": "calls",
+          "group": 0,
+          "id": "0020000000000001",
+          "kind": "symbol",
+          "level": null,
+          "line": 42,
+          "name": "日本語 😀",
+          "path": "src/b.rs"
+        },
+        {
+          "confidence": "possible",
+          "count": 4000000000,
+          "depth": 0,
+          "direction": "in",
+          "edgeKind": "changesWith",
+          "group": 0,
+          "id": "ffffffffffffffff",
+          "kind": "file",
+          "level": null,
+          "line": 0,
+          "name": "<b>x</b>.py",
+          "path": "a/<b>x</b>.py"
+        },
+        {
+          "confidence": null,
+          "count": 0,
+          "depth": 255,
+          "direction": null,
+          "edgeKind": null,
+          "group": 4294967295,
+          "id": "0000000000000007",
+          "kind": "symbol",
+          "level": "possiblyUnused",
+          "line": 9,
+          "name": "delta",
+          "path": "src/d.rs"
+        },
+        {
+          "confidence": null,
+          "count": 0,
+          "depth": 0,
+          "direction": null,
+          "edgeKind": null,
+          "group": 0,
+          "id": "0000000000000000",
+          "kind": "region",
+          "level": null,
+          "line": 0,
+          "name": "",
+          "path": ""
+        }
+      ]
     }
   ]
 }

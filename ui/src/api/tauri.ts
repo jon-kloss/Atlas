@@ -4,7 +4,14 @@ import { Channel } from "@tauri-apps/api/core";
 import { commands, type Envelope } from "./bindings.ts";
 import { unwrap, type ApiBackend } from "./backend.ts";
 import {
+  getBlastRadius,
+  getConnections,
+  getEdgeSites,
   getMinimap,
+  getPathsBetween,
+  listCycles,
+  listHubs,
+  listUnused,
   highlightFile,
   highlightText,
   listParseProblems,
@@ -17,6 +24,14 @@ import {
 
 export function createTauriBackend(): ApiBackend {
   return {
+    // Connection and tool queries (#423).
+    getConnections: async (node) => unwrap(await getConnections(node)),
+    getEdgeSites: async (src, dst, kind) => unwrap(await getEdgeSites(src, dst, kind)),
+    getBlastRadius: async (node, depth, possible) => unwrap(await getBlastRadius(node, depth, possible)),
+    getPathsBetween: async (from, to, max) => unwrap(await getPathsBetween(from, to, max)),
+    listCycles: async (modules, possible) => unwrap(await listCycles(modules, possible)),
+    listUnused: async (possible) => unwrap(await listUnused(possible)),
+    listHubs: async (possible) => unwrap(await listHubs(possible)),
     async getSnapshot() {
       return unwrap(await commands.getSnapshot());
     },
