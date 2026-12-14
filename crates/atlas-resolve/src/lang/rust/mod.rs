@@ -66,8 +66,8 @@ use atlas_core::{
 use super::Manifests;
 use crate::core::receiver::{Bound, binding_at, receiver_path};
 use crate::core::{
-    Binding, Bindings, FileIdx, FileInput, LangResolver, LangState, Owned, Prepared, ReceiverHooks,
-    Repo, Resolution, SymRef, Target, TypeGraph, resolve_chain, resolve_receiver,
+    Binding, Bindings, FileIdx, FileInput, FileMap, LangResolver, LangState, Owned, Prepared,
+    ReceiverHooks, Repo, Resolution, SymRef, Target, TypeGraph, resolve_chain, resolve_receiver,
 };
 use tree::{Def, ModId, Tree};
 
@@ -370,8 +370,87 @@ impl LangState for RustState {
         true
     }
 
+    /// Files taken out of the tree, every index moved, changed files
+    /// replayed, added files put in (see [`Tree::remove_file`],
+    /// [`Tree::patch_moved`], [`Tree::add_file`]), when no file that comes
+    /// or goes can change the crates ([`crates::Crates::may_root`]); the
+    /// impls index and return types patched, the type graph built again.
+    fn update_files(&mut self, old: &Repo, new: &Repo, map: &FileMap, changed: &[FileIdx]) -> bool {
+        let rust = |r: &Repo, f: FileIdx| r.file(f).lang == Lang::Rust;
+        let removed: Vec<FileIdx> = map.removed().filter(|&o| rust(old, o)).collect();
+        let added: Vec<FileIdx> = map.added().filter(|&a| rust(new, a)).collect();
+        let may_root = |r: &Repo, f: FileIdx| {
+            crates::text(r.file(f).path).is_none_or(|p| self.tree.crates.may_root(p))
+        };
+        // Every file that comes or goes, whatever its language: a target
+        // path may name any file (`build = "build.rs.in"`).
+        if map.removed().any(|o| may_root(old, o))
+            || map.added().any(|a| may_root(new, a))
+            || self.tree.too_many_dead()
+        {
+            return false;
+        }
+        for &o in &removed {
+            if !self.tree.remove_file(old, new, o) {
+                return false;
+            }
+        }
+        if !self.tree.moved(new, map) {
+            return false;
+        }
+        let mut changed_rust = Vec::new();
+        for &f in changed {
+            let Some(o) = map.old_of(f) else { continue };
+            match (rust(old, o), rust(new, f)) {
+                (false, false) => {}
+                (true, true) => changed_rust.push(f),
+                _ => return false,
+            }
+        }
+        for &f in &changed_rust {
+            let o = map.old_of(f).expect("in both");
+            if !self.tree.patch_moved(old.file(o), new, f, &added) {
+                return false;
+            }
+        }
+        for &a in &added {
+            // Declared by a file added before it in this change.
+            if !self.tree.file_mods[a as usize].is_empty() {
+                return false;
+            }
+            if !self.tree.add_file(new, a) {
+                return false;
+            }
+        }
+        // `moved` dropped the removed files' entries; only Rust files have
+        // any.
+        self.tree.patch_impls_moved(old, new, map, &changed_rust);
+        let returns = std::mem::take(&mut self.returns);
+        self.returns = returns
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let file = map.new_of(k.file)?;
+                (changed_rust.binary_search(&file).is_err()).then_some((SymRef { file, ..k }, v))
+            })
+            .collect();
+        for f in changed_rust.iter().copied().chain(added.iter().copied()) {
+            Self::file_returns(f, new.file(f), &mut self.returns);
+        }
+        let returns = std::mem::take(&mut self.returns);
+        self.graph = TypeGraph::default();
+        self.graph = RustPrepared {
+            repo: new,
+            st: self,
+        }
+        .type_graph();
+        self.returns = returns;
+        true
+    }
+
     fn same(&self, other: &dyn LangState) -> bool {
-        other.as_any().downcast_ref::<RustState>() == Some(self)
+        other.as_any().downcast_ref::<RustState>().is_some_and(|o| {
+            self.tree.same(&o.tree) && self.graph == o.graph && self.returns == o.returns
+        })
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

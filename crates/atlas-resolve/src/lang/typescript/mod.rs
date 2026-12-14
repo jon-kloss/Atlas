@@ -50,7 +50,7 @@ use atlas_core::{Confidence, ImportForm, Lang, Reference, SymbolKind};
 
 use super::Manifests;
 use crate::core::{
-    Binding, Bindings, FileIdx, FileInput, LangResolver, LangState, Owned, Prepared, Repo,
+    Binding, Bindings, FileIdx, FileInput, FileMap, LangResolver, LangState, Owned, Prepared, Repo,
     Resolution, SymRef, Target, compatible,
 };
 pub use config::ConfigCounts;
@@ -431,6 +431,54 @@ impl LangState for TsState {
             self.specs[fi as usize] = v;
         }
         // As in `new`: built with no types.
+        self.types = receiver::Types::default();
+        self.types = TsPrepared {
+            repo: new,
+            st: self,
+        }
+        .types();
+        true
+    }
+
+    /// The configs and packages kept (they come from manifests and units,
+    /// whose changes relink everything); every file's specifiers resolved
+    /// again against the new file list, since any specifier may now reach
+    /// an added file or lose a removed one; exports, the survey and the
+    /// types made again. With no TypeScript or JavaScript file, that is
+    /// one empty entry per file.
+    fn update_files(&mut self, old: &Repo, new: &Repo, map: &FileMap, changed: &[FileIdx]) -> bool {
+        let _ = (old, map, changed);
+        let r = specifier::Resolver {
+            repo: new,
+            configs: &self.lookup.configs,
+            packages: &self.lookup.packages,
+        };
+        let mut survey = TsSurvey {
+            configs: self.survey.configs,
+            packages: self.survey.packages,
+            packages_malformed: self.survey.packages_malformed,
+            ..Default::default()
+        };
+        let specs: Vec<Vec<Spec>> = new
+            .files()
+            .iter()
+            .map(|f| {
+                if !is_js(f.lang) {
+                    return Vec::new();
+                }
+                let v = file_specs(&r, f);
+                tally(&mut survey, &v, 1);
+                v
+            })
+            .collect();
+        self.exports = new
+            .files()
+            .iter()
+            .zip(&specs)
+            .map(|(f, s)| TsPrepared::file_exports(f, s))
+            .collect();
+        self.specs = specs;
+        self.survey = survey;
         self.types = receiver::Types::default();
         self.types = TsPrepared {
             repo: new,

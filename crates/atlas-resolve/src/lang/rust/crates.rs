@@ -3,12 +3,13 @@
 //! Manifests are read as text with the `toml` crate; nothing is run, and
 //! `Cargo.lock` is not read.
 
-use std::collections::{BTreeMap, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use atlas_core::{Lang, RepoPath};
 
 use super::super::Manifests;
-use crate::core::{FileIdx, Repo};
+use crate::core::{FileIdx, FileMap, Repo};
 
 /// What a crate root builds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -73,6 +74,10 @@ pub(crate) struct Crates {
     pub file_pkg: Vec<Option<usize>>,
     /// Per package, its Rust files.
     pub files: Vec<Vec<FileIdx>>,
+    /// Every path a target was looked for at (story #418): a file added or
+    /// removed at one of them, or under a folder of automatic targets, may
+    /// change the crates.
+    pub target_paths: BTreeSet<String>,
 }
 
 /// `-` to `_`, as Cargo makes crate names.
@@ -308,11 +313,13 @@ pub(crate) fn discover(repo: &Repo, manifests: &Manifests) -> Crates {
         }
     }
 
+    let asked: RefCell<BTreeSet<String>> = RefCell::new(BTreeSet::new());
     for (pi, pkg) in c.packages.iter().enumerate() {
         let m = tables[pi];
         let files = &files_of[pi];
         let find = |rel: &str| -> Option<FileIdx> {
             let full = join(&pkg.dir, rel)?;
+            asked.borrow_mut().insert(full.clone());
             repo.file_index(&RepoPath::from_bytes(full).ok()?)
         };
         let mut roots: Vec<(CrateKind, String, FileIdx)> = Vec::new();
@@ -339,8 +346,8 @@ pub(crate) fn discover(repo: &Repo, manifests: &Manifests) -> Crates {
             let f = match path {
                 Some(p) => find(p),
                 None => find(&format!("src/bin/{name}.rs"))
-                    .or_else(|| find(&format!("src/bin/{name}/main.rs")))
-                    .or_else(|| find("src/main.rs")),
+                    .or(find(&format!("src/bin/{name}/main.rs")))
+                    .or(find("src/main.rs")),
             };
             add(CrateKind::Bin, name, f);
         }
@@ -353,8 +360,9 @@ pub(crate) fn discover(repo: &Repo, manifests: &Manifests) -> Crates {
             for (name, path) in explicit(key) {
                 let f = match (path, name) {
                     (Some(p), _) => find(p),
-                    (None, Some(n)) => find(&format!("{dir}/{n}.rs"))
-                        .or_else(|| find(&format!("{dir}/{n}/main.rs"))),
+                    (None, Some(n)) => {
+                        find(&format!("{dir}/{n}.rs")).or(find(&format!("{dir}/{n}/main.rs")))
+                    }
                     (None, None) => None,
                 };
                 add(kind, name.unwrap_or("target").to_owned(), f);
@@ -478,7 +486,92 @@ pub(crate) fn discover(repo: &Repo, manifests: &Manifests) -> Crates {
         .into_iter()
         .map(|v| v.into_iter().map(|(f, _)| f).collect())
         .collect();
+    c.target_paths = asked.into_inner();
     c
+}
+
+impl Crates {
+    /// The package holding a Rust file at `path` (innermost package
+    /// folder), as [`discover`] finds it.
+    pub(crate) fn package_of_path(&self, path: &str) -> Option<usize> {
+        let mut d = parent(path);
+        loop {
+            // The last package of a folder, as the map in `discover`.
+            if let Some(k) = self.packages.iter().rposition(|p| p.dir == d) {
+                return under(d, path).map(|_| k);
+            }
+            if d.is_empty() {
+                return None;
+            }
+            d = parent(d);
+        }
+    }
+
+    /// Whether a Rust file added or removed at `path` may change the
+    /// crates: a target was looked for there, or it has the shape of an
+    /// automatic target of its package (`src/bin/x.rs`, `tests/x/main.rs`
+    /// and the like, whether or not they are turned off).
+    pub(crate) fn may_root(&self, path: &str) -> bool {
+        if self.target_paths.contains(path) {
+            return true;
+        }
+        let Some(k) = self.package_of_path(path) else {
+            return false;
+        };
+        let rel = under(&self.packages[k].dir, path).unwrap_or_default();
+        ["src/bin/", "tests/", "examples/", "benches/"]
+            .iter()
+            .any(|p| {
+                // The shapes `discover` takes as automatic targets.
+                rel.strip_prefix(p).is_some_and(|rest| {
+                    matches!(
+                        rest.split('/').collect::<Vec<_>>().as_slice(),
+                        [one] if one.ends_with(".rs")
+                    ) || matches!(
+                        rest.split('/').collect::<Vec<_>>().as_slice(),
+                        [_, "main.rs"]
+                    )
+                })
+            })
+    }
+
+    /// Move every file index by `map` (story #418), with the Rust files
+    /// `added` (new indexes) put in their packages. The roots must all be
+    /// kept ([`Crates::may_root`]).
+    /// False, with nothing moved, when a crate root is gone.
+    pub(crate) fn moved(&mut self, new: &Repo, map: &FileMap) -> bool {
+        if self.crates.iter().any(|k| map.new_of(k.root).is_none()) {
+            return false;
+        }
+        for k in &mut self.crates {
+            k.root = map.new_of(k.root).expect("checked above");
+        }
+        let file_pkg = std::mem::take(&mut self.file_pkg);
+        self.file_pkg = map.remap_vec(file_pkg, || None);
+        for v in &mut self.files {
+            v.retain_mut(|f| match map.new_of(*f) {
+                Some(n) => {
+                    *f = n;
+                    true
+                }
+                None => false,
+            });
+        }
+        for a in map.added() {
+            let f = new.file(a);
+            if f.lang != Lang::Rust {
+                continue;
+            }
+            let Some(p) = text(f.path) else { continue };
+            if let Some(k) = self.package_of_path(p) {
+                self.file_pkg[a as usize] = Some(k);
+                let v = &mut self.files[k];
+                let at = v.partition_point(|&x| x < a);
+                v.insert(at, a);
+            }
+        }
+        true
+    }
 }
 
 #[cfg(test)]

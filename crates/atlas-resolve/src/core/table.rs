@@ -7,10 +7,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::mem::size_of;
 
-use super::input::{FileIdx, Repo, SymRef};
+use super::input::{FileIdx, FileMap, Repo, SymRef};
 
 /// No group: the end of a chain.
 const NONE: u32 = u32::MAX;
+
+/// The file of a definition whose file was removed (left in a run until
+/// the run is rewritten).
+const GONE: FileIdx = FileIdx::MAX;
 
 /// Make room for `add` more items in `v`, growing by a 32nd of its length
 /// rather than doubling: patches add a little at a time to a large table.
@@ -261,15 +265,45 @@ impl SymbolTable {
     /// would.
     pub fn patch(&mut self, old: &Repo, new: &Repo, changed: &[FileIdx]) {
         debug_assert_eq!(old.files().len(), new.files().len());
-        let mut changed = changed.to_vec();
-        changed.sort_unstable();
-        changed.dedup();
-        // Per name, the new definitions of the changed files.
-        // Sorted, so the layout a patch leaves does not depend on hash order.
+        self.patch_files(old, new, &FileMap::identity(new.files().len()), changed);
+    }
+
+    /// [`SymbolTable::patch`] across a change of the file list (story
+    /// #418): files `map` removes leave, files it adds come in, every
+    /// other file moves to its new index, and the files `changed` (new
+    /// indexes of files in both) changed their symbols. Indexes move in
+    /// order, so every run stays in (file, symbol) order.
+    pub fn patch_files(&mut self, old: &Repo, new: &Repo, map: &FileMap, changed: &[FileIdx]) {
+        debug_assert_eq!(map.old_len(), old.files().len());
+        debug_assert_eq!(map.new_len(), new.files().len());
+        debug_assert_eq!(self.exports.len(), old.files().len());
+        // Every file whose definitions change, by new index.
+        let mut touched: Vec<FileIdx> = changed.to_vec();
+        touched.extend(map.added());
+        touched.sort_unstable();
+        touched.dedup();
         let mut by_name: BTreeMap<&str, Vec<SymRef>> = BTreeMap::new();
-        for &fi in &changed {
-            for (name, _) in file_defs(old, fi).0 {
-                by_name.entry(name).or_default();
+        if !map.is_identity() {
+            // Removed files' definitions are marked gone; the rest move.
+            for d in &mut self.defs {
+                d.file = map.new_of(d.file).unwrap_or(GONE);
+            }
+            for o in map.removed() {
+                for (name, _) in file_defs(old, o).0 {
+                    by_name.entry(name).or_default();
+                }
+                self.live_exported -= self.exports[o as usize].1 as usize;
+            }
+            let exports = std::mem::take(&mut self.exports);
+            self.exports = map.remap_vec(exports, || (0, 0));
+        }
+        // Per name, the new definitions of the touched files.
+        // Sorted, so the layout a patch leaves does not depend on hash order.
+        for &fi in &touched {
+            if let Some(o) = map.old_of(fi) {
+                for (name, _) in file_defs(old, o).0 {
+                    by_name.entry(name).or_default();
+                }
             }
             let (defs, ex) = file_defs(new, fi);
             for (name, sym) in defs {
@@ -300,7 +334,7 @@ impl SymbolTable {
                     self.defs[grp.start as usize..(grp.start + grp.len) as usize]
                         .iter()
                         .copied()
-                        .filter(|d| changed.binary_search(&d.file).is_err())
+                        .filter(|d| d.file != GONE && touched.binary_search(&d.file).is_err())
                         .collect()
                 }
                 None => Vec::new(),
@@ -569,6 +603,75 @@ mod tests {
                 let name = format!("n{k}");
                 assert_eq!(table.defs(&name), fresh.defs(&name), "step {step}");
             }
+            assert_eq!(table.len(), fresh.len());
+            assert_eq!(table.names(), fresh.names());
+        }
+    }
+
+    #[test]
+    fn patches_across_added_and_removed_files_answer_as_a_fresh_build() {
+        let mut rng = Lcg(418);
+        // Files by name; each step adds, removes or edits some.
+        let mut names: Vec<u32> = (0..20).map(|i| i * 10).collect();
+        let mut syms: Vec<Vec<SymbolIn>> = (0..20).map(|_| symbols(&mut rng)).collect();
+        let refs = FileRefs::default();
+        let paths_of = |names: &[u32]| -> Vec<RepoPath> {
+            names
+                .iter()
+                .map(|n| RepoPath::from_bytes(format!("f{n:05}.rs")).unwrap())
+                .collect()
+        };
+        let mut next = 1_000;
+        let paths = paths_of(&names);
+        let mut table = SymbolTable::build(&repo(&paths, &syms, &refs));
+        for step in 0..1_500 {
+            let (old_names, old_syms) = (names.clone(), syms.clone());
+            let mut removed: Vec<FileIdx> = Vec::new();
+            let mut changed_names: Vec<u32> = Vec::new();
+            for _ in 0..1 + rng.below(3) {
+                match rng.below(3) {
+                    0 if names.len() > 3 => {
+                        let i = rng.below(names.len());
+                        let n = names.remove(i);
+                        syms.remove(i);
+                        if let Some(o) = old_names.iter().position(|&x| x == n) {
+                            removed.push(o as FileIdx);
+                        }
+                    }
+                    1 => {
+                        // A name between existing ones, so indexes shift.
+                        next += 1;
+                        let n = (rng.below(200) as u32) * 10 + 1 + (next % 9);
+                        if !names.contains(&n) {
+                            let at = names.partition_point(|&x| x < n);
+                            names.insert(at, n);
+                            syms.insert(at, symbols(&mut rng));
+                        }
+                    }
+                    _ => {
+                        let i = rng.below(names.len());
+                        syms[i] = symbols(&mut rng);
+                        changed_names.push(names[i]);
+                    }
+                }
+            }
+            let (op, np) = (paths_of(&old_names), paths_of(&names));
+            let old = repo(&op, &old_syms, &refs);
+            let new = repo(&np, &syms, &refs);
+            let map = FileMap::by_path(&old, &new, &removed).unwrap();
+            let changed: Vec<FileIdx> = changed_names
+                .iter()
+                .filter_map(|n| names.iter().position(|x| x == n))
+                .map(|i| i as FileIdx)
+                .filter(|&i| map.old_of(i).is_some())
+                .collect();
+            table.patch_files(&old, &new, &map, &changed);
+            if step % 89 == 0 {
+                table.compact();
+            }
+            let fresh = SymbolTable::build(&new);
+            assert!(table.same(&fresh), "step {step}");
+            assert!(fresh.same(&table), "step {step}");
             assert_eq!(table.len(), fresh.len());
             assert_eq!(table.names(), fresh.names());
         }

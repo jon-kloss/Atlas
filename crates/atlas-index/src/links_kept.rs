@@ -11,7 +11,8 @@
 
 use atlas_core::{FileRefs, Result};
 use atlas_resolve::core::{
-    FileIdx, FileInput, PreparedSet, Registry, Repo, StateSet, StateUpdate, SymbolIn, SymbolTable,
+    FileIdx, FileInput, FileMap, PreparedSet, Registry, Repo, StateSet, StateUpdate, SymbolIn,
+    SymbolTable,
 };
 
 use crate::links::{FileRow, Held, Units};
@@ -46,6 +47,28 @@ pub(crate) fn repo_of<'a, H: std::ops::Deref<Target = Held>>(
     Ok(repo)
 }
 
+/// [`repo_of`] from rows and inputs held by reference.
+pub(crate) fn repo_of_refs<'a>(
+    files: &[&'a FileRow],
+    held: &[&'a Held],
+    units: &'a Units,
+) -> Result<Repo<'a>> {
+    let inputs: Vec<FileInput<'a>> = files
+        .iter()
+        .zip(held)
+        .map(|(f, h)| FileInput {
+            file: f.id,
+            path: &f.path,
+            lang: f.lang,
+            unit: f.unit,
+            flags: f.flags,
+            symbols: &h.symbols,
+            refs: &h.refs,
+        })
+        .collect();
+    Repo::new(inputs, units.as_input())
+}
+
 impl Kept {
     /// Build the symbol table and the states of `registry` for `repo`.
     pub(crate) fn build(repo: &Repo, registry: &Registry) -> Kept {
@@ -78,6 +101,21 @@ impl Kept {
     ) -> StateUpdate {
         self.table.patch(old, new, changed);
         self.states.update(registry, old, new, changed)
+    }
+
+    /// [`Kept::patch`] across a change of the file list (story #418): the
+    /// files `map` removes leave, those it adds come in, and the files
+    /// `changed` (new indexes of files in both) changed.
+    pub(crate) fn patch_files(
+        &mut self,
+        registry: &Registry,
+        old: &Repo,
+        new: &Repo,
+        map: &FileMap,
+        changed: &[FileIdx],
+    ) -> StateUpdate {
+        self.table.patch_files(old, new, map, changed);
+        self.states.update_files(registry, old, new, map, changed)
     }
 
     /// Whether `other` holds the same table and states.

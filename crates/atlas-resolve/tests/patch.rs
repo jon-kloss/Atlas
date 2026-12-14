@@ -8,6 +8,10 @@
 //! of the language, a file cut to half, a function added, a symbol renamed
 //! through the file, a line deleted or doubled, an import copied in, an
 //! inline module added.
+//!
+//! Story #418 adds batches that also add, delete and rename files, with or
+//! without the `mod` lines that name them, through
+//! [`SymbolTable::patch_files`] and [`StateSet::update_files`].
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +19,8 @@ use std::sync::Arc;
 use atlas_core::{FileRefs, Lang, NodeId, NodeKind, RepoPath};
 use atlas_parse::{Queries, ThreadCtx, extract_file};
 use atlas_resolve::core::{
-    FileIdx, FileInput, Registry, Repo, StateUpdate, SymbolIn, SymbolTable, UnitIn, resolve_file,
+    FileIdx, FileInput, FileMap, Registry, Repo, StateUpdate, SymbolIn, SymbolTable, UnitIn,
+    resolve_file,
 };
 use atlas_resolve::lang::{self, Manifests};
 use atlas_walk::units::{ManifestKind, discover_units, disk_reader};
@@ -367,6 +372,258 @@ fn run(mut l: Loaded, ctx: &mut ThreadCtx, seed: u64, steps: usize, resolve_all:
     tally
 }
 
+/// The folder a Rust file's `mod x;` lines look in.
+fn mod_dir(path: &str) -> String {
+    let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+    match file {
+        "mod.rs" | "lib.rs" | "main.rs" => dir.to_owned(),
+        _ => path.strip_suffix(".rs").unwrap_or(path).to_owned(),
+    }
+}
+
+fn stem(path: &str) -> &str {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file.rsplit_once('.').map_or(file, |(s, _)| s)
+}
+
+fn ext(path: &str) -> &str {
+    path.rsplit_once('.').map_or("", |(_, e)| e)
+}
+
+/// What one batch of [`run_files`] did to the file list.
+#[derive(Default, Debug)]
+struct SetTally {
+    steps: usize,
+    states: StateUpdate,
+    /// Batches whose states were all updated in place.
+    in_place: usize,
+    /// Batches that added, removed or renamed a Rust file, and of those,
+    /// the ones updated in place.
+    rust_batches: usize,
+    rust_in_place: usize,
+}
+
+fn text_of(p: &RepoPath) -> String {
+    String::from_utf8_lossy(p.as_bytes()).into_owned()
+}
+
+/// `steps` seeded batches that add, delete and rename files (Rust ones
+/// with their `mod` lines half of the time) and edit others; the table and
+/// states patched across the file list change must equal fresh ones, and
+/// every file resolve the same on both.
+fn run_files(mut l: Loaded, ctx: &mut ThreadCtx, seed: u64, steps: usize) -> SetTally {
+    let mut registry = Registry::baseline();
+    for r in lang::all(Arc::clone(&l.manifests)) {
+        registry.register(r);
+    }
+    let mut rng = Lcg(seed);
+    let mut tally = SetTally::default();
+    l.files.sort_by(|a, b| a.path.cmp(&b.path));
+    let (mut table, mut states) = {
+        let r = repo(&l.files, &l.units);
+        (SymbolTable::build(&r), registry.states(&r))
+    };
+    for step in 0..steps {
+        let n = l.files.len();
+        // The new texts by path (`None`: removed), and files added.
+        let mut texts: Vec<Option<String>> = l.files.iter().map(|f| Some(f.text.clone())).collect();
+        let mut added: Vec<(RepoPath, Lang, Option<NodeId>, String)> = Vec::new();
+        let mut edited: Vec<usize> = Vec::new();
+        let mut rust_set = false;
+        // Replace `mod from;` by `to` in every Rust file still there.
+        let remod = |texts: &mut Vec<Option<String>>, from: &str, to: &str| -> Vec<usize> {
+            let mut hit = Vec::new();
+            for (i, f) in l.files.iter().enumerate() {
+                if f.lang != Lang::Rust {
+                    continue;
+                }
+                if let Some(t) = &mut texts[i]
+                    && t.contains(&format!("mod {from};"))
+                {
+                    *t = t.replace(&format!("mod {from};"), to);
+                    hit.push(i);
+                }
+            }
+            hit
+        };
+        for _ in 0..1 + rng.below(3) {
+            let i = rng.below(n);
+            let f = &l.files[i];
+            if texts[i].is_none() {
+                continue;
+            }
+            let path = text_of(&f.path);
+            let with_mod = f.lang == Lang::Rust && rng.below(2) == 0;
+            match rng.below(4) {
+                0 => {
+                    // Add a file beside or under `f`, a copy of another.
+                    let donor = &l.files[rng.below(n)];
+                    if family(donor.lang) != family(f.lang) {
+                        continue;
+                    }
+                    let name = format!("zadd{step}x{}", added.len());
+                    let dir = if f.lang == Lang::Rust {
+                        mod_dir(&path)
+                    } else {
+                        path.rsplit_once('/')
+                            .map_or(String::new(), |(d, _)| d.to_owned())
+                    };
+                    let to = if dir.is_empty() {
+                        format!("{name}.{}", ext(&path))
+                    } else {
+                        format!("{dir}/{name}.{}", ext(&path))
+                    };
+                    if with_mod && let Some(t) = &mut texts[i] {
+                        t.push_str(&format!("\npub mod {name};\n"));
+                        edited.push(i);
+                    }
+                    rust_set |= f.lang == Lang::Rust;
+                    added.push((
+                        RepoPath::from_bytes(to).unwrap(),
+                        f.lang,
+                        f.unit,
+                        donor.text.clone(),
+                    ));
+                }
+                1 => {
+                    // Delete `f`, and its `mod` lines.
+                    texts[i] = None;
+                    rust_set |= f.lang == Lang::Rust;
+                    if with_mod {
+                        edited.extend(remod(&mut texts, stem(&path), ""));
+                    }
+                }
+                2 => {
+                    // Rename `f` in its folder, and its `mod` lines.
+                    let name = format!("zren{step}x{}", added.len());
+                    let to = match path.rsplit_once('/') {
+                        Some((d, _)) => format!("{d}/{name}.{}", ext(&path)),
+                        None => format!("{name}.{}", ext(&path)),
+                    };
+                    let text = texts[i].take().unwrap();
+                    rust_set |= f.lang == Lang::Rust;
+                    if with_mod {
+                        edited.extend(remod(&mut texts, stem(&path), &format!("mod {name};")));
+                    }
+                    added.push((RepoPath::from_bytes(to).unwrap(), f.lang, f.unit, text));
+                }
+                _ => {
+                    texts[i] = Some(edit(&mut rng, &l.files, i, step));
+                    edited.push(i);
+                }
+            }
+        }
+        added.retain(|a| !l.files.iter().any(|f| f.path == a.0));
+        added.sort_by(|a, b| a.0.cmp(&b.0));
+        added.dedup_by(|a, b| a.0 == b.0);
+        edited.sort_unstable();
+        edited.dedup();
+        // The new list, sorted by path.
+        let mut new_files: Vec<Src> = Vec::new();
+        let mut removed: Vec<FileIdx> = Vec::new();
+        for (i, f) in l.files.iter().enumerate() {
+            match &texts[i] {
+                None => removed.push(i as FileIdx),
+                Some(t) if edited.binary_search(&i).is_ok() => {
+                    let (s, r) = extract(ctx, f.lang, &f.path, t);
+                    new_files.push(Src {
+                        path: f.path.clone(),
+                        lang: f.lang,
+                        unit: f.unit,
+                        text: t.clone(),
+                        symbols: s,
+                        refs: r,
+                    });
+                }
+                Some(_) => new_files.push(Src {
+                    path: f.path.clone(),
+                    lang: f.lang,
+                    unit: f.unit,
+                    text: f.text.clone(),
+                    symbols: f.symbols.clone(),
+                    refs: f.refs.clone(),
+                }),
+            }
+        }
+        for (path, lang, unit, text) in added {
+            let (s, r) = extract(ctx, lang, &path, &text);
+            new_files.push(Src {
+                path,
+                lang,
+                unit,
+                text,
+                symbols: s,
+                refs: r,
+            });
+        }
+        new_files.sort_by(|a, b| a.path.cmp(&b.path));
+        {
+            let old = repo(&l.files, &l.units);
+            let new = repo(&new_files, &l.units);
+            let map = FileMap::by_path(&old, &new, &removed).expect("map");
+            let changed: Vec<FileIdx> = edited
+                .iter()
+                .filter(|&&i| texts[i].is_some())
+                .filter_map(|&i| map.new_of(i as FileIdx))
+                .collect();
+            table.patch_files(&old, &new, &map, &changed);
+            let up = states.update_files(&registry, &old, &new, &map, &changed);
+            tally.states.updated += up.updated;
+            tally.states.rebuilt += up.rebuilt;
+            tally.states.kept += up.kept;
+            tally.in_place += usize::from(up.rebuilt == 0);
+            if rust_set && !map.is_identity() {
+                tally.rust_batches += 1;
+                tally.rust_in_place += usize::from(up.rebuilt == 0);
+            }
+            let fresh_table = SymbolTable::build(&new);
+            let fresh = registry.states(&new);
+            let what = || {
+                let gone: Vec<String> = map.removed().map(|o| text_of(old.file(o).path)).collect();
+                let came: Vec<String> = map.added().map(|a| text_of(new.file(a).path)).collect();
+                let ch: Vec<String> = changed.iter().map(|&c| text_of(new.file(c).path)).collect();
+                format!("step {step}, removed {gone:?}, added {came:?}, changed {ch:?}, {up:?}")
+            };
+            assert!(table.same(&fresh_table), "table: {}", what());
+            assert!(fresh_table.same(&table), "table: {}", what());
+            assert!(states.same(&fresh), "states: {}", what());
+            let a = states.view(&registry, &new);
+            let b = fresh.view(&registry, &new);
+            for fi in 0..new.files().len() as FileIdx {
+                let x = resolve_file(&new, &table, &a, fi);
+                let y = resolve_file(&new, &fresh_table, &b, fi);
+                assert_eq!(x.edges, y.edges, "edges of file {fi}: {}", what());
+                assert_eq!(x.sites, y.sites, "sites of file {fi}: {}", what());
+            }
+        }
+        l.files = new_files;
+        tally.steps += 1;
+    }
+    tally
+}
+
+#[test]
+fn added_deleted_and_renamed_files_patch_like_a_fresh_build_on_the_fixtures() {
+    let queries = Queries::new().expect("queries compile");
+    let mut ctx = ThreadCtx::new(&queries);
+    ctx.refs = true;
+    for (name, seed) in [
+        ("rust_ws", 0x418_0001),
+        ("py_pkg", 0x418_0002),
+        ("ts_mono", 0x418_0003),
+    ] {
+        let l = load(&fixture(name), &mut ctx, usize::MAX);
+        let t = run_files(l, &mut ctx, seed, 150);
+        eprintln!("{name}: {t:?}");
+        assert_eq!(t.steps, 150);
+        if name == "rust_ws" {
+            assert!(t.rust_in_place >= 10, "{name}: {t:?}");
+        } else {
+            assert_eq!(t.in_place, 150, "{name}: {t:?}");
+        }
+    }
+}
+
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
@@ -424,4 +681,256 @@ fn seeded_edits_patch_like_a_fresh_build_on_test_repositories() {
         let t = run(l, &mut ctx, 0x416_1000 + i as u64, steps, false);
         eprintln!("{name}: {files} source files, {t:?}");
     }
+}
+
+/// [`run_files`] on the test repositories (`ATLAS_TEST_REPOS`;
+/// `ATLAS_PATCH_REPOS`, default `ripgrep,tokio,django,excalidraw`;
+/// `ATLAS_PATCH_STEPS`, default 100). Every file is resolved on both.
+#[test]
+#[ignore]
+fn added_deleted_and_renamed_files_patch_like_a_fresh_build_on_test_repositories() {
+    let Ok(dir) = std::env::var("ATLAS_TEST_REPOS") else {
+        eprintln!("ATLAS_TEST_REPOS not set; skipped");
+        return;
+    };
+    let names = std::env::var("ATLAS_PATCH_REPOS")
+        .unwrap_or_else(|_| "ripgrep,tokio,django,excalidraw".into());
+    let steps: usize = std::env::var("ATLAS_PATCH_STEPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100);
+    let queries = Queries::new().expect("queries compile");
+    let mut ctx = ThreadCtx::new(&queries);
+    ctx.refs = true;
+    for (i, name) in names.split(',').enumerate() {
+        let root = Path::new(&dir).join(name);
+        if !root.exists() {
+            eprintln!("{name} not fetched; skipped");
+            continue;
+        }
+        let l = load(&root, &mut ctx, usize::MAX);
+        let files = l.files.len();
+        let t = run_files(l, &mut ctx, 0x418_1000 + i as u64, steps);
+        eprintln!("{name}: {files} source files, {t:?}");
+    }
+}
+
+/// Write `files` under a fresh folder `name` in the test temp folder.
+fn tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("patch418")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    for (p, text) in files {
+        let at = root.join(p);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    root
+}
+
+/// One change of a small workspace from `before` to `after` (paths and
+/// texts; a path in both with another text changed, one in `before` only
+/// removed, one in `after` only added), patched with
+/// [`StateSet::update_files`]: the states must equal fresh ones and every
+/// file resolve the same. Returns whether they were updated in place.
+fn scenario(name: &str, before: &[(&str, &str)], after: &[(&str, &str)]) -> bool {
+    sequence(name, &[before, after])[0]
+}
+
+/// [`scenario`] through several stages on one kept state: each step
+/// patched from the one before, compared with a fresh build. Whether each
+/// step was in place.
+fn sequence(name: &str, stages: &[&[(&str, &str)]]) -> Vec<bool> {
+    let queries = Queries::new().expect("queries compile");
+    let mut ctx = ThreadCtx::new(&queries);
+    ctx.refs = true;
+    let loaded: Vec<Loaded> = stages
+        .iter()
+        .enumerate()
+        .map(|(i, s)| load(&tree(&format!("{name}-{i}"), s), &mut ctx, usize::MAX))
+        .collect();
+    let mut registry = Registry::baseline();
+    for r in lang::all(Arc::clone(&loaded[0].manifests)) {
+        registry.register(r);
+    }
+    let first = repo(&loaded[0].files, &loaded[0].units);
+    let mut table = SymbolTable::build(&first);
+    let mut states = registry.states(&first);
+    let text = |l: &Loaded, p: &RepoPath| {
+        l.files
+            .iter()
+            .find(|f| &f.path == p)
+            .map(|f| f.text.clone())
+    };
+    let mut out = Vec::new();
+    for (step, w) in loaded.windows(2).enumerate() {
+        let (a, b) = (&w[0], &w[1]);
+        let old = repo(&a.files, &a.units);
+        let new = repo(&b.files, &b.units);
+        let removed: Vec<FileIdx> = (0..old.files().len() as FileIdx)
+            .filter(|&o| text(b, old.file(o).path).is_none())
+            .collect();
+        let map = FileMap::by_path(&old, &new, &removed).expect("map");
+        let changed: Vec<FileIdx> = (0..new.files().len() as FileIdx)
+            .filter(|&n| {
+                map.old_of(n)
+                    .is_some_and(|o| text(a, old.file(o).path) != text(b, new.file(n).path))
+            })
+            .collect();
+        table.patch_files(&old, &new, &map, &changed);
+        let up = states.update_files(&registry, &old, &new, &map, &changed);
+        let fresh_table = SymbolTable::build(&new);
+        let fresh = registry.states(&new);
+        assert!(table.same(&fresh_table), "{name} step {step}: table");
+        assert!(states.same(&fresh), "{name} step {step}: states, {up:?}");
+        let (x, y) = (states.view(&registry, &new), fresh.view(&registry, &new));
+        for fi in 0..new.files().len() as FileIdx {
+            let p = resolve_file(&new, &table, &x, fi);
+            let q = resolve_file(&new, &fresh_table, &y, fi);
+            assert_eq!(p.edges, q.edges, "{name} step {step}: edges of file {fi}");
+        }
+        out.push(up.rebuilt == 0);
+    }
+    out
+}
+
+const CARGO: &str = "[package]\nname = \"w\"\nedition = \"2021\"\n";
+
+/// Each case of the Rust tree patch across a file-list change (story
+/// #418), in place or built again, against a fresh build.
+#[test]
+fn rust_file_list_changes_patch_or_rebuild_like_a_fresh_build() {
+    let lib = "pub mod a;\npub fn top() -> u32 { a::f() }\n";
+    let a = "pub fn f() -> u32 { 1 }\n";
+    let base = [("Cargo.toml", CARGO), ("src/lib.rs", lib), ("src/a.rs", a)];
+    // A file added with its `mod` line, used from the root: in place.
+    let lib2 = "pub mod a;\npub mod b;\npub fn top() -> u32 { a::f() + b::g() }\n";
+    let b = "pub fn g() -> u32 { crate::a::f() }\nmod inner { pub fn h() {} }\n";
+    let added = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib2),
+        ("src/a.rs", a),
+        ("src/b.rs", b),
+    ];
+    assert!(scenario("declared-add", &base, &added));
+    // The same taken away again, and renamed: in place.
+    // The file deleted and its `mod` line kept: the line finds nothing.
+    let dangling = [("Cargo.toml", CARGO), ("src/lib.rs", lib2), ("src/a.rs", a)];
+    assert!(scenario("declared-remove-line-kept", &added, &dangling));
+    assert!(scenario("declared-remove", &added, &base));
+    let lib3 = lib2.replace("b::", "c::").replace("mod b;", "mod c;");
+    let renamed = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib3.as_str()),
+        ("src/a.rs", a),
+        ("src/c.rs", b),
+    ];
+    assert!(scenario("declared-rename", &added, &renamed));
+    // A file outside any package, and one in a package no rule infers
+    // (under `src/bin/x/`, not a target): in place.
+    let mut loose = base.to_vec();
+    loose.push(("scripts/tool.rs", "pub fn t() {}\n"));
+    assert!(scenario("unpackaged-add", &base, &loose));
+    let mut detached = base.to_vec();
+    detached.push(("other/x.rs", "pub fn x() -> u32 { crate::a::f() }\n"));
+    assert!(scenario("detached-add", &base, &detached));
+    assert!(scenario("detached-remove", &detached, &base));
+    // Built again: a file a rule infers (a lib's file no `mod` names).
+    let mut inferred = base.to_vec();
+    inferred.push(("src/z.rs", "pub fn z() {}\n"));
+    assert!(!scenario("inferred-add", &base, &inferred));
+    // `a.rs` removed while `a/mod.rs` is there: the `mod a;` now finds it.
+    let mut both = base.to_vec();
+    both.push(("src/a/mod.rs", "pub fn f() -> u32 { 2 }\n"));
+    let only_dir = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/a/mod.rs", "pub fn f() -> u32 { 2 }\n"),
+    ];
+    assert!(!scenario("mod-rs-takes-over", &both, &only_dir));
+    // A file two modules declare (one file in a library and a binary).
+    let shared = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", "pub mod util;\n"),
+        ("src/main.rs", "mod util;\nfn main() { util::u(); }\n"),
+        ("src/util.rs", "pub mod deep;\npub fn u() {}\n"),
+    ];
+    let mut shared2 = shared.to_vec();
+    shared2.push(("src/util/deep.rs", "pub fn d() {}\n"));
+    assert!(!scenario("two-owners", &shared, &shared2));
+    // A `mod` line taken away while its file stays (and a file added, so
+    // the list changes): the file is no longer declared.
+    let dropped = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", "pub fn top() -> u32 { 1 }\n"),
+        ("src/a.rs", a),
+        ("other/x.rs", "pub fn x() {}\n"),
+        ("scripts/t.rs", "pub fn t() {}\n"),
+    ];
+    assert!(!scenario("mod-line-dropped", &detached, &dropped));
+    // An added file whose own `mod` finds a file that had a module of its
+    // own (detached): the new module claims it.
+    let claimed_before = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/a.rs", a),
+        ("src/q/r.rs", "pub fn r() {}\n"),
+        ("src/q/r/s.rs", "pub fn s() {}\n"),
+    ];
+    let claimed_after = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", "pub mod a;\npub mod q;\n"),
+        ("src/a.rs", a),
+        ("src/q.rs", "pub mod r;\n"),
+        ("src/q/r.rs", "pub fn r() {}\n"),
+        ("src/q/r/s.rs", "pub fn s() {}\n"),
+    ];
+    assert!(!scenario(
+        "claims-existing",
+        &claimed_before,
+        &claimed_after
+    ));
+    // The same where the claimed file was detached (outside `src`).
+    let detached_claim_before = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/a.rs", a),
+        ("other/x.rs", "pub fn x() {}\n"),
+        ("other/x/y/z.rs", "pub fn z() {}\n"),
+    ];
+    let detached_claim_after = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/a.rs", a),
+        ("other/x.rs", "pub mod y;\npub fn x() {}\n"),
+        ("other/x/y.rs", "pub mod z;\n"),
+        ("other/x/y/z.rs", "pub fn z() {}\n"),
+    ];
+    assert!(!scenario(
+        "claims-detached",
+        &detached_claim_before,
+        &detached_claim_after
+    ));
+    // Added, then deleted, then added again on one kept state: the dead
+    // modules the delete leaves stay out of every lookup.
+    assert_eq!(
+        sequence(
+            "add-delete-add",
+            &[&base, &added, &base, &added, &renamed, &base]
+        ),
+        [true, true, true, true, true]
+    );
+    // A target path naming a file of another language (review of #421):
+    // deleting it changes the crates, so the Rust state is built again
+    // (it panicked before).
+    let odd = "[package]\nname = \"w\"\nedition = \"2021\"\nbuild = \"gen.py\"\n";
+    let with_gen = [
+        ("Cargo.toml", odd),
+        ("src/lib.rs", lib),
+        ("src/a.rs", a),
+        ("gen.py", "x = 1\n"),
+    ];
+    let without = [("Cargo.toml", odd), ("src/lib.rs", lib), ("src/a.rs", a)];
+    assert!(!scenario("odd-target-removed", &with_gen, &without));
 }

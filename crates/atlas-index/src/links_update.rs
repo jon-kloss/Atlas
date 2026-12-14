@@ -77,12 +77,13 @@ use std::time::Instant;
 
 use atlas_core::refs::name_key;
 use atlas_core::{
-    AtlasError, EdgeKind, FileRefs, Import, ImportForm, NodeId, NodeKind, RefKind, RepoPath, Result,
+    AtlasError, EdgeKind, FileRefs, Import, ImportForm, Lang, NodeId, NodeKind, RefKind, RepoPath,
+    Result,
 };
 use atlas_graph::{EdgeRow, NodeRow, SiteRow, Store, WriteTx};
 use atlas_parse::{FileParse, Queries, ThreadCtx};
 use atlas_resolve::core::{
-    FileIdx, FileInput, LangResolver, PreparedSet, Registry, Repo, SymbolIn, SymbolTable,
+    FileIdx, FileInput, FileMap, LangResolver, PreparedSet, Registry, Repo, SymbolIn, SymbolTable,
     resolve_file_as,
 };
 use atlas_resolve::lang::Manifests;
@@ -95,7 +96,7 @@ use crate::links::{
     load_rows, manifest_rank, owners, prepare_binding, read_manifests, ref_names, rows_of,
     stored_rows, symbols_from_parse, symbols_from_rows,
 };
-use crate::links_kept::{Kept, repo_of, same_for_prepare};
+use crate::links_kept::{Kept, repo_of, repo_of_refs, same_for_prepare};
 
 /// Referrers re-resolved inside the update; more are queued for the
 /// background pass (open question Q25: 200).
@@ -179,6 +180,10 @@ pub struct LinkUpdateStats {
     /// Of the language resolvers' states, those built again by a patch
     /// (a change one could not take in place).
     pub states_rebuilt: u32,
+    /// The first language of each state updated in place by a patch, and
+    /// of each built again (story #418).
+    pub states_updated_langs: Vec<Lang>,
+    pub states_rebuilt_langs: Vec<Lang>,
     /// Resolves on the kept state compared with a fresh build
     /// ([`crate::SessionOptions::link_check`]); a difference fails the
     /// update.
@@ -332,6 +337,9 @@ pub(crate) struct LinkState {
     /// index, with the inputs `kept` holds for them: patched in before the
     /// next resolve (story #416).
     dirty: BTreeMap<usize, Arc<Held>>,
+    /// Files `kept` has that are gone, and files it lacks, since it was
+    /// built or patched (story #418): patched in with `dirty`.
+    reshape: Option<Reshape>,
     /// Compare resolves on a kept state with a fresh build.
     check: bool,
     /// [`held_bytes`] of every file, kept as files change.
@@ -347,6 +355,17 @@ pub(crate) struct LinkState {
     pending: BTreeSet<NodeId>,
     /// The inputs have been read once (the session's open).
     opened: bool,
+}
+
+/// How the file list moved away from the one the kept state was built or
+/// last patched with (story #418).
+#[derive(Default)]
+struct Reshape {
+    /// The rows of the files it had that are gone (or moved), with the
+    /// inputs it holds for them.
+    removed: Vec<(FileRow, Arc<Held>)>,
+    /// Files there now that it lacks (added or moved).
+    added: HashSet<NodeId>,
 }
 
 /// File names that root a module tree or a source root: adding, removing
@@ -409,6 +428,46 @@ fn declaring_candidates(path: &RepoPath, out: &mut Vec<RepoPath>) {
         }
         dir = d.parent();
     }
+}
+
+/// The two bits of a word in an import filter ([`import_words`]): FNV-1a,
+/// fixed, so the filter does not depend on the process.
+fn word_bits(w: &str) -> [u8; 2] {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in w.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    [(h & 255) as u8, ((h >> 8) & 255) as u8]
+}
+
+fn has_word(filter: &[u64; 4], w: &[u8; 2]) -> bool {
+    w.iter()
+        .all(|&b| filter[usize::from(b >> 6)] & (1 << (b & 63)) != 0)
+}
+
+/// Every word the path scan matches in `h`'s imports (module segments,
+/// names, aliases) as a 256-bit filter, made once per held input: a file
+/// whose filter lacks every word looked for is passed over unread.
+fn import_words(h: &Held) -> &[u64; 4] {
+    h.words.get_or_init(|| {
+        let mut f = [0u64; 4];
+        let mut put = |w: &str| {
+            for b in word_bits(w) {
+                f[usize::from(b >> 6)] |= 1 << (b & 63);
+            }
+        };
+        for i in &h.refs.imports {
+            module_segments(&i.module).for_each(&mut put);
+            for n in &i.names {
+                put(&n.name);
+                if let Some(a) = &n.alias {
+                    put(a);
+                }
+            }
+        }
+        f
+    })
 }
 
 /// Identifier-like segments of an import's module text (`crate::a::b`,
@@ -626,6 +685,7 @@ impl LinkState {
             held: Vec::new(),
             kept: None,
             dirty: BTreeMap::new(),
+            reshape: None,
             check,
             held_sum: 0,
             kept_sum: 0,
@@ -657,6 +717,7 @@ impl LinkState {
     fn drop_kept(&mut self) {
         self.kept = None;
         self.dirty.clear();
+        self.reshape = None;
     }
 
     /// Approximate heap bytes of the inputs held between updates.
@@ -675,6 +736,10 @@ impl LinkState {
                 .iter()
                 .map(|(&i, h)| held_bytes(&self.files[i], h))
                 .sum::<u64>()
+            + self.reshape.as_ref().map_or(0, |r| {
+                r.removed.iter().map(|(f, h)| held_bytes(f, h)).sum::<u64>()
+                    + (r.added.capacity() * 16) as u64
+            })
             + (self.by_id.capacity() * 24) as u64
             + (self.unit_of.capacity() * 32) as u64
             + manifests as u64
@@ -876,6 +941,8 @@ impl LinkState {
         let mut remove: HashSet<usize> = HashSet::new();
         let mut declaring: Vec<RepoPath> = Vec::new();
         let mut reorder = false;
+        // A file moved: the rows are sorted again.
+        let mut moved = false;
         for &r in t.removed {
             let Some(&i) = self.by_id.get(&r) else {
                 continue;
@@ -938,9 +1005,20 @@ impl LinkState {
                 }
                 Some(i) => {
                     let (of, oh) = (&self.files[i], &self.held[i]);
-                    if of.path != file.path || of.lang != file.lang || of.unit != file.unit {
+                    if of.lang != file.lang || of.unit != file.unit {
                         self.kept = None;
                         self.dirty.clear();
+                        self.reshape = None;
+                    } else if of.path != file.path {
+                        // A move is a removal and an addition (story #418).
+                        if self.kept.is_some() {
+                            let h = self.dirty.remove(&i).unwrap_or_else(|| Arc::clone(oh));
+                            let rs = self.reshape.get_or_insert_default();
+                            if !rs.added.contains(&id) {
+                                rs.removed.push((of.clone(), h));
+                                rs.added.insert(id);
+                            }
+                        }
                     } else if self.kept.is_some()
                         && (of.flags != file.flags || !same_for_prepare(oh, &held))
                     {
@@ -950,6 +1028,7 @@ impl LinkState {
                         self.dirty.entry(i).or_insert_with(|| Arc::clone(oh));
                     }
                     if of.path != file.path {
+                        moved = true;
                         path_tokens(&of.path, &mut segs);
                         path_tokens(&file.path, &mut segs);
                         declaring_candidates(&of.path, &mut declaring);
@@ -1021,18 +1100,81 @@ impl LinkState {
             }
         }
         if reorder {
-            self.drop_kept();
-            let mut rows: Vec<(FileRow, Arc<Held>)> = std::mem::take(&mut self.files)
+            // The kept state stays (story #418): the files it had that are
+            // gone, and those it lacks, are patched in before the next
+            // resolve ([`LinkState::ensure_kept`]).
+            let mut dirty: Vec<(NodeId, Arc<Held>)> = Vec::new();
+            if self.kept.is_some() {
+                let rs = self.reshape.get_or_insert_default();
+                for &i in &remove {
+                    let id = self.files[i].id;
+                    let h = self
+                        .dirty
+                        .remove(&i)
+                        .unwrap_or_else(|| Arc::clone(&self.held[i]));
+                    if !rs.added.remove(&id) {
+                        rs.removed.push((self.files[i].clone(), h));
+                    }
+                }
+                rs.added.extend(added.iter().map(|(f, _)| f.id));
+                dirty = std::mem::take(&mut self.dirty)
+                    .into_iter()
+                    .map(|(i, h)| (self.files[i].id, h))
+                    .collect();
+            }
+            // The rows stay sorted unless a file moved: a few rows taken
+            // out and put in where they belong, else the list rebuilt.
+            added.sort_by(|a, b| a.0.path.cmp(&b.0.path));
+            let mut first = 0;
+            if !moved && remove.len() + added.len() <= 64 {
+                first = self.files.len();
+                let mut rm: Vec<usize> = remove.iter().copied().collect();
+                rm.sort_unstable();
+                for &i in rm.iter().rev() {
+                    self.files.remove(i);
+                    self.held.remove(i);
+                    first = first.min(i);
+                }
+                for (f, h) in added {
+                    let at = self.files.partition_point(|x| x.path < f.path);
+                    self.files.insert(at, f);
+                    self.held.insert(at, h);
+                    first = first.min(at);
+                }
+            } else {
+                let mut rows: Vec<(FileRow, Arc<Held>)> = std::mem::take(&mut self.files)
+                    .into_iter()
+                    .zip(std::mem::take(&mut self.held))
+                    .enumerate()
+                    .filter(|(i, _)| !remove.contains(i))
+                    .map(|(_, x)| x)
+                    .collect();
+                rows.extend(added);
+                rows.sort_by(|a, b| a.0.path.cmp(&b.0.path));
+                (self.files, self.held) = rows.into_iter().unzip();
+            }
+            // Indexes from `first` on moved; the map keeps its table.
+            for &r in t.removed {
+                self.by_id.remove(&r);
+            }
+            for (i, f) in self.files.iter().enumerate().skip(first) {
+                self.by_id.insert(f.id, i);
+            }
+            debug_assert_eq!(self.by_id.len(), self.files.len());
+            // Past what a patch takes, drop the state now rather than hold
+            // the removed files' inputs until the next resolve.
+            let reshaped = self
+                .reshape
+                .as_ref()
+                .map_or(0, |r| r.removed.len() + r.added.len());
+            if self.kept.is_some() && dirty.len() + reshaped > PATCH_FILES {
+                self.drop_kept();
+                dirty.clear();
+            }
+            self.dirty = dirty
                 .into_iter()
-                .zip(std::mem::take(&mut self.held))
-                .enumerate()
-                .filter(|(i, _)| !remove.contains(i))
-                .map(|(_, x)| x)
+                .map(|(id, h)| (self.by_id[&id], h))
                 .collect();
-            rows.extend(added);
-            rows.sort_by(|a, b| a.0.path.cmp(&b.0.path));
-            (self.files, self.held) = rows.into_iter().unzip();
-            self.reindex();
         }
         for &r in t.removed {
             self.pending.remove(&r);
@@ -1060,18 +1202,31 @@ impl LinkState {
         referrers.extend(by_edge.iter().copied());
         referrers.extend(into_gone.iter().copied());
         if !segs.is_empty() {
-            for (f, h) in self.files.iter().zip(&self.held) {
-                let hit = h.refs.imports.iter().any(|i| {
-                    module_segments(&i.module).any(|s| segs.contains(s))
-                        || i.names.iter().any(|n| {
-                            segs.contains(&n.name)
-                                || n.alias.as_ref().is_some_and(|a| segs.contains(a))
-                        })
-                });
-                if hit {
-                    referrers.insert(f.id);
-                }
-            }
+            // A handful of segments, compared one by one; a file whose
+            // import filter has none of them is passed over unread.
+            let segs: Vec<&str> = segs.iter().map(String::as_str).collect();
+            let bits: Vec<[u8; 2]> = segs.iter().map(|s| word_bits(s)).collect();
+            let has = |s: &str| segs.contains(&s);
+            let (files, held) = (&self.files, &self.held);
+            let hits: Vec<NodeId> = self.pool.install(|| {
+                files
+                    .par_iter()
+                    .zip(held.par_iter())
+                    .with_min_len(1024)
+                    .filter(|(_, h)| {
+                        let words = import_words(h);
+                        bits.iter().any(|b| has_word(words, b))
+                            && h.refs.imports.iter().any(|i| {
+                                module_segments(&i.module).any(has)
+                                    || i.names.iter().any(|n| {
+                                        has(&n.name) || n.alias.as_deref().is_some_and(has)
+                                    })
+                            })
+                    })
+                    .map(|(f, _)| f.id)
+                    .collect()
+            });
+            referrers.extend(hits);
         }
         declaring.sort();
         declaring.dedup();
@@ -1223,7 +1378,20 @@ impl LinkState {
     /// changed for a patch), patch in the files changed since (story #416),
     /// or keep them.
     fn ensure_kept(&mut self, stats: &mut LinkUpdateStats) -> Result<()> {
-        if self.kept.is_some() && self.dirty.len() > PATCH_FILES {
+        let r = self.ensure_kept_inner(stats);
+        // A patch that failed part-way leaves no state to trust.
+        if r.is_err() {
+            self.drop_kept();
+        }
+        r
+    }
+
+    fn ensure_kept_inner(&mut self, stats: &mut LinkUpdateStats) -> Result<()> {
+        let reshaped = self
+            .reshape
+            .as_ref()
+            .map_or(0, |r| r.removed.len() + r.added.len());
+        if self.kept.is_some() && self.dirty.len() + reshaped > PATCH_FILES {
             self.drop_kept();
         }
         let t = Instant::now();
@@ -1235,6 +1403,63 @@ impl LinkState {
                 self.kept_sum = kept.table_bytes();
                 self.kept = Some(kept);
                 stats.rebuilt = true;
+            }
+            Some(kept) if self.reshape.is_some() => {
+                // The file list changed (story #418): the old view is the
+                // files there now that the state has, with the inputs it
+                // holds, and the rows of those gone.
+                let rs = self.reshape.take().expect("checked");
+                let mut is_added = vec![false; self.files.len()];
+                for id in &rs.added {
+                    if let Some(&i) = self.by_id.get(id) {
+                        is_added[i] = true;
+                    }
+                }
+                // Both sorted by path: merged, not sorted again; each old
+                // row's new index noted on the way.
+                let mut gone_rows: Vec<(&FileRow, &Held)> =
+                    rs.removed.iter().map(|(f, h)| (f, &**h)).collect();
+                gone_rows.sort_by(|a, b| a.0.path.cmp(&b.0.path));
+                let mut g = gone_rows.into_iter().peekable();
+                let n_old = (self.files.len() + rs.removed.len()).saturating_sub(rs.added.len());
+                let mut old_files: Vec<&FileRow> = Vec::with_capacity(n_old);
+                let mut old_held: Vec<&Held> = Vec::with_capacity(n_old);
+                let mut old_to_new: Vec<Option<FileIdx>> = Vec::with_capacity(n_old);
+                for (i, (f, h)) in self.files.iter().zip(&self.held).enumerate() {
+                    if is_added[i] {
+                        continue;
+                    }
+                    while g.peek().is_some_and(|x| x.0.path < f.path) {
+                        let (gf, gh) = g.next().expect("peeked");
+                        old_files.push(gf);
+                        old_held.push(gh);
+                        old_to_new.push(None);
+                    }
+                    old_files.push(f);
+                    old_held.push(self.dirty.get(&i).map_or(&**h, |d| &**d));
+                    old_to_new.push(Some(i as FileIdx));
+                }
+                for (gf, gh) in g {
+                    old_files.push(gf);
+                    old_held.push(gh);
+                    old_to_new.push(None);
+                }
+                let old = repo_of_refs(&old_files, &old_held, &self.units)?;
+                let new = repo_of(&self.files, &self.held, &self.units)?;
+                let map = FileMap::new(old_to_new, self.files.len())?;
+                let changed: Vec<FileIdx> = self
+                    .dirty
+                    .keys()
+                    .filter(|&&i| !is_added[i])
+                    .map(|&i| i as FileIdx)
+                    .collect();
+                let up = kept.patch_files(&registry, &old, &new, &map, &changed);
+                self.kept_sum = kept.table_bytes();
+                stats.patched = (changed.len() + rs.added.len() + rs.removed.len()) as u64;
+                stats.states_rebuilt = up.rebuilt;
+                stats.states_updated_langs = up.updated_langs;
+                stats.states_rebuilt_langs = up.rebuilt_langs;
+                self.dirty.clear();
             }
             Some(kept) if !self.dirty.is_empty() => {
                 let changed: Vec<FileIdx> = self.dirty.keys().map(|&i| i as FileIdx).collect();
@@ -1248,6 +1473,8 @@ impl LinkState {
                 self.kept_sum = kept.table_bytes();
                 stats.patched = changed.len() as u64;
                 stats.states_rebuilt = up.rebuilt;
+                stats.states_updated_langs = up.updated_langs;
+                stats.states_rebuilt_langs = up.rebuilt_langs;
                 self.dirty.clear();
             }
             Some(_) => return Ok(()),
@@ -1269,7 +1496,7 @@ impl LinkState {
             .kept
             .as_ref()
             .ok_or_else(|| AtlasError::Invalid("link state not built".into()))?;
-        debug_assert!(self.dirty.is_empty());
+        debug_assert!(self.dirty.is_empty() && self.reshape.is_none());
         let registry = self.registry();
         let repo = repo_of(&self.files, &self.held, &self.units)?;
         let fresh = if self.check && !stats.rebuilt {

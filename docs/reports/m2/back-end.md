@@ -201,6 +201,62 @@ Notes:
 - Python types and the Rust and TypeScript type graphs are built again on each patch; patching them is a possible follow-up (django's Python types are about 100 ms).
 - Not measured: 1,000,000 files; the M1 Mac (Jon's machines).
 
+### 6.3 Files added, deleted and renamed patched into the kept state (story #418)
+
+Cloud container (Intel Xeon at 2.10 GHz, 4 cores), `measure_link_updates`, which now adds, renames and deletes 10 files each with their `mod` lines; "before" is `main` at cf4d9c8 run with the same measure on the same container in the same session. A change of the file list no longer drops the kept symbol table and language states: file indexes stay positions in path order, and the change is a monotone map from the old list to the new one (`FileMap`). The table moves its runs and patches the files that come, go or change; each language state moves or patches what it holds per file (`LangState::update_files`) or is built again alone, counted.
+
+| Measure | Before | After |
+| --- | --- | --- |
+| 100,000 files, 10 files added with their `mod` lines: link part median / max | 1,012.6 / 1,133.8 ms (plan 242.0, state built 741.8) | 84.0 / 96.4 ms (plan 13.0, state patched 56.6, resolve 5.3; built again 0 of 10) |
+| same, renamed (the `mod` line changed) | 948.6 / 994.8 ms | 80.8 / 83.6 ms (plan 15.5, patched 56.0, resolve 5.2) |
+| same, deleted (the `mod` line removed) | 992.5 / 1,255.0 ms | 82.0 / 90.4 ms (plan 14.4, patched 53.8, resolve 4.6) |
+| 100,000 files, `apply_batch` for those (add / rename / delete median) | 1,285 / 1,201 / 1,317 ms | 350 / 345 / 352 ms |
+| 10,000 files, add / rename / delete: link part median | not run | 8.2 / 6.8 / 6.9 ms |
+| 100,000 files, rename of a function used by 999 files: save, link part, background done | 272 ms, 182 ms, 521 ms | 249 ms, 163 ms, 455 ms |
+| Second run, on the final head (after merging #419 and the review fixes): add / rename / delete link part median / max | | 93.3 / 124.8, 87.2 / 96.5, 85.1 / 90.5 ms (structural saves in the same run 53.2 ms median against 49.9 in the first: the container was slower) |
+| Inputs held between updates (`held state`), 100,000 files | 172.9 MB | 176.9 MB |
+| Peak resident memory of the test process, 100,000 files | 1,065 MB (every add, rename and delete built the state again) | 856 MB |
+
+Saves that keep the file list, `main` against this branch, the same measure run alternately twice (the second pair, the first branch run having shared the machine with a build), 100,000 files, link part median / p95: body saves 3.5 / 4.5 against 3.4 / 4.7 ms; saves that move lines 4.0 / 5.6 against 3.5 / 5.0 ms; structural saves 50.8 / 59.4 against 51.7 / 62.3 ms. Not worse.
+
+Split of the 100,000-file add, measured for the sign-off request and after (instrumented builds, not committed): before, the plan step spent about 185 to 206 ms dropping the kept state and about 40 ms scanning every file's imports for the added path's segments; after, the plan is about 13 ms (the rows moved in place, about 5 ms; the segment scan about 2.5 ms with a per-file filter of import words, made once per held input). The patch is about 55 ms: the old and new views and the map about 9 ms, the table 1.5 ms, Rust about 40 ms of which the type graph built again is 31 to 34 ms (as in 6.2), Python and TypeScript about 3 ms each. The rest of `apply_batch` (about 265 ms) is the index update of a file add at 100,000 files, not the link part.
+
+What is patched in place and what falls back:
+
+- The table: removed files' definitions dropped, every other definition moved to its file's new index (runs stay sorted, the move is monotone), added and changed files patched as in 6.2.
+- Rust: kept in place when no file that comes or goes has the shape of a crate root (a path a target is looked for at, or an automatic target such as `tests/x.rs` or `src/bin/x/main.rs`). A removed file whose modules are declared children or detached roots, not inferred, with no other file's module under them, no module inferred under the file and no `x/mod.rs` taking over an `x.rs`'s `mod x;`, is unlinked. An added file is put in when exactly one module's `mod x;` finds it (not an inferred module, no child of that name yet), or, when none does, as a detached module if no rule infers it, or nowhere when it is in no package; its own `mod` lines must find no file. A changed file is replayed as in 6.2, and its `mod` lines may now differ by lines that find nothing, find an added file, or named a removed one. Everything else (an inferred module, a `mod` that now finds an existing file, a file two modules declare, a crate root) builds the Rust state again, counted in `states_rebuilt`. A patched tree appends the modules it makes and leaves those it takes out unlinked, so module numbers differ from a fresh build; lookups never depend on them (the check compares trees structurally, module to module from the crate roots and each file's modules).
+- Python: the module index moved, or built again from the paths when a Python file comes or goes (the pyproject source folders are kept from the first read); per-file tables moved (now boxed, so a list that is mostly not Python moves cheaply); types built again.
+- TypeScript and JavaScript: configs and packages kept (they come from manifests and units, whose changes relink everything); every specifier resolved again against the new file list, since any of them may now reach an added file or lose a removed one; exports, the survey and types made again.
+- A file whose language or unit changes, more than 256 files changed or reshaped since the last build (`PATCH_FILES`), and full relinks build the whole state again as before.
+
+Proof:
+
+- The link check (`ATLAS_LINK_CHECK`, on in the edit tests) compares the patched state with a fresh build and every resolve on it, as in 6.2.
+- `cargo test -p atlas-resolve --test patch`: 150 seeded batches per fixture that add, delete and rename files (Rust ones with their `mod` lines half the time) and edit others; each patched table and state equals a fresh one and every file resolves the same. rust_ws: Rust file-list batches in place in 20 of 132 (the fixture's added files mostly fall under a library's folder, where a rule infers them); py_pkg and ts_mono in place in 150 of 150. A scenario test covers each Rust case: declared add, delete and rename, an unpackaged and a detached add, a detached delete in place; an inferred add, `x/mod.rs` taking over, a file two modules declare, a dropped `mod` line and an added file claiming a detached one built again. Seven deliberate faults (no `x/mod.rs` check; the first of several owners taken; removed files' definitions kept in the table; the Python index not rebuilt on an add; TypeScript specifiers of unchanged files moved instead of resolved again; a dropped `mod` line with a live child allowed; an added file's own `mod` lines not checked) each failed a test. The ignored variant on the test repositories (100 batches each, every file resolved): ripgrep Rust batches in place 28 of 88, tokio 16 of 86, django and excalidraw 100 of 100; all equal.
+- Seeded edits (`seeded_edits_...`, 200 per repository, check on): state kept or patched in ripgrep 106 updates (105 patched, 41 language states built again), built again in 0, full relink 10; tokio 104 (104, 61), 1, 7; django 101 (99, 0), 0, 10; excalidraw 113 (113, 0), 0, 1 (6.2: built again in 67, 67, 64 and 75). All four end equal to the cold index; no check failed. Seeded line edits: kept in every update on all four, all equal.
+- Per language on the seeded runs of the final head (patches that touched each state: updated in place / built again; a change of the file list touches every state): ripgrep Rust 64 / 41, Python 67 / 0, TypeScript 67 / 0; tokio Rust 43 / 61, Python 66 / 0, TypeScript 66 / 0; django Python 99 / 0, Rust 64 / 0, TypeScript 65 / 0; excalidraw TypeScript 113 / 0, Rust 75 / 0, Python 75 / 0. Whole state built again: 0, 1, 0, 0; full relinks 10, 7, 10, 1. All four equal to the cold index.
+- Tree equality: three more deliberate faults (a module given a wrong parent, a child left out, an unlinked module still reachable from its parent) each failed the scenario test at the state comparison. A sequence test adds, deletes, adds, renames and deletes one file on one kept state, each step equal to a fresh build. Unlinked modules (and their impl-only types) are counted; past a quarter of their list and over 4,096 the Rust state is built again.
+- Review of the pull request: a target path naming a file of another language (`build = "gen.py"`) deleted made the update panic; the crate-root check now looks at every file that comes or goes, and moving the crates returns false on a lost root (scenario test added). Removed files' inputs no longer wait for the next resolve past `PATCH_FILES`: the plan drops the state at once.
+- `links_random_edits_ten_minutes` (878 edits, check on) passed; `atlas index --links --check-golden` passed for ripgrep, tokio, django and excalidraw; `links-determinism` on ripgrep at 1 and 4 threads gave equal dumps, equal to the golden digest.
+
+Cold index with links, `main` against this branch, same container, 3 runs each alternated, 4 threads, fresh cache (`atlas index <repo> --links --json`): resolve stage median, links stage total median, peak resident; edges equal.
+
+| | `main` | this branch |
+| --- | --- | --- |
+| ripgrep | 25 ms, 403 ms, 70-73 MB | 21 ms, 421 ms, 69-73 MB |
+| tokio | 55 ms, 641 ms, 85-90 MB | 57 ms, 679 ms, 85-86 MB |
+| django | 279 ms, 1,799 ms, 166-172 MB | 262 ms, 1,666 ms, 161-170 MB |
+| excalidraw | 22 ms, 447 ms, 109-111 MB | 22 ms, 447 ms, 107-111 MB |
+
+Within run-to-run noise on all four.
+
+Notes:
+
+- The 100 ms goal holds for the median of a one-file add, rename and delete with its `mod` line at 100,000 synthetic files: 80.8 to 84.0 ms in the first run, 85.1 to 93.3 ms in the second; single adds reached 96.4 and 124.8 ms (max of 10), so the tail is not under 100 ms on this container.
+- The synthetic repository is Rust only and its adds are declared; real repositories add files a rule infers or into test and binary folders more often, and those still build the Rust state again (ripgrep and tokio above). Building it on several threads, and patching the type graph, were not done: a per-file type graph tried for this measured slower on one thread (45 ms against 31 ms) and was dropped.
+- `apply_batch` for a file add at 100,000 files is still about 350 ms; the 265 ms outside the link part is the index update, outside this story.
+- Not measured: 1,000,000 files; the M1 Mac (Jon's machines).
+
 ## 7. Queries and search
 
 Wall time of the whole process (start, load the graph from the stored index, answer, print), from `atlas query` on the stores of section 1, in ms (two runs of blast radius at depth 3 on one file each: the second is listed after the slash):

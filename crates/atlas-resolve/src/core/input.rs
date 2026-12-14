@@ -124,3 +124,141 @@ pub struct SymRef {
     pub file: FileIdx,
     pub sym: u32,
 }
+
+/// How the files of one [`Repo`] map to those of the next after files were
+/// added or removed (story #418). Both repositories are sorted by path, so
+/// the map is monotone: a kept file's index only moves by the files added
+/// and removed before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileMap {
+    /// Per old file, its new index; `None` for a removed file.
+    old_to_new: Vec<Option<FileIdx>>,
+    /// Per new file, its old index; `None` for an added file.
+    new_to_old: Vec<Option<FileIdx>>,
+}
+
+impl FileMap {
+    /// From the new index of each old file (`None`: removed) and the new
+    /// file count. Refused unless the kept files keep their order and
+    /// every new index is in range and used once.
+    pub fn new(old_to_new: Vec<Option<FileIdx>>, new_len: usize) -> Result<Self> {
+        let mut new_to_old = vec![None; new_len];
+        let mut last: Option<FileIdx> = None;
+        for (o, n) in old_to_new.iter().enumerate() {
+            let Some(n) = *n else { continue };
+            if (n as usize) >= new_len || last.is_some_and(|l| n <= l) {
+                return Err(AtlasError::Invalid(
+                    "file map is not monotone or out of range".into(),
+                ));
+            }
+            last = Some(n);
+            new_to_old[n as usize] = Some(o as FileIdx);
+        }
+        Ok(FileMap {
+            old_to_new,
+            new_to_old,
+        })
+    }
+
+    /// The map of two repositories whose files of one path are the same
+    /// file, except the old files `removed` (sorted or not), which are gone
+    /// even when a file of the same path is in `new` (a file replaced).
+    pub fn by_path(old: &Repo, new: &Repo, removed: &[FileIdx]) -> Result<Self> {
+        let mut gone = vec![false; old.files().len()];
+        for &r in removed {
+            if let Some(g) = gone.get_mut(r as usize) {
+                *g = true;
+            }
+        }
+        let mut j = 0;
+        let nf = new.files();
+        let map = old
+            .files()
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                if gone[i] {
+                    return None;
+                }
+                while j < nf.len() && nf[j].path < f.path {
+                    j += 1;
+                }
+                (j < nf.len() && nf[j].path == f.path).then_some(j as FileIdx)
+            })
+            .collect();
+        FileMap::new(map, nf.len())
+    }
+
+    /// The identity on `n` files.
+    pub fn identity(n: usize) -> Self {
+        FileMap {
+            old_to_new: (0..n as FileIdx).map(Some).collect(),
+            new_to_old: (0..n as FileIdx).map(Some).collect(),
+        }
+    }
+
+    /// The new index of old file `f`; `None` when it was removed.
+    pub fn new_of(&self, f: FileIdx) -> Option<FileIdx> {
+        self.old_to_new.get(f as usize).copied().flatten()
+    }
+
+    /// The old index of new file `f`; `None` when it was added.
+    pub fn old_of(&self, f: FileIdx) -> Option<FileIdx> {
+        self.new_to_old.get(f as usize).copied().flatten()
+    }
+
+    /// Old file count.
+    pub fn old_len(&self) -> usize {
+        self.old_to_new.len()
+    }
+
+    /// New file count.
+    pub fn new_len(&self) -> usize {
+        self.new_to_old.len()
+    }
+
+    /// Old indexes of the removed files, ascending.
+    pub fn removed(&self) -> impl Iterator<Item = FileIdx> + '_ {
+        self.old_to_new
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.is_none())
+            .map(|(o, _)| o as FileIdx)
+    }
+
+    /// New indexes of the added files, ascending.
+    pub fn added(&self) -> impl Iterator<Item = FileIdx> + '_ {
+        self.new_to_old
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.is_none())
+            .map(|(n, _)| n as FileIdx)
+    }
+
+    /// Whether no file was added or removed.
+    pub fn is_identity(&self) -> bool {
+        self.old_to_new.len() == self.new_to_old.len()
+            && self.old_to_new.iter().all(Option::is_some)
+    }
+
+    /// `v`, one entry per old file, as one entry per new file: removed
+    /// files' entries dropped, `fill()` for added files.
+    pub fn remap_vec<T>(&self, v: Vec<T>, mut fill: impl FnMut() -> T) -> Vec<T> {
+        debug_assert_eq!(v.len(), self.old_len());
+        let mut out: Vec<T> = Vec::with_capacity(self.new_len());
+        let mut old = v.into_iter().enumerate();
+        for &o in &self.new_to_old {
+            match o {
+                Some(o) => {
+                    let (_, x) = old
+                        .by_ref()
+                        .find(|(i, _)| *i == o as usize)
+                        .expect("monotone map");
+                    out.push(x);
+                }
+                None => out.push(fill()),
+            }
+        }
+        out
+    }
+}
