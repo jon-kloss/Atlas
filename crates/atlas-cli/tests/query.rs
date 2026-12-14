@@ -301,11 +301,9 @@ fn symbol_messages_say_what_to_type() {
     .unwrap();
     index(&e, true);
     let out = query(&e, &["blast-radius", "src/dup.rs#same", repo]);
-    assert_eq!(out.status.code(), Some(2));
+    assert!(out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("2 symbols are named same (lines 2, 4)"),
-        "{err}"
-    );
-    assert!(err.contains("src/dup.rs alone"), "{err}");
+    assert!(err.contains("2 symbols are named same"), "{err}");
+    assert!(err.contains("(lines 2, 4)"), "{err}");
+    assert!(err.contains("the answer is for the whole file"), "{err}");
 }
