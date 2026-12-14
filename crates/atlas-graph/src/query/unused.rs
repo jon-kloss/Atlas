@@ -182,6 +182,9 @@ impl Store {
         for k in EdgeKind::ALL.into_iter().filter(|k| k.is_dependency()) {
             dep[usize::from(k.value())] = true;
         }
+        // One snapshot for the three reads: a write between them could leave
+        // a node newer than the marks.
+        let _snapshot = self.conn.unchecked_transaction().map_err(db_err)?;
         // Per node number (dense): bit 0 a Possible inbound edge, bit 1 a
         // Likely or better one, bit 2 an end of an `Inherits` edge.
         let top: i64 = self
