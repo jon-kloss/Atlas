@@ -88,7 +88,10 @@ impl LangResolver for RustResolver {
     }
 
     fn prepare<'a>(&self, repo: &'a Repo<'a>) -> Box<dyn Prepared + 'a> {
-        Box::new(Owned::new(Box::new(RustState::new(repo, &self.manifests)), repo))
+        Box::new(Owned::new(
+            Box::new(RustState::new(repo, &self.manifests)),
+            repo,
+        ))
     }
 
     fn state(&self, repo: &Repo) -> Option<Box<dyn LangState>> {
@@ -377,7 +380,6 @@ impl LangState for RustState {
 }
 
 impl<'a> RustPrepared<'a> {
-
     /// Supertypes from every `impl Trait for Type` and supertrait bound,
     /// and the types of struct fields.
     fn type_graph(&self) -> TypeGraph {

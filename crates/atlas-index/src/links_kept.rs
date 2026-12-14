@@ -68,7 +68,7 @@ impl Kept {
 
     /// Bring the table and the states up to date after the files `changed`
     /// changed from their inputs in `old` to those in `new` (same files,
-    /// paths, languages, units and flags).
+    /// paths, languages and units).
     pub(crate) fn patch(
         &mut self,
         registry: &Registry,

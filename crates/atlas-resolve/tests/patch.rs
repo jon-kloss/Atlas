@@ -63,7 +63,12 @@ fn is_source(l: Lang) -> bool {
 }
 
 /// The parse of `text` as the resolver reads it.
-fn extract(ctx: &mut ThreadCtx, lang: Lang, path: &RepoPath, text: &str) -> (Vec<SymbolIn>, FileRefs) {
+fn extract(
+    ctx: &mut ThreadCtx,
+    lang: Lang,
+    path: &RepoPath,
+    text: &str,
+) -> (Vec<SymbolIn>, FileRefs) {
     let parsed = extract_file(ctx, lang, text.as_bytes());
     let symbols = parsed
         .symbols
@@ -344,7 +349,10 @@ fn run(mut l: Loaded, ctx: &mut ThreadCtx, seed: u64, steps: usize, resolve_all:
             let a = states.view(&registry, &new);
             let b = fresh.view(&registry, &new);
             for fi in 0..n as FileIdx {
-                if !resolve_all && changed.binary_search(&(fi as usize)).is_err() && rng.below(8) != 0 {
+                if !resolve_all
+                    && changed.binary_search(&(fi as usize)).is_err()
+                    && rng.below(8) != 0
+                {
                     continue;
                 }
                 let x = resolve_file(&new, &table, &a, fi);
@@ -370,7 +378,11 @@ fn seeded_edits_patch_like_a_fresh_build_on_the_fixtures() {
     let queries = Queries::new().expect("queries compile");
     let mut ctx = ThreadCtx::new(&queries);
     ctx.refs = true;
-    for (name, seed) in [("rust_ws", 0x416_0001), ("py_pkg", 0x416_0002), ("ts_mono", 0x416_0003)] {
+    for (name, seed) in [
+        ("rust_ws", 0x416_0001),
+        ("py_pkg", 0x416_0002),
+        ("ts_mono", 0x416_0003),
+    ] {
         let l = load(&fixture(name), &mut ctx, usize::MAX);
         let t = run(l, &mut ctx, seed, 150, true);
         eprintln!("{name}: {t:?}");

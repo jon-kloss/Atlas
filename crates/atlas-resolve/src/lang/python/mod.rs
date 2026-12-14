@@ -82,7 +82,10 @@ impl LangResolver for PythonResolver {
     }
 
     fn prepare<'a>(&self, repo: &'a Repo<'a>) -> Box<dyn Prepared + 'a> {
-        Box::new(Owned::new(Box::new(PyState::new(repo, &self.manifests)), repo))
+        Box::new(Owned::new(
+            Box::new(PyState::new(repo, &self.manifests)),
+            repo,
+        ))
     }
 
     fn state(&self, repo: &Repo) -> Option<Box<dyn LangState>> {

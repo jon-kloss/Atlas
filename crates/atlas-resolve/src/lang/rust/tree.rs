@@ -548,9 +548,7 @@ impl Tree {
                             }
                         },
                     };
-                    self.modules[im as usize]
-                        .impl_only
-                        .insert(ty.to_owned(), k);
+                    self.modules[im as usize].impl_only.insert(ty.to_owned(), k);
                     k
                 }
             };

@@ -1504,8 +1504,11 @@ fn run_seeded(seed: u64, batch: BatchFn) {
         let mut rng = Lcg(seed);
         let (mut edits, mut batches, mut k) = (0, 0, 0usize);
         // Story #410: updates that resolved on the kept state, that built
-        // it again, and that queued a full relink; resolves checked.
+        // it again, and that queued a full relink; resolves checked. Story
+        // #416: of the kept, those that patched files in, and language
+        // states built again by a patch.
         let (mut kept, mut rebuilt, mut full, mut checked) = (0, 0, 0, 0);
+        let (mut patched, mut states_rebuilt) = (0, 0);
         while edits < total {
             let b = batch(&mut rng, &r.root, &mut files, &mut k);
             let n = b.changed.len().max(b.removed.len());
@@ -1535,6 +1538,8 @@ fn run_seeded(seed: u64, batch: BatchFn) {
                 rebuilt += 1;
             } else if !st.resolved.is_empty() {
                 kept += 1;
+                patched += usize::from(st.patched > 0);
+                states_rebuilt += st.states_rebuilt;
             }
             if batches % 10 != 0 {
                 s.wait_for_history();
@@ -1557,7 +1562,8 @@ fn run_seeded(seed: u64, batch: BatchFn) {
         assert_edges_match_store(&s, name);
         eprintln!("{name}: {edits} seeded edits in {batches} batches end equal to the cold index");
         eprintln!(
-            "{name}: resolver state kept in {kept} updates, built again in {rebuilt}, \
+            "{name}: resolver state kept in {kept} updates ({patched} of them patched, \
+             {states_rebuilt} language states built again), built again in {rebuilt}, \
              full relink queued in {full}; {checked} resolves checked against a fresh build"
         );
     }

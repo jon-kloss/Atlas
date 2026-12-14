@@ -183,7 +183,7 @@ pub trait LangState: Send + Sync + Any {
     /// Bring the state up to date after the files `changed` (sorted, no
     /// repeats) changed from their inputs in `old` to those in `new`. The
     /// two repositories hold the same files, in the same order, with the
-    /// same path, language, unit and flags; only symbols and references
+    /// same path, language and unit; only symbols, references and flags
     /// differ, and only at `changed`. Returns false when the state cannot
     /// be updated in place, and is then left in any state: the caller
     /// prepares it again. When true, the state must equal one prepared from

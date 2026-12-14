@@ -10,8 +10,8 @@
 //! language resolvers' states built from it are kept between updates
 //! (story #410, [`crate::links_kept`]) while every file an update wrote
 //! reads the same to them once line numbers are ranked (a save inside a
-//! body). A file whose symbols or imports changed, with the file list,
-//! paths, languages, units and flags as they were, is patched into them
+//! body). A file whose symbols, imports or flags changed, with the file
+//! list, paths, languages and units as they were, is patched into them
 //! (story #416, [`LinkUpdateStats::patched`]): the table per file, each
 //! language's state in place where it can ([`atlas_resolve::core::LangState::update`])
 //! or built again alone. Any other change builds them all again
@@ -938,14 +938,12 @@ impl LinkState {
                 }
                 Some(i) => {
                     let (of, oh) = (&self.files[i], &self.held[i]);
-                    if of.path != file.path
-                        || of.lang != file.lang
-                        || of.unit != file.unit
-                        || of.flags != file.flags
-                    {
+                    if of.path != file.path || of.lang != file.lang || of.unit != file.unit {
                         self.kept = None;
                         self.dirty.clear();
-                    } else if self.kept.is_some() && !same_for_prepare(oh, &held) {
+                    } else if self.kept.is_some()
+                        && (of.flags != file.flags || !same_for_prepare(oh, &held))
+                    {
                         // Patched in before the next resolve; the kept
                         // state holds the inputs of its last build or
                         // patch, so an earlier entry stays.

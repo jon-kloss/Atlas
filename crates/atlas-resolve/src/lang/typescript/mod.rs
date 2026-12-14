@@ -49,9 +49,9 @@ use std::sync::Arc;
 use atlas_core::{Confidence, ImportForm, Lang, Reference, SymbolKind};
 
 use super::Manifests;
-use crate::core::{LangState, Owned, 
-    Binding, Bindings, FileIdx, FileInput, LangResolver, Prepared, Repo, Resolution, SymRef,
-    Target, compatible,
+use crate::core::{
+    Binding, Bindings, FileIdx, FileInput, LangResolver, LangState, Owned, Prepared, Repo,
+    Resolution, SymRef, Target, compatible,
 };
 pub use config::ConfigCounts;
 use config::Configs;
@@ -82,7 +82,10 @@ impl LangResolver for TsResolver {
     }
 
     fn prepare<'a>(&self, repo: &'a Repo<'a>) -> Box<dyn Prepared + 'a> {
-        Box::new(Owned::new(Box::new(TsState::new(repo, &self.manifests)), repo))
+        Box::new(Owned::new(
+            Box::new(TsState::new(repo, &self.manifests)),
+            repo,
+        ))
     }
 
     fn state(&self, repo: &Repo) -> Option<Box<dyn LangState>> {
@@ -499,7 +502,6 @@ fn file_specs(r: &specifier::Resolver, f: &FileInput) -> Vec<Spec> {
 }
 
 impl TsPrepared<'_> {
-
     fn file_exports(f: &FileInput, specs: &[Spec]) -> FileExports {
         let mut out = FileExports::default();
         if !is_js(f.lang) {
