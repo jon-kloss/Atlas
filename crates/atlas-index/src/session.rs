@@ -519,6 +519,7 @@ impl Shared {
     /// it. Links written meanwhile make the result stale: computed again,
     /// up to three times.
     fn measure(&self) -> Result<Option<crate::measure::MeasureSummary>> {
+        let mut failed = None;
         for _ in 0..3 {
             if self.cancel.load(Ordering::Relaxed) {
                 return Ok(None);
@@ -534,6 +535,10 @@ impl Shared {
             };
             let reader = Store::open_read_only(&self.index_file)?;
             let (rows, mut summary) = crate::measure::measure_rows(&reader, &g, self.threads)?;
+            // Shutting down: the rest is not waited for.
+            if self.cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
             let diff = rows.diff(&crate::measure::stored_measures(&reader)?);
             drop(reader);
             let change = measure_change(&g, rows.rows());
@@ -544,19 +549,26 @@ impl Shared {
             if crate::measure::links_version(store)? != version {
                 continue;
             }
-            // A node gone since the read fails the write, which is undone.
+            if self.cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            // A node gone since the read fails the write, which is undone:
+            // computed again; the last error is the one reported.
             summary.write_ms = match crate::measure::write_measure_diff(store, &diff, version) {
                 Ok(ms) => ms,
-                Err(_) => continue,
+                Err(e) => {
+                    failed = Some(e);
+                    continue;
+                }
             };
             apply_or_reload(&self.graph, store, &change, None, self.links)?;
             drop(inner);
             *lock(&self.measure_lock_ms) = held.elapsed().as_secs_f64() * 1e3;
             return Ok(Some(summary));
         }
-        Err(AtlasError::Invalid(
-            "the links kept changing while they were measured".into(),
-        ))
+        Err(failed.unwrap_or_else(|| {
+            AtlasError::Invalid("the links kept changing while they were measured".into())
+        }))
     }
 
     /// Record a link update and tell the listener.

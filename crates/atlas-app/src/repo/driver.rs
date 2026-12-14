@@ -38,6 +38,10 @@ pub const LOG_FILE: &str = "index.log";
 /// computed again (#422, open point A of the M2 interface plan).
 pub const MEASURE_QUIET: Duration = Duration::from_secs(2);
 
+/// Measure runs tried in a row before the measures stay stale until the
+/// next change of the connections.
+const MEASURE_TRIES: u32 = 3;
+
 /// A close that takes at least this long writes where its time went to
 /// the log (#270).
 pub const SLOW_CLOSE: Duration = Duration::from_millis(100);
@@ -169,6 +173,8 @@ struct State {
     measure_due: Option<Instant>,
     /// A measure run of the live index is under way.
     measuring: bool,
+    /// Measure runs that failed in a row.
+    measure_failures: u32,
 }
 
 impl Driver {
@@ -213,6 +219,7 @@ impl Driver {
             },
             measure_due: None,
             measuring: false,
+            measure_failures: 0,
             d: self,
         };
         s.main();
@@ -290,6 +297,8 @@ impl State {
         let branch = info.and_then(|i| i.branch);
         self.emit(RepoUpdate::Branch(branch));
         self.emit(RepoUpdate::Git(git));
+        // A repository opened before this one: its connections are gone.
+        self.publish_links(atlas_api::LinksPhase::Off, None);
         self.start();
         self.flush();
         'run: while !self.stopping() {
@@ -440,8 +449,7 @@ impl State {
             .as_ref()
             .and_then(Session::current)
             .ok_or_else(|| AtlasError::Invalid("no index".into()))?;
-        // Edges are not loaded here: the live index holds them, and the city
-        // does not wait for them (#422).
+        // The load reads the stored file-grain edges with the nodes.
         let graph = Graph::load(store, Load::Structure)?;
         // Links were written, or measured (a store of no connections).
         let linked = atlas_index::measure::links_version(store)? > 0
@@ -452,13 +460,14 @@ impl State {
         let placed = place::place(&graph, &self.name, &self.d.root, &self.repo_dir, true)
             .ok_or_else(|| AtlasError::Invalid("no layout".into()))?;
         self.progress.start();
-        (self.links.phase, self.links.measures_current) = if linked {
+        (self.links.phase, self.links.measures_current) = if !self.d.live.links() {
+            // Nothing keeps them current: shown as off.
+            (atlas_api::LinksPhase::Off, false)
+        } else if linked {
             (atlas_api::LinksPhase::Ready, measured)
-        } else if self.d.live.links() {
+        } else {
             // An index from before links were on: the live index finds them.
             (atlas_api::LinksPhase::Resolving, false)
-        } else {
-            (atlas_api::LinksPhase::Off, false)
         };
         self.show(graph, placed, OpenMode::Warm, None, None);
         Ok(())
@@ -903,7 +912,8 @@ impl State {
             Ok(li) if !self.rebuild_after && !self.stopping() => {
                 self.live = LiveMode::On(li);
                 // Stored measures from older links are measured again.
-                self.measure_due = Some(Instant::now() + MEASURE_QUIET);
+                let quiet = Instant::now() + MEASURE_QUIET;
+                self.measure_due = Some(self.measure_due.map_or(quiet, |d| d.min(quiet)));
                 self.emit(RepoUpdate::Live(LiveStatus {
                     on: true,
                     reason: None,
@@ -946,10 +956,9 @@ impl State {
             on: false,
             reason: Some(reason),
         }));
-        // Nothing will find the connections now.
-        if self.links.phase != atlas_api::LinksPhase::Ready {
-            self.publish_links(atlas_api::LinksPhase::Off, None);
-        }
+        // Nothing finds, follows or measures the connections now.
+        self.links.measures_current = false;
+        self.publish_links(atlas_api::LinksPhase::Off, None);
     }
 
     /// Stops the live index, if one runs, and drops what it had not shown.
@@ -1126,6 +1135,9 @@ impl State {
             return;
         }
         self.measuring = false;
+        if r.is_ok() {
+            self.measure_failures = 0;
+        }
         match r {
             // Current unless connections changed while it ran (or there
             // are none to measure).
@@ -1141,6 +1153,11 @@ impl State {
             Ok(_) => {}
             Err(e) => {
                 self.log(&format!("could not measure the connections: {e}"));
+                // Tried again after a quiet time, a few times.
+                self.measure_failures += 1;
+                if self.measure_failures < MEASURE_TRIES && self.measure_due.is_none() {
+                    self.measure_due = Some(Instant::now() + MEASURE_QUIET);
+                }
             }
         }
     }
