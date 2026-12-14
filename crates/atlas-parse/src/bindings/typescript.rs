@@ -18,8 +18,8 @@
 //!   function body, not the top level) is followed by an untyped binding
 //!   from the line after the block. Other declarators, destructuring,
 //!   `for (const x of ..)` and `catch (e)` bind untyped names. A top-level
-//!   declaration is a symbol itself, so its binding is placed just after
-//!   the statement to take the enclosing scope (the file at the top level).
+//!   declaration is a symbol itself: its bindings are marked module-level
+//!   (`TOP`, no scope), as Python's are.
 //! - Fields: a class property with a type (`scene: Scene`, `#x?: Foo`) or
 //!   a `new Foo()` value, and an interface property signature with a type;
 //!   any other class property is an untyped field.
@@ -44,7 +44,7 @@ use std::time::Instant;
 use atlas_core::{BindingKind, Lang, TypeBinding};
 use tree_sitter::Node;
 
-use super::{RawBinding, visit};
+use super::{RawBinding, TOP, visit};
 use crate::lang::{text, text_one_line};
 
 /// A written type: (path before the last segment, last segment).
@@ -151,7 +151,15 @@ pub(super) fn walk(
                 return_type(n, None, src, &mut out);
             }
             f if is_function(f) => function(n, up, src, &mut out),
-            "variable_declarator" => declarator(n, up, src, &mut out),
+            "variable_declarator" => {
+                let start = out.len();
+                declarator(n, up, src, &mut out);
+                if top_level(up) {
+                    for b in &mut out[start..] {
+                        b.binding.scope = TOP;
+                    }
+                }
+            }
             "for_in_statement" => {
                 if let Some(l) = n.child_by_field_name("left") {
                     untyped(l, src, BindingKind::Local, &mut out);
@@ -529,6 +537,18 @@ fn return_type(f: Node<'_>, named: Option<Node<'_>>, src: &[u8], out: &mut Vec<R
     );
 }
 
+/// Whether a declarator whose ancestors are `up` is a module-level
+/// declaration: its statement is in the program, directly or under
+/// `export`.
+fn top_level(up: &[Node<'_>]) -> bool {
+    let n = up.len();
+    match n.checked_sub(2).map(|i| up[i].kind()) {
+        Some("program") => true,
+        Some("export_statement") => n >= 3 && up[n - 3].kind() == "program",
+        _ => false,
+    }
+}
+
 fn declarator(d: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding>) {
     let Some(name) = d.child_by_field_name("name") else {
         return;
@@ -544,8 +564,8 @@ fn declarator(d: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding
         Some(e) if e.kind() == "export_statement" => e,
         _ => stmt,
     };
-    // Just after the statement: a top-level declaration is a symbol, and
-    // its name belongs to the enclosing scope.
+    // Just after the statement (a top-level one is marked as such by the
+    // caller: it is a symbol itself, and its name is the module's).
     let at = outer.end_byte();
     if name.kind() != "identifier" {
         let mut names = Vec::new();

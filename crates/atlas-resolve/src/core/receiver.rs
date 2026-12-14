@@ -12,7 +12,7 @@
 //!    chain instead: see [`resolve_chain`]. Anything else (an index, a
 //!    literal) gives up.
 //! 2. Find the binding of the receiver in the call's scope, innermost
-//!    first, then the file's top level: the last binding of that name that holds at the call's line
+//!    first: the last binding of that name that holds at the call's line
 //!    (a typed local from the line after its statement). A binding with no
 //!    written type gives up, so does a constructed one when another typed
 //!    binding of the name comes before the call in that scope.
@@ -271,7 +271,7 @@ pub fn receiver_path(q: &str) -> Option<Vec<&str>> {
 }
 
 /// The scope `s` and its parents, innermost first.
-fn scope_chain(f: &FileInput, s: Option<u32>) -> Vec<u32> {
+pub fn scope_chain(f: &FileInput, s: Option<u32>) -> Vec<u32> {
     let mut v = Vec::new();
     let mut cur = s;
     while let Some(c) = cur.filter(|&c| (c as usize) < f.symbols.len()) {
@@ -303,15 +303,11 @@ pub enum Bound<'a> {
     Typed(&'a TypeBinding),
 }
 
-/// The binding `name` has at reference `r` of `f` (step 2 above): in the
-/// enclosing scopes, innermost first, then at the top level (a module-level
-/// `const x = new Foo()`). A parameter or untyped binding counts from its
-/// own line, a typed or constructed local from the line after (its line is
-/// its statement's last); a scope none of whose bindings of the name holds
-/// yet passes the name on to the scope around it. At the top level, a call
-/// before every binding of the name sees the first (a function body runs
-/// after the module's declarations). A constructed binding counts only when no other typed binding of the name
-/// comes before the call in that scope.
+/// The binding `name` has at reference `r` of `f` (step 2 above). A
+/// parameter or untyped binding counts from its own line, a typed or
+/// constructed local from the line after (its line is its statement's
+/// last). A constructed binding counts only when no other typed binding of
+/// the name comes before the call in that scope.
 pub fn binding_at<'a>(f: &FileInput<'a>, r: &Reference, name: &str) -> Bound<'a> {
     let named: Vec<&'a TypeBinding> = f
         .refs
@@ -326,23 +322,15 @@ pub fn binding_at<'a>(f: &FileInput<'a>, r: &Reference, name: &str) -> Bound<'a>
         BindingKind::Local | BindingKind::Constructed if !b.type_name.is_empty() => b.line < r.line,
         _ => b.line <= r.line,
     };
-    // The enclosing scopes, innermost first, then the top level.
-    let scopes = scope_chain(f, r.scope).into_iter().map(Some).chain([None]);
-    for s in scopes {
-        let mut here = named.iter().filter(|b| b.scope == s).peekable();
+    for s in scope_chain(f, r.scope) {
+        let mut here = named.iter().filter(|b| b.scope == Some(s)).peekable();
         if here.peek().is_none() {
             continue;
         }
-        let here: Vec<&TypeBinding> = here.copied().collect();
-        let mut before: Vec<&TypeBinding> = here.iter().copied().filter(|b| holds(b)).collect();
-        // A function body runs after the module's declarations: a call
-        // before any top-level binding of the name sees the first.
-        if before.is_empty() && s.is_none() {
-            before.push(here[0]);
-        }
+        let before: Vec<&TypeBinding> = here.copied().filter(|b| holds(b)).collect();
         // Source order: the last one that holds at the call.
         let Some(&b) = before.last() else {
-            continue;
+            return Bound::Untyped;
         };
         let typed = before.iter().filter(|b| !b.type_name.is_empty()).count();
         if b.type_name.is_empty() || (b.kind == BindingKind::Constructed && typed > 1) {
@@ -368,6 +356,26 @@ pub fn resolve_receiver(
         return Resolution::None;
     };
     let Bound::Typed(b) = binding_at(f, r, segs[0]) else {
+        return Resolution::None;
+    };
+    resolve_receiver_from(repo, hooks, graph, f, r, b)
+}
+
+/// Steps 3 to 6 of the receiver step for call `r` of file `f` whose
+/// receiver (the first segment of its qualifier) has binding `b`, found
+/// by the language's own rule (TypeScript looks at the top level too).
+pub fn resolve_receiver_from(
+    repo: &Repo,
+    hooks: &dyn ReceiverHooks,
+    graph: &TypeGraph,
+    f: &FileInput,
+    r: &Reference,
+    b: &TypeBinding,
+) -> Resolution {
+    if r.kind != RefKind::Call {
+        return Resolution::None;
+    }
+    let Some(segs) = receiver_path(&r.qualifier) else {
         return Resolution::None;
     };
     let Some(mut ty) = hooks.type_of(f, b) else {

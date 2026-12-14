@@ -67,8 +67,7 @@ use std::time::Instant;
 
 use atlas_core::refs::name_key;
 use atlas_core::{
-    AtlasError, BindingKind, EdgeKind, FileRefs, Import, ImportForm, NodeId, NodeKind, RefKind,
-    RepoPath, Result,
+    AtlasError, EdgeKind, FileRefs, Import, ImportForm, NodeId, NodeKind, RefKind, RepoPath, Result,
 };
 use atlas_graph::{EdgeRow, NodeRow, SiteRow, Store, WriteTx};
 use atlas_parse::{FileParse, Queries, ThreadCtx};
@@ -82,8 +81,8 @@ use crate::cache::{StoreCache, flush, now_secs};
 use crate::cold::WORKER_STACK;
 use crate::links::{
     FileRow, Held, Reader, Units, has_dangling_rows, has_refs, is_manifest_name, kept_for_prepare,
-    load_rows, manifest_rank, owners, read_manifests, ref_names, rows_of, stored_rows,
-    symbols_from_parse, symbols_from_rows,
+    load_rows, manifest_rank, owners, prepare_binding, read_manifests, ref_names, rows_of,
+    stored_rows, symbols_from_parse, symbols_from_rows,
 };
 
 /// Referrers re-resolved inside the update; more are queued for the
@@ -393,8 +392,8 @@ fn sym_sig(symbols: &[SymbolIn]) -> SymSig {
     v
 }
 
-/// Imports, `Inherit` references, and `Field`, `Return` and `ReturnTry`
-/// type bindings, lines left out; then where the inline modules and the
+/// Imports, `Inherit` references, and the type bindings `prepare` reads
+/// (`Field`, `Return`, `ReturnTry`, and module-level names), lines left out; then where the inline modules and the
 /// imports sit: each inline module's path, then the inline module path
 /// holding each import outside a function (bug #395).
 type ImportSig = (
@@ -403,15 +402,6 @@ type ImportSig = (
     Vec<(u8, Option<u32>, String, String, String)>,
     Vec<String>,
 );
-
-/// Binding kinds the resolvers read for every file in `prepare` (see
-/// `kept_for_prepare`): field types, and return types for chained calls.
-fn prepare_binding(k: BindingKind) -> bool {
-    matches!(
-        k,
-        BindingKind::Field | BindingKind::Return | BindingKind::ReturnTry
-    )
-}
 
 fn import_sig(refs: &FileRefs) -> ImportSig {
     let imports = refs
@@ -439,7 +429,7 @@ fn import_sig(refs: &FileRefs) -> ImportSig {
     let fields = refs
         .bindings
         .iter()
-        .filter(|b| prepare_binding(b.kind))
+        .filter(|b| prepare_binding(b))
         .map(|b| {
             (
                 b.kind.value(),
@@ -466,12 +456,11 @@ fn import_sig(refs: &FileRefs) -> ImportSig {
     (imports, inherits, fields, places)
 }
 
-/// Names a change of `Field`, `Return` or `ReturnTry` bindings can matter
-/// to: the field or function, its type and the symbol holding it (story
+/// Names a change of the bindings `prepare` reads can matter to: the field or function, its type and the symbol holding it (story
 /// #305: calls on a field resolve through its declared type; bug #386: the
 /// next link of a chain through the function's return type).
 fn field_names(refs: &FileRefs, symbols: &[SymbolIn], out: &mut BTreeSet<String>) {
-    for b in refs.bindings.iter().filter(|b| prepare_binding(b.kind)) {
+    for b in refs.bindings.iter().filter(|b| prepare_binding(b)) {
         out.insert(b.name.clone());
         if !b.type_name.is_empty() {
             out.insert(b.type_name.clone());

@@ -30,10 +30,10 @@ use std::collections::HashMap;
 use atlas_core::{BindingKind, RefKind, Reference, SymbolKind, TypeBinding};
 
 use super::{DEFAULT_KEY, Found, TsPrepared, first_segment, is_js};
-use crate::core::receiver::{Bound, binding_at, receiver_path};
+use crate::core::receiver::{Bound, receiver_path, resolve_receiver_from, scope_chain};
 use crate::core::{
     Binding, Bindings, FileIdx, FileInput, Prepared, ReceiverHooks, Repo, Resolution, SymRef,
-    TypeGraph, resolve_chain, resolve_receiver,
+    TypeGraph, resolve_chain,
 };
 
 fn is_type(k: SymbolKind) -> bool {
@@ -146,15 +146,15 @@ impl TsPrepared<'_> {
             };
         }
         if let Some(segs) = receiver_path(&r.qualifier) {
-            let receiver = match segs[0] {
-                "this" => true,
-                "super" => false,
-                first => matches!(binding_at(file, r, first), Bound::Typed(_)),
-            };
-            if receiver {
-                return resolve_receiver(self.repo, &h, &self.types.graph, file, r);
+            if segs[0] == "super" {
+                return Resolution::None;
             }
-            return Resolution::None;
+            return match binding_at(file, r, segs[0]) {
+                Bound::Typed(b) => {
+                    resolve_receiver_from(self.repo, &h, &self.types.graph, file, r, b)
+                }
+                _ => Resolution::None,
+            };
         }
         if r.qualifier.ends_with(')') {
             let link = |l: &Reference| self.resolve_ref(file, l, bindings);
@@ -203,6 +203,56 @@ fn own_param(f: &FileInput, r: &Reference, name: &str) -> bool {
             .take_while(|b| !(b.kind == BindingKind::Param && b.name.is_empty()))
             .any(|b| b.kind == BindingKind::Param && b.name == name)
     })
+}
+
+/// The binding `name` has at reference `r` of `f`, by the core's rule
+/// ([`crate::core::receiver`] step 2) with two TypeScript additions: a
+/// scope none of whose bindings of the name holds yet passes the name on to
+/// the scope around it (a method whose `this` is rebound by a function
+/// expression further down), and after the enclosing scopes comes the
+/// file's top level (the parse's module-level bindings, with no scope),
+/// where a call before every binding of the name sees the first (a
+/// function body runs after the module's declarations).
+fn binding_at<'a>(f: &FileInput<'a>, r: &Reference, name: &str) -> Bound<'a> {
+    let named: Vec<&'a TypeBinding> = f
+        .refs
+        .bindings
+        .iter()
+        .filter(|b| {
+            b.name == name
+                && matches!(
+                    b.kind,
+                    BindingKind::Param | BindingKind::Local | BindingKind::Constructed
+                )
+        })
+        .collect();
+    if named.is_empty() {
+        return Bound::Unbound;
+    }
+    let holds = |b: &TypeBinding| match b.kind {
+        BindingKind::Local | BindingKind::Constructed if !b.type_name.is_empty() => b.line < r.line,
+        _ => b.line <= r.line,
+    };
+    let scopes = scope_chain(f, r.scope).into_iter().map(Some).chain([None]);
+    for s in scopes {
+        let here: Vec<&TypeBinding> = named.iter().copied().filter(|b| b.scope == s).collect();
+        if here.is_empty() {
+            continue;
+        }
+        let mut before: Vec<&TypeBinding> = here.iter().copied().filter(|b| holds(b)).collect();
+        if before.is_empty() && s.is_none() {
+            before.push(here[0]);
+        }
+        let Some(&b) = before.last() else {
+            continue;
+        };
+        let typed = before.iter().filter(|b| !b.type_name.is_empty()).count();
+        if b.type_name.is_empty() || (b.kind == BindingKind::Constructed && typed > 1) {
+            return Bound::Untyped;
+        }
+        return Bound::Typed(b);
+    }
+    Bound::Unbound
 }
 
 /// Whether `name` is a parameter or local of a function enclosing `r`

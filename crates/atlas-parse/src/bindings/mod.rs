@@ -5,9 +5,10 @@
 //! type is not written is recorded with an empty type, so that a later
 //! binding of the same name hides an earlier typed one.
 //!
-//! Rust, TypeScript, TSX and JavaScript have walkers; other languages
-//! return no bindings.
+//! Rust, Python, TypeScript, TSX and JavaScript have walkers; other
+//! languages return no bindings.
 
+mod python;
 mod rust;
 mod typescript;
 
@@ -27,6 +28,11 @@ pub(crate) struct RawBinding {
     pub binding: TypeBinding,
 }
 
+/// A [`RawBinding`]'s scope before scopes are found: bound at module level,
+/// so no scope whatever symbol holds it (Python `FOO = Foo()` sits inside
+/// the constant `FOO`).
+pub(crate) const TOP: Option<u32> = Some(u32::MAX);
+
 /// The bindings of one file, in source order, each with the innermost
 /// enclosing symbol as its scope. `None` when the walk ran past `deadline`.
 pub(crate) fn extract_bindings(
@@ -38,6 +44,7 @@ pub(crate) fn extract_bindings(
 ) -> Option<Vec<TypeBinding>> {
     let mut raw = match lang {
         Lang::Rust => rust::walk(root, src, deadline)?,
+        Lang::Python => python::walk(root, src, deadline)?,
         Lang::TypeScript | Lang::Tsx | Lang::JavaScript => {
             typescript::walk(lang, root, src, deadline)?
         }
@@ -50,7 +57,7 @@ pub(crate) fn extract_bindings(
             .zip(scopes)
             .map(|(r, s)| {
                 let mut b = r.binding;
-                b.scope = s;
+                b.scope = if b.scope == TOP { None } else { s };
                 b
             })
             .collect(),
