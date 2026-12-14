@@ -561,7 +561,22 @@ impl Shared {
                     continue;
                 }
             };
-            apply_or_reload(&self.graph, store, &change, None, self.links)?;
+            // Tests edges written or deleted (story #458): their sources'
+            // rows as the store now holds them, so the graph keeps matching.
+            let mut sources: Vec<atlas_core::NodeId> = diff
+                .tests_set
+                .iter()
+                .map(|e| e.src)
+                .chain(diff.tests_delete.iter().map(|&(src, _)| src))
+                .collect();
+            sources.sort_unstable();
+            sources.dedup();
+            let mut delta = atlas_graph::EdgeDelta::default();
+            for f in sources {
+                delta.files.push((f, store.file_edges_from(f)?));
+            }
+            let edges = (!delta.files.is_empty()).then_some(&delta);
+            apply_or_reload(&self.graph, store, &change, edges, self.links)?;
             drop(inner);
             *lock(&self.measure_lock_ms) = held.elapsed().as_secs_f64() * 1e3;
             return Ok(Some(summary));

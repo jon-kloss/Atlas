@@ -278,13 +278,14 @@ impl Measured {
         &self.rows
     }
 
-    /// What must change in `stored` (read with [`stored_measures`]) for it
-    /// to hold these values: rows to set and (node, key) pairs to delete.
     /// The `Tests` edges, sorted by (src, dst).
     pub fn tests_edges(&self) -> &[EdgeRow] {
         &self.tests
     }
 
+    /// What must change in `stored` (read with [`stored_measures`]) for it
+    /// to hold these values: rows to set and (node, key) pairs to delete,
+    /// and `Tests` edges to write and to delete.
     pub fn diff(&self, stored: &StoredMeasures) -> MeasureDiff {
         let mut left = stored.0.clone();
         let mut set = Vec::new();
@@ -349,13 +350,30 @@ pub fn stored_measures(store: &Store) -> Result<StoredMeasures> {
 }
 
 /// The stored `Tests` edges, sorted by (src, dst) as signed ids.
+/// One scan of `edge` that keeps only those rows (no index on kind; the
+/// typed reader would load every edge).
 pub fn stored_tests_edges(store: &Store) -> Result<Vec<EdgeRow>> {
+    let db = |e: &dyn std::fmt::Display| AtlasError::Store(e.to_string());
+    let conn = store.raw_connection();
+    let mut st = conn
+        .prepare(
+            "SELECT a.hash, b.hash, e.confidence, e.count FROM edge e \
+             JOIN node a ON a.id = e.src JOIN node b ON b.id = e.dst WHERE e.kind = ?1",
+        )
+        .map_err(|e| db(&e))?;
+    let mut rows = st.query([EdgeKind::Tests.value()]).map_err(|e| db(&e))?;
     let mut tests = Vec::new();
-    store.for_each_edge(|e| {
-        if e.kind == EdgeKind::Tests {
-            tests.push(e);
-        }
-    })?;
+    while let Some(r) = rows.next().map_err(|e| db(&e))? {
+        let conf: u8 = r.get(2).map_err(|e| db(&e))?;
+        tests.push(EdgeRow {
+            src: atlas_core::NodeId::from_i64(r.get(0).map_err(|e| db(&e))?),
+            dst: atlas_core::NodeId::from_i64(r.get(1).map_err(|e| db(&e))?),
+            kind: EdgeKind::Tests,
+            confidence: atlas_core::Confidence::from_value(conf)
+                .ok_or_else(|| AtlasError::Store(format!("bad confidence {conf}")))?,
+            count: r.get(3).map_err(|e| db(&e))?,
+        });
+    }
     tests.sort_unstable_by_key(|e| (e.src.as_i64(), e.dst.as_i64()));
     Ok(tests)
 }
