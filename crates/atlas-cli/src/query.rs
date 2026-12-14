@@ -353,15 +353,17 @@ fn blast(idx: &Index, target: &str, depth: u32, possible: bool) -> Result<Value,
             )));
         }
         if same.len() > 1 {
+            // The answer is for the whole file whichever one is meant, so it
+            // is still given; the note goes to stderr.
             let mut at: Vec<u32> = same.iter().map(|s| s.start_line).collect();
             at.sort_unstable();
             let lines: Vec<String> = at.iter().map(u32::to_string).collect();
-            return Err(Fail::usage(format!(
-                "{shown}: {} symbols are named {} (lines {}); the answer is for the whole file, so type {shown} alone",
+            eprintln!(
+                "atlas: note: {} symbols are named {} in {shown} (lines {}); the answer is for the whole file",
                 same.len(),
                 clean(name),
                 lines.join(", ")
-            )));
+            );
         }
     }
     let mut scratch = Scratch::new();
