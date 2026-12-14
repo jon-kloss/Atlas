@@ -24,6 +24,7 @@ use super::nodes::RepoNodes;
 use super::pipeline::Pipeline;
 use super::place::{self, Placed};
 use super::progress::Progress;
+use super::ribbons::{self, RibbonMsg};
 use super::{
     LinksUpdate, LiveChange, LiveStatus, OpenMode, OpenTiming, RepoUpdate, Waker, scene_lens,
 };
@@ -66,6 +67,8 @@ pub(super) enum Msg {
     Links(u64, LinkChange),
     /// A measure run of the live index `epoch` ended (#422).
     Measured(u64, atlas_core::Result<Option<MeasureSummary>>),
+    /// The highway grain of the zoom level shown (#454).
+    Grain(Option<atlas_scene::ribbons::Grain>),
 }
 
 /// The cancel flag of the run in progress, shared with the handle so that
@@ -75,7 +78,7 @@ pub(super) type RunCancel = Arc<Mutex<Arc<AtomicBool>>>;
 /// What the screen shows: the last good index.
 struct Shown {
     graph: Arc<Graph>,
-    input: OwnedSceneInput,
+    input: Arc<OwnedSceneInput>,
     layout: Layout,
     /// The container tree `layout` places.
     tree: ContainerIn,
@@ -179,6 +182,11 @@ struct State {
     measure_failures: u32,
     /// The highlight set asked for and last published (#348).
     highlight: super::highlight::HighlightState,
+    /// The ribbon thread (#454), started with the first index shown;
+    /// `None` before, or when it could not start.
+    ribbons: Option<Sender<RibbonMsg>>,
+    /// The highway grain asked for, passed on when the thread starts.
+    grain: Option<atlas_scene::ribbons::Grain>,
 }
 
 impl Driver {
@@ -225,6 +233,8 @@ impl Driver {
             measuring: false,
             measure_failures: 0,
             highlight: super::highlight::HighlightState::default(),
+            ribbons: None,
+            grain: None,
             d: self,
         };
         s.main();
@@ -495,6 +505,10 @@ impl State {
             Msg::LiveOpened(epoch, r) => self.live_opened(epoch, r),
             Msg::Links(epoch, change) => self.links_changed(epoch, &change),
             Msg::Measured(epoch, r) => self.measured(epoch, r),
+            Msg::Grain(g) => {
+                self.grain = g;
+                self.send_ribbons(RibbonMsg::Grain(g));
+            }
         }
         false
     }
@@ -872,10 +886,11 @@ impl State {
             .count() as u64;
         self.links.edges = graph.out.target.len() as u64;
         let graph = Arc::new(graph);
+        let input = Arc::new(input);
         let nodes = Arc::new(RepoNodes::new(self.d.root.clone(), graph.clone()));
         self.shown = Some(Shown {
-            graph,
-            input,
+            graph: graph.clone(),
+            input: input.clone(),
             layout: placed.layout,
             tree: placed.tree,
             live: None,
@@ -899,7 +914,37 @@ impl State {
         self.emit(RepoUpdate::Ready { nodes, timing });
         let phase = self.links.phase;
         self.publish_links(phase, None);
+        // Highways after the buildings, on their own thread (#454).
+        self.send_ribbons(RibbonMsg::Source { graph, input });
         self.start_live();
+    }
+
+    /// Sends the ribbon thread a message, starting it first if needed. A
+    /// thread that cannot start leaves the map without highways (logged).
+    fn send_ribbons(&mut self, msg: RibbonMsg) {
+        if self.ribbons.is_none() {
+            // A grain alone waits for the first city.
+            if matches!(msg, RibbonMsg::Grain(_)) {
+                return;
+            }
+            let wake = self.d.wake.clone();
+            match ribbons::spawn(self.d.out.clone(), wake) {
+                Ok(tx) => {
+                    let _ = tx.send(RibbonMsg::Grain(self.grain));
+                    self.ribbons = Some(tx);
+                }
+                Err(e) => {
+                    self.log(&format!("could not start the highway thread: {e}"));
+                    return;
+                }
+            }
+        }
+        if let Some(tx) = &self.ribbons
+            && tx.send(msg).is_err()
+        {
+            self.ribbons = None;
+            self.log("the highway thread stopped");
+        }
     }
 
     /// Loads the symbols of every file, one group per top-level node (a
@@ -1183,6 +1228,11 @@ impl State {
         if files.is_some() || phase != self.links.phase || wrote {
             self.publish_links(phase, files);
         }
+        // The highways follow the connections (#454).
+        if wrote && let LiveMode::On(li) = &self.live {
+            let graph = li.snapshot();
+            self.send_ribbons(RibbonMsg::Edges(graph));
+        }
     }
 
     /// The live index has link work queued: measuring now would measure
@@ -1330,6 +1380,18 @@ impl State {
             || !change.symbols_changed.is_empty()
             || self.last_floors.is_none();
         let nodes = reload.then(|| Arc::new(RepoNodes::new(self.d.root.clone(), graph.clone())));
+        let input = Arc::new(input);
+        // Highways (#454): a new table when plots or nodes changed, the
+        // connections compared otherwise.
+        let msg = if moved_plots || live::is_structural(&change) {
+            RibbonMsg::Source {
+                graph: graph.clone(),
+                input: input.clone(),
+            }
+        } else {
+            RibbonMsg::Edges(graph.clone())
+        };
+        self.send_ribbons(msg);
         if let Some(s) = self.shown.as_mut() {
             s.graph = graph;
             s.input = input;

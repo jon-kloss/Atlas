@@ -9,7 +9,7 @@ use std::sync::Arc;
 use atlas_api::{IndexError, IndexPhase, IndexState, MapMode, RepoInfo};
 use tauri::Manager;
 
-use super::{MainThreadState, city_bounds};
+use super::{MainThreadState, MapRenderer, city_bounds};
 use crate::api::NodePaths;
 use crate::repo::live::Watching;
 use crate::repo::nodes::{Lookup, SharedPaths};
@@ -57,6 +57,8 @@ impl MainThreadState {
         self.record_recent(&root);
         if let Some(map) = self.map.as_mut() {
             map.clear();
+            // No highways from the last city (#454).
+            map.renderer_mut().set_ribbons(&[]);
         }
         // Another city: no places, flights or layout from the last one,
         // and nothing lit (#348).
@@ -197,6 +199,9 @@ impl MainThreadState {
         };
         open.set_lens(self.session.state().snapshot().lens);
         open.set_theme(self.session.state().snapshot().theme);
+        // Highways at Systems and Modules level only (#454).
+        let level = self.map.as_ref().and_then(MapRenderer::zoom_level);
+        open.set_grain(level.and_then(atlas_scene::ribbons::Grain::for_level));
         let now = self.now_ms();
         changed |= open.drain(|u| self.repo_update(u, now));
         self.repo.open = Some(open);
@@ -301,6 +306,11 @@ impl MainThreadState {
                     map.set_highlight_counts(shown.as_ref().map(|s| s.counts.clone()));
                 }
                 self.session.set_highlight(shown.as_ref());
+            }
+            RepoUpdate::Ribbons(shown) => {
+                if let Some(map) = self.map.as_mut() {
+                    map.renderer_mut().set_ribbons(&shown.ribbons);
+                }
             }
             RepoUpdate::Nodes(nodes) => {
                 self.session.set_nodes(Box::new(Lookup(nodes.clone())));
