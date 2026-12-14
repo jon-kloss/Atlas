@@ -1013,6 +1013,30 @@ fn random_edits_ten_minutes() {
     random_edits(secs, 0xa71a5);
 }
 
+/// Saving a file with functions stores their complexity, and the update
+/// applies to the in-memory graph without the full reload that a refused
+/// change falls back to (the graph value is the same allocation).
+#[test]
+fn saving_a_file_with_functions_does_not_reload_the_graph() {
+    let r = repo(false);
+    let opts = SessionOptions {
+        threads: 2,
+        cache_root: Some(r.cache.clone()),
+        ..SessionOptions::new(&r.root)
+    };
+    let mut s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    let before = std::sync::Arc::as_ptr(&s.graph().read().unwrap());
+    put(
+        &r.root,
+        "core/src/util.rs",
+        "pub fn a(x: bool) -> u8 { if x { 1 } else { 0 } }\n",
+    );
+    s.apply_batch(changed(&["core/src/util.rs"])).unwrap();
+    let after = std::sync::Arc::as_ptr(&s.graph().read().unwrap());
+    assert_eq!(before, after, "the graph was reloaded");
+    s.shutdown();
+}
+
 /// The watcher path end to end: a save on disk yields one `Changed`
 /// naming that file.
 #[test]

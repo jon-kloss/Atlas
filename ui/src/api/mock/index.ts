@@ -7,6 +7,7 @@
 
 import type {
   ApiEvent,
+  NodeId,
   CameraSummary,
   DropState,
   Envelope,
@@ -34,6 +35,7 @@ import { mockContainerOverview, mockRankedFiles, mockRepoOverview } from "./cont
 import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
+import { mockLight, mockMarks } from "./highlight.ts";
 
 export { scenarios };
 
@@ -103,10 +105,23 @@ export function createMockBackend(
   // As Rust starts with `--theme` (#126), the mock starts with the theme the
   // page was given on `window.__ATLAS_SHELL__`, if any.
   const shellTheme = (globalThis as { __ATLAS_SHELL__?: { theme?: unknown } }).__ATLAS_SHELL__?.theme;
-  const start: Snapshot =
-    shellTheme === "night" || shellTheme === "blueprint"
-      ? { ...scenario.snapshot, theme: shellTheme }
-      : scenario.snapshot;
+  const units = scenario.units ?? 3;
+  // The highlight set (#348): the lit files, and the generation the next
+  // request takes. A scenario may start with one lit.
+  let litFiles: NodeId[] = [];
+  let highlightGeneration = 0;
+  const lightUp = (label: string, nodes: readonly NodeId[]) => {
+    highlightGeneration += 1;
+    const lit = mockLight(label, nodes, scenario.nodes, units, highlightGeneration);
+    litFiles = lit.files;
+    return lit.highlight;
+  };
+  const initial = scenario.highlight ? lightUp(scenario.highlight.label, scenario.highlight.nodes) : null;
+  const start: Snapshot = {
+    ...scenario.snapshot,
+    ...(shellTheme === "night" || shellTheme === "blueprint" ? { theme: shellTheme } : {}),
+    ...(initial ? { highlight: initial } : {}),
+  };
   let state: Snapshot = scenario.script.reduce(applyEvent, start);
   const scriptEnd = Math.max(start.seq, ...scenario.script.map((e) => e.seq));
   let seq = scriptEnd;
@@ -154,7 +169,21 @@ export function createMockBackend(
   return {
     async getMinimap() {
       requireRepo();
-      return mockRects(scenario.units ?? 3, current().layoutGeneration);
+      return mockRects(units, current().layoutGeneration);
+    },
+    async setHighlight(label, nodes) {
+      requireRepo();
+      publish({ type: "highlightChanged", highlight: lightUp(label, nodes) });
+    },
+    async clearHighlight() {
+      litFiles = [];
+      // As Rust: no event when nothing was lit.
+      if (current().highlight != null) publish({ type: "highlightChanged", highlight: null });
+    },
+    async getHighlightMarks() {
+      const highlight = current().highlight;
+      if (highlight == null) throw new ApiFailure({ code: "notFound", message: "mock: nothing is lit" });
+      return mockMarks(litFiles, scenario.nodes, units, highlight.generation);
     },
     async listParseProblems() {
       if (current().repo == null) {

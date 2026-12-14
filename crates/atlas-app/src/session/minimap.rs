@@ -85,6 +85,111 @@ pub fn build(city: &City, generation: u32) -> (MinimapMeta, Vec<RectRow>) {
     (meta, rows)
 }
 
+/// Most mark rows (#348): over it, the marks merge into one row per
+/// district with lit files.
+pub const MAX_MARKS: usize = 2000;
+/// Row kind of one lit building.
+pub const KIND_MARK: u8 = 2;
+/// Row kind of a district with lit files when there are more than
+/// [`MAX_MARKS`]: `category` is the lit share of its files in thousandths.
+pub const KIND_DENSITY: u8 = 3;
+
+/// The highlight's marks for `get_highlight_marks`, built on the
+/// repository thread.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HighlightMarks {
+    pub meta: MinimapMeta,
+    pub rows: Arc<[RectRow]>,
+}
+
+/// Shared between the session (writer) and `get_highlight_marks`.
+#[derive(Clone, Debug, Default)]
+pub struct MarksSlot(Arc<Mutex<Option<HighlightMarks>>>);
+
+impl MarksSlot {
+    pub fn set(&self, marks: Option<HighlightMarks>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = marks;
+    }
+
+    pub fn get(&self) -> Option<HighlightMarks> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// Marks for the lit buildings of `city` (`mask`, one per building), in the
+/// minimap's coordinates ([`build`]): one square per lit building, or, over
+/// [`MAX_MARKS`], one row per district with lit files carrying its lit share
+/// (`simplified` set). `generation` is the highlight's.
+#[must_use]
+pub fn marks(city: &City, mask: &[bool], generation: u32) -> HighlightMarks {
+    let (w, h) = city.extent;
+    let height = f64::from(h);
+    let mut meta = MinimapMeta {
+        bounds: [0.0, -height, f64::from(w), 0.0],
+        count: 0,
+        generation,
+        regions: false,
+        simplified: false,
+    };
+    let lit = mask.iter().filter(|&&m| m).count();
+    let rows: Vec<RectRow> = if lit <= MAX_MARKS {
+        city.buildings
+            .iter()
+            .zip(mask)
+            .filter(|&(_, &m)| m)
+            .map(|(b, _)| {
+                let side = f64::from(b.bucket) + 1.0;
+                RectRow {
+                    x: b.col as f32,
+                    y: (height - f64::from(b.row) - side) as f32,
+                    w: side as f32,
+                    h: side as f32,
+                    category: 0,
+                    kind: KIND_MARK,
+                }
+            })
+            .collect()
+    } else {
+        meta.simplified = true;
+        let n = city.districts.len();
+        let (mut files, mut lit) = (vec![0u32; n], vec![0u32; n]);
+        for (b, &m) in city.buildings.iter().zip(mask) {
+            let Some(d) = city
+                .modules
+                .get(b.module as usize)
+                .map(|m| m.parent as usize)
+            else {
+                continue;
+            };
+            if d < n {
+                files[d] += 1;
+                lit[d] += u32::from(m);
+            }
+        }
+        city.districts
+            .iter()
+            .enumerate()
+            .filter(|&(d, _)| lit[d] > 0)
+            .map(|(d, c)| {
+                let r = c.rect;
+                RectRow {
+                    x: r.col as f32,
+                    y: (height - f64::from(r.row) - f64::from(r.h)) as f32,
+                    w: r.w as f32,
+                    h: r.h as f32,
+                    category: ((u64::from(lit[d]) * 1000).div_ceil(u64::from(files[d]))) as u16,
+                    kind: KIND_DENSITY,
+                }
+            })
+            .collect()
+    };
+    meta.count = rows.len() as u32;
+    HighlightMarks {
+        meta,
+        rows: rows.into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +256,63 @@ mod tests {
         assert_eq!(rows, again, "deterministic");
         let min = rows.iter().map(|r| r.w * r.h).fold(f32::MAX, f32::min);
         assert!(min >= 5.0 * 2.0);
+    }
+
+    fn building(col: u32, row: u32, bucket: u8, module: u32) -> atlas_layout::model::Building {
+        atlas_layout::model::Building {
+            col,
+            row,
+            bucket,
+            module,
+            height: 1.0,
+        }
+    }
+
+    #[test]
+    fn marks_are_lit_buildings_south_up() {
+        let mut c = city(0, 1);
+        c.modules = vec![container(0, 0, 10, 10)];
+        c.buildings = vec![building(3, 4, 1, 0), building(5, 5, 0, 0)];
+        let m = marks(&c, &[true, false], 7);
+        assert_eq!((m.meta.count, m.meta.generation), (1, 7));
+        assert!(!m.meta.simplified);
+        let r = m.rows[0];
+        // Row 4 from the north, two cells tall: 94 north of the south edge.
+        assert_eq!(
+            (r.x, r.y, r.w, r.h, r.kind),
+            (3.0, 94.0, 2.0, 2.0, KIND_MARK)
+        );
+        assert!(marks(&c, &[false, false], 8).rows.is_empty());
+    }
+
+    #[test]
+    fn over_the_cap_marks_become_district_shares() {
+        let mut c = city(0, 3);
+        c.modules = vec![
+            container(0, 0, 1, 1),
+            container(0, 0, 1, 1),
+            container(0, 0, 1, 1),
+        ];
+        for (i, m) in c.modules.iter_mut().enumerate() {
+            m.parent = i as u32;
+        }
+        let n = 3 * MAX_MARKS;
+        c.buildings = (0..n).map(|i| building(0, 0, 0, (i % 3) as u32)).collect();
+        // Every file of district 0, a third of district 1's, none of 2's.
+        let mask: Vec<bool> = (0..n)
+            .map(|i| i % 3 == 0 || (i % 3 == 1 && i % 9 == 1))
+            .collect();
+        assert!(mask.iter().filter(|&&m| m).count() > MAX_MARKS);
+        let m = marks(&c, &mask, 1);
+        assert!(m.meta.simplified);
+        assert_eq!(m.rows.len(), 2);
+        assert!(m.rows.iter().all(|r| r.kind == KIND_DENSITY));
+        assert_eq!(m.rows[0].category, 1000);
+        assert!(
+            (330..=340).contains(&m.rows[1].category),
+            "{}",
+            m.rows[1].category
+        );
     }
 
     #[test]

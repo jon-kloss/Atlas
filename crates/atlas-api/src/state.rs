@@ -67,6 +67,35 @@ pub struct Snapshot {
     /// unsaved edits (#144). The page that holds the code panel asks the
     /// user, then answers with `confirm_close`.
     pub close_request: u32,
+    /// What is lit on the map (#348): a set of files keeps its lens colour
+    /// and everything else dims. `None` when nothing is.
+    pub highlight: Option<Highlight>,
+}
+
+/// The most nodes one `set_highlight` may name (#348): more than the
+/// largest city has files (SDD 19). The page sends them as a binary body,
+/// eight bytes per id, little-endian.
+pub const MAX_HIGHLIGHT_NODES: usize = 2_000_000;
+/// The most characters of a highlight's label kept.
+pub const MAX_HIGHLIGHT_LABEL: usize = 200;
+
+/// What is lit on the map (#348): the legend's first line, "Search:
+/// database (topic). Lit: 38 files in 3 districts."
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Highlight {
+    /// The request's label. Repository text may be in it: insert as text.
+    pub label: String,
+    /// Files lit on the map.
+    pub lit: u32,
+    /// Districts with at least one lit file.
+    pub districts: u32,
+    /// Nodes of the request that light nothing: not in the index, or not a
+    /// file or symbol.
+    pub not_on_map: u32,
+    /// Changes whenever the lit files do (a new request, or a change on
+    /// disk): the minimap fetches `get_highlight_marks` again.
+    pub generation: u32,
 }
 
 /// What the drop target shows (#137, SDD 17.3). The page never receives a
@@ -231,6 +260,7 @@ impl Snapshot {
             ApiEvent::DropChanged { drop } => self.drop = drop.clone(),
             ApiEvent::UnsavedChanged { unsaved } => self.unsaved = unsaved.clone(),
             ApiEvent::CloseRequested { close_request } => self.close_request = *close_request,
+            ApiEvent::HighlightChanged { highlight } => self.highlight = highlight.clone(),
         }
     }
 }
@@ -456,7 +486,8 @@ mod tests {
                 "frameRate": null,
                 "drop": {"hover": false, "notice": null, "noticeCount": 0},
                 "unsaved": [],
-                "closeRequest": 0
+                "closeRequest": 0,
+                "highlight": null
             })
         );
         assert_eq!(
@@ -652,6 +683,15 @@ mod tests {
                     hover: true,
                     ..DropState::default()
                 },
+            },
+            ApiEvent::HighlightChanged {
+                highlight: Some(Highlight {
+                    label: "Search: db".into(),
+                    lit: 3,
+                    districts: 1,
+                    not_on_map: 0,
+                    generation: 1,
+                }),
             },
         ];
         let base = serde_json::to_value(Snapshot::default()).unwrap();

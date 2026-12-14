@@ -294,7 +294,8 @@ fn the_map_is_not_rendered_inside_the_webview() {
     ];
     // The minimap (#134, SDD 10) draws the city's outline, not the map, on a
     // 2D canvas: its files, and the end-to-end test that reads its pixels,
-    // may use the 2D canvas words. WebGL and WebGPU stay forbidden everywhere.
+    // may use the 2D canvas words; so may the highlight test, which reads
+    // the minimap's marks (#348). WebGL and WebGPU stay forbidden everywhere.
     let flat_canvas = [
         "<canvas",
         "HTMLCanvasElement",
@@ -304,8 +305,9 @@ fn the_map_is_not_rendered_inside_the_webview() {
     for file in files {
         let text = std::fs::read_to_string(&file).expect("read ui source");
         let path = file.to_string_lossy().replace('\\', "/");
-        let minimap =
-            path.contains("/src/regions/minimap/") || path.ends_with("/e2e/minimap.spec.ts");
+        let minimap = path.contains("/src/regions/minimap/")
+            || path.ends_with("/e2e/minimap.spec.ts")
+            || path.ends_with("/e2e/highlight.spec.ts");
         for word in forbidden {
             if minimap && flat_canvas.contains(&word) {
                 continue;

@@ -12,6 +12,7 @@
 
 mod binary;
 mod files;
+pub mod highlight;
 mod hub;
 pub mod lenses;
 mod minimap;
@@ -52,6 +53,7 @@ pub const API_COMMANDS: &[&str] = &[
     "open_recent",
     "forget_recent",
     "rebuild_index",
+    "clear_highlight",
     "fly_to",
     "jump_to_level",
     "go_up",
@@ -90,6 +92,7 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             open_recent::<R>,
             forget_recent::<R>,
             rebuild_index::<R>,
+            clear_highlight::<R>,
             fly_to::<R>,
             jump_to_level::<R>,
             go_up::<R>,
@@ -227,6 +230,9 @@ impl Backend for AppBackend {
     }
     fn rebuild_index(&self) -> Result<(), ApiError> {
         self.session.call(SessionCommand::RebuildIndex)
+    }
+    fn clear_highlight(&self) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::SetHighlight(None))
     }
     fn fly_to(&self, target: NavTarget) -> Result<(), ApiError> {
         self.nav(NavCommand::FlyTo(target))
@@ -427,6 +433,14 @@ pub async fn forget_recent<R: Runtime>(app: AppHandle<R>, id: u32) -> Result<(),
 #[tauri::command]
 pub async fn rebuild_index<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
     on_backend(&app, |b| b.rebuild_index()).await
+}
+
+/// Lights nothing any more (#348): the map blends back to the plain lens
+/// and `highlightChanged` carries `None`. Lighting a set is the binary
+/// command `set_highlight`.
+#[tauri::command]
+pub async fn clear_highlight<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiError> {
+    on_backend(&app, |b| b.clear_highlight()).await
 }
 
 /// Flies to a node (`target.level` to arrive at a given zoom level).

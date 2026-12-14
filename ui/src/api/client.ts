@@ -42,6 +42,7 @@ export type {
   FileKind,
   FileMeta,
   FileOverview,
+  Highlight,
   IndexError,
   IndexState,
   KindCount,
@@ -141,6 +142,17 @@ export interface Api {
    */
   getMinimap(): Promise<RectsFrame>;
   /**
+   * The highlight set (#348): `setHighlight` lights the files (and the files
+   * of the symbols) `nodes` names under `label` and dims everything else;
+   * `clearHighlight` lights nothing any more. What is lit arrives as
+   * `highlightChanged`. `getHighlightMarks` answers the lit buildings in the
+   * minimap's coordinates (`notFound` while nothing is lit); fetch again
+   * when `highlight.generation` moves.
+   */
+  setHighlight(label: string, nodes: NodeId[]): Promise<void>;
+  clearHighlight(): Promise<void>;
+  getHighlightMarks(): Promise<RectsFrame>;
+  /**
    * File commands (#142) for the code panel. `openFile` also asks Rust to
    * watch the file: a change on disk not made by Atlas arrives as
    * `fileChangedOnDisk` until `closeFile`. `saveFile` writes nothing and
@@ -233,6 +245,9 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     historyBack: async () => (await backend).historyBack(),
     historyForward: async () => (await backend).historyForward(),
     getMinimap: async () => (await backend).getMinimap(),
+    setHighlight: async (label, nodes) => (await backend).setHighlight(label, nodes),
+    clearHighlight: async () => (await backend).clearHighlight(),
+    getHighlightMarks: async () => (await backend).getHighlightMarks(),
     readFile: async (node) => (await backend).readFile(node),
     openFile: async (node) => (await backend).openFile(node),
     highlightFile: async (node) => (await backend).highlightFile(node),
@@ -287,6 +302,9 @@ export const api: Api = createApi({
   historyBack: async () => (await backend()).historyBack(),
   historyForward: async () => (await backend()).historyForward(),
   getMinimap: async () => (await backend()).getMinimap(),
+  setHighlight: async (label, nodes) => (await backend()).setHighlight(label, nodes),
+  clearHighlight: async () => (await backend()).clearHighlight(),
+  getHighlightMarks: async () => (await backend()).getHighlightMarks(),
   readFile: async (node) => (await backend()).readFile(node),
   openFile: async (node) => (await backend()).openFile(node),
   highlightFile: async (node) => (await backend()).highlightFile(node),

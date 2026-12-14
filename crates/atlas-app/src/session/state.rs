@@ -96,6 +96,10 @@ impl SessionState {
         /// Counts close requests held back for unsaved edits (#144).
         set_close_request, close_request: u32, CloseRequested
     );
+    setter!(
+        /// What is lit on the map (#348).
+        set_highlight, highlight: Option<atlas_api::Highlight>, HighlightChanged
+    );
 
     /// The frame rate to show (#136); `None` hides it.
     pub fn set_frame_rate(&mut self, fps: Option<f32>) -> Option<ApiEvent> {

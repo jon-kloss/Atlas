@@ -109,6 +109,19 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
             ..FileParse::default()
         };
     };
+    let mut symbols = symbols;
+    let complexity = match crate::complexity::measure(lang, tree.root_node(), &symbols, deadline) {
+        Some(Some(m)) => {
+            for (s, c) in symbols.iter_mut().zip(m.symbols) {
+                s.complexity = c;
+            }
+            Some(m.file)
+        }
+        Some(None) => None,
+        // The walk ran past the deadline: keep the symbols, without a
+        // complexity (the file is not marked timed out).
+        None => None,
+    };
     let mut found = crate::refs::Found::default();
     let mut refs_timed_out = false;
     if ctx.refs {
@@ -171,6 +184,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
         lines,
         refs: found.refs,
         macro_invocations: found.macro_invocations,
+        complexity,
         text,
     }
 }
@@ -382,6 +396,7 @@ fn new_symbol(r: Raw<'_>, src: &[u8], name: String, qualified: String, kind: Sym
         doc: None,
         exported: false,
         test: false,
+        complexity: 0,
         ordinal: 0,
     }
 }

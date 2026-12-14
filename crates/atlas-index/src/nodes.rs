@@ -175,10 +175,12 @@ pub(crate) fn apply_parse(row: &mut NodeRow, fp: &FileParse, hash: [u8; 32]) {
     row.flags.set(NodeFlags::VERY_LARGE, fp.lines.very_large());
 }
 
-/// Metrics of a parsed file.
+/// Metrics of a parsed file, and of its functions and methods (`ids` are
+/// the symbols' node ids in the order of `fp.symbols`).
 pub(crate) fn parse_metrics(
     id: NodeId,
     fp: &FileParse,
+    ids: &[NodeId],
     bytes: u64,
     out: &mut Vec<(NodeId, MetricKey, f64)>,
 ) {
@@ -186,6 +188,14 @@ pub(crate) fn parse_metrics(
     out.push((id, MetricKey::TotalLines, f64::from(fp.lines.total)));
     out.push((id, MetricKey::Loc, f64::from(fp.lines.code)));
     out.push((id, MetricKey::SymbolCount, fp.symbols.len() as f64));
+    if let Some(c) = fp.complexity {
+        out.push((id, MetricKey::FileComplexity, f64::from(c)));
+    }
+    for (s, &sid) in fp.symbols.iter().zip(ids) {
+        if s.complexity > 0 {
+            out.push((sid, MetricKey::Complexity, f64::from(s.complexity)));
+        }
+    }
 }
 
 /// The identity keys of parsed symbols, in source order.

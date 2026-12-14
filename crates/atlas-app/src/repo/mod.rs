@@ -23,6 +23,7 @@
 //! layout lock and the log live in the cache folder (SDD 18.4, 20).
 
 mod driver;
+pub mod highlight;
 pub mod lenses;
 pub mod live;
 pub mod nodes;
@@ -209,6 +210,9 @@ pub enum RepoUpdate {
     /// Where the connections are, and which files' connections changed
     /// (#422).
     Links(LinksUpdate),
+    /// What is lit on the map now (#348); its scene diff went out just
+    /// before.
+    Highlight(Option<crate::session::HighlightShown>),
 }
 
 /// The connections of the open repository, for the interface (#422).
@@ -354,6 +358,11 @@ impl RepoSession {
 
     pub fn set_theme(&self, theme: atlas_api::Theme) {
         self.send(Msg::Theme(theme));
+    }
+
+    /// Light a set of nodes, or nothing (#348).
+    pub fn set_highlight(&self, ask: Option<crate::session::HighlightAsk>) {
+        self.send(Msg::Highlight(ask));
     }
 
     fn signal_stop(&mut self) {
