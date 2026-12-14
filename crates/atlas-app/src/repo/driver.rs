@@ -1195,7 +1195,14 @@ impl State {
                 .collect();
             (named, more)
         });
-        if files.is_some() || phase != self.links.phase || wrote {
+        // The SCIP import's status moved on (#457), alone or with the rest.
+        let scip_moved = match &self.live {
+            LiveMode::On(li) => {
+                li.scip().as_ref().map(super::scip::status_of) != super::scip::status()
+            }
+            _ => false,
+        };
+        if files.is_some() || phase != self.links.phase || wrote || scip_moved {
             self.publish_links(phase, files);
         }
     }

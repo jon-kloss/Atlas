@@ -131,6 +131,11 @@ impl ScipLive {
         true
     }
 
+    /// The record of the import is still to be written.
+    pub(crate) fn due(&self) -> bool {
+        self.meta_due.is_some()
+    }
+
     /// The Exact edges of `file`, if its document is used.
     pub(crate) fn edges(&self, file: NodeId) -> Option<&FileEdges> {
         self.by_file.get(&file)
@@ -162,7 +167,10 @@ impl ScipLive {
     /// A full relink after the open: every file gets the resolver's edges
     /// and the record of the import goes, so the next open imports again.
     pub(crate) fn drop_all(&mut self, store: &Store) -> Result<()> {
-        if !self.planned || (self.by_file.is_empty() && self.report.dropped) {
+        if !self.planned
+            || self.report.refused.is_some()
+            || (self.by_file.is_empty() && self.report.dropped)
+        {
             return Ok(());
         }
         self.by_file.clear();

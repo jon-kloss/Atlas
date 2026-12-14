@@ -382,6 +382,8 @@ impl RepoSession {
     /// whether it ended in time; the index thread ends on its own after
     /// the write batch in progress.
     pub fn shutdown(mut self, limit: Duration) -> bool {
+        // Nothing asked for this repository reaches the next one (#457).
+        scip::repository_closed();
         self.signal_stop();
         let Some(join) = self.join.take() else {
             return true;

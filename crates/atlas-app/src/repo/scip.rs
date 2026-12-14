@@ -60,6 +60,16 @@ pub fn cancel_request() {
     *lock(&REQUEST) = None;
 }
 
+/// The repository closes: a request of the command, which was for it, is
+/// dropped so that the next repository never takes it. A request of the
+/// flag names its repository and stays.
+pub fn repository_closed() {
+    let mut slot = lock(&REQUEST);
+    if slot.as_ref().is_some_and(|r| r.root.is_none()) {
+        *slot = None;
+    }
+}
+
 /// The remembered path's file for `root`, in its cache folder.
 fn remembered_file(cache_root: &Path, root: &Path) -> atlas_core::Result<PathBuf> {
     Ok(atlas_graph::location::repo_dir_for(cache_root, root)?.join(REMEMBERED))
@@ -237,6 +247,13 @@ mod tests {
         request(None, Some(idx.clone()));
         cancel_request();
         assert_eq!(for_open(&cache, &a), None);
+        // A close drops the command's request, not the flag's.
+        request(None, Some(idx.clone()));
+        repository_closed();
+        assert_eq!(for_open(&cache, &a), None);
+        request(Some(b.clone()), Some(idx.clone()));
+        repository_closed();
+        assert_eq!(for_open(&cache, &b), Some(idx.clone()));
     }
 
     #[test]

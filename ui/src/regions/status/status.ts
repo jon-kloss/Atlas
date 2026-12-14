@@ -87,7 +87,6 @@ export function problemsLabel(count: number): string | null {
   return count > 0 ? t.problemCount(formatCount(count), count) : null;
 }
 
-/** "60 fps", from the meter's value. */
 /**
  * What the SCIP index of the open repository gave (#457), or `null` when
  * none is given. The reason is Atlas's own text; the file name is put in as
@@ -112,6 +111,7 @@ export function scipLabel(links: Links | undefined): string | null {
   }
 }
 
+/** "60 fps", from the meter's value. */
 export function frameRateLabel(fps: number): string {
   return t.frameRate(Math.round(fps));
 }

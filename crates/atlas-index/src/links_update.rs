@@ -715,7 +715,13 @@ impl LinkState {
 
     /// Whether the background pass has work.
     pub(crate) fn has_work(&self) -> bool {
-        !self.loaded || !self.pending.is_empty()
+        !self.loaded || !self.pending.is_empty() || self.scip_due()
+    }
+
+    /// The SCIP import's record is still to be written (story #457): an
+    /// update may have re-resolved the last queued files itself.
+    fn scip_due(&self) -> bool {
+        self.scip.as_ref().is_some_and(ScipLive::due)
     }
 
     /// Forget the inputs: the next background step reads them again and
@@ -1594,7 +1600,19 @@ impl LinkState {
             stats.plan_ms = ms(t);
         }
         if self.pending.is_empty() && drop.is_empty() {
-            return Ok(None);
+            if !self.scip_due() {
+                return Ok(None);
+            }
+            // Only the SCIP import's record was left: written, and told.
+            if let Some(scip) = self.scip.as_mut() {
+                scip.pass_done(store)?;
+            }
+            stats.ms = ms(started);
+            return Ok(Some(LinkOutcome {
+                written: Vec::new(),
+                stats,
+                pending: self.pending_work() > 0,
+            }));
         }
         if !drop.is_empty() {
             let mut plan = LinkPlan {
@@ -1667,7 +1685,7 @@ impl LinkState {
     /// Files waiting for the background pass, plus one while the inputs
     /// are still to be read.
     pub(crate) fn pending_work(&self) -> usize {
-        self.pending.len() + usize::from(!self.loaded)
+        self.pending.len() + usize::from(!self.loaded) + usize::from(self.scip_due())
     }
 }
 
