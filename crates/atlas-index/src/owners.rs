@@ -28,6 +28,11 @@ pub const MAX_CODEOWNERS_BYTES: u64 = 3 * 1024 * 1024;
 
 /// Read the first CODEOWNERS file found under `root`, never through a symlink.
 pub fn load_codeowners(root: &Path) -> Option<Codeowners> {
+    read_codeowners(root).map(|(_, text)| Codeowners::parse(&text))
+}
+
+/// The place and text of the first CODEOWNERS file found under `root`.
+fn read_codeowners(root: &Path) -> Option<(&'static str, String)> {
     use std::io::Read;
     for place in CODEOWNERS_PLACES {
         let path = root.join(place);
@@ -44,9 +49,115 @@ pub fn load_codeowners(root: &Path) -> Option<Codeowners> {
         {
             continue;
         }
-        return Some(Codeowners::parse(&String::from_utf8_lossy(&buf)));
+        return Some((place, String::from_utf8_lossy(&buf).into_owned()));
     }
     None
+}
+
+/// Fingerprint of everything the owner labels are computed from: the
+/// CODEOWNERS file in use and the `[teams]` table. When it differs from the
+/// last one, recompute the labels. Nothing is stored in the index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnersFingerprint([u8; 32]);
+
+/// Read the inputs of the owner labels under `root` and fingerprint them.
+pub fn owners_fingerprint(root: &Path, teams: &BTreeMap<String, Vec<String>>) -> OwnersFingerprint {
+    let mut h = blake3::Hasher::new();
+    match read_codeowners(root) {
+        Some((place, text)) => {
+            h.update(b"codeowners\0");
+            h.update(place.as_bytes());
+            h.update(&[0]);
+            h.update(text.as_bytes());
+        }
+        None => {
+            h.update(b"none\0");
+        }
+    }
+    // BTreeMap order is stable, so the bytes are too.
+    for (team, members) in teams {
+        h.update(b"\0team\0");
+        h.update(team.as_bytes());
+        for m in members {
+            h.update(&[0]);
+            h.update(m.as_bytes());
+        }
+    }
+    OwnersFingerprint(*h.finalize().as_bytes())
+}
+
+/// Owner labels for a list of paths: `label_of[i]` indexes `labels`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnerLabels {
+    /// Distinct labels, in order of first use.
+    pub labels: Vec<String>,
+    /// One entry per input path; `None` when nobody owns it.
+    pub label_of: Vec<Option<u32>>,
+}
+
+impl OwnerLabels {
+    pub fn get(&self, i: usize) -> Option<&str> {
+        let l = (*self.label_of.get(i)?)?;
+        self.labels.get(l as usize).map(String::as_str)
+    }
+}
+
+impl Codeowners {
+    /// Labels for every path in one call, in parallel, with `[teams]`
+    /// applied on top. Output order follows `paths`; the result does not
+    /// depend on the thread count.
+    pub fn label_all<S: AsRef<str> + Sync>(&self, paths: &[S], teams: &TeamMap) -> OwnerLabels {
+        use rayon::prelude::*;
+        // Rules with the same owner list share one id, so the team mapping
+        // runs once per distinct owner list and not once per path.
+        let mut table: Vec<String> = Vec::new();
+        let mut ids: BTreeMap<String, u32> = BTreeMap::new();
+        let rule_label: Vec<Option<u32>> = self
+            .rules
+            .iter()
+            .map(|r| {
+                if r.owners.is_empty() {
+                    return None;
+                }
+                let raw = r.owners.join(" ");
+                let mapped = if teams.is_empty() {
+                    raw
+                } else {
+                    teams.apply(&raw)
+                };
+                Some(*ids.entry(mapped.clone()).or_insert_with(|| {
+                    table.push(mapped);
+                    (table.len() - 1) as u32
+                }))
+            })
+            .collect();
+        let hit: Vec<Option<usize>> = paths
+            .par_iter()
+            .map(|p| self.last_match(p.as_ref()))
+            .collect();
+        // Renumber in order of first use so the output is deterministic.
+        let mut remap: Vec<Option<u32>> = vec![None; table.len()];
+        let mut labels = Vec::new();
+        let label_of = hit
+            .into_iter()
+            .map(|h| {
+                let id = rule_label[h?]? as usize;
+                Some(*remap[id].get_or_insert_with(|| {
+                    labels.push(table[id].clone());
+                    (labels.len() - 1) as u32
+                }))
+            })
+            .collect();
+        OwnerLabels { labels, label_of }
+    }
+
+    fn last_match(&self, path: &str) -> Option<usize> {
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        if segs.is_empty() {
+            return None;
+        }
+        self.rules.iter().rposition(|r| rule_matches(r, &segs))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,11 +217,7 @@ impl Codeowners {
     /// Owners of `path` (relative, `/` separated) from the last matching
     /// rule. `None` when no rule matches or the last match names nobody.
     pub fn owner_of(&self, path: &str) -> Option<&[String]> {
-        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-        if segs.is_empty() {
-            return None;
-        }
-        let rule = self.rules.iter().rev().find(|r| rule_matches(r, &segs))?;
+        let rule = &self.rules[self.last_match(path)?];
         if rule.owners.is_empty() {
             None
         } else {
@@ -152,6 +259,18 @@ fn compile(pat: &str, owners: Vec<String>) -> Option<Rule> {
 }
 
 fn rule_matches(r: &Rule, path: &[&str]) -> bool {
+    // An anchored pattern must match the first folder name; most rules end
+    // here, which keeps a few hundred rules cheap over a million paths.
+    if r.segs[0] != "**" && !glob(r.segs[0].as_bytes(), path[0].as_bytes()) {
+        return false;
+    }
+    // Fast path: a pattern with one name, at any depth.
+    if r.segs.len() == 2 && r.segs[0] == "**" && r.segs[1] != "**" {
+        let g = r.segs[1].as_bytes();
+        let n = path.len();
+        let last_ok = !r.dir_only && glob(g, path[n - 1].as_bytes());
+        return last_ok || (r.covers_below && path[..n - 1].iter().any(|s| glob(g, s.as_bytes())));
+    }
     // Try every length of path prefix the pattern could end on.
     for end in 1..=path.len() {
         let below = end < path.len();
@@ -329,6 +448,78 @@ mod tests {
         assert_eq!(m.apply("@person-a @person-b @other"), "platform @other");
         assert_eq!(m.team_of("@PERSON-A"), Some("platform"));
         assert!(TeamMap::default().is_empty());
+    }
+
+    #[test]
+    fn label_all_matches_label_of_and_applies_teams() {
+        let co = Codeowners::parse("* @a\n/src/ @b @c\n/gen/\n");
+        let mut t = BTreeMap::new();
+        t.insert("core".to_string(), vec!["@b".to_string(), "@c".to_string()]);
+        let paths = ["x.md", "src/a.rs", "gen/z", "src/b/c.rs"];
+        let plain = co.label_all(&paths, &TeamMap::default());
+        for (i, p) in paths.iter().enumerate() {
+            assert_eq!(plain.get(i).map(str::to_string), co.label_of(p));
+        }
+        let teamed = co.label_all(&paths, &TeamMap::new(&t));
+        assert_eq!(teamed.get(1), Some("core"));
+        assert_eq!(teamed.get(3), Some("core"));
+        assert_eq!(teamed.get(2), None);
+        assert_eq!(teamed.labels, ["@a", "core"]);
+    }
+
+    #[test]
+    fn fingerprint_changes_with_either_input() {
+        let d = tempfile::tempdir().unwrap();
+        let none = BTreeMap::new();
+        let f0 = owners_fingerprint(d.path(), &none);
+        std::fs::write(d.path().join("CODEOWNERS"), "* @a\n").unwrap();
+        let f1 = owners_fingerprint(d.path(), &none);
+        assert_ne!(f0, f1);
+        assert_eq!(f1, owners_fingerprint(d.path(), &none));
+        std::fs::write(d.path().join("CODEOWNERS"), "* @b\n").unwrap();
+        assert_ne!(f1, owners_fingerprint(d.path(), &none));
+        let mut t = BTreeMap::new();
+        t.insert("x".to_string(), vec!["@a".to_string()]);
+        assert_ne!(
+            owners_fingerprint(d.path(), &none),
+            owners_fingerprint(d.path(), &t)
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn time_one_million_paths() {
+        use std::fmt::Write as _;
+        let mut text = String::from("* @org/default\n");
+        for i in 0..300 {
+            let _ = match i % 4 {
+                0 => writeln!(text, "/d{}/m{}/ @org/t{}", i % 50, i % 13, i % 17),
+                1 => writeln!(text, "*.ext{} @org/t{}", i % 9, i % 17),
+                2 => writeln!(text, "/d{}/**/gen{}.rs @org/t{}", i % 50, i % 7, i % 17),
+                _ => writeln!(
+                    text,
+                    "m{}/ @org/t{} author.a@example.invalid",
+                    i % 13,
+                    i % 17
+                ),
+            };
+        }
+        let co = Codeowners::parse(&text);
+        let paths: Vec<String> = (0..1_000_000u32)
+            .map(|i| format!("d{}/m{}/s{}/f{}.ext{}", i % 50, i % 13, i % 101, i, i % 9))
+            .collect();
+        let t = std::time::Instant::now();
+        let out = co.label_all(&paths, &TeamMap::default());
+        let ms = t.elapsed().as_millis();
+        let owned = out.label_of.iter().flatten().count();
+        eprintln!(
+            "label_all: {} rules, {} paths, {} owned, {} labels, {ms} ms, {} threads",
+            co.len(),
+            paths.len(),
+            owned,
+            out.labels.len(),
+            rayon::current_num_threads()
+        );
     }
 
     #[test]
