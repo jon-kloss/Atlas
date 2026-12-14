@@ -10,7 +10,8 @@
 //! language resolvers' states built from it are kept between updates
 //! (story #410, [`crate::links_kept`]) while every file an update wrote
 //! reads the same to them once line numbers are ranked (a save inside a
-//! body). A file whose symbols, imports or flags changed, with the file
+//! body). A file whose symbols, imports or flags changed (only the flags
+//! links read, [`crate::links::link_flags`]), with the file
 //! list, paths, languages and units as they were, is patched into them
 //! (story #416, [`LinkUpdateStats::patched`]): the table per file, each
 //! language's state in place where it can ([`atlas_resolve::core::LangState::update`])
@@ -33,7 +34,7 @@
 //!   file whose imports changed count too;
 //! - **referrers by edge**: files with an edge into a touched file, or into
 //!   one of its symbols, when the file's imports, `Inherit` references, path,
-//!   language, unit or flags changed, or it is gone; and files with an edge
+//!   language, unit or link flags changed, or it is gone; and files with an edge
 //!   into a symbol that is gone (the store's `edge_dst` index);
 //! - **referrers by path**: for a file added, removed or moved, and for a
 //!   module symbol gained or lost, files whose imports name one of its path
@@ -93,8 +94,8 @@ use crate::cache::{StoreCache, flush, now_secs};
 use crate::cold::WORKER_STACK;
 use crate::links::{
     FileRow, Held, Reader, Units, has_dangling_rows, has_refs, is_manifest_name, kept_for_prepare,
-    load_rows, manifest_rank, owners, prepare_binding, read_manifests, ref_names, rows_of,
-    stored_rows, symbols_from_parse, symbols_from_rows,
+    link_flags, load_rows, manifest_rank, owners, prepare_binding, read_manifests, ref_names,
+    rows_of, stored_rows, symbols_from_parse, symbols_from_rows,
 };
 use crate::links_kept::{Kept, repo_of, repo_of_refs, same_for_prepare};
 
@@ -1020,7 +1021,8 @@ impl LinkState {
                             }
                         }
                     } else if self.kept.is_some()
-                        && (of.flags != file.flags || !same_for_prepare(oh, &held))
+                        && (link_flags(of.flags) != link_flags(file.flags)
+                            || !same_for_prepare(oh, &held))
                     {
                         // Patched in before the next resolve; the kept
                         // state holds the inputs of its last build or
@@ -1055,7 +1057,7 @@ impl LinkState {
                     let signature_moved = of.path != file.path
                         || of.lang != file.lang
                         || of.unit != file.unit
-                        || of.flags != file.flags
+                        || link_flags(of.flags) != link_flags(file.flags)
                         || oh.resolve != held.resolve;
                     let (sig_a, sig_b) = (import_sig(&oh.refs), import_sig(&held.refs));
                     if sig_a.2 != sig_b.2 {

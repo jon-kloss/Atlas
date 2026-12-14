@@ -79,6 +79,16 @@ pub(crate) const UNPARSED: NodeFlags = NodeFlags(
         | NodeFlags::SYMLINK.0,
 );
 
+/// The file flags links depend on: whether the parse stage read the file
+/// ([`UNPARSED`], which [`has_refs`] reads). No language resolver reads a
+/// file's flags ([`atlas_resolve::core::FileInput::flags`] is carried, not
+/// looked at), so a change of any other flag (`PARSE_ERRORS` after a save
+/// with a syntax error, say) changes no link: an update keeps the resolver
+/// state and re-resolves the file alone (story #438).
+pub(crate) fn link_flags(f: NodeFlags) -> u32 {
+    f.bits() & UNPARSED.bits()
+}
+
 /// How to run the resolve stage.
 pub struct LinkOptions {
     /// Workers; 0 means the core count minus one (SDD 18.6).
