@@ -72,6 +72,7 @@ pub mod frame;
 pub mod lens;
 pub mod links;
 pub mod overview;
+pub mod search;
 
 use std::fmt;
 

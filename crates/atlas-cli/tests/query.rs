@@ -268,3 +268,42 @@ fn index_prints_the_measure_line_and_json() {
         .unwrap();
     assert!(String::from_utf8_lossy(&text.stdout).contains("measure:     1 cycles"));
 }
+
+#[test]
+fn depth_zero_is_a_usage_error() {
+    let e = env();
+    index(&e, true);
+    let repo = e.repo.to_str().unwrap();
+    let out = query(&e, &["blast-radius", "src/a.rs", "--depth", "0", repo]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("at least 1"));
+}
+
+#[test]
+fn symbol_messages_say_what_to_type() {
+    let e = env();
+    index(&e, true);
+    let repo = e.repo.to_str().unwrap();
+    let out = query(&e, &["blast-radius", "src/a.rs#nosuch", repo]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("no symbol named nosuch"), "{err}");
+    assert!(
+        err.contains("alpha") && err.contains("src/a.rs#<one of them>"),
+        "{err}"
+    );
+    // Two functions of one name in one file.
+    fs::write(
+        e.repo.join("src/dup.rs"),
+        "#[cfg(unix)]\npub fn same() {}\n#[cfg(not(unix))]\npub fn same() {}\n",
+    )
+    .unwrap();
+    index(&e, true);
+    let out = query(&e, &["blast-radius", "src/dup.rs#same", repo]);
+    assert!(out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("2 symbols are named same"), "{err}");
+    assert!(err.contains("(lines 2, 4)"), "{err}");
+    assert!(err.contains("the answer is for the whole file"), "{err}");
+}

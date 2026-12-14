@@ -19,7 +19,10 @@
 //! back; #108), 2 to switch between the 3D and the flat 2D map (#115), H to
 //! light a highlight set (the files of every seventh module and every 50th
 //! file keep their lens colour, the rest dim; Structure lens first when no
-//! lens is shown; #348) and H again to clear it, Esc
+//! lens is shown; #348) and H again to clear it, C to cycle the seeded
+//! highways (#437: off, then highways at rest, then with direction pulses,
+//! which are static arrows with `--reduced-motion`; district highways at
+//! Systems level, module highways closer in), Esc
 //! to quit. The city is built by the scene
 //! worker and drawn through [`MapRenderer`]; a lens switch is a worker
 //! message whose diffs the map applies between frames (#106).
@@ -47,7 +50,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atlas_render::synthetic::{synthetic_floors, synthetic_scene};
+use atlas_render::synthetic::{synthetic_floors, synthetic_ribbons, synthetic_scene};
 use atlas_render::viewer::{USAGE, ViewerArgs, ZoomLimits, parse_args};
 use atlas_render::{
     FrameCap, FramePacer, FrameSkip, FrameStats, GovernorEvent, LowPower, LowPowerParts,
@@ -113,6 +116,12 @@ struct State {
     /// the gap to the next frame is a frame interval. Otherwise input
     /// decides when the next frame comes.
     continuous: bool,
+    /// Seeded highways (#437): 0 off, 1 at rest, 2 with pulses.
+    ribbon_mode: u8,
+    /// The highways of each grain, built on the first C.
+    ribbon_sets: Option<[atlas_scene::ribbons::RibbonSet; 2]>,
+    /// The grain drawn, 0 districts or 1 modules.
+    ribbon_grain: Option<usize>,
 }
 
 impl State {
@@ -199,6 +208,7 @@ impl State {
                 }
                 "t" | "T" => self.toggle_theme(),
                 "h" | "H" => self.toggle_highlight(),
+                "c" | "C" => self.cycle_ribbons(),
                 "m" | "M" => {
                     // Cycle the quality asked for (#113, #114): the four
                     // rungs of the governor's ladder, MSAA only, low.
@@ -234,6 +244,51 @@ impl State {
             self.send(SceneMsg::Lens(lens));
         }
         println!("theme: {}", theme.id.name());
+    }
+
+    /// Cycles the seeded highways (#437): off, at rest, with pulses.
+    fn cycle_ribbons(&mut self) {
+        use atlas_scene::ribbons::Grain;
+        self.ribbon_mode = (self.ribbon_mode + 1) % 3;
+        if self.ribbon_sets.is_none() {
+            let clock = Instant::now();
+            let city = &self.source.city;
+            self.ribbon_sets = Some([
+                synthetic_ribbons(city, 7, Grain::District),
+                synthetic_ribbons(city, 7, Grain::Module),
+            ]);
+            println!(
+                "ribbons: built in {:.0} ms",
+                clock.elapsed().as_secs_f64() * 1e3
+            );
+        }
+        self.ribbon_grain = None;
+        self.sync_ribbons();
+        self.map.set_ribbon_pulses(self.ribbon_mode == 2);
+        println!(
+            "ribbons: {}",
+            ["off", "highways", "highways with pulses"][usize::from(self.ribbon_mode)]
+        );
+    }
+
+    /// Draws the highways of the grain the zoom level asks for.
+    fn sync_ribbons(&mut self) {
+        let grain = match (self.ribbon_mode, self.map.zoom_level()) {
+            (0, _) => None,
+            (_, Some(ZoomLevel::Systems) | None) => Some(0),
+            _ => Some(1),
+        };
+        if grain == self.ribbon_grain {
+            return;
+        }
+        self.ribbon_grain = grain;
+        match (grain, &self.ribbon_sets) {
+            (Some(g), Some(sets)) => {
+                let ribbons = sets[g].ribbons.clone();
+                self.map.set_ribbons(&ribbons);
+            }
+            _ => self.map.set_ribbons(&[]),
+        }
     }
 
     /// Lights a highlight set, or clears it (#348). A highlight needs a
@@ -331,6 +386,7 @@ impl State {
         self.wake_at = None;
         self.mode
             .update(&mut self.camera, self.map.animations(), now);
+        self.sync_ribbons();
         let select_ms = self.map.prepare_at(&self.camera, now);
         self.window.pre_present_notify();
         let map_stats = self.map.draw(&self.camera, now);
@@ -346,7 +402,7 @@ impl State {
                     self.last_title = Instant::now();
                     self.window.set_title(&format!(
                         "Atlas viewer: {}, {} instances, {} draw calls, {} plates, {} fading, \
-                         select {:.2} ms, {} labels {:.2} ms, quality {}{}{}",
+                         select {:.2} ms, {} labels {:.2} ms, {} ribbons, quality {} {}{}{}",
                         self.last_zoom.map_or("no scene", ZoomLevel::name),
                         stats.instances,
                         stats.draw_calls,
@@ -355,7 +411,9 @@ impl State {
                         select_ms,
                         self.map.labels().len(),
                         self.map.label_stats().elapsed_us as f64 / 1000.0,
+                        stats.ribbons,
                         self.map.renderer().quality_level().name(),
+                        self.map.renderer().governor().ribbon_detail().name(),
                         if map_stats.selection.capped {
                             ", capped"
                         } else {
@@ -447,6 +505,11 @@ impl State {
         match r.note_frame(now, frame_ms) {
             Some(GovernorEvent::StepDown(l) | GovernorEvent::StepUp(l)) => {
                 println!("governor: quality {} ({:?})", l.name(), r.quality());
+                self.dirty = true;
+                self.window.request_redraw();
+            }
+            Some(GovernorEvent::Ribbons(d)) => {
+                println!("governor: {}", d.name());
                 self.dirty = true;
                 self.window.request_redraw();
             }
@@ -570,6 +633,9 @@ impl ApplicationHandler for App {
             wake_at: None,
             last_frame_ms: None,
             continuous: false,
+            ribbon_mode: 0,
+            ribbon_sets: None,
+            ribbon_grain: None,
         };
         state.fit();
         state.sync_low_power();

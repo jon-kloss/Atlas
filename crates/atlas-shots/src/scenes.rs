@@ -7,7 +7,9 @@
 use std::sync::Arc;
 
 use atlas_layout::{Bucket, Container, Rect};
-use atlas_render::synthetic::{LEAF_CELLS, SyntheticScene, synthetic_floors, synthetic_source};
+use atlas_render::synthetic::{
+    LEAF_CELLS, SyntheticScene, synthetic_floors, synthetic_ribbon_table, synthetic_source,
+};
 use atlas_render::{
     MapCamera, MapFrameStats, MapRenderer, ModeSwitch, PhysicalSize, PickResult, QualityLevel,
     RenderError, RenderQuality, RenderTarget, Renderer, RendererOptions, ThemeId,
@@ -131,6 +133,9 @@ pub enum View {
     /// Close to one tall tower near the middle of the city: the Symbols
     /// zoom level, where facades show floors (#107).
     Building,
+    /// Over the same tower from further out, so its module's highways show
+    /// leaving it (#437).
+    Focus,
     /// Frame `n` of the scripted fly-over of 3,600 frames
     /// ([`atlas_scene::camera_path`], #117), 3D.
     Path(u32),
@@ -157,6 +162,23 @@ pub enum Moment {
     /// module and every 40th file keep their lens colour, the rest dim;
     /// district labels carry the counts.
     LitSet,
+    /// Settled, then with motion on the frame kept at `ms` on the clock, so
+    /// ribbon pulses stand at a fixed place (#437).
+    Pulses { ms: f64 },
+}
+
+/// The ribbons a scene draws (#437), from the seeded synthetic links
+/// ([`atlas_render::synthetic::synthetic_ribbon_table`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ribbons {
+    None,
+    /// The highways of the zoom level's grain at rest: districts at
+    /// Systems, modules closer in. Possible edges counted, so solid,
+    /// thinner, dashed and dotted highways show side by side.
+    Highways,
+    /// The focused tower selected and its module's highways with direction
+    /// pulses (static arrows with reduced motion).
+    Focus,
 }
 
 /// One named, fixed picture of the map.
@@ -174,14 +196,16 @@ pub struct Scene {
     pub labels: bool,
     /// What is shown and when.
     pub moment: Moment,
+    /// Ribbons drawn (#437).
+    pub ribbons: Ribbons,
     /// Quality rung drawn at (#114): `Full` is the suite's own quality.
     pub rung: QualityLevel,
     /// Sanity check: at least this share of the frame is not bare ground.
     pub min_cover: f64,
 }
 
-/// Every scene, in gallery order. At most 28 (#203, #117); each reference
-/// is a committed PNG.
+/// Every scene, in gallery order. At most 32 (#203, #117, #437); each
+/// reference is a committed PNG.
 pub const SCENES: &[Scene] = &[
     Scene {
         name: "night-whole",
@@ -192,6 +216,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Whole,
         labels: true,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.15,
     },
@@ -204,6 +229,7 @@ pub const SCENES: &[Scene] = &[
         view: View::District,
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.3,
     },
@@ -216,6 +242,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Street,
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.3,
     },
@@ -228,6 +255,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Building,
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.2,
     },
@@ -240,6 +268,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Flat,
         labels: true,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.15,
     },
@@ -252,6 +281,7 @@ pub const SCENES: &[Scene] = &[
         view: View::District,
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.3,
     },
@@ -264,6 +294,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Street,
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.3,
     },
@@ -276,6 +307,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Building,
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.2,
     },
@@ -288,6 +320,7 @@ pub const SCENES: &[Scene] = &[
         view: View::District,
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.3,
     },
@@ -300,6 +333,7 @@ pub const SCENES: &[Scene] = &[
         view: View::District,
         labels: true,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.3,
     },
@@ -348,6 +382,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Whole,
         labels: true,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.02,
     },
@@ -360,6 +395,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Whole,
         labels: true,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.15,
     },
@@ -372,6 +408,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Path(0),
         labels: true,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.15,
     },
@@ -384,6 +421,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Path(600),
         labels: true,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.15,
     },
@@ -396,6 +434,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Path(1200),
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.2,
     },
@@ -408,6 +447,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Path(1800),
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.2,
     },
@@ -420,6 +460,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Path(2400),
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.15,
     },
@@ -432,6 +473,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Path(3000),
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.15,
     },
@@ -447,6 +489,7 @@ pub const SCENES: &[Scene] = &[
             from: View::Street,
             ms: 40.0,
         },
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.2,
     },
@@ -462,6 +505,7 @@ pub const SCENES: &[Scene] = &[
             from: View::Street,
             ms: 120.0,
         },
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.2,
     },
@@ -474,6 +518,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Whole,
         labels: false,
         moment: Moment::ModeSwitch { ms: 150.0 },
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.15,
     },
@@ -486,6 +531,7 @@ pub const SCENES: &[Scene] = &[
         view: View::District,
         labels: false,
         moment: Moment::LensSwitch { ms: 200.0 },
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.3,
     },
@@ -498,6 +544,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Building,
         labels: false,
         moment: Moment::Highlight,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.2,
     },
@@ -510,6 +557,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Building,
         labels: false,
         moment: Moment::Highlight,
+        ribbons: Ribbons::None,
         rung: QualityLevel::NoBloom,
         min_cover: 0.2,
     },
@@ -522,6 +570,7 @@ pub const SCENES: &[Scene] = &[
         view: View::Whole,
         labels: true,
         moment: Moment::LitSet,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.15,
     },
@@ -534,6 +583,7 @@ pub const SCENES: &[Scene] = &[
         view: View::District,
         labels: false,
         moment: Moment::LitSet,
+        ribbons: Ribbons::None,
         rung: QualityLevel::Full,
         min_cover: 0.3,
     },
@@ -546,8 +596,61 @@ pub const SCENES: &[Scene] = &[
         view: View::District,
         labels: false,
         moment: Moment::Settled,
+        ribbons: Ribbons::None,
         rung: QualityLevel::NoAa,
         min_cover: 0.3,
+    },
+    Scene {
+        name: "night-highways",
+        title: "Demo city, whole, Night, district highways: solid, thinner, dashed, dotted",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Whole,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::Highways,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
+    },
+    Scene {
+        name: "blueprint-highways-2d",
+        title: "Demo city, whole, the flat 2D map, Blueprint, highways over the plates",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: None,
+        view: View::Flat,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::Highways,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
+    },
+    Scene {
+        name: "night-ribbons-focus",
+        title: "Demo city, a focused tower's module highways with direction pulses, Night",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Focus,
+        labels: false,
+        moment: Moment::Pulses { ms: 400.0 },
+        ribbons: Ribbons::Focus,
+        rung: QualityLevel::Full,
+        min_cover: 0.2,
+    },
+    Scene {
+        name: "night-ribbons-still",
+        title: "The same focus with reduced motion: static arrows, Night",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: None,
+        view: View::Focus,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::Focus,
+        rung: QualityLevel::Full,
+        min_cover: 0.2,
     },
 ];
 
@@ -601,6 +704,8 @@ const DIST_WHOLE: f64 = 0.8;
 const DIST_STREET: f64 = 40.0;
 /// Camera distance over the tower's plot side in the Building view.
 const DIST_BUILDING: f64 = 1.2;
+/// Camera distance over the city's larger side in the Focus view.
+const DIST_FOCUS: f64 = 0.6;
 
 /// The widest tower within 60 cells of `near`, the lower of equals but at
 /// least 4 cells tall: its ground centre, plot side in cells and file index.
@@ -703,6 +808,13 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
             c.heading = 0.6;
             c.tilt = 1.1;
         }
+        View::Focus => {
+            let (centre, _, _) = tower_near(source, building_search_point(source));
+            c.target = centre;
+            c.distance = w.max(h) * DIST_FOCUS;
+            c.heading = 0.6;
+            c.tilt = 0.75;
+        }
     }
     c
 }
@@ -777,6 +889,46 @@ fn lit_set(source: &SceneSource) -> atlas_scene::HighlightSet {
     )
 }
 
+/// Seed of the synthetic links the ribbon scenes draw.
+const RIBBON_SEED: u64 = 7;
+
+/// The ribbons `kind` asks for over `source`'s city at `level`: the
+/// highways of its grain, or the focused tower's module highways.
+fn scene_ribbons(
+    source: &SceneSource,
+    kind: Ribbons,
+    level: Option<ZoomLevel>,
+) -> Vec<atlas_scene::ribbons::Ribbon> {
+    use atlas_scene::ribbons::{ContainerLevel, ContainerRef, Grain, ViewParams};
+    let city = &source.city;
+    let params = |grain, cap| ViewParams {
+        grain,
+        include_possible: true,
+        cap,
+        ..ViewParams::default()
+    };
+    match kind {
+        Ribbons::None => Vec::new(),
+        Ribbons::Highways => {
+            let grain = level.and_then(Grain::for_level).unwrap_or(Grain::District);
+            synthetic_ribbon_table(city, RIBBON_SEED)
+                .view(city, &params(grain, atlas_scene::ribbons::MAX_RIBBONS))
+                .ribbons
+        }
+        Ribbons::Focus => {
+            let file = tower_near(source, building_search_point(source)).2;
+            let m = ContainerRef::new(ContainerLevel::Module, city.buildings[file].module);
+            synthetic_ribbon_table(city, RIBBON_SEED)
+                .view(city, &params(Grain::Module, usize::MAX))
+                .ribbons
+                .into_iter()
+                .filter(|r| r.from == m || r.to == m)
+                .take(atlas_scene::ribbons::MAX_RIBBONS)
+                .collect()
+        }
+    }
+}
+
 /// Where the Building view and the highlight look for their tower.
 fn building_search_point(source: &SceneSource) -> DVec2 {
     let (w, h) = (
@@ -833,9 +985,25 @@ fn draw_scene(
     };
     // Where time stands after the settling frames.
     const T0: f64 = (WARM_FRAMES as f64 + 1.0) * FRAME_STEP_MS;
+    if scene.ribbons != Ribbons::None {
+        // The grain follows the zoom level the view settles at: one frame
+        // finds it, at the time the first settling frame draws anyway.
+        if scene.view == View::Flat {
+            let tilt = cam.tilt;
+            ModeSwitch::start_in_2d(&mut cam, map.animations_mut(), tilt);
+        }
+        frame(map, &cam, 0.0)?;
+        let ribbons = scene_ribbons(source, scene.ribbons, map.zoom_level());
+        map.set_ribbons(&ribbons);
+        if scene.ribbons == Ribbons::Focus {
+            map.set_ribbon_pulses(true);
+            let near = building_search_point(source);
+            map.set_selection(Some(tower_pick(source, near)));
+        }
+    }
     let stats = match scene.moment {
         Moment::Settled => {
-            if scene.view == View::Flat {
+            if scene.view == View::Flat && scene.ribbons == Ribbons::None {
                 let tilt = cam.tilt;
                 ModeSwitch::start_in_2d(&mut cam, map.animations_mut(), tilt);
             }
@@ -872,6 +1040,10 @@ fn draw_scene(
             let near = building_search_point(source);
             map.set_selection(Some(tower_pick(source, near)));
             frame(map, &cam, T0)?
+        }
+        Moment::Pulses { ms } => {
+            settle(map, &cam, &mut frame)?;
+            frame(map, &cam, T0 + ms)?
         }
         Moment::LitSet => {
             let set = lit_set(source);
@@ -992,7 +1164,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_file_safe() {
-        assert!(!SCENES.is_empty() && SCENES.len() <= 30, "30 at most");
+        assert!(!SCENES.is_empty() && SCENES.len() <= 36, "36 at most");
         for (i, s) in SCENES.iter().enumerate() {
             assert!(
                 s.name
@@ -1021,6 +1193,7 @@ mod tests {
             View::District,
             View::Street,
             View::Building,
+            View::Focus,
         ] {
             assert!(SCENES.iter().any(|s| s.view == v), "{v:?}");
         }
@@ -1041,6 +1214,7 @@ mod tests {
         assert!(any(|s| matches!(s.moment, Moment::LensSwitch { .. })));
         assert!(any(|s| s.moment == Moment::Highlight));
         assert!(any(|s| s.moment == Moment::LitSet));
+        assert!(any(|s| matches!(s.moment, Moment::Pulses { .. })));
         assert!(any(|s| s.rung == QualityLevel::NoBloom));
         assert!(any(|s| s.rung == QualityLevel::NoAa));
         assert!(
@@ -1050,6 +1224,25 @@ mod tests {
                 .count()
                 >= 6
         );
+    }
+
+    /// #437: highways at the whole-city view in both themes, in 2D, and a
+    /// focus with moving pulses and with static arrows.
+    #[test]
+    fn ribbon_scenes_are_covered() {
+        let any = |f: &dyn Fn(&Scene) -> bool| SCENES.iter().any(f);
+        for t in ThemeId::ALL {
+            assert!(any(&|s| s.ribbons == Ribbons::Highways
+                && s.theme == t
+                && matches!(s.view, View::Whole | View::Flat)));
+        }
+        assert!(any(&|s| s.ribbons != Ribbons::None && s.view == View::Flat));
+        assert!(any(
+            &|s| s.ribbons == Ribbons::Focus && matches!(s.moment, Moment::Pulses { .. })
+        ));
+        assert!(any(
+            &|s| s.ribbons == Ribbons::Focus && s.moment == Moment::Settled
+        ));
     }
 
     #[test]

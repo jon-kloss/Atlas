@@ -9,7 +9,7 @@
 use atlas_render::{AntiAliasing, Bloom, RenderQuality, ThemeId};
 
 /// Every name `--features` accepts in a list, in the order reports print them.
-pub const FEATURE_NAMES: [&str; 11] = [
+pub const FEATURE_NAMES: [&str; 12] = [
     "shapes",
     "floors",
     "labels",
@@ -21,6 +21,7 @@ pub const FEATURE_NAMES: [&str; 11] = [
     "fades",
     "pick",
     "2d",
+    "ribbons",
 ];
 
 /// What the M1 workload has on.
@@ -45,6 +46,9 @@ pub struct FeatureSet {
     pub pick: bool,
     /// A second measured pass over the path in the 2D map (#115).
     pub two_d: bool,
+    /// 150 seeded highways drawn every frame with moving pulses (#437): the
+    /// most a frame holds, at the cost of the ribbon pass's worst case.
+    pub ribbons: bool,
     /// The theme the run draws in.
     pub theme: ThemeId,
 }
@@ -61,6 +65,7 @@ impl FeatureSet {
         fades: true,
         pick: true,
         two_d: true,
+        ribbons: true,
         theme: ThemeId::Night,
     };
 
@@ -76,6 +81,7 @@ impl FeatureSet {
         fades: false,
         pick: false,
         two_d: false,
+        ribbons: false,
         theme: ThemeId::Night,
     };
 
@@ -105,6 +111,7 @@ impl FeatureSet {
                 "fades" => set.fades = true,
                 "pick" => set.pick = true,
                 "2d" => set.two_d = true,
+                "ribbons" => set.ribbons = true,
                 "" => {
                     return Err(format!(
                         "invalid --features {s:?}: an empty name; use all, m0 or a comma list of {}",
@@ -171,6 +178,7 @@ impl FeatureSet {
             self.fades,
             self.pick,
             self.two_d,
+            self.ribbons,
         ];
         let on: Vec<&str> = FEATURE_NAMES
             .iter()
@@ -230,6 +238,7 @@ impl FeatureSet {
         push("no-bloom", self.bloom, |s| s.bloom = false);
         push("no-fades", self.fades, |s| s.fades = false);
         push("no-pick", self.pick, |s| s.pick = false);
+        push("no-ribbons", self.ribbons, |s| s.ribbons = false);
         out
     }
 
@@ -276,6 +285,7 @@ impl FeatureSet {
             || self.labels != other.labels
             || self.fades != other.fades
             || self.pick != other.pick
+            || self.ribbons != other.ribbons
             || self.theme != other.theme
     }
 }
@@ -298,7 +308,7 @@ mod tests {
     fn a_list_turns_on_exactly_what_it_names() {
         let s = FeatureSet::parse("shapes, labels,hdr,bloom").unwrap();
         assert!(s.shapes && s.labels && s.hdr && s.bloom);
-        assert!(!s.floors && !s.msaa && !s.fades && !s.pick && !s.two_d);
+        assert!(!s.floors && !s.msaa && !s.fades && !s.pick && !s.two_d && !s.ribbons);
         assert_eq!(s.theme, ThemeId::Night);
         assert_eq!(s.name(), "shapes,labels,hdr,bloom");
         assert_eq!(s.file_variant().as_deref(), Some("shapes-labels-hdr-bloom"));
@@ -308,6 +318,9 @@ mod tests {
         let longer =
             FeatureSet::parse("shapes,floors,labels,hdr,msaa,bloom,fades,pick,2d").unwrap();
         assert_ne!(longer.file_variant(), long.file_variant(), "no shared file");
+        let r = FeatureSet::parse("shapes,ribbons").unwrap();
+        assert!(r.ribbons && r.shapes && !r.pick);
+        assert_eq!(r.name(), "shapes,ribbons");
         let bp = FeatureSet::parse("theme-blueprint,2d").unwrap();
         assert_eq!(bp.theme, ThemeId::Blueprint);
         assert!(bp.two_d);
@@ -373,6 +386,7 @@ mod tests {
                 "no-bloom",
                 "no-fades",
                 "no-pick",
+                "no-ribbons",
                 "blueprint",
                 "m0"
             ]
@@ -388,6 +402,7 @@ mod tests {
                 s.bloom != FeatureSet::ALL.bloom,
                 s.fades != FeatureSet::ALL.fades,
                 s.pick != FeatureSet::ALL.pick,
+                s.ribbons != FeatureSet::ALL.ribbons,
                 s.theme != FeatureSet::ALL.theme,
             ]
             .into_iter()
