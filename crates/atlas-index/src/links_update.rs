@@ -1363,6 +1363,15 @@ impl LinkState {
     /// changed for a patch), patch in the files changed since (story #416),
     /// or keep them.
     fn ensure_kept(&mut self, stats: &mut LinkUpdateStats) -> Result<()> {
+        let r = self.ensure_kept_inner(stats);
+        // A patch that failed part-way leaves no state to trust.
+        if r.is_err() {
+            self.drop_kept();
+        }
+        r
+    }
+
+    fn ensure_kept_inner(&mut self, stats: &mut LinkUpdateStats) -> Result<()> {
         let reshaped = self
             .reshape
             .as_ref()
@@ -1397,7 +1406,7 @@ impl LinkState {
                     rs.removed.iter().map(|(f, h)| (f, &**h)).collect();
                 gone_rows.sort_by(|a, b| a.0.path.cmp(&b.0.path));
                 let mut g = gone_rows.into_iter().peekable();
-                let n_old = self.files.len() - rs.added.len() + rs.removed.len();
+                let n_old = (self.files.len() + rs.removed.len()).saturating_sub(rs.added.len());
                 let mut old_files: Vec<&FileRow> = Vec::with_capacity(n_old);
                 let mut old_held: Vec<&Held> = Vec::with_capacity(n_old);
                 let mut old_to_new: Vec<Option<FileIdx>> = Vec::with_capacity(n_old);
