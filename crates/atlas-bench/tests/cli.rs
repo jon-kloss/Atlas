@@ -609,7 +609,8 @@ fn stderr(o: &std::process::Output) -> String {
 }
 
 #[test]
-fn accuracy_on_a_store_with_no_edges_reports_recall_zero() {
+fn accuracy_without_a_store_indexes_with_links() {
+    // Bug #407: the temporary index had no resolve stage, so every recall was 0.
     let out = tempfile::tempdir().unwrap();
     let repo = scip_fixture("rust");
     let o = accuracy(
@@ -623,24 +624,21 @@ fn accuracy_on_a_store_with_no_edges_reports_recall_zero() {
     let r: Report = serde_json::from_str(&text).unwrap();
     assert_eq!(r.suite, "accuracy");
     let get = |id: &str| r.measurements.iter().find(|m| m.id == id);
-    for kind in ["imports", "calls"] {
-        let recall = get(&format!("rust.{kind}.recall_resolved")).unwrap();
-        assert_eq!(recall.value, 0.0);
-        assert!(recall.budget.is_some());
-        assert!(get(&format!("rust.{kind}.precision_resolved")).is_none());
-        assert_eq!(
-            r.params["scores"][format!("rust.{kind}")]["levels"]["resolved"]["precision"],
-            "no edges"
-        );
-        assert!(get(&format!("rust.{kind}.truth_not_comparable")).is_some());
+    for (id, want) in [
+        ("rust.imports.recall_resolved", 1.0),
+        ("rust.imports.precision_resolved", 1.0),
+        ("rust.calls.recall_resolved", 0.5),
+        ("rust.calls.precision_resolved", 1.0),
+    ] {
+        assert_eq!(get(id).unwrap().value, want, "{id}");
     }
+    assert!(!r.notes.iter().any(|n| n.starts_with("no edges in store")));
     assert_eq!(get("rust.mapping.callable_rate").unwrap().value, 1.0);
     assert_eq!(
         get("rust.mapping.documents_matched_rate").unwrap().value,
         1.0
     );
     assert_eq!(get("index.name_check_rate").unwrap().value, 1.0);
-    assert!(r.notes.iter().any(|n| n.starts_with("no edges in store")));
     assert!(String::from_utf8_lossy(&o.stdout).contains("3 of 3 documents match a file"));
     assert_eq!(r.params["repository"], "rust");
     assert_eq!(r.params["scip_tool"], "rust-analyzer");
@@ -655,15 +653,9 @@ fn accuracy_on_a_store_with_no_edges_reports_recall_zero() {
     let fns: Vec<&str> = misses.lines().filter(|l| l.starts_with("FN ")).collect();
     assert_eq!(
         fns,
-        [
-            "FN src/lib.rs:1  src/lib.rs -> src/shape.rs",
-            "FN src/lib.rs:2  src/lib.rs -> src/util.rs",
-            "FN src/util.rs:1  src/util.rs -> src/shape.rs",
-            "FN src/util.rs:10  src/util.rs::total -> src/shape.rs::area",
-            "FN src/util.rs:15  src/util.rs::unit -> src/shape.rs::area",
-        ]
+        ["FN src/util.rs:10  src/util.rs::total -> src/shape.rs::area [possible]"]
     );
-    assert!(misses.contains("## rust calls: 0 false positives, 2 false negatives"));
+    assert!(misses.contains("## rust calls: 0 false positives, 1 false negatives"));
 }
 
 #[test]

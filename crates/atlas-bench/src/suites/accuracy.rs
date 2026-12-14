@@ -7,7 +7,7 @@
 //!
 //! The rules (ground truth, population, refusals) are in
 //! `atlas_resolve::scip`. This suite loads the inputs: the index file, the
-//! store (`--store`, or a fresh cold index of `--repo` in a temporary
+//! store (`--store`, or a fresh cold index of `--repo`, with links, in a temporary
 //! folder), the file text and each file's import lines (re-extracted with
 //! atlas-parse). Exit code 0 whenever the run completes, whatever the
 //! ratios (decision 0011); an error for an unreadable index, a root
@@ -27,7 +27,7 @@ use std::time::Instant;
 use anyhow::{Context as _, Result, anyhow, bail};
 use atlas_core::{EdgeKind, NodeKind};
 use atlas_graph::Store;
-use atlas_index::{IndexOptions, index_cold};
+use atlas_index::{IndexOptions, LinkOptions, index_cold, index_links};
 use atlas_parse::{Queries, ThreadCtx, extract_file};
 use atlas_resolve::scip::{
     self, AtlasEdge, AtlasFile, AtlasRepo, AtlasSymbol, Comparison, LEVELS, LangGroup, ScipIndex,
@@ -445,18 +445,29 @@ pub fn misses_text(c: &Comparison, n: usize, repo: &str, commit: &str) -> String
     out
 }
 
-/// A cold index of `repo` into a store in a temporary folder.
+/// A cold index of `repo` with links, into a store in a temporary folder.
 fn cold_store(repo: &Path, threads: usize) -> Result<(tempfile::TempDir, PathBuf)> {
     let dir = tempfile::tempdir().context("cannot create a temporary folder")?;
     let path = dir.path().join("index.sqlite");
     let mut store =
         Store::create(&path).map_err(|e| anyhow!("cannot create the index store: {e}"))?;
+    // The resolve stage reads references from the parse cache, so they are
+    // extracted, and the stage runs after the index like `atlas index --links`.
+    // No SCIP file is given to it: the index under test must stand alone.
     let opts = IndexOptions {
         threads,
+        refs: true,
         ..IndexOptions::new(repo)
     };
-    index_cold(&opts, &mut store, &|_| {}, &AtomicBool::new(false))
+    let cancel = AtomicBool::new(false);
+    index_cold(&opts, &mut store, &|_| {}, &cancel)
         .map_err(|e| anyhow!("cold index failed: {e}"))?;
+    let lopts = LinkOptions {
+        threads,
+        ..LinkOptions::new()
+    };
+    index_links(&lopts, &mut store, &|_| {}, &cancel)
+        .map_err(|e| anyhow!("resolve stage failed: {e}"))?;
     Ok((dir, path))
 }
 
