@@ -21,16 +21,20 @@
 //!   declaration is a symbol itself: its bindings are marked module-level
 //!   (`TOP`, no scope), as Python's are.
 //! - Fields: a class property with a type (`scene: Scene`, `#x?: Foo`) or
-//!   a `new Foo()` value, and an interface property signature with a type;
-//!   any other class property is an untyped field.
+//!   a `new Foo()` value, an interface property signature with a type, and
+//!   a property signature of an object type that is the whole value of a
+//!   type alias (`type A = { scene: Scene }`, story #419; scoped to the
+//!   alias); any other class property is an untyped field.
 //! - Return types: a function, method or signature with a return
 //!   annotation, and an arrow function or function expression that is the
 //!   value of a declarator (named after it), give a `Return` binding.
 //!   `Promise<T>` is not unwrapped.
-//! - Written types: a type name, `a.B`, `Foo<T>` (as `Foo`), and a union
-//!   of one of those with `null` or `undefined`. Arrays, other unions,
-//!   function, object, indexed access and literal types are not written
-//!   types (the binding is untyped).
+//! - Written types: a type name, `a.B`, `Foo<T>` (as `Foo`), an indexed
+//!   access type `A["x"]` or `a.A["x"]["y"]` whose keys are string
+//!   literals that are plain names (story #419: qualifier `A` or `a.A`,
+//!   name `[x]` or `[x][y]`), and a union of one of those with `null` or
+//!   `undefined`. Arrays, other unions, function, object and literal types
+//!   are not written types (the binding is untyped).
 //! - Body marks: a `Param` binding with an empty name at the start of
 //!   every function body. A function's own parameters are the bindings of
 //!   its scope before its mark; a callback's parameters, which belong to
@@ -143,7 +147,7 @@ pub(super) fn walk(
             c if is_class(c) => class(n, src, &mut out),
             "public_field_definition" | "field_definition" => field(n, up, src, &mut out),
             "property_signature" => {
-                if up.last().is_some_and(|p| p.kind() == "interface_body") {
+                if up.last().is_some_and(|p| p.kind() == "interface_body") || alias_member(up) {
                     field(n, up, src, &mut out);
                 }
             }
@@ -270,6 +274,7 @@ fn ty(t: Node<'_>, src: &[u8]) -> Option<Ty> {
             Some((text_one_line(module, src), text(name, src)))
         }
         "generic_type" => ty(t.child_by_field_name("name")?, src),
+        "lookup_type" => lookup(t, src),
         "union_type" => {
             let mut members = Vec::new();
             union_members(t, &mut members);
@@ -284,6 +289,60 @@ fn ty(t: Node<'_>, src: &[u8]) -> Option<Ty> {
         }
         _ => None,
     }
+}
+
+/// An indexed access type `A["x"]`, `ns.A<T>["x"]["y"]`: the base type's
+/// whole written path as the qualifier and the keys, each in brackets, as
+/// the name (`("A", "[x]")`, `("ns.A", "[x][y]")`). Each key must be one
+/// string literal that is a plain name; the base a written type.
+fn lookup(t: Node<'_>, src: &[u8]) -> Option<Ty> {
+    let mut keys = Vec::new();
+    let mut cur = t;
+    while cur.kind() == "lookup_type" {
+        if cur.named_child_count() != 2 {
+            return None;
+        }
+        keys.push(key(cur.named_child(1)?, src)?);
+        cur = cur.named_child(0)?;
+    }
+    let (q, name) = ty(cur, src)?;
+    if name.starts_with('[') {
+        return None;
+    }
+    let base = if q.is_empty() {
+        name
+    } else {
+        format!("{q}.{name}")
+    };
+    keys.reverse();
+    let keys: String = keys.iter().map(|k| format!("[{k}]")).collect();
+    Some((base, keys))
+}
+
+/// The plain name a literal key type `"x"` or `'x'` gives.
+fn key(k: Node<'_>, src: &[u8]) -> Option<String> {
+    if k.kind() != "literal_type" {
+        return None;
+    }
+    let s = k.named_child(0).filter(|s| s.kind() == "string")?;
+    let t = text(s, src);
+    let inner = t
+        .strip_prefix('"')
+        .and_then(|x| x.strip_suffix('"'))
+        .or_else(|| t.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))?;
+    let plain = !inner.is_empty()
+        && !inner.starts_with(|c: char| c.is_ascii_digit())
+        && inner
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '$');
+    plain.then(|| inner.to_owned())
+}
+
+/// Whether a property signature whose ancestors are `up` is a member of an
+/// object type that is the whole value of a type alias (`type A = { .. }`).
+fn alias_member(up: &[Node<'_>]) -> bool {
+    let n = up.len();
+    n >= 2 && up[n - 1].kind() == "object_type" && up[n - 2].kind() == "type_alias_declaration"
 }
 
 fn union_members<'t>(t: Node<'t>, out: &mut Vec<Node<'t>>) {
