@@ -26,7 +26,7 @@ use crate::data::{
 use crate::ids::BuildingIds;
 use crate::input::{SHAPE_COUNT, SceneInput, Shape};
 
-pub use defs::{ColourDef, DEFS, Hues, LensDef, LensId};
+pub use defs::{ColourDef, DEFS, FileMetrics, Hues, LensDef, LensId};
 
 /// The colour of one class of a class scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

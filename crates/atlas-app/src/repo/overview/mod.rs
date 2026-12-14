@@ -182,15 +182,18 @@ fn file_overview(g: &Graph, ix: Ix) -> FileOverview {
             if !def.uses_connections {
                 continue;
             }
+            let scene = crate::repo::scene_lens(lens);
             let class = match def.colour {
-                atlas_scene::ColourDef::Classes { classes, class } => classes
-                    .get(usize::from(class(g, ix)))
-                    .map(|c| c.name.to_owned()),
+                atlas_scene::ColourDef::Classes { classes, .. } => {
+                    atlas_scene::from_graph::file_class(g, ix, scene)
+                        .and_then(|k| classes.get(usize::from(k)))
+                        .map(|c| c.name.to_owned())
+                }
                 _ => None,
             };
             lens_values.push(LensValue {
                 lens,
-                value: f64::from((def.height)(g, ix)),
+                value: f64::from(atlas_scene::from_graph::file_value(g, ix, scene)),
                 class,
             });
         }

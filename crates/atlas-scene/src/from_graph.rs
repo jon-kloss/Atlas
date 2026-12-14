@@ -25,7 +25,7 @@ use atlas_layout::{City, Layout};
 
 use crate::floors::{FloorTable, SymbolIn, TableDiff};
 use crate::input::{BuildingFlags, FileIn, Shape};
-use crate::lens::{ColourDef, Hues, LensId};
+use crate::lens::{ColourDef, FileMetrics, Hues, LensId};
 use crate::worker::{LensColour, LensInput, SceneSource};
 
 /// Lines over which a file is "very large" (SDD 21).
@@ -184,8 +184,12 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
 #[must_use]
 pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> LensInput {
     let def = lens.def();
-    let each = |f: fn(&Graph, Ix) -> f32| -> Arc<[f32]> {
-        input.graph_ix.iter().map(|&ix| f(graph, ix)).collect()
+    let each = |f: crate::lens::defs::ValueFn| -> Arc<[f32]> {
+        input
+            .graph_ix
+            .iter()
+            .map(|&ix| f(&GraphFile(graph, ix)))
+            .collect()
     };
     let height = each(def.height);
     let colour = match def.colour {
@@ -204,7 +208,11 @@ pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> Lens
             ..
         } => LensColour::TwoHue(each(value)),
         ColourDef::Classes { classes, class } => LensColour::Classes(
-            input.graph_ix.iter().map(|&ix| class(graph, ix)).collect(),
+            input
+                .graph_ix
+                .iter()
+                .map(|&ix| class(&GraphFile(graph, ix)))
+                .collect(),
             classes,
         ),
     };
@@ -219,7 +227,26 @@ pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> Lens
 /// list ranks by.
 #[must_use]
 pub fn file_value(graph: &Graph, ix: Ix, lens: LensId) -> f32 {
-    (lens.def().height)(graph, ix)
+    (lens.def().height)(&GraphFile(graph, ix))
+}
+
+/// The class index of the file at `ix` under a class lens; `None` for a
+/// lens that does not colour by class.
+#[must_use]
+pub fn file_class(graph: &Graph, ix: Ix, lens: LensId) -> Option<u8> {
+    match lens.def().colour {
+        ColourDef::Classes { class, .. } => Some(class(&GraphFile(graph, ix))),
+        _ => None,
+    }
+}
+
+/// One file of the graph, read by the lens table.
+pub struct GraphFile<'a>(pub &'a Graph, pub Ix);
+
+impl FileMetrics for GraphFile<'_> {
+    fn metric(&self, key: MetricKey) -> Option<f64> {
+        self.0.metric(key, self.1)
+    }
 }
 
 /// Display names, parallel to the arrays of the city (SDD 18.1, for labels).

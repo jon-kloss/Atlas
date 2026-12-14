@@ -7,8 +7,10 @@
 //!
 //! 1. Add a variant to [`LensId`] and to [`LensId::ALL`], in panel order.
 //! 2. Add its row to [`DEFS`] at the same position (a test checks the
-//!    order), with value functions over the graph: `fn(&Graph, Ix) -> f32`
-//!    for heights and ramps, `fn(&Graph, Ix) -> u8` for classes.
+//!    order), with value functions over one file's metrics:
+//!    `fn(&dyn FileMetrics) -> f32` for heights and ramps, `-> u8` for
+//!    classes. [`FileMetrics`] keeps the table free of the graph, so it
+//!    builds for WebAssembly too.
 //! 3. Add the same variant to `atlas_api::LensId` and its arm in
 //!    `atlas_app::repo::scene_lens`, regenerate the bindings
 //!    (`cargo run -p atlas-app --example export-bindings`), and name the lens
@@ -29,8 +31,6 @@
 //! - Constants and statics are never marked unused (QUESTIONS 45, #390).
 
 use atlas_core::MetricKey;
-use atlas_graph::Graph;
-use atlas_graph::memory::Ix;
 
 use super::{ClassColour, ClassDef};
 
@@ -71,6 +71,17 @@ impl LensId {
     }
 }
 
+/// The stored metrics of one file, as the lens table reads them (the
+/// desktop reads them from the graph, `crate::from_graph`).
+pub trait FileMetrics {
+    fn metric(&self, key: MetricKey) -> Option<f64>;
+}
+
+/// The value functions of a row.
+pub type ValueFn = fn(&dyn FileMetrics) -> f32;
+/// The class function of a row.
+pub type ClassFn = fn(&dyn FileMetrics) -> u8;
+
 /// How many hues a ramp runs through (SDD 9 "Colour scales").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hues {
@@ -91,12 +102,12 @@ pub enum ColourDef {
     Ramp {
         unit: &'static str,
         hues: Hues,
-        value: fn(&Graph, Ix) -> f32,
+        value: ValueFn,
     },
     /// One of a few named classes; `class` gives the index in `classes`.
     Classes {
         classes: &'static [ClassDef],
-        class: fn(&Graph, Ix) -> u8,
+        class: ClassFn,
     },
 }
 
@@ -113,7 +124,7 @@ pub struct LensDef {
     pub height_unit: &'static str,
     pub colour: ColourDef,
     /// The height value of a file (SDD 4.1 turns it into a height).
-    pub height: fn(&Graph, Ix) -> f32,
+    pub height: ValueFn,
     /// The values come from the measure stage (connections between files),
     /// so they can be missing or stale (`Snapshot.links`).
     pub uses_connections: bool,
@@ -121,49 +132,45 @@ pub struct LensDef {
     pub note: Option<&'static str>,
 }
 
-fn metric(g: &Graph, key: MetricKey, ix: Ix) -> f32 {
-    g.metric(key, ix).map_or(0.0, |v| v as f32)
+fn metric(m: &dyn FileMetrics, key: MetricKey) -> f32 {
+    m.metric(key).map_or(0.0, |v| v as f32)
 }
 
-fn lines(g: &Graph, ix: Ix) -> f32 {
-    metric(g, MetricKey::Loc, ix)
+fn lines(m: &dyn FileMetrics) -> f32 {
+    metric(m, MetricKey::Loc)
 }
 
-fn reach(g: &Graph, ix: Ix) -> f32 {
-    metric(g, MetricKey::Reach, ix)
+fn reach(m: &dyn FileMetrics) -> f32 {
+    metric(m, MetricKey::Reach)
 }
 
-fn fan_in(g: &Graph, ix: Ix) -> f32 {
-    metric(g, MetricKey::FanIn, ix)
+fn fan_in(m: &dyn FileMetrics) -> f32 {
+    metric(m, MetricKey::FanIn)
 }
 
-fn fan_out(g: &Graph, ix: Ix) -> f32 {
-    metric(g, MetricKey::FanOut, ix)
+fn fan_out(m: &dyn FileMetrics) -> f32 {
+    metric(m, MetricKey::FanOut)
 }
 
-fn cycle_size(g: &Graph, ix: Ix) -> f32 {
-    metric(g, MetricKey::CycleSize, ix)
+fn cycle_size(m: &dyn FileMetrics) -> f32 {
+    metric(m, MetricKey::CycleSize)
 }
 
-fn in_cycle(g: &Graph, ix: Ix) -> u8 {
-    u8::from(cycle_size(g, ix) > 1.0)
+fn in_cycle(m: &dyn FileMetrics) -> u8 {
+    u8::from(cycle_size(m) > 1.0)
 }
 
 /// 0 in use, 1 possibly unused, 2 unused: the stored `Unused` value.
-fn unused_class(g: &Graph, ix: Ix) -> u8 {
-    match g.metric(MetricKey::Unused, ix) {
+fn unused_class(m: &dyn FileMetrics) -> u8 {
+    match m.metric(MetricKey::Unused) {
         Some(v) if v >= 2.0 => 2,
         Some(v) if v >= 1.0 => 1,
         _ => 0,
     }
 }
 
-fn removable_lines(g: &Graph, ix: Ix) -> f32 {
-    if unused_class(g, ix) > 0 {
-        lines(g, ix)
-    } else {
-        0.0
-    }
+fn removable_lines(m: &dyn FileMetrics) -> f32 {
+    if unused_class(m) > 0 { lines(m) } else { 0.0 }
 }
 
 /// Okabe-Ito vermilion: the colour of a finding (a cycle, dead code).
@@ -292,6 +299,36 @@ mod tests {
             }
             assert!(!d.height_unit.is_empty());
         }
+    }
+
+    struct M(Vec<(MetricKey, f64)>);
+    impl FileMetrics for M {
+        fn metric(&self, key: MetricKey) -> Option<f64> {
+            self.0.iter().find(|(k, _)| *k == key).map(|x| x.1)
+        }
+    }
+
+    #[test]
+    fn value_functions_read_the_measures() {
+        let none = M(vec![(MetricKey::Loc, 30.0)]);
+        for d in &DEFS {
+            if d.uses_connections {
+                assert_eq!((d.height)(&none), 0.0, "{}", d.name);
+            }
+        }
+        let m = M(vec![
+            (MetricKey::Loc, 30.0),
+            (MetricKey::Reach, 9.0),
+            (MetricKey::CycleSize, 3.0),
+            (MetricKey::Unused, 2.0),
+        ]);
+        assert_eq!((LensId::Structure.def().height)(&m), 9.0);
+        assert_eq!((LensId::Cycles.def().height)(&m), 3.0);
+        assert_eq!((LensId::Unused.def().height)(&m), 30.0);
+        let ColourDef::Classes { class, .. } = LensId::Unused.def().colour else {
+            panic!()
+        };
+        assert_eq!((class(&m), class(&none)), (2, 0));
     }
 
     #[test]
