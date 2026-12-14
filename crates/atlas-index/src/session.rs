@@ -139,6 +139,10 @@ struct Shared {
     /// background link pass lets them go first.
     updates_waiting: std::sync::atomic::AtomicUsize,
     link_threads: Mutex<Vec<JoinHandle<()>>>,
+    /// How long the last background measure held the store to write, ms.
+    measure_lock_ms: Mutex<f64>,
+    /// The index file, for the measure's read-only connection.
+    index_file: PathBuf,
 }
 
 /// How long each part of [`IndexSession::shutdown`] took (#270).
@@ -245,6 +249,8 @@ impl IndexSession {
             last_background: Mutex::new(LinkUpdateStats::default()),
             updates_waiting: std::sync::atomic::AtomicUsize::new(0),
             link_threads: Mutex::new(Vec::new()),
+            measure_lock_ms: Mutex::new(0.0),
+            index_file: atlas_graph::location::index_path(&dir),
         });
         // Dropping `this` on an error stops the watcher and any history
         // walk, so the writer lock is released.
@@ -317,6 +323,58 @@ impl IndexSession {
                 let _ = h.join();
             }
         }
+    }
+
+    /// Measure again on a background thread (story #422): when the stored
+    /// measures ([`crate::measure::KEYS`]) were computed from older links,
+    /// the measures are computed on a snapshot of the graph with a
+    /// read-only connection while updates go on, then written under the
+    /// store, and the new values replace the old ones in the in-memory
+    /// graph. `done` gets the run's summary, `None`
+    /// when the measures were current already or the session is shutting
+    /// down. The thread is joined by [`IndexSession::shutdown`] and by
+    /// [`IndexSession::wait_for_links`]. Requires `links`; without it
+    /// `done` gets `None`.
+    pub fn measure_in_background(
+        &self,
+        done: impl FnOnce(Result<Option<crate::measure::MeasureSummary>>) + Send + 'static,
+    ) {
+        if !self.shared.links || self.shared.cancel.load(Ordering::Relaxed) {
+            return done(Ok(None));
+        }
+        type Done = Box<dyn FnOnce(Result<Option<crate::measure::MeasureSummary>>) + Send>;
+        let done: Arc<Mutex<Option<Done>>> = Arc::new(Mutex::new(Some(Box::new(done))));
+        let shared = Arc::clone(&self.shared);
+        let to_call = Arc::clone(&done);
+        let spawned = std::thread::Builder::new()
+            .name("atlas-measure".into())
+            .spawn(move || {
+                let r = shared.measure();
+                if let Some(f) = lock(&to_call).take() {
+                    f(r);
+                }
+            });
+        match spawned {
+            Ok(h) => {
+                let mut threads = lock(&self.shared.link_threads);
+                threads.retain(|t| !t.is_finished());
+                threads.push(h);
+            }
+            Err(e) => {
+                if let Some(f) = lock(&done).take() {
+                    f(Err(AtlasError::Invalid(format!(
+                        "could not start the measure thread: {e}"
+                    ))));
+                }
+            }
+        }
+    }
+
+    /// How long the last [`IndexSession::measure_in_background`] run held
+    /// the store to write its result (updates waited meanwhile), ms; 0
+    /// before any.
+    pub fn last_measure_lock_ms(&self) -> f64 {
+        *lock(&self.shared.measure_lock_ms)
     }
 
     /// Wait until every history walk started so far has stored its times.
@@ -453,6 +511,64 @@ impl Shared {
         }
         (this.events)(IndexEvent::Updated);
         Ok(outcome.change)
+    }
+
+    /// The body of [`IndexSession::measure_in_background`]. The measures
+    /// are computed on a snapshot of the graph with a read-only connection,
+    /// the store free meanwhile; only the write and the graph's update hold
+    /// it. Links written meanwhile make the result stale: computed again,
+    /// up to three times.
+    fn measure(&self) -> Result<Option<crate::measure::MeasureSummary>> {
+        let mut failed = None;
+        for _ in 0..3 {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            let (version, g) = {
+                let mut inner = self.lock_inner();
+                let store = inner.store()?;
+                if crate::measure::is_current(store)? {
+                    return Ok(None);
+                }
+                let g = Arc::clone(&self.graph.read().unwrap_or_else(|e| e.into_inner()));
+                (crate::measure::links_version(store)?, g)
+            };
+            let reader = Store::open_read_only(&self.index_file)?;
+            let (rows, mut summary) = crate::measure::measure_rows(&reader, &g, self.threads)?;
+            // Shutting down: the rest is not waited for.
+            if self.cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            let diff = rows.diff(&crate::measure::stored_measures(&reader)?);
+            drop(reader);
+            let change = measure_change(&g, rows.rows());
+            drop(g);
+            let mut inner = self.lock_inner();
+            let held = Instant::now();
+            let store = inner.store()?;
+            if crate::measure::links_version(store)? != version {
+                continue;
+            }
+            if self.cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            // A node gone since the read fails the write, which is undone:
+            // computed again; the last error is the one reported.
+            summary.write_ms = match crate::measure::write_measure_diff(store, &diff, version) {
+                Ok(ms) => ms,
+                Err(e) => {
+                    failed = Some(e);
+                    continue;
+                }
+            };
+            apply_or_reload(&self.graph, store, &change, None, self.links)?;
+            drop(inner);
+            *lock(&self.measure_lock_ms) = held.elapsed().as_secs_f64() * 1e3;
+            return Ok(Some(summary));
+        }
+        Err(failed.unwrap_or_else(|| {
+            AtlasError::Invalid("the links kept changing while they were measured".into())
+        }))
     }
 
     /// Record a link update and tell the listener.
@@ -622,6 +738,38 @@ fn edge_delta(store: &Store, files: &[atlas_core::NodeId]) -> Result<atlas_graph
         }
     }
     Ok(delta)
+}
+
+/// The measure metrics set or cleared on the structure nodes of `g` where
+/// `rows` (a measure run's values) differ from what `g` holds. Symbols'
+/// values stay in the store (the graph does not hold symbol metrics).
+fn measure_change(
+    g: &Graph,
+    rows: &[(atlas_core::NodeId, atlas_core::MetricKey, f64)],
+) -> atlas_graph::GraphChange {
+    let mut change = atlas_graph::GraphChange::default();
+    for key in crate::measure::KEYS {
+        let mut new: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+        for &(id, k, v) in rows {
+            if k == key
+                && let Some(ix) = g.ix(id)
+                && ix & atlas_graph::memory::SYMBOL_BIT == 0
+            {
+                new.insert(ix, v);
+            }
+        }
+        for ix in g.nodes() {
+            let old = g.metric(key, ix);
+            let now = new.remove(&ix);
+            if old.map(f64::to_bits) != now.map(f64::to_bits) {
+                change.metrics.push((g.id(ix), key, now));
+            }
+        }
+        for (ix, v) in new {
+            change.metrics.push((g.id(ix), key, Some(v)));
+        }
+    }
+    change
 }
 
 /// The ids of every node `sources` have an edge to in `g`.

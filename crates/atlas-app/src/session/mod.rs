@@ -344,6 +344,34 @@ impl Session {
         changed | self.refresh_targets(|id| removed.contains(id), false)
     }
 
+    /// The connections' state changed (#422): `linksChanged`. With `files`
+    /// (at most 100 nodes and whether there were more) the generation moves,
+    /// so panels that show connections refresh.
+    pub fn links_changed(
+        &mut self,
+        phase: atlas_api::LinksPhase,
+        measures_current: bool,
+        files: Option<(Vec<atlas_api::NodeId>, bool)>,
+    ) -> bool {
+        let now = &self.state.snapshot().links;
+        let links = match files {
+            Some((nodes, more)) => atlas_api::Links {
+                phase,
+                measures_current,
+                generation: now.generation.wrapping_add(1),
+                nodes,
+                more,
+            },
+            None => atlas_api::Links {
+                phase,
+                measures_current,
+                ..now.clone()
+            },
+        };
+        let event = self.state.set_links(links);
+        self.publish(event)
+    }
+
     /// The lookup with every symbol loaded, after live runs (#141): the
     /// selection and hover are looked up again and cleared if gone.
     pub fn set_nodes(&mut self, lookup: Box<dyn NodeLookup>) -> bool {

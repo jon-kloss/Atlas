@@ -292,6 +292,10 @@ impl MainThreadState {
                     c.set(lenses);
                 }
             }
+            RepoUpdate::Links(links) => {
+                self.session
+                    .links_changed(links.phase, links.measures_current, links.files);
+            }
             RepoUpdate::Highlight(shown) => {
                 if let Some(map) = self.map.as_mut() {
                     map.set_highlight_counts(shown.as_ref().map(|s| s.counts.clone()));

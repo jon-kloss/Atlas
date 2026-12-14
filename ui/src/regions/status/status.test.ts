@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { IndexState, RepoInfo } from "../../api/bindings.ts";
+import type { IndexState, Links, RepoInfo } from "../../api/bindings.ts";
 import {
   activeNotices,
   formatCount,
@@ -48,6 +48,27 @@ test("ready shows the file count; updating, error and no repository have words",
   assert.equal(statusLine({ ...base, phase: "updating" }, repo()).text, "Updating");
   assert.equal(statusLine({ ...base, phase: "error" }, repo()).text, "Index error");
   assert.equal(statusLine(base, null).text, "No repository open");
+});
+
+test("ready says while connections are found, followed or measured (#422)", () => {
+  const links = (phase: Links["phase"], measuresCurrent = false): Links => ({
+    phase,
+    measuresCurrent,
+    generation: 1,
+    nodes: [],
+    more: false,
+  });
+  const ready = { ...base, phase: "ready" as const, done: 120 };
+  const line = (l: Links) => statusLine(ready, repo(), l);
+  assert.equal(line(links("resolving")).text, "Ready: 120 files, finding connections");
+  assert.equal(line(links("updating")).text, "Ready: 120 files, updating connections");
+  assert.equal(line(links("ready")).text, "Ready: 120 files, measuring connections");
+  assert.equal(line(links("ready", true)).text, "Ready: 120 files");
+  assert.equal(line(links("off")).text, "Ready: 120 files");
+  // The city is ready: that is what is announced, not the connections' work.
+  assert.equal(line(links("resolving")).kind, "ready");
+  assert.equal(line(links("resolving")).announce, "Ready");
+  assert.equal(statusLine({ ...ready, done: 0 }, repo(), links("updating")).text, "Ready");
 });
 
 test("the problem count is singular for one and absent for none", () => {

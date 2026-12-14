@@ -26,6 +26,18 @@ export const statusStrings = {
   indexingDone: (stage: string, done: string) => `Indexing: ${stage}, ${done}`,
   ready: (files: string, n: number) => `Ready: ${files} ${n === 1 ? "file" : "files"}`,
   readyEmpty: "Ready",
+  /**
+   * Ready, while the connections are found after the city is shown, followed
+   * through a change on disk, or measured (#422, SDD 17.3 "buildings, then
+   * connections").
+   */
+  readyLinks: (files: string, n: number, what: string) =>
+    `Ready: ${files} ${n === 1 ? "file" : "files"}, ${what}`,
+  links: {
+    resolving: "finding connections",
+    updating: "updating connections",
+    measuring: "measuring connections",
+  },
   updating: "Updating",
   indexError: "Index error",
   problemCount: (count: string, n: number) =>

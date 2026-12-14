@@ -1,6 +1,8 @@
 //! The index pipeline as the repository session calls it. The real one is
 //! `atlas_index::index_cold`, the same code path as `atlas index`; tests put
-//! a fake in its place.
+//! a fake in its place. It parses without references even when links are
+//! on (#422): the live index parses them when it resolves, after the city
+//! is shown, so the buildings never wait for the connections.
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;

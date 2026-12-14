@@ -60,6 +60,13 @@
       "on": false,
       "reason": null
     },
+    "links": {
+      "phase": "off",
+      "measuresCurrent": false,
+      "generation": 0,
+      "nodes": [],
+      "more": false
+    },
     "diskChange": {
       "generation": 0,
       "node": null,
@@ -146,6 +153,13 @@
     "liveUpdates": {
       "on": false,
       "reason": null
+    },
+    "links": {
+      "phase": "off",
+      "measuresCurrent": false,
+      "generation": 0,
+      "nodes": [],
+      "more": false
     },
     "diskChange": {
       "generation": 0,
@@ -351,6 +365,36 @@
     {
       "seq": 18,
       "event": {
+        "type": "linksChanged",
+        "links": {
+          "phase": "updating",
+          "measuresCurrent": false,
+          "generation": 1,
+          "nodes": [
+            "000000000000002b"
+          ],
+          "more": false
+        }
+      }
+    },
+    {
+      "seq": 19,
+      "event": {
+        "type": "linksChanged",
+        "links": {
+          "phase": "ready",
+          "measuresCurrent": true,
+          "generation": 1,
+          "nodes": [
+            "000000000000002b"
+          ],
+          "more": false
+        }
+      }
+    },
+    {
+      "seq": 20,
+      "event": {
         "type": "fileChangedOnDisk",
         "diskChange": {
           "generation": 1,
@@ -361,7 +405,7 @@
       }
     },
     {
-      "seq": 19,
+      "seq": 21,
       "event": {
         "type": "unsavedChanged",
         "unsaved": [
@@ -370,14 +414,14 @@
       }
     },
     {
-      "seq": 20,
+      "seq": 22,
       "event": {
         "type": "closeRequested",
         "closeRequest": 1
       }
     },
     {
-      "seq": 21,
+      "seq": 23,
       "event": {
         "type": "highlightChanged",
         "highlight": {
@@ -391,7 +435,7 @@
     }
   ],
   "final": {
-    "seq": 21,
+    "seq": 23,
     "repo": null,
     "index": {
       "phase": "noRepo",
@@ -467,6 +511,15 @@
     "liveUpdates": {
       "on": true,
       "reason": null
+    },
+    "links": {
+      "phase": "ready",
+      "measuresCurrent": true,
+      "generation": 1,
+      "nodes": [
+        "000000000000002b"
+      ],
+      "more": false
     },
     "diskChange": {
       "generation": 1,
