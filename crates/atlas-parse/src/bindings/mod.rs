@@ -5,9 +5,11 @@
 //! type is not written is recorded with an empty type, so that a later
 //! binding of the same name hides an earlier typed one.
 //!
-//! Only Rust has a walker so far; other languages return no bindings.
+//! Rust, TypeScript, TSX and JavaScript have walkers; other languages
+//! return no bindings.
 
 mod rust;
+mod typescript;
 
 use std::time::Instant;
 
@@ -36,6 +38,9 @@ pub(crate) fn extract_bindings(
 ) -> Option<Vec<TypeBinding>> {
     let mut raw = match lang {
         Lang::Rust => rust::walk(root, src, deadline)?,
+        Lang::TypeScript | Lang::Tsx | Lang::JavaScript => {
+            typescript::walk(lang, root, src, deadline)?
+        }
         _ => return Some(Vec::new()),
     };
     raw.sort_by_key(|b| b.at);

@@ -12,7 +12,7 @@
 //!    chain instead: see [`resolve_chain`]. Anything else (an index, a
 //!    literal) gives up.
 //! 2. Find the binding of the receiver in the call's scope, innermost
-//!    first: the last binding of that name that holds at the call's line
+//!    first, then the file's top level: the last binding of that name that holds at the call's line
 //!    (a typed local from the line after its statement). A binding with no
 //!    written type gives up, so does a constructed one when another typed
 //!    binding of the name comes before the call in that scope.
@@ -140,24 +140,37 @@ impl TypeGraph {
                 .iter()
                 .filter(|b| b.kind == BindingKind::Field)
             {
-                let Some(owner) = field_owner(f, b.scope) else {
-                    continue;
-                };
-                let owner = SymRef {
-                    file: fi as FileIdx,
-                    sym: owner,
-                };
-                let ty = hooks.type_of(f, b);
-                self.fields
-                    .entry((owner, b.name.clone()))
-                    .and_modify(|t| {
-                        if *t != ty {
-                            *t = None;
-                        }
-                    })
-                    .or_insert(ty);
+                self.add_field(fi as FileIdx, f, b, || hooks.type_of(f, b));
             }
         }
+    }
+
+    /// Record one field binding `b` of file `f` (index `file`), with the
+    /// type `ty` gives, as [`TypeGraph::add_fields`] does: for a language
+    /// whose types resolve with more than the file at hand.
+    pub fn add_field(
+        &mut self,
+        file: FileIdx,
+        f: &FileInput,
+        b: &TypeBinding,
+        ty: impl FnOnce() -> Option<SymRef>,
+    ) {
+        if b.kind != BindingKind::Field {
+            return;
+        }
+        let Some(owner) = field_owner(f, b.scope) else {
+            return;
+        };
+        let owner = SymRef { file, sym: owner };
+        let ty = ty();
+        self.fields
+            .entry((owner, b.name.clone()))
+            .and_modify(|t| {
+                if *t != ty {
+                    *t = None;
+                }
+            })
+            .or_insert(ty);
     }
 
     /// Sort every list by node id and drop repeats, so lookups do not
@@ -288,10 +301,11 @@ pub enum Bound<'a> {
     Typed(&'a TypeBinding),
 }
 
-/// The binding `name` has at reference `r` of `f` (step 2 above). A
-/// parameter or untyped binding counts from its own line, a typed or
-/// constructed local from the line after (its line is its statement's
-/// last). A constructed binding counts only when no other typed binding of
+/// The binding `name` has at reference `r` of `f` (step 2 above): in the
+/// enclosing scopes, innermost first, then at the top level (a module-level
+/// `const x = new Foo()`). A parameter or untyped binding counts from its
+/// own line, a typed or constructed local from the line after (its line is
+/// its statement's last). A constructed binding counts only when no other typed binding of
 /// the name comes before the call in that scope.
 pub fn binding_at<'a>(f: &FileInput<'a>, r: &Reference, name: &str) -> Bound<'a> {
     let named: Vec<&'a TypeBinding> = f
@@ -307,8 +321,10 @@ pub fn binding_at<'a>(f: &FileInput<'a>, r: &Reference, name: &str) -> Bound<'a>
         BindingKind::Local | BindingKind::Constructed if !b.type_name.is_empty() => b.line < r.line,
         _ => b.line <= r.line,
     };
-    for s in scope_chain(f, r.scope) {
-        let mut here = named.iter().filter(|b| b.scope == Some(s)).peekable();
+    // The enclosing scopes, innermost first, then the top level.
+    let scopes = scope_chain(f, r.scope).into_iter().map(Some).chain([None]);
+    for s in scopes {
+        let mut here = named.iter().filter(|b| b.scope == s).peekable();
         if here.peek().is_none() {
             continue;
         }

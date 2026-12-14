@@ -303,7 +303,7 @@ pub fn check_doc_names(index: &ScipIndex, di: usize, t: &[u8]) -> NameCheck {
         c.checked += 1;
         let has = |l: &[u8], n: &str| l.windows(n.len()).any(|w| w == n.as_bytes());
         let ts = matches!(
-            index.docs[di].language.as_str(),
+            index.docs[di].language.to_ascii_lowercase().as_str(),
             "typescript" | "typescriptreact" | "javascript" | "javascriptreact"
         );
         let stripped = counter_stripped(s).filter(|_| ts);

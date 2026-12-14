@@ -238,6 +238,90 @@ fn fixture_monorepo_matches_expected_edges() {
     assert_eq!(got, want, "run with ATLAS_BLESS=1 to rewrite");
 }
 
+const RECV: &str = "packages/core/src/receivers";
+
+#[test]
+fn receiver_types_resolve_method_calls() {
+    let l = load(&fixture());
+    let (repo, out) = run(&l);
+    let call = |s: &str, d: &str| {
+        edge(
+            &repo,
+            &out,
+            &format!("{RECV}/{s}"),
+            &format!("{RECV}/{d}"),
+            EdgeKind::Calls,
+        )
+    };
+    let r = Some(Confidence::Resolved);
+    // Fields, parameters, `T | null`, `new` locals, `extends`, interface
+    // dispatch and the return type after it, a chain through a method's
+    // return annotation, a top-level `new`, JavaScript `new` and `this`.
+    assert_eq!(call("service.ts#Service.run", "store.ts#Store.get"), r);
+    assert_eq!(call("service.ts#Service.run", "store.ts#Store.put"), r);
+    assert_eq!(call("service.ts#Service.run", "store.ts#Base.hello"), r);
+    assert_eq!(call("service.ts#Service.run", "store.ts#Repo.find"), r);
+    assert_eq!(
+        call("service.ts#Service.run", "store.ts#SqlRepo.find"),
+        Some(Confidence::Possible)
+    );
+    assert_eq!(call("service.ts#Service.run", "store.ts#Item.name"), r);
+    assert_eq!(call("service.ts#Service.chain", "store.ts#Store.put"), r);
+    assert_eq!(call("store.ts#Derived.run", "store.ts#Base.hello"), r);
+    assert_eq!(call("service.ts#top", "store.ts#Store.put"), r);
+    assert_eq!(call("legacy.js#Legacy.go", "store.ts#Store.put"), r);
+    assert_eq!(call("legacy.js#Legacy.go", "legacy.js#Legacy.again"), r);
+    // Negatives: a union of two types and an untyped callback parameter
+    // stay with the fallbacks (Possible, beside the unrelated class).
+    assert_eq!(
+        call("service.ts#Service.run", "store.ts#Other.get"),
+        Some(Confidence::Possible)
+    );
+    assert_eq!(
+        call("service.ts#Service.shadow", "store.ts#Store.get"),
+        Some(Confidence::Possible)
+    );
+    // A function-typed parameter is called as a value: no edge, also when
+    // it shadows an imported function; a callback's parameter of that name
+    // does not hide the import after the callback.
+    assert_eq!(call("service.ts#apply", "store.ts#Other.pop"), None);
+    assert_eq!(call("use.ts#shadowed", "service.ts#apply"), None);
+    assert_eq!(call("use.ts#afterCallback", "service.ts#apply"), r);
+}
+
+#[test]
+fn barrel_imports_reach_defining_files() {
+    let l = load(&fixture());
+    let (repo, out) = run(&l);
+    let imp = |s: &str, d: &str| {
+        edge(
+            &repo,
+            &out,
+            &format!("{RECV}/{s}"),
+            &format!("{RECV}/{d}"),
+            EdgeKind::Imports,
+        )
+    };
+    let r = Some(Confidence::Resolved);
+    assert_eq!(imp("use.ts", "index.ts"), r);
+    // Named re-export, `export *`, and `export { Svc }` of a default import.
+    assert_eq!(imp("use.ts", "store.ts"), r);
+    assert_eq!(imp("use.ts", "service.ts"), r);
+    assert_eq!(imp("use.ts", "service_default.ts"), r);
+    // Through a package mapped back from a build output: Likely as the
+    // package entry is.
+    assert_eq!(
+        edge(
+            &repo,
+            &out,
+            MAIN,
+            "packages/core/src/math/add.ts",
+            EdgeKind::Imports
+        ),
+        Some(Confidence::Likely)
+    );
+}
+
 #[test]
 fn relative_specifiers_extensions_and_index_files() {
     let l = load(&fixture());

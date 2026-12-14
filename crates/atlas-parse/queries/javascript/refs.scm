@@ -9,6 +9,8 @@
 ; a specifier and records nothing.
 (import_statement) @import
 (export_statement source: (_)) @import
+; `export { a as b }` with no source: a re-export when `a` is imported.
+(export_statement !source (export_clause)) @import
 (call_expression
   function: (identifier) @_f
   arguments: (arguments . [(string) (template_string)])
