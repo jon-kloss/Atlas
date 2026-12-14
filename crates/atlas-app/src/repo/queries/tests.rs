@@ -754,3 +754,298 @@ fn answers_survive_the_frame() {
         (meta, rows)
     );
 }
+
+#[test]
+fn busy_reads_are_tried_again_and_other_errors_are_not() {
+    let busy = || {
+        ApiError::new(
+            ErrorCode::Internal,
+            "the index cannot be read: database is locked",
+        )
+    };
+    let mut calls = 0;
+    let r = retry_busy(|| {
+        calls += 1;
+        if calls < 3 { Err(busy()) } else { Ok(calls) }
+    });
+    assert_eq!(r.unwrap(), 3);
+    let mut calls = 0;
+    let r: Result<(), _> = retry_busy(|| {
+        calls += 1;
+        Err(busy())
+    });
+    assert!(is_busy(&r.unwrap_err()));
+    assert_eq!(calls, READ_ATTEMPTS);
+    let mut calls = 0;
+    let r: Result<(), _> = retry_busy(|| {
+        calls += 1;
+        Err(ApiError::new(ErrorCode::NotFound, "no such node"))
+    });
+    assert_eq!((r.unwrap_err().code, calls), (ErrorCode::NotFound, 1));
+}
+
+/// The fixture written to a file, as the live session keeps the index.
+fn file_store(dir: &std::path::Path) -> std::path::PathBuf {
+    let path = dir.join("index.sqlite");
+    let mut f = Store::create(&path).unwrap();
+    let mem = store();
+    let mut nodes = Vec::new();
+    mem.for_each_node(&NodeKind::ALL, |n| nodes.push(n))
+        .unwrap();
+    let mut edges = Vec::new();
+    mem.for_each_edge(|e| edges.push(e)).unwrap();
+    let mut sites = Vec::new();
+    mem.for_each_site(|s| sites.push(s)).unwrap();
+    f.write(|w| {
+        w.upsert_nodes(&nodes)?;
+        for file in [A1, A2, B1, B2, T] {
+            let own: Vec<SiteRow> = sites
+                .iter()
+                .filter(|s| s.file == NodeId(file))
+                .copied()
+                .collect();
+            let keys: std::collections::HashSet<_> =
+                own.iter().map(|s| (s.src, s.dst, s.kind)).collect();
+            let e: Vec<EdgeRow> = edges
+                .iter()
+                .filter(|e| keys.contains(&(e.src, e.dst, e.kind)))
+                .copied()
+                .collect();
+            w.replace_file_edges(NodeId(file), &e, &own)?;
+        }
+        w.upsert_edges(&[edge(A1, A2, EdgeKind::ChangesWith, Confidence::Likely, 4)])?;
+        w.set_metrics(&[(NodeId(B2), MetricKey::Loc, 40.0)])
+    })
+    .unwrap();
+    path
+}
+
+#[test]
+fn a_read_during_a_write_of_the_live_session_does_not_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = file_store(dir.path());
+    let g = graph(&Store::open_read_only(&path).unwrap());
+    let q = Query::Unused {
+        include_possible: true,
+    };
+    let want = run_on_index(&g, Some(&path), &q).unwrap();
+    assert_eq!(want.0.total, 3);
+    // The live session holds a write transaction open (WAL: readers go on).
+    let (held, release) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+    let p = path.clone();
+    let writer = std::thread::spawn(move || {
+        let mut w = Store::open(&p).unwrap();
+        w.write(|tx| {
+            tx.set_metrics(&[(NodeId(B2), MetricKey::Loc, 41.0)])?;
+            held.0.send(()).unwrap();
+            release.1.recv().unwrap();
+            Ok(())
+        })
+        .unwrap();
+    });
+    held.1.recv().unwrap();
+    assert_eq!(run_on_index(&g, Some(&path), &q).unwrap(), want);
+    release.0.send(()).unwrap();
+    writer.join().unwrap();
+    // Another connection holds the file exclusively for a moment (what a
+    // checkpoint can do): the read waits and is tried again, never refused.
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute_batch("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE;")
+        .unwrap();
+    let blocked = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        raw.execute_batch("COMMIT; PRAGMA locking_mode=NORMAL; SELECT 1 FROM node LIMIT 1;")
+            .unwrap();
+        drop(raw);
+    });
+    let t = std::time::Instant::now();
+    let got = run_on_index(&g, Some(&path), &q).unwrap();
+    blocked.join().unwrap();
+    assert_eq!(got.0.total, 3);
+    assert!(
+        t.elapsed() >= std::time::Duration::from_millis(50),
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+/// Times every query on a store written from the synthetic graph of
+/// `atlas_graph::synth` at `ATLAS_LINK_QUERY_FILES` files (default 100,000):
+/// one symbol per file, each file edge written as an edge between the two
+/// files' symbols with one site. Each answer includes opening the index
+/// read-only, as the app does.
+#[test]
+#[ignore = "measurement; run with --ignored --nocapture"]
+fn measure_queries_on_a_synthetic_store() {
+    use std::time::Instant;
+    let files: u32 = std::env::var("ATLAS_LINK_QUERY_FILES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100_000);
+    let synth = atlas_graph::synth::synth_graph(files, 7);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    let t = Instant::now();
+    let sid = |id: NodeId| NodeId(id.0 ^ 0x5a5a_5a5a_0000_0001);
+    let mut rows = Vec::new();
+    let mut owned: Vec<(NodeId, Vec<EdgeRow>, Vec<SiteRow>)> = Vec::new();
+    for n in 0..synth.structure_len() as Ix {
+        let kind = synth.kind(n);
+        let id = synth.id(n);
+        let mut r = row(
+            id.0,
+            synth.parent(n).map(|p| synth.id(p).0),
+            kind,
+            synth.name(n),
+            &String::from_utf8_lossy(synth.path(n)),
+        );
+        r.flags = synth.flags(n);
+        if kind == NodeKind::File {
+            r.subkind = Subkind::from(FileKind::Source);
+            r.file = Some(id);
+            let path = String::from_utf8_lossy(synth.path(n)).into_owned();
+            let s = sym(sid(id).0, id.0, &path, "f", 1);
+            rows.push(r);
+            rows.push(s);
+            let mut e = Vec::new();
+            let mut st = Vec::new();
+            for i in synth.out.row(n) {
+                let dst = synth.id(synth.out.target[i]);
+                let er = edge(
+                    sid(id).0,
+                    sid(dst).0,
+                    synth.out.kind[i],
+                    synth.out.confidence[i],
+                    1,
+                );
+                st.push(site(&er, id.0, 1 + e.len() as u32));
+                e.push(er);
+            }
+            owned.push((id, e, st));
+        } else {
+            rows.push(r);
+        }
+    }
+    let mut store = Store::create(&path).unwrap();
+    store
+        .write(|w| {
+            w.upsert_nodes(&rows)?;
+            for (f, e, s) in &owned {
+                w.replace_file_edges(*f, e, s)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    drop(store);
+    let edges: usize = owned.iter().map(|o| o.1.len()).sum();
+    println!(
+        "store: {files} files, {edges} edges, written in {:.1} s, {:.0} MB",
+        t.elapsed().as_secs_f64(),
+        std::fs::metadata(&path).unwrap().len() as f64 / 1e6
+    );
+    let t = Instant::now();
+    let g = Graph::load(&Store::open_read_only(&path).unwrap(), Load::Structure).unwrap();
+    println!("graph load: {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+    // The most depended-on file, and a symbol of it.
+    let fan = atlas_graph::query::fan::fan_in(&g, &EdgeFilter::dependencies());
+    let hub = (0..g.structure_len() as Ix)
+        .max_by_key(|&n| fan[n as usize])
+        .unwrap();
+    let leaf = (0..g.structure_len() as Ix)
+        .find(|&n| g.kind(n) == NodeKind::File && g.out.row(n).len() > 0)
+        .unwrap();
+    let (hub_id, leaf_id) = (g.id(hub), g.id(leaf));
+    let first_dst = g.id(g.out.target[g.out.row(leaf).start]);
+    let first_kind = g.out.kind[g.out.row(leaf).start];
+    let queries = [
+        (
+            "connections of the hub file",
+            Query::Connections { node: hub_id },
+        ),
+        (
+            "connections of the hub's symbol",
+            Query::Connections { node: sid(hub_id) },
+        ),
+        (
+            "sites of one file edge",
+            Query::Sites {
+                src: leaf_id,
+                dst: first_dst,
+                kind: first_kind,
+            },
+        ),
+        (
+            "blast radius of the hub, depth 3",
+            Query::BlastRadius {
+                node: hub_id,
+                depth: 3,
+                include_possible: false,
+            },
+        ),
+        (
+            "blast radius of the hub's symbol, depth 3",
+            Query::BlastRadius {
+                node: sid(hub_id),
+                depth: 3,
+                include_possible: false,
+            },
+        ),
+        (
+            "paths leaf to hub",
+            Query::Paths {
+                from: leaf_id,
+                to: hub_id,
+                max: 0,
+            },
+        ),
+        (
+            "file cycles",
+            Query::Cycles {
+                modules: false,
+                include_possible: false,
+            },
+        ),
+        (
+            "module cycles",
+            Query::Cycles {
+                modules: true,
+                include_possible: false,
+            },
+        ),
+        (
+            "unused, with possibly unused",
+            Query::Unused {
+                include_possible: true,
+            },
+        ),
+        (
+            "hubs",
+            Query::Hubs {
+                include_possible: false,
+            },
+        ),
+    ];
+    let s = Store::open_read_only(&path).unwrap();
+    let t = Instant::now();
+    let unused_symbols = s.unused_symbols().unwrap().len();
+    println!(
+        "of which Store::unused_symbols: {:.0} ms, {unused_symbols} symbols",
+        t.elapsed().as_secs_f64() * 1e3
+    );
+    drop(s);
+    for (name, q) in queries {
+        let mut times = Vec::new();
+        let mut total = 0;
+        for _ in 0..3 {
+            let t = Instant::now();
+            let (meta, _) = run_on_index(&g, Some(&path), &q).unwrap();
+            times.push(t.elapsed().as_secs_f64() * 1e3);
+            total = meta.total;
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{name}: median {:.1} ms (min {:.1}, max {:.1}), {total} rows",
+            times[1], times[0], times[2]
+        );
+    }
+}

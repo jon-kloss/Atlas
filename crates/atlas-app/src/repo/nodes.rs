@@ -143,19 +143,10 @@ impl RepoNodes {
         &self,
         query: &super::queries::Query,
     ) -> Result<super::queries::Answer, ApiError> {
-        let store = if query.wants_store() {
-            atlas_graph::location::cache_root_from_env()
-                .ok()
-                .map(|c| {
-                    atlas_graph::location::index_path(&atlas_graph::location::repo_dir(
-                        &c, &self.root,
-                    ))
-                })
-                .and_then(|p| atlas_graph::Store::open_read_only(&p).ok())
-        } else {
-            None
-        };
-        super::queries::run(&self.graph, store.as_ref(), query)
+        let index = atlas_graph::location::cache_root_from_env().ok().map(|c| {
+            atlas_graph::location::index_path(&atlas_graph::location::repo_dir(&c, &self.root))
+        });
+        super::queries::run_on_index(&self.graph, index.as_deref(), query)
     }
 
     /// The file entry for a file node of this repository (#142).

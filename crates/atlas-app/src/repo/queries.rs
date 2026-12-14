@@ -217,6 +217,55 @@ fn finish(
     )
 }
 
+/// How many times a read the live index's writer got in the way of is tried.
+pub const READ_ATTEMPTS: u32 = 6;
+
+/// Whether `e` is SQLite saying another connection holds the file for now
+/// (`SQLITE_BUSY` or `SQLITE_LOCKED`): worth another try.
+fn is_busy(e: &ApiError) -> bool {
+    let m = e.message.to_ascii_lowercase();
+    e.code == ErrorCode::Internal && (m.contains("busy") || m.contains("locked"))
+}
+
+/// Calls `f` until it gives anything but a busy error, at most
+/// [`READ_ATTEMPTS`] times, waiting 10, 20, 40, 80 and 160 ms between tries
+/// (310 ms in all). The live session writes in short transactions; a reader
+/// in WAL mode is normally never refused, but a checkpoint or the WAL index
+/// being rebuilt can refuse one for a moment.
+pub fn retry_busy<T>(mut f: impl FnMut() -> Result<T, ApiError>) -> Result<T, ApiError> {
+    let mut wait = std::time::Duration::from_millis(10);
+    for _ in 1..READ_ATTEMPTS {
+        match f() {
+            Err(e) if is_busy(&e) => {
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
+            other => return other,
+        }
+    }
+    f()
+}
+
+/// Answers `q` over `g`, opening the index at `index` read-only for the call
+/// when the answer may need it (no index file: answered without one). A
+/// read the live writer refuses for a moment is tried again
+/// ([`retry_busy`]).
+pub fn run_on_index(
+    g: &Graph,
+    index: Option<&std::path::Path>,
+    q: &Query,
+) -> Result<Answer, ApiError> {
+    retry_busy(|| {
+        let store = match index {
+            Some(p) if q.wants_store() && p.is_file() => {
+                Some(Store::open_read_only(p).map_err(db)?)
+            }
+            _ => None,
+        };
+        run(g, store.as_ref(), q)
+    })
+}
+
 /// Answers `q` over `g`, reading `store` where the answer needs it.
 pub fn run(g: &Graph, store: Option<&Store>, q: &Query) -> Result<Answer, ApiError> {
     match *q {
