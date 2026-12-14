@@ -615,3 +615,46 @@ mod inner {
     );
     assert!(extract(src, false).refs.mentions.is_empty());
 }
+
+/// Bug #414: a call's one-segment qualifier is a type use only when it
+/// names a `type` alias declared in a block, module or file holding it.
+#[test]
+fn alias_qualifier_is_a_type_use() {
+    let src = b"type Top = Vec<u8>;
+fn f() {
+    {
+        type Op = Thing<u8>;
+        Op::start();
+        Op::<u8>::start();
+    }
+    Op::start();
+    Top::new();
+    Thing::new();
+    io::stdin();
+}
+mod m {
+    fn g() {
+        Top::new();
+    }
+}
+";
+    let fp = extract(src, true);
+    let uses: Vec<(String, u32)> = fp
+        .refs
+        .refs
+        .iter()
+        .filter(|r| r.kind == RefKind::TypeUse && r.qualifier.is_empty())
+        .filter(|r| matches!(r.name.as_str(), "Op" | "Top" | "Thing" | "io") && r.line > 4)
+        .map(|r| (r.name.clone(), r.line))
+        .collect();
+    // Line 7 is outside the block that declares `Op`; `mod m` (line 15) is
+    // another module, which does not see the file's `Top`.
+    assert_eq!(
+        uses,
+        vec![
+            ("Op".to_owned(), 5),
+            ("Op".to_owned(), 6),
+            ("Top".to_owned(), 9),
+        ]
+    );
+}

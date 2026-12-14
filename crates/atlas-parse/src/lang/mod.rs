@@ -54,7 +54,7 @@ use crate::Symbol;
 /// Version of what [`crate::extract_file`] produces from the same tree. Bump
 /// it whenever extraction changes its output for the same query, so cached
 /// parses ([`Queries::fingerprint`]) are thrown away.
-pub const EXTRACT_FORMAT: u32 = 11;
+pub const EXTRACT_FORMAT: u32 = 12;
 
 /// The tree-sitter and grammar crate versions compiled in, as pinned in
 /// `Cargo.toml` (a test keeps the two in step). Part of every fingerprint, so
@@ -187,6 +187,12 @@ pub struct RefState {
 pub(crate) struct Generics {
     pub names: std::collections::HashSet<String>,
     pub owners: Vec<(usize, usize, Vec<String>)>,
+    /// Every `type` alias of the file (Rust, bug #414): its name and the
+    /// byte range of the block, module body or file that declares it.
+    pub aliases: Vec<(String, usize, usize)>,
+    /// The byte range of every inline module body (Rust): an alias outside
+    /// one is not in scope inside it.
+    pub modules: Vec<(usize, usize)>,
 }
 
 /// Default [`LangSpec::refine`]: keep every match, qualifier as written.
