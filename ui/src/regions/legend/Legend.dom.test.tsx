@@ -61,6 +61,12 @@ test("the label is repository text: inserted as text, never as markup", () => {
   expect(line.textContent).toContain("Search: <b>x</b>.");
 });
 
+test("an empty label leaves no stray separator", () => {
+  render(<LegendView lens={structure} active="structure" highlight={lit({ label: "" })} />);
+  const text = screen.getByTestId("legend-highlight").textContent ?? "";
+  expect(text.startsWith("Lit:")).toBe(true);
+});
+
 test("Clear has an accessible name and calls back", () => {
   const onClear = vi.fn();
   render(<LegendView lens={structure} active="structure" highlight={lit()} onClearHighlight={onClear} />);

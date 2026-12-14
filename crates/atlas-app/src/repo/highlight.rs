@@ -22,8 +22,10 @@ pub(super) struct HighlightState {
     pub resolved_for: Option<(u64, u64)>,
     /// Nodes of the request that light nothing, as last resolved.
     pub not_on_map: u32,
-    /// The request number and mask last published.
-    pub published: Option<(u64, Option<Arc<[bool]>>)>,
+    /// The request number, scene input version and `not_on_map`, and the
+    /// mask, last published.
+    #[allow(clippy::type_complexity)]
+    pub published: Option<(u64, (u64, u32), Option<Arc<[bool]>>)>,
     /// Counts publications, for the minimap's refetch.
     pub generation: u32,
 }

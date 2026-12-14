@@ -241,14 +241,40 @@ impl State {
                 self.highlight.not_on_map = missed;
                 atlas_scene::HighlightSet::nodes(files)
             });
-            if set.as_ref() != self.scene.highlight() {
+            // Ids of the set shown that left the graph light nothing
+            // already (the worker's mask follows node ids): only a set
+            // that differs in the files still there is sent, so a deleted
+            // lit file does not cost a fresh lens set and blend.
+            let shown_now = match self.scene.highlight() {
+                Some(atlas_scene::HighlightSet::Nodes(ids)) => Some(
+                    ids.iter()
+                        .copied()
+                        .filter(|&id| {
+                            s.graph
+                                .ix(id)
+                                .is_some_and(|n| s.graph.kind(n) == NodeKind::File)
+                        })
+                        .collect::<Vec<_>>(),
+                ),
+                Some(atlas_scene::HighlightSet::Files(_)) | None => None,
+            };
+            let same_files = match (&set, &shown_now) {
+                (Some(atlas_scene::HighlightSet::Nodes(new)), Some(old)) => **new == **old,
+                (None, _) => self.scene.highlight().is_none(),
+                _ => false,
+            };
+            if !same_files {
                 self.scene(SceneMsg::Highlight(set));
             }
         }
         let lit = self.scene.lit().cloned();
         let asked = self.highlight.asked;
-        let same = self.highlight.published.as_ref().is_some_and(|(a, l)| {
+        // The layout (marks, counts per district) and the ids that light
+        // nothing can change while the mask does not.
+        let basis = (self.input_version, self.highlight.not_on_map);
+        let same = self.highlight.published.as_ref().is_some_and(|(a, b, l)| {
             *a == asked
+                && *b == basis
                 && match (l, &lit) {
                     (None, None) => true,
                     (Some(x), Some(y)) => Arc::ptr_eq(x, y) || x == y,
@@ -258,7 +284,7 @@ impl State {
         if same {
             return;
         }
-        self.highlight.published = Some((asked, lit.clone()));
+        self.highlight.published = Some((asked, basis, lit.clone()));
         let shown = match (&self.highlight.ask, &lit, self.scene.source()) {
             (Some(ask), Some(lit), Some(src)) => {
                 self.highlight.generation = self.highlight.generation.wrapping_add(1);

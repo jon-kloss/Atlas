@@ -81,8 +81,12 @@ function HighlightLine({ highlight, onClear }: { highlight: Highlight | null; on
         {highlight && (
           <>
             {/* Repository text: inserted as text, never as markup. */}
-            <strong className="legend-highlight-label">{highlight.label}</strong>
-            {". "}
+            {highlight.label !== "" && (
+              <>
+                <strong className="legend-highlight-label">{highlight.label}</strong>
+                {". "}
+              </>
+            )}
             <span>{highlightSummary(highlight)}</span>
           </>
         )}
