@@ -20,6 +20,10 @@ pub struct RepoConfig {
     /// `[[kind]]`: kind-of-file overrides (SDD 4.1 rule 1), in file order.
     #[serde(default, rename = "kind")]
     pub kinds: Vec<KindOverride>,
+    /// `[teams]`: team name to the people in it (SDD 9, Owners lens). A
+    /// member is a CODEOWNERS handle, an author name or an e-mail address.
+    #[serde(default)]
+    pub teams: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// `[index]` table (SDD 17.5).

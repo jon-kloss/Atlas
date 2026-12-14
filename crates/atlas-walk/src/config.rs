@@ -181,6 +181,8 @@ pub fn parse_config(text: &str) -> (RepoConfig, Vec<ConfigProblem>) {
                 line,
                 "`kind` must be an array of tables, `[[kind]]`",
             )),
+            ("teams", Value::Table(t)) => read_teams(text, span.start, t, &mut out, &mut probs),
+            ("teams", _) => probs.push(problem(line, "`teams` must be a table")),
             (other, _) => probs.push(note(
                 line,
                 format!("unknown section or key `{other}` kept for later versions"),
@@ -230,6 +232,36 @@ fn read_index(
                 format!("unknown key `index.{other}` kept for later versions"),
             )),
         }
+    }
+}
+
+fn read_teams(
+    text: &str,
+    start: usize,
+    t: &toml::Table,
+    out: &mut RepoConfig,
+    probs: &mut Vec<ConfigProblem>,
+) {
+    for (team, v) in t {
+        let line = Some(key_line(text, start, team));
+        let Value::Array(items) = v else {
+            probs.push(problem(
+                line,
+                format!("`teams.{team}` must be an array of strings"),
+            ));
+            continue;
+        };
+        let mut members = Vec::new();
+        for m in items {
+            match m.as_str() {
+                Some(s) if !s.trim().is_empty() => members.push(s.trim().to_string()),
+                _ => probs.push(problem(
+                    line,
+                    format!("`teams.{team}` entries must be non-empty strings"),
+                )),
+            }
+        }
+        out.teams.insert(team.clone(), members);
     }
 }
 
