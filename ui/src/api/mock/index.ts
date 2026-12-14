@@ -98,6 +98,9 @@ export function createMockBackend(
     /** What the native shell does on a drag or a refused drop (#137). */
     simulateDrop(update: Partial<DropState>): void;
   } {
+  if (typeof name === "string" && !(name in scenarios)) {
+    console.warn(`atlas mock: unknown scenario "${name}", using "small"`);
+  }
   const scenario = typeof name === "string" ? (scenarios[name] ?? scenarios.small) : name;
   // The state is the scenario's snapshot with its script applied. Until a
   // command changes something, `subscribe` replays the scenario (snapshot,
