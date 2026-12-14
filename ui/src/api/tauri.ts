@@ -4,6 +4,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { commands, type Envelope } from "./bindings.ts";
 import { unwrap, type ApiBackend } from "./backend.ts";
 import {
+  getHighlightMarks,
   getMinimap,
   highlightFile,
   highlightText,
@@ -13,6 +14,7 @@ import {
   openFile,
   readFile,
   saveFile,
+  setHighlight,
 } from "./binary.ts";
 
 export function createTauriBackend(): ApiBackend {
@@ -121,6 +123,15 @@ export function createTauriBackend(): ApiBackend {
     },
     async getMinimap() {
       return unwrap(await getMinimap());
+    },
+    async setHighlight(label, nodes) {
+      unwrap(await setHighlight(label, nodes));
+    },
+    async clearHighlight() {
+      unwrap(await commands.clearHighlight());
+    },
+    async getHighlightMarks() {
+      return unwrap(await getHighlightMarks());
     },
     async readFile(node) {
       return unwrap(await readFile(node));

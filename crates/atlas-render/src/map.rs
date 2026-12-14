@@ -143,6 +143,12 @@ pub struct MapRenderer {
     picks: pick::MapPicks,
     /// Labels (#111), once a source is set.
     labels: Option<crate::labels::MapLabels>,
+    /// Lit files per district and region while a highlight set is shown
+    /// (#348): their labels carry the count.
+    highlight_counts: Option<std::sync::Arc<atlas_scene::HighlightCounts>>,
+    /// Counts each change of `highlight_counts`, so cached label text is
+    /// fetched again.
+    highlight_generation: u64,
     /// See [`MapRenderer::set_label_display_scale`].
     label_display_scale: f32,
     /// See [`MapRenderer::set_label_steps`].
@@ -231,6 +237,8 @@ impl MapRenderer {
             zoom_probe: None,
             picks: pick::MapPicks::default(),
             labels: None,
+            highlight_counts: None,
+            highlight_generation: 0,
             label_display_scale: 1.0,
             label_steps: None,
             text: Vec::new(),
@@ -267,6 +275,22 @@ impl MapRenderer {
         if self.labels.is_none() {
             self.renderer.draw_text(items);
         }
+        self.prepared = None;
+    }
+
+    /// Lit files per district and region while a highlight set is shown
+    /// (#348), or `None`: district and region labels then read "name · N"
+    /// (`docs/research/usability-ideas.md` 5.2). The colours come with the
+    /// scene's lens sets; this only changes label text.
+    pub fn set_highlight_counts(
+        &mut self,
+        counts: Option<std::sync::Arc<atlas_scene::HighlightCounts>>,
+    ) {
+        if counts == self.highlight_counts {
+            return;
+        }
+        self.highlight_counts = counts;
+        self.highlight_generation += 1;
         self.prepared = None;
     }
 
@@ -457,6 +481,7 @@ impl MapRenderer {
         self.snapshot = None;
         self.version = 0;
         self.stage = None;
+        self.set_highlight_counts(None);
         self.previous = None;
         self.pending = None;
         self.prepared = None;
@@ -819,7 +844,8 @@ impl MapRenderer {
                     height: &height,
                     focus: labels.focus,
                     now_ms,
-                    version: self.version,
+                    // The highlight's counts change label text too.
+                    version: self.version ^ (self.highlight_generation << 40),
                     floors: (words.len() > 1).then_some(&drawn as _),
                 };
                 let clock = Stopwatch::start();
@@ -831,12 +857,21 @@ impl MapRenderer {
                         limit_us: BUDGET_US_LABELS,
                     },
                 };
-                let placed = labels.labeler.place(
-                    &frame,
-                    &*labels.source,
-                    &crate::labels::FontMeasure,
-                    budget,
-                );
+                let counted =
+                    self.highlight_counts
+                        .as_deref()
+                        .map(|counts| atlas_scene::CountedLabels {
+                            inner: &*labels.source,
+                            counts,
+                        });
+                let source: &dyn atlas_scene::LabelSource = match &counted {
+                    Some(c) => c,
+                    None => &*labels.source,
+                };
+                let placed =
+                    labels
+                        .labeler
+                        .place(&frame, source, &crate::labels::FontMeasure, budget);
                 crate::labels::to_text_items(
                     placed,
                     text_scale,

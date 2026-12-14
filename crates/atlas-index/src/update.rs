@@ -824,7 +824,7 @@ impl Updater {
                     words.add(id, &fp, &sa.ids);
                     let mut rows = Vec::with_capacity(fp.symbols.len());
                     symbol_rows(&row, &fp, &sa.ids, &mut rows);
-                    parse_metrics(id, &fp, len, &mut metrics);
+                    parse_metrics(id, &fp, &sa.ids, len, &mut metrics);
                     let mut a = old.clone();
                     let mut b = rows.clone();
                     a.sort_by_key(|r| r.id);
@@ -1038,6 +1038,12 @@ impl Updater {
                 }
             }
             for (n, k, v) in &w.metrics {
+                // A function's complexity lives in the store only: the
+                // in-memory graph holds structure nodes, and `apply`
+                // refuses a metric for any other node.
+                if *k == MetricKey::Complexity {
+                    continue;
+                }
                 gc.metrics.push((*n, *k, Some(*v)));
                 if *k == MetricKey::Loc && !added_set.contains(n) {
                     let old = graph

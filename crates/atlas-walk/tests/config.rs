@@ -280,3 +280,29 @@ fn only_the_root_atlas_folder_is_pruned() {
     put(d.path(), "pkg/.atlas/y", b"");
     assert_eq!(names(d.path()), ["pkg/.atlas/y"]);
 }
+
+#[test]
+fn teams_table_is_read_and_bad_entries_cost_only_themselves() {
+    let (cfg, probs) = parse_config(
+        "[teams]\nplatform = [\"@person-a\", \"author.b@example.invalid\"]\nbad = \"x\"\nmixed = [\"@c\", 3]\n",
+    );
+    assert_eq!(
+        cfg.teams["platform"],
+        ["@person-a", "author.b@example.invalid"]
+    );
+    assert!(!cfg.teams.contains_key("bad"));
+    assert_eq!(cfg.teams["mixed"], ["@c"]);
+    assert_eq!(
+        probs
+            .iter()
+            .filter(|p| p.severity == Severity::Problem)
+            .count(),
+        2
+    );
+    assert!(
+        parse_config("teams = 1\n")
+            .1
+            .iter()
+            .any(|p| p.severity == Severity::Problem)
+    );
+}

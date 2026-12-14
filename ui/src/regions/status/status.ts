@@ -2,7 +2,7 @@
 // SDD 17.1 and 17.3). No React, so Node's test runner loads it directly.
 // Strings come from strings.ts; repository text is never built in here.
 
-import type { IndexStage, IndexState, RepoInfo } from "../../api/bindings.ts";
+import type { IndexStage, IndexState, Links, RepoInfo } from "../../api/bindings.ts";
 import { statusStrings as t } from "../../strings.ts";
 
 /** A number with thousands separators, the same on every machine. */
@@ -28,7 +28,27 @@ export function stageName(stage: IndexStage): string {
   return t.stage[stage];
 }
 
-export function statusLine(index: IndexState, repo: RepoInfo | null): StatusLine {
+/** What Ready adds about the connections (#422), or `null`. */
+function linksWork(links: Links | undefined): string | null {
+  if (links == null) return null;
+  switch (links.phase) {
+    case "resolving":
+      return t.links.resolving;
+    case "updating":
+      return t.links.updating;
+    case "ready":
+      return links.measuresCurrent ? null : t.links.measuring;
+    case "off":
+      return null;
+  }
+}
+
+/**
+ * The status line. `links` (#422) adds to Ready while the connections are
+ * found after the city is shown, followed through a change on disk, or
+ * measured.
+ */
+export function statusLine(index: IndexState, repo: RepoInfo | null, links?: Links): StatusLine {
   switch (index.phase) {
     case "noRepo":
       return { kind: "none", text: repo ? t.indexing : t.noRepository, announce: "" };
@@ -48,6 +68,10 @@ export function statusLine(index: IndexState, repo: RepoInfo | null): StatusLine
     }
     case "ready": {
       // Ready ends with the file count in `done`; a state with none says Ready.
+      const work = linksWork(links);
+      if (work != null && index.done > 0) {
+        return { kind: "ready", text: t.readyLinks(formatCount(index.done), index.done, work), announce: t.readyEmpty };
+      }
       const text = index.done > 0 ? t.ready(formatCount(index.done), index.done) : t.readyEmpty;
       return { kind: "ready", text, announce: t.readyEmpty };
     }

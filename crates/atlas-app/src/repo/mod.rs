@@ -23,6 +23,7 @@
 //! layout lock and the log live in the cache folder (SDD 18.4, 20).
 
 mod driver;
+pub mod highlight;
 pub mod lenses;
 pub mod live;
 pub mod nodes;
@@ -207,6 +208,26 @@ pub enum RepoUpdate {
     Nodes(Arc<RepoNodes>),
     /// The lens descriptions with the city's real ranges (#135).
     Lenses(Vec<atlas_api::LensInfo>),
+    /// Where the connections are, and which files' connections changed
+    /// (#422).
+    Links(LinksUpdate),
+    /// What is lit on the map now (#348); its scene diff went out just
+    /// before.
+    Highlight(Option<crate::session::HighlightShown>),
+}
+
+/// The connections of the open repository, for the interface (#422).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinksUpdate {
+    pub phase: atlas_api::LinksPhase,
+    /// Measures were computed from the connections as they are.
+    pub measures_current: bool,
+    /// The files whose connections changed, at most
+    /// [`live::MAX_CHANGED_NODES`], and whether there were more; `None`
+    /// when only the phase or the measures changed.
+    pub files: Option<(Vec<atlas_api::NodeId>, bool)>,
+    /// File-to-file connections in the live index's graph, as last read.
+    pub edges: u64,
 }
 
 /// Whether changes on disk reach the map, and why not.
@@ -338,6 +359,11 @@ impl RepoSession {
 
     pub fn set_theme(&self, theme: atlas_api::Theme) {
         self.send(Msg::Theme(theme));
+    }
+
+    /// Light a set of nodes, or nothing (#348).
+    pub fn set_highlight(&self, ask: Option<crate::session::HighlightAsk>) {
+        self.send(Msg::Highlight(ask));
     }
 
     fn signal_stop(&mut self) {

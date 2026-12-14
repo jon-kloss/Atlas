@@ -81,6 +81,27 @@ pub enum RepoRequest {
         label: String,
     },
     Rebuild,
+    /// Light a set of nodes, or nothing (#348).
+    Highlight(Option<HighlightAsk>),
+}
+
+/// A set of nodes to light on the map (#348, decision 0038), as
+/// `set_highlight` received it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HighlightAsk {
+    /// For the legend; at most [`atlas_api::MAX_HIGHLIGHT_LABEL`] characters.
+    pub label: String,
+    pub nodes: Arc<[atlas_core::NodeId]>,
+}
+
+/// A highlight as the repository thread resolved it, for the session and
+/// the map.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HighlightShown {
+    pub info: atlas_api::Highlight,
+    /// Lit files per district and region, for the map's labels.
+    pub counts: Arc<atlas_scene::HighlightCounts>,
+    pub marks: minimap::HighlightMarks,
 }
 
 /// Most commands one frame applies; the rest wait for the next frame, so a
@@ -109,6 +130,8 @@ pub struct Session {
     locate_key: Option<LocateKey>,
     /// The city for `get_minimap` (#134), shared with the command wrappers.
     minimap: minimap::MinimapSlot,
+    /// The highlight's marks (#348), shared with `get_highlight_marks`.
+    marks: minimap::MarksSlot,
     /// Hover events: when the last went out, and a change held back by
     /// the rate limit (#131).
     hover_sent_ms: Option<f64>,
@@ -160,6 +183,7 @@ impl Session {
             located: None,
             locate_key: None,
             minimap: handle.minimap.clone(),
+            marks: handle.marks.clone(),
             hover_sent_ms: None,
             hover_held: None,
             recent_picks: Vec::new(),
@@ -231,10 +255,19 @@ impl Session {
             r
         });
         if repo.is_none() {
-            // No repository: no city for the minimap (#134).
+            // No repository: no city for the minimap (#134), nothing lit.
             self.minimap.set(None);
+            self.set_highlight(None);
         }
         let event = self.state.set_repo(repo);
+        self.publish(event)
+    }
+
+    /// What the repository thread lit (#348), or nothing: the marks reach
+    /// `get_highlight_marks` before `highlightChanged` goes out.
+    pub fn set_highlight(&mut self, shown: Option<&HighlightShown>) -> bool {
+        self.marks.set(shown.map(|s| s.marks.clone()));
+        let event = self.state.set_highlight(shown.map(|s| s.info.clone()));
         self.publish(event)
     }
 
@@ -309,6 +342,34 @@ impl Session {
             changed |= self.publish(event);
         }
         changed | self.refresh_targets(|id| removed.contains(id), false)
+    }
+
+    /// The connections' state changed (#422): `linksChanged`. With `files`
+    /// (at most 100 nodes and whether there were more) the generation moves,
+    /// so panels that show connections refresh.
+    pub fn links_changed(
+        &mut self,
+        phase: atlas_api::LinksPhase,
+        measures_current: bool,
+        files: Option<(Vec<atlas_api::NodeId>, bool)>,
+    ) -> bool {
+        let now = &self.state.snapshot().links;
+        let links = match files {
+            Some((nodes, more)) => atlas_api::Links {
+                phase,
+                measures_current,
+                generation: now.generation.wrapping_add(1),
+                nodes,
+                more,
+            },
+            None => atlas_api::Links {
+                phase,
+                measures_current,
+                ..now.clone()
+            },
+        };
+        let event = self.state.set_links(links);
+        self.publish(event)
     }
 
     /// The lookup with every symbol loaded, after live runs (#141): the
@@ -574,6 +635,16 @@ impl Session {
                     ));
                 }
                 self.repo_requests.push(RepoRequest::Rebuild);
+                None
+            }
+            SessionCommand::SetHighlight(ask) => {
+                if ask.is_some() && self.state.snapshot().repo.is_none() {
+                    return Err(ApiError::new(
+                        ErrorCode::NoRepository,
+                        "no repository is open",
+                    ));
+                }
+                self.repo_requests.push(RepoRequest::Highlight(ask));
                 None
             }
         };

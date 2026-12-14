@@ -80,6 +80,12 @@ export const commands = {
 	 */
 	rebuildIndex: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("rebuild_index", undefined, options)),
 	/**
+	 * Lights nothing any more (#348): the map blends back to the plain lens
+	 * and `highlightChanged` carries `None`. Lighting a set is the binary
+	 * command `set_highlight`.
+	 */
+	clearHighlight: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("clear_highlight", undefined, options)),
+	/**
 	 * Flies to a node (`target.level` to arrive at a given zoom level).
 	 * Resolves once the flight started; the camera's moves arrive as
 	 * `cameraChanged` and `locationChanged` events. Fails with `notFound` for
@@ -250,6 +256,11 @@ export type ApiEvent =
 { type: "layoutChanged"; layoutGeneration: number } | 
 /**  Live updates started, or stopped with a reason (#141). */
 { type: "liveUpdatesChanged"; liveUpdates: LiveUpdates } | 
+/**
+ *  The connections of the open repository were found, changed, or
+ *  their measures went stale or current again (#422).
+ */
+{ type: "linksChanged"; links: Links } | 
 /**  A file open in the code panel changed on disk, not by Atlas (#142). */
 { type: "fileChangedOnDisk"; diskChange: DiskChange } | 
 /**
@@ -265,7 +276,9 @@ export type ApiEvent =
  *  The window was asked to close while files had unsaved edits and
  *  stays open until the page answers with `confirm_close` (#144).
  */
-{ type: "closeRequested"; closeRequest: number };
+{ type: "closeRequested"; closeRequest: number } | 
+/**  What is lit on the map changed (#348). */
+{ type: "highlightChanged"; highlight?: Highlight | null };
 
 /**  A note about how much Atlas could read of a file (SDD 17.3, 21). */
 export type Badge = 
@@ -480,6 +493,29 @@ export type GitState =
 /**  A Git repository with its full history. */
 "full";
 
+/**
+ *  What is lit on the map (#348): the legend's first line, "Search:
+ *  database (topic). Lit: 38 files in 3 districts."
+ */
+export type Highlight = {
+	/**  The request's label. Repository text may be in it: insert as text. */
+	label: string,
+	/**  Files lit on the map. */
+	lit: number,
+	/**  Districts with at least one lit file. */
+	districts: number,
+	/**
+	 *  Nodes of the request that light nothing: not in the index, or not a
+	 *  file or symbol.
+	 */
+	notOnMap: number,
+	/**
+	 *  Changes whenever the lit files do (a new request, or a change on
+	 *  disk): the minimap fetches `get_highlight_marks` again.
+	 */
+	generation: number,
+};
+
 /**  A line of a file shown with a hit. */
 export type HitLine = {
 	/**  1-based. */
@@ -606,6 +642,48 @@ export type LineEnding = "lf" | "crLf" | "cr" |
 "mixed" | 
 /**  No line ending at all. */
 "none";
+
+/**
+ *  The connections of the open repository (#422). `generation` counts the
+ *  changes of connections since the app started, so panels that show
+ *  connections refresh when it moves; `nodes` is shaped like
+ *  [`ChangedFiles::nodes`].
+ */
+export type Links = {
+	phase: LinksPhase,
+	/**
+	 *  Reach, fan-in, fan-out, cycle size, hubs and unused marks were
+	 *  computed from the connections as they are. False while they wait to
+	 *  be measured again after a change: values based on them are marked
+	 *  "updating".
+	 */
+	measuresCurrent: boolean,
+	generation: number,
+	/**
+	 *  At most 100 files, sorted, whose outgoing or incoming connections
+	 *  changed last.
+	 */
+	nodes: NodeId[],
+	/**  The change touched more files than `nodes` lists: refresh anyway. */
+	more: boolean,
+};
+
+/**
+ *  Where the connections of the open repository are (#422, SDD 17.3
+ *  "buildings, then connections").
+ */
+export type LinksPhase = 
+/**  No repository is open, or its connections are not loaded yet. */
+"off" | 
+/**  The resolve stage of an index run is finding them. */
+"resolving" | 
+/**  Loaded and current with the files on disk. */
+"ready" | 
+/**
+ *  A change on disk is being followed: some connections may still be
+ *  as they were before it.
+ */
+"updating";
 
 /**  Whether the open repository follows the files on disk (#141). */
 export type LiveUpdates = {
@@ -925,6 +1003,8 @@ export type Snapshot = {
 	layoutGeneration: number,
 	/**  Whether changes on disk reach the map (#141). */
 	liveUpdates: LiveUpdates,
+	/**  The connections of the open repository and their measures (#422). */
+	links: Links,
 	/**  The last change on disk to a file open in the code panel (#142). */
 	diskChange: DiskChange,
 	/**
@@ -959,6 +1039,11 @@ export type Snapshot = {
 	 *  user, then answers with `confirm_close`.
 	 */
 	closeRequest: number,
+	/**
+	 *  What is lit on the map (#348): a set of files keeps its lens colour
+	 *  and everything else dims. `None` when nothing is.
+	 */
+	highlight?: Highlight | null,
 };
 
 /**  Metadata of a `Spans` frame. */

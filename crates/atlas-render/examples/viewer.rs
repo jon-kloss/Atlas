@@ -16,7 +16,10 @@
 //! click to fit everything (zoom stays between street level and twice the
 //! fit distance), L to switch lens (Size: a height ramp; then Structure:
 //! unit colours; and back), T to switch theme (Night, then Blueprint, and
-//! back; #108), 2 to switch between the 3D and the flat 2D map (#115), Esc
+//! back; #108), 2 to switch between the 3D and the flat 2D map (#115), H to
+//! light a highlight set (the files of every seventh module and every 50th
+//! file keep their lens colour, the rest dim; Structure lens first when no
+//! lens is shown; #348) and H again to clear it, Esc
 //! to quit. The city is built by the scene
 //! worker and drawn through [`MapRenderer`]; a lens switch is a worker
 //! message whose diffs the map applies between frames (#106).
@@ -195,6 +198,7 @@ impl State {
                     self.send(SceneMsg::Lens(lens));
                 }
                 "t" | "T" => self.toggle_theme(),
+                "h" | "H" => self.toggle_highlight(),
                 "m" | "M" => {
                     // Cycle the quality asked for (#113, #114): the four
                     // rungs of the governor's ladder, MSAA only, low.
@@ -230,6 +234,42 @@ impl State {
             self.send(SceneMsg::Lens(lens));
         }
         println!("theme: {}", theme.id.name());
+    }
+
+    /// Lights a highlight set, or clears it (#348). A highlight needs a
+    /// lens: Structure is shown first when none is.
+    fn toggle_highlight(&mut self) {
+        if self.worker.highlight().is_some() {
+            self.send(SceneMsg::Highlight(None));
+            self.map.set_highlight_counts(None);
+            println!("highlight: off");
+            return;
+        }
+        if self.shown_lens.is_none() {
+            let lens = self.lens(LensId::Structure);
+            self.shown_lens = Some(LensId::Structure);
+            self.next_lens = LensId::Size;
+            self.send(SceneMsg::Lens(lens));
+        }
+        let set = atlas_scene::HighlightSet::files(
+            self.source
+                .city
+                .buildings
+                .iter()
+                .enumerate()
+                .filter(|(i, b)| b.module % 7 == 0 || i % 50 == 0)
+                .map(|(i, _)| i as u32)
+                .collect(),
+        );
+        let mask = set.mask(&self.source.city);
+        let counts = atlas_scene::HighlightCounts::new(&self.source.city, &mask);
+        println!(
+            "highlight: {} files lit in {} districts",
+            counts.lit,
+            counts.lit_districts()
+        );
+        self.send(SceneMsg::Highlight(Some(set)));
+        self.map.set_highlight_counts(Some(Arc::new(counts)));
     }
 
     /// The lens `id` over the city's own heights: Size colours by height,

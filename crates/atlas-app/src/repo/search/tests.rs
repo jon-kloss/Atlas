@@ -145,6 +145,35 @@ fn a_closed_repository_answers_no_repository_never_the_old_index() {
 }
 
 #[test]
+fn an_older_feed_cannot_touch_the_new_repository() {
+    let f = fixture();
+    let old = f.service.attach();
+    let new = f.service.attach();
+    old.close();
+    old.open(f.root.clone(), f.store.clone());
+    f.service.settle();
+    // The new thread's state: pending, not closed and not the old index.
+    assert_eq!(
+        f.service.search_names("Shape".into(), 5).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    new.open(f.root.clone(), f.store.clone());
+    f.service.settle();
+    assert!(
+        !f.service
+            .search_names("Shape".into(), 5)
+            .unwrap()
+            .hits
+            .is_empty()
+    );
+    new.close();
+    assert_eq!(
+        f.service.search_names("Shape".into(), 5).unwrap_err().code,
+        ErrorCode::NoRepository
+    );
+}
+
+#[test]
 fn names_on_the_fixture_repository() {
     let f = fixture();
     let a = f.service.search_names("Shape".into(), 10).unwrap();

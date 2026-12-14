@@ -6,6 +6,7 @@ import type {
   IndexStage,
   IndexState,
   LensInfo,
+  NodeId,
   NodeRef,
   RecentEntry,
   Snapshot,
@@ -29,6 +30,8 @@ export interface Scenario {
   problems?: number;
   /** The recent repositories the mock starts with (#137); none by default. */
   recent?: RecentEntry[];
+  /** A highlight set lit from the start (#348): its label and node ids. */
+  highlight?: { label: string; nodes: NodeId[] };
 }
 
 /** Three recent repositories, one of them no longer on disk (#137). */
@@ -148,6 +151,11 @@ const indexing = (stage: IndexStage, done: number, total: number | null): Envelo
   index: { ...INDEXING, stage, done, total },
 });
 
+/** The highlight scenario's files (#348): 18 files over the 3 mock districts. */
+export const HIGHLIGHT_NODES: NodeRef[] = Array.from({ length: 18 }, (_, i) =>
+  file(0x40 + i, `store${i + 1}.rs`, `src/db/store${i + 1}.rs`),
+);
+
 export const scenarios: Record<string, Scenario> = {
   // The inspector's cases (#138): a file with a class and methods, one with
   // 5,000 symbols, an asset, a file with a parse problem, and symbols.
@@ -216,6 +224,21 @@ export const scenarios: Record<string, Scenario> = {
     // Thirty files or more: the project opens at the Systems level.
     nodes: Array.from({ length: 30 }, (_, i) => file(i + 1, `file${i + 1}.rs`, `src/file${i + 1}.rs`)),
     units: 30,
+  },
+  // Connections being followed after a change on disk, then current with
+  // their measures again (#422).
+  links: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      links: { phase: "updating", measuresCurrent: false, generation: 3, nodes: [], more: false },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
   },
   // The index states of SDD 17.3 that have a screen (#136).
   updating: {
@@ -294,6 +317,24 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: SMALL_NODES,
+  },
+  // A search result lit on the map (#348): a dozen files over three
+  // districts, and one id that is not on the map.
+  highlight: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 18 },
+    },
+    script: [],
+    nodes: HIGHLIGHT_NODES,
+    lensUnits: SMALL_UNITS,
+    highlight: {
+      label: "Search: database (topic)",
+      nodes: [...HIGHLIGHT_NODES.slice(0, 12).map((n) => n.id), "00000000000fffff"],
+    },
   },
   // No repository is open: like Rust, everything works but `select`.
   empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], lensUnits: SMALL_UNITS },

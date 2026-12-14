@@ -185,6 +185,8 @@ pub(super) struct Main {
     changes: Vec<LiveChange>,
     nodes_updates: usize,
     lenses: Vec<Vec<atlas_api::LensInfo>>,
+    links: Vec<LinksUpdate>,
+    highlights: Vec<Option<crate::session::HighlightShown>>,
 }
 
 fn open(root: &Path, cache: &Path, pipeline: Arc<dyn Pipeline>) -> Main {
@@ -221,6 +223,8 @@ fn open_live(
         changes: Vec::new(),
         nodes_updates: 0,
         lenses: Vec::new(),
+        links: Vec::new(),
+        highlights: Vec::new(),
     }
 }
 
@@ -255,6 +259,8 @@ impl Main {
                 RepoUpdate::Changed(c) => self.changes.push(c),
                 RepoUpdate::Nodes(_) => self.nodes_updates += 1,
                 RepoUpdate::Lenses(l) => self.lenses.push(l),
+                RepoUpdate::Links(l) => self.links.push(l),
+                RepoUpdate::Highlight(h) => self.highlights.push(h),
             }
         }
     }
@@ -600,12 +606,13 @@ mod live_fake {
     use atlas_graph::{Graph, Load, WriteTx};
     use atlas_index::GraphChange;
 
-    use super::super::live::{LiveEvents, LiveIndex, LiveStarter};
+    use super::super::live::{LiveEvents, LiveIndex, LiveLinks, LiveStarter, MeasureDone};
     use super::*;
 
     struct Inner {
         session: Session,
         events: LiveEvents,
+        links: LiveLinks,
     }
 
     #[derive(Default)]
@@ -621,6 +628,10 @@ mod live_fake {
         /// A change the catch-up found while opening, sent as an update
         /// before the live index is handed over (#273).
         pub catch_up: Mutex<Option<GraphChange>>,
+        /// Measure runs asked for (#422), and when each was asked.
+        pub measures: Mutex<Vec<Instant>>,
+        /// The starter says its indexes keep links.
+        pub links_on: AtomicBool,
     }
 
     pub struct Starter(pub Arc<Ctl>);
@@ -635,6 +646,7 @@ mod live_fake {
             root: &Path,
             cache_root: &Path,
             events: LiveEvents,
+            links: LiveLinks,
         ) -> atlas_core::Result<Box<dyn LiveIndex>> {
             let delay = *self.0.open_delay.lock().unwrap();
             std::thread::sleep(delay);
@@ -651,11 +663,19 @@ mod live_fake {
                 events(IndexEvent::Changed(change));
                 events(IndexEvent::Updated);
             }
-            *self.0.inner.lock().unwrap() = Some(Inner { session, events });
+            *self.0.inner.lock().unwrap() = Some(Inner {
+                session,
+                events,
+                links,
+            });
             self.0.starts.fetch_add(1, Ordering::SeqCst);
             Ok(Box::new(Handle {
                 ctl: self.0.clone(),
             }))
+        }
+
+        fn links(&self) -> bool {
+            self.0.links_on.load(Ordering::SeqCst)
         }
     }
 
@@ -674,6 +694,11 @@ mod live_fake {
             Ok(())
         }
 
+        fn measure(&self, done: MeasureDone) {
+            self.ctl.measures.lock().unwrap().push(Instant::now());
+            done(Ok(Some(Default::default())));
+        }
+
         fn shutdown(self: Box<Self>) -> atlas_index::StopTimes {
             *self.ctl.inner.lock().unwrap() = None;
             self.ctl.stops.fetch_add(1, Ordering::SeqCst);
@@ -684,6 +709,21 @@ mod live_fake {
     impl Ctl {
         pub fn running(&self) -> bool {
             self.inner.lock().unwrap().is_some()
+        }
+
+        /// A link update or background step as the index reports it
+        /// (#422): `files` changed connections, `pending` files wait.
+        pub fn links(&self, files: Vec<NodeId>, pending: u64) {
+            let guard = self.inner.lock().unwrap();
+            let inner = guard.as_ref().expect("live index running");
+            (inner.links)(&atlas_index::LinkChange {
+                stats: atlas_index::LinkUpdateStats {
+                    files_written: files.len() as u64,
+                    pending,
+                    ..Default::default()
+                },
+                files,
+            });
         }
 
         /// One update as the watcher thread runs it: `Updating`, `delay`
@@ -1122,4 +1162,210 @@ fn the_lens_list_is_the_same_for_the_same_graph() {
     let mut second = open(&root, &cache, Fake::new(10, 0));
     second.until(LIMIT, |m| !m.ready.is_empty() && !m.lenses.is_empty());
     assert_eq!(&a, second.lenses.last().unwrap());
+}
+
+/// #422, SDD 17.3 "buildings, then connections": the city reaches Ready as
+/// it would without links; the connections are being found after it, by
+/// the live index, and measured as soon as its first pass ends.
+#[test]
+fn the_buildings_never_wait_for_the_connections() {
+    let (_tmp, root, cache) = dirs();
+    let ctl = Arc::new(Ctl::default());
+    ctl.links_on.store(true, Ordering::SeqCst);
+    let mut m = open_live(
+        &root,
+        &cache,
+        Fake::new(9, 0),
+        Arc::new(Starter(ctl.clone())),
+    );
+    m.until(LIMIT, |m| {
+        m.live.iter().any(|l| l.on) && m.phase() == Some(IndexPhase::Ready)
+    });
+    let mut named: Vec<IndexStage> = m.index.iter().filter_map(|s| s.stage).collect();
+    named.dedup();
+    assert_eq!(
+        named,
+        [IndexStage::Walk, IndexStage::Place, IndexStage::Parse]
+    );
+    let l = m.links.last().unwrap();
+    assert_eq!(l.phase, atlas_api::LinksPhase::Resolving);
+    assert!(!l.measures_current);
+    // A step of the first pass, more to come: still resolving, not measured.
+    let id = row(&fake_path(4)).id;
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || c.links(vec![id], 3),
+        |m| m.links.last().is_some_and(|l| l.files.is_some()),
+    );
+    assert_eq!(
+        m.links.last().unwrap().phase,
+        atlas_api::LinksPhase::Resolving
+    );
+    assert!(ctl.measures.lock().unwrap().is_empty());
+    // The pass ends: ready, and measured at once.
+    let ended = Instant::now();
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || c.links(Vec::new(), 0),
+        |m| m.links.last().is_some_and(|l| l.measures_current),
+    );
+    assert_eq!(m.links.last().unwrap().phase, atlas_api::LinksPhase::Ready);
+    let asked = ctl.measures.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert!(
+        asked[0].duration_since(ended) < super::driver::MEASURE_QUIET,
+        "no quiet time after the first pass"
+    );
+    // Without links the connections are off.
+    let (_tmp, root, cache) = dirs();
+    let mut m = open(&root, &cache, Fake::new(4, 0));
+    m.until(LIMIT, |m| !m.ready.is_empty() && !m.links.is_empty());
+    assert_eq!(m.links.last().unwrap().phase, atlas_api::LinksPhase::Off);
+}
+
+/// #422, open point A: link updates reach the interface with the files
+/// they changed; measures go stale and are computed again only once the
+/// background pass is done and updates have been quiet for
+/// [`driver::MEASURE_QUIET`].
+#[test]
+fn link_changes_reach_the_interface_and_measures_wait_for_quiet() {
+    let quiet = super::driver::MEASURE_QUIET;
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    // The fake pipeline has no links: the live index's first step brings
+    // them (an index made before links were on).
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || c.links(Vec::new(), 0),
+        |m| {
+            m.links
+                .last()
+                .is_some_and(|l| l.phase == atlas_api::LinksPhase::Ready)
+        },
+    );
+    // Opening asks for one measure once quiet (stored measures may be old).
+    m.until(LIMIT, |m| {
+        m.links.last().is_some_and(|l| l.measures_current)
+    });
+    assert_eq!(ctl.measures.lock().unwrap().len(), 1);
+    let id = row(&fake_path(4)).id;
+
+    // A save rewrote connections; 5 referrers wait for the background pass.
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || c.links(vec![id], 5),
+        |m| m.links.last().is_some_and(|l| l.files.is_some()),
+    );
+    let l = m.links.last().unwrap().clone();
+    assert_eq!(l.phase, atlas_api::LinksPhase::Updating);
+    assert!(!l.measures_current);
+    assert_eq!(l.files, Some((vec![atlas_api::NodeId::from(id)], false)));
+    // Past the quiet time, still updating: no measure.
+    let end = Instant::now() + quiet + Duration::from_millis(300);
+    while Instant::now() < end {
+        m.frame();
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    assert_eq!(ctl.measures.lock().unwrap().len(), 1, "not while updating");
+    // The background pass ends: measured at once (quiet long enough).
+    let done_at = Instant::now();
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || c.links(Vec::new(), 0),
+        |m| m.links.last().is_some_and(|l| l.measures_current),
+    );
+    {
+        let asked = ctl.measures.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert!(asked[1] >= done_at);
+    }
+    assert_eq!(m.links.last().unwrap().phase, atlas_api::LinksPhase::Ready);
+
+    // A body save: the measure waits for the quiet time after it.
+    let saved_at = Instant::now();
+    let c = ctl.clone();
+    on_watcher(
+        &mut m,
+        move || c.links(vec![id], 0),
+        |m| m.links.last().is_some_and(|l| !l.measures_current),
+    );
+    m.until(LIMIT, |m| {
+        m.links.last().is_some_and(|l| l.measures_current)
+    });
+    let asked = ctl.measures.lock().unwrap();
+    assert_eq!(asked.len(), 3);
+    assert!(
+        asked[2].duration_since(saved_at) >= quiet,
+        "measured after {:?}",
+        asked[2].duration_since(saved_at)
+    );
+}
+
+fn ask(label: &str, nodes: Vec<NodeId>) -> Option<crate::session::HighlightAsk> {
+    Some(crate::session::HighlightAsk {
+        label: label.into(),
+        nodes: nodes.into(),
+    })
+}
+
+/// A highlight set (#348): files are lit and counted, unknown ids are
+/// counted as not on the map, the set survives a file going away, and a
+/// clear publishes `None`.
+#[test]
+fn a_highlight_lights_files_and_follows_changes() {
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    let lit: Vec<NodeId> = [0, 3, 6, 4]
+        .iter()
+        .map(|&i| row(&fake_path(i)).id)
+        .collect();
+    let mut nodes = lit.clone();
+    nodes.push(NodeId(42));
+    nodes.push(lit[0]);
+    let batches = m.batches;
+    m.repo.session.set_highlight(ask("Search: f", nodes));
+    m.until(LIMIT, |m| m.highlights.iter().any(Option::is_some));
+    assert!(m.batches > batches, "the scene blends to the lit lens");
+    let h = m.highlights.last().unwrap().clone().unwrap();
+    assert_eq!(h.info.label, "Search: f");
+    assert_eq!((h.info.lit, h.info.not_on_map), (4, 1));
+    // f0, f3, f6 are in src/m0 and f4 in src/m1.
+    assert_eq!(
+        h.info.districts as usize,
+        h.counts.districts.iter().filter(|&&n| n > 0).count()
+    );
+    assert_eq!(h.counts.lit, 4);
+    assert_eq!(h.marks.rows.len(), 4);
+    assert_eq!(h.marks.meta.generation, h.info.generation);
+
+    // A lit file goes: the set follows, one fewer lit.
+    let gone = lit[1];
+    let c = ctl.clone();
+    let seen = m.highlights.len();
+    on_watcher(
+        &mut m,
+        move || {
+            c.batch(
+                1,
+                Duration::ZERO,
+                |w| w.delete_nodes(&[gone]),
+                GraphChange {
+                    removed: vec![gone],
+                    ..GraphChange::default()
+                },
+            );
+        },
+        move |m| m.highlights.len() > seen,
+    );
+    let after = m.highlights.last().unwrap().clone().unwrap();
+    assert_eq!(after.info.lit, 3);
+    assert!(after.info.generation > h.info.generation);
+
+    m.repo.session.set_highlight(None);
+    let seen = m.highlights.len();
+    m.until(LIMIT, |m| m.highlights.len() > seen);
+    assert_eq!(m.highlights.last(), Some(&None));
 }

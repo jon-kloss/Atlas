@@ -124,6 +124,8 @@ pub struct SearchService {
     /// Bumped by every open and close; feed work for an older one is
     /// dropped.
     generation: AtomicU64,
+    /// The repository thread feeding it now ([`SearchService::attach`]).
+    owner: AtomicU64,
     lanes: [AtomicU64; 3],
     pause: Duration,
     pool: OnceLock<Option<rayon::ThreadPool>>,
@@ -163,6 +165,7 @@ impl SearchService {
         SearchService {
             slot: RwLock::new(Slot::None),
             generation: AtomicU64::new(0),
+            owner: AtomicU64::new(0),
             lanes: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
             pause,
             pool: OnceLock::new(),
@@ -171,6 +174,18 @@ impl SearchService {
     }
 
     // ---- The feed, from the repository thread. Never blocks on a search.
+
+    /// A repository thread starts: from now on only the returned feed
+    /// changes the service; a feed of an earlier thread (one that did not
+    /// stop in time) is ignored, so it cannot close or patch the new one.
+    pub fn attach(self: &Arc<Self>) -> SearchFeed {
+        let owner = self.owner.fetch_add(1, Ordering::SeqCst) + 1;
+        self.opening();
+        SearchFeed {
+            service: self.clone(),
+            owner,
+        }
+    }
 
     /// A repository is open and its index is not ready yet: searches
     /// answer `notFound` until [`SearchService::open`]. Keeps nothing of
@@ -750,6 +765,46 @@ impl SearchBackend for SearchService {
     fn search_topic(&self, query: String, limit: u32) -> Result<TopicAnswer, ApiError> {
         let ticket = self.begin(Lane::Topic);
         self.topic_with(ticket, query, limit)
+    }
+}
+
+/// What one repository thread feeds the service through.
+pub struct SearchFeed {
+    service: Arc<SearchService>,
+    owner: u64,
+}
+
+impl SearchFeed {
+    fn mine(&self) -> bool {
+        self.service.owner.load(Ordering::SeqCst) == self.owner
+    }
+
+    /// The index in `store_path` is ready ([`SearchService::open`]).
+    pub fn open(&self, root: PathBuf, store_path: PathBuf) {
+        if self.mine() {
+            self.service.open(root, store_path);
+        }
+    }
+
+    /// A change reached the index ([`SearchService::changed`]).
+    pub fn changed(&self, change: &GraphChange) {
+        if self.mine() {
+            self.service.changed(change);
+        }
+    }
+
+    /// New reach values were stored ([`SearchService::measured`]).
+    pub fn measured(&self) {
+        if self.mine() {
+            self.service.measured();
+        }
+    }
+
+    /// The repository thread ends ([`SearchService::close`]).
+    pub fn close(&self) {
+        if self.mine() {
+            self.service.close();
+        }
     }
 }
 

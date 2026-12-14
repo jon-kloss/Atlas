@@ -26,6 +26,18 @@ export const statusStrings = {
   indexingDone: (stage: string, done: string) => `Indexing: ${stage}, ${done}`,
   ready: (files: string, n: number) => `Ready: ${files} ${n === 1 ? "file" : "files"}`,
   readyEmpty: "Ready",
+  /**
+   * Ready, while the connections are found after the city is shown, followed
+   * through a change on disk, or measured (#422, SDD 17.3 "buildings, then
+   * connections").
+   */
+  readyLinks: (files: string, n: number, what: string) =>
+    `Ready: ${files} ${n === 1 ? "file" : "files"}, ${what}`,
+  links: {
+    resolving: "finding connections",
+    updating: "updating connections",
+    measuring: "measuring connections",
+  },
   updating: "Updating",
   indexError: "Index error",
   problemCount: (count: string, n: number) =>
@@ -305,6 +317,19 @@ export const legend = {
   /** The bar's accessible name. */
   barLabel: (unit: string): string => `Colour scale in ${unit}, Fewer to More`,
   shapes: "Shapes",
+};
+
+/** The legend's first line while a set is lit (#348, usability ideas 5.4). */
+export const highlight = {
+  /** "Lit: 38 files in 3 districts". */
+  lit: (files: string, filesCount: number, districts: string, districtsCount: number): string =>
+    `Lit: ${files} ${filesCount === 1 ? "file" : "files"} in ${districts} ${districtsCount === 1 ? "district" : "districts"}`,
+  /** Ids of the request that light nothing, e.g. "2 not on the map". */
+  notOnMap: (n: string): string => `${n} not on the map`,
+  dimmed: "Dimmed: everything else",
+  clear: "Clear",
+  /** The Clear button's accessible name; starts with its visible text. */
+  clearLabel: "Clear highlight",
 };
 
 /** The building shapes by kind of file (SDD 4.1). */

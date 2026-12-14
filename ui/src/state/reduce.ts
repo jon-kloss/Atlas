@@ -61,6 +61,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, layoutGeneration: e.layoutGeneration };
     case "liveUpdatesChanged":
       return { ...s, liveUpdates: e.liveUpdates };
+    case "linksChanged":
+      return { ...s, links: e.links };
     case "fileChangedOnDisk":
       return { ...s, diskChange: e.diskChange };
     case "frameStats":
@@ -71,6 +73,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, unsaved: e.unsaved };
     case "closeRequested":
       return { ...s, closeRequest: e.closeRequest };
+    case "highlightChanged":
+      return { ...s, highlight: e.highlight ?? null };
     default:
       // An event this page does not know yet (a newer shell): ignored, so
       // an old page keeps working.
@@ -107,8 +111,10 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   changedFiles: { generation: 0, nodes: [], more: false },
   layoutGeneration: 0,
   liveUpdates: { on: false, reason: null },
+  links: { phase: "off", measuresCurrent: false, generation: 0, nodes: [], more: false },
   diskChange: { generation: 0, node: null, diskHash: null, deleted: false },
   frameRate: null,
+  highlight: null,
   drop: { hover: false, notice: null, noticeCount: 0 },
   unsaved: [],
   closeRequest: 0,

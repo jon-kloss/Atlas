@@ -3,8 +3,8 @@
 //! changed, and `None` when it did not.
 
 use atlas_api::{
-    ApiEvent, CameraSummary, ChangedFiles, DockedSizes, DropState, IndexState, LensId, LiveUpdates,
-    Location, MapInsets, MapMode, NodeId, NodeRef, RepoInfo, Snapshot, Theme,
+    ApiEvent, CameraSummary, ChangedFiles, DockedSizes, DropState, IndexState, LensId, Links,
+    LiveUpdates, Location, MapInsets, MapMode, NodeId, NodeRef, RepoInfo, Snapshot, Theme,
 };
 
 /// The session state, owned by the main thread. Its fields are the
@@ -83,6 +83,10 @@ impl SessionState {
     setter!(set_changed_files, changed_files: ChangedFiles, FilesChanged);
     setter!(set_layout_generation, layout_generation: u32, LayoutChanged);
     setter!(set_live_updates, live_updates: LiveUpdates, LiveUpdatesChanged);
+    setter!(
+        /// The connections of the open repository (#422).
+        set_links, links: Links, LinksChanged
+    );
     setter!(set_drop, drop: DropState, DropChanged);
     setter!(
         /// The files with unsaved edits in the code panel (#144), sorted.
@@ -91,6 +95,10 @@ impl SessionState {
     setter!(
         /// Counts close requests held back for unsaved edits (#144).
         set_close_request, close_request: u32, CloseRequested
+    );
+    setter!(
+        /// What is lit on the map (#348).
+        set_highlight, highlight: Option<atlas_api::Highlight>, HighlightChanged
     );
 
     /// The frame rate to show (#136); `None` hides it.

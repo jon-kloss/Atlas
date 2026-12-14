@@ -13,8 +13,10 @@ import type {
   ChangedFiles,
   DiskChange,
   DropState,
+  Highlight,
   IndexState,
   LensId,
+  Links,
   LiveUpdates,
   Location,
   MapInsets,
@@ -56,7 +58,9 @@ const pick = {
   docked: field("docked"),
   changedFiles: field("changedFiles"),
   layoutGeneration: field("layoutGeneration"),
+  highlight: field("highlight"),
   liveUpdates: field("liveUpdates"),
+  links: field("links"),
   diskChange: field("diskChange"),
   frameRate: field("frameRate"),
   drop: field("drop"),
@@ -100,12 +104,21 @@ export const useDockedSizes = (store: AtlasStore = atlasStore): DockedSizes =>
 /** The nodes the last change on disk touched; refresh panels showing them. */
 export const useChangedFiles = (store: AtlasStore = atlasStore): ChangedFiles =>
   useStore(store, pick.changedFiles);
+/** What is lit on the map (#348): the legend's first line and the minimap marks; null when nothing is. */
+export const useHighlight = (store: AtlasStore = atlasStore): Highlight | null =>
+  useStore(store, pick.highlight) ?? null;
 /** Moves when plots are added, removed or moved: the minimap fetches again. */
 export const useLayoutGeneration = (store: AtlasStore = atlasStore): number =>
   useStore(store, pick.layoutGeneration);
 /** Whether changes on disk reach the map, and why not. */
 export const useLiveUpdates = (store: AtlasStore = atlasStore): LiveUpdates =>
   useStore(store, pick.liveUpdates);
+/**
+ * The connections of the open repository (#422): where they are, whether
+ * their measures are current, and the files whose connections changed last
+ * (`generation` moves with them: refresh panels that show connections).
+ */
+export const useLinks = (store: AtlasStore = atlasStore): Links => useStore(store, pick.links);
 /**
  * The last change on disk to a file open in the code panel, not by Atlas
  * (#142): the panel offers reload, keep mine, or compare.

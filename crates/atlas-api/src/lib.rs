@@ -83,9 +83,10 @@ mod state;
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
 pub use lens::{LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 pub use state::{
-    CameraSummary, ChangedFiles, DockedSizes, DropNotice, DropState, GitState, IndexError,
-    IndexPhase, IndexStage, IndexState, LensId, LiveUpdates, Location, MAX_UNSAVED, MapInsets,
-    MapMode, RepoInfo, Snapshot, Theme, ZoomLevel,
+    CameraSummary, ChangedFiles, DockedSizes, DropNotice, DropState, GitState, Highlight,
+    IndexError, IndexPhase, IndexStage, IndexState, LensId, Links, LinksPhase, LiveUpdates,
+    Location, MAX_HIGHLIGHT_LABEL, MAX_HIGHLIGHT_NODES, MAX_UNSAVED, MapInsets, MapMode, RepoInfo,
+    Snapshot, Theme, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -325,6 +326,11 @@ pub enum ApiEvent {
     LiveUpdatesChanged {
         live_updates: LiveUpdates,
     },
+    /// The connections of the open repository were found, changed, or
+    /// their measures went stale or current again (#422).
+    LinksChanged {
+        links: Links,
+    },
     /// A file open in the code panel changed on disk, not by Atlas (#142).
     FileChangedOnDisk {
         disk_change: DiskChange,
@@ -346,6 +352,10 @@ pub enum ApiEvent {
     /// stays open until the page answers with `confirm_close` (#144).
     CloseRequested {
         close_request: u32,
+    },
+    /// What is lit on the map changed (#348).
+    HighlightChanged {
+        highlight: Option<Highlight>,
     },
 }
 
@@ -407,6 +417,10 @@ pub trait Backend: Send + Sync {
     /// last good index until the new one is ready. Fails with
     /// `noRepository` when none is open.
     fn rebuild_index(&self) -> Result<(), ApiError>;
+    /// Lights nothing any more (#348): the map blends back to the plain
+    /// lens and `highlight` becomes `None`. Lighting a set is the binary
+    /// command `set_highlight` (its node ids can exceed the JSON size).
+    fn clear_highlight(&self) -> Result<(), ApiError>;
 
     // Navigation (#129). Each resolves once the move has started; the
     // camera then flies (at most 900 ms, SDD 4.4) and the interface sees it

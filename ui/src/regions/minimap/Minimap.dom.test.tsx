@@ -4,13 +4,32 @@ import type { RectsFrame } from "../../api/client";
 import { EMPTY_SNAPSHOT } from "../../state/reduce";
 import { atlasStore } from "../../state/store";
 import { mockRects } from "../../api/mock/minimap";
+import { mockMarks } from "../../api/mock/highlight";
+import { HIGHLIGHT_NODES } from "../../api/mock/fixture";
 
 const fake = vi.hoisted(() => ({
   getMinimap: vi.fn(),
+  getHighlightMarks: vi.fn(),
   panTo: vi.fn(),
   setHeading: vi.fn(),
 }));
 vi.mock("../../api/client", () => ({ api: fake }));
+// The drawing itself is not asserted; what is drawn when is.
+const drawn = vi.hoisted(() => ({ city: [] as boolean[], marks: [] as number[] }));
+vi.mock("./draw", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./draw")>();
+  return {
+    ...real,
+    drawCity: (...args: Parameters<typeof real.drawCity>) => {
+      drawn.city.push(args[7] ?? false);
+      real.drawCity(...args);
+    },
+    drawMarks: (...args: Parameters<typeof real.drawMarks>) => {
+      drawn.marks.push(args[1].meta.generation);
+      real.drawMarks(...args);
+    },
+  };
+});
 
 import { Minimap } from "./Minimap";
 
@@ -57,6 +76,12 @@ beforeEach(() => {
   frames = [];
   clears = 0;
   fake.getMinimap.mockReset().mockImplementation(async () => mockRects(3, 0) satisfies RectsFrame);
+  fake.getHighlightMarks.mockReset().mockImplementation(async () => {
+    const generation = atlasStore.getState().mirror?.highlight?.generation ?? 0;
+    return mockMarks(HIGHLIGHT_NODES.slice(0, 6).map((n) => n.id), HIGHLIGHT_NODES, 3, generation);
+  });
+  drawn.city = [];
+  drawn.marks = [];
   fake.panTo.mockReset().mockResolvedValue(undefined);
   fake.setHeading.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("requestAnimationFrame", (cb: () => void) => frames.push(cb));
@@ -201,4 +226,50 @@ test("nothing is redrawn while the camera is still", async () => {
   expect(clears).toBe(before);
   setCamera([40, 0]);
   expect(clears).toBeGreaterThan(before);
+});
+
+const lit = (generation: number) => ({ label: "Search: x", lit: 6, districts: 3, notOnMap: 0, generation });
+
+test("nothing lit: no marks are asked for and the city is not dimmed", async () => {
+  await shown();
+  expect(fake.getHighlightMarks).not.toHaveBeenCalled();
+  expect(drawn.marks).toEqual([]);
+  expect(drawn.city.at(-1)).toBe(false);
+});
+
+test("the marks are fetched when the highlight's generation moves, drawn over a dimmed city, and dropped on clear", async () => {
+  await shown();
+  setMirror({ highlight: lit(1) });
+  await act(async () => {});
+  expect(fake.getHighlightMarks).toHaveBeenCalledTimes(1);
+  expect(drawn.marks.at(-1)).toBe(1);
+  expect(drawn.city.at(-1)).toBe(true);
+  // Camera moves and other fields fetch nothing.
+  setCamera([30, 0]);
+  setMirror({ lens: "size" });
+  await act(async () => {});
+  expect(fake.getHighlightMarks).toHaveBeenCalledTimes(1);
+  // A new generation: fetched and drawn again.
+  setMirror({ highlight: lit(2) });
+  await act(async () => {});
+  expect(fake.getHighlightMarks).toHaveBeenCalledTimes(2);
+  expect(drawn.marks.at(-1)).toBe(2);
+  // Cleared: the marks go and the city is plain again.
+  const marksDrawn = drawn.marks.length;
+  setMirror({ highlight: null });
+  await act(async () => {});
+  expect(fake.getHighlightMarks).toHaveBeenCalledTimes(2);
+  expect(drawn.marks.length).toBe(marksDrawn);
+  expect(drawn.city.at(-1)).toBe(false);
+});
+
+test("notFound for the marks (cleared meanwhile) is quiet and draws none", async () => {
+  fake.getHighlightMarks.mockRejectedValue({ error: { code: "notFound", message: "nothing is lit" } });
+  const err = vi.spyOn(console, "error").mockImplementation(() => {});
+  await shown();
+  setMirror({ highlight: lit(1) });
+  await act(async () => {});
+  expect(fake.getHighlightMarks).toHaveBeenCalledTimes(1);
+  expect(err).not.toHaveBeenCalled();
+  expect(drawn.marks).toEqual([]);
 });

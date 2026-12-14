@@ -3,7 +3,7 @@
 //! `--saves` times and measures each save until its change is on the map
 //! (the scene diff and the change applied by the stand-in main thread).
 //!
-//! `cargo run --release -p atlas-app --example live_update -- <folder> --file <path in the folder> [--saves N] [--cache <dir>] [--via-save]`
+//! `cargo run --release -p atlas-app --example live_update -- <folder> --file <path in the folder> [--saves N] [--cache <dir>] [--via-save] [--no-links]`
 //!
 //! `--via-save` writes through the code panel's save (`Files::save`, #142:
 //! hash check, conversion, write in place, sync) and starts each timing
@@ -14,7 +14,9 @@
 //! repository. The session prints one `atlas update:` line per run; this
 //! example prints the save-to-map summary. The SDD 19 budget (150 ms from
 //! the save to the map) includes presenting the frame, which needs a window
-//! and is not part of this number.
+//! and is not part of this number. Links are on, as in the app (#422): the
+//! saves start once the connections are found and measured. `--no-links`
+//! keeps them off, for comparison.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,7 +27,7 @@ use atlas_app::repo::live::{UpdateTiming, Watching};
 use atlas_app::repo::pipeline::ColdIndex;
 use atlas_app::repo::{OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validate_root};
 
-const USAGE: &str = "usage: live_update <folder> --file <path in the folder> [--saves N] [--cache <dir>] [--via-save]";
+const USAGE: &str = "usage: live_update <folder> --file <path in the folder> [--saves N] [--cache <dir>] [--via-save] [--no-links]";
 
 /// The one file `--via-save` writes, as node 1.
 struct OneFile(atlas_app::api::FileEntry);
@@ -43,9 +45,11 @@ fn main() {
     let mut cache = None;
     let mut saves = 50u32;
     let mut via_save = false;
+    let mut links = true;
     while let Some(a) = args.next() {
         match a.to_str() {
             Some("--via-save") => via_save = true,
+            Some("--no-links") => links = false,
             Some("--file") => {
                 file = Some(args.next().unwrap_or_else(|| fail("--file needs a path")));
             }
@@ -84,7 +88,10 @@ fn main() {
         pipeline: Arc::new(ColdIndex::default()),
         lens: LensId::Structure,
         theme: Theme::Night,
-        live: Arc::new(Watching::default()),
+        live: Arc::new(Watching {
+            links,
+            ..Watching::default()
+        }),
     };
     let mut repo = OpenRepo::open(root.clone(), options, Arc::new(|| {}))
         .unwrap_or_else(|e| fail(&format!("could not start: {e}")));
@@ -93,7 +100,10 @@ fn main() {
     let mut live = None;
     let mut ready = false;
     let started = Instant::now();
-    while !(ready && live.is_some()) {
+    // With links (#422): also until the connections are found and measured,
+    // so the saves time the steady state, not the open's background pass.
+    let mut linked = false;
+    while !(ready && live.is_some() && linked) {
         repo.drain(|u| match u {
             RepoUpdate::Index(s) if s.phase == IndexPhase::Error => {
                 let e = s.error.map(|e| e.message).unwrap_or_default();
@@ -101,6 +111,10 @@ fn main() {
             }
             RepoUpdate::Index(s) => ready = s.phase == IndexPhase::Ready,
             RepoUpdate::Live(l) => live = Some(l),
+            RepoUpdate::Links(l) => {
+                linked = l.phase == atlas_api::LinksPhase::Off
+                    || (l.phase == atlas_api::LinksPhase::Ready && l.measures_current);
+            }
             _ => {}
         });
         if started.elapsed() > Duration::from_secs(3600) {
