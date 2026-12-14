@@ -10,6 +10,7 @@
 
 mod bindings;
 pub mod cache;
+pub mod complexity;
 mod driver;
 mod extract;
 pub mod highlight;

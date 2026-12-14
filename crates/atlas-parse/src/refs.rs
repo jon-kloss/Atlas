@@ -274,6 +274,7 @@ mod tests {
             doc: None,
             exported: false,
             test: false,
+            complexity: 0,
             ordinal: 0,
         }
     }

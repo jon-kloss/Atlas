@@ -38,6 +38,7 @@ mod links_kept;
 mod links_update;
 pub mod measure;
 mod nodes;
+pub mod owners;
 mod scip_import;
 mod session;
 pub mod text;

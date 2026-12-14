@@ -187,7 +187,8 @@
 
 .rail-tool:focus-visible,
 .lens-option:focus-within,
-.shape-key summary:focus-visible {
+.shape-key summary:focus-visible,
+.legend-clear:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -244,6 +245,38 @@
 
 .legend p {
   margin: 0 0 var(--space-2);
+}
+
+.legend-highlight[data-active="true"] {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+  padding: 0 0 var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Empty while nothing is lit, but present, so screen readers announce it. */
+.legend .legend-highlight-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.legend-clear {
+  flex: none;
+  font: inherit;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-3);
+  cursor: pointer;
+}
+
+.legend-clear:hover {
+  border-color: var(--accent);
 }
 
 .legend-title {

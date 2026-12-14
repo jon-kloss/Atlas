@@ -83,7 +83,8 @@
       "noticeCount": 0
     },
     "unsaved": [],
-    "closeRequest": 0
+    "closeRequest": 0,
+    "highlight": null
   },
   "snapshot": {
     "seq": 1,
@@ -169,7 +170,8 @@
       "noticeCount": 0
     },
     "unsaved": [],
-    "closeRequest": 0
+    "closeRequest": 0,
+    "highlight": null
   },
   "envelopes": [
     {
@@ -373,10 +375,23 @@
         "type": "closeRequested",
         "closeRequest": 1
       }
+    },
+    {
+      "seq": 21,
+      "event": {
+        "type": "highlightChanged",
+        "highlight": {
+          "label": "Search: database (topic)",
+          "lit": 38,
+          "districts": 3,
+          "notOnMap": 1,
+          "generation": 1
+        }
+      }
     }
   ],
   "final": {
-    "seq": 20,
+    "seq": 21,
     "repo": null,
     "index": {
       "phase": "noRepo",
@@ -478,6 +493,13 @@
     "unsaved": [
       "000000000000002b"
     ],
-    "closeRequest": 1
+    "closeRequest": 1,
+    "highlight": {
+      "label": "Search: database (topic)",
+      "lit": 38,
+      "districts": 3,
+      "notOnMap": 1,
+      "generation": 1
+    }
   }
 }

@@ -5,8 +5,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type RectsFrame } from "../../api/client";
-import { useActiveTheme, useCamera, useLayoutGeneration, useRepo } from "../../state/selectors";
-import { PALETTE_SIZE, drawCity, drawView, resolvePalette, type Palette } from "./draw";
+import { useActiveTheme, useCamera, useHighlight, useLayoutGeneration, useRepo } from "../../state/selectors";
+import { PALETTE_SIZE, drawCity, drawMarks, drawView, resolvePalette, type Palette } from "./draw";
 import {
   clipFrame,
   dragCentre,
@@ -75,8 +75,41 @@ function useRects(): RectsFrame | null {
   return rects;
 }
 
+/**
+ * The highlight marks (#348): fetched when `highlight.generation` (or the
+ * layout) moves, dropped when nothing is lit.
+ */
+function useMarks(): RectsFrame | null {
+  const generation = useHighlight()?.generation ?? null;
+  const layout = useLayoutGeneration();
+  const open = useRepo() != null;
+  const [marks, setMarks] = useState<RectsFrame | null>(null);
+  useEffect(() => {
+    if (!open || generation == null) {
+      setMarks(null);
+      return;
+    }
+    let current = true;
+    api
+      .getHighlightMarks()
+      .then((m) => current && setMarks(m))
+      .catch((e: unknown) => {
+        // `notFound`: the set was cleared while the request was out; the
+        // `highlightChanged` that says so follows.
+        if (current) setMarks(null);
+        const code = (e as { error?: { code?: string } }).error?.code;
+        if (code !== "notFound" && code !== "noRepository") console.error("atlas: could not get the highlight marks", e);
+      });
+    return () => {
+      current = false;
+    };
+  }, [generation, layout, open]);
+  return marks;
+}
+
 export function Minimap() {
   const rects = useRects();
+  const marks = useMarks();
   const summary = useCamera();
   // Rust sends a number that is not finite as null: such a view draws nothing.
   const camera = useMemo(
@@ -108,15 +141,18 @@ export function Minimap() {
     if (box.current) setPalette(resolvePalette(box.current, PALETTE_SIZE));
   }, [theme]);
 
-  // Layer one: the rectangles, only when they, the size or the theme change.
+  // Layer one: the rectangles and the highlight marks over them, only when
+  // they, the size or the theme change.
   useEffect(() => {
     const layer = (city.current ??= document.createElement("canvas"));
     layer.width = Math.round(width * dpr);
     layer.height = Math.round(height * dpr);
     const ctx = layer.getContext("2d");
-    if (ctx && rects && palette) drawCity(ctx, rects, fit, palette, dpr, width, height);
-    else ctx?.clearRect(0, 0, layer.width, layer.height);
-  }, [rects, palette, fit, width, height, dpr]);
+    if (ctx && rects && palette) {
+      drawCity(ctx, rects, fit, palette, dpr, width, height, marks != null);
+      if (marks) drawMarks(ctx, marks, fit, palette, dpr);
+    } else ctx?.clearRect(0, 0, layer.width, layer.height);
+  }, [rects, marks, palette, fit, width, height, dpr]);
 
   // Layer two: the view frame, on each camera event.
   useEffect(() => {
@@ -129,7 +165,7 @@ export function Minimap() {
     ctx.clearRect(0, 0, el.width, el.height);
     if (city.current) ctx.drawImage(city.current, 0, 0);
     if (rects && palette) drawView(ctx, poly, camera.centre, fit, palette, dpr);
-  }, [rects, palette, fit, poly, camera.centre, width, height, dpr]);
+  }, [rects, marks, palette, fit, poly, camera.centre, width, height, dpr]);
 
   // Moves go out at most once per animation frame; the last always does.
   const send = useMemo(

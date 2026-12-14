@@ -23,6 +23,7 @@
 //! layout lock and the log live in the cache folder (SDD 18.4, 20).
 
 mod driver;
+pub mod highlight;
 pub mod lenses;
 pub mod live;
 pub mod nodes;
@@ -207,6 +208,9 @@ pub enum RepoUpdate {
     Nodes(Arc<RepoNodes>),
     /// The lens descriptions with the city's real ranges (#135).
     Lenses(Vec<atlas_api::LensInfo>),
+    /// What is lit on the map now (#348); its scene diff went out just
+    /// before.
+    Highlight(Option<crate::session::HighlightShown>),
 }
 
 /// Whether changes on disk reach the map, and why not.
@@ -338,6 +342,11 @@ impl RepoSession {
 
     pub fn set_theme(&self, theme: atlas_api::Theme) {
         self.send(Msg::Theme(theme));
+    }
+
+    /// Light a set of nodes, or nothing (#348).
+    pub fn set_highlight(&self, ask: Option<crate::session::HighlightAsk>) {
+        self.send(Msg::Highlight(ask));
     }
 
     fn signal_stop(&mut self) {

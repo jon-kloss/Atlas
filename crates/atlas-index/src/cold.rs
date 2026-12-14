@@ -60,10 +60,14 @@ pub(crate) const PARSE_FLAGS: NodeFlags = NodeFlags(
         | NodeFlags::NOT_PARSED.0,
 );
 
-/// The metrics a parse problem sets; cleared before each write so a file
-/// that was fixed loses them.
-pub(crate) const PROBLEM_METRICS: &[MetricKey] =
-    &[MetricKey::ParseErrorCount, MetricKey::FirstErrorLine];
+/// The metrics a parse sets only when it has them: a parse problem, or the
+/// file's complexity. Cleared before each write so a file that was fixed
+/// (or broken) loses the old values.
+pub(crate) const PROBLEM_METRICS: &[MetricKey] = &[
+    MetricKey::ParseErrorCount,
+    MetricKey::FirstErrorLine,
+    MetricKey::FileComplexity,
+];
 
 /// The message of the error returned when `cancel` was set.
 pub const CANCELLED: &str = "cancelled";
@@ -984,7 +988,7 @@ impl Stages<'_> {
             taken.extend(sa.ids.iter().copied());
             words.add(id, &fp, &sa.ids);
             symbol_rows(&row, &fp, &sa.ids, &mut symbols);
-            parse_metrics(id, &fp, len, &mut metrics);
+            parse_metrics(id, &fp, &sa.ids, len, &mut metrics);
             sum.symbols += fp.symbols.len() as u64;
             file_rows.push(row);
         }

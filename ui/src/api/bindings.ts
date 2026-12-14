@@ -80,6 +80,12 @@ export const commands = {
 	 */
 	rebuildIndex: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("rebuild_index", undefined, options)),
 	/**
+	 * Lights nothing any more (#348): the map blends back to the plain lens
+	 * and `highlightChanged` carries `None`. Lighting a set is the binary
+	 * command `set_highlight`.
+	 */
+	clearHighlight: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("clear_highlight", undefined, options)),
+	/**
 	 * Flies to a node (`target.level` to arrive at a given zoom level).
 	 * Resolves once the flight started; the camera's moves arrive as
 	 * `cameraChanged` and `locationChanged` events. Fails with `notFound` for
@@ -245,7 +251,9 @@ export type ApiEvent =
  *  The window was asked to close while files had unsaved edits and
  *  stays open until the page answers with `confirm_close` (#144).
  */
-{ type: "closeRequested"; closeRequest: number };
+{ type: "closeRequested"; closeRequest: number } | 
+/**  What is lit on the map changed (#348). */
+{ type: "highlightChanged"; highlight?: Highlight | null };
 
 /**  A note about how much Atlas could read of a file (SDD 17.3, 21). */
 export type Badge = 
@@ -502,6 +510,29 @@ export type Grain =
 "file" | 
 /**  Some edges used join symbols (read from the store). */
 "symbol";
+
+/**
+ *  What is lit on the map (#348): the legend's first line, "Search:
+ *  database (topic). Lit: 38 files in 3 districts."
+ */
+export type Highlight = {
+	/**  The request's label. Repository text may be in it: insert as text. */
+	label: string,
+	/**  Files lit on the map. */
+	lit: number,
+	/**  Districts with at least one lit file. */
+	districts: number,
+	/**
+	 *  Nodes of the request that light nothing: not in the index, or not a
+	 *  file or symbol.
+	 */
+	notOnMap: number,
+	/**
+	 *  Changes whenever the lit files do (a new request, or a change on
+	 *  disk): the minimap fetches `get_highlight_marks` again.
+	 */
+	generation: number,
+};
 
 /**  Why indexing stopped. */
 export type IndexError = {
@@ -982,6 +1013,11 @@ export type Snapshot = {
 	 *  user, then answers with `confirm_close`.
 	 */
 	closeRequest: number,
+	/**
+	 *  What is lit on the map (#348): a set of files keeps its lens colour
+	 *  and everything else dims. `None` when nothing is.
+	 */
+	highlight?: Highlight | null,
 };
 
 /**  Metadata of a `Spans` frame. */

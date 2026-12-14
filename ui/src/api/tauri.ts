@@ -7,6 +7,7 @@ import {
   getBlastRadius,
   getConnections,
   getEdgeSites,
+  getHighlightMarks,
   getMinimap,
   getPathsBetween,
   listCycles,
@@ -20,6 +21,7 @@ import {
   openFile,
   readFile,
   saveFile,
+  setHighlight,
 } from "./binary.ts";
 
 export function createTauriBackend(): ApiBackend {
@@ -127,6 +129,15 @@ export function createTauriBackend(): ApiBackend {
     },
     async getMinimap() {
       return unwrap(await getMinimap());
+    },
+    async setHighlight(label, nodes) {
+      unwrap(await setHighlight(label, nodes));
+    },
+    async clearHighlight() {
+      unwrap(await commands.clearHighlight());
+    },
+    async getHighlightMarks() {
+      return unwrap(await getHighlightMarks());
     },
     async readFile(node) {
       return unwrap(await readFile(node));

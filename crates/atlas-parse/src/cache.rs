@@ -11,7 +11,10 @@
 //! inconsistency (wrong format, short, long, checksum, bad enum value,
 //! parent or scope out of range), which callers treat as a miss.
 //!
-//! References follow the symbols, packed because they outnumber symbols
+//! Each symbol ends with its complexity (a varint) and the symbols are
+//! followed by the file's (a varint: 0 for none, else the value plus one).
+//!
+//! References follow that, packed because they outnumber symbols
 //! many times: every integer is an unsigned LEB128 varint; the strings
 //! (modules, names, aliases, qualifiers) are written once each in a per-file
 //! table and referred to by index; lines are zigzag deltas from the record
@@ -35,12 +38,12 @@ use crate::{FileParse, LineCounts, ParseOutput, ParseProblem, Span, Symbol};
 
 /// Version of the byte layout below. Part of nothing else: a change here
 /// makes old payloads decode to `None`.
-pub const FORMAT: u8 = 6;
+pub const FORMAT: u8 = 7;
 
 const NO_PARENT: u32 = u32::MAX;
 const TRAILER: usize = 8;
 /// Smallest encoded symbol: two empty strings and every fixed field.
-const MIN_SYMBOL: usize = 4 + 4 + 1 + 4 + 4 * 2 + 8 + 8 + 8 + 1 + 1 + 2;
+const MIN_SYMBOL: usize = 4 + 4 + 1 + 4 + 4 * 2 + 8 + 8 + 8 + 1 + 1 + 2 + 1;
 /// Smallest encoded import: module, form, level, name count, scope, line.
 const MIN_IMPORT: usize = 6;
 /// Smallest encoded imported name: the name and the alias.
@@ -199,7 +202,10 @@ impl FileParse {
             }
             out.push(u8::from(s.exported) | u8::from(s.test) << 1);
             out.extend_from_slice(&s.ordinal.to_le_bytes());
+            put_var(out, u64::from(s.complexity));
         }
+        // The file's complexity: 0 for none, else the value plus one.
+        put_var(out, self.complexity.map_or(0, |c| u64::from(c) + 1));
         encode_refs(&self.refs, self.macro_invocations, out);
         let sum = XxHash3_64::oneshot(&out[start..]);
         out.extend_from_slice(&sum.to_le_bytes());
@@ -291,8 +297,13 @@ impl FileParse {
                 exported: bits & 1 != 0,
                 test: bits & 2 != 0,
                 ordinal: r.u16()?,
+                complexity: u32::try_from(r.var()?).ok()?,
             });
         }
+        let complexity = match r.var()? {
+            0 => None,
+            c => Some(u32::try_from(c - 1).ok()?),
+        };
         let (refs, macro_invocations) = decode_refs(&mut r, count)?;
         if !r.0.is_empty() {
             return None;
@@ -305,6 +316,7 @@ impl FileParse {
             problem,
             refs,
             macro_invocations,
+            complexity,
             text: crate::FileText::default(),
         })
     }

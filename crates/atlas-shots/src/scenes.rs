@@ -153,6 +153,10 @@ pub enum Moment {
     LensSwitch { ms: f64 },
     /// A tower selected (#109); the hover highlight is not drawn.
     Highlight,
+    /// Settled with a highlight set lit (#348): the files of every fifth
+    /// module and every 40th file keep their lens colour, the rest dim;
+    /// district labels carry the counts.
+    LitSet,
 }
 
 /// One named, fixed picture of the map.
@@ -474,6 +478,30 @@ pub const SCENES: &[Scene] = &[
         min_cover: 0.2,
     },
     Scene {
+        name: "night-lit-set",
+        title: "Highlight set lit, the rest dimmed, labels with counts, Night",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Structure),
+        view: View::Whole,
+        labels: true,
+        moment: Moment::LitSet,
+        rung: QualityLevel::Full,
+        min_cover: 0.15,
+    },
+    Scene {
+        name: "blueprint-lit-set",
+        title: "Highlight set lit, the rest dimmed, district, Blueprint",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: Some(LensId::Structure),
+        view: View::District,
+        labels: false,
+        moment: Moment::LitSet,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
         name: "night-district-no-aa",
         title: "District, Night, quality rung no-aa",
         city: City::Demo,
@@ -657,6 +685,21 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
     }
 }
 
+/// The files a [`Moment::LitSet`] lights: those of every fifth module, and
+/// every 40th file.
+fn lit_set(source: &SceneSource) -> atlas_scene::HighlightSet {
+    atlas_scene::HighlightSet::files(
+        source
+            .city
+            .buildings
+            .iter()
+            .enumerate()
+            .filter(|(i, b)| b.module % 5 == 0 || i % 40 == 0)
+            .map(|(i, _)| i as u32)
+            .collect(),
+    )
+}
+
 /// Where the Building view and the highlight look for their tower.
 fn building_search_point(source: &SceneSource) -> DVec2 {
     let (w, h) = (
@@ -753,6 +796,19 @@ fn draw_scene(
             map.set_selection(Some(tower_pick(source, near)));
             frame(map, &cam, T0)?
         }
+        Moment::LitSet => {
+            let set = lit_set(source);
+            let mask = set.mask(&source.city);
+            for b in worker.handle(SceneMsg::Highlight(Some(set)), 0) {
+                map.apply(&b, 0.0)
+                    .map_err(|e| format!("{name}: batch refused: {e}"))?;
+            }
+            map.set_highlight_counts(Some(Arc::new(atlas_scene::HighlightCounts::new(
+                &source.city,
+                &mask,
+            ))));
+            settle(map, &cam, &mut frame)?
+        }
     };
     Ok((cam, stats, cut_off.get()))
 }
@@ -822,8 +878,10 @@ pub fn shoot(mut renderer: Renderer, scenes: &[Scene]) -> Result<(Vec<Shot>, Ren
             map.set_label_steps(Some(u32::MAX));
         }
         // Motion stays on only for the scenes that show a transition.
-        map.animations_mut()
-            .set_reduced_motion(matches!(scene.moment, Moment::Settled | Moment::Highlight));
+        map.animations_mut().set_reduced_motion(matches!(
+            scene.moment,
+            Moment::Settled | Moment::Highlight | Moment::LitSet
+        ));
         for b in batches {
             map.apply(&b, 0.0)
                 .map_err(|e| format!("{}: batch refused: {e}", scene.name))?;
@@ -905,6 +963,7 @@ mod tests {
         assert!(any(|s| matches!(s.moment, Moment::ModeSwitch { .. })));
         assert!(any(|s| matches!(s.moment, Moment::LensSwitch { .. })));
         assert!(any(|s| s.moment == Moment::Highlight));
+        assert!(any(|s| s.moment == Moment::LitSet));
         assert!(any(|s| s.rung == QualityLevel::NoBloom));
         assert!(any(|s| s.rung == QualityLevel::NoAa));
         assert!(

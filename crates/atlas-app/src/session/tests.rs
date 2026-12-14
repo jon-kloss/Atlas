@@ -456,6 +456,16 @@ fn generate_fixture() -> Fixture {
     )
     .unwrap();
     assert!(!s.request_close());
+    // A highlight set lit by the repository thread (#348).
+    hub.publish(atlas_api::ApiEvent::HighlightChanged {
+        highlight: Some(atlas_api::Highlight {
+            label: "Search: database (topic)".into(),
+            lit: 38,
+            districts: 3,
+            not_on_map: 1,
+            generation: 1,
+        }),
+    });
     hub.flush();
     let envelopes = log.lock().unwrap().clone();
     Fixture {
@@ -603,6 +613,53 @@ fn open_and_rebuild_are_queued_for_the_shell() {
     call(&mut s, &h, SessionCommand::RebuildIndex).unwrap();
     assert_eq!(s.take_repo_requests(), [RepoRequest::Rebuild]);
     assert!(hub.snapshot().unwrap().repo.is_some());
+}
+
+/// A highlight (#348): refused with no repository, queued for the shell
+/// with one; what the repository thread lit is published with its marks in
+/// the slot first, and a closed repository clears it.
+#[test]
+fn highlights_are_queued_and_published() {
+    use crate::session::{HighlightAsk, HighlightShown, minimap};
+    let hub = spawn_hub().unwrap();
+    let (mut s, h) = Session::new(hub.clone(), Arc::new(|| {}));
+    let ask = HighlightAsk {
+        label: "db".into(),
+        nodes: vec![atlas_core::NodeId(5)].into(),
+    };
+    let err = call(&mut s, &h, SessionCommand::SetHighlight(Some(ask.clone()))).unwrap_err();
+    assert_eq!(err.code, ErrorCode::NoRepository);
+    // Clearing is never refused.
+    call(&mut s, &h, SessionCommand::SetHighlight(None)).unwrap();
+    s.take_repo_requests();
+    assert!(s.set_repo(Some(atlas_api::RepoInfo {
+        name: "r".into(),
+        branch: None,
+        root_label: "~/r".into(),
+        levels: atlas_api::RepoInfo::all_levels(),
+        git: atlas_api::GitState::None,
+    })));
+    call(&mut s, &h, SessionCommand::SetHighlight(Some(ask.clone()))).unwrap();
+    assert_eq!(s.take_repo_requests(), [RepoRequest::Highlight(Some(ask))]);
+    let info = atlas_api::Highlight {
+        label: "db".into(),
+        lit: 1,
+        districts: 1,
+        not_on_map: 0,
+        generation: 4,
+    };
+    let shown = HighlightShown {
+        info: info.clone(),
+        counts: Arc::new(atlas_scene::HighlightCounts::default()),
+        marks: minimap::HighlightMarks::default(),
+    };
+    assert!(s.set_highlight(Some(&shown)));
+    assert!(h.marks.get().is_some());
+    assert_eq!(hub.snapshot().unwrap().highlight, Some(info));
+    assert!(!s.set_highlight(Some(&shown)), "unchanged: no event");
+    s.set_repo(None);
+    assert!(h.marks.get().is_none());
+    assert_eq!(hub.snapshot().unwrap().highlight, None);
 }
 
 /// Ids 1 to 99 exist except `gone`; `renamed` has a new path.

@@ -32,6 +32,8 @@ pub enum SessionCommand {
         label: String,
     },
     RebuildIndex,
+    /// Light a set of nodes on the map, or nothing (#348).
+    SetHighlight(Option<super::HighlightAsk>),
     /// Navigation (#129): applied with the camera on the main thread.
     Nav(crate::nav::NavCommand),
     /// The code panel has, or no longer has, unsaved edits in a file (#144).
@@ -63,6 +65,8 @@ pub struct SessionHandle {
     wake: Waker,
     /// The laid-out city for `get_minimap` (#134); the session writes it.
     pub minimap: super::minimap::MinimapSlot,
+    /// The highlight's marks for `get_highlight_marks` (#348).
+    pub marks: super::minimap::MarksSlot,
 }
 
 impl SessionHandle {
@@ -75,6 +79,7 @@ impl SessionHandle {
                 tx,
                 wake,
                 minimap: Default::default(),
+                marks: Default::default(),
             },
             rx,
         )

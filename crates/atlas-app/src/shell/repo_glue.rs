@@ -58,8 +58,10 @@ impl MainThreadState {
         if let Some(map) = self.map.as_mut() {
             map.clear();
         }
-        // Another city: no places, flights or layout from the last one.
+        // Another city: no places, flights or layout from the last one,
+        // and nothing lit (#348).
         self.session.nav_mut().clear();
+        self.session.set_highlight(None);
         self.bounds = city_bounds((1, 1));
         self.reframe();
         let info = RepoInfo {
@@ -182,6 +184,11 @@ impl MainThreadState {
                         r.session.rebuild();
                     }
                 }
+                crate::session::RepoRequest::Highlight(ask) => {
+                    if let Some(r) = &self.repo.open {
+                        r.session.set_highlight(ask);
+                    }
+                }
             }
         }
         self.apply_view();
@@ -284,6 +291,12 @@ impl MainThreadState {
                 if let Some(c) = &self.repo.lenses {
                     c.set(lenses);
                 }
+            }
+            RepoUpdate::Highlight(shown) => {
+                if let Some(map) = self.map.as_mut() {
+                    map.set_highlight_counts(shown.as_ref().map(|s| s.counts.clone()));
+                }
+                self.session.set_highlight(shown.as_ref());
             }
             RepoUpdate::Nodes(nodes) => {
                 self.session.set_nodes(Box::new(Lookup(nodes.clone())));

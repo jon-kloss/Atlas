@@ -34,6 +34,7 @@ use tauri::{Manager, Runtime};
 pub const BINARY_COMMANDS: &[&str] = &[
     "debug_echo_frame",
     "debug_node_list_frame",
+    "get_highlight_marks",
     "get_minimap",
     "highlight_file",
     "highlight_text",
@@ -50,9 +51,11 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "read_file",
     "open_file",
     "save_file",
+    "set_highlight",
 ];
 #[cfg(not(debug_assertions))]
 pub const BINARY_COMMANDS: &[&str] = &[
+    "get_highlight_marks",
     "get_minimap",
     "highlight_file",
     "highlight_text",
@@ -69,6 +72,7 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "read_file",
     "open_file",
     "save_file",
+    "set_highlight",
 ];
 
 /// The bytes a request carries, by whichever path they came.
@@ -456,6 +460,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
     tauri::generate_handler![
         debug_echo_frame,
         debug_node_list_frame,
+        super::highlight::get_highlight_marks,
         super::minimap::get_minimap,
         highlight_file,
         highlight_text,
@@ -471,13 +476,15 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         super::links::list_hubs,
         super::files::read_file,
         super::files::open_file,
-        super::files::save_file
+        super::files::save_file,
+        super::highlight::set_highlight
     ]
 }
 
 #[cfg(not(debug_assertions))]
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+        super::highlight::get_highlight_marks,
         super::minimap::get_minimap,
         highlight_file,
         highlight_text,
@@ -493,7 +500,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         super::links::list_hubs,
         super::files::read_file,
         super::files::open_file,
-        super::files::save_file
+        super::files::save_file,
+        super::highlight::set_highlight
     ]
 }
 
