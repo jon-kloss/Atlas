@@ -1,4 +1,9 @@
 Calls Likely packages/app/src/main.tsx#App -> packages/app/src/Button.tsx#Button x1
+Calls Likely packages/core/src/receivers/alias_use.ts#negatives -> packages/core/src/receivers/alias.ts#Engine.stop x1
+Calls Possible packages/core/src/receivers/alias_use.ts#negatives -> packages/core/src/receivers/store.ts#Other.get x1
+Calls Possible packages/core/src/receivers/alias_use.ts#negatives -> packages/core/src/receivers/store.ts#Store.get x1
+Calls Possible packages/core/src/receivers/alias_use.ts#viaAlias -> packages/core/src/receivers/store.ts#Other.put x2
+Calls Possible packages/core/src/receivers/alias_use.ts#viaAlias -> packages/core/src/receivers/store.ts#Store.put x2
 Calls Possible packages/core/src/receivers/legacy.js#Legacy.go -> packages/core/src/receivers/store.ts#Other.get x1
 Calls Possible packages/core/src/receivers/legacy.js#Legacy.go -> packages/core/src/receivers/store.ts#Other.put x1
 Calls Possible packages/core/src/receivers/legacy.js#Legacy.go -> packages/core/src/receivers/store.ts#Store.get x1
@@ -26,6 +31,20 @@ Calls Resolved packages/app/src/main.tsx#Report.loadConfig -> packages/app/src/c
 Calls Resolved packages/core/src/greet.ts#greet -> packages/core/src/math/mul.ts#mul x1
 Calls Resolved packages/core/src/greet.ts#greet -> packages/shared/tag.ts#tag x1
 Calls Resolved packages/core/src/math/mul.ts#mul -> packages/core/src/math/add.ts#add x1
+Calls Resolved packages/core/src/receivers/alias.ts#BaseJob -> packages/core/src/receivers/alias.ts#Runner x1
+Calls Resolved packages/core/src/receivers/alias.ts#Engine -> packages/core/src/receivers/store.ts#Store x1
+Calls Resolved packages/core/src/receivers/alias.ts#engineStore -> packages/core/src/receivers/alias.ts#Engine x1
+Calls Resolved packages/core/src/receivers/alias_use.ts#more -> packages/core/src/receivers/alias.ts#Engine.start x1
+Calls Resolved packages/core/src/receivers/alias_use.ts#more -> packages/core/src/receivers/alias.ts#Runner.go x1
+Calls Resolved packages/core/src/receivers/alias_use.ts#more -> packages/core/src/receivers/alias.ts#SubJob.run x1
+Calls Resolved packages/core/src/receivers/alias_use.ts#more -> packages/core/src/receivers/alias.ts#engineStore x1
+Calls Resolved packages/core/src/receivers/alias_use.ts#more -> packages/core/src/receivers/store.ts#Store.put x1
+Calls Resolved packages/core/src/receivers/alias_use.ts#viaAlias -> packages/core/src/receivers/alias.ts#Engine.start x1
+Calls Resolved packages/core/src/receivers/alias_use.ts#viaAlias -> packages/core/src/receivers/alias.ts#Engine.stop x1
+Calls Resolved packages/core/src/receivers/alias_use.ts#viaAlias -> packages/core/src/receivers/store.ts#Store.get x1
+Calls Resolved packages/core/src/receivers/alias_use.ts#viaInterface -> packages/core/src/receivers/store.ts#Store.get x1
+Calls Resolved packages/core/src/receivers/alias_use.ts#viaInterface -> packages/core/src/receivers/store.ts#Store.put x1
+Calls Resolved packages/core/src/receivers/alias_use.ts#viaLocal -> packages/core/src/receivers/store.ts#Store.put x1
 Calls Resolved packages/core/src/receivers/legacy.js#Legacy.constructor -> packages/core/src/receivers/store.ts#Store x1
 Calls Resolved packages/core/src/receivers/legacy.js#Legacy.go -> packages/core/src/receivers/legacy.js#Legacy.again x1
 Calls Resolved packages/core/src/receivers/legacy.js#Legacy.go -> packages/core/src/receivers/store.ts#Store x1
@@ -81,6 +100,8 @@ Imports Resolved packages/core/src/index.ts -> packages/core/src/widget.ts x1
 Imports Resolved packages/core/src/math/index.ts -> packages/core/src/math/add.ts x1
 Imports Resolved packages/core/src/math/index.ts -> packages/core/src/math/mul.ts x1
 Imports Resolved packages/core/src/math/mul.ts -> packages/core/src/math/add.ts x1
+Imports Resolved packages/core/src/receivers/alias.ts -> packages/core/src/receivers/store.ts x1
+Imports Resolved packages/core/src/receivers/alias_use.ts -> packages/core/src/receivers/alias.ts x4
 Imports Resolved packages/core/src/receivers/index.ts -> packages/core/src/receivers/service.ts x1
 Imports Resolved packages/core/src/receivers/index.ts -> packages/core/src/receivers/service_default.ts x2
 Imports Resolved packages/core/src/receivers/index.ts -> packages/core/src/receivers/store.ts x4
@@ -90,8 +111,27 @@ Imports Resolved packages/core/src/receivers/use.ts -> packages/core/src/receive
 Imports Resolved packages/core/src/receivers/use.ts -> packages/core/src/receivers/service.ts x1
 Imports Resolved packages/core/src/receivers/use.ts -> packages/core/src/receivers/service_default.ts x1
 Imports Resolved packages/core/src/receivers/use.ts -> packages/core/src/receivers/store.ts x2
+Inherits Resolved packages/core/src/receivers/alias.ts#SubJob -> packages/core/src/receivers/alias.ts#BaseJob x1
 Inherits Resolved packages/core/src/receivers/store.ts#Derived -> packages/core/src/receivers/store.ts#Base x1
 Inherits Resolved packages/core/src/receivers/store.ts#SqlRepo -> packages/core/src/receivers/store.ts#Repo x1
+UsesType Likely packages/core/src/receivers/alias_use.ts#more -> packages/core/src/receivers/alias.ts#Defaulted x1
+UsesType Resolved packages/core/src/receivers/alias.ts#BaseJob -> packages/core/src/receivers/alias.ts#Runner x1
+UsesType Resolved packages/core/src/receivers/alias.ts#Defaulted -> packages/core/src/receivers/alias.ts#Engine x1
+UsesType Resolved packages/core/src/receivers/alias.ts#Engine -> packages/core/src/receivers/store.ts#Store x1
+UsesType Resolved packages/core/src/receivers/alias.ts#EngineProps -> packages/core/src/receivers/alias.ts#Engine x5
+UsesType Resolved packages/core/src/receivers/alias.ts#Holder -> packages/core/src/receivers/alias.ts#EngineProps x2
+UsesType Resolved packages/core/src/receivers/alias.ts#JobProps -> packages/core/src/receivers/alias.ts#BaseJob x1
+UsesType Resolved packages/core/src/receivers/alias.ts#JobProps -> packages/core/src/receivers/alias.ts#SubJob x1
+UsesType Resolved packages/core/src/receivers/alias.ts#LoopA -> packages/core/src/receivers/alias.ts#LoopB x1
+UsesType Resolved packages/core/src/receivers/alias.ts#LoopB -> packages/core/src/receivers/alias.ts#LoopA x1
+UsesType Resolved packages/core/src/receivers/alias.ts#Renamed -> packages/core/src/receivers/alias.ts#Engine x1
+UsesType Resolved packages/core/src/receivers/alias.ts#engineStore -> packages/core/src/receivers/alias.ts#Engine x1
+UsesType Resolved packages/core/src/receivers/alias_use.ts#more -> packages/core/src/receivers/alias.ts#JobProps x1
+UsesType Resolved packages/core/src/receivers/alias_use.ts#negatives -> packages/core/src/receivers/alias.ts#LoopA x1
+UsesType Resolved packages/core/src/receivers/alias_use.ts#negatives -> packages/core/src/receivers/alias.ts#Renamed x1
+UsesType Resolved packages/core/src/receivers/alias_use.ts#viaAlias -> packages/core/src/receivers/alias.ts#EngineProps x1
+UsesType Resolved packages/core/src/receivers/alias_use.ts#viaInterface -> packages/core/src/receivers/alias.ts#Holder x1
+UsesType Resolved packages/core/src/receivers/alias_use.ts#viaLocal -> packages/core/src/receivers/alias.ts#Engine x2
 UsesType Resolved packages/core/src/receivers/service.ts#Service -> packages/core/src/receivers/store.ts#Store x2
 UsesType Resolved packages/core/src/receivers/service.ts#Service.constructor -> packages/core/src/receivers/store.ts#Repo x1
 UsesType Resolved packages/core/src/receivers/service.ts#Service.constructor -> packages/core/src/receivers/store.ts#Store x1
@@ -105,12 +145,12 @@ UsesType Resolved packages/core/src/receivers/store.ts#SqlRepo.find -> packages/
 UsesType Resolved packages/core/src/receivers/use.ts#useAll -> packages/core/src/receivers/store.ts#Repo x1
 UsesType Resolved packages/core/src/widget.ts#Widget.create -> packages/core/src/widget.ts#Widget x1
 
-refs typescript call: seen=46 resolved=36 likely=0 possible=5 unresolved=2 capped=0 outside=2 self=1
-refs typescript typeuse: seen=16 resolved=16 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
-refs typescript inherit: seen=2 resolved=2 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
+refs typescript call: seen=64 resolved=50 likely=1 possible=8 unresolved=2 capped=0 outside=2 self=1
+refs typescript typeuse: seen=40 resolved=39 likely=1 possible=0 unresolved=0 capped=0 outside=0 self=0
+refs typescript inherit: seen=3 resolved=3 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
 refs tsx call: seen=17 resolved=12 likely=1 possible=0 unresolved=2 capped=0 outside=2 self=0
 refs tsx typeuse: seen=2 resolved=0 likely=0 possible=0 unresolved=0 capped=0 outside=2 self=0
 refs javascript call: seen=6 resolved=4 likely=0 possible=2 unresolved=0 capped=0 outside=0 self=0
-imports typescript: seen=24 edges=20 outside=0 unresolved=0
+imports typescript: seen=29 edges=22 outside=0 unresolved=0
 imports tsx: seen=14 edges=11 outside=2 unresolved=2 assets=2
 imports javascript: seen=1 edges=1 outside=0 unresolved=0

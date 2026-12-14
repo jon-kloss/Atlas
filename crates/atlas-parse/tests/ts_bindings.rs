@@ -187,3 +187,41 @@ fn a_declaration_at_the_first_byte_is_top_level() {
         ],
     );
 }
+
+/// Story #419: fields of a type alias of an object type, and indexed
+/// access types.
+#[test]
+fn type_alias_fields_and_indexed_access() {
+    let src = "\
+type A = {
+  scene: App[\"scene\"];
+  deep?: ns.App<T>['a']['b'] | null;
+  run: App[\"run\"];
+  plain: Scene;
+  either: App[\"a\" | \"b\"];
+  num: App[0];
+  dashed: App[\"a-b\"];
+  nested: { inner: Foo };
+};
+type B = Readonly<{ x: Foo }>;
+function f(p: App[\"scene\"]): App[\"x\"] {}
+";
+    check(
+        Lang::TypeScript,
+        src,
+        &[
+            ("A", "scene", "App", "[scene]", 2, F),
+            ("A", "deep", "ns.App", "[a][b]", 3, F),
+            ("A", "run", "App", "[run]", 4, F),
+            ("A", "plain", "", "Scene", 5, F),
+            ("A", "either", "", "", 6, F),
+            ("A", "num", "", "", 7, F),
+            ("A", "dashed", "", "", 8, F),
+            ("A", "nested", "", "", 9, F),
+            ("f", "p", "App", "[scene]", 12, P),
+            ("f", "f", "App", "[x]", 12, R),
+            ("f", "", "", "", 12, P),
+            ("f", "p", "", "", 13, L),
+        ],
+    );
+}

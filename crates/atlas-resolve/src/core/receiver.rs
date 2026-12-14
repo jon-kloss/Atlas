@@ -162,15 +162,29 @@ impl TypeGraph {
             return;
         };
         let owner = SymRef { file, sym: owner };
-        let ty = ty();
+        self.add_field_type(owner, &b.name, ty());
+    }
+
+    /// Record that field `name` of type `owner` has type `ty` (`None` when
+    /// unknown), for a field whose owner the language finds itself (a
+    /// TypeScript type alias of an object type). Two declarations that
+    /// disagree leave the field unknown.
+    pub fn add_field_type(&mut self, owner: SymRef, name: &str, ty: Option<SymRef>) {
         self.fields
-            .entry((owner, b.name.clone()))
+            .entry((owner, name.to_owned()))
             .and_modify(|t| {
                 if *t != ty {
                     *t = None;
                 }
             })
             .or_insert(ty);
+    }
+
+    /// The type recorded for field `name` declared on `t` itself: `None`
+    /// when `t` declares no such field, `Some(None)` when its type is
+    /// unknown.
+    pub fn own_field(&self, t: SymRef, name: &str) -> Option<Option<SymRef>> {
+        self.fields.get(&(t, name.to_owned())).copied()
     }
 
     /// Sort every list by node id and drop repeats, so lookups do not
@@ -244,7 +258,7 @@ fn bfs<'g>(
 
 /// The symbol a field binding belongs to: its scope when that is a type,
 /// else the type holding its scope (a method).
-fn field_owner(f: &FileInput, scope: Option<u32>) -> Option<u32> {
+pub fn field_owner(f: &FileInput, scope: Option<u32>) -> Option<u32> {
     let s = scope.filter(|&s| (s as usize) < f.symbols.len())?;
     let sym = &f.symbols[s as usize];
     if is_type(sym.kind) {

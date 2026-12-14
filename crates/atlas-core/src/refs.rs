@@ -85,7 +85,9 @@ pub struct TypeBinding {
     /// typed one.
     pub type_name: String,
     /// The path before [`TypeBinding::type_name`] as written (`a` for
-    /// `a::Foo`, `mod` for `mod.Foo`), or empty.
+    /// `a::Foo`, `mod` for `mod.Foo`), or empty. A TypeScript indexed
+    /// access type `a.A["x"]["y"]` has the base type's whole path here
+    /// (`a.A`) and its keys in brackets as the name (`[x][y]`).
     pub type_qualifier: String,
     /// 1-based line of the name. A typed or constructed local holds only
     /// after its statement: its line is the statement's last line, and it
