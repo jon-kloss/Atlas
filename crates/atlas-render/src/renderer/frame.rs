@@ -91,6 +91,12 @@ pub struct FrameStats {
     pub pick_draw_calls: u32,
     /// Picks drawn since the previous frame (#109).
     pub picks: u32,
+    /// Ribbons drawn (#437): at most 150 (SDD 19). Not building instances.
+    pub ribbons: u32,
+    /// Of `draw_calls`, the ribbon pass's: at most
+    /// [`RIBBON_MAX_DRAWS`](crate::RIBBON_MAX_DRAWS), kept back from
+    /// selection while ribbons are held.
+    pub ribbon_draw_calls: u32,
     /// Glyph quads drawn. Not building instances: they do not count against
     /// the 4,000-instance cap.
     pub glyphs: u32,
@@ -215,14 +221,30 @@ impl Renderer {
     }
 
     /// Draw calls every frame takes besides the scene's: text and post
-    /// passes, bloom included, and the most one pick takes
+    /// passes, bloom included, the most one pick takes
     /// ([`PICK_MAX_DRAWS`](crate::PICK_MAX_DRAWS), #109), kept back always
-    /// so hovering never changes the selection. They come out of the 200
+    /// so hovering never changes the selection, and the ribbon pass's
+    /// while ribbons are held ([`Renderer::ribbon_draw_reserve`], #437). They come out of the 200
     /// (decision 0004), so selection leaves room for them; the bloom part
     /// follows the quality the governor draws at (#114).
     #[must_use]
     pub fn reserved_draw_calls(&self) -> u32 {
-        self.text_draw_calls() + self.post_draw_calls() + super::PICK_MAX_DRAWS
+        self.text_draw_calls()
+            + self.post_draw_calls()
+            + super::PICK_MAX_DRAWS
+            + self.ribbon_draw_reserve()
+    }
+
+    /// Draws kept back for the ribbon pass (#437):
+    /// [`RIBBON_MAX_DRAWS`](crate::RIBBON_MAX_DRAWS) while ribbons are
+    /// held, else none, so a map without ribbons selects as before.
+    #[must_use]
+    pub fn ribbon_draw_reserve(&self) -> u32 {
+        if self.ribbon_count() > 0 {
+            super::RIBBON_MAX_DRAWS
+        } else {
+            0
+        }
     }
 
     /// Glyph quads the current text set draws.
@@ -247,7 +269,7 @@ impl Renderer {
     }
 
     /// Draws one frame: the ground, then each batch as one instanced draw,
-    /// in order, then (with HDR) the bloom passes at Night and the tone map
+    /// in order, then the ribbons (#437), then (with HDR) the bloom passes at Night and the tone map
     /// to the output, then the text
     /// set by [`Renderer::draw_text`]. Put plate batches first so blocks and
     /// buildings draw over them.
@@ -335,6 +357,27 @@ impl Renderer {
             );
         }
 
+        if let Some(ribbons) = self.ribbons.as_mut() {
+            ribbons.prepare(
+                &self.queue,
+                &super::passes::ribbons::RibbonFrame {
+                    camera,
+                    view_proj,
+                    eye,
+                    size: [self.size.width, self.size.height],
+                    flat: self.flat,
+                    lift_scale: super::passes::scene::lift_scale(camera),
+                    clock_ms: self.clock_ms,
+                    pulses: self.ribbon_pulses,
+                    moving: self.ribbon_motion,
+                    detail: self.governor.ribbon_detail(),
+                    encode_srgb: scene_encodes_srgb,
+                    write_emission: bloom,
+                    theme: &self.theme,
+                },
+            );
+        }
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -393,6 +436,9 @@ impl Renderer {
                 multiview_mask: None,
             });
             self.scene.draw(&mut pass, &drawn, &mut stats);
+            if let Some(ribbons) = &self.ribbons {
+                ribbons.draw(&mut pass, &mut stats);
+            }
         }
         if bloom {
             self.bloom.encode(&mut encoder, &mut stats);
