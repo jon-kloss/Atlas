@@ -142,6 +142,8 @@ impl LiveStarter for Watching {
         opts.cache_root = Some(cache_root.to_path_buf());
         opts.links = self.links;
         opts.on_links = self.links.then_some(links);
+        // The full-text table is filled after the city is ready (#436).
+        opts.text = true;
         Ok(Box::new(IndexSession::open(&opts, events)?))
     }
 

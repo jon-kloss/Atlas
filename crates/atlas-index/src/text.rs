@@ -2,11 +2,12 @@
 //! parsed file gives, keeping `text_index` in step with the node rows, and
 //! the query with its check against the files.
 //!
-//! The table is filled only by a cold index run with
-//! [`crate::IndexOptions::text`] on. The meta key `text_index` is `1` while
-//! it holds the words of every parsed file; the incremental update keeps it
-//! current only then. A cold index with the switch off empties it, so it
-//! never holds words of an older parse.
+//! The table is filled by a cold index run with
+//! [`crate::IndexOptions::text`] on, or afterwards by an open session in
+//! the background ([`Fill`], story #436). The meta key `text_index` is `1`
+//! while it holds the words of every parsed file; the incremental update
+//! keeps it current then, and while a fill runs. A cold index with the
+//! switch off empties it, so it never holds words of an older parse.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -378,6 +379,254 @@ fn phrase_lines(stream: &[(String, u32)], phrases: &[Vec<String>]) -> Option<Vec
     }
     lines.sort_unstable();
     Some(lines)
+}
+
+/// Files read, parsed and written in one batch of a background fill. The
+/// store is held only for the write of a batch.
+pub const FILL_BATCH_FILES: usize = 128;
+
+/// What a background fill did (story #436).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FillStats {
+    /// Parsed files listed at the start.
+    pub files: u64,
+    /// Rows written.
+    pub rows: u64,
+    pub batches: u64,
+    /// The store held for one batch's write: the longest and the median,
+    /// ms.
+    pub lock_max_ms: f64,
+    pub lock_median_ms: f64,
+    /// The segment merge at the end, ms, and the store held for the whole
+    /// end (merge and flag), ms.
+    pub merge_ms: f64,
+    pub finish_lock_ms: f64,
+    /// Start to end, ms.
+    pub ms: f64,
+}
+
+/// The words of one file, read for a background fill.
+pub(crate) struct FillFile {
+    pub file: NodeId,
+    /// The content the words came from: written only while the stored row
+    /// still has it.
+    pub hash: [u8; 32],
+    pub rows: Vec<(NodeId, String, String, String)>,
+}
+
+/// A background fill of the table (story #436): the files to do, and how
+/// to read their words. The words are extracted without the store held;
+/// the session writes each batch under it with [`fill_write`].
+pub(crate) struct Fill {
+    pub files: Vec<NodeId>,
+    queries: atlas_parse::Queries,
+    pool: rayon::ThreadPool,
+    max_parse: u64,
+    parse_cache: bool,
+}
+
+/// The parsed files of the store, by id: the ones the table holds words of.
+pub(crate) fn fill_files(store: &Store) -> Result<Vec<NodeId>> {
+    let mut out = Vec::new();
+    store.for_each_node(&[NodeKind::File], |n| {
+        if n.content_hash.is_some() && !n.flags.contains(atlas_core::NodeFlags::NOT_PARSED) {
+            out.push(n.id);
+        }
+    })?;
+    out.sort_unstable();
+    Ok(out)
+}
+
+/// The start of a fill, in the caller's transaction: the table emptied
+/// (rows left by a cancelled fill were not kept current) and incomplete.
+pub(crate) fn fill_begin(tx: &mut WriteTx<'_>) -> Result<()> {
+    tx.clear_text()?;
+    tx.set_meta(meta_key::TEXT_INDEX, "0")
+}
+
+impl Fill {
+    pub(crate) fn new(
+        files: Vec<NodeId>,
+        threads: usize,
+        parse_cache: bool,
+        root: &Path,
+    ) -> Result<Fill> {
+        let queries = atlas_parse::Queries::new().map_err(atlas_core::AtlasError::Parse)?;
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads.max(1))
+            .stack_size(crate::cold::WORKER_STACK)
+            .thread_name(|i| format!("atlas-text-{i}"))
+            .build()
+            .map_err(|e| atlas_core::AtlasError::Invalid(format!("thread pool: {e}")))?;
+        Ok(Fill {
+            files,
+            queries,
+            pool,
+            max_parse: atlas_walk::WalkOptions::new(root).max_parse_bytes,
+            parse_cache,
+        })
+    }
+
+    /// The words of `ids` as the store `reader` and the files under `root`
+    /// are now. A file gone from the store, changed on disk since it was
+    /// stored, or too large is left out: the update that follows a change
+    /// writes its words.
+    pub(crate) fn read(
+        &self,
+        reader: &Store,
+        root: &Path,
+        ids: &[NodeId],
+    ) -> Result<Vec<FillFile>> {
+        let mut todo = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let Some(row) = reader.node(id)? else {
+                continue;
+            };
+            let Some(hash) = row.content_hash else {
+                continue;
+            };
+            if row.kind != NodeKind::File || row.flags.contains(atlas_core::NodeFlags::NOT_PARSED) {
+                continue;
+            }
+            let symbols = reader.symbols_of(id)?;
+            let cached = if self.parse_cache {
+                self.cached(reader, &hash, row.lang)
+            } else {
+                None
+            };
+            todo.push((row, hash, symbols, cached));
+        }
+        let (root, max_parse, queries) = (root, self.max_parse, &self.queries);
+        use rayon::prelude::*;
+        Ok(self.pool.install(|| {
+            todo.into_par_iter()
+                .map_init(
+                    || atlas_parse::ThreadCtx::new(queries),
+                    |ctx, (row, hash, mut symbols, cached)| {
+                        let bytes = read_capped(&row.path.to_os(root), max_parse)?;
+                        if *blake3::hash(&bytes).as_bytes() != hash {
+                            return None;
+                        }
+                        let fp = match cached {
+                            Some(mut fp) => {
+                                fp.text =
+                                    atlas_parse::extract_text(ctx, row.lang, &bytes, &fp.symbols);
+                                fp
+                            }
+                            None => {
+                                ctx.text = true;
+                                ctx.refs = false;
+                                atlas_parse::extract_file(ctx, row.lang, &bytes)
+                            }
+                        };
+                        Some(FillFile {
+                            file: row.id,
+                            hash,
+                            rows: rows_of(row.id, &fp, &mut symbols),
+                        })
+                    },
+                )
+                .flatten()
+                .collect()
+        }))
+    }
+
+    /// The cached parse of `hash`, written with or without references.
+    fn cached(&self, reader: &Store, hash: &[u8; 32], lang: atlas_core::Lang) -> Option<FileParse> {
+        [
+            self.queries.fingerprint_with_refs(lang),
+            self.queries.fingerprint(lang),
+        ]
+        .into_iter()
+        .filter(|f| *f != 0)
+        .find_map(|f| {
+            let p = reader.cache_get(hash, lang, f).ok()??;
+            crate::cache::decode_payload(&p)
+        })
+    }
+}
+
+/// The table's rows of one parse, its symbols matched to the stored ones by
+/// their identity keys. A symbol with no stored row gives no row.
+fn rows_of(
+    file: NodeId,
+    fp: &FileParse,
+    stored: &mut [atlas_graph::NodeRow],
+) -> Vec<(NodeId, String, String, String)> {
+    let known: std::collections::HashMap<_, NodeId> = crate::nodes::known_keys(stored)
+        .into_iter()
+        .map(|(id, k)| (k, id))
+        .collect();
+    let ids: Vec<Option<NodeId>> = crate::nodes::parsed_keys(fp)
+        .iter()
+        .map(|k| known.get(k).copied())
+        .collect();
+    fp.text
+        .rows
+        .iter()
+        .filter_map(|r| {
+            let id = match r.symbol {
+                None => file,
+                Some(i) => (*ids.get(i as usize)?)?,
+            };
+            Some((id, r.ident.clone(), r.comment.clone(), r.string.clone()))
+        })
+        .collect()
+}
+
+/// The bytes of a regular file of at most `max` bytes.
+fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let m = std::fs::symlink_metadata(path).ok()?;
+    if !m.file_type().is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= max).then_some(bytes)
+}
+
+/// Write the words of `done` whose files the store still holds with the
+/// same content; returns the rows written. The store must be held from the
+/// check to the write, so no update comes between.
+pub(crate) fn fill_write(store: &mut Store, done: &[FillFile]) -> Result<u64> {
+    let mut keep = Vec::with_capacity(done.len());
+    for f in done {
+        if store.node(f.file)?.and_then(|n| n.content_hash) == Some(f.hash) {
+            keep.push(f);
+        }
+    }
+    if keep.is_empty() {
+        return Ok(0);
+    }
+    let files: Vec<NodeId> = keep.iter().map(|f| f.file).collect();
+    let rows: Vec<(NodeId, &str, &str, &str)> = keep
+        .iter()
+        .flat_map(|f| f.rows.iter())
+        .map(|(id, i, c, s)| (*id, i.as_str(), c.as_str(), s.as_str()))
+        .collect();
+    store.write(|tx| {
+        tx.delete_text_of_files(&files)?;
+        tx.replace_text(&rows, &[])
+    })?;
+    Ok(rows.len() as u64)
+}
+
+/// The end of a fill: one segment, as a cold index leaves it, and the
+/// table complete. Returns how long the merge took, ms. The merge is one
+/// FTS5 `optimize`: merging in steps (`merge` with a negative page count)
+/// held the store for less each time but took 60 to 70 times longer in all
+/// on django (story #436).
+pub(crate) fn fill_finish(store: &mut Store) -> Result<f64> {
+    let t = std::time::Instant::now();
+    store.optimize_text()?;
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    store.write(|tx| tx.set_meta(meta_key::TEXT_INDEX, "1"))?;
+    Ok(ms)
 }
 
 #[cfg(test)]
