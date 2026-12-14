@@ -41,7 +41,16 @@ use atlas_layout::{City, NONE};
 
 use crate::ZoomLevel;
 
-pub use route::exit;
+pub use route::{crosses_sibling_plate, exit};
+
+/// Why the cap could not merge a pair upward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Drop {
+    /// Lifted, its ends met: both in one parent.
+    Met,
+    /// An end had no parent left (the top of the tree).
+    Top,
+}
 
 /// The most ribbons a frame holds (SDD 19).
 pub const MAX_RIBBONS: usize = 150;
@@ -169,7 +178,16 @@ pub enum Direction {
     Both = 2,
 }
 
-/// One highway, ready for the ribbon pass.
+/// One highway, ready for the ribbon pass: the highway instance record.
+///
+/// Stable for stories #08 (ribbon pass) and #09 (highways from the open
+/// repository): fields are only added at the end, never reordered or
+/// changed in meaning, and [`RibbonSet::to_bytes`] writes them in this
+/// order ([`RIBBON_RECORD_VERSION`] counts changes). Coordinates are in
+/// city cells on the ground plane (x east from column 0, y south from row
+/// 0); heights are the render pass's choice. The path is `ends[0]`, then
+/// the used `controls`, then `ends[1]`; direction is relative to that
+/// order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ribbon {
     /// The lower end ([`ContainerRef`] order).
@@ -231,10 +249,17 @@ pub struct SetStats {
     pub pairs: u32,
     /// Pairs merged upward by the cap.
     pub merged_pairs: u32,
-    /// Pairs the cap could not merge (their ends met, or had no parent).
+    /// Pairs the cap could not merge upward, all reasons; and their count.
     pub dropped_pairs: u32,
-    /// Count in dropped pairs.
     pub dropped: u64,
+    /// Of those: pairs whose ends met when lifted (two modules of one
+    /// district, say), and their count.
+    pub dropped_met_pairs: u32,
+    pub dropped_met: u64,
+    /// Of those: pairs with no parent left (districts of a city with no
+    /// regions, say), and their count.
+    pub dropped_top_pairs: u32,
+    pub dropped_top: u64,
     /// Count inside one container at the grain (no highway).
     pub inside: u64,
     /// Count left out as Possible.
@@ -252,13 +277,30 @@ pub struct RibbonSet {
     pub stats: SetStats,
 }
 
+/// Version of the [`Ribbon`] record and its byte layout.
+pub const RIBBON_RECORD_VERSION: u32 = 1;
+
 /// Bytes per ribbon in [`RibbonSet::to_bytes`].
 pub const RIBBON_BYTES: usize = 4 + 4 + 16 + 8 * MAX_CONTROLS + 4 + 4 + 4;
 
 impl RibbonSet {
-    /// The ribbons as little-endian bytes, [`RIBBON_BYTES`] each: from, to,
-    /// ends, controls, control count, kind, class, direction (one byte
-    /// each), count, width. The determinism tests compare these.
+    /// The ribbons as little-endian bytes, [`RIBBON_BYTES`] (88) each, in
+    /// [`Ribbon`] field order:
+    ///
+    /// | offset | bytes | field |
+    /// | --- | --- | --- |
+    /// | 0 | 4 | `from` ([`ContainerRef::bits`]) |
+    /// | 4 | 4 | `to` |
+    /// | 8 | 16 | `ends`, two (x, y) `f32` pairs |
+    /// | 24 | 48 | `controls`, six (x, y) `f32` pairs, unused ones zero |
+    /// | 72 | 1 | `control_count` |
+    /// | 73 | 1 | `kind` ([`EdgeKind`] value) |
+    /// | 74 | 1 | `class` ([`ConfidenceClass`] value) |
+    /// | 75 | 1 | `direction` ([`Direction`] value) |
+    /// | 76 | 4 | `count` `u32` |
+    /// | 80 | 4 | `width` `f32` |
+    ///
+    /// The determinism tests compare these.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.ribbons.len() * RIBBON_BYTES);
@@ -612,8 +654,12 @@ impl RibbonTable {
 
         let out = cap::cap(totals, p.cap, |k| tree.lift_pair(k));
         stats.merged_pairs = out.merged;
-        stats.dropped_pairs = out.dropped_pairs;
-        stats.dropped = out.dropped;
+        stats.dropped_met_pairs = out.met_pairs;
+        stats.dropped_met = out.met;
+        stats.dropped_top_pairs = out.top_pairs;
+        stats.dropped_top = out.top;
+        stats.dropped_pairs = out.met_pairs + out.top_pairs;
+        stats.dropped = out.met + out.top;
 
         // Kind, confidence and direction of each kept ribbon.
         let mut agg: FxMap<u64, Agg> = FxMap::default();
@@ -628,8 +674,8 @@ impl RibbonTable {
                     break true;
                 }
                 match tree.lift_pair(key) {
-                    Some(up) => key = up,
-                    None => break false,
+                    Ok(up) => key = up,
+                    Err(_) => break false,
                 }
             };
             if !found {

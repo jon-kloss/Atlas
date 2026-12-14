@@ -18,7 +18,7 @@
 use std::collections::HashSet;
 use std::hash::BuildHasherDefault;
 
-use super::{FxHasher, FxMap};
+use super::{Drop, FxHasher, FxMap};
 
 /// What the cap kept and what it did.
 pub(super) struct Outcome {
@@ -26,10 +26,13 @@ pub(super) struct Outcome {
     pub kept: FxMap<u64, u64>,
     /// Pairs merged upward (each time a pair is lifted into another).
     pub merged: u32,
-    /// Pairs that could not merge upward.
-    pub dropped_pairs: u32,
-    /// Count in those.
-    pub dropped: u64,
+    /// Pairs whose ends met when lifted (both in one parent), and their
+    /// count.
+    pub met_pairs: u32,
+    pub met: u64,
+    /// Pairs with no parent left to lift to, and their count.
+    pub top_pairs: u32,
+    pub top: u64,
 }
 
 /// Merges the weakest pairs of `totals` upward with `lift` until at most
@@ -37,13 +40,15 @@ pub(super) struct Outcome {
 pub(super) fn cap(
     totals: FxMap<u64, u64>,
     cap: usize,
-    lift: impl Fn(u64) -> Option<u64>,
+    lift: impl Fn(u64) -> Result<u64, Drop>,
 ) -> Outcome {
     let mut out = Outcome {
         kept: totals,
         merged: 0,
-        dropped_pairs: 0,
-        dropped: 0,
+        met_pairs: 0,
+        met: 0,
+        top_pairs: 0,
+        top: 0,
     };
     let mut closed: HashSet<u64, BuildHasherDefault<FxHasher>> = HashSet::default();
     while out.kept.len() > cap {
@@ -64,13 +69,18 @@ pub(super) fn cap(
             let mut target = lift(k);
             loop {
                 match target {
-                    None => {
-                        out.dropped_pairs += 1;
-                        out.dropped += c;
+                    Err(Drop::Met) => {
+                        out.met_pairs += 1;
+                        out.met += c;
                         break;
                     }
-                    Some(t) if closed.contains(&t) => target = lift(t),
-                    Some(t) => {
+                    Err(Drop::Top) => {
+                        out.top_pairs += 1;
+                        out.top += c;
+                        break;
+                    }
+                    Ok(t) if closed.contains(&t) => target = lift(t),
+                    Ok(t) => {
                         *out.kept.entry(t).or_insert(0) += c;
                         out.merged += 1;
                         break;
@@ -92,23 +102,23 @@ mod tests {
 
     #[test]
     fn under_the_cap_nothing_moves() {
-        let o = cap(map(&[(1, 5), (2, 7)]), 2, |_| None);
+        let o = cap(map(&[(1, 5), (2, 7)]), 2, |_| Err(Drop::Top));
         assert_eq!(o.kept.len(), 2);
-        assert_eq!((o.merged, o.dropped_pairs, o.dropped), (0, 0, 0));
+        assert_eq!((o.merged, o.met_pairs, o.top_pairs), (0, 0, 0));
     }
 
     #[test]
     fn weakest_merges_into_its_parent_pair() {
         // 10 and 11 lift to 100; 100 is a pair of its own.
         let lift = |k| match k {
-            10 | 11 => Some(100),
-            _ => None,
+            10 | 11 => Ok(100),
+            _ => Err(Drop::Top),
         };
         let o = cap(map(&[(10, 1), (11, 2), (100, 50), (5, 40)]), 2, lift);
         assert_eq!(o.kept.len(), 2);
         assert_eq!(o.kept.get(&100), Some(&53));
         assert_eq!(o.kept.get(&5), Some(&40));
-        assert_eq!((o.merged, o.dropped_pairs), (2, 0));
+        assert_eq!((o.merged, o.met_pairs, o.top_pairs), (2, 0, 0));
     }
 
     #[test]
@@ -116,9 +126,9 @@ mod tests {
         // 1 -> 2 -> 3. The weakest is 2 (count 1), closed into 3; then 1
         // (count 2) lands on closed 2 and passes on to 3.
         let lift = |k| match k {
-            1 => Some(2),
-            2 => Some(3),
-            _ => None,
+            1 => Ok(2),
+            2 => Ok(3),
+            _ => Err(Drop::Top),
         };
         let o = cap(map(&[(1, 2), (2, 1), (3, 10)]), 1, lift);
         assert_eq!(o.kept.len(), 1);
@@ -127,15 +137,23 @@ mod tests {
 
     #[test]
     fn pairs_with_nowhere_to_go_are_dropped_and_counted() {
-        let o = cap(map(&[(1, 3), (2, 4), (3, 5)]), 1, |_| None);
+        let lift = |k| {
+            if k == 1 {
+                Err(Drop::Met)
+            } else {
+                Err(Drop::Top)
+            }
+        };
+        let o = cap(map(&[(1, 3), (2, 4), (3, 5)]), 1, lift);
         assert_eq!(o.kept.len(), 1);
         assert_eq!(o.kept.get(&3), Some(&5));
-        assert_eq!((o.merged, o.dropped_pairs, o.dropped), (0, 2, 7));
+        assert_eq!(o.merged, 0);
+        assert_eq!((o.met_pairs, o.met, o.top_pairs, o.top), (1, 3, 1, 4));
     }
 
     #[test]
     fn ties_break_by_key() {
-        let o = cap(map(&[(9, 1), (4, 1), (7, 1)]), 2, |_| None);
+        let o = cap(map(&[(9, 1), (4, 1), (7, 1)]), 2, |_| Err(Drop::Top));
         assert!(!o.kept.contains_key(&4));
     }
 }

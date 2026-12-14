@@ -7,7 +7,7 @@
 
 use atlas_layout::{City, NONE, Rect};
 
-use super::{ContainerLevel, ContainerRef, MAX_CONTROLS, split_key};
+use super::{ContainerLevel, ContainerRef, Drop, MAX_CONTROLS, Ribbon, split_key};
 
 /// The containment tree of a city, read for routing and lifting.
 pub(super) struct Tree<'a> {
@@ -60,19 +60,20 @@ impl<'a> Tree<'a> {
     }
 
     /// The pair one step up: the deeper end (both, at equal depth) replaced
-    /// by its parent. `None` when an end has no parent, or when the ends
-    /// meet (one contains the other).
-    pub(super) fn lift_pair(&self, key: u64) -> Option<u64> {
+    /// by its parent. [`Drop::Top`] when an end has no parent,
+    /// [`Drop::Met`] when the ends meet (one contains the other).
+    pub(super) fn lift_pair(&self, key: u64) -> Result<u64, Drop> {
         let (a, b) = split_key(key);
+        let up = |c| self.parent(c).ok_or(Drop::Top);
         let (a, b) = match a.level().cmp(&b.level()) {
-            std::cmp::Ordering::Greater => (self.parent(a)?, b),
-            std::cmp::Ordering::Less => (a, self.parent(b)?),
-            std::cmp::Ordering::Equal => (self.parent(a)?, self.parent(b)?),
+            std::cmp::Ordering::Greater => (up(a)?, b),
+            std::cmp::Ordering::Less => (a, up(b)?),
+            std::cmp::Ordering::Equal => (up(a)?, up(b)?),
         };
         if self.ancestor_at(a, b.level()) == Some(b) || self.ancestor_at(b, a.level()) == Some(a) {
-            return None;
+            return Err(Drop::Met);
         }
-        Some(super::pair_key(a, b))
+        Ok(super::pair_key(a, b))
     }
 
     /// `c` and its ancestors, nearest first.
@@ -158,4 +159,107 @@ pub fn exit(city: &City, c: ContainerRef) -> [f32; 2] {
         (cx, cy + dy.signum() * h)
     };
     to_cells(p)
+}
+
+/// Whether a straight segment of `r`'s 2D path (end, controls, end) passes
+/// over the plate of a module or district that is neither end, nor one of
+/// their ancestors, nor inside one of them. A measure for the render story (#08): routing through
+/// shared exits keeps control points on streets, but the straight line
+/// between two of them can still cross a sibling's plate.
+#[must_use]
+pub fn crosses_sibling_plate(city: &City, r: &Ribbon) -> bool {
+    let t = Tree::new(city);
+    let (ca, na) = t.chain(r.from);
+    let (cb, nb) = t.chain(r.to);
+    // The ends, their ancestors and their descendants (a district end's
+    // own modules lie under its own block) are not siblings.
+    let own = |c: ContainerRef| {
+        ca[..na].contains(&c)
+            || cb[..nb].contains(&c)
+            || t.ancestor_at(c, r.from.level()) == Some(r.from)
+            || t.ancestor_at(c, r.to.level()) == Some(r.to)
+    };
+    let mut path = Vec::with_capacity(MAX_CONTROLS + 2);
+    path.push(r.ends[0]);
+    path.extend_from_slice(r.control_points());
+    path.push(r.ends[1]);
+    let plates = city
+        .modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (ContainerRef::new(ContainerLevel::Module, i as u32), m.rect))
+        .chain(city.districts.iter().enumerate().map(|(i, d)| {
+            (
+                ContainerRef::new(ContainerLevel::District, i as u32),
+                d.rect,
+            )
+        }));
+    for (c, rect) in plates {
+        if own(c) {
+            continue;
+        }
+        if path.windows(2).any(|w| segment_enters(w[0], w[1], rect)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the segment `p`-`q` passes through the open interior of `r`
+/// (touching an edge or a corner does not count).
+fn segment_enters(p: [f32; 2], q: [f32; 2], r: Rect) -> bool {
+    let (x0, y0) = (f64::from(r.col), f64::from(r.row));
+    let (x1, y1) = (x0 + f64::from(r.w), y0 + f64::from(r.h));
+    let (px, py) = (f64::from(p[0]), f64::from(p[1]));
+    let (dx, dy) = (f64::from(q[0]) - px, f64::from(q[1]) - py);
+    // Liang-Barsky clip against the rect; then the clipped part must have
+    // a point strictly inside.
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (pk, qk) in [(-dx, px - x0), (dx, x1 - px), (-dy, py - y0), (dy, y1 - py)] {
+        if pk == 0.0 {
+            if qk < 0.0 {
+                return false;
+            }
+        } else {
+            let t = qk / pk;
+            if pk < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+        }
+    }
+    if t0 >= t1 {
+        return false;
+    }
+    let tm = (t0 + t1) / 2.0;
+    let (mx, my) = (px + tm * dx, py + tm * dy);
+    mx > x0 && mx < x1 && my > y0 && my < y1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segment_interior_test() {
+        let r = Rect {
+            col: 10,
+            row: 10,
+            w: 10,
+            h: 10,
+        };
+        assert!(segment_enters([0.0, 15.0], [30.0, 15.0], r));
+        assert!(segment_enters([12.0, 12.0], [13.0, 13.0], r));
+        assert!(
+            !segment_enters([0.0, 10.0], [30.0, 10.0], r),
+            "along an edge"
+        );
+        assert!(!segment_enters([0.0, 0.0], [10.0, 10.0], r), "to a corner");
+        assert!(!segment_enters([0.0, 0.0], [5.0, 30.0], r));
+        assert!(
+            !segment_enters([20.0, 5.0], [20.0, 25.0], r),
+            "along the east edge"
+        );
+    }
 }

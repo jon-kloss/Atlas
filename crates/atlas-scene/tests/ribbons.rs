@@ -8,7 +8,7 @@ use atlas_core::{Confidence, EdgeKind};
 use atlas_layout::{Building, City, Container, NONE, Rect, SyntheticParams, generate};
 use atlas_scene::ribbons::{
     ConfidenceClass, ContainerLevel, ContainerRef, Direction, Grain, MAX_RIBBONS, RIBBON_BYTES,
-    RibbonEdge, RibbonError, RibbonSet, RibbonTable, ViewParams, exit,
+    RibbonEdge, RibbonError, RibbonSet, RibbonTable, ViewParams, crosses_sibling_plate, exit,
 };
 
 fn rect(col: u32, row: u32, w: u32, h: u32) -> Rect {
@@ -107,6 +107,8 @@ fn view(t: &RibbonTable, city: &City, grain: Grain) -> RibbonSet {
 /// Every count of the table is in a ribbon or accounted for.
 fn assert_conserved(t: &RibbonTable, set: &RibbonSet) {
     let s = set.stats;
+    assert_eq!(s.dropped, s.dropped_met + s.dropped_top);
+    assert_eq!(s.dropped_pairs, s.dropped_met_pairs + s.dropped_top_pairs);
     let drawn: u64 = set.ribbons.iter().map(|r| u64::from(r.count)).sum();
     assert_eq!(
         drawn + s.dropped + s.inside + s.left_out_possible + s.left_out_hubs + s.unplaced,
@@ -336,6 +338,83 @@ fn city_with_districts(n: u32, seed: u64) -> City {
     })
 }
 
+/// How many ribbons of a set have a straight 2D segment over a sibling
+/// plate, and the share.
+fn crossing(city: &City, set: &RibbonSet) -> (usize, f64) {
+    let n = set
+        .ribbons
+        .iter()
+        .filter(|r| crosses_sibling_plate(city, r))
+        .count();
+    (n, n as f64 / set.ribbons.len().max(1) as f64)
+}
+
+#[test]
+fn sibling_plate_crossings_are_measured() {
+    let city = fixture();
+    // M0 -> M1: centre, shared exits on the common edge, centre. Clear.
+    let t = RibbonTable::build(
+        &city,
+        [
+            edge(0, 2, EdgeKind::Imports, Confidence::Resolved, 1),
+            // M2 (D1) -> M1 (D0): M2's and D1's exits, D0's, M1's, all on
+            // one street line x = 25 that runs along M1's west edge. Clear.
+            edge(4, 2, EdgeKind::Imports, Confidence::Resolved, 1),
+        ],
+        &[],
+    );
+    let set = view(&t, &city, Grain::Module);
+    let near = set.ribbons.iter().find(|r| r.from == module(0)).unwrap();
+    assert!(!crosses_sibling_plate(&city, near));
+    let far = set.ribbons.iter().find(|r| r.from == module(1)).unwrap();
+    assert_eq!(far.to, module(2));
+    assert!(!crosses_sibling_plate(&city, far), "{far:?}");
+    // M0 -> M3 at module grain goes from R0's exit to D2's south exit
+    // (75, 59), straight across M4's plate.
+    let t = RibbonTable::build(
+        &city,
+        [edge(0, 6, EdgeKind::Imports, Confidence::Resolved, 1)],
+        &[],
+    );
+    let r = view(&t, &city, Grain::Module).ribbons[0];
+    assert!(crosses_sibling_plate(&city, &r));
+    let (g, edges) = generated(20_000, 31);
+    let gt = RibbonTable::build(&g, edges, &[]);
+    for grain in [Grain::District, Grain::Module] {
+        let s = view(&gt, &g, grain);
+        let (n, share) = crossing(&g, &s);
+        println!(
+            "generated 20,000: {grain:?}: {n} of {} cross a sibling plate ({:.0}%)",
+            s.ribbons.len(),
+            share * 100.0
+        );
+        assert!(n <= s.ribbons.len());
+    }
+    let gc = grid_city();
+    let gt = RibbonTable::build(
+        &gc,
+        (0..gc.buildings.len() as u32).map(|b| {
+            edge(
+                b,
+                (b * 37 + 11) % gc.buildings.len() as u32,
+                EdgeKind::Calls,
+                Confidence::Exact,
+                1,
+            )
+        }),
+        &[],
+    );
+    for grain in [Grain::District, Grain::Module] {
+        let s = view(&gt, &gc, grain);
+        let (n, share) = crossing(&gc, &s);
+        println!(
+            "grid city: {grain:?}: {n} of {} cross a sibling plate ({:.0}%)",
+            s.ribbons.len(),
+            share * 100.0
+        );
+    }
+}
+
 /// A generated city and seeded edges between its buildings.
 fn generated(n: u32, seed: u64) -> (atlas_layout::SyntheticCity, Vec<RibbonEdge>) {
     let c = city_with_districts(n, seed);
@@ -413,6 +492,8 @@ fn the_cap_holds_at_exactly_150() {
     assert_eq!(set.stats.pairs, MAX_RIBBONS as u32 + 1);
     if city.regions.is_empty() {
         assert_eq!((set.stats.dropped_pairs, set.stats.dropped), (1, 1));
+        assert_eq!((set.stats.dropped_top_pairs, set.stats.dropped_top), (1, 1));
+        assert_eq!(set.stats.dropped_met_pairs, 0);
     }
     assert!(set.ribbons.iter().all(|r| r.count > 1));
     assert_conserved(&t, &set);
@@ -504,6 +585,8 @@ fn weak_module_highways_merge_into_their_districts_highway() {
     );
     assert_eq!(set.ribbons.len(), 1);
     assert_eq!((set.stats.dropped_pairs, set.stats.dropped), (1, 1));
+    assert_eq!((set.stats.dropped_met_pairs, set.stats.dropped_met), (1, 1));
+    assert_eq!(set.stats.dropped_top_pairs, 0);
 }
 
 #[test]
@@ -722,12 +805,16 @@ fn timing_on_synthetic_graphs() {
                 let t = Instant::now();
                 let set = table.view(city, &p);
                 let ms = t.elapsed().as_secs_f64() * 1e3;
+                let (cross, share) = crossing(city, &set);
                 println!(
-                    "  view {grain:?} possible={include_possible}: {ms:.1} ms, {} pairs, {} ribbons, {} merged, {} dropped",
+                    "  view {grain:?} possible={include_possible}: {ms:.1} ms, {} pairs, {} ribbons, {} merged, dropped {} (ends met {}, no parent {}); {cross} cross a sibling plate ({:.0}%)",
                     set.stats.pairs,
                     set.ribbons.len(),
                     set.stats.merged_pairs,
-                    set.stats.dropped_pairs
+                    set.stats.dropped_pairs,
+                    set.stats.dropped_met_pairs,
+                    set.stats.dropped_top_pairs,
+                    share * 100.0
                 );
                 assert!(set.ribbons.len() <= MAX_RIBBONS);
             }

@@ -21,7 +21,7 @@ use atlas_layout::districts::{Grouping, UnitRef};
 use atlas_layout::model::{FileIn, Measure};
 use atlas_layout::{plan_tree_named, survey};
 use atlas_scene::from_graph::{OwnedSceneInput, lens_values, names, scene_input};
-use atlas_scene::ribbons::{Grain, ViewParams, graph::table_from_graph};
+use atlas_scene::ribbons::{Grain, ViewParams, crosses_sibling_plate, graph::table_from_graph};
 use atlas_scene::{LensId, SceneData, Shape, ZoomLevel};
 
 fn synthetic(n: usize) -> Store {
@@ -252,15 +252,30 @@ fn ribbons(graph: &Graph, out: &OwnedSceneInput) {
                     ..ViewParams::default()
                 },
             );
+            let t_view = ms(t);
             let st = set.stats;
+            let cross = set
+                .ribbons
+                .iter()
+                .filter(|r| crosses_sibling_plate(city, r))
+                .count();
             println!(
-                "  ribbons {level:?} ({grain:?} grain, possible {}): {} of {} pairs, {} merged up, {} dropped; {:.1} ms",
+                "  ribbons {level:?} ({grain:?} grain, possible {}): {} of {} pairs, {} merged up; dropped {} pairs (ends met {}, count {}; no parent {}, count {}); {:.1} ms",
                 if include_possible { "on" } else { "off" },
                 set.ribbons.len(),
                 st.pairs,
                 st.merged_pairs,
                 st.dropped_pairs,
-                ms(t)
+                st.dropped_met_pairs,
+                st.dropped_met,
+                st.dropped_top_pairs,
+                st.dropped_top,
+                t_view
+            );
+            println!(
+                "    {cross} of {} ribbons have a straight 2D segment over a sibling plate ({:.0}%)",
+                set.ribbons.len(),
+                cross as f64 * 100.0 / set.ribbons.len().max(1) as f64
             );
         }
     }
