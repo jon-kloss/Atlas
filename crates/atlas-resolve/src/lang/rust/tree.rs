@@ -12,7 +12,7 @@
 //! module's lines ([`atlas_core::FileRefs::modules`]). Lookup follows `use` and `pub use` chains through other
 //! modules; a stack of (module, name) pairs and a depth bound stop cycles.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use atlas_core::refs::module_path_at as span_prefix;
 use atlas_core::{ImportForm, Lang, RepoPath, SymbolKind};
@@ -96,6 +96,54 @@ pub(crate) struct Tree {
     pub path_mods: BTreeMap<FileIdx, Vec<FileIdx>>,
     /// Files in no tree, given a module with no parent.
     pub detached_files: usize,
+}
+
+/// What a replay of [`Tree::attach`] saw ([`Tree::patch_file`]).
+#[derive(Default)]
+pub(crate) struct Replay {
+    /// Modules passed through by calls that make modules, in first-pass
+    /// order.
+    visited: Vec<ModId>,
+    seen: HashSet<ModId>,
+    /// The impl-only types of the file's modules before the replay.
+    old_impl: HashMap<(ModId, String), u32>,
+    /// Their indexes in the order the replay met them.
+    impl_seen: Vec<u32>,
+    /// The replay would have made a module, met another file's module, or
+    /// found a new impl-only type.
+    failed: bool,
+}
+
+impl Replay {
+    fn visit(&mut self, m: ModId) {
+        if self.seen.insert(m) {
+            self.visited.push(m);
+        }
+    }
+}
+
+/// The `mod x;` declarations of a file [`Tree::walk`] follows, with the
+/// inline module that holds each.
+fn mod_decls(f: &FileInput) -> Vec<(String, String)> {
+    f.refs
+        .imports
+        .iter()
+        .filter(|i| i.form == ImportForm::ModDecl && is_ident(&i.module))
+        .map(|i| (i.module.clone(), prefix_at(f, i.scope, i.line)))
+        .collect()
+}
+
+/// The (type, method) key of a method of an `impl` block in the impls
+/// index, for a symbol that is one.
+fn impl_key(s: &crate::core::SymbolIn) -> Option<(String, String)> {
+    if s.kind != SymbolKind::Method || s.parent.is_some() {
+        return None;
+    }
+    let segs = segments(&s.qualified);
+    if segs.len() < 2 {
+        return None;
+    }
+    Some((impl_type(segs[segs.len() - 2]).to_owned(), s.name.clone()))
 }
 
 /// Split a qualified name or path on `::` outside `<...>`.
@@ -408,9 +456,19 @@ impl Tree {
     /// Make `f` the file of file module `m`: its inline modules, items and
     /// `use` leaves. `mod x;` children are found by [`Tree::walk`].
     fn attach(&mut self, repo: &Repo, m: ModId, f: FileIdx) {
+        self.attach_as(repo, m, f, &mut None);
+    }
+
+    /// [`Tree::attach`], or with `rp` its replay on a tree where `m` is
+    /// already `f`'s module and its inline modules exist (see
+    /// [`Tree::patch_file`]): no module is made, and the impl-only types
+    /// keep the indexes they had.
+    fn attach_as(&mut self, repo: &Repo, m: ModId, f: FileIdx, rp: &mut Option<Replay>) {
         let fi = repo.file(f);
-        self.modules[m as usize].file = Some(f);
-        self.file_mods[f as usize].push(m);
+        if rp.is_none() {
+            self.modules[m as usize].file = Some(f);
+            self.file_mods[f as usize].push(m);
+        }
         let krate = self.modules[m as usize].krate;
         let dir = self.modules[m as usize].dir.clone();
         let inferred = self.modules[m as usize].inferred;
@@ -424,7 +482,7 @@ impl Tree {
                 continue;
             }
             let prefix = root_prefix(s);
-            let im = self.inline(m, &prefix, krate, &dir, inferred, true);
+            let im = self.inline_as(m, &prefix, krate, &dir, inferred, true, rp);
             self.modules[im as usize]
                 .items
                 .entry(s.name.clone())
@@ -437,7 +495,7 @@ impl Tree {
         for span in &fi.refs.modules {
             if is_ident(&span.name) && !in_function(fi, span.line) {
                 let prefix = span_prefix(&fi.refs.modules, span.line);
-                self.inline(m, &prefix, krate, &dir, inferred, true);
+                self.inline_as(m, &prefix, krate, &dir, inferred, true, rp);
             }
         }
         // `impl T` methods whose type `T` is no item of their module (a type
@@ -468,14 +526,34 @@ impl Tree {
             {
                 continue;
             }
-            let next = self.impl_types.len() as u32;
-            let k = *self.modules[im as usize]
-                .impl_only
-                .entry(ty.to_owned())
-                .or_insert(next);
-            if k == next {
-                self.impl_types.push((f, ty.to_owned(), Vec::new()));
-            }
+            let k = match self.modules[im as usize].impl_only.get(ty) {
+                Some(&k) => k,
+                None => {
+                    let k = match rp {
+                        None => {
+                            self.impl_types.push((f, ty.to_owned(), Vec::new()));
+                            (self.impl_types.len() - 1) as u32
+                        }
+                        // The index the type had: its methods are listed
+                        // again.
+                        Some(r) => match r.old_impl.get(&(im, ty.to_owned())) {
+                            Some(&k) => {
+                                r.impl_seen.push(k);
+                                self.impl_types[k as usize].2.clear();
+                                k
+                            }
+                            None => {
+                                r.failed = true;
+                                continue;
+                            }
+                        },
+                    };
+                    self.modules[im as usize]
+                        .impl_only
+                        .insert(ty.to_owned(), k);
+                    k
+                }
+            };
             self.impl_types[k as usize].2.push(i as u32);
         }
         let has_inline = self.modules[m as usize]
@@ -541,6 +619,24 @@ impl Tree {
         inferred: bool,
         create: bool,
     ) -> ModId {
+        self.inline_as(m, prefix, krate, dir, inferred, create, &mut None)
+    }
+
+    /// [`Tree::inline`]; in a replay (`rp`), a call that would make a
+    /// module, or that meets another file's module where it would make
+    /// one, marks the replay failed, and the modules a making call passes
+    /// through are recorded.
+    #[allow(clippy::too_many_arguments)]
+    fn inline_as(
+        &mut self,
+        m: ModId,
+        prefix: &str,
+        krate: usize,
+        dir: &str,
+        inferred: bool,
+        create: bool,
+        rp: &mut Option<Replay>,
+    ) -> ModId {
         if prefix.is_empty() {
             return m;
         }
@@ -550,9 +646,23 @@ impl Tree {
         for seg in prefix.split("::") {
             d = join(&d, seg).unwrap_or_default();
             match self.modules[cur as usize].children.get(seg) {
-                Some(&c) if self.modules[c as usize].file == file => cur = c,
-                Some(_) => return cur,
+                Some(&c) if self.modules[c as usize].file == file => {
+                    if create && let Some(r) = rp {
+                        r.visit(c);
+                    }
+                    cur = c;
+                }
+                Some(_) => {
+                    if create && let Some(r) = rp {
+                        r.failed = true;
+                    }
+                    return cur;
+                }
                 None if create && is_ident(seg) => {
+                    if let Some(r) = rp {
+                        r.failed = true;
+                        return cur;
+                    }
                     let id = self.modules.len() as ModId;
                     self.modules.push(Module {
                         krate,
@@ -628,34 +738,107 @@ impl Tree {
 
     /// Methods of `impl` blocks whose type is defined in another file.
     fn index_impls(&mut self, repo: &Repo) {
-        for (fi, f) in repo.files().iter().enumerate() {
-            if f.lang != Lang::Rust {
-                continue;
+        for fi in 0..repo.files().len() as FileIdx {
+            self.index_file_impls(repo, fi);
+        }
+    }
+
+    /// [`Tree::index_impls`] for one file. Each list stays in (file,
+    /// symbol) order: the file's methods go after those of earlier files.
+    fn index_file_impls(&mut self, repo: &Repo, fi: FileIdx) {
+        let f = repo.file(fi);
+        if f.lang != Lang::Rust {
+            return;
+        }
+        for (si, s) in f.symbols.iter().enumerate() {
+            let Some(key) = impl_key(s) else { continue };
+            let v = self.impls.entry(key).or_default();
+            let r = SymRef {
+                file: fi,
+                sym: si as u32,
+            };
+            if !v
+                .iter()
+                .any(|x| x.file == r.file && repo.symbol(*x).qualified == s.qualified)
+            {
+                let at = v.partition_point(|x| x.file <= fi);
+                v.insert(at, r);
             }
-            for (si, s) in f.symbols.iter().enumerate() {
-                if s.kind != SymbolKind::Method || s.parent.is_some() {
-                    continue;
-                }
-                let segs = segments(&s.qualified);
-                if segs.len() < 2 {
-                    continue;
-                }
-                let ty = impl_type(segs[segs.len() - 2]);
-                let v = self
-                    .impls
-                    .entry((ty.to_owned(), s.name.clone()))
-                    .or_default();
-                let r = SymRef {
-                    file: fi as FileIdx,
-                    sym: si as u32,
-                };
-                if !v
-                    .iter()
-                    .any(|x| repo.symbol(*x).qualified == s.qualified && x.file == r.file)
-                {
-                    v.push(r);
+        }
+    }
+
+    /// Bring the tree up to date after Rust file `f` changed from its
+    /// inputs in `old` to those in `new` (story #416), as [`Tree::build`]
+    /// on `new` would leave it, when the file's place in the tree is the
+    /// same: the same `mod x;` declarations, held by the same modules, and
+    /// the same inline modules, made in the same order. Its modules' items,
+    /// `use` leaves, globs and impl-only types are listed again by
+    /// replaying [`Tree::attach`] on them. Returns false, with the tree
+    /// left part-way, when the place differs: the caller builds it again.
+    /// [`Tree::patch_impls`] does the rest.
+    pub(crate) fn patch_file(&mut self, old: &Repo, new: &Repo, f: FileIdx) -> bool {
+        if mod_decls(old.file(f)) != mod_decls(new.file(f)) {
+            return false;
+        }
+        for m in self.file_mods[f as usize].clone() {
+            if !self.reattach(new, m, f) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Replay [`Tree::attach`] of file `f` on its file module `m`.
+    fn reattach(&mut self, repo: &Repo, m: ModId, f: FileIdx) -> bool {
+        // The file's inline modules under `m`, in the order they were made.
+        let mut owned = Vec::new();
+        let mut stack = vec![m];
+        while let Some(x) = stack.pop() {
+            for &c in self.modules[x as usize].children.values() {
+                if self.modules[c as usize].file == Some(f) {
+                    owned.push(c);
+                    stack.push(c);
                 }
             }
+        }
+        owned.sort_unstable();
+        owned.dedup();
+        let mut r = Replay::default();
+        for &x in std::iter::once(&m).chain(&owned) {
+            let md = &mut self.modules[x as usize];
+            md.items.clear();
+            md.uses.clear();
+            md.globs.clear();
+            for (ty, k) in md.impl_only.drain() {
+                r.old_impl.insert((x, ty), k);
+            }
+        }
+        let modules = self.modules.len();
+        let mut rp = Some(r);
+        self.attach_as(repo, m, f, &mut rp);
+        let r = rp.expect("set above");
+        let mut impls: Vec<u32> = r.old_impl.values().copied().collect();
+        impls.sort_unstable();
+        !r.failed && self.modules.len() == modules && r.visited == owned && r.impl_seen == impls
+    }
+
+    /// The impls index after the Rust files `files` changed from their
+    /// inputs in `old` to those in `new`, as [`Tree::index_impls`] on `new`
+    /// would leave it.
+    pub(crate) fn patch_impls(&mut self, old: &Repo, new: &Repo, files: &[FileIdx]) {
+        for &fi in files {
+            for s in old.file(fi).symbols {
+                let Some(key) = impl_key(s) else { continue };
+                if let Some(v) = self.impls.get_mut(&key) {
+                    v.retain(|x| x.file != fi);
+                    if v.is_empty() {
+                        self.impls.remove(&key);
+                    }
+                }
+            }
+        }
+        for &fi in files {
+            self.index_file_impls(new, fi);
         }
     }
 

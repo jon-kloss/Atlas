@@ -329,6 +329,44 @@ impl LangState for RustState {
         lang == Lang::Rust
     }
 
+    /// The crates are kept (manifests and paths do not change here); each
+    /// changed file's part of the module tree is replayed when its place in
+    /// the tree is the same ([`Tree::patch_file`]), else nothing is updated;
+    /// the impls index and the return types are patched per file; the type
+    /// graph, which resolves supertypes and field types through the trees,
+    /// is built again.
+    fn update(&mut self, old: &Repo, new: &Repo, changed: &[FileIdx]) -> bool {
+        let rust: Vec<FileIdx> = changed
+            .iter()
+            .copied()
+            .filter(|&f| old.file(f).lang == Lang::Rust || new.file(f).lang == Lang::Rust)
+            .collect();
+        for &f in &rust {
+            if old.file(f).lang != new.file(f).lang || !self.tree.patch_file(old, new, f) {
+                return false;
+            }
+        }
+        self.tree.patch_impls(old, new, &rust);
+        for &f in &rust {
+            for b in &old.file(f).refs.bindings {
+                if let Some(sym) = b.scope {
+                    self.returns.remove(&SymRef { file: f, sym });
+                }
+            }
+            Self::file_returns(f, new.file(f), &mut self.returns);
+        }
+        // As in `new`: the graph is built with no graph and no returns.
+        let returns = std::mem::take(&mut self.returns);
+        self.graph = TypeGraph::default();
+        self.graph = RustPrepared {
+            repo: new,
+            st: self,
+        }
+        .type_graph();
+        self.returns = returns;
+        true
+    }
+
     fn same(&self, other: &dyn LangState) -> bool {
         other.as_any().downcast_ref::<RustState>() == Some(self)
     }
