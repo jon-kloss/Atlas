@@ -84,6 +84,10 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   // "Show all" in the Overview and a connection row switch tabs (#448).
   const [jump, setJump] = useState<{ selectionId: string; target: CodeTarget } | null>(null);
   useEffect(() => onShowConnectionsTab(() => setTab(CONNECTIONS_TAB)), []);
+  // A jump from a connection row is used once: leaving the Code tab drops it.
+  useEffect(() => {
+    if (tab !== "code") setJump(null);
+  }, [tab]);
   if (selection == null) return <RepoOverview />;
   const codeTarget: CodeTarget | null =
     jump && jump.selectionId === selection.id

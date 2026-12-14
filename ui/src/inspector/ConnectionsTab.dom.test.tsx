@@ -27,8 +27,6 @@ const sel = { id: id(0), kind: "file", name: "a.rs", path: "src/a.rs" } as const
 
 beforeEach(() => {
   atlasStore.setState(createAtlasStore().getState());
-  const mirror = atlasStore.getState().mirror;
-  void mirror;
   held.sites = async () => frame([]);
 });
 afterEach(cleanup);

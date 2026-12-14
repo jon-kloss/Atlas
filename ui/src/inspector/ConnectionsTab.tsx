@@ -45,11 +45,12 @@ function useConnections(selection: NodeRef) {
   // A change that touched this node, or the first load of the connections,
   // asks again; any other generation leaves the answer as it is.
   const key = `${id}/${hit ? links.generation : 0}/${links.phase === "off" ? "off" : "on"}`;
+  const off = links.phase === "off";
   const [state, setState] = useState<State | null>(null);
   const [failed, setFailed] = useState(false);
   const [answered, setAnswered] = useState<string | null>(null);
   useEffect(() => {
-    if (links.phase === "off") return;
+    if (off) return;
     let live = true;
     api
       .getConnections(id)
@@ -62,14 +63,15 @@ function useConnections(selection: NodeRef) {
       .catch((e: unknown) => {
         if (!live) return;
         console.error("atlas: could not load the connections", e);
+        setState(null);
         setFailed(true);
         setAnswered(key);
       });
     return () => {
       live = false;
     };
-  }, [key, id, links.phase]);
-  return { state, failed, pending: answered !== key && links.phase !== "off", off: links.phase === "off", updating: links.phase === "updating" };
+  }, [key, id, off]);
+  return { state, failed, pending: answered !== key && !off, off, updating: links.phase === "updating" };
 }
 
 function Item({ item, style, onPick }: { item: ConnectionItem; style?: React.CSSProperties; onPick: (r: LinkRow) => void }) {
@@ -131,11 +133,12 @@ export function ConnectionsTab({ selection, onOpenCode }: Props) {
     setError(false);
     if (list.current) list.current.scrollTop = 0;
   }, [selection.id]);
+  const stale = state != null && state.id !== selection.id;
   const pick = (r: LinkRow) => {
+    if (stale) return;
     setError(false);
     void firstSite(selection, r).then((target) => (target ? onOpenCode(target) : setError(true)));
   };
-  const stale = state != null && state.id !== selection.id;
   const { items } = built;
   const total = state?.frame.meta.total ?? 0;
   const sent = state?.frame.rows.length ?? 0;
@@ -146,7 +149,11 @@ export function ConnectionsTab({ selection, onOpenCode }: Props) {
           <input
             type="checkbox"
             checked={possible}
-            onChange={(e) => setPossible(e.currentTarget.checked)}
+            onChange={(e) => {
+              setPossible(e.currentTarget.checked);
+              setScrollTop(0);
+              if (list.current) list.current.scrollTop = 0;
+            }}
             data-testid="connections-possible"
           />
           {t.showPossible}

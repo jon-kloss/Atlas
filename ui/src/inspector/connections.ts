@@ -43,7 +43,7 @@ export function buildItems(rows: readonly LinkRow[], includePossible: boolean): 
   let hiddenPossible = 0;
   const buckets = new Map<string, LinkRow[]>();
   for (const r of rows) {
-    if (r.direction == null || r.edgeKind == null) continue;
+    if (r.direction == null || r.edgeKind == null || r.confidence == null) continue;
     if (r.confidence === "possible" && !includePossible) {
       hiddenPossible += 1;
       continue;
@@ -73,7 +73,7 @@ export function buildItems(rows: readonly LinkRow[], includePossible: boolean): 
         references: g.rows.reduce((n, r) => n + r.count, 0),
       });
       for (const row of g.rows) {
-        items.push({ type: "row", key: `${direction}/${g.kind}/${row.id}/${row.confidence}`, direction, row });
+        items.push({ type: "row", key: `${direction}/${g.kind}/${row.id}/${row.confidence}/${items.length}`, direction, row });
       }
       shown += g.rows.length;
     }
