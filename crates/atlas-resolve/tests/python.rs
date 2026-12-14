@@ -885,7 +885,7 @@ fn a_class_named_like_its_imported_base_inherits_from_it() {
 /// (django `BaseModelFormSet.save.save_m2m`) is no unique-name target for
 /// calls elsewhere; a call inside its enclosing function still reaches it.
 #[test]
-fn a_nested_function_is_not_a_unique_name_target() {
+fn a_nested_function_is_not_a_unique_fallback_target() {
     let forms = "\
 class FormSet:
     def save(self, commit=True):

@@ -172,8 +172,14 @@ pub trait LangState: Send + Sync + Any {
         false
     }
 
-    /// [`Prepared::name_target`].
-    fn name_target(&self, repo: &Repo, file: &FileInput, r: &Reference, target: SymRef) -> bool {
+    /// [`Prepared::fallback_target`].
+    fn fallback_target(
+        &self,
+        repo: &Repo,
+        file: &FileInput,
+        r: &Reference,
+        target: SymRef,
+    ) -> bool {
         let _ = (repo, file, r, target);
         true
     }
@@ -242,8 +248,8 @@ impl Prepared for Bound<'_> {
         self.state.value_receiver(self.repo, file, r)
     }
 
-    fn name_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
-        self.state.name_target(self.repo, file, r, target)
+    fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
+        self.state.fallback_target(self.repo, file, r, target)
     }
 }
 
@@ -273,8 +279,8 @@ impl Prepared for Owned<'_> {
         self.state.value_receiver(self.repo, file, r)
     }
 
-    fn name_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
-        self.state.name_target(self.repo, file, r, target)
+    fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
+        self.state.fallback_target(self.repo, file, r, target)
     }
 }
 
@@ -302,7 +308,7 @@ pub trait Prepared: Sync + Send {
     /// Whether `target`, a definition named like `r`, may answer `r` in the
     /// unique-name and candidates steps. A language rules out definitions
     /// its scoping never lets the reference reach by name. By default true.
-    fn name_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
+    fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
         let _ = (file, r, target);
         true
     }

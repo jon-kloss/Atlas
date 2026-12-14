@@ -177,7 +177,7 @@ pub(crate) enum NameMatch {
 /// resolver ran for the file: every definition of the repository is
 /// visible. Otherwise a definition is visible when it is in this file, in
 /// this file's unit, or in a file the bindings imported or saw. A
-/// definition `allowed` rejects ([`super::Prepared::name_target`]) is never
+/// definition `allowed` rejects ([`super::Prepared::fallback_target`]) is never
 /// a target but still counts: with one, no other match is unique (the name
 /// alone no longer picks it), and the cap counts it.
 pub(crate) fn by_name(

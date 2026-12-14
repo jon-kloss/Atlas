@@ -358,8 +358,14 @@ impl LangState for PyState {
         PyPrepared { repo, st: self }.value_receiver(file, r)
     }
 
-    fn name_target(&self, repo: &Repo, file: &FileInput, r: &Reference, target: SymRef) -> bool {
-        PyPrepared { repo, st: self }.name_target(file, r, target)
+    fn fallback_target(
+        &self,
+        repo: &Repo,
+        file: &FileInput,
+        r: &Reference,
+        target: SymRef,
+    ) -> bool {
+        PyPrepared { repo, st: self }.fallback_target(file, r, target)
     }
 
     /// Only Python files: the module index comes from paths and manifests,
@@ -813,7 +819,7 @@ impl Prepared for PyPrepared<'_> {
     /// step finds it first. Not even through an attribute it was assigned
     /// to (`self.save_m2m = save_m2m`): the attribute is not typed, so the
     /// call on a value is not known to reach it (issue #461).
-    fn name_target(&self, _file: &FileInput, _r: &Reference, target: SymRef) -> bool {
+    fn fallback_target(&self, _file: &FileInput, _r: &Reference, target: SymRef) -> bool {
         let f = self.repo.file(target.file);
         let Some(s) = f.symbols.get(target.sym as usize) else {
             return true;

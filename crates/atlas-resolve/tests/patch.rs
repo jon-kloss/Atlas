@@ -934,3 +934,20 @@ fn rust_file_list_changes_patch_or_rebuild_like_a_fresh_build() {
     let without = [("Cargo.toml", odd), ("src/lib.rs", lib), ("src/a.rs", a)];
     assert!(!scenario("odd-target-removed", &with_gen, &without));
 }
+
+/// Issue #461: the Python state's rule that a nested function is no
+/// unique-name target ([`atlas_resolve::core::Prepared::fallback_target`])
+/// holds on a kept state: a function moved into a method and out again,
+/// and a file holding one added and removed, resolve as a fresh build.
+#[test]
+fn python_nested_function_rule_holds_on_a_kept_state() {
+    let use_ = "import forms\n\n\ndef save_related(form):\n    form.save_m2m()\n";
+    let top = "def save_m2m():\n    pass\n\n\nclass FormSet:\n    def save(self):\n        pass\n";
+    let nested = "class FormSet:\n    def save(self):\n        def save_m2m():\n            pass\n\n        self.save_m2m = save_m2m\n";
+    let extra = "def make():\n    def save_m2m():\n        pass\n\n    return save_m2m\n";
+    let a = [("forms.py", top), ("use.py", use_)];
+    let b = [("forms.py", nested), ("use.py", use_)];
+    let c = [("forms.py", top), ("use.py", use_), ("extra.py", extra)];
+    let steps = sequence("py-nested", &[&a, &b, &a, &c, &a]);
+    assert!(steps.iter().all(|&in_place| in_place), "{steps:?}");
+}
