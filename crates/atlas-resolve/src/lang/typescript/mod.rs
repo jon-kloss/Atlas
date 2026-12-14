@@ -516,15 +516,19 @@ impl<'a> TsPrepared<'a> {
         c: Confidence,
         out: &mut Bindings,
     ) {
-        for f in found {
-            let d = match *f {
-                Found::Sym(s) => s.file,
-                Found::Default(d) if self.default_is_symbol(d, name) => d,
-                _ => continue,
-            };
-            if d != t {
-                out.import_file_as(d, line, c);
-            }
+        let mut files: Vec<FileIdx> = found
+            .iter()
+            .filter_map(|f| match *f {
+                Found::Sym(s) => Some(s.file),
+                Found::Default(d) if self.default_is_symbol(d, name) => Some(d),
+                _ => None,
+            })
+            .filter(|&d| d != t)
+            .collect();
+        files.sort_unstable();
+        files.dedup();
+        for d in files {
+            out.import_file_as(d, line, c);
         }
     }
 
@@ -704,7 +708,7 @@ impl Prepared for TsPrepared<'_> {
                             out.bind(local, Binding::File(t));
                         } else {
                             let found = self.lookup(t, &n.name);
-                            self.defining_files(t, local, &found, imp.line, c, out);
+                            self.defining_files(t, &n.name, &found, imp.line, c, out);
                             self.bind(local, &found, out);
                         }
                     }

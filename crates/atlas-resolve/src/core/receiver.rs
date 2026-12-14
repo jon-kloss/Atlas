@@ -254,8 +254,10 @@ fn field_owner(f: &FileInput, scope: Option<u32>) -> Option<u32> {
     is_type(f.symbols[p as usize].kind).then_some(p)
 }
 
-/// A plain name segment of a receiver path (`x`, `self`, `0`, `$el`).
+/// A plain name segment of a receiver path (`x`, `self`, `0`, `$el`, a
+/// TypeScript private `#store`).
 fn is_segment(s: &str) -> bool {
+    let s = s.strip_prefix('#').unwrap_or(s);
     !s.is_empty()
         && s.chars()
             .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
@@ -305,8 +307,11 @@ pub enum Bound<'a> {
 /// enclosing scopes, innermost first, then at the top level (a module-level
 /// `const x = new Foo()`). A parameter or untyped binding counts from its
 /// own line, a typed or constructed local from the line after (its line is
-/// its statement's last). A constructed binding counts only when no other typed binding of
-/// the name comes before the call in that scope.
+/// its statement's last); a scope none of whose bindings of the name holds
+/// yet passes the name on to the scope around it. At the top level, a call
+/// before every binding of the name sees the first (a function body runs
+/// after the module's declarations). A constructed binding counts only when no other typed binding of the name
+/// comes before the call in that scope.
 pub fn binding_at<'a>(f: &FileInput<'a>, r: &Reference, name: &str) -> Bound<'a> {
     let named: Vec<&'a TypeBinding> = f
         .refs
@@ -328,10 +333,16 @@ pub fn binding_at<'a>(f: &FileInput<'a>, r: &Reference, name: &str) -> Bound<'a>
         if here.peek().is_none() {
             continue;
         }
-        let before: Vec<&TypeBinding> = here.copied().filter(|b| holds(b)).collect();
+        let here: Vec<&TypeBinding> = here.copied().collect();
+        let mut before: Vec<&TypeBinding> = here.iter().copied().filter(|b| holds(b)).collect();
+        // A function body runs after the module's declarations: a call
+        // before any top-level binding of the name sees the first.
+        if before.is_empty() && s.is_none() {
+            before.push(here[0]);
+        }
         // Source order: the last one that holds at the call.
         let Some(&b) = before.last() else {
-            return Bound::Untyped;
+            continue;
         };
         let typed = before.iter().filter(|b| !b.type_name.is_empty()).count();
         if b.type_name.is_empty() || (b.kind == BindingKind::Constructed && typed > 1) {

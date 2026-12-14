@@ -63,8 +63,8 @@ The largest group is `app.scene.x()` (about 70 sites): `app` is typed `AppClassP
 | --- | --- | --- |
 | parse stage (cold index, walk to store), median of 5 | 805 ms (750 to 892) | 879 ms (812 to 966): about +9%, the ranges overlap |
 | links stage total, median of 5 | 0.34 s (0.34 to 0.45) | 0.41 s (0.36 to 0.44) |
-| resolve stage peak memory, one run | 58.3 MiB | 63.8 MiB |
-| parse cache, in memory | 527,638 bytes | 671,640 bytes (+27%, the TypeScript bindings) |
+| resolve stage peak memory, one run each | 58.3 MiB | 63.8 to 69.6 MiB over three runs |
+| parse cache, in memory | 527,638 bytes | 674,612 bytes (+28%, the TypeScript bindings) |
 | parse cache on disk | 962,560 bytes | 1,228,800 bytes |
 | index without the parse cache | 2,981,888 bytes | 2,977,792 bytes |
 

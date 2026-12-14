@@ -30,10 +30,13 @@ Calls Resolved packages/core/src/receivers/legacy.js#Legacy.constructor -> packa
 Calls Resolved packages/core/src/receivers/legacy.js#Legacy.go -> packages/core/src/receivers/legacy.js#Legacy.again x1
 Calls Resolved packages/core/src/receivers/legacy.js#Legacy.go -> packages/core/src/receivers/store.ts#Store x1
 Calls Resolved packages/core/src/receivers/legacy.js#Legacy.go -> packages/core/src/receivers/store.ts#Store.put x2
-Calls Resolved packages/core/src/receivers/service.ts#Service -> packages/core/src/receivers/store.ts#Store x1
+Calls Resolved packages/core/src/receivers/service.ts#Service -> packages/core/src/receivers/store.ts#Store x2
 Calls Resolved packages/core/src/receivers/service.ts#Service.chain -> packages/core/src/receivers/service.ts#Service.helper x1
 Calls Resolved packages/core/src/receivers/service.ts#Service.chain -> packages/core/src/receivers/store.ts#Store.put x1
-Calls Resolved packages/core/src/receivers/service.ts#Service.nested -> packages/core/src/receivers/service.ts#Service.helper x2
+Calls Resolved packages/core/src/receivers/service.ts#Service.hidden -> packages/core/src/receivers/store.ts#Store.put x1
+Calls Resolved packages/core/src/receivers/service.ts#Service.nested -> packages/core/src/receivers/service.ts#Service.helper x1
+Calls Resolved packages/core/src/receivers/service.ts#Service.nested -> packages/core/src/receivers/store.ts#Store.get x1
+Calls Resolved packages/core/src/receivers/service.ts#Service.nested -> packages/core/src/receivers/store.ts#Store.put x1
 Calls Resolved packages/core/src/receivers/service.ts#Service.run -> packages/core/src/receivers/service.ts#Service.helper x1
 Calls Resolved packages/core/src/receivers/service.ts#Service.run -> packages/core/src/receivers/service.ts#make x1
 Calls Resolved packages/core/src/receivers/service.ts#Service.run -> packages/core/src/receivers/store.ts#Base.hello x1
@@ -42,6 +45,8 @@ Calls Resolved packages/core/src/receivers/service.ts#Service.run -> packages/co
 Calls Resolved packages/core/src/receivers/service.ts#Service.run -> packages/core/src/receivers/store.ts#Store x1
 Calls Resolved packages/core/src/receivers/service.ts#Service.run -> packages/core/src/receivers/store.ts#Store.get x3
 Calls Resolved packages/core/src/receivers/service.ts#Service.run -> packages/core/src/receivers/store.ts#Store.put x3
+Calls Resolved packages/core/src/receivers/service.ts#early -> packages/core/src/receivers/store.ts#Store.get x1
+Calls Resolved packages/core/src/receivers/service.ts#later -> packages/core/src/receivers/store.ts#Store x1
 Calls Resolved packages/core/src/receivers/service.ts#make -> packages/core/src/receivers/store.ts#Derived x1
 Calls Resolved packages/core/src/receivers/service.ts#mouse -> packages/core/src/receivers/store.ts#Store x1
 Calls Resolved packages/core/src/receivers/service.ts#top -> packages/core/src/receivers/store.ts#Store.put x1
@@ -87,7 +92,7 @@ Imports Resolved packages/core/src/receivers/use.ts -> packages/core/src/receive
 Imports Resolved packages/core/src/receivers/use.ts -> packages/core/src/receivers/store.ts x2
 Inherits Resolved packages/core/src/receivers/store.ts#Derived -> packages/core/src/receivers/store.ts#Base x1
 Inherits Resolved packages/core/src/receivers/store.ts#SqlRepo -> packages/core/src/receivers/store.ts#Repo x1
-UsesType Resolved packages/core/src/receivers/service.ts#Service -> packages/core/src/receivers/store.ts#Store x1
+UsesType Resolved packages/core/src/receivers/service.ts#Service -> packages/core/src/receivers/store.ts#Store x2
 UsesType Resolved packages/core/src/receivers/service.ts#Service.constructor -> packages/core/src/receivers/store.ts#Repo x1
 UsesType Resolved packages/core/src/receivers/service.ts#Service.constructor -> packages/core/src/receivers/store.ts#Store x1
 UsesType Resolved packages/core/src/receivers/service.ts#Service.helper -> packages/core/src/receivers/store.ts#Store x1
@@ -100,8 +105,8 @@ UsesType Resolved packages/core/src/receivers/store.ts#SqlRepo.find -> packages/
 UsesType Resolved packages/core/src/receivers/use.ts#useAll -> packages/core/src/receivers/store.ts#Repo x1
 UsesType Resolved packages/core/src/widget.ts#Widget.create -> packages/core/src/widget.ts#Widget x1
 
-refs typescript call: seen=41 resolved=31 likely=0 possible=5 unresolved=2 capped=0 outside=2 self=1
-refs typescript typeuse: seen=15 resolved=15 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
+refs typescript call: seen=46 resolved=36 likely=0 possible=5 unresolved=2 capped=0 outside=2 self=1
+refs typescript typeuse: seen=16 resolved=16 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
 refs typescript inherit: seen=2 resolved=2 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
 refs tsx call: seen=17 resolved=12 likely=1 possible=0 unresolved=2 capped=0 outside=2 self=0
 refs tsx typeuse: seen=2 resolved=0 likely=0 possible=0 unresolved=0 capped=0 outside=2 self=0

@@ -18,7 +18,7 @@
 //!   function body, not the top level) is followed by an untyped binding
 //!   from the line after the block. Other declarators, destructuring,
 //!   `for (const x of ..)` and `catch (e)` bind untyped names. A top-level
-//!   declaration is a symbol itself, so its binding is placed just before
+//!   declaration is a symbol itself, so its binding is placed just after
 //!   the statement to take the enclosing scope (the file at the top level).
 //! - Fields: a class property with a type (`scene: Scene`, `#x?: Foo`) or
 //!   a `new Foo()` value, and an interface property signature with a type;
@@ -544,9 +544,9 @@ fn declarator(d: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding
         Some(e) if e.kind() == "export_statement" => e,
         _ => stmt,
     };
-    // Before the statement: a top-level declaration is a symbol, and its
-    // name belongs to the enclosing scope.
-    let at = outer.start_byte().saturating_sub(1);
+    // Just after the statement: a top-level declaration is a symbol, and
+    // its name belongs to the enclosing scope.
+    let at = outer.end_byte();
     if name.kind() != "identifier" {
         let mut names = Vec::new();
         pattern_names(name, &mut names);

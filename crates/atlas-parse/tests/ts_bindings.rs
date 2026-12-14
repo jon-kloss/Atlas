@@ -104,11 +104,12 @@ export function g(cb: () => void): Out { try {} catch (err) {} }
                 ("A.m", "inner", "", "Inner", 9, C),
                 ("A.m", "inner", "", "", 11, L),
                 ("A.m", "q", "", "", 11, L),
-                ("A.m", "f", "", "", 12, L),
                 // A function expression's own `this`, then the class again.
                 ("A.m", "this", "", "", 12, P),
                 ("A.m", "", "", "", 12, P),
                 ("A.m", "this", "", "A", 13, P),
+                // A declaration's binding sits just after its statement.
+                ("A.m", "f", "", "", 12, L),
                 // A callback's typed parameter ends after the callback.
                 ("A.m", "e", "", "El", 13, P),
                 ("A.m", "e", "", "", 14, L),
@@ -171,6 +172,18 @@ class K {
             ("K.run", "v", "", "", 3, L),
             ("K.run.inner", "this", "", "", 4, P),
             ("K.run.inner", "", "", "", 4, P),
+        ],
+    );
+}
+
+#[test]
+fn a_declaration_at_the_first_byte_is_top_level() {
+    check(
+        Lang::TypeScript,
+        "const store = new Store();\nexport const other: Store = make();\n",
+        &[
+            ("-", "store", "", "Store", 1, C),
+            ("-", "other", "", "Store", 2, L),
         ],
     );
 }

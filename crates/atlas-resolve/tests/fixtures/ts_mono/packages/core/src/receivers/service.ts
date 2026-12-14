@@ -45,12 +45,21 @@ export class Service {
   }
 
   nested(): void {
+    // Before and after a function expression, `this` is the class.
+    this.store.put();
     const outer = function () {
       // A function expression's own `this` is untyped: the receiver step
       // gives up, and the same-file step answers as before #406.
       this.helper();
     };
-    this.helper();
+    this.cache.get("after");
+  }
+
+  #secret: Store = new Store();
+
+  hidden(): void {
+    // A private field.
+    this.#secret.put();
   }
 }
 
@@ -63,9 +72,16 @@ export function apply(pop: () => void): void {
   pop();
 }
 
+export function early(): void {
+  // A top-level binding declared further down.
+  later.get("early");
+}
+
 const mouse = new Store();
 
 export function top(): void {
   // A top-level constructed binding.
   mouse.put();
 }
+
+const later = new Store();

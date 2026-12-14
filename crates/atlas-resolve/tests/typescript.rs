@@ -269,6 +269,11 @@ fn receiver_types_resolve_method_calls() {
     assert_eq!(call("service.ts#Service.chain", "store.ts#Store.put"), r);
     assert_eq!(call("store.ts#Derived.run", "store.ts#Base.hello"), r);
     assert_eq!(call("service.ts#top", "store.ts#Store.put"), r);
+    assert_eq!(call("service.ts#early", "store.ts#Store.get"), r);
+    assert_eq!(call("service.ts#Service.hidden", "store.ts#Store.put"), r);
+    // `this` before and after a function expression in a method.
+    assert_eq!(call("service.ts#Service.nested", "store.ts#Store.put"), r);
+    assert_eq!(call("service.ts#Service.nested", "store.ts#Store.get"), r);
     assert_eq!(call("legacy.js#Legacy.go", "store.ts#Store.put"), r);
     assert_eq!(call("legacy.js#Legacy.go", "legacy.js#Legacy.again"), r);
     // Negatives: a union of two types and an untyped callback parameter

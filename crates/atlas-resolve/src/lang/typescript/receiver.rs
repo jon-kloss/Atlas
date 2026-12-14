@@ -319,16 +319,22 @@ impl ReceiverHooks for Hooks<'_, '_> {
         if b.type_name.is_empty() || !is_js(file.lang) {
             return None;
         }
-        // `this`: the class whose body holds it.
-        if b.name == "this"
-            && b.kind == BindingKind::Param
-            && let Some(s) = b.scope.filter(|&s| (s as usize) < file.symbols.len())
-        {
-            let sym = &file.symbols[s as usize];
-            return (sym.kind == SymbolKind::Class && sym.name == b.type_name).then_some(SymRef {
-                file: self.file,
-                sym: s,
-            });
+        // `this`: the class whose body holds it (a binding restored after
+        // a function expression sits in the method's scope).
+        if b.name == "this" && b.kind == BindingKind::Param {
+            let mut cur = b.scope;
+            for _ in 0..=file.symbols.len() {
+                let s = cur.filter(|&s| (s as usize) < file.symbols.len())?;
+                let sym = &file.symbols[s as usize];
+                if sym.kind == SymbolKind::Class {
+                    return (sym.name == b.type_name).then_some(SymRef {
+                        file: self.file,
+                        sym: s,
+                    });
+                }
+                cur = sym.parent;
+            }
+            return None;
         }
         self.resolve_type(&b.type_qualifier, &b.type_name)
     }
