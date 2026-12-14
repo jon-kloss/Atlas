@@ -28,9 +28,25 @@ export function stageName(stage: IndexStage): string {
   return t.stage[stage];
 }
 
+/** What Ready adds about the connections (#422), or `null`. */
+function linksWork(links: Links | undefined): string | null {
+  if (links == null) return null;
+  switch (links.phase) {
+    case "resolving":
+      return t.links.resolving;
+    case "updating":
+      return t.links.updating;
+    case "ready":
+      return links.measuresCurrent ? null : t.links.measuring;
+    case "off":
+      return null;
+  }
+}
+
 /**
- * The status line. `links` (#422) adds "updating connections" to Ready while
- * a change on disk is still being followed through the connections.
+ * The status line. `links` (#422) adds to Ready while the connections are
+ * found after the city is shown, followed through a change on disk, or
+ * measured.
  */
 export function statusLine(index: IndexState, repo: RepoInfo | null, links?: Links): StatusLine {
   switch (index.phase) {
@@ -52,12 +68,9 @@ export function statusLine(index: IndexState, repo: RepoInfo | null, links?: Lin
     }
     case "ready": {
       // Ready ends with the file count in `done`; a state with none says Ready.
-      if (links?.phase === "updating" && index.done > 0) {
-        return {
-          kind: "ready",
-          text: t.readyLinksUpdating(formatCount(index.done), index.done),
-          announce: t.linksUpdating,
-        };
+      const work = linksWork(links);
+      if (work != null && index.done > 0) {
+        return { kind: "ready", text: t.readyLinks(formatCount(index.done), index.done, work), announce: t.readyEmpty };
       }
       const text = index.done > 0 ? t.ready(formatCount(index.done), index.done) : t.readyEmpty;
       return { kind: "ready", text, announce: t.readyEmpty };

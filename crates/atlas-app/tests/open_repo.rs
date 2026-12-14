@@ -70,10 +70,7 @@ struct Seen {
 fn open_until_ready(root: &Path, cache: &Path) -> (OpenRepo, Seen) {
     let options = RepoOptions {
         cache_root: cache.to_path_buf(),
-        pipeline: Arc::new(ColdIndex {
-            threads: 2,
-            links: true,
-        }),
+        pipeline: Arc::new(ColdIndex { threads: 2 }),
         lens: LensId::Structure,
         theme: atlas_api::Theme::Night,
         live: Arc::new(atlas_app::repo::live::NoLive),
@@ -174,10 +171,7 @@ fn an_empty_folder_is_ready_with_zero_files_and_one_plot() {
 
     let options = RepoOptions {
         cache_root: cache,
-        pipeline: Arc::new(ColdIndex {
-            threads: 2,
-            links: true,
-        }),
+        pipeline: Arc::new(ColdIndex { threads: 2 }),
         lens: LensId::Structure,
         theme: atlas_api::Theme::Night,
         live: Arc::new(atlas_app::repo::live::NoLive),
@@ -207,11 +201,11 @@ fn an_empty_folder_is_ready_with_zero_files_and_one_plot() {
     assert!(repo.session.shutdown(SHUTDOWN_LIMIT));
 }
 
-/// #422: a Rust crate whose files call each other. The cold open finds the
-/// connections and measures them before Ready, the graph shown holds them,
-/// and a warm open loads them again without parsing.
+/// #422: a Rust crate whose files call each other. The city is Ready
+/// first; the live index then finds the connections and they are measured.
+/// A warm open shows the stored connections at Ready and keeps them.
 #[test]
-fn connections_are_found_measured_and_loaded_again_warm() {
+fn connections_follow_the_city_and_load_again_warm() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("linked");
     let cache = tmp.path().join("cache");
@@ -234,58 +228,59 @@ fn connections_are_found_measured_and_loaded_again_warm() {
     let open = |root: &Path| {
         let options = RepoOptions {
             cache_root: cache.clone(),
-            pipeline: Arc::new(ColdIndex {
+            pipeline: Arc::new(ColdIndex { threads: 2 }),
+            lens: LensId::Structure,
+            theme: atlas_api::Theme::Night,
+            live: Arc::new(atlas_app::repo::live::Watching {
                 threads: 2,
                 links: true,
             }),
-            lens: LensId::Structure,
-            theme: atlas_api::Theme::Night,
-            live: Arc::new(atlas_app::repo::live::NoLive),
         };
         let mut repo =
             OpenRepo::open(validate_root(root).unwrap(), options, Arc::new(|| {})).unwrap();
-        let (mut ready, mut links, mut stages) = (None, Vec::new(), Vec::new());
+        let (mut ready, mut at_ready, mut links) = (None, None, Vec::new());
         let end = Instant::now() + Duration::from_secs(60);
-        while ready.is_none() || links.is_empty() {
-            assert!(Instant::now() < end, "not ready");
+        let done = |l: &Vec<atlas_app::repo::LinksUpdate>| {
+            l.last().is_some_and(|l: &atlas_app::repo::LinksUpdate| {
+                l.measures_current && l.phase == atlas_api::LinksPhase::Ready
+            })
+        };
+        while ready.is_none() || !done(&links) {
+            assert!(Instant::now() < end, "not ready: {links:?}");
             repo.drain(|u| match u {
                 RepoUpdate::Index(s) => {
                     assert_ne!(s.phase, IndexPhase::Error, "{:?}", s.error);
-                    stages.extend(s.stage);
+                    assert_ne!(s.stage, Some(atlas_api::IndexStage::Resolve));
                 }
                 RepoUpdate::Ready { timing, .. } => ready = Some(timing),
-                RepoUpdate::Links(l) => links.push(l),
+                RepoUpdate::Links(l) => {
+                    if ready.is_some() && at_ready.is_none() {
+                        at_ready = Some(l.phase);
+                    }
+                    links.push(l);
+                }
                 _ => {}
             });
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(repo.session.shutdown(SHUTDOWN_LIMIT));
-        (ready.unwrap(), links, stages)
+        (ready.unwrap(), at_ready.unwrap(), links)
     };
-    let (cold, links, stages) = open(&root);
+    let (cold, at_ready, links) = open(&root);
     eprintln!("{}", cold.line());
     assert_eq!(cold.mode, OpenMode::Cold);
-    assert!(cold.edges >= 2, "a and b use util: {} edges", cold.edges);
-    assert!(cold.links_ms.is_some());
-    for s in [
-        atlas_api::IndexStage::Parse,
-        atlas_api::IndexStage::Resolve,
-        atlas_api::IndexStage::Measure,
-    ] {
-        assert!(stages.contains(&s), "{s:?} in {stages:?}");
-    }
-    assert_eq!(links[0].phase, atlas_api::LinksPhase::Resolving);
-    let last = links.last().unwrap();
-    assert_eq!(last.phase, atlas_api::LinksPhase::Ready);
-    assert!(last.measures_current);
+    assert_eq!(
+        at_ready,
+        atlas_api::LinksPhase::Resolving,
+        "Ready came first"
+    );
+    let edges = links.last().unwrap().edges;
+    assert!(edges >= 2, "a and b use util: {edges} edges");
 
-    let (warm, links, _) = open(&root);
+    let (warm, at_ready, links) = open(&root);
     eprintln!("{}", warm.line());
     assert_eq!(warm.mode, OpenMode::Warm);
     assert_eq!(warm.files_parsed, 0);
-    assert_eq!(warm.edges, cold.edges);
-    assert_eq!(warm.links_ms, None);
-    let last = links.last().unwrap();
-    assert_eq!(last.phase, atlas_api::LinksPhase::Ready);
-    assert!(last.measures_current);
+    assert_eq!(at_ready, atlas_api::LinksPhase::Ready, "stored connections");
+    assert_eq!(links.last().unwrap().edges, edges);
 }

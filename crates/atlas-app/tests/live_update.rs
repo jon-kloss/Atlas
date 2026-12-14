@@ -137,10 +137,7 @@ fn live_round() -> (bool, Duration, String) {
     let root = validate_root(&root).unwrap();
     let options = RepoOptions {
         cache_root: cache.clone(),
-        pipeline: Arc::new(ColdIndex {
-            threads: 2,
-            links: true,
-        }),
+        pipeline: Arc::new(ColdIndex { threads: 2 }),
         lens: LensId::Structure,
         theme: atlas_api::Theme::Night,
         live: Arc::new(Watching {
@@ -260,10 +257,7 @@ impl<F: Fn(&Path, &Path) + Send + Sync + 'static> LiveStarter for Gap<F> {
 fn open_with(root: &Path, cache: &Path, live: Arc<dyn LiveStarter>) -> Main {
     let options = RepoOptions {
         cache_root: cache.to_path_buf(),
-        pipeline: Arc::new(ColdIndex {
-            threads: 2,
-            links: true,
-        }),
+        pipeline: Arc::new(ColdIndex { threads: 2 }),
         lens: LensId::Structure,
         theme: atlas_api::Theme::Night,
         live,

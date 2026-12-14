@@ -1715,3 +1715,86 @@ fn measuring_in_the_background_refreshes_the_graph() {
     assert!(fan_in(&s) > before, "{before:?} -> {:?}", fan_in(&s));
     s.shutdown();
 }
+
+/// Story #422: how long a background measure holds the store, and a body
+/// save's time to `Changed` alone and while a measure runs, on the
+/// synthetic crate (`ATLAS_LINK_FILES`, first value, default 100,000).
+#[test]
+#[ignore]
+fn measure_lock_and_saves_during_a_measure() {
+    let files: usize = std::env::var("ATLAS_LINK_FILES")
+        .ok()
+        .and_then(|v| v.split(',').next().and_then(|x| x.trim().parse().ok()))
+        .unwrap_or(100_000);
+    let r = synthetic_repo(files, 0);
+    let opts = SessionOptions {
+        threads: 0,
+        cache_root: Some(r.cache.clone()),
+        watch: false,
+        links: true,
+        ..SessionOptions::new(&r.root)
+    };
+    let mut s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    s.wait_for_history();
+    s.wait_for_links();
+    let path = "src/m1/f1.rs";
+    let body = std::fs::read_to_string(r.root.join(path)).unwrap();
+    let mut k = 0u32;
+    let mut called = false;
+    // `relink` adds or drops a call, so the links change and the measures
+    // go stale; otherwise only a body changes (the call stays as it was).
+    let mut save = |s: &mut IndexSession, relink: bool| {
+        k += 1;
+        called ^= relink;
+        let mut text = body.replace("y * 2", &format!("y * 2 + {k}"));
+        if called {
+            text = text.replace("(2)\n}", "(2) + fc1(3)\n}");
+        }
+        put(&r.root, path, &text);
+        let t = Instant::now();
+        s.apply_batch(changed(&[path])).unwrap();
+        t.elapsed().as_secs_f64() * 1e3
+    };
+    let measure = |s: &IndexSession| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.measure_in_background(move |r| tx.send(r.map(|o| o.is_some())).unwrap());
+        rx
+    };
+    // The first measure after the open (everything relinked).
+    let t = Instant::now();
+    assert!(measure(&s).recv().unwrap().unwrap());
+    let first = t.elapsed().as_secs_f64() * 1e3;
+    let first_lock = s.last_measure_lock_ms();
+    let alone: Vec<f64> = (0..20).map(|_| save(&mut s, false)).collect();
+    let mut during = Vec::new();
+    let mut locks = Vec::new();
+    for _ in 0..5 {
+        save(&mut s, false);
+        save(&mut s, true);
+        s.wait_for_links();
+        let rx = measure(&s);
+        // Let the measure take the store, then save.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        during.push(save(&mut s, false));
+        assert!(rx.recv().unwrap().unwrap(), "the links changed: measured");
+        locks.push(s.last_measure_lock_ms());
+    }
+    let med = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let max = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
+    eprintln!(
+        "{files} files: first measure {first:.0} ms (store held {first_lock:.0} ms); \
+         measure after a link change: store held median {:.1} ms, max {:.1} ms; \
+         body save to Changed alone median {:.1} ms, max {:.1} ms; \
+         with a measure running median {:.0} ms, max {:.0} ms",
+        med(&mut locks.clone()),
+        max(&locks),
+        med(&mut alone.clone()),
+        max(&alone),
+        med(&mut during.clone()),
+        max(&during),
+    );
+    s.shutdown();
+}

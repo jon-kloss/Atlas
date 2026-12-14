@@ -86,6 +86,10 @@ pub trait LiveStarter: Send + Sync + 'static {
         events: LiveEvents,
         links: LiveLinks,
     ) -> Result<Box<dyn LiveIndex>>;
+    /// Whether the indexes it starts find and keep connections (#422).
+    fn links(&self) -> bool {
+        false
+    }
 }
 
 impl LiveIndex for IndexSession {
@@ -139,6 +143,10 @@ impl LiveStarter for Watching {
         opts.links = self.links;
         opts.on_links = self.links.then_some(links);
         Ok(Box::new(IndexSession::open(&opts, events)?))
+    }
+
+    fn links(&self) -> bool {
+        self.links
     }
 }
 

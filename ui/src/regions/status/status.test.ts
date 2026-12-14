@@ -50,20 +50,24 @@ test("ready shows the file count; updating, error and no repository have words",
   assert.equal(statusLine(base, null).text, "No repository open");
 });
 
-test("connections: resolve and measure are stages, and ready says when they are updating (#422)", () => {
-  const stage = (stage: IndexState["stage"], done = 0, total: number | null = null) =>
-    statusLine({ ...base, phase: "indexing", stage, done, total }, repo()).text;
-  assert.equal(stage("resolve", 30, 120), "Indexing: connections, 30 of 120");
-  assert.equal(stage("measure"), "Indexing: heights");
-  const links = (phase: Links["phase"]): Links => ({ phase, measuresCurrent: false, generation: 1, nodes: [], more: false });
+test("ready says while connections are found, followed or measured (#422)", () => {
+  const links = (phase: Links["phase"], measuresCurrent = false): Links => ({
+    phase,
+    measuresCurrent,
+    generation: 1,
+    nodes: [],
+    more: false,
+  });
   const ready = { ...base, phase: "ready" as const, done: 120 };
-  const updating = statusLine(ready, repo(), links("updating"));
-  assert.equal(updating.text, "Ready: 120 files, updating connections");
-  assert.equal(updating.kind, "ready");
-  assert.equal(updating.announce, "Updating connections");
-  for (const phase of ["off", "ready", "resolving"] as const) {
-    assert.equal(statusLine(ready, repo(), links(phase)).text, "Ready: 120 files");
-  }
+  const line = (l: Links) => statusLine(ready, repo(), l);
+  assert.equal(line(links("resolving")).text, "Ready: 120 files, finding connections");
+  assert.equal(line(links("updating")).text, "Ready: 120 files, updating connections");
+  assert.equal(line(links("ready")).text, "Ready: 120 files, measuring connections");
+  assert.equal(line(links("ready", true)).text, "Ready: 120 files");
+  assert.equal(line(links("off")).text, "Ready: 120 files");
+  // The city is ready: that is what is announced, not the connections' work.
+  assert.equal(line(links("resolving")).kind, "ready");
+  assert.equal(line(links("resolving")).announce, "Ready");
   assert.equal(statusLine({ ...ready, done: 0 }, repo(), links("updating")).text, "Ready");
 });
 

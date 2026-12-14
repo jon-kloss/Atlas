@@ -152,11 +152,6 @@ pub struct OpenTiming {
     pub floors_ms: f64,
     /// Resident memory that load added, MB (Linux only; `None` elsewhere).
     pub floors_mb: Option<f64>,
-    /// The resolve and measure stages of a cold run, ms (#422); `None` on
-    /// a warm start or with links off.
-    pub links_ms: Option<f64>,
-    /// File-to-file connections in the graph shown at Ready (#422).
-    pub edges: u64,
 }
 
 impl OpenTiming {
@@ -165,7 +160,7 @@ impl OpenTiming {
     pub fn line(&self) -> String {
         format!(
             "atlas open: mode={} files={} first_plots_ms={:.0} ready_ms={:.0} parsed={} \
-             floors_ms={:.0} floors_mb={} links_ms={} edges={}",
+             floors_ms={:.0} floors_mb={}",
             match self.mode {
                 OpenMode::Warm => "warm",
                 OpenMode::Cold => "cold",
@@ -176,10 +171,7 @@ impl OpenTiming {
             self.files_parsed,
             self.floors_ms,
             self.floors_mb
-                .map_or_else(|| "n/a".to_owned(), |m| format!("{m:.0}")),
-            self.links_ms
-                .map_or_else(|| "n/a".to_owned(), |m| format!("{m:.0}")),
-            self.edges,
+                .map_or_else(|| "n/a".to_owned(), |m| format!("{m:.0}"))
         )
     }
 }
@@ -229,6 +221,8 @@ pub struct LinksUpdate {
     /// [`live::MAX_CHANGED_NODES`], and whether there were more; `None`
     /// when only the phase or the measures changed.
     pub files: Option<(Vec<atlas_api::NodeId>, bool)>,
+    /// File-to-file connections in the live index's graph, as last read.
+    pub edges: u64,
 }
 
 /// Whether changes on disk reach the map, and why not.
