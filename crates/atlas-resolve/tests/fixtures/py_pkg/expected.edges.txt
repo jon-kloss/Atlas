@@ -3,9 +3,17 @@ Calls Likely consumer.py#main -> flat/a.py#hidden_a x1
 Calls Likely consumer.py#main -> src/lib/core.py#Engine.run x1
 Calls Likely src/lib/core.py#Engine.run -> src/common.py#shared_src x1
 Calls Likely src/lib/sub/deep.py#deep_fn -> src/lib/core.py#Engine.run x1
-Calls Likely src/lib/util.py#helper -> src/lib/core.py#Engine.run x1
+Calls Likely typed/use.py#g -> typed/registry.py#Registry.register x1
 Calls Possible flat/b.py#g -> consumer.py#Special.helper x1
 Calls Possible flat/b.py#g -> src/lib/util.py#helper x1
+Calls Possible typed/models.py#Ext.go -> typed/models.py#Base.save x1
+Calls Possible typed/models.py#Ext.go -> typed/models.py#Child.save x1
+Calls Possible typed/models.py#Model.util -> typed/models.py#Base.save x1
+Calls Possible typed/models.py#Model.util -> typed/models.py#Child.save x1
+Calls Possible typed/models.py#branches -> typed/models.py#Cache.get x1
+Calls Possible typed/models.py#branches -> typed/models.py#Other.get x1
+Calls Possible typed/models.py#shadowed -> typed/models.py#Cache.get x1
+Calls Possible typed/models.py#shadowed -> typed/models.py#Other.get x1
 Calls Resolved consumer.py#Special.go -> consumer.py#Special.helper x1
 Calls Resolved consumer.py#Special.go -> src/lib/core.py#Engine.run x1
 Calls Resolved consumer.py#Special.go -> src/lib/core.py#make_engine x1
@@ -21,6 +29,27 @@ Calls Resolved src/lib/core.py#Engine.run -> src/lib/core.py#Engine.step x1
 Calls Resolved src/lib/core.py#make_engine -> src/lib/core.py#Engine x1
 Calls Resolved src/lib/sub/deep.py#deep_fn -> src/lib/core.py#make_engine x2
 Calls Resolved src/lib/sub/deep.py#deep_fn -> src/lib/util.py#helper x1
+Calls Resolved src/lib/util.py#helper -> src/lib/core.py#Engine.run x1
+Calls Resolved typed/models.py#Child.save -> typed/models.py#Base.save x1
+Calls Resolved typed/models.py#Model -> typed/models.py#Manager x1
+Calls Resolved typed/models.py#Model.__init__ -> typed/models.py#Cache x1
+Calls Resolved typed/models.py#Model.build -> typed/models.py#Model.make x1
+Calls Resolved typed/models.py#Model.build -> typed/models.py#Store x1
+Calls Resolved typed/models.py#Model.process -> typed/models.py#Base.save x1
+Calls Resolved typed/models.py#Model.process -> typed/models.py#Cache.get x1
+Calls Resolved typed/models.py#Model.process -> typed/models.py#Mixin.shared x1
+Calls Resolved typed/models.py#Model.process -> typed/models.py#Store.put x1
+Calls Resolved typed/models.py#branches -> typed/models.py#Cache x1
+Calls Resolved typed/models.py#branches -> typed/models.py#make x1
+Calls Resolved typed/models.py#shadowed -> typed/models.py#Cache x1
+Calls Resolved typed/registry.py -> typed/registry.py#Registry x2
+Calls Resolved typed/use.py#f -> typed/models.py#Cache x2
+Calls Resolved typed/use.py#f -> typed/models.py#Cache.get x2
+Calls Resolved typed/use.py#f -> typed/models.py#Manager.all_items x1
+Calls Resolved typed/use.py#f -> typed/models.py#Model.build x1
+Calls Resolved typed/use.py#f -> typed/models.py#Model.process x2
+Calls Resolved typed/use.py#f -> typed/models.py#Store.put x1
+Calls Resolved typed/use.py#f -> typed/registry.py#Registry.register x1
 Imports Likely consumer.py -> common.py x1
 Imports Likely src/lib/core.py -> src/common.py x1
 Imports Resolved consumer.py -> cycle_b/__init__.py x1
@@ -40,10 +69,22 @@ Imports Resolved src/lib/sub/__init__.py -> src/lib/sub/deep.py x1
 Imports Resolved src/lib/sub/deep.py -> src/lib/core.py x1
 Imports Resolved src/lib/sub/deep.py -> src/lib/util.py x1
 Imports Resolved src/lib/util.py -> src/lib/core.py x1
+Imports Resolved typed/__init__.py -> typed/registry.py x1
+Imports Resolved typed/use.py -> typed/ext.py x1
+Imports Resolved typed/use.py -> typed/models.py x1
+Imports Resolved typed/use.py -> typed/registry.py x2
 Inherits Resolved consumer.py#Special -> src/lib/core.py#Engine x1
+Inherits Resolved typed/models.py#Child -> typed/models.py#Model x1
+Inherits Resolved typed/models.py#Ext -> typed/models.py#Base x1
+Inherits Resolved typed/models.py#Model -> typed/models.py#Base x1
+Inherits Resolved typed/models.py#Model -> typed/models.py#Mixin x1
 UsesType Resolved src/lib/util.py#helper -> src/lib/core.py#Engine x1
+UsesType Resolved typed/models.py#Model.__init__ -> typed/models.py#Store x1
+UsesType Resolved typed/models.py#Model.build -> typed/models.py#Model x1
+UsesType Resolved typed/use.py#f -> typed/models.py#Model x1
+UsesType Resolved typed/use.py#f -> typed/models.py#Store x1
 
-refs python call: seen=30 resolved=18 likely=6 possible=1 unresolved=0 capped=0 outside=5 self=0
-refs python typeuse: seen=1 resolved=1 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
-refs python inherit: seen=1 resolved=1 likely=0 possible=0 unresolved=0 capped=0 outside=0 self=0
-imports python: seen=29 edges=19 outside=5 unresolved=1
+refs python call: seen=66 resolved=43 likely=6 possible=5 unresolved=2 capped=0 outside=10 self=0
+refs python typeuse: seen=6 resolved=5 likely=0 possible=0 unresolved=0 capped=0 outside=1 self=0
+refs python inherit: seen=6 resolved=5 likely=0 possible=0 unresolved=0 capped=0 outside=1 self=0
+imports python: seen=37 edges=23 outside=8 unresolved=1

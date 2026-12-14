@@ -536,3 +536,248 @@ fn measure_on_test_repositories() {
         }
     }
 }
+
+// Story #405: calls on values through written types. Each case has a
+// negative: a method of the same name on another class must not become
+// Resolved.
+
+/// Two classes with a method `get`, in `m.py`.
+const TWO_GETS: &str = "\
+class A:
+    def get(self):
+        pass
+
+
+class B:
+    def get(self):
+        pass
+
+
+def make():
+    pass
+";
+
+fn resolved(edges: &[String], from: &str, to: &str) -> bool {
+    has(edges, &format!("Calls Resolved {from} -> {to}"))
+}
+
+#[test]
+fn module_global_bound_once_is_typed_and_twice_is_not() {
+    let e = edges_of(&[
+        ("m.py", TWO_GETS),
+        (
+            "g.py",
+            "from m import A, B\n\none = A()\ntwo = A()\ntwo = B()\n",
+        ),
+        (
+            "u.py",
+            "from g import one, two\n\ndef f():\n    one.get()\n\ndef h():\n    two.get()\n",
+        ),
+    ]);
+    assert!(resolved(&e, "u.py#f", "m.py#A.get"), "{e:#?}");
+    assert!(
+        !e.iter().any(|l| l.starts_with("Calls Resolved u.py#h")),
+        "{e:#?}"
+    );
+}
+
+/// `u.py` calling into `m.py` ([`TWO_GETS`]): edges of function `h` only.
+fn h_edges(u: &str) -> Vec<String> {
+    edges_of(&[("m.py", TWO_GETS), ("u.py", u)])
+        .into_iter()
+        .filter(|l| l.contains(" u.py#h"))
+        .collect()
+}
+
+fn only_a(u: &str) {
+    let e = h_edges(u);
+    assert!(resolved(&e, "u.py#h", "m.py#A.get"), "{u}\n{e:#?}");
+    assert!(!resolved(&e, "u.py#h", "m.py#B.get"), "{u}\n{e:#?}");
+}
+
+fn neither(u: &str) {
+    let e = h_edges(u);
+    assert!(
+        !e.iter()
+            .any(|l| l.starts_with("Calls Resolved") && l.ends_with(".get")),
+        "{u}\n{e:#?}"
+    );
+}
+
+#[test]
+fn annotated_parameters() {
+    only_a("from m import A\n\ndef h(x: A):\n    x.get()\n");
+    only_a("import m\n\ndef h(x: m.A):\n    x.get()\n");
+    only_a("from m import A\n\ndef h(x: 'A' = None):\n    x.get()\n");
+    only_a("from typing import Optional\nfrom m import A\n\ndef h(x: Optional[A]):\n    x.get()\n");
+    only_a("from m import A\n\ndef h(x: A | None):\n    x.get()\n");
+    // Negatives: no annotation, a union, `*args`.
+    neither("def h(x):\n    x.get()\n");
+    neither("from m import A, B\n\ndef h(x: A | B):\n    x.get()\n");
+    neither("from m import A\n\ndef h(*x: A):\n    x.get()\n");
+}
+
+#[test]
+fn annotated_and_constructed_locals() {
+    only_a("from m import A\n\ndef h():\n    x: A = load()\n    x.get()\n");
+    only_a("from m import A\n\ndef h():\n    x = A()\n    x.get()\n");
+    only_a("import m\n\ndef h():\n    x = m.A()\n    x.get()\n");
+    // Negatives: rebound before the call; bound twice in branches; a
+    // lower-case factory; the type name shadowed by a local; the call before
+    // the binding.
+    neither("from m import A\n\ndef h(v):\n    x = A()\n    x = v\n    x.get()\n");
+    neither(
+        "from m import A, make\n\ndef h(c):\n    if c:\n        x = A()\n    else:\n        x = make()\n    x.get()\n",
+    );
+    neither("from m import make\n\ndef h():\n    x = make()\n    x.get()\n");
+    neither("def h(f):\n    A = f()\n    x = A()\n    x.get()\n");
+    neither("from m import A\n\ndef h(x):\n    x.get()\n    x = A()\n");
+    // A for target or `with ... as` rebinds.
+    neither("from m import A\n\ndef h(xs):\n    x = A()\n    for x in xs:\n        x.get()\n");
+}
+
+#[test]
+fn self_cls_inheritance_and_mro() {
+    let src = "\
+class Base:
+    def save(self):
+        pass
+
+    def shared(self):
+        pass
+
+
+class Mixin:
+    def shared(self):
+        pass
+
+
+class C(Mixin, Base):
+    def h(self):
+        self.save()
+        self.shared()
+
+    @classmethod
+    def k(cls):
+        cls.save()
+
+
+class D(C):
+    def save(self):
+        super().save()
+        super(D, self).shared()
+";
+    let e = edges_of(&[("m.py", src)]);
+    assert!(resolved(&e, "m.py#C.h", "m.py#Base.save"), "{e:#?}");
+    assert!(resolved(&e, "m.py#C.h", "m.py#Mixin.shared"), "{e:#?}");
+    assert!(!resolved(&e, "m.py#C.h", "m.py#Base.shared"), "{e:#?}");
+    assert!(resolved(&e, "m.py#C.k", "m.py#Base.save"), "{e:#?}");
+    assert!(resolved(&e, "m.py#D.save", "m.py#Base.save"), "{e:#?}");
+    assert!(resolved(&e, "m.py#D.save", "m.py#Mixin.shared"), "{e:#?}");
+    assert!(!resolved(&e, "m.py#D.save", "m.py#D.save"), "{e:#?}");
+}
+
+#[test]
+fn unknown_base_before_the_match_gives_up() {
+    let src = "\
+import ext
+
+
+class Base:
+    def save(self):
+        pass
+
+
+class E(ext.Thing, Base):
+    def h(self):
+        self.save()
+
+
+class F(Base, ext.Thing):
+    def h(self):
+        self.save()
+";
+    let e = edges_of(&[("m.py", src)]);
+    assert!(!resolved(&e, "m.py#E.h", "m.py#Base.save"), "{e:#?}");
+    assert!(resolved(&e, "m.py#F.h", "m.py#Base.save"), "{e:#?}");
+}
+
+#[test]
+fn fields_in_init_and_class_body() {
+    let src = "\
+from m import A, B
+
+
+class S:
+    a_cls = A()
+    b_ann: B
+
+    def __init__(self, x: A, y):
+        self.a = A()
+        self.x = x
+        self.y = y
+        self.two = A()
+        self.two = B()
+
+    def h(self):
+        self.a.get()
+        self.x.get()
+        S.a_cls.get()
+        self.b_ann.get()
+        self.y.get()
+        self.two.get()
+";
+    let e = edges_of(&[("m.py", TWO_GETS), ("s.py", src)]);
+    let at = |to: &str| {
+        e.iter()
+            .filter(|l| l.starts_with("Calls Resolved s.py#S.h -> ") && l.ends_with(to))
+            .count()
+    };
+    assert_eq!(at("m.py#A.get"), 1, "{e:#?}");
+    assert_eq!(at("m.py#B.get"), 1, "{e:#?}");
+    // Four calls on A: one edge; `self.y` and `self.two` are untyped.
+    let lines: Vec<&String> = e.iter().filter(|l| l.contains("s.py#S.h")).collect();
+    assert_eq!(lines.len(), 2, "{e:#?}");
+}
+
+#[test]
+fn chains_through_return_annotations_and_constructors() {
+    let src = "\
+from m import A
+
+
+def get_a() -> A:
+    pass
+
+
+def untyped():
+    pass
+
+
+def h():
+    get_a().get()
+    A().get()
+
+
+def k():
+    untyped().get()
+";
+    let e = edges_of(&[("m.py", TWO_GETS), ("c.py", src)]);
+    assert!(resolved(&e, "c.py#h", "m.py#A.get"), "{e:#?}");
+    assert!(!resolved(&e, "c.py#h", "m.py#B.get"), "{e:#?}");
+    assert!(
+        !e.iter()
+            .any(|l| l.starts_with("Calls Resolved c.py#k") && l.ends_with(".get")),
+        "{e:#?}"
+    );
+}
+
+#[test]
+fn name_that_leads_out_of_the_repository_still_imports_the_module() {
+    let e = edges_of(&[
+        ("pkg/__init__.py", ""),
+        ("pkg/compat.py", "from json import dumps\n"),
+        ("u.py", "from pkg.compat import dumps\n"),
+    ]);
+    assert!(has(&e, "Imports Resolved u.py -> pkg/compat.py"), "{e:#?}");
+}
