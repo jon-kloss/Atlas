@@ -16,8 +16,8 @@ function Places({ places, onFly }: { places: NodeRef[]; onFly: (p: NodeRef) => v
   if (places.length === 0) return null;
   return (
     <ul className="briefing-places">
-      {places.map((p) => (
-        <li key={p.id}>
+      {places.map((p, i) => (
+        <li key={i}>
           <button type="button" className="link-button" aria-label={t.flyTo(placeName(p))} onClick={() => onFly(p)}>
             {placeName(p)}
           </button>
@@ -40,7 +40,16 @@ function Row({ row, onFly }: { row: BriefingRow; onFly: (p: NodeRef) => void }) 
               {row.quote.text}
               {row.quote.cut && <span className="quiet"> {t.quoteCut}</span>}
             </blockquote>
-            <figcaption className="quiet">{t.quotedFrom(placeName(row.quote.file), row.quote.lines ?? null)}</figcaption>
+            <figcaption className="quiet">
+              <button
+                type="button"
+                className="link-button briefing-source"
+                aria-label={t.flyTo(placeName(row.quote.file))}
+                onClick={() => onFly(row.quote!.file)}
+              >
+                {t.quotedFrom(placeName(row.quote.file), row.quote.lines ?? null)}
+              </button>
+            </figcaption>
           </figure>
         )}
         {row.lines.map((line, i) => (
@@ -52,8 +61,9 @@ function Row({ row, onFly }: { row: BriefingRow; onFly: (p: NodeRef) => void }) 
       </>
     );
   }
-  // The README link of "what this is" is its quote's caption; other rows list their places.
-  const places = row.kind === "whatThisIs" ? [] : row.places;
+  // A quote's file is its caption's link; the row's other places are listed.
+  const quoted = row.quote?.file.id;
+  const places = row.places.filter((p) => p.id !== quoted);
   return (
     <section className="briefing-row" data-row={row.kind} aria-label={t.row[row.kind]}>
       <h4>{t.row[row.kind]}</h4>
@@ -110,8 +120,8 @@ export function BriefingView({
               <section className="briefing-row" aria-label={t.purposesLabel} data-row="purposes">
                 <h4>{t.purposesLabel}</h4>
                 <dl className="briefing-purposes">
-                  {briefing.purposes.map((p) => (
-                    <div key={p.unit.id} className="briefing-purpose">
+                  {briefing.purposes.map((p, i) => (
+                    <div key={i} className="briefing-purpose">
                       <dt>
                         <button type="button" className="link-button" aria-label={t.flyTo(placeName(p.unit))} onClick={() => onFly(p.unit)}>
                           {placeName(p.unit)}

@@ -170,3 +170,50 @@ test("a repository whose first open was seen gets no first view and no offer to 
   expect(screen.queryByTestId("tour-offer")).toBeNull();
   expect(recorded()).toBeUndefined();
 });
+
+test("a failed refresh mid-tour keeps the tour and its card", async () => {
+  const api = await open();
+  fireEvent.click(await screen.findByRole("button", { name: /Show me around/ }));
+  fireEvent.click(screen.getByTestId("tour-next"));
+  await settle();
+  held.api = { ...api, getBriefing: () => Promise.reject(new Error("busy")) };
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  act(() => {
+    const m = atlasStore.getState().mirror!;
+    atlasStore.setState({ mirror: { ...m, links: { ...m.links, generation: m.links.generation + 1 } } });
+  });
+  await settle();
+  errors.mockRestore();
+  expect(within(screen.getByTestId("tour-card")).getByText("Stop 2 of 6")).toBeTruthy();
+});
+
+test("leaving the tour never clears a set the user lit since", async () => {
+  const api = await open();
+  fireEvent.click(await screen.findByRole("button", { name: /Show me around/ }));
+  fireEvent.click(screen.getByTestId("tour-next"));
+  fireEvent.click(within(screen.getByTestId("tour-card")).getByRole("button", { name: "Explore from here" }));
+  await settle();
+  await act(async () => {
+    await api.setHighlight("Search: store", ["0000000000000084"]);
+  });
+  await settle();
+  fireEvent.click(within(await screen.findByTestId("tour-offer")).getByRole("button", { name: "Skip" }));
+  await settle();
+  expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: store");
+});
+
+test("a second folder with the same name starts its own first open", async () => {
+  await open();
+  fireEvent.click(await screen.findByRole("button", { name: /Show me around/ }));
+  fireEvent.click(within(await screen.findByTestId("tour-card")).getByRole("button", { name: "Explore from here" }));
+  await settle();
+  expect(screen.getByRole("button", { name: /Return to the tour/ })).toBeTruthy();
+  act(() => {
+    const m = atlasStore.getState().mirror!;
+    atlasStore.setState({ mirror: { ...m, repo: { ...m.repo!, rootLabel: "~/other/notes" } } });
+  });
+  await settle();
+  // Its own state: the paused tour of the first folder is not carried over.
+  expect(tourStore.getState().repo).toBe("~/other/notes");
+  expect(tourStore.getState().tour.status).toBe("off");
+});

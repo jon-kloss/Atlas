@@ -13,10 +13,11 @@
 //   the briefing then offers to return to the same stop. Close, Skip and
 //   Finish clear what the tour lit.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import { useStore } from "zustand";
-import { ApiFailure, api, type Briefing, type FirstOpen, type Handoff, type NodeRef, type TourStop } from "../api/client.ts";
-import { useChangedFiles, useIndex, useLinks, useRepo } from "../state/selectors.ts";
+import { ApiFailure, api, type FirstOpen, type Handoff, type NodeRef, type TourStop } from "../api/client.ts";
+import { useIndex, useLinks, useRepo } from "../state/selectors.ts";
+import { atlasStore } from "../state/store.ts";
 import { firstOpenStrings as t } from "../strings.ts";
 import { BriefingView } from "./Briefing.tsx";
 import { tourStore } from "./store.ts";
@@ -33,11 +34,33 @@ function fly(p: NodeRef) {
   api.flyTo({ node: p.id, level: arrivalLevel(p) }).catch(warn("could not fly there"));
 }
 
+/** The labels the tour lights its stops under. */
+const TOUR_LABELS = new Set(Object.values(t.stop).map((title) => t.litLabel(title)));
+
+/** Whether the tour lit a set that it has not cleared since. */
+let tourLit = false;
+
+/**
+ * Clears what is lit only when the tour lit it: a set the user lit since
+ * stays. The mirror may still lag behind the tour's own last request, so a
+ * tour label or nothing there counts as the tour's.
+ */
+function clearTourLight() {
+  if (!tourLit) return;
+  const label = atlasStore.getState().mirror?.highlight?.label;
+  tourLit = false;
+  if (label != null && !TOUR_LABELS.has(label)) return;
+  api.clearHighlight().catch(warn("could not clear the tour's light"));
+}
+
 /** Lights a stop's nodes and moves the camera to it. */
 function showStop(stop: TourStop) {
   const ids = focusIds(stop);
-  const lit = ids.length > 0 ? api.setHighlight(t.litLabel(t.stop[stop.kind]), ids) : api.clearHighlight();
-  lit.catch(warn("could not light the tour stop"));
+  if (ids.length > 0) {
+    tourLit = true;
+    api.setHighlight(t.litLabel(t.stop[stop.kind]), ids).catch(warn("could not light the tour stop"));
+  }
+  else clearTourLight();
   const move = cameraFor(stop);
   (move.kind === "fitAll" ? api.fitAll() : api.flyTo(move.target)).catch(warn("could not move to the tour stop"));
 }
@@ -51,17 +74,16 @@ export function FirstOpenPanel() {
   const index = useIndex();
   const repo = useRepo();
   const links = useLinks();
-  const changed = useChangedFiles();
   const ready = index.phase === "ready" || index.phase === "updating";
-  const name = repo?.name ?? null;
-  const { tour, seen, repo: tourRepo } = useStore(tourStore);
-  const [briefing, setBriefing] = useState<{ name: string; data: Briefing } | null>(null);
+  // The repository by its folder, not its name: two folders may share a name.
+  const name = repo?.rootLabel ?? null;
+  const { tour, seen, repo: tourRepo, briefing } = useStore(tourStore);
 
   // A new repository starts with no tour and reads what was seen of it.
   useEffect(() => {
     if (!ready || name == null) return;
     let live = true;
-    if (tourStore.getState().repo !== name) tourStore.setState({ tour: TOUR_OFF, seen: null, repo: name });
+    if (tourStore.getState().repo !== name) tourStore.setState({ tour: TOUR_OFF, seen: null, briefing: null, repo: name });
     api
       .getFirstOpen()
       .then((s) => {
@@ -71,7 +93,7 @@ export function FirstOpenPanel() {
           s = { ...s, firstViewDone: true };
           api.setFirstOpen(s).catch(warn("could not record the first view"));
         }
-        if (live && tourStore.getState().seen == null) tourStore.setState({ seen: s });
+        if (live && tourStore.getState().repo === name && tourStore.getState().seen == null) tourStore.setState({ seen: s });
       })
       .catch(warn("could not read the first open"));
     return () => {
@@ -79,28 +101,36 @@ export function FirstOpenPanel() {
     };
   }, [ready, name]);
 
-  // The briefing, once per repository after Ready, and again after a change
-  // on disk or when the connections change (found after the city is shown).
+  // The briefing, once per repository after Ready, and again when the
+  // connections change (found after the city is shown, or after a save that
+  // changed them). Not on every save: each read loads the index. A failed
+  // refresh keeps the last briefing.
   useEffect(() => {
-    if (!ready || name == null) {
-      setBriefing(null);
-      return;
-    }
+    if (!ready || name == null) return;
     let live = true;
     api
       .getBriefing()
       .then((data) => {
-        if (live) setBriefing({ name, data });
+        if (!live || tourStore.getState().repo !== name) return;
+        const { tour: now } = tourStore.getState();
+        // A running tour follows the new stops: clamped, and shown again.
+        if (now.status !== "off" && data.tour.length === 0) {
+          tourStore.setState({ briefing: data, tour: TOUR_OFF });
+          clearTourLight();
+          return;
+        }
+        const clamped = { ...now, stop: Math.min(now.stop, Math.max(0, data.tour.length - 1)) };
+        tourStore.setState({ briefing: data, tour: clamped });
+        if (clamped.status === "running") showStop(data.tour[clamped.stop]);
       })
       .catch((e: unknown) => {
-        if (live) setBriefing(null);
         // `notFound`: no briefing for this index (yet).
         if (!(e instanceof ApiFailure && e.error.code === "notFound")) warn("could not load the briefing")(e);
       });
     return () => {
       live = false;
     };
-  }, [ready, name, changed.generation, links.generation]);
+  }, [ready, name, links.generation]);
 
   // Leaving the panel (a selection replaces it) pauses a running tour.
   useEffect(
@@ -111,7 +141,7 @@ export function FirstOpenPanel() {
     [],
   );
 
-  const stops = briefing?.data.tour ?? [];
+  const stops = briefing?.tour ?? [];
   const act = useCallback(
     (action: TourAction) => {
       const before = tourStore.getState().tour;
@@ -122,7 +152,7 @@ export function FirstOpenPanel() {
       if (after.status === "running" && (before.status !== "running" || before.stop !== after.stop)) {
         showStop(stops[after.stop]);
       } else if (after.status === "off" && before.status !== "off") {
-        api.clearHighlight().catch(warn("could not clear the tour's light"));
+        clearTourLight();
       }
     },
     [stops],
@@ -147,8 +177,8 @@ export function FirstOpenPanel() {
     [act],
   );
 
-  if (!ready || briefing == null || briefing.name !== name || tourRepo !== name) return null;
-  const b = briefing.data;
+  if (!ready || briefing == null || tourRepo !== name) return null;
+  const b = briefing;
   if (tour.status === "running" && stops[tour.stop] != null) {
     return (
       <TourCard
@@ -194,7 +224,7 @@ export function FirstOpenPanel() {
             className="link-button"
             onClick={() => {
               tourStore.setState({ tour: { status: "off", stop: 0 } });
-              api.clearHighlight().catch(warn("could not clear the tour's light"));
+              clearTourLight();
               if (seen != null) record({ ...seen, tour: "skipped", stop: 0 });
             }}
           >

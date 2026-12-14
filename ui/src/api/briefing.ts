@@ -12,7 +12,8 @@ export interface BriefingApi {
   /**
    * The briefing of the open repository: the rows (the short form first),
    * purpose lines, big-picture documents and the six tour stops. Computed
-   * once per index; `notFound` while the index is not ready.
+   * from the index at each call (it loads the graph: ask when something
+   * changed, not on every save); `notFound` while the index is not ready.
    */
   getBriefing(): Promise<Briefing>;
   /** What the user has seen of this repository's first open (kept in the cache folder). */

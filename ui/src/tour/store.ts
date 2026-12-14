@@ -4,17 +4,19 @@
 // webview and talks to Rust only through commands.
 
 import { createStore } from "zustand/vanilla";
-import type { FirstOpen } from "../api/bindings.ts";
+import type { Briefing, FirstOpen } from "../api/bindings.ts";
 import { TOUR_OFF, type TourState } from "./tour.ts";
 
 export interface TourStore {
   tour: TourState;
   /** What the user has seen of the open repository's first open; null until read. */
   seen: FirstOpen | null;
-  /** The repository the state belongs to. */
+  /** The last briefing read for the repository; kept when a refresh fails. */
+  briefing: Briefing | null;
+  /** The repository the state belongs to, by its folder (`rootLabel`). */
   repo: string | null;
 }
 
-export const createTourStore = () => createStore<TourStore>()(() => ({ tour: TOUR_OFF, seen: null, repo: null }));
+export const createTourStore = () => createStore<TourStore>()(() => ({ tour: TOUR_OFF, seen: null, briefing: null, repo: null }));
 
 export const tourStore = createTourStore();

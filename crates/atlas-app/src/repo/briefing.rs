@@ -21,8 +21,9 @@ use atlas_api::briefing::{
     FirstOpen, Handoff, StopKind, TourStop,
 };
 use atlas_api::{ApiError, ErrorCode, NodeRef};
-use atlas_graph::schema::meta_key;
-use atlas_graph::{Graph, Store};
+use atlas_graph::Graph;
+#[cfg(test)]
+use atlas_graph::Store;
 use atlas_index::briefing as ix;
 
 /// The file, in a repository's cache folder, that holds [`FirstOpen`].
@@ -30,29 +31,6 @@ pub const FIRST_OPEN_FILE: &str = "first-open.json";
 
 fn internal(e: impl std::fmt::Display) -> ApiError {
     ApiError::new(ErrorCode::Internal, e.to_string())
-}
-
-/// The history the briefing sees, from the index store when there is one.
-pub fn history_input(store: Option<&Store>) -> Result<ix::HistoryInput, ApiError> {
-    let Some(store) = store else {
-        return Ok(ix::HistoryInput::NotStored);
-    };
-    Ok(
-        match store
-            .meta(meta_key::HISTORY_STATE)
-            .map_err(internal)?
-            .as_deref()
-        {
-            None => ix::HistoryInput::NotStored,
-            Some("none") => ix::HistoryInput::NoGit,
-            Some(_) => {
-                let mut rows = Vec::new();
-                store.for_each_history(|r| rows.push(r)).map_err(internal)?;
-                rows.sort_unstable();
-                ix::HistoryInput::Rows(rows)
-            }
-        },
-    )
 }
 
 /// The briefing of `graph`, the repository at `root`, with `history`.
@@ -245,14 +223,22 @@ pub fn read_first_open(path: &Path) -> FirstOpen {
         .unwrap_or_default()
 }
 
-/// Writes `seen` to `path`: to a temporary file beside it, then renamed, so
-/// a crash never leaves half a file.
+/// Writes `seen` to `path`: to a temporary file of its own beside it, then
+/// renamed, so a crash never leaves half a file. Writes are taken one at a
+/// time, in the order they arrive: the tour records every step, and two
+/// quick steps must not interleave.
 pub fn write_first_open(path: &Path, seen: &FirstOpen) -> Result<(), ApiError> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = path
         .parent()
         .ok_or_else(|| internal("the first-open file has no folder"))?;
     std::fs::create_dir_all(dir).map_err(internal)?;
-    let tmp = path.with_extension("json.tmp");
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{}.{n}.tmp", std::process::id()));
     let body = serde_json::to_vec(seen).map_err(internal)?;
     std::fs::write(&tmp, body).map_err(internal)?;
     std::fs::rename(&tmp, path).map_err(internal)
@@ -275,7 +261,15 @@ mod tests {
         };
         write_first_open(&path, &seen).unwrap();
         assert_eq!(read_first_open(&path), seen);
-        assert!(!path.with_extension("json.tmp").exists());
+        let left: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            left,
+            vec![std::ffi::OsString::from(FIRST_OPEN_FILE)],
+            "no temporary file is left"
+        );
         std::fs::write(&path, b"{not json").unwrap();
         assert_eq!(read_first_open(&path), FirstOpen::default());
         // An older file with fewer fields keeps what it has.
@@ -480,6 +474,32 @@ mod tests {
                 ms[2], ms[4]
             );
         }
+    }
+
+    #[test]
+    fn writes_from_many_threads_leave_one_whole_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FIRST_OPEN_FILE);
+        std::thread::scope(|s| {
+            for i in 0..16u32 {
+                let path = &path;
+                s.spawn(move || {
+                    let seen = FirstOpen {
+                        first_view_done: true,
+                        tour: TourProgress::Paused,
+                        stop: i,
+                    };
+                    write_first_open(path, &seen).unwrap();
+                });
+            }
+        });
+        let got = read_first_open(&path);
+        assert_eq!(
+            got.tour,
+            TourProgress::Paused,
+            "a whole file, not the default"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

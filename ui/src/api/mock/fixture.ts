@@ -343,7 +343,6 @@ export const scenarios: Record<string, Scenario> = {
       nodes: [...HIGHLIGHT_NODES.slice(0, 12).map((n) => n.id), "00000000000fffff"],
     },
   },
-  // No repository is open: like Rust, everything works but `select`.
   // First open (#367): a repository of two districts opened for the first
   // time, with its briefing and tour, in the default (first) view.
   briefing: {
@@ -361,6 +360,7 @@ export const scenarios: Record<string, Scenario> = {
     briefing: MOCK_BRIEFING,
     firstOpen: FIRST_OPEN_UNSEEN,
   },
+  // No repository is open: like Rust, everything works but `select`.
   empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], lensUnits: SMALL_UNITS },
   // First launch with a recent list (#137).
   first: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], recent: RECENT },

@@ -386,12 +386,6 @@ export const firstOpenStrings = {
   /** A place link's accessible name: "Fly to core/src/lib.rs". */
   flyTo: (place: string): string => `Fly to ${place}`,
   purposesLabel: "What each part is for",
-  docKind: {
-    architecture: "Architecture",
-    contributing: "Contributing",
-    decisions: "Decisions",
-    docsFolder: "Documentation",
-  },
   repositoryRoot: "the repository",
   /** The tour offer. */
   start: (stops: number, minutes: number): string => `Show me around (${stops} stops, about ${minutes} minutes)`,
