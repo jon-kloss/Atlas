@@ -88,6 +88,8 @@ pub struct Samples {
 
 /// SDD 19 and decision 0004 caps, as the suite asserts them per frame.
 pub const LABEL_CAP: u32 = 60;
+/// SDD 6.3, 19: ribbons per frame (#437).
+pub const RIBBON_CAP: u32 = 150;
 /// SDD 18.5, 19: label placement per frame, ms.
 pub const LABEL_PLACE_LIMIT_MS: f64 = 0.5;
 
@@ -106,6 +108,10 @@ pub struct Extra {
     pub bloom_draws: Vec<u32>,
     /// Pick draw calls per frame.
     pub pick_draws: Vec<u32>,
+    /// Ribbons drawn per frame (#437).
+    pub ribbons: Vec<u32>,
+    /// Ribbon pass draw calls per frame.
+    pub ribbon_draws: Vec<u32>,
     /// Cross-fades running per frame.
     pub fades: Vec<u32>,
     /// Cross-fades that started, over the pass.
@@ -121,8 +127,8 @@ pub struct Extra {
     pub picks_drawn: u64,
     /// What the quality governor would have done, run observe-only.
     pub governor: GovernorTrace,
-    /// Frames that broke a cap (instances, draw calls, labels), over the
-    /// pass, and the first few described.
+    /// Frames that broke a cap (instances, draw calls, labels, ribbons),
+    /// over the pass, and the first few described.
     pub violations: u64,
     pub violation_examples: Vec<String>,
 }
@@ -136,6 +142,10 @@ pub struct GovernorTrace {
     /// Lowest rung it would have reached, `None` when it never fed.
     pub lowest: Option<String>,
     pub proposed_low_power: bool,
+    /// Steps of the ribbon detail, down or up (#437), and the lowest
+    /// reached, `None` when it never stepped.
+    pub ribbon_steps: u32,
+    pub lowest_ribbons: Option<String>,
 }
 
 /// Facts about what a mode's renderer was set up as.
@@ -781,6 +791,18 @@ fn m1_measurements(run: &FrameRun, window_gate: bool) -> Vec<Measurement> {
             ));
             out.push(count(&format!("picks_drawn{suffix}"), drawn as f64, None));
         }
+        if f.ribbons {
+            out.push(count(
+                &format!("ribbons.max{suffix}"),
+                max_u32(&all(|e| &e.ribbons)),
+                cap_budget(f64::from(RIBBON_CAP), "SDD 6.3, 19"),
+            ));
+            out.push(count(
+                &format!("ribbon_draw_calls.max{suffix}"),
+                max_u32(&all(|e| &e.ribbon_draws)),
+                None,
+            ));
+        }
         let started: u64 = sel.iter().map(|s| s.extra.fades_started).sum();
         let popped: u64 = sel.iter().map(|s| s.extra.popped).sum();
         out.push(count(
@@ -848,7 +870,7 @@ fn m1_params(run: &FrameRun, primary: Option<&ModeRun>) -> serde_json::Value {
         "switches": {
             "shapes": f.shapes, "floors": f.floors, "labels": f.labels,
             "hdr": f.hdr, "msaa": f.msaa, "bloom": f.bloom, "fades": f.fades,
-            "pick": f.pick, "two_d": f.two_d,
+            "pick": f.pick, "two_d": f.two_d, "ribbons": f.ribbons,
         },
         "theme": facts.map_or_else(|| f.theme.name().to_string(), |x| x.theme.clone()),
         "bloom_in_force": facts.map(|x| x.bloom.clone()),
@@ -856,6 +878,9 @@ fn m1_params(run: &FrameRun, primary: Option<&ModeRun>) -> serde_json::Value {
         "label_source": "synthetic: made-up names, one to twelve floors a file",
         "floor_source": "synthetic: stand-in symbols from the seed",
         "pick": "one hover pick per frame at the screen centre",
+        "ribbon_source": f.ribbons.then_some(
+            "synthetic: seeded links, 150 district highways with moving pulses on every frame"
+        ),
         "quality_in_force": render.map(crate::RenderInfo::label),
         "governor": {
             "mode": "observe-only: fed the frame times, nothing applied",
@@ -866,6 +891,8 @@ fn m1_params(run: &FrameRun, primary: Option<&ModeRun>) -> serde_json::Value {
             "would_step_up": governor.steps_up,
             "lowest_rung": governor.lowest,
             "would_propose_low_power": governor.proposed_low_power,
+            "would_step_ribbons": governor.ribbon_steps,
+            "lowest_ribbon_detail": governor.lowest_ribbons,
         },
         "low_power": {
             "in_force": false,
@@ -1228,6 +1255,8 @@ mod tests {
             post_draws: vec![10; n],
             bloom_draws: vec![9; n],
             pick_draws: vec![1; n],
+            ribbons: vec![150; n],
+            ribbon_draws: vec![2; n],
             fades: vec![3; n],
             fades_started: 30,
             popped: 10,

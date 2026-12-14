@@ -13,6 +13,8 @@ publish.workspace = true
 # feed `MapRenderer` (#106); atlas-layout generates the synthetic city. Both
 # compile to WebAssembly.
 [dependencies]
+# Edge kinds and confidence of the ribbons (#437); compiles to WebAssembly.
+atlas-core = { path = "../atlas-core" }
 atlas-layout = { path = "../atlas-layout" }
 atlas-scene = { path = "../atlas-scene" }
 bytemuck = { version = "1.25.2", features = ["derive"] }

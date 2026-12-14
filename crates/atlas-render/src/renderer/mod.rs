@@ -17,6 +17,7 @@
 //!   the bloom.
 //! - `passes::text`: the text pass over the output (#110).
 //! - `passes::pick`: the pick pass and its read-back (#109).
+//! - `passes::ribbons`: highways as strips along curves (#437).
 
 mod buffers;
 mod device;
@@ -37,6 +38,10 @@ pub(crate) use frame::Stopwatch;
 pub use frame::{BuildingBatch, FrameSkip, FrameStats};
 pub use passes::bloom::{BLOOM_INTENSITY, BLOOM_KNEE, BLOOM_THRESHOLD, bloom_bytes, level_sizes};
 pub use passes::pick::{PICK_MAX_DRAWS, PICK_SLOTS, PickMode, RawPick, pick_matrix};
+pub use passes::ribbons::{
+    FLAT_OPACITY as RIBBON_FLAT_OPACITY, RIBBON_MAX_DRAWS, RIBBON_SEGMENTS, RIBBON_VERTICES,
+    RibbonLayout, ribbon_is_broken,
+};
 pub use quality::{
     AntiAliasing, Bloom, HDR_FORMAT, KNEE, MSAA_SAMPLES, RenderCaps, RenderQuality, ToneMap,
     target_bytes, tone_map,
@@ -48,6 +53,7 @@ use buffers::InstanceBuffer;
 use passes::bloom::BloomPass;
 use passes::pick::PickPass;
 use passes::post::PostPass;
+use passes::ribbons::RibbonPass;
 use passes::scene::ScenePass;
 use passes::text::TextPass;
 use target::{SceneTargets, Target};
@@ -258,6 +264,14 @@ pub struct Renderer {
     highlight: [u32; 2],
     /// Frames drawn so far (skipped frames are not counted).
     frames_drawn: u64,
+    /// The ribbon pass (#437), created with the first ribbons.
+    ribbons: Option<RibbonPass>,
+    /// Direction pulses asked for: a focus or a tool is active (#437).
+    ribbon_pulses: bool,
+    /// Pulses move; off under reduced motion, where they are static arrows.
+    ribbon_motion: bool,
+    /// The animation clock of the frame, ms: the pulses' time value.
+    clock_ms: f64,
 }
 
 impl fmt::Debug for Renderer {
@@ -389,6 +403,10 @@ impl Renderer {
             if rebuild {
                 self.scene
                     .rebuild(&self.device, self.scene_format(), quality.samples());
+                let format = self.scene_format();
+                if let Some(ribbons) = self.ribbons.as_mut() {
+                    ribbons.rebuild(&self.device, format, quality.samples());
+                }
             }
             self.recreate_scene_targets();
         }
@@ -405,12 +423,15 @@ impl Renderer {
     /// `frame_ms` after the previous one while the loop drew continuously
     /// (the CPU frame interval, as the frame benchmark records it). On a
     /// step the quality changes from the next frame and the listener is
-    /// called; on [`GovernorEvent::ProposeLowPower`] nothing changes here,
+    /// called; on [`GovernorEvent::Ribbons`] the ribbon detail changes
+    /// from the next frame (#437); on [`GovernorEvent::ProposeLowPower`]
+    /// nothing changes here,
     /// the caller proposes low-power mode (#116). Mark the view dirty after
     /// a step so the change is drawn. Under a frame-rate cap below 45 (SDD
     /// 17.5's 30) the cap sets the interval, not the GPU: call
     /// [`Renderer::note_idle`] instead.
     pub fn note_frame(&mut self, now_ms: f64, frame_ms: f64) -> Option<GovernorEvent> {
+        self.governor.set_ribbons_shown(self.ribbon_count() > 0);
         let event = self.governor.on_frame(now_ms, frame_ms)?;
         if let GovernorEvent::StepDown(level) | GovernorEvent::StepUp(level) = event {
             self.apply_quality();
@@ -552,14 +573,86 @@ impl Renderer {
     /// false the loop draws nothing (SDD 18.5 "Idle").
     #[must_use]
     pub fn needs_frame(&self, animations: &crate::Animations, now_ms: f64, dirty: bool) -> bool {
-        dirty || animations.active(now_ms)
+        dirty || animations.active(now_ms) || self.pulses_move(animations)
     }
 
     /// Takes the animated values for a frame sampled at `now_ms` from the
-    /// clock: the lens blend and the 2D flatness.
+    /// clock: the lens blend, the 2D flatness, and the pulses' time value
+    /// and whether they move (not under reduced motion).
     pub fn apply_animations(&mut self, animations: &crate::Animations, now_ms: f64) {
         self.set_lens_blend(animations.lens_blend(now_ms));
         self.set_flat(animations.flat(now_ms));
+        self.clock_ms = now_ms;
+        self.ribbon_motion = !animations.reduced_motion();
+    }
+
+    /// Draws `ribbons` from the next frame on, replacing the previous set
+    /// (#437): highway instance records of `atlas_scene::ribbons`, strongest
+    /// first as a [`RibbonSet`](atlas_scene::ribbons::RibbonSet) holds them.
+    /// At most 150 are kept (SDD 19); an empty slice clears them. The pass
+    /// is created, and its pipelines compiled, with the first ribbons. Mark
+    /// the view dirty.
+    pub fn set_ribbons(&mut self, ribbons: &[atlas_scene::ribbons::Ribbon]) {
+        if ribbons.is_empty() && self.ribbons.is_none() {
+            return;
+        }
+        let format = self.scene_format();
+        let samples = self.quality.samples();
+        let device = &self.device;
+        let pass = self
+            .ribbons
+            .get_or_insert_with(|| RibbonPass::new(device, format, samples));
+        pass.set(&self.device, &self.queue, RibbonLayout::new(ribbons));
+        self.governor.set_ribbons_shown(self.ribbon_count() > 0);
+    }
+
+    /// The ribbons held, in the order drawn (solid, then dashed and dotted).
+    #[must_use]
+    pub fn ribbons(&self) -> &[atlas_scene::ribbons::Ribbon] {
+        self.ribbons
+            .as_ref()
+            .map_or(&[], |r| r.layout().ribbons.as_slice())
+    }
+
+    /// Ribbons held (at most 150).
+    #[must_use]
+    pub fn ribbon_count(&self) -> u32 {
+        self.ribbons().len() as u32
+    }
+
+    /// Ribbons a frame draws at the ribbon detail in force.
+    #[must_use]
+    pub fn ribbons_drawn(&self) -> u32 {
+        self.ribbons.as_ref().map_or(0, |r| {
+            r.layout()
+                .ranges(self.governor.ribbon_detail())
+                .iter()
+                .map(|x| x.end - x.start)
+                .sum()
+        })
+    }
+
+    /// Direction pulses on ribbons, from the next frame (#437): on while a
+    /// focus or a tool is active, off for highways at rest, so an idle map
+    /// still draws nothing. They move with the animation clock; with
+    /// reduced motion they are static arrows and ask for no frames.
+    pub fn set_ribbon_pulses(&mut self, on: bool) {
+        self.ribbon_pulses = on;
+    }
+
+    #[must_use]
+    pub fn ribbon_pulses(&self) -> bool {
+        self.ribbon_pulses
+    }
+
+    /// Whether pulses move on screen: asked for, ribbons held, the governor
+    /// keeps them, and motion is not reduced. Then every frame is drawn.
+    #[must_use]
+    pub fn pulses_move(&self, animations: &crate::Animations) -> bool {
+        self.ribbon_pulses
+            && !animations.reduced_motion()
+            && self.governor.ribbon_detail().pulses()
+            && self.ribbon_count() > 0
     }
 }
 

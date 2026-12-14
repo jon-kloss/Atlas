@@ -162,6 +162,8 @@ pub struct MapRenderer {
     floors: Tween,
     /// The latest clock time given to `apply`, `prepare_at` or a draw.
     clock_ms: f64,
+    /// Moving ribbon pulses hold a continuous animation (#437).
+    pulse_anim: bool,
 }
 
 impl std::fmt::Debug for MapRenderer {
@@ -250,6 +252,7 @@ impl MapRenderer {
                 end_ms: 0.0,
             },
             clock_ms: 0.0,
+            pulse_anim: false,
         }
     }
 
@@ -292,6 +295,39 @@ impl MapRenderer {
         self.highlight_counts = counts;
         self.highlight_generation += 1;
         self.prepared = None;
+    }
+
+    /// Draws `ribbons` from the next frame on ([`Renderer::set_ribbons`],
+    /// #437). While any are held their two draws are kept back from
+    /// selection, so the next frame selects again when the first arrive or
+    /// the last go.
+    pub fn set_ribbons(&mut self, ribbons: &[atlas_scene::ribbons::Ribbon]) {
+        self.renderer.set_ribbons(ribbons);
+        self.sync_pulses();
+    }
+
+    /// Direction pulses on the ribbons ([`Renderer::set_ribbon_pulses`]):
+    /// while they move (outside reduced motion, while the governor keeps
+    /// them) they hold a continuous animation, so the loop draws every
+    /// frame; at rest, or as static arrows, the map stays idle.
+    pub fn set_ribbon_pulses(&mut self, on: bool) {
+        self.renderer.set_ribbon_pulses(on);
+        self.sync_pulses();
+    }
+
+    /// Starts or ends the pulses' continuous animation to match what is
+    /// drawn. Also run before every frame: reduced motion and the governor
+    /// can stop pulses between calls.
+    fn sync_pulses(&mut self) {
+        let moving = self.renderer.pulses_move(&self.animations);
+        if moving != self.pulse_anim {
+            if moving {
+                self.animations.begin_continuous();
+            } else {
+                self.animations.end_continuous();
+            }
+            self.pulse_anim = moving;
+        }
     }
 
     /// Turns labels on with `source` for their text, ids and floors, or off
@@ -502,6 +538,8 @@ impl MapRenderer {
         for id in [FADE_ANIM, FLOORS_ANIM, ZOOM_SETTLE_ANIM] {
             self.animations.cancel(id);
         }
+        // Ribbons are drawn in the city's cells: they go with it.
+        self.set_ribbons(&[]);
     }
 
     /// Checks a batch against what the map holds without changing anything.
@@ -733,6 +771,7 @@ impl MapRenderer {
                         self.renderer.post_draw_calls()
                             + self.renderer.text_draw_calls().max(2)
                             + crate::PICK_MAX_DRAWS
+                            + self.renderer.ribbon_draw_reserve()
                     }
                     None => self.renderer.reserved_draw_calls(),
                 };
@@ -988,6 +1027,7 @@ impl MapRenderer {
     /// selection and leaves the animations running.
     pub fn draw(&mut self, camera: &MapCamera, now_ms: f64) -> MapFrameStats {
         self.clock_ms = now_ms;
+        self.sync_pulses();
         self.ensure_prepared(camera, now_ms);
         self.update_labels(camera, now_ms);
         self.renderer.apply_animations(&self.animations, now_ms);
@@ -1006,6 +1046,7 @@ impl MapRenderer {
         now_ms: f64,
     ) -> (MapFrameStats, Option<PresentFrame>) {
         self.clock_ms = now_ms;
+        self.sync_pulses();
         self.ensure_prepared(camera, now_ms);
         self.update_labels(camera, now_ms);
         self.renderer.apply_animations(&self.animations, now_ms);
