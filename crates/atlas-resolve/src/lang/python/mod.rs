@@ -356,6 +356,29 @@ impl LangState for PyState {
         lang == Lang::Python
     }
 
+    /// Each changed file's tables again; the module index (paths and
+    /// manifests) is kept; the types, which follow bases and imports across
+    /// files, are built again.
+    fn update(&mut self, old: &Repo, new: &Repo, changed: &[FileIdx]) -> bool {
+        for &fi in changed {
+            let f = new.file(fi);
+            if (f.lang == Lang::Python) != (old.file(fi).lang == Lang::Python) {
+                return false;
+            }
+            if f.lang == Lang::Python {
+                self.files[fi as usize] = Some(PyPrepared::file_tables(f));
+            }
+        }
+        // As in `new`: built with no types.
+        self.types = Types::default();
+        self.types = PyPrepared {
+            repo: new,
+            st: self,
+        }
+        .build_types();
+        true
+    }
+
     fn same(&self, other: &dyn LangState) -> bool {
         other.as_any().downcast_ref::<PyState>() == Some(self)
     }
