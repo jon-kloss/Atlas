@@ -173,8 +173,12 @@ export function createMockBackend(
       requireRepo();
       return mockRects(units, current().layoutGeneration);
     },
-    async setHighlight(label, nodes) {
+    async setHighlight(label, nodes, tiers) {
       requireRepo();
+      // The mock draws no map: tiers only have to be one per node, as Rust asks.
+      if (tiers != null && tiers.length !== nodes.length) {
+        throw new ApiFailure({ code: "refused", message: "mock: one tier per node" });
+      }
       publish({ type: "highlightChanged", highlight: lightUp(label, nodes) });
     },
     async clearHighlight() {

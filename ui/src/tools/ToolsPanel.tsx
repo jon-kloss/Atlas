@@ -1,0 +1,31 @@
+// The Tools panel (#449): one rail entry for the tools built on connections
+// (SDD 6.5; QUESTIONS 50 default). Blast radius is the first; path between,
+// cycles and unused join the picker with their own stories.
+
+import { useState } from "react";
+import * as text from "../strings";
+import { BlastRadius } from "./BlastRadius";
+import "./tools.css";
+
+type ToolKind = "blast";
+
+const KINDS: { id: ToolKind; label: string }[] = [{ id: "blast", label: text.tools.blast }];
+
+export function ToolsPanel() {
+  const [tool, setTool] = useState<ToolKind>("blast");
+  return (
+    <div className="tool-panel-body" id="tool-panel-tools">
+      <h2 className="tool-panel-title">{text.tools.panel}</h2>
+      <p className="quiet">{text.tools.hint}</p>
+      <div role="radiogroup" aria-label={text.tools.pick} className="tool-pick">
+        {KINDS.map((k) => (
+          <label key={k.id} className={`tool-pick-option${k.id === tool ? " is-active" : ""}`}>
+            <input type="radio" name="tool" value={k.id} checked={k.id === tool} onChange={() => setTool(k.id)} />
+            <span>{k.label}</span>
+          </label>
+        ))}
+      </div>
+      {tool === "blast" && <BlastRadius />}
+    </div>
+  );
+}

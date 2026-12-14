@@ -130,8 +130,8 @@ export function createTauriBackend(): ApiBackend {
     async getMinimap() {
       return unwrap(await getMinimap());
     },
-    async setHighlight(label, nodes) {
-      unwrap(await setHighlight(label, nodes));
+    async setHighlight(label, nodes, tiers) {
+      unwrap(await setHighlight(label, nodes, tiers));
     },
     async clearHighlight() {
       unwrap(await commands.clearHighlight());

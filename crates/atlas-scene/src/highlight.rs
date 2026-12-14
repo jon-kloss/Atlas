@@ -31,6 +31,10 @@ pub enum HighlightSet {
     /// repeats, for a city without node ids. Indices past the end are
     /// ignored.
     Files(Arc<[u32]>),
+    /// File node ids with a strength tier each (#449: blast radius by
+    /// depth), sorted by id without repeats ([`HighlightSet::tiered`]).
+    /// Tier 0 is drawn brightest ([`crate::lens::TIER_DIM`]).
+    Tiered(Arc<[(NodeId, u8)]>),
 }
 
 impl HighlightSet {
@@ -50,6 +54,35 @@ impl HighlightSet {
         HighlightSet::Files(files.into())
     }
 
+    /// A set of node ids with a tier each, in any order. An id named twice
+    /// keeps its lowest (brightest) tier.
+    #[must_use]
+    pub fn tiered(mut ids: Vec<(NodeId, u8)>) -> HighlightSet {
+        ids.sort_unstable();
+        ids.dedup_by_key(|(id, _)| *id);
+        HighlightSet::Tiered(ids.into())
+    }
+
+    /// One entry per building of `city`: its tier, 0 for a building outside
+    /// the set. `None` for a set without tiers.
+    #[must_use]
+    pub fn tiers(&self, city: &City) -> Option<Vec<u8>> {
+        let HighlightSet::Tiered(ids) = self else {
+            return None;
+        };
+        Some(
+            city.building_nodes
+                .iter()
+                .map(|id| {
+                    ids.binary_search_by_key(id, |&(n, _)| n)
+                        .map_or(0, |i| ids[i].1)
+                })
+                .chain(std::iter::repeat(0))
+                .take(city.buildings.len())
+                .collect(),
+        )
+    }
+
     /// One entry per building of `city`: whether it is lit.
     #[must_use]
     pub fn mask(&self, city: &City) -> Vec<bool> {
@@ -66,6 +99,11 @@ impl HighlightSet {
                     if let Some(m) = mask.get_mut(f as usize) {
                         *m = true;
                     }
+                }
+            }
+            HighlightSet::Tiered(ids) => {
+                for (m, id) in mask.iter_mut().zip(&city.building_nodes) {
+                    *m = ids.binary_search_by_key(id, |&(n, _)| n).is_ok();
                 }
             }
         }
@@ -209,6 +247,23 @@ mod tests {
             HighlightSet::nodes(vec![NodeId(99), NodeId(15), NodeId(11)])
         );
         assert_eq!(set.mask(&city()), [false, true, false, false, false, true]);
+    }
+
+    #[test]
+    fn tiered_sets_mark_their_buildings_with_the_brightest_tier() {
+        let set = HighlightSet::tiered(vec![
+            (NodeId(15), 2),
+            (NodeId(11), 3),
+            (NodeId(11), 1),
+            (NodeId(99), 0),
+        ]);
+        assert_eq!(
+            set,
+            HighlightSet::Tiered(vec![(NodeId(11), 1), (NodeId(15), 2), (NodeId(99), 0)].into())
+        );
+        assert_eq!(set.mask(&city()), [false, true, false, false, false, true]);
+        assert_eq!(set.tiers(&city()), Some(vec![0, 1, 0, 0, 0, 2]));
+        assert_eq!(HighlightSet::nodes(vec![NodeId(11)]).tiers(&city()), None);
     }
 
     #[test]
