@@ -682,3 +682,35 @@ fn seeded_edits_patch_like_a_fresh_build_on_test_repositories() {
         eprintln!("{name}: {files} source files, {t:?}");
     }
 }
+
+/// [`run_files`] on the test repositories (`ATLAS_TEST_REPOS`;
+/// `ATLAS_PATCH_REPOS`, default `ripgrep,tokio,django,excalidraw`;
+/// `ATLAS_PATCH_STEPS`, default 100). Every file is resolved on both.
+#[test]
+#[ignore]
+fn added_deleted_and_renamed_files_patch_like_a_fresh_build_on_test_repositories() {
+    let Ok(dir) = std::env::var("ATLAS_TEST_REPOS") else {
+        eprintln!("ATLAS_TEST_REPOS not set; skipped");
+        return;
+    };
+    let names = std::env::var("ATLAS_PATCH_REPOS")
+        .unwrap_or_else(|_| "ripgrep,tokio,django,excalidraw".into());
+    let steps: usize = std::env::var("ATLAS_PATCH_STEPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100);
+    let queries = Queries::new().expect("queries compile");
+    let mut ctx = ThreadCtx::new(&queries);
+    ctx.refs = true;
+    for (i, name) in names.split(',').enumerate() {
+        let root = Path::new(&dir).join(name);
+        if !root.exists() {
+            eprintln!("{name} not fetched; skipped");
+            continue;
+        }
+        let l = load(&root, &mut ctx, usize::MAX);
+        let files = l.files.len();
+        let t = run_files(l, &mut ctx, 0x418_1000 + i as u64, steps);
+        eprintln!("{name}: {files} source files, {t:?}");
+    }
+}

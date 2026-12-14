@@ -508,9 +508,9 @@ impl Crates {
     }
 
     /// Whether a Rust file added or removed at `path` may change the
-    /// crates: a target was looked for there, or it is under a folder of
-    /// automatic targets of its package (`src/bin`, `tests`, `examples`,
-    /// `benches`, whether or not they are turned off).
+    /// crates: a target was looked for there, or it has the shape of an
+    /// automatic target of its package (`src/bin/x.rs`, `tests/x/main.rs`
+    /// and the like, whether or not they are turned off).
     pub(crate) fn may_root(&self, path: &str) -> bool {
         if self.target_paths.contains(path) {
             return true;
@@ -521,7 +521,18 @@ impl Crates {
         let rel = under(&self.packages[k].dir, path).unwrap_or_default();
         ["src/bin/", "tests/", "examples/", "benches/"]
             .iter()
-            .any(|p| rel.starts_with(p))
+            .any(|p| {
+                // The shapes `discover` takes as automatic targets.
+                rel.strip_prefix(p).is_some_and(|rest| {
+                    matches!(
+                        rest.split('/').collect::<Vec<_>>().as_slice(),
+                        [one] if one.ends_with(".rs")
+                    ) || matches!(
+                        rest.split('/').collect::<Vec<_>>().as_slice(),
+                        [_, "main.rs"]
+                    )
+                })
+            })
     }
 
     /// Move every file index by `map` (story #418), with the Rust files
