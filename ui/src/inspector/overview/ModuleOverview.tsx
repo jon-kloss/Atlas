@@ -5,9 +5,12 @@ import type { ModuleOverview as ModuleData } from "../../api/client.ts";
 import { inspectorStrings as t } from "../../strings.ts";
 import { formatCount, formatCountText } from "../overview.ts";
 import { ChildLinks } from "./ChildLinks.tsx";
+import { EdgeRows } from "./EdgeRows.tsx";
+import { useConnections } from "./useConnections.ts";
 import { RankedFiles } from "./RankedFiles.tsx";
 
-export function ModuleOverview({ data }: { data: ModuleData }) {
+export function ModuleOverview({ data, onShowAll }: { data: ModuleData; onShowAll?: () => void }) {
+  const connections = useConnections(data.node);
   return (
     <div className="overview">
       <dl className="overview-facts" aria-label={t.metricsLabel}>
@@ -24,6 +27,8 @@ export function ModuleOverview({ data }: { data: ModuleData }) {
           total={data.childModulesTotal}
         />
       )}
+      <EdgeRows section="out" title={t.connectionsOutTitle} state={connections} onShowAll={onShowAll} />
+      <EdgeRows section="in" title={t.connectionsInTitle} state={connections} onShowAll={onShowAll} />
       <RankedFiles container={data.node.id} title={t.rankedTitleModule} />
     </div>
   );
