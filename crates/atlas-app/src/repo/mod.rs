@@ -30,6 +30,7 @@ pub mod overview;
 pub mod pipeline;
 pub mod place;
 pub mod progress;
+pub mod search;
 
 #[cfg(test)]
 mod tests;

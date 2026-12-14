@@ -155,6 +155,26 @@ export const commands = {
 	 * waited on.
 	 */
 	openInEditor: (node: NodeId, line: number | null, column: number | null, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("open_in_editor", { node, line, column }, options)),
+	/**
+	 * Files and symbols by part of their name, best first: on every
+	 * keystroke. At most `limit` hits (50 at most); an empty query gives the
+	 * highest-ranked files. A newer `search_names` answers instead of this
+	 * one, which comes back with `cancelled` set. `noRepository` when none is
+	 * open, `notFound` while the index is not ready.
+	 */
+	searchNames: (query: string, limit: number, options?: InvokeOptions) => typedError<NameAnswer, ApiError>(__TAURI_INVOKE("search_names", { query, limit }, options)),
+	/**
+	 * Full-text hits with up to three of their lines, after a 150 ms pause
+	 * in which a newer `search_text` stops this one (`cancelled`). Double
+	 * quotes make a phrase; the last word is also a prefix.
+	 */
+	searchText: (query: string, limit: number, options?: InvokeOptions) => typedError<TextAnswer, ApiError>(__TAURI_INVOKE("search_text", { query, limit }, options)),
+	/**
+	 * Files about a topic or a word, Strong, Likely then Mentioned, each with
+	 * its reasons, after a 150 ms pause in which a newer `search_topic` stops
+	 * this one (`cancelled`).
+	 */
+	searchTopic: (query: string, limit: number, options?: InvokeOptions) => typedError<TopicAnswer, ApiError>(__TAURI_INVOKE("search_topic", { query, limit }, options)),
 };
 
 /** Built-in Tauri events */
@@ -460,6 +480,17 @@ export type GitState =
 /**  A Git repository with its full history. */
 "full";
 
+/**  A line of a file shown with a hit. */
+export type HitLine = {
+	/**  1-based. */
+	line: number,
+	/**
+	 *  The line, trimmed, at most [`MAX_LINE_CHARS`] characters (an
+	 *  ellipsis marks a cut). Repository text.
+	 */
+	text: string,
+};
+
 /**  Why indexing stopped. */
 export type IndexError = {
 	/**  For people, not for matching on. */
@@ -615,6 +646,11 @@ export type MapInsets = {
 /**  The map seen in perspective or as a flat plan. */
 export type MapMode = "3d" | "2d";
 
+/**  How well a name hit matched, best first. */
+export type MatchTier = "exact" | "prefix" | 
+/**  Every letter of the query starts a word of the name, or follows one. */
+"wordStart" | "other";
+
 /**  Metadata of a `Rects` frame (#134): the city's outline for the minimap. */
 export type MinimapMeta = {
 	/**
@@ -644,6 +680,51 @@ export type ModuleOverview = {
 	childModules: NodeRef[],
 	/**  How many child modules there are. */
 	childModulesTotal: number,
+};
+
+/**  The answer to `search_names`. */
+export type NameAnswer = {
+	/**  The query as received. */
+	query: string,
+	hits: NameHit[],
+	/**  A newer `search_names` request stopped this one: no hits. */
+	cancelled: boolean,
+	/**  More hits were found than sent. */
+	truncated: boolean,
+	/**  Time spent searching, ms. */
+	ms: number | null,
+};
+
+/**  Which text of an entry a name hit matched. */
+export type NameField = 
+/**  The file name or the symbol's short name. */
+"name" | 
+/**  The file's path (a query with a `/`). */
+"path" | 
+/**  The symbol's qualified name (a query with `::` or `.`). */
+"qualified";
+
+/**  One file or symbol found by name. */
+export type NameHit = {
+	id: NodeId,
+	/**  `file` or `symbol`. */
+	kind: NodeKind,
+	/**  The text that matched (see `field`). Repository text. */
+	text: string,
+	field: NameField,
+	tier: MatchTier,
+	/**  UTF-16 offsets in `text` of the matched characters, ascending. */
+	matched: number[],
+	/**
+	 *  The file's path, for a symbol the path of its file; `None` when
+	 *  the index does not know it.
+	 */
+	path?: string | null,
+	/**
+	 *  The file's reach (0 until links are measured); a symbol has its
+	 *  file's.
+	 */
+	rank: number | null,
 };
 
 /**
@@ -883,6 +964,16 @@ export type SpansMeta = {
 	classNames: string[],
 };
 
+/**  How strongly a file matches a topic (decision 0038). */
+export type Strength = "strong" | "likely" | "mentioned";
+
+/**  Matching files per strength, before any cap. */
+export type StrengthCounts = {
+	strong: number,
+	likely: number,
+	mentioned: number,
+};
+
 export type SymbolOverview = {
 	node: NodeRef,
 	/**  As [`SymbolRow::subkind`]. */
@@ -919,8 +1010,92 @@ export type SymbolRow = {
 	depth: number,
 };
 
+/**  The answer to `search_text`. */
+export type TextAnswer = {
+	query: string,
+	hits: TextHit[],
+	cancelled: boolean,
+	truncated: boolean,
+	/**
+	 *  Why hits may be missing, for people ("no text index"). Empty when
+	 *  the search ran in full.
+	 */
+	notes: string[],
+	/**  Time spent searching, after the pause, ms. */
+	ms: number | null,
+};
+
+/**  Which kind of text a text hit's words were found in. */
+export type TextColumn = "ident" | "comment" | "string";
+
+/**  One symbol, or one file for its text outside symbols, found by text. */
+export type TextHit = {
+	id: NodeId,
+	/**  `file` or `symbol`. */
+	kind: NodeKind,
+	/**  The symbol's or file's name. Repository text. */
+	name: string,
+	/**  The path of the file. */
+	path: string,
+	/**  The file holding the hit (the hit itself for a file). */
+	file: NodeId,
+	columns: TextColumn[],
+	/**  Up to [`MAX_TEXT_LINES`] matching lines. */
+	lines: HitLine[],
+};
+
 /**  The colour theme of the map and panels. */
 export type Theme = "night" | "blueprint";
+
+/**  The answer to `search_topic`. */
+export type TopicAnswer = {
+	query: string,
+	/**
+	 *  The topic searched, by title ("Database"); `None` when the query
+	 *  was not a known topic and its own words were searched, or had no
+	 *  word to search.
+	 */
+	topic?: string | null,
+	/**  Matches, Strong first, then by score. */
+	hits: TopicHit[],
+	counts: StrengthCounts,
+	cancelled: boolean,
+	truncated: boolean,
+	/**
+	 *  Evidence that could not be looked at, or was capped, for people
+	 *  ("no text index"). Empty when every source ran in full.
+	 */
+	notes: string[],
+	/**  Time spent searching, after the pause, ms. */
+	ms: number | null,
+};
+
+/**  One file about the topic. */
+export type TopicHit = {
+	file: NodeId,
+	path: string,
+	strength: Strength,
+	/**  The best reasons, at most [`MAX_REASONS`]. */
+	reasons: TopicReason[],
+	/**  Reasons left out. */
+	moreReasons: number,
+};
+
+/**  Why a file matched a topic. */
+export type TopicReason = {
+	/**
+	 *  Words for people: "imports sqlx", "folder migrations/". Repository
+	 *  text.
+	 */
+	text: string,
+	strength: Strength,
+	/**  Where it was seen: the file or one of its symbols. */
+	node: NodeId,
+	/**  The line it was seen on, when known. */
+	line?: HitLine | null,
+	/**  Places in the file that gave the same reason; at least 1. */
+	count: number,
+};
 
 /**  A district (a unit: app, package or crate). */
 export type UnitOverview = {

@@ -15,6 +15,7 @@ mod files;
 mod hub;
 pub mod lenses;
 mod minimap;
+mod search;
 
 use atlas_api::{
     ApiError, Backend, Envelope, ErrorCode, LensId, MapInsets, MapMode, NavTarget, NodeId,
@@ -68,6 +69,9 @@ pub const API_COMMANDS: &[&str] = &[
     "set_unsaved",
     "confirm_close",
     "open_in_editor",
+    "search_names",
+    "search_text",
+    "search_topic",
 ];
 
 /// The tauri-specta builder holding every API command, for the invoke
@@ -106,6 +110,9 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             set_unsaved::<R>,
             confirm_close::<R>,
             open_in_editor::<R>,
+            search::search_names::<R>,
+            search::search_text::<R>,
+            search::search_topic::<R>,
         ])
         // Metadata of the binary frames (`atlas_api::frame`).
         .typ::<atlas_api::frame::BytesMeta>()
