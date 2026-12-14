@@ -115,15 +115,18 @@ fn path_of(in: RibbonIn) -> Path {
     var path: Path;
     let count = min(in.info & 0xFFu, 6u);
     let flip = vec2<f32>(1.0, -1.0);
+    // Constant indices only: HLSL (FXC) cannot write an array element at
+    // an index known only at run time. The far end goes after the used
+    // exits.
+    let end = in.ends.zw * flip;
     path.p[0] = in.ends.xy * flip;
-    path.p[1] = in.c01.xy * flip;
-    path.p[2] = in.c01.zw * flip;
-    path.p[3] = in.c23.xy * flip;
-    path.p[4] = in.c23.zw * flip;
-    path.p[5] = in.c45.xy * flip;
-    path.p[6] = in.c45.zw * flip;
-    path.p[7] = vec2<f32>(0.0);
-    path.p[count + 1u] = in.ends.zw * flip;
+    path.p[1] = select(in.c01.xy * flip, end, count == 0u);
+    path.p[2] = select(in.c01.zw * flip, end, count == 1u);
+    path.p[3] = select(in.c23.xy * flip, end, count == 2u);
+    path.p[4] = select(in.c23.zw * flip, end, count == 3u);
+    path.p[5] = select(in.c45.xy * flip, end, count == 4u);
+    path.p[6] = select(in.c45.zw * flip, end, count == 5u);
+    path.p[7] = select(vec2<f32>(0.0), end, count == 6u);
     path.n = count + 2u;
     return path;
 }
