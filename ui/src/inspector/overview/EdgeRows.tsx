@@ -39,8 +39,8 @@ export function EdgeRows({ section, title, state, onShowAll }: Props) {
         <p className="quiet">{t.edgesNone}</p>
       ) : (
         <ul className="overview-links">
-          {shown.map((r) => (
-            <EdgeRow key={`${r.id}-${r.edgeKind}-${r.direction}`} row={r} />
+          {shown.map((r, i) => (
+            <EdgeRow key={`${r.id}-${r.edgeKind}-${r.direction}-${i}`} row={r} />
           ))}
         </ul>
       )}

@@ -13,7 +13,7 @@ function select(id: string) {
 }
 
 export function SymbolOverview({ data, onShowAll }: { data: SymbolData; onShowAll?: () => void }) {
-  const connections = useConnections(data.node);
+  const connections = useConnections(data.node, data.file.id);
   const kind = t.symbolKind[data.subkind as keyof typeof t.symbolKind] ?? data.subkind;
   const length = Math.max(data.endLine - data.startLine + 1, 1);
   return (

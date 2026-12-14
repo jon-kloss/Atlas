@@ -14,13 +14,13 @@ export interface ConnectionsState {
   failed: boolean;
 }
 
-export function useConnections(node: NodeRef): ConnectionsState {
+export function useConnections(node: NodeRef, file?: string): ConnectionsState {
   const { id, kind } = node;
   const links = useLinks();
   const [state, setState] = useState<{ id: string; rows: LinkRow[] | null; failed: boolean } | null>(null);
   const latest = useRef(createLatest());
   const container = kind !== "file" && kind !== "symbol";
-  const hit = container || links.more || links.nodes.includes(id);
+  const hit = container || links.more || links.nodes.includes(id) || (file != null && links.nodes.includes(file));
   const last = useRef(0);
   if (hit) last.current = Math.max(last.current, links.generation);
   const touched = last.current;
@@ -36,7 +36,7 @@ export function useConnections(node: NodeRef): ConnectionsState {
       })
       .catch(() => {
         // Not found, or the connections are not computed yet: no rows, no log.
-        if (latest.current.current(ticket)) setState({ id, rows: null, failed: true });
+        if (latest.current.current(ticket)) setState((old) => ({ id, rows: old?.id === id ? old.rows : null, failed: true }));
       });
   }, [id, touched, ready]);
 
