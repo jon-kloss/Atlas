@@ -25,7 +25,12 @@ interface Props {
 }
 
 function Row({ row, unit, style }: { row: RankedRow; unit: string; style?: React.CSSProperties }) {
-  const value = unit === "lines" ? t.rankedValueLines(formatCount(row.value)) : null;
+  const value =
+    unit === "lines"
+      ? t.rankedValueLines(formatCount(row.value))
+      : unit !== ""
+        ? t.rankedValue(formatCount(row.value), unit)
+        : null;
   return (
     <div role="listitem" style={style}>
       <button
@@ -86,7 +91,6 @@ export function RankedFiles({ container, limit, title }: Props) {
   return (
     <section className="overview-ranked" aria-label={t.rankedLabel(t.lensName[lens])} aria-busy={shown == null && !failed}>
       <h3>{title(formatCount(total))}</h3>
-      {lens === "structure" && <p className="quiet">{t.rankedStructureNote}</p>}
       {failed && <p className="quiet">{t.rankedFailed}</p>}
       {shown != null && rows.length === 0 && <p className="quiet">{t.rankedNone}</p>}
       {shown == null && !failed && <p className="quiet">{t.loading}</p>}

@@ -145,7 +145,13 @@ export const inspectorStrings = {
   },
   badgesLabel: "Notes about this file",
   lensesLabel: "Lens values",
-  lensName: { structure: "Structure", size: "Size" },
+  lensName: {
+    structure: "Structure",
+    size: "Size",
+    dependencies: "Dependencies",
+    cycles: "Cycles",
+    unused: "Unused",
+  },
   lensSizeLines: (n: string) => `${n} lines of code`,
   lensSizeBytes: (n: string) => `${n} on disk`,
   symbolsTitle: (n: string) => `Symbols (${n})`,
@@ -208,10 +214,11 @@ export const inspectorStrings = {
   rankedRowLabel: (path: string, value: string | null) =>
     value == null ? `${path}. Go to it` : `${path}, ${value}. Go to it`,
   rankedValueLines: (n: string) => `${n} lines`,
+  /** A ranked value in another lens's height unit, e.g. "12 files that depend on it". */
+  rankedValue: (n: string, unit: string) => `${n} ${unit}`,
   rankedNone: "No files here.",
   rankedFailed: "Could not load the files.",
   rankedPartial: (shown: string, total: string) => `Showing the first ${shown} of ${total}`,
-  rankedStructureNote: "The Structure lens has no height: files are in path order.",
   fileLink: (name: string) => `Select file ${name}`,
   parentLink: (name: string) => `Select ${name}`,
 } as const;
@@ -316,7 +323,34 @@ export const legend = {
   range: (min: string, max: string, unit: string): string => `${min} to ${max} ${unit}`,
   /** The bar's accessible name. */
   barLabel: (unit: string): string => `Colour scale in ${unit}, Fewer to More`,
+  /** The two-hue bar's accessible name (SDD 9: a good and a bad end). */
+  twoHueLabel: (unit: string): string => `Colour scale in ${unit}, from few (good) to many (bad)`,
+  classList: "Classes",
+  /** A class chip's count, e.g. "8 files". */
+  classFiles: (n: string, count: number): string => `${n} ${count === 1 ? "file" : "files"}`,
+  /** Notes for a lens whose values come from the connections (#444). */
+  connectionsOff: "Needs the connections between files, which are not available yet: every file shows 0.",
+  connectionsResolving: "The connections between files are being found: values appear when they are measured.",
+  connectionsStale: "Updating: these values are from before the last change.",
   shapes: "Shapes",
+};
+
+/**
+ * Introductions of the graph lenses (decision 0039, three levels), kept
+ * here until the shared introduction mechanism (M2 story 30) shows them.
+ * Level 1: found in the Lenses panel next to Structure and Size. Level 2:
+ * choosing one is a click; the legend explains colour and height. Level 3:
+ * the question each answers about this repository.
+ */
+export const lensIntro = {
+  dependencies:
+    "Which files does everything lean on, and which lean on many others? Tall towers are needed by many files; orange ones need many.",
+  cycles:
+    "Do files depend on each other in a loop? Coloured towers are in a cycle; the taller, the more files the loop takes in.",
+  unused:
+    "What could be deleted? Coloured towers have nothing that uses them; light ones only uncertain connections. Provisional until entry points exist.",
+  structure:
+    "How is this repository built, and what holds it up? Colour shows the unit, height how many files depend on each one.",
 };
 
 /** The legend's first line while a set is lit (#348, usability ideas 5.4). */

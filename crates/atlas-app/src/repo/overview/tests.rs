@@ -311,6 +311,11 @@ mod containers_tests {
     // region 1 > unit 2 "app" > module 3 "src" (files a, b) > module 4 "src/deep"
     // (file c); unit 2 has file d (an asset); unit 5 "lib" has file e.
     fn graph() -> Graph {
+        graph_with(&[])
+    }
+
+    /// [`graph`] with `extra` metric rows.
+    fn graph_with(extra: &[(NodeId, MetricKey, f64)]) -> Graph {
         let dir = tempfile::tempdir().unwrap();
         let mk = |id: u64, parent: u64, name: &str, path: &str, kind: CoreFileKind, lang: Lang| {
             let mut r = row(id, Some(parent), NodeKind::File, name, path);
@@ -378,7 +383,8 @@ mod containers_tests {
                     (NodeId(13), MetricKey::Bytes, 9000.0),
                     (NodeId(14), MetricKey::Loc, 7.0),
                     (NodeId(15), MetricKey::Loc, 40.0),
-                ])
+                ])?;
+                w.set_metrics(extra)
             })
             .unwrap();
         Graph::load(&store, Load::Everything).unwrap()
@@ -487,6 +493,29 @@ mod containers_tests {
                 ("app/src/z.rs", 40.0),
                 ("app/logo.png", 0.0),
             ]
+        );
+    }
+
+    /// Once the connections are measured, Structure ranks by reach and
+    /// Dependencies by fan-in: the lens table's height values (#444).
+    #[test]
+    fn graph_lenses_rank_by_their_height_value() {
+        let g = graph_with(&[
+            (NodeId(11), MetricKey::Reach, 3.0),
+            (NodeId(15), MetricKey::Reach, 1.0),
+            (NodeId(15), MetricKey::FanIn, 2.0),
+        ]);
+        let (rows, _) = ranked_files(&g, NodeId(3), LensId::Structure).unwrap();
+        let got: Vec<_> = rows.iter().map(|r| (r.path.as_str(), r.value)).collect();
+        assert_eq!(
+            got[..2],
+            [("app/src/b.py", 3.0), ("app/src/z.rs", 1.0)],
+            "{got:?}"
+        );
+        let (rows, _) = ranked_files(&g, NodeId(3), LensId::Dependencies).unwrap();
+        assert_eq!(
+            (rows[0].path.as_str(), rows[0].value),
+            ("app/src/z.rs", 2.0)
         );
     }
 

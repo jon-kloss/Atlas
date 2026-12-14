@@ -1,0 +1,302 @@
+//! The table of lenses (SDD 9): one [`LensDef`] row per lens, holding its
+//! words, its colour scale and the functions that read its values from the
+//! graph. Everything else (the scene's values, the legend, the interface's
+//! lens list and ranked files) is built from this table.
+//!
+//! # Adding a lens
+//!
+//! 1. Add a variant to [`LensId`] and to [`LensId::ALL`], in panel order.
+//! 2. Add its row to [`DEFS`] at the same position (a test checks the
+//!    order), with value functions over the graph: `fn(&Graph, Ix) -> f32`
+//!    for heights and ramps, `fn(&Graph, Ix) -> u8` for classes.
+//! 3. Add the same variant to `atlas_api::LensId` and its arm in
+//!    `atlas_app::repo::scene_lens`, regenerate the bindings
+//!    (`cargo run -p atlas-app --example export-bindings`), and name the lens
+//!    in `ui/src/strings.ts` (`overviewStrings.lensName`).
+//! 4. Add a reference scene in `atlas-shots` (every lens has one).
+//!
+//! Heights, ramps and classes are drawn by the lens core ([`super`]) with no
+//! further code. A lens that needs a new kind of colour scale adds a
+//! [`ColourDef`] variant and its arms.
+//!
+//! Assumptions (decision 0028, story #444):
+//! - Unused height is the file's lines of code when the file is unused or
+//!   possibly unused, 0 otherwise: the app's graph holds no symbols, so the
+//!   lines of unused symbols in a used file are not counted.
+//! - Dependencies colours fan-out on the two-hue scale, few (the good end)
+//!   to many (the bad end): SDD 9 asks for two hues where a scale has a good
+//!   and a bad end.
+//! - Constants and statics are never marked unused (QUESTIONS 45, #390).
+
+use atlas_core::MetricKey;
+use atlas_graph::Graph;
+use atlas_graph::memory::Ix;
+
+use super::{ClassColour, ClassDef};
+
+/// The lenses, in the order the lens panel lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LensId {
+    /// Colour = unit, height = reach.
+    Structure,
+    /// Colour and height = non-blank, non-comment lines of code.
+    Size,
+    /// Colour = fan-out, height = fan-in.
+    Dependencies,
+    /// Colour = member of a cycle or not, height = size of the cycle.
+    Cycles,
+    /// Colour = how sure Atlas is the file is dead, height = lines that
+    /// could be removed.
+    Unused,
+}
+
+impl LensId {
+    pub const ALL: [LensId; 5] = [
+        LensId::Structure,
+        LensId::Size,
+        LensId::Dependencies,
+        LensId::Cycles,
+        LensId::Unused,
+    ];
+
+    /// The lens's row in [`DEFS`].
+    #[must_use]
+    pub const fn def(self) -> &'static LensDef {
+        &DEFS[self as usize]
+    }
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.def().name
+    }
+}
+
+/// How many hues a ramp runs through (SDD 9 "Colour scales").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hues {
+    /// One hue, dark to bright: more is neither good nor bad.
+    One,
+    /// Two hues: the low end is good, the high end bad.
+    Two,
+}
+
+/// What colours a file under a lens.
+#[derive(Clone, Copy, Debug)]
+pub enum ColourDef {
+    /// The unit the file belongs to (the Structure lens).
+    Units,
+    /// The height value, on the one-hue ramp, in `unit`.
+    Height { unit: &'static str },
+    /// A value of its own on a ramp, in `unit`.
+    Ramp {
+        unit: &'static str,
+        hues: Hues,
+        value: fn(&Graph, Ix) -> f32,
+    },
+    /// One of a few named classes; `class` gives the index in `classes`.
+    Classes {
+        classes: &'static [ClassDef],
+        class: fn(&Graph, Ix) -> u8,
+    },
+}
+
+/// One lens: its words for the interface and how its values are read.
+#[derive(Clone, Copy, Debug)]
+pub struct LensDef {
+    pub id: LensId,
+    pub name: &'static str,
+    /// One sentence: what colour means.
+    pub colour_means: &'static str,
+    /// One sentence: what height means.
+    pub height_means: &'static str,
+    /// The unit of the height values, for the legend.
+    pub height_unit: &'static str,
+    pub colour: ColourDef,
+    /// The height value of a file (SDD 4.1 turns it into a height).
+    pub height: fn(&Graph, Ix) -> f32,
+    /// The values come from the measure stage (connections between files),
+    /// so they can be missing or stale (`Snapshot.links`).
+    pub uses_connections: bool,
+    /// A caveat the legend always shows.
+    pub note: Option<&'static str>,
+}
+
+fn metric(g: &Graph, key: MetricKey, ix: Ix) -> f32 {
+    g.metric(key, ix).map_or(0.0, |v| v as f32)
+}
+
+fn lines(g: &Graph, ix: Ix) -> f32 {
+    metric(g, MetricKey::Loc, ix)
+}
+
+fn reach(g: &Graph, ix: Ix) -> f32 {
+    metric(g, MetricKey::Reach, ix)
+}
+
+fn fan_in(g: &Graph, ix: Ix) -> f32 {
+    metric(g, MetricKey::FanIn, ix)
+}
+
+fn fan_out(g: &Graph, ix: Ix) -> f32 {
+    metric(g, MetricKey::FanOut, ix)
+}
+
+fn cycle_size(g: &Graph, ix: Ix) -> f32 {
+    metric(g, MetricKey::CycleSize, ix)
+}
+
+fn in_cycle(g: &Graph, ix: Ix) -> u8 {
+    u8::from(cycle_size(g, ix) > 1.0)
+}
+
+/// 0 in use, 1 possibly unused, 2 unused: the stored `Unused` value.
+fn unused_class(g: &Graph, ix: Ix) -> u8 {
+    match g.metric(MetricKey::Unused, ix) {
+        Some(v) if v >= 2.0 => 2,
+        Some(v) if v >= 1.0 => 1,
+        _ => 0,
+    }
+}
+
+fn removable_lines(g: &Graph, ix: Ix) -> f32 {
+    if unused_class(g, ix) > 0 {
+        lines(g, ix)
+    } else {
+        0.0
+    }
+}
+
+/// Okabe-Ito vermilion: the colour of a finding (a cycle, dead code).
+pub const FINDING: [u8; 3] = [0xD5, 0x5E, 0x00];
+/// [`FINDING`] mixed half way to white: the weaker finding.
+pub const WEAK_FINDING: [u8; 3] = [0xEA, 0xAE, 0x7F];
+
+/// Cycles: not in a cycle, in one.
+pub const CYCLE_CLASSES: [ClassDef; 2] = [
+    ClassDef {
+        name: "Not in a cycle",
+        colour: ClassColour::Quiet,
+    },
+    ClassDef {
+        name: "In a cycle",
+        colour: ClassColour::Fixed(FINDING),
+    },
+];
+
+/// Unused: in use, possibly unused (only uncertain connections reach it),
+/// unused.
+pub const UNUSED_CLASSES: [ClassDef; 3] = [
+    ClassDef {
+        name: "In use",
+        colour: ClassColour::Quiet,
+    },
+    ClassDef {
+        name: "Possibly unused",
+        colour: ClassColour::Fixed(WEAK_FINDING),
+    },
+    ClassDef {
+        name: "Unused",
+        colour: ClassColour::Fixed(FINDING),
+    },
+];
+
+/// Every lens, in [`LensId`] order.
+pub static DEFS: [LensDef; 5] = [
+    LensDef {
+        id: LensId::Structure,
+        name: "Structure",
+        colour_means: "Colour shows which unit a file belongs to.",
+        height_means: "Height shows how many files depend on a file, directly or through others.",
+        height_unit: "files that depend on it",
+        colour: ColourDef::Units,
+        height: reach,
+        uses_connections: true,
+        note: None,
+    },
+    LensDef {
+        id: LensId::Size,
+        name: "Size",
+        colour_means: "Colour shows lines of code, from the Fewer end of the scale to the More end.",
+        height_means: "Height shows lines of code.",
+        height_unit: "lines",
+        colour: ColourDef::Height { unit: "lines" },
+        height: lines,
+        uses_connections: false,
+        note: None,
+    },
+    LensDef {
+        id: LensId::Dependencies,
+        name: "Dependencies",
+        colour_means: "Colour shows how many files a file needs, from few to many.",
+        height_means: "Height shows how many files need a file.",
+        height_unit: "files that need it",
+        colour: ColourDef::Ramp {
+            unit: "files it needs",
+            hues: Hues::Two,
+            value: fan_out,
+        },
+        height: fan_in,
+        uses_connections: true,
+        note: None,
+    },
+    LensDef {
+        id: LensId::Cycles,
+        name: "Cycles",
+        colour_means: "Colour shows whether a file is part of a dependency cycle.",
+        height_means: "Height shows how many files are in its cycle.",
+        height_unit: "files in the cycle",
+        colour: ColourDef::Classes {
+            classes: &CYCLE_CLASSES,
+            class: in_cycle,
+        },
+        height: cycle_size,
+        uses_connections: true,
+        note: None,
+    },
+    LensDef {
+        id: LensId::Unused,
+        name: "Unused",
+        colour_means: "Colour shows how sure Atlas is that nothing uses a file.",
+        height_means: "Height shows the lines that could be removed.",
+        height_unit: "lines that could be removed",
+        colour: ColourDef::Classes {
+            classes: &UNUSED_CLASSES,
+            class: unused_class,
+        },
+        height: removable_lines,
+        uses_connections: true,
+        note: Some("Provisional until entry points exist (M3)."),
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_in_id_order() {
+        assert_eq!(DEFS.len(), LensId::ALL.len());
+        for (i, id) in LensId::ALL.iter().enumerate() {
+            assert_eq!(*id as usize, i, "{id:?}");
+            assert_eq!(DEFS[i].id, *id, "row {i}");
+            assert_eq!(id.def().id, *id);
+        }
+    }
+
+    #[test]
+    fn words_are_sentences() {
+        for d in &DEFS {
+            assert!(!d.name.is_empty());
+            for s in [d.colour_means, d.height_means] {
+                assert!(s.ends_with('.'), "{}: {s}", d.name);
+            }
+            assert!(!d.height_unit.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_weak_finding_is_lighter() {
+        let sum = |c: [u8; 3]| c.iter().map(|&x| u32::from(x)).sum::<u32>();
+        assert!(sum(WEAK_FINDING) > sum(FINDING));
+    }
+}

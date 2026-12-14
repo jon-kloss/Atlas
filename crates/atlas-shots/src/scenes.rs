@@ -304,6 +304,42 @@ pub const SCENES: &[Scene] = &[
         min_cover: 0.3,
     },
     Scene {
+        name: "night-dependencies-district",
+        title: "Demo city, district, Night, Dependencies lens (synthetic fan-in and fan-out)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Dependencies),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "blueprint-cycles-district",
+        title: "Demo city, district, Blueprint, Cycles lens (synthetic cycles)",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: Some(LensId::Cycles),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "night-unused-district",
+        title: "Demo city, district, Night, Unused lens (synthetic marks)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Unused),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
         name: "million-whole",
         title: "1,000,000 buildings in regions, whole, Night, labels: region blocks",
         city: City::Million,
@@ -671,18 +707,59 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
     c
 }
 
-/// The lens `id` over `source`'s files.
+/// The lens `id` over `source`'s files. The synthetic city has no graph:
+/// heights are its own, and the graph lenses take values from a fixed
+/// pattern of building and module numbers.
 fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
-    LensInput {
-        id,
-        height: source.city.buildings.iter().map(|b| b.height).collect(),
-        colour: match id {
-            LensId::Size => LensColour::Height,
-            LensId::Structure => {
-                LensColour::Category(source.files.iter().map(|f| f.unit).collect())
-            }
-        },
-    }
+    let b = &source.city.buildings;
+    let height: Arc<[f32]> = b.iter().map(|b| b.height).collect();
+    let (height, colour) = match id {
+        LensId::Size => (height, LensColour::Height),
+        LensId::Structure => (
+            height,
+            LensColour::Category(source.files.iter().map(|f| f.unit).collect()),
+        ),
+        LensId::Dependencies => (
+            height,
+            LensColour::TwoHue(b.iter().enumerate().map(|(i, _)| (i % 23) as f32).collect()),
+        ),
+        LensId::Cycles => {
+            let member = |m: u32| m % 4 == 1;
+            (
+                b.iter()
+                    .map(|b| {
+                        if member(b.module) {
+                            2.0 + (b.module % 7) as f32
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect(),
+                LensColour::Classes(
+                    b.iter().map(|b| u8::from(member(b.module))).collect(),
+                    &atlas_scene::lens::defs::CYCLE_CLASSES,
+                ),
+            )
+        }
+        LensId::Unused => {
+            let class = |i: usize| match i % 11 {
+                0 => 2u8,
+                5 => 1,
+                _ => 0,
+            };
+            (
+                b.iter()
+                    .enumerate()
+                    .map(|(i, b)| if class(i) > 0 { b.height } else { 0.0 })
+                    .collect(),
+                LensColour::Classes(
+                    (0..b.len()).map(class).collect(),
+                    &atlas_scene::lens::defs::UNUSED_CLASSES,
+                ),
+            )
+        }
+    };
+    LensInput { id, height, colour }
 }
 
 /// The files a [`Moment::LitSet`] lights: those of every fifth module, and
@@ -915,7 +992,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_file_safe() {
-        assert!(!SCENES.is_empty() && SCENES.len() <= 28, "28 at most");
+        assert!(!SCENES.is_empty() && SCENES.len() <= 30, "30 at most");
         for (i, s) in SCENES.iter().enumerate() {
             assert!(
                 s.name

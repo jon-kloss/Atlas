@@ -85,9 +85,10 @@ pub use labels::{
     Labeler, PlacedLabel, Slot as LabelSlot, SyntheticLabels, TextMeasure, floors_from_strip,
 };
 pub use lens::{
-    ChunkLens, ColourSource, DIM_SATURATION, DIM_TOWARD_GROUND, Legend, LegendScale, LensError,
-    LensId, LensPlan, LensSet, LensValues, Reuse, ThemeRamps, TopLens, build_lens_set, dim_colour,
-    height_for, legend, p99, rebuild_lens_set, rebuild_lens_set_lit,
+    ChunkLens, ClassColour, ClassDef, ColourDef, ColourSource, DEFS, DIM_SATURATION,
+    DIM_TOWARD_GROUND, Hues, Legend, LegendClass, LegendScale, LensDef, LensError, LensId,
+    LensPlan, LensSet, LensValues, MAX_CLASSES, Reuse, ThemeRamps, TopLens, build_lens_set,
+    dim_colour, height_for, legend, p99, rebuild_lens_set, rebuild_lens_set_lit,
 };
 pub use paged::Paged;
 pub use pick::{PickKind, PickNodes};

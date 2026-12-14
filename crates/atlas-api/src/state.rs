@@ -410,14 +410,17 @@ pub struct CameraSummary {
     pub frame: [[f64; 2]; 4],
 }
 
-/// A lens: what the map's colour shows. M1 has two; others arrive in M2
-/// and M3.
+/// A lens: what the map's colour and height show (SDD 9). The lens table
+/// is `atlas_scene::lens::defs`; a new lens adds its variant here too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum LensId {
     #[default]
     Structure,
     Size,
+    Dependencies,
+    Cycles,
+    Unused,
 }
 
 /// The map seen in perspective or as a flat plan.

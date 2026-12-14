@@ -11,9 +11,9 @@
 //! `VENDORED` and `MINIFIED` node flags make a ghost whatever the kind
 //! (SDD 21). The unit of a file is the index of its district in
 //! [`City::districts`]. A file with no line count has size 0 under the Size
-//! lens, assets included: bytes and lines are not on one scale. Reach is
-//! read from the metric column numbered [`REACH_METRIC`] when present
-//! (M2 lens metrics start at 100) and is 0 in M1.
+//! lens, assets included: bytes and lines are not on one scale. Lens values
+//! are read by the lens table ([`crate::lens::defs`]); a measure the graph
+//! does not hold yet reads as 0.
 
 use std::sync::Arc;
 
@@ -25,15 +25,11 @@ use atlas_layout::{City, Layout};
 
 use crate::floors::{FloorTable, SymbolIn, TableDiff};
 use crate::input::{BuildingFlags, FileIn, Shape};
-use crate::lens::LensId;
+use crate::lens::{ColourDef, Hues, LensId};
 use crate::worker::{LensColour, LensInput, SceneSource};
 
 /// Lines over which a file is "very large" (SDD 21).
 pub const VERY_LARGE_LINES: u32 = 50_000;
-
-/// The metric value that holds a file's reach, once the Structure lens
-/// computes it (M2). Absent in M1.
-pub const REACH_METRIC: u16 = MetricKey::FIRST_LENS_VALUE;
 
 /// A scene input built from the graph, and what was left out.
 #[derive(Clone, Debug)]
@@ -181,46 +177,49 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
     }
 }
 
-/// Per-file lens values of `lens`, one entry per building of `input`.
-///
-/// Structure: colour by unit, height from the reach metric if present, else
-/// 0. Size: height and colour from the line count.
+/// Per-file lens values of `lens`, one entry per building of `input`,
+/// read with the value functions of its row in [`crate::lens::DEFS`]. A
+/// metric the graph does not hold reads as 0 (so Structure is flat until the
+/// connections are measured).
 #[must_use]
 pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> LensInput {
-    let n = input.graph_ix.len();
-    match lens {
-        LensId::Size => {
-            let height: Vec<f32> = input
-                .graph_ix
-                .iter()
-                .map(|&ix| lines_of(graph, ix).unwrap_or(0.0) as f32)
-                .collect();
-            LensInput {
-                id: lens,
-                height: height.into(),
-                colour: LensColour::Height,
-            }
+    let def = lens.def();
+    let each = |f: fn(&Graph, Ix) -> f32| -> Arc<[f32]> {
+        input.graph_ix.iter().map(|&ix| f(graph, ix)).collect()
+    };
+    let height = each(def.height);
+    let colour = match def.colour {
+        ColourDef::Units => {
+            LensColour::Category(input.source.files.iter().map(|f| f.unit).collect())
         }
-        LensId::Structure => {
-            let reach = MetricKey::from_value(REACH_METRIC);
-            let height: Vec<f32> = input
-                .graph_ix
-                .iter()
-                .map(|&ix| {
-                    reach
-                        .and_then(|k| graph.metric(k, ix))
-                        .map_or(0.0, |v| v as f32)
-                })
-                .collect();
-            let unit: Vec<u32> = input.source.files.iter().map(|f| f.unit).collect();
-            debug_assert_eq!(unit.len(), n);
-            LensInput {
-                id: lens,
-                height: height.into(),
-                colour: LensColour::Category(unit.into()),
-            }
-        }
+        ColourDef::Height { .. } => LensColour::Height,
+        ColourDef::Ramp {
+            hues: Hues::One,
+            value,
+            ..
+        } => LensColour::Sequential(each(value)),
+        ColourDef::Ramp {
+            hues: Hues::Two,
+            value,
+            ..
+        } => LensColour::TwoHue(each(value)),
+        ColourDef::Classes { classes, class } => LensColour::Classes(
+            input.graph_ix.iter().map(|&ix| class(graph, ix)).collect(),
+            classes,
+        ),
+    };
+    LensInput {
+        id: lens,
+        height,
+        colour,
     }
+}
+
+/// The height value of the file at `ix` under `lens`: what the lens's top
+/// list ranks by.
+#[must_use]
+pub fn file_value(graph: &Graph, ix: Ix, lens: LensId) -> f32 {
+    (lens.def().height)(graph, ix)
 }
 
 /// Display names, parallel to the arrays of the city (SDD 18.1, for labels).
