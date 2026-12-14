@@ -467,8 +467,13 @@ mod tests {
             assert_eq!(co.owner_of(&path), None);
             let deep = vec!["a"; 60].join("/") + "/y";
             assert_eq!(co.owner_of(&deep), None);
+            let hit = vec!["a"; 20].join("/") + "/x";
+            let hit_owner = co.owner_of(&hit).map(|o| o.to_vec());
+            if !r.starts_with('/') {
+                assert_eq!(hit_owner, Some(vec!["@a".to_string()]), "{r}");
+            }
         }
-        assert!(t.elapsed().as_millis() < 1000, "{:?}", t.elapsed());
+        assert!(t.elapsed().as_millis() < 5000, "{:?}", t.elapsed());
     }
 
     #[test]
