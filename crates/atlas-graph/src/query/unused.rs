@@ -170,29 +170,67 @@ impl Store {
 
     /// The symbols that look unused (rules in the module docs), by id as
     /// signed integers.
+    ///
+    /// One pass over `edge` (a covering scan of its primary key) finds the
+    /// best inbound confidence per node and the nodes on an `Inherits` edge;
+    /// one query over `node` finds the candidates. The per-node lookups of an
+    /// `edge_dst` join cost about nine times as much (#439).
     pub fn unused_symbols(&self) -> Result<Vec<(NodeId, UnusedLevel)>> {
-        let dep: Vec<String> = EdgeKind::ALL
-            .into_iter()
-            .filter(|k| k.is_dependency())
-            .map(|k| k.value().to_string())
-            .collect();
+        let likely = i64::from(Confidence::Likely.value());
+        let inherits = i64::from(EdgeKind::Inherits.value());
+        let mut dep = [false; 256];
+        for k in EdgeKind::ALL.into_iter().filter(|k| k.is_dependency()) {
+            dep[usize::from(k.value())] = true;
+        }
+        // One snapshot for the three reads: a write between them could leave
+        // a node newer than the marks.
+        let _snapshot = self.conn.unchecked_transaction().map_err(db_err)?;
+        // Per node number (dense): bit 0 a Possible inbound edge, bit 1 a
+        // Likely or better one, bit 2 an end of an `Inherits` edge.
+        let top: i64 = self
+            .conn
+            .query_row("SELECT IFNULL(MAX(id), 0) FROM node", [], |r| r.get(0))
+            .map_err(db_err)?;
+        let mut mark = vec![0u8; usize::try_from(top).unwrap_or(0) + 1];
+        {
+            let mut st = self
+                .conn
+                .prepare("SELECT src, dst, kind, confidence FROM edge")
+                .map_err(db_err)?;
+            let mut rows = st.query([]).map_err(db_err)?;
+            while let Some(r) = rows.next().map_err(db_err)? {
+                let (src, dst, kind, conf): (i64, i64, i64, i64) = (
+                    r.get(0).map_err(db_err)?,
+                    r.get(1).map_err(db_err)?,
+                    r.get(2).map_err(db_err)?,
+                    r.get(3).map_err(db_err)?,
+                );
+                let len = mark.len();
+                let at = |v: i64| usize::try_from(v).ok().filter(|&v| v < len);
+                if kind == inherits {
+                    for end in [src, dst] {
+                        if let Some(i) = at(end) {
+                            mark[i] |= 4;
+                        }
+                    }
+                }
+                if src != dst
+                    && usize::try_from(kind).is_ok_and(|k| k < 256 && dep[k])
+                    && let Some(i) = at(dst)
+                {
+                    mark[i] |= if conf >= likely { 2 } else { 1 };
+                }
+            }
+        }
         let sql = format!(
-            "SELECT n.hash, n.subkind, n.name, n.lang, MAX(CASE WHEN e.src IS NULL THEN 0 \
-                                  WHEN e.confidence >= {likely} THEN 2 ELSE 1 END) AS best \
+            "SELECT n.id, n.hash, n.subkind, n.name, n.lang, n.parent \
              FROM node n \
              JOIN node f ON f.id = n.file \
-             LEFT JOIN edge e ON e.dst = n.id AND e.src != n.id AND e.kind IN ({kinds}) \
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
                AND n.name NOT IN ('main') AND n.name NOT LIKE '<% as %>::%' \
                AND NOT (n.lang = {rust} AND n.subkind = {constant}) \
-               AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\') \
-               AND NOT (n.subkind = {method} AND EXISTS ( \
-                    SELECT 1 FROM edge i WHERE i.kind = {inherits} \
-                      AND (i.src = n.parent OR i.dst = n.parent))) \
-             GROUP BY n.id HAVING best < 2",
-            likely = Confidence::Likely.value(),
-            kinds = dep.join(","),
+               AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\')",
             symbol = NodeKind::Symbol.value(),
             exempt = (NodeFlags::EXPORTED.bits()
                 | NodeFlags::TEST.bits()
@@ -201,8 +239,6 @@ impl Store {
                 | NodeFlags::GENERATED.bits()
                 | NodeFlags::VENDORED.bits()
                 | NodeFlags::MINIFIED.bits()),
-            method = u16::from(SymbolKind::Method.value()),
-            inherits = EdgeKind::Inherits.value(),
             rust = Lang::Rust.value(),
             constant = u16::from(SymbolKind::Constant.value()),
         );
@@ -210,11 +246,12 @@ impl Store {
         let rows = st
             .query_map([], |r| {
                 Ok((
-                    NodeId::from_i64(r.get(0)?),
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(0)?,
+                    NodeId::from_i64(r.get(1)?),
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
                     r.get::<_, i64>(4)?,
+                    r.get::<_, Option<i64>>(5)?,
                 ))
             })
             .map_err(db_err)?;
@@ -223,11 +260,19 @@ impl Store {
             .prepare("SELECT 1 FROM ref_name WHERE name = ?1 LIMIT 1")
             .map_err(db_err)?;
         let rust = i64::from(Lang::Rust.value());
+        let method = i64::from(SymbolKind::Method.value());
         let callable = [SymbolKind::Function, SymbolKind::Method].map(|k| i64::from(k.value()));
         let mut out = Vec::new();
         for r in rows {
-            let (id, subkind, name, lang, best) = r.map_err(db_err)?;
-            let mut level = if best == 0 {
+            let (nid, id, subkind, name, lang, parent) = r.map_err(db_err)?;
+            let at = |v: i64| usize::try_from(v).ok().and_then(|v| mark.get(v).copied());
+            let m = at(nid).unwrap_or(0);
+            if m & 2 != 0
+                || (subkind == method && parent.is_some_and(|p| at(p).unwrap_or(0) & 4 != 0))
+            {
+                continue;
+            }
+            let mut level = if m & 1 == 0 {
                 UnusedLevel::Unused
             } else {
                 UnusedLevel::PossiblyUnused
@@ -430,6 +475,84 @@ mod tests {
         }
     }
 
+    impl Store {
+        /// The SQL-join version this module used before #439, kept to compare against.
+        fn unused_symbols_reference(&self) -> Result<Vec<(NodeId, UnusedLevel)>> {
+            let dep: Vec<String> = EdgeKind::ALL
+                .into_iter()
+                .filter(|k| k.is_dependency())
+                .map(|k| k.value().to_string())
+                .collect();
+            let sql = format!(
+                "SELECT n.hash, n.subkind, n.name, n.lang, MAX(CASE WHEN e.src IS NULL THEN 0 \
+                                  WHEN e.confidence >= {likely} THEN 2 ELSE 1 END) AS best \
+             FROM node n \
+             JOIN node f ON f.id = n.file \
+             LEFT JOIN edge e ON e.dst = n.id AND e.src != n.id AND e.kind IN ({kinds}) \
+             WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
+               AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
+               AND n.name NOT IN ('main') AND n.name NOT LIKE '<% as %>::%' \
+               AND NOT (n.lang = {rust} AND n.subkind = {constant}) \
+               AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\') \
+               AND NOT (n.subkind = {method} AND EXISTS ( \
+                    SELECT 1 FROM edge i WHERE i.kind = {inherits} \
+                      AND (i.src = n.parent OR i.dst = n.parent))) \
+             GROUP BY n.id HAVING best < 2",
+                likely = Confidence::Likely.value(),
+                kinds = dep.join(","),
+                symbol = NodeKind::Symbol.value(),
+                exempt = (NodeFlags::EXPORTED.bits()
+                    | NodeFlags::TEST.bits()
+                    | NodeFlags::ENTRY_POINT.bits()),
+                exempt_file = (NodeFlags::TEST.bits()
+                    | NodeFlags::GENERATED.bits()
+                    | NodeFlags::VENDORED.bits()
+                    | NodeFlags::MINIFIED.bits()),
+                method = u16::from(SymbolKind::Method.value()),
+                inherits = EdgeKind::Inherits.value(),
+                rust = Lang::Rust.value(),
+                constant = u16::from(SymbolKind::Constant.value()),
+            );
+            let mut st = self.conn.prepare(&sql).map_err(db_err)?;
+            let rows = st
+                .query_map([], |r| {
+                    Ok((
+                        NodeId::from_i64(r.get(0)?),
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                })
+                .map_err(db_err)?;
+            let mut mentioned = self
+                .conn
+                .prepare("SELECT 1 FROM ref_name WHERE name = ?1 LIMIT 1")
+                .map_err(db_err)?;
+            let rust = i64::from(Lang::Rust.value());
+            let callable = [SymbolKind::Function, SymbolKind::Method].map(|k| i64::from(k.value()));
+            let mut out = Vec::new();
+            for r in rows {
+                let (id, subkind, name, lang, best) = r.map_err(db_err)?;
+                let mut level = if best == 0 {
+                    UnusedLevel::Unused
+                } else {
+                    UnusedLevel::PossiblyUnused
+                };
+                if level == UnusedLevel::Unused && lang == rust && callable.contains(&subkind) {
+                    let short = name.rsplit("::").next().unwrap_or(&name);
+                    let key = mention_key(short) as i64;
+                    if mentioned.exists([key]).map_err(db_err)? {
+                        level = UnusedLevel::PossiblyUnused;
+                    }
+                }
+                out.push((id, level));
+            }
+            out.sort_unstable_by_key(|(id, _)| id.as_i64());
+            self.merge_variants(out)
+        }
+    }
+
     #[test]
     fn symbol_rules() {
         let f = SymbolKind::Function.value() as u16;
@@ -602,5 +725,159 @@ mod tests {
         ];
         want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
         assert_eq!(got, want);
+        assert_eq!(
+            store.unused_symbols_reference().unwrap(),
+            store.unused_symbols().unwrap()
+        );
+    }
+
+    /// A seeded store: `files` files of `per` symbols of mixed kinds, flags
+    /// and languages, with `edges` random edges of every kind and confidence.
+    fn random_store(files: u64, per: u64, edges: u64, seed: u64) -> Store {
+        let mut x = seed;
+        let mut rnd = move |m: u64| {
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (x >> 33) % m
+        };
+        let kinds = [
+            SymbolKind::Function,
+            SymbolKind::Method,
+            SymbolKind::Class,
+            SymbolKind::Constant,
+        ];
+        let flags = [
+            NodeFlags::EMPTY,
+            NodeFlags::EMPTY,
+            NodeFlags::EMPTY,
+            NodeFlags::EXPORTED,
+            NodeFlags::TEST,
+        ];
+        let mut nodes = Vec::new();
+        for f in 0..files {
+            let mut r = row(1 + f, File, 0, "f.rs", NodeFlags::EMPTY);
+            if rnd(10) == 0 {
+                r.flags = NodeFlags::GENERATED;
+            }
+            r.path = RepoPath::try_from(
+                if rnd(8) == 0 {
+                    format!("crates/c/benches/f{f}.rs")
+                } else {
+                    format!("src/f{f}.rs")
+                }
+                .as_str(),
+            )
+            .unwrap();
+            nodes.push(r);
+        }
+        let base = 1_000_000;
+        for i in 0..files * per {
+            let mut r = row(
+                base + i,
+                Symbol,
+                kinds[rnd(4) as usize].value() as u16,
+                ["a", "b", "main", "__x__", "<T as Tr>::m", "S::run", "v"][rnd(7) as usize],
+                flags[rnd(5) as usize],
+            );
+            r.file = Some(NodeId(1 + i / per));
+            if rnd(3) > 0 {
+                r.lang = Lang::Rust;
+            }
+            if rnd(4) == 0 && i > 0 {
+                r.parent = Some(NodeId(base + rnd(i)));
+            }
+            nodes.push(r);
+        }
+        let all = [Imports, Calls, UsesType, Inherits, Tests, ChangesWith];
+        let confs = [Possible, Likely, Resolved, Exact];
+        let es: Vec<EdgeRow> = (0..edges)
+            .map(|_| {
+                edge(
+                    base + rnd(files * per),
+                    base + rnd(files * per),
+                    all[rnd(6) as usize],
+                    confs[rnd(4) as usize],
+                )
+            })
+            .collect();
+        let mut store = Store::in_memory().unwrap();
+        store.write(|w| w.upsert_nodes(&nodes)).unwrap();
+        store.write(|w| w.upsert_edges(&es)).unwrap();
+        store
+            .write(|w| w.insert_ref_names(NodeId(1), &[mention_key("a"), mention_key("run")]))
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn matches_the_sql_version_on_random_stores() {
+        for seed in 1..=8 {
+            let s = random_store(20, 30, 150 + seed * 40, seed);
+            let (old, new) = (
+                s.unused_symbols_reference().unwrap(),
+                s.unused_symbols().unwrap(),
+            );
+            assert!(!old.is_empty(), "seed {seed}");
+            assert_eq!(old, new, "seed {seed}");
+        }
+    }
+
+    /// The app's timing store (`measure_queries_on_a_synthetic_store`, #423):
+    /// the synthetic graph with one symbol per file, symbol edges mirroring
+    /// the file edges, in a file on disk. Run:
+    /// `cargo test --release -p atlas-graph --lib time_unused -- --ignored --nocapture`
+    /// (`ATLAS_UNUSED_FILES` sets the size, default 100,000).
+    #[test]
+    #[ignore = "timing"]
+    fn time_unused_symbols() {
+        use crate::memory::Ix;
+        let files: u32 = std::env::var("ATLAS_UNUSED_FILES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(100_000);
+        let g = crate::synth::synth_graph(files, 7);
+        let sid = |id: NodeId| id.0 ^ 0x5a5a_5a5a_0000_0001;
+        let (mut nodes, mut edges) = (Vec::new(), Vec::new());
+        for n in 0..g.structure_len() as Ix {
+            let id = g.id(n);
+            let mut r = row(id.0, g.kind(n), 0, g.name(n), NodeFlags::EMPTY);
+            r.path = RepoPath::try_from(String::from_utf8_lossy(g.path(n)).as_ref()).unwrap();
+            r.parent = g.parent(n).map(|p| g.id(p));
+            r.flags = g.flags(n);
+            r.lang = Lang::Rust;
+            if g.kind(n) == File {
+                r.subkind = Subkind::from(FileKind::Source);
+                r.file = Some(id);
+                let f = u16::from(SymbolKind::Function.value());
+                let mut s = row(sid(id), Symbol, f, "f", NodeFlags::EMPTY);
+                s.parent = Some(id);
+                s.file = Some(id);
+                s.lang = Lang::Rust;
+                nodes.push(s);
+                for i in g.out.row(n) {
+                    let dst = g.id(g.out.target[i]);
+                    edges.push(edge(sid(id), sid(dst), g.out.kind[i], g.out.confidence[i]));
+                }
+            }
+            nodes.push(r);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite");
+        let mut store = Store::create(&path).unwrap();
+        store.write(|w| w.upsert_nodes(&nodes)).unwrap();
+        store.write(|w| w.upsert_edges(&edges)).unwrap();
+        drop(store);
+        let s = Store::open_read_only(&path).unwrap();
+        println!("{} nodes, {} edges", nodes.len(), edges.len());
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let old = s.unused_symbols_reference().unwrap();
+            let a = t.elapsed();
+            let t = std::time::Instant::now();
+            let new = s.unused_symbols().unwrap();
+            println!("sql {a:?}, now {:?}, {} symbols", t.elapsed(), new.len());
+            assert_eq!(old, new);
+        }
     }
 }

@@ -9,6 +9,9 @@
 import type {
   ApiError,
   Envelope,
+  NameAnswer,
+  TextAnswer,
+  TopicAnswer,
   FileMeta,
   LensId,
   LensInfo,
@@ -134,6 +137,14 @@ export interface ApiBackend extends LinksApi, BriefingApi {
    * path; `meta.total` counts all of its files (#139).
    */
   listRankedFiles(container: NodeId, lens: LensId): Promise<NodeListFrame>;
+  /**
+   * Search (#424). Names answer on every keystroke; text and topics after a
+   * 150 ms pause. A newer request of a kind makes the older one resolve with
+   * `cancelled` set. Rejects with `noRepository` or `notFound` (not ready).
+   */
+  searchNames(query: string, limit: number): Promise<NameAnswer>;
+  searchText(query: string, limit: number): Promise<TextAnswer>;
+  searchTopic(query: string, limit: number): Promise<TopicAnswer>;
   /** The files that parsed with errors, as a node list (#136). */
   listParseProblems(): Promise<NodeListFrame>;
   /** The file's metadata and editor text (`null` for binary or huge files). */
