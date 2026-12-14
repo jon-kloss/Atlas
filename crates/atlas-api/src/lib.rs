@@ -387,6 +387,12 @@ pub trait Backend: Send + Sync {
     fn select(&self, id: NodeId) -> Result<(), ApiError>;
     /// Clears the selection.
     fn clear_selection(&self) -> Result<(), ApiError>;
+    /// The search box's preview (#466): `node` gets the hover highlight
+    /// and, when it is off screen, the camera flies to it at its present
+    /// distance (not a place in the history). `None` ends the preview. The
+    /// change arrives as `hoverChanged`. `notFound` for an id the open
+    /// repository does not have, `noRepository` when none is open.
+    fn preview_node(&self, node: Option<NodeId>) -> Result<(), ApiError>;
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError>;
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError>;
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError>;

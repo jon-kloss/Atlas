@@ -1,0 +1,471 @@
+// The search and command box (#466, SDD 10 "Search", SDD 17.1 "Top centre").
+// Ctrl+K or Cmd+K opens it from anywhere in the page. Typing part of a name
+// lists files and symbols (names on every keystroke, #424) and the commands
+// whose name matches; the empty box lists recent searches and the
+// landmarks. Moving through the list with the keys previews the row on the
+// map (the hover highlight; the camera moves only when the node is off
+// screen); Enter selects and flies there, or runs the command.
+//
+// Names and paths are repository text: inserted as text, never as HTML.
+// Answers to an older query are dropped, so a slow answer never replaces a
+// newer list.
+
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { ApiFailure } from "../api/backend";
+import { api, type NameHit } from "../api/client";
+import { useLensInfos } from "../regions/lensInfo";
+import { setSearchOpen, toggleTool, atlasStore, type AtlasStore } from "../state/store";
+import { useIndex, useMode, useRepo, useSearchOpen, useTheme } from "../state/selectors";
+import { search as text } from "../strings";
+import { allCommands, matchCommands, type Command, type CommandContext } from "./commands";
+import { buildGroups, flatRows, moveActive, rowNode, type GroupId, type Move, type Row } from "./model";
+import { classify, matchRuns } from "./query";
+import { loadRecent, pageStorage, rememberRecent, repoKey, type KeyValue } from "./recent";
+import "./search.css";
+
+/** Name hits asked for per query: the back end's cap (`MAX_NAME_HITS`). */
+export const NAME_LIMIT = 50;
+
+type Status = "idle" | "loading" | "ok" | "noRepository" | "notReady" | "failed";
+
+interface Answer {
+  /** The query this answers. */
+  query: string;
+  status: Status;
+  hits: NameHit[];
+  truncated: boolean;
+}
+
+const IDLE: Answer = { query: "", status: "idle", hits: [], truncated: false };
+
+function failureStatus(e: unknown): Status {
+  if (e instanceof ApiFailure) {
+    if (e.error.code === "noRepository") return "noRepository";
+    if (e.error.code === "notFound") return "notReady";
+  }
+  return "failed";
+}
+
+/** Is this key event the search shortcut, Ctrl+K or Cmd+K? */
+export function isSearchKey(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">): boolean {
+  return (e.key === "k" || e.key === "K") && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+}
+
+function isMac(): boolean {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform ?? "");
+}
+
+/** The name with its matched characters marked; text nodes only. */
+export function Marked({ value, matched }: { value: string; matched: readonly number[] }) {
+  return (
+    <>
+      {matchRuns(value, matched).map((run, i) =>
+        run.hit ? (
+          <mark key={i} className="search-match">
+            {run.text}
+          </mark>
+        ) : (
+          <span key={i}>{run.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+/**
+ * Ctrl+K or Cmd+K anywhere in the page opens the box and focuses its field.
+ * Capture phase, so the map's own key forwarding never sees the chord.
+ * Mounted once per webview, whether the box is shown or not.
+ */
+export function SearchKey({ store = atlasStore }: { store?: AtlasStore }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isSearchKey(e) || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSearchOpen(true, store);
+      // Already open: put the focus back in the field.
+      const field = document.querySelector<HTMLInputElement>(".search-input");
+      field?.focus();
+      field?.select();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [store]);
+  return null;
+}
+
+/**
+ * The docked layout's way in (#466): a rail button that opens the box in
+ * the rail column, with the shortcut beside its label.
+ */
+export function SearchButton({ store = atlasStore }: { store?: AtlasStore }) {
+  const open = useSearchOpen(store);
+  return (
+    <button
+      type="button"
+      className="rail-tool"
+      aria-expanded={open}
+      aria-keyshortcuts="Control+K Meta+K"
+      // A press while open must not first close the box by taking its focus.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => setSearchOpen(!open, store)}
+    >
+      <span className="rail-tool-icon">
+        <SearchIcon />
+      </span>
+      <span className="rail-tool-label">{text.regionLabel}</span>
+    </button>
+  );
+}
+
+/** What the box needs from outside; tests pass their own. */
+export interface SearchDeps {
+  store?: AtlasStore;
+  storage?: KeyValue | null;
+}
+
+export function SearchBox({ docked = false, store = atlasStore, storage }: { docked?: boolean } & SearchDeps) {
+  const open = useSearchOpen(store);
+  const repo = useRepo(store);
+  const phase = useIndex(store).phase;
+  const mode = useMode(store);
+  const theme = useTheme(store);
+  const { lenses } = useLensInfos();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const [query, setQuery] = useState("");
+  const [answer, setAnswer] = useState<Answer>(IDLE);
+  const [landmarks, setLandmarks] = useState<Answer>(IDLE);
+  const [expanded, setExpanded] = useState<ReadonlySet<GroupId>>(new Set());
+  const [active, setActive] = useState(-1);
+  // Every request gets a ticket; only the newest ticket's answer is kept.
+  const ticket = useRef(0);
+  const previewed = useRef<string | null>(null);
+
+  const keyValue = storage === undefined ? pageStorage() : storage;
+  const recentKey = repo ? repoKey(repo.name, repo.rootLabel) : null;
+  const [recent, setRecent] = useState<string[]>([]);
+  useEffect(() => {
+    setRecent(recentKey ? loadRecent(keyValue, recentKey) : []);
+  }, [recentKey, keyValue]);
+
+  const kind = classify(query);
+
+  // Names on every keystroke.
+  useEffect(() => {
+    if (!open) return;
+    const q = classify(query);
+    if (q.kind !== "names") {
+      ticket.current += 1;
+      setAnswer(IDLE);
+      return;
+    }
+    const mine = ++ticket.current;
+    setAnswer((a) => ({ ...a, query, status: "loading" }));
+    api.searchNames(q.text, NAME_LIMIT).then(
+      (got) => {
+        if (mine !== ticket.current || got.cancelled) return;
+        setAnswer({ query, status: "ok", hits: got.hits, truncated: got.truncated });
+      },
+      (e: unknown) => {
+        if (mine !== ticket.current) return;
+        if (failureStatus(e) === "failed") console.error("atlas: search failed", e);
+        setAnswer({ query, status: failureStatus(e), hits: [], truncated: false });
+      },
+    );
+  }, [query, open]);
+
+  // The landmarks for the empty box: the highest-ranked names (an empty
+  // query, atlas-graph search). Fetched when the box opens and when the
+  // index moves on.
+  useEffect(() => {
+    if (!open || repo == null) {
+      setLandmarks(IDLE);
+      return;
+    }
+    let live = true;
+    api.searchNames("", NAME_LIMIT).then(
+      (got) => {
+        if (live && !got.cancelled) setLandmarks({ query: "", status: "ok", hits: got.hits, truncated: false });
+      },
+      (e: unknown) => {
+        if (live) setLandmarks({ query: "", status: failureStatus(e), hits: [], truncated: false });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, repo, phase]);
+
+  const ctx: CommandContext = useMemo(
+    () => ({
+      mode,
+      theme,
+      lenses,
+      setMode: (m) => api.setMode(m),
+      setTheme: (t) => api.setTheme(t),
+      setLens: (l) => api.setLens(l),
+      fitAll: () => api.fitAll(),
+      openTool: (tool) => {
+        if (store.getState().local.openTool !== tool) toggleTool(tool, store);
+      },
+    }),
+    [mode, theme, lenses, store],
+  );
+  const commands: Command[] = useMemo(
+    () => (kind.kind === "names" ? matchCommands(kind.text, allCommands(ctx)) : []),
+    [kind.kind, kind.kind === "names" ? kind.text : "", ctx],
+  );
+
+  const empty = kind.kind === "empty";
+  const shown = empty ? landmarks : answer;
+  const groups = useMemo(
+    () =>
+      kind.kind === "names" || empty
+        ? buildGroups({ hits: shown.hits, truncated: shown.truncated, commands, recent, empty, expanded })
+        : [],
+    [kind.kind, empty, shown, commands, recent, expanded],
+  );
+  const rows = useMemo(() => flatRows(groups), [groups]);
+
+  // A new query starts at the top with every group folded.
+  useEffect(() => {
+    setExpanded(new Set());
+    setActive(-1);
+  }, [query]);
+  // The list changed under the active row: keep it in range.
+  useEffect(() => {
+    setActive((a) => (a >= rows.length ? rows.length - 1 : a));
+  }, [rows.length]);
+
+  const preview = useCallback((id: string | null) => {
+    if (previewed.current === id) return;
+    previewed.current = id;
+    void api.previewNode(id).catch((e: unknown) => {
+      if (failureStatus(e) === "failed") console.error("atlas: could not preview", e);
+    });
+  }, []);
+
+  const close = useCallback(() => {
+    preview(null);
+    setSearchOpen(false, store);
+  }, [preview, store]);
+
+  // Opened by the shortcut or the docked rail's button: the field takes the
+  // focus with its text selected, so typing replaces the last query.
+  useEffect(() => {
+    if (!open || document.activeElement === inputRef.current) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [open]);
+
+  const choose = useCallback(
+    (row: Row | undefined) => {
+      if (!row) return;
+      switch (row.type) {
+        case "more":
+          setExpanded((s) => new Set([...s, row.group]));
+          return;
+        case "recent":
+          setQuery(row.query);
+          inputRef.current?.focus();
+          return;
+        case "command":
+          close();
+          inputRef.current?.blur();
+          void Promise.resolve()
+            .then(() => row.command.run(ctx))
+            .catch((e: unknown) => {
+              console.error("atlas: a search command failed", e);
+            });
+          return;
+        case "node": {
+          const id = row.hit.id;
+          if (recentKey && !empty) setRecent(rememberRecent(keyValue, recentKey, query));
+          close();
+          inputRef.current?.blur();
+          void api
+            .select(id)
+            .then(() => api.flyTo({ node: id }))
+            .catch((e: unknown) => {
+              console.error("atlas: could not fly to the search result", e);
+            });
+          return;
+        }
+      }
+    },
+    [close, ctx, recentKey, empty, keyValue, query],
+  );
+
+  const moveTo = (next: number) => {
+    setActive(next);
+    const hit = rowNode(rows[next]);
+    preview(hit ? hit.id : null);
+    document.getElementById(`${listId}-row-${next}`)?.scrollIntoView?.({ block: "nearest" });
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const moves: Record<string, Move> = { ArrowDown: "next", ArrowUp: "prev", PageDown: "pageDown", PageUp: "pageUp" };
+    if (e.key in moves) {
+      e.preventDefault();
+      if (!open) setSearchOpen(true, store);
+      moveTo(moveActive(active, rows.length, moves[e.key]));
+      return;
+    }
+    if ((e.key === "Home" || e.key === "End") && e.ctrlKey) {
+      e.preventDefault();
+      moveTo(moveActive(active, rows.length, e.key === "Home" ? "first" : "last"));
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      // Enter with nothing chosen takes the first row.
+      choose(rows[active >= 0 ? active : 0]);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (open) close();
+      inputRef.current?.blur();
+    }
+  };
+
+  // Focus leaving the whole box (not a click on a row) closes the list.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const onBlur = (e: React.FocusEvent) => {
+    if (rootRef.current?.contains(e.relatedTarget as Node | null)) return;
+    if (open) close();
+  };
+
+  const status = statusLine(kind, shown.status, rows.length, repo != null);
+  const activeId = active >= 0 && active < rows.length ? `${listId}-row-${active}` : undefined;
+  let index = 0;
+
+  return (
+    <div
+      ref={rootRef}
+      className={`search${open ? " is-open" : ""}${docked ? " is-docked" : ""}`}
+      onBlur={onBlur}
+      data-testid="search"
+    >
+      <div className="search-field">
+        <SearchIcon />
+        <input
+          ref={inputRef}
+          type="text"
+          role="combobox"
+          className="search-input"
+          aria-label={text.inputLabel}
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-keyshortcuts="Control+K Meta+K"
+          aria-activedescendant={open ? activeId : undefined}
+          placeholder={text.placeholder}
+          spellCheck={false}
+          autoComplete="off"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            if (!open) setSearchOpen(true, store);
+          }}
+          onFocus={() => setSearchOpen(true, store)}
+          onKeyDown={onKeyDown}
+        />
+        {!open && (
+          <kbd className="search-shortcut" aria-hidden="true">
+            {isMac() ? text.shortcutMac : text.shortcutOther}
+          </kbd>
+        )}
+      </div>
+      {open && (
+        <div className="search-popup">
+          {empty && recent.length === 0 && <p className="search-note quiet">{text.examples}</p>}
+          {kind.kind === "later" && <p className="search-note">{text.later(kind.prefix)}</p>}
+          {kind.kind === "text" && <p className="search-note">{text.textLater}</p>}
+          <div id={listId} role="listbox" aria-label={text.listLabel} className="search-list">
+            {groups.map((g) => (
+              <div key={g.id} role="group" aria-labelledby={`${listId}-${g.id}`} className="search-group">
+                <div id={`${listId}-${g.id}`} className="search-group-title" role="presentation">
+                  {text.group[g.id]}
+                </div>
+                {g.id === "landmarks" && <div className="search-group-note quiet" role="presentation">{text.landmarksNote}</div>}
+                {g.rows.map((row) => {
+                  const i = index++;
+                  return (
+                    <div
+                      key={row.key}
+                      id={`${listId}-row-${i}`}
+                      role="option"
+                      aria-selected={i === active}
+                      className={`search-row search-row-${row.type}${i === active ? " is-active" : ""}`}
+                      // Keep the focus in the field: a click on a row is a choice, not a blur.
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => choose(row)}
+                    >
+                      <RowBody row={row} />
+                    </div>
+                  );
+                })}
+                {g.more && <div className="search-group-note quiet" role="presentation">{text.moreThanSent}</div>}
+              </div>
+            ))}
+          </div>
+          <p className="search-status quiet" aria-live="polite">
+            {status}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function statusLine(kind: ReturnType<typeof classify>, status: Status, rows: number, hasRepo: boolean): string {
+  if (kind.kind === "later" || kind.kind === "text") return "";
+  if (!hasRepo || status === "noRepository") return rows > 0 ? text.count(rows) : text.noRepository;
+  if (status === "notReady") return rows > 0 ? text.count(rows) : text.notReady;
+  if (status === "failed") return text.failed;
+  if (status === "loading" && rows === 0) return text.searching;
+  if (kind.kind === "empty") return "";
+  return rows === 0 && status === "ok" ? text.noMatches : text.count(rows);
+}
+
+function RowBody({ row }: { row: Row }): ReactNode {
+  switch (row.type) {
+    case "node": {
+      const h = row.hit;
+      const isFile = h.kind === "file";
+      return (
+        <>
+          <span className="search-kind quiet">{isFile ? text.kindFile : text.kindSymbol}</span>
+          <span className="search-name">
+            <Marked value={h.text} matched={h.matched} />
+          </span>
+          {h.path != null && h.field !== "path" && <span className="search-path quiet">{h.path}</span>}
+        </>
+      );
+    }
+    case "recent":
+      return (
+        <>
+          <span className="search-kind quiet">{text.recentRow}</span>
+          <span className="search-name">{row.query}</span>
+        </>
+      );
+    case "command":
+      return <span className="search-name">{row.command.name}</span>;
+    case "more":
+      return <span className="search-name quiet">{text.showAll(row.hidden)}</span>;
+  }
+}
+
+function SearchIcon() {
+  return (
+    <svg className="search-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M11 11l3.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}

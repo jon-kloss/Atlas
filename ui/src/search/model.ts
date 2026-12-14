@@ -1,0 +1,133 @@
+// The search box's list as data: groups, their rows, the "show all" row, and
+// moving through them with the keys. Pure, so Node can test it.
+
+import type { NameHit } from "../api/bindings.ts";
+import type { Command } from "./commands.ts";
+
+/** Rows shown per group before "show all" (plan default; the SDD sets none). */
+export const ROWS_PER_GROUP = 8;
+/** Landmarks the empty box lists (SDD 10: "the ten highest-reach buildings"). */
+export const LANDMARKS = 10;
+
+export type GroupId = "recent" | "landmarks" | "files" | "symbols" | "commands";
+
+export type Row =
+  | { type: "node"; key: string; hit: NameHit }
+  | { type: "recent"; key: string; query: string }
+  | { type: "command"; key: string; command: Command }
+  | { type: "more"; key: string; group: GroupId; hidden: number };
+
+export interface Group {
+  id: GroupId;
+  rows: Row[];
+  /** Matches the back end counted for the group beyond those sent, if known. */
+  more: boolean;
+}
+
+export interface ListInput {
+  /** Name hits, in the back end's order (files and symbols mixed). */
+  hits: readonly NameHit[];
+  /** The answer had more hits than it sent. */
+  truncated: boolean;
+  commands: readonly Command[];
+  recent: readonly string[];
+  /** The empty box: hits are the landmarks, recent searches come first. */
+  empty: boolean;
+  /** Groups the user opened with "show all". */
+  expanded: ReadonlySet<GroupId>;
+}
+
+function capped(id: GroupId, rows: Row[], expanded: ReadonlySet<GroupId>, more: boolean): Group | null {
+  if (rows.length === 0) return null;
+  if (expanded.has(id) || rows.length <= ROWS_PER_GROUP) return { id, rows, more };
+  const shown = rows.slice(0, ROWS_PER_GROUP);
+  shown.push({ type: "more", key: `more-${id}`, group: id, hidden: rows.length - ROWS_PER_GROUP });
+  return { id, rows: shown, more };
+}
+
+const nodeRow = (hit: NameHit): Row => ({ type: "node", key: `node-${hit.id}`, hit });
+
+export function buildGroups(input: ListInput): Group[] {
+  const { expanded } = input;
+  const groups: (Group | null)[] = [];
+  if (input.empty) {
+    const recent = input.recent.map((query, i): Row => ({ type: "recent", key: `recent-${i}`, query }));
+    groups.push(capped("recent", recent, expanded, false));
+    const landmarks = input.hits.filter((h) => h.kind === "file").slice(0, LANDMARKS).map(nodeRow);
+    // Ten is fewer than eight plus "show all" only by two: list them all.
+    groups.push(landmarks.length > 0 ? { id: "landmarks", rows: landmarks, more: false } : null);
+    return groups.filter((g): g is Group => g !== null);
+  }
+  const files = input.hits.filter((h) => h.kind === "file").map(nodeRow);
+  const symbols = input.hits.filter((h) => h.kind !== "file").map(nodeRow);
+  groups.push(capped("files", files, expanded, input.truncated));
+  groups.push(capped("symbols", symbols, expanded, input.truncated));
+  const commands = input.commands.map((command): Row => ({ type: "command", key: `cmd-${command.id}`, command }));
+  groups.push(capped("commands", commands, expanded, false));
+  return groups.filter((g): g is Group => g !== null);
+}
+
+/** Every row in display order: what the arrow keys move through. */
+export function flatRows(groups: readonly Group[]): Row[] {
+  return groups.flatMap((g) => g.rows);
+}
+
+export type Move = "next" | "prev" | "first" | "last" | "pageDown" | "pageUp";
+
+/**
+ * The active row after `move` from `current` in a list of `count` rows;
+ * -1 when the list is empty. Up from the first row and down from the last
+ * wrap round.
+ */
+export function moveActive(current: number, count: number, move: Move): number {
+  if (count <= 0) return -1;
+  const from = current < 0 || current >= count ? -1 : current;
+  switch (move) {
+    case "next":
+      return from + 1 >= count ? 0 : from + 1;
+    case "prev":
+      return from <= 0 ? count - 1 : from - 1;
+    case "first":
+      return 0;
+    case "last":
+      return count - 1;
+    case "pageDown":
+      return Math.min(count - 1, Math.max(0, from) + ROWS_PER_GROUP);
+    case "pageUp":
+      return Math.max(0, from - ROWS_PER_GROUP);
+  }
+}
+
+/** The node a row stands for, if any: what the map previews. */
+export function rowNode(row: Row | undefined): NameHit | null {
+  return row?.type === "node" ? row.hit : null;
+}
+
+/**
+ * The closed box's width and the open box's, CSS pixels. The same, so the
+ * field does not jump sideways when it opens.
+ */
+export const BOX_WIDTH = { closed: 520, open: 520, min: 200 } as const;
+
+/**
+ * Where the overlay box goes (SDD 17.1, top centre): centred in the window
+ * when it fits between the identity bar's right edge and the inspector's
+ * left edge (each with `gap`), otherwise as near the centre as that span
+ * allows, narrowed to it but never under `BOX_WIDTH.min`. `left` and
+ * `width` in CSS pixels.
+ */
+export function searchPlace(
+  windowWidth: number,
+  identityRight: number,
+  inspectorWidth: number,
+  gap: number,
+  open: boolean,
+): { left: number; width: number } {
+  const from = identityRight + gap;
+  const to = windowWidth - inspectorWidth - gap;
+  const wanted = open ? BOX_WIDTH.open : BOX_WIDTH.closed;
+  const width = Math.max(BOX_WIDTH.min, Math.min(wanted, to - from));
+  const centred = windowWidth / 2 - width / 2;
+  const left = Math.max(from, Math.min(centred, to - width));
+  return { left: Math.round(left), width: Math.round(width) };
+}

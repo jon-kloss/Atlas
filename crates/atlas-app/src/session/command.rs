@@ -34,6 +34,9 @@ pub enum SessionCommand {
     RebuildIndex,
     /// Light a set of nodes on the map, or nothing (#348).
     SetHighlight(Option<super::HighlightAsk>),
+    /// A search preview (#466): the node gets the hover highlight and is
+    /// brought on screen if it is off it; `None` ends the preview.
+    Preview(Option<NodeId>),
     /// Navigation (#129): applied with the camera on the main thread.
     Nav(crate::nav::NavCommand),
     /// The code panel has, or no longer has, unsaved edits in a file (#144).

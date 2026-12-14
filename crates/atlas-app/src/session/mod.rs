@@ -570,6 +570,27 @@ impl Session {
                 self.select(Some(node), nav)
             }
             SessionCommand::ClearSelection => self.select(None, nav),
+            SessionCommand::Preview(id) => {
+                let node = match id {
+                    Some(id) => {
+                        let node = self.lookup.node(&id)?;
+                        // Off screen: fly to it. A node with no plot (not
+                        // laid out yet) is still lit when it appears.
+                        if let Some(ctx) = nav {
+                            match self.run_nav(&crate::nav::NavCommand::Reveal(id), ctx) {
+                                Ok(()) => {}
+                                Err(e) if e.code == ErrorCode::NotFound => {}
+                                Err(e) => return Err(e),
+                            }
+                        }
+                        Some(node)
+                    }
+                    None => None,
+                };
+                // The preview replaces a hover the pointer had held back.
+                self.hover_held = None;
+                self.state.set_hover(node)
+            }
             SessionCommand::Nav(command) => {
                 let Some(ctx) = nav else {
                     return Err(ApiError::new(ErrorCode::Busy, "the map is not ready"));

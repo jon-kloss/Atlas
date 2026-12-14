@@ -78,6 +78,17 @@ function entries(nodes: NodeRef[]): Entry[] {
   return out;
 }
 
+/**
+ * The symbol a search hit names, and its file (#466: the search box selects,
+ * flies to and previews symbols). Undefined for any other id.
+ */
+export function searchSymbolOf(nodes: NodeRef[], id: string): { symbol: NodeRef; file: NodeRef } | undefined {
+  const e = entries(nodes).find((x) => x.kind === "symbol" && x.id === id);
+  const file = e && nodes.find((n) => n.id === e.file);
+  if (!e || !file) return undefined;
+  return { symbol: { id: e.id, kind: "symbol", name: e.qualified, path: e.path }, file };
+}
+
 /** As Rust: `noRepository` with none open, `notFound` until the first index is ready. */
 const notReady = (hasRepo: boolean, indexReady: boolean) =>
   !hasRepo

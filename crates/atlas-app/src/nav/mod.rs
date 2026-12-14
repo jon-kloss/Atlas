@@ -54,6 +54,11 @@ pub enum NavCommand {
     PanTo([f64; 2]),
     HistoryBack,
     HistoryForward,
+    /// Brings a node on screen for a search preview (#466): when its
+    /// centre is outside the visible map, the camera flies there at its
+    /// distance, heading and tilt; when it is on screen, nothing moves. Not
+    /// a place in the history.
+    Reveal(NodeId),
 }
 
 /// What the main thread lends navigation for one call.
@@ -455,6 +460,18 @@ impl Navigator {
                 let mut pose = Pose::of(ctx.camera);
                 pose.heading = *heading;
                 self.fly(ctx, pose, nav, selection);
+            }
+            NavCommand::Reveal(node) => {
+                let (slot, _) = self.slot_of(node, lookup)?;
+                let world = self.world.as_ref().ok_or_else(no_repository)?;
+                if let Some(r) = world.rect(slot) {
+                    let (min, max) = world_rect(r);
+                    let mut moved = *ctx.camera;
+                    if crate::session::focus::keep_in_view(&mut moved, ctx.view, (min + max) * 0.5)
+                    {
+                        self.fly(ctx, Pose::of(&moved), Purpose::History, selection);
+                    }
+                }
             }
             NavCommand::PanTo([x, y]) => {
                 let centre = DVec2::new(*x, *y);

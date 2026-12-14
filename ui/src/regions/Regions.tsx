@@ -1,7 +1,7 @@
 // The five regions of the window layout (SDD 17.1) as empty containers.
 // Each is one painted panel that takes its own pointer events and renders
-// its children; later stories fill them. Search and Ask are not here: they
-// belong to M2 and M4 (an absent region, not an empty box).
+// its children; later stories fill them. Search arrived with #466; Ask
+// belongs to M4 (an absent region, not an empty box).
 
 import type { ReactNode } from "react";
 import { IdentityContent } from "./identity/IdentityContent";
@@ -36,6 +36,22 @@ export function ToolRail({ children, panel }: Slot & { panel?: ReactNode }) {
         </section>
       )}
     </>
+  );
+}
+
+/** Top centre: the search and command box (#466). Wider while its list is open. */
+export function SearchRegion({ children, open, place }: Slot & { open: boolean; place?: { left: number; width: number } }) {
+  return (
+    <div
+      className={`region region-search${open ? " is-open" : ""}`}
+      style={place}
+      data-region="search"
+      data-panel
+      role="search"
+      aria-label="Search"
+    >
+      {children}
+    </div>
   );
 }
 

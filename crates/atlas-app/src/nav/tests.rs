@@ -790,3 +790,77 @@ fn the_tilt_curve_is_kept_until_the_city_or_view_changes() {
     rig.nav.clear();
     assert_eq!(rig.nav.tilt_curve(&rig.camera, VIEW), None);
 }
+
+#[test]
+fn reveal_moves_only_for_a_node_off_screen_and_records_no_place() {
+    let mut rig = Rig::new();
+    rig.go(fly_to(120, None));
+    let back = rig.nav.history().back_len();
+    // On screen: nothing moves.
+    let here = rig.camera;
+    rig.cmd(NavCommand::Reveal(id(120))).unwrap();
+    assert!(!rig.nav.flying());
+    assert_eq!(rig.camera, here);
+    // A symbol is revealed by its file, which is on screen.
+    rig.cmd(NavCommand::Reveal(id(9000))).unwrap();
+    assert!(!rig.nav.flying());
+    // Off screen: a flight that keeps the distance, heading and tilt and
+    // ends with the plot's centre in view.
+    let far = 210;
+    let (min, max) = {
+        let world = rig.nav.world().unwrap();
+        let slot = world.find(atlas_core::NodeId(far)).unwrap();
+        world_rect(world.rect(slot).unwrap())
+    };
+    let centre = (min + max) * 0.5;
+    assert!(
+        !crate::session::focus::in_view(&rig.camera, VIEW, centre),
+        "the test needs a plot off screen"
+    );
+    rig.go(NavCommand::Reveal(id(far)));
+    assert!(crate::session::focus::in_view(&rig.camera, VIEW, centre));
+    assert_eq!(rig.camera.distance, here.distance);
+    assert_eq!(rig.camera.heading, here.heading);
+    assert_eq!(rig.camera.tilt, here.tilt);
+    // A preview is not a place: Back still returns to where the last
+    // navigation started.
+    assert_eq!(rig.nav.history().back_len(), back);
+    assert_eq!(
+        rig.cmd(NavCommand::Reveal(id(20_000))).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+}
+
+#[test]
+fn a_preview_lights_the_hover_and_none_ends_it() {
+    let (mut s, h, hub, log) = session();
+    let mut main = Main::new();
+    main.call(&mut s, &h, SessionCommand::Nav(fly_to(120, None)))
+        .unwrap();
+    main.call(&mut s, &h, SessionCommand::Preview(Some(id(150))))
+        .unwrap();
+    assert_eq!(
+        s.state().snapshot().hover.as_ref().map(|n| n.id.clone()),
+        Some(id(150))
+    );
+    main.call(&mut s, &h, SessionCommand::Preview(None))
+        .unwrap();
+    assert_eq!(s.state().snapshot().hover, None);
+    let err = main
+        .call(&mut s, &h, SessionCommand::Preview(Some(id(20_000))))
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+    hub.flush();
+    let hovers: Vec<Option<NodeId>> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match &e.event {
+            ApiEvent::HoverChanged { hover } => Some(hover.as_ref().map(|n| n.id.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hovers, vec![Some(id(150)), None]);
+    // A preview is not a place in the history.
+    assert_eq!(s.nav_mut().history().back_len(), 1);
+}

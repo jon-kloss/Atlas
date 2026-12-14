@@ -181,6 +181,11 @@ export const commands = {
 	 * this one (`cancelled`).
 	 */
 	searchTopic: (query: string, limit: number, options?: InvokeOptions) => typedError<TopicAnswer, ApiError>(__TAURI_INVOKE("search_topic", { query, limit }, options)),
+	/**
+	 * The search box's preview (#466): lights `node` with the hover highlight
+	 * and brings it on screen; `None` ends it.
+	 */
+	previewNode: (node: NodeId | null, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("preview_node", { node }, options)),
 };
 
 /** Built-in Tauri events */

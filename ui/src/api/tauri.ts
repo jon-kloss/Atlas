@@ -49,6 +49,9 @@ export function createTauriBackend(): ApiBackend {
     async clearSelection() {
       unwrap(await commands.clearSelection());
     },
+    async previewNode(node) {
+      unwrap(await commands.previewNode(node));
+    },
     async setLens(lens) {
       unwrap(await commands.setLens(lens));
     },
