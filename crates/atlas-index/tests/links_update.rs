@@ -420,6 +420,30 @@ fn a_parse_error_alone_keeps_the_resolver_state() {
         assert!(!flagged(&s, path), "{path}: the flag is cleared");
         kept_alone(&s, id, path);
     }
+    // A flag links read (`GENERATED`, one of `UNPARSED`: the parse no
+    // longer reads the file) still patches the state and re-resolves the
+    // files with an edge into it, both ways.
+    for (body, generated) in [
+        (format!("// @generated\n{util_rs}"), true),
+        (util_rs, false),
+    ] {
+        put(&r.root, "src/util.rs", &body);
+        step(&mut s, &r, changed(&["src/util.rs"]), "generated");
+        let g = s
+            .with_store(|st| {
+                st.node_by_path(&rp("src/util.rs"), NodeKind::File)
+                    .unwrap()
+                    .unwrap()
+                    .flags
+                    .contains(atlas_core::NodeFlags::GENERATED)
+            })
+            .unwrap();
+        assert_eq!(g, generated, "the flag follows the header");
+        let st = s.last_link_stats();
+        assert!(!st.full, "{st:?}");
+        assert!(st.rebuilt || st.patched == 1, "{st:?}");
+        assert!(st.referrers >= 3, "{st:?}");
+    }
 }
 
 #[test]

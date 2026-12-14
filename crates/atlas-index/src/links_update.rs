@@ -1401,7 +1401,7 @@ impl LinkState {
         match &mut self.kept {
             None => {
                 let repo = repo_of(&self.files, &self.held, &self.units)?;
-                let kept = Kept::build(&repo, &registry);
+                let kept = self.pool.install(|| Kept::build(&repo, &registry));
                 self.kept_sum = kept.table_bytes();
                 self.kept = Some(kept);
                 stats.rebuilt = true;
@@ -1455,7 +1455,9 @@ impl LinkState {
                     .filter(|&&i| !is_added[i])
                     .map(|&i| i as FileIdx)
                     .collect();
-                let up = kept.patch_files(&registry, &old, &new, &map, &changed);
+                let up = self
+                    .pool
+                    .install(|| kept.patch_files(&registry, &old, &new, &map, &changed));
                 self.kept_sum = kept.table_bytes();
                 stats.patched = (changed.len() + rs.added.len() + rs.removed.len()) as u64;
                 stats.states_rebuilt = up.rebuilt;
@@ -1471,7 +1473,9 @@ impl LinkState {
                 }
                 let old = repo_of(&self.files, &old_held, &self.units)?;
                 let new = repo_of(&self.files, &self.held, &self.units)?;
-                let up = kept.patch(&registry, &old, &new, &changed);
+                let up = self
+                    .pool
+                    .install(|| kept.patch(&registry, &old, &new, &changed));
                 self.kept_sum = kept.table_bytes();
                 stats.patched = changed.len() as u64;
                 stats.states_rebuilt = up.rebuilt;
@@ -1502,7 +1506,7 @@ impl LinkState {
         let registry = self.registry();
         let repo = repo_of(&self.files, &self.held, &self.units)?;
         let fresh = if self.check && !stats.rebuilt {
-            let fresh = Kept::build(&repo, &registry);
+            let fresh = self.pool.install(|| Kept::build(&repo, &registry));
             if !kept.same(&fresh) {
                 return Err(AtlasError::Invalid(
                     "link state check: the kept resolver state differs from a fresh build".into(),

@@ -941,7 +941,8 @@ fn run(
     for r in (opts.resolvers)(manifests) {
         registry.register(r);
     }
-    let prepared: PreparedSet<'_> = registry.prepare(&repo);
+    // On the stage's pool: the Python types are built in parallel there.
+    let prepared: PreparedSet<'_> = pool.install(|| registry.prepare(&repo));
     let scip = match &opts.scip {
         Some(path) => Some(plan_scip(path, &pool, &root, &files, &held)?),
         None => None,
