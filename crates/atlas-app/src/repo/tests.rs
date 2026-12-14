@@ -185,6 +185,7 @@ pub(super) struct Main {
     changes: Vec<LiveChange>,
     nodes_updates: usize,
     lenses: Vec<Vec<atlas_api::LensInfo>>,
+    highlights: Vec<Option<crate::session::HighlightShown>>,
 }
 
 fn open(root: &Path, cache: &Path, pipeline: Arc<dyn Pipeline>) -> Main {
@@ -221,6 +222,7 @@ fn open_live(
         changes: Vec::new(),
         nodes_updates: 0,
         lenses: Vec::new(),
+        highlights: Vec::new(),
     }
 }
 
@@ -255,6 +257,7 @@ impl Main {
                 RepoUpdate::Changed(c) => self.changes.push(c),
                 RepoUpdate::Nodes(_) => self.nodes_updates += 1,
                 RepoUpdate::Lenses(l) => self.lenses.push(l),
+                RepoUpdate::Highlight(h) => self.highlights.push(h),
             }
         }
     }
@@ -1122,4 +1125,69 @@ fn the_lens_list_is_the_same_for_the_same_graph() {
     let mut second = open(&root, &cache, Fake::new(10, 0));
     second.until(LIMIT, |m| !m.ready.is_empty() && !m.lenses.is_empty());
     assert_eq!(&a, second.lenses.last().unwrap());
+}
+
+fn ask(label: &str, nodes: Vec<NodeId>) -> Option<crate::session::HighlightAsk> {
+    Some(crate::session::HighlightAsk {
+        label: label.into(),
+        nodes: nodes.into(),
+    })
+}
+
+/// A highlight set (#348): files are lit and counted, unknown ids are
+/// counted as not on the map, the set survives a file going away, and a
+/// clear publishes `None`.
+#[test]
+fn a_highlight_lights_files_and_follows_changes() {
+    let (_tmp, _root, _cache, mut m, ctl) = open_with_live(9);
+    let lit: Vec<NodeId> = [0, 3, 6, 4]
+        .iter()
+        .map(|&i| row(&fake_path(i)).id)
+        .collect();
+    let mut nodes = lit.clone();
+    nodes.push(NodeId(42));
+    nodes.push(lit[0]);
+    let batches = m.batches;
+    m.repo.session.set_highlight(ask("Search: f", nodes));
+    m.until(LIMIT, |m| m.highlights.iter().any(Option::is_some));
+    assert!(m.batches > batches, "the scene blends to the lit lens");
+    let h = m.highlights.last().unwrap().clone().unwrap();
+    assert_eq!(h.info.label, "Search: f");
+    assert_eq!((h.info.lit, h.info.not_on_map), (4, 1));
+    // f0, f3, f6 are in src/m0 and f4 in src/m1.
+    assert_eq!(
+        h.info.districts as usize,
+        h.counts.districts.iter().filter(|&&n| n > 0).count()
+    );
+    assert_eq!(h.counts.lit, 4);
+    assert_eq!(h.marks.rows.len(), 4);
+    assert_eq!(h.marks.meta.generation, h.info.generation);
+
+    // A lit file goes: the set follows, one fewer lit.
+    let gone = lit[1];
+    let c = ctl.clone();
+    let seen = m.highlights.len();
+    on_watcher(
+        &mut m,
+        move || {
+            c.batch(
+                1,
+                Duration::ZERO,
+                |w| w.delete_nodes(&[gone]),
+                GraphChange {
+                    removed: vec![gone],
+                    ..GraphChange::default()
+                },
+            );
+        },
+        move |m| m.highlights.len() > seen,
+    );
+    let after = m.highlights.last().unwrap().clone().unwrap();
+    assert_eq!(after.info.lit, 3);
+    assert!(after.info.generation > h.info.generation);
+
+    m.repo.session.set_highlight(None);
+    let seen = m.highlights.len();
+    m.until(LIMIT, |m| m.highlights.len() > seen);
+    assert_eq!(m.highlights.last(), Some(&None));
 }

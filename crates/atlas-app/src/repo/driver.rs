@@ -40,6 +40,8 @@ pub(super) enum Msg {
     Rebuild,
     Lens(atlas_api::LensId),
     Theme(atlas_api::Theme),
+    /// Light a set of nodes, or nothing (#348).
+    Highlight(Option<crate::session::HighlightAsk>),
     Stop,
     /// An event of run `id`.
     Event(u64, IndexEvent),
@@ -152,6 +154,8 @@ struct State {
     /// Times the rules for change could not follow a change and the city
     /// was placed again from the lock (never silent: logged and published).
     replaced: u32,
+    /// The highlight set asked for and last published (#348).
+    highlight: super::highlight::HighlightState,
 }
 
 impl Driver {
@@ -188,6 +192,7 @@ impl Driver {
             last_floors: None,
             lock_due: false,
             replaced: 0,
+            highlight: super::highlight::HighlightState::default(),
             d: self,
         };
         s.main();
@@ -218,6 +223,56 @@ impl State {
         for b in batches {
             self.emit(RepoUpdate::Scene(b));
         }
+    }
+
+    /// Resolves the highlight request again when it or the scene's input
+    /// changed, hands the files to the scene, and publishes what is lit
+    /// when the scene's mask changed (#348). Before an index is shown the
+    /// request waits.
+    fn refresh_highlight(&mut self) {
+        let Some(s) = &self.shown else {
+            return;
+        };
+        let key = (self.highlight.asked, self.input_version);
+        if self.highlight.resolved_for != Some(key) {
+            self.highlight.resolved_for = Some(key);
+            let set = self.highlight.ask.as_ref().map(|a| {
+                let (files, missed) = super::highlight::resolve(&s.graph, &a.nodes);
+                self.highlight.not_on_map = missed;
+                atlas_scene::HighlightSet::nodes(files)
+            });
+            if set.as_ref() != self.scene.highlight() {
+                self.scene(SceneMsg::Highlight(set));
+            }
+        }
+        let lit = self.scene.lit().cloned();
+        let asked = self.highlight.asked;
+        let same = self.highlight.published.as_ref().is_some_and(|(a, l)| {
+            *a == asked
+                && match (l, &lit) {
+                    (None, None) => true,
+                    (Some(x), Some(y)) => Arc::ptr_eq(x, y) || x == y,
+                    _ => false,
+                }
+        });
+        if same {
+            return;
+        }
+        self.highlight.published = Some((asked, lit.clone()));
+        let shown = match (&self.highlight.ask, &lit, self.scene.source()) {
+            (Some(ask), Some(lit), Some(src)) => {
+                self.highlight.generation = self.highlight.generation.wrapping_add(1);
+                Some(super::highlight::shown(
+                    ask,
+                    self.highlight.not_on_map,
+                    &src.city,
+                    lit,
+                    self.highlight.generation,
+                ))
+            }
+            _ => None,
+        };
+        self.emit(RepoUpdate::Highlight(shown));
     }
 
     fn flush(&mut self) {
@@ -284,6 +339,7 @@ impl State {
                 }
             }
             self.live_run();
+            self.refresh_highlight();
             if self
                 .scene
                 .next_deadline()
@@ -359,6 +415,10 @@ impl State {
             Msg::Rebuild => self.rebuild(),
             Msg::Lens(l) => self.set_lens(l),
             Msg::Theme(t) => self.set_theme(t),
+            Msg::Highlight(ask) => {
+                self.highlight.ask = ask;
+                self.highlight.asked += 1;
+            }
             Msg::Event(id, e) => self.event(id, &e),
             Msg::Done(id, store, r) => self.done(id, *store, r),
             Msg::Live(epoch, e) => self.live_event(epoch, e),

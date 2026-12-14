@@ -45,6 +45,7 @@ mod fade;
 pub mod floors;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod from_graph;
+mod highlight;
 pub mod ids;
 mod input;
 pub mod labels;
@@ -71,6 +72,7 @@ pub use diff::{
 };
 pub use fade::{Fade, Held};
 pub use floors::{FloorError, FloorTable, SymbolIn, TableDiff};
+pub use highlight::{CountedLabels, HighlightCounts, HighlightSet};
 pub use ids::BuildingIds;
 pub use input::{
     BuildingFlags, FileIn, SHAPE_COUNT, SYNTHETIC_MIX, SceneInput, Shape, synthetic_input,
@@ -82,8 +84,9 @@ pub use labels::{
     Labeler, PlacedLabel, Slot as LabelSlot, SyntheticLabels, TextMeasure, floors_from_strip,
 };
 pub use lens::{
-    ChunkLens, ColourSource, Legend, LegendScale, LensError, LensId, LensPlan, LensSet, LensValues,
-    Reuse, ThemeRamps, TopLens, build_lens_set, height_for, legend, p99, rebuild_lens_set,
+    ChunkLens, ColourSource, DIM_SATURATION, DIM_TOWARD_GROUND, Legend, LegendScale, LensError,
+    LensId, LensPlan, LensSet, LensValues, Reuse, ThemeRamps, TopLens, build_lens_set, dim_colour,
+    height_for, legend, p99, rebuild_lens_set, rebuild_lens_set_lit,
 };
 pub use paged::Paged;
 pub use pick::{PickKind, PickNodes};
