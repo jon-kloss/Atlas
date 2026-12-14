@@ -41,6 +41,13 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "list_parse_problems",
     "list_ranked_files",
     "list_symbols",
+    "get_connections",
+    "get_edge_sites",
+    "get_blast_radius",
+    "get_paths_between",
+    "list_cycles",
+    "list_unused",
+    "list_hubs",
     "read_file",
     "open_file",
     "save_file",
@@ -55,6 +62,13 @@ pub const BINARY_COMMANDS: &[&str] = &[
     "list_parse_problems",
     "list_ranked_files",
     "list_symbols",
+    "get_connections",
+    "get_edge_sites",
+    "get_blast_radius",
+    "get_paths_between",
+    "list_cycles",
+    "list_unused",
+    "list_hubs",
     "read_file",
     "open_file",
     "save_file",
@@ -179,6 +193,14 @@ pub trait NodePaths: Send + Sync {
         &self,
         _file: atlas_core::NodeId,
     ) -> Result<Vec<atlas_api::overview::SymbolRow>, ApiError> {
+        Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
+    }
+    /// A connection or tool query (#423); `notFound` until an index is
+    /// ready.
+    fn link_query(
+        &self,
+        _query: &crate::repo::queries::Query,
+    ) -> Result<crate::repo::queries::Answer, ApiError> {
         Err(ApiError::new(ErrorCode::NotFound, "the index is not ready"))
     }
 }
@@ -442,6 +464,13 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         list_parse_problems,
         list_ranked_files,
         list_symbols,
+        super::links::get_connections,
+        super::links::get_edge_sites,
+        super::links::get_blast_radius,
+        super::links::get_paths_between,
+        super::links::list_cycles,
+        super::links::list_unused,
+        super::links::list_hubs,
         super::files::read_file,
         super::files::open_file,
         super::files::save_file,
@@ -459,6 +488,13 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         list_parse_problems,
         list_ranked_files,
         list_symbols,
+        super::links::get_connections,
+        super::links::get_edge_sites,
+        super::links::get_blast_radius,
+        super::links::get_paths_between,
+        super::links::list_cycles,
+        super::links::list_unused,
+        super::links::list_hubs,
         super::files::read_file,
         super::files::open_file,
         super::files::save_file,

@@ -9,6 +9,10 @@ import {
   decodeBytes,
   decodeFile,
   decodeFrame,
+  decodeLinks,
+  encodeLinks,
+  LINK_ROW_LEN,
+  type LinkRow,
   decodeNodeList,
   decodeRects,
   encodeRects,
@@ -18,16 +22,16 @@ import {
   encodeNodeList,
   type NodeRow,
 } from "./frame.ts";
-import type { FileMeta, SpansMeta } from "./bindings.ts";
+import type { FileMeta, LinksMeta, SpansMeta } from "./bindings.ts";
 
 interface Case {
   name: string;
-  kind: "bytes" | "nodeList" | "spans" | "file" | "rects";
+  kind: "bytes" | "nodeList" | "spans" | "file" | "rects" | "links";
   meta: { mediaType?: string; total?: number; valueUnit?: string; count?: number; skipped?: string | null; classNames?: string[] } | FileMeta;
   text?: string;
   hex: string;
   payloadHex?: string;
-  rows?: NodeRow[] | number[][];
+  rows?: NodeRow[] | number[][] | LinkRow[];
 }
 const fixture = JSON.parse(readFileSync(new URL("./frame.fixture.json", import.meta.url), "utf8")) as {
   cases: Case[];
@@ -60,6 +64,11 @@ for (const c of fixture.cases) {
       assert.deepEqual(Array.from(r.value.h), rows.map((x) => x[3]));
       assert.deepEqual(Array.from(r.value.category), rows.map((x) => x[4]));
       assert.deepEqual(Array.from(r.value.kind), rows.map((x) => x[5]));
+    } else if (c.kind === "links") {
+      const r = decodeLinks(bytes);
+      assert.ok(r.ok);
+      assert.deepEqual(r.value.meta, c.meta);
+      assert.deepEqual(r.value.rows, c.rows as LinkRow[]);
     } else if (c.kind === "spans") {
       const r = decodeSpans(bytes);
       assert.ok(r.ok);
@@ -80,7 +89,9 @@ for (const c of fixture.cases) {
   // JavaScript as `31`): decoding is what matters there.
   // Rust writes the bounds as `0.0`, JavaScript as `0`: a rects frame is compared
   // after decoding too.
-  if (c.kind === "file" || c.kind === "rects") continue;
+  // A links frame's metadata is written in struct order by Rust and in key
+  // order in the fixture: it is compared after decoding too.
+  if (c.kind === "file" || c.kind === "rects" || c.kind === "links") continue;
   test(`encodes: ${c.name}`, () => {
     const rows = c.rows as number[][];
     const out =
@@ -227,4 +238,43 @@ test("bad rects frames return an error value and never throw", () => {
   assert.equal(decodeRects(encodeFrame(FrameKind.rects, meta, new Uint8Array(20))).ok, false); // count vs payload
   assert.equal(decodeRects(encodeFrame(FrameKind.rects, { ...meta, bounds: [0, 0, 1] }, new Uint8Array(40))).ok, false);
   assert.equal(decodeRects(encodeFrame(FrameKind.rects, { ...meta, bounds: [0, 0, 1, null] }, new Uint8Array(40))).ok, false);
+});
+
+test("links frames round trip through the encoder", () => {
+  for (const c of fixture.cases.filter((x) => x.kind === "links")) {
+    const out = encodeLinks(c.meta as unknown as LinksMeta, c.rows as LinkRow[]);
+    const r = decodeLinks(out);
+    assert.ok(r.ok);
+    assert.deepEqual(r.value.meta, c.meta);
+    assert.deepEqual(r.value.rows, c.rows);
+    // Same payload bytes as Rust's.
+    const rust = decodeFrame(unhex(c.hex));
+    const ours = decodeFrame(out);
+    assert.ok(rust.ok && ours.ok);
+    assert.equal(hex(ours.value.payload), hex(rust.value.payload));
+  }
+});
+
+test("bad links payloads return an error value", () => {
+  const c = fixture.cases.find((x) => x.kind === "links" && (x.rows as LinkRow[]).length > 0)!;
+  const meta = c.meta as unknown as LinksMeta;
+  const good = decodeFrame(encodeLinks(meta, c.rows as LinkRow[]));
+  assert.ok(good.ok);
+  const payload = good.value.payload.slice();
+  const rebuild = (p: Uint8Array) => encodeFrame(FrameKind.links, meta, p);
+  for (let cut = 0; cut < payload.length; cut++) assert.equal(decodeLinks(rebuild(payload.subarray(0, cut))).ok, false, `${cut}`);
+  for (const [byte, value] of [[8, 200], [9, 3], [10, 14], [11, 5], [13, 3]]) {
+    const p = payload.slice();
+    p[4 + byte] = value;
+    assert.equal(decodeLinks(rebuild(p)).ok, false, `${byte}`);
+  }
+  assert.equal(decodeLinks(rebuild(Uint8Array.of(...payload, 0))).ok, false);
+  assert.equal(decodeLinks(encodeFrame(FrameKind.links, { total: 0 }, payload)).ok, false);
+  assert.equal(decodeLinks(unhex(fixture.cases[3].hex)).ok, false); // a node list
+  assert.equal(LINK_ROW_LEN, 28);
+  const row = (c.rows as LinkRow[])[0];
+  assert.throws(() => encodeLinks(meta, [{ ...row, id: "xyz" }]), RangeError);
+  assert.throws(() => encodeLinks(meta, [{ ...row, edgeKind: "nope" as LinkRow["edgeKind"] }]), RangeError);
+  assert.throws(() => encodeLinks(meta, [{ ...row, depth: 256 }]), RangeError);
+  assert.throws(() => encodeLinks(meta, [{ ...row, count: -1 }]), RangeError);
 });

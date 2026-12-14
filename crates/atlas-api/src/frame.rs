@@ -39,6 +39,11 @@
 //! offsets: UTF-16 code units from the start of the text the editor holds.
 //! Rows are sorted and do not overlap. `class` indexes
 //! [`SpansMeta::class_names`].
+//!
+//! # `Links` payload
+//!
+//! Rows of [`LINK_ROW_LEN`] bytes with a name and a path each, described by
+//! [`crate::links::LinksMeta`]; the layout is in [`crate::links`] (#423).
 
 use std::fmt;
 
@@ -57,6 +62,8 @@ pub const ROW_LEN: usize = 16;
 pub const SPAN_LEN: usize = 12;
 /// Bytes per `Rects` row.
 pub const RECT_LEN: usize = 20;
+/// Bytes per `Links` row, before the names and paths.
+pub const LINK_ROW_LEN: usize = 28;
 
 /// What a frame carries. Later stories add kinds; a number is never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,6 +81,9 @@ pub enum FrameKind {
     /// Rectangles of the city for the minimap, described by
     /// [`MinimapMeta`] (#134).
     Rects = 5,
+    /// The answer of a connection or tool query, described by
+    /// [`crate::links::LinksMeta`] (#423).
+    Links = 6,
 }
 
 impl FrameKind {
@@ -84,6 +94,7 @@ impl FrameKind {
             3 => Some(FrameKind::Spans),
             4 => Some(FrameKind::File),
             5 => Some(FrameKind::Rects),
+            6 => Some(FrameKind::Links),
             _ => None,
         }
     }
