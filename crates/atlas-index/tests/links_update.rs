@@ -293,9 +293,8 @@ fn a_body_only_save_re_resolves_that_file_alone() {
 
 /// Story #410: a save that only moves lines inside bodies keeps the symbol
 /// table and the prepared resolvers; a save that changes what they read
-/// builds them again. Each step is compared with a cold index, and in debug
-/// builds (`ATLAS_LINK_CHECK`) every resolve on the kept state with one on a
-/// fresh build.
+/// builds them again. Each step is compared with a cold index, and every
+/// resolve on the kept state with one on a fresh build (`link_check`).
 #[test]
 fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
     let r = crate_repo(3, 0, 2);
@@ -309,13 +308,11 @@ fn a_save_that_only_moves_lines_keeps_the_resolver_state() {
     put(&r.root, "src/lib.rs", &lib);
     let mut s = open(&r);
     s.wait_for_links();
-    let check = cfg!(debug_assertions) && std::env::var("ATLAS_LINK_CHECK").as_deref() != Ok("0")
-        || std::env::var("ATLAS_LINK_CHECK").as_deref() == Ok("1");
     let kept = |s: &IndexSession, what: &str, want_kept: bool| {
         let st = s.last_link_stats();
         assert!(!st.full, "{what}: {st:?}");
         assert_eq!(!st.rebuilt, want_kept, "{what}: {st:?}");
-        if want_kept && check {
+        if want_kept {
             assert!(st.checked >= 1, "{what}: {st:?}");
         }
     };
@@ -1379,6 +1376,9 @@ fn seeded_line_batch(
 ) -> ChangeBatch {
     let mut b = ChangeBatch::default();
     for _ in 0..=rng.below(3) {
+        if files.is_empty() {
+            break;
+        }
         let f = files[rng.below(files.len())].clone();
         let body = std::fs::read_to_string(root.join(&f)).unwrap_or_default();
         let lines: Vec<&str> = body.lines().collect();
@@ -1402,9 +1402,8 @@ fn seeded_line_batch(
 
 /// [`seeded_edits_match_the_cold_index_on_test_repositories`] with saves
 /// that add a line ([`seeded_line_batch`]): the kept resolver state (story
-/// #410) is checked against the cold index the same way. Run it with
-/// `ATLAS_LINK_CHECK=1` to compare every resolve on a kept state with a
-/// fresh build as well.
+/// #410) is checked against the cold index the same way, and every resolve
+/// on a kept state against a fresh build.
 #[test]
 #[ignore]
 fn seeded_line_edits_match_the_cold_index_on_test_repositories() {

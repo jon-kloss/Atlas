@@ -11,7 +11,7 @@
 //! updates (story #410, [`crate::links_kept`]) while every file an update
 //! wrote reads the same to them once line numbers are ranked (a save inside
 //! a body); any other change builds them again ([`LinkUpdateStats::rebuilt`]).
-//! With [`crate::SessionOptions::link_check`] every resolve on a kept state
+//! With [`crate::SessionOptions::link_check`] (tests) every resolve on a kept state
 //! is compared with one on a state built afresh, and a difference fails the
 //! update.
 //!

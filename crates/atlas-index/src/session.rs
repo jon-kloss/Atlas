@@ -60,8 +60,8 @@ pub struct SessionOptions {
     pub on_links: Option<LinkListener>,
     /// Compare every resolve on the kept resolver state with one on a
     /// state built afresh, and fail the update on a difference (story
-    /// #410). Costs a full build per update; for tests. Defaults to
-    /// `ATLAS_LINK_CHECK` (`1` on, `0` off), else on in debug builds.
+    /// #410). Costs a full build per update; for tests. Off unless
+    /// `ATLAS_LINK_CHECK=1`.
     pub link_check: bool,
 }
 
@@ -90,11 +90,7 @@ impl SessionOptions {
             watch: true,
             links: false,
             on_links: None,
-            link_check: match std::env::var("ATLAS_LINK_CHECK").as_deref() {
-                Ok("1") => true,
-                Ok("0") => false,
-                _ => cfg!(debug_assertions),
-            },
+            link_check: std::env::var("ATLAS_LINK_CHECK").as_deref() == Ok("1"),
         }
     }
 }
