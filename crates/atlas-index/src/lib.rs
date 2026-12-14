@@ -41,6 +41,7 @@ mod nodes;
 pub mod owners;
 mod scip_import;
 mod session;
+pub mod tests_edges;
 pub mod text;
 pub mod topic;
 mod update;
