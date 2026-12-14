@@ -261,7 +261,9 @@ fn read_teams(
                 )),
             }
         }
-        out.teams.insert(team.clone(), members);
+        if !members.is_empty() {
+            out.teams.insert(team.clone(), members);
+        }
     }
 }
 

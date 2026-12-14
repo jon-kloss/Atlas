@@ -49,7 +49,12 @@ fn read_codeowners(root: &Path) -> Option<(&'static str, String)> {
         {
             continue;
         }
-        return Some((place, String::from_utf8_lossy(&buf).into_owned()));
+        return Some((
+            place,
+            String::from_utf8_lossy(&buf)
+                .trim_start_matches('\u{feff}')
+                .to_string(),
+        ));
     }
     None
 }
@@ -249,7 +254,7 @@ fn compile(pat: &str, owners: Vec<String>) -> Option<Rule> {
     }
     segs.extend(core.split('/').filter(|s| !s.is_empty()).map(String::from));
     let last = segs.last()?.clone();
-    let covers_below = dir_only || last == "**" || !last.contains(['*', '?']);
+    let covers_below = dir_only || last == "**" || !anchored || !last.contains(['*', '?']);
     Some(Rule {
         segs,
         dir_only,
@@ -305,13 +310,22 @@ fn match_segs(pat: &[String], path: &[&str]) -> bool {
 
 /// `*` any run of characters, `?` one character; everything else literal.
 fn glob(p: &[u8], s: &[u8]) -> bool {
+    if p.is_ascii() && s.is_ascii() {
+        return glob_of(p, s, b'*', b'?');
+    }
+    let p: Vec<char> = String::from_utf8_lossy(p).chars().collect();
+    let s: Vec<char> = String::from_utf8_lossy(s).chars().collect();
+    glob_of(&p, &s, '*', '?')
+}
+
+fn glob_of<T: PartialEq + Copy>(p: &[T], s: &[T], any: T, one: T) -> bool {
     let (mut pi, mut si) = (0, 0);
     let (mut star, mut mark) = (None, 0);
     while si < s.len() {
-        if pi < p.len() && (p[pi] == b'?' || p[pi] == s[si]) && p[pi] != b'*' {
+        if pi < p.len() && (p[pi] == one || p[pi] == s[si]) && p[pi] != any {
             pi += 1;
             si += 1;
-        } else if pi < p.len() && p[pi] == b'*' {
+        } else if pi < p.len() && p[pi] == any {
             star = Some(pi);
             mark = si;
             pi += 1;
@@ -323,7 +337,7 @@ fn glob(p: &[u8], s: &[u8]) -> bool {
             return false;
         }
     }
-    p[pi..].iter().all(|&c| c == b'*')
+    p[pi..].iter().all(|&c| c == any)
 }
 
 /// People to teams, from `[teams]` in `atlas.toml`.
@@ -428,6 +442,13 @@ mod tests {
             owner(&co, "a.md").as_deref(),
             Some("@org/docs author.a@example.invalid")
         );
+    }
+
+    #[test]
+    fn unanchored_wildcard_owns_folder_contents_and_question_mark_is_a_character() {
+        let co = Codeowners::parse("legacy* @a\n/src/?.rs @b\n");
+        assert_eq!(owner(&co, "legacy-v1/src/a.rs").as_deref(), Some("@a"));
+        assert_eq!(owner(&co, "src/\u{e9}.rs").as_deref(), Some("@b"));
     }
 
     #[test]
