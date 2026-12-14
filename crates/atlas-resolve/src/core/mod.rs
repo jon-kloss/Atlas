@@ -118,10 +118,29 @@ pub fn resolve_file_with(
     file: FileIdx,
     refs: &FileRefs,
 ) -> FileEdges {
-    let f = &FileInput {
+    let f = FileInput {
         refs,
         ..*repo.file(file)
     };
+    resolve_file_as(repo, table, prepared, file, &f)
+}
+
+/// [`resolve_file`] with the whole file given by the caller: its symbols
+/// as well as its references (story #410). For a caller that keeps `repo`,
+/// `table` and `prepared` between edits of a file whose new inputs differ
+/// from what [`Registry::prepare`] saw only in line numbers that keep their
+/// order: the resolvers compare lines of one file with each other only, so
+/// they answer for the new lines as they would after a rebuild. `f.file`,
+/// `f.path`, `f.lang`, `f.unit` and `f.flags` must equal what `repo` holds
+/// at `file`.
+pub fn resolve_file_as(
+    repo: &Repo,
+    table: &SymbolTable,
+    prepared: &PreparedSet,
+    file: FileIdx,
+    f: &FileInput,
+) -> FileEdges {
+    debug_assert_eq!(f.file, repo.file(file).file);
     let lang = prepared.for_lang(f.lang);
     let mut stats = ResolveStats::default();
     let mut out = Collector::new(f.file);

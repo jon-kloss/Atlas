@@ -138,8 +138,9 @@ pub trait LangResolver: Sync {
 }
 
 /// A language resolver's per-run state. Called from several threads at
-/// once, one file per call; answers must depend only on the inputs.
-pub trait Prepared: Sync {
+/// once, one file per call; answers must depend only on the inputs. It is
+/// `Send` so a caller can keep it between updates (story #410).
+pub trait Prepared: Sync + Send {
     /// Fill `out` from `file`'s imports and own definitions. Each import
     /// that reaches a repository file calls [`Bindings::import_file`]; one
     /// that leaves the repository calls [`Bindings::import_outside`].

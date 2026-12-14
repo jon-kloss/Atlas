@@ -122,6 +122,29 @@ SDD 19: "Update after a file save: map reflects it within 150 ms"; "Branch switc
 
 The 150 ms row is "map reflects it": the numbers above are the time to the end of `apply_batch`, which includes the link part; whether the app puts links on that path is a decision of the interface stories. Body-only saves on the real repositories (all well under 150 ms) were measured on the repository's first Rust or Python file in path order, 20 saves, so they are a small sample. Excalidraw's body-only save was not printed by the run (the test picks only `.rs` and `.py` files and excalidraw has none): **not measured**.
 
+### 6.1 Resolver state kept between updates (story #410)
+
+Cloud container, 4 threads, `measure_link_updates`; "before" is `main` at dbb685c run on the same container in the same session. The symbol table and the language resolvers' prepared state are now kept between updates while every file an update wrote reads the same to them once line numbers are ranked (a save inside a body, lines added or not); any other save builds them again.
+
+| Measure | Before | After |
+| --- | --- | --- |
+| 100,000 files, 200 saves of a 300-line file: link part median / p95 | 943.6 / 1,055.3 ms | 0.5 / 0.7 ms |
+| same, `apply_batch` median / p95 | 952.2 / 1,067.5 ms | 8.0 / 10.3 ms |
+| 100,000 files, 200 saves that also move lines: link part median / p95; `apply_batch` | not run | 0.9 / 1.2 ms; 9.7 / 13.7 ms |
+| 10,000 files, 200 saves: link part median / p95; `apply_batch` | 62.0 ms (section 6, earlier run) | 0.6 / 0.8 ms; 7.3 / 9.6 ms |
+| 10,000 files, saves that also move lines | not run | 0.9 / 1.2 ms; 9.6 / 12.1 ms |
+| 100,000 files, rename of a function used by 999 files (a structural save: state built again): save, link part, background done | 1,144 ms, 1,036 ms, 2,549 ms | 1,197 ms, 1,116 ms, 1,417 ms |
+| 10,000 files, same | (section 6: 130 ms, 301 ms) | 207 ms (link part 168 ms), 340 ms |
+| Building the state at 100,000 files (instrumented, per save): symbol table, prepare | 300-340 ms, 430-490 ms | unchanged |
+| Resolver state counted (`state_bytes`), 100,000 files | 152.2 MB | 174.0 MB |
+| Peak resident memory of the test process, 100,000 files | 984 MB | 768 MB |
+
+- The 100 ms goal of #410 holds for saves that keep the state: 0.5 ms median at 100,000 files. A structural save (a symbol, import, binding or module span changed, a file added, removed or moved) builds the state again: about 1.1 s at 100,000 files, as before. A follow-up would patch the state for those.
+- The rebuild was not made faster. Grouping the symbol table without a sort was tried: 508 ms to 475 ms on the 1,000,000-symbol `atlas-resolve` measure (7%); the change was dropped.
+- Seeded edits (200 per repository, `ATLAS_EDIT_REPOS=ripgrep,django`, every resolve on a kept state compared with a fresh build): ripgrep 116 batches, state kept in 1, built again in 105, full relink in 10; django 115 batches: kept in 2, built again in 99, full relink in 10. Those edits splice, cut, add, delete and rename files, so almost all are structural. The added `seeded_line_edits_...` test (blank or comment lines added at random places): ripgrep kept in 106 of 106 updates, django in 104 (one batch resolved nothing), none built again; 396 resolves checked, no difference; both end equal to the cold index.
+- `links_random_edits_ten_minutes` (982 edits, check on) passed; `links-determinism` on ripgrep at 1 and 4 threads gave equal dumps.
+- Memory: `state_bytes` now also counts the kept snapshot's rows and pointers, the old inputs of files edited since the last build and the symbol table; the prepared resolvers' heap is not counted. The peak fell because a save no longer builds a second table and prepared state beside the held inputs. 1,000,000 files: not measured.
+
 ## 7. Queries and search
 
 Wall time of the whole process (start, load the graph from the stored index, answer, print), from `atlas query` on the stores of section 1, in ms (two runs of blast radius at depth 3 on one file each: the second is listed after the slash):
