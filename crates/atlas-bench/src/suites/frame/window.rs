@@ -33,6 +33,8 @@ struct Running {
 
 struct App<'a> {
     batches: &'a [&'a DiffBatch],
+    /// The seeded highways, drawn when the features ask (#437).
+    ribbons: &'a [atlas_scene::ribbons::Ribbon],
     features: FeatureSet,
     extent: (u32, u32),
     frames: u32,
@@ -167,7 +169,7 @@ impl App<'_> {
             if borderless { ", borderless" } else { "" }
         );
         let mut map = load_map(renderer, self.batches.iter().copied())?;
-        configure(&mut map, &self.features);
+        configure(&mut map, &self.features, self.ribbons);
         let facts = facts_of(&map);
         self.run = Some(ModeRun {
             adapter: Some(adapter),
@@ -337,6 +339,7 @@ impl ApplicationHandler for App<'_> {
 /// is found while `ATLAS_REQUIRE_ADAPTER=1`.
 pub fn run_window(
     batches: &[&DiffBatch],
+    ribbons: &[atlas_scene::ribbons::Ribbon],
     extent: (u32, u32),
     frames: u32,
     size: (u32, u32),
@@ -361,6 +364,7 @@ pub fn run_window(
     };
     let mut app = App {
         batches,
+        ribbons,
         features: *features,
         extent,
         frames,

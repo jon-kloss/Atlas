@@ -7,6 +7,7 @@
 //! (`glass`, `rim`, `outline_px`, `ambient`, `fill_lift`) are not in the SDD:
 //! they are the implementer's choice, to be judged on Jon's Mac (#108).
 
+use atlas_core::EdgeKind;
 use atlas_scene::ThemeRamps;
 
 /// Which built-in theme.
@@ -191,6 +192,20 @@ impl Theme {
         }
     }
 
+    /// The ribbon colour of edge kind `kind` (SDD 6.1 colour families,
+    /// #437). The SDD names families, not values: these are the
+    /// implementer's choice, from the Okabe-Ito colour-blind-safe set where
+    /// it has the family (Blueprint), lightened for the dark ground at
+    /// Night; colour is never the only cue (line style, hover card).
+    #[must_use]
+    pub const fn ribbon_colour(&self, kind: EdgeKind) -> [u8; 3] {
+        let i = kind.value() as usize;
+        match self.id {
+            ThemeId::Night => RIBBON_NIGHT[i],
+            ThemeId::Blueprint => RIBBON_BLUEPRINT[i],
+        }
+    }
+
     /// The SDD 4.4 colour tokens as `(name, sRGB)`, named as the web layer's
     /// CSS custom properties (`--ground` and so on). The panel colour is the
     /// opaque one (`--panel-opaque`); `--panel` carries the opacity.
@@ -208,6 +223,45 @@ impl Theme {
         ]
     }
 }
+
+/// Ribbon colours at Night, by [`EdgeKind`] value: imports blue (the
+/// depends-on token), calls cyan, uses type slate, inherits violet, reads
+/// and writes orange, sends and receives amber, loads green, configured by
+/// grey, tests teal (the handled token), generates grey (drawn dotted),
+/// changes with pink.
+const RIBBON_NIGHT: [[u8; 3]; 13] = [
+    [0x5C, 0xC8, 0xFF],
+    [0x7F, 0xE6, 0xF2],
+    [0x9A, 0xA8, 0xC2],
+    [0xB7, 0x9C, 0xFF],
+    [0xFF, 0x9A, 0x4D],
+    [0xFF, 0x9A, 0x4D],
+    [0xF0, 0xD0, 0x40],
+    [0xF0, 0xD0, 0x40],
+    [0x6F, 0xD8, 0x7A],
+    [0xA6, 0xAC, 0xB6],
+    [0x3F, 0xD0, 0xB0],
+    [0x8E, 0x94, 0xA0],
+    [0xFF, 0x8F, 0xC8],
+];
+
+/// Ribbon colours in Blueprint, by [`EdgeKind`] value, in the same
+/// families, dark enough for the light ground.
+const RIBBON_BLUEPRINT: [[u8; 3]; 13] = [
+    [0x00, 0x72, 0xB2],
+    [0x14, 0x84, 0xA8],
+    [0x5B, 0x66, 0x78],
+    [0x7A, 0x52, 0xB8],
+    [0xD5, 0x5E, 0x00],
+    [0xD5, 0x5E, 0x00],
+    [0x9A, 0x70, 0x00],
+    [0x9A, 0x70, 0x00],
+    [0x2E, 0x84, 0x3C],
+    [0x70, 0x75, 0x80],
+    [0x00, 0x86, 0x62],
+    [0x80, 0x85, 0x90],
+    [0xB0, 0x4E, 0x8A],
+];
 
 /// `#RRGGBB` as sRGB bytes, or `None` when it is not one.
 #[must_use]
@@ -320,6 +374,54 @@ mod tests {
         assert_eq!(parse_hex("070b18"), None);
         assert_eq!(parse_hex("#07b18"), None);
         assert_eq!(parse_hex("#07g018"), None);
+    }
+
+    /// WCAG contrast ratio of two sRGB colours.
+    fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+        let lum = |c: [u8; 3]| {
+            let [r, g, b] = linear(c);
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn ribbon_colours_stand_out_from_the_ground() {
+        for t in [Theme::night(), Theme::blueprint()] {
+            for v in 0..13u8 {
+                let k = EdgeKind::from_value(v).unwrap();
+                let c = t.ribbon_colour(k);
+                let r = contrast(c, t.ground);
+                assert!(r >= 3.0, "{:?} {k:?}: contrast {r:.2}", t.id);
+            }
+        }
+    }
+
+    #[test]
+    fn ribbon_families_are_told_apart() {
+        // Kinds of different families never share a colour; reads and
+        // writes, and sends and receives, are one family each.
+        for t in [Theme::night(), Theme::blueprint()] {
+            let family = |v: u8| match v {
+                5 => 4,
+                7 => 6,
+                v => v,
+            };
+            for a in 0..13u8 {
+                for b in 0..13u8 {
+                    let (ka, kb) = (
+                        EdgeKind::from_value(a).unwrap(),
+                        EdgeKind::from_value(b).unwrap(),
+                    );
+                    let same = t.ribbon_colour(ka) == t.ribbon_colour(kb);
+                    assert_eq!(same, family(a) == family(b), "{:?} {ka:?} {kb:?}", t.id);
+                }
+            }
+            assert_eq!(t.ribbon_colour(EdgeKind::Imports), t.depends_on);
+        }
+        let n = Theme::night();
+        assert_eq!(n.ribbon_colour(EdgeKind::Tests), n.handled);
     }
 
     #[test]
