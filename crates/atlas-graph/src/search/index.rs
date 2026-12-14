@@ -186,6 +186,32 @@ pub struct NameIndex {
     orphans: Vec<(u32, NodeId)>,
 }
 
+/// A 4096-bit filter of 64-bit keys: `may_hold` is false only for a key
+/// that was not added.
+struct Prefilter([u64; 64]);
+
+impl Prefilter {
+    fn bit(key: u64) -> usize {
+        // Ids may be structured (synthetic ones are): mix before taking bits.
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 52) as usize
+    }
+
+    fn of(keys: impl Iterator<Item = u64>) -> Prefilter {
+        let mut f = Prefilter([0; 64]);
+        for k in keys {
+            let b = Self::bit(k);
+            f.0[b >> 6] |= 1 << (b & 63);
+        }
+        f
+    }
+
+    #[inline]
+    fn may_hold(&self, key: u64) -> bool {
+        let b = Self::bit(key);
+        self.0[b >> 6] & (1 << (b & 63)) != 0
+    }
+}
+
 /// NaN and -0.0 become 0.0, so equal ranks compare equal.
 fn clean_rank(r: f32) -> f32 {
     if r.is_nan() || r == 0.0 { 0.0 } else { r }
@@ -380,9 +406,14 @@ impl NameIndex {
             return;
         }
         let want: HashSet<NodeId> = pending.iter().map(|(_, f)| *f).collect();
+        let want_bits = Prefilter::of(want.iter().map(|id| id.0));
         let mut files: HashMap<NodeId, u32> = HashMap::with_capacity(want.len());
         for e in 0..self.len() {
-            if self.is_live(e) && self.is_file(e) && want.contains(&self.ids[e]) {
+            if want_bits.may_hold(self.ids[e].0)
+                && self.is_live(e)
+                && self.is_file(e)
+                && want.contains(&self.ids[e])
+            {
                 files.insert(self.ids[e], e as u32);
             }
         }
@@ -423,9 +454,15 @@ impl NameIndex {
             last.insert(r.id, i);
         }
         if !gone.is_empty() && !self.ids.is_empty() {
+            // A bit test rules out almost every entry before the set is
+            // asked: the scans then cost little more than reading a column.
+            let gone_bits = Prefilter::of(gone.iter().map(|id| id.0));
             let mut dead_files = HashSet::new();
             for e in 0..self.len() {
-                if self.is_live(e) && gone.contains(&self.ids[e]) {
+                if gone_bits.may_hold(self.ids[e].0)
+                    && self.is_live(e)
+                    && gone.contains(&self.ids[e])
+                {
                     if self.is_file(e) {
                         dead_files.insert(e as u32);
                     }
@@ -433,8 +470,14 @@ impl NameIndex {
                 }
             }
             if !dead_files.is_empty() {
+                let file_bits = Prefilter::of(dead_files.iter().map(|&o| u64::from(o)));
                 for e in 0..self.len() {
-                    if self.is_live(e) && dead_files.contains(&self.owner[e]) {
+                    let o = self.owner[e];
+                    if o != NO_OWNER
+                        && file_bits.may_hold(u64::from(o))
+                        && self.is_live(e)
+                        && dead_files.contains(&o)
+                    {
                         self.kill(e);
                     }
                 }
@@ -535,6 +578,22 @@ mod tests {
         assert_eq!(&r.text[r.short..], b"tail_name");
         let r = NameRow::symbol(NodeId(3), NodeId(9), b"\xff::x", Lang::Rust, 0.0);
         assert_eq!(r.short, 0, "invalid UTF-8 is matched whole");
+    }
+
+    #[test]
+    fn prefilter_never_misses_a_key_and_rejects_most_others() {
+        let keys: Vec<u64> = (0..40u64)
+            .map(|i| (i + 1) << 24)
+            .chain([0, u64::MAX])
+            .collect();
+        let f = Prefilter::of(keys.iter().copied());
+        assert!(keys.iter().all(|&k| f.may_hold(k)));
+        let passed = (0..100_000u64)
+            .map(|i| i.wrapping_mul(0x2545_F491_4F6C_DD1D))
+            .filter(|&k| f.may_hold(k))
+            .count();
+        // 42 of 4096 bits set: about 1% pass.
+        assert!(passed < 3_000, "{passed}");
     }
 
     #[test]
