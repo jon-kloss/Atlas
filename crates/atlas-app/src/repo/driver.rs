@@ -231,8 +231,8 @@ impl Driver {
             search: super::search::shared().attach(),
             d: self,
         };
+        // Dropping `s` closes the search feed, also on a panic.
         s.main();
-        s.search.close();
     }
 }
 

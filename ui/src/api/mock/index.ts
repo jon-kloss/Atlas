@@ -263,7 +263,7 @@ export function createMockBackend(
     saveFile: files.saveFile,
     simulateDiskChange: files.simulateDiskChange,
     highlightText: files.highlightText,
-    ...createMockSearch(() => scenario.nodes, () => current().repo != null),
+    ...createMockSearch(() => scenario.nodes, () => current().repo != null, undefined, () => current().index.phase !== "indexing"),
     async setUnsaved(node, unsaved) {
       // As Rust: clearing always works.
       if (unsaved) requireRepo();

@@ -56,4 +56,11 @@ test("the mock backend answers search, and refuses with no repository", async ()
   assert.ok(a.hits.length > 0);
   const empty = createMockBackend("empty", (run) => run());
   await assert.rejects(empty.searchNames("lib", 5), code("noRepository"));
+  const indexing = createMockSearch(() => SMALL_NODES, () => true, 0, () => false);
+  await assert.rejects(indexing.searchNames("lib", 5), code("notFound"));
+  // A symbol's text hit names its file and its own short name.
+  const s = createMockSearch(() => SMALL_NODES, () => true, 0);
+  const t = await s.searchText("bump", 5);
+  assert.equal(t.hits[0].name, "bump");
+  assert.equal(t.hits[0].file, SMALL_NODES[1].id);
 });

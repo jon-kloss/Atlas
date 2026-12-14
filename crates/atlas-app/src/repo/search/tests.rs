@@ -659,3 +659,69 @@ fn timing_at_one_million_files() {
         t.elapsed().as_secs_f64() * 1e3
     );
 }
+
+#[test]
+fn a_dropped_feed_closes_the_service_even_on_a_panic() {
+    let f = fixture();
+    let feed = f.service.attach();
+    feed.open(f.root.clone(), f.store.clone());
+    f.service.settle();
+    assert!(f.service.search_names("Shape".into(), 5).is_ok());
+    let r = std::thread::spawn(move || {
+        let _feed = feed;
+        panic!("the repository thread fails");
+    })
+    .join();
+    assert!(r.is_err());
+    assert_eq!(
+        f.service.search_names("Shape".into(), 5).unwrap_err().code,
+        ErrorCode::NoRepository
+    );
+}
+
+#[test]
+fn long_queries_are_refused_and_answers_fit_with_their_query() {
+    let f = fixture();
+    let long = "a".repeat(MAX_QUERY_BYTES + 1);
+    for e in [
+        f.service.search_names(long.clone(), 5).unwrap_err(),
+        f.service.search_text(long.clone(), 5).unwrap_err(),
+        f.service.search_topic(long, 5).unwrap_err(),
+    ] {
+        assert_eq!(e.code, ErrorCode::Refused);
+    }
+    // The longest query taken, with a full list of long names, stays
+    // under 8 KB.
+    let rows = (0..200u64).map(|i| {
+        let path = format!("{}/f{i}.rs", "deep".repeat(200));
+        NameRow::file(
+            atlas_core::NodeId(i + 1),
+            &RepoPath::from_bytes(path).unwrap(),
+            0.0,
+        )
+    });
+    let s = service_with(NameIndex::build(rows));
+    let q = format!("f{}", " ".repeat(MAX_QUERY_BYTES - 1));
+    let a = s.search_names(q, MAX_NAME_HITS).unwrap();
+    assert!(!a.hits.is_empty());
+    assert!(serde_json::to_vec(&a).unwrap().len() <= 8 * 1024);
+}
+
+#[cfg(unix)]
+#[test]
+fn lines_are_never_read_through_a_linked_folder() {
+    let f = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(
+        outside.path().join("lib.rs"),
+        "secret\nsecret\nsecret\nsecret\nsecret\nsecret\nsecret\nsecret\nsecret\nsecret\nsecret\nsecret\nsecret\nsecret\nsecret\n// Not really a secret.\n",
+    )
+    .unwrap();
+    // After indexing, `core/src` becomes a link to a folder outside.
+    let src = f.root.join("core/src");
+    std::fs::rename(&src, f.root.join("core/src.moved")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &src).unwrap();
+    let a = f.service.search_text("really".into(), 10).unwrap();
+    let hit = a.hits.iter().find(|h| h.name.ends_with("area")).unwrap();
+    assert!(hit.lines.is_empty(), "{hit:?}");
+}

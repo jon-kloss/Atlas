@@ -60,6 +60,13 @@ pub const SPLIT_MIN_ENTRIES: usize = 65_536;
 pub const NO_TEXT_INDEX: &str =
     "no text index: words in code, comments and strings are not searched";
 
+/// Longest query taken, in bytes; a longer one is refused (a name query
+/// over 256 bytes already matches nothing).
+pub const MAX_QUERY_BYTES: usize = 1024;
+
+/// Characters kept of a note.
+const MAX_NOTE_CHARS: usize = 200;
+
 /// Bytes of a file read at most to show its lines.
 pub const MAX_READ_BYTES: u64 = 8 << 20;
 
@@ -388,6 +395,7 @@ impl SearchService {
         query: String,
         limit: u32,
     ) -> Result<NameAnswer, ApiError> {
+        check_query(&query)?;
         let repo = self.repo()?;
         let start = Instant::now();
         let limit = limit.clamp(1, MAX_NAME_HITS) as usize;
@@ -410,7 +418,7 @@ impl SearchService {
         let found = finish(&ix, &q, top);
         let (total, total_capped) = count(found.len());
         let mut truncated = found.len() > limit;
-        let mut budget = Budget::default();
+        let mut budget = Budget::after(&query, &[]);
         let mut hits = Vec::with_capacity(found.len().min(limit));
         for h in found.into_iter().take(limit) {
             let e = h.entry as usize;
@@ -495,6 +503,11 @@ impl SearchService {
         (!stale()).then_some(all)
     }
 
+    /// `repo` is still the ready state: no close or newer index since.
+    fn still(&self, repo: &Arc<SearchRepo>) -> bool {
+        self.ready().is_some_and(|r| Arc::ptr_eq(&r, repo))
+    }
+
     /// Waits the pause; `false` when a newer request came meanwhile.
     fn pause_for(&self, lane: Lane, ticket: u64) -> bool {
         let end = Instant::now() + self.pause;
@@ -517,7 +530,8 @@ impl SearchService {
         query: String,
         limit: u32,
     ) -> Result<TextAnswer, ApiError> {
-        let repo = self.repo()?;
+        check_query(&query)?;
+        self.repo()?;
         let cancelled = |query: String| TextAnswer {
             query,
             hits: Vec::new(),
@@ -531,6 +545,9 @@ impl SearchService {
         if !self.pause_for(Lane::Text, ticket) {
             return Ok(cancelled(query));
         }
+        // The repository as it is after the pause: a close or another open
+        // meanwhile is not answered from the old one.
+        let repo = self.repo()?;
         let start = Instant::now();
         let limit = limit.clamp(1, MAX_TEXT_HITS);
         let store = repo.store()?;
@@ -541,13 +558,16 @@ impl SearchService {
         let mut q = TextQuery::new(query.clone(), limit + 1);
         q.prefix_last = true;
         let found = atlas_index::text::search(&store, &repo.root, &q).map_err(internal)?;
-        if !self.is_current(Lane::Text, ticket) {
+        if !self.is_current(Lane::Text, ticket) || !self.still(&repo) {
             return Ok(cancelled(query));
         }
         // Without a phrase the store's rows are the matches: count them
         // there, without reading files. A phrase is checked against files,
         // so only the confirmed ones count.
-        let (total, total_capped) = if query.contains('"') {
+        // A phrase needs a pair of quotes (`atlas_index::text` reads an odd
+        // last quote as opening nothing). Counting as a phrase when in doubt
+        // only makes the count a lower bound, which `totalCapped` says.
+        let (total, total_capped) = if query.matches('"').count() >= 2 {
             let (n, capped) = count(found.len());
             (n, capped || found.len() > limit as usize)
         } else {
@@ -557,7 +577,7 @@ impl SearchService {
         };
         let mut truncated = found.len() > limit as usize;
         let mut files = FileCache::new(&repo.root);
-        let mut budget = Budget::default();
+        let mut budget = Budget::after(&query, &notes);
         let mut hits = Vec::new();
         for h in found.into_iter().take(limit as usize) {
             let Some(node) = store.node(h.node).map_err(internal)? else {
@@ -574,7 +594,7 @@ impl SearchService {
             let hit = api::TextHit {
                 id: NodeId::from(node.id),
                 kind: NodeKind::from(node.kind),
-                name: node.name.clone(),
+                name: clip_line(&node.name),
                 path: String::from_utf8_lossy(path.as_bytes()).into_owned(),
                 file: NodeId::from(file),
                 columns: [
@@ -621,7 +641,8 @@ impl SearchService {
         query: String,
         limit: u32,
     ) -> Result<TopicAnswer, ApiError> {
-        let repo = self.repo()?;
+        check_query(&query)?;
+        self.repo()?;
         let cancelled = |query: String| TopicAnswer {
             query,
             topic: None,
@@ -637,6 +658,7 @@ impl SearchService {
         if !self.pause_for(Lane::Topic, ticket) {
             return Ok(cancelled(query));
         }
+        let repo = self.repo()?;
         let start = Instant::now();
         let limit = limit.clamp(1, MAX_TOPIC_HITS);
         let store = repo.store()?;
@@ -649,15 +671,15 @@ impl SearchService {
             atlas_index::topic::search(&store, &repo.root, &names, &repo.table.table, &query, opts)
                 .map_err(internal)?
         };
-        if !self.is_current(Lane::Topic, ticket) {
+        if !self.is_current(Lane::Topic, ticket) || !self.still(&repo) {
             return Ok(cancelled(query));
         }
         let mut notes = Vec::new();
         if let Some(e) = &repo.table.error {
-            notes.push(format!(
+            notes.push(note(format!(
                 "{} was not used: {e}",
                 atlas_index::topic::PROJECT_FILE
-            ));
+            )));
         }
         let Some(result) = result else {
             return Ok(TopicAnswer {
@@ -677,7 +699,7 @@ impl SearchService {
             if !s.available && s.source == atlas_graph::topic::Source::Text {
                 notes.push(NO_TEXT_INDEX.to_owned());
             } else if !s.available {
-                notes.push(format!("{}: {}", s.source.name(), s.note));
+                notes.push(note(format!("{}: {}", s.source.name(), s.note)));
             } else if s.truncated {
                 notes.push(format!(
                     "{}: stopped at a cap, more may match",
@@ -692,9 +714,11 @@ impl SearchService {
             mentioned: sat(result.counts[2]),
         };
         let total: u64 = result.counts.iter().sum();
+        // A source that stopped at its cap may have left matches uncounted.
+        let total_capped = result.sources.iter().any(|s| s.truncated);
         let mut truncated = total > result.matches.len() as u64;
         let mut files = FileCache::new(&repo.root);
-        let mut budget = Budget::default();
+        let mut budget = Budget::after(&query, &notes);
         let mut hits = Vec::new();
         for m in result.matches {
             let path = m.path.as_bytes().to_vec();
@@ -705,7 +729,7 @@ impl SearchService {
                 .into_iter()
                 .take(kept)
                 .map(|r| TopicReason {
-                    text: r.evidence.describe(),
+                    text: clip_line(&r.evidence.describe()),
                     strength: strength(r.evidence.strength()),
                     node: NodeId::from(r.node),
                     line: r.line.and_then(|l| files.line(&path, l)),
@@ -744,7 +768,7 @@ impl SearchService {
             cancelled: false,
             truncated,
             total: u32::try_from(total).unwrap_or(u32::MAX),
-            total_capped: false,
+            total_capped,
             notes,
             ms: ms(start),
         })
@@ -800,7 +824,9 @@ impl SearchFeed {
         }
     }
 
-    /// The repository thread ends ([`SearchService::close`]).
+    /// The repository thread ends ([`SearchService::close`]). Also done
+    /// when the feed is dropped, so a thread that panics leaves no stale
+    /// index answering.
     pub fn close(&self) {
         if self.mine() {
             self.service.close();
@@ -808,9 +834,32 @@ impl SearchFeed {
     }
 }
 
+impl Drop for SearchFeed {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 fn feed_thread(rx: &Receiver<Job>) {
     while let Ok(job) = rx.recv() {
         job();
+    }
+}
+
+fn check_query(query: &str) -> Result<(), ApiError> {
+    if query.len() > MAX_QUERY_BYTES {
+        return Err(ApiError::new(
+            ErrorCode::Refused,
+            format!("a search is at most {MAX_QUERY_BYTES} bytes"),
+        ));
+    }
+    Ok(())
+}
+
+fn note(text: String) -> String {
+    match text.char_indices().nth(MAX_NOTE_CHARS) {
+        None => text,
+        Some((cut, _)) => format!("{}…", &text[..cut]),
     }
 }
 
@@ -851,6 +900,11 @@ fn split(n: usize, parts: usize) -> Vec<Range<usize>> {
 struct Budget(usize);
 
 impl Budget {
+    /// The budget of an answer that echoes `query` and carries `notes`.
+    fn after(query: &str, notes: &[String]) -> Budget {
+        Budget(text_cost(query) + notes.iter().map(|n| text_cost(n)).sum::<usize>() + 200)
+    }
+
     /// Takes `cost` bytes; `false` (and nothing taken) past the budget.
     fn take(&mut self, cost: usize) -> bool {
         if self.0 + cost > MAX_ANSWER_BYTES {
@@ -1027,7 +1081,7 @@ impl<'a> FileCache<'a> {
         let lines = self
             .lines
             .entry(path.to_vec())
-            .or_insert_with(|| read_lines(&super::nodes::join(root, path)));
+            .or_insert_with(|| read_lines(root, &super::nodes::join(root, path)));
         let text = lines.as_ref()?.get(line.checked_sub(1)? as usize)?;
         Some(HitLine {
             line,
@@ -1036,12 +1090,18 @@ impl<'a> FileCache<'a> {
     }
 }
 
-/// The lines of a regular file (never through a link), at most
-/// [`MAX_READ_BYTES`]; `None` otherwise. Only enough of each line is kept
-/// to show it.
-fn read_lines(path: &Path) -> Option<Vec<String>> {
+/// The lines of a regular file under `root` (the canonical root), never
+/// through a link, at most [`MAX_READ_BYTES`]; `None` otherwise. A folder
+/// on the way that became a link to somewhere outside the root is refused
+/// too. Only enough of each line is kept to show it.
+fn read_lines(root: &Path, path: &Path) -> Option<Vec<String>> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_READ_BYTES {
+        return None;
+    }
+    let real = path.canonicalize().ok()?;
+    let root = root.canonicalize().ok()?;
+    if !real.starts_with(&root) {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;

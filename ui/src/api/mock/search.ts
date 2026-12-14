@@ -57,6 +57,8 @@ interface Entry {
   name: string;
   qualified: string;
   path: string;
+  /** The file holding it (itself for a file). */
+  file: string;
   rank: number;
 }
 
@@ -66,23 +68,29 @@ function entries(nodes: NodeRef[]): Entry[] {
     if (n.kind !== "file") return;
     const path = n.path ?? n.name;
     const rank = nodes.length - i;
-    out.push({ id: n.id, kind: "file", name: n.name, qualified: path, path, rank });
+    out.push({ id: n.id, kind: "file", name: n.name, qualified: path, path, file: n.id, rank });
     (SYMBOLS[n.name] ?? []).forEach((q, k) => {
       const short = q.split("::").pop() ?? q;
       const id = (BigInt(`0x${n.id}`) * 16n + BigInt(k + 1) + (1n << 60n)).toString(16).padStart(16, "0");
-      out.push({ id, kind: "symbol", name: short, qualified: q, path, rank });
+      out.push({ id, kind: "symbol", name: short, qualified: q, path, file: n.id, rank });
     });
   });
   return out;
 }
 
-const notReady = (hasRepo: boolean) =>
-  hasRepo ? null : new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+/** As Rust: `noRepository` with none open, `notFound` until the first index is ready. */
+const notReady = (hasRepo: boolean, indexReady: boolean) =>
+  !hasRepo
+    ? new ApiFailure({ code: "noRepository", message: "mock: no repository is open" })
+    : !indexReady
+      ? new ApiFailure({ code: "notFound", message: "mock: the index is not ready" })
+      : null;
 
 export function createMockSearch(
   nodes: () => NodeRef[],
   hasRepo: () => boolean,
   pauseMs: number = SEARCH_PAUSE_MS,
+  indexReady: () => boolean = () => true,
 ): MockSearch {
   const lanes = { names: 0, text: 0, topic: 0 };
   const pause = (lane: "text" | "topic", ticket: number) =>
@@ -91,7 +99,7 @@ export function createMockSearch(
   return {
     async searchNames(query, limit) {
       lanes.names += 1;
-      const failure = notReady(hasRepo());
+      const failure = notReady(hasRepo(), indexReady());
       if (failure) throw failure;
       const q = query.trim();
       const max = Math.max(1, Math.min(limit, MAX_HITS.names));
@@ -123,7 +131,7 @@ export function createMockSearch(
 
     async searchText(query, limit) {
       const ticket = ++lanes.text;
-      const failure = notReady(hasRepo());
+      const failure = notReady(hasRepo(), indexReady());
       if (failure) throw failure;
       if (!(await pause("text", ticket))) {
         return { query, hits: [], cancelled: true, truncated: false, total: 0, totalCapped: false, notes: [], ms: 0 };
@@ -136,9 +144,9 @@ export function createMockSearch(
         hits.push({
           id: e.id,
           kind: e.kind,
-          name: e.qualified,
+          name: e.name,
           path: e.path,
-          file: e.kind === "file" ? e.id : (nodes().find((n) => n.path === e.path)?.id ?? e.id),
+          file: e.file,
           columns: ["comment"],
           lines: [{ line: 3, text: line }],
         });
@@ -149,7 +157,7 @@ export function createMockSearch(
 
     async searchTopic(query, limit) {
       const ticket = ++lanes.topic;
-      const failure = notReady(hasRepo());
+      const failure = notReady(hasRepo(), indexReady());
       if (failure) throw failure;
       if (!(await pause("topic", ticket))) {
         return {
