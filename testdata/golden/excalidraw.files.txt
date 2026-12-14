@@ -1,8 +1,8 @@
 atlas-golden-files 1
 4cbc6092 
-4f494487 #edges
+c14d2dd2 #edges
 5e2bf581 #meta
-38afb4b4 #sites
+240e74f2 #sites
 5d0b5da0 .codesandbox
 92e2db47 .codesandbox/Dockerfile
 7212d111 .codesandbox/tasks.json
@@ -261,7 +261,7 @@ f27c9436 packages/excalidraw/.gitignore
 8c13d737 packages/excalidraw/README.md
 85e1f411 packages/excalidraw/actions
 5654a9bb packages/excalidraw/actions/actionAddToLibrary.ts
-58a062a7 packages/excalidraw/actions/actionAlign.tsx
+2680c4a9 packages/excalidraw/actions/actionAlign.tsx
 cfb967c1 packages/excalidraw/actions/actionBoundText.tsx
 55501198 packages/excalidraw/actions/actionCanvas.tsx
 03fdc6cc packages/excalidraw/actions/actionClipboard.tsx
@@ -589,7 +589,7 @@ c7fb2946 packages/excalidraw/data/image.ts
 a969a6f6 packages/excalidraw/data/index.ts
 ed60aa5d packages/excalidraw/data/json.ts
 bfa518d0 packages/excalidraw/data/library.test.ts
-c5c950ad packages/excalidraw/data/library.ts
+cd21447f packages/excalidraw/data/library.ts
 338f2509 packages/excalidraw/data/reconcile.ts
 b19d8a10 packages/excalidraw/data/resave.ts
 e849f1c7 packages/excalidraw/data/restore.ts
@@ -914,7 +914,7 @@ fef8643f packages/excalidraw/fonts/Xiaolai/index.ts
 2977a502 packages/excalidraw/frame.ts
 e8931b27 packages/excalidraw/gesture.ts
 60c1134f packages/excalidraw/global.d.ts
-6e106ce1 packages/excalidraw/groups.ts
+8a9562c5 packages/excalidraw/groups.ts
 57e36ce9 packages/excalidraw/history.ts
 0d9d3001 packages/excalidraw/hooks
 305a4ed6 packages/excalidraw/hooks/useCallbackRefState.ts
@@ -1012,7 +1012,7 @@ edb95e84 packages/excalidraw/renderer/renderElement.ts
 461a7157 packages/excalidraw/renderer/staticSvgScene.ts
 148974ea packages/excalidraw/scene
 cc3dac9f packages/excalidraw/scene/Renderer.ts
-0b2299c6 packages/excalidraw/scene/Scene.ts
+c735e8a4 packages/excalidraw/scene/Scene.ts
 05fb1e00 packages/excalidraw/scene/Shape.ts
 14f1d491 packages/excalidraw/scene/ShapeCache.ts
 307d9ec4 packages/excalidraw/scene/comparisons.ts
