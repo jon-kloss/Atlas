@@ -123,7 +123,7 @@ fn frame(
     r.params = json!({
         "buildings": 1000000, "size": "2560x1440", "mode": "both",
         "software_adapter": software,
-        "m1": {"ablation": ablation, "switches": {"ribbons": ribbons}},
+        "m1": {"ablation": ablation, "switches": {"ribbons": ribbons, "two_d": true}},
     });
     for (id, v, lim) in [
         ("frame_ms.window", 6.5, 16.6),
@@ -481,4 +481,32 @@ fn the_committed_reports_build_a_page_with_no_failure_to_read_them() {
     assert_ne!(status(&g, "Imports recall, rust"), Status::Missing);
     assert_eq!(status(&g, "Blast radius p99"), Status::Missing);
     assert_eq!(g.counts().not_valid, 0);
+}
+
+#[test]
+fn a_cap_without_its_2d_value_is_not_valid() {
+    let d = full("caps-2d");
+    let mut f = frame(true, false, None, 2.4, 150.0);
+    f.measurements.retain(|x| x.id != "labels.max.2d");
+    put(&d, "m1-mac/frame.json", &f);
+    let g = build(&d);
+    assert_eq!(status(&g, "Labels per frame"), Status::NotValid);
+    assert_eq!(status(&g, "Ribbons per frame"), Status::Pass);
+}
+
+#[test]
+fn a_truncated_report_is_named_and_blocks() {
+    let d = full("truncated");
+    let r = frame(true, false, None, 2.4, 150.0).to_json().unwrap();
+    std::fs::write(d.join("m1-mac/frame.json"), &r[..r.len() - 40]).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&r).unwrap();
+    v["schema_version"] = json!("three");
+    std::fs::write(d.join("m1-mac/other.json"), v.to_string()).unwrap();
+    let g = build(&d);
+    assert!(
+        g.warnings()
+            .iter()
+            .any(|w| w.contains("other.json") && w.contains("m1-mac/frame.json"))
+    );
+    assert!(!g.is_complete());
 }

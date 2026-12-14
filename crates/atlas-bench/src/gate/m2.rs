@@ -74,12 +74,16 @@ const GATE_SIZE: &str = "2560x1440";
 #[derive(Debug, Default)]
 pub struct Inputs {
     pub base: super::Inputs,
+    /// Files that have a `suite` and `measurements` but could not be read as a
+    /// report (truncated, or another schema). They block the gate.
+    pub unreadable: Vec<String>,
 }
 
 /// Reads every report under `dir` (recursively) and `hosts.toml`.
 pub fn load(dir: &Path, hosts_path: Option<&Path>) -> Result<Inputs> {
     let mut base = super::Inputs::default();
     let mut files = Vec::new();
+    let mut unreadable = Vec::new();
     walk(dir, dir, &mut files)?;
     files.sort();
     for (rel, path) in files {
@@ -91,7 +95,18 @@ pub fn load(dir: &Path, hosts_path: Option<&Path>) -> Result<Inputs> {
             .and_then(|t| serde_json::from_str::<Report>(&t).ok())
         {
             Some(report) => base.reports.push(Loaded { file: rel, report }),
-            None => base.skipped.push(rel),
+            None => {
+                // Not JSON at all (truncated), or a report in another schema.
+                let looks_like_report = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                    .is_none_or(|v| v.get("suite").is_some() && v.get("measurements").is_some());
+                if looks_like_report {
+                    unreadable.push(rel);
+                } else {
+                    base.skipped.push(rel);
+                }
+            }
         }
     }
     let hosts_file = hosts_path.map_or_else(|| dir.join("hosts.toml"), Path::to_path_buf);
@@ -102,16 +117,21 @@ pub fn load(dir: &Path, hosts_path: Option<&Path>) -> Result<Inputs> {
         }
         Err(e) => return Err(e).with_context(|| format!("reading {}", hosts_file.display())),
     }
-    Ok(Inputs { base })
+    Ok(Inputs { base, unreadable })
 }
 
 /// Files under `dir` as (path relative to `root` with `/`, full path).
 fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<()> {
     for e in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
-        let path = e?.path();
-        if path.is_dir() {
+        let e = e?;
+        let path = e.path();
+        let kind = e.file_type()?;
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
             walk(root, &path, out)?;
-        } else if path.is_file()
+        } else if kind.is_file()
             && let Ok(rel) = path.strip_prefix(root)
         {
             let rel = rel
@@ -142,6 +162,7 @@ pub struct Gate {
     warnings: Vec<String>,
     used: Vec<String>,
     skipped: Vec<String>,
+    unreadable: Vec<String>,
 }
 
 impl Gate {
@@ -165,7 +186,7 @@ impl Gate {
     /// True when no required row is failing, inconclusive, not valid or missing.
     pub fn is_complete(&self) -> bool {
         let c = self.counts();
-        c.fail + c.inconclusive + c.not_valid + c.missing == 0
+        c.fail + c.inconclusive + c.not_valid + c.missing == 0 && self.unreadable.is_empty()
     }
 
     pub fn warnings(&self) -> &[String] {
@@ -212,7 +233,7 @@ fn pstr<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn short(s: &str) -> &str {
-    &s[..s.len().min(12)]
+    s.get(..12).unwrap_or(s)
 }
 
 fn is_hash(s: &str) -> bool {
@@ -258,7 +279,11 @@ fn budget_text(m: &Measurement) -> String {
             } else {
                 "at least"
             },
-            fmt_value(b.limit, &m.unit),
+            if m.unit == "ratio" {
+                format!("{:.1}%", b.limit * 100.0)
+            } else {
+                fmt_value(b.limit, &m.unit)
+            },
             b.source
         ),
         None => "no budget in the report".to_owned(),
@@ -452,7 +477,7 @@ fn frame_problem(r: &Report) -> Result<(), String> {
     if r.params.get("software_adapter").and_then(Value::as_bool) != Some(false) {
         return Err("a software adapter or unknown".into());
     }
-    if !matches!(pstr(&r.params, "mode"), Some("both" | "window")) {
+    if pstr(&r.params, "mode") != Some("both") {
         return Err("no window run (`--mode both` is the gate)".into());
     }
     Ok(())
@@ -531,6 +556,16 @@ fn frame_rows(inputs: &Inputs, g: &mut Gate) {
                 }
                 Some(m3) => {
                     fill(&mut r, l, m3);
+                    let two_d_on = l
+                        .report
+                        .params
+                        .pointer("/m1/switches/two_d")
+                        .and_then(Value::as_bool)
+                        == Some(true);
+                    if two_d_on && meas(&l.report, &format!("{id}.2d")).is_none() {
+                        r.status = Status::NotValid;
+                        r.detail = format!("2D was on but the report has no `{id}.2d`");
+                    }
                     if let Some(m2) = meas(&l.report, &format!("{id}.2d")) {
                         r.status = worst(r.status, verdict_status(m2.verdict));
                         r.value = format!(
@@ -633,6 +668,9 @@ fn det_rows(inputs: &Inputs, g: &mut Gate) {
         r.commit = short(&l.report.atlas_commit).to_owned();
         r.source = l.file.clone();
         r.superseded = old;
+        if let Some(h) = pstr(&l.report.params, "repo_head") {
+            r.detail = format!("repository at {}", short(h));
+        }
         let a = pstr(&l.report.params, "dump_blake3").filter(|h| is_hash(h));
         let b = pstr(&l.report.params, "dump_blake3_b").filter(|h| is_hash(h));
         let flag = meas(&l.report, "dump_identical").map(|m| m.value >= 1.0);
@@ -669,7 +707,11 @@ fn det_rows(inputs: &Inputs, g: &mut Gate) {
             differ.sort();
             differ.dedup();
             if !same.is_empty() {
-                r.detail = format!("same dump hash as {} at this commit", same.join(", "));
+                let _ = write!(
+                    r.detail,
+                    "; same dump hash as {} at this commit",
+                    same.join(", ")
+                );
             }
             if !differ.is_empty() {
                 let msg = format!(
@@ -677,7 +719,7 @@ fn det_rows(inputs: &Inputs, g: &mut Gate) {
                     differ.join(", ")
                 );
                 g.warnings.push(msg);
-                r.detail = format!("{} differs from {}", r.detail, differ.join(", "));
+                let _ = write!(r.detail, "; differs from {}", differ.join(", "));
             }
         }
         g.required.push(r);
@@ -797,7 +839,14 @@ pub fn build(inputs: &Inputs) -> Gate {
         warnings: vec![],
         used: vec![],
         skipped: inputs.base.skipped.clone(),
+        unreadable: inputs.unreadable.clone(),
     };
+    if !inputs.unreadable.is_empty() {
+        g.warnings.push(format!(
+            "report files that could not be read (truncated or another schema), so the rows they should fill may read missing: {}",
+            inputs.unreadable.join(", ")
+        ));
+    }
     if inputs.base.hosts_missing {
         g.warnings.push(
             "hosts.toml was not found beside the reports: no host has a role, so no timing row can be filled".into(),
