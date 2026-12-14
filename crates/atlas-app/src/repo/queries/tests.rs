@@ -952,7 +952,7 @@ fn measure_queries_on_a_synthetic_store() {
         .max_by_key(|&n| fan[n as usize])
         .unwrap();
     let leaf = (0..g.structure_len() as Ix)
-        .find(|&n| g.kind(n) == NodeKind::File && g.out.row(n).len() > 0)
+        .find(|&n| g.kind(n) == NodeKind::File && !g.out.row(n).is_empty())
         .unwrap();
     let (hub_id, leaf_id) = (g.id(hub), g.id(leaf));
     let first_dst = g.id(g.out.target[g.out.row(leaf).start]);
