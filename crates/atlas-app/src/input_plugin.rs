@@ -9,9 +9,16 @@
 //! Over a webview the webview gets the events (a WKWebView on macOS, the
 //! WebView2 child window on Windows), so what arrives here comes from the
 //! parts of the window no webview covers: in docked layout, the map.
+//!
+//! Wheel events are read as the page reads them (`classifyWheel` in
+//! `ui/src/input/gesture.ts`, SDD 17.2, #401): a mouse wheel zooms, a
+//! trackpad's two-finger scroll pans (tilts with Shift), and a trackpad
+//! scroll with Ctrl is a pinch. tao 0.38 gives no device kind, so
+//! [`classify_wheel_on`] tells them apart by what each system sends.
 
 use std::sync::mpsc::Sender;
 
+use glam::DVec2;
 use tauri::EventLoopMessage;
 use tauri_runtime_wry::tao::event::{
     ElementState, Event, MouseButton, MouseScrollDelta, WindowEvent,
@@ -23,7 +30,7 @@ use tauri_runtime_wry::{
 };
 
 use crate::input::control::key_with_modifiers;
-use crate::native_input::{Button, Dir, MapInput, MapKey};
+use crate::native_input::{Button, Dir, MapInput, MapKey, PIXELS_PER_LINE};
 
 /// Builds the plugin with the sending end of the render loop's input
 /// channel.
@@ -40,8 +47,12 @@ impl InputPluginBuilder {
 
 pub struct InputPlugin {
     tx: Sender<MapInput>,
-    /// The modifiers held, for Alt+Left and Alt+Right (#132).
+    /// The modifiers held, for Alt+Left and Alt+Right (#132) and the
+    /// wheel's reading (#401).
     mods: ModifiersState,
+    /// The pointer's last position in the window (physical pixels): where
+    /// a trackpad pan or pinch acts.
+    pointer: Option<DVec2>,
 }
 
 impl PluginBuilder<EventLoopMessage> for InputPluginBuilder {
@@ -51,6 +62,7 @@ impl PluginBuilder<EventLoopMessage> for InputPluginBuilder {
         InputPlugin {
             tx: self.tx,
             mods: ModifiersState::empty(),
+            pointer: None,
         }
     }
 }
@@ -66,7 +78,7 @@ impl Plugin<EventLoopMessage> for InputPlugin {
         _web_context: &WebContextStore,
     ) -> bool {
         if let Event::WindowEvent { event, .. } = event
-            && let Some(input) = map_input(event, &mut self.mods)
+            && let Some(input) = map_input(event, &mut self.mods, &mut self.pointer)
         {
             // The receiver goes away when the window closes; nothing to do.
             let _ = self.tx.send(input);
@@ -76,13 +88,23 @@ impl Plugin<EventLoopMessage> for InputPlugin {
     }
 }
 
-fn map_input(event: &WindowEvent<'_>, mods: &mut ModifiersState) -> Option<MapInput> {
+fn map_input(
+    event: &WindowEvent<'_>,
+    mods: &mut ModifiersState,
+    pointer: &mut Option<DVec2>,
+) -> Option<MapInput> {
     match event {
-        WindowEvent::CursorMoved { position, .. } => Some(MapInput::PointerMoved {
-            x: position.x,
-            y: position.y,
-        }),
-        WindowEvent::CursorLeft { .. } => Some(MapInput::PointerLeft),
+        WindowEvent::CursorMoved { position, .. } => {
+            *pointer = Some(DVec2::new(position.x, position.y));
+            Some(MapInput::PointerMoved {
+                x: position.x,
+                y: position.y,
+            })
+        }
+        WindowEvent::CursorLeft { .. } => {
+            *pointer = None;
+            Some(MapInput::PointerLeft)
+        }
         WindowEvent::MouseInput { state, button, .. } => {
             let button = match button {
                 MouseButton::Left => Button::Left,
@@ -96,11 +118,14 @@ fn map_input(event: &WindowEvent<'_>, mods: &mut ModifiersState) -> Option<MapIn
                 pressed: *state == ElementState::Pressed,
             })
         }
-        WindowEvent::MouseWheel { delta, .. } => match delta {
-            MouseScrollDelta::LineDelta(_, y) => Some(MapInput::WheelLines(f64::from(*y))),
-            MouseScrollDelta::PixelDelta(p) => Some(MapInput::WheelPixels(p.y)),
-            _ => None,
-        },
+        WindowEvent::MouseWheel { delta, .. } => {
+            let delta = match delta {
+                MouseScrollDelta::LineDelta(x, y) => Wheel::Lines(f64::from(*x), f64::from(*y)),
+                MouseScrollDelta::PixelDelta(p) => Wheel::Pixels(p.x, p.y),
+                _ => return None,
+            };
+            wheel_input(std::env::consts::OS, delta, *mods, *pointer)
+        }
         WindowEvent::ModifiersChanged(m) => {
             *mods = *m;
             Some(MapInput::Modifiers {
@@ -117,6 +142,103 @@ fn map_input(event: &WindowEvent<'_>, mods: &mut ModifiersState) -> Option<MapIn
         }
         _ => None,
     }
+}
+
+/// A tao wheel delta: positive `x` scrolls right and positive `y` scrolls
+/// up (away from the user), as the tao docs give it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wheel {
+    /// `LineDelta`: a mouse wheel on macOS; every wheel on Windows and
+    /// Linux, where a notch is a whole number of lines and a touchpad's
+    /// small deltas are fractions.
+    Lines(f64, f64),
+    /// `PixelDelta` (physical pixels): macOS precise scrolling, which is a
+    /// trackpad or a Magic Mouse (`hasPreciseScrollingDeltas`).
+    Pixels(f64, f64),
+}
+
+/// What a wheel event does on the map (SDD 17.2), as `WheelClassName` in
+/// the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WheelClass {
+    /// A mouse wheel's notch: zoom, with or without Ctrl.
+    Zoom,
+    /// A trackpad scroll with Ctrl, or a trackpad pinch the system sends as
+    /// a Ctrl wheel (Windows precision touchpads): zoom smoothly.
+    Pinch,
+    /// A trackpad's two-finger scroll: pan, or tilt with Shift.
+    Pan,
+}
+
+/// [`WheelClass`] of `delta` on the system `os` (`std::env::consts::OS`).
+///
+/// From tao 0.38's source: macOS sends `PixelDelta` when the event has
+/// precise deltas (trackpad, Magic Mouse) and `LineDelta` otherwise (a
+/// wheel mouse). Windows sends only `LineDelta`, the wheel units over 120
+/// times the system's lines per notch: a notch is a whole number of lines
+/// on one axis, a precision touchpad's deltas are mostly fractions. A
+/// touchpad delta that lands on a whole line reads as one notch, as a
+/// large whole pixel delta does in the page; a high-resolution mouse
+/// wheel's fractions read as a pan there too.
+#[must_use]
+pub fn classify_wheel_on(os: &str, delta: Wheel, ctrl: bool) -> WheelClass {
+    let notch = match delta {
+        Wheel::Pixels(..) => false,
+        Wheel::Lines(..) if os == "macos" => true,
+        Wheel::Lines(x, y) => {
+            let whole = |v: f64| v != 0.0 && v.fract() == 0.0;
+            (x == 0.0 && whole(y)) || (y == 0.0 && whole(x))
+        }
+    };
+    if notch {
+        WheelClass::Zoom
+    } else if ctrl {
+        WheelClass::Pinch
+    } else {
+        WheelClass::Pan
+    }
+}
+
+/// A wheel event as map input on the system `os`, with the modifiers held
+/// and the pointer's position (physical pixels). Mirrors the page's
+/// forwarding (`input::control`): a pan moves the content the way a
+/// scrolled page moves, a Shift pan tilts on either axis, a pinch's upward
+/// scroll zooms in. A pan or pinch needs the pointer's position.
+#[must_use]
+pub fn wheel_input(
+    os: &str,
+    delta: Wheel,
+    mods: ModifiersState,
+    pointer: Option<DVec2>,
+) -> Option<MapInput> {
+    let class = classify_wheel_on(os, delta, mods.control_key());
+    // In the page's terms: physical pixels, `dy` positive scrolls down.
+    let (dx, dy) = match delta {
+        Wheel::Lines(x, y) => {
+            if class == WheelClass::Zoom {
+                return (y != 0.0 && y.is_finite()).then_some(MapInput::WheelLines(y));
+            }
+            (x * PIXELS_PER_LINE, -y * PIXELS_PER_LINE)
+        }
+        Wheel::Pixels(x, y) => (x, -y),
+    };
+    if !(dx.is_finite() && dy.is_finite()) || (dx == 0.0 && dy == 0.0) {
+        return None;
+    }
+    let at = pointer?;
+    Some(match class {
+        WheelClass::Pan if mods.shift_key() => {
+            MapInput::TiltPixels(if dy == 0.0 { dx } else { dy })
+        }
+        WheelClass::Pan => MapInput::PanPixels {
+            dx: -dx,
+            dy: -dy,
+            at,
+        },
+        WheelClass::Pinch if dy == 0.0 => return None,
+        WheelClass::Pinch => MapInput::PinchPixels { dy, at },
+        WheelClass::Zoom => return None,
+    })
 }
 
 /// The mouse's back and forward side buttons as tao numbers them on this
@@ -313,12 +435,172 @@ mod tests {
         assert!(key_input(KeyCode::ArrowUp, true, none).is_some());
     }
 
+    const AT: DVec2 = DVec2::new(300.0, 200.0);
+
+    #[test]
+    fn wheel_classes_follow_what_each_system_sends() {
+        use WheelClass::{Pan, Pinch, Zoom};
+        let cases = [
+            // macOS: precise deltas (trackpad, Magic Mouse) pan, Ctrl
+            // makes them a pinch; a wheel mouse's lines zoom, Ctrl or not.
+            ("macos", Wheel::Pixels(0.0, -6.5), false, Pan),
+            ("macos", Wheel::Pixels(3.0, 0.0), false, Pan),
+            ("macos", Wheel::Pixels(0.0, 120.0), false, Pan),
+            ("macos", Wheel::Pixels(0.0, -2.0), true, Pinch),
+            ("macos", Wheel::Lines(0.0, 1.0), false, Zoom),
+            ("macos", Wheel::Lines(0.0, 0.3), false, Zoom),
+            ("macos", Wheel::Lines(0.0, -1.0), true, Zoom),
+            // Windows: a notch is whole lines on one axis (3 by default);
+            // a precision touchpad's fractions pan, with Ctrl they pinch.
+            ("windows", Wheel::Lines(0.0, 3.0), false, Zoom),
+            ("windows", Wheel::Lines(0.0, -6.0), true, Zoom),
+            ("windows", Wheel::Lines(3.0, 0.0), false, Zoom),
+            ("windows", Wheel::Lines(0.0, 0.25), false, Pan),
+            ("windows", Wheel::Lines(-0.475, 0.0), false, Pan),
+            ("windows", Wheel::Lines(0.0, -0.1), true, Pinch),
+            ("linux", Wheel::Lines(0.5, 0.25), false, Pan),
+            ("linux", Wheel::Lines(0.0, -1.0), false, Zoom),
+        ];
+        for (os, delta, ctrl, class) in cases {
+            assert_eq!(
+                classify_wheel_on(os, delta, ctrl),
+                class,
+                "{os} {delta:?} ctrl={ctrl}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_finger_scroll_pans_and_a_mouse_wheel_zooms_on_macos() {
+        let none = ModifiersState::empty();
+        // Fingers move down (content down, tao y positive): the ground
+        // under the pointer moves down with them.
+        assert_eq!(
+            wheel_input("macos", Wheel::Pixels(4.0, 10.0), none, Some(AT)),
+            Some(MapInput::PanPixels {
+                dx: -4.0,
+                dy: 10.0,
+                at: AT
+            })
+        );
+        assert_eq!(
+            wheel_input("macos", Wheel::Lines(0.0, 1.0), none, Some(AT)),
+            Some(MapInput::WheelLines(1.0))
+        );
+        // A notch zooms even before the pointer has moved.
+        assert_eq!(
+            wheel_input("macos", Wheel::Lines(0.0, -2.0), none, None),
+            Some(MapInput::WheelLines(-2.0))
+        );
+        // Shift + scroll tilts, on either axis; page convention, down
+        // positive.
+        assert_eq!(
+            wheel_input(
+                "macos",
+                Wheel::Pixels(0.0, 8.0),
+                ModifiersState::SHIFT,
+                Some(AT)
+            ),
+            Some(MapInput::TiltPixels(-8.0))
+        );
+        assert_eq!(
+            wheel_input(
+                "macos",
+                Wheel::Pixels(5.0, 0.0),
+                ModifiersState::SHIFT,
+                Some(AT)
+            ),
+            Some(MapInput::TiltPixels(5.0))
+        );
+        // Ctrl + scroll is a pinch: scrolling up (tao y positive) zooms in.
+        assert_eq!(
+            wheel_input(
+                "macos",
+                Wheel::Pixels(0.0, 4.0),
+                ModifiersState::CONTROL,
+                Some(AT)
+            ),
+            Some(MapInput::PinchPixels { dy: -4.0, at: AT })
+        );
+    }
+
+    #[test]
+    fn windows_touchpad_lines_pan_and_pinch_in_pixels() {
+        let none = ModifiersState::empty();
+        assert_eq!(
+            wheel_input("windows", Wheel::Lines(0.0, 0.25), none, Some(AT)),
+            Some(MapInput::PanPixels {
+                dx: -0.0,
+                dy: 0.25 * PIXELS_PER_LINE,
+                at: AT
+            })
+        );
+        assert_eq!(
+            wheel_input(
+                "windows",
+                Wheel::Lines(0.0, 3.0),
+                ModifiersState::CONTROL,
+                Some(AT)
+            ),
+            Some(MapInput::WheelLines(3.0))
+        );
+        assert_eq!(
+            wheel_input(
+                "windows",
+                Wheel::Lines(0.0, -0.5),
+                ModifiersState::CONTROL,
+                Some(AT)
+            ),
+            Some(MapInput::PinchPixels {
+                dy: 0.5 * PIXELS_PER_LINE,
+                at: AT
+            })
+        );
+    }
+
+    #[test]
+    fn wheel_input_drops_what_it_cannot_place() {
+        let none = ModifiersState::empty();
+        // A pan or pinch needs the pointer's position.
+        assert_eq!(
+            wheel_input("macos", Wheel::Pixels(0.0, 3.0), none, None),
+            None
+        );
+        for delta in [
+            Wheel::Pixels(0.0, 0.0),
+            Wheel::Pixels(f64::NAN, 1.0),
+            Wheel::Lines(0.0, 0.0),
+            Wheel::Lines(0.0, f64::INFINITY),
+        ] {
+            assert_eq!(
+                wheel_input("macos", delta, none, Some(AT)),
+                None,
+                "{delta:?}"
+            );
+            assert_eq!(
+                wheel_input("windows", delta, none, Some(AT)),
+                None,
+                "{delta:?}"
+            );
+        }
+        // A sideways pinch has nothing to zoom by.
+        assert_eq!(
+            wheel_input(
+                "macos",
+                Wheel::Pixels(3.0, 0.0),
+                ModifiersState::CONTROL,
+                Some(AT)
+            ),
+            None
+        );
+    }
+
     #[test]
     fn modifiers_are_tracked_for_the_history_keys() {
         let mut mods = ModifiersState::empty();
         let changed = WindowEvent::ModifiersChanged(ModifiersState::ALT);
         assert_eq!(
-            map_input(&changed, &mut mods),
+            map_input(&changed, &mut mods, &mut None),
             Some(MapInput::Modifiers {
                 shift: false,
                 shortcut: true
@@ -326,7 +608,7 @@ mod tests {
         );
         assert_eq!(mods, ModifiersState::ALT);
         assert_eq!(
-            map_input(&WindowEvent::Focused(false), &mut mods),
+            map_input(&WindowEvent::Focused(false), &mut mods, &mut None),
             Some(MapInput::FocusLost)
         );
         assert_eq!(mods, ModifiersState::empty());
