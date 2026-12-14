@@ -15,12 +15,12 @@ import { ApiFailure } from "../api/backend";
 import { api, type NameHit } from "../api/client";
 import { useLensInfos } from "../regions/lensInfo";
 import { setSearchOpen, toggleTool, atlasStore, type AtlasStore } from "../state/store";
-import { useIndex, useMode, useRepo, useSearchOpen, useTheme } from "../state/selectors";
+import { useIndex, useLinks, useMode, useRepo, useSearchOpen, useTheme } from "../state/selectors";
 import { search as text } from "../strings";
 import { allCommands, matchCommands, type Command, type CommandContext } from "./commands";
 import { buildGroups, flatRows, moveActive, rowNode, type GroupId, type Move, type Row } from "./model";
 import { classify, matchRuns } from "./query";
-import { loadRecent, pageStorage, rememberRecent, repoKey, type KeyValue } from "./recent";
+import { clearRecent, loadRecent, pageStorage, rememberRecent, repoKey, type KeyValue } from "./recent";
 import "./search.css";
 
 /** Name hits asked for per query: the back end's cap (`MAX_NAME_HITS`). */
@@ -129,6 +129,10 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   const open = useSearchOpen(store);
   const repo = useRepo(store);
   const phase = useIndex(store).phase;
+  // Ranks are reach only while the measures are current: then the top files
+  // are the landmarks; otherwise they are just files.
+  const links = useLinks(store);
+  const measured = (links.phase === "ready" || links.phase === "updating") && links.measuresCurrent;
   const mode = useMode(store);
   const theme = useTheme(store);
   const { lenses } = useLensInfos();
@@ -165,7 +169,13 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     setAnswer((a) => ({ ...a, query, status: "loading" }));
     api.searchNames(q.text, NAME_LIMIT).then(
       (got) => {
-        if (mine !== ticket.current || got.cancelled) return;
+        if (mine !== ticket.current) return;
+        // Cancelled by another names request (the landmarks share the
+        // lane): keep the list shown, never leave it "Searching…".
+        if (got.cancelled) {
+          setAnswer((a) => ({ ...a, status: "ok" }));
+          return;
+        }
         setAnswer({ query, status: "ok", hits: got.hits, truncated: got.truncated });
       },
       (e: unknown) => {
@@ -178,10 +188,13 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
 
   // The landmarks for the empty box: the highest-ranked names (an empty
   // query, atlas-graph search). Fetched when the box opens and when the
-  // index moves on.
+  // index moves on, and only while the box is empty: they share the back
+  // end's names lane with the typed query, where a newer request cancels an
+  // older one.
+  const isEmpty = kind.kind === "empty";
   useEffect(() => {
-    if (!open || repo == null) {
-      setLandmarks(IDLE);
+    if (!open || repo == null || !isEmpty) {
+      if (!open || repo == null) setLandmarks(IDLE);
       return;
     }
     let live = true;
@@ -196,7 +209,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     return () => {
       live = false;
     };
-  }, [open, repo, phase]);
+  }, [open, repo, phase, isEmpty]);
 
   const ctx: CommandContext = useMemo(
     () => ({
@@ -229,28 +242,70 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   );
   const rows = useMemo(() => flatRows(groups), [groups]);
 
-  // A new query starts at the top with every group folded.
-  useEffect(() => {
-    setExpanded(new Set());
-    setActive(-1);
-  }, [query]);
   // The list changed under the active row: keep it in range.
   useEffect(() => {
     setActive((a) => (a >= rows.length ? rows.length - 1 : a));
   }, [rows.length]);
 
-  const preview = useCallback((id: string | null) => {
-    if (previewed.current === id) return;
-    previewed.current = id;
-    void api.previewNode(id).catch((e: unknown) => {
-      if (failureStatus(e) === "failed") console.error("atlas: could not preview", e);
+  // Previews go out at most once a frame, the newest replacing any not yet
+  // sent, so holding an arrow key never queues flights.
+  const pendingPreview = useRef<string | null>(null);
+  const frame = useRef<number | null>(null);
+  // A preview was sent since the box opened: ending it has work to do.
+  const previewing = useRef(false);
+  const preview = useCallback((id: string) => {
+    pendingPreview.current = id;
+    frame.current ??= requestAnimationFrame(() => {
+      frame.current = null;
+      const next = pendingPreview.current;
+      pendingPreview.current = null;
+      if (next == null || previewed.current === next) return;
+      previewed.current = next;
+      previewing.current = true;
+      void api.previewNode(next, false).catch((e: unknown) => {
+        if (failureStatus(e) === "failed") console.error("atlas: could not preview", e);
+      });
     });
   }, []);
 
-  const close = useCallback(() => {
-    preview(null);
-    setSearchOpen(false, store);
-  }, [preview, store]);
+  /**
+   * Ends the preview: the hover goes; with `restore` (Esc) the camera flies
+   * back to where it was when the box opened. Resolves once Rust has it.
+   */
+  const endPreview = useCallback((restore: boolean): Promise<void> => {
+    if (frame.current != null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    pendingPreview.current = null;
+    previewed.current = null;
+    if (!previewing.current) return Promise.resolve();
+    previewing.current = false;
+    return api.previewNode(null, restore).catch((e: unknown) => {
+      if (failureStatus(e) === "failed") console.error("atlas: could not end the preview", e);
+    });
+  }, []);
+
+  // A new query starts at the top with every group folded, and the row
+  // that was lit is no longer in the list: its preview ends.
+  useEffect(() => {
+    setExpanded(new Set());
+    setActive(-1);
+    void endPreview(false);
+  }, [query, endPreview]);
+
+  // However the box closed (the docked rail's button, the repository
+  // going away) or unmounted, the preview ends with it.
+  useEffect(() => {
+    if (!open) void endPreview(false);
+  }, [open, endPreview]);
+  useEffect(() => () => void endPreview(false), [endPreview]);
+
+  const close = useCallback(
+    (restore: boolean): Promise<void> => {
+      setSearchOpen(false, store);
+      return endPreview(restore);
+    },
+    [endPreview, store],
+  );
 
   // Opened by the shortcut or the docked rail's button: the field takes the
   // focus with its text selected, so typing replaces the last query.
@@ -272,9 +327,8 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           inputRef.current?.focus();
           return;
         case "command":
-          close();
           inputRef.current?.blur();
-          void Promise.resolve()
+          void close(false)
             .then(() => row.command.run(ctx))
             .catch((e: unknown) => {
               console.error("atlas: a search command failed", e);
@@ -283,10 +337,11 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
         case "node": {
           const id = row.hit.id;
           if (recentKey && !empty) setRecent(rememberRecent(keyValue, recentKey, query));
-          close();
           inputRef.current?.blur();
-          void api
-            .select(id)
+          // Enter commits: the preview ends where it is, then the selection
+          // and one flight (one place in the history).
+          void close(false)
+            .then(() => api.select(id))
             .then(() => api.flyTo({ node: id }))
             .catch((e: unknown) => {
               console.error("atlas: could not fly to the search result", e);
@@ -301,7 +356,8 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   const moveTo = (next: number) => {
     setActive(next);
     const hit = rowNode(rows[next]);
-    preview(hit ? hit.id : null);
+    // A row with no node (a command, Show all) leaves the last preview lit.
+    if (hit) preview(hit.id);
     document.getElementById(`${listId}-row-${next}`)?.scrollIntoView?.({ block: "nearest" });
   };
 
@@ -327,7 +383,8 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      if (open) close();
+      // Esc cancels: the camera goes back to where the box opened.
+      void close(true);
       inputRef.current?.blur();
     }
   };
@@ -336,7 +393,8 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   const rootRef = useRef<HTMLDivElement>(null);
   const onBlur = (e: React.FocusEvent) => {
     if (rootRef.current?.contains(e.relatedTarget as Node | null)) return;
-    if (open) close();
+    // A click elsewhere keeps the view: the user is already looking there.
+    void close(false);
   };
 
   const status = statusLine(kind, shown.status, rows.length, repo != null);
@@ -389,9 +447,9 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
             {groups.map((g) => (
               <div key={g.id} role="group" aria-labelledby={`${listId}-${g.id}`} className="search-group">
                 <div id={`${listId}-${g.id}`} className="search-group-title" role="presentation">
-                  {text.group[g.id]}
+                  {g.id === "landmarks" && !measured ? text.group.files : text.group[g.id]}
                 </div>
-                {g.id === "landmarks" && <div className="search-group-note quiet" role="presentation">{text.landmarksNote}</div>}
+                {g.id === "landmarks" && measured && <div className="search-group-note quiet" role="presentation">{text.landmarksNote}</div>}
                 {g.rows.map((row) => {
                   const i = index++;
                   return (
@@ -413,6 +471,21 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
               </div>
             ))}
           </div>
+          {empty && recent.length > 0 && (
+            <button
+              type="button"
+              className="search-clear"
+              // Keep the focus in the field.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                if (recentKey) clearRecent(keyValue, recentKey);
+                setRecent([]);
+                inputRef.current?.focus();
+              }}
+            >
+              {text.clearRecent}
+            </button>
+          )}
           <p className="search-status quiet" aria-live="polite">
             {status}
           </p>

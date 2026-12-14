@@ -57,8 +57,16 @@ pub enum NavCommand {
     /// Brings a node on screen for a search preview (#466): when its
     /// centre is outside the visible map, the camera flies there at its
     /// distance, heading and tilt; when it is on screen, nothing moves. Not
-    /// a place in the history.
+    /// a place in the history. The pose before the first such flight is
+    /// kept for [`NavCommand::EndPreview`].
     Reveal(NodeId),
+    /// The search preview ended (#466). With `restore`, the camera flies
+    /// back to where it was before the preview first moved it (Esc); without,
+    /// it stays (Enter commits with a navigation of its own). Not a place in
+    /// the history either way.
+    EndPreview {
+        restore: bool,
+    },
 }
 
 /// What the main thread lends navigation for one call.
@@ -108,6 +116,10 @@ pub struct Navigator {
     /// The median file width of that city: the one pass over every file,
     /// kept while only the view changes (a window resize).
     median: Option<(Arc<NavWorld>, Option<f64>)>,
+    /// Where the camera was before a search preview first moved it (#466);
+    /// forgotten when the preview ends, the user moves or a navigation
+    /// starts.
+    preview_home: Option<Pose>,
 }
 
 /// What the tilt curve depends on besides the city: the view and the lens
@@ -244,6 +256,7 @@ impl Navigator {
     pub fn user_moved(&mut self, before: &MapCamera, now_ms: f64, selection: Option<NodeId>) {
         self.settle_rest(before, now_ms, selection);
         self.flight = None;
+        self.preview_home = None;
         self.rest.moved(Pose::of(before), now_ms);
     }
 
@@ -321,6 +334,7 @@ impl Navigator {
             });
         }
         if purpose == Purpose::Navigate {
+            self.preview_home = None;
             self.history.start_at(Place {
                 pose: here,
                 selection: sel.clone(),
@@ -469,8 +483,32 @@ impl Navigator {
                     let mut moved = *ctx.camera;
                     if crate::session::focus::keep_in_view(&mut moved, ctx.view, (min + max) * 0.5)
                     {
+                        // A navigation cut short by the preview still
+                        // visited its place, and home is where it was going.
+                        let going = match self.flight {
+                            Some((cut, Purpose::Navigate)) => {
+                                self.history.record(Place {
+                                    pose: cut.to,
+                                    selection: selection.clone(),
+                                });
+                                Some(cut.to)
+                            }
+                            _ => None,
+                        };
+                        // Mid-flight from an earlier preview, home is kept.
+                        let home = *self
+                            .preview_home
+                            .get_or_insert(going.unwrap_or_else(|| Pose::of(ctx.camera)));
                         self.fly(ctx, Pose::of(&moved), Purpose::History, selection);
+                        self.preview_home = Some(home);
                     }
+                }
+            }
+            NavCommand::EndPreview { restore } => {
+                if let Some(home) = self.preview_home.take()
+                    && *restore
+                {
+                    self.fly(ctx, home, Purpose::History, selection);
                 }
             }
             NavCommand::PanTo([x, y]) => {

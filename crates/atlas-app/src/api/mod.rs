@@ -198,8 +198,8 @@ impl Backend for AppBackend {
     fn clear_selection(&self) -> Result<(), ApiError> {
         self.session.call(SessionCommand::ClearSelection)
     }
-    fn preview_node(&self, node: Option<NodeId>) -> Result<(), ApiError> {
-        self.session.call(SessionCommand::Preview(node))
+    fn preview_node(&self, node: Option<NodeId>, restore: bool) -> Result<(), ApiError> {
+        self.session.call(SessionCommand::Preview { node, restore })
     }
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError> {
         self.session.call(SessionCommand::SetLens(lens))
@@ -373,13 +373,15 @@ pub async fn clear_selection<R: Runtime>(app: AppHandle<R>) -> Result<(), ApiErr
 }
 
 /// The search box's preview (#466): lights `node` with the hover highlight
-/// and brings it on screen; `None` ends it.
+/// and brings it on screen; `None` ends it, `restore` flying the camera back
+/// to where it was before the preview.
 #[tauri::command]
 pub async fn preview_node<R: Runtime>(
     app: AppHandle<R>,
     node: Option<NodeId>,
+    restore: bool,
 ) -> Result<(), ApiError> {
-    on_backend(&app, move |b| b.preview_node(node)).await
+    on_backend(&app, move |b| b.preview_node(node, restore)).await
 }
 
 /// Sets the lens.

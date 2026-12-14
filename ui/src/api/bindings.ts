@@ -183,9 +183,10 @@ export const commands = {
 	searchTopic: (query: string, limit: number, options?: InvokeOptions) => typedError<TopicAnswer, ApiError>(__TAURI_INVOKE("search_topic", { query, limit }, options)),
 	/**
 	 * The search box's preview (#466): lights `node` with the hover highlight
-	 * and brings it on screen; `None` ends it.
+	 * and brings it on screen; `None` ends it, `restore` flying the camera back
+	 * to where it was before the preview.
 	 */
-	previewNode: (node: NodeId | null, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("preview_node", { node }, options)),
+	previewNode: (node: NodeId | null, restore: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("preview_node", { node, restore }, options)),
 };
 
 /** Built-in Tauri events */

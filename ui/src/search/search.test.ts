@@ -52,7 +52,9 @@ test("names split into Files, Symbols and Commands, eight each then Show all", (
   const files = groups[0];
   assert.equal(files.rows.length, ROWS_PER_GROUP + 1);
   assert.deepEqual(files.rows[ROWS_PER_GROUP], { type: "more", key: "more-files", group: "files", hidden: 3 });
-  assert.equal(files.more, true);
+  // The answer was cut short: the note goes once, under the last group.
+  assert.equal(files.more, false);
+  assert.equal(groups[1].more, true);
   assert.equal(groups[1].rows.length, 2);
   // Back-end order is kept inside a group.
   assert.equal(rowNode(files.rows[0])?.id, hits[0].id);

@@ -570,7 +570,7 @@ impl Session {
                 self.select(Some(node), nav)
             }
             SessionCommand::ClearSelection => self.select(None, nav),
-            SessionCommand::Preview(id) => {
+            SessionCommand::Preview { node: id, restore } => {
                 let node = match id {
                     Some(id) => {
                         let node = self.lookup.node(&id)?;
@@ -585,8 +585,16 @@ impl Session {
                         }
                         Some(node)
                     }
-                    None => None,
+                    None => {
+                        if let Some(ctx) = nav {
+                            self.run_nav(&crate::nav::NavCommand::EndPreview { restore }, ctx)?;
+                        }
+                        // A pointer hover held back while the preview was lit
+                        // takes its place.
+                        self.hover_held.take().flatten()
+                    }
                 };
+                // Never the selection: Enter commits with `select`.
                 // The preview replaces a hover the pointer had held back.
                 self.hover_held = None;
                 self.state.set_hover(node)

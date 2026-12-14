@@ -25,7 +25,9 @@ test("Ctrl+K, landmarks, typing, preview and Enter", async ({ page, open, shot }
 
   await page.keyboard.press("Control+K");
   await expect(field(page)).toBeFocused();
-  await expect(results(page).getByRole("group", { name: "Landmarks" })).toBeVisible();
+  // The small mock's connections are not measured: the top-ranked files are
+  // listed as Files, not Landmarks (sign-off on #466).
+  await expect(results(page).getByRole("group", { name: "Files" })).toBeVisible();
   await expect(page.getByText("Try a file or symbol name")).toBeVisible();
   await shot("search-empty");
 
@@ -51,6 +53,9 @@ test("Ctrl+K, landmarks, typing, preview and Enter", async ({ page, open, shot }
   await expect(field(page)).toHaveValue("ma");
   await page.keyboard.press("Backspace");
   await expect(results(page).getByRole("group", { name: "Recent searches" })).toContainText("ma");
+  await page.getByRole("button", { name: "Clear recent searches" }).click();
+  await expect(results(page).getByRole("group", { name: "Recent searches" })).toHaveCount(0);
+  await expect(field(page)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(results(page)).toHaveCount(0);
 });

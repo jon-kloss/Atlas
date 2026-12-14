@@ -60,7 +60,9 @@ export function buildGroups(input: ListInput): Group[] {
   }
   const files = input.hits.filter((h) => h.kind === "file").map(nodeRow);
   const symbols = input.hits.filter((h) => h.kind !== "file").map(nodeRow);
-  groups.push(capped("files", files, expanded, input.truncated));
+  // The back end says only that the answer as a whole was cut short: the
+  // note goes under the last group of names, once.
+  groups.push(capped("files", files, expanded, input.truncated && symbols.length === 0));
   groups.push(capped("symbols", symbols, expanded, input.truncated));
   const commands = input.commands.map((command): Row => ({ type: "command", key: `cmd-${command.id}`, command }));
   groups.push(capped("commands", commands, expanded, false));

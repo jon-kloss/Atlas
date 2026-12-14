@@ -394,6 +394,7 @@ export const search = {
   kindSymbol: "Symbol",
   kindFile: "File",
   recentRow: "Search again",
+  clearRecent: "Clear recent searches",
   cmd: {
     mode2d: "Switch to 2D",
     mode3d: "Switch to 3D",

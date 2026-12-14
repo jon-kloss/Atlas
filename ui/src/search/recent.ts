@@ -62,3 +62,12 @@ export function pageStorage(): KeyValue | null {
     return null;
   }
 }
+
+/** Forgets every search of this repository. Storage that fails is ignored. */
+export function clearRecent(store: KeyValue | null, key: string): void {
+  try {
+    store?.setItem(key, "[]");
+  } catch {
+    // Nothing kept to clear.
+  }
+}

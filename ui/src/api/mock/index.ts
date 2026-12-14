@@ -324,12 +324,12 @@ export function createMockBackend(
     async clearSelection() {
       await change("selection", null, { type: "selectionChanged", selection: null });
     },
-    async previewNode(id) {
+    async previewNode(id, restore) {
       // As Rust: the node gets the hover; the mock has no screen to leave,
       // so the camera never moves. Tests read the calls back.
       const node = id == null ? null : find(id);
-      const g = globalThis as { __atlasPreviewCalls?: (string | null)[] };
-      (g.__atlasPreviewCalls ??= []).push(id);
+      const g = globalThis as { __atlasPreviewCalls?: { node: string | null; restore: boolean }[] };
+      (g.__atlasPreviewCalls ??= []).push({ node: id, restore });
       await change("hover", node, { type: "hoverChanged", hover: node });
     },
     async setLens(lens) {

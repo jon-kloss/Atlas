@@ -17,6 +17,7 @@ vi.mock("../api/client", async (original) => ({
 }));
 
 const id = (n: number) => n.toString(16).padStart(16, "0");
+const previews = () => (globalThis as { __atlasPreviewCalls?: { node: string | null; restore: boolean }[] }).__atlasPreviewCalls ?? [];
 
 function memory(): KeyValue & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -104,6 +105,11 @@ test("Ctrl+K and Cmd+K open the box and put the focus in it; Escape closes it", 
 
 test("the empty box lists the landmarks and one line of examples, then recent searches", async () => {
   const { storage } = await open();
+  // Measures are current: the top-ranked files are the landmarks.
+  act(() => {
+    const m = atlasStore.getState().mirror!;
+    atlasStore.setState({ mirror: { ...m, links: { ...m.links, phase: "ready", measuresCurrent: true } } });
+  });
   fireEvent.focus(field());
   await settle();
   expect(groupNames()).toEqual(["Landmarks"]);
@@ -122,6 +128,13 @@ test("the empty box lists the landmarks and one line of examples, then recent se
   await type("");
   expect(groupNames()).toEqual(["Recent searches", "Landmarks"]);
   expect(options()[0].textContent).toContain("lib");
+  // While the measures wait to be redone, the same list is just "Files".
+  act(() => {
+    const m = atlasStore.getState().mirror!;
+    atlasStore.setState({ mirror: { ...m, links: { ...m.links, measuresCurrent: false } } });
+  });
+  expect(groupNames()).toEqual(["Recent searches", "Files"]);
+  expect(screen.queryByText(/most of the code depends on/)).toBeNull();
   // The example line is help: it fades once a search was made.
   expect(screen.queryByText(/Try a file or symbol name/)).toBeNull();
   expect([...storage.data.values()]).toEqual(['["lib"]']);
@@ -129,6 +142,13 @@ test("the empty box lists the landmarks and one line of examples, then recent se
   fireEvent.click(options()[0]);
   await settle();
   expect((field() as HTMLInputElement).value).toBe("lib");
+  // The clear control forgets them.
+  await type("");
+  fireEvent.click(screen.getByRole("button", { name: "Clear recent searches" }));
+  await settle();
+  expect(groupNames()).toEqual(["Files"]);
+  expect([...storage.data.values()]).toEqual(["[]"]);
+  expect(document.activeElement).toBe(field());
 });
 
 test("typing lists files, symbols and commands in groups, with the match marked", async () => {
@@ -163,7 +183,7 @@ test("the arrow keys move through the rows and preview each node; Enter selects 
   fireEvent.focus(field());
   await type("ma");
   // Typing alone previews nothing.
-  expect((globalThis as { __atlasPreviewCalls?: unknown[] }).__atlasPreviewCalls).toEqual([]);
+  expect(previews()).toEqual([]);
   key("ArrowDown");
   await settle();
   const rows = options();
@@ -176,15 +196,18 @@ test("the arrow keys move through the rows and preview each node; Enter selects 
   key("ArrowDown");
   await settle();
   expect(options()[0].getAttribute("aria-selected")).toBe("true");
-  const calls = (globalThis as { __atlasPreviewCalls?: unknown[] }).__atlasPreviewCalls;
-  expect(calls?.length).toBe(3);
+  // Row two is the symbol main, which the mock numbers after its file.
+  expect(previews().map((c) => c.node)).toEqual([id(1), options()[1].id && previews()[1].node, id(1)]);
+  expect(previews()[1].node).not.toBe(id(1));
   expect(atlasStore.getState().mirror?.hover?.id).toBe(id(1));
+  // The preview never touches the selection.
+  expect(select).not.toHaveBeenCalled();
   key("Enter");
   await settle();
   expect(select).toHaveBeenCalledWith(id(1));
   expect(fly).toHaveBeenCalledWith({ node: id(1) });
-  // Closing ends the preview.
-  expect(calls?.at(-1)).toBeNull();
+  // Enter ends the preview where it is (no restore), before it selects.
+  expect(previews().at(-1)).toEqual({ node: null, restore: false });
   expect(atlasStore.getState().local.searchOpen).toBe(false);
   expect(atlasStore.getState().mirror?.selection?.id).toBe(id(1));
 });
@@ -319,4 +342,53 @@ test("focus leaving the box closes it and ends the preview", async () => {
   await settle();
   expect(atlasStore.getState().local.searchOpen).toBe(false);
   await waitFor(() => expect(atlasStore.getState().mirror?.hover ?? null).toBeNull());
+});
+
+test("moves within one frame send one preview, the newest", async () => {
+  await open();
+  fireEvent.focus(field());
+  await type("ma");
+  key("ArrowDown");
+  key("ArrowDown");
+  key("ArrowDown");
+  key("ArrowDown");
+  await settle();
+  // Four moves before the frame (rows 1, 2, 1, 2): one preview, of the row
+  // they ended on, the symbol main.
+  expect(previews()).toHaveLength(1);
+  expect(previews()[0].node).not.toBe(id(1));
+  expect(atlasStore.getState().mirror?.hover?.kind).toBe("symbol");
+});
+
+test("Escape ends the preview and asks for the camera back; a new query ends it too", async () => {
+  await open();
+  fireEvent.focus(field());
+  await type("ma");
+  key("ArrowDown");
+  await settle();
+  await type("lib");
+  // main.rs left the list: its preview ended, without moving the camera back.
+  expect(previews().at(-1)).toEqual({ node: null, restore: false });
+  expect(atlasStore.getState().mirror?.hover ?? null).toBeNull();
+  key("ArrowDown");
+  await settle();
+  key("Escape");
+  await settle();
+  expect(previews().at(-1)).toEqual({ node: null, restore: true });
+  // Ended once: the blur that follows Escape sends nothing more.
+  expect(previews().filter((c) => c.node == null)).toHaveLength(2);
+});
+
+test("closing from the docked rail's button ends the preview", async () => {
+  await open();
+  render(<SearchButton />);
+  fireEvent.focus(field());
+  await type("ma");
+  key("ArrowDown");
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await settle();
+  expect(atlasStore.getState().local.searchOpen).toBe(false);
+  expect(previews().at(-1)).toEqual({ node: null, restore: false });
+  expect(atlasStore.getState().mirror?.hover ?? null).toBeNull();
 });
