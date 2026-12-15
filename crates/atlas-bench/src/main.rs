@@ -241,11 +241,13 @@ fn run_gate() -> Result<ExitCode> {
             }
         }
     };
+    let out_given = cli.out.is_some();
     let out = cli.out.unwrap_or_else(|| dir.join("GATE.md"));
     if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty())
         && !parent.is_dir()
     {
-        anyhow::bail!("the folder for --out does not exist: {}", parent.display());
+        let flag = if out_given { "--out" } else { "--dir" };
+        anyhow::bail!("the folder for {flag} does not exist: {}", parent.display());
     }
     let (complete, summary) = match cli.milestone {
         Milestone::M0 => {

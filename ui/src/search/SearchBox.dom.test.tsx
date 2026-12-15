@@ -33,6 +33,8 @@ async function settle(ms = 20) {
 async function open(scenario = "small", storage = memory()) {
   const api = createApi(createMockBackend(scenario));
   held.api = api;
+  // This file tests names (#466): the topic rows of a plain word (#485) are tested in SearchResults.dom.test.tsx and arrive on their own timing.
+  vi.spyOn(api, "searchTopic").mockImplementation(async (query) => ({ query, topic: null, hits: [], counts: { strong: 0, likely: 0, mentioned: 0 }, cancelled: false, truncated: false, total: 0, totalCapped: false, notes: [], ms: 1 }));
   const snapshot = await api.subscribe((envelope) => {
     const mirror = atlasStore.getState().mirror;
     if (mirror) atlasStore.setState({ mirror: applyEvent(mirror, envelope) });
@@ -284,6 +286,8 @@ test("eight rows a group, then Show all opens the rest", async () => {
     rank: 1,
   }));
   vi.spyOn(api, "searchNames").mockResolvedValue({ query: "file", hits, cancelled: false, truncated: true, total: 40, totalCapped: false, ms: 1 });
+  // Names only: the topic rows of a plain word (#485) arrive on their own timing.
+  vi.spyOn(api, "searchTopic").mockResolvedValue({ query: "file", topic: null, hits: [], counts: { strong: 0, likely: 0, mentioned: 0 }, cancelled: false, truncated: false, total: 0, totalCapped: false, notes: [], ms: 1 });
   fireEvent.focus(field());
   await type("file");
   await waitFor(() => expect(options()).toHaveLength(9));
@@ -297,7 +301,7 @@ test("eight rows a group, then Show all opens the rest", async () => {
   expect(atlasStore.getState().local.searchOpen).toBe(true);
 });
 
-test("route:, table:, env: and @ say they arrive with a later milestone; text: says it is not shown yet", async () => {
+test("route:, table:, env: and @ say they arrive with a later milestone; text: does not ask for names (#485 shows its results)", async () => {
   const { api } = await open();
   const names = vi.spyOn(api, "searchNames");
   fireEvent.focus(field());
@@ -309,7 +313,6 @@ test("route:, table:, env: and @ say they arrive with a later milestone; text: s
     expect(options()).toHaveLength(0);
   }
   await type("text: open file");
-  expect(screen.getByText(/Full-text results are not shown here yet/)).toBeTruthy();
   expect(names).not.toHaveBeenCalled();
 });
 
