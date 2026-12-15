@@ -24,7 +24,7 @@ const WANTS: Record<EdgeSection, (r: LinkRow) => boolean> = {
 /**
  * One row per other node: a file that is both imported and called, or linked
  * at two confidences, would otherwise be listed twice (#489). The row keeps
- * the strongest confidence and adds the reference counts.
+ * the strongest confidence and as it is; counts of different kinds are never added.
  */
 function onePerNode(rows: readonly LinkRow[]): LinkRow[] {
   const by = new Map<string, LinkRow>();
@@ -35,7 +35,7 @@ function onePerNode(rows: readonly LinkRow[]): LinkRow[] {
       continue;
     }
     const stronger = RANK.indexOf(r.confidence ?? "possible") > RANK.indexOf(seen.confidence ?? "possible");
-    by.set(r.id, { ...(stronger ? r : seen), count: seen.count + r.count });
+    if (stronger) by.set(r.id, r);
   }
   return [...by.values()];
 }

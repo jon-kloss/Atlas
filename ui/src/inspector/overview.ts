@@ -154,7 +154,7 @@ export function sharePercents(lines: readonly string[], total: string): string[]
   let left = 100 - floors.reduce((a, b) => a + Number(b), 0);
   const order = ls
     .map((l, i) => ({ i, rem: (l * 100n) % t }))
-    .filter((r) => r.rem > 0n)
+    .filter((r) => r.rem > 0n && floors[r.i] > 0n)
     .sort((a, b) => (a.rem === b.rem ? a.i - b.i : a.rem > b.rem ? -1 : 1));
   for (const r of order) {
     if (left <= 0) break;

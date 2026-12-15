@@ -33,5 +33,6 @@ test("a file linked twice is one row with the strongest confidence (#489)", () =
   const used = sectionRows(rows, "usedBy");
   assert.deepEqual(used.map((r) => r.id), ["p", "q"]);
   assert.equal(used[0].confidence, "resolved");
-  assert.equal(used[0].count, 3);
+  assert.equal(used[0].count, 2);
+  assert.equal(used[0].edgeKind, "calls");
 });

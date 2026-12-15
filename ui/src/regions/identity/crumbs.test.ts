@@ -83,5 +83,6 @@ test("a unit named like the repository is not repeated after the badge (#489)", 
     symbol: null,
   };
   assert.deepEqual(segments(loc, "ripgrep").map((x) => x.kind), ["file"]);
+  assert.deepEqual(segments({ level: "modules", unit: loc.unit }, "ripgrep").map((x) => x.kind), ["unit"]);
   assert.deepEqual(segments(loc, "other").map((x) => x.kind), ["unit", "file"]);
 });

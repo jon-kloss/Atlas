@@ -75,7 +75,9 @@ export function segmentLabel(node: NodeRef, parent?: NodeRef | null): string {
 export function segments(location: Location, repoName?: string): Segment[] {
   const out: Segment[] = [];
   const unit = location.unit ?? null;
-  if (unit && unit.name !== repoName) out.push({ kind: "unit", node: unit, level: SEGMENT_LEVEL.unit, label: segmentLabel(unit) });
+  const rest = Boolean(location.module ?? location.file ?? location.symbol);
+  // Only when something follows, so the unit level keeps its crumb.
+  if (unit && !(rest && unit.name === repoName)) out.push({ kind: "unit", node: unit, level: SEGMENT_LEVEL.unit, label: segmentLabel(unit) });
   const module = location.module ?? null;
   if (module) {
     out.push({ kind: "module", node: module, level: SEGMENT_LEVEL.module, label: segmentLabel(module, unit) });

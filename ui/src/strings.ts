@@ -408,7 +408,7 @@ export const tools = {
   withPossible: "Possible connections included.",
   withoutPossible: "Possible connections left out.",
   onMap:
-    "On the map, the selection is lit too, so the legend counts one file more. Direct dependants are brightest and each deeper layer is dimmer.",
+    "On the map, the selection is lit too, and the legend counts what is lit. Direct dependants are brightest and each deeper layer is dimmer.",
   perDepth: "By depth",
   depthRow: (d: number): string => (d === 1 ? "Direct" : `Depth ${d}`),
   perDistrict: "By district",
