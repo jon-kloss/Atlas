@@ -105,6 +105,24 @@ impl SessionState {
         set_highlight, highlight: Option<atlas_api::Highlight>, HighlightChanged
     );
 
+    /// A request to show code at a line (#528). Always an event: `seq`
+    /// rises with each, so the same line asked twice opens again.
+    pub fn request_code(&mut self, node: NodeId, file: NodeRef, line: u32) -> ApiEvent {
+        let seq = self
+            .s
+            .code_request
+            .as_ref()
+            .map_or(1, |r| r.seq.wrapping_add(1));
+        let code_request = Some(atlas_api::CodeRequest {
+            node,
+            file,
+            line,
+            seq,
+        });
+        self.s.code_request = code_request.clone();
+        ApiEvent::CodeRequested { code_request }
+    }
+
     /// The frame rate to show (#136); `None` hides it.
     pub fn set_frame_rate(&mut self, fps: Option<f32>) -> Option<ApiEvent> {
         if self.s.frame_rate == fps {
@@ -142,12 +160,25 @@ mod tests {
     }
 
     #[test]
+    fn code_requests_bump_seq_even_for_the_same_line() {
+        let mut state = SessionState::default();
+        let mut mirror = Snapshot::default();
+        for want in 1..=3 {
+            let e = state.request_code(node(1).id, node(1), 7);
+            mirror.apply(&e);
+            assert_eq!(state.snapshot().code_request.as_ref().unwrap().seq, want);
+            assert_eq!(&mirror, state.snapshot());
+        }
+    }
+
+    #[test]
     fn each_setter_publishes_once_per_change() {
         once(
             SessionState::set_repo,
             Some(RepoInfo {
                 name: "r".into(),
                 branch: None,
+                detached_at: None,
                 root_label: "r".into(),
                 levels: RepoInfo::all_levels(),
                 git: atlas_api::GitState::Full,

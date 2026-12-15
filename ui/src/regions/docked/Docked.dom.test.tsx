@@ -114,6 +114,16 @@ test("the top bar brings a collapsed inspector back at its last width", async ()
   await waitFor(() => expect(screen.queryByRole("button", { name: "Expand inspector" })).toBeNull());
 });
 
+test("the expand control takes the focus when the inspector collapses (#587)", async () => {
+  await show("top");
+  await act(async () => {
+    await held.api.setDockedSizes({ right: 500 });
+    await held.api.setDockedSizes({ right: 0 });
+  });
+  const expand = await screen.findByRole("button", { name: "Expand inspector" });
+  expect(document.activeElement).toBe(expand);
+});
+
 test("the notice shows when docked layout was not forced, and is dismissed", async () => {
   await show("inspector", { notice: true, reason: "self-test-failed", detail: "opaque" });
   expect(screen.getByText("Transparent layer not available.")).toBeTruthy();
