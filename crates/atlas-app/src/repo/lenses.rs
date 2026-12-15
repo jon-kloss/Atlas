@@ -4,6 +4,7 @@
 //! them with `list_lenses`.
 
 use atlas_api::{LegendClass, LegendEntry, LensHistory, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
+use atlas_core::NodeId;
 use atlas_graph::Graph;
 use atlas_scene::from_graph::{OwnedSceneInput, lens_values_with};
 use atlas_scene::lens::git::MAX_OWNERS;
@@ -61,29 +62,46 @@ fn info(id: atlas_api::LensId, scale: LensScale) -> LensInfo {
 }
 
 /// Unit (district) names in unit order, at most [`MAX_LEGEND_ENTRIES`],
-/// and the count left out.
-fn unit_entries(graph: &Graph, input: &OwnedSceneInput) -> (Vec<LegendEntry>, u32) {
+/// and the count left out. A district's name is the one the layout gave it
+/// (`names`, as the map's labels use): a district the layout derived, such
+/// as a first-level folder of the only unit, is not a node of the graph and
+/// would otherwise have no name (#587).
+fn unit_entries(
+    graph: &Graph,
+    input: &OwnedSceneInput,
+    names: &[(NodeId, String)],
+) -> (Vec<LegendEntry>, u32) {
     let nodes = &input.source.city.district_nodes;
     let entries = nodes
         .iter()
         .take(MAX_LEGEND_ENTRIES)
-        .map(|&n| {
-            let name = graph.ix(n).map_or_else(String::new, |ix| {
-                let name = graph.name(ix);
-                if name.is_empty() {
-                    let last = graph.path(ix).rsplit(|&b| b == b'/').next().unwrap_or(&[]);
-                    String::from_utf8_lossy(last).into_owned()
-                } else {
-                    name.to_owned()
-                }
-            });
-            LegendEntry { name }
+        .map(|&n| LegendEntry {
+            name: district_name(graph, names, n),
         })
         .collect();
     (
         entries,
         u32::try_from(nodes.len().saturating_sub(MAX_LEGEND_ENTRIES)).unwrap_or(u32::MAX),
     )
+}
+
+/// The display name of district `n`: the layout's, else the graph's name or
+/// last path segment. Never empty for a district that exists.
+fn district_name(graph: &Graph, names: &[(NodeId, String)], n: NodeId) -> String {
+    if let Some((_, name)) = names.iter().find(|(id, _)| *id == n)
+        && !name.is_empty()
+    {
+        return name.clone();
+    }
+    graph.ix(n).map_or_else(String::new, |ix| {
+        let name = graph.name(ix);
+        if name.is_empty() {
+            let last = graph.path(ix).rsplit(|&b| b == b'/').next().unwrap_or(&[]);
+            String::from_utf8_lossy(last).into_owned()
+        } else {
+            name.to_owned()
+        }
+    })
 }
 
 fn hex(c: [u8; 3]) -> String {
@@ -93,8 +111,12 @@ fn hex(c: [u8; 3]) -> String {
 /// Every lens over the city as it is now. Ghosts (generated, vendored and
 /// minified files) are left out of the ranges, as in the scene's legend.
 #[must_use]
-pub fn lens_infos(graph: &Graph, input: &OwnedSceneInput) -> Vec<LensInfo> {
-    lens_infos_with(graph, input, None)
+pub fn lens_infos(
+    graph: &Graph,
+    input: &OwnedSceneInput,
+    names: &[(NodeId, String)],
+) -> Vec<LensInfo> {
+    lens_infos_with(graph, input, names, None)
 }
 
 /// [`lens_infos`] with the Git values of the open repository (#558): the
@@ -103,6 +125,7 @@ pub fn lens_infos(graph: &Graph, input: &OwnedSceneInput) -> Vec<LensInfo> {
 pub fn lens_infos_with(
     graph: &Graph,
     input: &OwnedSceneInput,
+    names: &[(NodeId, String)],
     git: Option<&GitData>,
 ) -> Vec<LensInfo> {
     let ramps = theme_ramps(atlas_api::Theme::Night);
@@ -117,7 +140,7 @@ pub fn lens_infos_with(
             };
             let scale = match legend.colour {
                 LegendScale::Categories { .. } => {
-                    let (entries, more) = unit_entries(graph, input);
+                    let (entries, more) = unit_entries(graph, input, names);
                     LensScale::Categorical { entries, more }
                 }
                 LegendScale::Sequential { unit, min, max, .. } => LensScale::Sequential {
@@ -212,5 +235,19 @@ mod tests {
                 "{theme:?}"
             );
         }
+    }
+
+    /// A district the layout derived (a first-level folder of the only
+    /// unit) is not a graph node: its legend chip takes the layout's name,
+    /// not an empty one (#587).
+    #[test]
+    fn a_derived_district_is_named_by_the_layout() {
+        let graph = atlas_graph::synth::synth_graph(4, 1);
+        let derived = atlas_core::NodeId(0x00de_ad00_beef_0001);
+        assert!(graph.ix(derived).is_none());
+        let names = vec![(derived, "src".to_owned())];
+        assert_eq!(super::district_name(&graph, &names, derived), "src");
+        // No layout name and no node: nothing to say, which the caller never sees.
+        assert_eq!(super::district_name(&graph, &[], derived), "");
     }
 }

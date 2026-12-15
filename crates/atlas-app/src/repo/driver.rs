@@ -443,8 +443,10 @@ impl State {
             Some(i) if i.shallow => atlas_api::GitState::Shallow,
             Some(_) => atlas_api::GitState::Full,
         };
+        let detached = info.as_ref().and_then(detached_at);
         let branch = info.and_then(|i| i.branch);
         self.emit(RepoUpdate::Branch(branch));
+        self.emit(RepoUpdate::Detached(detached));
         self.emit(RepoUpdate::Git(git));
         // A repository opened before this one: its connections are gone.
         self.publish_links(atlas_api::LinksPhase::Off, None);
@@ -942,6 +944,7 @@ impl State {
         self.emit(RepoUpdate::Lenses(super::lenses::lens_infos_with(
             &graph,
             &input,
+            &placed.names,
             self.git.as_deref(),
         )));
         let first_plots =
@@ -1610,7 +1613,7 @@ impl State {
         let lens = scene_lens(self.d.lens);
         let git = git_values(&self.git);
         let values = resend(lens).then(|| lens_values_with(&graph, &s.input, lens, git));
-        let infos = super::lenses::lens_infos_with(&graph, &s.input, self.git.as_deref());
+        let infos = super::lenses::lens_infos_with(&graph, &s.input, &s.names, self.git.as_deref());
         if let Some(v) = values {
             self.scene(SceneMsg::Lens(v));
         }
@@ -1690,9 +1693,15 @@ impl State {
                 world,
             });
         }
+        let names = self
+            .shown
+            .as_ref()
+            .map(|s| s.names.as_slice())
+            .unwrap_or(&[]);
         self.emit(RepoUpdate::Lenses(super::lenses::lens_infos_with(
             &graph,
             &input,
+            names,
             self.git.as_deref(),
         )));
         let parse_problems = input
@@ -2021,4 +2030,39 @@ fn floor_msg(
         strips,
     };
     (Some(msg), problem)
+}
+
+/// The short commit id of a detached `HEAD` (#587): seven hex digits.
+pub(super) fn detached_at(info: &atlas_git::RepoInfo) -> Option<String> {
+    let head = info.head.filter(|_| info.detached)?;
+    Some(
+        head[..4]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()[..7]
+            .to_owned(),
+    )
+}
+
+#[cfg(test)]
+mod detached_tests {
+    use super::detached_at;
+
+    #[test]
+    fn a_detached_head_gives_seven_hex_digits_and_a_branch_gives_none() {
+        let mut info = atlas_git::RepoInfo {
+            head: Some([
+                0xab, 0xcd, 0xef, 0x12, 0x34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ]),
+            detached: true,
+            ..Default::default()
+        };
+        assert_eq!(detached_at(&info).as_deref(), Some("abcdef1"));
+        info.detached = false;
+        info.branch = Some("main".into());
+        assert_eq!(detached_at(&info), None);
+        info.detached = true;
+        info.head = None;
+        assert_eq!(detached_at(&info), None);
+    }
 }

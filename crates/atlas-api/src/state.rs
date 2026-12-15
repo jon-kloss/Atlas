@@ -388,6 +388,10 @@ pub struct RepoInfo {
     pub name: String,
     /// The checked-out branch; `None` for a detached head or no Git.
     pub branch: Option<String>,
+    /// The short commit id (seven hex digits) when `HEAD` is detached, where
+    /// the branch would go; `None` on a branch or with no Git (#587).
+    #[serde(default)]
+    pub detached_at: Option<String>,
     /// How the page names where the repository is, as the user opened it.
     /// Never written to logs or reports (it can hold the user's home).
     pub root_label: String,
@@ -785,6 +789,7 @@ mod tests {
                 repo: Some(RepoInfo {
                     name: "atlas".into(),
                     branch: Some("main".into()),
+                    detached_at: None,
                     root_label: "~/atlas".into(),
                     levels: RepoInfo::all_levels(),
                     git: GitState::Full,
