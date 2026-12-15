@@ -73,7 +73,7 @@ export const MOCK_BRIEFING: Briefing = {
     {
       kind: "landmarks",
       quote: null,
-      lines: ["core/src/lib.rs: 4 files depend on it.", "core/src/store.rs: 3 files depend on it."],
+      lines: ["core/src/lib.rs: 2 files depend on it.", "core/src/store.rs: 2 files depend on it."],
       places: [BRIEFING_LIB, BRIEFING_STORE],
       missing: null,
     },
@@ -147,7 +147,7 @@ export const MOCK_BRIEFING: Briefing = {
       kind: "heart",
       camera: [BRIEFING_LIB],
       focus: [BRIEFING_LIB],
-      lines: ["4 files depend on core/src/lib.rs, directly or through others."],
+      lines: ["2 files depend on core/src/lib.rs, directly or through others."],
       handoffs: [{ feature: "blastRadius", node: BRIEFING_LIB }],
       missing: null,
     },
@@ -163,12 +163,45 @@ export const MOCK_BRIEFING: Briefing = {
       kind: "whereNext",
       camera: [],
       focus: [],
-      lines: ["Where to next: find something, read from the front door, or explore."],
+      lines: ["Find something, read from the front door, or explore."],
       handoffs: [{ feature: "search", query: null }, { feature: "readingOrder", from: BRIEFING_MAIN }, { feature: "learningMode" }],
       missing: null,
     },
   ],
   missing: ["No git history is stored; index with history to see it."],
+};
+
+/**
+ * The same repository before its connections are found: the rows and stops
+ * that need them say so (SDD 11.1 "say what is missing"). Stops that do not
+ * need them stay.
+ */
+const NO_LINKS = "Connections are not found yet, so this is not shown.";
+export const MOCK_BRIEFING_NO_LINKS: Briefing = {
+  ...MOCK_BRIEFING,
+  rows: MOCK_BRIEFING.rows.map((r) =>
+    r.kind === "landmarks" || r.kind === "watchOut" || r.kind === "boundaries"
+      ? { ...r, lines: [], places: [], missing: NO_LINKS }
+      : r,
+  ),
+  tour: MOCK_BRIEFING.tour
+    .filter((s) => s.kind !== "onePathThrough" && s.kind !== "heart")
+    .map((s) => ({ ...s, handoffs: s.handoffs.filter((h) => h.feature !== "blastRadius" && h.feature !== "readingOrder") })),
+  missing: [NO_LINKS, ...MOCK_BRIEFING.missing],
+};
+
+/** A repository with no files: nothing to say and no stops, so no tour is offered. */
+export const MOCK_BRIEFING_EMPTY: Briefing = {
+  short: ["whatThisIs", "parts", "frontDoor"],
+  rows: [
+    { kind: "whatThisIs", quote: null, lines: [], places: [], missing: "There is no README or description." },
+    { kind: "parts", quote: null, lines: ["0 files."], places: [], missing: null },
+    { kind: "frontDoor", quote: null, lines: [], places: [], missing: "No program entry point was found." },
+  ],
+  purposes: [],
+  bigPicture: [],
+  tour: [],
+  missing: [],
 };
 
 /** What a scenario says about the first open: never seen, or already seen. */

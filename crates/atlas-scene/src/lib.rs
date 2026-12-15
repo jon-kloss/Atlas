@@ -64,7 +64,7 @@ pub use camera_path::{CameraPose, DEFAULT_FRAMES, path_hash, pose, poses};
 pub use data::{
     ANCHOR_CELLS, BlockRecord, BuildingRecord, DISTRICT_COLOURS, DISTRICT_PLATE_Z, FLAT_HEIGHT,
     GHOST_BLOCK_RGB, GHOST_HEIGHT, Grid, LENS_MAX_HEIGHT, MODULE_PLATE_Z, Merge, NO_BLOCK,
-    PLOT_INSET, REGION_PLATE_Z, Rep, RootMerges, SceneChunk, SceneData, SceneNode, TOP_CHUNK,
+    PLOT_INSET, REGION_PLATE_Z, Rep, RootMerges, SceneChunk, SceneData, SceneNode, Spot, TOP_CHUNK,
     TopBlocks, TopLinks, morton, pack_rgba,
 };
 pub use diff::{
