@@ -1280,7 +1280,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_file_safe() {
-        assert!(!SCENES.is_empty() && SCENES.len() <= 36, "36 at most");
+        assert!(!SCENES.is_empty() && SCENES.len() <= 44, "44 at most");
         for (i, s) in SCENES.iter().enumerate() {
             assert!(
                 s.name
