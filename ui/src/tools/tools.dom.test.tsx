@@ -213,6 +213,30 @@ test("Export CSV and JSON write the listed files; cancelling says nothing; a ref
   expect((await within(panel).findByRole("alert")).textContent).toBe("that path is a folder");
 });
 
+test("focus stays on the pressed export button while a save is pending and after it settles; failure has the error look", async () => {
+  let settle: (v: null) => void = () => {};
+  const exportList = vi.spyOn(api, "exportList").mockImplementationOnce(() => new Promise((r) => (settle = r)));
+  await select(bold.id);
+  const panel = openTools();
+  fireEvent.click(await within(panel).findByRole("checkbox", { name: "Include Possible connections" }));
+  const csv = await within(panel).findByRole("button", { name: "Export CSV" });
+  csv.focus();
+  fireEvent.click(csv);
+  expect(csv.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(csv);
+  fireEvent.click(csv); // ignored while pending
+  expect(exportList).toHaveBeenCalledTimes(1);
+  settle(null);
+  await waitFor(() => expect(csv.getAttribute("aria-disabled")).toBe("false"));
+  expect(document.activeElement).toBe(csv);
+
+  exportList.mockRejectedValueOnce(new Error("x"));
+  fireEvent.click(within(panel).getByRole("button", { name: "Export JSON" }));
+  const alert = await within(panel).findByRole("alert");
+  expect(alert.className).toContain("is-error");
+  expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Export JSON" }));
+});
+
 test("the export buttons are not there while nothing is listed", async () => {
   await select(main.id);
   const panel = openTools();
