@@ -552,3 +552,25 @@ fn tested_files_on_test_repositories() {
         );
     }
 }
+
+/// Issue #479 changed the measure rules: a store measured by older rules
+/// reads as stale until it is measured again, which writes the same dump.
+#[test]
+fn a_store_measured_by_older_rules_reads_as_stale() {
+    let (_tmp, mut store, _) = setup(2);
+    assert!(measure::is_current(&store).unwrap());
+    let before = dump_string(&store).unwrap();
+    for old in [None, Some("1")] {
+        store
+            .write(|w| match old {
+                Some(v) => w.set_meta(measure::MEASURE_RULES_KEY, v),
+                None => w.set_meta(measure::MEASURE_RULES_KEY, ""),
+            })
+            .unwrap();
+        assert!(!measure::is_current(&store).unwrap(), "{old:?}");
+        assert_eq!(dump_string(&store).unwrap(), before, "not in the dump");
+        measure::measure(&mut store, 2).unwrap();
+        assert!(measure::is_current(&store).unwrap());
+        assert_eq!(dump_string(&store).unwrap(), before);
+    }
+}

@@ -43,6 +43,13 @@ pub const LINKS_VERSION: &str = "links_version";
 pub const MEASURED_FOR: &str = "measured_for";
 /// `meta` key: the ten landmark file ids, comma separated.
 pub const LANDMARKS: &str = "landmarks";
+/// `meta` key: the [`MEASURE_RULES`] the stored metrics were computed by.
+pub const MEASURE_RULES_KEY: &str = "measure_rules";
+/// The version of the measure rules. A store measured by older rules reads
+/// as stale, so the next background measure rewrites it. 2: Rust files
+/// with inline tests are test origins (issue #479); a store without the
+/// key was measured by rules 1.
+pub const MEASURE_RULES: u32 = 2;
 
 /// The metrics this stage owns.
 pub const KEYS: [MetricKey; 7] = [
@@ -115,14 +122,20 @@ pub fn clear(store: &mut Store) -> Result<()> {
         w.delete_metric_keys(&KEYS)?;
         w.delete_edges_of_kind(EdgeKind::Tests)?;
         w.set_meta(MEASURED_FOR, "")?;
+        w.set_meta(MEASURE_RULES_KEY, "")?;
         w.set_meta(LANDMARKS, "")?;
         w.set_meta(LINKS_VERSION, "0")
     })
 }
 
-/// Whether the stored metrics were computed from the links as they are.
+/// Whether the stored metrics were computed from the links as they are,
+/// by the current [`MEASURE_RULES`].
 pub fn is_current(store: &Store) -> Result<bool> {
-    Ok(store.meta(MEASURED_FOR)?.as_deref() == Some(links_version(store)?.to_string().as_str()))
+    Ok(
+        store.meta(MEASURED_FOR)?.as_deref() == Some(links_version(store)?.to_string().as_str())
+            && store.meta(MEASURE_RULES_KEY)?.as_deref()
+                == Some(MEASURE_RULES.to_string().as_str()),
+    )
 }
 
 /// Measure the stored graph and write the metrics. `threads` 0 means the
@@ -414,6 +427,7 @@ pub fn write_measure_diff(store: &mut Store, d: &MeasureDiff, version: u64) -> R
         w.delete_edges(&gone)?;
         w.upsert_edges(&d.tests_set)?;
         w.set_meta(MEASURED_FOR, &version.to_string())?;
+        w.set_meta(MEASURE_RULES_KEY, &MEASURE_RULES.to_string())?;
         w.set_meta(LANDMARKS, &d.landmarks)
     })?;
     Ok(ms(t))
@@ -429,6 +443,7 @@ pub fn write_measures(store: &mut Store, m: &Measured, version: u64) -> Result<f
         w.delete_edges_of_kind(EdgeKind::Tests)?;
         w.upsert_edges(&m.tests)?;
         w.set_meta(MEASURED_FOR, &version.to_string())?;
+        w.set_meta(MEASURE_RULES_KEY, &MEASURE_RULES.to_string())?;
         w.set_meta(LANDMARKS, &m.landmarks.join(","))
     })?;
     Ok(ms(t))

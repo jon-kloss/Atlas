@@ -232,6 +232,13 @@ struct FileWrite {
     /// The file had symbols that must go (not parsed any more, or a read
     /// error on a parse).
     drop_symbols: bool,
+    /// The stored symbols (before this write) had a `TEST` one: inline
+    /// tests in a Rust source file (issue #479).
+    was_inline: bool,
+}
+
+fn any_test(rows: &[NodeRow]) -> bool {
+    rows.iter().any(|s| s.flags.contains(NodeFlags::TEST))
 }
 
 impl Updater {
@@ -723,9 +730,11 @@ impl Updater {
             }
             let problem = skipped_problem(f, &self.queries, self.max_parse);
             problem_metrics(id, problem.as_ref(), &mut metrics);
+            let mut was_inline = false;
             if stored.is_some() {
                 words.forget.push(id);
                 let old = store.symbols_of(id)?;
+                was_inline = any_test(&old);
                 if !old.is_empty() {
                     symbols_changed.push(id);
                     gone_symbol_ids.extend(old.iter().map(|s| s.id));
@@ -739,6 +748,7 @@ impl Updater {
                     clear_problems: true,
                     symbols: None,
                     drop_symbols: stored.is_some(),
+                    was_inline,
                 },
             ));
         }
@@ -782,10 +792,11 @@ impl Updater {
                         walk_metrics(id, &files[i], &mut metrics);
                     }
                     problem_metrics(id, Some(&problem), &mut metrics);
+                    let mut was_inline = false;
                     if known {
-                        for s in store.symbols_of(id)? {
-                            gone_symbol_ids.push(s.id);
-                        }
+                        let old = store.symbols_of(id)?;
+                        was_inline = any_test(&old);
+                        gone_symbol_ids.extend(old.iter().map(|s| s.id));
                         symbols_changed.push(id);
                     }
                     writes.push((
@@ -796,6 +807,7 @@ impl Updater {
                             clear_problems: true,
                             symbols: None,
                             drop_symbols: known,
+                            was_inline,
                         },
                     ));
                 }
@@ -830,6 +842,7 @@ impl Updater {
                     a.sort_by_key(|r| r.id);
                     b.sort_by_key(|r| r.id);
                     let unchanged = known && a == b;
+                    let was_inline = any_test(&a);
                     if !unchanged {
                         symbols_changed.push(id);
                         let keep: HashSet<NodeId> = sa.ids.iter().copied().collect();
@@ -844,6 +857,7 @@ impl Updater {
                             clear_problems: true,
                             symbols: (!unchanged).then_some(rows),
                             drop_symbols: known && !unchanged,
+                            was_inline,
                         },
                     ));
                     if self.link_state.is_some() {
@@ -948,15 +962,16 @@ impl Updater {
                     flip = true;
                     break;
                 }
-                if w.row.lang != atlas_core::Lang::Rust || (w.symbols.is_none() && !w.drop_symbols)
+                // Inline tests count only in a non-test Rust file; the old
+                // symbols were read when the write was planned.
+                if now_test
+                    || w.row.lang != atlas_core::Lang::Rust
+                    || (w.symbols.is_none() && !w.drop_symbols)
                 {
                     continue;
                 }
-                let has_test =
-                    |rows: &[NodeRow]| rows.iter().any(|s| s.flags.contains(NodeFlags::TEST));
-                let now_inline = w.symbols.as_deref().is_some_and(has_test);
-                let was_inline = old.is_some() && has_test(&store.symbols_of(w.row.id)?);
-                if now_inline != was_inline {
+                let now_inline = w.symbols.as_deref().is_some_and(any_test);
+                if now_inline != w.was_inline {
                     flip = true;
                     break;
                 }
