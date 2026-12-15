@@ -172,6 +172,12 @@ pub trait LangState: Send + Sync + Any {
         false
     }
 
+    /// [`Prepared::sees`].
+    fn sees(&self, repo: &Repo, file: FileIdx, def: FileIdx) -> bool {
+        let _ = (repo, file, def);
+        true
+    }
+
     /// [`Prepared::fallback_target`].
     fn fallback_target(
         &self,
@@ -248,6 +254,10 @@ impl Prepared for Bound<'_> {
         self.state.value_receiver(self.repo, file, r)
     }
 
+    fn sees(&self, file: FileIdx, def: FileIdx) -> bool {
+        self.state.sees(self.repo, file, def)
+    }
+
     fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
         self.state.fallback_target(self.repo, file, r, target)
     }
@@ -279,6 +289,10 @@ impl Prepared for Owned<'_> {
         self.state.value_receiver(self.repo, file, r)
     }
 
+    fn sees(&self, file: FileIdx, def: FileIdx) -> bool {
+        self.state.sees(self.repo, file, def)
+    }
+
     fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
         self.state.fallback_target(self.repo, file, r, target)
     }
@@ -303,6 +317,16 @@ pub trait Prepared: Sync + Send {
     fn value_receiver(&self, file: &FileInput, r: &Reference) -> bool {
         let _ = (file, r);
         false
+    }
+
+    /// Whether code in `file` can see the definitions of `def`, a file of
+    /// the same unit, without importing it: the unique-name and candidates
+    /// steps match a definition of the unit only when this is true (Rust:
+    /// an integration test cannot see a binary crate of its package, bug
+    /// #496). By default true.
+    fn sees(&self, file: FileIdx, def: FileIdx) -> bool {
+        let _ = (file, def);
+        true
     }
 
     /// Whether `target`, a definition named like `r`, may answer `r` in the

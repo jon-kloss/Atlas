@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use atlas_core::{RefKind, Reference, SymbolKind};
 
 use super::input::{FileIdx, FileInput, Repo, SymRef};
-use super::resolver::Bindings;
+use super::resolver::{Bindings, Prepared};
 use super::table::{SymbolTable, first_of_duplicates};
 
 /// The most candidates recorded for one reference (open question Q30,
@@ -176,16 +176,18 @@ pub(crate) enum NameMatch {
 /// qualifier only members (symbols with a parent) match. `bindings` is `None` when no language
 /// resolver ran for the file: every definition of the repository is
 /// visible. Otherwise a definition is visible when it is in this file, in
-/// this file's unit, or in a file the bindings imported or saw. A
-/// definition `allowed` rejects ([`super::Prepared::fallback_target`]) is never
-/// a target but still counts: with one, no other match is unique (the name
-/// alone no longer picks it), and the cap counts it.
+/// a file the bindings imported or saw, or in this file's unit and `lang`
+/// says the file sees it ([`Prepared::sees`]). A definition `allowed`
+/// rejects ([`super::Prepared::fallback_target`]) is never a target but
+/// still counts: with one, no other match is unique (the name alone no
+/// longer picks it), and the cap counts it.
 pub(crate) fn by_name(
     repo: &Repo,
     table: &SymbolTable,
     file: FileIdx,
     r: &Reference,
     bindings: Option<&Bindings>,
+    lang: Option<&dyn Prepared>,
     allowed: impl Fn(SymRef) -> bool,
 ) -> NameMatch {
     let unit = repo.file(file).unit;
@@ -198,7 +200,9 @@ pub(crate) fn by_name(
         Some(b) => {
             d.file == file
                 || b.is_visible(d.file)
-                || (unit.is_some() && repo.file(d.file).unit == unit)
+                || (unit.is_some()
+                    && repo.file(d.file).unit == unit
+                    && lang.is_none_or(|p| p.sees(file, d.file)))
         }
     };
     let mut found: Vec<SymRef> = Vec::new();

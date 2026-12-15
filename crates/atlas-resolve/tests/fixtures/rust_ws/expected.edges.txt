@@ -5,6 +5,7 @@ Calls Likely core-lib/src/receivers.rs#bound_twice -> core-lib/src/receivers.rs#
 Calls Likely core-lib/src/receivers.rs#shadowed -> core-lib/src/receivers.rs#Square::side x1
 Calls Likely core-lib/src/receivers.rs#shadowed -> core-lib/src/shapes/circle.rs#Circle::radius x1
 Calls Likely core-lib/src/receivers.rs#unknown_type -> core-lib/src/receivers.rs#Square::side x1
+Calls Likely tools/src/main.rs#main -> tools/src/lib.rs#Tool::run_tool x1
 Calls Possible core-lib/src/chains.rs#Args::untyped_receiver -> core-lib/src/chains.rs#Args::jobs x1
 Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/local_items.rs#shadowed::<Rename as crate::shapes::Area>::area x1
 Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/receivers.rs#<Square as Area>::area x1
@@ -170,6 +171,7 @@ Inherits Resolved core-lib/src/local_items.rs#shadowed -> core-lib/src/shapes/mo
 Inherits Resolved core-lib/src/receivers.rs -> core-lib/src/receivers.rs#Named x1
 Inherits Resolved core-lib/src/receivers.rs -> core-lib/src/shapes/mod.rs#Area x2
 Inherits Resolved core-lib/src/shapes/circle.rs -> core-lib/src/shapes/mod.rs#Area x1
+UsesType Resolved app/src/cli.rs -> app/src/cli.rs#BinLogger x1
 UsesType Resolved app/src/main.rs#main -> core-lib/src/util/inner.rs#Deep x1
 UsesType Resolved core-lib/src/chains.rs -> core-lib/src/chains.rs#Args x1
 UsesType Resolved core-lib/src/chains.rs -> core-lib/src/chains.rs#Builder x1
@@ -217,8 +219,9 @@ UsesType Resolved core-lib/src/shapes/circle.rs -> core-lib/src/shapes/circle.rs
 UsesType Resolved core-lib/src/shapes/circle.rs#Circle::new -> core-lib/src/shapes/circle.rs#Circle x1
 UsesType Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/mod.rs#Shape x1
 UsesType Resolved core-lib/src/shapes/mod.rs#Shape -> core-lib/src/shapes/circle.rs#Circle x1
+UsesType Resolved tools/src/lib.rs -> tools/src/lib.rs#Tool x1
 
-refs rust call: seen=104 resolved=85 likely=7 possible=4 unresolved=4 capped=0 outside=4 self=0
-refs rust typeuse: seen=66 resolved=51 likely=0 possible=0 unresolved=4 capped=0 outside=11 self=0
+refs rust call: seen=110 resolved=85 likely=8 possible=4 unresolved=9 capped=0 outside=4 self=0
+refs rust typeuse: seen=68 resolved=53 likely=0 possible=0 unresolved=4 capped=0 outside=11 self=0
 refs rust inherit: seen=7 resolved=6 likely=1 possible=0 unresolved=0 capped=0 outside=0 self=0
 imports rust: seen=43 edges=37 outside=2 unresolved=2
