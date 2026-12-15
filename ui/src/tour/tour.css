@@ -1,0 +1,151 @@
+/* First open (#367): the briefing, the tour offer and the tour card. */
+
+.briefing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.briefing h3,
+.tour-card h3 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.briefing-row h4 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--quiet-text);
+  font-weight: 600;
+}
+
+.briefing-line,
+.tour-line,
+.briefing-missing {
+  margin: 0 0 var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.briefing-quote {
+  margin: 0;
+}
+
+.briefing-quote blockquote {
+  margin: 0;
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.briefing-quote figcaption {
+  font-size: var(--text-sm);
+  margin-top: var(--space-2);
+}
+
+.briefing-places,
+.tour-handoffs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.briefing-places .link-button,
+.briefing-purpose .link-button {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.briefing-fold {
+  align-self: flex-start;
+}
+
+.briefing-more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.briefing-more[hidden] {
+  display: none;
+}
+
+.briefing-purposes {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.briefing-purposes dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.briefing-quoted {
+  font-style: italic;
+}
+
+.tour-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.tour-start,
+.tour-buttons > button:not(.link-button) {
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-5);
+  cursor: pointer;
+}
+
+.tour-start {
+  border-color: var(--accent);
+}
+
+.tour-buttons > button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tour-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+
+.tour-card h3:focus {
+  outline: none;
+}
+
+.tour-card h3:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tour-count {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.tour-buttons {
+  display: flex;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.tour-leave {
+  justify-content: space-between;
+}
