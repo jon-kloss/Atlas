@@ -16,6 +16,7 @@ const lens = (scale: LensScale): LensInfo => ({
   heightMeans: "Height means.",
   note: null,
   usesConnections: false,
+  history: "none",
   scale,
 });
 
@@ -92,11 +93,11 @@ test("the window control: four choices, the current one pressed, a click changes
   const onChange = vi.fn();
   render(<WindowControl value="days90" onChange={onChange} />);
   const buttons = screen.getAllByRole("button");
-  expect(buttons.map((b) => b.textContent)).toEqual(["30 days", "90 days", "1 year", "All time"]);
+  expect(buttons.map((b) => b.textContent)).toEqual(["Last 30 days", "Last 90 days", "Last 365 days", "All time"]);
   expect(WINDOW_CHOICES).toHaveLength(4);
-  expect(screen.getByRole("button", { name: "90 days" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "Last 90 days" }).getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole("button", { name: "All time" }).getAttribute("aria-pressed")).toBe("false");
-  fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+  fireEvent.click(screen.getByRole("button", { name: "Last 90 days" }));
   expect(onChange).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "All time" }));
   expect(onChange).toHaveBeenCalledWith("all");

@@ -120,7 +120,7 @@ test("a file shows its facts, badges-free, and its symbols with methods indented
   expect(rows[3].className).toContain("is-group-start");
   // Nothing for later milestones: the Overview and Code tabs only.
   expect(document.body.textContent).not.toMatch(/risk|summary/i);
-  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Code", "Connections"]);
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Code", "Connections", "History"]);
 });
 
 test("a file with no symbols says so; an asset has size and no lines", async () => {

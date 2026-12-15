@@ -21,6 +21,8 @@ pub struct RepoNodes {
     /// Totals per container, computed on the first container overview
     /// (#139) and kept for this graph.
     totals: OnceLock<super::overview::containers::Aggregates>,
+    /// The Git values the repository thread read last (#558).
+    git: Option<super::windows::GitCell>,
 }
 
 impl RepoNodes {
@@ -30,7 +32,15 @@ impl RepoNodes {
             root,
             graph,
             totals: OnceLock::new(),
+            git: None,
         }
+    }
+
+    /// The same, ranking Git lenses with the values in `cell` (#558).
+    #[must_use]
+    pub fn with_git(mut self, cell: super::windows::GitCell) -> Self {
+        self.git = Some(cell);
+        self
     }
 
     fn node_ref(&self, id: atlas_core::NodeId) -> Option<NodeRef> {
@@ -127,7 +137,13 @@ impl RepoNodes {
         id: Option<atlas_core::NodeId>,
         lens: atlas_api::LensId,
     ) -> Result<(Vec<super::overview::containers::Ranked>, u32), ApiError> {
-        super::overview::containers::ranked_files(&self.graph, id, lens)
+        let git = self.git.as_ref().and_then(super::windows::current);
+        super::overview::containers::ranked_files_with(
+            &self.graph,
+            id,
+            lens,
+            git.as_deref().map(|g| &g.values),
+        )
     }
 
     /// Every symbol of a file, in source order (#138).
@@ -145,6 +161,39 @@ impl RepoNodes {
     ) -> Result<super::queries::Answer, ApiError> {
         let cache = atlas_graph::location::cache_root_from_env().ok();
         self.link_query_in(cache.as_deref(), query)
+    }
+
+    /// The History tab's data for `id` (#503), read from the index store
+    /// under the cache folder `ATLAS_CACHE_DIR` or the OS one names.
+    pub fn history(
+        &self,
+        id: atlas_core::NodeId,
+    ) -> Result<atlas_api::history::HistoryInfo, ApiError> {
+        let cache = atlas_graph::location::cache_root_from_env().ok();
+        self.history_in(cache.as_deref(), id)
+    }
+
+    /// As [`RepoNodes::history`], with the index under `cache_root`.
+    pub fn history_in(
+        &self,
+        cache_root: Option<&Path>,
+        id: atlas_core::NodeId,
+    ) -> Result<atlas_api::history::HistoryInfo, ApiError> {
+        let index = cache_root
+            .map(|c| {
+                atlas_graph::location::index_path(&atlas_graph::location::repo_dir(c, &self.root))
+            })
+            .filter(|p| p.is_file())
+            .ok_or_else(|| ApiError::new(ErrorCode::NotFound, "the index cannot be read"))?;
+        super::queries::retry_busy(|| {
+            let store = atlas_graph::Store::open_read_only(&index).map_err(|e| {
+                ApiError::new(
+                    ErrorCode::Internal,
+                    format!("the index cannot be read: {e}"),
+                )
+            })?;
+            super::history::history_info(&self.graph, &store, id)
+        })
     }
 
     /// The briefing and first tour of this repository (#367), from the index
@@ -342,6 +391,13 @@ impl NodePaths for SharedPaths {
         query: &super::queries::Query,
     ) -> Result<super::queries::Answer, ApiError> {
         self.nodes()?.link_query(query)
+    }
+
+    fn history(
+        &self,
+        node: atlas_core::NodeId,
+    ) -> Result<atlas_api::history::HistoryInfo, ApiError> {
+        self.nodes()?.history(node)
     }
 
     fn briefing(&self) -> Result<atlas_api::briefing::Briefing, ApiError> {

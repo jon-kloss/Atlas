@@ -309,24 +309,17 @@ fn sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 /// stopped, or the driver gone), after the step in progress.
 pub fn run(rx: &Receiver<RibbonMsg>, out: &Sender<RepoUpdate>, wake: &Waker) {
     let mut h = Highways::default();
-    // Table time of a step that built no view yet (the grain not set), kept
-    // for the first line.
-    let mut table_ms = None;
+    let open = Instant::now();
     while let Ok(first) = rx.recv() {
         let Ok(mut msgs) = waiting(rx) else {
             return;
         };
         msgs.insert(0, first);
-        let Some((shown, mut timing, _)) = h.step(msgs, &mut || waiting(rx)) else {
+        let Some((shown, timing, _)) = h.step(msgs, &mut || waiting(rx)) else {
             return;
         };
-        timing.table_ms = timing.table_ms.or(table_ms.take());
-        if timing.view_ms.is_some() || (shown.is_some() && timing.table_ms.is_some()) {
-            let held = h.sent_len();
-            let grain = if held > 0 { h.grain } else { None };
-            eprintln!("{}", line(grain, held, &timing));
-        } else {
-            table_ms = timing.table_ms;
+        if let Some(text) = report(&h, &timing, ms(open)) {
+            eprintln!("{text}");
         }
         if let Some(shown) = shown {
             if out.send(RepoUpdate::Ribbons(shown)).is_err() {
@@ -337,9 +330,20 @@ pub fn run(rx: &Receiver<RibbonMsg>, out: &Sender<RepoUpdate>, wake: &Waker) {
     }
 }
 
-/// The timing line of a step that built something. A repository with no
-/// highways prints it too, with `ribbons=0`.
-fn line(grain: Option<Grain>, ribbons: usize, t: &StepTiming) -> String {
+/// The line for a step, if it built a table or a view: also when nothing is
+/// to be shown (`ribbons=0`, grain `none`), and before any grain is known.
+fn report(h: &Highways, t: &StepTiming, at_ms: f64) -> Option<String> {
+    if t.table_ms.is_none() && t.view_ms.is_none() {
+        return None;
+    }
+    let held = h.sent_len();
+    let grain = if held > 0 { h.grain } else { None };
+    Some(line(grain, held, t, at_ms))
+}
+
+/// The timing line of a step that built something; `at_ms` is the time
+/// since the thread started, to tell which update a line belongs to.
+fn line(grain: Option<Grain>, ribbons: usize, t: &StepTiming, at_ms: f64) -> String {
     let grain = match grain {
         Some(Grain::District) => "district",
         Some(Grain::Module) => "module",
@@ -347,7 +351,7 @@ fn line(grain: Option<Grain>, ribbons: usize, t: &StepTiming) -> String {
     };
     let opt = |v: Option<f64>| v.map_or_else(|| "-".to_owned(), |v| format!("{v:.1}"));
     format!(
-        "atlas highways: grain={grain} ribbons={ribbons} table_ms={} patch_ms={} view_ms={}",
+        "atlas highways: t_ms={at_ms:.0} grain={grain} ribbons={ribbons} table_ms={} patch_ms={} view_ms={}",
         opt(t.table_ms),
         opt(t.patched.map(|p| p.1)),
         opt(t.view_ms),
@@ -510,9 +514,39 @@ mod tests {
             view_ms: Some(0.2),
         };
         assert_eq!(
-            line(None, 0, &t),
-            "atlas highways: grain=none ribbons=0 table_ms=1.5 patch_ms=- view_ms=0.2"
+            line(None, 0, &t, 12.4),
+            "atlas highways: t_ms=12 grain=none ribbons=0 table_ms=1.5 patch_ms=- view_ms=0.2"
         );
+    }
+
+    /// A city with no edges at all: no ribbons, no view, nothing to send.
+    fn no_edges() -> (Arc<Graph>, Arc<OwnedSceneInput>) {
+        let mut p = atlas_graph::synth::SynthParams::new(200, 3);
+        p.avg_out_degree = 0;
+        lay_out(atlas_graph::synth::synth_with(&p))
+    }
+
+    #[test]
+    fn a_city_with_no_highways_still_gets_its_line() {
+        let (graph, input) = no_edges();
+        let src = || RibbonMsg::Source {
+            graph: graph.clone(),
+            input: input.clone(),
+        };
+        // No grain known yet.
+        let mut h = Highways::default();
+        let (shown, t, _) = h.step(vec![src()], &mut || Ok(vec![])).unwrap();
+        assert!(shown.is_none());
+        let text = report(&h, &t, 7.0).expect("a line once the table is built");
+        assert!(text.starts_with("atlas highways: t_ms=7 grain=none ribbons=0 table_ms="));
+        // With a grain: still nothing to show, still a line.
+        let mut h = Highways::default();
+        let msgs = vec![RibbonMsg::Grain(Some(Grain::District)), src()];
+        let (_, t, _) = h.step(msgs, &mut || Ok(vec![])).unwrap();
+        assert!(report(&h, &t, 8.0).unwrap().contains("ribbons=0"));
+        // A step that built nothing prints nothing.
+        let (_, t, _) = h.step(vec![], &mut || Ok(vec![])).unwrap();
+        assert!(report(&h, &t, 9.0).is_none());
     }
 
     #[test]

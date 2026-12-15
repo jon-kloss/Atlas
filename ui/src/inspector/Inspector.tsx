@@ -14,7 +14,9 @@ import { CodeTab, type CodeTarget } from "../code/CodeTab.tsx";
 import { codeSession } from "../code/session.ts";
 import { useCodeRequest, useConnection, useLocation, useSelection } from "../state/selectors.ts";
 import { codeStrings, connectionsStrings, inspectorStrings as t } from "../strings.ts";
+import { historyStrings } from "../strings/history.ts";
 import { ConnectionsTab } from "./ConnectionsTab.tsx";
+import { HistoryTab } from "./history/HistoryTab.tsx";
 import { CONNECTIONS_TAB, onShowConnectionsTab } from "./showTab.ts";
 import { OpenInEditor } from "./OpenInEditor.tsx";
 import { FileOverview } from "./FileOverview.tsx";
@@ -26,12 +28,16 @@ import { UnitOverview } from "./overview/UnitOverview.tsx";
 import { SymbolOverview } from "./SymbolOverview.tsx";
 import { Tabs, panelId, tabId, type TabSpec } from "./Tabs.tsx";
 import { useOverview } from "./useOverview.ts";
+import { TourReturnBar } from "../tour/FirstOpenPanel.tsx";
 import "./inspector.css";
+
+const HISTORY_TAB = "history";
 
 const TABS: readonly TabSpec[] = [
   { id: "overview", label: t.tabOverview },
   { id: "code", label: codeStrings.tabCode },
   { id: CONNECTIONS_TAB, label: connectionsStrings.tab },
+  { id: HISTORY_TAB, label: historyStrings.tab },
 ];
 
 const readable = (n: NodeRef | null | undefined): n is NodeRef => n?.kind === "file" || n?.kind === "symbol";
@@ -66,7 +72,14 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   const [chosen, setTab] = useState("overview");
   const tab = held ? "code" : chosen;
   const prefix = useId();
-  const showAll = () => setTab(CONNECTIONS_TAB);
+  // The button is gone once the tab opens: focus moves to the tab (#566).
+  // Only when the tab really changes: the effect that moves focus runs on a change of tab.
+  const showAll = () => {
+    if (!held && tab !== CONNECTIONS_TAB) refocus.current = true;
+    setTab(CONNECTIONS_TAB);
+  };
+  const showAllRef = useRef(showAll);
+  showAllRef.current = showAll;
   // At the Code zoom level the panel opens on the code at the symbol in view
   // (SDD 4.2 level 5), until the selection moves to something else.
   const location = useLocation();
@@ -84,7 +97,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   }, [location.level, location.symbol, location.file]);
   // "Show all" in the Overview and a connection row switch tabs (#448).
   const [jump, setJump] = useState<{ selectionId: string | null; target: CodeTarget } | null>(null);
-  useEffect(() => onShowConnectionsTab(() => setTab(CONNECTIONS_TAB)), []);
+  useEffect(() => onShowConnectionsTab(() => showAllRef.current()), []);
   // A request to show code at a line (#528), from any webview: acted on once
   // per `seq`. The `seq` at mount is the baseline, so a request made before
   // this page loaded does not open anything now.
@@ -142,6 +155,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   const stale = shown != null && shown.id !== selection.id;
   return (
     <div className="inspector-content" data-testid="inspector-content" ref={content}>
+      <TourReturnBar />
       <Header
         node={selection}
         actions={
@@ -171,6 +185,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
             }}
           />
         )}
+        {tab === HISTORY_TAB && <HistoryTab selection={selection} />}
         {tab === "overview" && readable(selection) && (
           <button type="button" className="link-button" onClick={() => setTab("code")}>
             {codeStrings.showCode}

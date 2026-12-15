@@ -6,10 +6,12 @@ import assert from "node:assert/strict";
 import type { LensInfo, NameHit } from "../api/bindings.ts";
 import { classify, matchRuns } from "./query.ts";
 import { LANDMARKS, ROWS_PER_GROUP, buildGroups, flatRows, moveActive, rowNode } from "./model.ts";
+import { addCounts, answerCount, listBottom, textCount, topicCount } from "./model.ts";
 import {
   SOURCES,
   allCommands,
   commandScore,
+  looksLikePath,
   matchCommands,
   scipPath,
   type CommandContext,
@@ -110,6 +112,11 @@ function ctx(over: Partial<CommandContext> = {}): CommandContext & { calls: stri
     setLens: async (l) => void calls.push(`lens ${l}`),
     fitAll: async () => void calls.push("fit"),
     openTool: (t) => void calls.push(`tool ${t}`),
+    loadCustomLens: async (p) => {
+      calls.push(`custom ${p}`);
+      return { rows: 1, hasHeight: false };
+    },
+    query: "",
     ...over,
   };
 }
@@ -122,6 +129,7 @@ test("the command table: map, lenses from list_lenses, the other theme", () => {
     "Lens: Structure",
     "Lens: Size",
     "Open the Lenses panel",
+    "Load a custom lens (CSV or JSON)",
     "Theme: Blueprint",
     "Blast radius: what depends on the selection",
   ]);
@@ -129,26 +137,49 @@ test("the command table: map, lenses from list_lenses, the other theme", () => {
   const other = allCommands(ctx({ mode: "2d", theme: "blueprint" })).map((c) => c.name);
   assert.ok(other.includes("Switch to 3D") && other.includes("Theme: Night"));
   assert.ok(!other.includes("Switch to 2D") && !other.includes("Theme: Blueprint"));
-  assert.equal(SOURCES.length, 5);
+  assert.equal(SOURCES.length, 6);
 });
 
-test("commands match by name start, word or keyword start, then letters in order", async () => {
+test("commands match by name start, word or keyword start, then inside the name", async () => {
   const all = allCommands(ctx());
   const fit = all.find((c) => c.id === "fit-all")!;
   assert.equal(commandScore("fit", fit), 3);
   assert.equal(commandScore("every", fit), 2);
   assert.equal(commandScore("home", fit), 2);
-  assert.equal(commandScore("fte", fit), 1);
+  assert.equal(commandScore("thing", fit), 1);
+  // A scattered subsequence is no match (#492).
+  assert.equal(commandScore("fte", fit), 0);
   assert.equal(commandScore("fe", fit), 0);
   assert.equal(commandScore("", fit), 0);
   assert.deepEqual(matchCommands("2d", all).map((c) => c.id), ["mode-2d"]);
-  assert.deepEqual(matchCommands("lens", all).map((c) => c.id), ["lens-size", "lens-structure", "tool-lenses", "tool-tools"]);
+  assert.deepEqual(matchCommands("lens", all).map((c) => c.id), ["lens-size", "lens-structure", "custom-lens-load", "tool-lenses"]);
   assert.deepEqual(matchCommands("dark", all), []);
   assert.deepEqual(matchCommands("zzz", all), []);
   const c = ctx();
-  for (const cmd of allCommands(c)) await cmd.run(c);
+  // The custom lens command needs a typed path: its own test below.
+  for (const cmd of allCommands(c).filter((x) => x.id !== "custom-lens-load")) await cmd.run(c);
   assert.deepEqual(c.calls, ["mode 2d", "fit", "lens structure", "lens size", "tool lenses", "theme blueprint", "tool tools"]);
+  assert.deepEqual(matchCommands("blue", all).map((x) => x.id), ["theme-blueprint"]);
+  assert.ok(!matchCommands("blue", all).some((x) => x.id === "tool-tools"));
   assert.deepEqual(matchCommands("blast", all).map((x) => x.id), ["tool-tools"]);
+});
+
+test("the custom lens command takes a typed or pasted path (#561)", async () => {
+  // No path: the command is listed, runs inline and says what to type.
+  const bare = allCommands(ctx()).find((c) => c.id === "custom-lens-load")!;
+  assert.equal(bare.inline, true);
+  assert.deepEqual(matchCommands("custom", allCommands(ctx())).map((c) => c.id), ["custom-lens-load"]);
+  assert.throws(() => bare.run(ctx()), /full path/);
+  // A path: a command made from the query, whatever else the query matches.
+  for (const path of ["/home/me/lens.csv", "~/lens.json", "C:\\data\\lens.csv", '"/with space/l.csv"']) {
+    const c = ctx({ query: path });
+    const found = matchCommands(path, allCommands(c));
+    assert.deepEqual(found.map((x) => x.id), ["custom-lens-load"], path);
+    assert.equal(found[0].name, `Load custom lens file: ${path}`);
+    await found[0].run(c);
+    assert.deepEqual(c.calls, [`custom ${path}`]);
+  }
+  assert.ok(!looksLikePath("lens.csv") && !looksLikePath("src/lib.rs") && !looksLikePath(""));
 });
 
 test("a SCIP index: ask for the path, use the one typed, stop using it (#457)", async () => {
@@ -157,7 +188,7 @@ test("a SCIP index: ask for the path, use the one typed, stop using it (#457)", 
       query,
       setQuery: (q) => void c.calls.push(`query ${q}`),
       scip: inUse
-        ? { phase: "used", file: "index.scip", documents: 3, used: 3, stale: 0, reason: null, replaced: 0 }
+        ? { phase: "used", file: "index.scip", documents: 3, used: 3, empty: 0, stale: 0, reason: null, replaced: 0 }
         : null,
       useScipIndex: async (p) => void c.calls.push(`scip ${p}`),
     });
@@ -241,6 +272,21 @@ test("the box sits at the window's centre when it fits, else in the span left fr
   assert.deepEqual(searchPlace(1280, 260, 420, 12, true), searchPlace(1280, 260, 420, 12, false));
   // Inspector collapsed: centred in the window.
   assert.deepEqual(searchPlace(1280, 260, 36, 12, false), { left: 380, width: 520 });
+  // An open tool panel (right edge 416) clears the left side too (#492).
+  assert.deepEqual(searchPlace(1280, 260, 420, 12, false, 416), { left: 428, width: 420 });
+  // Too narrow to clear it: the panel is ignored.
+  assert.deepEqual(searchPlace(900, 260, 420, 12, false, 416), searchPlace(900, 260, 420, 12, false));
+  assert.deepEqual(searchPlace(1280, 260, 420, 12, false, 0), searchPlace(1280, 260, 420, 12, false));
+  // 1024 wide, identity to 406 (a file selected): span 418..592 is 174 wide, so the box takes it and ends before the inspector (#492).
+  {
+    const p = searchPlace(1024, 406, 420, 12, true);
+    assert.ok(p.left + p.width <= 1024 - 420 - 12, `right edge ${p.left + p.width}`);
+  }
+  // Even when the span is under the minimum, the right edge stays clear.
+  {
+    const p = searchPlace(1024, 560, 420, 12, true);
+    assert.ok(p.left + p.width <= 1024 - 420 - 12);
+  }
   // 1024 wide: the span 272..592 is narrower than the box: it takes the span.
   assert.deepEqual(searchPlace(1024, 260, 420, 12, false), { left: 272, width: 320 });
   // A wide window: centred.
@@ -277,4 +323,26 @@ test("the search owns a lit set only while the legend shows its label", () => {
   assert.ok(!isKept({ label: "Blast radius: a, 2 levels" }, label));
   assert.ok(!isKept(null, label));
   assert.ok(!isKept({ label }, null));
+});
+
+// #521: the list stops above the map corner; counts are matches, not rows.
+test("listBottom: above the corner when the box is over it, null when clear of it", () => {
+  const corner = { top: 400, left: 12, right: 292 };
+  assert.equal(listBottom({ left: 252, width: 520 }, corner, 12), 388);
+  assert.equal(listBottom({ left: 304, width: 520 }, corner, 12), null);
+  assert.equal(listBottom({ left: 252, width: 520 }, null, 12), null);
+  assert.equal(listBottom({ left: 252, width: 520 }, { top: 5, left: 12, right: 292 }, 12), 0);
+});
+
+test("counts: the back end's totals, narrowed by chips, never fewer than the hits", () => {
+  const text = { hits: [1, 2, 3], total: 30, totalCapped: false, truncated: true };
+  assert.deepEqual(textCount(text, 3, false), { n: 30, capped: false });
+  assert.deepEqual(textCount(text, 2, true), { n: 2, capped: true });
+  assert.deepEqual(answerCount({ hits: [1, 2], total: 0, totalCapped: false }), { n: 2, capped: false });
+  const topic = { hits: [1], total: 60, totalCapped: false, counts: { strong: 10, likely: 20, mentioned: 30 } };
+  assert.deepEqual(topicCount(topic, new Set(), 1), { n: 60, capped: false });
+  // With chips: what is listed, and more when the back end counted more than it sent.
+  assert.deepEqual(topicCount(topic, new Set(["strong", "mentioned"] as const), 1), { n: 1, capped: true });
+  assert.deepEqual(topicCount(topic, new Set(["strong"] as const), 10), { n: 10, capped: false });
+  assert.deepEqual(addCounts({ n: 1, capped: false }, { n: 2, capped: true }), { n: 3, capped: true });
 });

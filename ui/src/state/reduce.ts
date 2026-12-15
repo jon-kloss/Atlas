@@ -45,6 +45,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, camera: e.camera };
     case "lensChanged":
       return { ...s, lens: e.lens };
+    case "timeWindowChanged":
+      return { ...s, timeWindow: e.timeWindow };
     case "modeChanged":
       return { ...s, mode: e.mode };
     case "themeChanged":
@@ -79,6 +81,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, codeRequest: e.codeRequest ?? null };
     case "highlightChanged":
       return { ...s, highlight: e.highlight ?? null };
+    case "focusLinksChanged":
+      return { ...s, focusLinks: e.focusLinks };
     default:
       // An event this page does not know yet (a newer shell): ignored, so
       // an old page keeps working.
@@ -95,6 +99,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   hover: null,
   focus: null,
   location: { level: "systems", unit: null, module: null, file: null, symbol: null },
+  timeWindow: "days90",
   camera: {
     centre: [0, 0],
     heading: 0,
@@ -132,4 +137,5 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   unsaved: [],
   closeRequest: 0,
   codeRequest: null,
+  focusLinks: { includePossible: false, lit: null },
 };

@@ -151,6 +151,84 @@ fn path_tries_both_directions() {
     assert_eq!(none["paths"].as_array().unwrap().len(), 0);
 }
 
+fn path_fails(e: &Env, args: &[&str]) -> String {
+    let repo = e.repo.to_str().unwrap();
+    let mut all = vec!["path"];
+    all.extend_from_slice(args);
+    all.push(repo);
+    let out = query(e, &all);
+    assert_eq!(out.status.code(), Some(2), "{args:?}");
+    assert!(out.stdout.is_empty());
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn path_max_zero_means_the_default_like_the_app() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "path", &["src/a.rs", "src/c.rs", "--max", "0"]);
+    assert_eq!(v["paths"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn path_refuses_folders_and_the_same_node() {
+    let e = env();
+    index(&e, true);
+    let m = path_fails(&e, &["src", "src/a.rs"]);
+    assert!(m.contains("folder is not supported"), "{m}");
+    let m = path_fails(&e, &["src/a.rs", "src"]);
+    assert!(m.contains("folder is not supported"), "{m}");
+    let m = path_fails(&e, &["src/a.rs", "src/a.rs"]);
+    assert!(m.contains("same node"), "{m}");
+    let m = path_fails(&e, &["src/a.rs#alpha", "src/a.rs#alpha"]);
+    assert!(m.contains("same node"), "{m}");
+}
+
+#[test]
+fn path_takes_symbols_like_the_app() {
+    let e = env();
+    index(&e, true);
+    // A symbol stands for its file.
+    let v = q(&e, "path", &["src/a.rs#alpha", "src/c.rs#gamma"]);
+    assert_eq!(v["direction"], "from_to");
+    assert_eq!(v["grain"], "file");
+    assert_eq!(v["paths"][0][0], "src/a.rs");
+    // Two ends in one file: a direct symbol edge, else none.
+    let same = q(&e, "path", &["src/c.rs#gamma", "src/c.rs#orphan"]);
+    assert_eq!(same["grain"], "symbol");
+    assert_eq!(same["direction"], "none");
+    let m = path_fails(&e, &["src/c.rs", "src/c.rs#gamma"]);
+    assert!(m.contains("name a symbol on both ends"), "{m}");
+    let m = path_fails(&e, &["src/a.rs#nope", "src/c.rs"]);
+    assert!(m.contains("no symbol named nope"), "{m}");
+}
+
+#[test]
+fn path_carries_confidence_and_possible_flag() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "path", &["src/a.rs", "src/c.rs"]);
+    assert_eq!(v["include_possible"], false);
+    assert_eq!(v["links"][0].as_array().unwrap().len(), 2);
+    assert!(v["weakest"][0].is_string());
+    let w = q(&e, "path", &["src/a.rs", "src/c.rs", "--possible"]);
+    assert_eq!(w["include_possible"], true);
+    assert_eq!(w["paths"], v["paths"]);
+}
+
+#[test]
+fn path_help_describes_its_ends() {
+    let out = Command::new(env!("CARGO_BIN_EXE_atlas"))
+        .args(["query", "path", "--help"])
+        .output()
+        .unwrap();
+    let h = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        h.contains("--possible") && h.contains("path#symbol") && h.contains("folder"),
+        "{h}"
+    );
+}
+
 #[test]
 fn cycles_lists_the_cycle() {
     let e = env();
@@ -203,6 +281,24 @@ fn unused_is_provisional_and_sorted() {
     assert_eq!(s["symbols"][0]["line"], 1);
     assert_eq!(s["symbols"][1]["path"], "src/c.rs");
     assert_eq!(s, q(&e, "unused", &["--symbols", "--include-possible"]));
+}
+
+/// Bug #548: `--include-possible` widens the levels listed, `--symbols`
+/// adds the symbol list; alone, the flag lists possibly unused files only,
+/// and its help says so.
+#[test]
+fn include_possible_needs_symbols_for_the_symbol_list() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "unused", &["--include-possible"]);
+    assert!(v.get("symbols").is_none(), "{v}");
+    assert_eq!(v["possibly_unused_symbols"], 1);
+    let out = atlas()
+        .args(["query", "unused", "--help"])
+        .output()
+        .unwrap();
+    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(help.contains("symbols too with `--symbols`"), "{help}");
 }
 
 #[test]
@@ -351,4 +447,29 @@ fn symbol_messages_say_what_to_type() {
     assert!(err.contains("2 symbols are named same"), "{err}");
     assert!(err.contains("(lines 2, 4)"), "{err}");
     assert!(err.contains("the answer is for the whole file"), "{err}");
+}
+
+#[test]
+fn unused_says_when_the_symbol_count_is_capped() {
+    // More than 65,535 symbols with one name and kind in one file share an
+    // id, so only 65,536 are stored: the answer must say so (bug #588).
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("a.rs"), "fn a(){}\n".repeat(70_000)).unwrap();
+    let e = Env {
+        cache: tmp.path().join("cache"),
+        repo,
+        _tmp: tmp,
+    };
+    index(&e, true);
+    let v = q(&e, "unused", &[]);
+    assert_eq!(v["unused_symbols"], 65_536);
+    assert_eq!(v["capped"], true);
+    assert_eq!(v["symbols_not_stored"], 70_000 - 65_536);
+    // A repository under the limit carries no such field.
+    let small = env();
+    index(&small, true);
+    let v = q(&small, "unused", &[]);
+    assert!(v.get("capped").is_none() && v.get("symbols_not_stored").is_none());
 }

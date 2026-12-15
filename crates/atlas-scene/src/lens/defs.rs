@@ -32,6 +32,7 @@
 
 use atlas_core::MetricKey;
 
+use super::git::{GitValue, LensHistory, OWNER_CLASSES, OWNER_NONE};
 use super::{ClassColour, ClassDef};
 
 /// The lenses, in the order the lens panel lists them.
@@ -48,15 +49,31 @@ pub enum LensId {
     /// Colour = how sure Atlas is the file is dead, height = lines that
     /// could be removed.
     Unused,
+    /// Colour = commits in the time window, height = lines changed in it.
+    Churn,
+    /// Colour = days since the last change, height = days since creation.
+    Age,
+    /// Colour = the author with the most lines by blame, height = number of
+    /// authors.
+    Owners,
+    /// Colour = share of lines by one person, height = their lines.
+    KnowledgeRisk,
+    /// Colour and height = the values of a file the user supplied.
+    Custom,
 }
 
 impl LensId {
-    pub const ALL: [LensId; 5] = [
+    pub const ALL: [LensId; 10] = [
         LensId::Structure,
         LensId::Size,
         LensId::Dependencies,
         LensId::Cycles,
         LensId::Unused,
+        LensId::Churn,
+        LensId::Age,
+        LensId::Owners,
+        LensId::KnowledgeRisk,
+        LensId::Custom,
     ];
 
     /// The lens's row in [`DEFS`].
@@ -69,12 +86,36 @@ impl LensId {
     pub const fn name(self) -> &'static str {
         self.def().name
     }
+
+    /// How the lens uses the Git history (#558).
+    #[must_use]
+    pub const fn history(self) -> LensHistory {
+        match self {
+            LensId::Churn => LensHistory::Window,
+            LensId::Age => LensHistory::Commits,
+            LensId::Owners | LensId::KnowledgeRisk => LensHistory::Blame,
+            _ => LensHistory::None,
+        }
+    }
 }
 
 /// The stored metrics of one file, as the lens table reads them (the
 /// desktop reads them from the graph, `crate::from_graph`).
 pub trait FileMetrics {
     fn metric(&self, key: MetricKey) -> Option<f64>;
+    /// A Git value that is not a stored metric ([`super::git`]); `None`
+    /// where none was read (no history, or none handed over).
+    fn git(&self, value: GitValue) -> Option<f64> {
+        let _ = value;
+        None
+    }
+
+    /// The values the user's file gives the Custom lens for this file
+    /// (story #561); `None` for a file the lens file does not name, and for
+    /// every source that has no such file.
+    fn custom(&self) -> Option<super::custom::CustomRow> {
+        None
+    }
 }
 
 /// The value functions of a row.
@@ -169,8 +210,60 @@ fn unused_class(m: &dyn FileMetrics) -> u8 {
     }
 }
 
+fn custom_value(m: &dyn FileMetrics) -> f32 {
+    m.custom().map_or(0.0, |r| r.value)
+}
+
+fn custom_height(m: &dyn FileMetrics) -> f32 {
+    m.custom().map_or(0.0, |r| r.height)
+}
+
 fn removable_lines(m: &dyn FileMetrics) -> f32 {
     if unused_class(m) > 0 { lines(m) } else { 0.0 }
+}
+
+fn git(m: &dyn FileMetrics, v: GitValue) -> f32 {
+    m.git(v).map_or(0.0, |v| v as f32)
+}
+
+fn window_commits(m: &dyn FileMetrics) -> f32 {
+    git(m, GitValue::WindowCommits)
+}
+
+fn window_lines(m: &dyn FileMetrics) -> f32 {
+    git(m, GitValue::WindowLines)
+}
+
+fn days_since_change(m: &dyn FileMetrics) -> f32 {
+    git(m, GitValue::DaysSinceChange)
+}
+
+fn days_since_creation(m: &dyn FileMetrics) -> f32 {
+    git(m, GitValue::DaysSinceCreation)
+}
+
+fn owner_class(m: &dyn FileMetrics) -> u8 {
+    m.git(GitValue::Owner)
+        .map_or(OWNER_NONE, |v| v.clamp(0.0, f64::from(OWNER_NONE)) as u8)
+}
+
+fn authors(m: &dyn FileMetrics) -> f32 {
+    metric(m, MetricKey::AuthorCount)
+}
+
+/// Lines blamed to the author with the most lines.
+fn top_author_lines(m: &dyn FileMetrics) -> f32 {
+    metric(m, MetricKey::TopAuthorLines)
+}
+
+/// Percent of the blamed lines written by the author with the most.
+fn top_author_share(m: &dyn FileMetrics) -> f32 {
+    let all = metric(m, MetricKey::BlameLines);
+    if all > 0.0 {
+        (100.0 * top_author_lines(m) / all).min(100.0)
+    } else {
+        0.0
+    }
 }
 
 /// Okabe-Ito vermilion: the colour of a finding (a cycle, dead code).
@@ -208,7 +301,7 @@ pub static UNUSED_CLASSES: [ClassDef; 3] = [
 ];
 
 /// Every lens, in [`LensId`] order.
-pub static DEFS: [LensDef; 5] = [
+pub static DEFS: [LensDef; 10] = [
     LensDef {
         id: LensId::Structure,
         name: "Structure",
@@ -274,6 +367,80 @@ pub static DEFS: [LensDef; 5] = [
         uses_connections: true,
         note: Some("Provisional until entry points exist (M3)."),
     },
+    LensDef {
+        id: LensId::Churn,
+        name: "Churn",
+        colour_means: "Colour shows how many commits changed a file in the time window.",
+        height_means: "Height shows the lines added and removed in the time window.",
+        height_unit: "lines changed",
+        colour: ColourDef::Ramp {
+            unit: "commits",
+            hues: Hues::One,
+            value: window_commits,
+        },
+        height: window_lines,
+        uses_connections: false,
+        note: Some("The time window counts back from today."),
+    },
+    LensDef {
+        id: LensId::Age,
+        name: "Age",
+        colour_means: "Colour shows the days since a file last changed.",
+        height_means: "Height shows the days since a file was added.",
+        height_unit: "days since added",
+        colour: ColourDef::Ramp {
+            unit: "days since the last change",
+            hues: Hues::One,
+            value: days_since_change,
+        },
+        height: days_since_creation,
+        uses_connections: false,
+        note: Some("Days are counted back from today."),
+    },
+    LensDef {
+        id: LensId::Owners,
+        name: "Owners",
+        colour_means: "Colour shows the person with the most lines in a file, by blame.",
+        height_means: "Height shows how many people have changed a file.",
+        height_unit: "authors",
+        colour: ColourDef::Classes {
+            classes: &OWNER_CLASSES,
+            class: owner_class,
+        },
+        height: authors,
+        uses_connections: false,
+        note: Some("Uses every line as it is now; the time window does not apply."),
+    },
+    LensDef {
+        id: LensId::KnowledgeRisk,
+        name: "Knowledge risk",
+        colour_means: "Colour shows the share of a file's lines written by one person, from shared to one person.",
+        height_means: "Height shows the lines at risk if that person leaves.",
+        height_unit: "lines by one person",
+        colour: ColourDef::Ramp {
+            unit: "% of lines by one person",
+            hues: Hues::Two,
+            value: top_author_share,
+        },
+        height: top_author_lines,
+        uses_connections: false,
+        note: Some("Uses every line as it is now; the time window does not apply."),
+    },
+    LensDef {
+        id: LensId::Custom,
+        name: "Custom",
+        colour_means: "Colour shows the value your file gives a file, from low to high.",
+        height_means: "Height shows the height your file gives a file, or its value when there is no height column.",
+        height_unit: "your units",
+        colour: ColourDef::Ramp {
+            unit: "your units",
+            hues: Hues::One,
+            value: custom_value,
+        },
+        height: custom_height,
+        uses_connections: false,
+        note: None,
+    },
 ];
 
 #[cfg(test)]
@@ -329,6 +496,97 @@ mod tests {
             panic!()
         };
         assert_eq!((class(&m), class(&none)), (2, 0));
+    }
+
+    struct G(M, Vec<(GitValue, f64)>);
+    impl FileMetrics for G {
+        fn metric(&self, key: MetricKey) -> Option<f64> {
+            self.0.metric(key)
+        }
+        fn git(&self, value: GitValue) -> Option<f64> {
+            self.1.iter().find(|(k, _)| *k == value).map(|x| x.1)
+        }
+    }
+
+    #[test]
+    fn git_lenses_read_history_and_blame() {
+        let m = G(
+            M(vec![
+                (MetricKey::AuthorCount, 3.0),
+                (MetricKey::TopAuthorLines, 30.0),
+                (MetricKey::BlameLines, 120.0),
+            ]),
+            vec![
+                (GitValue::WindowCommits, 4.0),
+                (GitValue::WindowLines, 90.0),
+                (GitValue::DaysSinceChange, 2.0),
+                (GitValue::DaysSinceCreation, 400.0),
+                (GitValue::Owner, 1.0),
+            ],
+        );
+        let ramp = |id: LensId| {
+            let ColourDef::Ramp { value, .. } = id.def().colour else {
+                panic!("{id:?}")
+            };
+            value(&m)
+        };
+        assert_eq!((LensId::Churn.def().height)(&m), 90.0);
+        assert_eq!(ramp(LensId::Churn), 4.0);
+        assert_eq!((LensId::Age.def().height)(&m), 400.0);
+        assert_eq!(ramp(LensId::Age), 2.0);
+        assert_eq!((LensId::Owners.def().height)(&m), 3.0);
+        assert_eq!((LensId::KnowledgeRisk.def().height)(&m), 30.0);
+        assert_eq!(ramp(LensId::KnowledgeRisk), 25.0);
+        let ColourDef::Classes { class, classes } = LensId::Owners.def().colour else {
+            panic!()
+        };
+        assert_eq!(class(&m), 1);
+        // No history handed over: every value 0, every file not blamed.
+        let none = M(vec![]);
+        assert_eq!(class(&none), OWNER_NONE);
+        assert_eq!(classes[usize::from(OWNER_NONE)].name, "Not blamed");
+        for id in [LensId::Churn, LensId::Age, LensId::KnowledgeRisk] {
+            assert_eq!((id.def().height)(&none), 0.0, "{id:?}");
+            assert_eq!(ramp_of(id, &none), 0.0, "{id:?}");
+        }
+        assert_eq!(LensId::Churn.history(), LensHistory::Window);
+        assert_eq!(LensId::Age.history(), LensHistory::Commits);
+        assert_eq!(LensId::Owners.history(), LensHistory::Blame);
+        assert_eq!(LensId::KnowledgeRisk.history(), LensHistory::Blame);
+        assert_eq!(LensId::Size.history(), LensHistory::None);
+    }
+
+    fn ramp_of(id: LensId, m: &dyn FileMetrics) -> f32 {
+        let ColourDef::Ramp { value, .. } = id.def().colour else {
+            panic!("{id:?}")
+        };
+        value(m)
+    }
+
+    #[test]
+    fn custom_reads_the_file_values() {
+        struct C(Option<crate::lens::custom::CustomRow>);
+        impl FileMetrics for C {
+            fn metric(&self, _: MetricKey) -> Option<f64> {
+                None
+            }
+            fn custom(&self) -> Option<crate::lens::custom::CustomRow> {
+                self.0
+            }
+        }
+        let d = LensId::Custom.def();
+        let named = C(Some(crate::lens::custom::CustomRow {
+            value: 3.0,
+            height: 8.0,
+        }));
+        assert_eq!((d.height)(&named), 8.0);
+        let ColourDef::Ramp { value, .. } = d.colour else {
+            panic!()
+        };
+        assert_eq!(value(&named), 3.0);
+        // A file the lens file does not name, and a source with no file.
+        assert_eq!((d.height)(&C(None)), 0.0);
+        assert_eq!((d.height)(&M(vec![])), 0.0);
     }
 
     #[test]

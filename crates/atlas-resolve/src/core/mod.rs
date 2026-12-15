@@ -263,35 +263,35 @@ pub fn resolve_file_as(
             };
         }
         if answer.is_none() {
-            answer =
-                match fallback::by_name(repo, table, file, r, lang.map(|_| &bindings), lang, |d| {
-                    // The target's language decides: its scoping is what hides
-                    // the definition, whatever file the reference is in.
-                    prepared
-                        .for_lang(repo.file(d.file).lang)
-                        .is_none_or(|p| p.fallback_target(f, r, d))
-                }) {
-                    NameMatch::Nothing => None,
-                    NameMatch::Unique(s) => {
-                        let own_method = lang.is_some_and(|p| p.value_receiver(f, r))
-                            && fallback::method_of_enclosing_type(repo, f, r, s);
-                        let weak = lang.is_some_and(|p| p.weak_name_match(f, r));
-                        let conf = if own_method || weak {
-                            Confidence::Possible
-                        } else {
-                            Confidence::Likely
-                        };
-                        Some(Ok((
-                            conf,
-                            node_of(repo, Target::Symbol(s)).into_iter().collect(),
-                        )))
-                    }
-                    NameMatch::Candidates(v) => Some(
-                        candidates(repo, v.into_iter().map(Target::Symbol))
-                            .map(|v| (Confidence::Possible, v)),
-                    ),
-                    NameMatch::TooMany => Some(Err(())),
-                };
+            let seen = lang.map(|_| &bindings);
+            answer = match fallback::by_name(repo, table, (file, f), r, seen, lang, |d| {
+                // The target's language decides: its scoping is what hides
+                // the definition, whatever file the reference is in.
+                prepared
+                    .for_lang(repo.file(d.file).lang)
+                    .is_none_or(|p| p.fallback_target(f, r, d))
+            }) {
+                NameMatch::Nothing => None,
+                NameMatch::Unique(s) => {
+                    let own_method = lang.is_some_and(|p| p.value_receiver(f, r))
+                        && fallback::method_of_enclosing_type(repo, f, r, s);
+                    let weak = lang.is_some_and(|p| p.weak_name_match(f, r));
+                    let conf = if own_method || weak {
+                        Confidence::Possible
+                    } else {
+                        Confidence::Likely
+                    };
+                    Some(Ok((
+                        conf,
+                        node_of(repo, Target::Symbol(s)).into_iter().collect(),
+                    )))
+                }
+                NameMatch::Candidates(v) => Some(
+                    candidates(repo, v.into_iter().map(Target::Symbol))
+                        .map(|v| (Confidence::Possible, v)),
+                ),
+                NameMatch::TooMany => Some(Err(())),
+            };
         }
         match answer {
             None => c.unresolved += 1,

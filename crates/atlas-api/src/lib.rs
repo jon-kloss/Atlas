@@ -71,6 +71,7 @@ pub mod briefing;
 pub mod export;
 pub mod file;
 pub mod frame;
+pub mod history;
 pub mod lens;
 pub mod links;
 pub mod overview;
@@ -84,12 +85,16 @@ use specta::Type;
 mod state;
 
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
-pub use lens::{LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
+pub use lens::{
+    CustomLensLoaded, LegendClass, LegendEntry, LensHistory, LensInfo, LensScale,
+    MAX_LEGEND_ENTRIES,
+};
 pub use state::{
-    CameraSummary, ChangedFiles, CodeRequest, DockedSizes, DropNotice, DropState, GitState,
-    Highlight, History, HistoryPhase, IndexError, IndexPhase, IndexStage, IndexState, LensId,
-    Links, LinksPhase, LiveUpdates, Location, MAX_HIGHLIGHT_LABEL, MAX_HIGHLIGHT_NODES,
-    MAX_UNSAVED, MapInsets, MapMode, RepoInfo, ScipPhase, ScipStatus, Snapshot, Theme, ZoomLevel,
+    CameraSummary, ChangedFiles, CodeRequest, DockedSizes, DropNotice, DropState, FocusLinks,
+    FocusLit, GitState, Highlight, History, HistoryPhase, IndexError, IndexPhase, IndexStage,
+    IndexState, LensId, Links, LinksPhase, LiveUpdates, Location, MAX_HIGHLIGHT_LABEL,
+    MAX_HIGHLIGHT_NODES, MAX_UNSAVED, MapInsets, MapMode, RepoInfo, ScipPhase, ScipStatus,
+    Snapshot, Theme, TimeWindow, ZoomLevel,
 };
 
 /// A node id (SDD 5.1) as 16 lowercase hex digits.
@@ -301,6 +306,10 @@ pub enum ApiEvent {
     LensChanged {
         lens: LensId,
     },
+    /// The time window of the Git lenses changed (#558).
+    TimeWindowChanged {
+        time_window: TimeWindow,
+    },
     ModeChanged {
         mode: MapMode,
     },
@@ -368,6 +377,10 @@ pub enum ApiEvent {
     CodeRequested {
         code_request: Option<CodeRequest>,
     },
+    /// The focus lit something else, or the Possible toggle moved (#536).
+    FocusLinksChanged {
+        focus_links: FocusLinks,
+    },
 }
 
 /// One event on a webview's stream. `seq` comes from one counter for the
@@ -407,6 +420,16 @@ pub trait Backend: Send + Sync {
     /// have, `noRepository` when none is open.
     fn preview_node(&self, node: Option<NodeId>, restore: bool) -> Result<(), ApiError>;
     fn set_lens(&self, lens: LensId) -> Result<(), ApiError>;
+    /// Sets the time window of the windowed Git lenses (#558, SDD 9).
+    fn set_time_window(&self, window: TimeWindow) -> Result<(), ApiError>;
+    /// Reads the CSV or JSON lens file at the full `path` (`~` is the home
+    /// folder), makes it the values of the Custom lens and shows that lens
+    /// (#561, SDD 9). The file is data: it is size-limited, must be UTF-8
+    /// text and keeps its paths inside the repository. `refused` with a
+    /// plain message (with the line) for a file that cannot be used,
+    /// `noRepository` when none is open. Paths the repository does not hold
+    /// are counted in the lens's `note`, not an error.
+    fn load_custom_lens(&self, path: String) -> Result<CustomLensLoaded, ApiError>;
     fn set_mode(&self, mode: MapMode) -> Result<(), ApiError>;
     fn set_theme(&self, theme: Theme) -> Result<(), ApiError>;
     /// Tells the map how much of the window the panels cover (#127), in
@@ -449,6 +472,9 @@ pub trait Backend: Send + Sync {
     /// lens and `highlight` becomes `None`. Lighting a set is the binary
     /// command `set_highlight` (its node ids can exceed the JSON size).
     fn clear_highlight(&self) -> Result<(), ApiError>;
+    /// Whether the focus (#536) lights and draws Possible connections too
+    /// (off by default, SDD 6.2). The change arrives as `focusLinksChanged`.
+    fn set_focus_possible(&self, include: bool) -> Result<(), ApiError>;
 
     // Navigation (#129). Each resolves once the move has started; the
     // camera then flies (at most 900 ms, SDD 4.4) and the interface sees it

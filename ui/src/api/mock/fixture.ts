@@ -16,7 +16,8 @@ import type {
 } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 import { INSPECTOR_NODES, SYMBOL_NODES } from "./overview.ts";
-import { BRIEFING_NODES, FIRST_OPEN_UNSEEN, MOCK_BRIEFING } from "./briefing.ts";
+import type { MockSearchOptions } from "./search.ts";
+import { BRIEFING_NODES, FIRST_OPEN_UNSEEN, MOCK_BRIEFING, MOCK_BRIEFING_EMPTY, MOCK_BRIEFING_NO_LINKS } from "./briefing.ts";
 
 export interface Scenario {
   /** What `getSnapshot` and `subscribe` return first. */
@@ -37,6 +38,8 @@ export interface Scenario {
   recent?: RecentEntry[];
   /** A highlight set lit from the start (#348): its label and node ids. */
   highlight?: { label: string; nodes: NodeId[] };
+  /** How the mock search answers (#521); the plain mock when left out. */
+  search?: MockSearchOptions;
   /** The briefing `getBriefing` answers (#367); none (`notFound`) by default. */
   briefing?: Briefing;
   /** What the user has seen of the first open (#367); already seen by default. */
@@ -84,6 +87,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows how many files depend on a file, directly or through others.",
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units
         ? { kind: "categorical", entries: units.names.map((name) => ({ name })), more: 0 }
         : { kind: "none" },
@@ -95,6 +99,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows lines of code.",
       note: null,
       usesConnections: false,
+      history: "none",
       scale: units
         ? { kind: "sequential", min: units.minLines, max: units.maxLines, unit: "lines" }
         : { kind: "none" },
@@ -106,6 +111,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows how many files need a file.",
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units ? { kind: "twoHue", min: 0, max: 14, unit: "files it needs" } : { kind: "none" },
     },
     {
@@ -115,6 +121,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows how many files are in its cycle.",
       note: null,
       usesConnections: true,
+      history: "none",
       scale: units
         ? {
             kind: "classes",
@@ -132,6 +139,7 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       heightMeans: "Height shows the lines that could be removed.",
       note: "Provisional until entry points exist (M3).",
       usesConnections: true,
+      history: "none",
       scale: units
         ? {
             kind: "classes",
@@ -142,6 +150,81 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
             ],
           }
         : { kind: "none" },
+    },
+    ...mockGitLenses(units != null),
+    {
+      id: "custom",
+      name: "Custom",
+      colourMeans: "Colour shows the value your file gives a file, from low to high.",
+      heightMeans: "Height shows the height your file gives a file, or its value when there is no height column.",
+      note: 'No file loaded. Type "custom lens" in the search box to load a CSV or JSON file.',
+      usesConnections: false,
+      history: "none",
+      scale: units ? { kind: "sequential", min: 0, max: 100, unit: "your units" } : { kind: "none" },
+    },
+  ];
+}
+
+/**
+ * The Git lenses (#558) as Rust words them. Owners names invented authors
+ * only (personal data: docs/plan/m2-interface.md); the counts are made up.
+ */
+export function mockGitLenses(values: boolean): LensInfo[] {
+  const blameNote = "Uses every line as it is now; the time window does not apply.";
+  return [
+    {
+      id: "churn",
+      name: "Churn",
+      colourMeans: "Colour shows how many commits changed a file in the time window.",
+      heightMeans: "Height shows the lines added and removed in the time window.",
+      note: "The time window counts back from today.",
+      usesConnections: false,
+      history: "window",
+      scale: values ? { kind: "sequential", min: 0, max: 23, unit: "commits" } : { kind: "none" },
+    },
+    {
+      id: "age",
+      name: "Age",
+      colourMeans: "Colour shows the days since a file last changed.",
+      heightMeans: "Height shows the days since a file was added.",
+      note: "Days are counted back from today.",
+      usesConnections: false,
+      history: "commits",
+      scale: values
+        ? { kind: "sequential", min: 2, max: 1460, unit: "days since the last change" }
+        : { kind: "none" },
+    },
+    {
+      id: "owners",
+      name: "Owners",
+      colourMeans: "Colour shows the person with the most lines in a file, by blame.",
+      heightMeans: "Height shows how many people have changed a file.",
+      note: blameNote,
+      usesConnections: false,
+      history: "blame",
+      scale: values
+        ? {
+            kind: "classes",
+            classes: [
+              { name: "Author A", colour: "#E69F00", files: 61 },
+              { name: "Author B", colour: "#56B4E9", files: 37 },
+              { name: "Author C", colour: "#009E73", files: 15 },
+              { name: "Others", colour: null, files: 5 },
+              { name: "Not blamed", colour: "#5A6270", files: 2 },
+            ],
+          }
+        : { kind: "none" },
+    },
+    {
+      id: "knowledgeRisk",
+      name: "Knowledge risk",
+      colourMeans:
+        "Colour shows the share of a file's lines written by one person, from shared to one person.",
+      heightMeans: "Height shows the lines at risk if that person leaves.",
+      note: blameNote,
+      usesConnections: false,
+      history: "blame",
+      scale: values ? { kind: "twoHue", min: 22, max: 100, unit: "% of lines by one person" } : { kind: "none" },
     },
   ];
 }
@@ -206,6 +289,26 @@ const indexing = (stage: IndexStage, done: number, total: number | null): Envelo
   type: "indexChanged",
   index: { ...INDEXING, stage, done, total },
 });
+
+/**
+ * The search scenario's files (#521): a workspace of eight crates, each with
+ * source folders and a tests folder, and a few configuration files, about
+ * 3,100 files in all, so a topic has groups of realistic size (over a
+ * thousand Strong for Tests). Invented names; repository text.
+ */
+export const SEARCH_NODES: NodeRef[] = (() => {
+  const crates = ["core", "walk", "printer", "matcher", "searcher", "store", "cli", "glob"];
+  const modules = ["walk", "parse", "query", "cache", "error", "config", "log", "search", "store", "db",
+    "flags", "args", "print", "color", "line", "buffer", "path", "glob", "sink", "stats"];
+  const folders = ["", "util", "impl", "io", "fmt", "text", "sys", "api", "model", "types", "engine"];
+  const kinds = ["test", "tests", "spec", "regression", "it", "matched", "fixtures", "cases", "misc", "binary"];
+  const paths: string[] = ["Cargo.toml", ".cargo/config.toml", ".github/workflows/ci.yml", "README.md", "tests/util.rs"];
+  for (const c of crates) {
+    for (const f of folders) for (const m of modules) paths.push(`crates/${c}/src/${f === "" ? "" : `${f}/`}${m}.rs`);
+    for (const m of modules) for (const k of kinds) paths.push(`crates/${c}/tests/${m}_${k}.rs`);
+  }
+  return paths.map((p, i) => file(0x1000 + i, p.split("/").pop()!, p));
+})();
 
 /** The highlight scenario's files (#348): 18 files over the 3 mock districts. */
 export const HIGHLIGHT_NODES: NodeRef[] = Array.from({ length: 18 }, (_, i) =>
@@ -311,7 +414,7 @@ export const scenarios: Record<string, Scenario> = {
       ...EMPTY_SNAPSHOT,
       seq: 5,
       repo: repo("big"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 100 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 30 },
     },
     script: [],
     // Thirty files or more: the project opens at the Systems level.
@@ -326,7 +429,7 @@ export const scenarios: Record<string, Scenario> = {
       seq: 2,
       location: { level: "files" },
       repo: repo("small"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 3 },
       links: { phase: "updating", measuresCurrent: false, generation: 3, nodes: [], more: false },
     },
     script: [],
@@ -424,7 +527,7 @@ export const scenarios: Record<string, Scenario> = {
         generation: 3,
         nodes: [],
         more: false,
-        scip: { phase: "used", file: "index.scip", documents: 40, used: 38, stale: 2, reason: null, replaced: 1 },
+        scip: { phase: "used", file: "index.scip", documents: 40, used: 38, empty: 1, stale: 2, reason: null, replaced: 1 },
       },
     },
     script: [],
@@ -449,7 +552,7 @@ export const scenarios: Record<string, Scenario> = {
       seq: 2,
       location: { level: "files" },
       repo: repo("small"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120, parseProblems: 5 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 3, parseProblems: 5 },
     },
     script: [],
     nodes: SMALL_NODES,
@@ -462,7 +565,7 @@ export const scenarios: Record<string, Scenario> = {
       seq: 2,
       location: { level: "files" },
       repo: repo("big"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 80_000, parseProblems: 50_000 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 3, parseProblems: 50_000 },
     },
     script: [],
     nodes: SMALL_NODES,
@@ -485,6 +588,9 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: SMALL_NODES,
+    // A first open that fails builds no city (crates/atlas-app/src/repo/tests.rs,
+    // a_first_open_that_fails_reports_an_error): the minimap is empty (#520).
+    units: 0,
   },
   nogit: {
     snapshot: {
@@ -536,12 +642,48 @@ export const scenarios: Record<string, Scenario> = {
       location: { level: "files" },
       repo: { name: "notes", branch: "main", rootLabel: "~/src/notes", levels: ["systems", "modules", "files", "symbols", "code"], git: "full" },
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 6 },
+      links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
     },
     script: [],
     nodes: BRIEFING_NODES,
     units: 2,
     lensUnits: { names: ["app", "core"], minLines: 4, maxLines: 310 },
     briefing: MOCK_BRIEFING,
+    firstOpen: FIRST_OPEN_UNSEEN,
+  },
+  // The same repository with its connections not found (#578): the rows and
+  // stops that need them say so.
+  "briefing-nolinks": {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      location: { level: "files" },
+      repo: { name: "notes", branch: "main", rootLabel: "~/src/notes", levels: ["systems", "modules", "files", "symbols", "code"], git: "full" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 6 },
+    },
+    script: [],
+    nodes: BRIEFING_NODES,
+    units: 2,
+    lensUnits: { names: ["app", "core"], minLines: 4, maxLines: 310 },
+    briefing: MOCK_BRIEFING_NO_LINKS,
+    firstOpen: FIRST_OPEN_UNSEEN,
+  },
+  // A repository with no files: a briefing with no stops, so no tour (#578).
+  "briefing-empty": {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      location: { level: "files" },
+      // A git repository with no files yet: the legend has no units to name (#609).
+      repo: { name: "blank", branch: "main", rootLabel: "~/src/blank", levels: ["systems", "modules", "files", "symbols", "code"], git: "full" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 0 },
+      links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
+    },
+    script: [],
+    nodes: [],
+    units: 0,
+    lensUnits: { names: [], minLines: 0, maxLines: 0 },
+    briefing: MOCK_BRIEFING_EMPTY,
     firstOpen: FIRST_OPEN_UNSEEN,
   },
   // No repository is open: like Rust, everything works but `select`.
@@ -558,6 +700,9 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: [],
+    // No files, so no districts in the minimap, the legend or the Overview.
+    units: 0,
+    lensUnits: { names: [], minLines: 0, maxLines: 0 },
     recent: RECENT,
   },
   // A jump in `seq`, to see the gap report.
@@ -576,10 +721,52 @@ export const scenarios: Record<string, Scenario> = {
       ...EMPTY_SNAPSHOT,
       seq: 5,
       repo: { name: "many", branch: "main", rootLabel: "~/src/many", levels: SMALL_LEVELS, git: "full" },
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 100 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 30 },
     },
     script: [],
     nodes: SMALL_NODES,
     lensUnits: MANY_UNITS,
+  },
+  // Search results shaped like the real back end's (#521): symbols in every
+  // file, a slow topic answer (the waiting line shows), and big groups.
+  search: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: repo("search"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: SEARCH_NODES.length },
+    },
+    script: [],
+    nodes: SEARCH_NODES,
+    units: 8,
+    search: { generatedSymbols: true, topicPauseMs: 500 },
+  },
+  // The same before its full-text table is built (#521): `text:` says so.
+  "text-not-ready": {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      repo: repo("search"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: SEARCH_NODES.length },
+    },
+    script: [],
+    nodes: SEARCH_NODES,
+    units: 8,
+    search: { generatedSymbols: true, topicPauseMs: 500, textIndex: false },
+  },
+  // Connections measured and current (#492): the empty search box lists
+  // Landmarks.
+  linksMeasured: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      links: { phase: "ready", measuresCurrent: true, generation: 3, nodes: [], more: false },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
   },
 };

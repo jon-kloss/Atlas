@@ -17,6 +17,7 @@ import type {
   ScipStatus,
   Snapshot,
   ZoomLevel,
+  Overview,
 } from "../bindings.ts";
 import { ApiFailure, type ApiBackend } from "../backend.ts";
 import { applyEvent } from "../../state/reduce.ts";
@@ -36,10 +37,14 @@ import { mockContainerOverview, mockRankedFiles, mockRepoOverview } from "./cont
 import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
+import { createMockHistory } from "./history.ts";
 import { createMockLinks } from "./links.ts";
+import { alignClassCounts, countsFromTools } from "./lensCounts.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
+import { mockFocus } from "./focus.ts";
 import { createMockBriefing } from "./briefing.ts";
-import { createMockSearch, searchSymbolOf } from "./search.ts";
+import { createMockIntros } from "./intros.ts";
+import { createMockSearch, searchFileText, searchSymbolOf } from "./search.ts";
 import { createMockExport } from "./export.ts";
 
 export { scenarios };
@@ -168,14 +173,58 @@ export function createMockBackend(
   let closeConfirmed = false;
   let closed = 0;
 
+  // The focus (#536) and the page's own set are kept apart, as in Rust
+  // (crates/atlas-app/src/repo/focus.rs): the one set last is lit, and
+  // clearing one never clears the other.
+  let page: { label: string; nodes: NodeId[] } | null = scenario.highlight
+    ? { label: scenario.highlight.label, nodes: [...scenario.highlight.nodes] }
+    : null;
+  let orders = 0;
+  let pageOrder = 0;
+  let focusOrder = 0;
+  const relight = (newPage = false) => {
+    const s = current();
+    const ready = s.links.phase === "ready" || s.links.phase === "updating";
+    const focus =
+      ready && s.selection
+        ? mockFocus(scenario.nodes, s.selection.id, s.focusLinks.includePossible, scenario.manyImports === true)
+        : null;
+    const focusWins = focus != null && (page == null || focusOrder > pageOrder);
+    const lit = focusWins ? focus.lit : null;
+    if (JSON.stringify(s.focusLinks.lit) !== JSON.stringify(lit)) {
+      publish({ type: "focusLinksChanged", focusLinks: { ...s.focusLinks, lit } });
+    }
+    if (focusWins) {
+      const label = s.selection?.name ?? "";
+      const same = s.highlight != null && s.highlight.label === label && JSON.stringify(litFiles) === JSON.stringify(focus.files);
+      if (!same) publish({ type: "highlightChanged", highlight: lightUp(label, focus.files) });
+    } else if (page != null) {
+      if (newPage || s.highlight == null || s.highlight.label !== page.label) {
+        publish({ type: "highlightChanged", highlight: lightUp(page.label, page.nodes) });
+      }
+    } else {
+      litFiles = [];
+      // As Rust: no event when nothing was lit.
+      if (s.highlight != null) publish({ type: "highlightChanged", highlight: null });
+    }
+  };
+
   const files = createMockFiles(
     () => scenario.nodes,
     () => current().repo != null,
     (event) => publish(event),
+    (n) => searchFileText(scenario.nodes, n, scenario.search),
   );
 
+  const links = createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true, () => {
+    const s = current().links.scip;
+    return s?.phase === "used" ? s.used : 0;
+  });
+
   return {
-    ...createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true),
+    ...links,
+    ...createMockHistory(() => scenario.nodes, () => current().repo != null, () => current().history.phase),
+    ...createMockIntros(),
     ...createMockBriefing(() => scenario.briefing, scenario.firstOpen, () => current().repo != null),
     async getMinimap() {
       requireRepo();
@@ -187,12 +236,21 @@ export function createMockBackend(
       if (tiers != null && tiers.length !== nodes.length) {
         throw new ApiFailure({ code: "refused", message: "mock: one tier per node" });
       }
-      publish({ type: "highlightChanged", highlight: lightUp(label, nodes) });
+      page = { label, nodes: [...nodes] };
+      pageOrder = ++orders;
+      // One highlightChanged per call, as Rust.
+      relight(true);
     },
     async clearHighlight() {
-      litFiles = [];
-      // As Rust: no event when nothing was lit.
-      if (current().highlight != null) publish({ type: "highlightChanged", highlight: null });
+      page = null;
+      pageOrder = ++orders;
+      relight();
+    },
+    async setFocusPossible(include) {
+      const now = current().focusLinks;
+      if (now.includePossible === include) return;
+      publish({ type: "focusLinksChanged", focusLinks: { ...now, includePossible: include } });
+      relight();
     },
     async getHighlightMarks() {
       const highlight = current().highlight;
@@ -215,7 +273,21 @@ export function createMockBackend(
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
       const known = scenario.nodes.find((n) => n.id === node);
-      const o = known ? mockContainerOverview(scenario.nodes, known) ?? mockOverview(known) : mockOverview(problemNodeOf(node));
+      // A symbol a search hit names (#521): selected, it opens its file's code at its line.
+      const sym = known ? undefined : searchSymbolOf(scenario.nodes, node, scenario.search?.generatedSymbols);
+      const o: Overview | undefined = known
+        ? mockContainerOverview(scenario.nodes, known) ?? mockOverview(known)
+        : (mockOverview(problemNodeOf(node)) ??
+          (sym && {
+            kind: "symbol",
+            node: sym.symbol,
+            subkind: "function",
+            signature: null,
+            file: sym.file,
+            parent: null,
+            startLine: sym.line,
+            endLine: sym.line,
+          }));
       if (!o) throw new ApiFailure({ code: "notFound", message: `mock: no overview for ${node}` });
       return structuredClone(o);
     },
@@ -224,7 +296,7 @@ export function createMockBackend(
       if (repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      return structuredClone(mockRepoOverview(scenario.nodes, repo.name));
+      return structuredClone(mockRepoOverview(scenario.nodes, repo.name, scenario.units ?? 3));
     },
     async listRankedFiles(container, lens) {
       if (current().repo == null) {
@@ -277,7 +349,13 @@ export function createMockBackend(
     saveFile: files.saveFile,
     simulateDiskChange: files.simulateDiskChange,
     highlightText: files.highlightText,
-    ...createMockSearch(() => scenario.nodes, () => current().repo != null, undefined, () => current().index.phase !== "indexing"),
+    ...createMockSearch(
+      () => scenario.nodes,
+      () => current().repo != null,
+      undefined,
+      () => current().index.phase !== "indexing",
+      scenario.search,
+    ),
     ...createMockExport(),
     async setUnsaved(node, unsaved) {
       // As Rust: clearing always works.
@@ -346,12 +424,16 @@ export function createMockBackend(
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      const node = scenario.nodes.find((n) => n.id === id) ?? problemNodeOf(id) ?? searchSymbolOf(scenario.nodes, id)?.symbol;
+      const node = scenario.nodes.find((n) => n.id === id) ?? problemNodeOf(id) ?? searchSymbolOf(scenario.nodes, id, scenario.search?.generatedSymbols)?.symbol;
       if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
       await change("selection", node, { type: "selectionChanged", selection: node });
+      focusOrder = ++orders;
+      relight();
     },
     async clearSelection() {
       await change("selection", null, { type: "selectionChanged", selection: null });
+      focusOrder = ++orders;
+      relight();
     },
     async previewNode(id, restore) {
       // As Rust: the node gets the hover; the mock has no screen to leave,
@@ -364,10 +446,42 @@ export function createMockBackend(
     async setLens(lens) {
       await change("lens", lens, { type: "lensChanged", lens });
     },
+    async setTimeWindow(window) {
+      await change("timeWindow", window, { type: "timeWindowChanged", timeWindow: window });
+    },
+    async loadCustomLens(path) {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "no repository is open" });
+      }
+      // As Rust: a full path (or ~/), then the file. The mock has no disk:
+      // a path with "bad" in it fails with a line number, any other works.
+      if (!/^(\/|~\/|[A-Za-z]:[\\/])/.test(path.trim())) {
+        throw new ApiFailure({ code: "refused", message: "give the full path of the file (starting with / or ~/)" });
+      }
+      if (path.includes("bad")) {
+        throw new ApiFailure({ code: "refused", message: 'line 3: the value "x" is not a number (only numbers are supported)' });
+      }
+      await change("lens", "custom", { type: "lensChanged", lens: "custom" });
+      return { rows: 3, hasHeight: false };
+    },
     async listLenses() {
       // Values only while a ready index is open, as in Rust.
-      const ready = current().repo != null && current().index.phase === "ready";
-      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+      // The last good city stays on the map while it updates or fails, so
+      // the legend keeps its values (#489).
+      const phase = current().index.phase;
+      const shown = current().repo != null && (phase === "ready" || phase === "updating" || phase === "error");
+      const ready = current().repo != null && phase === "ready";
+      const lenses = structuredClone(mockLenses(shown ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+      if (ready && scenario.manyImports === true) {
+        // links-many: the class counts come from the tools' answers and the
+        // file count the status shows (#587). The other scenarios keep their
+        // made-up counts (#542 and #564 own those).
+        const files = current().index.done;
+        if (files > 0) {
+          alignClassCounts(lenses, countsFromTools(files, await links.listCycles(false, false), await links.listUnused(true)));
+        }
+      }
+      return lenses;
     },
     async setMode(mode) {
       await change("mode", mode, { type: "modeChanged", mode });
@@ -455,12 +569,13 @@ export function createMockBackend(
         path == null
           ? null
           : file.endsWith(".scip")
-            ? { phase: "used", file, documents: 10, used: 8, stale: 2, reason: null, replaced: 0 }
+            ? { phase: "used", file, documents: 10, used: 8, empty: 0, stale: 2, reason: null, replaced: 0 }
             : {
                 phase: "refused",
                 file,
                 documents: 0,
                 used: 0,
+                empty: 0,
                 stale: 0,
                 reason: "the SCIP index is refused: it was made for another repository",
                 replaced: 0,
@@ -525,7 +640,7 @@ export function createMockBackend(
     const node =
       [SMALL_UNIT, SMALL_MODULE, ...scenario.nodes].find((n) => n.id === id) ??
       problemNodeOf(id) ??
-      searchSymbolOf(scenario.nodes, id)?.symbol;
+      searchSymbolOf(scenario.nodes, id, scenario.search?.generatedSymbols)?.symbol;
     if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
     return node;
   }
@@ -548,7 +663,7 @@ export function createMockBackend(
 
   function navigate(askedNode: NodeRef, asked: ZoomLevel) {
     // A search hit's symbol is framed by its file, as in Rust.
-    const node = askedNode.kind === "symbol" ? (searchSymbolOf(scenario.nodes, askedNode.id)?.file ?? askedNode) : askedNode;
+    const node = askedNode.kind === "symbol" ? (searchSymbolOf(scenario.nodes, askedNode.id, scenario.search?.generatedSymbols)?.file ?? askedNode) : askedNode;
     // A level the project skips gives the nearest one it has, as in Rust.
     const level = LEVELS[Math.max(LEVELS.indexOf(asked), LEVELS.indexOf(opening()))];
     const location: Location = {

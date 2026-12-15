@@ -10,7 +10,7 @@
 //   unused: QUESTIONS 50) as a source;
 // - "Use a SCIP index" (#457) adds its command as a source.
 
-import type { LensInfo, MapMode, ScipStatus, Theme } from "../api/bindings.ts";
+import type { CustomLensLoaded, LensInfo, MapMode, ScipStatus, Theme } from "../api/bindings.ts";
 import type { ToolId } from "../state/store.ts";
 import { search as text, tools as toolText } from "../strings.ts";
 
@@ -22,6 +22,8 @@ export interface CommandContext {
   setMode(mode: MapMode): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
   setLens(lens: LensInfo["id"]): Promise<void>;
+  /** Loads a CSV or JSON lens file as the Custom lens (#561). */
+  loadCustomLens(path: string): Promise<CustomLensLoaded>;
   fitAll(): Promise<void>;
   /** Opens a tool's panel beside the rail. */
   openTool(tool: ToolId): void;
@@ -42,9 +44,22 @@ export interface Command {
   name: string;
   /** Other words that find it ("dark" finds the Night theme). */
   keywords?: readonly string[];
+  /** Matches whatever is typed (a command made from the query itself). */
+  exact?: boolean;
+  /**
+   * Runs with the box still open: it closes when the command succeeds, and
+   * stays open with the message when it fails (a command whose failure the
+   * user must read, such as a bad lens file).
+   */
+  inline?: boolean;
   /** Runs with the box left open: it puts text in the box (#457). */
   keepOpen?: boolean;
   run(ctx: CommandContext): Promise<void> | void;
+}
+
+/** A typed full path: `/…`, `~/…`, `C:\…` or `C:/…`, optionally quoted. */
+export function looksLikePath(query: string): boolean {
+  return /^"?(\/|~\/|[A-Za-z]:[\\/]|\\\\)/.test(query.trim());
 }
 
 export type CommandSource = (ctx: CommandContext) => Command[];
@@ -78,6 +93,39 @@ export const lensCommands: CommandSource = (ctx) => [
   })),
   { id: "tool-lenses", name: text.cmd.openLenses, keywords: ["lens", "panel", "tool"], run: (c) => c.openTool("lenses") },
 ];
+
+/**
+ * The Custom lens file (#561, SDD 9): the path is typed or pasted into the
+ * box; with a path typed the command names it, otherwise it says what to do.
+ */
+export const customLensCommands: CommandSource = (ctx) => {
+  const path = (ctx.query ?? "").trim();
+  // A path that ends in .scip is for the SCIP index command (#457).
+  if (looksLikePath(path) && scipPath(path) === null) {
+    return [
+      {
+        id: "custom-lens-load",
+        name: text.cmd.customLensPath(path),
+        exact: true,
+        inline: true,
+        run: async (c) => {
+          await c.loadCustomLens(path);
+        },
+      },
+    ];
+  }
+  return [
+    {
+      id: "custom-lens-load",
+      name: text.cmd.customLens,
+      keywords: ["custom", "lens", "csv", "json", "load", "values"],
+      inline: true,
+      run: () => {
+        throw new Error(text.cmd.customLensNeedsPath);
+      },
+    },
+  ];
+};
 
 /** The tools panel (#449; QUESTIONS 50: each tool is also a command). */
 const toolCommands: CommandSource = () => [
@@ -140,6 +188,7 @@ export const scipCommands: CommandSource = (ctx) => {
 export const SOURCES: CommandSource[] = [
   mapCommands,
   lensCommands,
+  customLensCommands,
   themeCommands,
   toolCommands,
   scipCommands,
@@ -151,23 +200,19 @@ export function allCommands(ctx: CommandContext, sources: readonly CommandSource
 
 /**
  * How well `query` names `cmd`: 3 the name starts with it, 2 a word of the
- * name or a keyword starts with it, 1 its letters appear in order in the
- * name, 0 no match. Case folded.
+ * name or a keyword starts with it, 1 the query appears inside the name, 0 no match. Case folded.
  */
 export function commandScore(query: string, cmd: Command): number {
   const q = query.trim().toLowerCase();
   if (q === "") return 0;
+  if (cmd.exact) return 4;
   const name = cmd.name.toLowerCase();
   if (name.startsWith(q)) return 3;
   const words = [...name.split(/[\s:]+/), ...(cmd.keywords ?? []).map((k) => k.toLowerCase())];
   if (words.some((w) => w.startsWith(q))) return 2;
-  // Letters in order: only for queries of three or more, so "a" does not
-  // list every command.
-  if (q.length >= 3) {
-    let j = 0;
-    for (let i = 0; i < name.length && j < q.length; i++) if (name[i] === q[j]) j++;
-    if (j === q.length) return 1;
-  }
+  // Anywhere inside the name, contiguous: "thing" finds "Fit everything".
+  // Never a scattered subsequence: "blue" must not list "Blast radius".
+  if (q.length >= 3 && name.includes(q)) return 1;
   return 0;
 }
 

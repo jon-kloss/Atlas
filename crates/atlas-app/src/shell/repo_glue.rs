@@ -34,6 +34,11 @@ pub(super) struct RepoView {
     meter: Option<crate::session::frame_rate::FrameMeter>,
     /// The recent repositories (#137): an open is recorded here.
     recent: Option<Arc<crate::recent::RecentStore>>,
+    /// The last highways the ribbon thread sent (#454), kept while a focus
+    /// draws its own ribbons (#536) so they come back when it ends.
+    highways: Option<crate::repo::ribbons::RibbonsShown>,
+    /// A focus draws its ribbons (#536).
+    focus_on: bool,
 }
 
 impl RepoView {
@@ -54,6 +59,8 @@ impl MainThreadState {
         self.stop_repo();
         self.repo.fitted_city = false;
         self.repo.fitted_ready = false;
+        self.repo.highways = None;
+        self.repo.focus_on = false;
         self.record_recent(&root);
         if let Some(map) = self.map.as_mut() {
             map.clear();
@@ -62,11 +69,13 @@ impl MainThreadState {
         // and nothing lit (#348).
         self.session.nav_mut().clear();
         self.session.set_highlight(None);
+        self.session.set_focus_lit(None);
         self.bounds = city_bounds((1, 1));
         self.reframe();
         let info = RepoInfo {
             name: repo_name(&root),
             branch: None,
+            detached_at: None,
             root_label: label,
             levels: RepoInfo::all_levels(),
             git: atlas_api::GitState::None,
@@ -184,9 +193,19 @@ impl MainThreadState {
                         r.session.rebuild();
                     }
                 }
+                crate::session::RepoRequest::CustomLens(values) => {
+                    if let Some(r) = &self.repo.open {
+                        r.session.set_custom_lens(values);
+                    }
+                }
                 crate::session::RepoRequest::Highlight(ask) => {
                     if let Some(r) = &self.repo.open {
                         r.session.set_highlight(ask);
+                    }
+                }
+                crate::session::RepoRequest::Focus(ask) => {
+                    if let Some(r) = &self.repo.open {
+                        r.session.set_focus(ask);
                     }
                 }
             }
@@ -196,6 +215,7 @@ impl MainThreadState {
             return changed;
         };
         open.set_lens(self.session.state().snapshot().lens);
+        open.set_time_window(self.session.state().snapshot().time_window);
         open.set_theme(self.session.state().snapshot().theme);
         let now = self.now_ms();
         changed |= open.drain(|u| self.repo_update(u, now));
@@ -221,7 +241,9 @@ impl MainThreadState {
             return;
         }
         open.set_grain(grain);
+        // A focus keeps its own ribbons at every level (#536).
         if grain.is_none()
+            && !self.repo.focus_on
             && let Some(map) = self.map.as_mut()
             && map.renderer().ribbon_count() > 0
         {
@@ -232,6 +254,13 @@ impl MainThreadState {
 
     fn repo_update(&mut self, update: RepoUpdate, now_ms: f64) {
         match update {
+            RepoUpdate::Detached(at) => {
+                if let Some(info) = self.repo.info.as_mut() {
+                    info.detached_at = at;
+                    let info = info.clone();
+                    self.session.set_repo(Some(info));
+                }
+            }
             RepoUpdate::Branch(branch) => {
                 if let Some(info) = self.repo.info.as_mut() {
                     info.branch = branch;
@@ -326,6 +355,9 @@ impl MainThreadState {
             RepoUpdate::History(history) => {
                 self.session.history_changed(&history);
             }
+            RepoUpdate::GitValues => {
+                self.session.git_values_changed();
+            }
             RepoUpdate::Highlight(shown) => {
                 if let Some(map) = self.map.as_mut() {
                     map.set_highlight_counts(shown.as_ref().map(|s| s.counts.clone()));
@@ -334,13 +366,19 @@ impl MainThreadState {
             }
             RepoUpdate::Ribbons(shown) => {
                 // Highways of a grain the map has left are stale (the level
-                // changed while they were built): never shown.
+                // changed while they were built): never shown. While a
+                // focus draws they wait for it to end (#536).
                 let current = self.repo.open.as_ref().map(OpenRepo::grain);
                 let stale = !shown.ribbons.is_empty() && current.is_some_and(|g| g != shown.grain);
-                if !stale && let Some(map) = self.map.as_mut() {
+                if !stale
+                    && !self.repo.focus_on
+                    && let Some(map) = self.map.as_mut()
+                {
                     map.set_ribbons(&shown.ribbons);
                 }
+                self.repo.highways = Some(shown);
             }
+            RepoUpdate::Focus(shown) => self.focus_update(shown),
             RepoUpdate::Nodes(nodes) => {
                 self.session.set_nodes(Box::new(Lookup(nodes.clone())));
                 if let Some(p) = &self.repo.paths {
@@ -348,6 +386,31 @@ impl MainThreadState {
                 }
             }
         }
+    }
+
+    /// The focus is lit with its ribbons, or ended (#536). Pulses run only
+    /// while a focus is on (open point E): highways at rest have none.
+    fn focus_update(&mut self, shown: Option<crate::repo::focus::FocusShown>) {
+        self.repo.focus_on = shown.is_some();
+        let lit = shown.as_ref().map(|f| f.lit.clone());
+        if let Some(map) = self.map.as_mut() {
+            match &shown {
+                Some(f) => map.set_ribbons(&f.ribbons),
+                None => {
+                    // The highways of the level shown come back.
+                    let grain = self.repo.open.as_ref().map(OpenRepo::grain);
+                    let back = self
+                        .repo
+                        .highways
+                        .as_ref()
+                        .filter(|h| grain.is_some_and(|g| g.is_some() && g == h.grain));
+                    map.set_ribbons(back.map_or(&[][..], |h| &h.ribbons[..]));
+                }
+            }
+            map.set_ribbon_pulses(shown.is_some());
+            self.dirty = true;
+        }
+        self.session.set_focus_lit(lit);
     }
 
     /// The 2D or 3D mode and the theme the session asks for, onto the

@@ -135,3 +135,13 @@ test("while a repository is opening there is no panel", async () => {
   await start("indexing");
   expect(screen.queryByTestId("first-launch")).toBeNull();
 });
+
+test("while a drag is over the target the panel says so, so the focused row can hide its ring (#520)", async () => {
+  const backend = await start("first");
+  const panel = screen.getByTestId("first-launch");
+  expect(panel.className).not.toContain("is-dropping");
+  await act(async () => backend.simulateDrop({ hover: true }));
+  expect(panel.className).toContain("is-dropping");
+  await act(async () => backend.simulateDrop({ hover: false }));
+  expect(panel.className).not.toContain("is-dropping");
+});

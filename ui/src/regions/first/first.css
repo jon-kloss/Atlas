@@ -148,6 +148,13 @@
   outline-offset: 2px;
 }
 
+/* While a folder is dragged over the drop target only it looks focused: the
+   row that took the focus on load keeps the focus but not its ring (#520). */
+.first-panel.is-dropping .first-open:focus-visible,
+.first-panel.is-dropping .first-forget:focus-visible {
+  outline: none;
+}
+
 .first-open[aria-disabled="true"] {
   cursor: default;
   opacity: 0.6;

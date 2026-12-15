@@ -1,10 +1,13 @@
 // The time-window control (#560, SDD 9): 30, 90, 365 days or all time. It sits
-// in the legend and shows only for a lens that uses a window; the legend
-// passes `null` for the others. Pure: the value and the change come in.
+// in the legend and shows only for a lens whose history is "window" (Churn);
+// the legend passes `null` for the others. Pure: the value and the change
+// come in. Words come from #558's strings.
 
+import type { TimeWindow } from "../../api/client";
+import { gitLenses } from "../../strings/gitLenses";
 import { windowControl as t } from "../../strings/legend-top";
 
-export type WindowChoice = "days30" | "days90" | "days365" | "all";
+export type WindowChoice = TimeWindow;
 
 export const WINDOW_CHOICES: readonly WindowChoice[] = ["days30", "days90", "days365", "all"];
 
@@ -17,7 +20,7 @@ export function WindowControl({
 }) {
   return (
     <div className="legend-window" role="group" aria-label={t.group} data-testid="legend-window">
-      <span className="quiet legend-window-label">{t.label}</span>
+      <span className="quiet legend-window-label">{gitLenses.windowLabel}</span>
       <div className="legend-window-choices">
         {WINDOW_CHOICES.map((c) => (
           <button
@@ -27,7 +30,7 @@ export function WindowControl({
             aria-pressed={c === value}
             onClick={() => c !== value && onChange(c)}
           >
-            {t[c]}
+            {gitLenses.window[c]}
           </button>
         ))}
       </div>

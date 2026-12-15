@@ -76,6 +76,8 @@ export function createMockFiles(
   nodes: () => NodeRef[],
   hasRepo: () => boolean,
   publish: (event: ApiEvent) => void,
+  /** A scenario's own text for a file, before the mock's (#521). */
+  textFor: (n: NodeRef) => string | null = () => null,
 ): MockFiles {
   /** Text on disk by node; `null` once deleted. Filled on first use. */
   const disk = new Map<NodeId, string | null>();
@@ -90,7 +92,7 @@ export function createMockFiles(
     return n;
   };
   const textOf = (n: NodeRef): string | null => {
-    if (!disk.has(n.id)) disk.set(n.id, mockText(n));
+    if (!disk.has(n.id)) disk.set(n.id, textFor(n) ?? mockText(n));
     return disk.get(n.id) ?? null;
   };
   const meta = (n: NodeRef, text: string): FileMeta => {

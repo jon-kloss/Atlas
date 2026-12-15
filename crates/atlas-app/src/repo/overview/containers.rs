@@ -248,7 +248,24 @@ pub fn ranked_files(
     id: Option<atlas_core::NodeId>,
     lens: LensId,
 ) -> Result<(Vec<Ranked>, u32), ApiError> {
-    let value = |c: Ix| atlas_scene::from_graph::file_value(g, c, crate::repo::scene_lens(lens));
+    ranked_files_with(g, id, lens, None)
+}
+
+/// [`ranked_files`] with the Git values of the open repository (#558).
+pub fn ranked_files_with(
+    g: &Graph,
+    id: Option<atlas_core::NodeId>,
+    lens: LensId,
+    git: Option<&atlas_scene::lens::GitValues>,
+) -> Result<(Vec<Ranked>, u32), ApiError> {
+    let value = |c: Ix| {
+        atlas_scene::from_graph::file_value_with(
+            g,
+            c,
+            crate::repo::scene_lens(lens),
+            atlas_scene::from_graph::LensExtras { git, custom: None },
+        )
+    };
     let mut files: Vec<(f32, Ix)> = Vec::new();
     if let Some(id) = id {
         let root = g

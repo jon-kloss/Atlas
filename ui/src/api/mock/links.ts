@@ -17,6 +17,9 @@
 //   unused lists the file f(n-3), 22 unused symbols and 30 possibly unused
 //   ones, all nodes `select` knows, so each list needs "Show all" (#509, #549).
 //
+// - while a SCIP index is used, the first `used` files have Exact imports,
+//   calls and type uses (bug #565).
+//
 // A module, unit or region stands for every file; a symbol for the first file.
 // Rust's rules are in crates/atlas-app/src/repo/queries.rs.
 
@@ -52,17 +55,24 @@ const KIND_ORDER: readonly EdgeKind[] = [
 ];
 
 /** The edges of `n` files, as above. */
-export function mockEdges(n: number, manyImports = false): MockEdge[] {
+export function mockEdges(n: number, manyImports = false, exactFiles = 0): MockEdge[] {
   const out: MockEdge[] = [];
   for (let i = 0; i + 1 < n - 1; i++) out.push({ src: i, dst: i + 1, kind: "imports", confidence: "resolved", count: 1 });
   if (manyImports && n >= 25) {
     for (let i = 2; i <= 22; i++) out.push({ src: 0, dst: i, kind: "imports", confidence: "resolved", count: 1 });
+    // Twenty-two ways from f0 to f23 of the same length (f0, f_j, f23), more than the 20 a path query shows.
+    for (let i = 1; i <= 21; i++) out.push({ src: i, dst: 23, kind: "imports", confidence: "resolved", count: 1 });
     for (const kind of ["reads", "writes"] as const)
       for (let i = 2; i <= 23; i++) out.push({ src: 0, dst: i, kind, confidence: "resolved", count: 1 });
   }
   if (n >= 3) out.push({ src: n - 2, dst: 0, kind: "calls", confidence: "likely", count: 2 });
   if (n >= 2) out.push({ src: 0, dst: n - 1, kind: "usesType", confidence: "possible", count: 1 });
   if (n >= 2) out.push({ src: 1, dst: 0, kind: "changesWith", confidence: "likely", count: 4 });
+  // The files a SCIP index covers (bug #565): their imports, calls and type
+  // uses are Exact, as the index gives them; the rest stay as they were.
+  for (const e of out) {
+    if (e.src < exactFiles && (e.kind === "imports" || e.kind === "calls" || e.kind === "usesType")) e.confidence = "exact";
+  }
   return out;
 }
 
@@ -93,13 +103,19 @@ const accepts = (e: MockEdge, includePossible: boolean) =>
  * The link queries over `nodes()`. `hasRepo()` false answers `noRepository`,
  * as Rust does before the first open.
  */
-export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, manyImports: () => boolean = () => false): LinksApi {
+export function createMockLinks(
+  nodes: () => NodeRef[],
+  hasRepo: () => boolean,
+  manyImports: () => boolean = () => false,
+  /** How many files a SCIP index covers: the first this many have Exact edges. */
+  exactFiles: () => number = () => 0,
+): LinksApi {
   const files = () => nodes().filter((n) => n.kind === "file");
   const fail = (code: "noRepository" | "notFound", message: string) => new ApiFailure({ code, message: `mock: ${message}` });
   const ready = () => {
     if (!hasRepo()) throw fail("noRepository", "no repository is open");
     const f = files();
-    return { f, edges: mockEdges(f.length, manyImports()) };
+    return { f, edges: mockEdges(f.length, manyImports(), exactFiles()) };
   };
   /** The node, and the file indexes it stands for. */
   const find = (f: NodeRef[], id: NodeId): { node: NodeRef; at: number[] } => {
@@ -186,44 +202,63 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
       const { f, edges } = ready();
       const a = find(f, from);
       const b = find(f, to);
-      const shortest = (x: number, y: number): number[] | null => {
-        const prev = new Map<number, number>([[x, -1]]);
+      // Every shortest path, as Rust: a breadth-first search keeping all the parents on a shortest way, then the paths in order.
+      const cap = maxPaths ? Math.min(maxPaths, 20) : 20;
+      const shortest = (x: number, y: number): number[][] => {
+        const dist = new Map<number, number>([[x, 0]]);
+        const parents = new Map<number, number[]>();
         let frontier = [x];
-        while (frontier.length > 0 && !prev.has(y)) {
+        while (frontier.length > 0 && !dist.has(y)) {
           const next: number[] = [];
           for (const n of frontier) {
             for (const e of edges) {
-              if (e.src === n && accepts(e, includePossible) && !prev.has(e.dst)) {
-                prev.set(e.dst, n);
+              if (e.src !== n || !accepts(e, includePossible)) continue;
+              if (!dist.has(e.dst)) {
+                dist.set(e.dst, dist.get(n)! + 1);
                 next.push(e.dst);
+              }
+              if (dist.get(e.dst) === dist.get(n)! + 1) {
+                const ps = parents.get(e.dst) ?? [];
+                if (!ps.includes(n)) ps.push(n);
+                parents.set(e.dst, ps);
               }
             }
           }
           frontier = next;
         }
-        if (!prev.has(y)) return null;
-        const path = [y];
-        while (path[0] !== x) path.unshift(prev.get(path[0])!);
-        return path;
+        if (!dist.has(y)) return [];
+        const back = (n: number, room: number): number[][] => {
+          if (n === x) return [[x]];
+          const out: number[][] = [];
+          for (const p of [...(parents.get(n) ?? [])].sort((u, v) => u - v)) {
+            for (const path of back(p, room - out.length)) out.push([...path, n]);
+            if (out.length >= room) break;
+          }
+          return out.slice(0, room);
+        };
+        return back(y, cap);
       };
       const [x, y] = [a.at[0], b.at[0]];
-      // As Rust: `null` or 0 asks for the default (at most 20); the mock has one path at most.
-      void maxPaths;
-      let path = x !== undefined && y !== undefined && x !== y ? shortest(x, y) : null;
+      // As Rust: `null` or 0 asks for the default (at most 20).
+      const ask = x !== undefined && y !== undefined && x !== y;
+      let found = ask ? shortest(x, y) : [];
       let direction: "fromTo" | "toFrom" | "none" = "fromTo";
-      if (!path && x !== undefined && y !== undefined && x !== y) {
-        path = shortest(y, x);
-        direction = path ? "toFrom" : "none";
-      } else if (!path) {
+      if (ask && found.length === 0) {
+        found = shortest(y, x);
+        direction = found.length > 0 ? "toFrom" : "none";
+      } else if (!ask) {
         direction = "none";
       }
+      found = found.slice(0, cap);
       // As Rust: a step carries the strongest accepted edge from the step before, the first row the weakest link.
       const link = (x: number, y: number): Confidence =>
         edges.filter((e) => e.src === x && e.dst === y && accepts(e, includePossible)).map((e) => e.confidence).sort((p, q) => RANK.indexOf(q) - RANK.indexOf(p))[0] ?? "possible";
-      const links0 = (path ?? []).slice(1).map((i, k) => link(path![k]!, i));
-      const weakest = [...links0].sort((p, q) => RANK.indexOf(p) - RANK.indexOf(q))[0] ?? null;
-      const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), count: step, confidence: step === 0 ? weakest : links0[step - 1]! }));
-      return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: path ? 1 : 0 }, includePossible);
+      const rows = found.flatMap((path, g) => {
+        const links0 = path.slice(1).map((i, k) => link(path[k]!, i));
+        const weakest = [...links0].sort((p, q) => RANK.indexOf(p) - RANK.indexOf(q))[0] ?? null;
+        return path.map((i, step) => ({ ...row(f[i]), group: g, count: step, confidence: step === 0 ? weakest : links0[step - 1]! }));
+      });
+      return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: found.length }, includePossible);
     },
     async listCycles(modules, includePossible) {
       const { f } = ready();

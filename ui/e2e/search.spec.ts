@@ -47,11 +47,11 @@ test("Ctrl+K, landmarks, typing, preview and Enter", async ({ page, open, shot }
   // The preview ended with the box.
   expect(await snapshot<string | null>(page, "return (await api.getSnapshot()).hover?.id ?? null;")).toBeNull();
 
-  // Opening again selects the last query, so typing replaces it; cleared,
-  // the box lists it under Recent searches.
+  // Nothing is kept lit, so the pill is back to its placeholder (#492); the
+  // box lists the query under Recent searches.
+  await expect(field(page)).toHaveValue("");
   await page.keyboard.press("Control+K");
-  await expect(field(page)).toHaveValue("ma");
-  await page.keyboard.press("Backspace");
+  await expect(field(page)).toHaveValue("");
   await expect(results(page).getByRole("group", { name: "Recent searches" })).toContainText("ma");
   await page.getByRole("button", { name: "Clear recent searches" }).click();
   await expect(results(page).getByRole("group", { name: "Recent searches" })).toHaveCount(0);
@@ -112,12 +112,14 @@ test("text: and a plain word list their evidence, and Shift+Enter keeps the set 
   await page.keyboard.press("Control+K");
   await page.keyboard.type("text:main");
   const text = results(page).getByRole("group", { name: "Text" });
-  await expect(text.getByRole("option").first()).toContainText("line 3");
+  await expect(text.getByRole("option").first()).toContainText("line 10");
 
+  // "main" is no topic: its own word is searched, Likely and Mentioned only (#521).
   await page.keyboard.press("Control+A");
   await page.keyboard.type("main");
-  const strong = results(page).getByRole("group", { name: "Strong matches" });
-  await expect(strong.getByRole("option").first()).toContainText("imports main");
+  const likely = results(page).getByRole("group", { name: "Likely matches" });
+  await expect(likely.getByRole("option").first()).toContainText("file name has main");
+  await expect(results(page).getByRole("group", { name: "Strong matches" })).toHaveCount(0);
 
   await page.keyboard.press("Shift+Enter");
   await expect(results(page)).toHaveCount(0);
