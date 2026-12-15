@@ -26,6 +26,7 @@ import { UnitOverview } from "./overview/UnitOverview.tsx";
 import { SymbolOverview } from "./SymbolOverview.tsx";
 import { Tabs, panelId, tabId, type TabSpec } from "./Tabs.tsx";
 import { useOverview } from "./useOverview.ts";
+import { TourReturnBar } from "../tour/FirstOpenPanel.tsx";
 import "./inspector.css";
 
 const TABS: readonly TabSpec[] = [
@@ -149,6 +150,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   const stale = shown != null && shown.id !== selection.id;
   return (
     <div className="inspector-content" data-testid="inspector-content" ref={content}>
+      <TourReturnBar />
       <Header
         node={selection}
         actions={

@@ -98,7 +98,9 @@ html.layout-docked {
 
 .docked-inspector .region-inspector {
   flex: 1 1 auto;
-  min-height: 0;
+  /* A short column keeps a useful inspector; the minimap and legend and the
+     notices give way and scroll inside themselves (#587). */
+  min-height: 120px;
   width: auto;
 }
 
@@ -115,7 +117,8 @@ html.layout-docked {
   flex: 0 0 auto;
   width: auto;
   height: auto;
-  max-height: 45%;
+  max-height: 35%;
+  overflow: auto;
   border-top: 1px solid var(--border);
 }
 
@@ -144,7 +147,7 @@ html.layout-docked {
   position: static;
   flex: 0 0 auto;
   width: auto;
-  max-height: 40%;
+  max-height: 25%;
   overflow: auto;
   margin: var(--space-4);
 }
