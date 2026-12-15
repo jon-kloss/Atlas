@@ -1,3 +1,5 @@
+mod both;
+
 pub fn t() {}
 
 // The library sees no item of its package's binary (#496): no edge.
