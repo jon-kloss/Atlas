@@ -237,9 +237,9 @@ pub struct Ranked {
 
 /// The files below the container `id`, most valuable first for `lens`,
 /// ties by path; at most [`RANKED_MAX`] rows, and the number of files there
-/// are. The Structure lens has no height in M1 (all values 0, path order);
-/// the Size lens reads lines of code, and an asset, which has no lines,
-/// counts 0.
+/// are. The value is the lens's height value from the lens table (#444): a
+/// measure the graph does not hold yet counts 0, and so does an asset under
+/// the Size lens, which has no lines.
 pub fn ranked_files(
     g: &Graph,
     id: atlas_core::NodeId,
@@ -255,10 +255,8 @@ pub fn ranked_files(
         for &c in g.children(n) {
             match g.kind(c) {
                 NodeKind::File => {
-                    let v = match lens {
-                        LensId::Size => file_lines(g, c) as f32,
-                        LensId::Structure => 0.0,
-                    };
+                    let v =
+                        atlas_scene::from_graph::file_value(g, c, crate::repo::scene_lens(lens));
                     files.push((v, c));
                 }
                 k if is_container(k) => stack.push(c),

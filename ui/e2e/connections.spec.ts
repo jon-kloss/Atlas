@@ -44,7 +44,8 @@ test("a file in two groups counts once, and Changes together has its own heading
   await expect(directions.nth(1)).not.toContainText("2 files");
   const together = inspector.getByTestId("connections-together");
   await expect(together).toContainText("Changes together with");
-  await expect(together).toContainText("1 file");
+  await expect(together).toContainText("1 file, changed together");
+  await expect(together).not.toContainText("reference");
 });
 
 // #506: Show all lands on rows, and the tab windows a long list.

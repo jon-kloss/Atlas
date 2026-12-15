@@ -148,3 +148,21 @@ test("rows of the old selection are dimmed while the new answer is on its way (#
   rerender(<ConnectionsTab selection={{ ...sel, id: id(9) }} onOpenCode={() => {}} />);
   expect(screen.getByTestId("connections-list").className).toContain("is-stale");
 });
+
+test("Changes together with is shown once (#533)", async () => {
+  ready();
+  held.connections = async () => frame([row(1, { edgeKind: "changesWith" })]);
+  render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
+  await screen.findByTestId("connections-row");
+  expect(screen.getAllByText("Changes together with")).toHaveLength(1);
+  const head = screen.getByTestId("connections-together").textContent ?? "";
+  expect(head).toContain("1 file, changed together 1 time");
+  expect(head).not.toContain("reference");
+});
+
+test("with no links the Possible checkbox is not shown (#533)", async () => {
+  held.connections = async () => frame([]);
+  render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
+  expect(await screen.findByText("Connections are not found yet.")).toBeTruthy();
+  expect(screen.queryByTestId("connections-possible")).toBeNull();
+});

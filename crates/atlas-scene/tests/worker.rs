@@ -116,15 +116,7 @@ fn direct(src: &SceneSource) -> SceneData {
 fn direct_set(src: &SceneSource, data: &SceneData, lens: &LensInput) -> LensSet {
     let input = SceneInput::new(&src.city, &src.files, src.unit_count);
     let plan = LensPlan::new(&input, data);
-    let values = LensValues {
-        height: &lens.height,
-        colour: match &lens.colour {
-            LensColour::Category(c) => ColourSource::Category(c),
-            LensColour::Sequential(c) => ColourSource::Sequential(c),
-            LensColour::Height => ColourSource::Sequential(&lens.height),
-        },
-    };
-    build_lens_set(&input, &plan, data, &values, ThemeRamps::NIGHT).unwrap()
+    build_lens_set(&input, &plan, data, &lens.values(), ThemeRamps::NIGHT).unwrap()
 }
 
 fn apply_all(model: &mut SceneModel, batches: &[DiffBatch]) {

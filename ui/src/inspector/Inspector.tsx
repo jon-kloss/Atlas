@@ -94,6 +94,19 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   useEffect(() => {
     if (tab !== "code") setJump(null);
   }, [tab]);
+  // A new tab starts at the top of the column, so the tabs stay in view (#533),
+  // and a tab opened from a row keeps the keyboard user's place: the row is gone,
+  // so focus moves to the tab (#533).
+  const content = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    const body = content.current?.closest(".inspector-body");
+    if (body) body.scrollTop = 0;
+    if (refocus.current) {
+      refocus.current = false;
+      document.getElementById(tabId(prefix, tab))?.focus();
+    }
+  }, [tab, prefix]);
   if (selection == null) return <RepoOverview />;
   const codeTarget: CodeTarget | null =
     jump && jump.selectionId === selection.id
@@ -106,7 +119,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   // Old content stays until the new answer is in; it is marked stale.
   const stale = shown != null && shown.id !== selection.id;
   return (
-    <div className="inspector-content" data-testid="inspector-content">
+    <div className="inspector-content" data-testid="inspector-content" ref={content}>
       <Header
         node={selection}
         actions={
@@ -131,6 +144,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
             selection={selection}
             onOpenCode={(target) => {
               setJump({ selectionId: selection.id, target });
+              refocus.current = !held;
               setTab("code");
             }}
           />

@@ -2,7 +2,9 @@
 // to a Rust type breaks this file at compile time. Plain data, no behaviour.
 
 import type {
+  Briefing,
   Envelope,
+  FirstOpen,
   IndexStage,
   IndexState,
   LensInfo,
@@ -14,6 +16,7 @@ import type {
 } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 import { INSPECTOR_NODES, SYMBOL_NODES } from "./overview.ts";
+import { BRIEFING_NODES, FIRST_OPEN_UNSEEN, MOCK_BRIEFING } from "./briefing.ts";
 
 export interface Scenario {
   /** What `getSnapshot` and `subscribe` return first. */
@@ -34,6 +37,10 @@ export interface Scenario {
   recent?: RecentEntry[];
   /** A highlight set lit from the start (#348): its label and node ids. */
   highlight?: { label: string; nodes: NodeId[] };
+  /** The briefing `getBriefing` answers (#367); none (`notFound`) by default. */
+  briefing?: Briefing;
+  /** What the user has seen of the first open (#367); already seen by default. */
+  firstOpen?: FirstOpen;
 }
 
 /** Three recent repositories, one of them no longer on disk (#137). */
@@ -64,8 +71,9 @@ export const MANY_UNITS: MockUnits = {
 };
 
 /**
- * The lens descriptions as Rust words them (crates/atlas-app/src/repo/lenses.rs),
- * with values only when `units` is given.
+ * The lens descriptions as Rust words them (the lens table in
+ * crates/atlas-scene/src/lens/defs.rs), with values only when `units` is
+ * given. The graph lenses' counts are made up.
  */
 export function mockLenses(units: MockUnits | null): LensInfo[] {
   return [
@@ -73,8 +81,9 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       id: "structure",
       name: "Structure",
       colourMeans: "Colour shows which unit a file belongs to.",
-      heightMeans: "Height shows how many files depend on a file.",
-      note: "Height needs connections between files, which arrive later: every tower is one unit tall for now.",
+      heightMeans: "Height shows how many files depend on a file, directly or through others.",
+      note: null,
+      usesConnections: true,
       scale: units
         ? { kind: "categorical", entries: units.names.map((name) => ({ name })), more: 0 }
         : { kind: "none" },
@@ -85,8 +94,53 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
       colourMeans: "Colour shows lines of code, from the Fewer end of the scale to the More end.",
       heightMeans: "Height shows lines of code.",
       note: null,
+      usesConnections: false,
       scale: units
         ? { kind: "sequential", min: units.minLines, max: units.maxLines, unit: "lines" }
+        : { kind: "none" },
+    },
+    {
+      id: "dependencies",
+      name: "Dependencies",
+      colourMeans: "Colour shows how many files a file needs, from few to many.",
+      heightMeans: "Height shows how many files need a file.",
+      note: null,
+      usesConnections: true,
+      scale: units ? { kind: "twoHue", min: 0, max: 14, unit: "files it needs" } : { kind: "none" },
+    },
+    {
+      id: "cycles",
+      name: "Cycles",
+      colourMeans: "Colour shows whether a file is part of a dependency cycle.",
+      heightMeans: "Height shows how many files are in its cycle.",
+      note: null,
+      usesConnections: true,
+      scale: units
+        ? {
+            kind: "classes",
+            classes: [
+              { name: "Not in a cycle", colour: null, files: 112 },
+              { name: "In a cycle", colour: "#D55E00", files: 8 },
+            ],
+          }
+        : { kind: "none" },
+    },
+    {
+      id: "unused",
+      name: "Unused",
+      colourMeans: "Colour shows how sure Atlas is that nothing uses a file.",
+      heightMeans: "Height shows the lines that could be removed.",
+      note: "Provisional until entry points exist (M3).",
+      usesConnections: true,
+      scale: units
+        ? {
+            kind: "classes",
+            classes: [
+              { name: "In use", colour: null, files: 109 },
+              { name: "Possibly unused", colour: "#EAAE7F", files: 7 },
+              { name: "Unused", colour: "#D55E00", files: 4 },
+            ],
+          }
         : { kind: "none" },
     },
   ];
@@ -166,6 +220,34 @@ export const LINKS_NODES: NodeRef[] = [
   ...SMALL_NODES,
   ...Array.from({ length: 24 }, (_, i) => file(0x70 + i, `part${i + 1}.rs`, `src/part${i + 1}.rs`)),
 ];
+
+const symbolNode = (n: number, name: string, path: string): NodeRef => ({
+  id: n.toString(16).padStart(16, "0"),
+  kind: "symbol",
+  name,
+  path,
+});
+
+/**
+ * The links-many scenario's unused symbols (#549): 22 that are unused and 30
+ * that only a Possible connection points at, with qualified names as the real
+ * index gives them, so `select` can resolve every row of the Unused tool.
+ */
+export const UNUSED_SYMBOLS: NodeRef[] = [
+  ...Array.from({ length: 22 }, (_, i) => symbolNode(0x200 + i, `util::helper_${i + 1}`, "src/lib.rs")),
+  ...Array.from({ length: 30 }, (_, i) => symbolNode(0x240 + i, `util::maybe_${i + 1}`, "src/part1.rs")),
+];
+
+/** Folders for the Cycles tool's folder rings (#549), with full paths. */
+export const FOLDER_NODES: NodeRef[] = [
+  "crates/core/src/graph",
+  "crates/core/src/index",
+  "crates/core/src/query",
+  "crates/app/src/api",
+  "crates/app/src/repo",
+  "crates/web/src/state",
+  "crates/web/src/tools",
+].map((path, i) => ({ id: (0x300 + i).toString(16).padStart(16, "0"), kind: "module", name: path.split("/").pop()!, path }));
 
 export const scenarios: Record<string, Scenario> = {
   // The inspector's cases (#138): a file with a class and methods, one with
@@ -251,6 +333,21 @@ export const scenarios: Record<string, Scenario> = {
     nodes: [...SMALL_NODES, SMALL_UNIT, SMALL_MODULE, ...SYMBOL_NODES],
     lensUnits: SMALL_UNITS,
   },
+  // Connections found and measured: the graph lenses have current values
+  // (#444).
+  lenses: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
+  },
   // The links scenario with 27 files, so the first file has 22 imports and
   // its Overview needs "Show all" (#480).
   "links-many": {
@@ -263,7 +360,7 @@ export const scenarios: Record<string, Scenario> = {
       links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
     },
     script: [],
-    nodes: [...LINKS_NODES, SMALL_UNIT, SMALL_MODULE, ...SYMBOL_NODES],
+    nodes: [...LINKS_NODES, SMALL_UNIT, SMALL_MODULE, ...SYMBOL_NODES, ...UNUSED_SYMBOLS, ...FOLDER_NODES],
     manyImports: true,
     lensUnits: SMALL_UNITS,
   },
@@ -307,6 +404,27 @@ export const scenarios: Record<string, Scenario> = {
         complete: false,
         oldestTime: 1_700_000_000,
         generation: 2,
+      },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
+  },
+  // A SCIP index in use (#457): most documents used, one file changed since.
+  scip: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      links: {
+        phase: "ready",
+        measuresCurrent: true,
+        generation: 3,
+        nodes: [],
+        more: false,
+        scip: { phase: "used", file: "index.scip", documents: 40, used: 38, stale: 2, reason: null, replaced: 1 },
       },
     },
     script: [],
@@ -408,6 +526,23 @@ export const scenarios: Record<string, Scenario> = {
       label: "Search: database (topic)",
       nodes: [...HIGHLIGHT_NODES.slice(0, 12).map((n) => n.id), "00000000000fffff"],
     },
+  },
+  // First open (#367): a repository of two districts opened for the first
+  // time, with its briefing and tour, in the default (first) view.
+  briefing: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      location: { level: "files" },
+      repo: { name: "notes", branch: "main", rootLabel: "~/src/notes", levels: ["systems", "modules", "files", "symbols", "code"], git: "full" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 6 },
+    },
+    script: [],
+    nodes: BRIEFING_NODES,
+    units: 2,
+    lensUnits: { names: ["app", "core"], minLines: 4, maxLines: 310 },
+    briefing: MOCK_BRIEFING,
+    firstOpen: FIRST_OPEN_UNSEEN,
   },
   // No repository is open: like Rust, everything works but `select`.
   empty: { snapshot: { ...EMPTY_SNAPSHOT }, script: [], nodes: [], lensUnits: SMALL_UNITS },
