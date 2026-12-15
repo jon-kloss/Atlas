@@ -86,6 +86,22 @@ const EXEMPT: NodeFlags = NodeFlags(
         | NodeFlags::ENTRY_POINT.0,
 );
 
+/// Exempt by its name, in every language: a dunder (`__init__`, also as
+/// the last part of a qualified name, `Cls.__reduce__`), and a Rust trait
+/// implementation member (`<T as Trait>::m`, also under a module prefix,
+/// `sinks::<T as Trait>::Error`) and the items local to one (#390: their
+/// uses inside the body give no edge) (bug #548).
+fn exempt_by_name(name: &str) -> bool {
+    let short = name.rsplit(['.', ':']).next().unwrap_or(name);
+    if short.starts_with("__") && short.ends_with("__") {
+        return true;
+    }
+    // `<`, then ` as `, then `>::`, in that order (SQL `LIKE '%<% as %>::%'`).
+    name.find('<')
+        .and_then(|a| name[a..].find(" as ").map(|b| a + b + 4))
+        .is_some_and(|c| name[c..].contains(">::"))
+}
+
 /// Whether the file at `path` is an entry point by its name (the M2
 /// stand-in for SDD 6.5's entry points).
 pub fn is_entry_path(path: &[u8]) -> bool {
@@ -229,9 +245,8 @@ impl Store {
              JOIN node f ON f.id = n.file \
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
-               AND n.name NOT IN ('main') AND n.name NOT LIKE '%<% as %>::%' \
-               AND NOT (n.lang = {rust} AND n.subkind = {constant}) \
-               AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\')",
+               AND n.name NOT IN ('main') \
+               AND NOT (n.lang = {rust} AND n.subkind = {constant})",
             symbol = NodeKind::Symbol.value(),
             exempt = (NodeFlags::EXPORTED.bits()
                 | NodeFlags::TEST.bits()
@@ -266,10 +281,7 @@ impl Store {
         let mut out = Vec::new();
         for r in rows {
             let (nid, id, subkind, name, lang, parent) = r.map_err(db_err)?;
-            // A qualified dunder (`Cls.__reduce__`): the SQL test sees only
-            // whole names (bug #548).
-            let short = name.rsplit(['.', ':']).next().unwrap_or(&name);
-            if short.len() > 4 && short.starts_with("__") && short.ends_with("__") {
+            if exempt_by_name(&name) {
                 continue;
             }
             let at = |v: i64| usize::try_from(v).ok().and_then(|v| mark.get(v).copied());
@@ -498,9 +510,8 @@ mod tests {
              LEFT JOIN edge e ON e.dst = n.id AND e.src != n.id AND e.kind IN ({kinds}) \
              WHERE n.kind = {symbol} AND n.flags & {exempt} = 0 AND f.flags & {exempt_file} = 0 \
                AND NOT (n.lang = {rust} AND (f.path GLOB 'benches/*' OR f.path GLOB '*/benches/*')) \
-               AND n.name NOT IN ('main') AND n.name NOT LIKE '%<% as %>::%' \
+               AND n.name NOT IN ('main') \
                AND NOT (n.lang = {rust} AND n.subkind = {constant}) \
-               AND NOT (n.name LIKE '%\\_\\_' ESCAPE '\\' AND n.name LIKE '\\_\\_%' ESCAPE '\\') \
                AND NOT (n.subkind = {method} AND EXISTS ( \
                     SELECT 1 FROM edge i WHERE i.kind = {inherits} \
                       AND (i.src = n.parent OR i.dst = n.parent))) \
@@ -541,8 +552,7 @@ mod tests {
             let mut out = Vec::new();
             for r in rows {
                 let (id, subkind, name, lang, best) = r.map_err(db_err)?;
-                let short = name.rsplit(['.', ':']).next().unwrap_or(&name);
-                if short.len() > 4 && short.starts_with("__") && short.ends_with("__") {
+                if exempt_by_name(&name) {
                     continue;
                 }
                 let mut level = if best == 0 {
@@ -697,6 +707,11 @@ mod tests {
         let mut s82 = row(82, Symbol, k, "__D", none);
         s82.lang = Lang::Python;
         nodes.push(s82);
+        // An item local to a trait implementation method is exempt with it
+        // (83).
+        let mut s83 = row(83, Symbol, f, "sinks::<K as Base>::run::helper", none);
+        s83.lang = Lang::Rust;
+        nodes.push(s83);
         store.write(|w| w.upsert_nodes(&nodes)).unwrap();
         store
             .write(|w| {

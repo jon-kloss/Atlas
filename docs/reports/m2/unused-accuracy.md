@@ -1,6 +1,6 @@
 # Unused list accuracy (#548)
 
-Measured 2026-12-15 in a Linux cloud container (4 cores) on main `71ffabe`, test repositories at the pins of `testdata/repos.toml`, with `atlas index <repo> --links` then `atlas query unused <repo> --symbols --include-possible`. Source was read as text only; no analysed code was run.
+Measured 2026-12-15 in a Linux cloud container (4 cores). The "before" tables are from main `71ffabe`. The "after" counts are from this branch, which is based on main `1e229b7`. Between those two commits only #499 (parse time limits) landed, and the four golden snapshots, which hold the unused marks, are identical on both. Repositories are at the pins of `testdata/repos.toml`, test repositories at the pins of `testdata/repos.toml`, with `atlas index <repo> --links` then `atlas query unused <repo> --symbols --include-possible`. Source was read as text only; no analysed code was run.
 
 ## What is listed (before this fix)
 
