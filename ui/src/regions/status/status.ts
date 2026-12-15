@@ -127,7 +127,10 @@ export function scipLabel(links: Links | undefined): string | null {
     case "importing":
       return t.scip.importing(s.file);
     case "used": {
-      const used = t.scip.used(formatCount(s.used), formatCount(s.documents), formatCount(s.stale), s.documents);
+      const parts = [t.scip.used(formatCount(s.used), formatCount(s.documents), s.documents)];
+      if (s.stale > 0) parts.push(t.scip.stale(formatCount(s.stale)));
+      if (s.empty > 0) parts.push(t.scip.empty(formatCount(s.empty)));
+      const used = parts.join(", ");
       return s.replaced > 0 ? `${used}; ${t.scip.replaced(formatCount(s.replaced), s.replaced)}` : used;
     }
     case "refused":

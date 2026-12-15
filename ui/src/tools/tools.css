@@ -2,6 +2,7 @@
 
 .tool-pick {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-3);
   margin: var(--space-5) 0;
 }
@@ -60,6 +61,7 @@
 
 .depth-control {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }

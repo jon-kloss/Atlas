@@ -12,6 +12,7 @@ import {
   middleEllipsis,
   rankedRowsOf,
   sharePercent,
+  sharePercents,
   startsGroup,
   symbolRowsOf,
 } from "./overview.ts";
@@ -139,4 +140,16 @@ test("ranked rows keep Rust's order and take the path from the name", () => {
     { id: "0000000000000007", path: "a/b.rs", value: 120 },
     { id: "0000000000000008", path: "c.png", value: 0 },
   ]);
+});
+
+test("language shares add up to 100 by largest remainder", () => {
+  // ripgrep-like: 69.4% and 30.4% floor to 99.
+  assert.deepEqual(sharePercents(["694", "304", "2"], "1000"), ["70%", "30%", "<1%"]);
+  assert.deepEqual(sharePercents(["1", "1", "1"], "3"), ["34%", "33%", "33%"]);
+  assert.deepEqual(sharePercents(["50", "50"], "100"), ["50%", "50%"]);
+  // A share under 1% never takes a point from the others.
+  assert.deepEqual(sharePercents(["995", "4", "1"], "1000"), ["100%", "<1%", "<1%"]);
+  // Rows that do not sum to the total keep their own floors.
+  assert.deepEqual(sharePercents(["50"], "200"), ["25%"]);
+  assert.deepEqual(sharePercents(["x"], "10"), ["0%"]);
 });

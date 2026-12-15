@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import { api, type Highlight, type LensInfo, type LensScale, type Links } from "../../api/client";
 import { categoryColour } from "../../theme";
 import { useFocusLinks, useHighlight, useLens, useLinks, useSelection } from "../../state/selectors";
+import { noteLit } from "../../state/litSet";
 import * as text from "../../strings";
 import { useLensInfos } from "../lensInfo";
 import { FocusLine } from "./FocusLine";
@@ -146,6 +147,8 @@ function HighlightLine({ highlight, onClear }: { highlight: Highlight | null; on
 }
 
 function clearHighlight() {
+  // Clear means clear: no writer puts a kept set back afterwards (#609).
+  noteLit(null);
   api.clearHighlight().catch((e: unknown) => {
     console.error("atlas: could not clear the highlight", e);
   });

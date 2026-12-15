@@ -17,6 +17,9 @@
 //   unused lists the file f(n-3), 22 unused symbols and 30 possibly unused
 //   ones, all nodes `select` knows, so each list needs "Show all" (#509, #549).
 //
+// - while a SCIP index is used, the first `used` files have Exact imports,
+//   calls and type uses (bug #565).
+//
 // A module, unit or region stands for every file; a symbol for the first file.
 // Rust's rules are in crates/atlas-app/src/repo/queries.rs.
 
@@ -52,7 +55,7 @@ const KIND_ORDER: readonly EdgeKind[] = [
 ];
 
 /** The edges of `n` files, as above. */
-export function mockEdges(n: number, manyImports = false): MockEdge[] {
+export function mockEdges(n: number, manyImports = false, exactFiles = 0): MockEdge[] {
   const out: MockEdge[] = [];
   for (let i = 0; i + 1 < n - 1; i++) out.push({ src: i, dst: i + 1, kind: "imports", confidence: "resolved", count: 1 });
   if (manyImports && n >= 25) {
@@ -63,6 +66,11 @@ export function mockEdges(n: number, manyImports = false): MockEdge[] {
   if (n >= 3) out.push({ src: n - 2, dst: 0, kind: "calls", confidence: "likely", count: 2 });
   if (n >= 2) out.push({ src: 0, dst: n - 1, kind: "usesType", confidence: "possible", count: 1 });
   if (n >= 2) out.push({ src: 1, dst: 0, kind: "changesWith", confidence: "likely", count: 4 });
+  // The files a SCIP index covers (bug #565): their imports, calls and type
+  // uses are Exact, as the index gives them; the rest stay as they were.
+  for (const e of out) {
+    if (e.src < exactFiles && (e.kind === "imports" || e.kind === "calls" || e.kind === "usesType")) e.confidence = "exact";
+  }
   return out;
 }
 
@@ -93,13 +101,19 @@ const accepts = (e: MockEdge, includePossible: boolean) =>
  * The link queries over `nodes()`. `hasRepo()` false answers `noRepository`,
  * as Rust does before the first open.
  */
-export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, manyImports: () => boolean = () => false): LinksApi {
+export function createMockLinks(
+  nodes: () => NodeRef[],
+  hasRepo: () => boolean,
+  manyImports: () => boolean = () => false,
+  /** How many files a SCIP index covers: the first this many have Exact edges. */
+  exactFiles: () => number = () => 0,
+): LinksApi {
   const files = () => nodes().filter((n) => n.kind === "file");
   const fail = (code: "noRepository" | "notFound", message: string) => new ApiFailure({ code, message: `mock: ${message}` });
   const ready = () => {
     if (!hasRepo()) throw fail("noRepository", "no repository is open");
     const f = files();
-    return { f, edges: mockEdges(f.length, manyImports()) };
+    return { f, edges: mockEdges(f.length, manyImports(), exactFiles()) };
   };
   /** The node, and the file indexes it stands for. */
   const find = (f: NodeRef[], id: NodeId): { node: NodeRef; at: number[] } => {
