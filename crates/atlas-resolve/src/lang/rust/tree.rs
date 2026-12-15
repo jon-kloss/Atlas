@@ -1358,10 +1358,12 @@ impl Tree {
     }
 
     /// Whether code in file `f` can see the items of file `d` of the same
-    /// unit by name alone (bug #496): when they share a crate, or `d` is in
-    /// the library of the package of one of `f`'s crates and that crate is
-    /// not the library or the build script (binaries, tests, examples and
-    /// benches depend on their package's library). True when either
+    /// unit by name alone (bug #496): when, in each of `f`'s crates, they
+    /// share the crate or `d` is in the library of that crate's package and
+    /// the crate is not the library or the build script (binaries, tests,
+    /// examples and benches depend on their package's library). A file
+    /// several crates declare as a module (tokio's `tests/support` files)
+    /// sees only what all of them give it (bug #537). True when either
     /// file's crates are not known.
     pub(crate) fn sees(&self, f: FileIdx, d: FileIdx) -> bool {
         let (fs, ds) = (self.crates_of(f), self.crates_of(d));
@@ -1369,7 +1371,7 @@ impl Tree {
             return true;
         }
         let cs = &self.crates.crates;
-        fs.iter().any(|&a| {
+        fs.iter().all(|&a| {
             ds.iter().any(|&b| {
                 a == b
                     || (cs[b].kind == CrateKind::Lib
