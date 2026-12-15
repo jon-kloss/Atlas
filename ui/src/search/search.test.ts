@@ -116,12 +116,13 @@ test("the command table: map, lenses from list_lenses, the other theme", () => {
     "Lens: Size",
     "Open the Lenses panel",
     "Theme: Blueprint",
+    "Blast radius: what depends on the selection",
   ]);
   // The current mode and theme are not offered.
   const other = allCommands(ctx({ mode: "2d", theme: "blueprint" })).map((c) => c.name);
   assert.ok(other.includes("Switch to 3D") && other.includes("Theme: Night"));
   assert.ok(!other.includes("Switch to 2D") && !other.includes("Theme: Blueprint"));
-  assert.equal(SOURCES.length, 3);
+  assert.equal(SOURCES.length, 4);
 });
 
 test("commands match by name start, word or keyword start, then letters in order", async () => {
@@ -134,12 +135,13 @@ test("commands match by name start, word or keyword start, then letters in order
   assert.equal(commandScore("fe", fit), 0);
   assert.equal(commandScore("", fit), 0);
   assert.deepEqual(matchCommands("2d", all).map((c) => c.id), ["mode-2d"]);
-  assert.deepEqual(matchCommands("lens", all).map((c) => c.id), ["lens-size", "lens-structure", "tool-lenses"]);
+  assert.deepEqual(matchCommands("lens", all).map((c) => c.id), ["lens-size", "lens-structure", "tool-lenses", "tool-tools"]);
   assert.deepEqual(matchCommands("dark", all), []);
   assert.deepEqual(matchCommands("zzz", all), []);
   const c = ctx();
   for (const cmd of allCommands(c)) await cmd.run(c);
-  assert.deepEqual(c.calls, ["mode 2d", "fit", "lens structure", "lens size", "tool lenses", "theme blueprint"]);
+  assert.deepEqual(c.calls, ["mode 2d", "fit", "lens structure", "lens size", "tool lenses", "theme blueprint", "tool tools"]);
+  assert.deepEqual(matchCommands("blast", all).map((x) => x.id), ["tool-tools"]);
 });
 
 function memory(): KeyValue & { data: Map<string, string> } {

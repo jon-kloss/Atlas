@@ -1,0 +1,18 @@
+# Which role each host label plays in the M2 gate report
+# (`atlas-bench gate --milestone m2`). Labels are the `--host-label` values,
+# never real hostnames (decision 0015). A label that is not listed here fills
+# no timing row.
+#
+# role = "m1-reference"  Jon's M1 Mac: the only host whose timing reports fill
+#                        a required row (decision 0001)
+# role = "other"         any other machine: shown for information, never counted
+
+[[host]]
+label = "m1-mac"
+role = "m1-reference"
+description = "Jon's M1 Mac."
+
+[[host]]
+label = "cloud-linux"
+role = "other"
+description = "The cloud container (4-core Intel Xeon, no GPU). Numbers from it are container numbers, not gate numbers."

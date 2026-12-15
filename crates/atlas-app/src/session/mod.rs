@@ -92,6 +92,9 @@ pub struct HighlightAsk {
     /// For the legend; at most [`atlas_api::MAX_HIGHLIGHT_LABEL`] characters.
     pub label: String,
     pub nodes: Arc<[atlas_core::NodeId]>,
+    /// A strength tier per node, aligned with `nodes` (#449: blast radius
+    /// by depth, 0 brightest); `None` lights every node alike.
+    pub tiers: Option<Arc<[u8]>>,
 }
 
 /// A highlight as the repository thread resolved it, for the session and

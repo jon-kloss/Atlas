@@ -11,7 +11,8 @@
 // - "Use a SCIP index" (#457) adds its command as a source.
 
 import type { LensInfo, MapMode, Theme } from "../api/bindings.ts";
-import { search as text } from "../strings.ts";
+import type { ToolId } from "../state/store.ts";
+import { search as text, tools as toolText } from "../strings.ts";
 
 /** What a command may do. The box passes the real API and store. */
 export interface CommandContext {
@@ -23,7 +24,7 @@ export interface CommandContext {
   setLens(lens: LensInfo["id"]): Promise<void>;
   fitAll(): Promise<void>;
   /** Opens a tool's panel beside the rail. */
-  openTool(tool: "lenses"): void;
+  openTool(tool: ToolId): void;
 }
 
 export interface Command {
@@ -68,12 +69,22 @@ export const lensCommands: CommandSource = (ctx) => [
   { id: "tool-lenses", name: text.cmd.openLenses, keywords: ["lens", "panel", "tool"], run: (c) => c.openTool("lenses") },
 ];
 
+/** The tools panel (#449; QUESTIONS 50: each tool is also a command). */
+const toolCommands: CommandSource = () => [
+  {
+    id: "tool-tools",
+    name: toolText.searchCommand,
+    keywords: ["blast", "radius", "depends", "impact", "tool", "panel"],
+    run: (c) => c.openTool("tools"),
+  },
+];
+
 /** Every source of commands. Later stories add their line here. */
 export const SOURCES: CommandSource[] = [
   mapCommands,
   lensCommands,
   themeCommands,
-  // tools (#449): toolCommands,
+  toolCommands,
   // SCIP index (#457): scipCommands,
 ];
 

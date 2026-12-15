@@ -122,7 +122,7 @@ fn second_run_same_counts_and_rebuild_replaces() {
 }
 
 #[test]
-fn json_is_exactly_one_object_and_quiet_text_goes_to_stdout() {
+fn json_is_exactly_one_object_and_quiet_prints_nothing() {
     let e = env();
     let out = index(&e, &["--json"]);
     let text = String::from_utf8(out.stdout).unwrap();
@@ -130,7 +130,17 @@ fn json_is_exactly_one_object_and_quiet_text_goes_to_stdout() {
     assert!(text.starts_with('{'));
     let quiet = index(&e, &["--quiet"]);
     assert!(quiet.stderr.is_empty(), "{:?}", quiet.stderr);
-    assert!(String::from_utf8(quiet.stdout).unwrap().contains("files:"));
+    assert!(quiet.status.success());
+    assert!(quiet.stdout.is_empty(), "{:?}", quiet.stdout);
+}
+
+#[test]
+fn threads_zero_is_a_usage_error() {
+    let e = env();
+    let out = index(&e, &["--threads", "0"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("at least 1"));
 }
 
 #[test]

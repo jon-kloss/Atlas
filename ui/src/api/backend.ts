@@ -104,8 +104,12 @@ export interface ApiBackend extends LinksApi {
   /** The city's outline for the minimap (#134); `noRepository` until laid out. */
   getMinimap(): Promise<RectsFrame>;
   // The highlight set (#348). What is lit arrives as `highlightChanged`.
-  /** Lights the files (and symbols' files) `nodes` names, under `label`; `noRepository` when none is open. */
-  setHighlight(label: string, nodes: NodeId[]): Promise<void>;
+  /**
+   * Lights the files (and symbols' files) `nodes` names, under `label`;
+   * `noRepository` when none is open. `tiers`, one per node, lights them by
+   * strength: 0 brightest, each higher tier dimmer (#449).
+   */
+  setHighlight(label: string, nodes: NodeId[], tiers?: number[] | null): Promise<void>;
   /** Lights nothing any more. */
   clearHighlight(): Promise<void>;
   /** The lit buildings for the minimap, in its coordinates; `notFound` while nothing is lit. */

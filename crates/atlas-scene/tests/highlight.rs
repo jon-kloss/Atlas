@@ -12,10 +12,11 @@ use std::time::Instant;
 use atlas_core::NodeId;
 use atlas_layout::{City, SyntheticParams, generate};
 use atlas_scene::{
-    ArrayId, ColourSource, DiffBatch, HighlightCounts, HighlightSet, LensColour, LensId, LensInput,
-    LensPlan, LensSet, LensValues, Reuse, SceneData, SceneDiff, SceneInput, SceneModel, SceneMsg,
-    SceneSource, SceneStage, SceneWorker, Shape, Slot, ThemeRamps, WorkerConfig, build_lens_set,
-    dim_colour, encode_scene, rebuild_lens_set_lit, synthetic_input, synthetic_unit_count,
+    ArrayId, ColourSource, DiffBatch, HIGHLIGHT_TIERS, HighlightCounts, HighlightSet, LensColour,
+    LensId, LensInput, LensPlan, LensSet, LensValues, Reuse, SceneData, SceneDiff, SceneInput,
+    SceneModel, SceneMsg, SceneSource, SceneStage, SceneWorker, Shape, Slot, TIER_DIM, ThemeRamps,
+    WorkerConfig, build_lens_set, dim_colour, encode_scene, rebuild_lens_set_lit,
+    rebuild_lens_set_tiered, synthetic_input, synthetic_unit_count, tier_colour,
 };
 
 const LEAF: u32 = 64;
@@ -170,6 +171,164 @@ fn lit_files_keep_their_colour_and_the_rest_dim() {
             .count();
         assert!(darker > 0);
     }
+}
+
+/// Files lit by layer (#449): file i of every third is in the set at tier
+/// `(i / 3) % 5`, so every tier and one past the last appear.
+fn layered(src: &SceneSource) -> HighlightSet {
+    HighlightSet::tiered(
+        src.city
+            .building_nodes
+            .iter()
+            .enumerate()
+            .step_by(3)
+            .map(|(i, &id)| (id, ((i / 3) % 5) as u8))
+            .collect(),
+    )
+}
+
+#[test]
+fn tiers_dim_lit_files_by_layer_and_leave_heights_alone() {
+    let src = source(20_000, 5);
+    let data = SceneData::build(&input(&src), LEAF);
+    let set = layered(&src);
+    let mask = set.mask(&src.city);
+    let tiers = set.tiers(&src.city).unwrap();
+    assert_eq!(mask, every_third(&src).mask(&src.city));
+    for lens in [structure_lens(&src, 1), size_lens(src.files.len(), 2)] {
+        let inp = input(&src);
+        let plan = LensPlan::new(&inp, &data);
+        let tiered = |tiers: Option<&[u8]>| {
+            rebuild_lens_set_tiered(
+                Reuse::default(),
+                &inp,
+                &plan,
+                &data,
+                &lens.values(),
+                Some(&mask),
+                tiers,
+                ThemeRamps::NIGHT,
+            )
+            .unwrap()
+        };
+        let plain = set_of(&src, &data, &lens, None);
+        let lit = set_of(&src, &data, &lens, Some(&mask));
+        // No tiers, or every tier 0, is the plain highlight to the byte.
+        assert_eq!(tiered(None), lit);
+        assert_eq!(tiered(Some(&vec![0; tiers.len()])), lit);
+        let t = tiered(Some(&tiers));
+        let (p, l) = (by_file(&data, &plain), by_file(&data, &t));
+        let mut seen = [0usize; HIGHLIGHT_TIERS];
+        for ((f, (ph, pc)), (g, (th, tc))) in p.iter().zip(&l) {
+            assert_eq!(f, g);
+            assert_eq!(ph.to_bits(), th.to_bits(), "heights never change");
+            let f = *f as usize;
+            let ground = ThemeRamps::NIGHT.ground;
+            if mask[f] {
+                let tier = usize::from(tiers[f]).min(HIGHLIGHT_TIERS - 1);
+                seen[tier] += 1;
+                assert_eq!(rgb(*tc), tier_colour(rgb(*pc), ground, tier));
+            } else {
+                assert_eq!(rgb(*tc), dim_colour(rgb(*pc), ground));
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
+        // A tier list of the wrong length is refused.
+        assert!(
+            rebuild_lens_set_tiered(
+                Reuse::default(),
+                &inp,
+                &plan,
+                &data,
+                &lens.values(),
+                Some(&mask),
+                Some(&[0, 1]),
+                ThemeRamps::NIGHT,
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn deeper_tiers_are_dimmer_and_every_tier_is_brighter_than_outside() {
+    let orange = [0xE6, 0x9F, 0x00];
+    let night = ThemeRamps::NIGHT.ground;
+    let paper = ThemeRamps::BLUEPRINT.ground;
+    assert_eq!(tier_colour(orange, night, 0), orange);
+    // How far a colour is from a theme's ground: dimming closes it.
+    let gap = |c: [u8; 3], g: [u8; 3]| {
+        c.iter()
+            .zip(&g)
+            .map(|(&a, &b)| u32::from(a.abs_diff(b)))
+            .sum::<u32>()
+    };
+    // Each tier is closer to the ground than the one before, and farther
+    // than a file outside the set, on both themes.
+    for g in [night, paper] {
+        let mut last = gap(orange, g);
+        for t in 1..HIGHLIGHT_TIERS {
+            let c = gap(tier_colour(orange, g, t), g);
+            assert!(
+                c < last && c > gap(dim_colour(orange, g), g),
+                "tier {t}: {c}"
+            );
+            last = c;
+        }
+    }
+    // Past the last tier is the last tier.
+    assert_eq!(
+        tier_colour(orange, night, HIGHLIGHT_TIERS + 3),
+        tier_colour(orange, night, HIGHLIGHT_TIERS - 1)
+    );
+    assert!(TIER_DIM.windows(2).all(|w| w[0] < w[1]) && TIER_DIM[HIGHLIGHT_TIERS - 1] < 1.0);
+}
+
+#[test]
+fn the_worker_draws_a_tiered_set_like_the_direct_build() {
+    let src = source(10_000, 6);
+    let data = SceneData::build(&input(&src), LEAF);
+    let lens = size_lens(src.files.len(), 4);
+    let set = layered(&src);
+    let mask = set.mask(&src.city);
+    let tiers = set.tiers(&src.city).unwrap();
+    let plain = set_of(&src, &data, &lens, None);
+    let inp = input(&src);
+    let want = rebuild_lens_set_tiered(
+        Reuse::default(),
+        &inp,
+        &LensPlan::new(&inp, &data),
+        &data,
+        &lens.values(),
+        Some(&mask),
+        Some(&tiers),
+        ThemeRamps::NIGHT,
+    )
+    .unwrap();
+    assert_ne!(want, set_of(&src, &data, &lens, Some(&mask)));
+
+    let mut w = worker();
+    let mut m = SceneModel::default();
+    apply_all(&mut m, &w.handle(build_msg(1, &src, Some(lens)), 0));
+    apply_all(
+        &mut m,
+        &w.handle(SceneMsg::Highlight(Some(set.clone())), 1_000),
+    );
+    assert_eq!(m.shown, Some(Slot::B));
+    assert_arrays(&m, &encode_scene(&data, [Some(&plain), Some(&want)]));
+    assert_eq!(w.lit().map(|l| l.to_vec()), Some(mask));
+    // The same members at other tiers are a new set.
+    let flat = HighlightSet::nodes(match &set {
+        HighlightSet::Tiered(ids) => ids.iter().map(|&(id, _)| id).collect(),
+        _ => unreachable!(),
+    });
+    assert!(
+        !w.handle(
+            SceneMsg::Highlight(Some(flat)),
+            1_000 + atlas_scene::BLEND_MS
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -479,6 +638,35 @@ fn million_file_highlight_time() {
             .unwrap(),
         );
     });
+    // The same files by layer (#449): tiers 0 to 3 and their lens set.
+    let tiered = HighlightSet::tiered(
+        src.city
+            .building_nodes
+            .iter()
+            .step_by(26)
+            .enumerate()
+            .map(|(i, &id)| (id, (i % 4) as u8))
+            .collect(),
+    );
+    let tiers_ms = best(&|| {
+        std::hint::black_box(tiered.tiers(&src.city));
+    });
+    let tiers = tiered.tiers(&src.city).unwrap();
+    let tiered_ms = best(&|| {
+        std::hint::black_box(
+            rebuild_lens_set_tiered(
+                Reuse::default(),
+                &input,
+                &plan,
+                &data,
+                &values,
+                Some(&mask),
+                Some(&tiers),
+                ThemeRamps::NIGHT,
+            )
+            .unwrap(),
+        );
+    });
     let counts_ms = best(&|| {
         std::hint::black_box(HighlightCounts::new(&src.city, &mask));
     });
@@ -498,8 +686,8 @@ fn million_file_highlight_time() {
         .sum();
     println!(
         "highlight at 1,000,000 files ({} lit): mask {mask_ms:.1} ms, plain lens set {plain_ms:.1} ms, \
-         lit lens set {lit_ms:.1} ms, counts {counts_ms:.1} ms, worker message {msg_ms:.1} ms \
-         ({:.1} MB of lens diffs)",
+         lit lens set {lit_ms:.1} ms, tiers {tiers_ms:.1} ms, tiered lens set {tiered_ms:.1} ms, \
+         counts {counts_ms:.1} ms, worker message {msg_ms:.1} ms ({:.1} MB of lens diffs)",
         mask.iter().filter(|&&m| m).count(),
         bytes as f64 / 1e6
     );
