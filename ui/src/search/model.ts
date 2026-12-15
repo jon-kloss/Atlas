@@ -1,7 +1,7 @@
 // The search box's list as data: groups, their rows, the "show all" row, and
 // moving through them with the keys. Pure, so Node can test it.
 
-import type { NameHit } from "../api/bindings.ts";
+import type { NameHit, TextHit, TopicHit } from "../api/bindings.ts";
 import type { Command } from "./commands.ts";
 
 /** Rows shown per group before "show all" (plan default; the SDD sets none). */
@@ -9,10 +9,21 @@ export const ROWS_PER_GROUP = 8;
 /** Landmarks the empty box lists (SDD 10: "the ten highest-reach buildings"). */
 export const LANDMARKS = 10;
 
-export type GroupId = "recent" | "landmarks" | "files" | "symbols" | "commands";
+export type GroupId =
+  | "recent"
+  | "landmarks"
+  | "files"
+  | "symbols"
+  | "commands"
+  | "text"
+  | "topic-strong"
+  | "topic-likely"
+  | "topic-mentioned";
 
 export type Row =
   | { type: "node"; key: string; hit: NameHit }
+  | { type: "text"; key: string; hit: TextHit }
+  | { type: "topic"; key: string; hit: TopicHit }
   | { type: "recent"; key: string; query: string }
   | { type: "command"; key: string; command: Command }
   | { type: "more"; key: string; group: GroupId; hidden: number };
@@ -35,6 +46,36 @@ export interface ListInput {
   empty: boolean;
   /** Groups the user opened with "show all". */
   expanded: ReadonlySet<GroupId>;
+  /** Topic matches for a plain word (#485), already filtered; listed after the names. */
+  topic?: readonly TopicHit[];
+  /** The topic answer was cut short. */
+  topicTruncated?: boolean;
+}
+
+/** The groups of a `text:` query (#485): the hits, filtered, and nothing else. */
+export function buildTextGroups(hits: readonly TextHit[], truncated: boolean, expanded: ReadonlySet<GroupId>): Group[] {
+  const rows = hits.map((hit): Row => ({ type: "text", key: `text-${hit.id}`, hit }));
+  const g = capped("text", rows, expanded, truncated);
+  return g ? [g] : [];
+}
+
+const TOPIC_GROUPS = [
+  ["strong", "topic-strong"],
+  ["likely", "topic-likely"],
+  ["mentioned", "topic-mentioned"],
+] as const;
+
+function topicGroups(hits: readonly TopicHit[], truncated: boolean, expanded: ReadonlySet<GroupId>): Group[] {
+  const out: Group[] = [];
+  TOPIC_GROUPS.forEach(([strength, id], i) => {
+    const rows = hits
+      .filter((h) => h.strength === strength)
+      .map((hit): Row => ({ type: "topic", key: `topic-${hit.file}`, hit }));
+    // The back end cuts the weakest first: the note goes under the last group.
+    const g = capped(id, rows, expanded, truncated && i === TOPIC_GROUPS.length - 1);
+    if (g) out.push(g);
+  });
+  return out;
 }
 
 function capped(id: GroupId, rows: Row[], expanded: ReadonlySet<GroupId>, more: boolean): Group | null {
@@ -64,6 +105,7 @@ export function buildGroups(input: ListInput): Group[] {
   // note goes under the last group of names, once.
   groups.push(capped("files", files, expanded, input.truncated && symbols.length === 0));
   groups.push(capped("symbols", symbols, expanded, input.truncated));
+  groups.push(...topicGroups(input.topic ?? [], input.topicTruncated ?? false, expanded));
   const commands = input.commands.map((command): Row => ({ type: "command", key: `cmd-${command.id}`, command }));
   groups.push(capped("commands", commands, expanded, false));
   return groups.filter((g): g is Group => g !== null);
@@ -103,6 +145,13 @@ export function moveActive(current: number, count: number, move: Move): number {
 /** The node a row stands for, if any: what the map previews. */
 export function rowNode(row: Row | undefined): NameHit | null {
   return row?.type === "node" ? row.hit : null;
+}
+
+/** The node a text or topic row opens: the hit, or the file for a topic. */
+export function rowTarget(row: Row | undefined): string | null {
+  if (row?.type === "text") return row.hit.id;
+  if (row?.type === "topic") return row.hit.file;
+  return null;
 }
 
 /**

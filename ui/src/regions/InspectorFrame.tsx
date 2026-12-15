@@ -35,12 +35,14 @@ export function InspectorFrame({
   // Docked: the pointer's screen x and the width when the drag started.
   const start = useRef({ x: 0, width: 0 });
   const toggle = useRef<HTMLButtonElement>(null);
-  const mounted = useRef(false);
-  // Collapsing swaps the tree: keep keyboard focus on the button that now
-  // offers the opposite action instead of dropping it to the page.
+  // The collapsed state the last effect run saw. Collapsing swaps the tree:
+  // keep keyboard focus on the button that now offers the opposite action.
+  // Compared with the previous value, so a second run with the same value
+  // (React StrictMode in the dev build) moves nothing (#487).
+  const seen = useRef(collapsed);
   useEffect(() => {
-    if (mounted.current) toggle.current?.focus();
-    mounted.current = true;
+    if (seen.current !== collapsed) toggle.current?.focus();
+    seen.current = collapsed;
   }, [collapsed]);
 
   const down = (e: PointerEvent<HTMLDivElement>) => {
