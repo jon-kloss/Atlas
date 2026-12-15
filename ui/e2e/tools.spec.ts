@@ -23,7 +23,9 @@ test("Blast radius answers for the selection, by depth, lit on the map", async (
   await tools.focus();
   await page.keyboard.press("Enter");
   const panel = page.getByLabel("Tool panel");
-  await expect(panel.getByRole("radio", { name: "Blast radius" })).toBeChecked();
+  // Nothing runs until a tool is picked (#542).
+  await expect(panel.getByRole("radio", { name: "Blast radius" })).not.toBeChecked();
+  await panel.getByRole("radio", { name: "Blast radius" }).check();
   await expect(panel.getByText(/Select a file, symbol or folder/)).toBeVisible();
   // The links scenario is following a change on disk: the panel says so.
   await expect(panel.getByTestId("blast-links")).toHaveText(/may be out of date/);
@@ -47,7 +49,7 @@ test("Blast radius answers for the selection, by depth, lit on the map", async (
   await expect(panel.getByTestId("blast-grain")).toContainText("Possible connections included.");
   // The legend says what the tool lit; the name is text, not markup.
   const line = legend(page).getByTestId("legend-highlight");
-  await expect(line).toContainText("Blast radius: <b>not bold</b>.rs, depth 2");
+  await expect(line).toContainText("Blast radius: <b>not bold</b>.rs and what depends on it, depth 2");
   await expect(line).toContainText("Lit: 3 files");
   await shot("tools-blast-night");
 
@@ -88,6 +90,7 @@ test("Blast radius in Blueprint, in the docked rail", async ({ page, open, shot 
   await call(page, `await api.select("0000000000000001");`);
   await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
   const panel = page.getByLabel("Tool panel");
+  await panel.getByRole("radio", { name: "Blast radius" }).check();
   await expect(panel.getByTestId("blast-answer").locator(".blast-summary")).toHaveText(
     "1 file in 1 district depends on this, within 2 layers.",
   );

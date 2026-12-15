@@ -18,10 +18,13 @@ async function select(id: string | null) {
   await waitFor(() => expect(atlasStore.getState().mirror?.selection?.id ?? null).toBe(id));
 }
 
-function openTools() {
+/** Opens the Tools panel; a tool runs only when it is picked, so this picks Blast radius unless told not to. */
+function openTools(pick = true) {
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Tools" }));
-  return screen.getByLabelText("Tool panel");
+  const panel = screen.getByLabelText("Tool panel");
+  if (pick) fireEvent.click(within(panel).getByRole("radio", { name: "Blast radius" }));
+  return panel;
 }
 
 const summary = () => screen.getByTestId("blast-answer").querySelector(".blast-summary")?.textContent;
@@ -39,7 +42,31 @@ afterEach(async () => {
   await act(() => api.clearHighlight());
 });
 
-test("the rail has Tools after Lenses; it opens on Blast radius and asks for a selection", () => {
+test("Tools opens with nothing picked, asks nothing and lights nothing, even with a selection (#542)", async () => {
+  const ask = vi.spyOn(api, "getBlastRadius");
+  const light = vi.spyOn(api, "setHighlight");
+  await select(main.id);
+  const panel = openTools(false);
+  const pick = within(panel).getByRole("radiogroup", { name: "Tool" });
+  expect(within(pick).getByRole("radio", { name: "Blast radius" })).toHaveProperty("checked", false);
+  expect(within(panel).getByTestId("tools-choose")).toBeTruthy();
+  expect(within(panel).queryByTestId("blast-answer")).toBeNull();
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  expect(ask).not.toHaveBeenCalled();
+  expect(light).not.toHaveBeenCalled();
+  expect(atlasStore.getState().mirror?.highlight ?? null).toBeNull();
+  // Picking the tool runs it.
+  fireEvent.click(within(pick).getByRole("radio", { name: "Blast radius" }));
+  await waitFor(() => expect(ask).toHaveBeenCalledWith(main.id, 2, false));
+});
+
+test("the legend names what the Blast radius lit: the selection and what depends on it (#542)", async () => {
+  await select(main.id);
+  openTools();
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs and what depends on it, depth 2"));
+});
+
+test("the rail has Tools after Lenses; Blast radius is picked and asks for a selection", () => {
   const panel = openTools();
   const rail = screen.getByRole("navigation", { name: "Tool rail" });
   expect(within(rail).getAllByRole("button").map((b) => b.textContent)).toEqual(["Lenses", "Tools"]);
@@ -71,9 +98,9 @@ test("a file's blast radius: counts, grain, rows, and the map lit by depth", asy
   expect(within(direct).getByRole("button", { name: `Fly to ${lib.path}` })).toBeTruthy();
   // The selected file and its direct dependant, both at the brightest tier.
   await waitFor(() =>
-    expect(light).toHaveBeenLastCalledWith("Blast radius: main.rs, depth 2", [main.id, lib.id], [0, 0]),
+    expect(light).toHaveBeenLastCalledWith("Blast radius: main.rs and what depends on it, depth 2", [main.id, lib.id], [0, 0]),
   );
-  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs, depth 2"));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs and what depends on it, depth 2"));
 });
 
 test("Possible and depth change the answer; deeper layers light dimmer", async () => {
@@ -91,7 +118,7 @@ test("Possible and depth change the answer; deeper layers light dimmer", async (
   expect(within(byDepth).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Direct1", "Depth 21"]);
   await waitFor(() =>
     expect(light).toHaveBeenLastCalledWith(
-      "Blast radius: <b>not bold</b>.rs, depth 2",
+      "Blast radius: <b>not bold</b>.rs and what depends on it, depth 2",
       [bold.id, main.id, lib.id],
       [0, 0, 1],
     ),
@@ -100,7 +127,7 @@ test("Possible and depth change the answer; deeper layers light dimmer", async (
   fireEvent.click(within(panel).getByRole("radio", { name: "1, direct dependants only" }));
   await waitFor(() => expect(summary()).toBe("1 file in 1 district depends on this, directly."));
   await waitFor(() =>
-    expect(light).toHaveBeenLastCalledWith("Blast radius: <b>not bold</b>.rs, depth 1", [bold.id, main.id], [0, 0]),
+    expect(light).toHaveBeenLastCalledWith("Blast radius: <b>not bold</b>.rs and what depends on it, depth 1", [bold.id, main.id], [0, 0]),
   );
   // Repository text is text, never markup.
   expect(panel.querySelector("b")).toBeNull();
@@ -134,7 +161,7 @@ test("a new selection asks again, and clearing it clears the light", async () =>
   await waitFor(() => expect(summary()).toMatch(/^1 file/));
   await select(lib.id);
   await waitFor(() => expect(ask).toHaveBeenLastCalledWith(lib.id, 2, false));
-  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: lib.rs, depth 2"));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: lib.rs and what depends on it, depth 2"));
   await select(null);
   await waitFor(() => expect(screen.getByText(/Select a file, symbol or folder/)).toBeTruthy());
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight ?? null).toBeNull());

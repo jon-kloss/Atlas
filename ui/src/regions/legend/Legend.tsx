@@ -5,9 +5,11 @@
 // (#348) a first line says what is lit and what is dimmed.
 
 import { api, type Highlight, type LensInfo, type LensScale } from "../../api/client";
+import type { IndexPhase } from "../../api/bindings.ts";
 import { categoryColour } from "../../theme";
-import { useHighlight, useLens } from "../../state/selectors";
+import { useHighlight, useIndex, useLens } from "../../state/selectors";
 import * as text from "../../strings";
+import { legendNoValuesStrings } from "../../strings/wording.ts";
 import { useLensInfos } from "../lensInfo";
 import { ShapeKey } from "./ShapeKey";
 
@@ -16,10 +18,16 @@ export const MAX_CHIPS = 8;
 
 const number = new Intl.NumberFormat("en-US");
 
-function ScaleView({ scale, lens }: { scale: LensScale; lens: LensInfo }) {
+function noValuesText(phase: IndexPhase): string {
+  if (phase === "noRepo") return legendNoValuesStrings.noRepo;
+  if (phase === "error") return legendNoValuesStrings.error;
+  return text.legend.noValues;
+}
+
+function ScaleView({ scale, lens, phase }: { scale: LensScale; lens: LensInfo; phase: IndexPhase }) {
   switch (scale.kind) {
     case "none":
-      return <p className="quiet legend-note">{text.legend.noValues}</p>;
+      return <p className="quiet legend-note">{noValuesText(phase)}</p>;
     case "sequential": {
       const range = text.legend.range(
         scale.min == null ? "?" : number.format(scale.min),
@@ -111,11 +119,14 @@ export function LegendView({
   lens,
   active,
   highlight = null,
+  phase = "ready",
   onClearHighlight = clearHighlight,
 }: {
   lens: LensInfo | undefined;
   active: string;
   highlight?: Highlight | null;
+  /** The index state: it says why there are no colours. */
+  phase?: IndexPhase;
   onClearHighlight?: () => void;
 }) {
   return (
@@ -130,7 +141,7 @@ export function LegendView({
           <p className="legend-means">{lens.colourMeans}</p>
           <p className="legend-means">{lens.heightMeans}</p>
           {lens.note != null && <p className="quiet legend-note">{lens.note}</p>}
-          <ScaleView scale={lens.scale} lens={lens} />
+          <ScaleView scale={lens.scale} lens={lens} phase={phase} />
         </>
       ) : (
         <p className="legend-title">
@@ -146,6 +157,7 @@ export function LegendView({
 export function Legend() {
   const active = useLens();
   const highlight = useHighlight();
+  const phase = useIndex().phase;
   const { lenses } = useLensInfos();
-  return <LegendView lens={lenses.find((l) => l.id === active)} active={active} highlight={highlight} />;
+  return <LegendView lens={lenses.find((l) => l.id === active)} active={active} highlight={highlight} phase={phase} />;
 }

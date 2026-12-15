@@ -16,12 +16,12 @@ test("the index state reaches ready and a rebuild runs again", async ({ page, op
   const probe = page.getByTestId("api-probe");
   await expect(probe).toHaveText("seq 7, lens structure, repository small");
   const index = () => call(page, `const s = await api.getSnapshot(); return s.index.phase + " " + s.index.done;`);
-  expect(await index()).toBe("ready 120");
+  expect(await index()).toBe("ready 3");
   const refused = await call(page, `try { await api.openRepository("~/other"); return "ok"; } catch (e) { return String(e); }`);
   expect(refused).toContain("refused");
   await call(page, `await api.rebuildIndex();`);
   await expect(probe).toHaveText("seq 9, lens structure, repository small");
-  expect(await index()).toBe("ready 120");
+  expect(await index()).toBe("ready 3");
   await shot("indexing-ready");
 });
 

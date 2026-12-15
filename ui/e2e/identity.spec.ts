@@ -32,7 +32,7 @@ for (const width of [1024, 2560]) {
 
     // A segment flies; a rung jumps. The small project skips Systems and Modules.
     await bar(page).getByRole("button", { name: "Zoom to unit small" }).click();
-    await expect(bar(page).getByRole("button", { name: "Jump to Modules level" })).toBeDisabled();
+    await expect(bar(page).getByRole("button", { name: /^Level 2, Modules: not available/ })).toBeDisabled();
     await bar(page).getByRole("button", { name: "Jump to Code level" }).click();
     await expect(bar(page).getByRole("button", { name: "Jump to Code level" })).toHaveAttribute("aria-current", "step");
   });

@@ -68,6 +68,12 @@
   opacity: 0.55;
 }
 
+/* Show code sits above the facts with the panel's normal gap (#542). */
+.inspector-show-code {
+  display: block;
+  margin-block-end: var(--space-5);
+}
+
 .overview {
   display: flex;
   flex-direction: column;
@@ -366,6 +372,31 @@
   text-overflow: ellipsis;
   color: var(--text-quiet, var(--text));
   opacity: 0.8;
+}
+
+.connections-base {
+  flex: 0 0 auto;
+}
+
+.connections-confidence {
+  font-size: var(--text-xs, 0.75rem);
+}
+
+.connections-confidence.is-possible {
+  font-style: italic;
+}
+
+.connections-count {
+  min-width: 2ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.edge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
 }
 
 .connections-base {

@@ -4,6 +4,8 @@
 // (paths, names, messages from the index) is never put in here: components
 // insert it as text.
 
+import { blastLabel } from "./strings/wording.ts";
+
 /** The status area, its notices and the parse-problem list (#136). */
 export const statusStrings = {
   regionLabel: "Status",
@@ -70,7 +72,7 @@ export const statusStrings = {
   rebuild: "Rebuild index",
   rebuilding: "Rebuilding",
   rebuildFailed: "Could not start a rebuild.",
-  lastGoodMap: "The map shows the last good index.",
+  lastGoodMap: "If an earlier index exists, the map keeps showing it.",
   // The parse-problem list.
   problemsTitle: "Parse problems",
   problemsClose: "Close",
@@ -198,7 +200,7 @@ export const inspectorStrings = {
   kindRegion: "Region",
   shapeTitle: "Shape",
   emptyNoRepo: "Open a repository to see its shape here.",
-  emptyError: "Indexing stopped, so there is no overview to show.",
+  emptyError: "Indexing stopped before an index was ready, so there is no overview yet.",
   shapeLabel: "Shape of the repository",
   rowFiles: "Files",
   rowLinesTotal: "Lines of code",
@@ -489,7 +491,7 @@ export const tools = {
   /** Rust sends at most 100,000 rows: only those are lit. */
   partlyLit: (n: string): string => `Only the first ${n} files are lit on the map.`,
   /** The legend's label for what the tool lit. */
-  label: (name: string, depth: number): string => `Blast radius: ${name}, depth ${depth}`,
+  label: (name: string, depth: number): string => blastLabel(name, depth),
   /** Level 1 (decision 0039): the search box's command, once it exists (story 05). */
   searchCommand: "Blast radius: what depends on the selection",
   /**

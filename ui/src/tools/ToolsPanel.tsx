@@ -4,6 +4,7 @@
 
 import { useState } from "react";
 import * as text from "../strings";
+import { toolsStartStrings } from "../strings/wording.ts";
 import { BlastRadius } from "./BlastRadius";
 import "./tools.css";
 
@@ -12,7 +13,8 @@ type ToolKind = "blast";
 const KINDS: { id: ToolKind; label: string }[] = [{ id: "blast", label: text.tools.blast }];
 
 export function ToolsPanel() {
-  const [tool, setTool] = useState<ToolKind>("blast");
+  // No tool is picked when the panel opens: a tool runs when the user picks it (#542).
+  const [tool, setTool] = useState<ToolKind | null>(null);
   return (
     <div className="tool-panel-body" id="tool-panel-tools">
       <h2 className="tool-panel-title">{text.tools.panel}</h2>
@@ -25,6 +27,7 @@ export function ToolsPanel() {
           </label>
         ))}
       </div>
+      {tool == null && <p className="quiet tool-note" data-testid="tools-choose">{toolsStartStrings.choose}</p>}
       {tool === "blast" && <BlastRadius />}
     </div>
   );

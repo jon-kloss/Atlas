@@ -131,7 +131,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
           />
         )}
         {tab === "overview" && readable(selection) && (
-          <button type="button" className="link-button" onClick={() => setTab("code")}>
+          <button type="button" className="link-button inspector-show-code" onClick={() => setTab("code")}>
             {codeStrings.showCode}
           </button>
         )}

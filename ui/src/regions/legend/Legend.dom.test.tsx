@@ -93,3 +93,14 @@ test("over the mock: lighting a set shows the line, Clear sends clear_highlight 
   expect(atlasStore.getState().mirror?.highlight).toBeNull();
   expect(screen.getByTestId("legend-highlight").textContent).toBe("");
 });
+
+test("without colours, the legend says why for the state of the index (#542)", () => {
+  const none: LensInfo = { ...structure, scale: { kind: "none" } };
+  const { rerender } = render(<LegendView lens={none} active="structure" phase="noRepo" />);
+  expect(screen.getByText("Open a repository to see colours here.")).toBeTruthy();
+  rerender(<LegendView lens={none} active="structure" phase="indexing" />);
+  expect(screen.getByText("Colours appear when the index is ready.")).toBeTruthy();
+  rerender(<LegendView lens={none} active="structure" phase="error" />);
+  expect(screen.getByText(/^No colours: indexing stopped/)).toBeTruthy();
+  expect(screen.queryByText("Colours appear when the index is ready.")).toBeNull();
+});

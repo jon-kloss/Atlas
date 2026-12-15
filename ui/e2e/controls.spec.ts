@@ -31,6 +31,7 @@ for (const theme of themes) {
     const rail = page.getByRole("navigation", { name: "Tool rail" });
     await rail.getByRole("button", { name: "Tools" }).click();
     const panel = page.getByLabel("Tool panel");
+    await panel.getByRole("radio", { name: "Blast radius" }).check();
     const box = panel.getByRole("checkbox", { name: "Include Possible connections" });
     await expect(box).not.toBeChecked();
     const off = await paint(page, ".possible-toggle input");
@@ -74,6 +75,7 @@ for (const theme of themes) {
     await setTheme(page, theme);
     await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
     const panel = page.getByLabel("Tool panel");
+    await panel.getByRole("radio", { name: "Blast radius" }).check();
     await page.evaluate(`(async () => { await import("/e2eApi.js"); await window.__atlasApi.select("0000000000000001"); })()`);
     await panel.getByRole("checkbox", { name: "Include Possible connections" }).check();
     await expect(panel.getByTestId("blast-answer")).toBeVisible();
@@ -144,6 +146,7 @@ for (const theme of themes) {
     await setTheme(page, theme);
     await page.getByRole("navigation", { name: "Tool rail" }).getByRole("button", { name: "Tools" }).click();
     const panel = page.getByLabel("Tool panel");
+    await panel.getByRole("radio", { name: "Blast radius" }).check();
     const last = panel.getByText(/Select a file, symbol or folder on the map/);
     await expect(last).toBeVisible();
     const m = await panel.evaluate((el) => ({ over: el.scrollHeight > el.clientHeight, gutter: (el as HTMLElement).offsetWidth - el.clientWidth }));

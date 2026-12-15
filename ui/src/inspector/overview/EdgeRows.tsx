@@ -1,8 +1,7 @@
 // A section of connection rows in an Overview (#447): at most 20 rows, each
-// selects the other end and flies to it. Confidence is a word and a line
-// style (solid, dashed, dotted), never colour alone.
+// selects the other end and flies to it. Confidence is a word in the style
+// the Connections tab uses, with no underline that could look clickable.
 
-import type { Confidence } from "../../api/bindings.ts";
 import type { LinkRow } from "../../api/frame.ts";
 import { goToNode } from "../../regions/status/goto.ts";
 import { inspectorStrings as t } from "../../strings.ts";
@@ -20,13 +19,6 @@ interface Props {
    */
   onShowAll?: () => void;
 }
-
-const LINE: Record<Confidence, string> = {
-  exact: "solid",
-  resolved: "solid",
-  likely: "dashed",
-  possible: "dotted",
-};
 
 export function EdgeRows({ section, title, state, onShowAll }: Props) {
   if (state.rows == null) return null;
@@ -78,7 +70,7 @@ function EdgeRow({ row }: { row: LinkRow }) {
       >
         {name}
       </button>
-      <span className="edge-confidence" data-line={LINE[confidence]} data-confidence={confidence}>
+      <span className={`connections-confidence is-${confidence}`} data-confidence={confidence}>
         {word}
         {row.count > 1 ? ` · ${t.edgeReferences(row.count)}` : ""}
       </span>

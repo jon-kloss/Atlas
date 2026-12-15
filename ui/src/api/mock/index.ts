@@ -221,7 +221,7 @@ export function createMockBackend(
       if (repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      return structuredClone(mockRepoOverview(scenario.nodes, repo.name));
+      return structuredClone(mockRepoOverview(scenario.nodes, repo.name, units));
     },
     async listRankedFiles(container, lens) {
       if (current().repo == null) {
@@ -389,7 +389,7 @@ export function createMockBackend(
       };
       publish({ type: "repoChanged", repo });
       publish({ type: "indexChanged", index: { ...INDEXING } });
-      publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null, done: 120 } });
+      publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null, done: 3 } });
       touchRecent(path);
     },
     async listRecent() {

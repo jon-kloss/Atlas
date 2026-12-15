@@ -101,14 +101,14 @@ test("the indexing scenario names each stage and ends ready", async () => {
     "indexing place 0/?",
     "indexing parse 60/120",
     "indexing parse 120/120",
-    "ready - 120/?",
+    "ready - 3/?",
   ]);
   // One repository per window; a rebuild runs again and ends ready.
   await assert.rejects(api.openRepository("~/other"), (e: unknown) => e instanceof ApiFailure && e.error.code === "refused");
   await api.rebuildIndex();
   const after = await api.getSnapshot();
   assert.equal(after.index.phase, "ready");
-  assert.equal(after.index.done, 120);
+  assert.equal(after.index.done, 3);
 });
 
 test("opening a repository in the mock", async () => {
