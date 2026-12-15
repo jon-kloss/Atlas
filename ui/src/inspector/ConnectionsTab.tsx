@@ -114,7 +114,7 @@ function Item({ item, style, onPick }: { item: ConnectionItem; style?: React.CSS
         type="button"
         className="connections-row"
         data-testid="connections-row"
-        aria-label={t.rowLabel(text, kind, confidence, t.references(formatCount(r.count), r.count))}
+        aria-label={t.rowLabel(text, kind, confidence, r.edgeKind === "changesWith" ? together.togetherTimes(formatCount(r.count), r.count) : t.references(formatCount(r.count), r.count))}
         onClick={() => onPick(r)}
       >
         <span className="connections-path" title={text}>

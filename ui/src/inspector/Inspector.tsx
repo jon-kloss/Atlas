@@ -139,7 +139,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
             selection={selection}
             onOpenCode={(target) => {
               setJump({ selectionId: selection.id, target });
-              refocus.current = true;
+              refocus.current = tab !== "code";
               setTab("code");
             }}
           />
