@@ -255,8 +255,10 @@ fn records(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
             }
             '\r' if chars.peek() == Some(&'\n') => {}
             '\n' => {
-                if !any && field.trim().is_empty() {
+                if fields.is_empty() && !after_quote && field.trim().is_empty() {
+                    // A line of spaces is a blank line.
                     field.clear();
+                    any = false;
                 }
                 if any || !field.is_empty() {
                     fields.push(std::mem::take(&mut field));
