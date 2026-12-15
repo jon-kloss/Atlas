@@ -38,6 +38,11 @@
 //! variants of one item, which the Rust resolver treats as one definition,
 //! the first) count as one: each is as used as the most used of them.
 //!
+//! **Framework methods** (#548 rule D, held for Jon in open question 45).
+//! TypeScript and JavaScript methods named `constructor` or after a React
+//! class component lifecycle method (`render`, `componentDidMount`, ...)
+//! are left out: `new` and React call them by name.
+//!
 //! **Nested symbols** (#548 rule B, held for Jon in open question 45). A
 //! symbol whose parent is a function or method is listed only when that
 //! enclosing function is, at the lower of the two levels: closures a
@@ -92,6 +97,30 @@ const EXEMPT: NodeFlags = NodeFlags(
         | NodeFlags::NOT_PARSED.0
         | NodeFlags::ENTRY_POINT.0,
 );
+
+/// A TypeScript or JavaScript method the runtime or a framework calls by
+/// its name: `constructor` (run by `new`) and the React class component
+/// lifecycle (#548 rule D, held for Jon in open question 45).
+fn framework_method(lang: i64, subkind: i64, short: &str) -> bool {
+    const NAMES: [&str; 11] = [
+        "constructor",
+        "render",
+        "componentDidMount",
+        "componentDidUpdate",
+        "componentWillUnmount",
+        "shouldComponentUpdate",
+        "getSnapshotBeforeUpdate",
+        "componentDidCatch",
+        "getDerivedStateFromProps",
+        "getDerivedStateFromError",
+        "UNSAFE_componentWillMount",
+    ];
+    subkind == i64::from(SymbolKind::Method.value())
+        && [Lang::TypeScript, Lang::Tsx, Lang::JavaScript]
+            .iter()
+            .any(|l| i64::from(l.value()) == lang)
+        && NAMES.contains(&short)
+}
 
 /// Whether the file at `path` is an entry point by its name (the M2
 /// stand-in for SDD 6.5's entry points).
@@ -276,7 +305,9 @@ impl Store {
             // A qualified dunder (`Cls.__reduce__`): the SQL test sees only
             // whole names (bug #548).
             let short = name.rsplit(['.', ':']).next().unwrap_or(&name);
-            if short.len() > 4 && short.starts_with("__") && short.ends_with("__") {
+            if (short.len() > 4 && short.starts_with("__") && short.ends_with("__"))
+                || framework_method(lang, subkind, short)
+            {
                 continue;
             }
             let at = |v: i64| usize::try_from(v).ok().and_then(|v| mark.get(v).copied());
@@ -606,7 +637,9 @@ mod tests {
             for r in rows {
                 let (id, subkind, name, lang, best) = r.map_err(db_err)?;
                 let short = name.rsplit(['.', ':']).next().unwrap_or(&name);
-                if short.len() > 4 && short.starts_with("__") && short.ends_with("__") {
+                if (short.len() > 4 && short.starts_with("__") && short.ends_with("__"))
+                    || framework_method(lang, subkind, short)
+                {
                     continue;
                 }
                 let mut level = if best == 0 {
@@ -819,6 +852,42 @@ mod tests {
         ];
         want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
         assert_eq!(got, want);
+        assert_eq!(
+            store.unused_symbols_reference().unwrap(),
+            store.unused_symbols().unwrap()
+        );
+    }
+
+    /// #548 rule D: `constructor` and React lifecycle methods in TypeScript
+    /// and JavaScript are left out; other methods, a function with such a
+    /// name and a Python method with such a name are not.
+    #[test]
+    fn framework_methods_are_left_out() {
+        let f = SymbolKind::Function.value() as u16;
+        let m = SymbolKind::Method.value() as u16;
+        let none = NodeFlags::EMPTY;
+        let mut store = Store::in_memory().unwrap();
+        let mut nodes = vec![row(1, File, 0, "a.tsx", none)];
+        for (id, sub, name, lang) in [
+            (10, m, "App.componentDidUpdate", Lang::Tsx),
+            (11, m, "Err.constructor", Lang::TypeScript),
+            (12, m, "View.render", Lang::JavaScript),
+            (13, m, "App.onClick", Lang::Tsx),
+            (14, f, "render", Lang::TypeScript),
+            (15, m, "Node.render", Lang::Python),
+        ] {
+            let mut r = row(id, Symbol, sub, name, none);
+            r.lang = lang;
+            nodes.push(r);
+        }
+        store.write(|w| w.upsert_nodes(&nodes)).unwrap();
+        let got: Vec<u64> = store
+            .unused_symbols()
+            .unwrap()
+            .into_iter()
+            .map(|(i, _)| i.0)
+            .collect();
+        assert_eq!(got, [13, 14, 15]);
         assert_eq!(
             store.unused_symbols_reference().unwrap(),
             store.unused_symbols().unwrap()
