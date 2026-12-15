@@ -298,7 +298,7 @@ test("eight rows a group, then Show all opens the rest", async () => {
   expect(atlasStore.getState().local.searchOpen).toBe(true);
 });
 
-test("route:, table:, env: and @ say they arrive with a later milestone; text: says it is not shown yet", async () => {
+test("route:, table:, env: and @ say they arrive with a later milestone; text: does not ask for names (#485 shows its results)", async () => {
   const { api } = await open();
   const names = vi.spyOn(api, "searchNames");
   fireEvent.focus(field());
@@ -310,7 +310,6 @@ test("route:, table:, env: and @ say they arrive with a later milestone; text: s
     expect(options()).toHaveLength(0);
   }
   await type("text: open file");
-  expect(screen.getByText(/Full-text results are not shown here yet/)).toBeTruthy();
   expect(names).not.toHaveBeenCalled();
 });
 

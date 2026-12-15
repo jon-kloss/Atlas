@@ -12,13 +12,17 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../api/backend";
-import { api, type NameHit } from "../api/client";
+import { api, type NameHit, type Strength, type TextColumn, type TextHit, type TopicHit } from "../api/client";
 import { useLensInfos } from "../regions/lensInfo";
 import { setSearchOpen, toggleTool, atlasStore, type AtlasStore } from "../state/store";
-import { useIndex, useLinks, useMode, useRepo, useSearchOpen, useTheme } from "../state/selectors";
+import { useHighlight, useIndex, useLinks, useMode, useRepo, useSearchOpen, useTheme } from "../state/selectors";
 import { search as text } from "../strings";
+import { searchResults as results } from "../strings/search-results";
 import { allCommands, matchCommands, type Command, type CommandContext } from "./commands";
-import { buildGroups, flatRows, moveActive, rowNode, type GroupId, type Move, type Row } from "./model";
+import { buildGroups, buildTextGroups, flatRows, moveActive, rowNode, rowTarget, type GroupId, type Move, type Row } from "./model";
+import { filterText, filterTopic, isTopicQuery, keptLabel, nameLight, searchOwns, setKeptLabel, textLight, topicLight, type Light } from "./kept";
+import { TextChips, TextRow } from "./TextHits";
+import { TopicChips, TopicRow } from "./TopicHits";
 import { classify, matchRuns } from "./query";
 import { clearRecent, loadRecent, pageStorage, rememberRecent, repoKey, type KeyValue } from "./recent";
 import "./search.css";
@@ -37,6 +41,20 @@ interface Answer {
 }
 
 const IDLE: Answer = { query: "", status: "idle", hits: [], truncated: false };
+
+/** Text and topic hits asked for per query (the back end's caps). */
+export const TEXT_LIMIT = 50;
+export const TOPIC_LIMIT = 100;
+
+interface Found<T> {
+  query: string;
+  status: Status;
+  hits: T[];
+  truncated: boolean;
+  notes: string[];
+  topic: string | null;
+}
+const none = <T,>(): Found<T> => ({ query: "", status: "idle", hits: [], truncated: false, notes: [], topic: null });
 
 function failureStatus(e: unknown): Status {
   if (e instanceof ApiFailure) {
@@ -78,6 +96,22 @@ export function Marked({ value, matched }: { value: string; matched: readonly nu
  * Mounted once per webview, whether the box is shown or not.
  */
 export function SearchKey({ store = atlasStore }: { store?: AtlasStore }) {
+  const highlight = useHighlight(store);
+  const lit = useRef(highlight);
+  lit.current = highlight;
+  // Esc with the box closed puts the kept results out (#485), unless
+  // something nearer already took the key. The set is cleared only while it
+  // is the one the search kept: a blast radius lit since stays.
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || store.getState().local.searchOpen) return;
+      if (!searchOwns(lit.current)) return;
+      setKeptLabel(null);
+      void api.clearHighlight().catch((err: unknown) => console.warn("atlas: could not clear the kept results", err));
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [store]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isSearchKey(e) || e.defaultPrevented) return;
@@ -143,6 +177,13 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
   const [landmarks, setLandmarks] = useState<Answer>(IDLE);
   const [expanded, setExpanded] = useState<ReadonlySet<GroupId>>(new Set());
   const [active, setActive] = useState(-1);
+  const [textFound, setTextFound] = useState<Found<TextHit>>(none);
+  const [topicFound, setTopicFound] = useState<Found<TopicHit>>(none);
+  const [textChips, setTextChips] = useState<ReadonlySet<TextColumn>>(new Set());
+  const [topicChips, setTopicChips] = useState<ReadonlySet<Strength>>(new Set());
+  const [announce, setAnnounce] = useState("");
+  const topicTicket = useRef(0);
+  const textTicket = useRef(0);
   // Every request gets a ticket; only the newest ticket's answer is kept.
   const ticket = useRef(0);
   const previewed = useRef<string | null>(null);
@@ -182,6 +223,53 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
         if (mine !== ticket.current) return;
         if (failureStatus(e) === "failed") console.error("atlas: search failed", e);
         setAnswer({ query, status: failureStatus(e), hits: [], truncated: false });
+      },
+    );
+  }, [query, open]);
+
+  // Text hits for `text:`, after the back end's pause.
+  useEffect(() => {
+    const q = classify(query);
+    const mine = ++textTicket.current;
+    if (!open || q.kind !== "text" || q.text === "") {
+      setTextFound(none);
+      return;
+    }
+    setTextFound((f) => ({ ...f, query, status: "loading" }));
+    api.searchText(q.text, TEXT_LIMIT).then(
+      (got) => {
+        if (mine !== textTicket.current) return;
+        if (got.cancelled) return;
+        setTextFound({ query, status: "ok", hits: got.hits, truncated: got.truncated, notes: got.notes, topic: null });
+      },
+      (e: unknown) => {
+        if (mine !== textTicket.current) return;
+        if (failureStatus(e) === "failed") console.error("atlas: text search failed", e);
+        setTextFound({ ...none<TextHit>(), query, status: failureStatus(e) });
+      },
+    );
+  }, [query, open]);
+
+  // Topic matches for a plain word, under the names.
+  useEffect(() => {
+    const q = classify(query);
+    const mine = ++topicTicket.current;
+    if (!open || q.kind !== "names" || !isTopicQuery(q.text)) {
+      setTopicFound(none);
+      return;
+    }
+    setTopicFound((f) => ({ ...f, query, status: "loading" }));
+    api.searchTopic(q.text, TOPIC_LIMIT).then(
+      (got) => {
+        if (mine !== topicTicket.current) return;
+        if (got.cancelled) return;
+        setTopicFound({ query, status: "ok", hits: got.hits, truncated: got.truncated, notes: got.notes, topic: got.topic ?? null });
+      },
+      (e: unknown) => {
+        if (mine !== topicTicket.current) return;
+        // A topic answer is a bonus under the names: a failure shows nothing.
+        if (failureStatus(e) === "failed") console.error("atlas: topic search failed", e);
+        setTopicFound({ ...none<TopicHit>(), query, status: failureStatus(e) });
       },
     );
   }, [query, open]);
@@ -233,13 +321,22 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
 
   const empty = kind.kind === "empty";
   const shown = empty ? landmarks : answer;
-  const groups = useMemo(
-    () =>
-      kind.kind === "names" || empty
-        ? buildGroups({ hits: shown.hits, truncated: shown.truncated, commands, recent, empty, expanded })
-        : [],
-    [kind.kind, empty, shown, commands, recent, expanded],
-  );
+  const textShown = useMemo(() => filterText(textFound.hits, textChips), [textFound.hits, textChips]);
+  const topicShown = useMemo(() => filterTopic(topicFound.hits, topicChips), [topicFound.hits, topicChips]);
+  const groups = useMemo(() => {
+    if (kind.kind === "text") return buildTextGroups(textShown, textFound.truncated, expanded);
+    if (kind.kind !== "names" && !empty) return [];
+    return buildGroups({
+      hits: shown.hits,
+      truncated: shown.truncated,
+      commands,
+      recent,
+      empty,
+      expanded,
+      topic: topicShown,
+      topicTruncated: topicFound.truncated,
+    });
+  }, [kind.kind, empty, shown, commands, recent, expanded, textShown, textFound.truncated, topicShown, topicFound.truncated]);
   const rows = useMemo(() => flatRows(groups), [groups]);
 
   // The list changed under the active row: keep it in range.
@@ -334,6 +431,19 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
               console.error("atlas: a search command failed", e);
             });
           return;
+        case "text":
+        case "topic": {
+          const id = rowTarget(row)!;
+          if (recentKey) setRecent(rememberRecent(keyValue, recentKey, query));
+          inputRef.current?.blur();
+          void close(false)
+            .then(() => api.select(id))
+            .then(() => api.flyTo({ node: id }))
+            .catch((e: unknown) => {
+              console.error("atlas: could not fly to the search result", e);
+            });
+          return;
+        }
         case "node": {
           const id = row.hit.id;
           if (recentKey && !empty) setRecent(rememberRecent(keyValue, recentKey, query));
@@ -353,11 +463,44 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     [close, ctx, recentKey, empty, keyValue, query],
   );
 
+  /** What Shift+Enter keeps: what the list shows, by the query's kind. */
+  const keepable = (): { label: string; light: Light } | null => {
+    if (kind.kind === "text") {
+      const light = textLight(textShown);
+      return light.nodes.length > 0 ? { label: keptLabel("text", kind.text), light } : null;
+    }
+    if (kind.kind !== "names") return null;
+    // The topic matches when the word has any; otherwise the names listed.
+    const topic = topicLight(topicShown);
+    if (topic.nodes.length > 0) return { label: keptLabel("topic", kind.text), light: topic };
+    const names = nameLight(shown.hits);
+    return names.nodes.length > 0 ? { label: keptLabel("names", kind.text), light: names } : null;
+  };
+
+  const keep = () => {
+    const k = keepable();
+    if (!k) {
+      setAnnounce(results.keptNothing);
+      return;
+    }
+    if (recentKey) setRecent(rememberRecent(keyValue, recentKey, query));
+    setKeptLabel(k.label);
+    setAnnounce(results.kept(k.light.nodes.length));
+    inputRef.current?.blur();
+    // The box closes where it is: the camera stays, the set stays lit.
+    void close(false)
+      .then(() => api.setHighlight(k.label, k.light.nodes, k.light.tiers))
+      .catch((e: unknown) => {
+        console.error("atlas: could not keep the results lit", e);
+      });
+  };
+
   const moveTo = (next: number) => {
     setActive(next);
     const hit = rowNode(rows[next]);
     // A row with no node (a command, Show all) leaves the last preview lit.
-    if (hit) preview(hit.id);
+    const target = hit?.id ?? rowTarget(rows[next]);
+    if (target) preview(target);
     document.getElementById(`${listId}-row-${next}`)?.scrollIntoView?.({ block: "nearest" });
   };
 
@@ -372,6 +515,11 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     if ((e.key === "Home" || e.key === "End") && e.ctrlKey) {
       e.preventDefault();
       moveTo(moveActive(active, rows.length, e.key === "Home" ? "first" : "last"));
+      return;
+    }
+    if (e.key === "Enter" && e.shiftKey) {
+      e.preventDefault();
+      keep();
       return;
     }
     if (e.key === "Enter") {
@@ -397,7 +545,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     void close(false);
   };
 
-  const status = statusLine(kind, shown.status, rows.length, repo != null);
+  const status = statusLine(kind, kind.kind === "text" ? textFound.status : shown.status, rows.length, repo != null);
   const activeId = active >= 0 && active < rows.length ? `${listId}-row-${active}` : undefined;
   let index = 0;
 
@@ -442,13 +590,43 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
         <div className="search-popup">
           {empty && recent.length === 0 && <p className="search-note quiet">{text.examples}</p>}
           {kind.kind === "later" && <p className="search-note">{text.later(kind.prefix)}</p>}
-          {kind.kind === "text" && <p className="search-note">{text.textLater}</p>}
+          {empty && recent.length === 0 && <p className="search-note quiet">{results.examples}</p>}
+          {kind.kind === "text" && kind.text === "" && <p className="search-note">{results.textEmpty}</p>}
+          {kind.kind === "text" && kind.text !== "" && (
+            <>
+              <TextChips
+                shown={textChips}
+                onToggle={(c) => setTextChips((s) => toggled(s, c))}
+              />
+              {textFound.status === "notReady" && <p className="search-note">{results.textNotReady}</p>}
+              {textFound.status === "loading" && textShown.length === 0 && <p className="search-note quiet">{text.searching}</p>}
+              {textFound.status === "ok" && textShown.length === 0 && <p className="search-note">{text.noMatches}</p>}
+              {textFound.notes.map((n, i) => (
+                <p key={i} className="search-note quiet">
+                  {n}
+                </p>
+              ))}
+            </>
+          )}
+          {kind.kind === "names" && topicFound.hits.length > 0 && (
+            <TopicChips shown={topicChips} onToggle={(s) => setTopicChips((c) => toggled(c, s))} />
+          )}
           <div id={listId} role="listbox" aria-label={text.listLabel} className="search-list">
             {groups.map((g) => (
               <div key={g.id} role="group" aria-labelledby={`${listId}-${g.id}`} className="search-group">
                 <div id={`${listId}-${g.id}`} className="search-group-title" role="presentation">
-                  {g.id === "landmarks" && !measured ? text.group.files : text.group[g.id]}
+                  {g.id === "landmarks" && !measured ? text.group.files : groupTitle(g.id)}
                 </div>
+                {g.id === "topic-strong" && topicFound.topic != null && (
+                  <div className="search-group-note quiet" role="presentation">
+                    {results.topicTitle(topicFound.topic)}
+                  </div>
+                )}
+                {g.id.startsWith("topic-") && g.id === groups.find((x) => x.id.startsWith("topic-"))?.id && (
+                  <div className="search-group-note quiet" role="presentation">
+                    {results.topicNote}
+                  </div>
+                )}
                 {g.id === "landmarks" && measured && <div className="search-group-note quiet" role="presentation">{text.landmarksNote}</div>}
                 {g.rows.map((row) => {
                   const i = index++;
@@ -486,8 +664,14 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
               {text.clearRecent}
             </button>
           )}
+          {rows.some((r) => r.type === "text" || r.type === "topic" || r.type === "node") && kind.kind !== "empty" && (
+            <p className="search-note quiet">{results.keepHint}</p>
+          )}
           <p className="search-status quiet" aria-live="polite">
             {status}
+          </p>
+          <p className="search-sr" aria-live="polite" role="status">
+            {announce}
           </p>
         </div>
       )}
@@ -496,7 +680,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
 }
 
 function statusLine(kind: ReturnType<typeof classify>, status: Status, rows: number, hasRepo: boolean): string {
-  if (kind.kind === "later" || kind.kind === "text") return "";
+  if (kind.kind === "later" || (kind.kind === "text" && kind.text === "")) return "";
   if (!hasRepo || status === "noRepository") return rows > 0 ? text.count(rows) : text.noRepository;
   if (status === "notReady") return rows > 0 ? text.count(rows) : text.notReady;
   if (status === "failed") return text.failed;
@@ -520,6 +704,10 @@ function RowBody({ row }: { row: Row }): ReactNode {
         </>
       );
     }
+    case "text":
+      return <TextRow hit={row.hit} />;
+    case "topic":
+      return <TopicRow hit={row.hit} />;
     case "recent":
       return (
         <>
@@ -541,4 +729,25 @@ function SearchIcon() {
       <path d="M11 11l3.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
+}
+
+function groupTitle(id: GroupId): string {
+  switch (id) {
+    case "text":
+      return results.group.text;
+    case "topic-strong":
+      return results.group.strong;
+    case "topic-likely":
+      return results.group.likely;
+    case "topic-mentioned":
+      return results.group.mentioned;
+    default:
+      return text.group[id];
+  }
+}
+
+function toggled<T>(set: ReadonlySet<T>, v: T): ReadonlySet<T> {
+  const next = new Set(set);
+  if (!next.delete(v)) next.add(v);
+  return next;
 }
