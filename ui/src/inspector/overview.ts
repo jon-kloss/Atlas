@@ -28,10 +28,17 @@ export function kindOfFileLabel(kind: FileKind): string {
   return t.fileKind[kind];
 }
 
-/** One lens value as a line of text; `null` for a lens with no value in M1. */
+/** One lens value as a line of text; `null` when there is no value. */
 export function lensLine(v: LensValue, kind: FileKind): string | null {
-  if (v.lens !== "size" || v.value == null) return null;
-  return kind === "asset" ? t.lensSizeBytes(formatBytes(v.value)) : t.lensSizeLines(formatCount(v.value));
+  if (v.value == null) return null;
+  if (v.lens === "size") {
+    return kind === "asset" ? t.lensSizeBytes(formatBytes(v.value)) : t.lensSizeLines(formatCount(v.value));
+  }
+  const name = t.lensName[v.lens];
+  const unit = t.lensHeightUnit[v.lens];
+  return v.class != null
+    ? t.lensClassValue(name, v.class, formatCount(v.value), unit)
+    : t.lensGraphValue(name, formatCount(v.value), unit);
 }
 
 /**

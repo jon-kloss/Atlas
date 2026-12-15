@@ -88,7 +88,9 @@ function Item({ item, style, onPick }: { item: ConnectionItem; style?: React.CSS
     return (
       <div role="listitem" className="connections-direction" style={style} data-testid="connections-together">
         <h3>{together.together}</h3>
-        <span className="quiet">{t.files(formatCount(item.files), item.files)}</span>
+        <span className="quiet">
+          {t.files(formatCount(item.files), item.files)}, {together.togetherTimes(formatCount(item.times), item.times)}
+        </span>
       </div>
     );
   }
@@ -112,7 +114,7 @@ function Item({ item, style, onPick }: { item: ConnectionItem; style?: React.CSS
         type="button"
         className="connections-row"
         data-testid="connections-row"
-        aria-label={t.rowLabel(text, kind, confidence, t.references(formatCount(r.count), r.count))}
+        aria-label={t.rowLabel(text, kind, confidence, r.edgeKind === "changesWith" ? together.togetherTimes(formatCount(r.count), r.count) : t.references(formatCount(r.count), r.count))}
         onClick={() => onPick(r)}
       >
         <span className="connections-path" title={text}>
@@ -172,20 +174,22 @@ export function ConnectionsTab({ selection, onOpenCode }: Props) {
       }}
     >
       <div className="connections-bar">
-        <label className="connections-toggle">
-          <input
-            type="checkbox"
-            checked={possible}
-            onChange={(e) => {
-              setPossible(e.currentTarget.checked);
-              setScrollTop(0);
-              if (list.current) list.current.scrollTop = 0;
-            }}
-            data-testid="connections-possible"
-          />
-          {t.showPossible}
-        </label>
-        {!possible && built.hiddenPossible > 0 && (
+        {!off && (
+          <label className="connections-toggle">
+            <input
+              type="checkbox"
+              checked={possible}
+              onChange={(e) => {
+                setPossible(e.currentTarget.checked);
+                setScrollTop(0);
+                if (list.current) list.current.scrollTop = 0;
+              }}
+              data-testid="connections-possible"
+            />
+            {t.showPossible}
+          </label>
+        )}
+        {!off && !possible && built.hiddenPossible > 0 && (
           <span className="quiet" data-testid="connections-hidden">
             {t.possibleHidden(formatCount(built.hiddenPossible))}
           </span>

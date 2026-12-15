@@ -128,3 +128,19 @@ test("the frame rate shows only when the shell sends it", async () => {
   });
   expect(screen.getByTestId("status-fps").textContent).toBe("60 fps");
 });
+
+test("a SCIP index in use has its own line, with where the numbers come from (#457)", async () => {
+  await open("scip");
+  const scip = screen.getByTestId("status-scip");
+  expect(scip.textContent).toBe("SCIP: 38 of 40 documents used, 2 stale; 1 file changed since, found by static analysis");
+  expect(scip.getAttribute("title")).toMatch(/^index\.scip: exact connections/);
+  await act(async () => {
+    await held.api.useScipIndex(null);
+  });
+  await waitFor(() => expect(screen.queryByTestId("status-scip")).toBeNull());
+});
+
+test("no SCIP line without an index", async () => {
+  await open("links");
+  expect(screen.queryByTestId("status-scip")).toBeNull();
+});
