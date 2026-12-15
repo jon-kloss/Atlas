@@ -54,11 +54,12 @@ afterEach(async () => {
   await act(() => api.clearHighlight());
 });
 
-test("the picker lists Cycles and Unused after Blast radius", () => {
+test("the picker lists Path between, Cycles and Unused after Blast radius", () => {
   const panel = openTool("Cycles");
   const pick = within(panel).getByRole("radiogroup", { name: "Tool" });
   expect(within(pick).getAllByRole("radio").map((r) => (r as HTMLInputElement).nextElementSibling?.textContent)).toEqual([
     "Blast radius",
+    "Path between",
     "Cycles",
     "Unused",
   ]);
@@ -194,4 +195,98 @@ test("unused: an empty answer, and a failed query", async () => {
   vi.spyOn(api, "listUnused").mockRejectedValue(new ApiFailure({ code: "internal", message: "boom" }));
   const again = openTool("Unused");
   await waitFor(() => expect(within(again).getByRole("alert").textContent).toBe("The unused code could not be found."));
+});
+
+// ---- #549 ----
+
+const legendGroup = () => screen.getByRole("group", { name: "Legend" });
+
+test("Clear in the legend un-chooses the ring and drops its members and note", async () => {
+  const panel = openTool("Cycles");
+  const ring = await within(panel).findByRole("button", { name: /^Ring of 2 files/ });
+  fireEvent.click(ring);
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Cycle of 2 files"));
+  expect(ring.getAttribute("aria-pressed")).toBe("true");
+  expect(within(panel).getByTestId("cycle-lit").textContent).toBe("2 members are lit on the map.");
+  fireEvent.click(within(legendGroup()).getByRole("button", { name: /clear/i }));
+  await waitFor(() => expect(ring.getAttribute("aria-pressed")).toBe("false"));
+  expect(within(panel).queryByTestId("cycle-members")).toBeNull();
+  expect(panel.textContent).not.toMatch(/lit on the map/);
+});
+
+test("closing Tools leaves a search set kept after the ring was lit", async () => {
+  const clear = vi.spyOn(api, "clearHighlight");
+  const panel = openTool("Cycles");
+  fireEvent.click(await within(panel).findByRole("button", { name: /^Ring of 2 files/ }));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Cycle of 2 files"));
+  await act(() => api.setHighlight("Search: main", [main.id], [0]));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: main"));
+  clear.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  await waitFor(() => expect(screen.queryByLabelText("Tool panel")).toBeNull());
+  expect(clear).not.toHaveBeenCalled();
+  expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: main");
+});
+
+test("Esc with the focus inside the Tools or the Lenses panel closes it and focuses its rail button", async () => {
+  const panel = openTool("Cycles");
+  const radio = within(panel).getByRole("radio", { name: "Files" });
+  radio.focus();
+  fireEvent.keyDown(radio, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByLabelText("Tool panel")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Tools" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Lenses" }));
+  const lenses = screen.getByLabelText("Tool panel");
+  const first = (await within(lenses).findAllByRole("radio"))[0];
+  first.focus();
+  fireEvent.keyDown(first, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByLabelText("Tool panel")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Lenses" }));
+});
+
+test("wording: no unexplained term, no feature that is not built, the reason once", async () => {
+  const cycles = openTool("Cycles");
+  fireEvent.click(await within(cycles).findByRole("button", { name: /^Ring of 2 files/ }));
+  await waitFor(() => expect(within(cycles).getByTestId("cycle-members")).toBeTruthy());
+  expect(cycles.textContent).not.toMatch(/focus path/);
+  cleanup();
+  setLocal({ openTool: null });
+  const unused = openTool("Unused");
+  await waitFor(() => expect(within(unused).getByTestId("unused-possibly")).toBeTruthy());
+  const possibly = within(unused).getByTestId("unused-possibly").textContent ?? "";
+  expect(possibly).not.toMatch(/Possible connection/);
+  // The back end's note says what is never listed; the panel's own line adds only the rest.
+  const note = within(unused).getByTestId("unused-provisional").textContent ?? "";
+  const out = within(unused).getByTestId("unused-left-out").textContent ?? "";
+  expect(note).toMatch(/entry-named files/);
+  expect(out).not.toMatch(/entry|test files|exported/);
+});
+
+test("the Cycles panel does not say connections are not found while it lists a ring", async () => {
+  const panel = openTool("Cycles");
+  await within(panel).findByRole("button", { name: /^Ring of 2 files/ });
+  expect(atlasStore.getState().mirror?.links.phase).toBe("off");
+  expect(within(panel).queryByTestId("cycles-links")).toBeNull();
+});
+
+test("links-many mock gives the shapes of a real index (#549)", async () => {
+  const { createMockLinks } = await import("../api/mock/links");
+  const { cyclesOf, unusedOf } = await import("./cycles");
+  const nodes = scenarios["links-many"].nodes;
+  const links = createMockLinks(() => nodes, () => true, () => true);
+  const files = cyclesOf(await links.listCycles(false, false));
+  expect(files.map((c) => c.size)).toEqual([12, 7, 4, 2]);
+  // A loop is a short subset of its ring: some members are only "also in the ring".
+  expect(files[0].members.filter((m) => m.count > 0)).toHaveLength(9);
+  const folders = cyclesOf(await links.listCycles(true, false));
+  expect(folders.length).toBeGreaterThanOrEqual(2);
+  expect(folders.every((c) => c.members.every((m) => m.kind === "module" && (m.path ?? "").includes("/")))).toBe(true);
+  const unused = unusedOf(await links.listUnused(true))!;
+  expect(unused.possibly.length).toBeGreaterThan(20);
+  expect(unused.note.toLowerCase().split("provisional").length - 1).toBe(1);
+  // Every row can be selected: its id is a node of the scenario.
+  const ids = new Set(nodes.map((n) => n.id));
+  for (const r of [...unused.files, ...unused.symbols, ...unused.possibly]) expect(ids.has(r.id)).toBe(true);
+  expect(unused.symbols[0].name).toContain("::");
 });

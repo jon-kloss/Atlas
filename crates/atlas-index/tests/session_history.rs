@@ -178,6 +178,23 @@ fn history_and_blame_reach_the_store_and_the_graph() {
     s.shutdown();
 }
 
+/// Opening starts one history run: the catch-up's, not a second from
+/// `open` that cancels it and, if the first stored its walk already,
+/// reports itself as Incremental (#538).
+#[test]
+fn open_starts_one_history_run() {
+    need_git!();
+    let r = repo(2);
+    let (opts, log, _rx) = options(&r, true);
+    let s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    assert_eq!(s.history_runs(), 1);
+    s.wait_for_history();
+    let done = finished(&log);
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].run, HistoryRun::Full);
+    s.shutdown();
+}
+
 #[test]
 fn without_the_option_no_history_is_read() {
     need_git!();
