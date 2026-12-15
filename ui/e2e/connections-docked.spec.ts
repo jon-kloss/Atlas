@@ -114,3 +114,18 @@ test("at 1280x800 the page does not scroll after a row is activated, and the liv
   expect(m.h).toBeLessThanOrEqual(m.w);
   expect(m.sw).toBeLessThanOrEqual(m.iw);
 });
+
+for (const [w, h] of [
+  [1280, 800],
+  [1024, 640],
+] as const) {
+  test(`the overlay page does not scroll at ${w}x${h} with a file selected`, async ({ page, open }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open("links");
+    await select(page, "0000000000000001");
+    await expect(page.getByTestId("inspector-content")).toBeVisible();
+    const m = await page.evaluate(() => ({ h: document.documentElement.scrollHeight, ih: innerHeight, w: document.documentElement.scrollWidth, iw: innerWidth }));
+    expect(m.h).toBeLessThanOrEqual(m.ih);
+    expect(m.w).toBeLessThanOrEqual(m.iw);
+  });
+}

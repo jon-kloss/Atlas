@@ -91,6 +91,7 @@ test("changes together stands apart from the directions, one row per file (#506)
   const t = items[3];
   assert.ok(t.type === "together");
   assert.equal(t.files, 1);
+  assert.equal(t.times, 4);
   // The heading is shown once: there is no second group header under it (#533).
   assert.ok(!items.some((i) => i.type === "group" && i.kind === "changesWith"));
   assert.ok(!items.some((i) => i.type === "direction" && i.direction === "in"));

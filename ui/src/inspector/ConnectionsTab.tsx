@@ -88,7 +88,9 @@ function Item({ item, style, onPick }: { item: ConnectionItem; style?: React.CSS
     return (
       <div role="listitem" className="connections-direction" style={style} data-testid="connections-together">
         <h3>{together.together}</h3>
-        <span className="quiet">{t.files(formatCount(item.files), item.files)}</span>
+        <span className="quiet">
+          {t.files(formatCount(item.files), item.files)}, {together.togetherTimes(formatCount(item.times), item.times)}
+        </span>
       </div>
     );
   }

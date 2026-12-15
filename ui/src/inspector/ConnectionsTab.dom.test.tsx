@@ -155,7 +155,9 @@ test("Changes together with is shown once (#533)", async () => {
   render(<ConnectionsTab selection={sel} onOpenCode={() => {}} />);
   await screen.findByTestId("connections-row");
   expect(screen.getAllByText("Changes together with")).toHaveLength(1);
-  expect(screen.getByTestId("connections-together")).toBeTruthy();
+  const head = screen.getByTestId("connections-together").textContent ?? "";
+  expect(head).toContain("1 file, changed together 1 time");
+  expect(head).not.toContain("reference");
 });
 
 test("with no links the Possible checkbox is not shown (#533)", async () => {
