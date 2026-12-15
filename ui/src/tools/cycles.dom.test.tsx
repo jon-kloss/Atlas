@@ -54,11 +54,12 @@ afterEach(async () => {
   await act(() => api.clearHighlight());
 });
 
-test("the picker lists Cycles and Unused after Blast radius", () => {
+test("the picker lists Path between, Cycles and Unused after Blast radius", () => {
   const panel = openTool("Cycles");
   const pick = within(panel).getByRole("radiogroup", { name: "Tool" });
   expect(within(pick).getAllByRole("radio").map((r) => (r as HTMLInputElement).nextElementSibling?.textContent)).toEqual([
     "Blast radius",
+    "Path between",
     "Cycles",
     "Unused",
   ]);
