@@ -599,7 +599,21 @@ fn blame(
             return Err(cancelled());
         }
         let paths: Vec<RepoPath> = chunk.iter().map(|(p, _)| p.clone()).collect();
-        let result = atlas_git::blame_files(repo, &paths, &walked.authors, &bopts, &|_| {}, cancel)
+        // Progress inside a batch (#587): a repository of fewer files than a
+        // batch would otherwise show 0 until it ended. About a hundred
+        // events in a run at most, by count, so a large repository does not
+        // send one per file; the batch's last file is the batch event below.
+        let step = (total / 100).max(1);
+        let len = chunk.len() as u64;
+        let within = |n: u64| {
+            if n < len && (done + n) % step == 0 {
+                events(HistoryEvent::BlameProgress {
+                    done: done + n,
+                    total,
+                });
+            }
+        };
+        let result = atlas_git::blame_files(repo, &paths, &walked.authors, &bopts, &within, cancel)
             .map_err(|e| match e {
                 AtlasError::Git(m) if m == atlas_git::CANCELLED => cancelled(),
                 e => e,
