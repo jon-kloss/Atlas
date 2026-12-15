@@ -227,12 +227,14 @@ pub fn lens_infos_with(
                     }
                 }
             };
-            let height_range = HeightRange {
+            // A lens that reads the Git history has no range until the
+            // history is there: before it, the heights are the clock's (#564).
+            let height_range = (history(id) == LensHistory::None).then(|| HeightRange {
                 min: f64::from(legend.min),
                 max: f64::from(legend.max),
                 unit: legend.height_unit.to_owned(),
-            };
-            let mut info = info(id, scale, Some(height_range));
+            });
+            let mut info = info(id, scale, height_range);
             if let (atlas_api::LensId::Custom, Some(_), Some(n)) = (id, custom, custom_note) {
                 info.note = Some(n.to_owned());
             }
