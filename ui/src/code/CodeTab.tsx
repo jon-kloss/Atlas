@@ -25,7 +25,10 @@ import "./code.css";
 let widenedFrom: number | null = null;
 
 /** A file or a symbol to show; a symbol opens its file at its first line. */
-export type CodeTarget = Pick<NodeRef, "id" | "kind" | "name" | "path">;
+export type CodeTarget = Pick<NodeRef, "id" | "kind" | "name" | "path"> & {
+  /** A file opens at this line (1-based), e.g. a connection's first site (#448). */
+  line?: number;
+};
 
 interface Props {
   target: CodeTarget | null;
@@ -35,7 +38,7 @@ interface Props {
 
 /** Opens the file `target` names, or the file of the symbol it names, at its line. */
 async function resolve(target: CodeTarget): Promise<{ file: NodeRef; line: number | null } | null> {
-  if (target.kind === "file") return { file: target, line: null };
+  if (target.kind === "file") return { file: target, line: target.line ?? null };
   if (target.kind !== "symbol") return null;
   const o = await api.getOverview(target.id);
   return o.kind === "symbol" ? { file: o.file, line: o.startLine } : null;
@@ -100,7 +103,7 @@ export function CodeTab({ target, session: s = session }: Props) {
     };
   }, [s]);
 
-  const targetId = target?.id ?? null;
+  const targetId = target ? `${target.id}:${target.line ?? ""}` : null;
   useEffect(() => {
     if (!target) return;
     let live = true;

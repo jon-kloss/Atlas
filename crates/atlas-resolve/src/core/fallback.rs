@@ -165,7 +165,8 @@ pub(crate) enum NameMatch {
     Nothing,
     /// Exactly one compatible visible definition: Likely.
     Unique(SymRef),
-    /// 2 to [`CANDIDATE_CAP`] definitions: each Possible.
+    /// 2 to [`CANDIDATE_CAP`] definitions: each Possible. Fewer when some
+    /// are never targets ([`by_name`]).
     Candidates(Vec<SymRef>),
     /// More than the cap: none recorded.
     TooMany,
@@ -176,7 +177,10 @@ pub(crate) enum NameMatch {
 /// resolver ran for the file: every definition of the repository is
 /// visible. Otherwise a definition is visible when it is in this file, in
 /// a file the bindings imported or saw, or in this file's unit and `lang`
-/// says the file sees it ([`Prepared::sees`]).
+/// says the file sees it ([`Prepared::sees`]). A definition `allowed`
+/// rejects ([`super::Prepared::fallback_target`]) is never a target but
+/// still counts: with one, no other match is unique (the name alone no
+/// longer picks it), and the cap counts it.
 pub(crate) fn by_name(
     repo: &Repo,
     table: &SymbolTable,
@@ -184,6 +188,7 @@ pub(crate) fn by_name(
     r: &Reference,
     bindings: Option<&Bindings>,
     lang: Option<&dyn Prepared>,
+    allowed: impl Fn(SymRef) -> bool,
 ) -> NameMatch {
     let unit = repo.file(file).unit;
     // `self.x()` that the same-file step did not find can only be a member
@@ -210,12 +215,14 @@ pub(crate) fn by_name(
                 // Past the cap the exact number does not matter.
                 return NameMatch::TooMany;
             }
-            found.push(*d);
+            if allowed(*d) {
+                found.push(*d);
+            }
         }
     }
-    match n {
-        0 => NameMatch::Nothing,
-        1 => NameMatch::Unique(found[0]),
+    match (n, found.len()) {
+        (_, 0) => NameMatch::Nothing,
+        (1, _) => NameMatch::Unique(found[0]),
         _ => NameMatch::Candidates(found),
     }
 }
