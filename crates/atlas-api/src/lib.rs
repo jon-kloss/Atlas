@@ -67,6 +67,7 @@
 //!    the sequence number and sends it to every subscribed webview.
 //! 3. Regenerate and commit the bindings as above.
 
+pub mod export;
 pub mod file;
 pub mod frame;
 pub mod lens;
