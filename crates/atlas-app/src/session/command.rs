@@ -48,6 +48,11 @@ pub enum SessionCommand {
         node: NodeId,
         unsaved: bool,
     },
+    /// Show a file's code at a line in every webview's inspector (#528).
+    ShowCode {
+        node: NodeId,
+        line: u32,
+    },
     /// The page's answer to a held-back close (#144).
     ConfirmClose {
         discard: bool,

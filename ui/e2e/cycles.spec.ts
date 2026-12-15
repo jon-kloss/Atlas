@@ -82,3 +82,22 @@ test("Unused: provisional note, possibly unused apart, a row selects", async ({ 
     .poll(() => call<string | null>(page, "return (await api.getSnapshot()).selection?.name ?? null;"))
     .toBe("util::helper_1");
 });
+
+test("docked rail: a folder ring with nothing on the map says why none is lit (#577)", async ({ page, open }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __ATLAS_SHELL__: unknown }).__ATLAS_SHELL__ = { layout: "docked", region: "rail", reason: "forced", detail: "--layout docked", notice: false };
+  });
+  await page.setViewportSize({ width: 352, height: 752 });
+  await open("links-many");
+  const rail = page.getByRole("navigation", { name: "Tool rail" });
+  await rail.getByRole("button", { name: "Tools" }).click();
+  const panel = page.getByLabel("Tool panel");
+  await panel.getByRole("radio", { name: "Cycles" }).check();
+  await panel.getByRole("radio", { name: "Folders" }).check();
+  await panel.getByRole("button", { name: /^Ring of 3 folders, starting at crates\/core\/src\/graph/ }).click();
+  await expect(panel.getByTestId("cycle-lit")).toHaveText("0 members are lit on the map. 3 not on the map, so nothing is lit.");
+  // Esc on the rail button closes the panel.
+  await rail.getByRole("button", { name: "Tools" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Tool panel")).toHaveCount(0);
+});

@@ -107,6 +107,8 @@ test("text: rows say how many more lines match only when there are more than are
   const rows = options();
   const texts = rows.map((r) => r.textContent ?? "");
   expect(texts.some((t) => /2 more lines/.test(t))).toBe(true);
+  expect(texts.some((t) => /1 more line$/.test(t))).toBe(true);
+  expect(texts.some((t) => /1 more lines/.test(t))).toBe(false);
   expect(texts.some((t) => !/more line/.test(t))).toBe(true);
 });
 
@@ -259,4 +261,42 @@ test("Shift+Enter before the answer to the edited query arrives keeps nothing st
   key("Enter", { shiftKey: true });
   await settle(20);
   expect(set).not.toHaveBeenCalled();
+});
+
+test("Enter and a click on a text hit ask for its code at the first matching line (#528)", async () => {
+  const { api } = await openBox();
+  const show = vi.spyOn(api, "showCode");
+  await type("text:main");
+  await settle(200);
+  const first = options()[0];
+  expect(first.textContent).toMatch(/line 3/);
+  key("Enter");
+  await settle(50);
+  expect(show).toHaveBeenCalledTimes(1);
+  expect(show.mock.calls[0][1]).toBe(3);
+  const asked = atlasStore.getState().mirror?.codeRequest;
+  expect(asked?.line).toBe(3);
+  expect(asked?.seq).toBe(1);
+  // The same hit again: a new seq, so the code opens again.
+  fireEvent.focus(field());
+  await settle();
+  await type("text:main");
+  await settle(200);
+  fireEvent.click(options()[0]);
+  await settle(50);
+  expect(show).toHaveBeenCalledTimes(2);
+  expect(atlasStore.getState().mirror?.codeRequest?.seq).toBe(2);
+});
+
+test("a line the file no longer has leaves the selection and the flight alone (#528)", async () => {
+  const { api } = await openBox();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(api, "showCode").mockRejectedValue(new ApiFailure({ code: "notFound", message: "past the end" }));
+  const fly = vi.spyOn(api, "flyTo");
+  await type("text:main");
+  await settle(200);
+  key("Enter");
+  await settle(50);
+  expect(atlasStore.getState().mirror?.selection).not.toBeNull();
+  expect(fly).toHaveBeenCalledTimes(1);
 });

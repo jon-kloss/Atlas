@@ -34,7 +34,7 @@ export const pathTool = {
   loading: "Looking for paths…",
   failed: "The paths could not be found.",
   noRepository: "Open a repository to use the tools.",
-  linksOff: "Connections are not found yet. The tools answer once they are.",
+  linksOff: "Connections are not found yet. The tools will answer once the connections are found.",
   linksUpdating: "Connections are being updated after a change on disk: this answer may be out of date.",
   /** Which way the answer runs, level 3: what the chain means. */
   fromTo: (a: string, b: string): string => `${a} depends on ${b}, through each path below.`,
