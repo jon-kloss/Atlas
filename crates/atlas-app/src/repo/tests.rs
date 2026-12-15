@@ -266,6 +266,7 @@ impl Main {
                 }
                 RepoUpdate::Ready { timing, .. } => self.ready.push(timing),
                 RepoUpdate::Branch(_) => self.branch_seen = true,
+                RepoUpdate::Detached(_) => {}
                 RepoUpdate::Git(g) => self.git = Some(g),
                 RepoUpdate::City { .. } => {}
                 RepoUpdate::Live(l) => self.live.push(l),

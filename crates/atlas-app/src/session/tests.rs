@@ -666,6 +666,7 @@ fn open_and_rebuild_are_queued_for_the_shell() {
     assert!(s.set_repo(Some(atlas_api::RepoInfo {
         name: "r".into(),
         branch: None,
+        detached_at: None,
         root_label: "~/r".into(),
         levels: atlas_api::RepoInfo::all_levels(),
         git: atlas_api::GitState::None,
@@ -693,6 +694,7 @@ fn a_custom_lens_file_is_queued_and_shows_the_lens() {
         root_label: "~/r".into(),
         levels: atlas_api::RepoInfo::all_levels(),
         git: atlas_api::GitState::None,
+        detached_at: None,
     })));
     call(&mut s, &h, SessionCommand::LoadCustomLens(values.clone())).unwrap();
     assert_eq!(s.take_repo_requests(), [RepoRequest::CustomLens(values)]);
@@ -721,6 +723,7 @@ fn highlights_are_queued_and_published() {
     assert!(s.set_repo(Some(atlas_api::RepoInfo {
         name: "r".into(),
         branch: None,
+        detached_at: None,
         root_label: "~/r".into(),
         levels: atlas_api::RepoInfo::all_levels(),
         git: atlas_api::GitState::None,
