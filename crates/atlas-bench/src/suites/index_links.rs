@@ -136,9 +136,15 @@ fn parse_cache_bytes(store: &Store) -> Result<u64> {
 /// Runs the pipeline once in a fresh temporary cache folder.
 pub fn measure(repo: &Path, threads: usize) -> Result<Run> {
     let cache = tempfile::tempdir().context("cannot create a cache folder")?;
-    let path = cache.path().join("index.sqlite");
+    measure_at(repo, threads, &cache.path().join("index.sqlite"))
+}
+
+/// [`measure`] with the store at `path`. The size is read the way
+/// `atlas index --json` reads it (bug #504): after the store is closed, so no
+/// write-ahead log or shared-memory file is counted.
+pub fn measure_at(repo: &Path, threads: usize, path: &Path) -> Result<Run> {
     let mut store =
-        Store::create(&path).map_err(|e| anyhow::anyhow!("cannot create the index: {e}"))?;
+        Store::create(path).map_err(|e| anyhow::anyhow!("cannot create the index: {e}"))?;
     let cancel = AtomicBool::new(false);
 
     // Without VmHWM: sample the resident size from a thread.
@@ -186,6 +192,12 @@ pub fn measure(repo: &Path, threads: usize) -> Result<Run> {
             ((b > 0).then_some(b), "sampled ps rss every 25 ms")
         }
     };
+    let parse_cache = parse_cache_bytes(&store)?;
+    store
+        .raw_connection()
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .context("cannot checkpoint the index")?;
+    drop(store);
     Ok(Run {
         repo_name: String::new(),
         repo_head: None,
@@ -198,8 +210,8 @@ pub fn measure(repo: &Path, threads: usize) -> Result<Run> {
         index_s,
         links_s: total_s - index_s,
         total_s,
-        index_bytes: index_file_bytes(&path),
-        parse_cache_bytes: parse_cache_bytes(&store)?,
+        index_bytes: index_file_bytes(path),
+        parse_cache_bytes: parse_cache,
         peak_rss_bytes: peak,
         peak_method: method,
     })
@@ -254,6 +266,8 @@ pub fn build_report(ctx: &Context, run: &Run) -> Report {
         m("files", "count", run.files as f64, None),
         m("source_bytes", "bytes", run.source_bytes as f64, None),
         m("symbols", "count", run.symbols as f64, None),
+        // All resolved edges, symbol grain included; not the file-to-file
+        // connections the app's `open` example reports as `edges`.
         m("edges", "count", run.edges as f64, None),
         m("index_bytes", "bytes", run.index_bytes as f64, None),
         m(
@@ -287,6 +301,11 @@ pub fn build_report(ctx: &Context, run: &Run) -> Report {
         r.measurements
             .push(m("peak_rss_mb", "MB", b as f64 / 1_048_576.0, None));
     }
+    r.notes.push(
+        "`edges` counts every edge the resolve stage wrote (symbol grain); the `open` report's \
+         `edges` counts file-to-file connections in the live graph, so the two differ."
+            .into(),
+    );
     r.notes.push(
         "One cold index in an empty temporary folder: walk, parse with references, full-text \
          index, then the resolve and measure stages (the pipeline of `atlas index --links`). \
@@ -413,6 +432,32 @@ mod tests {
             Verdict::Fail
         );
         assert!((get(&r, "index_share_without_parse_cache").value - 0.151).abs() < 1e-9);
+    }
+
+    #[test]
+    fn size_is_the_closed_file_with_no_sidecars() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+        std::fs::create_dir_all(d.path().join("src")).unwrap();
+        std::fs::write(
+            d.path().join("src/lib.rs"),
+            "pub fn a() { b(); }\npub fn b() {}\n",
+        )
+        .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let path = out.path().join("index.sqlite");
+        let run = measure_at(d.path(), 1, &path).unwrap();
+        let on_disk = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(
+            run.index_bytes, on_disk,
+            "same figure as `atlas index --json`"
+        );
+        for s in ["-wal", "-shm"] {
+            let mut n = path.as_os_str().to_owned();
+            n.push(s);
+            assert!(!std::path::Path::new(&n).exists(), "{s} left behind");
+        }
+        assert!(run.parse_cache_bytes <= run.index_bytes);
     }
 
     #[test]
