@@ -477,9 +477,21 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
         case "text":
         case "topic": {
           const id = rowTarget(row)!;
+          // A text hit opens its code at the first matching line (#528): one
+          // session command, so the docked inspector's webview gets it too.
+          const at = row.type === "text" ? row.hit.lines[0] : undefined;
+          const code = row.type === "text" && at ? { file: row.hit.file, line: at.line } : null;
           if (recentKey) setRecent(rememberRecent(keyValue, recentKey, query));
           void close(false)
             .then(() => api.select(id))
+            .then(() =>
+              // A line past the end (the file changed since the search) leaves the selection and the flight alone.
+              code
+                ? api.showCode(code.file, code.line).catch((e: unknown) => {
+                    console.error("atlas: could not show the code at the hit", e);
+                  })
+                : undefined,
+            )
             .then(() => api.flyTo({ node: id }))
             .catch((e: unknown) => {
               console.error("atlas: could not fly to the search result", e);

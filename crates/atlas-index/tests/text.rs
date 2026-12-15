@@ -623,3 +623,33 @@ fn hits_carry_the_total_of_matching_lines() {
     };
     assert_eq!(counted(&s, &root, &q, "many.rs"), (vec![1, 2, 4], 5));
 }
+
+#[test]
+fn a_plain_comment_above_a_symbol_is_a_line_of_the_file() {
+    let (_t, root) = tmp_repo();
+    put(
+        &root,
+        "notes/above.rs",
+        "// quokka one\n\n// quokka two\nfn go() {}\n",
+    );
+    let s = fresh(&root, 2);
+    let q = TextQuery::new("quokka", 50);
+    assert_eq!(counted(&s, &root, &q, "above.rs"), (vec![1, 3], 2));
+    // A block comment and a pointer statement are not docs either; `///` is.
+    put(
+        &root,
+        "notes/kinds.rs",
+        "/* quokka block\n * note\n */\nfn a() {}\n*quokka = 1;\nfn b() {}\n/// quokka doc\nfn c() {}\n",
+    );
+    let s = fresh(&root, 2);
+    let h = text::search(&s, &root, &q).unwrap();
+    let file = h
+        .iter()
+        .find(|h| {
+            let n = s.node(h.node).unwrap().unwrap();
+            !n.file.is_some_and(|f| f != n.id)
+                && String::from_utf8_lossy(n.path.as_bytes()).ends_with("kinds.rs")
+        })
+        .expect("file hit");
+    assert_eq!(file.lines, vec![1, 5]);
+}

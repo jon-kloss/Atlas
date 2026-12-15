@@ -1,3 +1,4 @@
+mod both;
 mod cmd;
 
 fn main() {
