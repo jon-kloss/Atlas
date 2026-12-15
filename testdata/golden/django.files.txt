@@ -1258,7 +1258,7 @@ db0fbac2 django/contrib/admin/migrations/0001_initial.py
 61d5a736 django/contrib/admin/migrations/0003_logentry_add_action_flag_choices.py
 e242ba47 django/contrib/admin/migrations/__init__.py
 30711937 django/contrib/admin/models.py
-736e1787 django/contrib/admin/options.py
+193d2633 django/contrib/admin/options.py
 86ad1c18 django/contrib/admin/sites.py
 7f889240 django/contrib/admin/static
 af532f30 django/contrib/admin/static/admin
@@ -2240,7 +2240,7 @@ b040ac6e django/contrib/auth/templatetags/__init__.py
 e4fcc399 django/contrib/auth/views.py
 5d7c3ee1 django/contrib/contenttypes
 c53faf05 django/contrib/contenttypes/__init__.py
-63e80729 django/contrib/contenttypes/admin.py
+02b86332 django/contrib/contenttypes/admin.py
 90c0da72 django/contrib/contenttypes/apps.py
 518795ec django/contrib/contenttypes/checks.py
 0f94189f django/contrib/contenttypes/fields.py
@@ -5771,7 +5771,7 @@ b7a149ff django/db/migrations/operations/base.py
 3dfd567a django/db/migrations/operations/special.py
 fe0fec43 django/db/migrations/optimizer.py
 b190ad24 django/db/migrations/questioner.py
-33d152d9 django/db/migrations/recorder.py
+67cb85ff django/db/migrations/recorder.py
 b4207846 django/db/migrations/serializer.py
 9a8ae0e8 django/db/migrations/state.py
 b4cf752a django/db/migrations/utils.py
@@ -6077,7 +6077,7 @@ aafbb429 django/utils/termcolors.py
 f385a55c django/utils/timesince.py
 f1fd6023 django/utils/timezone.py
 80c8b7da django/utils/translation
-807a7701 django/utils/translation/__init__.py
+075c2aea django/utils/translation/__init__.py
 fb15aade django/utils/translation/reloader.py
 3fa5ed27 django/utils/translation/template.py
 b6272874 django/utils/translation/trans_null.py
@@ -6943,7 +6943,7 @@ f83e554e scripts/check_migrations.py
 380c1a6f scripts/manage_translations.py
 8af1a9b4 scripts/pr_quality
 fd0cc5d0 scripts/pr_quality/__init__.py
-00b3e0a5 scripts/pr_quality/check_pr.py
+3b5aea97 scripts/pr_quality/check_pr.py
 cc74d696 scripts/pr_quality/errors.py
 a3614bed scripts/pr_quality/tests
 2bed873f scripts/pr_quality/tests/__init__.py
