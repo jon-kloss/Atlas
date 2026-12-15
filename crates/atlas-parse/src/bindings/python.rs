@@ -13,9 +13,13 @@
 //!   scoped to the function; `-> Self` (and `"Self"`) is the enclosing
 //!   class.
 //! - Fields, scoped to the method or class that holds them (the resolver
-//!   finds the class): in `__init__`, `self.a = Foo(...)`, `self.a: Foo`,
-//!   and `self.a = a` where `a` is an annotated parameter of `__init__`;
-//!   in a class body, `a: Foo` and `a = Foo(...)`.
+//!   finds the class): in any method of the class that is not a
+//!   `@staticmethod` (`__init__`, `setUp`, `setUpClass`, a lazy getter),
+//!   `self.a = Foo(...)`, `self.a: Foo`, and `self.a = a` where `a` is an
+//!   annotated parameter of that method, with the method's first parameter
+//!   for `self`; in a class body, `a: Foo` and `a = Foo(...)`. Every other
+//!   `self.a = ...` in a method is recorded untyped, so that two
+//!   assignments that disagree make the field unknown.
 //! - Annotations: `Optional[T]`, `T | None`, `Union[T, None]` and
 //!   `"T"` (a string holding a dotted name) are `T`; any other subscript
 //!   or generic is its head (`Foo[int]` is `Foo`, `list[Foo]` is `list`).
@@ -229,10 +233,7 @@ fn function(f: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding>)
     let class_ty: Option<Ty> = class
         .and_then(|c| c.child_by_field_name("name"))
         .map(|n| (String::new(), text(n, src)));
-    let decos = decorators(f, up, src);
-    let is_static = decos
-        .iter()
-        .any(|d| d == "staticmethod" || d.ends_with(".staticmethod"));
+    let is_static = is_static(f, up, src);
     if let Some(ps) = f.child_by_field_name("parameters") {
         let mut c = ps.walk();
         let mut first = true;
@@ -349,11 +350,12 @@ fn assignment(a: Node<'_>, up: &[Node<'_>], src: &[u8], out: &mut Vec<RawBinding
             }
         },
         "attribute" => {
-            // `self.a = ...` in `__init__`.
+            // `self.a = ...` (or `cls.a = ...`) in a method of the class,
+            // not a static one (issue #502: `setUp`, `setUpClass`, lazy
+            // fields, not only `__init__`).
             let Place::Function(f) = place else { return };
-            if !is_init(f, src)
-                || class_of(&up[..up.iter().rposition(|p| *p == f).unwrap_or(0)]).is_none()
-            {
+            let above = &up[..up.iter().rposition(|p| *p == f).unwrap_or(0)];
+            if class_of(above).is_none() || is_static(f, above, src) {
                 return;
             }
             let (Some(obj), Some(attr)) = (
@@ -395,9 +397,11 @@ fn mark_top(out: &mut [RawBinding]) {
     }
 }
 
-fn is_init(f: Node<'_>, src: &[u8]) -> bool {
-    f.child_by_field_name("name")
-        .is_some_and(|n| &src[n.byte_range()] == b"__init__")
+/// Whether function `f`, whose ancestors are `up`, is a `@staticmethod`.
+fn is_static(f: Node<'_>, up: &[Node<'_>], src: &[u8]) -> bool {
+    decorators(f, up, src)
+        .iter()
+        .any(|d| d == "staticmethod" || d.ends_with(".staticmethod"))
 }
 
 /// The name of the first parameter of `f`.

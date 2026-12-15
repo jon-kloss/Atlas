@@ -788,6 +788,51 @@ class S:
     assert_eq!(lines.len(), 2, "{e:#?}");
 }
 
+/// Issue #502: a field typed in `setUp`, `setUpTestData` (through `cls`)
+/// or any other method gives calls through it a target, also from a
+/// subclass; two methods that disagree, or an untyped assignment in
+/// another method, leave it unknown.
+#[test]
+fn fields_set_in_set_up_and_other_methods() {
+    let src = "\
+from m import A, B
+
+
+class Base:
+    def setUp(self):
+        self.a = A()
+        self.two = A()
+        self.reset = A()
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.b = B()
+
+    def other(self):
+        self.two = B()
+
+    def close(self):
+        self.reset = None
+
+
+class T(Base):
+    def test(self):
+        self.a.get()
+        self.b.get()
+        self.two.get()
+        self.reset.get()
+";
+    let e = edges_of(&[("m.py", TWO_GETS), ("t.py", src)]);
+    assert!(resolved(&e, "t.py#T.test", "m.py#A.get"), "{e:#?}");
+    assert!(resolved(&e, "t.py#T.test", "m.py#B.get"), "{e:#?}");
+    // `self.two` and `self.reset` are unknown: no more Resolved edges.
+    let lines: Vec<&String> = e
+        .iter()
+        .filter(|l| l.starts_with("Calls Resolved t.py#T.test"))
+        .collect();
+    assert_eq!(lines.len(), 2, "{e:#?}");
+}
+
 #[test]
 fn chains_through_return_annotations_and_constructors() {
     let src = "\
