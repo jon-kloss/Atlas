@@ -112,6 +112,9 @@ type Events = Arc<dyn Fn(IndexEvent) + Send + Sync>;
 /// or writes its next batch: saves in a row are not held up by it.
 const TEXT_QUIET: Duration = Duration::from_millis(100);
 
+/// The longest the fill waits for a quiet moment before a batch.
+const TEXT_QUIET_MAX: Duration = Duration::from_secs(2);
+
 struct Inner {
     /// Holds the writer lock and the store.
     session: Session,
@@ -171,6 +174,22 @@ struct Shared {
     text_thread: Mutex<Option<JoinHandle<()>>>,
     text_error: Mutex<Option<String>>,
     text_fail_after: Option<u64>,
+}
+
+/// One background measure counted in [`Shared::measuring`] while it lives.
+struct MeasureCount(Arc<Shared>);
+
+impl MeasureCount {
+    fn new(shared: &Arc<Shared>) -> Self {
+        shared.measuring.fetch_add(1, Ordering::SeqCst);
+        MeasureCount(Arc::clone(shared))
+    }
+}
+
+impl Drop for MeasureCount {
+    fn drop(&mut self) {
+        self.0.measuring.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// How long each part of [`IndexSession::shutdown`] took (#270).
@@ -384,12 +403,14 @@ impl IndexSession {
         let done: Arc<Mutex<Option<Done>>> = Arc::new(Mutex::new(Some(Box::new(done))));
         let shared = Arc::clone(&self.shared);
         let to_call = Arc::clone(&done);
+        // Counted before the thread starts, so a text fill already running
+        // gives way at once; uncounted when the thread ends, even by a panic.
+        let counted = MeasureCount::new(&self.shared);
         let spawned = std::thread::Builder::new()
             .name("atlas-measure".into())
             .spawn(move || {
-                shared.measuring.fetch_add(1, Ordering::SeqCst);
                 let r = shared.measure();
-                shared.measuring.fetch_sub(1, Ordering::SeqCst);
+                drop(counted);
                 if let Some(f) = lock(&to_call).take() {
                     f(r);
                 }
@@ -767,7 +788,9 @@ impl Shared {
         match due {
             Ok(true) => {}
             Ok(false) => return,
-            Err(e) => return (this.events)(IndexEvent::Failed(e)),
+            // Not an index failure: the fill is tried again at the next
+            // trigger.
+            Err(e) => return *lock(&this.text_error) = Some(e.to_string()),
         }
         let shared = Arc::clone(this);
         let spawned = std::thread::Builder::new()
@@ -793,10 +816,14 @@ impl Shared {
     /// Wait while saves wait for the store or came less than
     /// [`TEXT_QUIET`] ago, the link pass has work or a measure runs: the
     /// fill comes after all of them (story #436).
+    /// The quiet time is waited for at most [`TEXT_QUIET_MAX`] in a row,
+    /// so files rewritten without pause do not hold the fill off for good.
     fn give_way(&self) {
+        let since = Instant::now();
         while !self.cancel.load(Ordering::Relaxed) {
             let busy = self.updates_waiting.load(Ordering::SeqCst) > 0
-                || lock(&self.last_update).elapsed() < TEXT_QUIET
+                || (lock(&self.last_update).elapsed() < TEXT_QUIET
+                    && since.elapsed() < TEXT_QUIET_MAX)
                 || self.measuring.load(Ordering::SeqCst) > 0
                 || lock(&self.inner).link_worker;
             if !busy {
@@ -813,7 +840,8 @@ impl Shared {
     /// session fills it again.
     fn fill_text(&self) -> Result<Option<crate::text::FillStats>> {
         let started = Instant::now();
-        let files = {
+        self.give_way();
+        let (files, max_parse) = {
             let mut inner = self.lock_inner();
             let inner = &mut *inner;
             let store = inner
@@ -823,13 +851,13 @@ impl Shared {
             let files = crate::text::fill_files(store)?;
             store.write(crate::text::fill_begin)?;
             inner.updater.set_text_fill(true, store)?;
-            files
+            (files, inner.updater.max_parse())
         };
         let fill = crate::text::Fill::new(
             files,
             (self.threads / 2).max(1),
             self.parse_cache,
-            &self.root,
+            max_parse,
         )?;
         let reader = Store::open_read_only(&self.index_file)?;
         let mut stats = crate::text::FillStats {
@@ -837,6 +865,8 @@ impl Shared {
             ..Default::default()
         };
         let mut locks = Vec::new();
+        // Files not readable as stored: read again at the end.
+        let mut skipped = Vec::new();
         // Run `f` on the store once waiting saves have gone first. Returns
         // how long it held the store, ms; `None` when cancelled.
         let held = |f: &mut dyn FnMut(&mut Inner) -> Result<()>| -> Result<Option<f64>> {
@@ -858,7 +888,8 @@ impl Shared {
             if self.text_fail_after == Some(stats.batches) {
                 return Err(AtlasError::Store("database or disk is full".into()));
             }
-            let done = fill.read(&reader, &self.root, ids)?;
+            let (done, skip) = fill.read(&reader, &self.root, ids)?;
+            skipped.extend(skip);
             let mut rows = 0;
             let Some(ms) = held(&mut |inner| {
                 rows = crate::text::fill_write(inner.store()?, &done)?;
@@ -870,6 +901,32 @@ impl Shared {
             locks.push(ms);
             stats.rows += rows;
             stats.batches += 1;
+        }
+        // Files changed on disk while the fill read them: the update that
+        // follows wrote their words, or they are read again now. Any still
+        // missing leave the table incomplete (no watcher, or a missed
+        // event); the next session fills it again.
+        if !skipped.is_empty() {
+            let ids: Vec<atlas_core::NodeId> = skipped.iter().map(|s| s.file).collect();
+            self.give_way();
+            let (done, again) = fill.read(&reader, &self.root, &ids)?;
+            let mut missing = Vec::new();
+            let Some(ms) = held(&mut |inner| {
+                let store = inner.store()?;
+                stats.rows += crate::text::fill_write(store, &done)?;
+                missing = crate::text::still_missing(store, &again)?;
+                Ok(())
+            })?
+            else {
+                return Ok(None);
+            };
+            locks.push(ms);
+            if !missing.is_empty() {
+                return Err(AtlasError::Invalid(format!(
+                    "{} files differ on disk from the index; their words wait for the next session",
+                    missing.len()
+                )));
+            }
         }
         drop(reader);
         let mut merge_ms = 0.0;

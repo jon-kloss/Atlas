@@ -405,12 +405,35 @@ pub struct FillStats {
     pub ms: f64,
 }
 
+/// A file a fill could not read as stored, and the content it was stored
+/// with.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Skipped {
+    pub file: NodeId,
+    pub hash: [u8; 32],
+}
+
+/// The skipped files still stored with the content they were skipped with:
+/// no update has written their words since. Call with the store held.
+pub(crate) fn still_missing(store: &Store, skipped: &[Skipped]) -> Result<Vec<Skipped>> {
+    let mut out = Vec::new();
+    for s in skipped {
+        if store.node(s.file)?.and_then(|n| n.content_hash) == Some(s.hash) {
+            out.push(*s);
+        }
+    }
+    Ok(out)
+}
+
 /// The words of one file, read for a background fill.
 pub(crate) struct FillFile {
     pub file: NodeId,
     /// The content the words came from: written only while the stored row
     /// still has it.
     pub hash: [u8; 32],
+    /// The file's stored symbols when the words were read, sorted: an edit
+    /// and its undo give the content back with new symbol ids.
+    pub symbols: Vec<NodeId>,
     pub rows: Vec<(NodeId, String, String, String)>,
 }
 
@@ -449,7 +472,7 @@ impl Fill {
         files: Vec<NodeId>,
         threads: usize,
         parse_cache: bool,
-        root: &Path,
+        max_parse: u64,
     ) -> Result<Fill> {
         let queries = atlas_parse::Queries::new().map_err(atlas_core::AtlasError::Parse)?;
         let pool = rayon::ThreadPoolBuilder::new()
@@ -462,21 +485,22 @@ impl Fill {
             files,
             queries,
             pool,
-            max_parse: atlas_walk::WalkOptions::new(root).max_parse_bytes,
+            max_parse,
             parse_cache,
         })
     }
 
     /// The words of `ids` as the store `reader` and the files under `root`
-    /// are now. A file gone from the store, changed on disk since it was
-    /// stored, or too large is left out: the update that follows a change
-    /// writes its words.
+    /// are now. A file gone from the store is left out. A file that cannot
+    /// be read as stored (changed on disk since, unreadable, too large) is
+    /// returned apart, with its stored hash: the update that follows a
+    /// change writes its words, and [`Fill`]'s caller checks at the end.
     pub(crate) fn read(
         &self,
         reader: &Store,
         root: &Path,
         ids: &[NodeId],
-    ) -> Result<Vec<FillFile>> {
+    ) -> Result<(Vec<FillFile>, Vec<Skipped>)> {
         let mut todo = Vec::with_capacity(ids.len());
         for &id in ids {
             let Some(row) = reader.node(id)? else {
@@ -498,14 +522,17 @@ impl Fill {
         }
         let (root, max_parse, queries) = (root, self.max_parse, &self.queries);
         use rayon::prelude::*;
-        Ok(self.pool.install(|| {
+        let all: Vec<std::result::Result<FillFile, Skipped>> = self.pool.install(|| {
             todo.into_par_iter()
                 .map_init(
                     || atlas_parse::ThreadCtx::new(queries),
                     |ctx, (row, hash, mut symbols, cached)| {
-                        let bytes = read_capped(&row.path.to_os(root), max_parse)?;
+                        let skipped = Skipped { file: row.id, hash };
+                        let Some(bytes) = read_capped(&row.path.to_os(root), max_parse) else {
+                            return Err(skipped);
+                        };
                         if *blake3::hash(&bytes).as_bytes() != hash {
-                            return None;
+                            return Err(skipped);
                         }
                         let fp = match cached {
                             Some(mut fp) => {
@@ -519,16 +546,28 @@ impl Fill {
                                 atlas_parse::extract_file(ctx, row.lang, &bytes)
                             }
                         };
-                        Some(FillFile {
+                        let rows = rows_of(row.id, &fp, &mut symbols);
+                        let mut ids: Vec<NodeId> = symbols.iter().map(|s| s.id).collect();
+                        ids.sort_unstable();
+                        Ok(FillFile {
                             file: row.id,
                             hash,
-                            rows: rows_of(row.id, &fp, &mut symbols),
+                            symbols: ids,
+                            rows,
                         })
                     },
                 )
-                .flatten()
                 .collect()
-        }))
+        });
+        let mut done = Vec::with_capacity(all.len());
+        let mut skipped = Vec::new();
+        for r in all {
+            match r {
+                Ok(f) => done.push(f),
+                Err(s) => skipped.push(s),
+            }
+        }
+        Ok((done, skipped))
     }
 
     /// The cached parse of `hash`, written with or without references.
@@ -596,7 +635,12 @@ fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
 pub(crate) fn fill_write(store: &mut Store, done: &[FillFile]) -> Result<u64> {
     let mut keep = Vec::with_capacity(done.len());
     for f in done {
-        if store.node(f.file)?.and_then(|n| n.content_hash) == Some(f.hash) {
+        if store.node(f.file)?.and_then(|n| n.content_hash) != Some(f.hash) {
+            continue;
+        }
+        let mut now: Vec<NodeId> = store.symbols_of(f.file)?.iter().map(|s| s.id).collect();
+        now.sort_unstable();
+        if now == f.symbols {
             keep.push(f);
         }
     }

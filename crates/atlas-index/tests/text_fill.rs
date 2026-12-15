@@ -361,6 +361,75 @@ fn link_work_during_the_fill_goes_first_and_the_table_ends_equal() {
     s.shutdown();
 }
 
+#[test]
+fn the_fill_uses_the_configured_parse_limit() {
+    let (tmp, root) = repo(3);
+    // Above the default 2 MiB limit; the config raises it.
+    put(
+        &root,
+        ".atlas/atlas.toml",
+        "[index]\nmax_parse_bytes = 4194304\n",
+    );
+    let big = " ".repeat(2_200_000) + "\npub fn giant_marker_word() {}\n";
+    put(&root, "core/src/big.rs", &big);
+    let cache = tmp.path().join("cache");
+    cold_without_text(&root, &cache, false);
+    let s = open(&root, &cache, true, false);
+    s.wait_for_text();
+    assert_eq!(flag(&s).as_deref(), Some("1"), "{:?}", s.text_fill_error());
+    let found = s
+        .with_store(|st| {
+            text::search(st, &root, &TextQuery::new("giant_marker_word", 5))
+                .unwrap()
+                .len()
+        })
+        .unwrap();
+    assert_eq!(found, 1);
+    s.shutdown();
+}
+
+#[test]
+fn a_file_changed_on_disk_with_no_update_leaves_the_table_incomplete() {
+    let (tmp, root) = repo(5);
+    let cache = tmp.path().join("cache");
+    cold_without_text(&root, &cache, false);
+    let opts = SessionOptions {
+        threads: 2,
+        cache_root: Some(cache.clone()),
+        watch: false,
+        text: false,
+        ..SessionOptions::new(&root)
+    };
+    // No watcher: a file changed on disk after the open gets no update.
+    // The fill waits for a quiet moment after the open's catch-up, then for
+    // the store, held here while the file changes.
+    let s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    s.shutdown();
+    let opts = SessionOptions { text: true, ..opts };
+    let s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
+    // The fill waits for the store, held here while the file changes.
+    s.with_store(|_| {
+        put(
+            &root,
+            "pkg/m2/mod2.py",
+            &module(2).replace("spare2", "drifted words"),
+        );
+    })
+    .unwrap();
+    s.wait_for_text();
+    // Almost always the fill reads the file after the change, sees the
+    // drift and stops short of complete; on a very slow machine it may have
+    // listed and read it before, and then it is complete.
+    match flag(&s).as_deref() {
+        Some("1") => assert!(s.text_fill_error().is_none()),
+        _ => {
+            let e = s.text_fill_error().expect("an error");
+            assert!(e.contains("differ on disk"), "{e}");
+        }
+    }
+    s.shutdown();
+}
+
 fn copy_tree(from: &Path, to: &Path) {
     for e in std::fs::read_dir(from).unwrap() {
         let e = e.unwrap();

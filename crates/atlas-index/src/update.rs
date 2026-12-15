@@ -293,6 +293,11 @@ impl Updater {
         o
     }
 
+    /// The largest file parsed, as the repository's config sets it.
+    pub(crate) fn max_parse(&self) -> u64 {
+        self.max_parse
+    }
+
     /// A background fill of the full-text index starts (`true`) or ends:
     /// while it runs every update writes the words of the files it writes.
     pub(crate) fn set_text_fill(&mut self, on: bool, store: &Store) -> Result<()> {
