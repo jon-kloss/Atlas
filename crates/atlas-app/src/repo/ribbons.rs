@@ -34,7 +34,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Instant;
 
 use atlas_graph::Graph;
-use atlas_scene::from_graph::OwnedSceneInput;
+use atlas_scene::from_graph::{OwnedSceneInput, hubs_of};
 use atlas_scene::ribbons::graph::{edges_of, table_from_graph};
 use atlas_scene::ribbons::{Grain, Ribbon, RibbonSet, RibbonTable, ViewParams};
 
@@ -127,7 +127,7 @@ impl Highways {
         let mut timing = StepTiming::default();
         if let Some((graph, input)) = source {
             let t = Instant::now();
-            let table = table_from_graph(&graph, &input, &[]);
+            let table = table_from_graph(&graph, &input, &hubs_of(&graph, &input));
             timing.table_ms = Some(ms(t));
             self.basis = Some((graph, input, table));
             self.views = [None, None];
@@ -162,10 +162,18 @@ impl Highways {
         }
         if changed > 0 {
             let city = &input.source.city;
-            if table.apply(city, &before, &after).is_err() {
+            // The hub set may have changed with the measures: the table
+            // holds it, so a different set means a fresh table.
+            let mut hubs: Vec<u32> = hubs_of(&graph, input)
+                .iter()
+                .filter_map(|&h| input.building_of(h))
+                .collect();
+            hubs.sort_unstable();
+            hubs.dedup();
+            if table.apply(city, &before, &after).is_err() || hubs != table.hubs() {
                 // Never expected: the table holds what `old` holds. A fresh
                 // build is always right.
-                *table = table_from_graph(&graph, input, &[]);
+                *table = table_from_graph(&graph, input, &hubs_of(&graph, input));
             }
             self.views = [None, None];
         }
@@ -193,6 +201,8 @@ impl Highways {
                             &input.source.city,
                             &ViewParams {
                                 grain: g,
+                                // Hub edges show on a click, as a focus (SDD 6.3).
+                                leave_out_hubs: true,
                                 ..ViewParams::default()
                             },
                         );
@@ -225,6 +235,11 @@ impl Highways {
             ribbons: want,
             grain,
         })
+    }
+
+    /// How many highways the main thread holds.
+    fn sent_len(&self) -> usize {
+        self.sent.as_ref().map_or(0, |s| s.len())
     }
 
     /// The table's rows and totals, for tests.
@@ -294,18 +309,26 @@ fn sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 /// stopped, or the driver gone), after the step in progress.
 pub fn run(rx: &Receiver<RibbonMsg>, out: &Sender<RepoUpdate>, wake: &Waker) {
     let mut h = Highways::default();
+    // Table time of a step that built no view yet (the grain not set), kept
+    // for the first line.
+    let mut table_ms = None;
     while let Ok(first) = rx.recv() {
         let Ok(mut msgs) = waiting(rx) else {
             return;
         };
         msgs.insert(0, first);
-        let Some((shown, timing, _)) = h.step(msgs, &mut || waiting(rx)) else {
+        let Some((shown, mut timing, _)) = h.step(msgs, &mut || waiting(rx)) else {
             return;
         };
+        timing.table_ms = timing.table_ms.or(table_ms.take());
+        if timing.view_ms.is_some() || (shown.is_some() && timing.table_ms.is_some()) {
+            let held = h.sent_len();
+            let grain = if held > 0 { h.grain } else { None };
+            eprintln!("{}", line(grain, held, &timing));
+        } else {
+            table_ms = timing.table_ms;
+        }
         if let Some(shown) = shown {
-            if timing.table_ms.is_some() || timing.view_ms.is_some() {
-                eprintln!("{}", line(&shown, &timing));
-            }
             if out.send(RepoUpdate::Ribbons(shown)).is_err() {
                 return;
             }
@@ -314,17 +337,17 @@ pub fn run(rx: &Receiver<RibbonMsg>, out: &Sender<RepoUpdate>, wake: &Waker) {
     }
 }
 
-/// The timing line of a step that built something.
-fn line(shown: &RibbonsShown, t: &StepTiming) -> String {
-    let grain = match shown.grain {
+/// The timing line of a step that built something. A repository with no
+/// highways prints it too, with `ribbons=0`.
+fn line(grain: Option<Grain>, ribbons: usize, t: &StepTiming) -> String {
+    let grain = match grain {
         Some(Grain::District) => "district",
         Some(Grain::Module) => "module",
         None => "none",
     };
     let opt = |v: Option<f64>| v.map_or_else(|| "-".to_owned(), |v| format!("{v:.1}"));
     format!(
-        "atlas highways: grain={grain} ribbons={} table_ms={} patch_ms={} view_ms={}",
-        shown.ribbons.len(),
+        "atlas highways: grain={grain} ribbons={ribbons} table_ms={} patch_ms={} view_ms={}",
         opt(t.table_ms),
         opt(t.patched.map(|p| p.1)),
         opt(t.view_ms),
@@ -477,6 +500,71 @@ mod tests {
         // Nothing changed: nothing sent.
         let mut t = h.take(vec![RibbonMsg::Grain(Some(Grain::District))]);
         assert!(h.output(&mut t).is_none());
+    }
+
+    #[test]
+    fn the_line_prints_for_zero_ribbons_with_the_table_time() {
+        let t = StepTiming {
+            table_ms: Some(1.5),
+            patched: None,
+            view_ms: Some(0.2),
+        };
+        assert_eq!(
+            line(None, 0, &t),
+            "atlas highways: grain=none ribbons=0 table_ms=1.5 patch_ms=- view_ms=0.2"
+        );
+    }
+
+    #[test]
+    fn history_landing_changes_no_highway() {
+        let (graph, input) = city(3_000);
+        let mut h = Highways::default();
+        h.take(vec![
+            RibbonMsg::Source {
+                graph: graph.clone(),
+                input: input.clone(),
+            },
+            RibbonMsg::Grain(Some(Grain::District)),
+        ]);
+        let before = h.output(&mut StepTiming::default()).unwrap();
+        assert!(!before.ribbons.is_empty(), "the fixture must have highways");
+        let table = h.table().cloned();
+        // History lands: changes-with edges between far files.
+        let mut files = Vec::new();
+        for k in 0..30 {
+            let n = input.graph_ix.len();
+            let (a, b) = (
+                graph.id(input.graph_ix[k * 5 % n]),
+                graph.id(input.graph_ix[(k * 5 + n / 2) % n]),
+            );
+            let ix = graph.ix(a).unwrap();
+            let mut list: Vec<FileEdge> = graph
+                .out
+                .row(ix)
+                .map(|i| FileEdge {
+                    dst: graph.id(graph.out.target[i]),
+                    kind: graph.out.kind[i],
+                    confidence: graph.out.confidence[i],
+                    count: graph.out.count[i],
+                })
+                .collect();
+            if a != b && !list.iter().any(|e| e.dst == b) && !files.iter().any(|(s, _)| *s == a) {
+                list.push(FileEdge {
+                    dst: b,
+                    kind: EdgeKind::ChangesWith,
+                    confidence: Confidence::Exact,
+                    count: 7,
+                });
+                files.push((a, list));
+            }
+        }
+        assert!(files.len() > 10);
+        let mut next = (*graph).clone();
+        next.apply_edges(&EdgeDelta { files }).unwrap();
+        let mut t = h.take(vec![RibbonMsg::Edges(Arc::new(next))]);
+        assert!(t.patched.is_some(), "the rows did change");
+        assert!(h.output(&mut t).is_none(), "no highway changed");
+        assert_eq!(h.table().cloned(), table);
     }
 
     #[test]

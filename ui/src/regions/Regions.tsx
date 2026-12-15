@@ -3,7 +3,7 @@
 // its children; later stories fill them. Search arrived with #466; Ask
 // belongs to M4 (an absent region, not an empty box).
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { IdentityContent } from "./identity/IdentityContent";
 import "./identity/identity.css";
 
@@ -53,19 +53,27 @@ export function IdentityBar({ children }: Slot) {
  * tool's panel, drawn beside it (#135).
  */
 export function ToolRail({ children, panel, onEscape }: Slot & { panel?: ReactNode; onEscape?: () => void }) {
+  const closeOnEscape = (e: KeyboardEvent) => {
+    // Esc with the focus inside the panel, or on the rail beside an open
+    // panel, closes it (#549, #577), unless something nearer took the key.
+    if (e.key !== "Escape" || e.defaultPrevented || !onEscape) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onEscape();
+  };
   return (
     <>
-      <nav className="region region-rail" data-region="rail" data-panel aria-label="Tool rail">
+      <nav className="region region-rail" data-region="rail" data-panel aria-label="Tool rail" onKeyDown={panel != null ? closeOnEscape : undefined}>
         {children}
       </nav>
       {panel != null && (
-        <ToolPanel onEscape={onEscape}>{panel}</ToolPanel>
+        <ToolPanel onKeyDown={closeOnEscape}>{panel}</ToolPanel>
       )}
     </>
   );
 }
 
-function ToolPanel({ children, onEscape }: Slot & { onEscape?: () => void }) {
+function ToolPanel({ children, onKeyDown }: Slot & { onKeyDown: (e: KeyboardEvent) => void }) {
   const ref = useScrollCue<HTMLElement>();
   return (
     <section
@@ -74,14 +82,7 @@ function ToolPanel({ children, onEscape }: Slot & { onEscape?: () => void }) {
       data-region="tool-panel"
       data-panel
       aria-label="Tool panel"
-      onKeyDown={(e) => {
-        // Esc with the focus inside the panel closes it (#549), unless
-        // something nearer (a field's own Esc) already took the key.
-        if (e.key !== "Escape" || e.defaultPrevented || !onEscape) return;
-        e.preventDefault();
-        e.stopPropagation();
-        onEscape();
-      }}
+      onKeyDown={onKeyDown}
     >
       {children}
     </section>
