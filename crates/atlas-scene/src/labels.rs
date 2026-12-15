@@ -459,6 +459,9 @@ pub struct LabelStats {
 
 /// The mark on a hub (SDD 6.3 gives a badge, not its look: #557 default, a
 /// short text mark in the label layer).
+/// Hubs marked in one frame, the nearest to the screen centre.
+pub const MAX_HUB_LABELS: usize = 10;
+
 pub const HUB_TEXT: &str = "hub";
 
 const NONE: u32 = u32::MAX;
@@ -634,6 +637,7 @@ pub struct Labeler {
     out: Vec<PlacedLabel>,
     cands: Vec<Cand>,
     seen: Vec<Seen>,
+    landmark_files: Vec<u32>,
     plates: Vec<u32>,
     floors: Vec<Floor>,
     grid: Grid,
@@ -1018,6 +1022,8 @@ impl Labeler {
             }
         }
         // Landmarks and hubs at every level, from where their plots are.
+        self.landmark_files.clear();
+        let mut hubs: Vec<Cand> = Vec::new();
         for s in scene.spots.iter() {
             let top = [s.centre[0], s.centre[1], f64::from(s.height)];
             let Some(sc) = screen.on_screen(top) else {
@@ -1032,7 +1038,7 @@ impl Labeler {
                 if s.flags & flag.0 == 0 {
                     continue;
                 }
-                self.cands.push(Cand {
+                let cand = Cand {
                     key: LabelKey { kind, id, floor: 0 },
                     target: LabelTarget {
                         kind,
@@ -1045,9 +1051,22 @@ impl Labeler {
                     tier: 0,
                     kept: NONE,
                     shown: false,
-                });
+                };
+                if kind == LabelKind::Landmark {
+                    self.landmark_files.push(s.file);
+                    self.cands.push(cand);
+                } else {
+                    hubs.push(cand);
+                }
             }
         }
+        // A city can have hundreds of hubs: the nearest few are marked, so
+        // they cannot crowd the names out of the 60.
+        if hubs.len() > MAX_HUB_LABELS {
+            hubs.select_nth_unstable_by(MAX_HUB_LABELS - 1, |a, b| a.dist2.total_cmp(&b.dist2));
+            hubs.truncate(MAX_HUB_LABELS);
+        }
+        self.cands.append(&mut hubs);
         if level < ZoomLevel::Files {
             return;
         }
@@ -1136,7 +1155,8 @@ impl Labeler {
             for b in &self.seen {
                 let id = source.id(LabelKind::File, b.file);
                 // A landmark already has its name above.
-                if b.flags & BuildingFlags::LANDMARK.0 != 0 {
+                if b.flags & BuildingFlags::LANDMARK.0 != 0 && self.landmark_files.contains(&b.file)
+                {
                     push_badge(&mut self.cands, b, id);
                     continue;
                 }

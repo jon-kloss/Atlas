@@ -162,7 +162,15 @@ impl Highways {
         }
         if changed > 0 {
             let city = &input.source.city;
-            if table.apply(city, &before, &after).is_err() {
+            // The hub set may have changed with the measures: the table
+            // holds it, so a different set means a fresh table.
+            let mut hubs: Vec<u32> = hubs_of(&graph, input)
+                .iter()
+                .filter_map(|&h| input.building_of(h))
+                .collect();
+            hubs.sort_unstable();
+            hubs.dedup();
+            if table.apply(city, &before, &after).is_err() || hubs != table.hubs() {
                 // Never expected: the table holds what `old` holds. A fresh
                 // build is always right.
                 *table = table_from_graph(&graph, input, &hubs_of(&graph, input));
