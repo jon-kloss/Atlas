@@ -5,6 +5,7 @@ import type { Strength, TopicHit } from "../api/bindings";
 import { search as base } from "../strings";
 import { searchResults as text } from "../strings/search-results";
 import { STRENGTHS } from "./kept";
+import { ChipCheck } from "./TextHits";
 
 /** Reasons shown under a row; the rest are "N more reasons". */
 export const REASONS_SHOWN = 2;
@@ -19,6 +20,14 @@ export function TopicRow({ hit }: { hit: TopicHit }): ReactNode {
         {hit.reasons.slice(0, REASONS_SHOWN).map((r, i) => (
           <span key={i} className="search-line">
             <span>{r.text}</span>
+            {r.count > 1 && (
+              <>
+                {" "}
+                <span className="quiet" aria-label={text.placesLabel(r.count)}>
+                  {text.places(r.count)}
+                </span>
+              </>
+            )}
             {r.line != null && (
               <>
                 {" "}
@@ -51,6 +60,7 @@ export function TopicChips({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => onToggle(s)}
         >
+          <ChipCheck />
           {text.chip[s]}
         </button>
       ))}

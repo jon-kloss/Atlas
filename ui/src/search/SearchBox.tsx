@@ -12,14 +12,31 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../api/backend";
-import { api, type NameHit, type Strength, type TextColumn, type TextHit, type TopicHit } from "../api/client";
+import { api, type Highlight, type NameHit, type Strength, type StrengthCounts, type TextColumn, type TextHit, type TopicHit } from "../api/client";
 import { useLensInfos } from "../regions/lensInfo";
 import { setSearchOpen, toggleTool, atlasStore, type AtlasStore } from "../state/store";
 import { useHighlight, useIndex, useLinks, useMode, useRepo, useSearchOpen, useTheme } from "../state/selectors";
 import { search as text } from "../strings";
 import { searchResults as results } from "../strings/search-results";
 import { allCommands, matchCommands, type Command, type CommandContext } from "./commands";
-import { buildGroups, buildTextGroups, flatRows, moveActive, rowNode, rowTarget, type GroupId, type Move, type Row } from "./model";
+import {
+  addCounts,
+  answerCount,
+  buildGroups,
+  buildTextGroups,
+  flatRows,
+  moveActive,
+  NO_COUNT,
+  rowNode,
+  rowTarget,
+  textCount,
+  topicCount,
+  type Count,
+  type GroupId,
+  type Move,
+  type Row,
+} from "./model";
+import { baseName, requestCode } from "./openCode";
 import { filterText, filterTopic, isTopicQuery, keptLabel, nameLight, searchOwns, setKeptLabel, textLight, topicLight, type Light } from "./kept";
 import { TextChips, TextRow } from "./TextHits";
 import { TopicChips, TopicRow } from "./TopicHits";
@@ -38,9 +55,11 @@ interface Answer {
   status: Status;
   hits: NameHit[];
   truncated: boolean;
+  total: number;
+  totalCapped: boolean;
 }
 
-const IDLE: Answer = { query: "", status: "idle", hits: [], truncated: false };
+const IDLE: Answer = { query: "", status: "idle", hits: [], truncated: false, total: 0, totalCapped: false };
 
 /** Text and topic hits asked for per query (the back end's caps). */
 export const TEXT_LIMIT = 50;
@@ -51,10 +70,25 @@ interface Found<T> {
   status: Status;
   hits: T[];
   truncated: boolean;
+  total: number;
+  totalCapped: boolean;
+  /** Topic answers only: matches per strength. */
+  counts: StrengthCounts;
   notes: string[];
   topic: string | null;
 }
-const none = <T,>(): Found<T> => ({ query: "", status: "idle", hits: [], truncated: false, notes: [], topic: null });
+const NO_COUNTS: StrengthCounts = { strong: 0, likely: 0, mentioned: 0 };
+const none = <T,>(): Found<T> => ({
+  query: "",
+  status: "idle",
+  hits: [],
+  truncated: false,
+  total: 0,
+  totalCapped: false,
+  counts: NO_COUNTS,
+  notes: [],
+  topic: null,
+});
 
 function failureStatus(e: unknown): Status {
   if (e instanceof ApiFailure) {
@@ -153,6 +187,43 @@ export function SearchButton({ store = atlasStore }: { store?: AtlasStore }) {
   );
 }
 
+/**
+ * The set the search kept (#521). A polite live region, mounted whether the
+ * box is open or not, reads out the files lit: the number the legend gives.
+ * With `visible` (the docked rail, whose webview has no legend) it also
+ * shows the set's label, the files lit and Clear.
+ */
+export function KeptLine({ store = atlasStore, visible = false }: { store?: AtlasStore; visible?: boolean }) {
+  const highlight = useHighlight(store);
+  const kept: Highlight | null = highlight != null && searchOwns(highlight) ? highlight : null;
+  return (
+    <div className={`search-kept${visible ? " is-visible" : ""}`} data-testid="search-kept" data-active={kept ? "true" : "false"}>
+      <p className="search-sr" role="status" aria-live="polite" aria-atomic="true">
+        {kept ? results.kept(kept.lit) : ""}
+      </p>
+      {visible && kept && (
+        <div className="search-kept-line" role="group" aria-label={results.keptRail.region}>
+          <span className="search-kept-label" title={kept.label}>
+            {kept.label}
+          </span>
+          <span className="search-kept-count quiet">{results.keptRail.lit(kept.lit)}</span>
+          <button
+            type="button"
+            className="search-kept-clear"
+            aria-label={results.keptRail.clearLabel}
+            onClick={() => {
+              setKeptLabel(null);
+              void api.clearHighlight().catch((e: unknown) => console.warn("atlas: could not clear the kept results", e));
+            }}
+          >
+            {results.keptRail.clear}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** What the box needs from outside; tests pass their own. */
 export interface SearchDeps {
   store?: AtlasStore;
@@ -217,12 +288,12 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           setAnswer((a) => ({ ...a, status: "ok" }));
           return;
         }
-        setAnswer({ query, status: "ok", hits: got.hits, truncated: got.truncated });
+        setAnswer({ query, status: "ok", hits: got.hits, truncated: got.truncated, total: got.total, totalCapped: got.totalCapped });
       },
       (e: unknown) => {
         if (mine !== ticket.current) return;
         if (failureStatus(e) === "failed") console.error("atlas: search failed", e);
-        setAnswer({ query, status: failureStatus(e), hits: [], truncated: false });
+        setAnswer({ ...IDLE, query, status: failureStatus(e) });
       },
     );
   }, [query, open]);
@@ -240,7 +311,16 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       (got) => {
         if (mine !== textTicket.current) return;
         if (got.cancelled) return;
-        setTextFound({ query, status: "ok", hits: got.hits, truncated: got.truncated, notes: got.notes, topic: null });
+        setTextFound({
+          ...none<TextHit>(),
+          query,
+          status: "ok",
+          hits: got.hits,
+          truncated: got.truncated,
+          total: got.total,
+          totalCapped: got.totalCapped,
+          notes: got.notes,
+        });
       },
       (e: unknown) => {
         if (mine !== textTicket.current) return;
@@ -263,7 +343,17 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       (got) => {
         if (mine !== topicTicket.current) return;
         if (got.cancelled) return;
-        setTopicFound({ query, status: "ok", hits: got.hits, truncated: got.truncated, notes: got.notes, topic: got.topic ?? null });
+        setTopicFound({
+          query,
+          status: "ok",
+          hits: got.hits,
+          truncated: got.truncated,
+          total: got.total,
+          totalCapped: got.totalCapped,
+          counts: got.counts,
+          notes: got.notes,
+          topic: got.topic ?? null,
+        });
       },
       (e: unknown) => {
         if (mine !== topicTicket.current) return;
@@ -288,10 +378,10 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     let live = true;
     api.searchNames("", NAME_LIMIT).then(
       (got) => {
-        if (live && !got.cancelled) setLandmarks({ query: "", status: "ok", hits: got.hits, truncated: false });
+        if (live && !got.cancelled) setLandmarks({ ...IDLE, status: "ok", hits: got.hits, total: got.hits.length });
       },
       (e: unknown) => {
-        if (live) setLandmarks({ query: "", status: failureStatus(e), hits: [], truncated: false });
+        if (live) setLandmarks({ ...IDLE, status: failureStatus(e) });
       },
     );
     return () => {
@@ -437,9 +527,18 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           const id = rowTarget(row)!;
           if (recentKey) setRecent(rememberRecent(keyValue, recentKey, query));
           inputRef.current?.blur();
+          // A text hit also opens the code at its first matched line (#521).
+          const first = row.type === "text" ? row.hit.lines[0] : undefined;
+          const code =
+            row.type === "text" && first != null
+              ? { selection: id, file: row.hit.file, name: baseName(row.hit.path), path: row.hit.path, line: first.line }
+              : null;
           void close(false)
             .then(() => api.select(id))
-            .then(() => api.flyTo({ node: id }))
+            .then(() => {
+              if (code) requestCode(code);
+              return api.flyTo({ node: id });
+            })
             .catch((e: unknown) => {
               console.error("atlas: could not fly to the search result", e);
             });
@@ -490,13 +589,15 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     if (recentKey) setRecent(rememberRecent(keyValue, recentKey, query));
     inputRef.current?.blur();
     // The box closes where it is: the camera stays, the set stays lit.
+    // The label is the search's before the set arrives, so the kept line
+    // (KeptLine) knows the set as the search's the moment it shows (#521).
     void close(false)
-      .then(() => api.setHighlight(k.label, k.light.nodes, k.light.tiers))
       .then(() => {
         setKeptLabel(k.label);
-        setAnnounce(results.kept(k.light.nodes.length));
+        return api.setHighlight(k.label, k.light.nodes, k.light.tiers);
       })
       .catch((e: unknown) => {
+        setKeptLabel(null);
         console.error("atlas: could not keep the results lit", e);
       });
   };
@@ -551,7 +652,24 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     void close(false);
   };
 
-  const status = statusLine(kind, kind.kind === "text" ? textFound.status : shown.status, rows.length, repo != null);
+  // One number everywhere (#521): the matches the back end found, not the rows listed.
+  const count: Count =
+    kind.kind === "text"
+      ? textCount(textFound, textShown.length, textChips.size > 0)
+      : kind.kind === "names"
+        ? addCounts(answerCount(shown), topicCount(topicFound, topicChips), { n: commands.length, capped: false })
+        : NO_COUNT;
+  const textNotes = kind.kind === "text" && textFound.status === "ok" && textFound.notes.length > 0;
+  const status = statusLine(
+    kind,
+    kind.kind === "text" ? textFound.status : shown.status,
+    count,
+    rows.length,
+    repo != null,
+    textNotes && textShown.length === 0,
+  );
+  const topicNotes = kind.kind === "names" && topicFound.status === "ok" ? topicFound.notes : [];
+  const firstTopicGroup = groups.find((x) => x.id.startsWith("topic-"))?.id;
   const activeId = active >= 0 && active < rows.length ? `${listId}-row-${active}` : undefined;
   let index = 0;
 
@@ -603,14 +721,11 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
                 shown={textChips}
                 onToggle={(c) => setTextChips((s) => toggled(s, c))}
               />
-              {textFound.status === "notReady" && <p className="search-note">{results.textNotReady}</p>}
-              {textFound.status === "loading" && textShown.length === 0 && <p className="search-note quiet">{text.searching}</p>}
-              {textFound.status === "ok" && textShown.length === 0 && <p className="search-note">{text.noMatches}</p>}
-              {textFound.notes.map((n, i) => (
-                <p key={i} className="search-note quiet">
-                  {n}
-                </p>
-              ))}
+              {(textFound.status === "notReady" || (textNotes && textFound.hits.length === 0)) && (
+                <p className="search-note">{results.textNotReady}</p>
+              )}
+              {/* "Nothing matches." and "Searching…" are the status line's, once (#521). */}
+              {textNotes && <Notes notes={textFound.notes} />}
             </>
           )}
           {kind.kind === "names" && topicFound.hits.length > 0 && (
@@ -622,9 +737,11 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
                 <div id={`${listId}-${g.id}`} className="search-group-title" role="presentation">
                   {g.id === "landmarks" && !measured ? text.group.files : groupTitle(g.id)}
                 </div>
-                {g.id === "topic-strong" && topicFound.topic != null && (
+                {g.id === firstTopicGroup && (
                   <div className="search-group-note quiet" role="presentation">
-                    {results.topicTitle(topicFound.topic)}
+                    {topicFound.topic != null
+                      ? results.topicTitle(topicFound.topic)
+                      : results.notATopic(kind.kind === "names" ? kind.text.trim() : "")}
                   </div>
                 )}
                 {g.id.startsWith("topic-") && g.id === groups.find((x) => x.id.startsWith("topic-"))?.id && (
@@ -640,6 +757,7 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
                       key={row.key}
                       id={`${listId}-row-${i}`}
                       role="option"
+                      aria-label={rowLabel(row)}
                       aria-selected={i === active}
                       className={`search-row search-row-${row.type}${i === active ? " is-active" : ""}`}
                       // Keep the focus in the field: a click on a row is a choice, not a blur.
@@ -669,6 +787,10 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
               {text.clearRecent}
             </button>
           )}
+          {kind.kind === "names" && isTopicQuery(kind.text) && topicFound.status === "loading" && topicShown.length === 0 && (
+            <p className="search-note quiet">{results.topicSearching}</p>
+          )}
+          {topicNotes.length > 0 && <Notes notes={topicNotes} />}
           {kind.kind !== "empty" && keepable() != null && (
             <p className="search-note quiet">{results.keepHint}</p>
           )}
@@ -680,18 +802,79 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
           </p>
         </div>
       )}
+      {/* Docked, the rail shows the kept line: this box unmounts as it closes. */}
+      {!docked && <KeptLine store={store} />}
     </div>
   );
 }
 
-function statusLine(kind: ReturnType<typeof classify>, status: Status, rows: number, hasRepo: boolean): string {
+function statusLine(
+  kind: ReturnType<typeof classify>,
+  status: Status,
+  count: Count,
+  rows: number,
+  hasRepo: boolean,
+  explained: boolean,
+): string {
   if (kind.kind === "later" || (kind.kind === "text" && (kind.text === "" || status === "notReady"))) return "";
-  if (!hasRepo || status === "noRepository") return rows > 0 ? text.count(rows) : text.noRepository;
-  if (status === "notReady") return rows > 0 ? text.count(rows) : text.notReady;
+  const matches = results.matches(Math.max(count.n, rows > 0 ? 1 : 0), count.capped);
+  if (!hasRepo || status === "noRepository") return rows > 0 ? matches : text.noRepository;
+  if (status === "notReady") return rows > 0 ? matches : text.notReady;
   if (status === "failed") return text.failed;
   if (status === "loading" && rows === 0) return text.searching;
   if (kind.kind === "empty") return "";
-  return rows === 0 && status === "ok" ? text.noMatches : text.count(rows);
+  // A note above already says why nothing is listed (no text index).
+  if (rows === 0 && status === "ok") return explained ? "" : text.noMatches;
+  return matches;
+}
+
+/** Why some evidence was not searched, from the back end, as given. */
+function Notes({ notes }: { notes: readonly string[] }): ReactNode {
+  return (
+    <div className="search-notes quiet">
+      <p className="search-note">{results.notesLabel}</p>
+      <ul>
+        {notes.map((n, i) => (
+          <li key={i}>{n}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** A row's name for screen readers (#521): its parts with separators, a text hit's first line too. */
+export function rowLabel(row: Row): string {
+  switch (row.type) {
+    case "node": {
+      const h = row.hit;
+      const path = h.path != null && h.field !== "path" ? h.path : null;
+      return results.rowLabel([h.text, h.kind === "file" ? text.kindFile : text.kindSymbol, path]);
+    }
+    case "text": {
+      const h = row.hit;
+      const first = h.lines[0];
+      return results.rowLabel([
+        h.name,
+        h.kind === "file" ? text.kindFile : text.kindSymbol,
+        h.path,
+        first ? results.lineLabel(first.line, first.text) : null,
+      ]);
+    }
+    case "topic": {
+      const r = row.hit.reasons[0];
+      return results.rowLabel([
+        row.hit.path,
+        text.kindFile,
+        r ? (r.line ? `${r.text}, ${results.lineLabel(r.line.line, r.line.text)}` : r.text) : null,
+      ]);
+    }
+    case "recent":
+      return results.rowLabel([text.recentRow, row.query]);
+    case "command":
+      return row.command.name;
+    case "more":
+      return text.showAll(row.hidden);
+  }
 }
 
 function RowBody({ row }: { row: Row }): ReactNode {

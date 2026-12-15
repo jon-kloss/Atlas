@@ -75,8 +75,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function openBox() {
-  const r = await open();
+async function openBox(scenario = "small") {
+  const r = await open(scenario);
   fireEvent.focus(field());
   await settle();
   return r;
@@ -89,13 +89,14 @@ test("text: lists hits with their lines under a Text group, and chips narrow the
   expect(groupNames()).toEqual(["Text"]);
   const rows = options();
   expect(rows.length).toBeGreaterThan(0);
-  expect(rows[0].textContent).toMatch(/line 3/);
-  // Chips: Strings only; the mock's hits are comments, so none are left.
+  expect(rows[0].textContent).toMatch(/line \d+/);
+  // Chips: Strings only leaves the hits with a string, fewer than all.
   fireEvent.click(screen.getByRole("button", { name: "Strings" }));
   await settle();
-  expect(options()).toHaveLength(0);
+  expect(options().length).toBeGreaterThan(0);
+  expect(options().length).toBeLessThan(rows.length);
+  // No chip pressed lists them all again.
   fireEvent.click(screen.getByRole("button", { name: "Strings" }));
-  fireEvent.click(screen.getByRole("button", { name: "Comments" }));
   await settle();
   expect(options().length).toBe(rows.length);
 });
@@ -109,20 +110,28 @@ test("text: with no words says what to type, and a text index that is not ready 
   expect(screen.getByText(/Text search is ready when the text index is/)).toBeTruthy();
 });
 
-test("a plain word lists topic matches grouped Strong, Likely, Mentioned, each with why", async () => {
-  await openBox();
-  await type("main");
-  await settle(250);
+test("a topic lists matches grouped Strong, Likely, Mentioned, each with why", async () => {
+  await openBox("search");
+  await type("tests");
+  await settle(700);
   const names = groupNames();
   expect(names).toContain("Strong matches");
   const strong = within(list()).getByRole("group", { name: "Strong matches" });
-  expect(strong.textContent).toMatch(/imports main/);
-  expect(strong.textContent).toMatch(/line 1/);
+  expect(strong.textContent).toMatch(/test file/);
+  expect(strong.textContent).toMatch(/folder tests\//);
+  expect(strong.textContent).toMatch(/\d+ more reasons?/);
+
+  expect(screen.getByText("Topic: Tests")).toBeTruthy();
   // Level 3 note once, under the first topic group.
   expect(screen.getAllByText(/say how sure each match is/)).toHaveLength(1);
   // Strong comes before Likely and Mentioned.
   const order = names.filter((n) => /matches|Mentioned/.test(n ?? ""));
   expect(order[0]).toBe("Strong matches");
+  // Fewer Strong matches than the cap: Likely ones follow, their reasons with lines.
+  await type("config");
+  await settle(700);
+  const likely = within(list()).getByRole("group", { name: "Likely matches" });
+  expect(likely.textContent).toMatch(/line \d+/);
   // Short words and paths are names only.
   await type("ma");
   expect(groupNames()).not.toContain("Strong matches");
@@ -131,20 +140,20 @@ test("a plain word lists topic matches grouped Strong, Likely, Mentioned, each w
 });
 
 test("Shift+Enter keeps the topic set lit with a tier per strength, and closes the box", async () => {
-  const { api } = await openBox();
+  const { api } = await openBox("search");
   const set = vi.spyOn(api, "setHighlight");
-  await type("main");
-  await settle(250);
+  await type("tests");
+  await settle(700);
   key("Enter", { shiftKey: true });
   await settle(50);
   expect(set).toHaveBeenCalledTimes(1);
   const [label, nodes, tiers] = set.mock.calls[0];
-  expect(label).toBe("main (topic)");
+  expect(label).toBe("tests (topic)");
   expect(nodes.length).toBeGreaterThan(0);
   expect(tiers).toHaveLength(nodes.length);
   expect(tiers![0]).toBe(0);
-  expect(highlight()?.label).toBe("main (topic)");
-  expect(getKeptLabel()).toBe("main (topic)");
+  expect(highlight()?.label).toBe("tests (topic)");
+  expect(getKeptLabel()).toBe("tests (topic)");
   expect(atlasStore.getState().local.searchOpen).toBe(false);
 });
 
@@ -210,20 +219,20 @@ test("the query's HTML stays text in the kept label and the rows", async () => {
 });
 
 test("an older topic answer never replaces a newer one", async () => {
-  const { api } = await openBox();
+  const { api } = await openBox("search");
   const real = api.searchTopic.bind(api);
   vi.spyOn(api, "searchTopic").mockImplementation(async (q, l) => {
-    if (q !== "database") return real(q, l);
-    await new Promise((r) => setTimeout(r, 400));
-    const late = await real("main", l);
-    return { ...late, query: q, hits: late.hits.map((h) => ({ ...h, reasons: h.reasons.map((r) => ({ ...r, text: "imports database" })) })) };
+    if (q !== "config") return real(q, l);
+    // The older answer comes back after the newer one, as if it were slow.
+    await new Promise((r) => setTimeout(r, 1500));
+    return { ...(await real("config", l)), cancelled: false };
   });
-  await type("database");
-  await type("main");
-  await settle(700);
+  await type("config");
+  await type("tests");
+  await settle(1800);
   const strong = within(list()).getByRole("group", { name: "Strong matches" });
-  expect(strong.textContent).toMatch(/imports main/);
-  expect(strong.textContent).not.toMatch(/imports database/);
+  expect(strong.textContent).toMatch(/test file/);
+  expect(strong.textContent).not.toMatch(/configuration file/);
 });
 
 test("Esc that closes the box does not also clear a kept set", async () => {

@@ -112,12 +112,14 @@ test("text: and a plain word list their evidence, and Shift+Enter keeps the set 
   await page.keyboard.press("Control+K");
   await page.keyboard.type("text:main");
   const text = results(page).getByRole("group", { name: "Text" });
-  await expect(text.getByRole("option").first()).toContainText("line 3");
+  await expect(text.getByRole("option").first()).toContainText("line 10");
 
+  // "main" is no topic: its own word is searched, Likely and Mentioned only (#521).
   await page.keyboard.press("Control+A");
   await page.keyboard.type("main");
-  const strong = results(page).getByRole("group", { name: "Strong matches" });
-  await expect(strong.getByRole("option").first()).toContainText("imports main");
+  const likely = results(page).getByRole("group", { name: "Likely matches" });
+  await expect(likely.getByRole("option").first()).toContainText("file name has main");
+  await expect(results(page).getByRole("group", { name: "Strong matches" })).toHaveCount(0);
 
   await page.keyboard.press("Shift+Enter");
   await expect(results(page)).toHaveCount(0);

@@ -272,7 +272,13 @@ export function createMockBackend(
     saveFile: files.saveFile,
     simulateDiskChange: files.simulateDiskChange,
     highlightText: files.highlightText,
-    ...createMockSearch(() => scenario.nodes, () => current().repo != null, undefined, () => current().index.phase !== "indexing"),
+    ...createMockSearch(
+      () => scenario.nodes,
+      () => current().repo != null,
+      undefined,
+      () => current().index.phase !== "indexing",
+      scenario.search,
+    ),
     async setUnsaved(node, unsaved) {
       // As Rust: clearing always works.
       if (unsaved) requireRepo();
@@ -324,7 +330,7 @@ export function createMockBackend(
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      const node = scenario.nodes.find((n) => n.id === id) ?? problemNodeOf(id) ?? searchSymbolOf(scenario.nodes, id)?.symbol;
+      const node = scenario.nodes.find((n) => n.id === id) ?? problemNodeOf(id) ?? searchSymbolOf(scenario.nodes, id, scenario.search?.generatedSymbols)?.symbol;
       if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
       await change("selection", node, { type: "selectionChanged", selection: node });
     },
@@ -476,7 +482,7 @@ export function createMockBackend(
     const node =
       [SMALL_UNIT, SMALL_MODULE, ...scenario.nodes].find((n) => n.id === id) ??
       problemNodeOf(id) ??
-      searchSymbolOf(scenario.nodes, id)?.symbol;
+      searchSymbolOf(scenario.nodes, id, scenario.search?.generatedSymbols)?.symbol;
     if (!node) throw new ApiFailure({ code: "notFound", message: `mock: no node ${id}` });
     return node;
   }
@@ -499,7 +505,7 @@ export function createMockBackend(
 
   function navigate(askedNode: NodeRef, asked: ZoomLevel) {
     // A search hit's symbol is framed by its file, as in Rust.
-    const node = askedNode.kind === "symbol" ? (searchSymbolOf(scenario.nodes, askedNode.id)?.file ?? askedNode) : askedNode;
+    const node = askedNode.kind === "symbol" ? (searchSymbolOf(scenario.nodes, askedNode.id, scenario.search?.generatedSymbols)?.file ?? askedNode) : askedNode;
     // A level the project skips gives the nearest one it has, as in Rust.
     const level = LEVELS[Math.max(LEVELS.indexOf(asked), LEVELS.indexOf(opening()))];
     const location: Location = {
