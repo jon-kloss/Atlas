@@ -33,7 +33,11 @@ test("every kind of file names its shape", () => {
 test("the Size lens says lines for text and bytes for an asset; Structure says nothing", () => {
   assert.equal(lensLine({ lens: "size", value: 1200 }, "source"), "1,200 lines of code");
   assert.equal(lensLine({ lens: "size", value: 90_000 }, "asset"), "88 KB on disk");
-  assert.equal(lensLine({ lens: "structure", value: 1 }, "source"), null);
+  assert.equal(lensLine({ lens: "structure", value: 12 }, "source"), "Structure: 12 files that depend on it");
+  assert.equal(
+    lensLine({ lens: "unused", value: 40, class: "Possibly unused" }, "source"),
+    "Unused: Possibly unused, 40 lines that could be removed",
+  );
   assert.equal(lensLine({ lens: "size", value: null }, "source"), null);
 });
 

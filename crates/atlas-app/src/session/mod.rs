@@ -422,6 +422,8 @@ impl Session {
         files: Option<(Vec<atlas_api::NodeId>, bool)>,
     ) -> bool {
         let now = &self.state.snapshot().links;
+        // The repository thread wrote it before it sent the connections.
+        let scip = crate::repo::scip::status();
         let links = match files {
             Some((nodes, more)) => atlas_api::Links {
                 phase,
@@ -429,10 +431,12 @@ impl Session {
                 generation: now.generation.wrapping_add(1),
                 nodes,
                 more,
+                scip,
             },
             None => atlas_api::Links {
                 phase,
                 measures_current,
+                scip,
                 ..now.clone()
             },
         };

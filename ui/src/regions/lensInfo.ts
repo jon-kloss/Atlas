@@ -1,11 +1,12 @@
 // The lens descriptions (`list_lenses`, #135) for the panel and the legend.
 // Fetched when the page starts and again when the index changes phase or the
-// layout changes (the ranges and the units follow the files), so the legend
-// never describes a city that is gone.
+// layout changes (the ranges and the units follow the files), and when new
+// measures of the connections land (#444), so the legend never describes a
+// city that is gone.
 
 import { useEffect, useState } from "react";
 import { api, type LensInfo } from "../api/client";
-import { useChangedFiles, useIndex, useLayoutGeneration, useRepo } from "../state/selectors";
+import { useChangedFiles, useIndex, useLayoutGeneration, useLinks, useRepo } from "../state/selectors";
 
 export interface LensInfos {
   lenses: LensInfo[];
@@ -20,6 +21,10 @@ export function useLensInfos(): LensInfos {
   // A change on disk can move the ranges without moving the layout.
   const changed = useChangedFiles();
   const repoName = useRepo()?.name ?? null;
+  // Measures of the connections land without a file change.
+  const links = useLinks();
+  const measured = links.measuresCurrent;
+  const linksPhase = links.phase;
   const [state, setState] = useState<LensInfos>({ lenses: [], failed: false, loaded: false });
   useEffect(() => {
     let live = true;
@@ -35,6 +40,6 @@ export function useLensInfos(): LensInfos {
     return () => {
       live = false;
     };
-  }, [phase, generation, repoName, changed]);
+  }, [phase, generation, repoName, changed, measured, linksPhase]);
   return state;
 }

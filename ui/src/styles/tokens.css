@@ -22,6 +22,10 @@
   /* Ends of the Size lens colour ramp (atlas-scene ThemeRamps::NIGHT). */
   --ramp-low: #10283A;
   --ramp-high: #5CC8FF;
+  /* Ends of the two-hue ramp, few (good) to many (bad): the Dependencies
+     lens (ThemeRamps::NIGHT two_low, two_high). */
+  --ramp2-low: #12405A;
+  --ramp2-high: #E69F00;
 
   /* Syntax colours (#143): the SDD's text and quiet-text colours and
      Okabe-Ito hues. Comments are quiet and italic and keywords bold, so
@@ -57,6 +61,9 @@
   /* Ends of the Size lens colour ramp (atlas-scene ThemeRamps::BLUEPRINT). */
   --ramp-low: #D6E8F5;
   --ramp-high: #0072B2;
+  /* Ends of the two-hue ramp (ThemeRamps::BLUEPRINT two_low, two_high). */
+  --ramp2-low: #CFE3EE;
+  --ramp2-high: #D55E00;
 
   --tok-keyword: #9A3E78;
   --tok-string: #00775A;

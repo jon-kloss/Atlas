@@ -87,8 +87,13 @@ pub enum Tool {
         common: Common,
     },
     /// Files and symbols nothing depends on (provisional)
+    ///
+    /// The answer always carries `unused_symbols` and
+    /// `possibly_unused_symbols`: how many symbols look unused, and how many
+    /// only Possible edges point at, counted whatever the flags. The
+    /// `symbols` list is there only with `--symbols`.
     Unused {
-        /// Also list symbols
+        /// Also list symbols (without it, only their counts are given)
         #[arg(long)]
         symbols: bool,
         /// Also list possibly unused code (only Possible edges point at it)
@@ -462,24 +467,31 @@ fn unused(idx: &Index, symbols: bool, possible: bool) -> Result<Value, Fail> {
         .map_err(db)?
         .into_iter()
         .collect();
-    // Without `--symbols`, only file rows are looked up.
-    let files_ids: std::collections::HashSet<NodeId> = if symbols {
-        Default::default()
-    } else {
-        let mut v = Vec::new();
-        idx.store
-            .for_each_node(&[NodeKind::File], |n| v.push(n.id))
-            .map_err(db)?;
-        v.into_iter().collect()
-    };
+    // The `Unused` metric is on files and symbols only: anything that is not
+    // a file is a symbol, counted without looking its row up.
+    let mut files_ids = std::collections::HashSet::new();
+    idx.store
+        .for_each_node(&[NodeKind::File], |n| {
+            files_ids.insert(n.id);
+        })
+        .map_err(db)?;
     let mut files: Vec<(Vec<u8>, &str, u64)> = Vec::new();
     let mut syms: Vec<(Vec<u8>, String, u32, &str)> = Vec::new();
+    let (mut unused_count, mut possible_count) = (0u64, 0u64);
     for (id, v) in idx.store.metrics(MetricKey::Unused).map_err(db)? {
         let Some(l) = level(v) else { continue };
+        let is_file = files_ids.contains(&id);
+        if !is_file {
+            if l == "unused" {
+                unused_count += 1;
+            } else {
+                possible_count += 1;
+            }
+        }
         if l == "possibly_unused" && !possible {
             continue;
         }
-        if !symbols && !files_ids.contains(&id) {
+        if !symbols && !is_file {
             continue;
         }
         let Some(n) = idx.store.node(id).map_err(db)? else {
@@ -499,20 +511,29 @@ fn unused(idx: &Index, symbols: bool, possible: bool) -> Result<Value, Fail> {
     }
     files.sort();
     syms.sort();
-    Ok(json!({
+    let mut out = json!({
         "provisional": true,
         "note": PROVISIONAL_NOTE,
         "files": files
             .iter()
             .map(|(p, l, n)| json!({ "path": text(p), "level": l, "lines": n }))
             .collect::<Vec<_>>(),
-        "symbols": syms
+        "unused_symbols": unused_count,
+        "possibly_unused_symbols": possible_count,
+    });
+    // Without `--symbols` the list is left out rather than empty, so it
+    // cannot be read as "no unused symbols" (#481).
+    if symbols {
+        out["symbols"] = syms
             .iter()
-            .map(|(p, name, line, l)| json!({
-                "path": text(p), "name": name, "line": line, "level": l
-            }))
-            .collect::<Vec<_>>(),
-    }))
+            .map(|(p, name, line, l)| {
+                json!({
+                    "path": text(p), "name": name, "line": line, "level": l
+                })
+            })
+            .collect();
+    }
+    Ok(out)
 }
 
 fn landmarks(idx: &Index) -> Result<Value, Fail> {
