@@ -316,13 +316,16 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
       setTheme: (t) => api.setTheme(t),
       setLens: (l) => api.setLens(l),
       loadCustomLens: (path) => api.loadCustomLens(path),
-      query: kind.kind === "names" ? kind.text : "",
       fitAll: () => api.fitAll(),
       openTool: (tool) => {
         if (store.getState().local.openTool !== tool) toggleTool(tool, store);
       },
+      query,
+      setQuery,
+      scip: links.scip ?? null,
+      useScipIndex: (path) => api.useScipIndex(path),
     }),
-    [mode, theme, lenses, store, kind.kind === "names" ? kind.text : ""],
+    [mode, theme, lenses, store, query, links.scip],
   );
   const commands: Command[] = useMemo(
     () => (kind.kind === "names" ? matchCommands(kind.text, allCommands(ctx)) : []),
@@ -448,6 +451,13 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
               .catch((e: unknown) => {
                 setCommandError(commandMessage(e));
               });
+            return;
+          }
+          if (row.command.keepOpen) {
+            void Promise.resolve(row.command.run(ctx)).catch((e: unknown) => {
+              console.error("atlas: a search command failed", e);
+            });
+            inputRef.current?.focus();
             return;
           }
           inputRef.current?.blur();

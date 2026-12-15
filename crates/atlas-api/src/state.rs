@@ -215,6 +215,50 @@ pub struct Links {
     pub nodes: Vec<NodeId>,
     /// The change touched more files than `nodes` lists: refresh anyway.
     pub more: bool,
+    /// The SCIP index the connections come from where it covers a file
+    /// (#457); `None` when none is given.
+    pub scip: Option<ScipStatus>,
+}
+
+/// Where the SCIP index of the open repository stands (#457).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ScipPhase {
+    /// Being read and checked against the files.
+    #[default]
+    Reading,
+    /// Its connections are being written.
+    Importing,
+    /// The files it covers have its connections.
+    Used,
+    /// Not used: `reason` says why.
+    Refused,
+    /// A change to a manifest or to many files replaced every connection
+    /// it gave with the resolver's; it is read again at the next open.
+    Dropped,
+}
+
+/// A SCIP index file given for the open repository (#457): documents used
+/// give `Exact` connections, the others keep those found by static
+/// analysis.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScipStatus {
+    pub phase: ScipPhase,
+    /// The index file's name, without its folder.
+    pub file: String,
+    /// Documents in the index.
+    pub documents: u32,
+    /// Documents whose connections are used.
+    pub used: u32,
+    /// Documents skipped because their file changed since the index was
+    /// made.
+    pub stale: u32,
+    /// Why the index is not used.
+    pub reason: Option<String>,
+    /// Files changed since the index was read: their connections are the
+    /// resolver's again.
+    pub replaced: u32,
 }
 
 /// Where the git history of the open repository is (#443, SDD 17.3): read
@@ -531,7 +575,7 @@ mod tests {
                 "layoutGeneration": 0,
                 "liveUpdates": {"on": false, "reason": null},
                 "links": {"phase": "off", "measuresCurrent": false, "generation": 0,
-                          "nodes": [], "more": false},
+                          "nodes": [], "more": false, "scip": null},
                 "history": {"phase": "off", "commits": 0, "blameDone": 0, "blameTotal": 0,
                             "complete": false, "oldestTime": null, "generation": 0},
                 "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false},
@@ -615,11 +659,23 @@ mod tests {
                         generation: 5,
                         nodes: vec![NodeId::from(atlas_core::NodeId(10))],
                         more: false,
+                        scip: Some(ScipStatus {
+                            phase: ScipPhase::Used,
+                            file: "index.scip".into(),
+                            documents: 3,
+                            used: 2,
+                            stale: 1,
+                            reason: None,
+                            replaced: 0,
+                        }),
                     },
                 },
                 json!({"type": "linksChanged",
                        "links": {"phase": "updating", "measuresCurrent": true, "generation": 5,
-                                 "nodes": ["000000000000000a"], "more": false}}),
+                                 "nodes": ["000000000000000a"], "more": false,
+                                 "scip": {"phase": "used", "file": "index.scip", "documents": 3,
+                                          "used": 2, "stale": 1, "reason": null,
+                                          "replaced": 0}}}),
             ),
             (
                 ApiEvent::HistoryChanged {

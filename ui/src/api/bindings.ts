@@ -87,6 +87,15 @@ export const commands = {
 	 */
 	rebuildIndex: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("rebuild_index", undefined, options)),
 	/**
+	 * Uses a SCIP index file for the open repository, or forgets it with
+	 * `null` (#457). The path is remembered in the cache folder, never in the
+	 * repository, and the index is built again; `links.scip` then says how
+	 * many documents were used and how many were stale, or why the index was
+	 * refused. Fails with `refused` for a path that is not a readable file and
+	 * `noRepository` when none is open.
+	 */
+	useScipIndex: (path: string | null, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("use_scip_index", { path }, options)),
+	/**
 	 * Lights nothing any more (#348): the map blends back to the plain lens
 	 * and `highlightChanged` carries `None`. Lighting a set is the binary
 	 * command `set_highlight`.
@@ -849,6 +858,11 @@ export type Links = {
 	nodes: NodeId[],
 	/**  The change touched more files than `nodes` lists: refresh anyway. */
 	more: boolean,
+	/**
+	 *  The SCIP index the connections come from where it covers a file
+	 *  (#457); `None` when none is given.
+	 */
+	scip?: ScipStatus | null,
 };
 
 /**  Metadata of a `links` frame. */
@@ -1219,6 +1233,49 @@ export type SaveOutcome =
 { type: "conflict"; diskHash?: string | null } | 
 /**  The file may not be saved; nothing was written. */
 { type: "refused"; reason: ReadOnlyReason };
+
+/**  Where the SCIP index of the open repository stands (#457). */
+export type ScipPhase = 
+/**  Being read and checked against the files. */
+"reading" | 
+/**  Its connections are being written. */
+"importing" | 
+/**  The files it covers have its connections. */
+"used" | 
+/**  Not used: `reason` says why. */
+"refused" | 
+/**
+ *  A change to a manifest or to many files replaced every connection
+ *  it gave with the resolver's; it is read again at the next open.
+ */
+"dropped";
+
+/**
+ *  A SCIP index file given for the open repository (#457): documents used
+ *  give `Exact` connections, the others keep those found by static
+ *  analysis.
+ */
+export type ScipStatus = {
+	phase: ScipPhase,
+	/**  The index file's name, without its folder. */
+	file: string,
+	/**  Documents in the index. */
+	documents: number,
+	/**  Documents whose connections are used. */
+	used: number,
+	/**
+	 *  Documents skipped because their file changed since the index was
+	 *  made.
+	 */
+	stale: number,
+	/**  Why the index is not used. */
+	reason?: string | null,
+	/**
+	 *  Files changed since the index was read: their connections are the
+	 *  resolver's again.
+	 */
+	replaced: number,
+};
 
 /**
  *  The state the interface mirrors (SDD 18.8: Rust is the source of truth).
