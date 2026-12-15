@@ -286,15 +286,14 @@ test("eight rows a group, then Show all opens the rest", async () => {
   vi.spyOn(api, "searchNames").mockResolvedValue({ query: "file", hits, cancelled: false, truncated: true, total: 40, totalCapped: false, ms: 1 });
   fireEvent.focus(field());
   await type("file");
-  expect(options()).toHaveLength(9);
+  await waitFor(() => expect(options()).toHaveLength(9));
   expect(options()[8].textContent).toBe("Show all: 4 more");
   expect(screen.getByText(/More matches than shown/)).toBeTruthy();
   // Enter on Show all keeps the box open and lists every row sent.
   for (let i = 0; i < 9; i++) key("ArrowDown");
   await settle();
   key("Enter");
-  await settle();
-  expect(options()).toHaveLength(12);
+  await waitFor(() => expect(options()).toHaveLength(12));
   expect(atlasStore.getState().local.searchOpen).toBe(true);
 });
 
@@ -352,10 +351,13 @@ test("moves within one frame send one preview, the newest", async () => {
   key("ArrowDown");
   key("ArrowDown");
   key("ArrowDown");
-  await settle();
   // Four moves before the frame (rows 1, 2, 1, 2): one preview, of the row
-  // they ended on, the symbol main.
+  // they ended on, the symbol main. Wait for the frame, then for a quiet
+  // period, so a second preview would show up.
+  await waitFor(() => expect(previews()).toHaveLength(1));
+  await settle(60);
   expect(previews()).toHaveLength(1);
+  await waitFor(() => expect(atlasStore.getState().mirror?.hover?.kind).toBe("symbol"));
   expect(previews()[0].node).not.toBe(id(1));
   expect(atlasStore.getState().mirror?.hover?.kind).toBe("symbol");
 });
