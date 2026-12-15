@@ -15,7 +15,8 @@ import type { LinksFrame } from "../api/frame";
 import { litWriter } from "../state/litSet";
 import { useLinks, useSelection } from "../state/selectors";
 import * as text from "../strings";
-import { DEFAULT_DEPTH, MAX_DEPTH, MAX_LISTED, blastLight, blastSummary, rowsByDepth } from "./blast";
+import { ExportButton } from "../components/ExportButton";
+import { DEFAULT_DEPTH, MAX_DEPTH, MAX_LISTED, blastLight, blastSummary, blastTable, rowsByDepth } from "./blast";
 
 const number = new Intl.NumberFormat("en-US");
 
@@ -134,12 +135,12 @@ export function BlastRadius() {
           {text.tools.linksUpdating}
         </p>
       ) : null}
-      <BlastAnswer answer={answer} />
+      <BlastAnswer answer={answer} listKey={`${selectedId}:${depth}:${possible}`} />
     </section>
   );
 }
 
-function BlastAnswer({ answer }: { answer: Answer }) {
+function BlastAnswer({ answer, listKey }: { answer: Answer; listKey: string }) {
   if (answer.status === "idle") return <p className="tool-empty">{text.tools.noSelection}</p>;
   if (answer.status === "error") return <p role="alert">{answer.message}</p>;
   if (answer.status === "loading" && answer.frame == null) {
@@ -190,6 +191,11 @@ function BlastAnswer({ answer }: { answer: Answer }) {
               </li>
             ))}
           </ul>
+          <ExportButton
+            key={listKey}
+            table={() => blastTable(frame.rows)}
+            note={files > frame.rows.length ? text.exporting.partial(number.format(frame.rows.length), number.format(files)) : null}
+          />
           <h4 className="tool-subtitle">{text.tools.files}</h4>
           {groups.map((g) => (
             <ul key={g.depth} className="file-list" aria-label={text.tools.depthRow(g.depth)}>
