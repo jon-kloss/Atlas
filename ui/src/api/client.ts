@@ -6,6 +6,9 @@
 import type {
   Envelope,
   FileMeta,
+  ExportFormat,
+  ExportOutcome,
+  ExportTable,
   NameAnswer,
   TextAnswer,
   TopicAnswer,
@@ -67,6 +70,7 @@ export type {
   LensId,
   LensInfo,
   LensScale,
+  LegendClass,
   LegendEntry,
   LensValue,
   LineEnding,
@@ -143,6 +147,11 @@ export interface Api extends LinksApi {
   openRepository(path: string): Promise<void>;
   rebuildIndex(): Promise<void>;
   /**
+   * Uses a SCIP index file for the open repository, or forgets it with
+   * `null` (#457). What it gave arrives as `links.scip`.
+   */
+  useScipIndex(path: string | null): Promise<void>;
+  /**
    * The recent repositories (#137): list them, open one or forget one by
    * `id`. No path goes back to Rust.
    */
@@ -215,6 +224,8 @@ export interface Api extends LinksApi {
   searchNames(query: string, limit: number): Promise<NameAnswer>;
   searchText(query: string, limit: number): Promise<TextAnswer>;
   searchTopic(query: string, limit: number): Promise<TopicAnswer>;
+  /** Saves a list as CSV or JSON where the user picks (#475); `null` when cancelled. */
+  exportList(table: ExportTable, format: ExportFormat): Promise<ExportOutcome | null>;
   readFile(node: NodeId): Promise<FileFrame>;
   openFile(node: NodeId): Promise<FileFrame>;
   /** Highlight spans for the file (#140); `meta.skipped` says why there are none. */
@@ -265,6 +276,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setDockedSizes: async (sizes) => (await backend).setDockedSizes(sizes),
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
+    useScipIndex: async (path) => (await backend).useScipIndex(path),
     listRecent: async () => (await backend).listRecent(),
     openRecent: async (id) => (await backend).openRecent(id),
     forgetRecent: async (id) => (await backend).forgetRecent(id),
@@ -277,6 +289,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     searchNames: async (query, limit) => (await backend).searchNames(query, limit),
     searchText: async (query, limit) => (await backend).searchText(query, limit),
     searchTopic: async (query, limit) => (await backend).searchTopic(query, limit),
+    exportList: async (table, format) => (await backend).exportList(table, format),
     flyTo: async (target) => (await backend).flyTo(target),
     jumpToLevel: async (level) => (await backend).jumpToLevel(level),
     goUp: async () => (await backend).goUp(),
@@ -327,6 +340,7 @@ export const api: Api = createApi({
   setDockedSizes: async (sizes) => (await backend()).setDockedSizes(sizes),
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
+  useScipIndex: async (path) => (await backend()).useScipIndex(path),
   listRecent: async () => (await backend()).listRecent(),
   openRecent: async (id) => (await backend()).openRecent(id),
   forgetRecent: async (id) => (await backend()).forgetRecent(id),
@@ -339,6 +353,7 @@ export const api: Api = createApi({
   searchNames: async (query, limit) => (await backend()).searchNames(query, limit),
   searchText: async (query, limit) => (await backend()).searchText(query, limit),
   searchTopic: async (query, limit) => (await backend()).searchTopic(query, limit),
+  exportList: async (table, format) => (await backend()).exportList(table, format),
   flyTo: async (target) => (await backend()).flyTo(target),
   jumpToLevel: async (level) => (await backend()).jumpToLevel(level),
   goUp: async () => (await backend()).goUp(),

@@ -157,6 +157,10 @@ pub struct TextHit {
     pub columns: Vec<TextColumn>,
     /// Up to [`MAX_TEXT_LINES`] matching lines.
     pub lines: Vec<HitLine>,
+    /// How many lines of the hit match in all, those in `lines` included
+    /// (a count, not the lines). More than `lines.len()` when some are not
+    /// shown.
+    pub matching_lines: u32,
 }
 
 /// The answer to `search_text`.

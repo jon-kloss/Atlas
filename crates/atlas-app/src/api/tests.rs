@@ -1094,6 +1094,12 @@ fn link_commands_answer_links_frames() {
         json!({"from": id(fx::A1), "to": id(fx::B1)}),
     );
     assert!(matches!(meta.summary, LinksSummary::Paths { paths: 1, .. }));
+    assert!(!meta.include_possible);
+    let (meta, _) = ask(
+        "get_paths_between",
+        json!({"from": id(fx::A1), "to": id(fx::B1), "includePossible": true}),
+    );
+    assert!(meta.include_possible);
     let (meta, _) = ask(
         "list_cycles",
         json!({"modules": true, "includePossible": false}),

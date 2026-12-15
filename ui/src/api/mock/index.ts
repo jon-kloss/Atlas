@@ -14,6 +14,7 @@ import type {
   Location,
   NodeRef,
   RecentEntry,
+  ScipStatus,
   Snapshot,
   ZoomLevel,
 } from "../bindings.ts";
@@ -38,6 +39,7 @@ import { mockRects } from "./minimap.ts";
 import { createMockLinks } from "./links.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
 import { createMockSearch, searchSymbolOf } from "./search.ts";
+import { createMockExport } from "./export.ts";
 
 export { scenarios };
 
@@ -172,7 +174,7 @@ export function createMockBackend(
   );
 
   return {
-    ...createMockLinks(() => scenario.nodes, () => current().repo != null),
+    ...createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true),
     async getMinimap() {
       requireRepo();
       return mockRects(units, current().layoutGeneration);
@@ -273,6 +275,7 @@ export function createMockBackend(
     simulateDiskChange: files.simulateDiskChange,
     highlightText: files.highlightText,
     ...createMockSearch(() => scenario.nodes, () => current().repo != null, undefined, () => current().index.phase !== "indexing"),
+    ...createMockExport(),
     async setUnsaved(node, unsaved) {
       // As Rust: clearing always works.
       if (unsaved) requireRepo();
@@ -417,6 +420,33 @@ export function createMockBackend(
       const files = current().index.done;
       publish({ type: "indexChanged", index: { ...INDEXING } });
       publish({ type: "indexChanged", index: { ...INDEXING, phase: "ready", stage: null, done: files } });
+    },
+    // A SCIP index (#457): a path ending in `.scip` is used (8 of 10
+    // documents, 2 stale), any other is refused; `null` forgets it.
+    async useScipIndex(path) {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
+      }
+      if (path != null && path.trim() === "") {
+        throw new ApiFailure({ code: "refused", message: "mock: cannot read the SCIP index" });
+      }
+      const links = current().links;
+      const file = path?.split(/[\\/]/).pop() ?? "";
+      const scip: ScipStatus | null =
+        path == null
+          ? null
+          : file.endsWith(".scip")
+            ? { phase: "used", file, documents: 10, used: 8, stale: 2, reason: null, replaced: 0 }
+            : {
+                phase: "refused",
+                file,
+                documents: 0,
+                used: 0,
+                stale: 0,
+                reason: "the SCIP index is refused: it was made for another repository",
+                replaced: 0,
+              };
+      publish({ type: "linksChanged", links: { ...links, generation: links.generation + 1, scip } });
     },
     // Navigation (#129): no flight; the fake location and camera move at
     // once, and the history works like Rust's.

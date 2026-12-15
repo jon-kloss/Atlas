@@ -105,3 +105,27 @@ test("docked: the rail's Search button opens the box in the rail column", async 
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("Tool panel")).toHaveCount(0);
 });
+
+test("text: and a plain word list their evidence, and Shift+Enter keeps the set lit until Esc (#485)", async ({ page, open }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open("small");
+  await page.keyboard.press("Control+K");
+  await page.keyboard.type("text:main");
+  const text = results(page).getByRole("group", { name: "Text" });
+  await expect(text.getByRole("option").first()).toContainText("line 3");
+
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("main");
+  const strong = results(page).getByRole("group", { name: "Strong matches" });
+  await expect(strong.getByRole("option").first()).toContainText("imports main");
+
+  await page.keyboard.press("Shift+Enter");
+  await expect(results(page)).toHaveCount(0);
+  const legend = page.getByTestId("legend-highlight");
+  await expect(legend).toContainText("main (topic)");
+  await expect(legend).toContainText("Lit:");
+
+  // Esc with the box closed puts it out.
+  await page.keyboard.press("Escape");
+  await expect(legend).toHaveAttribute("data-active", "false");
+});

@@ -6,7 +6,14 @@ import assert from "node:assert/strict";
 import type { LensInfo, NameHit } from "../api/bindings.ts";
 import { classify, matchRuns } from "./query.ts";
 import { LANDMARKS, ROWS_PER_GROUP, buildGroups, flatRows, moveActive, rowNode } from "./model.ts";
-import { SOURCES, allCommands, commandScore, matchCommands, type CommandContext } from "./commands.ts";
+import {
+  SOURCES,
+  allCommands,
+  commandScore,
+  matchCommands,
+  scipPath,
+  type CommandContext,
+} from "./commands.ts";
 import { MAX_RECENT, loadRecent, rememberRecent, repoKey, withRecent, type KeyValue } from "./recent.ts";
 
 const hit = (n: number, kind: "file" | "symbol", text = `name${n}`): NameHit => ({
@@ -122,7 +129,7 @@ test("the command table: map, lenses from list_lenses, the other theme", () => {
   const other = allCommands(ctx({ mode: "2d", theme: "blueprint" })).map((c) => c.name);
   assert.ok(other.includes("Switch to 3D") && other.includes("Theme: Night"));
   assert.ok(!other.includes("Switch to 2D") && !other.includes("Theme: Blueprint"));
-  assert.equal(SOURCES.length, 4);
+  assert.equal(SOURCES.length, 5);
 });
 
 test("commands match by name start, word or keyword start, then letters in order", async () => {
@@ -142,6 +149,46 @@ test("commands match by name start, word or keyword start, then letters in order
   for (const cmd of allCommands(c)) await cmd.run(c);
   assert.deepEqual(c.calls, ["mode 2d", "fit", "lens structure", "lens size", "tool lenses", "theme blueprint", "tool tools"]);
   assert.deepEqual(matchCommands("blast", all).map((x) => x.id), ["tool-tools"]);
+});
+
+test("a SCIP index: ask for the path, use the one typed, stop using it (#457)", async () => {
+  const scip = (query: string, inUse = false) => {
+    const c = ctx({
+      query,
+      setQuery: (q) => void c.calls.push(`query ${q}`),
+      scip: inUse
+        ? { phase: "used", file: "index.scip", documents: 3, used: 3, stale: 0, reason: null, replaced: 0 }
+        : null,
+      useScipIndex: async (p) => void c.calls.push(`scip ${p}`),
+    });
+    return c;
+  };
+  assert.equal(scipPath("scip /a/b/index.scip"), "/a/b/index.scip");
+  assert.equal(scipPath("SCIP  C:\\x\\i.scip "), "C:\\x\\i.scip");
+  assert.equal(scipPath("/a/index.scip"), "/a/index.scip");
+  assert.equal(scipPath("scip"), null);
+  assert.equal(scipPath("main.rs"), null);
+  // No path: the row puts "scip " in the box and leaves it open.
+  let c = scip("sci");
+  let [ask] = matchCommands("sci", allCommands(c));
+  assert.equal(ask.id, "scip-ask");
+  assert.equal(ask.keepOpen, true);
+  await ask.run(c);
+  assert.deepEqual(c.calls, ["query scip "]);
+  // A path typed: the row names it and uses it.
+  c = scip("scip /a/index.scip");
+  const [use] = matchCommands("scip /a/index.scip", allCommands(c));
+  assert.equal(use.name, "Use SCIP index: /a/index.scip");
+  await use.run(c);
+  assert.deepEqual(c.calls, ["scip /a/index.scip"]);
+  c = scip("/a/index.scip");
+  assert.deepEqual(matchCommands("/a/index.scip", allCommands(c)).map((x) => x.id), ["scip-use"]);
+  // One in use: it can be forgotten.
+  c = scip("scip", true);
+  const forget = matchCommands("scip", allCommands(c)).find((x) => x.id === "scip-forget")!;
+  assert.equal(forget.name, "Stop using the SCIP index index.scip");
+  await forget.run(c);
+  assert.deepEqual(c.calls, ["scip null"]);
 });
 
 function memory(): KeyValue & { data: Map<string, string> } {
@@ -200,4 +247,34 @@ test("the box sits at the window's centre when it fits, else in the span left fr
   assert.deepEqual(searchPlace(2560, 400, 420, 12, true), { left: 1020, width: 520 });
   // No room at all: never under the minimum.
   assert.equal(searchPlace(600, 400, 420, 12, false).width, BOX_WIDTH.min);
+});
+
+import { filterText, filterTopic, isKept, isTopicQuery, keptLabel, nameLight, textLight, topicLight } from "./kept.ts";
+
+test("kept sets: tiers by strength, files once, names once", () => {
+  const reason = { text: "r", strength: "strong" as const, node: "a", count: 1 };
+  const topic = (file: string, strength: "strong" | "likely" | "mentioned") => ({ file, path: file, strength, reasons: [reason], moreReasons: 0 });
+  const light = topicLight([topic("a", "strong"), topic("b", "likely"), topic("c", "mentioned")]);
+  assert.deepEqual(light, { nodes: ["a", "b", "c"], tiers: [0, 1, 2] });
+  const hit = (id: string, file: string, columns: ("ident" | "comment" | "string")[]) => ({ id, kind: "symbol" as const, name: id, path: "p", file, columns, lines: [], matchingLines: 0 });
+  const hits = [hit("s1", "f1", ["ident"]), hit("s2", "f1", ["comment"]), hit("s3", "f2", ["string"])];
+  assert.deepEqual(textLight(hits), { nodes: ["f1", "f2"], tiers: [0, 0] });
+  assert.equal(filterText(hits, new Set()).length, 3);
+  assert.deepEqual(filterText(hits, new Set(["comment", "string"])).map((h) => h.id), ["s2", "s3"]);
+  assert.deepEqual(filterTopic([topic("a", "strong"), topic("b", "likely")], new Set(["likely"])).map((h) => h.file), ["b"]);
+  assert.deepEqual(nameLight([{ id: "x" } as never, { id: "x" } as never]), { nodes: ["x"], tiers: [0] });
+});
+
+test("a plain word asks the topic table too; paths, dots and phrases do not", () => {
+  for (const q of ["database", " api ", "auth"]) assert.ok(isTopicQuery(q), q);
+  for (const q of ["ma", "src/main", "a.b", "two words", "foo::bar", "@me"]) assert.ok(!isTopicQuery(q), q);
+});
+
+test("the search owns a lit set only while the legend shows its label", () => {
+  const label = keptLabel("topic", " database ");
+  assert.equal(label, "database (topic)");
+  assert.ok(isKept({ label }, label));
+  assert.ok(!isKept({ label: "Blast radius: a, 2 levels" }, label));
+  assert.ok(!isKept(null, label));
+  assert.ok(!isKept({ label }, null));
 });

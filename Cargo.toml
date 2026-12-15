@@ -36,3 +36,10 @@ opt-level = 3
 
 [profile.dev.package.nalgebra]
 opt-level = 3
+
+# tree-sitter's query cursor consults the per-file deadline only every 1,000
+# steps, and on pathological input one step can scan 200,000 siblings. Built
+# without optimisation that gap reached 5 s on Windows CI (#499); optimise the
+# library in debug and test builds too. Release builds are unchanged.
+[profile.dev.package.tree-sitter]
+opt-level = 3

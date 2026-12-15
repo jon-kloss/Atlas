@@ -66,10 +66,12 @@
 //! false) until the next full run measures again. The session does not
 //! measure.
 //!
-//! **SCIP** (story #309): the session never reads a SCIP index. A file it
-//! re-resolves (an edited file, a referrer, every file after a full relink)
-//! gets the resolver's edges in place of its Exact ones; other files keep
-//! theirs. The `scip_*` meta keys still describe the import that was run.
+//! **SCIP** (story #309): without [`crate::SessionOptions::scip`] the
+//! session never reads a SCIP index. A file it re-resolves (an edited file,
+//! a referrer, every file after a full relink) gets the resolver's edges in
+//! place of its Exact ones; other files keep theirs. The `scip_*` meta keys
+//! still describe the import that was run. With it (story #457), see
+//! [`crate::scip_live`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -98,6 +100,8 @@ use crate::links::{
     rows_of, stored_rows, symbols_from_parse, symbols_from_rows,
 };
 use crate::links_kept::{Kept, repo_of, repo_of_refs, same_for_prepare};
+use crate::scip_live::{ScipLive, ScipShared};
+use atlas_resolve::scip::import::merge_file_edges;
 
 /// Referrers re-resolved inside the update; more are queued for the
 /// background pass (open question Q25: 200).
@@ -356,6 +360,8 @@ pub(crate) struct LinkState {
     pending: BTreeSet<NodeId>,
     /// The inputs have been read once (the session's open).
     opened: bool,
+    /// The session's SCIP index (story #457).
+    scip: Option<ScipLive>,
 }
 
 /// How the file list moved away from the one the kept state was built or
@@ -696,12 +702,26 @@ impl LinkState {
             manifests: Arc::new(Manifests::new()),
             pending: BTreeSet::new(),
             opened: false,
+            scip: None,
         })
+    }
+
+    /// Use the SCIP index at `path` (story #457): read at the first load,
+    /// its report written to `shared`.
+    pub(crate) fn with_scip(mut self, path: PathBuf, shared: ScipShared) -> LinkState {
+        self.scip = Some(ScipLive::new(path, shared));
+        self
     }
 
     /// Whether the background pass has work.
     pub(crate) fn has_work(&self) -> bool {
-        !self.loaded || !self.pending.is_empty()
+        !self.loaded || !self.pending.is_empty() || self.scip_due()
+    }
+
+    /// The SCIP import's record is still to be written (story #457): an
+    /// update may have re-resolved the last queued files itself.
+    fn scip_due(&self) -> bool {
+        self.scip.as_ref().is_some_and(ScipLive::due)
     }
 
     /// Forget the inputs: the next background step reads them again and
@@ -744,6 +764,7 @@ impl LinkState {
             + (self.by_id.capacity() * 24) as u64
             + (self.unit_of.capacity() * 32) as u64
             + manifests as u64
+            + self.scip.as_ref().map_or(0, ScipLive::bytes)
     }
 
     fn new_ctx(&self) -> ThreadCtx<'_> {
@@ -883,7 +904,13 @@ impl LinkState {
         let scip = store
             .meta(crate::scip_import::meta::SCIP_BLAKE3)?
             .is_some_and(|v| !v.is_empty());
-        self.pending = if !self.opened && scip {
+        // The session's own SCIP index (story #457) is planned now, at the
+        // first load: every file is re-resolved with its Exact edges.
+        let planned = match self.scip.as_mut() {
+            Some(s) => s.plan_once(&self.pool, &self.root, &self.files, &self.held),
+            None => false,
+        };
+        self.pending = if !self.opened && scip && !planned {
             BTreeSet::new()
         } else {
             self.files.iter().map(|f| f.id).collect()
@@ -936,6 +963,8 @@ impl LinkState {
         // Patch the inputs, collecting what other files may see change.
         let mut names: BTreeSet<String> = BTreeSet::new();
         let mut segs: HashSet<String> = HashSet::new();
+        // Modules a `mod` line gained or lost declares (bug #496).
+        let mut mods: HashSet<String> = HashSet::new();
         let mut into: BTreeSet<NodeId> = BTreeSet::new();
         let mut gone: BTreeSet<NodeId> = BTreeSet::new();
         let mut now_refs: HashMap<NodeId, FileRefs> = HashMap::new();
@@ -1076,6 +1105,7 @@ impl LinkState {
                             // in their paths.
                             if imp.form == ImportForm::ModDecl {
                                 segs.extend(module_segments(&imp.module).map(str::to_owned));
+                                mods.extend(module_segments(&imp.module).map(str::to_owned));
                             }
                         }
                         // An inline module or a `use` moved: what other
@@ -1182,6 +1212,23 @@ impl LinkState {
             self.pending.remove(&r);
         }
 
+        // A `mod` line gained or lost can move a module's files to another
+        // crate of the package, which changes which files see their
+        // definitions by name (bug #496): those names count as gained and
+        // lost. Files named after the module, or under its folder.
+        if !mods.is_empty() {
+            for (f, h) in self.files.iter().zip(&self.held) {
+                if f.lang != Lang::Rust {
+                    continue;
+                }
+                let p = String::from_utf8_lossy(f.path.as_bytes());
+                let p = p.strip_suffix(".rs").unwrap_or(&p);
+                if p.split('/').any(|seg| mods.contains(seg)) {
+                    names.extend(h.symbols.iter().map(|s| s.name.clone()));
+                }
+            }
+        }
+
         // Referrers.
         let touched: HashSet<NodeId> = t
             .written
@@ -1262,6 +1309,10 @@ impl LinkState {
         for f in &now {
             self.pending.remove(f);
         }
+        if let Some(scip) = self.scip.as_mut() {
+            let touched: Vec<NodeId> = touched.iter().copied().collect();
+            scip.touched(&touched, &gone);
+        }
         stats.plan_ms = ms(started);
 
         let (mut rows, cache) = self.resolve(store, &now, &now_refs, &mut stats)?;
@@ -1329,6 +1380,11 @@ impl LinkState {
             }
         }
         self.invalidate();
+        if self.opened
+            && let Some(scip) = self.scip.as_mut()
+        {
+            scip.drop_all(store)?;
+        }
         let mut drop: Vec<NodeId> = t.removed.to_vec();
         drop.sort_unstable();
         stats.plan_ms = ms(started);
@@ -1564,7 +1620,19 @@ impl LinkState {
             stats.plan_ms = ms(t);
         }
         if self.pending.is_empty() && drop.is_empty() {
-            return Ok(None);
+            if !self.scip_due() {
+                return Ok(None);
+            }
+            // Only the SCIP import's record was left: written, and told.
+            if let Some(scip) = self.scip.as_mut() {
+                scip.pass_done(store)?;
+            }
+            stats.ms = ms(started);
+            return Ok(Some(LinkOutcome {
+                written: Vec::new(),
+                stats,
+                pending: self.pending_work() > 0,
+            }));
         }
         if !drop.is_empty() {
             let mut plan = LinkPlan {
@@ -1614,6 +1682,11 @@ impl LinkState {
         });
         self.pending.append(&mut pending);
         result?;
+        if self.pending.is_empty()
+            && let Some(scip) = self.scip.as_mut()
+        {
+            scip.pass_done(store)?;
+        }
         resolved.sort_unstable();
         written.sort_unstable();
         written.dedup();
@@ -1632,7 +1705,7 @@ impl LinkState {
     /// Files waiting for the background pass, plus one while the inputs
     /// are still to be read.
     pub(crate) fn pending_work(&self) -> usize {
-        self.pending.len() + usize::from(!self.loaded)
+        self.pending.len() + usize::from(!self.loaded) + usize::from(self.scip_due())
     }
 }
 
@@ -1667,7 +1740,10 @@ impl Resolving<'_> {
             symbols: &h.symbols,
             refs,
         };
-        let fe = resolve_file_as(self.repo, state.0, &state.1, idx as u32, &input);
+        let mut fe = resolve_file_as(self.repo, state.0, &state.1, idx as u32, &input);
+        if let Some(exact) = self.state.scip.as_ref().and_then(|s| s.edges(f.id)) {
+            fe = merge_file_edges(fe, exact.clone());
+        }
         let (edges, sites, _) = rows_of(fe);
         (edges, sites)
     }

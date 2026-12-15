@@ -5,7 +5,15 @@
 // - f(i) imports f(i+1) (Resolved) along f0 … f(n-2);
 // - f(n-2) calls f0 (Likely, twice): f0 … f(n-2) are one cycle;
 // - f0 uses a type of f(n-1) (Possible only): f(n-1) is possibly unused;
-// - f1 changes with f0 (no sites).
+// - f1 changes with f0 (no sites);
+// - in a scenario with `manyImports`, f0 also imports f2 … f22 (Resolved), so
+//   its Overview has more rows than one section shows (#480). They add no
+//   new cycle; f2 … f22 gain f0 as a dependant. They also read and write
+//   from f0 (Resolved): not dependencies, so only the Connections tab lists
+//   them, enough rows there to need its window (#506).
+//
+// - in a scenario with `manyImports`, unused also lists the file f(n-3) and
+//   22 unused symbols of f1 (so a group needs "Show all", #509).
 //
 // A module, unit or region stands for every file; a symbol for the first file.
 // Rust's rules are in crates/atlas-app/src/repo/queries.rs.
@@ -42,9 +50,14 @@ const KIND_ORDER: readonly EdgeKind[] = [
 ];
 
 /** The edges of `n` files, as above. */
-export function mockEdges(n: number): MockEdge[] {
+export function mockEdges(n: number, manyImports = false): MockEdge[] {
   const out: MockEdge[] = [];
   for (let i = 0; i + 1 < n - 1; i++) out.push({ src: i, dst: i + 1, kind: "imports", confidence: "resolved", count: 1 });
+  if (manyImports && n >= 25) {
+    for (let i = 2; i <= 22; i++) out.push({ src: 0, dst: i, kind: "imports", confidence: "resolved", count: 1 });
+    for (const kind of ["reads", "writes"] as const)
+      for (let i = 2; i <= 23; i++) out.push({ src: 0, dst: i, kind, confidence: "resolved", count: 1 });
+  }
   if (n >= 3) out.push({ src: n - 2, dst: 0, kind: "calls", confidence: "likely", count: 2 });
   if (n >= 2) out.push({ src: 0, dst: n - 1, kind: "usesType", confidence: "possible", count: 1 });
   if (n >= 2) out.push({ src: 1, dst: 0, kind: "changesWith", confidence: "likely", count: 4 });
@@ -78,13 +91,13 @@ const accepts = (e: MockEdge, includePossible: boolean) =>
  * The link queries over `nodes()`. `hasRepo()` false answers `noRepository`,
  * as Rust does before the first open.
  */
-export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean): LinksApi {
+export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, manyImports: () => boolean = () => false): LinksApi {
   const files = () => nodes().filter((n) => n.kind === "file");
   const fail = (code: "noRepository" | "notFound", message: string) => new ApiFailure({ code, message: `mock: ${message}` });
   const ready = () => {
     if (!hasRepo()) throw fail("noRepository", "no repository is open");
     const f = files();
-    return { f, edges: mockEdges(f.length) };
+    return { f, edges: mockEdges(f.length, manyImports()) };
   };
   /** The node, and the file indexes it stands for. */
   const find = (f: NodeRef[], id: NodeId): { node: NodeRef; at: number[] } => {
@@ -167,7 +180,7 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean):
       const perDistrict = rows.length > 0 ? [{ district, count: rows.length }] : [];
       return frame(rows, { query: "blastRadius", node, depth: d, perDepth, perDistrict }, includePossible, node.kind === "symbol" ? "symbol" : "file");
     },
-    async getPathsBetween(from, to, maxPaths) {
+    async getPathsBetween(from, to, maxPaths, includePossible = false) {
       const { f, edges } = ready();
       const a = find(f, from);
       const b = find(f, to);
@@ -178,7 +191,7 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean):
           const next: number[] = [];
           for (const n of frontier) {
             for (const e of edges) {
-              if (e.src === n && accepts(e, false) && !prev.has(e.dst)) {
+              if (e.src === n && accepts(e, includePossible) && !prev.has(e.dst)) {
                 prev.set(e.dst, n);
                 next.push(e.dst);
               }
@@ -202,8 +215,13 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean):
       } else if (!path) {
         direction = "none";
       }
-      const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), count: step }));
-      return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: path ? 1 : 0 }, false);
+      // As Rust: a step carries the strongest accepted edge from the step before, the first row the weakest link.
+      const link = (x: number, y: number): Confidence =>
+        edges.filter((e) => e.src === x && e.dst === y && accepts(e, includePossible)).map((e) => e.confidence).sort((p, q) => RANK.indexOf(q) - RANK.indexOf(p))[0] ?? "possible";
+      const links0 = (path ?? []).slice(1).map((i, k) => link(path![k]!, i));
+      const weakest = [...links0].sort((p, q) => RANK.indexOf(p) - RANK.indexOf(q))[0] ?? null;
+      const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), count: step, confidence: step === 0 ? weakest : links0[step - 1]! }));
+      return frame(rows, { query: "paths", from: a.node, to: b.node, direction, paths: path ? 1 : 0 }, includePossible);
     },
     async listCycles(modules, includePossible) {
       const { f } = ready();
@@ -216,14 +234,22 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean):
     async listUnused(includePossible) {
       const { f } = ready();
       const last = f.length >= 2 ? f[f.length - 1] : undefined;
-      const rows = last && includePossible ? [{ ...row(last), level: "possiblyUnused" as const, count: 40 }] : [];
+      const sure: LinkRow[] = [];
+      if (manyImports() && f.length >= 25) {
+        sure.push({ ...row(f[f.length - 3]), level: "unused", count: 120 });
+        for (let i = 0; i < 22; i++) {
+          const id = (0x200 + i).toString(16).padStart(16, "0");
+          sure.push({ ...row({ id, kind: "symbol", name: `helper_${i + 1}`, path: f[1].path }), level: "unused", line: 10 + 3 * i });
+        }
+      }
+      const rows = [...sure, ...(last && includePossible ? [{ ...row(last), level: "possiblyUnused" as const, count: 40 }] : [])];
       return frame(
         rows,
         {
           query: "unused",
-          files: 0,
+          files: sure.length > 0 ? 1 : 0,
           possiblyUnusedFiles: last ? 1 : 0,
-          symbols: 0,
+          symbols: sure.length > 0 ? 22 : 0,
           possiblyUnusedSymbols: 0,
           note: "Found by static analysis and provisional (mock).",
         },

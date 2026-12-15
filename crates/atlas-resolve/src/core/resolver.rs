@@ -172,6 +172,24 @@ pub trait LangState: Send + Sync + Any {
         false
     }
 
+    /// [`Prepared::sees`].
+    fn sees(&self, repo: &Repo, file: FileIdx, def: FileIdx) -> bool {
+        let _ = (repo, file, def);
+        true
+    }
+
+    /// [`Prepared::fallback_target`].
+    fn fallback_target(
+        &self,
+        repo: &Repo,
+        file: &FileInput,
+        r: &Reference,
+        target: SymRef,
+    ) -> bool {
+        let _ = (repo, file, r, target);
+        true
+    }
+
     /// Whether the state reads anything of the files of language `lang`
     /// beyond their paths. A state that does not is kept as it is when only
     /// such files change ([`StateSet::update`]). By default true.
@@ -235,6 +253,14 @@ impl Prepared for Bound<'_> {
     fn value_receiver(&self, file: &FileInput, r: &Reference) -> bool {
         self.state.value_receiver(self.repo, file, r)
     }
+
+    fn sees(&self, file: FileIdx, def: FileIdx) -> bool {
+        self.state.sees(self.repo, file, def)
+    }
+
+    fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
+        self.state.fallback_target(self.repo, file, r, target)
+    }
 }
 
 /// A [`LangState`] owned with the repository it answers for: what
@@ -262,6 +288,14 @@ impl Prepared for Owned<'_> {
     fn value_receiver(&self, file: &FileInput, r: &Reference) -> bool {
         self.state.value_receiver(self.repo, file, r)
     }
+
+    fn sees(&self, file: FileIdx, def: FileIdx) -> bool {
+        self.state.sees(self.repo, file, def)
+    }
+
+    fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
+        self.state.fallback_target(self.repo, file, r, target)
+    }
 }
 
 /// A language resolver's per-run state. Called from several threads at
@@ -283,6 +317,26 @@ pub trait Prepared: Sync + Send {
     fn value_receiver(&self, file: &FileInput, r: &Reference) -> bool {
         let _ = (file, r);
         false
+    }
+
+    /// Whether code in `file` can see the definitions of `def`, a file of
+    /// the same unit, without importing it: the unique-name and candidates
+    /// steps match a definition of the unit only when this is true (Rust:
+    /// an integration test cannot see a binary crate of its package, bug
+    /// #496). By default true.
+    fn sees(&self, file: FileIdx, def: FileIdx) -> bool {
+        let _ = (file, def);
+        true
+    }
+
+    /// Whether `target`, a definition named like `r`, may answer `r` in the
+    /// unique-name and candidates steps. Asked of the target's language,
+    /// which rules out definitions its scoping never lets any reference
+    /// reach by name; `file` is the referencing file, of any language. By
+    /// default true.
+    fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
+        let _ = (file, r, target);
+        true
     }
 }
 

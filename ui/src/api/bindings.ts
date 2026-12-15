@@ -80,6 +80,15 @@ export const commands = {
 	 */
 	rebuildIndex: (options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("rebuild_index", undefined, options)),
 	/**
+	 * Uses a SCIP index file for the open repository, or forgets it with
+	 * `null` (#457). The path is remembered in the cache folder, never in the
+	 * repository, and the index is built again; `links.scip` then says how
+	 * many documents were used and how many were stale, or why the index was
+	 * refused. Fails with `refused` for a path that is not a readable file and
+	 * `noRepository` when none is open.
+	 */
+	useScipIndex: (path: string | null, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("use_scip_index", { path }, options)),
+	/**
 	 * Lights nothing any more (#348): the map blends back to the plain lens
 	 * and `highlightChanged` carries `None`. Lighting a set is the binary
 	 * command `set_highlight`.
@@ -181,6 +190,12 @@ export const commands = {
 	 * this one (`cancelled`).
 	 */
 	searchTopic: (query: string, limit: number, options?: InvokeOptions) => typedError<TopicAnswer, ApiError>(__TAURI_INVOKE("search_topic", { query, limit }, options)),
+	/**
+	 * Asks where to save `table` in a save dialog, then writes it there
+	 * ([`write_export`]). `null` when the user cancels. `refused` for a table
+	 * whose rows do not match its columns or a place that is not a file.
+	 */
+	exportList: (table: ExportTable, format: ExportFormat, options?: InvokeOptions) => typedError<ExportOutcome | null, ApiError>(__TAURI_INVOKE("export_list", { table, format }, options)),
 	/**
 	 * The search box's preview (#466): lights `node` with the hover highlight
 	 * and brings it on screen; `None` ends it, `restore` flying the camera back
@@ -466,6 +481,27 @@ export type ErrorCode =
 /**  A fault in Atlas itself. */
 "internal";
 
+/**  One cell: text (repository text, never markup) or a count. */
+export type ExportCell = number | string;
+
+/**  The file format of an export. */
+export type ExportFormat = "csv" | "json";
+
+/**  What an export wrote. */
+export type ExportOutcome = {
+	path: string,
+	bytes: number,
+	rows: number,
+};
+
+/**  A list to export. */
+export type ExportTable = {
+	/**  What the list is, such as `blast-radius`; also the suggested file name. */
+	name: string,
+	columns: string[],
+	rows: ExportCell[][],
+};
+
 /**  Kind of file (SDD 4.1), which also names the building's shape. */
 export type FileKind = "source" | "test" | "data" | "config" | "asset" | "doc" | "generated" | "vendored";
 
@@ -686,6 +722,18 @@ export type LanguageShare = {
 	lines: string,
 };
 
+/**  One class of a class scale. */
+export type LegendClass = {
+	name: string,
+	/**
+	 *  `#RRGGBB`, the same in every theme; `None` is the theme's quiet
+	 *  colour (the low end of its ramp, `--ramp-low`).
+	 */
+	colour?: string | null,
+	/**  Files in the class, generated and vendored files left out. */
+	files: number,
+};
+
 /**
  *  One category of a categorical scale: a unit. Its colour is the
  *  category colour of its position in the list (SDD 4.4), so entry `i` has
@@ -696,10 +744,10 @@ export type LegendEntry = {
 };
 
 /**
- *  A lens: what the map's colour shows. M1 has two; others arrive in M2
- *  and M3.
+ *  A lens: what the map's colour and height show (SDD 9). The lens table
+ *  is `atlas_scene::lens::defs`; a new lens adds its variant here too.
  */
-export type LensId = "structure" | "size";
+export type LensId = "structure" | "size" | "dependencies" | "cycles" | "unused";
 
 /**  A lens as the legend and the lens panel describe it. */
 export type LensInfo = {
@@ -711,6 +759,12 @@ export type LensInfo = {
 	heightMeans: string,
 	/**  A caveat to show under the legend, when the lens has one. */
 	note?: string | null,
+	/**
+	 *  The values come from the connections between files: missing while
+	 *  they are not found, stale while `Snapshot.links.measuresCurrent` is
+	 *  false.
+	 */
+	usesConnections: boolean,
 	scale: LensScale,
 };
 
@@ -724,17 +778,33 @@ export type LensScale =
 { kind: "categorical"; entries: LegendEntry[]; more: number } | 
 /**  A ramp from the smallest to the largest real value, in `unit`. */
 { kind: "sequential"; min: number | null; max: number | null; unit: string } | 
+/**
+ *  A ramp through two hues, the low end good and the high end bad
+ *  (SDD 9 "Colour scales"), from the smallest to the largest value.
+ */
+{ kind: "twoHue"; min: number | null; max: number | null; unit: string } | 
+/**
+ *  A few named classes, in scale order (Cycles: member or not; Unused:
+ *  how sure).
+ */
+{ kind: "classes"; classes: LegendClass[] } | 
 /**  No values yet: no repository is open, or it is still being indexed. */
 { kind: "none" };
 
 /**
- *  What the active lens reads from this file. In M1 the Structure lens has
- *  no value (height is flat) and the Size lens reads lines of code, or
- *  bytes for an asset.
+ *  What a lens reads from this file: its height value (Size: lines of
+ *  code, or bytes for an asset). The lenses built on the connections are
+ *  listed once the connections are measured (#444); a class lens also names
+ *  the file's class, so colour is never the only signal.
  */
 export type LensValue = {
 	lens: LensId,
 	value: number | null,
+	/**
+	 *  The class the file is in, for a lens that colours by class (Cycles,
+	 *  Unused).
+	 */
+	class?: string | null,
 };
 
 /**  The line endings of a file. */
@@ -767,6 +837,11 @@ export type Links = {
 	nodes: NodeId[],
 	/**  The change touched more files than `nodes` lists: refresh anyway. */
 	more: boolean,
+	/**
+	 *  The SCIP index the connections come from where it covers a file
+	 *  (#457); `None` when none is given.
+	 */
+	scip?: ScipStatus | null,
 };
 
 /**  Metadata of a `links` frame. */
@@ -1138,6 +1213,49 @@ export type SaveOutcome =
 /**  The file may not be saved; nothing was written. */
 { type: "refused"; reason: ReadOnlyReason };
 
+/**  Where the SCIP index of the open repository stands (#457). */
+export type ScipPhase = 
+/**  Being read and checked against the files. */
+"reading" | 
+/**  Its connections are being written. */
+"importing" | 
+/**  The files it covers have its connections. */
+"used" | 
+/**  Not used: `reason` says why. */
+"refused" | 
+/**
+ *  A change to a manifest or to many files replaced every connection
+ *  it gave with the resolver's; it is read again at the next open.
+ */
+"dropped";
+
+/**
+ *  A SCIP index file given for the open repository (#457): documents used
+ *  give `Exact` connections, the others keep those found by static
+ *  analysis.
+ */
+export type ScipStatus = {
+	phase: ScipPhase,
+	/**  The index file's name, without its folder. */
+	file: string,
+	/**  Documents in the index. */
+	documents: number,
+	/**  Documents whose connections are used. */
+	used: number,
+	/**
+	 *  Documents skipped because their file changed since the index was
+	 *  made.
+	 */
+	stale: number,
+	/**  Why the index is not used. */
+	reason?: string | null,
+	/**
+	 *  Files changed since the index was read: their connections are the
+	 *  resolver's again.
+	 */
+	replaced: number,
+};
+
 /**
  *  The state the interface mirrors (SDD 18.8: Rust is the source of truth).
  *  `seq` is the sequence number of the last event already reflected in it:
@@ -1321,6 +1439,12 @@ export type TextHit = {
 	columns: TextColumn[],
 	/**  Up to [`MAX_TEXT_LINES`] matching lines. */
 	lines: HitLine[],
+	/**
+	 *  How many lines of the hit match in all, those in `lines` included
+	 *  (a count, not the lines). More than `lines.len()` when some are not
+	 *  shown.
+	 */
+	matchingLines: number,
 };
 
 /**  The colour theme of the map and panels. */

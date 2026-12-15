@@ -181,7 +181,7 @@ pub fn search(store: &Store, root: &Path, q: &TextQuery) -> Result<Vec<TextHit>>
         };
         let own = own_lines(&node, spans);
         let stream = word_stream(bytes, &own);
-        let lines = if phrases.is_empty() {
+        let (lines, total) = if phrases.is_empty() {
             word_lines(&stream, &words)
         } else {
             match phrase_lines(&stream, &phrases) {
@@ -190,6 +190,7 @@ pub fn search(store: &Store, root: &Path, q: &TextQuery) -> Result<Vec<TextHit>>
             }
         };
         hit.lines = lines;
+        hit.matching_lines = total;
         out.push(hit);
     }
     Ok(out)
@@ -343,25 +344,44 @@ fn word_stream(bytes: &[u8], ranges: &[(u32, u32)]) -> Vec<(String, u32)> {
     out
 }
 
-fn push_line(lines: &mut Vec<u32>, n: u32) {
-    if lines.len() < MAX_LINES && !lines.contains(&n) {
-        lines.push(n);
-    }
+/// The lines kept for a hit (at most [`MAX_LINES`]) and every distinct
+/// matching line seen, counted in the same pass.
+#[derive(Default)]
+struct Picked {
+    lines: Vec<u32>,
+    all: HashSet<u32>,
 }
 
-fn word_lines(stream: &[(String, u32)], words: &Words) -> Vec<u32> {
-    let mut lines = Vec::new();
-    for (w, n) in stream {
-        if words.whole.contains(w) || words.prefixes.iter().any(|p| w.starts_with(p.as_str())) {
-            push_line(&mut lines, *n);
+impl Picked {
+    fn push(&mut self, n: u32) {
+        if self.all.insert(n) && self.lines.len() < MAX_LINES {
+            self.lines.push(n);
         }
     }
-    lines
+
+    fn done(self) -> (Vec<u32>, u32) {
+        (
+            self.lines,
+            u32::try_from(self.all.len()).unwrap_or(u32::MAX),
+        )
+    }
 }
 
-/// Lines where every phrase occurs, `None` when one does not.
-fn phrase_lines(stream: &[(String, u32)], phrases: &[Vec<String>]) -> Option<Vec<u32>> {
-    let mut lines = Vec::new();
+fn word_lines(stream: &[(String, u32)], words: &Words) -> (Vec<u32>, u32) {
+    let mut p = Picked::default();
+    for (w, n) in stream {
+        if words.whole.contains(w) || words.prefixes.iter().any(|x| w.starts_with(x.as_str())) {
+            p.push(*n);
+        }
+    }
+    p.done()
+}
+
+/// Lines where any phrase occurs (every phrase must occur somewhere), and
+/// how many there are in all; `None`
+/// when a phrase does not occur.
+fn phrase_lines(stream: &[(String, u32)], phrases: &[Vec<String>]) -> Option<(Vec<u32>, u32)> {
+    let mut p_ = Picked::default();
     for p in phrases {
         let mut found = false;
         for start in 0..stream.len() {
@@ -370,15 +390,16 @@ fn phrase_lines(stream: &[(String, u32)], phrases: &[Vec<String>]) -> Option<Vec
             }
             if p.iter().zip(&stream[start..]).all(|(a, (b, _))| a == b) {
                 found = true;
-                push_line(&mut lines, stream[start].1);
+                p_.push(stream[start].1);
             }
         }
         if !found {
             return None;
         }
     }
+    let (mut lines, total) = p_.done();
     lines.sort_unstable();
-    Some(lines)
+    Some((lines, total))
 }
 
 /// Files read, parsed and written in one batch of a background fill. The
@@ -695,10 +716,10 @@ mod tests {
             &[(1, 9)],
         );
         let p = vec![vec!["query".to_owned(), "set".to_owned()]];
-        assert_eq!(phrase_lines(&s, &p), Some(vec![3, 4]));
+        assert_eq!(phrase_lines(&s, &p), Some((vec![3, 4], 2)));
         let p = vec![vec!["queryset".to_owned(), "filter".to_owned()]];
         // Across a line break.
-        assert_eq!(phrase_lines(&s, &p), Some(vec![1]));
+        assert_eq!(phrase_lines(&s, &p), Some((vec![1], 1)));
         let p = vec![vec!["set".to_owned(), "filter".to_owned()]];
         assert_eq!(phrase_lines(&s, &p), None);
     }

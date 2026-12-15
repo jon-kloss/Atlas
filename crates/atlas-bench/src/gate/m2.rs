@@ -18,10 +18,15 @@
 //!   (decision 0001). Other hosts are listed for information.
 //! - Links determinism counts from the M1 Mac; a report from another system at
 //!   the same commit is compared and shown, and a difference is a warning.
+//! - The cold index with links, warm start, save to map and index size rows
+//!   (issue #476) are timings and sizes and come only from the M1 Mac. They
+//!   read the `index-links` suite, the `open` report of the `atlas-app` open
+//!   example and the `live-update` report of its `live_update` example (the
+//!   builders are in `suites/app_timing.rs`).
 //! - Rows whose report format does not exist yet (selection to lit, search,
-//!   save to map, cold index with links, warm start, memory with the webview,
-//!   index size) are always `missing`, with the story that will produce them.
-//!   `--require-complete` therefore fails until a later story reads them.
+//!   memory with the webview) are always `missing`, with the story that will
+//!   produce them. `--require-complete` therefore fails until a later story
+//!   reads them.
 //! - JSON files that are not reports (briefing data and the like) are listed
 //!   and do not block.
 
@@ -41,7 +46,7 @@ const G_BLAST: &str = "Blast radius";
 const G_FRAME: &str = "Frame time with ribbons on";
 const G_CAPS: &str = "Per-frame caps";
 const G_DET: &str = "Links determinism";
-const G_TIME: &str = "Interface timings (no report format yet)";
+const G_TIME: &str = "Interface timings";
 const G_SIZE: &str = "Index size (decision 0041)";
 
 /// Repository, language: the accuracy reports asked for.
@@ -66,6 +71,14 @@ const CAPS: [(&str, &str); 4] = [
     ("labels.max", "Labels per frame"),
     ("ribbons.max", "Ribbons per frame"),
 ];
+/// Repositories the index size row is asked for (decision 0041, below 100 MB
+/// of source).
+const SIZE_REPOS: [&str; 4] = ["ripgrep", "tokio", "django", "excalidraw"];
+/// A cold index report below this many files cannot stand for the SDD's
+/// 10,000 files.
+const COLD_MIN_FILES: u64 = 5_000;
+/// The file count of the SDD 19 cold index row.
+const COLD_SDD_FILES: u64 = 10_000;
 /// Gate size of the frame run.
 const GATE_BUILDINGS: u64 = 1_000_000;
 const GATE_SIZE: &str = "2560x1440";
@@ -265,6 +278,9 @@ fn fmt_value(v: f64, unit: &str) -> String {
             format!("{t:.1}%")
         }
         "ms" => format!("{v:.2} ms"),
+        "s" => format!("{v:.2} s"),
+        "MB" => format!("{v:.0} MB"),
+        "bytes" => format!("{:.1} MB", v / 1e6),
         "count" => format!("{v:.0}"),
         other => format!("{v} {other}"),
     }
@@ -752,6 +768,342 @@ fn det_rows(inputs: &Inputs, g: &mut Gate) {
     }
 }
 
+// ------------------------------------------------- index, open and save rows
+
+/// The newest report per repository (by `params.repo`) among `list`.
+fn newest_per_repo<'a>(list: &[&'a Loaded]) -> Vec<&'a Loaded> {
+    let mut repos: Vec<&str> = list
+        .iter()
+        .filter_map(|l| pstr(&l.report.params, "repo"))
+        .collect();
+    repos.sort_unstable();
+    repos.dedup();
+    repos
+        .into_iter()
+        .filter_map(|name| {
+            let of: Vec<&Loaded> = list
+                .iter()
+                .copied()
+                .filter(|l| pstr(&l.report.params, "repo") == Some(name))
+                .collect();
+            newest(of).0
+        })
+        .collect()
+}
+
+/// Reports of `suite`, split into those from the M1 Mac and the rest (the
+/// rest are listed for information, never in a required row).
+fn split_mac<'a>(inputs: &'a Inputs, suite: &str, g: &mut Gate) -> Vec<&'a Loaded> {
+    let mut mac = Vec::new();
+    for l in inputs
+        .base
+        .reports
+        .iter()
+        .filter(|l| l.report.suite == suite)
+    {
+        if is_m1_mac(inputs, &l.report) {
+            mac.push(l);
+        } else {
+            g.info.push(Info {
+                what: format!("{suite} report that does not fill a row"),
+                machine: format!(
+                    "{} ({} {})",
+                    l.report.host_label, l.report.host.os_name, l.report.host.arch
+                ),
+                detail: format!(
+                    "not from the M1 Mac (decision 0001); repository {}",
+                    pstr(&l.report.params, "repo").unwrap_or("?")
+                ),
+                source: l.file.clone(),
+            });
+        }
+    }
+    mac
+}
+
+fn pnum(r: &Report, key: &str) -> Option<u64> {
+    r.params.get(key).and_then(Value::as_u64)
+}
+
+fn head_text(r: &Report) -> String {
+    pstr(&r.params, "repo_head")
+        .map_or_else(String::new, |h| format!("; repository at {}", short(h)))
+}
+
+fn index_rows(inputs: &Inputs, g: &mut Gate) {
+    let mac = split_mac(inputs, "index-links", g);
+    let per_repo = newest_per_repo(&mac);
+
+    // Cold index with links: the report nearest to 10,000 files.
+    let mut r = row(
+        G_TIME,
+        "Cold index with links, 10,000 files",
+        "M1 Mac, `atlas-bench index-links`",
+        "under 5 s to full symbols and connections (SDD 19)",
+        Status::Missing,
+    );
+    let nearest = per_repo.iter().copied().min_by_key(|l| {
+        pnum(&l.report, "files")
+            .unwrap_or(0)
+            .abs_diff(COLD_SDD_FILES)
+    });
+    match nearest {
+        None => r.detail = "no `index-links` report from the M1 Mac (decision 0001)".into(),
+        Some(l) => match meas(&l.report, "cold_index_links_s") {
+            None => {
+                r.status = Status::NotValid;
+                r.source = l.file.clone();
+                r.detail = "the report has no `cold_index_links_s`".into();
+            }
+            Some(m) => {
+                fill(&mut r, l, m);
+                let files = pnum(&l.report, "files").unwrap_or(0);
+                if !r.detail.is_empty() {
+                    r.detail.push_str("; ");
+                }
+                let _ = write!(
+                    r.detail,
+                    "{}, {files} files (the SDD says 10,000)",
+                    pstr(&l.report.params, "repo").unwrap_or("?")
+                );
+                if files < COLD_MIN_FILES {
+                    r.status = worst(r.status, Status::NotValid);
+                    let _ = write!(
+                        r.detail,
+                        "; under {COLD_MIN_FILES} files, too small to stand for the row"
+                    );
+                }
+                if let Some(p) = meas(&l.report, "peak_rss_mb") {
+                    let _ = write!(
+                        r.detail,
+                        "; peak memory {} ({})",
+                        fmt_value(p.value, &p.unit),
+                        pstr(&l.report.params, "peak_method").unwrap_or("method not given")
+                    );
+                } else {
+                    r.detail.push_str("; peak memory not measured");
+                }
+                r.detail.push_str(&head_text(&l.report));
+            }
+        },
+    }
+    g.required.push(r);
+
+    // Index size (decision 0041).
+    let mut r = row(
+        G_SIZE,
+        "Index size without the parse cache",
+        "M1 Mac, `atlas-bench index-links`",
+        "under 15% of source from 100 MB of source; below that under 100 MB (decision 0041)",
+        Status::Missing,
+    );
+    fn size_of(l: &Loaded) -> Option<&Measurement> {
+        meas(&l.report, "index_bytes_without_parse_cache")
+    }
+    let big = per_repo
+        .iter()
+        .copied()
+        .filter(|l| pstr(&l.report.params, "size_rule") == Some("share_15pct"))
+        .max_by_key(|l| l.report.started_utc.clone());
+    if let Some(l) = big {
+        // 100 MB of source or more: the share decides, on that report alone.
+        match size_of(l) {
+            None => {
+                r.status = Status::NotValid;
+                r.source = l.file.clone();
+                r.detail = "the report has no `index_bytes_without_parse_cache`".into();
+            }
+            Some(m) => {
+                fill(&mut r, l, m);
+                let share = meas(&l.report, "index_share_without_parse_cache")
+                    .map_or_else(String::new, |s| {
+                        format!(", {}", fmt_value(s.value, &s.unit))
+                    });
+                if !r.detail.is_empty() {
+                    r.detail.push_str("; ");
+                }
+                let _ = write!(
+                    r.detail,
+                    "{}{share} of source; parse cache {} apart",
+                    pstr(&l.report.params, "repo").unwrap_or("?"),
+                    meas(&l.report, "parse_cache_bytes")
+                        .map_or_else(|| "?".into(), |p| fmt_value(p.value, &p.unit))
+                );
+                // The repositories under 100 MB keep their ceiling.
+                for o in &per_repo {
+                    if pstr(&o.report.params, "size_rule") == Some("share_15pct") {
+                        continue;
+                    }
+                    let v = size_of(o).map_or(Status::NotValid, |m| verdict_status(m.verdict));
+                    if matches!(v, Status::Fail | Status::NotValid | Status::Inconclusive) {
+                        let _ = write!(
+                            r.detail,
+                            "; {} is over the ceiling or has no verdict (`{}`)",
+                            pstr(&o.report.params, "repo").unwrap_or("?"),
+                            o.file
+                        );
+                    }
+                    r.status = worst(r.status, v);
+                }
+            }
+        }
+    } else if per_repo.is_empty() {
+        r.detail = "no `index-links` report from the M1 Mac (decision 0001)".into();
+    } else {
+        let mut status = Status::Pass;
+        let (mut values, mut sources, mut missing) = (Vec::new(), Vec::new(), Vec::new());
+        for want in SIZE_REPOS {
+            let Some(l) = per_repo
+                .iter()
+                .copied()
+                .find(|l| pstr(&l.report.params, "repo") == Some(want))
+            else {
+                missing.push(want);
+                continue;
+            };
+            sources.push(l.file.clone());
+            match size_of(l) {
+                None => {
+                    status = worst(status, Status::NotValid);
+                    values.push(format!("{want}: no size in the report"));
+                }
+                Some(m) => {
+                    status = worst(status, verdict_status(m.verdict));
+                    let words = match m.verdict {
+                        Verdict::Pass => "ok",
+                        Verdict::Fail => "OVER",
+                        _ => "no verdict",
+                    };
+                    values.push(format!("{want} {} ({words})", fmt_value(m.value, &m.unit)));
+                }
+            }
+        }
+        if !missing.is_empty() {
+            status = worst(status, Status::Missing);
+            r.detail = format!("no report for {}; ", missing.join(", "));
+        }
+        r.status = status;
+        r.value = values.join("; ");
+        r.source = sources.join(", ");
+        let newest_l = newest(per_repo.clone()).0;
+        if let Some(l) = newest_l {
+            r.machine = format!("{}: {}", l.report.host_label, machine_text(&l.report));
+            r.commit = short(&l.report.atlas_commit).to_owned();
+        }
+        r.detail.push_str(
+            "below 100 MB of source each repository has the 100 MB ceiling; the pinned `linux` checkout (15% of source) is not reported yet",
+        );
+    }
+    g.required.push(r);
+}
+
+fn open_row(inputs: &Inputs, g: &mut Gate) {
+    let mac = split_mac(inputs, "open", g);
+    // A links-on report is the row; a later links-off run must not hide it.
+    let links_on: Vec<&Loaded> = mac
+        .iter()
+        .copied()
+        .filter(|l| l.report.params.get("links").and_then(Value::as_bool) == Some(true))
+        .collect();
+    let (top, old) = newest(if links_on.is_empty() { mac } else { links_on });
+    let mut r = row(
+        G_TIME,
+        "Warm start",
+        "M1 Mac, `atlas-app --example open --report`",
+        "window to interactive map under 1 s with an existing index (SDD 19)",
+        Status::Missing,
+    );
+    match top {
+        None => r.detail = "no `open` report from the M1 Mac (decision 0001)".into(),
+        Some(l) => match meas(&l.report, "warm.ready_ms") {
+            None => {
+                r.status = Status::NotValid;
+                r.source = l.file.clone();
+                r.detail = "the report has no warm open (`--times 2` or more, and the second open must find the index)".into();
+            }
+            Some(m) => {
+                fill(&mut r, l, m);
+                r.superseded = old;
+                let parsed = meas(&l.report, "warm.parsed").map(|p| p.value);
+                if parsed != Some(0.0) {
+                    r.status = worst(r.status, Status::NotValid);
+                    let _ = write!(
+                        r.detail,
+                        "the warm open parsed {} files, so it is not a warm start; ",
+                        parsed.map_or_else(|| "an unknown number of".into(), |p| format!("{p:.0}"))
+                    );
+                }
+                if l.report.params.get("links").and_then(Value::as_bool) != Some(true) {
+                    r.status = worst(r.status, Status::NotValid);
+                    r.detail
+                        .push_str("links were off (no `--links`); the row is with links on; ");
+                }
+                let _ = write!(
+                    r.detail,
+                    "{} files, links {}; first picture {}; headless, so window creation and the frame are not in it (the app has the last word)",
+                    pnum(&l.report, "files").unwrap_or(0),
+                    if l.report.params.get("links").and_then(Value::as_bool) == Some(true) {
+                        "on"
+                    } else {
+                        "off"
+                    },
+                    meas(&l.report, "warm.first_plots_ms")
+                        .map_or_else(|| "not measured".into(), |p| fmt_value(p.value, &p.unit)),
+                );
+            }
+        },
+    }
+    g.required.push(r);
+}
+
+fn live_row(inputs: &Inputs, g: &mut Gate) {
+    let mac = split_mac(inputs, "live-update", g);
+    // A links-on report is the row; a later links-off run must not hide it.
+    let links_on: Vec<&Loaded> = mac
+        .iter()
+        .copied()
+        .filter(|l| l.report.params.get("links").and_then(Value::as_bool) == Some(true))
+        .collect();
+    let (top, old) = newest(if links_on.is_empty() { mac } else { links_on });
+    let mut r = row(
+        G_TIME,
+        "Save to map, links on",
+        "M1 Mac, `atlas-app --example live_update --report`",
+        "within 150 ms (SDD 19); question 47 asks whether the target stands",
+        Status::Missing,
+    );
+    match top {
+        None => r.detail = "no `live-update` report from the M1 Mac (decision 0001)".into(),
+        Some(l) => match meas(&l.report, "save_to_map_ms") {
+            None => {
+                r.status = Status::NotValid;
+                r.source = l.file.clone();
+                r.detail = "the report has no `save_to_map_ms`".into();
+            }
+            Some(m) => {
+                fill(&mut r, l, m);
+                r.superseded = old;
+                if l.report.params.get("links").and_then(Value::as_bool) != Some(true) {
+                    r.status = worst(r.status, Status::NotValid);
+                    r.detail
+                        .push_str("links were off (`--no-links`); the row is with links on; ");
+                }
+                let max = m
+                    .stats
+                    .as_ref()
+                    .map_or_else(|| "?".into(), |s| fmt_value(s.max, "ms"));
+                let _ = write!(
+                    r.detail,
+                    "95th percentile of {} saves, maximum {max}, {} files; headless, so presenting the frame is not in it (the app has the last word)",
+                    pnum(&l.report, "saves").unwrap_or(0),
+                    pnum(&l.report, "files").unwrap_or(0),
+                );
+            }
+        },
+    }
+    g.required.push(r);
+}
+
 // ----------------------------------------------------- rows with no report
 
 /// A required row whose report format does not exist yet.
@@ -782,30 +1134,6 @@ fn pending_rows(g: &mut Gate) {
     pending(
         g,
         G_TIME,
-        "Save to map, links on",
-        mac,
-        "within 150 ms (SDD 19); question 47 asks whether the target stands",
-        "stories 01 and 09; `live_update` prints it for a copy of a repository",
-    );
-    pending(
-        g,
-        G_TIME,
-        "Cold index with links, 10,000 files",
-        mac,
-        "under 5 s to full symbols and connections (SDD 19)",
-        "story 01; `atlas-app --example open --links` prints it",
-    );
-    pending(
-        g,
-        G_TIME,
-        "Warm start",
-        mac,
-        "window to interactive map under 1 s with an existing index (SDD 19)",
-        "story 01; the links load at 1,000,000 files is open (QUESTIONS, graph load with links)",
-    );
-    pending(
-        g,
-        G_TIME,
         "Memory with the webview, 100,000 files",
         mac,
         "under 800 MB (SDD 19)",
@@ -818,14 +1146,6 @@ fn pending_rows(g: &mut Gate) {
         mac,
         "under 1.8 GB (SDD 19)",
         "no story measures it yet",
-    );
-    pending(
-        g,
-        G_SIZE,
-        "Index size without the parse cache",
-        "pinned `linux` checkout, once C symbols and links exist",
-        "under 15% of source from 100 MB of source; below that under 100 MB (decision 0041)",
-        "`atlas index --json` carries the sizes; no bench report holds them",
     );
 }
 
@@ -856,6 +1176,9 @@ pub fn build(inputs: &Inputs) -> Gate {
     blast_rows(inputs, &mut g);
     frame_rows(inputs, &mut g);
     det_rows(inputs, &mut g);
+    index_rows(inputs, &mut g);
+    open_row(inputs, &mut g);
+    live_row(inputs, &mut g);
     pending_rows(&mut g);
     // Keep the table groups in the order the page shows them.
     let order = [G_ACC, G_BLAST, G_FRAME, G_CAPS, G_DET, G_TIME, G_SIZE];
@@ -866,7 +1189,13 @@ pub fn build(inputs: &Inputs) -> Gate {
         let s = l.report.suite.as_str();
         if matches!(
             s,
-            "accuracy" | "blast-radius" | "frame" | "links-determinism"
+            "accuracy"
+                | "blast-radius"
+                | "frame"
+                | "links-determinism"
+                | "index-links"
+                | "open"
+                | "live-update"
         ) {
             continue;
         }
