@@ -136,7 +136,11 @@ function useTakeFocus(who: "offer" | "bar") {
   useEffect(() => {
     if (!want || searchOpen) return;
     const now = document.activeElement;
-    if (now != null && now !== document.body) return;
+    if (now != null && now !== document.body) {
+      // The focus went somewhere on purpose: the request is dropped, never left pending.
+      tourStore.setState({ wantFocus: null });
+      return;
+    }
     const el = ref.current?.querySelector<HTMLElement>("button");
     if (el == null) return;
     tourStore.setState({ wantFocus: null });

@@ -17,6 +17,7 @@
 import type { NodeId } from "../api/bindings.ts";
 import { api } from "../api/client";
 import { stillOwns } from "./litOwner.ts";
+import { atlasStore } from "./store.ts";
 
 /** The label of the set last written by any writer; null once cleared. */
 let current: string | null = null;
@@ -24,6 +25,8 @@ let current: string | null = null;
 /** A set the search box kept lit, put back when a writer releases its own. */
 export interface KeptSet {
   label: string;
+  /** The repository it was kept in (`rootLabel`): never put back in another. */
+  repo: string | null;
   nodes: NodeId[];
   tiers: number[] | null;
 }
@@ -37,7 +40,11 @@ let kept: KeptSet | null = null;
 export function noteLit(label: string | null, keep?: { nodes: NodeId[]; tiers?: number[] | null }): void {
   current = label;
   if (label == null) kept = null;
-  else if (keep != null) kept = { label, nodes: [...keep.nodes], tiers: keep.tiers ?? null };
+  else if (keep != null) kept = { label, repo: openRepo(), nodes: [...keep.nodes], tiers: keep.tiers ?? null };
+}
+
+function openRepo(): string | null {
+  return atlasStore.getState().mirror?.repo?.rootLabel ?? null;
 }
 
 export interface LitWriter {
@@ -59,7 +66,8 @@ export function litWriter(): LitWriter {
       const label = mine;
       mine = null;
       if (!stillOwns(current, label)) return;
-      const back = kept;
+      const back = kept != null && kept.repo === openRepo() ? kept : null;
+      kept = back;
       if (back != null) {
         current = back.label;
         void api.setHighlight(back.label, back.nodes, back.tiers).catch((e: unknown) => console.warn("atlas: could not put the kept set back", e));

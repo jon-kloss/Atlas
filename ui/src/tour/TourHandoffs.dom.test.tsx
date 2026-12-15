@@ -120,3 +120,32 @@ test("'Explore the map' puts the focus on the way back to the tour (#609)", asyn
   await settle();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Return to the tour (stop 1 of 6)" }));
 });
+
+test("a set kept in another repository is never put back (#609 review)", async () => {
+  const api = await open();
+  await keepSearch(api);
+  const mirror = atlasStore.getState().mirror!;
+  // Kept while another folder was open (the store is put back before React renders).
+  atlasStore.setState({ mirror: { ...mirror, repo: { ...mirror.repo!, rootLabel: "~/src/other" } } });
+  noteLit("store (topic)", { nodes: [BRIEFING_LIB.id], tiers: [0] });
+  atlasStore.setState({ mirror });
+  await next(1);
+  fireEvent.click(within(card()).getByRole("button", { name: "Close tour" }));
+  await settle();
+  expect((await api.getSnapshot()).highlight).toBeNull();
+});
+
+test("a focus request is dropped when the focus went elsewhere, never left pending (#609 review)", async () => {
+  await open();
+  await next(4);
+  fireEvent.click(within(card()).getByRole("button", { name: "Find something" }));
+  await settle();
+  const elsewhere = document.createElement("button");
+  document.body.append(elsewhere);
+  elsewhere.focus();
+  act(() => setSearchOpen(false));
+  await settle();
+  expect(document.activeElement).toBe(elsewhere);
+  expect(tourStore.getState().wantFocus).toBeNull();
+  elsewhere.remove();
+});
