@@ -12,6 +12,9 @@
 //   from f0 (Resolved): not dependencies, so only the Connections tab lists
 //   them, enough rows there to need its window (#506).
 //
+// - in a scenario with `manyImports`, unused also lists the file f(n-3) and
+//   22 unused symbols of f1 (so a group needs "Show all", #509).
+//
 // A module, unit or region stands for every file; a symbol for the first file.
 // Rust's rules are in crates/atlas-app/src/repo/queries.rs.
 
@@ -231,14 +234,22 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
     async listUnused(includePossible) {
       const { f } = ready();
       const last = f.length >= 2 ? f[f.length - 1] : undefined;
-      const rows = last && includePossible ? [{ ...row(last), level: "possiblyUnused" as const, count: 40 }] : [];
+      const sure: LinkRow[] = [];
+      if (manyImports() && f.length >= 25) {
+        sure.push({ ...row(f[f.length - 3]), level: "unused", count: 120 });
+        for (let i = 0; i < 22; i++) {
+          const id = (0x200 + i).toString(16).padStart(16, "0");
+          sure.push({ ...row({ id, kind: "symbol", name: `helper_${i + 1}`, path: f[1].path }), level: "unused", line: 10 + 3 * i });
+        }
+      }
+      const rows = [...sure, ...(last && includePossible ? [{ ...row(last), level: "possiblyUnused" as const, count: 40 }] : [])];
       return frame(
         rows,
         {
           query: "unused",
-          files: 0,
+          files: sure.length > 0 ? 1 : 0,
           possiblyUnusedFiles: last ? 1 : 0,
-          symbols: 0,
+          symbols: sure.length > 0 ? 22 : 0,
           possiblyUnusedSymbols: 0,
           note: "Found by static analysis and provisional (mock).",
         },
