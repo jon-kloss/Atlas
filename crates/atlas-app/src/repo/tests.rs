@@ -1568,10 +1568,14 @@ fn new_measures_reach_the_lenses() {
     });
     let before = m.lens_sets;
     let c = ctl.clone();
+    // The measures as current, and the lens list with them. A lens list
+    // from the Git lens values (#558), read after the city is shown, can
+    // carry the new fan-out before the measures are published.
     let has_fan_out = |m: &Main| {
-        m.lenses
-            .last()
-            .is_some_and(|l| matches!(l[2].scale, LensScale::TwoHue { max, .. } if max == 4.0))
+        m.links.last().is_some_and(|l| l.measures_current)
+            && m.lenses
+                .last()
+                .is_some_and(|l| matches!(l[2].scale, LensScale::TwoHue { max, .. } if max == 4.0))
     };
     on_watcher(&mut m, move || c.links(Vec::new(), 0), has_fan_out);
     assert!(m.links.last().unwrap().measures_current);
