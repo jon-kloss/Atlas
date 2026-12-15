@@ -147,7 +147,7 @@ node 00576ddc41ebff83 Symbol/Constant path="examples/custom-executor.rs" name="m
 node 4de5bfbbb5553cb4 Symbol/Method path="examples/custom-executor.rs" name="my_custom_runtime::ThreadPool::spawn" parent=6beb04b5b03c98f8 file=26bb47a322e232b6 lines=51-54 lang=Rust flags=- hash=-
   metrics Complexity=1 Unused=1
 node cbd42f59f2fbb109 File/Source path="examples/graceful-shutdown.rs" name="graceful-shutdown.rs" parent=9d45102a447bd3fb file=- lines=0-0 lang=Rust flags=- hash=8947854e87bf2b6e867854499d1d3afc1f3a996ec5b58a8864ebbecba9f8a8e4
-  metrics Loc=72 Bytes=3723 TotalLines=120 FirstCommitTime=1774861553 SymbolCount=4 FileComplexity=8 Reach=0 FanOut=2 TestsReaching=0
+  metrics Loc=72 Bytes=3723 TotalLines=120 FirstCommitTime=1774861553 SymbolCount=4 FileComplexity=8 Reach=0 FanOut=4 TestsReaching=0
 node b1077265f373e81d Symbol/Function path="examples/graceful-shutdown.rs" name="main" parent=cbd42f59f2fbb109 file=cbd42f59f2fbb109 lines=35-75 lang=Rust flags=- hash=-
   metrics Complexity=2
 node 09154948f45512d6 Symbol/Function path="examples/graceful-shutdown.rs" name="handle_connection" parent=cbd42f59f2fbb109 file=cbd42f59f2fbb109 lines=77-86 lang=Rust flags=- hash=-
@@ -157,7 +157,7 @@ node 0dc7cfb6f4edf35d Symbol/Function path="examples/graceful-shutdown.rs" name=
 node a31f9dbc77bb00db Symbol/Function path="examples/graceful-shutdown.rs" name="notify_shutdown" parent=cbd42f59f2fbb109 file=cbd42f59f2fbb109 lines=114-120 lang=Rust flags=- hash=-
   metrics Complexity=1
 node 97968fb502791384 File/Source path="examples/named-pipe-multi-client.rs" name="named-pipe-multi-client.rs" parent=9d45102a447bd3fb file=- lines=0-0 lang=Rust flags=- hash=e972d57952019e3c9cf1ab4dda016fe2ed78c1b1c21eb10c67a71f6baf59a9e3
-  metrics Loc=64 Bytes=3046 TotalLines=98 FirstCommitTime=1623737611 SymbolCount=4 FileComplexity=8 Reach=0 FanOut=2 TestsReaching=0
+  metrics Loc=64 Bytes=3046 TotalLines=98 FirstCommitTime=1623737611 SymbolCount=4 FileComplexity=8 Reach=0 FanOut=3 TestsReaching=0
 node 75af50b4764dc019 Symbol/Function path="examples/named-pipe-multi-client.rs" name="windows_main" parent=97968fb502791384 file=97968fb502791384 lines=4-83 lang=Rust flags=- hash=-
   metrics Complexity=7
 node 10d133d8de320ed8 Symbol/Constant path="examples/named-pipe-multi-client.rs" name="windows_main::PIPE_NAME" parent=75af50b4764dc019 file=97968fb502791384 lines=11-11 lang=Rust flags=- hash=-
@@ -195,16 +195,16 @@ node 691498f74cc20a76 Symbol/Function path="examples/tinyhttp.rs" name="date::no
   metrics Complexity=1
 node c6bf1aa40796983e Symbol/Struct path="examples/tinyhttp.rs" name="date::LastRenderedNow" parent=1e08b58639af9306 file=1e08b58639af9306 lines=248-252 lang=Rust flags=- hash=-
 node 3e07b32e1fba41ff Symbol/Method path="examples/tinyhttp.rs" name="date::<Now as fmt::Display>::fmt" parent=63414f7a6c650e98 file=1e08b58639af9306 lines=261-273 lang=Rust flags=- hash=-
-  metrics Complexity=2 Unused=1
+  metrics Complexity=2
 node 9e0339c13017af60 Symbol/Method path="examples/tinyhttp.rs" name="date::LastRenderedNow::buffer" parent=c6bf1aa40796983e file=1e08b58639af9306 lines=277-279 lang=Rust flags=- hash=-
   metrics Complexity=1
 node ca94c0ff1ee9bfa6 Symbol/Method path="examples/tinyhttp.rs" name="date::LastRenderedNow::update" parent=c6bf1aa40796983e file=1e08b58639af9306 lines=281-285 lang=Rust flags=- hash=-
   metrics Complexity=1
 node cf1ea3b13f8358fa Symbol/Struct path="examples/tinyhttp.rs" name="date::LocalBuffer" parent=1e08b58639af9306 file=1e08b58639af9306 lines=288-288 lang=Rust flags=- hash=-
 node 03c661f5fe3cd209 Symbol/Method path="examples/tinyhttp.rs" name="date::<LocalBuffer as fmt::Write>::write_str" parent=cf1ea3b13f8358fa file=1e08b58639af9306 lines=291-297 lang=Rust flags=- hash=-
-  metrics Complexity=1 Unused=1
+  metrics Complexity=1
 node d61eed1af914512c File/Source path="examples/udp-codec.rs" name="udp-codec.rs" parent=9d45102a447bd3fb file=- lines=0-0 lang=Rust flags=- hash=652c6ae8e75cbf2158d5d7e3de196456f4926c9c195cf49f0175c93f7714c773
-  metrics Loc=47 Bytes=2516 TotalLines=80 FirstCommitTime=1479670843 SymbolCount=3 FileComplexity=6 Reach=0 FanOut=5 TestsReaching=0
+  metrics Loc=47 Bytes=2516 TotalLines=80 FirstCommitTime=1479670843 SymbolCount=3 FileComplexity=6 Reach=0 FanOut=6 TestsReaching=0
 node e4da671d62c89768 Symbol/Function path="examples/udp-codec.rs" name="main" parent=d61eed1af914512c file=d61eed1af914512c lines=25-54 lang=Rust flags=- hash=-
   metrics Complexity=2
 node e8011825b4a36f14 Symbol/Function path="examples/udp-codec.rs" name="ping" parent=d61eed1af914512c file=d61eed1af914512c lines=56-68 lang=Rust flags=- hash=-
@@ -476,7 +476,7 @@ node ea17defacad56f5f Symbol/Function path="tokio-stream/tests/mpsc_unbounded_st
 node 88a0787e2df41517 Symbol/Function path="tokio-stream/tests/mpsc_unbounded_stream.rs" name="fused_stream_terminates_when_sender_is_dropped" parent=ed0d7c1eb976eca1 file=ed0d7c1eb976eca1 lines=70-80 lang=Rust flags=TEST hash=-
   metrics Complexity=1
 node 07ddb1dbffebf951 File/Test path="tokio-stream/tests/stream_chain.rs" name="stream_chain.rs" parent=0c189d1496b499b4 file=- lines=0-0 lang=Rust flags=TEST hash=1f35ddf170c70d4bbd202c1382be832c8cf42448c0518277d91f6ac51b973b1d
-  metrics Loc=80 Bytes=2810 TotalLines=110 FirstCommitTime=1578789232 SymbolCount=8 FileComplexity=6 Reach=0 FanOut=4 TestsReaching=0
+  metrics Loc=80 Bytes=2810 TotalLines=110 FirstCommitTime=1578789232 SymbolCount=8 FileComplexity=6 Reach=0 FanOut=5 TestsReaching=0
 node ec28b628063c54d2 Symbol/Function path="tokio-stream/tests/stream_chain.rs" name="basic_usage" parent=07ddb1dbffebf951 file=07ddb1dbffebf951 lines=12-41 lang=Rust flags=TEST hash=-
   metrics Complexity=1
 node de32153adbbd17fa Symbol/Function path="tokio-stream/tests/stream_chain.rs" name="visibility_test" parent=07ddb1dbffebf951 file=07ddb1dbffebf951 lines=43-49 lang=Rust flags=- hash=-
@@ -502,7 +502,7 @@ node f513d0e67892d2fa Symbol/Function path="tokio-stream/tests/stream_fuse.rs" n
 node 3cd43152e4652712 Symbol/Function path="tokio-stream/tests/stream_fuse.rs" name="interval_stream_is_never_terminated" parent=32a7e69f97fa59e6 file=32a7e69f97fa59e6 lines=61-69 lang=Rust flags=TEST hash=-
   metrics Complexity=1
 node 00b06dc3b61387c3 File/Test path="tokio-stream/tests/stream_iter.rs" name="stream_iter.rs" parent=0c189d1496b499b4 file=- lines=0-0 lang=Rust flags=TEST hash=1e9e1650341dea7b7aedec14f0bd1a2d7c29a2ff9a6ab838fb61305e8bf947c2
-  metrics Loc=38 Bytes=1331 TotalLines=52 FirstCommitTime=1585173384 SymbolCount=4 FileComplexity=8 Reach=0 FanOut=1 TestsReaching=0
+  metrics Loc=38 Bytes=1331 TotalLines=52 FirstCommitTime=1585173384 SymbolCount=4 FileComplexity=8 Reach=0 FanOut=2 TestsReaching=0
 node a2700ca14966a662 Symbol/Function path="tokio-stream/tests/stream_iter.rs" name="coop" parent=00b06dc3b61387c3 file=00b06dc3b61387c3 lines=6-18 lang=Rust flags=TEST hash=-
   metrics Complexity=3
 node cbb742eb25627a59 Symbol/Function path="tokio-stream/tests/stream_iter.rs" name="test_iter_coop_budget" parent=00b06dc3b61387c3 file=00b06dc3b61387c3 lines=21-38 lang=Rust flags=TEST hash=-
@@ -1702,11 +1702,11 @@ node 3f0934c1c00486ca Symbol/Method path="tokio/src/fs/read_dir.rs" name="DirEnt
 node f1699686e88aa690 Symbol/Method path="tokio/src/fs/read_dir.rs" name="DirEntry::as_inner" parent=b8049028ff77bb32 file=0d1b2a01ce5a461f lines=354-356 lang=Rust flags=- hash=-
   metrics Complexity=1
 node 1ab9de55fb9b9a70 File/Source path="tokio/src/fs/remove_dir_all.rs" name="remove_dir_all.rs" parent=61f7ca28d0a88b22 file=- lines=0-0 lang=Rust flags=- hash=2a947ce2d38ddd271e22390dccd1261ce8585c1d637da3db901f5f6b7fc853c8
-  metrics Loc=7 Bytes=431 TotalLines=14 FirstCommitTime=1563563393 SymbolCount=1 FileComplexity=1 Reach=279 FanIn=2 FanOut=1 CycleSize=294 TestsReaching=253
+  metrics Loc=7 Bytes=431 TotalLines=14 FirstCommitTime=1563563393 SymbolCount=1 FileComplexity=1 Reach=279 FanIn=3 FanOut=1 CycleSize=294 TestsReaching=253
 node d8713758e79ad5d6 Symbol/Function path="tokio/src/fs/remove_dir_all.rs" name="remove_dir_all" parent=1ab9de55fb9b9a70 file=1ab9de55fb9b9a70 lines=11-14 lang=Rust flags=EXPORTED hash=-
   metrics Complexity=1
 node 324258fe8a15afa8 File/Source path="tokio/src/fs/remove_file.rs" name="remove_file.rs" parent=61f7ca28d0a88b22 file=- lines=0-0 lang=Rust flags=- hash=aebf97689da15577197cd5b0b1c7ac3d86f836189e3aa7301783c658a002f1e9
-  metrics Loc=7 Bytes=504 TotalLines=16 FirstCommitTime=1533098367 SymbolCount=1 FileComplexity=1 Reach=279 FanIn=2 FanOut=1 CycleSize=294 TestsReaching=253
+  metrics Loc=7 Bytes=504 TotalLines=16 FirstCommitTime=1533098367 SymbolCount=1 FileComplexity=1 Reach=279 FanIn=3 FanOut=1 CycleSize=294 TestsReaching=253
 node 9e902202f8fafbd9 Symbol/Function path="tokio/src/fs/remove_file.rs" name="remove_file" parent=324258fe8a15afa8 file=324258fe8a15afa8 lines=13-16 lang=Rust flags=EXPORTED hash=-
   metrics Complexity=1
 node 1fb45e9c4bc35e4b File/Source path="tokio/src/fs/symlink_dir.rs" name="symlink_dir.rs" parent=61f7ca28d0a88b22 file=- lines=0-0 lang=Rust flags=- hash=95bb30e540715816c13a6564c1c153b35209a8c8aba677781714c15074d5c0b8
@@ -2101,9 +2101,9 @@ node 487abf0fbe9f1e60 Symbol/Method path="tokio/src/net/tcp/listener.rs" name="<
 node 19a147c84593506a Symbol/Method path="tokio/src/net/tcp/listener.rs" name="<TcpListener as fmt::Debug>::fmt" parent=ad9d9921f310fb7f file=ad9d9921f310fb7f lines=402-404 lang=Rust flags=- hash=-
   metrics Complexity=1
 node 7b01ffc9a2ebdc6c Symbol/Method path="tokio/src/net/tcp/listener.rs" name="sys::<TcpListener as AsRawFd>::as_raw_fd" parent=ad9d9921f310fb7f file=ad9d9921f310fb7f lines=413-415 lang=Rust flags=- hash=-
-  metrics Complexity=1 Unused=1
+  metrics Complexity=1
 node e2b7a4a2cc4f2bf9 Symbol/Method path="tokio/src/net/tcp/listener.rs" name="sys::<TcpListener as AsFd>::as_fd" parent=ad9d9921f310fb7f file=ad9d9921f310fb7f lines=419-421 lang=Rust flags=- hash=-
-  metrics Complexity=1 Unused=1
+  metrics Complexity=1
 node 807c7163afce666c File/Source path="tokio/src/net/tcp/socket.rs" name="socket.rs" parent=d771bc250c7c4b31 file=- lines=0-0 lang=Rust flags=- hash=7383c1a0869dd69c4ca14496ee6d6276215d9b5e53e110e2c82f2f832fe3a3a6
   metrics Loc=427 Bytes=35111 TotalLines=1065 FirstCommitTime=1602100949 SymbolCount=34 FileComplexity=38 Reach=279 FanIn=5 FanOut=3 CycleSize=294 TestsReaching=253
 node 07eec1939941666d Symbol/Method path="tokio/src/net/tcp/socket.rs" name="TcpSocket::new_v4" parent=807c7163afce666c file=807c7163afce666c lines=126-128 lang=Rust flags=EXPORTED hash=-
@@ -2610,7 +2610,7 @@ node 2a785f847f3ef307 Symbol/Method path="tokio/src/runtime/time_alt/entry.rs" n
 node eb4d1c86ef62ff67 File/Source path="tokio/src/runtime/time_alt/mod.rs" name="mod.rs" parent=8b6ed8cdeb574ea4 file=- lines=0-0 lang=Rust flags=- hash=7bdf97fcf5f49f740debc6510e694e1343cbee623c02ae02ca20befe1c7a1666
   metrics Loc=16 Bytes=500 TotalLines=23 FirstCommitTime=1764206968 SymbolCount=0 FileComplexity=0 Reach=279 FanIn=4 FanOut=8 CycleSize=294 TestsReaching=253
 node 8f6363dfb9bd6c63 File/Source path="tokio/src/signal/windows/sys.rs" name="sys.rs" parent=e62d82af3794ca23 file=- lines=0-0 lang=Rust flags=- hash=2e9dbab9e41c9f5ea9315271be812b21b4e53ef1fb27de2390dc295613413027
-  metrics Loc=169 Bytes=8015 TotalLines=257 FirstCommitTime=1627930517 SymbolCount=22 FileComplexity=30 Reach=279 FanIn=1 FanOut=5 CycleSize=294 TestsReaching=253
+  metrics Loc=169 Bytes=8015 TotalLines=257 FirstCommitTime=1627930517 SymbolCount=22 FileComplexity=30 Reach=279 FanIn=1 FanOut=6 CycleSize=294 TestsReaching=253
 node dfc85cfdb3d35a33 Symbol/Type path="tokio/src/signal/windows/sys.rs" name="EventInfo" parent=8f6363dfb9bd6c63 file=8f6363dfb9bd6c63 lines=12-12 lang=Rust flags=- hash=-
 node fd8ede837d0008fb Symbol/Enum path="tokio/src/signal/windows/sys.rs" name="SignalKind" parent=8f6363dfb9bd6c63 file=8f6363dfb9bd6c63 lines=16-22 lang=Rust flags=- hash=-
 node 81b08c7e985a7516 Symbol/Method path="tokio/src/signal/windows/sys.rs" name="SignalKind::terminates" parent=fd8ede837d0008fb file=8f6363dfb9bd6c63 lines=25-36 lang=Rust flags=- hash=-
@@ -2730,13 +2730,13 @@ node d5739743f80fd50f Symbol/Struct path="tokio/src/sync/broadcast.rs" name="Wea
 node 815b7f4cc3e003b1 Symbol/Struct path="tokio/src/sync/broadcast.rs" name="Receiver" parent=47b06bd26dac38c3 file=47b06bd26dac38c3 lines=253-259 lang=Rust flags=EXPORTED hash=-
 node 9a8293b79e141e81 Symbol/Struct path="tokio/src/sync/broadcast.rs" name="error::SendError" parent=47b06bd26dac38c3 file=47b06bd26dac38c3 lines=275-275 lang=Rust flags=EXPORTED hash=-
 node 6b3fc60e4c6019ba Symbol/Method path="tokio/src/sync/broadcast.rs" name="error::<SendError as fmt::Display>::fmt" parent=9a8293b79e141e81 file=47b06bd26dac38c3 lines=278-280 lang=Rust flags=- hash=-
-  metrics Complexity=1 Unused=1
+  metrics Complexity=1
 node 88e3456a34e924be Symbol/Enum path="tokio/src/sync/broadcast.rs" name="error::RecvError" parent=47b06bd26dac38c3 file=47b06bd26dac38c3 lines=290-308 lang=Rust flags=EXPORTED hash=-
 node 8da4b2b18319f46c Symbol/Method path="tokio/src/sync/broadcast.rs" name="error::<RecvError as fmt::Display>::fmt" parent=88e3456a34e924be file=47b06bd26dac38c3 lines=311-316 lang=Rust flags=- hash=-
-  metrics Complexity=2 Unused=1
+  metrics Complexity=2
 node 537a5ad0764c1287 Symbol/Enum path="tokio/src/sync/broadcast.rs" name="error::TryRecvError" parent=47b06bd26dac38c3 file=47b06bd26dac38c3 lines=326-350 lang=Rust flags=EXPORTED hash=-
 node 887873d358fba918 Symbol/Method path="tokio/src/sync/broadcast.rs" name="error::<TryRecvError as fmt::Display>::fmt" parent=537a5ad0764c1287 file=47b06bd26dac38c3 lines=353-359 lang=Rust flags=- hash=-
-  metrics Complexity=3 Unused=1
+  metrics Complexity=3
 node dac5c09c31b1dbf5 Symbol/Struct path="tokio/src/sync/broadcast.rs" name="Shared" parent=47b06bd26dac38c3 file=47b06bd26dac38c3 lines=370-388 lang=Rust flags=- hash=-
 node ee75321723559957 Symbol/Struct path="tokio/src/sync/broadcast.rs" name="Tail" parent=47b06bd26dac38c3 file=47b06bd26dac38c3 lines=391-403 lang=Rust flags=- hash=-
 node fb521bf16ab59f10 Symbol/Struct path="tokio/src/sync/broadcast.rs" name="Slot" parent=47b06bd26dac38c3 file=47b06bd26dac38c3 lines=406-422 lang=Rust flags=- hash=-
@@ -2995,7 +2995,7 @@ node 4f24c9752907223f Symbol/Function path="tokio/src/task/coop/mod.rs" name="wi
   metrics Complexity=1
 node e01452cefc83d01c Symbol/Struct path="tokio/src/task/coop/mod.rs" name="with_budget::ResetGuard" parent=4f24c9752907223f file=4ec3dd4e1519c141 lines=145-147 lang=Rust flags=- hash=-
 node 4819a8d5c6f405a9 Symbol/Method path="tokio/src/task/coop/mod.rs" name="with_budget::<ResetGuard as Drop>::drop" parent=e01452cefc83d01c file=4ec3dd4e1519c141 lines=150-154 lang=Rust flags=- hash=-
-  metrics Complexity=1 Unused=1
+  metrics Complexity=1
 node 00c68586743233af Symbol/Function path="tokio/src/task/coop/mod.rs" name="has_budget_remaining" parent=4ec3dd4e1519c141 file=4ec3dd4e1519c141 lines=223-227 lang=Rust flags=EXPORTED hash=-
   metrics Complexity=1
 node f76944fa9d2ebc23 Symbol/Function path="tokio/src/task/coop/mod.rs" name="test::get" parent=4ec3dd4e1519c141 file=4ec3dd4e1519c141 lines=503-505 lang=Rust flags=TEST hash=-
@@ -3013,7 +3013,7 @@ node af7f60b0f33639dc File/Source path="tokio/src/time/mod.rs" name="mod.rs" par
 node e3f130a236174adf Symbol/Function path="tokio/src/time/mod.rs" name="safe_delay" parent=af7f60b0f33639dc file=af7f60b0f33639dc lines=87-91 lang=Rust flags=- hash=-
   metrics Complexity=1
 node 825e3fd0e8b273eb File/Source path="tokio/src/time/timeout.rs" name="timeout.rs" parent=464a316f8db97122 file=- lines=0-0 lang=Rust flags=- hash=ee21417670dad804e1e0583aab393c6d552f4a521e0d969373960de4de8942d0
-  metrics Loc=87 Bytes=8064 TotalLines=251 FirstCommitTime=1534995586 SymbolCount=8 FileComplexity=12 Reach=279 FanIn=27 FanOut=5 CycleSize=294 TestsReaching=253
+  metrics Loc=87 Bytes=8064 TotalLines=251 FirstCommitTime=1534995586 SymbolCount=8 FileComplexity=12 Reach=279 FanIn=30 FanOut=5 CycleSize=294 TestsReaching=253
 node 8ccf6a569fbf97f1 Symbol/Function path="tokio/src/time/timeout.rs" name="timeout" parent=825e3fd0e8b273eb file=825e3fd0e8b273eb lines=86-99 lang=Rust flags=EXPORTED hash=-
   metrics Complexity=2
 node 5125eecf98d4b699 Symbol/Function path="tokio/src/time/timeout.rs" name="timeout_at" parent=825e3fd0e8b273eb file=825e3fd0e8b273eb lines=165-173 lang=Rust flags=EXPORTED hash=-
@@ -3117,7 +3117,7 @@ node faa23f7952cfc7ea Symbol/Function path="tokio/tests/fs_open_options.rs" name
 node 07a9d78c43f1fc41 Symbol/Function path="tokio/tests/fs_open_options.rs" name="open_options_custom_flags_bsd_family" parent=131a1651bdef8338 file=131a1651bdef8338 lines=90-96 lang=Rust flags=TEST hash=-
   metrics Complexity=1
 node df748bd669b2ef86 File/Test path="tokio/tests/fs_remove_file.rs" name="fs_remove_file.rs" parent=ac8069d08614fe98 file=- lines=0-0 lang=Rust flags=TEST hash=7a201bf310c5a836104d583bd33562596dd974c6f8aef9fa2f6a9ed999721af0
-  metrics Loc=28 Bytes=871 TotalLines=36 FirstCommitTime=1677426489 SymbolCount=1 FileComplexity=2 Reach=0 FanOut=3 TestsReaching=0
+  metrics Loc=28 Bytes=871 TotalLines=36 FirstCommitTime=1677426489 SymbolCount=1 FileComplexity=2 Reach=0 FanOut=5 TestsReaching=0
 node c67e36849e6c7465 Symbol/Function path="tokio/tests/fs_remove_file.rs" name="remove_file" parent=df748bd669b2ef86 file=df748bd669b2ef86 lines=20-36 lang=Rust flags=TEST hash=-
   metrics Complexity=2
 node aab03e62c4cac67e File/Test path="tokio/tests/fs_uring_completed_then_dropped_before_repoll.rs" name="fs_uring_completed_then_dropped_before_repoll.rs" parent=ac8069d08614fe98 file=- lines=0-0 lang=Rust flags=TEST hash=c04bd9082e0eacee661ed6d5361b9bdc0d7db896881877c269a9c4fcdd91b9d9
@@ -3133,7 +3133,7 @@ node 9936d9f006bfd212 Symbol/Function path="tokio/tests/fs_uring_completed_then_
 node 9506b1e14a466f84 Symbol/Function path="tokio/tests/fs_uring_completed_then_dropped_before_repoll.rs" name="uring_completed_then_dropped" parent=aab03e62c4cac67e file=aab03e62c4cac67e lines=111-134 lang=Rust flags=TEST hash=-
   metrics Complexity=3
 node deb46fd6b8eecafa File/Test path="tokio/tests/fs_uring_no_io.rs" name="fs_uring_no_io.rs" parent=ac8069d08614fe98 file=- lines=0-0 lang=Rust flags=TEST hash=c9d8a6ddabac270681aaca947a0e859926522eeb0fcac6563267e71b7bc7699f
-  metrics Loc=86 Bytes=3131 TotalLines=110 FirstCommitTime=1790360577 SymbolCount=7 FileComplexity=7 Reach=0 FanOut=7 TestsReaching=0
+  metrics Loc=86 Bytes=3131 TotalLines=110 FirstCommitTime=1790360577 SymbolCount=7 FileComplexity=7 Reach=0 FanOut=10 TestsReaching=0
 node 4a1741844ce3dd8c Symbol/Function path="tokio/tests/fs_uring_no_io.rs" name="runtime_without_io" parent=deb46fd6b8eecafa file=deb46fd6b8eecafa lines=19-21 lang=Rust flags=- hash=-
   metrics Complexity=1
 node 0edc3379997b7e66 Symbol/Function path="tokio/tests/fs_uring_no_io.rs" name="fs_read_should_fall_back_to_blocking_if_runtime_has_no_io_driver" parent=deb46fd6b8eecafa file=deb46fd6b8eecafa lines=24-33 lang=Rust flags=TEST hash=-
@@ -3625,7 +3625,7 @@ node d380aa8c9820a527 Symbol/Function path="tokio/tests/macros_select.rs" name="
   metrics Complexity=2
 node 7ff87735b6f0fc87 Symbol/Constant path="tokio/tests/macros_select.rs" name="select_is_budget_aware::BUDGET" parent=d380aa8c9820a527 file=3d05a35931edb17a lines=740-740 lang=Rust flags=- hash=-
 node 523dc80c5465faf4 File/Test path="tokio/tests/no_rt.rs" name="no_rt.rs" parent=ac8069d08614fe98 file=- lines=0-0 lang=Rust flags=TEST hash=78f434ca3f3b5662150e08d18f11bb1ff0ecf9432cea73e1a7c5c13d9963a99d
-  metrics Loc=58 Bytes=2015 TotalLines=69 FirstCommitTime=1579907412 SymbolCount=5 FileComplexity=5 Reach=0 FanOut=4 TestsReaching=0
+  metrics Loc=58 Bytes=2015 TotalLines=69 FirstCommitTime=1579907412 SymbolCount=5 FileComplexity=5 Reach=0 FanOut=5 TestsReaching=0
 node 3386df39624eaecb Symbol/Function path="tokio/tests/no_rt.rs" name="timeout_panics_when_no_tokio_context" parent=523dc80c5465faf4 file=523dc80c5465faf4 lines=8-16 lang=Rust flags=TEST hash=-
   metrics Complexity=1
 node 0abf2133f16e09ec Symbol/Function path="tokio/tests/no_rt.rs" name="panics_when_no_reactor" parent=523dc80c5465faf4 file=523dc80c5465faf4 lines=23-31 lang=Rust flags=TEST hash=-
@@ -4115,7 +4115,7 @@ node 31dbeab13767b042 Symbol/Function path="tokio/tests/tcp_split.rs" name="spli
   metrics Complexity=1
 node 28518e7edbd8ef4b Symbol/Constant path="tokio/tests/tcp_split.rs" name="split::MSG" parent=31dbeab13767b042 file=8d5db283b9722142 lines=13-13 lang=Rust flags=- hash=-
 node 13e70c5e5c4f9134 File/Test path="tokio/tests/time_alt.rs" name="time_alt.rs" parent=ac8069d08614fe98 file=- lines=0-0 lang=Rust flags=TEST hash=4c119574eae0352d856a7f90f4a11d54c7bd002820e0b95d0052db8a5a3161d0
-  metrics Loc=198 Bytes=8367 TotalLines=272 FirstCommitTime=1764206968 SymbolCount=11 FileComplexity=14 Reach=0 FanOut=3 TestsReaching=0
+  metrics Loc=198 Bytes=8367 TotalLines=272 FirstCommitTime=1764206968 SymbolCount=11 FileComplexity=14 Reach=0 FanOut=5 TestsReaching=0
 node ebf73978353cb0d9 Symbol/Function path="tokio/tests/time_alt.rs" name="rt_combinations" parent=13e70c5e5c4f9134 file=13e70c5e5c4f9134 lines=13-50 lang=Rust flags=- hash=-
   metrics Complexity=1
 node 6775b086456eebf4 Symbol/Function path="tokio/tests/time_alt.rs" name="sleep" parent=13e70c5e5c4f9134 file=13e70c5e5c4f9134 lines=53-80 lang=Rust flags=TEST hash=-

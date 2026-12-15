@@ -192,6 +192,7 @@ export const inspectorStrings = {
     dependencies: "Dependencies",
     cycles: "Cycles",
     unused: "Unused",
+    custom: "Custom",
   },
   lensSizeLines: (n: string) => `${n} lines of code`,
   lensSizeBytes: (n: string) => `${n} on disk`,
@@ -206,6 +207,7 @@ export const inspectorStrings = {
     dependencies: "files that need it",
     cycles: "files in the cycle",
     unused: "lines that could be removed",
+    custom: "your units",
   },
   symbolsTitle: (n: string) => `Symbols (${n})`,
   symbolsLabel: "Symbols in source order",
@@ -687,6 +689,13 @@ export const search = {
     themeBlueprint: "Theme: Blueprint",
     lens: (name: string): string => `Lens: ${name}`,
     openLenses: "Open the Lenses panel",
+    failed: "The command did not run.",
+    /** The command that loads a Custom lens file (#561). */
+    customLens: "Load a custom lens (CSV or JSON)",
+    customLensPath: (path: string): string => `Load custom lens file: ${path}`,
+    /** Shown when the command is chosen with no file path typed. */
+    customLensNeedsPath:
+      "Type or paste the full path of the CSV or JSON file after a slash or ~/, then choose the command.",
     /** A SCIP index (#457): the row before a path is typed, and with one. */
     scipAsk: "Use a SCIP index (type scip and its path)",
     scipUse: (path: string): string => `Use SCIP index: ${path}`,

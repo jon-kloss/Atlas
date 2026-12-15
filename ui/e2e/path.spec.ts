@@ -47,8 +47,8 @@ test("Path between: two slots from the selection, the chain lit, swap, no path",
   await expect(legend).toContainText("Lit: 2 files");
   await panel.getByRole("checkbox", { name: "Include Possible connections" }).uncheck();
   await expect(summary).toContainText("Both directions were tried.");
-  await panel.getByRole("button", { name: /^Ask from / }).click();
-  await expect(panel.getByTestId("path-slot-from")).toContainText("not bold");
+  // Both directions were tried: no offer to ask again the other way (#580).
+  await expect(panel.getByRole("button", { name: /^Ask from / })).toHaveCount(0);
 
   // Closing the panel ends the tool's set; the focus on the selection (#536)
   // is lit again, and the plain lens comes back once it is cleared.

@@ -87,6 +87,8 @@ pub enum RepoRequest {
     /// Focus on the selection, or on nothing (#536): its connections are
     /// lit and drawn.
     Focus(Option<focus_links::FocusAsk>),
+    /// The values of the Custom lens (#561).
+    CustomLens(Arc<atlas_scene::CustomValues>),
 }
 
 /// A set of nodes to light on the map (#348, decision 0038), as
@@ -762,6 +764,16 @@ impl Session {
                 }
                 self.repo_requests.push(RepoRequest::Rebuild);
                 None
+            }
+            SessionCommand::LoadCustomLens(values) => {
+                if self.state.snapshot().repo.is_none() {
+                    return Err(ApiError::new(
+                        ErrorCode::NoRepository,
+                        "no repository is open",
+                    ));
+                }
+                self.repo_requests.push(RepoRequest::CustomLens(values));
+                self.state.set_lens(atlas_api::LensId::Custom)
             }
             SessionCommand::SetHighlight(ask) => {
                 if ask.is_some() && self.state.snapshot().repo.is_none() {

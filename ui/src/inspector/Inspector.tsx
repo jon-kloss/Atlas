@@ -67,7 +67,14 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   const [chosen, setTab] = useState("overview");
   const tab = held ? "code" : chosen;
   const prefix = useId();
-  const showAll = () => setTab(CONNECTIONS_TAB);
+  // The button is gone once the tab opens: focus moves to the tab (#566).
+  // Only when the tab really changes: the effect that moves focus runs on a change of tab.
+  const showAll = () => {
+    if (!held && tab !== CONNECTIONS_TAB) refocus.current = true;
+    setTab(CONNECTIONS_TAB);
+  };
+  const showAllRef = useRef(showAll);
+  showAllRef.current = showAll;
   // At the Code zoom level the panel opens on the code at the symbol in view
   // (SDD 4.2 level 5), until the selection moves to something else.
   const location = useLocation();
@@ -85,7 +92,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   }, [location.level, location.symbol, location.file]);
   // "Show all" in the Overview and a connection row switch tabs (#448).
   const [jump, setJump] = useState<{ selectionId: string | null; target: CodeTarget } | null>(null);
-  useEffect(() => onShowConnectionsTab(() => setTab(CONNECTIONS_TAB)), []);
+  useEffect(() => onShowConnectionsTab(() => showAllRef.current()), []);
   // A request to show code at a line (#528), from any webview: acted on once
   // per `seq`. The `seq` at mount is the baseline, so a request made before
   // this page loaded does not open anything now.
