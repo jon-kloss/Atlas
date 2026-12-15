@@ -3,8 +3,8 @@
 //! changed, and `None` when it did not.
 
 use atlas_api::{
-    ApiEvent, CameraSummary, ChangedFiles, DockedSizes, DropState, IndexState, LensId, Links,
-    LiveUpdates, Location, MapInsets, MapMode, NodeId, NodeRef, RepoInfo, Snapshot, Theme,
+    ApiEvent, CameraSummary, ChangedFiles, DockedSizes, DropState, History, IndexState, LensId,
+    Links, LiveUpdates, Location, MapInsets, MapMode, NodeId, NodeRef, RepoInfo, Snapshot, Theme,
 };
 
 /// The session state, owned by the main thread. Its fields are the
@@ -86,6 +86,10 @@ impl SessionState {
     setter!(
         /// The connections of the open repository (#422).
         set_links, links: Links, LinksChanged
+    );
+    setter!(
+        /// The git history of the open repository (#443).
+        set_history, history: History, HistoryChanged
     );
     setter!(set_drop, drop: DropState, DropChanged);
     setter!(

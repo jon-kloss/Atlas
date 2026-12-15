@@ -45,6 +45,8 @@ pub struct Snapshot {
     pub live_updates: LiveUpdates,
     /// The connections of the open repository and their measures (#422).
     pub links: Links,
+    /// Git history and blame of the open repository (#443).
+    pub history: History,
     /// The last change on disk to a file open in the code panel (#142).
     pub disk_change: DiskChange,
     /// The part of the window the panels cover, in CSS pixels (#127). The
@@ -215,6 +217,50 @@ pub struct Links {
     pub more: bool,
 }
 
+/// Where the git history of the open repository is (#443, SDD 17.3): read
+/// in the background after the city and its connections are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum HistoryPhase {
+    /// No repository is open, or history is not read in this session.
+    #[default]
+    Off,
+    /// Commits are being read.
+    Reading,
+    /// Commit counts, last changes, authors and changes-with are stored;
+    /// blame (lines per author) is still being read.
+    Blaming,
+    /// Everything is stored.
+    Ready,
+    /// The folder has no git history to read.
+    NoGit,
+    /// Reading the history failed; the details are in the log.
+    Failed,
+}
+
+/// The git history of the open repository (#443). Author names never travel
+/// here: only counts. `generation` counts the times history data in the map's
+/// graph changed since the app started, so lenses and panels that show it
+/// refresh when it moves.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct History {
+    pub phase: HistoryPhase,
+    /// Commits read so far (all of them once the phase is past Reading; 0
+    /// when a warm open found the stored history current).
+    pub commits: u32,
+    /// Files blamed so far, and files to blame; 0 until blame starts.
+    pub blame_done: u32,
+    pub blame_total: u32,
+    /// False when the history is shallow or partial: "needs git history"
+    /// (SDD 17.3). Only meaningful from `Blaming` on.
+    pub complete: bool,
+    /// Seconds since 1970 of the oldest commit read: "history goes back to
+    /// DATE". `None` while unknown or when there is none.
+    pub oldest_time: Option<f64>,
+    pub generation: u32,
+}
+
 /// Whether the open repository follows the files on disk (#141).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -253,6 +299,7 @@ impl Snapshot {
                 self.live_updates = live_updates.clone();
             }
             ApiEvent::LinksChanged { links } => self.links = links.clone(),
+            ApiEvent::HistoryChanged { history } => self.history = history.clone(),
             ApiEvent::FileChangedOnDisk { disk_change } => {
                 self.disk_change = disk_change.clone();
             }
@@ -480,6 +527,8 @@ mod tests {
                 "liveUpdates": {"on": false, "reason": null},
                 "links": {"phase": "off", "measuresCurrent": false, "generation": 0,
                           "nodes": [], "more": false},
+                "history": {"phase": "off", "commits": 0, "blameDone": 0, "blameTotal": 0,
+                            "complete": false, "oldestTime": null, "generation": 0},
                 "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false},
                 "insets": {"left": 0, "top": 0, "right": 0, "bottom": 0},
                 "docked": {"left": 72, "right": 420},
@@ -566,6 +615,23 @@ mod tests {
                 json!({"type": "linksChanged",
                        "links": {"phase": "updating", "measuresCurrent": true, "generation": 5,
                                  "nodes": ["000000000000000a"], "more": false}}),
+            ),
+            (
+                ApiEvent::HistoryChanged {
+                    history: History {
+                        phase: HistoryPhase::Blaming,
+                        commits: 120,
+                        blame_done: 30,
+                        blame_total: 90,
+                        complete: false,
+                        oldest_time: Some(1_700_000_000.0),
+                        generation: 2,
+                    },
+                },
+                json!({"type": "historyChanged",
+                       "history": {"phase": "blaming", "commits": 120, "blameDone": 30,
+                                   "blameTotal": 90, "complete": false,
+                                   "oldestTime": 1_700_000_000.0, "generation": 2}}),
             ),
             (
                 ApiEvent::DropChanged {
@@ -676,6 +742,12 @@ mod tests {
                 links: Links {
                     phase: LinksPhase::Ready,
                     ..Links::default()
+                },
+            },
+            ApiEvent::HistoryChanged {
+                history: History {
+                    phase: HistoryPhase::Ready,
+                    ..History::default()
                 },
             },
             ApiEvent::DropChanged {
