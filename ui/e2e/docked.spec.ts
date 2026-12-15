@@ -86,10 +86,11 @@ for (const theme of ["night", "blueprint"] as const) {
     }, theme);
     await open("history-short");
     const notice = page.locator('[data-notice="short-history"]');
+    await expect(notice).toBeVisible();
     await expect(notice).toContainText("History is short");
     const inspector = page.getByLabel("Inspector", { exact: true });
-    const header = await inspector.locator("header, h2, [class*=header]").first().boundingBox();
-    const collapse = await page.getByRole("button", { name: /collapse/i }).first().boundingBox();
+    const header = await inspector.getByRole("heading").first().boundingBox();
+    const collapse = await inspector.locator(".inspector-toggle").boundingBox();
     const n = await notice.boundingBox();
     expect(n && header && collapse).toBeTruthy();
     const hit = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
@@ -97,6 +98,7 @@ for (const theme of ["night", "blueprint"] as const) {
     if (n && header && collapse) {
       expect(hit(n, header)).toBe(false);
       expect(hit(n, collapse)).toBe(false);
+      expect(n.y + n.height).toBeLessThanOrEqual(752);
     }
     if (process.env.CI) await expect(page).toHaveScreenshot(`docked-short-history-${theme}.png`);
   });
