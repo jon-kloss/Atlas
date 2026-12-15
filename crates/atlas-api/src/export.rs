@@ -8,6 +8,8 @@
 //! - **CSV** follows RFC 4180: UTF-8, no byte-order mark, `CRLF` line ends,
 //!   a header row, and a field is quoted when it holds a comma, a double
 //!   quote, a carriage return or a line feed (a quote inside is doubled).
+//!   A text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return
+//!   gets a leading `'`, so a spreadsheet does not run it as a formula.
 //! - **JSON** is an object `{"list": name, "rows": [{column: value, ...}]}`,
 //!   pretty-printed, columns in table order. Numbers stay numbers.
 
@@ -67,6 +69,11 @@ pub struct ExportOutcome {
 pub struct RaggedRow(pub usize);
 
 fn csv_field(out: &mut String, s: &str) {
+    // A spreadsheet reads a cell that starts with one of these as a formula,
+    // and file names are repository text: mark it as text with a leading `'`.
+    if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        out.push('\'');
+    }
     if s.contains([',', '"', '\r', '\n']) {
         out.push('"');
         out.push_str(&s.replace('"', "\"\""));
@@ -76,7 +83,7 @@ fn csv_field(out: &mut String, s: &str) {
     }
 }
 
-fn check(table: &ExportTable) -> Result<(), RaggedRow> {
+pub fn check(table: &ExportTable) -> Result<(), RaggedRow> {
     match table
         .rows
         .iter()
@@ -200,6 +207,25 @@ mod tests {
         assert_eq!(v["rows"][2]["name"], "line\nbreak");
         assert!(json.contains("日本語"), "not escaped to \\u sequences");
         assert!(json.ends_with("}\n"));
+    }
+
+    #[test]
+    fn csv_marks_formula_looking_text() {
+        let t = ExportTable {
+            name: "x".into(),
+            columns: vec!["a".into()],
+            rows: vec![
+                vec![t("=cmd|' /C calc'!A0")],
+                vec![t("@x")],
+                vec![t("-1")],
+                vec![t("ok=1")],
+                vec![ExportCell::Count(7)],
+            ],
+        };
+        assert_eq!(
+            to_csv(&t).unwrap(),
+            "a\r\n'=cmd|' /C calc'!A0\r\n'@x\r\n'-1\r\nok=1\r\n7\r\n"
+        );
     }
 
     #[test]

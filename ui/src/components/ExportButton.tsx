@@ -14,15 +14,16 @@ const number = new Intl.NumberFormat("en-US");
 
 type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; message: string } | { kind: "error"; message: string };
 
-export function ExportButton({ table }: { table: () => ExportTable }) {
+/** `note`: a line under the buttons, such as that the list was cut. Key the button on what the list is about, so a new list starts with no status. */
+export function ExportButton({ table, note }: { table: () => ExportTable; note?: string | null }) {
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const alive = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    alive.current = true;
+    return () => {
       alive.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const run = (format: ExportFormat) => {
     setStatus({ kind: "saving" });
@@ -54,6 +55,7 @@ export function ExportButton({ table }: { table: () => ExportTable }) {
         </button>
       </div>
       <p className="quiet tool-note">{text.exporting.note}</p>
+      {note ? <p className="quiet tool-note" data-testid="export-partial">{note}</p> : null}
       <p className="quiet tool-note" aria-live="polite" role={status.kind === "error" ? "alert" : undefined} data-testid="export-status">
         {status.kind === "saving" ? text.exporting.saving : status.kind === "saved" || status.kind === "error" ? status.message : ""}
       </p>

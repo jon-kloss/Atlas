@@ -222,3 +222,14 @@ test("the export buttons are not there while nothing is listed", async () => {
   await waitFor(() => expect(summary()).toBe("Nothing depends on this directly."));
   expect(within(panel).queryByRole("group", { name: "Export this list" })).toBeNull();
 });
+
+test("the export status goes when another file is selected", async () => {
+  await select(bold.id);
+  const panel = openTools();
+  fireEvent.click(await within(panel).findByRole("checkbox", { name: "Include Possible connections" }));
+  await waitFor(() => expect(summary()).toBe("2 files in 1 district depend on this, within 2 layers."));
+  fireEvent.click(within(panel).getByRole("button", { name: "Export CSV" }));
+  await waitFor(() => expect(screen.getByTestId("export-status").textContent).toMatch(/^Saved 2 rows/));
+  await select(lib.id);
+  await waitFor(() => expect(screen.queryByTestId("export-status")?.textContent ?? "").toBe(""));
+});

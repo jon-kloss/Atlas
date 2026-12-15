@@ -52,7 +52,10 @@ pub fn write_export(
             format!("could not write the export: {e}"),
         )
     };
-    std::fs::write(&tmp, text.as_bytes()).map_err(fail)?;
+    if let Err(e) = std::fs::write(&tmp, text.as_bytes()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(fail(e));
+    }
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(fail(e));
@@ -111,7 +114,7 @@ pub async fn export_list<R: Runtime>(
     format: ExportFormat,
 ) -> Result<Option<ExportOutcome>, ApiError> {
     // Refuse a bad table before bothering the user with a dialog.
-    render(&table, format).map_err(ragged)?;
+    atlas_api::export::check(&table).map_err(ragged)?;
     super::blocking(move || {
         ensure_dialog(&app)?;
         let picked = app

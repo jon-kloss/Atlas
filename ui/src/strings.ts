@@ -369,6 +369,8 @@ export const exporting = {
   /** Under a list: what the file holds. */
   note: "Saves the files listed, with paths from the repository root, to a place you choose.",
   saving: "Saving…",
+  /** The list holds fewer files than the answer counts. */
+  partial: (held: string, total: string): string => `The file will hold the first ${held} of ${total} files.`,
   saved: (rows: string, rowCount: number, path: string): string =>
     `Saved ${rows} ${rowCount === 1 ? "row" : "rows"} to ${path}.`,
   failed: "The list could not be saved.",
