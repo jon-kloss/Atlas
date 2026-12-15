@@ -147,6 +147,57 @@ impl RepoNodes {
         self.link_query_in(cache.as_deref(), query)
     }
 
+    /// The briefing and first tour of this repository (#367), from the index
+    /// under the cache folder `ATLAS_CACHE_DIR` or the OS one names.
+    pub fn briefing(&self) -> Result<atlas_api::briefing::Briefing, ApiError> {
+        let cache = atlas_graph::location::cache_root_from_env().ok();
+        self.briefing_in(cache.as_deref())
+    }
+
+    /// As [`RepoNodes::briefing`], with the index under the cache folder
+    /// `cache_root`. Read from the store on every call, opened read-only, so
+    /// connections and history written since the graph was loaded are in
+    /// it; with no index file, from the graph in memory without history.
+    /// Runs on the blocking pool, never on the driver or main thread.
+    pub fn briefing_in(
+        &self,
+        cache_root: Option<&Path>,
+    ) -> Result<atlas_api::briefing::Briefing, ApiError> {
+        let index = cache_root.map(|c| {
+            atlas_graph::location::index_path(&atlas_graph::location::repo_dir(c, &self.root))
+        });
+        let place = |id| self.node_ref(id);
+        match index.as_deref() {
+            Some(p) if p.is_file() => super::queries::retry_busy(|| {
+                let store = atlas_graph::Store::open_read_only(p).map_err(internal)?;
+                let b = atlas_index::briefing::briefing(&store).map_err(internal)?;
+                Ok(super::briefing::to_api(&b, &place))
+            }),
+            _ => Ok(super::briefing::compute(
+                &self.graph,
+                &self.root,
+                &atlas_index::briefing::HistoryInput::NotStored,
+                &place,
+            )),
+        }
+    }
+
+    /// The path of this repository's first-open file in the cache folder.
+    fn first_open_path(&self) -> Result<PathBuf, ApiError> {
+        let cache = atlas_graph::location::cache_root_from_env().map_err(internal)?;
+        Ok(super::briefing::first_open_path(&cache, &self.root))
+    }
+
+    /// What the user has seen of this repository's first open (#367).
+    pub fn first_open(&self) -> Result<atlas_api::briefing::FirstOpen, ApiError> {
+        Ok(super::briefing::read_first_open(&self.first_open_path()?))
+    }
+
+    /// Records what the user has seen of this repository's first open.
+    pub fn set_first_open(&self, seen: &atlas_api::briefing::FirstOpen) -> Result<(), ApiError> {
+        super::briefing::write_first_open(&self.first_open_path()?, seen)
+    }
+
     /// The live file at the repository path `path`, if the graph has one.
     #[must_use]
     pub fn file_id_by_path(&self, path: &str) -> Option<atlas_core::NodeId> {
@@ -190,6 +241,10 @@ impl RepoNodes {
             asset: g.subkind(ix).file_kind(kind) == Some(atlas_core::FileKind::Asset),
         })
     }
+}
+
+fn internal(e: impl std::fmt::Display) -> ApiError {
+    ApiError::new(ErrorCode::Internal, e.to_string())
 }
 
 /// `root` joined with a repository path stored as bytes.
@@ -287,5 +342,17 @@ impl NodePaths for SharedPaths {
         query: &super::queries::Query,
     ) -> Result<super::queries::Answer, ApiError> {
         self.nodes()?.link_query(query)
+    }
+
+    fn briefing(&self) -> Result<atlas_api::briefing::Briefing, ApiError> {
+        self.nodes()?.briefing()
+    }
+
+    fn first_open(&self) -> Result<atlas_api::briefing::FirstOpen, ApiError> {
+        self.nodes()?.first_open()
+    }
+
+    fn set_first_open(&self, seen: &atlas_api::briefing::FirstOpen) -> Result<(), ApiError> {
+        self.nodes()?.set_first_open(seen)
     }
 }

@@ -8,7 +8,7 @@ import { api } from "../api/client";
 import type { LinkRow, LinksFrame } from "../api/frame";
 import { useLinks } from "../state/selectors";
 import { unusedTool as text } from "../strings/cycles";
-import { LinksNote, failureText, number } from "./common";
+import { LinksNote, failureText, notePhase, number } from "./common";
 import { LIST_ROWS, unusedOf } from "./cycles";
 
 type Answer =
@@ -58,9 +58,9 @@ export function UnusedTool() {
         <strong>{text.provisional}.</strong> {lists?.note ?? ""}
       </p>
       <p className="quiet tool-note" data-testid="unused-left-out">
-        {text.leftOut}
+        {lists?.note ? text.leftOut : text.leftOutAll}
       </p>
-      <LinksNote phase={links.phase} off={text.linksOff} updating={text.linksUpdating} testId="unused-links" />
+      <LinksNote phase={notePhase(links.phase, (frame?.rows.length ?? 0) > 0)} off={text.linksOff} updating={text.linksUpdating} testId="unused-links" />
       {answer.status === "error" ? (
         <p role="alert">{answer.message}</p>
       ) : !lists || !frame ? (
