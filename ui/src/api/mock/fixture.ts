@@ -156,6 +156,15 @@ export const HIGHLIGHT_NODES: NodeRef[] = Array.from({ length: 18 }, (_, i) =>
   file(0x40 + i, `store${i + 1}.rs`, `src/db/store${i + 1}.rs`),
 );
 
+/**
+ * The links-many scenario's files (#480): the small repository's three and 24
+ * more, so the first file has 22 imports and its Overview needs "Show all".
+ */
+export const LINKS_NODES: NodeRef[] = [
+  ...SMALL_NODES,
+  ...Array.from({ length: 24 }, (_, i) => file(0x70 + i, `part${i + 1}.rs`, `src/part${i + 1}.rs`)),
+];
+
 export const scenarios: Record<string, Scenario> = {
   // The inspector's cases (#138): a file with a class and methods, one with
   // 5,000 symbols, an asset, a file with a parse problem, and symbols.
@@ -238,6 +247,20 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
+  },
+  // The links scenario with 27 files, so the first file has 22 imports and
+  // its Overview needs "Show all" (#480).
+  "links-many": {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 27 },
+    },
+    script: [],
+    nodes: LINKS_NODES,
     lensUnits: SMALL_UNITS,
   },
   // The git history being read after the city is shown (#443): blame under
