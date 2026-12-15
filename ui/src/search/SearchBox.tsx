@@ -38,6 +38,7 @@ import {
 } from "./model";
 import { baseName, requestCode } from "./openCode";
 import { STRENGTHS, filterText, filterTopic, getKeptLabel, isTopicQuery, keptLabel, nameLight, searchOwns, setKeptLabel, textLight, topicLight, type Light } from "./kept";
+import { noteLit } from "../state/litSet";
 import { TextChips, TextRow } from "./TextHits";
 import { TopicChips, TopicRow } from "./TopicHits";
 import { classify, matchRuns } from "./query";
@@ -141,6 +142,7 @@ export function SearchKey({ store = atlasStore }: { store?: AtlasStore }) {
       if (e.key !== "Escape" || e.defaultPrevented || store.getState().local.searchOpen) return;
       if (!searchOwns(lit.current)) return;
       setKeptLabel(null);
+      noteLit(null);
       void api.clearHighlight().catch((err: unknown) => console.warn("atlas: could not clear the kept results", err));
     };
     window.addEventListener("keydown", onEsc);
@@ -223,6 +225,7 @@ export function KeptLine({ store = atlasStore, visible = false }: { store?: Atla
             aria-label={results.keptRail.clearLabel}
             onClick={() => {
               setKeptLabel(null);
+              noteLit(null);
               void api.clearHighlight().catch((e: unknown) => console.warn("atlas: could not clear the kept results", e));
             }}
           >
@@ -632,12 +635,15 @@ export function SearchBox({ docked = false, store = atlasStore, storage }: { doc
     void close(false)
       .then(() => {
         setKeptLabel(k.label);
+        noteLit(k.label);
         announceKept = true;
         return api.setHighlight(k.label, k.light.nodes, k.light.tiers);
       })
       .catch((e: unknown) => {
         // The set lit before stays lit, and stays the search's if it was.
         setKeptLabel(previous);
+        // The lit set's owner is whoever lit what is still on the map.
+        noteLit(store.getState().mirror?.highlight?.label ?? null);
         announceKept = false;
         console.error("atlas: could not keep the results lit", e);
       });

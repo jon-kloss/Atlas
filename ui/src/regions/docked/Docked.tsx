@@ -21,6 +21,7 @@ import { OpenInEditorKey } from "../../editor/OpenInEditorKey";
 import { Inspector } from "../../inspector/Inspector";
 import { type ShellConfig, reasonText } from "../../shell";
 import { useCloseRequest, useDockedSizes, useOpenTool, useRepo, useSearchOpen } from "../../state/selectors";
+import { closeTool } from "../../state/store";
 import { KeptLine, SearchBox, SearchButton, SearchKey } from "../../search/SearchBox";
 import { docked as text } from "../../strings";
 import { FirstLaunch } from "../first/FirstLaunch";
@@ -111,7 +112,7 @@ function DockedRail() {
   return (
     <main className="docked docked-rail">
       {hasRepo && <SearchKey />}
-      <ToolRail panel={searchOpen ? <SearchBox docked /> : toolOpen ? <OpenToolPanel /> : undefined}>
+      <ToolRail panel={searchOpen ? <SearchBox docked /> : toolOpen ? <OpenToolPanel /> : undefined} onEscape={searchOpen ? undefined : closeTool}>
         {hasRepo && <SearchButton />}
         <RailButtons />
         {/* The kept set (#521): the legend is in the inspector's webview. */}
