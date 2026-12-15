@@ -7,7 +7,7 @@ import { expect, test } from "./fixtures";
 
 // The headless default hides scrollbars; the cue is what a person sees.
 test.use({
-  launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"],  executablePath: process.env.ATLAS_E2E_CHROMIUM || undefined },
+  launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] },
 });
 
 const themes = ["night", "blueprint"] as const;
@@ -83,7 +83,9 @@ for (const theme of themes) {
         return { overflows: el.scrollHeight > el.clientHeight, barWidth: parseFloat(bar.width) || 0, gutter: (el as HTMLElement).offsetWidth - el.clientWidth };
       });
     const tools = await cue('[data-region="tool-panel"]');
-    if (tools.overflows) expect(tools.overflows && tools.gutter, "a scrollbar the person can see").toBeGreaterThanOrEqual(8);
+    expect(tools.overflows, "the answer is taller than the panel").toBe(true);
+    expect(tools.barWidth).toBe(10);
+    expect(tools.gutter, "a scrollbar the person can see").toBeGreaterThanOrEqual(8);
     await page.screenshot({ path: info.outputPath(`scroll-tools-${theme}.png`) });
   });
 }

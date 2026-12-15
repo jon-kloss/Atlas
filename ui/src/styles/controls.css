@@ -71,7 +71,7 @@ input[type="radio"]:not(.tool-pick-option input):not(.depth-option input):checke
 }
 
 input[type="checkbox"]:disabled,
-input[type="radio"]:disabled {
+input[type="radio"]:not(.tool-pick-option input):not(.depth-option input):disabled {
   opacity: 0.5;
   cursor: default;
 }
