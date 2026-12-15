@@ -24,13 +24,15 @@ afterEach(() => {
   setLocal({ openTool: null });
 });
 
-test("the rail lists Lenses only, with an icon and a label", () => {
+test("the rail lists Lenses and Tools, each with an icon and a label", () => {
   render(<App />);
   const rail = screen.getByRole("navigation", { name: "Tool rail" });
   const buttons = within(rail).getAllByRole("button");
-  expect(buttons.map((b) => b.textContent)).toEqual(["Lenses"]);
-  expect(buttons[0].querySelector("svg")).toBeTruthy();
-  expect(buttons[0].getAttribute("aria-expanded")).toBe("false");
+  expect(buttons.map((b) => b.textContent)).toEqual(["Lenses", "Tools"]);
+  for (const b of buttons) {
+    expect(b.querySelector("svg")).toBeTruthy();
+    expect(b.getAttribute("aria-expanded")).toBe("false");
+  }
   expect(screen.queryByLabelText("Tool panel")).toBeNull();
 });
 

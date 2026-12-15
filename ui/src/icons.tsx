@@ -34,6 +34,17 @@ export function LensesIcon() {
   );
 }
 
+/** Tools: a node with three arrows leaving it. */
+export function ToolsIcon() {
+  return (
+    <Svg>
+      <circle cx="7" cy="12" r="2.5" />
+      <path d="M9.5 11 18 5M9.5 12H19M9.5 13l8.5 6" />
+      <path d="m15 4.5 3 .5-.8 3M16.5 10.2 19 12l-2.5 1.8M15.2 19.2l2.8-.2-.6-2.9" opacity="0.7" />
+    </Svg>
+  );
+}
+
 export type ShapeKind = "tower" | "testTower" | "hall" | "tile" | "drum" | "slab" | "ghost";
 
 /** The seven building shapes of SDD 4.1, as small outline drawings. */

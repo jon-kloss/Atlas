@@ -1333,6 +1333,7 @@ fn ask(label: &str, nodes: Vec<NodeId>) -> Option<crate::session::HighlightAsk> 
     Some(crate::session::HighlightAsk {
         label: label.into(),
         nodes: nodes.into(),
+        tiers: None,
     })
 }
 
@@ -1572,4 +1573,30 @@ fn the_grain_is_sent_once_per_change() {
         })
         .collect();
     assert_eq!(sent, [Some(Grain::District), Some(Grain::Module), None]);
+}
+
+/// A tiered highlight (#449, blast radius by depth) lights and counts like
+/// a plain one, and the same files at other tiers are lit again.
+#[test]
+fn a_tiered_highlight_lights_its_files() {
+    let (_tmp, _root, _cache, mut m, _ctl) = open_with_live(9);
+    let lit: Vec<NodeId> = [1, 2, 5].iter().map(|&i| row(&fake_path(i)).id).collect();
+    let tiered = |tiers: Vec<u8>| {
+        Some(crate::session::HighlightAsk {
+            label: "Blast radius: f1".into(),
+            nodes: lit.clone().into(),
+            tiers: Some(tiers.into()),
+        })
+    };
+    let batches = m.batches;
+    m.repo.session.set_highlight(tiered(vec![0, 1, 2]));
+    m.until(LIMIT, |m| m.highlights.iter().any(Option::is_some));
+    assert!(m.batches > batches, "the scene blends to the lit lens");
+    let h = m.highlights.last().unwrap().clone().unwrap();
+    assert_eq!((h.info.lit, h.info.not_on_map), (3, 0));
+    assert_eq!(h.info.label, "Blast radius: f1");
+    // The same files at other tiers draw differently: the scene blends again.
+    let batches = m.batches;
+    m.repo.session.set_highlight(tiered(vec![2, 1, 0]));
+    m.until(LIMIT, |m| m.batches > batches);
 }
