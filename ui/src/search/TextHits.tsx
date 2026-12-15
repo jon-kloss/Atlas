@@ -18,6 +18,9 @@ export function TextRow({ hit }: { hit: TextHit }): ReactNode {
             <span className="quiet">{text.line(l.line)}</span> <code>{l.text}</code>
           </span>
         ))}
+        {hit.matchingLines > hit.lines.length ? (
+          <span className="search-more quiet">{text.moreLines(hit.matchingLines - hit.lines.length)}</span>
+        ) : null}
       </span>
     </>
   );

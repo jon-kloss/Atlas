@@ -102,6 +102,19 @@ test("text: lists hits with their lines under a Text group, and chips narrow the
   expect(options().length).toBe(rows.length);
 });
 
+test("text: rows say how many more lines match only when there are more than are shown", async () => {
+  // The search mock: a symbol has four lines with "config", a file one.
+  await openBox("search");
+  await type("text:config");
+  await settle(250);
+  expect(options().some((r) => /1 more line/.test(r.textContent ?? ""))).toBe(true);
+  // "reads" is on one line of each file: no row says more.
+  await type("text:reads");
+  await settle(250);
+  expect(options().length).toBeGreaterThan(0);
+  expect(options().every((r) => !/more line/.test(r.textContent ?? ""))).toBe(true);
+});
+
 test("text: with no words says what to type, and a text index that is not ready is said plainly", async () => {
   const { api } = await openBox();
   await type("text:");

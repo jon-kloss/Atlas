@@ -1348,6 +1348,12 @@ export type TextHit = {
 	columns: TextColumn[],
 	/**  Up to [`MAX_TEXT_LINES`] matching lines. */
 	lines: HitLine[],
+	/**
+	 *  How many lines of the hit match in all, those in `lines` included
+	 *  (a count, not the lines). More than `lines.len()` when some are not
+	 *  shown.
+	 */
+	matchingLines: number,
 };
 
 /**  The colour theme of the map and panels. */

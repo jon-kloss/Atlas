@@ -575,3 +575,51 @@ fn greek_identifiers_are_found_as_typed() {
     assert_eq!(first(&s, &root, "ΟΔΟΣ"), "ΟΔΟΣ");
     assert_eq!(hits(&s, &root, "ΟΔΟΣ")[0].lines, [1]);
 }
+
+/// Total matching lines of the first hit whose file path ends with `tail`.
+fn counted(store: &Store, root: &Path, q: &TextQuery, tail: &str) -> (Vec<u32>, u32) {
+    let h = text::search(store, root, q).unwrap();
+    let h = h
+        .into_iter()
+        .find(|h| {
+            let n = store.node(h.node).unwrap().unwrap();
+            String::from_utf8_lossy(n.path.as_bytes()).ends_with(tail)
+        })
+        .unwrap_or_else(|| panic!("no hit in {tail}"));
+    (h.lines, h.matching_lines)
+}
+
+#[test]
+fn hits_carry_the_total_of_matching_lines() {
+    let (_t, root) = tmp_repo();
+    put(
+        &root,
+        "notes/many.rs",
+        "// zebra one\n// zebra two\n// x\n// zebra three\n// zebra four\n// zebra five\n",
+    );
+    put(
+        &root,
+        "notes/three.rs",
+        "// zebra a\n// zebra b\n// zebra c\n",
+    );
+    put(
+        &root,
+        "notes/phrase.rs",
+        "// red zebra\n// red zebra\n// red zebra\n// red zebra\n// red cat\n",
+    );
+    let s = fresh(&root, 2);
+    let q = TextQuery::new("zebra", 50);
+    // More lines than are shown: three shown, five in all.
+    assert_eq!(counted(&s, &root, &q, "many.rs"), (vec![1, 2, 4], 5));
+    // Exactly as many as are shown.
+    assert_eq!(counted(&s, &root, &q, "three.rs"), (vec![1, 2, 3], 3));
+    // A phrase counts the lines holding it.
+    let q = TextQuery::new("\"red zebra\"", 50);
+    assert_eq!(counted(&s, &root, &q, "phrase.rs"), (vec![1, 2, 3], 4));
+    // A prefix as you type.
+    let q = TextQuery {
+        prefix_last: true,
+        ..TextQuery::new("zeb", 50)
+    };
+    assert_eq!(counted(&s, &root, &q, "many.rs"), (vec![1, 2, 4], 5));
+}

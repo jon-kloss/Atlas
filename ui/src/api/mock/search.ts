@@ -223,6 +223,8 @@ export function createMockSearch(
               file: e.file,
               columns,
               lines: matched.slice(0, MAX_TEXT_LINES).map((l) => ({ line: l.line, text: l.text })),
+              // Every matching line, as the back end counts them; the row says "N more lines".
+              matchingLines: matched.length,
             },
             score: matched.length + (e.kind === "symbol" ? 0.5 : 0),
             rank: e.rank,

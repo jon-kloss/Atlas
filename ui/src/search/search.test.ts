@@ -210,7 +210,7 @@ test("kept sets: tiers by strength, files once, names once", () => {
   const topic = (file: string, strength: "strong" | "likely" | "mentioned") => ({ file, path: file, strength, reasons: [reason], moreReasons: 0 });
   const light = topicLight([topic("a", "strong"), topic("b", "likely"), topic("c", "mentioned")]);
   assert.deepEqual(light, { nodes: ["a", "b", "c"], tiers: [0, 1, 2] });
-  const hit = (id: string, file: string, columns: ("ident" | "comment" | "string")[]) => ({ id, kind: "symbol" as const, name: id, path: "p", file, columns, lines: [] });
+  const hit = (id: string, file: string, columns: ("ident" | "comment" | "string")[]) => ({ id, kind: "symbol" as const, name: id, path: "p", file, columns, lines: [], matchingLines: 0 });
   const hits = [hit("s1", "f1", ["ident"]), hit("s2", "f1", ["comment"]), hit("s3", "f2", ["string"])];
   assert.deepEqual(textLight(hits), { nodes: ["f1", "f2"], tiers: [0, 0] });
   assert.equal(filterText(hits, new Set()).length, 3);
