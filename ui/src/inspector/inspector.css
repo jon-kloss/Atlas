@@ -368,8 +368,12 @@
   opacity: 0.8;
 }
 
+/* The name keeps its width until the whole path is narrower than it; then it ends in an ellipsis (#533). */
 .connections-base {
   flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .connections-confidence {

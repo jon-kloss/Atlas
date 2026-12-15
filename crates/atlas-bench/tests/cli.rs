@@ -807,6 +807,6 @@ fn index_links_refuses_zero_threads() {
         .arg(&out)
         .output()
         .unwrap();
-    assert!(!o.status.success());
+    assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("at least 1"));
 }
