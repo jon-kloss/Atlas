@@ -178,3 +178,27 @@ test("while a new selection loads, the old node's answer is not shown; a cut ans
     "Only the first 1 files are lit on the map.",
   );
 });
+
+test("closing the panel leaves a set the search kept (#518)", async () => {
+  const clear = vi.spyOn(api, "clearHighlight");
+  // Panel opened and closed without a selection: never lit anything.
+  await act(() => api.setHighlight("Search: kept", [main.id], [0]));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept"));
+  openTools();
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  expect(screen.queryByLabelText("Tool panel")).toBeNull();
+  expect(clear).not.toHaveBeenCalled();
+  expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept");
+});
+
+test("blast radius lit, then search keeps a set: closing the panel leaves the search's set (#518)", async () => {
+  const clear = vi.spyOn(api, "clearHighlight");
+  await select(main.id);
+  openTools();
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs, depth 2"));
+  await act(() => api.setHighlight("Search: kept", [lib.id], [0]));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept"));
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  expect(clear).not.toHaveBeenCalled();
+  expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept");
+});
