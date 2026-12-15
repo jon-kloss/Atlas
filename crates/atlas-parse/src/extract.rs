@@ -27,6 +27,10 @@ use crate::{FileParse, ParseOutput, ParseProblem, Span, Symbol, ThreadCtx};
 /// they run past it, the symbols are kept, the references are empty and the
 /// file is marked timed out (so it is not cached).
 pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FileParse {
+    #[cfg(test)]
+    {
+        ctx.last_query = None;
+    }
     let queries = ctx.queries;
     let Some(ex) = queries.get(lang).and_then(|s| s.extract.as_ref()) else {
         let (outcome, problem, tree) = ctx.run(lang, bytes, true, |_| {});
@@ -80,7 +84,7 @@ pub fn extract_file(ctx: &mut ThreadCtx<'_>, lang: Lang, bytes: &[u8]) -> FilePa
     }
     #[cfg(test)]
     {
-        ctx.query_calls_past_deadline = check.calls_past;
+        ctx.last_query = Some(check);
     }
     if check.timed_out {
         // Halted early: the list is incomplete, so report none.
