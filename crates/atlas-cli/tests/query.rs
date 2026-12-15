@@ -283,6 +283,24 @@ fn unused_is_provisional_and_sorted() {
     assert_eq!(s, q(&e, "unused", &["--symbols", "--include-possible"]));
 }
 
+/// Bug #548: `--include-possible` widens the levels listed, `--symbols`
+/// adds the symbol list; alone, the flag lists possibly unused files only,
+/// and its help says so.
+#[test]
+fn include_possible_needs_symbols_for_the_symbol_list() {
+    let e = env();
+    index(&e, true);
+    let v = q(&e, "unused", &["--include-possible"]);
+    assert!(v.get("symbols").is_none(), "{v}");
+    assert_eq!(v["possibly_unused_symbols"], 1);
+    let out = atlas()
+        .args(["query", "unused", "--help"])
+        .output()
+        .unwrap();
+    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(help.contains("symbols too with `--symbols`"), "{help}");
+}
+
 #[test]
 fn unused_symbol_counts_match_the_list() {
     let e = env();
