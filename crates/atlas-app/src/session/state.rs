@@ -178,6 +178,7 @@ mod tests {
             Some(RepoInfo {
                 name: "r".into(),
                 branch: None,
+                detached_at: None,
                 root_label: "r".into(),
                 levels: RepoInfo::all_levels(),
                 git: atlas_api::GitState::Full,
