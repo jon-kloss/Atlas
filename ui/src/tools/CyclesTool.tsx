@@ -205,6 +205,7 @@ export function CyclesTool() {
                   cycle={current}
                   lit={highlight !== null && highlight.label === lit.current ? highlight.lit : current.members.length}
                   all={allMembers}
+                  notOnMap={highlight !== null && highlight.label === lit.current ? highlight.notOnMap : 0}
                   onAll={() => setAllMembers(true)}
                 />
               )}
@@ -228,12 +229,12 @@ function CycleSummary({ cycles, modules }: { cycles: Cycle[]; modules: boolean }
   );
 }
 
-function Members({ cycle, lit, all, onAll }: { cycle: Cycle; lit: number; all: boolean; onAll: () => void }) {
+function Members({ cycle, lit, all, notOnMap, onAll }: { cycle: Cycle; lit: number; all: boolean; notOnMap: number; onAll: () => void }) {
   const onLoop = cycle.members.filter((m) => m.count > 0);
   const shown = all ? cycle.members : cycle.members.slice(0, LIST_ROWS);
   return (
     <div className="cycle-members" data-testid="cycle-members">
-      <p className="quiet tool-note" data-testid="cycle-lit">{text.onMap(number.format(lit), lit)}</p>
+      <p className="quiet tool-note" data-testid="cycle-lit">{text.onMap(number.format(lit), lit)}{lit === 0 && notOnMap > 0 && ` ${text.noneLit(number.format(notOnMap))}`}</p>
       <h4 className="tool-subtitle">{text.members}</h4>
       <ol className="file-list" aria-label={text.members}>
         {shown.map((m, i) => (
