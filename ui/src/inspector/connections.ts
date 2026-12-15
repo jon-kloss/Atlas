@@ -25,8 +25,9 @@ const KINDS: readonly EdgeKind[] = [
 
 export type ConnectionItem =
   | { type: "direction"; key: string; direction: Direction; files: number }
-  | { type: "group"; key: string; direction: Direction; kind: EdgeKind; files: number; references: number }
-  | { type: "row"; key: string; direction: Direction; row: LinkRow };
+  | { type: "together"; key: string; files: number }
+  | { type: "group"; key: string; direction: Direction | null; kind: EdgeKind; files: number; references: number }
+  | { type: "row"; key: string; direction: Direction | null; row: LinkRow };
 
 export interface Built {
   items: ConnectionItem[];
@@ -36,19 +37,28 @@ export interface Built {
   hiddenPossible: number;
 }
 
+/** The kinds with a direction; changing together has none (#506). */
+const DIRECTED: readonly EdgeKind[] = KINDS.filter((k) => k !== "changesWith");
+
+const RANK: readonly Confidence[] = ["possible", "likely", "resolved", "exact"];
+
 const byPath = (a: LinkRow, b: LinkRow) => (a.path || a.name).localeCompare(b.path || b.name);
 
 /** Groups `rows`; Possible rows only when `includePossible`. Never changes `rows`. */
 export function buildItems(rows: readonly LinkRow[], includePossible: boolean): Built {
   let hiddenPossible = 0;
+  const hiddenTogether = new Set<string>();
   const buckets = new Map<string, LinkRow[]>();
   for (const r of rows) {
     if (r.direction == null || r.edgeKind == null || r.confidence == null) continue;
     if (r.confidence === "possible" && !includePossible) {
-      hiddenPossible += 1;
+      // Changing together arrives once per direction: count the file once.
+      if (r.edgeKind !== "changesWith" || !hiddenTogether.has(r.id)) hiddenPossible += 1;
+      if (r.edgeKind === "changesWith") hiddenTogether.add(r.id);
       continue;
     }
-    const k = `${r.direction}/${r.edgeKind}`;
+    // Changing together has no direction: both ends are one bucket, one row per file (#506).
+    const k = r.edgeKind === "changesWith" ? "together" : `${r.direction}/${r.edgeKind}`;
     const b = buckets.get(k);
     if (b) b.push(r);
     else buckets.set(k, [r]);
@@ -56,11 +66,12 @@ export function buildItems(rows: readonly LinkRow[], includePossible: boolean): 
   const items: ConnectionItem[] = [];
   let shown = 0;
   for (const direction of ["out", "in"] as const) {
-    const groups = KINDS.map((kind) => ({ kind, rows: buckets.get(`${direction}/${kind}`) })).filter(
+    const groups = DIRECTED.map((kind) => ({ kind, rows: buckets.get(`${direction}/${kind}`) })).filter(
       (g): g is { kind: EdgeKind; rows: LinkRow[] } => g.rows != null,
     );
     if (groups.length === 0) continue;
-    const files = groups.reduce((n, g) => n + g.rows.length, 0);
+    // Distinct files: one file can be in several groups (#506).
+    const files = new Set(groups.flatMap((g) => g.rows.map((r) => r.id))).size;
     items.push({ type: "direction", key: direction, direction, files });
     for (const g of groups) {
       g.rows.sort((a, b) => b.count - a.count || byPath(a, b));
@@ -77,6 +88,25 @@ export function buildItems(rows: readonly LinkRow[], includePossible: boolean): 
       }
       shown += g.rows.length;
     }
+  }
+  const together = buckets.get("together");
+  if (together) {
+    const rows = [...together.reduce((m, r) => {
+      const old = m.get(r.id);
+      if (!old || RANK.indexOf(r.confidence!) > RANK.indexOf(old.confidence!) || (r.confidence === old.confidence && r.count > old.count)) m.set(r.id, r);
+      return m;
+    }, new Map<string, LinkRow>()).values()].sort((a, b) => b.count - a.count || byPath(a, b));
+    items.push({ type: "together", key: "together", files: rows.length });
+    items.push({
+      type: "group",
+      key: "together/changesWith",
+      direction: null,
+      kind: "changesWith",
+      files: rows.length,
+      references: rows.reduce((n, r) => n + r.count, 0),
+    });
+    for (const row of rows) items.push({ type: "row", key: `together/${row.id}/${row.confidence}/${items.length}`, direction: null, row });
+    shown += rows.length;
   }
   return { items, shown, hiddenPossible };
 }

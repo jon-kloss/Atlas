@@ -153,8 +153,8 @@ export const getBlastRadius = (node: NodeId, depth: number | null, includePossib
   call("get_blast_radius", { node, depth, includePossible }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
 
 /** The shortest dependency paths between two nodes (`null` or 0: at most 20). */
-export const getPathsBetween = (from: NodeId, to: NodeId, maxPaths: number | null) =>
-  call("get_paths_between", { from, to, maxPaths }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
+export const getPathsBetween = (from: NodeId, to: NodeId, maxPaths: number | null, includePossible = false) =>
+  call("get_paths_between", { from, to, maxPaths, includePossible }, undefined, decodeLinks) as Promise<Result<LinksFrame>>;
 
 /** Every dependency cycle between files, or between modules, largest first. */
 export const listCycles = (modules: boolean, includePossible: boolean) =>
