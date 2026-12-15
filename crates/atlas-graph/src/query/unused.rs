@@ -38,6 +38,12 @@
 //! variants of one item, which the Rust resolver treats as one definition,
 //! the first) count as one: each is as used as the most used of them.
 //!
+//! **Nested symbols** (#548 rule B, held for Jon in open question 45). A
+//! symbol whose parent is a function or method is listed only when that
+//! enclosing function is, at the lower of the two levels: closures a
+//! decorator returns and classes a factory makes are used by the body that
+//! returns or passes them, which gives no edge.
+//!
 //! **Mentions** (bug #395). A function or method that would be unused is
 //! possibly unused instead when its short name is a mention of any file
 //! (`ref_name` rows under [`atlas_core::refs::mention_key`]): a name
@@ -295,7 +301,64 @@ impl Store {
             out.push((id, level));
         }
         out.sort_unstable_by_key(|(id, _)| id.as_i64());
-        self.merge_variants(out)
+        let out = self.merge_variants(out)?;
+        self.follow_enclosing(out)
+    }
+
+    /// A symbol nested in a function or method (a closure returned by a
+    /// decorator, a class made by a factory) follows its enclosing function
+    /// (#548 rule B, held for Jon in open question 45): it stays in
+    /// `unused` only when the enclosing function does, at the lower of the
+    /// two levels. Its use by the enclosing body (returned, passed, called)
+    /// gives no edge.
+    fn follow_enclosing(
+        &self,
+        unused: Vec<(NodeId, UnusedLevel)>,
+    ) -> Result<Vec<(NodeId, UnusedLevel)>> {
+        let sql = format!(
+            "SELECT n.hash, p.hash FROM node n JOIN node p ON p.id = n.parent \
+             WHERE n.kind = {symbol} AND p.kind = {symbol} AND p.subkind IN ({f}, {m})",
+            symbol = NodeKind::Symbol.value(),
+            f = u16::from(SymbolKind::Function.value()),
+            m = u16::from(SymbolKind::Method.value()),
+        );
+        let mut st = self.conn.prepare(&sql).map_err(db_err)?;
+        let enclosing: HashMap<NodeId, NodeId> = st
+            .query_map([], |r| {
+                Ok((NodeId::from_i64(r.get(0)?), NodeId::from_i64(r.get(1)?)))
+            })
+            .map_err(db_err)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(db_err)?;
+        let own: HashMap<NodeId, UnusedLevel> = unused.iter().copied().collect();
+        // The level after the rule, outermost enclosing function first.
+        fn settle(
+            id: NodeId,
+            own: &HashMap<NodeId, UnusedLevel>,
+            enclosing: &HashMap<NodeId, NodeId>,
+            memo: &mut HashMap<NodeId, Option<UnusedLevel>>,
+            depth: u32,
+        ) -> Option<UnusedLevel> {
+            if let Some(&l) = memo.get(&id) {
+                return l;
+            }
+            let mine = own.get(&id).copied();
+            let l = match (mine, enclosing.get(&id)) {
+                (None, _) => None,
+                (Some(l), None) => Some(l),
+                (Some(_), Some(_)) if depth > 64 => None,
+                (Some(l), Some(&p)) => {
+                    settle(p, own, enclosing, memo, depth + 1).map(|pl| pl.min(l))
+                }
+            };
+            memo.insert(id, l);
+            l
+        }
+        let mut memo = HashMap::new();
+        Ok(unused
+            .iter()
+            .filter_map(|&(id, _)| settle(id, &own, &enclosing, &mut memo, 0).map(|l| (id, l)))
+            .collect())
     }
 
     /// Same-name Rust symbols with one parent in one file are one item (its
@@ -561,7 +624,8 @@ mod tests {
                 out.push((id, level));
             }
             out.sort_unstable_by_key(|(id, _)| id.as_i64());
-            self.merge_variants(out)
+            let out = self.merge_variants(out)?;
+            self.follow_enclosing(out)
         }
     }
 
@@ -752,6 +816,63 @@ mod tests {
             (75, UnusedLevel::Unused),
             (76, UnusedLevel::Unused),
             (82, UnusedLevel::Unused),
+        ];
+        want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
+        assert_eq!(got, want);
+        assert_eq!(
+            store.unused_symbols_reference().unwrap(),
+            store.unused_symbols().unwrap()
+        );
+    }
+
+    /// #548 rule B: a symbol nested in a function follows it.
+    #[test]
+    fn nested_symbols_follow_their_enclosing_function() {
+        let f = SymbolKind::Function.value() as u16;
+        let m = SymbolKind::Method.value() as u16;
+        let c = SymbolKind::Class.value() as u16;
+        let none = NodeFlags::EMPTY;
+        let mut store = Store::in_memory().unwrap();
+        let mut nodes = vec![row(1, File, 0, "f.py", none)];
+        // (id, parent, kind, name, flags): 10 called, its inner 11 is not
+        // listed; 12 unused, 13 in it and 14 in 13 are; 15 only Possible
+        // callers, its inner 16 becomes possibly unused; 17 exported, its
+        // inner 18 is not listed; 19 a class, its uncalled method 20 is.
+        for (id, parent, sub, name, fl) in [
+            (10, None, f, "used", none),
+            (11, Some(10), f, "used.inner", none),
+            (12, None, f, "dead", none),
+            (13, Some(12), f, "dead.inner", none),
+            (14, Some(13), c, "dead.inner.K", none),
+            (15, None, f, "maybe", none),
+            (16, Some(15), f, "maybe.inner", none),
+            (17, None, f, "public", NodeFlags::EXPORTED),
+            (18, Some(17), f, "public.inner", none),
+            (19, None, c, "C", NodeFlags::EXPORTED),
+            (20, Some(19), m, "C.run", none),
+        ] {
+            let mut r = row(id, Symbol, sub, name, fl);
+            r.parent = parent.map(NodeId);
+            r.lang = Lang::Python;
+            nodes.push(r);
+        }
+        store.write(|w| w.upsert_nodes(&nodes)).unwrap();
+        store
+            .write(|w| w.upsert_edges(&[edge(1, 10, Calls, Likely), edge(1, 15, Calls, Possible)]))
+            .unwrap();
+        let got: Vec<(u64, UnusedLevel)> = store
+            .unused_symbols()
+            .unwrap()
+            .into_iter()
+            .map(|(i, l)| (i.0, l))
+            .collect();
+        let mut want = vec![
+            (12, UnusedLevel::Unused),
+            (13, UnusedLevel::Unused),
+            (14, UnusedLevel::Unused),
+            (15, UnusedLevel::PossiblyUnused),
+            (16, UnusedLevel::PossiblyUnused),
+            (20, UnusedLevel::Unused),
         ];
         want.sort_by_key(|(i, _)| NodeId(*i).as_i64());
         assert_eq!(got, want);
