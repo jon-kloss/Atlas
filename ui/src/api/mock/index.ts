@@ -91,6 +91,9 @@ function cameraAt(centre: [number, number], level: ZoomLevel, heading: number): 
   };
 }
 
+/** The connections are found (or being updated), so the graph lenses have values. */
+const connectedPhase = (phase: string): boolean => phase === "ready" || phase === "updating";
+
 export function createMockBackend(
   name: string | Scenario = "small",
   /** How events are delivered; the default is a macrotask per envelope. */
@@ -209,11 +212,12 @@ export function createMockBackend(
       return { meta: { total: count, valueUnit: "" }, rows };
     },
     async getOverview(node) {
+      const connected = () => connectedPhase(current().links.phase);
       if (current().repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
       const known = scenario.nodes.find((n) => n.id === node);
-      const o = known ? mockContainerOverview(scenario.nodes, known) ?? mockOverview(known) : mockOverview(problemNodeOf(node));
+      const o = known ? mockContainerOverview(scenario.nodes, known) ?? mockOverview(known, connected()) : mockOverview(problemNodeOf(node), connected());
       if (!o) throw new ApiFailure({ code: "notFound", message: `mock: no overview for ${node}` });
       return structuredClone(o);
     },
@@ -348,7 +352,7 @@ export function createMockBackend(
     async listLenses() {
       // Values only while a ready index is open, as in Rust.
       const ready = current().repo != null && current().index.phase === "ready";
-      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null, connectedPhase(current().links.phase)));
     },
     async setMode(mode) {
       await change("mode", mode, { type: "modeChanged", mode });

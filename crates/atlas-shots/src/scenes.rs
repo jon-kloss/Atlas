@@ -339,7 +339,7 @@ pub const SCENES: &[Scene] = &[
     },
     Scene {
         name: "night-dependencies-district",
-        title: "Demo city, district, Night, Dependencies lens (synthetic fan-in and fan-out)",
+        title: "Demo city, district, Night, Dependencies lens (synthetic fan-out, mostly 0 with a tail)",
         city: City::Demo,
         theme: ThemeId::Night,
         lens: Some(LensId::Dependencies),
@@ -822,6 +822,19 @@ pub fn camera(view: View, source: &SceneSource) -> MapCamera {
     c
 }
 
+/// A fan-out shaped like a real repository's (ripgrep: 141 of 231 files at
+/// 0, a tail to 25): about 61 in 100 files at 0, the rest rising slowly
+/// with few at the top. A fixed hash of the file number, so the shot is
+/// deterministic (#564).
+fn skewed_fan_out(i: usize) -> f32 {
+    let h = (i as u32).wrapping_mul(2_654_435_761) >> 8;
+    if h % 100 < 61 {
+        return 0.0;
+    }
+    let t = (h / 100) % 100;
+    (1 + t * t / 400) as f32
+}
+
 /// The lens `id` over `source`'s files. The synthetic city has no graph:
 /// heights are its own, and the graph lenses take values from a fixed
 /// pattern of building and module numbers.
@@ -836,7 +849,7 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
         ),
         LensId::Dependencies => (
             height,
-            LensColour::TwoHue(b.iter().enumerate().map(|(i, _)| (i % 23) as f32).collect()),
+            LensColour::TwoHue((0..b.len()).map(skewed_fan_out).collect()),
         ),
         LensId::Cycles => {
             let member = |m: u32| m % 4 == 1;

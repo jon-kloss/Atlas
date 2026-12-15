@@ -392,6 +392,8 @@ export const legend = {
   /** The two-hue bar's accessible name (SDD 9: a good and a bad end). */
   twoHueLabel: (unit: string): string => `Colour scale in ${unit}, from few (good) to many (bad)`,
   classList: "Classes",
+  /** The range of the heights after the height sentence, e.g. "0 to 21 files that depend on it". */
+  heightRange: (min: string, max: string, unit: string): string => `Range: ${min} to ${max} ${unit}.`,
   /** A class chip's count, e.g. "8 files". */
   classFiles: (n: string, count: number): string => `${n} ${count === 1 ? "file" : "files"}`,
   /** Notes for a lens whose values come from the connections (#444). */

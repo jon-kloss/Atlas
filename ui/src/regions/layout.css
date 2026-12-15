@@ -59,6 +59,8 @@
   left: calc(var(--region-gap) * 2 + var(--rail-width));
   width: 320px;
   overflow: auto;
+  /* A focused option scrolls into view with room for its focus ring (#564). */
+  scroll-padding-block: var(--space-6);
 }
 
 /* Bottom left. */
@@ -220,6 +222,11 @@
   cursor: pointer;
 }
 
+.lens-option {
+  /* Room for the focus ring when the option is scrolled into view. */
+  scroll-margin-block: var(--space-4);
+}
+
 .lens-option.is-active {
   border-color: var(--accent);
 }
@@ -333,7 +340,8 @@
   width: 10px;
   height: 10px;
   border-radius: 2px;
-  border: 1px solid var(--border);
+  /* Visible on the dark card: the quiet class is near-black in Night (#564). */
+  border: 1px solid var(--quiet-text);
 }
 
 .shape-list {

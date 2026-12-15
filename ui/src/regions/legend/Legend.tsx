@@ -18,7 +18,7 @@ export const MAX_CHIPS = 8;
 
 const number = new Intl.NumberFormat("en-US");
 
-function ScaleView({ scale, lens }: { scale: LensScale; lens: LensInfo }) {
+function ScaleView({ scale, lens, showCounts }: { scale: LensScale; lens: LensInfo; showCounts: boolean }) {
   switch (scale.kind) {
     case "none":
       return <p className="quiet legend-note">{text.legend.noValues}</p>;
@@ -59,7 +59,7 @@ function ScaleView({ scale, lens }: { scale: LensScale; lens: LensInfo }) {
                 aria-hidden="true"
               />
               <span className="legend-chip-name">{c.name}</span>
-              <span className="quiet">{text.legend.classFiles(number.format(c.files), c.files)}</span>
+              {showCounts && <span className="quiet">{text.legend.classFiles(number.format(c.files), c.files)}</span>}
             </li>
           ))}
         </ul>
@@ -175,14 +175,33 @@ export function LegendView({
             <strong>{lens.name}</strong>
           </p>
           <p className="legend-means">{lens.colourMeans}</p>
-          <p className="legend-means">{lens.heightMeans}</p>
+          <p className="legend-means">
+            {lens.heightMeans}
+            {lens.heightRange != null && (
+              <>
+                {" "}
+                <span className="quiet" data-testid="legend-height-range">
+                  {text.legend.heightRange(
+                    lens.heightRange.min == null ? "?" : number.format(lens.heightRange.min),
+                    lens.heightRange.max == null ? "?" : number.format(lens.heightRange.max),
+                    lens.heightRange.unit,
+                  )}
+                </span>
+              </>
+            )}
+          </p>
           {lens.note != null && <p className="quiet legend-note">{lens.note}</p>}
           {connections != null && (
             <p className="quiet legend-note" data-testid="legend-connections">
               {connections}
             </p>
           )}
-          <ScaleView scale={lens.scale} lens={lens} />
+          {/* Counts that come from missing connections would be zeros dressed as facts (#564). */}
+          <ScaleView
+            scale={lens.scale}
+            lens={lens}
+            showCounts={links == null || !lens.usesConnections || (links.phase !== "off" && links.phase !== "resolving")}
+          />
         </>
       ) : (
         <p className="legend-title">

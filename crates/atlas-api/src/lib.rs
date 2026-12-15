@@ -83,7 +83,7 @@ use specta::Type;
 mod state;
 
 pub use file::{DiskChange, Encoding, LineEnding, ReadOnlyReason, SaveOutcome};
-pub use lens::{LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
+pub use lens::{HeightRange, LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 pub use state::{
     CameraSummary, ChangedFiles, DockedSizes, DropNotice, DropState, GitState, Highlight, History,
     HistoryPhase, IndexError, IndexPhase, IndexStage, IndexState, LensId, Links, LinksPhase,

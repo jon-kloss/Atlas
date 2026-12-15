@@ -3,7 +3,7 @@
 //! the open repository. Built on the repository thread; the interface reads
 //! them with `list_lenses`.
 
-use atlas_api::{LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
+use atlas_api::{HeightRange, LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 use atlas_graph::Graph;
 use atlas_scene::from_graph::{OwnedSceneInput, lens_values};
 use atlas_scene::{ClassColour, LegendScale};
@@ -25,17 +25,18 @@ pub const LENSES: [atlas_api::LensId; 5] = [
 pub fn default_lenses() -> Vec<LensInfo> {
     LENSES
         .into_iter()
-        .map(|id| info(id, LensScale::None))
+        .map(|id| info(id, LensScale::None, None))
         .collect()
 }
 
-fn info(id: atlas_api::LensId, scale: LensScale) -> LensInfo {
+fn info(id: atlas_api::LensId, scale: LensScale, height_range: Option<HeightRange>) -> LensInfo {
     let def = scene_lens(id).def();
     LensInfo {
         id,
         name: def.name.to_owned(),
         colour_means: def.colour_means.to_owned(),
         height_means: def.height_means.to_owned(),
+        height_range,
         note: def.note.map(str::to_owned),
         uses_connections: def.uses_connections,
         scale,
@@ -84,7 +85,7 @@ pub fn lens_infos(graph: &Graph, input: &OwnedSceneInput) -> Vec<LensInfo> {
             let Ok(legend) =
                 atlas_scene::legend(scene_lens(id), &input.input(), &values.values(), ramps)
             else {
-                return info(id, LensScale::None);
+                return info(id, LensScale::None, None);
             };
             let scale = match legend.colour {
                 LegendScale::Categories { .. } => {
@@ -115,7 +116,12 @@ pub fn lens_infos(graph: &Graph, input: &OwnedSceneInput) -> Vec<LensInfo> {
                         .collect(),
                 },
             };
-            info(id, scale)
+            let height_range = HeightRange {
+                min: f64::from(legend.min),
+                max: f64::from(legend.max),
+                unit: legend.height_unit.to_owned(),
+            };
+            info(id, scale, Some(height_range))
         })
         .collect()
 }
