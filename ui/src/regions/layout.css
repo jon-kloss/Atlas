@@ -238,6 +238,22 @@
   overflow: auto;
 }
 
+/* Scroll cue that does not depend on a scrollbar being drawn (#522): a soft
+   shadow on the edge that has more behind it. The shadows scroll with the
+   card's frame, the covers (local) scroll with the content and hide the
+   shadow at the ends. WebKitGTK and overlay scrollbars draw no bar until the
+   pointer is over the card, so the bar alone is not a cue. */
+.region-corner,
+.region-tool-panel {
+  --cue-shadow: color-mix(in srgb, var(--text) 28%, transparent);
+  background:
+    linear-gradient(var(--panel), var(--panel)) top / 100% 18px local no-repeat,
+    linear-gradient(var(--panel), var(--panel)) bottom / 100% 18px local no-repeat,
+    radial-gradient(farthest-side at 50% 0, var(--cue-shadow), transparent) top / 100% 10px scroll no-repeat,
+    radial-gradient(farthest-side at 50% 100%, var(--cue-shadow), transparent) bottom / 100% 10px scroll no-repeat,
+    var(--panel);
+}
+
 .legend {
   padding: var(--space-4) var(--space-5);
   font-size: var(--text-sm);
