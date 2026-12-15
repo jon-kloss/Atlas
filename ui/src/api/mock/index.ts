@@ -36,6 +36,7 @@ import { mockContainerOverview, mockRankedFiles, mockRepoOverview } from "./cont
 import { mockOverview, mockSymbols } from "./overview.ts";
 import { createMockFiles, type MockFiles } from "./files.ts";
 import { mockRects } from "./minimap.ts";
+import { createMockHistory } from "./history.ts";
 import { createMockLinks } from "./links.ts";
 import { alignClassCounts, countsFromTools } from "./lensCounts.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
@@ -183,6 +184,7 @@ export function createMockBackend(
 
   return {
     ...links,
+    ...createMockHistory(() => scenario.nodes, () => current().repo != null, () => current().history.phase),
     ...createMockIntros(),
     ...createMockBriefing(() => scenario.briefing, scenario.firstOpen, () => current().repo != null),
     async getMinimap() {
@@ -370,6 +372,21 @@ export function createMockBackend(
     },
     async setLens(lens) {
       await change("lens", lens, { type: "lensChanged", lens });
+    },
+    async loadCustomLens(path) {
+      if (current().repo == null) {
+        throw new ApiFailure({ code: "noRepository", message: "no repository is open" });
+      }
+      // As Rust: a full path (or ~/), then the file. The mock has no disk:
+      // a path with "bad" in it fails with a line number, any other works.
+      if (!/^(\/|~\/|[A-Za-z]:[\\/])/.test(path.trim())) {
+        throw new ApiFailure({ code: "refused", message: "give the full path of the file (starting with / or ~/)" });
+      }
+      if (path.includes("bad")) {
+        throw new ApiFailure({ code: "refused", message: 'line 3: the value "x" is not a number (only numbers are supported)' });
+      }
+      await change("lens", "custom", { type: "lensChanged", lens: "custom" });
+      return { rows: 3, hasHeight: false };
     },
     async listLenses() {
       // Values only while a ready index is open, as in Rust.

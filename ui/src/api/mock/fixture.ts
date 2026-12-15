@@ -143,6 +143,15 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
           }
         : { kind: "none" },
     },
+    {
+      id: "custom",
+      name: "Custom",
+      colourMeans: "Colour shows the value your file gives a file, from low to high.",
+      heightMeans: "Height shows the height your file gives a file, or its value when there is no height column.",
+      note: 'No file loaded. Type "custom lens" in the search box to load a CSV or JSON file.',
+      usesConnections: false,
+      scale: units ? { kind: "sequential", min: 0, max: 100, unit: "your units" } : { kind: "none" },
+    },
   ];
 }
 

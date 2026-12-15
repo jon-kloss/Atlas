@@ -10,6 +10,7 @@ import {
   SOURCES,
   allCommands,
   commandScore,
+  looksLikePath,
   matchCommands,
   scipPath,
   type CommandContext,
@@ -110,6 +111,11 @@ function ctx(over: Partial<CommandContext> = {}): CommandContext & { calls: stri
     setLens: async (l) => void calls.push(`lens ${l}`),
     fitAll: async () => void calls.push("fit"),
     openTool: (t) => void calls.push(`tool ${t}`),
+    loadCustomLens: async (p) => {
+      calls.push(`custom ${p}`);
+      return { rows: 1, hasHeight: false };
+    },
+    query: "",
     ...over,
   };
 }
@@ -122,6 +128,7 @@ test("the command table: map, lenses from list_lenses, the other theme", () => {
     "Lens: Structure",
     "Lens: Size",
     "Open the Lenses panel",
+    "Load a custom lens (CSV or JSON)",
     "Theme: Blueprint",
     "Blast radius: what depends on the selection",
   ]);
@@ -129,7 +136,7 @@ test("the command table: map, lenses from list_lenses, the other theme", () => {
   const other = allCommands(ctx({ mode: "2d", theme: "blueprint" })).map((c) => c.name);
   assert.ok(other.includes("Switch to 3D") && other.includes("Theme: Night"));
   assert.ok(!other.includes("Switch to 2D") && !other.includes("Theme: Blueprint"));
-  assert.equal(SOURCES.length, 5);
+  assert.equal(SOURCES.length, 6);
 });
 
 test("commands match by name start, word or keyword start, then letters in order", async () => {
@@ -142,13 +149,32 @@ test("commands match by name start, word or keyword start, then letters in order
   assert.equal(commandScore("fe", fit), 0);
   assert.equal(commandScore("", fit), 0);
   assert.deepEqual(matchCommands("2d", all).map((c) => c.id), ["mode-2d"]);
-  assert.deepEqual(matchCommands("lens", all).map((c) => c.id), ["lens-size", "lens-structure", "tool-lenses", "tool-tools"]);
+  assert.deepEqual(matchCommands("lens", all).map((c) => c.id), ["lens-size", "lens-structure", "custom-lens-load", "tool-lenses", "tool-tools"]);
   assert.deepEqual(matchCommands("dark", all), []);
   assert.deepEqual(matchCommands("zzz", all), []);
   const c = ctx();
-  for (const cmd of allCommands(c)) await cmd.run(c);
+  // The custom lens command needs a typed path: its own test below.
+  for (const cmd of allCommands(c).filter((x) => x.id !== "custom-lens-load")) await cmd.run(c);
   assert.deepEqual(c.calls, ["mode 2d", "fit", "lens structure", "lens size", "tool lenses", "theme blueprint", "tool tools"]);
   assert.deepEqual(matchCommands("blast", all).map((x) => x.id), ["tool-tools"]);
+});
+
+test("the custom lens command takes a typed or pasted path (#561)", async () => {
+  // No path: the command is listed, runs inline and says what to type.
+  const bare = allCommands(ctx()).find((c) => c.id === "custom-lens-load")!;
+  assert.equal(bare.inline, true);
+  assert.deepEqual(matchCommands("custom", allCommands(ctx())).map((c) => c.id), ["custom-lens-load"]);
+  assert.throws(() => bare.run(ctx()), /full path/);
+  // A path: a command made from the query, whatever else the query matches.
+  for (const path of ["/home/me/lens.csv", "~/lens.json", "C:\\data\\lens.csv", '"/with space/l.csv"']) {
+    const c = ctx({ query: path });
+    const found = matchCommands(path, allCommands(c));
+    assert.deepEqual(found.map((x) => x.id), ["custom-lens-load"], path);
+    assert.equal(found[0].name, `Load custom lens file: ${path}`);
+    await found[0].run(c);
+    assert.deepEqual(c.calls, [`custom ${path}`]);
+  }
+  assert.ok(!looksLikePath("lens.csv") && !looksLikePath("src/lib.rs") && !looksLikePath(""));
 });
 
 test("a SCIP index: ask for the path, use the one typed, stop using it (#457)", async () => {

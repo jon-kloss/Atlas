@@ -1,8 +1,8 @@
 atlas-golden-files 1
 ceee1c6f 
-f2340d04 #edges
+a12852bc #edges
 f2df9904 #meta
-395f2009 #sites
+d780aaba #sites
 eecd79e5 .cargo
 c7677095 .cargo/config.toml
 3a2a527c .github
@@ -92,7 +92,7 @@ d656242a crates/cli/Cargo.toml
 a8488cac crates/cli/src
 6b255899 crates/cli/src/decompress.rs
 58463f9d crates/cli/src/escape.rs
-0e3be57f crates/cli/src/hostname.rs
+90f15dc1 crates/cli/src/hostname.rs
 8706d87a crates/cli/src/human.rs
 52a773e8 crates/cli/src/lib.rs
 b8fa43c7 crates/cli/src/pattern.rs
@@ -121,10 +121,10 @@ cadfd46b crates/core/flags/doc/template.long.help
 9b6cb9c3 crates/core/flags/doc/template.rg.1
 901a4f14 crates/core/flags/doc/template.short.help
 1383a960 crates/core/flags/doc/version.rs
-1527959f crates/core/flags/hiargs.rs
+8f748d82 crates/core/flags/hiargs.rs
 0b2ec6be crates/core/flags/lowargs.rs
 c0c83e36 crates/core/flags/mod.rs
-168f078b crates/core/flags/parse.rs
+4b2d7abe crates/core/flags/parse.rs
 df7881be crates/core/haystack.rs
 a363013c crates/core/logger.rs
 66862ee1 crates/core/main.rs
@@ -253,7 +253,7 @@ c600a3f8 crates/searcher/src/line_buffer.rs
 b8c0c4ae crates/searcher/src/searcher/glue.rs
 75ec2a16 crates/searcher/src/searcher/mmap.rs
 68b2f385 crates/searcher/src/searcher/mod.rs
-f2b1ee10 crates/searcher/src/sink.rs
+77a9babe crates/searcher/src/sink.rs
 f87984d9 crates/searcher/src/testutil.rs
 24416fe4 fuzz
 e150698a fuzz/.gitignore

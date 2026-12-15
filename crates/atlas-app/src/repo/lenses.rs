@@ -6,18 +6,20 @@
 use atlas_api::{LegendClass, LegendEntry, LensInfo, LensScale, MAX_LEGEND_ENTRIES};
 use atlas_core::NodeId;
 use atlas_graph::Graph;
-use atlas_scene::from_graph::{OwnedSceneInput, lens_values};
+use atlas_scene::CustomValues;
+use atlas_scene::from_graph::{OwnedSceneInput, lens_values_with};
 use atlas_scene::{ClassColour, LegendScale};
 
 use super::{scene_lens, theme_ramps};
 
 /// Every interface lens, in the lens table's order.
-pub const LENSES: [atlas_api::LensId; 5] = [
+pub const LENSES: [atlas_api::LensId; 6] = [
     atlas_api::LensId::Structure,
     atlas_api::LensId::Size,
     atlas_api::LensId::Dependencies,
     atlas_api::LensId::Cycles,
     atlas_api::LensId::Unused,
+    atlas_api::LensId::Custom,
 ];
 
 /// Every lens's words, with no values: what `list_lenses` answers until a
@@ -37,10 +39,42 @@ fn info(id: atlas_api::LensId, scale: LensScale) -> LensInfo {
         name: def.name.to_owned(),
         colour_means: def.colour_means.to_owned(),
         height_means: def.height_means.to_owned(),
-        note: def.note.map(str::to_owned),
+        note: def.note.map(str::to_owned).or_else(|| custom_note(id)),
         uses_connections: def.uses_connections,
         scale,
     }
+}
+
+/// What the Custom lens says before a file is loaded (#561).
+const CUSTOM_HINT: &str =
+    "No file loaded. Type \"custom lens\" in the search box to load a CSV or JSON file.";
+
+fn custom_note(id: atlas_api::LensId) -> Option<String> {
+    (id == atlas_api::LensId::Custom).then(|| CUSTOM_HINT.to_owned())
+}
+
+/// The Custom lens's note once a file is loaded: how many of its paths
+/// are not files of this repository (#561).
+pub fn custom_loaded_note(
+    graph: &Graph,
+    input: &OwnedSceneInput,
+    custom: &CustomValues,
+) -> Option<String> {
+    let mut known: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
+    for &ix in &input.graph_ix {
+        known.insert(graph.path(ix));
+    }
+    let unknown = custom.paths().filter(|p| !known.contains(p)).count();
+    Some(match unknown {
+        0 => format!(
+            "All {} paths in the file are in this repository.",
+            custom.len()
+        ),
+        n => format!(
+            "{n} of {} paths in the file are not in this repository and are left out.",
+            custom.len()
+        ),
+    })
 }
 
 /// Unit (district) names in unit order, at most [`MAX_LEGEND_ENTRIES`],
@@ -97,12 +131,14 @@ pub fn lens_infos(
     graph: &Graph,
     input: &OwnedSceneInput,
     names: &[(NodeId, String)],
+    custom: Option<&CustomValues>,
+    custom_note: Option<&str>,
 ) -> Vec<LensInfo> {
     let ramps = theme_ramps(atlas_api::Theme::Night);
     LENSES
         .into_iter()
         .map(|id| {
-            let values = lens_values(graph, input, scene_lens(id));
+            let values = lens_values_with(graph, input, scene_lens(id), custom);
             let Ok(legend) =
                 atlas_scene::legend(scene_lens(id), &input.input(), &values.values(), ramps)
             else {
@@ -137,7 +173,11 @@ pub fn lens_infos(
                         .collect(),
                 },
             };
-            info(id, scale)
+            let mut info = info(id, scale);
+            if let (atlas_api::LensId::Custom, Some(_), Some(n)) = (id, custom, custom_note) {
+                info.note = Some(n.to_owned());
+            }
+            info
         })
         .collect()
 }
