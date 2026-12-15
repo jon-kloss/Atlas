@@ -407,3 +407,20 @@ test("no Show all button while the Connections tab does not exist (#447)", async
   await screen.findByTestId("edges-imports");
   expect(screen.queryByTestId("edges-show-all")).toBeNull();
 });
+
+test("with no repository the inspector shows one line saying so (#487)", async () => {
+  await open("first");
+  expect((await screen.findByTestId("inspector-empty")).textContent).toMatch(/open a repository/i);
+});
+
+test("an index error keeps the last good Shape (#487)", async () => {
+  await open();
+  await screen.findByTestId("repo-overview");
+  await act(async () => {
+    atlasStore.setState((s) => ({
+      mirror: s.mirror && { ...s.mirror, index: { ...s.mirror.index, phase: "error", error: { message: "boom" } } },
+    }));
+  });
+  expect(screen.getByTestId("repo-overview")).toBeTruthy();
+  expect(screen.queryByTestId("inspector-empty")).toBeNull();
+});

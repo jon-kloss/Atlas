@@ -21,10 +21,12 @@ export function RepoOverview() {
   // change on disk lands.
   useEffect(() => {
     const ticket = latest.current.begin();
-    if (!ready || name == null) {
+    // After an index error the last good overview stays (#487).
+    if (name == null || (!ready && index.phase !== "error")) {
       setData(null);
       return;
     }
+    if (!ready) return;
     api
       .getRepoOverview()
       .then((o) => {
@@ -33,9 +35,14 @@ export function RepoOverview() {
       .catch((e: unknown) => {
         if (latest.current.current(ticket)) console.error("atlas: could not load the repository shape", e);
       });
-  }, [ready, name, changed.generation]);
+  }, [ready, index.phase, name, changed.generation]);
 
-  if (!ready || data == null || data.name !== name) return null;
+  if (data == null || data.name !== name) {
+    // The SDD is silent on an empty inspector, so one line says why (#487).
+    if (index.phase === "noRepo") return <p className="quiet inspector-empty" data-testid="inspector-empty">{t.emptyNoRepo}</p>;
+    if (index.phase === "error") return <p className="quiet inspector-empty" data-testid="inspector-empty">{t.emptyError}</p>;
+    return null;
+  }
   const o = data.shape;
   return (
     <div className="inspector-content" data-testid="repo-overview">
