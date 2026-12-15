@@ -18,9 +18,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../api/client";
 import { CodeGuard } from "../../code/CodeGuard";
 import { OpenInEditorKey } from "../../editor/OpenInEditorKey";
+import { IntroHost } from "../../intro/IntroHost";
 import { Inspector } from "../../inspector/Inspector";
 import { type ShellConfig, reasonText } from "../../shell";
 import { useCloseRequest, useDockedSizes, useOpenTool, useRepo, useSearchOpen } from "../../state/selectors";
+import { closeTool } from "../../state/store";
 import { SearchBox, SearchButton, SearchKey } from "../../search/SearchBox";
 import { docked as text } from "../../strings";
 import { FirstLaunch } from "../first/FirstLaunch";
@@ -80,6 +82,15 @@ export function Docked({ config }: { config: ShellConfig }) {
 function DockedTop() {
   const { right } = useDockedSizes();
   const last = useLastOpenWidth();
+  // Collapsing happens in the inspector's webview, so the control that
+  // expands it is in this one: when the column closes while this page has
+  // been open, focus goes to that control (#587). Not on first load.
+  const expand = useRef<HTMLButtonElement>(null);
+  const seenRight = useRef(right);
+  useEffect(() => {
+    if (seenRight.current > 0 && right === 0) expand.current?.focus();
+    seenRight.current = right;
+  }, [right]);
   return (
     <main className="docked docked-top">
       <IdentityBar />
@@ -87,6 +98,7 @@ function DockedTop() {
       <HoverLine />
       {right === 0 && (
         <button
+          ref={expand}
           type="button"
           className="docked-expand"
           aria-label={text.expandInspector}
@@ -111,7 +123,7 @@ function DockedRail() {
   return (
     <main className="docked docked-rail">
       {hasRepo && <SearchKey />}
-      <ToolRail panel={searchOpen ? <SearchBox docked /> : toolOpen ? <OpenToolPanel /> : undefined}>
+      <ToolRail panel={searchOpen ? <SearchBox docked /> : toolOpen ? <OpenToolPanel /> : undefined} onEscape={searchOpen ? undefined : closeTool}>
         {hasRepo && <SearchButton />}
         <RailButtons />
       </ToolRail>
@@ -164,6 +176,8 @@ function DockedInspector({ config }: { config: ShellConfig }) {
       <FirstLaunch />
       {/* The code panel's events and prompts live with the inspector (#144). */}
       <CodeGuard />
+      {/* Introductions for the controls in this column (#368); the other two webviews are too small for a card. */}
+      <IntroHost />
     </main>
   );
 }

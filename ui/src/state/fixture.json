@@ -65,7 +65,8 @@
       "measuresCurrent": false,
       "generation": 0,
       "nodes": [],
-      "more": false
+      "more": false,
+      "scip": null
     },
     "history": {
       "phase": "off",
@@ -100,7 +101,8 @@
     },
     "unsaved": [],
     "closeRequest": 0,
-    "highlight": null
+    "highlight": null,
+    "codeRequest": null
   },
   "snapshot": {
     "seq": 1,
@@ -168,7 +170,8 @@
       "measuresCurrent": false,
       "generation": 0,
       "nodes": [],
-      "more": false
+      "more": false,
+      "scip": null
     },
     "history": {
       "phase": "off",
@@ -203,7 +206,8 @@
     },
     "unsaved": [],
     "closeRequest": 0,
-    "highlight": null
+    "highlight": null,
+    "codeRequest": null
   },
   "envelopes": [
     {
@@ -391,7 +395,8 @@
           "nodes": [
             "000000000000002b"
           ],
-          "more": false
+          "more": false,
+          "scip": null
         }
       }
     },
@@ -406,7 +411,8 @@
           "nodes": [
             "000000000000002b"
           ],
-          "more": false
+          "more": false,
+          "scip": null
         }
       }
     },
@@ -441,6 +447,23 @@
     {
       "seq": 23,
       "event": {
+        "type": "codeRequested",
+        "codeRequest": {
+          "node": "000000000000002b",
+          "file": {
+            "id": "000000000000002b",
+            "kind": "file",
+            "name": "file43.rs",
+            "path": "src/file43.rs"
+          },
+          "line": 12,
+          "seq": 1
+        }
+      }
+    },
+    {
+      "seq": 24,
+      "event": {
         "type": "highlightChanged",
         "highlight": {
           "label": "Search: database (topic)",
@@ -453,7 +476,7 @@
     }
   ],
   "final": {
-    "seq": 23,
+    "seq": 24,
     "repo": null,
     "index": {
       "phase": "noRepo",
@@ -537,7 +560,8 @@
       "nodes": [
         "000000000000002b"
       ],
-      "more": false
+      "more": false,
+      "scip": null
     },
     "history": {
       "phase": "off",
@@ -580,6 +604,17 @@
       "districts": 3,
       "notOnMap": 1,
       "generation": 1
+    },
+    "codeRequest": {
+      "node": "000000000000002b",
+      "file": {
+        "id": "000000000000002b",
+        "kind": "file",
+        "name": "file43.rs",
+        "path": "src/file43.rs"
+      },
+      "line": 12,
+      "seq": 1
     }
   }
 }

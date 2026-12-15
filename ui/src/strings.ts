@@ -38,6 +38,31 @@ export const statusStrings = {
     updating: "updating connections",
     measuring: "measuring connections",
   },
+  /**
+   * A SCIP index given for the repository (#457, SDD 18.3): what it gave,
+   * or why it is not used. `file` is the index file's name.
+   */
+  scip: {
+    reading: (file: string) => `SCIP: reading ${file}`,
+    importing: (file: string) => `SCIP: using ${file}`,
+    used: (used: string, documents: string, n: number) =>
+      `SCIP: ${used} of ${documents} ${n === 1 ? "document" : "documents"} used`,
+    /** Said in plain words: documents that were not used, and why. */
+    stale: (count: string) => `${count} skipped because the file changed after the index was made`,
+    empty: (count: string) => `${count} read but gave no exact connection`,
+    replaced: (files: string, n: number) =>
+      `${files} ${n === 1 ? "file" : "files"} changed since, found by static analysis`,
+    refused: (reason: string) => `SCIP not used: ${reason}`,
+    /** The name of the line for a screen reader and the keyboard. */
+    label: "SCIP index status",
+    dropped: "SCIP: replaced after a large change; read again at the next open",
+  },
+  /**
+   * Its introduction at first contact (decision 0039), shown by the
+   * introductions in ui/src/intro (#368).
+   */
+  scipIntro:
+    "Connections come from static analysis. Point Atlas at a SCIP index of this repository and the files it covers get exact connections; the status area says how many documents were used.",
   /** Ready, while the git history is read after the city is shown (#443). */
   history: {
     reading: (commits: string) => `reading history: ${commits} commits`,
@@ -300,6 +325,8 @@ export const codeStrings = {
   saving: "Saving…",
   editHelp: "Ctrl+S or Cmd+S saves. Ctrl+F or Cmd+F finds and replaces. Esc then Tab leaves the editor.",
   saved: "Saved.",
+  /** The line a search hit or a connection asked for, read out when it is marked (#601). */
+  jumpedTo: (line: number): string => `Line ${line}.`,
   reloaded: "The file changed on disk and was reloaded.",
   deletedOnDisk: "The file was deleted on disk. Save writes it again.",
   saveFailed: "Could not save the file.",
@@ -380,7 +407,7 @@ export const legend = {
 
 /**
  * Introductions of the graph lenses (decision 0039, three levels), kept
- * here until the shared introduction mechanism (M2 story 30) shows them.
+ * here; ui/src/intro (#368) shows them.
  * Level 1: found in the Lenses panel next to Structure and Size. Level 2:
  * choosing one is a click; the legend explains colour and height. Level 3:
  * the question each answers about this repository.
@@ -475,6 +502,71 @@ export const connectionsStrings = {
 };
 
 /**
+ * First open (#367; SDD 11.1, 11.2; decision 0040): the briefing, the
+ * "Show me around" tour and its stops. The sentences inside rows and stops
+ * come from Rust (atlas-index's templates); only the frame is here.
+ */
+export const firstOpenStrings = {
+  briefingLabel: "Briefing",
+  briefingTitle: "Briefing",
+  linksPending: "Connections are still being found: landmarks, paths and boundaries fill in when they are.",
+  /** The fold that holds the rows after the short form. */
+  more: "More about this repository",
+  less: "Fewer details",
+  row: {
+    whatThisIs: "What this is",
+    parts: "Its parts",
+    frontDoor: "Front door",
+    landmarks: "Landmarks",
+    outsideWorld: "Outside world",
+    whereTheActionIs: "Where the action is",
+    watchOut: "Watch out",
+    bigPicture: "Big picture",
+    boundaries: "Boundaries",
+  },
+  /** Where a quote comes from: "README.md, lines 3 to 5". */
+  quotedFrom: (path: string, lines: [number, number] | null): string =>
+    lines == null ? `From ${path}` : lines[0] === lines[1] ? `From ${path}, line ${lines[0]}` : `From ${path}, lines ${lines[0]} to ${lines[1]}`,
+  quoteCut: "(cut short)",
+  /** A place link's accessible name: "Fly to core/src/lib.rs". */
+  flyTo: (place: string): string => `Fly to ${place}`,
+  purposesLabel: "What each part is for",
+  repositoryRoot: "the repository",
+  /** The tour offer. */
+  start: (stops: number, minutes: number): string => `Show me around (${stops} stops, about ${minutes} minutes)`,
+  skip: "Skip",
+  returnTo: (stop: number, stops: number): string => `Return to the tour (stop ${stop} of ${stops})`,
+  again: "Show me around again",
+  /** The tour card. */
+  tourLabel: "Tour",
+  stopOf: (stop: number, stops: number): string => `Stop ${stop} of ${stops}`,
+  stop: {
+    city: "The city",
+    frontDoor: "The front door",
+    onePathThrough: "One path through",
+    heart: "The heart",
+    outsideWorld: "The outside world",
+    whereNext: "Where to next",
+  },
+  /** The highlight set's label while a stop is lit: "Tour: The heart". */
+  litLabel: (title: string): string => `Tour: ${title}`,
+  back: "Back",
+  next: "Next",
+  finish: "Finish",
+  explore: "Explore from here",
+  close: "Close tour",
+  handoff: {
+    map: "Explore the map",
+    code: "Show this file",
+    readingOrder: "Reading order from here",
+    blastRadius: "What depends on this",
+    search: "Find something",
+    timeline: "See how it grew",
+    learningMode: "Turn on learning mode",
+  },
+};
+
+/**
  * The Tools panel and its Blast radius tool (#449, SDD 6.5, usability ideas
  * 7.2). Repository text (names, paths) is never put in these strings as
  * HTML: the panel inserts it as text.
@@ -510,7 +602,7 @@ export const tools = {
   loading: "Following the connections…",
   failed: "The blast radius could not be found.",
   noRepository: "Open a repository to use the tools.",
-  linksOff: "Connections are not found yet. The tools answer once they are.",
+  linksOff: "Connections are not found yet. The tools will answer once the connections are found.",
   linksUpdating: "Connections are being updated after a change on disk: this answer may be out of date.",
   /** Level 3 (decision 0039): "38 files in 3 districts depend on this". */
   summary: (files: string, filesCount: number, districts: string, districtsCount: number): string =>
@@ -524,7 +616,8 @@ export const tools = {
   staticAnalysis: "Found by static analysis, so some real dependants may be missing.",
   withPossible: "Possible connections included.",
   withoutPossible: "Possible connections left out.",
-  onMap: "On the map, direct dependants are brightest and each deeper layer is dimmer.",
+  onMap:
+    "On the map, the selection is lit too, and the legend counts what is lit. Direct dependants are brightest and each deeper layer is dimmer.",
   perDepth: "By depth",
   depthRow: (d: number): string => (d === 1 ? "Direct" : `Depth ${d}`),
   perDistrict: "By district",
@@ -594,6 +687,10 @@ export const search = {
     themeBlueprint: "Theme: Blueprint",
     lens: (name: string): string => `Lens: ${name}`,
     openLenses: "Open the Lenses panel",
+    /** A SCIP index (#457): the row before a path is typed, and with one. */
+    scipAsk: "Use a SCIP index (type scip and its path)",
+    scipUse: (path: string): string => `Use SCIP index: ${path}`,
+    scipForget: (file: string): string => `Stop using the SCIP index ${file}`,
   },
   commandFailed: "The command did not run.",
 };

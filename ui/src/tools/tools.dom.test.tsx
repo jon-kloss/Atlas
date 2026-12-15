@@ -8,6 +8,7 @@ import { App } from "../App";
 import { api } from "../api/client";
 import { ApiFailure } from "../api/backend";
 import { scenarios } from "../api/mock/fixture";
+import { noteLit } from "../state/litSet";
 import { atlasStore, connect, setLocal } from "../state/store";
 import { DEFAULT_CONFIG } from "../shell";
 
@@ -179,6 +180,45 @@ test("while a new selection loads, the old node's answer is not shown; a cut ans
   );
 });
 
+test("closing the panel leaves a set the search kept (#518)", async () => {
+  const clear = vi.spyOn(api, "clearHighlight");
+  // Panel opened and closed without a selection: never lit anything.
+  noteLit("Search: kept");
+  await act(() => api.setHighlight("Search: kept", [main.id], [0]));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept"));
+  openTools();
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  expect(screen.queryByLabelText("Tool panel")).toBeNull();
+  expect(clear).not.toHaveBeenCalled();
+  expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept");
+});
+
+test("blast radius lit, then search keeps a set: closing the panel leaves the search's set (#518)", async () => {
+  const clear = vi.spyOn(api, "clearHighlight");
+  await select(main.id);
+  openTools();
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs, depth 2"));
+  noteLit("Search: kept");
+  await act(() => api.setHighlight("Search: kept", [lib.id], [0]));
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept"));
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  expect(clear).not.toHaveBeenCalled();
+  expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: kept");
+});
+
+test("closing the panel right after another writer lit does not clear that set (#518)", async () => {
+  const clear = vi.spyOn(api, "clearHighlight");
+  await select(main.id);
+  openTools();
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Blast radius: main.rs, depth 2"));
+  // The search writes; the panel closes before the mirror has caught up.
+  noteLit("Search: x");
+  void api.setHighlight("Search: x", [lib.id], [0]);
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  expect(clear).not.toHaveBeenCalled();
+  await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: x"));
+});
+
 test("Export CSV and JSON write the listed files; cancelling says nothing; a refusal is shown", async () => {
   const exportList = vi.spyOn(api, "exportList");
   await select(bold.id);
@@ -213,6 +253,30 @@ test("Export CSV and JSON write the listed files; cancelling says nothing; a ref
   expect((await within(panel).findByRole("alert")).textContent).toBe("that path is a folder");
 });
 
+test("focus stays on the pressed export button while a save is pending and after it settles; failure has the error look", async () => {
+  let settle: (v: null) => void = () => {};
+  const exportList = vi.spyOn(api, "exportList").mockImplementationOnce(() => new Promise((r) => (settle = r)));
+  await select(bold.id);
+  const panel = openTools();
+  fireEvent.click(await within(panel).findByRole("checkbox", { name: "Include Possible connections" }));
+  const csv = await within(panel).findByRole("button", { name: "Export CSV" });
+  csv.focus();
+  fireEvent.click(csv);
+  expect(csv.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(csv);
+  fireEvent.click(csv); // ignored while pending
+  expect(exportList).toHaveBeenCalledTimes(1);
+  settle(null);
+  await waitFor(() => expect(csv.getAttribute("aria-disabled")).toBe("false"));
+  expect(document.activeElement).toBe(csv);
+
+  exportList.mockRejectedValueOnce(new Error("x"));
+  fireEvent.click(within(panel).getByRole("button", { name: "Export JSON" }));
+  const alert = await within(panel).findByRole("alert");
+  expect(alert.className).toContain("is-error");
+  expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Export JSON" }));
+});
+
 test("the export buttons are not there while nothing is listed", async () => {
   await select(main.id);
   const panel = openTools();
@@ -232,4 +296,13 @@ test("the export status goes when another file is selected", async () => {
   await waitFor(() => expect(screen.getByTestId("export-status").textContent).toMatch(/^Saved 2 rows/));
   await select(lib.id);
   await waitFor(() => expect(screen.queryByTestId("export-status")?.textContent ?? "").toBe(""));
+});
+
+test("Esc on another rail button leaves the Tools panel open; on its own button it closes (#606)", () => {
+  openTools();
+  const rail = screen.getByRole("navigation", { name: "Tool rail" });
+  fireEvent.keyDown(within(rail).getByRole("button", { name: "Lenses" }), { key: "Escape" });
+  expect(atlasStore.getState().local.openTool).toBe("tools");
+  fireEvent.keyDown(within(rail).getByRole("button", { name: "Tools" }), { key: "Escape" });
+  expect(atlasStore.getState().local.openTool).toBeNull();
 });

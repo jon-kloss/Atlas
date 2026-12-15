@@ -114,6 +114,16 @@ test("the top bar brings a collapsed inspector back at its last width", async ()
   await waitFor(() => expect(screen.queryByRole("button", { name: "Expand inspector" })).toBeNull());
 });
 
+test("the expand control takes the focus when the inspector collapses (#587)", async () => {
+  await show("top");
+  await act(async () => {
+    await held.api.setDockedSizes({ right: 500 });
+    await held.api.setDockedSizes({ right: 0 });
+  });
+  const expand = await screen.findByRole("button", { name: "Expand inspector" });
+  expect(document.activeElement).toBe(expand);
+});
+
 test("the notice shows when docked layout was not forced, and is dismissed", async () => {
   await show("inspector", { notice: true, reason: "self-test-failed", detail: "opaque" });
   expect(screen.getByText("Transparent layer not available.")).toBeTruthy();
@@ -153,4 +163,20 @@ test("key steps start from the column as drawn when Rust drew it narrower", asyn
   await waitFor(() => expect(handle.getAttribute("aria-valuenow")).toBe(String(drawn)));
   fireEvent.keyDown(handle, { key: "ArrowRight" });
   await waitFor(() => expect(docked()?.right).toBe(Math.max(320, drawn - 16)));
+});
+
+test("docked rail: the Cycles panel shows the lit count itself, and Esc closes the panel (#549)", async () => {
+  await show("rail");
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Cycles" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Ring of 2 files/ }));
+  await waitFor(() => expect(screen.getByTestId("cycle-lit").textContent).toBe("2 members are lit on the map."));
+  // The legend is another webview here: nothing else in this one confirms the light.
+  expect(screen.queryByRole("group", { name: "Legend" })).toBeNull();
+  const radio = screen.getByRole("radio", { name: "Files" });
+  radio.focus();
+  fireEvent.keyDown(radio, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByLabelText("Tool panel")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Tools" }));
+  await act(() => held.api.clearHighlight());
 });

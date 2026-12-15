@@ -5,6 +5,7 @@ import { commands, type Envelope } from "./bindings.ts";
 import { unwrap, type ApiBackend } from "./backend.ts";
 import {
   getBlastRadius,
+  getBriefing,
   getConnections,
   getEdgeSites,
   getHighlightMarks,
@@ -34,6 +35,17 @@ export function createTauriBackend(): ApiBackend {
     listCycles: async (modules, possible) => unwrap(await listCycles(modules, possible)),
     listUnused: async (possible) => unwrap(await listUnused(possible)),
     listHubs: async (possible) => unwrap(await listHubs(possible)),
+    // First open (#367).
+    getBriefing: async () => unwrap(await getBriefing()),
+    getFirstOpen: async () => unwrap(await commands.getFirstOpen()),
+    async setFirstOpen(seen) {
+      unwrap(await commands.setFirstOpen(seen));
+    },
+    // Feature introductions (#368).
+    getIntrosSeen: async () => unwrap(await commands.getIntrosSeen()),
+    async markIntrosSeen(ids) {
+      unwrap(await commands.markIntrosSeen(ids));
+    },
     async getSnapshot() {
       return unwrap(await commands.getSnapshot());
     },
@@ -75,6 +87,9 @@ export function createTauriBackend(): ApiBackend {
     },
     async rebuildIndex() {
       unwrap(await commands.rebuildIndex());
+    },
+    async useScipIndex(path) {
+      unwrap(await commands.useScipIndex(path));
     },
     async listRecent() {
       return unwrap(await commands.listRecent());
@@ -180,6 +195,9 @@ export function createTauriBackend(): ApiBackend {
     },
     async confirmClose(discard) {
       unwrap(await commands.confirmClose(discard));
+    },
+    async showCode(node, line) {
+      unwrap(await commands.showCode(node, line));
     },
   };
 }

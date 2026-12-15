@@ -22,6 +22,7 @@
 //! Nothing is written inside the opened folder: the index, the personal
 //! layout lock and the log live in the cache folder (SDD 18.4, 20).
 
+pub mod briefing;
 mod driver;
 pub mod highlight;
 pub mod lenses;
@@ -33,6 +34,7 @@ pub mod place;
 pub mod progress;
 pub mod queries;
 pub mod ribbons;
+pub mod scip;
 pub mod search;
 
 #[cfg(test)]
@@ -187,6 +189,8 @@ impl OpenTiming {
 pub enum RepoUpdate {
     /// The checked-out branch, once read (`None`: detached or no git).
     Branch(Option<String>),
+    /// The short commit id when `HEAD` is detached (#587); `None` otherwise.
+    Detached(Option<String>),
     /// Whether the folder is a Git repository, and a shallow one (#136).
     Git(atlas_api::GitState),
     Index(IndexState),
@@ -436,6 +440,8 @@ impl RepoSession {
     /// whether it ended in time; the index thread ends on its own after
     /// the write batch in progress.
     pub fn shutdown(mut self, limit: Duration) -> bool {
+        // Nothing asked for this repository reaches the next one (#457).
+        scip::repository_closed();
         self.signal_stop();
         let Some(join) = self.join.take() else {
             return true;

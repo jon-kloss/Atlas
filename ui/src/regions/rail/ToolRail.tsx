@@ -34,6 +34,7 @@ export function RailButtons() {
           key={tool.id}
           type="button"
           className="rail-tool"
+          data-tool={tool.id}
           aria-expanded={open === tool.id}
           aria-controls={open === tool.id ? `tool-panel-${tool.id}` : undefined}
           onClick={() => toggleTool(tool.id)}

@@ -67,11 +67,17 @@ export function segmentLabel(node: NodeRef, parent?: NodeRef | null): string {
   return node.name;
 }
 
-/** The breadcrumb's segments for a location, outermost first; absent ones are left out. */
-export function segments(location: Location): Segment[] {
+/**
+ * The breadcrumb's segments for a location, outermost first; absent ones are
+ * left out. A unit with the repository's own name (the root unit) is left
+ * out when `repoName` is given: the badge already says it (#489).
+ */
+export function segments(location: Location, repoName?: string): Segment[] {
   const out: Segment[] = [];
   const unit = location.unit ?? null;
-  if (unit) out.push({ kind: "unit", node: unit, level: SEGMENT_LEVEL.unit, label: segmentLabel(unit) });
+  const rest = Boolean(location.module ?? location.file ?? location.symbol);
+  // Only when something follows, so the unit level keeps its crumb.
+  if (unit && !(rest && unit.name === repoName)) out.push({ kind: "unit", node: unit, level: SEGMENT_LEVEL.unit, label: segmentLabel(unit) });
   const module = location.module ?? null;
   if (module) {
     out.push({ kind: "module", node: module, level: SEGMENT_LEVEL.module, label: segmentLabel(module, unit) });

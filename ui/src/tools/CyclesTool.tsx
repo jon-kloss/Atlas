@@ -6,20 +6,25 @@
 //
 // What the tool lit is cleared when the panel closes, when the scope or the
 // Possible toggle changes, and when the chosen ring is gone after the
-// connections change.
+// connections change. It is cleared only while it is still the tool's own:
+// a set another tool lit since (a search set kept with Shift+Enter) stays,
+// and a set cleared or replaced elsewhere (the legend's Clear) un-chooses
+// the ring. (#549, #518: the shared litWriter() owns the rule.)
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
+import { litWriter } from "../state/litSet";
 import type { LinksFrame } from "../api/frame";
-import { useLinks } from "../state/selectors";
+import { useHighlight, useLinks } from "../state/selectors";
 import { cyclesTool as text } from "../strings/cycles";
-import { LinksNote, failureText, fly, number } from "./common";
+import { LinksNote, failureText, fly, notePhase, number } from "./common";
 import { LIST_ROWS, cycleLight, cycleStart, cyclesOf, type Cycle } from "./cycles";
 
 type Answer =
   | { status: "loading"; frame: LinksFrame | null }
   | { status: "ok"; frame: LinksFrame }
   | { status: "error"; message: string };
+
 
 export function CyclesTool() {
   const links = useLinks();
@@ -30,12 +35,22 @@ export function CyclesTool() {
   const [all, setAll] = useState(false);
   const [allMembers, setAllMembers] = useState(false);
   const asked = useRef(0);
-  const lit = useRef(false);
+  const highlight = useHighlight();
+  const now = useRef(highlight);
+  now.current = highlight;
+  // The label this tool lit, while it believes the set is its own, and
+  // whether the map has shown it back yet.
+  const lit = useRef<string | null>(null);
+  const seen = useRef(false);
+  const writer = useRef(litWriter());
 
   const release = () => {
-    if (!lit.current) return;
-    lit.current = false;
-    void api.clearHighlight().catch((e: unknown) => console.warn("atlas: could not clear the highlight", e));
+    const mine = lit.current;
+    if (mine === null) return;
+    lit.current = null;
+    seen.current = false;
+    // Clears only a set this writer still owns (#518): a kept search set stays.
+    writer.current.release();
   };
 
   useEffect(
@@ -45,6 +60,20 @@ export function CyclesTool() {
     },
     [],
   );
+
+  // The set was cleared or replaced elsewhere: the ring is no longer chosen.
+  useEffect(() => {
+    const mine = lit.current;
+    if (mine === null) return;
+    if (highlight !== null && highlight.label === mine) {
+      seen.current = true;
+    } else if (seen.current) {
+      lit.current = null;
+      seen.current = false;
+      setChosen(null);
+      setAllMembers(false);
+    }
+  }, [highlight]);
 
   useEffect(() => {
     const n = ++asked.current;
@@ -86,9 +115,10 @@ export function CyclesTool() {
     setAllMembers(false);
     const light = cycleLight(c);
     // Set before the call resolves, so a release in between still clears it.
-    lit.current = true;
-    void api
-      .setHighlight(text.label(c.size, modules), light.nodes, light.tiers)
+    lit.current = text.label(c.size, modules);
+    seen.current = false;
+    void writer.current
+      .light(text.label(c.size, modules), light.nodes, light.tiers)
       .catch((e: unknown) => console.warn("atlas: could not light the cycle", e));
     const start = cycleStart(c);
     if (start) fly(start);
@@ -132,7 +162,7 @@ export function CyclesTool() {
         </label>
         <p className="quiet tool-note">{text.possibleHint}</p>
       </div>
-      <LinksNote phase={links.phase} off={text.linksOff} updating={text.linksUpdating} testId="cycles-links" />
+      <LinksNote phase={notePhase(links.phase, cycles.length > 0)} off={text.linksOff} updating={text.linksUpdating} testId="cycles-links" />
       {answer.status === "error" ? (
         <p role="alert">{answer.message}</p>
       ) : answer.status === "loading" && frame === null ? (
@@ -167,7 +197,15 @@ export function CyclesTool() {
                   {text.showAll(cycles.length - LIST_ROWS)}
                 </button>
               )}
-              {current && <Members cycle={current} all={allMembers} onAll={() => setAllMembers(true)} />}
+              {current && (
+                <Members
+                  cycle={current}
+                  lit={highlight !== null && highlight.label === lit.current ? highlight.lit : current.members.length}
+                  all={allMembers}
+                  notOnMap={highlight !== null && highlight.label === lit.current ? highlight.notOnMap : 0}
+                  onAll={() => setAllMembers(true)}
+                />
+              )}
               <p className="quiet tool-note">{text.staticAnalysis}</p>
               {/* Export buttons for this list arrive with story 28. */}
             </>
@@ -188,12 +226,12 @@ function CycleSummary({ cycles, modules }: { cycles: Cycle[]; modules: boolean }
   );
 }
 
-function Members({ cycle, all, onAll }: { cycle: Cycle; all: boolean; onAll: () => void }) {
+function Members({ cycle, lit, all, notOnMap, onAll }: { cycle: Cycle; lit: number; all: boolean; notOnMap: number; onAll: () => void }) {
   const onLoop = cycle.members.filter((m) => m.count > 0);
   const shown = all ? cycle.members : cycle.members.slice(0, LIST_ROWS);
   return (
     <div className="cycle-members" data-testid="cycle-members">
-      <p className="quiet tool-note">{text.onMap}</p>
+      <p className="quiet tool-note" data-testid="cycle-lit">{text.onMap(number.format(lit), lit)}{lit === 0 && notOnMap > 0 && ` ${text.noneLit(number.format(notOnMap))}`}</p>
       <h4 className="tool-subtitle">{text.members}</h4>
       <ol className="file-list" aria-label={text.members}>
         {shown.map((m, i) => (

@@ -18,6 +18,10 @@
   font-size: var(--text-sm);
   white-space: nowrap;
   overflow: hidden;
+  /* The SCIP line takes a row of its own below the ready line (bug #565). */
+  flex-wrap: wrap;
+  align-content: center;
+  row-gap: var(--space-2);
 }
 
 .status-text {
@@ -27,7 +31,34 @@
   min-width: 0;
 }
 
+/* Its own row, wrapped, never squeezing the ready line or the file count.
+   Three lines show; a longer reason scrolls, and the keyboard can reach it. */
+.status-scip {
+  order: 3;
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet-text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  max-height: calc(3 * 1.35em);
+  overflow-y: auto;
+}
+
+.status-scip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* With a SCIP line the status area is taller: the ready row, then up to
+   three lines. The inspector above it gives way, as it always does. */
+.window-layout:has(.status-scip) {
+  --status-height: 96px;
+}
+
 .status-fps {
+  order: 2;
   margin-left: auto;
   font-variant-numeric: tabular-nums;
   color: var(--quiet-text);

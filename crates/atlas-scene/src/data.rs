@@ -735,6 +735,50 @@ pub struct SceneData {
     /// The stable id of every file (#234): building records and pick words
     /// carry it, so removing a file leaves the other chunks as they are.
     pub ids: Arc<BuildingIds>,
+    /// The hubs and landmarks, by file index: where their labels go at any
+    /// zoom level, buildings drawn or not.
+    pub spots: Arc<[Spot]>,
+}
+
+/// A hub or landmark file's place in the city (world cells), for labels
+/// that must show whatever the zoom level draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    /// Index in [`atlas_layout::City::buildings`].
+    pub file: u32,
+    /// World x and y of the plot's centre.
+    pub centre: [f64; 2],
+    /// Side of the plot in cells.
+    pub footprint: f32,
+    /// The layout's height of the building, cells.
+    pub height: f32,
+    /// [`crate::BuildingFlags`] bits: [`crate::BuildingFlags::HUB`] and/or
+    /// [`crate::BuildingFlags::LANDMARK`].
+    pub flags: u16,
+}
+
+/// The [`Spot`]s of `input`, by file index.
+fn spots_of(input: &SceneInput<'_>) -> Arc<[Spot]> {
+    use crate::input::BuildingFlags as F;
+    let mask = F::HUB.0 | F::LANDMARK.0;
+    input
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.flags.0 & mask != 0)
+        .map(|(i, f)| {
+            let b = &input.city.buildings[i];
+            let side = b.bucket as u32 + 1;
+            let [x, y] = world_xy(b.col, b.row + side);
+            Spot {
+                file: i as u32,
+                centre: [x + f64::from(side) * 0.5, y + f64::from(side) * 0.5],
+                footprint: side as f32,
+                height: shape_height(f.shape, b.height),
+                flags: f.flags.0 & mask,
+            }
+        })
+        .collect()
 }
 
 /// Packs 8-bit sRGB into the renderer's `u32` layout (red lowest).
@@ -1358,6 +1402,7 @@ impl SceneData {
             split_modules: 0,
             pick_nodes: Arc::new(PickNodes::of(input.city, &ids)),
             ids,
+            spots: spots_of(input),
         }
     }
 
@@ -1394,6 +1439,7 @@ impl SceneData {
             chunks,
             plates(input.city, &grid),
             ids,
+            spots_of(input),
             None,
         )
     }
@@ -1527,6 +1573,7 @@ impl SceneData {
             chunks,
             plates,
             Arc::clone(ids),
+            spots_of(input),
             Some((self, same_files)),
         ))
     }
@@ -1575,6 +1622,7 @@ impl SceneData {
         chunks: Vec<Arc<SceneChunk>>,
         plates: Plates,
         ids: Arc<BuildingIds>,
+        spots: Arc<[Spot]>,
         prev: Option<(&SceneData, bool)>,
     ) -> SceneData {
         // `prev`'s file node table holds when its flag is set.
@@ -1795,6 +1843,7 @@ impl SceneData {
             split_modules,
             pick_nodes,
             ids,
+            spots,
         }
     }
 

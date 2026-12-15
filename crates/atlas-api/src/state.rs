@@ -72,6 +72,26 @@ pub struct Snapshot {
     /// What is lit on the map (#348): a set of files keeps its lens colour
     /// and everything else dims. `None` when nothing is.
     pub highlight: Option<Highlight>,
+    /// The last request to show code at a line (#528): every webview's
+    /// inspector opens the code panel on `file` and scrolls to `line` when
+    /// `seq` moves. `None` until the first request.
+    pub code_request: Option<CodeRequest>,
+}
+
+/// A request to show a file's code at a line (#528), made by `show_code`.
+/// The docked layout's search rail and inspector are separate webviews, so
+/// the request lives in the shared session state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeRequest {
+    /// The node the request named: a file, or a symbol of `file`.
+    pub node: NodeId,
+    /// The file to open.
+    pub file: NodeRef,
+    /// The line to scroll to, counted from 1.
+    pub line: u32,
+    /// Rises with every request, so the same line asked twice opens again.
+    pub seq: u32,
 }
 
 /// The most nodes one `set_highlight` may name (#348): more than the
@@ -215,6 +235,52 @@ pub struct Links {
     pub nodes: Vec<NodeId>,
     /// The change touched more files than `nodes` lists: refresh anyway.
     pub more: bool,
+    /// The SCIP index the connections come from where it covers a file
+    /// (#457); `None` when none is given.
+    pub scip: Option<ScipStatus>,
+}
+
+/// Where the SCIP index of the open repository stands (#457).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ScipPhase {
+    /// Being read and checked against the files.
+    #[default]
+    Reading,
+    /// Its connections are being written.
+    Importing,
+    /// The files it covers have its connections.
+    Used,
+    /// Not used: `reason` says why.
+    Refused,
+    /// A change to a manifest or to many files replaced every connection
+    /// it gave with the resolver's; it is read again at the next open.
+    Dropped,
+}
+
+/// A SCIP index file given for the open repository (#457): documents used
+/// give `Exact` connections, the others keep those found by static
+/// analysis.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScipStatus {
+    pub phase: ScipPhase,
+    /// The index file's name, without its folder.
+    pub file: String,
+    /// Documents in the index.
+    pub documents: u32,
+    /// Documents whose connections are used.
+    pub used: u32,
+    /// Documents read and checked that gave no exact connection.
+    pub empty: u32,
+    /// Documents skipped because their file changed since the index was
+    /// made.
+    pub stale: u32,
+    /// Why the index is not used.
+    pub reason: Option<String>,
+    /// Files changed since the index was read: their connections are the
+    /// resolver's again.
+    pub replaced: u32,
 }
 
 /// Where the git history of the open repository is (#443, SDD 17.3): read
@@ -308,6 +374,7 @@ impl Snapshot {
             ApiEvent::UnsavedChanged { unsaved } => self.unsaved = unsaved.clone(),
             ApiEvent::CloseRequested { close_request } => self.close_request = *close_request,
             ApiEvent::HighlightChanged { highlight } => self.highlight = highlight.clone(),
+            ApiEvent::CodeRequested { code_request } => self.code_request = code_request.clone(),
         }
     }
 }
@@ -320,6 +387,10 @@ pub struct RepoInfo {
     pub name: String,
     /// The checked-out branch; `None` for a detached head or no Git.
     pub branch: Option<String>,
+    /// The short commit id (seven hex digits) when `HEAD` is detached, where
+    /// the branch would go; `None` on a branch or with no Git (#587).
+    #[serde(default)]
+    pub detached_at: Option<String>,
     /// How the page names where the repository is, as the user opened it.
     /// Never written to logs or reports (it can hold the user's home).
     pub root_label: String,
@@ -529,7 +600,7 @@ mod tests {
                 "layoutGeneration": 0,
                 "liveUpdates": {"on": false, "reason": null},
                 "links": {"phase": "off", "measuresCurrent": false, "generation": 0,
-                          "nodes": [], "more": false},
+                          "nodes": [], "more": false, "scip": null},
                 "history": {"phase": "off", "commits": 0, "blameDone": 0, "blameTotal": 0,
                             "complete": false, "oldestTime": null, "generation": 0},
                 "diskChange": {"generation": 0, "node": null, "diskHash": null, "deleted": false},
@@ -539,7 +610,8 @@ mod tests {
                 "drop": {"hover": false, "notice": null, "noticeCount": 0},
                 "unsaved": [],
                 "closeRequest": 0,
-                "highlight": null
+                "highlight": null,
+                "codeRequest": null
             })
         );
         assert_eq!(
@@ -613,11 +685,24 @@ mod tests {
                         generation: 5,
                         nodes: vec![NodeId::from(atlas_core::NodeId(10))],
                         more: false,
+                        scip: Some(ScipStatus {
+                            phase: ScipPhase::Used,
+                            file: "index.scip".into(),
+                            documents: 3,
+                            used: 2,
+                            empty: 0,
+                            stale: 1,
+                            reason: None,
+                            replaced: 0,
+                        }),
                     },
                 },
                 json!({"type": "linksChanged",
                        "links": {"phase": "updating", "measuresCurrent": true, "generation": 5,
-                                 "nodes": ["000000000000000a"], "more": false}}),
+                                 "nodes": ["000000000000000a"], "more": false,
+                                 "scip": {"phase": "used", "file": "index.scip", "documents": 3,
+                                          "used": 2, "empty": 0, "stale": 1, "reason": null,
+                                          "replaced": 0}}}),
             ),
             (
                 ApiEvent::HistoryChanged {
@@ -683,6 +768,7 @@ mod tests {
                 repo: Some(RepoInfo {
                     name: "atlas".into(),
                     branch: Some("main".into()),
+                    detached_at: None,
                     root_label: "~/atlas".into(),
                     levels: RepoInfo::all_levels(),
                     git: GitState::Full,
@@ -766,6 +852,14 @@ mod tests {
                     districts: 1,
                     not_on_map: 0,
                     generation: 1,
+                }),
+            },
+            ApiEvent::CodeRequested {
+                code_request: Some(CodeRequest {
+                    node: node(1).id,
+                    file: node(1),
+                    line: 12,
+                    seq: 1,
                 }),
             },
         ];

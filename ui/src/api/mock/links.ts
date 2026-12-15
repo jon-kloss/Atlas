@@ -12,8 +12,13 @@
 //   from f0 (Resolved): not dependencies, so only the Connections tab lists
 //   them, enough rows there to need its window (#506).
 //
-// - in a scenario with `manyImports`, unused also lists the file f(n-3) and
-//   22 unused symbols of f1 (so a group needs "Show all", #509).
+// - in a scenario with `manyImports`, cycles lists four rings of files (12, 7,
+//   4 and 2; loops shorter than their members) and three of folders, and
+//   unused lists the file f(n-3), 22 unused symbols and 30 possibly unused
+//   ones, all nodes `select` knows, so each list needs "Show all" (#509, #549).
+//
+// - while a SCIP index is used, the first `used` files have Exact imports,
+//   calls and type uses (bug #565).
 //
 // A module, unit or region stands for every file; a symbol for the first file.
 // Rust's rules are in crates/atlas-app/src/repo/queries.rs.
@@ -50,7 +55,7 @@ const KIND_ORDER: readonly EdgeKind[] = [
 ];
 
 /** The edges of `n` files, as above. */
-export function mockEdges(n: number, manyImports = false): MockEdge[] {
+export function mockEdges(n: number, manyImports = false, exactFiles = 0): MockEdge[] {
   const out: MockEdge[] = [];
   for (let i = 0; i + 1 < n - 1; i++) out.push({ src: i, dst: i + 1, kind: "imports", confidence: "resolved", count: 1 });
   if (manyImports && n >= 25) {
@@ -61,6 +66,11 @@ export function mockEdges(n: number, manyImports = false): MockEdge[] {
   if (n >= 3) out.push({ src: n - 2, dst: 0, kind: "calls", confidence: "likely", count: 2 });
   if (n >= 2) out.push({ src: 0, dst: n - 1, kind: "usesType", confidence: "possible", count: 1 });
   if (n >= 2) out.push({ src: 1, dst: 0, kind: "changesWith", confidence: "likely", count: 4 });
+  // The files a SCIP index covers (bug #565): their imports, calls and type
+  // uses are Exact, as the index gives them; the rest stay as they were.
+  for (const e of out) {
+    if (e.src < exactFiles && (e.kind === "imports" || e.kind === "calls" || e.kind === "usesType")) e.confidence = "exact";
+  }
   return out;
 }
 
@@ -91,13 +101,19 @@ const accepts = (e: MockEdge, includePossible: boolean) =>
  * The link queries over `nodes()`. `hasRepo()` false answers `noRepository`,
  * as Rust does before the first open.
  */
-export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, manyImports: () => boolean = () => false): LinksApi {
+export function createMockLinks(
+  nodes: () => NodeRef[],
+  hasRepo: () => boolean,
+  manyImports: () => boolean = () => false,
+  /** How many files a SCIP index covers: the first this many have Exact edges. */
+  exactFiles: () => number = () => 0,
+): LinksApi {
   const files = () => nodes().filter((n) => n.kind === "file");
   const fail = (code: "noRepository" | "notFound", message: string) => new ApiFailure({ code, message: `mock: ${message}` });
   const ready = () => {
     if (!hasRepo()) throw fail("noRepository", "no repository is open");
     const f = files();
-    return { f, edges: mockEdges(f.length, manyImports()) };
+    return { f, edges: mockEdges(f.length, manyImports(), exactFiles()) };
   };
   /** The node, and the file indexes it stands for. */
   const find = (f: NodeRef[], id: NodeId): { node: NodeRef; at: number[] } => {
@@ -225,6 +241,20 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
     },
     async listCycles(modules, includePossible) {
       const { f } = ready();
+      if (manyImports() && f.length >= 25) {
+        // Shapes the real index gives (#549): rings of different sizes, each
+        // with a loop that is a short subset of its members, and folder rings
+        // with full paths. They are independent of the edges above.
+        const pool = modules ? nodes().filter((n) => n.kind === "module" && (n.path ?? "").startsWith("crates/")) : f;
+        const spec = modules ? [{ size: 3, loop: 3 }, { size: 2, loop: 2 }, { size: 2, loop: 2 }] : [{ size: 12, loop: 9 }, { size: 7, loop: 5 }, { size: 4, loop: 4 }, { size: 2, loop: 2 }];
+        const rows: LinkRow[] = [];
+        let at = 0;
+        spec.forEach((r, group) => {
+          pool.slice(at, at + r.size).forEach((n, i) => rows.push({ ...row(n), group, count: i < r.loop ? i + 1 : 0 }));
+          at += r.size;
+        });
+        return frame(rows, { query: "cycles", modules, sizes: spec.map((r) => r.size) }, includePossible);
+      }
       const size = f.length - 1;
       if (modules || size < 2) return frame([], { query: "cycles", modules, sizes: [] }, includePossible);
       const rows = f.slice(0, size).map((n, i) => ({ ...row(n), count: i + 1 }));
@@ -235,23 +265,26 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
       const { f } = ready();
       const last = f.length >= 2 ? f[f.length - 1] : undefined;
       const sure: LinkRow[] = [];
+      const maybe: LinkRow[] = [];
       if (manyImports() && f.length >= 25) {
         sure.push({ ...row(f[f.length - 3]), level: "unused", count: 120 });
-        for (let i = 0; i < 22; i++) {
-          const id = (0x200 + i).toString(16).padStart(16, "0");
-          sure.push({ ...row({ id, kind: "symbol", name: `helper_${i + 1}`, path: f[1].path }), level: "unused", line: 10 + 3 * i });
-        }
+        const symbols = nodes().filter((n) => n.kind === "symbol");
+        symbols.filter((n) => n.name.startsWith("util::helper_")).forEach((n, i) => sure.push({ ...row(n), level: "unused", line: 10 + 3 * i }));
+        if (includePossible)
+          symbols.filter((n) => n.name.startsWith("util::maybe_")).forEach((n, i) => maybe.push({ ...row(n), level: "possiblyUnused", line: 7 + 5 * i }));
       }
-      const rows = [...sure, ...(last && includePossible ? [{ ...row(last), level: "possiblyUnused" as const, count: 40 }] : [])];
+      const rows = [...sure, ...(last && includePossible ? [{ ...row(last), level: "possiblyUnused" as const, count: 40 }] : []), ...maybe];
       return frame(
         rows,
         {
           query: "unused",
           files: sure.length > 0 ? 1 : 0,
           possiblyUnusedFiles: last ? 1 : 0,
-          symbols: sure.length > 0 ? 22 : 0,
-          possiblyUnusedSymbols: 0,
-          note: "Found by static analysis and provisional (mock).",
+          symbols: sure.length > 0 ? sure.length - 1 : 0,
+          possiblyUnusedSymbols: manyImports() && f.length >= 25 ? 30 : 0,
+          // As Rust words it (PROVISIONAL_NOTE in atlas-api).
+          note:
+            "Found by static analysis and provisional until entry points and adapters exist: main functions, test runners, framework handlers and scripts can look unused. Files with an exported symbol, entry-named files and test files are never listed.",
         },
         includePossible,
         "symbol",

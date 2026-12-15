@@ -1,6 +1,8 @@
 //! Code lines per file (SDD 4.1 footprint, SDD 9 Size lens): the lines that
 //! are neither blank nor only comment.
 
+use std::time::Instant;
+
 use atlas_core::Lang;
 use atlas_walk::ContentScan;
 use tree_sitter::{Node, Tree};
@@ -67,18 +69,49 @@ pub fn count_lines_plain(bytes: &[u8]) -> LineCounts {
 /// ids of comments.
 pub fn count_lines(tree: &Tree, bytes: &[u8], comment_kind_ids: &[u16]) -> LineCounts {
     let mut ranges = Vec::new();
-    collect_comments(tree.root_node(), comment_kind_ids, &mut ranges);
+    collect_comments(tree.root_node(), comment_kind_ids, None, &mut ranges);
     count_with(bytes, &ranges)
 }
 
+/// [`count_lines`] under a file's deadline: `None` when the walk for
+/// comments runs past it (#553).
+pub(crate) fn count_lines_until(
+    tree: &Tree,
+    bytes: &[u8],
+    comment_kind_ids: &[u16],
+    deadline: Instant,
+) -> Option<LineCounts> {
+    let mut ranges = Vec::new();
+    collect_comments(
+        tree.root_node(),
+        comment_kind_ids,
+        Some(deadline),
+        &mut ranges,
+    )
+    .then(|| count_with(bytes, &ranges))
+}
+
+/// How many nodes [`collect_comments`] visits between two looks at the clock.
+const DEADLINE_STRIDE: u32 = 4_096;
+
 /// Byte ranges of comment nodes in source order, not overlapping (a comment
-/// node's children are not visited).
-fn collect_comments(root: Node<'_>, ids: &[u16], out: &mut Vec<(usize, usize)>) {
+/// node's children are not visited). False when `deadline` passed first.
+fn collect_comments(
+    root: Node<'_>,
+    ids: &[u16],
+    deadline: Option<Instant>,
+    out: &mut Vec<(usize, usize)>,
+) -> bool {
     if ids.is_empty() {
-        return;
+        return true;
     }
     let mut cur = root.walk();
+    let mut steps = 0u32;
     'walk: loop {
+        steps = steps.wrapping_add(1);
+        if steps.is_multiple_of(DEADLINE_STRIDE) && deadline.is_some_and(|d| Instant::now() >= d) {
+            return false;
+        }
         let n = cur.node();
         if ids.contains(&n.kind_id()) && !n.is_error() {
             out.push((n.start_byte(), n.end_byte()));
@@ -94,6 +127,7 @@ fn collect_comments(root: Node<'_>, ids: &[u16], out: &mut Vec<(usize, usize)>) 
             }
         }
     }
+    true
 }
 
 fn is_ws(b: &u8) -> bool {
