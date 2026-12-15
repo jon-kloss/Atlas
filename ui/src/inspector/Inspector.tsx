@@ -12,7 +12,7 @@ import { api, type NodeRef } from "../api/client.ts";
 import { AUTO_OPEN_AT_CODE_LEVEL } from "../code/constants.ts";
 import { CodeTab, type CodeTarget } from "../code/CodeTab.tsx";
 import { codeSession } from "../code/session.ts";
-import { useLocation, useSelection } from "../state/selectors.ts";
+import { useCodeRequest, useConnection, useLocation, useSelection } from "../state/selectors.ts";
 import { codeStrings, connectionsStrings, inspectorStrings as t } from "../strings.ts";
 import { ConnectionsTab } from "./ConnectionsTab.tsx";
 import { CONNECTIONS_TAB, onShowConnectionsTab } from "./showTab.ts";
@@ -83,12 +83,39 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
     setTab("code");
   }, [location.level, location.symbol, location.file]);
   // "Show all" in the Overview and a connection row switch tabs (#448).
-  const [jump, setJump] = useState<{ selectionId: string; target: CodeTarget } | null>(null);
+  const [jump, setJump] = useState<{ selectionId: string | null; target: CodeTarget } | null>(null);
   useEffect(() => onShowConnectionsTab(() => setTab(CONNECTIONS_TAB)), []);
+  // A request to show code at a line (#528), from any webview: acted on once
+  // per `seq`. The `seq` at mount is the baseline, so a request made before
+  // this page loaded does not open anything now.
+  const request = useCodeRequest();
+  const connection = useConnection();
+  const seenRequest = useRef<number | null>(null);
+  useEffect(() => {
+    // The baseline is the first live snapshot's request, not the empty
+    // mirror before it: an old request never opens anything on load.
+    if (connection !== "live") return;
+    if (seenRequest.current === null) {
+      seenRequest.current = request?.seq ?? 0;
+      return;
+    }
+    if (!request || request.seq <= seenRequest.current) return;
+    seenRequest.current = request.seq;
+    const target: CodeTarget = { ...request.file, line: request.line, seq: request.seq };
+    // The jump shows the requested file whatever is selected; a later change
+    // of selection drops it (below).
+    setJump({ selectionId: null, target });
+    setTab("code");
+  }, [request, connection]);
   // A jump from a connection row is used once: leaving the Code tab drops it.
   useEffect(() => {
     if (tab !== "code") setJump(null);
   }, [tab]);
+  // A code request's jump ends when the selection moves to something else.
+  const pickedId = selection?.id ?? null;
+  useEffect(() => {
+    setJump((j) => (j && j.selectionId === null ? null : j));
+  }, [pickedId]);
   // A new tab starts at the top of the column, so the tabs stay in view (#533),
   // and a tab opened from a row keeps the keyboard user's place: the row is gone,
   // so focus moves to the tab (#533).
@@ -104,7 +131,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   }, [tab, prefix]);
   if (selection == null) return <RepoOverview />;
   const codeTarget: CodeTarget | null =
-    jump && jump.selectionId === selection.id
+    jump && (jump.selectionId === null || jump.selectionId === selection.id)
       ? jump.target
       : atLevel && atLevel.selectionId === selection.id
         ? atLevel.node
