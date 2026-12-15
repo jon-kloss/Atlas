@@ -36,7 +36,7 @@ async function insets(page: Page) {
 }
 
 for (const size of SIZES) {
-  test(`the five regions sit where SDD 17.1 puts them at ${size.width} by ${size.height}`, async ({
+  test(`the regions sit where SDD 17.1 puts them at ${size.width} by ${size.height}`, async ({
     page,
     open,
     shot,
@@ -44,8 +44,8 @@ for (const size of SIZES) {
     await page.setViewportSize(size);
     await open("small");
     const b = await boxes(page);
-    expect(Object.keys(b).sort()).toEqual(["identity", "inspector", "map-corner", "rail", "status"]);
-    const { identity, rail, inspector, status } = b;
+    expect(Object.keys(b).sort()).toEqual(["identity", "inspector", "map-corner", "rail", "search", "status"]);
+    const { identity, rail, inspector, status, search } = b;
     const corner = b["map-corner"];
     // Identity top left, rail on the left edge below it, minimap corner bottom left.
     expect(identity.x).toBeLessThan(size.width / 4);
@@ -61,6 +61,10 @@ for (const size of SIZES) {
     expect(status.x + status.width).toBe(size.width);
     expect(status.y + status.height).toBe(size.height);
     expect(inspector.y + inspector.height).toBeLessThanOrEqual(status.y);
+    // Search at the top, between the identity bar and the inspector (#466).
+    expect(search.y).toBeLessThan(40);
+    expect(search.x).toBeGreaterThan(identity.x + identity.width);
+    expect(search.x + search.width).toBeLessThan(inspector.x);
     // No two regions overlap.
     const names = Object.keys(b);
     for (const [i, a] of names.entries()) {
@@ -72,8 +76,8 @@ for (const size of SIZES) {
         expect(apart, `${a} and ${c} overlap`).toBe(true);
       }
     }
-    // Nothing is searchable that is not there yet.
-    await expect(page.getByLabel(/search|ask/i)).toHaveCount(0);
+    // Ask is not there yet (M4).
+    await expect(page.getByLabel(/ask/i)).toHaveCount(0);
     await shot(`regions-${size.width}x${size.height}`);
   });
 }
