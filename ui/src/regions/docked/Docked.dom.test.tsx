@@ -154,3 +154,19 @@ test("key steps start from the column as drawn when Rust drew it narrower", asyn
   fireEvent.keyDown(handle, { key: "ArrowRight" });
   await waitFor(() => expect(docked()?.right).toBe(Math.max(320, drawn - 16)));
 });
+
+test("docked rail: the Cycles panel shows the lit count itself, and Esc closes the panel (#549)", async () => {
+  await show("rail");
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Cycles" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Ring of 2 files/ }));
+  await waitFor(() => expect(screen.getByTestId("cycle-lit").textContent).toBe("2 members are lit on the map."));
+  // The legend is another webview here: nothing else in this one confirms the light.
+  expect(screen.queryByRole("group", { name: "Legend" })).toBeNull();
+  const radio = screen.getByRole("radio", { name: "Files" });
+  radio.focus();
+  fireEvent.keyDown(radio, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByLabelText("Tool panel")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Tools" }));
+  await act(() => held.api.clearHighlight());
+});

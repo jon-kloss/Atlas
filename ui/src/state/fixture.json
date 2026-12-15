@@ -65,7 +65,8 @@
       "measuresCurrent": false,
       "generation": 0,
       "nodes": [],
-      "more": false
+      "more": false,
+      "scip": null
     },
     "history": {
       "phase": "off",
@@ -168,7 +169,8 @@
       "measuresCurrent": false,
       "generation": 0,
       "nodes": [],
-      "more": false
+      "more": false,
+      "scip": null
     },
     "history": {
       "phase": "off",
@@ -391,7 +393,8 @@
           "nodes": [
             "000000000000002b"
           ],
-          "more": false
+          "more": false,
+          "scip": null
         }
       }
     },
@@ -406,7 +409,8 @@
           "nodes": [
             "000000000000002b"
           ],
-          "more": false
+          "more": false,
+          "scip": null
         }
       }
     },
@@ -537,7 +541,8 @@
       "nodes": [
         "000000000000002b"
       ],
-      "more": false
+      "more": false,
+      "scip": null
     },
     "history": {
       "phase": "off",

@@ -29,6 +29,7 @@ use crate::change::GraphChange;
 use crate::events::IndexEvent;
 use crate::history::{BlameMode, HistoryEvent, HistoryOptions, index_history};
 use crate::links_update::{LinkChange, LinkOutcome, LinkState, LinkUpdateStats, STEP_MAX_FILES};
+use crate::scip_live::{ScipReport, ScipShared};
 use crate::update::{UpdateStats, Updater};
 use crate::{IndexOptions, index_cold};
 
@@ -69,6 +70,11 @@ pub struct SessionOptions {
     /// #410). Costs a full build per update; for tests. Off unless
     /// `ATLAS_LINK_CHECK=1`.
     pub link_check: bool,
+    /// A SCIP index file whose definitions and references become `Exact`
+    /// edges of the files it covers (story #457), when `links` is on. It is
+    /// read in the background after the open; [`IndexSession::scip_report`]
+    /// says what it gave. See `scip_live` for what a save does to them.
+    pub scip: Option<PathBuf>,
     /// Store the git history (commit counts, last change, author counts,
     /// changes-with edges) and then blame, in the background (story #443).
     /// Starts once the links are written, never holds up opening or saves,
@@ -89,6 +95,7 @@ impl std::fmt::Debug for SessionOptions {
             .field("links", &self.links)
             .field("on_links", &self.on_links.as_ref().map(|_| "listener"))
             .field("link_check", &self.link_check)
+            .field("scip", &self.scip)
             .field("history", &self.history)
             .field("on_history", &self.on_history.as_ref().map(|_| "listener"))
             .finish()
@@ -106,6 +113,7 @@ impl SessionOptions {
             links: false,
             on_links: None,
             link_check: std::env::var("ATLAS_LINK_CHECK").as_deref() == Ok("1"),
+            scip: None,
             history: false,
             on_history: None,
         }
@@ -160,6 +168,8 @@ struct Shared {
     measure_lock_ms: Mutex<f64>,
     /// The index file, for the measure's read-only connection.
     index_file: PathBuf,
+    /// What the session's SCIP index gave (story #457).
+    scip: ScipShared,
     /// The git history run is on (story #443).
     history_on: bool,
     on_history: Option<HistoryListener>,
@@ -168,6 +178,8 @@ struct Shared {
     deep_cancel: Mutex<Arc<AtomicBool>>,
     /// Held by the history run that is going, so a newer run starts after it.
     deep_gate: Mutex<()>,
+    /// History runs started so far (#538).
+    deep_runs: std::sync::atomic::AtomicUsize,
 }
 
 /// How long each part of [`IndexSession::shutdown`] took (#270).
@@ -241,14 +253,19 @@ impl IndexSession {
             .current_mut()
             .ok_or_else(|| AtlasError::Store("the index could not be opened".into()))?;
         let mut updater = Updater::load(&root, threads, opts.parse_cache, store)?;
+        let scip: ScipShared = Arc::default();
         if opts.links {
-            updater.link_state = Some(LinkState::new(
+            let state = LinkState::new(
                 &root,
                 threads,
                 opts.parse_cache,
                 atlas_resolve::lang::all,
                 opts.link_check,
-            )?);
+            )?;
+            updater.link_state = Some(match &opts.scip {
+                Some(path) => state.with_scip(path.clone(), Arc::clone(&scip)),
+                None => state,
+            });
         }
         let mut graph = Graph::load(store, Load::Structure)?;
         if opts.links {
@@ -276,10 +293,12 @@ impl IndexSession {
             link_threads: Mutex::new(Vec::new()),
             measure_lock_ms: Mutex::new(0.0),
             index_file: atlas_graph::location::index_path(&dir),
+            scip,
             history_on: opts.history,
             on_history: opts.on_history.clone(),
             deep_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
             deep_gate: Mutex::new(()),
+            deep_runs: std::sync::atomic::AtomicUsize::new(0),
         });
         // Dropping `this` on an error stops the watcher and any history
         // walk, so the writer lock is released.
@@ -300,9 +319,15 @@ impl IndexSession {
                 ..ChangeBatch::default()
             },
         )?;
-        // The catch-up is done and its link work queued: the history run
-        // waits for the links, then reads the history in the background.
-        Shared::start_deep_history(&this.shared);
+        // The catch-up is done and its link work queued. In a git
+        // repository it has already started the history run, which waits
+        // for the links (its `HEAD` is new to the session); open starts one
+        // only when it did not, as in a folder without git. A second run
+        // would cancel the first, which may have stored the walk already,
+        // and then report itself as Incremental (#538).
+        if this.shared.deep_runs.load(Ordering::SeqCst) == 0 {
+            Shared::start_deep_history(&this.shared);
+        }
         Ok(this)
     }
 
@@ -334,6 +359,12 @@ impl IndexSession {
     /// What re-resolution did in the last update (story #306).
     pub fn last_link_stats(&self) -> LinkUpdateStats {
         lock(&self.shared.last_links).clone()
+    }
+
+    /// What the session's SCIP index gave so far (story #457); `None`
+    /// without [`SessionOptions::scip`] or links.
+    pub fn scip_report(&self) -> Option<ScipReport> {
+        lock(&self.shared.scip).clone()
     }
 
     /// What the last step of the background link pass did.
@@ -407,6 +438,13 @@ impl IndexSession {
     /// before any.
     pub fn last_measure_lock_ms(&self) -> f64 {
         *lock(&self.shared.measure_lock_ms)
+    }
+
+    /// How many git history runs this session has started (#538): with
+    /// history on, one on open and one more for each new `HEAD`; 0 with
+    /// history off.
+    pub fn history_runs(&self) -> usize {
+        self.shared.deep_runs.load(Ordering::SeqCst)
     }
 
     /// Wait until every history walk started so far has stored its times.
@@ -733,6 +771,7 @@ impl Shared {
             .name("atlas-history-deep".into())
             .spawn(move || shared.run_deep_history(&cancel));
         if let Ok(h) = spawned {
+            this.deep_runs.fetch_add(1, Ordering::SeqCst);
             let mut hs = lock(&this.history);
             hs.retain(|t| !t.is_finished());
             hs.push(h);

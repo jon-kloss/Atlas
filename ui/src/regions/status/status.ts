@@ -113,6 +113,30 @@ export function problemsLabel(count: number): string | null {
   return count > 0 ? t.problemCount(formatCount(count), count) : null;
 }
 
+/**
+ * What the SCIP index of the open repository gave (#457), or `null` when
+ * none is given. The reason is Atlas's own text; the file name is put in as
+ * text by React.
+ */
+export function scipLabel(links: Links | undefined): string | null {
+  const s = links?.scip;
+  if (s == null) return null;
+  switch (s.phase) {
+    case "reading":
+      return t.scip.reading(s.file);
+    case "importing":
+      return t.scip.importing(s.file);
+    case "used": {
+      const used = t.scip.used(formatCount(s.used), formatCount(s.documents), formatCount(s.stale), s.documents);
+      return s.replaced > 0 ? `${used}; ${t.scip.replaced(formatCount(s.replaced), s.replaced)}` : used;
+    }
+    case "refused":
+      return t.scip.refused(s.reason ?? "");
+    case "dropped":
+      return t.scip.dropped;
+  }
+}
+
 /** "60 fps", from the meter's value. */
 export function frameRateLabel(fps: number): string {
   return t.frameRate(Math.round(fps));
