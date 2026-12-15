@@ -34,7 +34,7 @@ export const pathTool = {
   loading: "Looking for paths…",
   failed: "The paths could not be found.",
   noRepository: "Open a repository to use the tools.",
-  linksOff: "Connections are not found yet. The tools answer once they are.",
+  linksOff: "Connections are not found yet. The tools will answer once the connections are found.",
   linksUpdating: "Connections are being updated after a change on disk: this answer may be out of date.",
   /** Which way the answer runs, level 3: what the chain means. */
   fromTo: (a: string, b: string): string => `${a} depends on ${b}, through each path below.`,
@@ -43,8 +43,6 @@ export const pathTool = {
   none: (a: string, b: string): string =>
     `No path from ${a} to ${b}, and none from ${b} to ${a}. Both directions were tried.`,
   noneHint: "Static analysis can miss connections, so this does not prove the two are independent.",
-  /** The other direction offered when nothing was found. */
-  tryOther: (a: string, b: string): string => `Ask from ${b} to ${a}`,
   count: (n: number): string => (n === 1 ? "1 shortest path" : `${n} shortest paths`),
   /** Rust finds at most this many; more may exist. */
   cap: (n: number): string => `Showing the first ${n}; there may be more of the same length.`,

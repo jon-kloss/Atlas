@@ -29,6 +29,7 @@
 //! table from the in-memory graph.
 
 mod cap;
+pub mod focus;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod graph;
 mod route;
@@ -62,13 +63,17 @@ pub const MAX_CONTROLS: usize = 6;
 /// Number of edge kinds ([`EdgeKind`] values 0 to 12).
 pub const KIND_COUNT: usize = 13;
 
-/// A level of the containment tree that a ribbon can end at.
+/// A level of the containment tree that a ribbon can end at. Highways end
+/// at containers; a focus (#536) also ends ribbons at single buildings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum ContainerLevel {
     Region = 0,
     District = 1,
     Module = 2,
+    /// One building (an index into [`City::buildings`]); its parent is its
+    /// module.
+    Building = 3,
 }
 
 /// One container of the city: a level and an index into that level's array
@@ -96,7 +101,8 @@ impl ContainerRef {
         match self.0 >> Self::INDEX_BITS {
             0 => ContainerLevel::Region,
             1 => ContainerLevel::District,
-            _ => ContainerLevel::Module,
+            2 => ContainerLevel::Module,
+            _ => ContainerLevel::Building,
         }
     }
 
@@ -813,6 +819,7 @@ mod tests {
             ContainerLevel::Region,
             ContainerLevel::District,
             ContainerLevel::Module,
+            ContainerLevel::Building,
         ] {
             for i in [0, 1, 77, ContainerRef::INDEX_MASK] {
                 let c = ContainerRef::new(level, i);

@@ -1,6 +1,6 @@
 //! The first-open commands (#367; SDD 11.1, 11.2; decision 0040).
 //!
-//! - `get_briefing`: the briefing and the six tour stops, as a `bytes` frame
+//! - `get_briefing`: the briefing and the tour stops (at most six), as a `bytes` frame
 //!   whose media type is [`BRIEFING_MEDIA_TYPE`] and whose payload is the
 //!   JSON of [`atlas_api::briefing::Briefing`] (it can pass 8 KB). Computed
 //!   from the index store on the blocking pool at each call.

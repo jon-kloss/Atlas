@@ -76,6 +76,9 @@ pub struct Snapshot {
     /// inspector opens the code panel on `file` and scrolls to `line` when
     /// `seq` moves. `None` until the first request.
     pub code_request: Option<CodeRequest>,
+    /// The focus (#536, SDD 6.5): a selection lights its connections and
+    /// dims the rest, and the Possible toggle that goes with it.
+    pub focus_links: FocusLinks,
 }
 
 /// A request to show a file's code at a line (#528), made by `show_code`.
@@ -92,6 +95,40 @@ pub struct CodeRequest {
     pub line: u32,
     /// Rises with every request, so the same line asked twice opens again.
     pub seq: u32,
+}
+
+/// The focus (#536, SDD 6.5): selecting anything lights what it uses and
+/// what uses it, with exact ribbons to them, and dims the rest.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusLinks {
+    /// Possible connections are lit and drawn too (off by default, SDD
+    /// 6.2); `set_focus_possible` turns it on and off.
+    pub include_possible: bool,
+    /// What the focus lights now; `None` when nothing is selected, the
+    /// connections are not found yet, or another set (search, a tool) was
+    /// lit after the selection.
+    pub lit: Option<FocusLit>,
+}
+
+/// What one focus lights (#536). Counts are files at file grain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusLit {
+    /// The node in focus (the selection).
+    pub node: NodeId,
+    /// Files the focus uses (edges out of it).
+    pub uses: u32,
+    /// Files that use the focus (edges into it).
+    pub used_by: u32,
+    /// Ribbons drawn, at most 150.
+    pub ribbons: u32,
+    /// Over 150: weaker connections were grouped by the far end's
+    /// container.
+    pub grouped: bool,
+    /// The connections are a symbol's own, read from the index; `false`
+    /// while a symbol's file stands in for it, and for every other node.
+    pub symbol: bool,
 }
 
 /// The most nodes one `set_highlight` may name (#348): more than the
@@ -271,6 +308,8 @@ pub struct ScipStatus {
     pub documents: u32,
     /// Documents whose connections are used.
     pub used: u32,
+    /// Documents read and checked that gave no exact connection.
+    pub empty: u32,
     /// Documents skipped because their file changed since the index was
     /// made.
     pub stale: u32,
@@ -373,6 +412,7 @@ impl Snapshot {
             ApiEvent::CloseRequested { close_request } => self.close_request = *close_request,
             ApiEvent::HighlightChanged { highlight } => self.highlight = highlight.clone(),
             ApiEvent::CodeRequested { code_request } => self.code_request = code_request.clone(),
+            ApiEvent::FocusLinksChanged { focus_links } => self.focus_links = focus_links.clone(),
         }
     }
 }
@@ -385,6 +425,10 @@ pub struct RepoInfo {
     pub name: String,
     /// The checked-out branch; `None` for a detached head or no Git.
     pub branch: Option<String>,
+    /// The short commit id (seven hex digits) when `HEAD` is detached, where
+    /// the branch would go; `None` on a branch or with no Git (#587).
+    #[serde(default)]
+    pub detached_at: Option<String>,
     /// How the page names where the repository is, as the user opened it.
     /// Never written to logs or reports (it can hold the user's home).
     pub root_label: String,
@@ -536,6 +580,8 @@ pub enum LensId {
     Complexity,
     Language,
     PublicApi,
+    /// Values from a file the user loads (#561).
+    Custom,
 }
 
 /// The map seen in perspective or as a flat plan.
@@ -608,7 +654,8 @@ mod tests {
                 "unsaved": [],
                 "closeRequest": 0,
                 "highlight": null,
-                "codeRequest": null
+                "codeRequest": null,
+                "focusLinks": {"includePossible": false, "lit": null}
             })
         );
         assert_eq!(
@@ -687,6 +734,7 @@ mod tests {
                             file: "index.scip".into(),
                             documents: 3,
                             used: 2,
+                            empty: 0,
                             stale: 1,
                             reason: None,
                             replaced: 0,
@@ -697,7 +745,7 @@ mod tests {
                        "links": {"phase": "updating", "measuresCurrent": true, "generation": 5,
                                  "nodes": ["000000000000000a"], "more": false,
                                  "scip": {"phase": "used", "file": "index.scip", "documents": 3,
-                                          "used": 2, "stale": 1, "reason": null,
+                                          "used": 2, "empty": 0, "stale": 1, "reason": null,
                                           "replaced": 0}}}),
             ),
             (
@@ -764,6 +812,7 @@ mod tests {
                 repo: Some(RepoInfo {
                     name: "atlas".into(),
                     branch: Some("main".into()),
+                    detached_at: None,
                     root_label: "~/atlas".into(),
                     levels: RepoInfo::all_levels(),
                     git: GitState::Full,
@@ -856,6 +905,12 @@ mod tests {
                     line: 12,
                     seq: 1,
                 }),
+            },
+            ApiEvent::FocusLinksChanged {
+                focus_links: FocusLinks {
+                    include_possible: true,
+                    lit: None,
+                },
             },
         ];
         let base = serde_json::to_value(Snapshot::default()).unwrap();

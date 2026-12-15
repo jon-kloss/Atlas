@@ -290,15 +290,14 @@ test("eight rows a group, then Show all opens the rest", async () => {
   vi.spyOn(api, "searchTopic").mockResolvedValue({ query: "file", topic: null, hits: [], counts: { strong: 0, likely: 0, mentioned: 0 }, cancelled: false, truncated: false, total: 0, totalCapped: false, notes: [], ms: 1 });
   fireEvent.focus(field());
   await type("file");
-  expect(options()).toHaveLength(9);
+  await waitFor(() => expect(options()).toHaveLength(9));
   expect(options()[8].textContent).toBe("Show all: 4 more");
   expect(screen.getByText(/More matches than shown/)).toBeTruthy();
   // Enter on Show all keeps the box open and lists every row sent.
   for (let i = 0; i < 9; i++) key("ArrowDown");
   await settle();
   key("Enter");
-  await settle();
-  expect(options()).toHaveLength(12);
+  await waitFor(() => expect(options()).toHaveLength(12));
   expect(atlasStore.getState().local.searchOpen).toBe(true);
 });
 
@@ -355,10 +354,13 @@ test("moves within one frame send one preview, the newest", async () => {
   key("ArrowDown");
   key("ArrowDown");
   key("ArrowDown");
-  await settle();
   // Four moves before the frame (rows 1, 2, 1, 2): one preview, of the row
-  // they ended on, the symbol main.
+  // they ended on, the symbol main. Wait for the frame, then for a quiet
+  // period, so a second preview would show up.
+  await waitFor(() => expect(previews()).toHaveLength(1));
+  await settle(60);
   expect(previews()).toHaveLength(1);
+  await waitFor(() => expect(atlasStore.getState().mirror?.hover?.kind).toBe("symbol"));
   expect(previews()[0].node).not.toBe(id(1));
   expect(atlasStore.getState().mirror?.hover?.kind).toBe("symbol");
 });
@@ -394,4 +396,64 @@ test("closing from the docked rail's button ends the preview", async () => {
   expect(atlasStore.getState().local.searchOpen).toBe(false);
   expect(previews().at(-1)).toEqual({ node: null, restore: false });
   expect(atlasStore.getState().mirror?.hover ?? null).toBeNull();
+});
+
+// #492: the focus goes back to what had it, on Escape, after Enter on a file and after a command.
+test("Escape, Enter and a command give the focus back to where it was", async () => {
+  await open();
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  const reopen = async () => {
+    opener.focus();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(document.activeElement).toBe(field());
+  };
+  await reopen();
+  key("Escape");
+  await settle();
+  expect(document.activeElement).toBe(opener);
+  await reopen();
+  await type("fit");
+  key("Enter");
+  await settle();
+  expect(document.activeElement).toBe(opener);
+  await reopen();
+  await type("ma");
+  key("Enter");
+  await settle();
+  expect(atlasStore.getState().local.searchOpen).toBe(false);
+  expect(document.activeElement).toBe(opener);
+  opener.remove();
+});
+
+test("a typed path loads a custom lens file; a bad file keeps the box open with its message (#561)", async () => {
+  await open();
+  fireEvent.focus(field());
+  await type("/data/bad-lens.csv");
+  const row = screen.getByRole("option", { name: /Load custom lens file: \/data\/bad-lens\.csv/ });
+  fireEvent.click(row);
+  await settle();
+  expect(screen.getByRole("alert").textContent).toMatch(/line 3: the value "x" is not a number/);
+  expect(atlasStore.getState().local.searchOpen).toBe(true);
+  expect(atlasStore.getState().mirror?.lens).not.toBe("custom");
+  // Typing again clears the message; a good file shows the lens and closes.
+  await type("/data/lens.csv");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: /Load custom lens file: \/data\/lens\.csv/ }));
+  await settle();
+  expect(atlasStore.getState().mirror?.lens).toBe("custom");
+  expect(atlasStore.getState().local.searchOpen).toBe(false);
+});
+
+test("the custom lens command without a path says what to type (#561)", async () => {
+  await open();
+  fireEvent.focus(field());
+  await type("custom lens");
+  fireEvent.click(screen.getByRole("option", { name: /Load a custom lens/ }));
+  await settle();
+  expect(screen.getByRole("alert").textContent).toMatch(/full path/);
+  expect(atlasStore.getState().local.searchOpen).toBe(true);
 });

@@ -16,7 +16,7 @@ import type {
 } from "../bindings.ts";
 import { EMPTY_SNAPSHOT } from "../../state/reduce.ts";
 import { INSPECTOR_NODES, SYMBOL_NODES } from "./overview.ts";
-import { BRIEFING_NODES, FIRST_OPEN_UNSEEN, MOCK_BRIEFING } from "./briefing.ts";
+import { BRIEFING_NODES, FIRST_OPEN_UNSEEN, MOCK_BRIEFING, MOCK_BRIEFING_EMPTY, MOCK_BRIEFING_NO_LINKS } from "./briefing.ts";
 
 export interface Scenario {
   /** What `getSnapshot` and `subscribe` return first. */
@@ -188,6 +188,15 @@ export function mockLenses(units: MockUnits | null): LensInfo[] {
           }
         : { kind: "none" },
     },
+    {
+      id: "custom",
+      name: "Custom",
+      colourMeans: "Colour shows the value your file gives a file, from low to high.",
+      heightMeans: "Height shows the height your file gives a file, or its value when there is no height column.",
+      note: 'No file loaded. Type "custom lens" in the search box to load a CSV or JSON file.',
+      usesConnections: false,
+      scale: units ? { kind: "sequential", min: 0, max: 100, unit: "your units" } : { kind: "none" },
+    },
   ];
 }
 
@@ -356,7 +365,7 @@ export const scenarios: Record<string, Scenario> = {
       ...EMPTY_SNAPSHOT,
       seq: 5,
       repo: repo("big"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 100 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 30 },
     },
     script: [],
     // Thirty files or more: the project opens at the Systems level.
@@ -371,7 +380,7 @@ export const scenarios: Record<string, Scenario> = {
       seq: 2,
       location: { level: "files" },
       repo: repo("small"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 3 },
       links: { phase: "updating", measuresCurrent: false, generation: 3, nodes: [], more: false },
     },
     script: [],
@@ -469,7 +478,7 @@ export const scenarios: Record<string, Scenario> = {
         generation: 3,
         nodes: [],
         more: false,
-        scip: { phase: "used", file: "index.scip", documents: 40, used: 38, stale: 2, reason: null, replaced: 1 },
+        scip: { phase: "used", file: "index.scip", documents: 40, used: 38, empty: 1, stale: 2, reason: null, replaced: 1 },
       },
     },
     script: [],
@@ -494,7 +503,7 @@ export const scenarios: Record<string, Scenario> = {
       seq: 2,
       location: { level: "files" },
       repo: repo("small"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120, parseProblems: 5 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 3, parseProblems: 5 },
     },
     script: [],
     nodes: SMALL_NODES,
@@ -507,7 +516,7 @@ export const scenarios: Record<string, Scenario> = {
       seq: 2,
       location: { level: "files" },
       repo: repo("big"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 80_000, parseProblems: 50_000 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 3, parseProblems: 50_000 },
     },
     script: [],
     nodes: SMALL_NODES,
@@ -530,6 +539,9 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: SMALL_NODES,
+    // A first open that fails builds no city (crates/atlas-app/src/repo/tests.rs,
+    // a_first_open_that_fails_reports_an_error): the minimap is empty (#520).
+    units: 0,
   },
   nogit: {
     snapshot: {
@@ -581,12 +593,48 @@ export const scenarios: Record<string, Scenario> = {
       location: { level: "files" },
       repo: { name: "notes", branch: "main", rootLabel: "~/src/notes", levels: ["systems", "modules", "files", "symbols", "code"], git: "full" },
       index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 6 },
+      links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
     },
     script: [],
     nodes: BRIEFING_NODES,
     units: 2,
     lensUnits: { names: ["app", "core"], minLines: 4, maxLines: 310 },
     briefing: MOCK_BRIEFING,
+    firstOpen: FIRST_OPEN_UNSEEN,
+  },
+  // The same repository with its connections not found (#578): the rows and
+  // stops that need them say so.
+  "briefing-nolinks": {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      location: { level: "files" },
+      repo: { name: "notes", branch: "main", rootLabel: "~/src/notes", levels: ["systems", "modules", "files", "symbols", "code"], git: "full" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 6 },
+    },
+    script: [],
+    nodes: BRIEFING_NODES,
+    units: 2,
+    lensUnits: { names: ["app", "core"], minLines: 4, maxLines: 310 },
+    briefing: MOCK_BRIEFING_NO_LINKS,
+    firstOpen: FIRST_OPEN_UNSEEN,
+  },
+  // A repository with no files: a briefing with no stops, so no tour (#578).
+  "briefing-empty": {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 5,
+      location: { level: "files" },
+      // A git repository with no files yet: the legend has no units to name (#609).
+      repo: { name: "blank", branch: "main", rootLabel: "~/src/blank", levels: ["systems", "modules", "files", "symbols", "code"], git: "full" },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 0 },
+      links: { phase: "ready", measuresCurrent: true, generation: 1, nodes: [], more: false },
+    },
+    script: [],
+    nodes: [],
+    units: 0,
+    lensUnits: { names: [], minLines: 0, maxLines: 0 },
+    briefing: MOCK_BRIEFING_EMPTY,
     firstOpen: FIRST_OPEN_UNSEEN,
   },
   // No repository is open: like Rust, everything works but `select`.
@@ -603,6 +651,9 @@ export const scenarios: Record<string, Scenario> = {
     },
     script: [],
     nodes: [],
+    // No files, so no districts in the minimap, the legend or the Overview.
+    units: 0,
+    lensUnits: { names: [], minLines: 0, maxLines: 0 },
     recent: RECENT,
   },
   // A jump in `seq`, to see the gap report.
@@ -621,10 +672,25 @@ export const scenarios: Record<string, Scenario> = {
       ...EMPTY_SNAPSHOT,
       seq: 5,
       repo: { name: "many", branch: "main", rootLabel: "~/src/many", levels: SMALL_LEVELS, git: "full" },
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 100 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 30 },
     },
     script: [],
     nodes: SMALL_NODES,
     lensUnits: MANY_UNITS,
+  },
+  // Connections measured and current (#492): the empty search box lists
+  // Landmarks.
+  linksMeasured: {
+    snapshot: {
+      ...EMPTY_SNAPSHOT,
+      seq: 2,
+      location: { level: "files" },
+      repo: repo("small"),
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      links: { phase: "ready", measuresCurrent: true, generation: 3, nodes: [], more: false },
+    },
+    script: [],
+    nodes: SMALL_NODES,
+    lensUnits: SMALL_UNITS,
   },
 };

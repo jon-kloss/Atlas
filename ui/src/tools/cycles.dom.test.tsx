@@ -9,6 +9,7 @@ import { ApiFailure } from "../api/backend";
 import type { LinkRow, LinksFrame } from "../api/frame";
 import { scenarios } from "../api/mock/fixture";
 import { atlasStore, connect, setLocal } from "../state/store";
+import { noteLit } from "../state/litSet";
 import { DEFAULT_CONFIG } from "../shell";
 
 const [main, lib, bold] = scenarios.small.nodes;
@@ -219,6 +220,7 @@ test("closing Tools leaves a search set kept after the ring was lit", async () =
   const panel = openTool("Cycles");
   fireEvent.click(await within(panel).findByRole("button", { name: /^Ring of 2 files/ }));
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Cycle of 2 files"));
+  noteLit("Search: main");
   await act(() => api.setHighlight("Search: main", [main.id], [0]));
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Search: main"));
   clear.mockClear();
@@ -289,4 +291,35 @@ test("links-many mock gives the shapes of a real index (#549)", async () => {
   const ids = new Set(nodes.map((n) => n.id));
   for (const r of [...unused.files, ...unused.symbols, ...unused.possibly]) expect(ids.has(r.id)).toBe(true);
   expect(unused.symbols[0].name).toContain("::");
+});
+
+// ---- #577 ----
+
+test("a ring with no member on the map says why nothing is lit", async () => {
+  const rows = [row(101, { count: 1 }), row(102, { count: 2 }), row(103, { count: 3 })];
+  vi.spyOn(api, "listCycles").mockResolvedValue(cyclesFrame(rows, [3]));
+  const panel = openTool("Cycles");
+  fireEvent.click(await within(panel).findByRole("button", { name: /^Ring of 3 files/ }));
+  await waitFor(() => expect(within(panel).getByTestId("cycle-lit").textContent).toBe("0 members are lit on the map. 3 not on the map, so nothing is lit."));
+});
+
+test("Esc with the focus on the Tools rail button closes the open panel", async () => {
+  openTool("Cycles");
+  const button = screen.getByRole("button", { name: "Tools" });
+  button.focus();
+  fireEvent.keyDown(button, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByLabelText("Tool panel")).toBeNull());
+  expect(document.activeElement).toBe(button);
+});
+
+test("the Unused note and the links-off sentence are whole sentences", async () => {
+  vi.spyOn(api, "listUnused").mockResolvedValueOnce({
+    meta: { total: 0, grain: "symbol", includePossible: true, summary: { query: "unused", files: 0, possiblyUnusedFiles: 0, symbols: 0, possiblyUnusedSymbols: 0, note: "" } },
+    rows: [],
+  });
+  const panel = openTool("Unused");
+  await waitFor(() => expect(within(panel).getByTestId("unused-summary")).toBeTruthy());
+  expect(within(panel).getByTestId("unused-provisional").textContent).toBe(
+    "Provisional. These lists may be wrong until the app knows which files are entry points.",
+  );
 });

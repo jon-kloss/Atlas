@@ -94,7 +94,7 @@ test("the graph lenses explain their scales, and say when the connections are st
   const rail = page.getByRole("navigation", { name: "Tool rail" });
   await rail.getByRole("button", { name: "Lenses" }).click();
   const panel = page.getByLabel("Tool panel");
-  await expect(panel.getByRole("radio")).toHaveCount(8);
+  await expect(panel.getByRole("radio")).toHaveCount(9);
 
   await panel.getByRole("radio", { name: /Dependencies/ }).click();
   await expect(panel.getByRole("radio", { name: /Dependencies/ })).toBeChecked();

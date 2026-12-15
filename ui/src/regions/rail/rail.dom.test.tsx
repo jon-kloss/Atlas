@@ -62,6 +62,7 @@ test("the panel is a radio group that marks the active lens and follows lensChan
     "complexity",
     "language",
     "publicApi",
+    "custom",
   ]);
   expect(within(group).getByRole("radio", { name: /Structure/ })).toHaveProperty("checked", true);
   // Choosing the other lens asks Rust; the mark follows the event, not the click.

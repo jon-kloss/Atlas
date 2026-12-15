@@ -23,8 +23,11 @@
 //! layout lock and the log live in the cache folder (SDD 18.4, 20).
 
 pub mod briefing;
+pub mod custom_lens;
 mod driver;
+pub mod focus;
 pub mod highlight;
+pub mod history;
 pub mod lenses;
 pub mod live;
 pub mod nodes;
@@ -108,6 +111,7 @@ pub fn scene_lens(lens: LensId) -> atlas_scene::LensId {
         LensId::Complexity => atlas_scene::LensId::Complexity,
         LensId::Language => atlas_scene::LensId::Language,
         LensId::PublicApi => atlas_scene::LensId::PublicApi,
+        LensId::Custom => atlas_scene::LensId::Custom,
     }
 }
 
@@ -192,6 +196,8 @@ impl OpenTiming {
 pub enum RepoUpdate {
     /// The checked-out branch, once read (`None`: detached or no git).
     Branch(Option<String>),
+    /// The short commit id when `HEAD` is detached (#587); `None` otherwise.
+    Detached(Option<String>),
     /// Whether the folder is a Git repository, and a shallow one (#136).
     Git(atlas_api::GitState),
     Index(IndexState),
@@ -229,6 +235,9 @@ pub enum RepoUpdate {
     /// The highways to draw from now on (#454), built on the ribbon thread
     /// after the scene batch of their city.
     Ribbons(ribbons::RibbonsShown),
+    /// The focus is lit with these ribbons, or ended (#536); its highlight
+    /// goes out as `Highlight`.
+    Focus(Option<focus::FocusShown>),
 }
 
 /// The connections of the open repository, for the interface (#422).
@@ -417,6 +426,11 @@ impl RepoSession {
         self.send(Msg::Theme(theme));
     }
 
+    /// The values of the Custom lens, read from the user's file (#561).
+    pub fn set_custom_lens(&self, values: Arc<atlas_scene::CustomValues>) {
+        self.send(Msg::CustomLens(values));
+    }
+
     /// Light a set of nodes, or nothing (#348).
     pub fn set_highlight(&self, ask: Option<crate::session::HighlightAsk>) {
         self.send(Msg::Highlight(ask));
@@ -425,6 +439,11 @@ impl RepoSession {
     /// The grain of highways for the zoom level shown (#454).
     pub fn set_grain(&self, grain: Option<atlas_scene::ribbons::Grain>) {
         self.send(Msg::Grain(grain));
+    }
+
+    /// Focus on the selection, or on nothing (#536).
+    pub fn set_focus(&self, ask: Option<crate::session::focus_links::FocusAsk>) {
+        self.send(Msg::Focus(ask));
     }
 
     fn signal_stop(&mut self) {

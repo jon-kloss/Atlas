@@ -81,7 +81,11 @@ export function StatusRegion() {
               className="status-scip"
               data-testid="status-scip"
               data-phase={links.scip?.phase}
-              title={statusStrings.scip.title(links.scip?.file ?? "")}
+              // The whole text shows, wrapped; a very long reason scrolls,
+              // so the keyboard must reach it.
+              tabIndex={0}
+              role="group"
+              aria-label={statusStrings.scip.label}
             >
               {scip}
             </span>

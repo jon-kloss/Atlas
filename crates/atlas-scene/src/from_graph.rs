@@ -25,6 +25,7 @@ use atlas_layout::{City, Layout};
 
 use crate::floors::{FloorTable, SymbolIn, TableDiff};
 use crate::input::{BuildingFlags, FileIn, Shape};
+use crate::lens::custom::{CustomRow, CustomValues};
 use crate::lens::{ColourDef, FileMetrics, Hues, LensId};
 use crate::worker::{LensColour, LensInput, SceneSource};
 
@@ -230,13 +231,26 @@ pub fn scene_input(graph: &Graph, layout: &Layout) -> OwnedSceneInput {
 /// connections are measured).
 #[must_use]
 pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> LensInput {
+    lens_values_with(graph, input, lens, None)
+}
+
+/// [`lens_values`] with the user's Custom lens file: `custom` answers the
+/// Custom lens, matched to files by their path in the graph. Other lenses
+/// ignore it.
+#[must_use]
+pub fn lens_values_with(
+    graph: &Graph,
+    input: &OwnedSceneInput,
+    lens: LensId,
+    custom: Option<&CustomValues>,
+) -> LensInput {
     let def = lens.def();
+    let file = |ix: Ix| OverlayFile {
+        file: GraphFile(graph, ix),
+        custom,
+    };
     let each = |f: crate::lens::defs::ValueFn| -> Arc<[f32]> {
-        input
-            .graph_ix
-            .iter()
-            .map(|&ix| f(&GraphFile(graph, ix)))
-            .collect()
+        input.graph_ix.iter().map(|&ix| f(&file(ix))).collect()
     };
     let height = each(def.height);
     let colour = match def.colour {
@@ -255,11 +269,7 @@ pub fn lens_values(graph: &Graph, input: &OwnedSceneInput, lens: LensId) -> Lens
             ..
         } => LensColour::TwoHue(each(value)),
         ColourDef::Classes { classes, class } => LensColour::Classes(
-            input
-                .graph_ix
-                .iter()
-                .map(|&ix| class(&GraphFile(graph, ix)))
-                .collect(),
+            input.graph_ix.iter().map(|&ix| class(&file(ix))).collect(),
             classes,
         ),
     };
@@ -284,6 +294,26 @@ pub fn file_class(graph: &Graph, ix: Ix, lens: LensId) -> Option<u8> {
     match lens.def().colour {
         ColourDef::Classes { class, .. } => Some(class(&GraphFile(graph, ix))),
         _ => None,
+    }
+}
+
+/// A file of the graph with the Custom lens file laid over it.
+struct OverlayFile<'a> {
+    file: GraphFile<'a>,
+    custom: Option<&'a CustomValues>,
+}
+
+impl FileMetrics for OverlayFile<'_> {
+    fn metric(&self, key: MetricKey) -> Option<f64> {
+        self.file.metric(key)
+    }
+
+    fn lang(&self) -> atlas_core::Lang {
+        self.file.lang()
+    }
+
+    fn custom(&self) -> Option<CustomRow> {
+        self.custom?.get(self.file.0.path(self.file.1))
     }
 }
 

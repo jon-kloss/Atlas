@@ -135,6 +135,8 @@ test("with no repository open it asks nothing and says there is no city", async 
   await act(async () => {});
   expect(fake.getMinimap).not.toHaveBeenCalled();
   expect(screen.getByText(/no city to show/i)).toBeTruthy();
+  // No city, no key action: not a Tab stop (#587).
+  expect(canvasEl().tabIndex).toBe(-1);
 });
 
 test("a failed fetch is quiet for noRepository", async () => {
