@@ -11,7 +11,8 @@
 //!   provisional rules of [`atlas_graph::query::unused`];
 //! * `TestsReaching` for every parsed file, 0 included, and the `Tests`
 //!   edges from test files to the files they depend on directly
-//!   ([`crate::tests_edges`], story #458).
+//!   ([`crate::tests_edges`], story #458), Rust files with inline tests
+//!   counted as test origins (issue #479).
 //!
 //! One transaction deletes the old values of those keys and the old `Tests`
 //! edges and writes the new ones, so a failed run leaves the old metrics. `meta` then holds
@@ -42,6 +43,13 @@ pub const LINKS_VERSION: &str = "links_version";
 pub const MEASURED_FOR: &str = "measured_for";
 /// `meta` key: the ten landmark file ids, comma separated.
 pub const LANDMARKS: &str = "landmarks";
+/// `meta` key: the [`MEASURE_RULES`] the stored metrics were computed by.
+pub const MEASURE_RULES_KEY: &str = "measure_rules";
+/// The version of the measure rules. A store measured by older rules reads
+/// as stale, so the next background measure rewrites it. 2: Rust files
+/// with inline tests are test origins (issue #479); a store without the
+/// key was measured by rules 1.
+pub const MEASURE_RULES: u32 = 2;
 
 /// The metrics this stage owns.
 pub const KEYS: [MetricKey; 7] = [
@@ -75,6 +83,9 @@ pub struct MeasureSummary {
     pub possibly_unused_symbols: u64,
     /// Live test files.
     pub test_files: u64,
+    /// Live non-test Rust files with inline tests, counted as test origins
+    /// (issue #479).
+    pub inline_test_files: u64,
     /// Tests edges written.
     pub tests_edges: u64,
     /// Parsed non-test files no test reaches.
@@ -111,14 +122,20 @@ pub fn clear(store: &mut Store) -> Result<()> {
         w.delete_metric_keys(&KEYS)?;
         w.delete_edges_of_kind(EdgeKind::Tests)?;
         w.set_meta(MEASURED_FOR, "")?;
+        w.set_meta(MEASURE_RULES_KEY, "")?;
         w.set_meta(LANDMARKS, "")?;
         w.set_meta(LINKS_VERSION, "0")
     })
 }
 
-/// Whether the stored metrics were computed from the links as they are.
+/// Whether the stored metrics were computed from the links as they are,
+/// by the current [`MEASURE_RULES`].
 pub fn is_current(store: &Store) -> Result<bool> {
-    Ok(store.meta(MEASURED_FOR)?.as_deref() == Some(links_version(store)?.to_string().as_str()))
+    Ok(
+        store.meta(MEASURED_FOR)?.as_deref() == Some(links_version(store)?.to_string().as_str())
+            && store.meta(MEASURE_RULES_KEY)?.as_deref()
+                == Some(MEASURE_RULES.to_string().as_str()),
+    )
 }
 
 /// Measure the stored graph and write the metrics. `threads` 0 means the
@@ -214,8 +231,10 @@ pub fn measure_rows(
     sum.unused_ms = ms(t);
 
     let t = Instant::now();
-    let tm = crate::tests_edges::tests_measure(g, comps, &pool);
+    let inline = crate::tests_edges::inline_tests(store)?;
+    let tm = crate::tests_edges::tests_measure(g, comps, &inline, &pool);
     sum.test_files = tm.test_files;
+    sum.inline_test_files = tm.inline_files;
     sum.tests_edges = tm.edges.len() as u64;
     sum.tests_ms = ms(t);
 
@@ -408,6 +427,7 @@ pub fn write_measure_diff(store: &mut Store, d: &MeasureDiff, version: u64) -> R
         w.delete_edges(&gone)?;
         w.upsert_edges(&d.tests_set)?;
         w.set_meta(MEASURED_FOR, &version.to_string())?;
+        w.set_meta(MEASURE_RULES_KEY, &MEASURE_RULES.to_string())?;
         w.set_meta(LANDMARKS, &d.landmarks)
     })?;
     Ok(ms(t))
@@ -423,6 +443,7 @@ pub fn write_measures(store: &mut Store, m: &Measured, version: u64) -> Result<f
         w.delete_edges_of_kind(EdgeKind::Tests)?;
         w.upsert_edges(&m.tests)?;
         w.set_meta(MEASURED_FOR, &version.to_string())?;
+        w.set_meta(MEASURE_RULES_KEY, &MEASURE_RULES.to_string())?;
         w.set_meta(LANDMARKS, &m.landmarks.join(","))
     })?;
     Ok(ms(t))

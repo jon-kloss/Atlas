@@ -81,6 +81,15 @@ export function Docked({ config }: { config: ShellConfig }) {
 function DockedTop() {
   const { right } = useDockedSizes();
   const last = useLastOpenWidth();
+  // Collapsing happens in the inspector's webview, so the control that
+  // expands it is in this one: when the column closes while this page has
+  // been open, focus goes to that control (#587). Not on first load.
+  const expand = useRef<HTMLButtonElement>(null);
+  const seenRight = useRef(right);
+  useEffect(() => {
+    if (seenRight.current > 0 && right === 0) expand.current?.focus();
+    seenRight.current = right;
+  }, [right]);
   return (
     <main className="docked docked-top">
       <IdentityBar />
@@ -88,6 +97,7 @@ function DockedTop() {
       <HoverLine />
       {right === 0 && (
         <button
+          ref={expand}
           type="button"
           className="docked-expand"
           aria-label={text.expandInspector}

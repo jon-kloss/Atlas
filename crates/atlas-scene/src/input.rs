@@ -89,6 +89,12 @@ impl BuildingFlags {
     pub const VERY_LARGE: BuildingFlags = BuildingFlags(1 << 2);
     /// Changed since the last index: a thin pulse.
     pub const UPDATING: BuildingFlags = BuildingFlags(1 << 3);
+    /// More than 5% of non-test files depend on it (SDD 6.3): a hub badge,
+    /// and its edges stay out of the default bundles.
+    pub const HUB: BuildingFlags = BuildingFlags(1 << 4);
+    /// One of the ten highest-reach files (SDD 10): its label stays at
+    /// every zoom level.
+    pub const LANDMARK: BuildingFlags = BuildingFlags(1 << 5);
 
     #[must_use]
     pub const fn contains(self, other: BuildingFlags) -> bool {
@@ -274,6 +280,8 @@ mod tests {
             BuildingFlags::STRUCTURE_ONLY,
             BuildingFlags::VERY_LARGE,
             BuildingFlags::UPDATING,
+            BuildingFlags::HUB,
+            BuildingFlags::LANDMARK,
         ];
         let mut acc = BuildingFlags::EMPTY;
         for f in all {
