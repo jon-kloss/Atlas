@@ -374,6 +374,17 @@ export const shapes = {
   ghost: "Ghost: generated or vendored",
 };
 
+/** Highways on the map (#454, decision 0039). Introduction text only:
+ * nothing shows it until the shared teaching mechanism (story 30). */
+export const highways = {
+  /** Level 1: what they are, the first time they appear. */
+  intro: "Highways show which parts of the code use which. The wider the road, the more connections.",
+  /** Level 2: there is no control; the zoom level picks the detail. */
+  howTo: "Zoom out for highways between districts, in for highways between modules. Closer in they give way to the buildings.",
+  /** Level 3: the question about the repository they answer. */
+  question: "Which parts of this repository depend on each other, and how much?",
+};
+
 /** The Connections tab (#448, SDD 6.5, 17.1). Repository text is inserted as text. */
 export const connectionsStrings = {
   tab: "Connections",
