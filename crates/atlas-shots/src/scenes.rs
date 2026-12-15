@@ -403,6 +403,32 @@ pub const SCENES: &[Scene] = &[
         min_cover: 0.3,
     },
     Scene {
+        name: "night-age-district",
+        title: "Demo city, district, Night, Age lens (synthetic ages)",
+        city: City::Demo,
+        theme: ThemeId::Night,
+        lens: Some(LensId::Age),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
+        name: "blueprint-knowledge-risk-district",
+        title: "Demo city, district, Blueprint, Knowledge risk lens (synthetic shares)",
+        city: City::Demo,
+        theme: ThemeId::Blueprint,
+        lens: Some(LensId::KnowledgeRisk),
+        view: View::District,
+        labels: false,
+        moment: Moment::Settled,
+        ribbons: Ribbons::None,
+        rung: QualityLevel::Full,
+        min_cover: 0.3,
+    },
+    Scene {
         name: "million-whole",
         title: "1,000,000 buildings in regions, whole, Night, labels: region blocks",
         city: City::Million,
@@ -912,10 +938,10 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
         ),
         LensId::Age => (
             height,
+            // Most files changed lately, every sixth long settled.
             LensColour::Sequential(
-                b.iter()
-                    .enumerate()
-                    .map(|(i, _)| ((i * 11) % 400) as f32)
+                (0..b.len())
+                    .map(|i| if i % 6 == 0 { 900.0 } else { (i % 5) as f32 })
                     .collect(),
             ),
         ),
@@ -928,10 +954,10 @@ fn lens_input(source: &SceneSource, id: LensId) -> LensInput {
         ),
         LensId::KnowledgeRisk => (
             height,
+            // Most files shared; every fourth written by one person.
             LensColour::TwoHue(
-                b.iter()
-                    .enumerate()
-                    .map(|(i, _)| (30 + (i * 13) % 71) as f32)
+                (0..b.len())
+                    .map(|i| if i % 4 == 0 { 100.0 } else { (i % 9) as f32 })
                     .collect(),
             ),
         ),
@@ -1229,7 +1255,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_file_safe() {
-        assert!(!SCENES.is_empty() && SCENES.len() <= 36, "36 at most");
+        assert!(!SCENES.is_empty() && SCENES.len() <= 44, "44 at most");
         for (i, s) in SCENES.iter().enumerate() {
             assert!(
                 s.name

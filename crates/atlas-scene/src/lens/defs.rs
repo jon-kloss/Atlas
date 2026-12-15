@@ -362,7 +362,7 @@ pub static DEFS: [LensDef; 9] = [
         },
         height: window_lines,
         uses_connections: false,
-        note: None,
+        note: Some("The time window counts back from today."),
     },
     LensDef {
         id: LensId::Age,
@@ -377,7 +377,7 @@ pub static DEFS: [LensDef; 9] = [
         },
         height: days_since_creation,
         uses_connections: false,
-        note: None,
+        note: Some("Days are counted back from today."),
     },
     LensDef {
         id: LensId::Owners,

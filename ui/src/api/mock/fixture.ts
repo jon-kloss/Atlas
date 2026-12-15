@@ -157,7 +157,7 @@ export function mockGitLenses(values: boolean): LensInfo[] {
       name: "Churn",
       colourMeans: "Colour shows how many commits changed a file in the time window.",
       heightMeans: "Height shows the lines added and removed in the time window.",
-      note: null,
+      note: "The time window counts back from today.",
       usesConnections: false,
       history: "window",
       scale: values ? { kind: "sequential", min: 0, max: 23, unit: "commits" } : { kind: "none" },
@@ -167,7 +167,7 @@ export function mockGitLenses(values: boolean): LensInfo[] {
       name: "Age",
       colourMeans: "Colour shows the days since a file last changed.",
       heightMeans: "Height shows the days since a file was added.",
-      note: null,
+      note: "Days are counted back from today.",
       usesConnections: false,
       history: "commits",
       scale: values

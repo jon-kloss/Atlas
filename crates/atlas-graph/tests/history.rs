@@ -228,3 +228,33 @@ fn churn_since_at_one_million_rows() {
         .sum();
     println!("history + history_file: {bytes} bytes for 1,000,000 rows");
 }
+
+/// #558: `blame_owners` over 100,000 blamed files with three authors each
+/// (`cargo test --release -p atlas-graph --test history -- --ignored
+/// --nocapture`). Prints the time; asserts only the row count.
+#[test]
+#[ignore = "timing"]
+fn time_blame_owners_at_100k_files() {
+    const FILES: u64 = 100_000;
+    let mut s = store_with(1..=FILES);
+    s.write(|w| {
+        for f in 1..=FILES {
+            let k = (f % 7) as u32;
+            w.replace_blame(NodeId(f), &[(1 + k, 40), (2 + k, 25), (3 + k, 5)])?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let t = std::time::Instant::now();
+    let owners = s.blame_owners().unwrap();
+    let first = t.elapsed();
+    let t = std::time::Instant::now();
+    let again = s.blame_owners().unwrap();
+    let second = t.elapsed();
+    assert_eq!((owners.len(), again.len()), (FILES as usize, FILES as usize));
+    println!(
+        "blame_owners: {FILES} files, 300000 rows: {:.1} ms first, {:.1} ms again",
+        first.as_secs_f64() * 1e3,
+        second.as_secs_f64() * 1e3
+    );
+}
