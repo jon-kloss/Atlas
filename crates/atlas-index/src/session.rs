@@ -418,6 +418,12 @@ impl IndexSession {
         *lock(&self.shared.measure_lock_ms)
     }
 
+    /// How many git history runs this session has started: one on open,
+    /// one more for each new `HEAD` (#538).
+    pub fn history_runs(&self) -> usize {
+        self.shared.deep_runs.load(Ordering::SeqCst)
+    }
+
     /// Wait until every history walk started so far has stored its times.
     pub fn wait_for_history(&self) {
         loop {
@@ -1030,61 +1036,5 @@ fn start_watcher(shared: &Arc<Shared>) -> Result<Watcher> {
         Err(WatchError::LimitReached) => start(WatchMode::Poll(atlas_walk::watch::POLL_INTERVAL))
             .map_err(|e| AtlasError::Invalid(e.to_string())),
         Err(e) => Err(AtlasError::Invalid(e.to_string())),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-    use std::process::Command;
-
-    fn git(dir: &Path, args: &[&str]) -> bool {
-        let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-        Command::new("git")
-            .current_dir(dir)
-            .args([
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "init.defaultBranch=main",
-            ])
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", null)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_AUTHOR_NAME", "Author A")
-            .env("GIT_AUTHOR_EMAIL", "a@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Author A")
-            .env("GIT_COMMITTER_EMAIL", "a@example.invalid")
-            .output()
-            .is_ok_and(|o| o.status.success())
-    }
-
-    /// Opening a git repository starts one history run, not one from the
-    /// catch-up and another from `open` that cancels it (#538).
-    #[test]
-    fn open_starts_one_history_run() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("repo");
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("src/a.rs"), "fn a() {}\n").unwrap();
-        if !(git(&root, &["init", "-q"])
-            && git(&root, &["add", "-A"])
-            && git(&root, &["commit", "-q", "-m", "a"]))
-        {
-            eprintln!("skipped: the git binary is not available");
-            return;
-        }
-        let opts = SessionOptions {
-            threads: 2,
-            cache_root: Some(tmp.path().join("cache")),
-            watch: false,
-            history: true,
-            ..SessionOptions::new(&root)
-        };
-        let s = IndexSession::open(&opts, Box::new(|_| {})).unwrap();
-        assert_eq!(s.shared.deep_runs.load(Ordering::SeqCst), 1);
-        s.wait_for_history();
-        s.shutdown();
     }
 }
