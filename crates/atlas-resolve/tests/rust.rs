@@ -211,6 +211,38 @@ fn name_matches_stay_inside_what_the_crate_sees() {
     );
 }
 
+/// Bug #537: a method call (`rec.f()`) on a receiver of unknown type is
+/// answered by name only by a method that may take `self`, never by a free
+/// function or an associated function with no `self`; plain and path calls
+/// keep theirs. A file two test crates declare as a module does not see
+/// the items of one of them.
+#[test]
+fn method_calls_reach_methods_and_shared_modules_see_every_crate() {
+    let l = load(&fixture());
+    let repo = l.repo(false);
+    let got = render(&repo, &resolve_all(&repo, &l.registry(), 1));
+    let from = |src: &str| -> Vec<&str> {
+        got.lines()
+            .filter(|e| e.split_whitespace().nth(2) == Some(src))
+            .collect()
+    };
+    let caller = "core-lib/src/forms/caller.rs#forms";
+    assert_eq!(
+        from(caller),
+        [
+            format!("Calls Likely {caller} -> core-lib/src/forms.rs#Meter::reading x1"),
+            format!("Calls Likely {caller} -> core-lib/src/forms.rs#Sampler::sample x1"),
+            // The plain call `tally()`, not `rec.tally()` nor `.tally()`
+            // after a chain.
+            format!("Calls Likely {caller} -> core-lib/src/forms.rs#tally x1"),
+            // The path call `super::Meter::gauge()`, not `rec.gauge()`.
+            format!("Calls Resolved {caller} -> core-lib/src/forms.rs#Meter::gauge x1"),
+        ]
+    );
+    let shared = from("app/tests/support/shared.rs#shared_helper");
+    assert!(shared.is_empty(), "{shared:?}");
+}
+
 #[test]
 fn every_non_root_file_has_a_mod_edge() {
     let l = load(&fixture());
@@ -221,6 +253,8 @@ fn every_non_root_file_has_a_mod_edge() {
         "app/src/main.rs",
         "app/src/bin/tool.rs",
         "app/tests/it.rs",
+        "app/tests/first.rs",
+        "app/tests/second.rs",
         "core-lib/src/lib.rs",
         "tools/src/lib.rs",
         "tools/src/main.rs",
@@ -396,8 +430,9 @@ fn survey_of_the_fixture() {
     let repo = l.repo(false);
     let s = rust::survey(&repo, &l.manifests);
     assert_eq!(s.packages, 3);
-    // core-lib: lib; app: main, bin tool, test it; tools: lib, main.
-    assert_eq!(s.crates, 6, "{s:?}");
+    // core-lib: lib; app: main, bin tool, tests it, first and second;
+    // tools: lib, main.
+    assert_eq!(s.crates, 8, "{s:?}");
     // `hidden.rs` is declared inside a macro; `made/unix.rs` by a `#[path]`
     // module (bug #395: it shadows the inline module `made::unix`).
     assert_eq!(s.inferred_files, 2);

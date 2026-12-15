@@ -25,6 +25,9 @@
 //! ([`Prepared::fallback_target`]): such a definition is never a target,
 //! but it still counts, so no other match becomes unique by its removal
 //! (it stays Possible) and the cap counts it.
+//! The reference's language may also rule out definitions the form of the
+//! reference cannot reach ([`Prepared::call_form_target`]: a Rust method
+//! call `x.f()` is never a free function): those are not counted at all.
 //!
 //! SCIP (step 0 in the SDD) is applied by the caller, outside this module.
 //!

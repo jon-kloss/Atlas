@@ -330,6 +330,16 @@ impl LangState for RustState {
         self.tree.sees(file, def)
     }
 
+    fn call_form_target(
+        &self,
+        repo: &Repo,
+        file: &FileInput,
+        r: &Reference,
+        target: SymRef,
+    ) -> bool {
+        RustPrepared { repo, st: self }.call_form_target(file, r, target)
+    }
+
     /// Only Rust files: the crates come from manifests and paths, the
     /// trees, impls, type graph and returns from Rust files.
     fn reads(&self, lang: Lang) -> bool {
@@ -648,6 +658,25 @@ impl Prepared for RustPrepared<'_> {
         self.tree.sees(file, def)
     }
 
+    /// A method call (`x.f()`, `self.f()` in an `impl`, a chain) is
+    /// answered only by a Rust method that may take `self` (bug #537): not
+    /// a free function, and not an associated function whose definition
+    /// has no `self` parameter. Plain and path calls are not restricted.
+    fn call_form_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
+        let method_call = Self::on_value(file, r)
+            || (r.kind == RefKind::Call && r.qualifier == "self" && Self::in_impl(file, r.scope));
+        if !method_call {
+            return true;
+        }
+        let tf = self.repo.file(target.file);
+        if tf.lang != Lang::Rust {
+            return true;
+        }
+        tf.symbols
+            .get(target.sym as usize)
+            .is_none_or(|s| s.kind == SymbolKind::Method && may_take_self(tf, target.sym))
+    }
+
     fn resolve_ref(&self, file: &FileInput, r: &Reference, _bindings: &Bindings) -> Resolution {
         let Some(idx) = self.idx(file) else {
             return Resolution::None;
@@ -900,6 +929,22 @@ impl RustPrepared<'_> {
             None => false,
         }
     }
+}
+
+/// Whether method `sym` of `f` may take `self`: its `self` parameter was
+/// recorded (a `self` binding scoped to it), or it is declared in a trait,
+/// where a signature with no body records no parameters. A method of an
+/// `impl` with no `self` binding is an associated function.
+fn may_take_self(f: &FileInput, sym: u32) -> bool {
+    let in_trait = f.symbols[sym as usize]
+        .parent
+        .and_then(|p| f.symbols.get(p as usize))
+        .is_some_and(|p| p.kind == SymbolKind::Trait);
+    in_trait
+        || f.refs
+            .bindings
+            .iter()
+            .any(|b| b.kind == BindingKind::Param && b.scope == Some(sym) && b.name == "self")
 }
 
 impl ReceiverHooks for RustPrepared<'_> {
