@@ -10,10 +10,12 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api, type NodeRef } from "../api/client.ts";
 import { AUTO_OPEN_AT_CODE_LEVEL } from "../code/constants.ts";
-import { CodeTab } from "../code/CodeTab.tsx";
+import { CodeTab, type CodeTarget } from "../code/CodeTab.tsx";
 import { codeSession } from "../code/session.ts";
 import { useLocation, useSelection } from "../state/selectors.ts";
-import { codeStrings, inspectorStrings as t } from "../strings.ts";
+import { codeStrings, connectionsStrings, inspectorStrings as t } from "../strings.ts";
+import { ConnectionsTab } from "./ConnectionsTab.tsx";
+import { CONNECTIONS_TAB, onShowConnectionsTab } from "./showTab.ts";
 import { OpenInEditor } from "./OpenInEditor.tsx";
 import { FileOverview } from "./FileOverview.tsx";
 import { Header } from "./Header.tsx";
@@ -29,11 +31,8 @@ import "./inspector.css";
 const TABS: readonly TabSpec[] = [
   { id: "overview", label: t.tabOverview },
   { id: "code", label: codeStrings.tabCode },
+  { id: CONNECTIONS_TAB, label: connectionsStrings.tab },
 ];
-
-// "Show all" in the Overview rows (#447) opens the Connections tab once it is
-// in TABS (#448); until then the rows offer no button.
-const CONNECTIONS_TAB = "connections";
 
 const readable = (n: NodeRef | null | undefined): n is NodeRef => n?.kind === "file" || n?.kind === "symbol";
 
@@ -67,7 +66,7 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
   const [chosen, setTab] = useState("overview");
   const tab = held ? "code" : chosen;
   const prefix = useId();
-  const showAll = TABS.some((x) => x.id === CONNECTIONS_TAB) ? () => setTab(CONNECTIONS_TAB) : undefined;
+  const showAll = () => setTab(CONNECTIONS_TAB);
   // At the Code zoom level the panel opens on the code at the symbol in view
   // (SDD 4.2 level 5), until the selection moves to something else.
   const location = useLocation();
@@ -83,9 +82,22 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
     setAtLevel({ node, selectionId: selectionId.current });
     setTab("code");
   }, [location.level, location.symbol, location.file]);
+  // "Show all" in the Overview and a connection row switch tabs (#448).
+  const [jump, setJump] = useState<{ selectionId: string; target: CodeTarget } | null>(null);
+  useEffect(() => onShowConnectionsTab(() => setTab(CONNECTIONS_TAB)), []);
+  // A jump from a connection row is used once: leaving the Code tab drops it.
+  useEffect(() => {
+    if (tab !== "code") setJump(null);
+  }, [tab]);
   if (selection == null) return <RepoOverview />;
-  const codeTarget =
-    atLevel && atLevel.selectionId === selection.id ? atLevel.node : readable(selection) ? selection : null;
+  const codeTarget: CodeTarget | null =
+    jump && jump.selectionId === selection.id
+      ? jump.target
+      : atLevel && atLevel.selectionId === selection.id
+        ? atLevel.node
+        : readable(selection)
+          ? selection
+          : null;
   // Old content stays until the new answer is in; it is marked stale.
   const stale = shown != null && shown.id !== selection.id;
   return (
@@ -109,6 +121,15 @@ export function Inspector({ actions }: { actions?: ReactNode }) {
         data-stale={stale ? "true" : undefined}
       >
         {tab === "code" && <CodeTab target={codeTarget} />}
+        {tab === CONNECTIONS_TAB && (
+          <ConnectionsTab
+            selection={selection}
+            onOpenCode={(target) => {
+              setJump({ selectionId: selection.id, target });
+              setTab("code");
+            }}
+          />
+        )}
         {tab === "overview" && readable(selection) && (
           <button type="button" className="link-button" onClick={() => setTab("code")}>
             {codeStrings.showCode}

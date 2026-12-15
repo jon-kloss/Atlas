@@ -889,3 +889,28 @@ fn m0_page_from_committed_reports_is_unchanged() {
     let spliced = gate::splice(&committed, &generated).unwrap();
     assert_eq!(spliced, committed);
 }
+
+/// The message names the flag that was given: `--dir` for a missing report
+/// folder, `--out` for a missing output folder (#480), for every milestone.
+#[test]
+fn a_missing_folder_error_names_the_flag_given() {
+    let missing = std::env::temp_dir().join(format!("atlas-gate-missing-{}", std::process::id()));
+    for m in ["m0", "m1", "m2"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_atlas-bench"))
+            .args(["gate", "--milestone", m, "--dir"])
+            .arg(&missing)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{m}");
+        assert!(
+            err.contains("the folder for --dir does not exist"),
+            "{m}: {err}"
+        );
+        assert!(!err.contains("--out"), "{m}: {err}");
+    }
+    let d = complete_set("flagname");
+    let target = d.join("new").join("G.md");
+    let out = gate_cmd(&d, &["--out", target.to_str().unwrap()]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("the folder for --out does not exist"));
+}

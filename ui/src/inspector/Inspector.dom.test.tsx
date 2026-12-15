@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { createApi, type Api } from "../api/client";
 import { createMockBackend } from "../api/mock/index";
 import type { Overview } from "../api/bindings";
+import type { LinkRow, LinksFrame } from "../api/frame";
 import { atlasStore, createAtlasStore } from "../state/store";
 import { applyEvent } from "../state/reduce";
 import { Inspector } from "./Inspector";
@@ -96,7 +97,7 @@ test("a file shows its facts, badges-free, and its symbols with methods indented
   expect(rows[3].className).toContain("is-group-start");
   // Nothing for later milestones: the Overview and Code tabs only.
   expect(document.body.textContent).not.toMatch(/risk|summary/i);
-  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Code"]);
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Code", "Connections"]);
 });
 
 test("a file with no symbols says so; an asset has size and no lines", async () => {
@@ -401,9 +402,34 @@ test("a symbol lists callers and callees; a module lists connections in and out 
   expect(screen.getByTestId("edges-in")).toBeTruthy();
 });
 
-test("no Show all button while the Connections tab does not exist (#447)", async () => {
-  const api = await open();
+test("Show all in the Overview rows opens the Connections tab (#447, #448)", async () => {
+  const many = async (id: string): Promise<LinksFrame> => {
+    const rows = Array.from({ length: 60 }, (_, k) => ({
+      id: (k + 1000).toString(16).padStart(16, "0"), kind: "file", direction: "out", edgeKind: "imports",
+      confidence: "resolved", depth: 0, level: null, count: 1, group: 0, line: 0, name: `g${k}.rs`, path: `src/g${k}.rs`,
+    })) as LinkRow[];
+    return { meta: { total: rows.length, grain: "file", includePossible: false, summary: { query: "connections", node: { id }, groups: [] } }, rows } as unknown as LinksFrame;
+  };
+  const api = await open("inspector", (a) => ({ ...a, getConnections: many }) as Api);
   await select(api, id(1));
-  await screen.findByTestId("edges-imports");
-  expect(screen.queryByTestId("edges-show-all")).toBeNull();
+  const button = await screen.findAllByTestId("edges-show-all");
+  fireEvent.click(button[0]);
+  expect(screen.getByRole("tab", { name: "Connections" }).getAttribute("aria-selected")).toBe("true");
+});
+
+test("with no repository the inspector shows one line saying so (#487)", async () => {
+  await open("first");
+  expect((await screen.findByTestId("inspector-empty")).textContent).toMatch(/open a repository/i);
+});
+
+test("an index error keeps the last good Shape (#487)", async () => {
+  await open();
+  await screen.findByTestId("repo-overview");
+  await act(async () => {
+    atlasStore.setState((s) => ({
+      mirror: s.mirror && { ...s.mirror, index: { ...s.mirror.index, phase: "error", error: { message: "boom" } } },
+    }));
+  });
+  expect(screen.getByTestId("repo-overview")).toBeTruthy();
+  expect(screen.queryByTestId("inspector-empty")).toBeNull();
 });
