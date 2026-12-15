@@ -1,0 +1,163 @@
+/* The Tools panel (#449). */
+
+.tool-pick {
+  display: flex;
+  gap: var(--space-3);
+  margin: var(--space-5) 0;
+}
+
+.tool-pick-option,
+.depth-option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.tool-pick-option.is-active,
+.depth-option.is-active {
+  border-color: var(--accent);
+}
+
+/* The radio itself is hidden; its label is the button. */
+.tool-pick-option input,
+.depth-option input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.tool-pick-option:focus-within,
+.depth-option:focus-within,
+.row-button:focus-visible,
+.possible-toggle input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.tool-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-lg);
+}
+
+.tool-subtitle {
+  margin: var(--space-5) 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.tool-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-4) 0;
+}
+
+.depth-control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.depth-label {
+  margin-right: var(--space-2);
+}
+
+.possible-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  cursor: pointer;
+}
+
+.tool-note {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.blast-answer[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.blast-summary {
+  margin: var(--space-4) 0 var(--space-2);
+  font-weight: 600;
+}
+
+.count-list,
+.file-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.count-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+}
+
+/* The depth rows fade like the map: deeper layers are dimmer. */
+.count-row[data-tier="1"] {
+  opacity: 0.85;
+}
+
+.count-row[data-tier="2"] {
+  opacity: 0.72;
+}
+
+.count-row[data-tier="3"] {
+  opacity: 0.62;
+}
+
+.count {
+  font-variant-numeric: tabular-nums;
+}
+
+.row-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-button:hover {
+  text-decoration: underline;
+}
+
+.file-list + .file-list {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.file-row {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: var(--space-2) var(--space-1);
+  border-radius: var(--radius-sm);
+}
+
+.file-row:hover {
+  background: var(--hover);
+  text-decoration: none;
+}
+
+.file-path {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.tool-note + .tool-note {
+  margin-top: var(--space-2);
+}

@@ -633,6 +633,7 @@ fn highlights_are_queued_and_published() {
     let ask = HighlightAsk {
         label: "db".into(),
         nodes: vec![atlas_core::NodeId(5)].into(),
+        tiers: None,
     };
     let err = call(&mut s, &h, SessionCommand::SetHighlight(Some(ask.clone()))).unwrap_err();
     assert_eq!(err.code, ErrorCode::NoRepository);

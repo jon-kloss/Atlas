@@ -932,6 +932,25 @@ impl Updater {
         let now = now_secs();
         let file_rows: Vec<NodeRow> = writes.iter().map(|(_, w)| w.row.clone()).collect();
         words.forget.extend(removed_files.iter().copied());
+        // A file that became a test file, or stopped being one, changes the
+        // Tests edges and counts of the measure stage (story #458) even
+        // when no link row changes: the measures must read as stale.
+        let test_flip = if self.link_state.is_some() {
+            let mut flip = false;
+            for (_, w) in &writes {
+                let now_test = w.row.flags.contains(NodeFlags::TEST);
+                if let Some(old) = store.node(w.row.id)?
+                    && old.flags.contains(NodeFlags::TEST) != now_test
+                {
+                    flip = true;
+                    break;
+                }
+            }
+            flip.then(|| crate::measure::links_version(store))
+                .transpose()?
+        } else {
+            None
+        };
         let mut link_plan = match self.link_state.as_mut() {
             Some(l) => Some(
                 l.plan(
@@ -987,6 +1006,9 @@ impl Updater {
             }
             if let Some(p) = &mut link_plan {
                 p.write(tx)?;
+            }
+            if let Some(v) = test_flip {
+                tx.set_meta(crate::measure::LINKS_VERSION, &(v + 1).to_string())?;
             }
             tx.delete_nodes(&removed_files)?;
             tx.delete_nodes(&container_removed)?;

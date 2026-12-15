@@ -355,3 +355,61 @@ export const shapes = {
   slab: "Slab: documentation",
   ghost: "Ghost: generated or vendored",
 };
+
+/**
+ * The Tools panel and its Blast radius tool (#449, SDD 6.5, usability ideas
+ * 7.2). Repository text (names, paths) is never put in these strings as
+ * HTML: the panel inserts it as text.
+ */
+export const tools = {
+  rail: "Tools",
+  panel: "Tools",
+  hint: "Questions about how this code depends on itself, answered from the connections Atlas found.",
+  pick: "Tool",
+  blast: "Blast radius",
+  blastHint: "What depends on the selection, layer by layer: what may break if it changes.",
+  noSelection: "Select a file, symbol or folder on the map to see what depends on it.",
+  depth: "Depth",
+  /** A depth option's accessible name. */
+  depthName: (d: number): string => (d === 1 ? "1, direct dependants only" : `${d} layers`),
+  possible: "Include Possible connections",
+  possibleHint: "Possible connections are guesses: one of several candidates with the same name.",
+  loading: "Following the connections…",
+  failed: "The blast radius could not be found.",
+  noRepository: "Open a repository to use the tools.",
+  linksOff: "Connections are not found yet. The tools answer once they are.",
+  linksUpdating: "Connections are being updated after a change on disk: this answer may be out of date.",
+  /** Level 3 (decision 0039): "38 files in 3 districts depend on this". */
+  summary: (files: string, filesCount: number, districts: string, districtsCount: number): string =>
+    `${files} ${filesCount === 1 ? "file" : "files"} in ${districts} ${districtsCount === 1 ? "district" : "districts"} ${filesCount === 1 ? "depends" : "depend"} on this`,
+  /** After the summary: how deep it looked. */
+  within: (depth: number): string => (depth === 1 ? "directly" : `within ${depth} layers`),
+  none: (depth: number): string =>
+    depth === 1 ? "Nothing depends on this directly." : `Nothing depends on this, within ${depth} layers.`,
+  grainFile: "Between files: every connection followed joins two files.",
+  grainSymbol: "The first layer comes from this symbol's own references; later layers are between files.",
+  staticAnalysis: "Found by static analysis, so some real dependants may be missing.",
+  withPossible: "Possible connections included.",
+  withoutPossible: "Possible connections left out.",
+  onMap: "On the map, direct dependants are brightest and each deeper layer is dimmer.",
+  perDepth: "By depth",
+  depthRow: (d: number): string => (d === 1 ? "Direct" : `Depth ${d}`),
+  perDistrict: "By district",
+  files: "Files",
+  /** A row's accessible name: fly to the file. */
+  flyTo: (path: string): string => `Fly to ${path}`,
+  /** Under a cut list: "Showing 200 of 4,180 files." */
+  shown: (shown: string, total: string): string => `Showing ${shown} of ${total} files.`,
+  /** Rust sends at most 100,000 rows: only those are lit. */
+  partlyLit: (n: string): string => `Only the first ${n} files are lit on the map.`,
+  /** The legend's label for what the tool lit. */
+  label: (name: string, depth: number): string => `Blast radius: ${name}, depth ${depth}`,
+  /** Level 1 (decision 0039): the search box's command, once it exists (story 05). */
+  searchCommand: "Blast radius: what depends on the selection",
+  /**
+   * Level 2 (decision 0039): shown once at first contact by story 30's
+   * mechanism; nothing shows it yet.
+   */
+  intro:
+    "Blast radius lights everything that depends on the selection. Choose how many layers to follow; the brightest buildings depend on it directly.",
+};
