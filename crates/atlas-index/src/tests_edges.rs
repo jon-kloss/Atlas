@@ -5,9 +5,22 @@
 //! the SDD 4.1 path rule or by the test marker the parser finds in the file
 //! (a Rust `#[test]` function outside `#[cfg(test)]`, a Python `pytest` or
 //! `unittest` import, a JavaScript or TypeScript test-framework import).
-//! Test functions inside a source file (a Rust `#[cfg(test)]` module) do
-//! not make it a test file: at file grain their edges cannot be told from
-//! the file's own.
+//!
+//! **Inline tests (issue #479).** Test code inside a Rust source file (a
+//! `#[cfg(test)]` module, an item under `#[cfg(test)]` or `#![cfg(test)]`,
+//! a `#[test]` function in such a module) does not make it a test file: the
+//! lenses and the unused rules read the file's flag. The parser flags each
+//! such symbol `TEST`, and an edge from inside it starts at the symbol, so
+//! [`inline_tests`] reads from the store the live non-test Rust files with
+//! a `TEST` symbol (*inline origins*) and the edges that start at those
+//! symbols. An inline origin is one test origin, counted once per file:
+//!
+//! * it reaches itself (the file counts in its own `TestsReaching`) and,
+//!   as a test file does, everything it reaches through dependency edges
+//!   at file grain: once the file is reached, so is all it depends on;
+//! * its Tests edges are those of its test symbols' own dependency edges,
+//!   by the rule below. A `use` inside the test module is written from the
+//!   file, not from a symbol, so it alone makes no Tests edge.
 //!
 //! * **Tests edges.** One edge from a test file to each non-test file it
 //!   has a direct dependency edge to (imports, calls, uses type, inherits,
@@ -15,8 +28,9 @@
 //!   those edges, its count their summed counts. No sites: the edges are
 //!   owned by the measure stage and rewritten as a whole.
 //! * **`TestsReaching`.** For every live file, the number of distinct test
-//!   files with a path of such dependency edges to it, through any files;
-//!   the file itself is not counted.
+//!   files and inline origins with a path of such dependency edges to it,
+//!   through any files; a test file itself is not counted, an inline origin
+//!   is.
 //!
 //! The count is a bitset propagation over the condensation of the file
 //! graph (its strongly connected components, numbered so that a dependency
@@ -29,11 +43,11 @@
 
 use std::collections::BTreeMap;
 
-use atlas_core::{Confidence, EdgeKind, NodeFlags, NodeId, NodeKind};
-use atlas_graph::EdgeRow;
+use atlas_core::{AtlasError, Confidence, EdgeKind, Lang, NodeFlags, NodeId, NodeKind, Result};
 use atlas_graph::memory::{Graph, Ix, SYMBOL_BIT};
 use atlas_graph::query::EdgeFilter;
 use atlas_graph::query::scc::Components;
+use atlas_graph::{EdgeRow, Store};
 use rayon::prelude::*;
 
 /// Words of 64 bits in one block's masks.
@@ -51,6 +65,81 @@ pub struct TestsMeasure {
     pub reaching: Vec<u32>,
     /// Live test files.
     pub test_files: u64,
+    /// Live non-test files with inline tests that count as test origins.
+    pub inline_files: u64,
+}
+
+/// Rust source files with inline tests, as [`inline_tests`] read them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InlineTests {
+    /// Non-test Rust files with at least one `TEST` symbol, sorted by
+    /// signed id.
+    pub files: Vec<NodeId>,
+    /// Edges that start at a `TEST` symbol of one of those files, with the
+    /// target projected to its file: (file, target file, kind, confidence,
+    /// count), sorted. Not yet filtered by kind or confidence.
+    pub edges: Vec<(NodeId, NodeId, EdgeKind, Confidence, u32)>,
+}
+
+/// Read the inline origins and their edges from `store` (one scan of the
+/// symbol rows of `node`; the edges by their source key).
+pub fn inline_tests(store: &Store) -> Result<InlineTests> {
+    let db = |e: &dyn std::fmt::Display| AtlasError::Store(e.to_string());
+    let conn = store.raw_connection();
+    let sym = i64::from(NodeKind::Symbol.value());
+    let file = i64::from(NodeKind::File.value());
+    let test = i64::from(NodeFlags::TEST.bits());
+    let rust = i64::from(Lang::Rust.value());
+    let mut st = conn
+        .prepare(
+            "SELECT DISTINCT f.hash FROM node s JOIN node f ON f.id = s.file \
+             WHERE s.kind = ?1 AND (s.flags & ?3) != 0 AND f.kind = ?2 \
+             AND (f.flags & ?3) = 0 AND f.lang = ?4",
+        )
+        .map_err(|e| db(&e))?;
+    let mut rows = st.query([sym, file, test, rust]).map_err(|e| db(&e))?;
+    let mut files = Vec::new();
+    while let Some(r) = rows.next().map_err(|e| db(&e))? {
+        files.push(NodeId::from_i64(r.get(0).map_err(|e| db(&e))?));
+    }
+    drop(rows);
+    files.sort_unstable_by_key(|f| f.as_i64());
+    let mut st = conn
+        .prepare(
+            "SELECT f.hash, CASE WHEN b.kind = ?1 THEN fb.hash ELSE b.hash END, \
+             e.kind, e.confidence, e.count \
+             FROM node f JOIN node s ON s.file = f.id JOIN edge e ON e.src = s.id \
+             JOIN node b ON b.id = e.dst LEFT JOIN node fb ON fb.id = b.file \
+             WHERE f.hash = ?2 AND s.kind = ?1 AND (s.flags & ?3) != 0",
+        )
+        .map_err(|e| db(&e))?;
+    let mut edges = Vec::new();
+    for &f in &files {
+        let mut rows = st.query([sym, f.as_i64(), test]).map_err(|e| db(&e))?;
+        while let Some(r) = rows.next().map_err(|e| db(&e))? {
+            let Some(dst) = r.get::<_, Option<i64>>(1).map_err(|e| db(&e))? else {
+                continue;
+            };
+            let kind: u8 = r.get(2).map_err(|e| db(&e))?;
+            let conf: u8 = r.get(3).map_err(|e| db(&e))?;
+            let (Some(kind), Some(conf)) =
+                (EdgeKind::from_value(kind), Confidence::from_value(conf))
+            else {
+                return Err(AtlasError::Store(format!(
+                    "bad edge kind {kind} or confidence {conf}"
+                )));
+            };
+            edges.push((
+                f,
+                NodeId::from_i64(dst),
+                kind,
+                conf,
+                r.get(4).map_err(|e| db(&e))?,
+            ));
+        }
+    }
+    edges.sort_unstable_by_key(|&(a, b, k, c, n)| (a.as_i64(), b.as_i64(), k.value(), c, n));
+    Ok(InlineTests { files, edges })
 }
 
 fn is_test(g: &Graph, n: Ix) -> bool {
@@ -63,13 +152,51 @@ fn live_file(g: &Graph, n: Ix) -> bool {
 
 /// Derive Tests edges and `TestsReaching` from the file-grain dependency
 /// edges of `g`, over its components `comps` under
-/// [`EdgeFilter::dependencies`]. Blocks run on `pool`, one scratch per
-/// thread: 64 bytes per component in the masks and 4 in the counts, so at
-/// most 68 bytes per component per thread, as for reach.
-pub fn tests_measure(g: &Graph, comps: &Components, pool: &rayon::ThreadPool) -> TestsMeasure {
+/// [`EdgeFilter::dependencies`], with the inline origins `inline` (files
+/// not live in `g`, or test files there, are left out). Blocks run on
+/// `pool`, one scratch per thread: 64 bytes per component in the masks and
+/// 4 in the counts, so at most 68 bytes per component per thread, as for
+/// reach.
+pub fn tests_measure(
+    g: &Graph,
+    comps: &Components,
+    inline: &InlineTests,
+    pool: &rayon::ThreadPool,
+) -> TestsMeasure {
     let filter = EdgeFilter::dependencies();
     let k = comps.len();
     let mut direct: BTreeMap<(i64, i64), (Confidence, u32, NodeId, NodeId)> = BTreeMap::new();
+    let mut add_direct = |src: NodeId, dst: NodeId, conf: Confidence, count: u32| {
+        let v = direct
+            .entry((src.as_i64(), dst.as_i64()))
+            .or_insert((conf, 0, src, dst));
+        v.0 = v.0.max(conf);
+        v.1 = v.1.saturating_add(count);
+    };
+    // Inline origins by structure index.
+    let mut origin = vec![false; g.structure_len()];
+    for &f in &inline.files {
+        if let Some(n) = g.ix(f)
+            && live_file(g, n)
+            && !is_test(g, n)
+        {
+            origin[n as usize] = true;
+        }
+    }
+    for &(src, dst, kind, conf, count) in &inline.edges {
+        let (Some(s), Some(d)) = (g.ix(src), g.ix(dst)) else {
+            continue;
+        };
+        if s != d
+            && origin[s as usize]
+            && kind.is_dependency()
+            && filter.accepts(kind, conf)
+            && live_file(g, d)
+            && !is_test(g, d)
+        {
+            add_direct(src, dst, conf, count);
+        }
+    }
     let mut cond: Vec<(u32, u32)> = Vec::new();
     for &s in comps.files() {
         let Some(cs) = comps.component(s) else {
@@ -82,12 +209,7 @@ pub fn tests_measure(g: &Graph, comps: &Components, pool: &rayon::ThreadPool) ->
                 continue;
             }
             if test && !is_test(g, d) {
-                let (src, dst) = (g.id(s), g.id(d));
-                let v = direct
-                    .entry((src.as_i64(), dst.as_i64()))
-                    .or_insert((conf, 0, src, dst));
-                v.0 = v.0.max(conf);
-                v.1 = v.1.saturating_add(g.out.count[i]);
+                add_direct(g.id(s), g.id(d), conf, g.out.count[i]);
             }
             if let Some(cd) = comps.component(d)
                 && cd != cs
@@ -96,6 +218,7 @@ pub fn tests_measure(g: &Graph, comps: &Components, pool: &rayon::ThreadPool) ->
             }
         }
     }
+    drop(add_direct);
     let edges = direct
         .into_values()
         .map(|(confidence, count, src, dst)| EdgeRow {
@@ -120,14 +243,18 @@ pub fn tests_measure(g: &Graph, comps: &Components, pool: &rayon::ThreadPool) ->
     let succ: Vec<u32> = cond.iter().map(|&(_, b)| b).collect();
     drop(cond);
 
-    // Test files per component; the sources are the components with any.
+    // Test origins (test files and inline origins) per component; the
+    // sources are the components with any.
     let mut weight = vec![0u32; k];
-    let mut test_files = 0u64;
+    let (mut test_files, mut inline_files) = (0u64, 0u64);
     for c in 0..k as u32 {
         for f in comps.members(c) {
             if is_test(g, f) {
                 weight[c as usize] += 1;
                 test_files += 1;
+            } else if origin[f as usize] {
+                weight[c as usize] += 1;
+                inline_files += 1;
             }
         }
     }
@@ -174,6 +301,7 @@ pub fn tests_measure(g: &Graph, comps: &Components, pool: &rayon::ThreadPool) ->
         edges,
         reaching,
         test_files,
+        inline_files,
     }
 }
 
