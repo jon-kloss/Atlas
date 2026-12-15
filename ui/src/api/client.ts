@@ -147,6 +147,11 @@ export interface Api extends LinksApi {
   openRepository(path: string): Promise<void>;
   rebuildIndex(): Promise<void>;
   /**
+   * Uses a SCIP index file for the open repository, or forgets it with
+   * `null` (#457). What it gave arrives as `links.scip`.
+   */
+  useScipIndex(path: string | null): Promise<void>;
+  /**
    * The recent repositories (#137): list them, open one or forget one by
    * `id`. No path goes back to Rust.
    */
@@ -271,6 +276,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     setDockedSizes: async (sizes) => (await backend).setDockedSizes(sizes),
     openRepository: async (path) => (await backend).openRepository(path),
     rebuildIndex: async () => (await backend).rebuildIndex(),
+    useScipIndex: async (path) => (await backend).useScipIndex(path),
     listRecent: async () => (await backend).listRecent(),
     openRecent: async (id) => (await backend).openRecent(id),
     forgetRecent: async (id) => (await backend).forgetRecent(id),
@@ -334,6 +340,7 @@ export const api: Api = createApi({
   setDockedSizes: async (sizes) => (await backend()).setDockedSizes(sizes),
   openRepository: async (path) => (await backend()).openRepository(path),
   rebuildIndex: async () => (await backend()).rebuildIndex(),
+  useScipIndex: async (path) => (await backend()).useScipIndex(path),
   listRecent: async () => (await backend()).listRecent(),
   openRecent: async (id) => (await backend()).openRecent(id),
   forgetRecent: async (id) => (await backend()).forgetRecent(id),
