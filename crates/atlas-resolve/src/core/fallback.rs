@@ -182,11 +182,13 @@ pub(crate) enum NameMatch {
 /// still counts: with one, no other match is unique (the name alone no
 /// longer picks it), and the cap counts it. A definition the form of the
 /// reference cannot reach ([`super::Prepared::call_form_target`], asked of
-/// `lang`) is not counted at all.
+/// `lang`) is not counted at all. `f` is file `file` as the caller resolves
+/// it, with its full references and bindings, which `repo` may not hold:
+/// the index's resolve stage keeps only what `prepare` reads (bug #595).
 pub(crate) fn by_name(
     repo: &Repo,
     table: &SymbolTable,
-    file: FileIdx,
+    (file, f): (FileIdx, &FileInput),
     r: &Reference,
     bindings: Option<&Bindings>,
     lang: Option<&dyn Prepared>,
@@ -214,7 +216,7 @@ pub(crate) fn by_name(
         if compatible(r.kind, sym.kind)
             && (!member_only || sym.parent.is_some())
             && visible(d)
-            && lang.is_none_or(|p| p.call_form_target(repo.file(file), r, *d))
+            && lang.is_none_or(|p| p.call_form_target(f, r, *d))
         {
             n += 1;
             if n > CANDIDATE_CAP {

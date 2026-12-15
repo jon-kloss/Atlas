@@ -407,10 +407,19 @@ fn a_mac_label_not_in_hosts_toml_fills_no_timing_row() {
         "[[host]]\nlabel='cloud-linux'\nrole='other'\n",
     )
     .unwrap();
+    put(
+        &d,
+        "m1-mac/open.json",
+        &open_rep("m1-mac", Some(900.0), 0.0, true),
+    );
     let g = build(&d);
     assert_eq!(status(&g, "Blast radius p99"), Status::Missing);
     assert_eq!(status(&g, "Ribbons per frame"), Status::Missing);
     assert_eq!(status(&g, "Imports recall, rust"), Status::Pass);
+    assert!(
+        m2::render(&g).contains("host label not in hosts.toml"),
+        "unlisted label not told apart"
+    );
 }
 
 #[test]
@@ -748,6 +757,8 @@ fn warm_start_passes_fails_and_is_not_valid_unless_it_was_warm() {
     let row = g.required.iter().find(|r| r.what == "Warm start").unwrap();
     assert!(row.detail.contains("links not recorded"), "{}", row.detail);
     assert!(!row.detail.contains("links were off"), "{}", row.detail);
+    assert!(!row.detail.contains("links off"), "{}", row.detail);
+    assert_eq!(row.detail.matches("links").count(), 2, "{}", row.detail);
     put(
         &d,
         "m1-mac/open.json",

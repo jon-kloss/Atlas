@@ -181,6 +181,71 @@ class Cmd(Base):
             ("Cmd.__init__", "n", "", "", 9, F),
             ("Cmd.__init__", "cache", "", "Cache", 10, F),
             ("Cmd.later", "self", "", "Cmd", 13, P),
+            ("Cmd.later", "late", "", "Foo", 14, F),
+        ],
+    );
+}
+
+/// Issue #502: fields set in any method of the class, `cls.x` in a class
+/// method included, `Self` as the class; not in a static method (an
+/// `abstractstaticmethod` too), `__new__`, a nested function or through
+/// another name.
+#[test]
+fn fields_in_set_up_class_methods_and_other_methods() {
+    let src = "\
+class T(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.site = Site(name=1)
+
+    def setUp(self):
+        self.client = Client()
+        self.conn = make()
+
+    def close(me, store: Store):
+        me.store = store
+        me.conn = None
+
+    @staticmethod
+    def helper(x):
+        x.bad = Foo()
+
+    def m(self):
+        def inner(self):
+            self.no = Foo()
+
+    def link(self, n: Self):
+        self.next = n
+        self.prev: Self = n
+
+    def __new__(cls):
+        cls.made = Foo()
+
+    @abc.abstractstaticmethod
+    def build(cfg):
+        cfg.out = Foo()
+";
+    check(
+        src,
+        &[
+            ("T.setUpTestData", "cls", "", "T", 3, P),
+            ("T.setUpTestData", "site", "", "Site", 4, F),
+            ("T.setUp", "self", "", "T", 6, P),
+            ("T.setUp", "client", "", "Client", 7, F),
+            ("T.setUp", "conn", "", "", 8, F),
+            ("T.close", "me", "", "T", 10, P),
+            ("T.close", "store", "", "Store", 10, P),
+            ("T.close", "store", "", "Store", 11, F),
+            ("T.close", "conn", "", "", 12, F),
+            ("T.helper", "x", "", "", 15, P),
+            ("T.m", "self", "", "T", 18, P),
+            ("T.m.inner", "self", "", "", 19, P),
+            ("T.link", "self", "", "T", 22, P),
+            ("T.link", "n", "", "T", 22, P),
+            ("T.link", "next", "", "T", 23, F),
+            ("T.link", "prev", "", "T", 24, F),
+            ("T.__new__", "cls", "", "T", 26, P),
+            ("T.build", "cfg", "", "", 30, P),
         ],
     );
 }

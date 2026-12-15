@@ -1,8 +1,8 @@
 atlas-golden-files 1
 ceee1c6f 
-62be21f7 #edges
+a12852bc #edges
 f2df9904 #meta
-6f8ad11f #sites
+d780aaba #sites
 eecd79e5 .cargo
 c7677095 .cargo/config.toml
 3a2a527c .github
@@ -92,12 +92,12 @@ d656242a crates/cli/Cargo.toml
 a8488cac crates/cli/src
 6b255899 crates/cli/src/decompress.rs
 58463f9d crates/cli/src/escape.rs
-0e3be57f crates/cli/src/hostname.rs
+90f15dc1 crates/cli/src/hostname.rs
 8706d87a crates/cli/src/human.rs
 52a773e8 crates/cli/src/lib.rs
 b8fa43c7 crates/cli/src/pattern.rs
-84043209 crates/cli/src/process.rs
-17a24640 crates/cli/src/wtr.rs
+68532b2d crates/cli/src/process.rs
+d02b3cdb crates/cli/src/wtr.rs
 deee41c1 crates/core
 e203755b crates/core/README.md
 343adc2f crates/core/flags
@@ -111,7 +111,7 @@ e0687fc1 crates/core/flags/complete/nushell.rs
 d7f611f1 crates/core/flags/complete/prelude.fish
 b6b68978 crates/core/flags/complete/rg.zsh
 be1f0160 crates/core/flags/complete/zsh.rs
-ee0e494c crates/core/flags/config.rs
+8e79d8ba crates/core/flags/config.rs
 1b6ca11a crates/core/flags/defs.rs
 91e19220 crates/core/flags/doc
 2be3a785 crates/core/flags/doc/help.rs
@@ -121,15 +121,15 @@ cadfd46b crates/core/flags/doc/template.long.help
 9b6cb9c3 crates/core/flags/doc/template.rg.1
 901a4f14 crates/core/flags/doc/template.short.help
 1383a960 crates/core/flags/doc/version.rs
-1527959f crates/core/flags/hiargs.rs
+8f748d82 crates/core/flags/hiargs.rs
 0b2ec6be crates/core/flags/lowargs.rs
 c0c83e36 crates/core/flags/mod.rs
-168f078b crates/core/flags/parse.rs
+4b2d7abe crates/core/flags/parse.rs
 df7881be crates/core/haystack.rs
-de24bcbb crates/core/logger.rs
+a363013c crates/core/logger.rs
 66862ee1 crates/core/main.rs
 b6bb8071 crates/core/messages.rs
-7dfadb6f crates/core/search.rs
+fac0963b crates/core/search.rs
 357c5f27 crates/globset
 43483fe8 crates/globset/COPYING
 5e5ae114 crates/globset/Cargo.toml
@@ -162,7 +162,7 @@ c3246aa6 crates/ignore/README.md
 60c2413a crates/ignore/UNLICENSE
 21033eef crates/ignore/benches
 1684a4d0 crates/ignore/benches/README.md
-8afbfd80 crates/ignore/benches/workloads.rs
+951b7881 crates/ignore/benches/workloads.rs
 8557223d crates/ignore/examples
 80025c58 crates/ignore/examples/walk.rs
 8815595b crates/ignore/src
@@ -172,7 +172,7 @@ cd126104 crates/ignore/src/gitignore.rs
 2a97d662 crates/ignore/src/incremental.rs
 ca4db108 crates/ignore/src/lib.rs
 d25dc984 crates/ignore/src/overrides.rs
-4fa8d538 crates/ignore/src/pathutil.rs
+73a7ca32 crates/ignore/src/pathutil.rs
 8c7e46a5 crates/ignore/src/types.rs
 f02cba3e crates/ignore/src/walk.rs
 c984b668 crates/ignore/tests
@@ -253,7 +253,7 @@ c600a3f8 crates/searcher/src/line_buffer.rs
 b8c0c4ae crates/searcher/src/searcher/glue.rs
 75ec2a16 crates/searcher/src/searcher/mmap.rs
 68b2f385 crates/searcher/src/searcher/mod.rs
-f2b1ee10 crates/searcher/src/sink.rs
+77a9babe crates/searcher/src/sink.rs
 f87984d9 crates/searcher/src/testutil.rs
 24416fe4 fuzz
 e150698a fuzz/.gitignore

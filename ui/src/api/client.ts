@@ -4,8 +4,10 @@
 // chunk and never loads inside the shell.
 
 import type {
+  CustomLensLoaded,
   Envelope,
   FileMeta,
+  HistoryInfo,
   ExportFormat,
   ExportOutcome,
   ExportTable,
@@ -23,18 +25,25 @@ import type {
   SaveOutcome,
   Snapshot,
   Theme,
+  TimeWindow,
   ZoomLevel,
 } from "./bindings.ts";
 import type { FileFrame, NodeListFrame, RectsFrame, SpansFrame } from "./frame.ts";
 import type { ApiBackend, DockedSizeRequest } from "./backend.ts";
 import { linksVia, type LinksApi } from "./links.ts";
 import { briefingVia, type BriefingApi } from "./briefing.ts";
+import { introsVia, type IntrosApi } from "./intros.ts";
 import { chooseBackend } from "./choose.ts";
 import { createEnvelopeFilter } from "./subscription.ts";
 import { inShell } from "../shell.ts";
 
 export type { DockedSizeRequest } from "./backend.ts";
 export type {
+  AuthorBasis,
+  HistoryAuthor,
+  HistoryFile,
+  HistoryInfo,
+  HistoryScope,
   ApiError,
   Badge,
   HitLine,
@@ -72,11 +81,14 @@ export type {
   FileKind,
   FileMeta,
   FileOverview,
+  FocusLinks,
+  FocusLit,
   Highlight,
   IndexError,
   IndexState,
   KindCount,
   LanguageShare,
+  LensHistory,
   LensId,
   LensInfo,
   LensScale,
@@ -84,6 +96,7 @@ export type {
   LegendEntry,
   LensValue,
   LineEnding,
+  GitState,
   History,
   HistoryPhase,
   Links,
@@ -107,13 +120,14 @@ export type {
   SymbolOverview,
   SymbolRow,
   Theme,
+  TimeWindow,
   UnitOverview,
   ZoomLevel,
 } from "./bindings.ts";
 export type { FileFrame, NodeListFrame, NodeRow, RectsFrame, SpansFrame } from "./frame.ts";
 export { ApiFailure } from "./backend.ts";
 
-export interface Api extends LinksApi, BriefingApi {
+export interface Api extends LinksApi, BriefingApi, IntrosApi {
   getSnapshot(): Promise<Snapshot>;
   /**
    * Resolves with the snapshot, then calls `onEnvelope` for each later event,
@@ -137,6 +151,18 @@ export interface Api extends LinksApi, BriefingApi {
    */
   previewNode(node: NodeId | null, restore: boolean): Promise<void>;
   setLens(lens: LensId): Promise<void>;
+  /**
+   * The time window of the windowed Git lenses (#558, SDD 9): Churn counts
+   * the commits inside it. Lenses with `history: "window"` use it. The
+   * change arrives as `timeWindowChanged`.
+   */
+  setTimeWindow(window: TimeWindow): Promise<void>;
+  /**
+   * Loads a CSV or JSON lens file as the values of the Custom lens and shows
+   * that lens (#561). Rejects with `refused` and a plain message (with the
+   * line) for a file that cannot be used.
+   */
+  loadCustomLens(path: string): Promise<CustomLensLoaded>;
   /** The lenses, with what colour and height mean and the real scale (#135). */
   listLenses(): Promise<LensInfo[]>;
   setMode(mode: MapMode): Promise<void>;
@@ -200,6 +226,12 @@ export interface Api extends LinksApi, BriefingApi {
   clearHighlight(): Promise<void>;
   getHighlightMarks(): Promise<RectsFrame>;
   /**
+   * The focus (#536): selecting anything lights what it uses and what uses
+   * it. Whether Possible connections count too (off by default, SDD 6.2);
+   * the change arrives as `focusLinksChanged`.
+   */
+  setFocusPossible(include: boolean): Promise<void>;
+  /**
    * File commands (#142) for the code panel. `openFile` also asks Rust to
    * watch the file: a change on disk not made by Atlas arrives as
    * `fileChangedOnDisk` until `closeFile`. `saveFile` writes nothing and
@@ -213,6 +245,13 @@ export interface Api extends LinksApi, BriefingApi {
   listParseProblems(): Promise<NodeListFrame>;
   /** The inspector's overview of a file or symbol (#138). */
   getOverview(node: NodeId): Promise<Overview>;
+  /**
+   * The History tab's data (#503): commits, first commit, last change,
+   * authors by lines (names only) and the files that change together with a
+   * file; totals for a module, unit or region. `notFound` for any other node
+   * or while the index is not ready.
+   */
+  getHistory(node: NodeId): Promise<HistoryInfo>;
   /**
    * Opens a file or symbol in VS Code (or the editor `--editor` names) at
    * its line, or at the code panel's cursor (#146). Resolves once the
@@ -269,6 +308,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
   return {
     ...linksVia(async () => backend),
     ...briefingVia(async () => backend),
+    ...introsVia(async () => backend),
     async getSnapshot() {
       return (await backend).getSnapshot();
     },
@@ -282,6 +322,8 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     clearSelection: async () => (await backend).clearSelection(),
     previewNode: async (node, restore) => (await backend).previewNode(node, restore),
     setLens: async (lens) => (await backend).setLens(lens),
+    setTimeWindow: async (window) => (await backend).setTimeWindow(window),
+    loadCustomLens: async (path) => (await backend).loadCustomLens(path),
     listLenses: async () => (await backend).listLenses(),
     setMode: async (mode) => (await backend).setMode(mode),
     setTheme: async (theme) => (await backend).setTheme(theme),
@@ -295,6 +337,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     forgetRecent: async (id) => (await backend).forgetRecent(id),
     listParseProblems: async () => (await backend).listParseProblems(),
     getOverview: async (node) => (await backend).getOverview(node),
+    getHistory: async (node) => (await backend).getHistory(node),
     openInEditor: async (node, line, column) => (await backend).openInEditor(node, line, column),
     listSymbols: async (file) => (await backend).listSymbols(file),
     getRepoOverview: async () => (await backend).getRepoOverview(),
@@ -315,6 +358,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     getMinimap: async () => (await backend).getMinimap(),
     setHighlight: async (label, nodes, tiers) => (await backend).setHighlight(label, nodes, tiers),
     clearHighlight: async () => (await backend).clearHighlight(),
+    setFocusPossible: async (include) => (await backend).setFocusPossible(include),
     getHighlightMarks: async () => (await backend).getHighlightMarks(),
     readFile: async (node) => (await backend).readFile(node),
     openFile: async (node) => (await backend).openFile(node),
@@ -342,12 +386,15 @@ function backend(): Promise<ApiBackend> {
 export const api: Api = createApi({
   ...linksVia(backend),
   ...briefingVia(backend),
+  ...introsVia(backend),
   getSnapshot: async () => (await backend()).getSnapshot(),
   subscribe: async (cb) => (await backend()).subscribe(cb),
   select: async (id) => (await backend()).select(id),
   clearSelection: async () => (await backend()).clearSelection(),
   previewNode: async (node, restore) => (await backend()).previewNode(node, restore),
   setLens: async (lens) => (await backend()).setLens(lens),
+  setTimeWindow: async (window) => (await backend()).setTimeWindow(window),
+  loadCustomLens: async (path) => (await backend()).loadCustomLens(path),
   listLenses: async () => (await backend()).listLenses(),
   setMode: async (mode) => (await backend()).setMode(mode),
   setTheme: async (theme) => (await backend()).setTheme(theme),
@@ -361,6 +408,7 @@ export const api: Api = createApi({
   forgetRecent: async (id) => (await backend()).forgetRecent(id),
   listParseProblems: async () => (await backend()).listParseProblems(),
   getOverview: async (node) => (await backend()).getOverview(node),
+  getHistory: async (node) => (await backend()).getHistory(node),
   openInEditor: async (node, line, column) => (await backend()).openInEditor(node, line, column),
   listSymbols: async (file) => (await backend()).listSymbols(file),
   getRepoOverview: async () => (await backend()).getRepoOverview(),
@@ -381,6 +429,7 @@ export const api: Api = createApi({
   getMinimap: async () => (await backend()).getMinimap(),
   setHighlight: async (label, nodes, tiers) => (await backend()).setHighlight(label, nodes, tiers),
   clearHighlight: async () => (await backend()).clearHighlight(),
+  setFocusPossible: async (include) => (await backend()).setFocusPossible(include),
   getHighlightMarks: async () => (await backend()).getHighlightMarks(),
   readFile: async (node) => (await backend()).readFile(node),
   openFile: async (node) => (await backend()).openFile(node),
