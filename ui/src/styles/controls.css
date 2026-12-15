@@ -1,0 +1,98 @@
+/* Form controls and scroll cues from the theme tokens (#488). The native
+   checkbox and radio are not themed: WebKitGTK drew an unchecked one as a
+   solid white square. They are drawn here, so checked and unchecked read
+   clearly in both themes. Radios that a label hides (`opacity: 0`, as the
+   tool picker and depth buttons do) keep their own sizing. */
+
+input[type="checkbox"],
+input[type="radio"]:not(.tool-pick-option input):not(.depth-option input) {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin: 0 var(--space-3) 0 0;
+  border: 1.5px solid var(--quiet-text);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  display: inline-grid;
+  place-content: center;
+  vertical-align: middle;
+}
+
+input[type="checkbox"] {
+  border-radius: var(--radius-sm);
+}
+
+input[type="radio"]:not(.tool-pick-option input):not(.depth-option input) {
+  border-radius: 50%;
+}
+
+input[type="checkbox"]::before,
+input[type="radio"]:not(.tool-pick-option input):not(.depth-option input)::before {
+  content: "";
+  transform: scale(0);
+}
+
+/* A tick, and a dot: shape as well as colour tells checked from unchecked. */
+input[type="checkbox"]::before {
+  width: 9px;
+  height: 5px;
+  margin-top: -2px;
+  border-left: 2px solid var(--ground);
+  border-bottom: 2px solid var(--ground);
+  transform: rotate(-45deg) scale(0);
+}
+
+input[type="radio"]:not(.tool-pick-option input):not(.depth-option input)::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+input[type="checkbox"]:checked,
+input[type="radio"]:not(.tool-pick-option input):not(.depth-option input):checked {
+  border-color: var(--accent);
+}
+
+input[type="checkbox"]:checked {
+  background: var(--accent);
+}
+
+input[type="checkbox"]:checked::before {
+  transform: rotate(-45deg) scale(1);
+}
+
+input[type="radio"]:not(.tool-pick-option input):not(.depth-option input):checked::before {
+  transform: scale(1);
+}
+
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Scroll cue: panels that scroll show a bar all the time, not only while
+   scrolling (overlay scrollbars on macOS and Windows hide it). */
+.region-tool-panel::-webkit-scrollbar,
+.region-corner::-webkit-scrollbar {
+  width: 10px;
+}
+
+.region-tool-panel::-webkit-scrollbar-track,
+.region-corner::-webkit-scrollbar-track {
+  background: var(--hover);
+  border-radius: var(--radius-sm);
+}
+
+.region-tool-panel::-webkit-scrollbar-thumb,
+.region-corner::-webkit-scrollbar-thumb {
+  background: var(--quiet-text);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: var(--radius-sm);
+}
