@@ -16,6 +16,7 @@ mod export;
 mod files;
 pub mod highlight;
 mod hub;
+mod intros;
 pub mod lenses;
 mod links;
 mod minimap;
@@ -85,6 +86,8 @@ pub const API_COMMANDS: &[&str] = &[
     "open_in_editor",
     "get_first_open",
     "set_first_open",
+    "get_intros_seen",
+    "mark_intros_seen",
     "search_names",
     "search_text",
     "search_topic",
@@ -134,6 +137,8 @@ pub fn builder<R: Runtime>() -> tauri_specta::Builder<R> {
             open_in_editor::<R>,
             briefing::get_first_open::<R>,
             briefing::set_first_open::<R>,
+            intros::get_intros_seen::<R>,
+            intros::mark_intros_seen::<R>,
             search::search_names::<R>,
             search::search_text::<R>,
             search::search_topic::<R>,

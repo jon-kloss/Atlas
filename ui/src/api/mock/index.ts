@@ -40,6 +40,7 @@ import { createMockLinks } from "./links.ts";
 import { alignClassCounts, countsFromTools } from "./lensCounts.ts";
 import { mockLight, mockMarks } from "./highlight.ts";
 import { createMockBriefing } from "./briefing.ts";
+import { createMockIntros } from "./intros.ts";
 import { createMockSearch, searchSymbolOf } from "./search.ts";
 import { createMockExport } from "./export.ts";
 
@@ -175,10 +176,14 @@ export function createMockBackend(
     (event) => publish(event),
   );
 
-  const links = createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true);
+  const links = createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true, () => {
+    const s = current().links.scip;
+    return s?.phase === "used" ? s.used : 0;
+  });
 
   return {
     ...links,
+    ...createMockIntros(),
     ...createMockBriefing(() => scenario.briefing, scenario.firstOpen, () => current().repo != null),
     async getMinimap() {
       requireRepo();
@@ -227,7 +232,7 @@ export function createMockBackend(
       if (repo == null) {
         throw new ApiFailure({ code: "noRepository", message: "mock: no repository is open" });
       }
-      return structuredClone(mockRepoOverview(scenario.nodes, repo.name));
+      return structuredClone(mockRepoOverview(scenario.nodes, repo.name, scenario.units ?? 3));
     },
     async listRankedFiles(container, lens) {
       if (current().repo == null) {
@@ -371,8 +376,12 @@ export function createMockBackend(
     },
     async listLenses() {
       // Values only while a ready index is open, as in Rust.
-      const ready = current().repo != null && current().index.phase === "ready";
-      const lenses = structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+      // The last good city stays on the map while it updates or fails, so
+      // the legend keeps its values (#489).
+      const phase = current().index.phase;
+      const shown = current().repo != null && (phase === "ready" || phase === "updating" || phase === "error");
+      const ready = current().repo != null && phase === "ready";
+      const lenses = structuredClone(mockLenses(shown ? (scenario.lensUnits ?? SMALL_UNITS) : null));
       if (ready && scenario.manyImports === true) {
         // links-many: the class counts come from the tools' answers and the
         // file count the status shows (#587). The other scenarios keep their
@@ -470,12 +479,13 @@ export function createMockBackend(
         path == null
           ? null
           : file.endsWith(".scip")
-            ? { phase: "used", file, documents: 10, used: 8, stale: 2, reason: null, replaced: 0 }
+            ? { phase: "used", file, documents: 10, used: 8, empty: 0, stale: 2, reason: null, replaced: 0 }
             : {
                 phase: "refused",
                 file,
                 documents: 0,
                 used: 0,
+                empty: 0,
                 stale: 0,
                 reason: "the SCIP index is refused: it was made for another repository",
                 replaced: 0,

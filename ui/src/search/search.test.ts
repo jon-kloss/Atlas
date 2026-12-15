@@ -157,7 +157,7 @@ test("a SCIP index: ask for the path, use the one typed, stop using it (#457)", 
       query,
       setQuery: (q) => void c.calls.push(`query ${q}`),
       scip: inUse
-        ? { phase: "used", file: "index.scip", documents: 3, used: 3, stale: 0, reason: null, replaced: 0 }
+        ? { phase: "used", file: "index.scip", documents: 3, used: 3, empty: 0, stale: 0, reason: null, replaced: 0 }
         : null,
       useScipIndex: async (p) => void c.calls.push(`scip ${p}`),
     });
