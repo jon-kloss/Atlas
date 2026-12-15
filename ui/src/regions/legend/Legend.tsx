@@ -165,6 +165,8 @@ export function LegendView({
   onClearHighlight?: () => void;
 }) {
   const connections = lens ? connectionsNote(lens, links) : null;
+  // Counts and ranges from missing connections would be zeros dressed as facts (#564).
+  const measured = lens == null || links == null || !lens.usesConnections || (links.phase !== "off" && links.phase !== "resolving");
   return (
     <div className="legend" aria-label={text.legend.label} role="group">
       <HighlightLine highlight={highlight} onClear={onClearHighlight} />
@@ -177,7 +179,7 @@ export function LegendView({
           <p className="legend-means">{lens.colourMeans}</p>
           <p className="legend-means">
             {lens.heightMeans}
-            {lens.heightRange != null && (
+            {lens.heightRange != null && measured && (
               <>
                 {" "}
                 <span className="quiet" data-testid="legend-height-range">
@@ -200,7 +202,7 @@ export function LegendView({
           <ScaleView
             scale={lens.scale}
             lens={lens}
-            showCounts={links == null || !lens.usesConnections || (links.phase !== "off" && links.phase !== "resolving")}
+            showCounts={measured}
           />
         </>
       ) : (

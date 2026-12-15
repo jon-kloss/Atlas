@@ -178,6 +178,7 @@ test("without the connections a class legend gives no counts that would contradi
   const { container, unmount } = render(<LegendView lens={unused} active="unused" links={off} />);
   expect(screen.getByTestId("legend-connections").textContent).toMatch(/every file shows 0/);
   expect(container.querySelector(".legend-classes")?.textContent).toBe("In usePossibly unusedUnused");
+  expect(screen.queryByTestId("legend-height-range")).toBeNull();
   unmount();
   const ready = mockLenses(units, true)[4];
   const again = render(<LegendView lens={ready} active="unused" links={LINKS_READY} />);

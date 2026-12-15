@@ -69,6 +69,7 @@ export const MANY_UNITS: MockUnits = {
  * given. The graph lenses' counts are made up.
  */
 export function mockLenses(units: MockUnits | null, connected = true): LensInfo[] {
+  // The numbers here are fixtures, not derived; they stand for the real app's.
   // Without the connections the real app counts every file in the first
   // class and has no range above 0 (#564).
   const maxFan = connected ? 14 : 0;
