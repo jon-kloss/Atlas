@@ -72,9 +72,29 @@ pub struct Snapshot {
     /// What is lit on the map (#348): a set of files keeps its lens colour
     /// and everything else dims. `None` when nothing is.
     pub highlight: Option<Highlight>,
+    /// The last request to show code at a line (#528): every webview's
+    /// inspector opens the code panel on `file` and scrolls to `line` when
+    /// `seq` moves. `None` until the first request.
+    pub code_request: Option<CodeRequest>,
     /// The focus (#536, SDD 6.5): a selection lights its connections and
     /// dims the rest, and the Possible toggle that goes with it.
     pub focus_links: FocusLinks,
+}
+
+/// A request to show a file's code at a line (#528), made by `show_code`.
+/// The docked layout's search rail and inspector are separate webviews, so
+/// the request lives in the shared session state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeRequest {
+    /// The node the request named: a file, or a symbol of `file`.
+    pub node: NodeId,
+    /// The file to open.
+    pub file: NodeRef,
+    /// The line to scroll to, counted from 1.
+    pub line: u32,
+    /// Rises with every request, so the same line asked twice opens again.
+    pub seq: u32,
 }
 
 /// The focus (#536, SDD 6.5): selecting anything lights what it uses and
@@ -389,6 +409,7 @@ impl Snapshot {
             ApiEvent::UnsavedChanged { unsaved } => self.unsaved = unsaved.clone(),
             ApiEvent::CloseRequested { close_request } => self.close_request = *close_request,
             ApiEvent::HighlightChanged { highlight } => self.highlight = highlight.clone(),
+            ApiEvent::CodeRequested { code_request } => self.code_request = code_request.clone(),
             ApiEvent::FocusLinksChanged { focus_links } => self.focus_links = focus_links.clone(),
         }
     }
@@ -622,6 +643,7 @@ mod tests {
                 "unsaved": [],
                 "closeRequest": 0,
                 "highlight": null,
+                "codeRequest": null,
                 "focusLinks": {"includePossible": false, "lit": null}
             })
         );
@@ -861,6 +883,14 @@ mod tests {
                     districts: 1,
                     not_on_map: 0,
                     generation: 1,
+                }),
+            },
+            ApiEvent::CodeRequested {
+                code_request: Some(CodeRequest {
+                    node: node(1).id,
+                    file: node(1),
+                    line: 12,
+                    seq: 1,
                 }),
             },
             ApiEvent::FocusLinksChanged {

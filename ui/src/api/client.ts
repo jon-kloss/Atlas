@@ -61,6 +61,7 @@ export type {
   TourStop,
   CameraSummary,
   ChangedFiles,
+  CodeRequest,
   DiskChange,
   DockedSizes,
   DropNotice,
@@ -259,6 +260,8 @@ export interface Api extends LinksApi, BriefingApi {
    */
   setUnsaved(node: NodeId, unsaved: boolean): Promise<void>;
   confirmClose(discard: boolean): Promise<void>;
+  /** Opens the code panel of every inspector on the file at a line (#528). */
+  showCode(node: NodeId, line: number): Promise<void>;
 }
 
 async function load(): Promise<ApiBackend> {
@@ -331,6 +334,7 @@ export function createApi(backend: Promise<ApiBackend> | ApiBackend): Api {
     highlightText: async (node, text) => (await backend).highlightText(node, text),
     setUnsaved: async (node, unsaved) => (await backend).setUnsaved(node, unsaved),
     confirmClose: async (discard) => (await backend).confirmClose(discard),
+    showCode: async (node, line) => (await backend).showCode(node, line),
   };
 }
 
@@ -397,6 +401,7 @@ export const api: Api = createApi({
   highlightText: async (node, text) => (await backend()).highlightText(node, text),
   setUnsaved: async (node, unsaved) => (await backend()).setUnsaved(node, unsaved),
   confirmClose: async (discard) => (await backend()).confirmClose(discard),
+  showCode: async (node, line) => (await backend()).showCode(node, line),
 });
 
 /**

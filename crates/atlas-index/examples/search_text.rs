@@ -208,10 +208,12 @@ fn main() -> ExitCode {
         }
         let lines: Vec<String> = h.lines.iter().map(u32::to_string).collect();
         println!(
-            "{:>8.3}  {:<20} {path}:{}  {symbol}",
+            "{:>8.3}  {:<20} {path}:{}  {symbol}  ({} of {} lines)",
             h.score,
             cols.join(","),
-            lines.join(",")
+            lines.join(","),
+            h.lines.len(),
+            h.matching_lines
         );
     }
     ExitCode::SUCCESS

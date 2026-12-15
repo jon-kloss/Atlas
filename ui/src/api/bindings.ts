@@ -164,6 +164,13 @@ export const commands = {
 	 */
 	confirmClose: (discard: boolean, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("confirm_close", { discard }, options)),
 	/**
+	 * Asks every webview's inspector to open the code panel on the file `node`
+	 * names at `line` (#528). A file's line is checked against the file on
+	 * disk here, on the blocking pool: past its end is `notFound`. Everything
+	 * else (an unknown node, line 0, no repository) the session answers.
+	 */
+	showCode: (node: NodeId, line: number, options?: InvokeOptions) => typedError<null, ApiError>(__TAURI_INVOKE("show_code", { node, line }, options)),
+	/**
 	 * Opens a file or symbol in the editor (#146, SDD 13.2): VS Code unless
 	 * `--editor` or `ATLAS_EDITOR` names another. A file opens at line 1, a
 	 * symbol at the first line of its span; `line` and `column` (1-based,
@@ -314,6 +321,8 @@ export type ApiEvent =
 { type: "closeRequested"; closeRequest: number } | 
 /**  What is lit on the map changed (#348). */
 { type: "highlightChanged"; highlight?: Highlight | null } | 
+/**  Code was asked for at a line (#528); `codeRequest.seq` is new. */
+{ type: "codeRequested"; codeRequest?: CodeRequest | null } | 
 /**  The focus lit something else, or the Possible toggle moved (#536). */
 { type: "focusLinksChanged"; focusLinks: FocusLinks };
 
@@ -431,6 +440,22 @@ export type ChangedFiles = {
 	nodes: NodeId[],
 	/**  The change touched more nodes than `nodes` lists: refresh anyway. */
 	more: boolean,
+};
+
+/**
+ *  A request to show a file's code at a line (#528), made by `show_code`.
+ *  The docked layout's search rail and inspector are separate webviews, so
+ *  the request lives in the shared session state.
+ */
+export type CodeRequest = {
+	/**  The node the request named: a file, or a symbol of `file`. */
+	node: NodeId,
+	/**  The file to open. */
+	file: NodeRef,
+	/**  The line to scroll to, counted from 1. */
+	line: number,
+	/**  Rises with every request, so the same line asked twice opens again. */
+	seq: number,
 };
 
 /**
@@ -1490,6 +1515,12 @@ export type Snapshot = {
 	 */
 	highlight?: Highlight | null,
 	/**
+	 *  The last request to show code at a line (#528): every webview's
+	 *  inspector opens the code panel on `file` and scrolls to `line` when
+	 *  `seq` moves. `None` until the first request.
+	 */
+	codeRequest?: CodeRequest | null,
+	/**
 	 *  The focus (#536, SDD 6.5): a selection lights its connections and
 	 *  dims the rest, and the Possible toggle that goes with it.
 	 */
@@ -1601,9 +1632,11 @@ export type TextHit = {
 	/**  Up to [`MAX_TEXT_LINES`] matching lines. */
 	lines: HitLine[],
 	/**
-	 *  How many lines of the hit match in all, those in `lines` included
-	 *  (a count, not the lines). More than `lines.len()` when some are not
-	 *  shown.
+	 *  How many distinct lines match in this hit, those in `lines` included
+	 *  (a count, not the lines): for a symbol hit the lines inside the
+	 *  symbol's own range (without the symbols nested in it), for a file hit
+	 *  the lines of the file outside its symbols. More than `lines.len()`
+	 *  when some are not shown.
 	 */
 	matchingLines: number,
 };
