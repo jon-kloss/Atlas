@@ -195,8 +195,10 @@
   font: inherit;
   cursor: pointer;
 }
+/* The shared hover fill is 8% of the text colour (the same as the inspector's buttons): faint in Night, so the border darkens too. */
 .path-button:hover:not(:disabled) {
   background: var(--hover);
+  border-color: var(--quiet-text);
 }
 .path-button:disabled {
   cursor: default;
