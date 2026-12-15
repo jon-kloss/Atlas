@@ -19,7 +19,16 @@ impl Meter {
     pub fn reading(&self) -> u32 {
         0
     }
+
+    /// Named like a std method: found by name alone for a receiver of
+    /// unknown type, it is Possible.
+    pub fn len(&self) -> usize {
+        0
+    }
 }
+
+/// A type with no `len`: a receiver of this type is typed.
+pub struct Gauge;
 
 /// A trait method with no body: it may take `self`.
 pub trait Sampler {

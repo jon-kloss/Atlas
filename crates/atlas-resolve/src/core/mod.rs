@@ -16,7 +16,10 @@
 //!    the language did not find ([`Prepared::value_receiver`]) that
 //!    matches only a method of the type the call sits in is Possible, not
 //!    Likely: the name alone says nothing about the receiver's type
-//!    (`builder.threads()` inside `impl Args` is not `Args::threads`);
+//!    (`builder.threads()` inside `impl Args` is not `Args::threads`).
+//!    So is a match the language marks weak ([`Prepared::weak_name_match`]:
+//!    in Rust, `x.len()` on a value of unknown type is most likely the
+//!    std method);
 //! 4. candidates: 2 to [`CANDIDATE_CAP`] compatible visible definitions,
 //!    each Possible; more records nothing and is counted.
 //!
@@ -272,7 +275,8 @@ pub fn resolve_file_as(
                     NameMatch::Unique(s) => {
                         let own_method = lang.is_some_and(|p| p.value_receiver(f, r))
                             && fallback::method_of_enclosing_type(repo, f, r, s);
-                        let conf = if own_method {
+                        let weak = lang.is_some_and(|p| p.weak_name_match(f, r));
+                        let conf = if own_method || weak {
                             Confidence::Possible
                         } else {
                             Confidence::Likely

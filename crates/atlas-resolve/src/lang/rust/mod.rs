@@ -223,6 +223,56 @@ pub(crate) fn is_prelude(name: &str) -> bool {
     )
 }
 
+/// Methods of the standard library that a call on a value of unknown type
+/// most likely means (bug #537): a workspace method of the same name found
+/// by name alone is then Possible, not Likely. Chosen as the methods of the
+/// traits of the Rust prelude (`Clone`, `ToOwned`, `ToString`, `Into`,
+/// `From`, `TryInto`, `AsRef`, `AsMut`, `Iterator`, `IntoIterator`,
+/// `DoubleEndedIterator`, `Extend`, `Default`, `PartialEq`, `PartialOrd`,
+/// `Ord`) with `Deref`, `Borrow`, `Hash`, `Display` and `Debug`, `Future`
+/// and `Read`, `Write` and `Seek`, and the common inherent methods of
+/// `Option`, `Result`, `Vec`, slices, `str`, `String`, the maps and sets,
+/// `Cell` and `RefCell`, `Rc` and `Arc`, `Pin`, `Mutex` and `Waker`.
+/// Standard library names only, never a project's.
+pub(crate) fn is_std_method(name: &str) -> bool {
+    matches!(
+        name,
+        // Prelude and common std traits.
+        "clone" | "clone_from" | "to_owned" | "to_string" | "into" | "from" | "try_into"
+            | "try_from" | "as_ref" | "as_mut" | "borrow" | "borrow_mut" | "deref"
+            | "deref_mut" | "default" | "eq" | "ne" | "cmp" | "partial_cmp" | "max" | "min"
+            | "clamp" | "hash" | "fmt" | "poll" | "read" | "read_exact" | "read_to_end"
+            | "read_to_string" | "write" | "write_all" | "flush" | "seek"
+            // Iterator, IntoIterator, DoubleEndedIterator, Extend.
+            | "next" | "next_back" | "into_iter" | "extend" | "count" | "last" | "nth"
+            | "map" | "filter" | "filter_map" | "flat_map" | "flatten" | "collect" | "fold"
+            | "for_each" | "any" | "all" | "find" | "find_map" | "position" | "enumerate"
+            | "zip" | "chain" | "rev" | "skip" | "skip_while" | "take" | "take_while"
+            | "step_by" | "peekable" | "sum" | "product" | "cloned" | "copied" | "inspect"
+            | "by_ref" | "max_by_key" | "min_by_key" | "unzip" | "partition"
+            // Option and Result.
+            | "is_some" | "is_none" | "is_ok" | "is_err" | "ok" | "err" | "unwrap"
+            | "expect" | "unwrap_or" | "unwrap_or_else" | "unwrap_or_default" | "map_err"
+            | "and_then" | "or_else" | "ok_or" | "ok_or_else" | "as_deref" | "as_deref_mut"
+            | "replace" | "get_or_insert_with"
+            // Vec, slices, str, String.
+            | "len" | "is_empty" | "iter" | "iter_mut" | "get" | "get_mut" | "first"
+            | "last_mut" | "first_mut" | "push" | "pop" | "insert" | "remove" | "clear"
+            | "truncate" | "resize" | "reserve" | "capacity" | "with_capacity" | "drain"
+            | "retain" | "append" | "contains" | "sort" | "sort_by" | "sort_by_key"
+            | "sort_unstable" | "dedup" | "split" | "split_at" | "join" | "concat"
+            | "starts_with" | "ends_with" | "trim" | "lines" | "chars" | "bytes" | "as_str"
+            | "as_bytes" | "as_slice" | "as_mut_slice" | "to_vec" | "copy_from_slice"
+            | "fill" | "swap" | "parse" | "push_str" | "split_off" | "windows" | "chunks"
+            // Maps and sets.
+            | "entry" | "keys" | "values" | "values_mut" | "contains_key" | "or_insert"
+            | "or_insert_with" | "or_default"
+            // Cell, RefCell, Rc, Arc, Pin, Mutex, Waker.
+            | "set" | "lock" | "try_lock" | "as_ptr" | "into_inner" | "get_ref"
+            | "get_pin_mut" | "wake" | "wake_by_ref"
+    )
+}
+
 /// Whether symbol kind `k` can be the target of reference kind `r`. Calls
 /// also reach structs and enums (tuple struct and variant constructors).
 fn fits(r: RefKind, k: SymbolKind) -> bool {
@@ -328,6 +378,10 @@ impl LangState for RustState {
 
     fn sees(&self, _repo: &Repo, file: FileIdx, def: FileIdx) -> bool {
         self.tree.sees(file, def)
+    }
+
+    fn weak_name_match(&self, repo: &Repo, file: &FileInput, r: &Reference) -> bool {
+        RustPrepared { repo, st: self }.weak_name_match(file, r)
     }
 
     fn call_form_target(
@@ -677,6 +731,13 @@ impl Prepared for RustPrepared<'_> {
             .is_none_or(|s| s.kind == SymbolKind::Method && may_take_self(tf, target.sym))
     }
 
+    /// A call on a value whose type was not found, named like a std
+    /// method ([`is_std_method`]): most likely that std method, so a
+    /// workspace method found by name alone is Possible (bug #537).
+    fn weak_name_match(&self, file: &FileInput, r: &Reference) -> bool {
+        Self::on_value(file, r) && is_std_method(&r.name) && !self.receiver_typed(file, r)
+    }
+
     fn resolve_ref(&self, file: &FileInput, r: &Reference, _bindings: &Bindings) -> Resolution {
         let Some(idx) = self.idx(file) else {
             return Resolution::None;
@@ -913,6 +974,28 @@ impl RustPrepared<'_> {
         }
     }
 
+    /// Whether the receiver of call `r` (a name the function binds, with a
+    /// field path) has a type found in the workspace. A chain's or an
+    /// index's receiver counts as not found.
+    fn receiver_typed(&self, file: &FileInput, r: &Reference) -> bool {
+        let Some(segs) = receiver_path(&r.qualifier) else {
+            return false;
+        };
+        let Bound::Typed(b) = binding_at(file, r, segs[0]) else {
+            return false;
+        };
+        let Some(mut ty) = self.type_of(file, b) else {
+            return false;
+        };
+        for seg in &segs[1..] {
+            match self.graph.field(ty, seg) {
+                Some(t) => ty = t,
+                None => return false,
+            }
+        }
+        true
+    }
+
     /// Whether call `r` is on a value: a chain, an index, a field path, or
     /// a name the function binds; not `self` and not a path.
     fn on_value(file: &FileInput, r: &Reference) -> bool {
@@ -1077,6 +1160,25 @@ impl RustPrepared<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn std_method_names() {
+        for n in [
+            "clone", "len", "next", "collect", "as_mut", "take", "push", "wake",
+        ] {
+            assert!(is_std_method(n), "{n}");
+        }
+        for n in [
+            "create",
+            "arg",
+            "max_depth",
+            "borrow_and_update",
+            "reset_at",
+            "",
+        ] {
+            assert!(!is_std_method(n), "{n}");
+        }
+    }
 
     #[test]
     fn paths_and_expressions() {

@@ -172,6 +172,12 @@ pub trait LangState: Send + Sync + Any {
         false
     }
 
+    /// [`Prepared::weak_name_match`].
+    fn weak_name_match(&self, repo: &Repo, file: &FileInput, r: &Reference) -> bool {
+        let _ = (repo, file, r);
+        false
+    }
+
     /// [`Prepared::sees`].
     fn sees(&self, repo: &Repo, file: FileIdx, def: FileIdx) -> bool {
         let _ = (repo, file, def);
@@ -270,6 +276,10 @@ impl Prepared for Bound<'_> {
         self.state.sees(self.repo, file, def)
     }
 
+    fn weak_name_match(&self, file: &FileInput, r: &Reference) -> bool {
+        self.state.weak_name_match(self.repo, file, r)
+    }
+
     fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
         self.state.fallback_target(self.repo, file, r, target)
     }
@@ -309,6 +319,10 @@ impl Prepared for Owned<'_> {
         self.state.sees(self.repo, file, def)
     }
 
+    fn weak_name_match(&self, file: &FileInput, r: &Reference) -> bool {
+        self.state.weak_name_match(self.repo, file, r)
+    }
+
     fn fallback_target(&self, file: &FileInput, r: &Reference, target: SymRef) -> bool {
         self.state.fallback_target(self.repo, file, r, target)
     }
@@ -335,6 +349,15 @@ pub trait Prepared: Sync + Send {
     /// only a method of the type it sits in is Possible, not Likely. By
     /// default false.
     fn value_receiver(&self, file: &FileInput, r: &Reference) -> bool {
+        let _ = (file, r);
+        false
+    }
+
+    /// Whether a unique match by name alone for `r` is only Possible: the
+    /// name most likely means a definition outside the repository (Rust: a
+    /// call on a value of unknown type named like a std method, `x.len()`,
+    /// bug #537). By default false.
+    fn weak_name_match(&self, file: &FileInput, r: &Reference) -> bool {
         let _ = (file, r);
         false
     }

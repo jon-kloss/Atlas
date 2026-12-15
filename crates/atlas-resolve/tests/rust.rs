@@ -214,7 +214,8 @@ fn name_matches_stay_inside_what_the_crate_sees() {
 /// Bug #537: a method call (`rec.f()`) on a receiver of unknown type is
 /// answered by name only by a method that may take `self`, never by a free
 /// function or an associated function with no `self`; plain and path calls
-/// keep theirs. A file two test crates declare as a module does not see
+/// keep theirs. Named like a std method, such a match is Possible unless the
+/// receiver's type was found. A file two test crates declare as a module does not see
 /// the items of one of them.
 #[test]
 fn method_calls_reach_methods_and_shared_modules_see_every_crate() {
@@ -235,8 +236,19 @@ fn method_calls_reach_methods_and_shared_modules_see_every_crate() {
             // The plain call `tally()`, not `rec.tally()` nor `.tally()`
             // after a chain.
             format!("Calls Likely {caller} -> core-lib/src/forms.rs#tally x1"),
+            // `rec.len()`: named like a std method on a receiver of
+            // unknown type.
+            format!("Calls Possible {caller} -> core-lib/src/forms.rs#Meter::len x1"),
             // The path call `super::Meter::gauge()`, not `rec.gauge()`.
             format!("Calls Resolved {caller} -> core-lib/src/forms.rs#Meter::gauge x1"),
+        ]
+    );
+    // The receiver's type is found (it has no `len`): Likely stays.
+    assert_eq!(
+        from("core-lib/src/forms/caller.rs#typed"),
+        [
+            "Calls Likely core-lib/src/forms/caller.rs#typed -> core-lib/src/forms.rs#Meter::len x1",
+            "UsesType Resolved core-lib/src/forms/caller.rs#typed -> core-lib/src/forms.rs#Gauge x1",
         ]
     );
     let shared = from("app/tests/support/shared.rs#shared_helper");

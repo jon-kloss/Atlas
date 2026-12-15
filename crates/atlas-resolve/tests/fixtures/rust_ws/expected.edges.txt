@@ -4,6 +4,7 @@ Calls Likely core-lib/src/chains.rs#untyped_elsewhere -> core-lib/src/chains.rs#
 Calls Likely core-lib/src/forms/caller.rs#forms -> core-lib/src/forms.rs#Meter::reading x1
 Calls Likely core-lib/src/forms/caller.rs#forms -> core-lib/src/forms.rs#Sampler::sample x1
 Calls Likely core-lib/src/forms/caller.rs#forms -> core-lib/src/forms.rs#tally x1
+Calls Likely core-lib/src/forms/caller.rs#typed -> core-lib/src/forms.rs#Meter::len x1
 Calls Likely core-lib/src/receivers.rs#bound_twice -> core-lib/src/receivers.rs#Square::side x1
 Calls Likely core-lib/src/receivers.rs#shadowed -> core-lib/src/receivers.rs#Square::side x1
 Calls Likely core-lib/src/receivers.rs#shadowed -> core-lib/src/shapes/circle.rs#Circle::radius x1
@@ -14,6 +15,7 @@ Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/local_
 Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/receivers.rs#<Square as Area>::area x1
 Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/receivers.rs#<Tri as Area>::area x1
 Calls Possible core-lib/src/chains.rs#chain_through_trait -> core-lib/src/shapes/circle.rs#<Circle as Area>::area x1
+Calls Possible core-lib/src/forms/caller.rs#forms -> core-lib/src/forms.rs#Meter::len x1
 Calls Possible core-lib/src/local_items.rs#local_alias -> core-lib/src/local_items.rs#Op::start x1
 Calls Possible core-lib/src/local_items.rs#local_alias -> core-lib/src/made.rs#Made::start x1
 Calls Possible core-lib/src/local_items.rs#local_trait -> core-lib/src/local_items.rs#local_trait::<u8 as Probe>::probe x1
@@ -198,6 +200,7 @@ UsesType Resolved core-lib/src/chains.rs#chain_through_trait -> core-lib/src/cha
 UsesType Resolved core-lib/src/chains.rs#chain_through_try -> core-lib/src/chains.rs#Builder x1
 UsesType Resolved core-lib/src/chains.rs#make -> core-lib/src/chains.rs#Walk x1
 UsesType Resolved core-lib/src/forms.rs -> core-lib/src/forms.rs#Meter x1
+UsesType Resolved core-lib/src/forms/caller.rs#typed -> core-lib/src/forms.rs#Gauge x1
 UsesType Resolved core-lib/src/local_items.rs -> core-lib/src/local_items.rs#Op x1
 UsesType Resolved core-lib/src/local_items.rs#local_alias -> core-lib/src/local_items.rs#local_alias::RenameOp x1
 UsesType Resolved core-lib/src/local_items.rs#local_alias::RenameOp -> core-lib/src/local_items.rs#Op x1
@@ -232,7 +235,7 @@ UsesType Resolved core-lib/src/shapes/mod.rs -> core-lib/src/shapes/mod.rs#Shape
 UsesType Resolved core-lib/src/shapes/mod.rs#Shape -> core-lib/src/shapes/circle.rs#Circle x1
 UsesType Resolved tools/src/lib.rs -> tools/src/lib.rs#Tool x1
 
-refs rust call: seen=121 resolved=88 likely=11 possible=4 unresolved=14 capped=0 outside=4 self=0
-refs rust typeuse: seen=71 resolved=54 likely=0 possible=0 unresolved=6 capped=0 outside=11 self=0
+refs rust call: seen=123 resolved=88 likely=12 possible=5 unresolved=14 capped=0 outside=4 self=0
+refs rust typeuse: seen=72 resolved=55 likely=0 possible=0 unresolved=6 capped=0 outside=11 self=0
 refs rust inherit: seen=7 resolved=6 likely=1 possible=0 unresolved=0 capped=0 outside=0 self=0
 imports rust: seen=47 edges=41 outside=2 unresolved=2

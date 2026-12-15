@@ -5,7 +5,12 @@ pub fn forms(rec: Mystery) -> u32 {
     rec.gauge();
     rec.reading();
     rec.sample();
+    rec.len();
     rec.make().tally();
     tally();
     super::Meter::gauge()
+}
+
+pub fn typed(g: super::Gauge) -> usize {
+    g.len()
 }
