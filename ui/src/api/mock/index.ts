@@ -297,6 +297,22 @@ export function createMockBackend(
       const list = unsaved ? [...now, node].sort() : now.filter((n) => n !== node);
       publish({ type: "unsavedChanged", unsaved: list });
     },
+    async showCode(node, line) {
+      // As Rust: a file, or a symbol's file; a line from 1 to the file's end.
+      requireRepo();
+      if (!Number.isInteger(line) || line < 1) throw refused("lines count from 1");
+      const sym = searchSymbolOf(scenario.nodes, node);
+      const file = sym ? sym.file : scenario.nodes.find((n) => n.id === node && n.kind === "file");
+      if (!file) throw new ApiFailure({ code: "notFound", message: `mock: no file or symbol ${node}` });
+      if (!sym) {
+        const meta = await files.statFile(node);
+        if (line > Math.max(meta.lines, 1)) {
+          throw new ApiFailure({ code: "notFound", message: "mock: the line is past the end of the file" });
+        }
+      }
+      const seq = (current().codeRequest?.seq ?? 0) + 1;
+      publish({ type: "codeRequested", codeRequest: { node, file, line, seq } });
+    },
     async confirmClose(discard) {
       if (!closePending) throw refused("no close of the window is waiting");
       if (!discard && current().unsaved.length > 0) throw refused("files still have unsaved edits");

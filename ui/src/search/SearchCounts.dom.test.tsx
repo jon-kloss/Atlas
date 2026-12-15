@@ -11,7 +11,6 @@ import { applyEvent } from "../state/reduce";
 import { atlasStore, createAtlasStore, setSearchOpen } from "../state/store";
 import { forgetLastQuery, KeptLine, SearchBox, SearchKey } from "./SearchBox";
 import { getKeptLabel, setKeptLabel } from "./kept";
-import { onCodeRequest, type CodeRequest } from "./openCode";
 import type { KeyValue } from "./recent";
 
 const held = vi.hoisted(() => ({ api: undefined as unknown as Api }));
@@ -151,32 +150,26 @@ test("text: with no hits says Nothing matches once (#521 item 4)", async () => {
   expect(screen.getAllByText("Nothing matches.")).toHaveLength(1);
 });
 
-test("Enter on a text hit selects it and asks for the code at its first line (#521 item 5)", async () => {
+test("Enter on a text hit selects it and asks the session for the code at its first line (#521 item 5)", async () => {
   const api = await open("small");
-  const asked: CodeRequest[] = [];
-  const stop = onCodeRequest((r) => asked.push(r));
+  const show = vi.spyOn(api, "showCode");
   const select = vi.spyOn(api, "select");
   await type("text:bump", 250);
-  const first = options()[0];
-  expect(first.textContent).toContain("Counter::bump");
+  expect(options()[0].textContent).toContain("Counter::bump");
   key("ArrowDown");
   key("Enter");
   await settle(50);
-  stop();
   expect(select).toHaveBeenCalledTimes(1);
-  const hitId = select.mock.calls[0][0];
-  expect(asked).toHaveLength(1);
-  expect(asked[0]).toMatchObject({ selection: hitId, file: "0000000000000002", name: "lib.rs", path: "src/lib.rs" });
-  expect(asked[0].line).toBeGreaterThan(1);
-  // A topic or name row asks for no code.
-  const again: CodeRequest[] = [];
-  const stop2 = onCodeRequest((r) => again.push(r));
+  expect(show).toHaveBeenCalledTimes(1);
+  const [file, line] = show.mock.calls[0];
+  expect(file).toBe("0000000000000002");
+  expect(line).toBeGreaterThan(1);
+  // A name row asks for no code.
   fireEvent.focus(field());
   await type("lib", 50);
   key("Enter");
   await settle(50);
-  stop2();
-  expect(again).toHaveLength(0);
+  expect(show).toHaveBeenCalledTimes(1);
 });
 
 test("rows have screen-reader names with separators, and a text hit's line (#521 item 7)", async () => {

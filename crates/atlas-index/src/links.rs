@@ -865,7 +865,7 @@ fn run(
                     }
                     let loaded = reader.load(ctx, f).map(|(fp, hit)| {
                         let symbols = symbols_from_parse(f.lang, &fp, &mut stored);
-                        (symbols, kept_for_prepare(fp.refs), hit)
+                        (symbols, kept_for_prepare(fp.refs, f.lang), hit)
                     });
                     match loaded {
                         Some((None, _, hit)) => (
@@ -1152,15 +1152,24 @@ pub(crate) fn delete_scip_meta(store: &Store) -> Result<()> {
 /// every `Field` type binding (field types for calls on values), every
 /// `Return` and `ReturnTry` binding (return types for chained calls) and
 /// every binding with no scope (Python module-level names, story #405),
-/// which language resolvers read for all files in `prepare`. Calls, type
+/// which language resolvers read for all files in `prepare`, and every
+/// `self` parameter (whether a Rust method takes `self`, bug #537), which
+/// the unique-name step reads of the target's file. Calls, type
 /// uses and the other bindings are read again per batch.
-pub(crate) fn kept_for_prepare(mut refs: FileRefs) -> FileRefs {
+pub(crate) fn kept_for_prepare(mut refs: FileRefs, lang: atlas_core::Lang) -> FileRefs {
     refs.refs.retain(|r| prepare_reads_ref(r.kind));
     refs.refs.shrink_to_fit();
-    refs.bindings.retain(prepare_binding);
+    // Only Rust reads a method's `self` parameter (bug #537).
+    refs.bindings
+        .retain(|b| prepare_binding(b) && (lang == atlas_core::Lang::Rust || !is_self_param(b)));
     refs.bindings.shrink_to_fit();
     refs.mentions = Vec::new();
     refs
+}
+
+/// Whether `b` is a method's `self` parameter.
+fn is_self_param(b: &atlas_core::TypeBinding) -> bool {
+    b.kind == atlas_core::BindingKind::Param && b.name == "self" && b.scope.is_some()
 }
 
 /// Whether the resolvers read binding `b` for every file in `prepare` (see
@@ -1173,6 +1182,10 @@ pub(crate) fn prepare_binding(b: &atlas_core::TypeBinding) -> bool {
         // Field types, and return types for chained calls (stories #305,
         // bug #386), are read for every file.
         K::Field | K::Return | K::ReturnTry => true,
+        // A `self` parameter: whether a Rust method takes `self`, which
+        // decides whether a method call can reach it (bug #537). Kept for
+        // Rust files only ([`kept_for_prepare`]).
+        K::Param if is_self_param(b) => true,
         // Module-level names are read for every file; inside a function
         // they matter to that file's own references only.
         K::Param | K::Local | K::Constructed => b.scope.is_none(),
@@ -1262,7 +1275,7 @@ mod tests {
                 kind,
             });
         }
-        let kept: Vec<BindingKind> = kept_for_prepare(refs)
+        let kept: Vec<BindingKind> = kept_for_prepare(refs, Lang::Rust)
             .bindings
             .iter()
             .map(|b| b.kind)
@@ -1286,7 +1299,25 @@ mod tests {
             line: 3,
             kind: BindingKind::Constructed,
         });
-        assert_eq!(kept_for_prepare(refs).bindings.len(), 1);
+        assert_eq!(kept_for_prepare(refs, Lang::Rust).bindings.len(), 1);
+        // A Rust method's `self` parameter is kept (bug #537); another
+        // parameter in a function is not.
+        let mut refs = FileRefs::default();
+        for name in ["self", "other"] {
+            refs.bindings.push(TypeBinding {
+                scope: Some(2),
+                name: name.into(),
+                type_name: "Foo".into(),
+                type_qualifier: String::new(),
+                line: 4,
+                kind: BindingKind::Param,
+            });
+        }
+        let kept = kept_for_prepare(refs.clone(), Lang::Rust);
+        assert_eq!(kept.bindings.len(), 1);
+        assert_eq!(kept.bindings[0].name, "self");
+        // Only for Rust files.
+        assert!(kept_for_prepare(refs, Lang::Python).bindings.is_empty());
     }
 
     fn row(id: u64, parent: Option<u64>, subkind: u16, name: &str, line: u32) -> NodeRow {

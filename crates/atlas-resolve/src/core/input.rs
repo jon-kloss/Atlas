@@ -61,9 +61,10 @@ pub struct UnitIn<'a> {
 ///
 /// A language resolver's `prepare` reads, from every file: the imports,
 /// the `Inherit` references and the `Field` type bindings (supertypes and
-/// field types for calls on values, [`crate::core::receiver`]). A caller
-/// that builds the `Repo` with less than each file's full
-/// [`FileRefs`] must keep those three. The order of the
+/// field types for calls on values, [`crate::core::receiver`]). The
+/// unique-name step reads a target Rust method's `self` parameter binding
+/// (whether a method call can reach it). A caller that builds the `Repo`
+/// with less than each file's full [`FileRefs`] must keep those four. The order of the
 /// input does not matter: [`Repo::new`] sorts.
 #[derive(Debug)]
 pub struct Repo<'a> {
