@@ -433,3 +433,48 @@ test("an index error keeps the last good Shape (#487)", async () => {
   expect(screen.getByTestId("repo-overview")).toBeTruthy();
   expect(screen.queryByTestId("inspector-empty")).toBeNull();
 });
+
+test("a code request opens the code at its line once per seq, and an unrelated change does not open it again (#528)", async () => {
+  const api = await open();
+  await select(api, id(1));
+  await screen.findByText("Counter");
+  // Before any request the Overview shows.
+  expect(screen.queryByRole("tab", { name: "Code", selected: true })).toBeNull();
+  const ask = async (line: number) => {
+    await act(async () => {
+      await api.showCode(id(1), line);
+      await new Promise((r) => setTimeout(r, 30));
+    });
+  };
+  await ask(4);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Code", selected: true })).toBeTruthy());
+  // Leave the Code tab; an unrelated session change must not bring it back.
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  await act(async () => {
+    await api.setLens("size");
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  expect(screen.queryByRole("tab", { name: "Code", selected: true })).toBeNull();
+  // The same line asked again has a new seq and opens again.
+  await ask(4);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Code", selected: true })).toBeTruthy());
+  expect(atlasStore.getState().mirror?.codeRequest?.seq).toBe(2);
+});
+
+test("a request made before the page loaded opens nothing (#528)", async () => {
+  const api = createApi(createMockBackend("inspector"));
+  held.api = api;
+  // The request is already in the snapshot the page starts from.
+  await api.subscribe(() => {});
+  await api.select(id(1));
+  await api.showCode(id(1), 2);
+  const snapshot = await api.subscribe(() => {});
+  expect(snapshot.codeRequest?.seq).toBe(1);
+  atlasStore.setState({ mirror: snapshot, connection: "live" });
+  render(<Inspector />);
+  await screen.findByText("Counter");
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  expect(screen.queryByRole("tab", { name: "Code", selected: true })).toBeNull();
+});

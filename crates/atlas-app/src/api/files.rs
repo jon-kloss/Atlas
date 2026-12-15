@@ -21,6 +21,19 @@ use tauri::{AppHandle, Manager, Runtime};
 use super::{EventHub, node_paths, request_bytes};
 use crate::files::{Files, file_frame, file_meta, parse_expected};
 
+#[cfg(test)]
+mod line_tests {
+    use super::check_line;
+
+    #[test]
+    fn lines_past_the_end_are_refused() {
+        assert!(check_line(10, 10).is_ok());
+        assert!(check_line(10, 11).is_err());
+        assert!(check_line(0, 1).is_ok(), "an empty file has a line 1");
+        assert!(check_line(0, 2).is_err());
+    }
+}
+
 fn internal(e: impl std::fmt::Display) -> ApiError {
     ApiError::new(ErrorCode::Internal, e.to_string())
 }
@@ -127,6 +140,46 @@ pub async fn stat_file<R: Runtime>(app: AppHandle<R>, node: NodeId) -> Result<Fi
         Ok(file_meta(id, &r.entry.name, &read))
     })
     .await
+}
+
+/// Asks every webview's inspector to open the code panel on the file `node`
+/// names at `line` (#528). A file's line is checked against the file on
+/// disk here, on the blocking pool: past its end is `notFound`. Everything
+/// else (an unknown node, line 0, no repository) the session answers.
+#[tauri::command]
+pub async fn show_code<R: Runtime>(
+    app: AppHandle<R>,
+    node: NodeId,
+    line: u32,
+) -> Result<(), ApiError> {
+    let id = node.parse()?;
+    let paths = node_paths(&app)?;
+    let b = super::backend(&app)?;
+    blocking(move || {
+        if line > 0 && paths.file(id).is_some() {
+            let (_, read) = {
+                let r = crate::files::resolve::resolve(paths.as_ref(), id)?;
+                let read = crate::files::read_resolved(&r)?;
+                (r, read)
+            };
+            check_line(read.facts.lines, line)?;
+        }
+        atlas_api::Backend::show_code(&b, node, line)
+    })
+    .await
+}
+
+/// `line` (from 1) must be inside a file of `lines` lines; an empty file
+/// still has line 1.
+fn check_line(lines: u32, line: u32) -> Result<(), ApiError> {
+    if line <= lines.max(1) {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            ErrorCode::NotFound,
+            "the line is past the end of the file",
+        ))
+    }
 }
 
 /// Stops watching the file `node` names for changes on disk. Closing a

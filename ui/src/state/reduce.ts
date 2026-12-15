@@ -75,6 +75,8 @@ export function applyChange(s: Snapshot, e: ApiEvent): Snapshot {
       return { ...s, unsaved: e.unsaved };
     case "closeRequested":
       return { ...s, closeRequest: e.closeRequest };
+    case "codeRequested":
+      return { ...s, codeRequest: e.codeRequest ?? null };
     case "highlightChanged":
       return { ...s, highlight: e.highlight ?? null };
     default:
@@ -129,4 +131,5 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   drop: { hover: false, notice: null, noticeCount: 0 },
   unsaved: [],
   closeRequest: 0,
+  codeRequest: null,
 };
