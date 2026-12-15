@@ -208,7 +208,7 @@ export function createMockLinks(nodes: () => NodeRef[], hasRepo: () => boolean, 
       }
       // As Rust: a step carries the strongest accepted edge from the step before, the first row the weakest link.
       const link = (x: number, y: number): Confidence =>
-        edges.filter((e) => e.src === x && e.dst === y && accepts(e, includePossible)).map((e) => e.confidence).sort((p, q) => RANK.indexOf(q) - RANK.indexOf(p))[0]!;
+        edges.filter((e) => e.src === x && e.dst === y && accepts(e, includePossible)).map((e) => e.confidence).sort((p, q) => RANK.indexOf(q) - RANK.indexOf(p))[0] ?? "possible";
       const links0 = (path ?? []).slice(1).map((i, k) => link(path![k]!, i));
       const weakest = [...links0].sort((p, q) => RANK.indexOf(p) - RANK.indexOf(q))[0] ?? null;
       const rows = (path ?? []).map((i, step) => ({ ...row(f[i]), count: step, confidence: step === 0 ? weakest : links0[step - 1]! }));

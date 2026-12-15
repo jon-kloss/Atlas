@@ -669,7 +669,8 @@ fn paths(
     }
     let mut rows = Vec::new();
     for (i, p) in found.iter().enumerate() {
-        // The path runs along `a -> b` in `found`, whichever way it was asked.
+        // `found` runs in the direction that was found (it is reversed when
+        // the answer is `toFrom`), so each step is an edge in `g.out`.
         let links: Vec<Confidence> = p
             .windows(2)
             .map(|w| step_confidence(g, &f, w[0], w[1]))
@@ -702,7 +703,9 @@ fn paths(
 }
 
 /// The confidence of the step from `a` to `b`: the strongest edge between
-/// them that `f` accepts (edges of several kinds make one step).
+/// them that `f` accepts (edges of several kinds make one step). The path
+/// search walks `g.out` with the same filter, so an edge always exists; the
+/// `Possible` fallback is unreachable.
 fn step_confidence(g: &Graph, f: &EdgeFilter, a: Ix, b: Ix) -> Confidence {
     g.out
         .row(a)
