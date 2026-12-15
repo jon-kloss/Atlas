@@ -97,14 +97,7 @@ export function buildItems(rows: readonly LinkRow[], includePossible: boolean): 
       return m;
     }, new Map<string, LinkRow>()).values()].sort((a, b) => b.count - a.count || byPath(a, b));
     items.push({ type: "together", key: "together", files: rows.length });
-    items.push({
-      type: "group",
-      key: "together/changesWith",
-      direction: null,
-      kind: "changesWith",
-      files: rows.length,
-      references: rows.reduce((n, r) => n + r.count, 0),
-    });
+    // The "Changes together with" heading is the group header; it is shown once (#533).
     for (const row of rows) items.push({ type: "row", key: `together/${row.id}/${row.confidence}/${items.length}`, direction: null, row });
     shown += rows.length;
   }

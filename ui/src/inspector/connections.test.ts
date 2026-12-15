@@ -87,13 +87,12 @@ test("changes together stands apart from the directions, one row per file (#506)
   ];
   const { items, shown } = buildItems(rows, false);
   assert.equal(shown, 2);
-  assert.deepEqual(items.map((i) => i.type), ["direction", "group", "row", "together", "group", "row"]);
+  assert.deepEqual(items.map((i) => i.type), ["direction", "group", "row", "together", "row"]);
   const t = items[3];
   assert.ok(t.type === "together");
   assert.equal(t.files, 1);
-  const g = items[4];
-  assert.ok(g.type === "group" && g.direction === null);
-  assert.equal(g.references, 4);
+  // The heading is shown once: there is no second group header under it (#533).
+  assert.ok(!items.some((i) => i.type === "group" && i.kind === "changesWith"));
   assert.ok(!items.some((i) => i.type === "direction" && i.direction === "in"));
 });
 

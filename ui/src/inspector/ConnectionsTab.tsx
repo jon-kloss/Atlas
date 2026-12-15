@@ -172,20 +172,22 @@ export function ConnectionsTab({ selection, onOpenCode }: Props) {
       }}
     >
       <div className="connections-bar">
-        <label className="connections-toggle">
-          <input
-            type="checkbox"
-            checked={possible}
-            onChange={(e) => {
-              setPossible(e.currentTarget.checked);
-              setScrollTop(0);
-              if (list.current) list.current.scrollTop = 0;
-            }}
-            data-testid="connections-possible"
-          />
-          {t.showPossible}
-        </label>
-        {!possible && built.hiddenPossible > 0 && (
+        {!off && (
+          <label className="connections-toggle">
+            <input
+              type="checkbox"
+              checked={possible}
+              onChange={(e) => {
+                setPossible(e.currentTarget.checked);
+                setScrollTop(0);
+                if (list.current) list.current.scrollTop = 0;
+              }}
+              data-testid="connections-possible"
+            />
+            {t.showPossible}
+          </label>
+        )}
+        {!off && !possible && built.hiddenPossible > 0 && (
           <span className="quiet" data-testid="connections-hidden">
             {t.possibleHidden(formatCount(built.hiddenPossible))}
           </span>
