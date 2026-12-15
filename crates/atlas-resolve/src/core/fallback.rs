@@ -180,7 +180,9 @@ pub(crate) enum NameMatch {
 /// says the file sees it ([`Prepared::sees`]). A definition `allowed`
 /// rejects ([`super::Prepared::fallback_target`]) is never a target but
 /// still counts: with one, no other match is unique (the name alone no
-/// longer picks it), and the cap counts it.
+/// longer picks it), and the cap counts it. A definition the form of the
+/// reference cannot reach ([`super::Prepared::call_form_target`], asked of
+/// `lang`) is not counted at all.
 pub(crate) fn by_name(
     repo: &Repo,
     table: &SymbolTable,
@@ -209,7 +211,11 @@ pub(crate) fn by_name(
     let mut n = 0usize;
     for d in table.defs(&r.name) {
         let sym = repo.symbol(*d);
-        if compatible(r.kind, sym.kind) && (!member_only || sym.parent.is_some()) && visible(d) {
+        if compatible(r.kind, sym.kind)
+            && (!member_only || sym.parent.is_some())
+            && visible(d)
+            && lang.is_none_or(|p| p.call_form_target(repo.file(file), r, *d))
+        {
             n += 1;
             if n > CANDIDATE_CAP {
                 // Past the cap the exact number does not matter.

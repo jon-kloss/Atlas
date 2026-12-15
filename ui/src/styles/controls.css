@@ -96,3 +96,10 @@ input[type="radio"]:not(.tool-pick-option input):not(.depth-option input):disabl
   background-clip: padding-box;
   border-radius: var(--radius-sm);
 }
+
+/* The find panel's checkboxes sit in a label with the text right after
+   them; the editor's own styles drop the margin above, so the focus ring
+   (2 px offset, 2 px wide) touched the first letter (#539). */
+.cm-editor .cm-panel.cm-search label input[type="checkbox"] {
+  margin: 0 var(--space-4) 0 var(--space-1);
+}
