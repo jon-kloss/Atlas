@@ -71,3 +71,9 @@ test("no repository, and an unknown node", async () => {
   await assert.rejects(b.getConnections("00000000000000ff"), code("notFound"));
   await assert.rejects(b.getBlastRadius("00000000000000ff", 1, false), code("notFound"));
 });
+
+test("the structure note about later connections goes once connections exist (#489)", async () => {
+  const { mockLenses, SMALL_UNITS } = await import("./fixture.ts");
+  assert.match(mockLenses(SMALL_UNITS, false)[0].note ?? "", /arrive later/);
+  assert.equal(mockLenses(SMALL_UNITS, true)[0].note, null);
+});

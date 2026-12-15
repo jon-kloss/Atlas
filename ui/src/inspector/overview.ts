@@ -137,12 +137,40 @@ export function sharePercent(lines: string, total: string): string {
   return pct === 0n ? "<1%" : `${pct}%`;
 }
 
+/**
+ * The shares of `languages` as percentages that add up to 100 (largest
+ * remainder), so the table never reads 99%. Counts are BigInt text; a share
+ * below one in a hundred that gets no extra point stays `<1%`. When the rows
+ * do not add up to the total, or a count is not a number, each share is
+ * floored on its own (`sharePercent`).
+ */
+export function sharePercents(lines: readonly string[], total: string): string[] {
+  const plain = lines.map((l) => sharePercent(l, total));
+  if (!/^\d+$/.test(total) || lines.some((l) => !/^\d+$/.test(l))) return plain;
+  const t = BigInt(total);
+  const ls = lines.map((l) => BigInt(l));
+  if (t === 0n || ls.reduce((a, b) => a + b, 0n) !== t) return plain;
+  const floors = ls.map((l) => (l * 100n) / t);
+  let left = 100 - floors.reduce((a, b) => a + Number(b), 0);
+  const order = ls
+    .map((l, i) => ({ i, rem: (l * 100n) % t }))
+    .filter((r) => r.rem > 0n)
+    .sort((a, b) => (a.rem === b.rem ? a.i - b.i : a.rem > b.rem ? -1 : 1));
+  for (const r of order) {
+    if (left <= 0) break;
+    floors[r.i] += 1n;
+    left -= 1;
+  }
+  return floors.map((p, i) => (ls[i] === 0n ? "0%" : p === 0n ? "<1%" : `${p}%`));
+}
+
 /** Languages with their shares in text, most lines first, as Rust sends them. */
 export function languageRows(languages: readonly LanguageShare[], totalLines: string) {
-  return languages.map((l) => ({
+  const shares = sharePercents(languages.map((l) => l.lines), totalLines);
+  return languages.map((l, i) => ({
     name: l.name,
     files: formatCount(l.files),
     lines: formatCountText(l.lines),
-    share: sharePercent(l.lines, totalLines),
+    share: shares[i],
   }));
 }

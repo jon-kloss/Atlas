@@ -65,14 +65,16 @@ export const MANY_UNITS: MockUnits = {
  * The lens descriptions as Rust words them (crates/atlas-app/src/repo/lenses.rs),
  * with values only when `units` is given.
  */
-export function mockLenses(units: MockUnits | null): LensInfo[] {
+export function mockLenses(units: MockUnits | null, linked = false): LensInfo[] {
   return [
     {
       id: "structure",
       name: "Structure",
       colourMeans: "Colour shows which unit a file belongs to.",
       heightMeans: "Height shows how many files depend on a file.",
-      note: "Height needs connections between files, which arrive later: every tower is one unit tall for now.",
+      note: linked
+        ? null
+        : "Height needs connections between files, which arrive later: every tower is one unit tall for now.",
       scale: units
         ? { kind: "categorical", entries: units.names.map((name) => ({ name })), more: 0 }
         : { kind: "none" },
@@ -218,7 +220,7 @@ export const scenarios: Record<string, Scenario> = {
       ...EMPTY_SNAPSHOT,
       seq: 5,
       repo: repo("big"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 100 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 30 },
     },
     script: [],
     // Thirty files or more: the project opens at the Systems level.
@@ -233,7 +235,7 @@ export const scenarios: Record<string, Scenario> = {
       seq: 2,
       location: { level: "files" },
       repo: repo("small"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 3 },
       links: { phase: "updating", measuresCurrent: false, generation: 3, nodes: [], more: false },
     },
     script: [],
@@ -304,7 +306,7 @@ export const scenarios: Record<string, Scenario> = {
       seq: 2,
       location: { level: "files" },
       repo: repo("small"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 120, parseProblems: 5 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 3, parseProblems: 5 },
     },
     script: [],
     nodes: SMALL_NODES,
@@ -317,7 +319,7 @@ export const scenarios: Record<string, Scenario> = {
       seq: 2,
       location: { level: "files" },
       repo: repo("big"),
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 80_000, parseProblems: 50_000 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 3, parseProblems: 50_000 },
     },
     script: [],
     nodes: SMALL_NODES,
@@ -414,7 +416,7 @@ export const scenarios: Record<string, Scenario> = {
       ...EMPTY_SNAPSHOT,
       seq: 5,
       repo: { name: "many", branch: "main", rootLabel: "~/src/many", levels: SMALL_LEVELS, git: "full" },
-      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 100 },
+      index: { ...EMPTY_SNAPSHOT.index, phase: "ready", done: 30 },
     },
     script: [],
     nodes: SMALL_NODES,

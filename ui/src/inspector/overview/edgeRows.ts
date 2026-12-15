@@ -21,10 +21,28 @@ const WANTS: Record<EdgeSection, (r: LinkRow) => boolean> = {
   in: (r) => r.direction === "in" && r.edgeKind != null && DEPENDENCY.includes(r.edgeKind),
 };
 
+/**
+ * One row per other node: a file that is both imported and called, or linked
+ * at two confidences, would otherwise be listed twice (#489). The row keeps
+ * the strongest confidence and adds the reference counts.
+ */
+function onePerNode(rows: readonly LinkRow[]): LinkRow[] {
+  const by = new Map<string, LinkRow>();
+  for (const r of rows) {
+    const seen = by.get(r.id);
+    if (seen === undefined) {
+      by.set(r.id, r);
+      continue;
+    }
+    const stronger = RANK.indexOf(r.confidence ?? "possible") > RANK.indexOf(seen.confidence ?? "possible");
+    by.set(r.id, { ...(stronger ? r : seen), count: seen.count + r.count });
+  }
+  return [...by.values()];
+}
+
 /** The rows of `section`, the surest and most referenced first, then by path. */
 export function sectionRows(rows: readonly LinkRow[], section: EdgeSection): LinkRow[] {
-  return rows
-    .filter(WANTS[section])
+  return onePerNode(rows.filter(WANTS[section]))
     .sort(
       (a, b) =>
         RANK.indexOf(b.confidence ?? "possible") - RANK.indexOf(a.confidence ?? "possible") ||

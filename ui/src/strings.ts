@@ -407,7 +407,8 @@ export const tools = {
   staticAnalysis: "Found by static analysis, so some real dependants may be missing.",
   withPossible: "Possible connections included.",
   withoutPossible: "Possible connections left out.",
-  onMap: "On the map, direct dependants are brightest and each deeper layer is dimmer.",
+  onMap:
+    "On the map, the selection is lit too, so the legend counts one file more. Direct dependants are brightest and each deeper layer is dimmer.",
   perDepth: "By depth",
   depthRow: (d: number): string => (d === 1 ? "Direct" : `Depth ${d}`),
   perDistrict: "By district",

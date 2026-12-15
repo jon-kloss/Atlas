@@ -345,7 +345,7 @@ export function createMockBackend(
     async listLenses() {
       // Values only while a ready index is open, as in Rust.
       const ready = current().repo != null && current().index.phase === "ready";
-      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null));
+      return structuredClone(mockLenses(ready ? (scenario.lensUnits ?? SMALL_UNITS) : null, current().links.phase !== "off"));
     },
     async setMode(mode) {
       await change("mode", mode, { type: "modeChanged", mode });

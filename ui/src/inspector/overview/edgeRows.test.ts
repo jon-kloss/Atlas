@@ -23,3 +23,15 @@ test("sections pick direction and kind, surest first", () => {
   assert.deepEqual(sectionRows(rows, "callees").map((r) => r.id), []);
   assert.deepEqual(sectionRows(rows, "out").map((r) => r.id), ["a", "b"]);
 });
+
+test("a file linked twice is one row with the strongest confidence (#489)", () => {
+  const rows = [
+    row("p", { direction: "in", edgeKind: "imports", confidence: "possible", count: 1 }),
+    row("p", { direction: "in", edgeKind: "calls", confidence: "resolved", count: 2 }),
+    row("q", { direction: "in", edgeKind: "imports", confidence: "likely", count: 1 }),
+  ];
+  const used = sectionRows(rows, "usedBy");
+  assert.deepEqual(used.map((r) => r.id), ["p", "q"]);
+  assert.equal(used[0].confidence, "resolved");
+  assert.equal(used[0].count, 3);
+});
