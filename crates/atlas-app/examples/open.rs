@@ -9,6 +9,9 @@
 //! `--links` (#422) opens with the live index, as the app does, waits after
 //! Ready until the connections are found and measured, and prints
 //! `atlas links: links_ms= measured_ms= edges=` (ms from the open).
+//! `--report <file> --host-label <label>` (#476) also writes the M2 gate's
+//! `open` report: the first open as cold and the last as warm, each only when
+//! the session said so. Needs `--times 2` or more for a warm figure.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,7 +24,7 @@ use atlas_app::repo::{OpenRepo, RepoOptions, RepoUpdate, SHUTDOWN_LIMIT, validat
 /// How long an Off may stand before the live index has started.
 const OFF_GRACE: Duration = Duration::from_secs(120);
 
-const USAGE: &str = "usage: open <folder> [--cache <dir>] [--times N] [--links]";
+const USAGE: &str = "usage: open <folder> [--cache <dir>] [--times N] [--links] [--report <file> --host-label <label>]";
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
@@ -29,6 +32,8 @@ fn main() {
     let mut cache = None;
     let mut times = 2u32;
     let mut links = false;
+    let mut report = None;
+    let mut label = None;
     while let Some(a) = args.next() {
         match a.to_str() {
             Some("--cache") => {
@@ -45,12 +50,33 @@ fn main() {
                     .unwrap_or_else(|| fail("--times needs a whole number"));
             }
             Some("--links") => links = true,
+            Some("--report") => {
+                report = Some(
+                    args.next()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| fail("--report needs a file")),
+                );
+            }
+            Some("--host-label") => {
+                label = Some(
+                    args.next()
+                        .and_then(|v| v.to_str().map(str::to_owned))
+                        .unwrap_or_else(|| fail("--host-label needs a label")),
+                );
+            }
             Some(s) if s.starts_with('-') => fail(&format!("unknown argument {s}")),
             _ if folder.is_none() => folder = Some(PathBuf::from(a)),
             _ => fail("one folder at a time"),
         }
     }
     let folder = folder.unwrap_or_else(|| fail("no folder given"));
+    if report.is_some() != label.is_some() {
+        fail("--report and --host-label go together");
+    }
+    let mut input = atlas_bench::suites::app_timing::OpenInput {
+        links,
+        ..Default::default()
+    };
     let root = validate_root(&folder).unwrap_or_else(|e| fail(&e.message));
     let cache_root = match cache {
         Some(c) => c,
@@ -75,6 +101,7 @@ fn main() {
         });
         let started = Instant::now();
         let mut done = false;
+        let mut timing = None;
         let (mut linked, mut measured, mut edges) = (None, None, 0);
         // The driver publishes an initial Off before the live index starts;
         // Off is a failure only after a later phase was seen, or when no
@@ -104,7 +131,10 @@ fn main() {
                     fail(&format!("index error: {e}"));
                 }
                 // The timing line is printed by the session itself.
-                RepoUpdate::Ready { .. } => done = true,
+                RepoUpdate::Ready { timing: t, .. } => {
+                    done = true;
+                    timing = Some(t);
+                }
                 _ => {}
             });
             if started.elapsed() > Duration::from_secs(3600) {
@@ -112,7 +142,29 @@ fn main() {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
+        if let Some(t) = timing {
+            use atlas_app::repo::OpenMode;
+            let times = atlas_bench::suites::app_timing::OpenTimes {
+                first_plots_ms: t.first_plots_ms,
+                ready_ms: t.ready_ms,
+                parsed: t.files_parsed,
+            };
+            input.files = t.files;
+            match t.mode {
+                OpenMode::Cold => {
+                    input.cold.get_or_insert(times);
+                    input.warm = None;
+                }
+                OpenMode::Warm => input.warm = Some(times),
+            }
+        }
         if let Some(m) = measured {
+            // The first open's figures (the cold one when the cache was empty).
+            if input.measured_ms.is_none() {
+                input.links_ms = linked.or(Some(m));
+                input.measured_ms = Some(m);
+                input.edges = Some(edges);
+            }
             println!(
                 "atlas links: links_ms={:.0} measured_ms={m:.0} edges={edges}",
                 linked.unwrap_or(m)
@@ -129,10 +181,27 @@ fn main() {
                 .map(str::to_owned)
         })
     {
-        println!(
-            "open: peak resident {}",
-            peak.trim_start_matches("VmHWM:").trim()
-        );
+        let peak = peak.trim_start_matches("VmHWM:").trim();
+        println!("open: peak resident {peak}");
+        input.peak_rss_mb = peak
+            .trim_end_matches("kB")
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|kb| kb / 1024.0);
+    }
+    if let (Some(file), Some(label)) = (report, label) {
+        input.repo_name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let ctx = atlas_bench::Context::new(&label).unwrap_or_else(|e| fail(&e.to_string()));
+        let json = atlas_bench::suites::app_timing::open_report(&ctx, &input)
+            .and_then(|r| r.to_json())
+            .unwrap_or_else(|e| fail(&e.to_string()));
+        std::fs::write(&file, json)
+            .unwrap_or_else(|e| fail(&format!("cannot write the report: {e}")));
+        println!("open: report written ({label})");
     }
 }
 

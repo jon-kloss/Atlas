@@ -173,7 +173,7 @@ export function createMockBackend(
   );
 
   return {
-    ...createMockLinks(() => scenario.nodes, () => current().repo != null),
+    ...createMockLinks(() => scenario.nodes, () => current().repo != null, () => scenario.manyImports === true),
     ...createMockBriefing(() => scenario.briefing, scenario.firstOpen, () => current().repo != null),
     async getMinimap() {
       requireRepo();
