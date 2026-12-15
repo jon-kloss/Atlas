@@ -161,3 +161,28 @@
 .tool-note + .tool-note {
   margin-top: var(--space-2);
 }
+
+.export {
+  margin: var(--space-4) 0;
+}
+
+.export-buttons {
+  display: flex;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.export-button {
+  padding: var(--space-2) var(--space-4);
+  cursor: pointer;
+}
+
+.export-button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.export-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

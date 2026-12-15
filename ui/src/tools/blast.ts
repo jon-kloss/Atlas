@@ -2,7 +2,7 @@
 // with a strength tier each, and the rows to list. Pure functions, so the
 // Node test runner can load them (type stripping only: no enums).
 
-import type { NodeId, NodeRef } from "../api/bindings.ts";
+import type { ExportTable, NodeId, NodeRef } from "../api/bindings.ts";
 import type { LinkRow, LinksFrame } from "../api/frame.ts";
 
 /** The depth the tool starts at (SDD 6.5). */
@@ -55,4 +55,19 @@ export function rowsByDepth(rows: readonly LinkRow[], max = MAX_LISTED): { depth
 export function blastSummary(frame: LinksFrame) {
   const s = frame.meta.summary;
   return s.query === "blastRadius" ? s : null;
+}
+
+/**
+ * The answer as an export table (#475): one row per file, nearest layer
+ * first, with its layer, name and repository-relative path. Only the rows
+ * the frame holds; `meta.total` may be larger.
+ */
+export function blastTable(rows: readonly LinkRow[]): ExportTable {
+  return {
+    name: "blast-radius",
+    columns: ["depth", "name", "path"],
+    rows: [...rows]
+      .sort((a, b) => a.depth - b.depth || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+      .map((r) => [r.depth, r.name, r.path]),
+  };
 }

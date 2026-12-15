@@ -1,0 +1,64 @@
+// Export a list as CSV or JSON (#475, SDD 15.3). Two buttons and a status
+// line. `table` is read when a button is pressed, so the file holds the list
+// as it is then; the save dialog belongs to Rust, which answers `null` when
+// the user cancels (nothing is said then). A later list needs one line:
+// `<ExportButton table={() => theTable} />`.
+
+import { useEffect, useRef, useState } from "react";
+import { api } from "../api/client";
+import { ApiFailure } from "../api/backend";
+import type { ExportFormat, ExportTable } from "../api/bindings";
+import * as text from "../strings";
+
+const number = new Intl.NumberFormat("en-US");
+
+type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved"; message: string } | { kind: "error"; message: string };
+
+/** `note`: a line under the buttons, such as that the list was cut. Key the button on what the list is about, so a new list starts with no status. */
+export function ExportButton({ table, note }: { table: () => ExportTable; note?: string | null }) {
+  const [status, setStatus] = useState<Status>({ kind: "idle" });
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const run = (format: ExportFormat) => {
+    setStatus({ kind: "saving" });
+    api.exportList(table(), format).then(
+      (outcome) => {
+        if (!alive.current) return;
+        setStatus(
+          outcome
+            ? { kind: "saved", message: text.exporting.saved(number.format(outcome.rows), outcome.rows, outcome.path) }
+            : { kind: "idle" },
+        );
+      },
+      (e: unknown) => {
+        if (!alive.current) return;
+        setStatus({ kind: "error", message: e instanceof ApiFailure ? e.error.message : text.exporting.failed });
+      },
+    );
+  };
+
+  const busy = status.kind === "saving";
+  return (
+    <div className="export" role="group" aria-label={text.exporting.group}>
+      <div className="export-buttons">
+        <button type="button" className="export-button" disabled={busy} onClick={() => run("csv")}>
+          {text.exporting.csv}
+        </button>
+        <button type="button" className="export-button" disabled={busy} onClick={() => run("json")}>
+          {text.exporting.json}
+        </button>
+      </div>
+      <p className="quiet tool-note">{text.exporting.note}</p>
+      {note ? <p className="quiet tool-note" data-testid="export-partial">{note}</p> : null}
+      <p className="quiet tool-note" aria-live="polite" role={status.kind === "error" ? "alert" : undefined} data-testid="export-status">
+        {status.kind === "saving" ? text.exporting.saving : status.kind === "saved" || status.kind === "error" ? status.message : ""}
+      </p>
+    </div>
+  );
+}
