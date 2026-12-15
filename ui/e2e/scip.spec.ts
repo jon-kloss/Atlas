@@ -1,5 +1,5 @@
 // A SCIP index for the open repository (#457), as the page sees it: the
-// status area says how many documents were used and how many were stale,
+// status area says how many documents were used and how many were skipped and why,
 // or why the index was refused, and forgetting it removes the line.
 import { expect, test } from "./fixtures";
 import type { Page } from "@playwright/test";
@@ -97,9 +97,14 @@ for (const size of [
   }
 }
 
-test("the SCIP line is a tab stop after the other status controls", async ({ page, open }) => {
+test("the SCIP line is a tab stop, after the status controls before it", async ({ page, open }) => {
   await open("scip");
-  await page.getByTestId("status-scip").focus();
+  const scip = page.getByTestId("status-scip");
+  // Shift+Tab from the SCIP line leaves it; Tab brings the focus back.
+  await scip.focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(scip).not.toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("group", { name: "SCIP index status" })).toBeFocused();
 });
 
