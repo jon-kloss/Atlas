@@ -13,7 +13,11 @@
 //!   (17.3) beside a building with a parse problem or structure only.
 //!   Symbols: the floors of the few buildings nearest the screen centre.
 //!   Code: the signature and line number of each floor of the building
-//!   nearest the centre. Landmarks need reach (M2) and are not labelled.
+//!   nearest the centre. The ten landmarks (SDD 10) are labelled at every
+//!   level, and a hub (SDD 6.3) carries a short "hub" mark at every level:
+//!   both come from [`SceneData::spots`], so they show whatever the level
+//!   draws, and they sort ahead of module and file names inside the same
+//!   [`MAX_LABELS`].
 //! - **Priority**: the selected, then the hovered node; then labels shown
 //!   last frame; then by class, on-screen size (plates and buildings),
 //!   distance to the screen centre, and the key. Floors have no size: the
@@ -90,10 +94,14 @@ pub enum LabelKind {
     Signature = 6,
     /// A floor's first line number (Code level).
     LineNumber = 7,
+    /// A landmark's file name, at every zoom level (SDD 10).
+    Landmark = 8,
+    /// The short mark on a hub (SDD 6.3).
+    Hub = 9,
 }
 
 impl LabelKind {
-    pub const ALL: [LabelKind; 8] = [
+    pub const ALL: [LabelKind; 10] = [
         LabelKind::Region,
         LabelKind::District,
         LabelKind::Module,
@@ -102,6 +110,8 @@ impl LabelKind {
         LabelKind::Symbol,
         LabelKind::Signature,
         LabelKind::LineNumber,
+        LabelKind::Landmark,
+        LabelKind::Hub,
     ];
 
     /// The class of the SDD 4.2 Labels column this kind belongs to. Region
@@ -117,7 +127,8 @@ impl LabelKind {
             LabelKind::File => Some(LabelClass::FileNames),
             LabelKind::Symbol => Some(LabelClass::SymbolNames),
             LabelKind::LineNumber => Some(LabelClass::LineNumbers),
-            LabelKind::Signature | LabelKind::Badge => None,
+            LabelKind::Landmark => Some(LabelClass::Landmarks),
+            LabelKind::Signature | LabelKind::Badge | LabelKind::Hub => None,
         }
     }
 
@@ -131,6 +142,9 @@ impl LabelKind {
         match self {
             LabelKind::Signature => content.signatures,
             LabelKind::Region | LabelKind::District => level as u8 <= ZoomLevel::Modules as u8,
+            // SDD 10 and 6.3: landmarks and hubs at every level, though the
+            // level table of 4.2 lists landmarks at Systems only.
+            LabelKind::Landmark | LabelKind::Hub => true,
             LabelKind::Badge => match BADGE_LEVELS {
                 Some(from) => level as u8 >= from as u8,
                 None => false,
@@ -158,7 +172,8 @@ impl LabelKind {
             LabelKind::District => 20.0,
             LabelKind::Module => 16.0,
             LabelKind::File => 14.0,
-            LabelKind::Badge | LabelKind::LineNumber => 12.0,
+            LabelKind::Badge | LabelKind::LineNumber | LabelKind::Hub => 12.0,
+            LabelKind::Landmark => 15.0,
             LabelKind::Symbol | LabelKind::Signature => 13.0,
         }
     }
@@ -172,6 +187,8 @@ impl LabelKind {
             LabelKind::Signature => [0xC8, 0xD2, 0xE0, 0xFF],
             LabelKind::LineNumber => [0x9A, 0xA3, 0xB2, 0xFF],
             LabelKind::Badge => [0xF0, 0xE4, 0x42, 0xFF],
+            LabelKind::Landmark => [0xFF, 0xD1, 0x66, 0xFF],
+            LabelKind::Hub => [0xFF, 0x9F, 0x6B, 0xFF],
         }
     }
 
@@ -182,8 +199,10 @@ impl LabelKind {
             LabelKind::Region | LabelKind::District | LabelKind::Module => {
                 &[Slot::Centre, Slot::Above, Slot::Below]
             }
-            LabelKind::File => &[Slot::Above, Slot::Right, Slot::Below, Slot::Left],
-            LabelKind::Badge | LabelKind::Symbol | LabelKind::Signature => {
+            LabelKind::File | LabelKind::Landmark => {
+                &[Slot::Above, Slot::Right, Slot::Below, Slot::Left]
+            }
+            LabelKind::Badge | LabelKind::Hub | LabelKind::Symbol | LabelKind::Signature => {
                 &[Slot::Right, Slot::Left, Slot::Above, Slot::Below]
             }
             LabelKind::LineNumber => &[Slot::Left, Slot::Right, Slot::Above, Slot::Below],
@@ -193,11 +212,15 @@ impl LabelKind {
     /// Priority group: lower goes first. A badge sorts with its file.
     const fn group(self) -> u8 {
         match self {
-            LabelKind::Region => 0,
-            LabelKind::District => 1,
-            LabelKind::Module => 2,
-            LabelKind::File | LabelKind::Badge => 3,
-            LabelKind::Symbol | LabelKind::Signature | LabelKind::LineNumber => 4,
+            // Landmarks first (SDD 10): they keep their labels at every
+            // level, and a name that collides with one finds another slot.
+            LabelKind::Landmark => 0,
+            LabelKind::Region => 1,
+            LabelKind::District => 2,
+            LabelKind::Hub => 3,
+            LabelKind::Module => 4,
+            LabelKind::File | LabelKind::Badge => 5,
+            LabelKind::Symbol | LabelKind::Signature | LabelKind::LineNumber => 6,
         }
     }
 
@@ -433,6 +456,10 @@ pub struct LabelStats {
     /// When the last running fade ends, ms; `None` when nothing fades.
     pub fading_until: Option<f64>,
 }
+
+/// The mark on a hub (SDD 6.3 gives a badge, not its look: #557 default, a
+/// short text mark in the label layer).
+pub const HUB_TEXT: &str = "hub";
 
 const NONE: u32 = u32::MAX;
 
@@ -750,6 +777,15 @@ impl Labeler {
             } else {
                 if kind == LabelKind::Badge {
                     badge_text(c.target.floor as u16, &mut self.text);
+                } else if kind == LabelKind::Hub {
+                    self.text.push_str(HUB_TEXT);
+                } else if kind == LabelKind::Landmark {
+                    // A landmark is named like its file.
+                    let t = LabelTarget {
+                        kind: LabelKind::File,
+                        ..c.target
+                    };
+                    source.text(t, &mut self.text);
                 } else {
                     source.text(c.target, &mut self.text);
                 }
@@ -981,6 +1017,37 @@ impl Labeler {
                 plate(&mut self.cands, LabelKind::Module, m, b, MODULE_PLATE_Z);
             }
         }
+        // Landmarks and hubs at every level, from where their plots are.
+        for s in scene.spots.iter() {
+            let top = [s.centre[0], s.centre[1], f64::from(s.height)];
+            let Some(sc) = screen.on_screen(top) else {
+                continue;
+            };
+            let px = f64::from(s.footprint) * frame.view.px_per_cell(frame.view.distance_to(top));
+            let id = source.id(LabelKind::File, s.file);
+            for (flag, kind) in [
+                (BuildingFlags::LANDMARK, LabelKind::Landmark),
+                (BuildingFlags::HUB, LabelKind::Hub),
+            ] {
+                if s.flags & flag.0 == 0 {
+                    continue;
+                }
+                self.cands.push(Cand {
+                    key: LabelKey { kind, id, floor: 0 },
+                    target: LabelTarget {
+                        kind,
+                        index: s.file,
+                        floor: 0,
+                    },
+                    anchor: [sc[0] as f32, sc[1] as f32],
+                    size: px as f32,
+                    dist2: dist2(sc),
+                    tier: 0,
+                    kept: NONE,
+                    shown: false,
+                });
+            }
+        }
         if level < ZoomLevel::Files {
             return;
         }
@@ -1068,6 +1135,11 @@ impl Labeler {
         if LabelKind::File.shown_at(level) {
             for b in &self.seen {
                 let id = source.id(LabelKind::File, b.file);
+                // A landmark already has its name above.
+                if b.flags & BuildingFlags::LANDMARK.0 != 0 {
+                    push_badge(&mut self.cands, b, id);
+                    continue;
+                }
                 self.cands.push(Cand {
                     key: LabelKey {
                         kind: LabelKind::File,
@@ -1265,7 +1337,7 @@ impl LabelSource for SyntheticLabels {
             LabelKind::District => write!(out, "{a}-{b}"),
             LabelKind::Module => write!(out, "{a}/{b}"),
             LabelKind::File => write!(out, "{a}_{b}_{}.rs", t.index % 1000),
-            LabelKind::Badge => Ok(()),
+            LabelKind::Badge | LabelKind::Landmark | LabelKind::Hub => Ok(()),
             LabelKind::Symbol | LabelKind::Signature => {
                 let s = mix(h ^ u64::from(t.floor));
                 let name = format!("{}_{}", word(s), word(s >> 16));
@@ -1363,11 +1435,16 @@ mod tests {
         use LabelKind as K;
         use ZoomLevel as Z;
         let shown = |z: Z| -> Vec<K> { K::ALL.into_iter().filter(|k| k.shown_at(z)).collect() };
-        assert_eq!(shown(Z::Systems), [K::Region, K::District]);
-        assert_eq!(shown(Z::Modules), [K::Region, K::District, K::Module]);
-        assert_eq!(shown(Z::Files), [K::File, K::Badge]);
-        assert_eq!(shown(Z::Symbols), [K::Badge, K::Symbol]);
-        assert_eq!(shown(Z::Code), [K::Badge, K::Signature, K::LineNumber]);
+        // Landmarks and hubs show at every level (SDD 10, 6.3).
+        let (l, h) = (K::Landmark, K::Hub);
+        assert_eq!(shown(Z::Systems), [K::Region, K::District, l, h]);
+        assert_eq!(shown(Z::Modules), [K::Region, K::District, K::Module, l, h]);
+        assert_eq!(shown(Z::Files), [K::File, K::Badge, l, h]);
+        assert_eq!(shown(Z::Symbols), [K::Badge, K::Symbol, l, h]);
+        assert_eq!(
+            shown(Z::Code),
+            [K::Badge, K::Signature, K::LineNumber, l, h]
+        );
     }
 
     #[test]
