@@ -18,6 +18,15 @@
   background: transparent;
 }
 
+/* The docked page's own <html> carries the region class (region-rail, ...),
+   which the overlay rules in layout.css would style as a panel: 6 px of
+   padding made the page 12 px taller than its window and the document
+   scrolled (#539). The element is not a panel. */
+html.layout-docked {
+  padding: 0;
+  overflow: hidden;
+}
+
 /* Top bar: one row, identity first, the hover readout taking the rest. */
 .docked-top {
   align-items: center;
