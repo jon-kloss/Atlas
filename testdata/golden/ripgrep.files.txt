@@ -1,8 +1,8 @@
 atlas-golden-files 1
 ceee1c6f 
-e669d5fd #edges
+fd76cdac #edges
 f2df9904 #meta
-6f8ad11f #sites
+395f2009 #sites
 eecd79e5 .cargo
 c7677095 .cargo/config.toml
 3a2a527c .github
@@ -96,8 +96,8 @@ dadcc3c0 crates/cli/src/escape.rs
 5c0417a7 crates/cli/src/human.rs
 9e287da6 crates/cli/src/lib.rs
 21dcc80a crates/cli/src/pattern.rs
-bd032fdc crates/cli/src/process.rs
-2b3e1856 crates/cli/src/wtr.rs
+d71bb308 crates/cli/src/process.rs
+17c9bf03 crates/cli/src/wtr.rs
 deee41c1 crates/core
 e203755b crates/core/README.md
 343adc2f crates/core/flags
@@ -111,7 +111,7 @@ d7525042 crates/core/flags/complete/nushell.rs
 d7f611f1 crates/core/flags/complete/prelude.fish
 b6b68978 crates/core/flags/complete/rg.zsh
 cbc02c39 crates/core/flags/complete/zsh.rs
-5aa9d61f crates/core/flags/config.rs
+865c668a crates/core/flags/config.rs
 07be70e2 crates/core/flags/defs.rs
 91e19220 crates/core/flags/doc
 1d3c1c7f crates/core/flags/doc/help.rs
@@ -126,10 +126,10 @@ ef881f47 crates/core/flags/lowargs.rs
 4b41fe09 crates/core/flags/mod.rs
 48adc3a3 crates/core/flags/parse.rs
 b03e3962 crates/core/haystack.rs
-1a3fa92e crates/core/logger.rs
+3ae4d7bb crates/core/logger.rs
 66862ee1 crates/core/main.rs
 f838f54c crates/core/messages.rs
-84e30d23 crates/core/search.rs
+11bf23c4 crates/core/search.rs
 357c5f27 crates/globset
 43483fe8 crates/globset/COPYING
 5e5ae114 crates/globset/Cargo.toml
@@ -162,7 +162,7 @@ c3246aa6 crates/ignore/README.md
 60c2413a crates/ignore/UNLICENSE
 21033eef crates/ignore/benches
 1684a4d0 crates/ignore/benches/README.md
-8afbfd80 crates/ignore/benches/workloads.rs
+951b7881 crates/ignore/benches/workloads.rs
 8557223d crates/ignore/examples
 80025c58 crates/ignore/examples/walk.rs
 8815595b crates/ignore/src
@@ -172,7 +172,7 @@ c3246aa6 crates/ignore/README.md
 4c4c70aa crates/ignore/src/incremental.rs
 2f9157cb crates/ignore/src/lib.rs
 c0ab8ae0 crates/ignore/src/overrides.rs
-1fe321e4 crates/ignore/src/pathutil.rs
+a12c1ac7 crates/ignore/src/pathutil.rs
 c3fbee2e crates/ignore/src/types.rs
 e0435a19 crates/ignore/src/walk.rs
 c984b668 crates/ignore/tests
