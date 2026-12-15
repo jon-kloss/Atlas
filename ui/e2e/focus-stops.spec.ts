@@ -1,5 +1,4 @@
-// #587: the minimap canvas is a Tab stop only when it has a city to move,
-//.
+// #587: the minimap canvas is a Tab stop only when it has a city to move.
 import { expect, test } from "./fixtures";
 
 test("with no repository the minimap is not a Tab stop", async ({ page, open }) => {

@@ -606,7 +606,7 @@ fn blame(
         let step = (total / 100).max(1);
         let len = chunk.len() as u64;
         let within = |n: u64| {
-            if n < len && (done + n) % step == 0 {
+            if n < len && (done + n).is_multiple_of(step) {
                 events(HistoryEvent::BlameProgress {
                     done: done + n,
                     total,
