@@ -40,6 +40,13 @@ test("Path between: two slots from the selection, the chain lit, swap, no path",
   await panel.getByRole("button", { name: "Use selection for To" }).click();
   await expect(summary).toContainText("Both directions were tried.");
   await expect(legend).toHaveText("");
+  // With Possible connections the guess shows up, and the path says how weak it is.
+  await panel.getByRole("checkbox", { name: "Include Possible connections" }).check();
+  await expect(summary).toContainText("depends on");
+  await expect(panel.getByTestId("path-weakest")).toHaveText("Weakest link: possible");
+  await expect(legend).toContainText("Lit: 2 files");
+  await panel.getByRole("checkbox", { name: "Include Possible connections" }).uncheck();
+  await expect(summary).toContainText("Both directions were tried.");
   await panel.getByRole("button", { name: /^Ask from / }).click();
   await expect(panel.getByTestId("path-slot-from")).toContainText("not bold");
 

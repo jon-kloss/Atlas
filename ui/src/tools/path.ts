@@ -38,19 +38,15 @@ export function pathLight(chain: PathChain): { nodes: NodeId[]; tiers: number[] 
 }
 
 /**
- * Whether paths can include Possible connections (#511 adds the argument and
- * the per-step confidence). Flip to true when #511 has merged: the checkbox
- * then replaces the note that Possible connections are left out.
+ * A path's weakest link: Rust puts it on the path's first row (the other
+ * rows carry the confidence of the edge from the step before). Null when the
+ * row has none.
  */
-export const PATHS_TAKE_POSSIBLE = false;
-
-const ORDER: readonly Confidence[] = ["possible", "likely", "resolved", "exact"];
-
-/** The weakest confidence among a path's steps, or null when no step has one. */
 export function weakestLink(chain: PathChain): Confidence | null {
-  let weakest: Confidence | null = null;
-  for (const s of chain.steps) {
-    if (s.confidence && (weakest === null || ORDER.indexOf(s.confidence) < ORDER.indexOf(weakest))) weakest = s.confidence;
-  }
-  return weakest;
+  return chain.steps[0]?.confidence ?? null;
+}
+
+/** The confidence of the edge into step `i` (null for the start, which has no edge in). */
+export function stepConfidence(chain: PathChain, i: number): Confidence | null {
+  return i > 0 ? (chain.steps[i]?.confidence ?? null) : null;
 }

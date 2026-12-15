@@ -69,31 +69,30 @@ test("a path: the chain of files, lit on the map, flown to its start", async () 
   await pick(panel, "From", lib.id);
   await pick(panel, "To", main.id);
   await waitFor(() => expect(screen.getByTestId("path-summary")).toBeTruthy());
-  expect(ask).toHaveBeenLastCalledWith(lib.id, main.id, 20);
+  expect(ask).toHaveBeenLastCalledWith(lib.id, main.id, 20, false);
   expect(summary()).toBe("lib.rs depends on main.rs, through each path below. 1 shortest path.");
   const steps = within(panel).getByRole("list", { name: "Files on path 1" });
   expect(within(steps).getAllByRole("listitem").length).toBe(2);
   await waitFor(() => expect(light).toHaveBeenLastCalledWith("Path: lib.rs to main.rs, path 1", [lib.id, main.id], [0, 0]));
   expect(fly).toHaveBeenCalledWith({ node: lib.id });
   await waitFor(() => expect(atlasStore.getState().mirror?.highlight?.label).toBe("Path: lib.rs to main.rs, path 1"));
-  // Possible connections are left out, and the panel says so.
-  expect(within(panel).getByText(/Possible connections are left out of paths/)).toBeTruthy();
-  expect(within(panel).queryByRole("checkbox")).toBeNull();
-  // The mock gives no confidence per step: nothing is shown for it.
-  expect(screen.queryByTestId("path-weakest")).toBeNull();
+  expect(ask).toHaveBeenLastCalledWith(lib.id, main.id, 20, false);
+  // The mock says how sure it is of each edge: the path's weakest link and each step's.
+  expect(screen.getByTestId("path-weakest").textContent).toMatch(/^Weakest link: /);
+  expect(screen.getAllByTestId("path-step-confidence").length).toBe(1);
 });
 
-test("when rows carry a confidence, the chosen path shows its weakest link", async () => {
-  const real = api.getPathsBetween.bind(api);
-  vi.spyOn(api, "getPathsBetween").mockImplementation(async (f, t, m) => {
-    const one = await real(f, t, m);
-    return { ...one, rows: one.rows.map((r, i) => ({ ...r, confidence: i === 0 ? ("exact" as const) : ("likely" as const) })) };
-  });
+test("Include Possible connections asks again, and a path through a Possible edge appears", async () => {
+  const ask = vi.spyOn(api, "getPathsBetween");
   const panel = openPath();
-  await pick(panel, "From", lib.id);
-  await pick(panel, "To", main.id);
-  await waitFor(() => expect(screen.getByTestId("path-weakest").textContent).toBe("Weakest link: likely"));
-  void panel;
+  await pick(panel, "From", main.id);
+  await pick(panel, "To", bold.id);
+  await waitFor(() => expect(summary()).toMatch(/^No path from main\.rs/));
+  fireEvent.click(within(panel).getByRole("checkbox", { name: "Include Possible connections" }));
+  await waitFor(() => expect(ask).toHaveBeenLastCalledWith(main.id, bold.id, 20, true));
+  await waitFor(() => expect(summary()).toMatch(/depends on/));
+  expect(screen.getByTestId("path-weakest").textContent).toBe("Weakest link: possible");
+  expect(within(panel).getAllByRole("button", { name: /Possible connection from the step before/ }).length).toBe(1);
 });
 
 test("the other way round: the answer says which direction it found", async () => {

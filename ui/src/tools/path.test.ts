@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LinkRow } from "../api/frame.ts";
-import { chains, pathLight, weakestLink } from "./path.ts";
+import { chains, pathLight, stepConfidence, weakestLink } from "./path.ts";
 
 const row = (id: string, group: number, count: number): LinkRow => ({
   id,
@@ -29,8 +29,11 @@ test("a path lights all its files at the brightest tier", () => {
   assert.deepEqual(pathLight(p!), { nodes: ["a", "b", "c"], tiers: [0, 0, 0] });
 });
 
-test("the weakest link is the lowest confidence on the path, or null when none is given", () => {
+test("the weakest link is on the first row; each later row has its own edge's confidence", () => {
   const r = (c: LinkRow["confidence"], n: number): LinkRow => ({ ...row("a", 0, n), confidence: c });
-  assert.equal(weakestLink(chains([r("exact", 0), r("likely", 1), r("resolved", 2)])[0]!), "likely");
+  const [c] = chains([r("likely", 0), r("exact", 1), r("likely", 2)]);
+  assert.equal(weakestLink(c!), "likely");
+  assert.equal(stepConfidence(c!, 0), null);
+  assert.equal(stepConfidence(c!, 1), "exact");
   assert.equal(weakestLink(chains([r(null, 0), r(null, 1)])[0]!), null);
 });

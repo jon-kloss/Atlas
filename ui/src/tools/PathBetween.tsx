@@ -14,7 +14,8 @@ import { ApiFailure } from "../api/backend";
 import type { LinksFrame } from "../api/frame";
 import { useLinks, useSelection } from "../state/selectors";
 import { pathTool as text } from "../strings/path";
-import { MAX_PATHS, PATHS_TAKE_POSSIBLE, chains, pathLight, pathSummary, weakestLink } from "./path";
+import { MAX_PATHS, chains, pathLight, pathSummary, stepConfidence, weakestLink } from "./path";
+import * as strings from "../strings";
 
 type Answer =
   | { status: "idle" }
@@ -38,6 +39,7 @@ export function PathBetween() {
   const [to, setTo] = useState<NodeRef | null>(null);
   const [answer, setAnswer] = useState<Answer>({ status: "idle" });
   const [chosen, setChosen] = useState(0);
+  const [possible, setPossible] = useState(false);
   const asked = useRef(0);
   const lit = useRef(false);
 
@@ -76,7 +78,7 @@ export function PathBetween() {
       return;
     }
     setAnswer({ status: "loading" });
-    api.getPathsBetween(from.id, to.id, MAX_PATHS).then(
+    api.getPathsBetween(from.id, to.id, MAX_PATHS, possible).then(
       (frame) => {
         if (n === asked.current) setAnswer({ status: "ok", frame, from, to });
       },
@@ -95,6 +97,7 @@ export function PathBetween() {
     fromId,
     toId,
     links.generation,
+    possible,
     links.phase === "off" || links.phase === "resolving",
   ]);
 
@@ -163,7 +166,11 @@ export function PathBetween() {
           </button>
         </div>
       </div>
-      {!PATHS_TAKE_POSSIBLE && <p className="quiet tool-note">{text.possibleLeftOut}</p>}
+      <label className="possible-toggle">
+        <input type="checkbox" checked={possible} onChange={(e) => setPossible(e.currentTarget.checked)} />
+        <span>{text.possibleBox}</span>
+      </label>
+      <p className="quiet tool-note">{text.possibleHint}</p>
       {links.phase === "off" || links.phase === "resolving" ? (
         <p className="quiet tool-note" data-testid="path-links">
           {text.linksOff}
@@ -311,7 +318,7 @@ function PathAnswer({
       <p className="quiet tool-note">{text.onMap}</p>
       {weakestLink(chain) && (
         <p className="quiet tool-note" data-testid="path-weakest">
-          {text.weakest(weakestLink(chain)!)}
+          {text.weakest(strings.connectionsStrings.confidence[weakestLink(chain)!].toLowerCase())}
         </p>
       )}
       <ol className="file-list" aria-label={text.steps(chosen + 1)}>
@@ -320,11 +327,16 @@ function PathAnswer({
             <button
               type="button"
               className="row-button file-row"
-              aria-label={text.flyTo(s.path || s.name)}
+              aria-label={text.stepLabel(s.path || s.name, stepConfidence(chain, i) && strings.connectionsStrings.confidence[stepConfidence(chain, i)!])}
               onClick={() => fly(s.id)}
             >
               <span className="file-name">{s.name}</span>
               <span className="file-path quiet">{s.path}</span>
+              {stepConfidence(chain, i) && (
+                <span className="file-path quiet" data-testid="path-step-confidence">
+                  {text.stepVia(strings.connectionsStrings.confidence[stepConfidence(chain, i)!].toLowerCase())}
+                </span>
+              )}
             </button>
           </li>
         ))}

@@ -20,10 +20,15 @@ export const pathTool = {
   swap: "Swap",
   clear: "Clear",
   clearSlot: (slot: string): string => `Clear ${slot}`,
-  possibleLeftOut: "Possible connections are left out of paths: only connections Atlas is at least fairly sure of are followed.",
   /** A path's weakest link, when Rust says (level 3: how far to trust it). */
   weakest: (c: string): string => `Weakest link: ${c}`,
   possibleBox: "Include Possible connections",
+  possibleHint: "Possible connections are guesses: one of several candidates with the same name.",
+  withPossible: "Possible connections included.",
+  withoutPossible: "Possible connections left out.",
+  /** One step: how sure Atlas is of the connection from the file before it. */
+  stepVia: (c: string): string => `via a ${c} connection`,
+  stepLabel: (path: string, c: string | null): string => (c ? `Fly to ${path}, ${c} connection from the step before` : `Fly to ${path}`),
   needTwo: "Pick two nodes to see how they connect.",
   sameNode: "Both ends are the same node.",
   loading: "Looking for paths…",
